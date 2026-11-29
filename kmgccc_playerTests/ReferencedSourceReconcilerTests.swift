@@ -2145,6 +2145,23 @@ final class ReferencedSourceReconcilerTests: XCTestCase {
         await concrete.close()
     }
 
+    func testFactoryLeavesAnUnavailableMetadataDirectoryForRepair() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let context = try makeLibraryContext(root: root, mode: .managed)
+        try FileManager.default.removeItem(at: context.paths.tracksRootURL)
+
+        do {
+            let session = try await LibrarySessionFactory().makeSession(for: context)
+            await session.close()
+            XCTFail("Expected an unavailable metadata directory to prevent opening the library")
+        } catch let error as LibraryScanFailure {
+            XCTAssertEqual(error, .unavailable)
+        }
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: context.paths.tracksRootURL.path))
+    }
+
     func testManagedAutomaticScanPreferenceStopsAndRestartsWatching() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -2473,8 +2490,9 @@ private func decodeTrackSidecar(
 
 private func makeLibraryContext(root: URL, mode: kmgccc_player.MusicLibraryMode) throws -> kmgccc_player.LibraryContext {
     let manifest = kmgccc_player.MusicLibraryManifest(displayName: "Test", mode: mode)
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    try manifest.write(to: kmgccc_player.LibraryPaths(rootURL: root).manifestURL)
+    let paths = kmgccc_player.LibraryPaths(rootURL: root)
+    try paths.createRequiredDirectories()
+    try manifest.write(to: paths.manifestURL)
     return kmgccc_player.LibraryContext(
         manifest: manifest,
         rootURL: root,
