@@ -142,9 +142,15 @@ struct SkinGPUScene {
     /// Lit glyphs as grey luminance, one group per glow colour, each run through the bloom in
     /// turn so every light takes on its own colour.
     var blooms: [Bloom] = []
-    /// How far the widest light reaches, in layer points, and how strong its outer veil is.
-    var bloomReach = 0.0
-    var bloomHaze = 0.0
+    /// How far the lights reach, in layer points, and how strong their outer veil is: each lit
+    /// glyph's reach (in octaves) and haze averaged by its brightness. A light that fades in or
+    /// out moves the shared pyramid by as much as it shines, so the others keep their halo
+    /// instead of jumping to the widest light's.
+    var bloomReach: Double { bloomWeight > 1e-6 ? exp2(bloomOctaves / bloomWeight) : 0 }
+    var bloomHaze: Double { bloomWeight > 1e-6 ? bloomHazeSum / bloomWeight : 0 }
+    private var bloomOctaves = 0.0
+    private var bloomHazeSum = 0.0
+    private var bloomWeight = 0.0
     /// False once any node drawn has a per-frame input that still moves.
     var still = true
 
@@ -156,6 +162,15 @@ struct SkinGPUScene {
 
     /// The most bloom passes a frame runs; further colours join the nearest group.
     static let bloomGroups = 3
+
+    /// Counts one light's reach (layer points) and haze toward the shared bloom, weighted by how
+    /// brightly it shines.
+    mutating func light(reach: Double, haze: Double, weight: Double) {
+        guard weight > 0 else { return }
+        bloomOctaves += log2(max(1, reach)) * weight
+        bloomHazeSum += haze * weight
+        bloomWeight += weight
+    }
 
     /// Adds a lit glyph to the group of its colour.
     mutating func emit(_ item: Item, color: OKLCHColor?, saturation: Double) {
@@ -1413,10 +1428,24 @@ final class SkinGPURenderer {
         }
     }
 
-    /// The bloom's levels for a light reaching `reach` surface pixels: each level is a Gaussian
-    /// about twice as wide as the last, starting at the half-resolution emission.
+    /// The bloom's depth for a light reaching `reach` surface pixels, as a whole level count and
+    /// how far it has crossed toward one more: each level is a Gaussian about twice as wide as
+    /// the last, starting at the half-resolution emission. Rounding to whole levels made the
+    /// halo jump a whole octave whenever the reach crossed a half step (a glyph lighting up a
+    /// little larger, the camera pushing in); the crossing now blends over the middle half of
+    /// the step, and outside it the halo is the rounded depth's exactly.
+    static func bloomDepth(reach: Double) -> (levels: Int, next: Double) {
+        let depth = min(8, max(2, log2(max(8, reach)) - 2))
+        let lower = Int(depth.rounded(.down))
+        let x = min(1, max(0, (depth - Double(lower) - 0.25) / 0.5))
+        return (lower, x * x * (3 - 2 * x))
+    }
+
+    /// The pyramid levels a light reaching `reach` surface pixels needs, its blend into the next
+    /// level included.
     static func bloomLevels(reach: Double) -> Int {
-        min(8, max(2, Int(log2(max(8, reach)).rounded()) - 2))
+        let depth = bloomDepth(reach: reach)
+        return depth.levels + (depth.next > 0 ? 1 : 0)
     }
 
     /// The pyramid's surfaces: the emission at half the surface's size, then each level half the
@@ -1585,7 +1614,8 @@ final class SkinGPURenderer {
             guard let encoder = pass(pyramid[level], load: false) else { return }
             filter(encoder, bloomDown, source: pyramid[level - 1], tint: SIMD3(repeating: 1))
         }
-        let tints = Self.bloomTints(levels: top, haze: scene.bloomHaze, color: group.color, saturation: group.saturation)
+        let tints = Self.bloomTints(levels: top, depth: Self.bloomDepth(reach: scene.bloomReach * Double(frame.pointScale)),
+                                    haze: scene.bloomHaze, color: group.color, saturation: group.saturation)
         for level in stride(from: top - 1, through: 0, by: -1) {
             guard let encoder = pass(pyramid[level], load: true) else { return }
             let keep = tints.weights[level]
@@ -1622,6 +1652,24 @@ final class SkinGPURenderer {
             weights.append(rgb * Float(weight))
         }
         return (weights, Float(max(1e-3, total)))
+    }
+
+    /// The weights for a pyramid of `top` levels whose light sits `depth.next` of the way from
+    /// `depth.levels` to one level more. The climb up the pyramid is linear in the weights, so
+    /// mixing the two settings' normalised weights draws exactly the mix of the two halos.
+    static func bloomTints(levels top: Int, depth: (levels: Int, next: Double), haze: Double, color: OKLCHColor?,
+                           saturation: Double) -> (weights: [SIMD3<Float>], total: Float) {
+        let lower = depth.levels
+        guard depth.next > 0, lower >= 1, top == lower + 1 else {
+            return bloomTints(levels: top, haze: haze, color: color, saturation: saturation)
+        }
+        let a = bloomTints(levels: lower, haze: haze, color: color, saturation: saturation)
+        let b = bloomTints(levels: top, haze: haze, color: color, saturation: saturation)
+        let t = Float(depth.next)
+        let weights = (0...top).map { level -> SIMD3<Float> in
+            (level < a.weights.count ? a.weights[level] / a.total * (1 - t) : .zero) + b.weights[level] / b.total * t
+        }
+        return (weights, 1)
     }
 
     /// A presenter for one layer, on this renderer's command queue so its passes run after the

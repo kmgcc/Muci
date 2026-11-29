@@ -395,8 +395,8 @@ extension SkinGPULayerModel {
                 let light = Float(glow.strength * amount)
                 draw(ink: SIMD4(light, light, light, 1), alpha: glyphOpacity, blur: radius, smear: smear(motion, travel: travel, scale: worldScale),
                      additive: true, emits: true)
-                scene.bloomReach = max(scene.bloomReach, glow.radius * worldScale * motion.scale)
-                scene.bloomHaze = max(scene.bloomHaze, glow.haze)
+                scene.light(reach: glow.radius * worldScale * motion.scale, haze: glow.haze,
+                            weight: glow.strength * amount * glyphOpacity)
             }
             var ink = premultiplied(color)
             if let tint = motion.tint { ink *= premultiplied(tint) }
