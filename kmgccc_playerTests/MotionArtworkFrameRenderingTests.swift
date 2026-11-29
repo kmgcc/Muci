@@ -19,12 +19,23 @@ final class MotionArtworkFrameRenderingTests: XCTestCase {
         XCTAssertNotNil(gate.begin())
     }
 
-    func testPortraitTrackTransformRotatesDecodedPixelsAndNormalizesOrigin() {
-        let raw = CIImage(color: CIColor(red: 1, green: 0, blue: 0)).cropped(to: CGRect(x: 0, y: 0, width: 120, height: 80))
-        let rotated = MotionArtworkFrameOrientation.apply(raw,
-            preferredTransform: CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 80, ty: 0))
-        XCTAssertEqual(rotated.extent, CGRect(x: 0, y: 0, width: 80, height: 120))
-        XCTAssertEqual(MotionArtworkFrameOrientation.apply(raw, preferredTransform: .identity).extent, raw.extent)
+    func testTrackTransformsMatchDisplayOrientationAndNormalizeOrigin() throws {
+        let raw = CIImage(cgImage: try coordinateFrame(width: 8, height: 4))
+        let context = CIContext(options: nil)
+        let cases: [(CGAffineTransform, CGImagePropertyOrientation)] = [
+            (.identity, .up),
+            (CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 4, ty: 0), .right),
+            (CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: 8), .left),
+            (CGAffineTransform(a: -1, b: 0, c: 0, d: -1, tx: 8, ty: 4), .down)
+        ]
+        for (transform, orientation) in cases {
+            let actual = MotionArtworkFrameOrientation.apply(raw, preferredTransform: transform)
+            let expected = raw.oriented(orientation)
+            XCTAssertEqual(actual.extent, expected.extent, "\(orientation)")
+            let actualImage = try XCTUnwrap(context.createCGImage(actual, from: actual.extent))
+            let expectedImage = try XCTUnwrap(context.createCGImage(expected, from: expected.extent))
+            XCTAssertEqual(try rgbaBytes(from: actualImage), try rgbaBytes(from: expectedImage), "\(orientation)")
+        }
     }
 
     func testCenterSquareCropKeepsTheMiddleOfWideAndTallFrames() throws {
