@@ -62,6 +62,7 @@ nonisolated enum LibraryOpenFailure {
             }
         }
         if let error = error as? LibraryWriterLeaseError { return error.localizedDescription }
+        if let error = error as? LibraryScanFailure { return error.localizedDescription }
         if let error = error as? LibraryMetadataReadError { return error.localizedDescription }
         if let error = error as? MusicLibraryRegistryError { return error.localizedDescription }
         if let error = error as? LibraryRelocationError {
@@ -403,6 +404,7 @@ final class LibraryOpenService {
             if error is CancellationError { throw CancellationError() }
             if let error = error as? LibraryOpenError { throw error }
             if let error = error as? LibraryWriterLeaseError { throw error }
+            if let error = error as? LibraryScanFailure { throw error }
             if let error = error as? LibraryMetadataReadError { throw error }
             if let error = error as? MusicLibraryRegistryError { throw error }
             throw failure

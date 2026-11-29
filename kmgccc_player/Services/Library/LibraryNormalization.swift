@@ -465,6 +465,10 @@ nonisolated enum LibraryNormalization {
         LibraryTextNormalization.comparisonKey(value)
     }
 
+    static func albumTitleKey(forGroupKey key: String) -> String {
+        parseAlbumKey(key).normalizedAlbumTitle
+    }
+
     private static func parseAlbumKey(_ key: String) -> (
         normalizedAlbumTitle: String, disambiguation: AlbumKeyDisambiguation
     ) {

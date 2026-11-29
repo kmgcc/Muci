@@ -335,7 +335,8 @@ final class ReferencedSourceReconciler {
     }
 
     @discardableResult
-    func refreshSources(automaticOnly: Bool = false) async throws -> [ReferencedSourceScopeIssue] {
+    func refreshSources(automaticOnly: Bool = false) async throws
+        -> (issues: [ReferencedSourceScopeIssue], changes: ReferencedReconcileChanges) {
         let descriptors = try await sourceStore.loadAll()
         let issues = await sourceScope.start(
             descriptors: descriptors,
@@ -344,16 +345,17 @@ final class ReferencedSourceReconciler {
             requiresSecurityScope: requiresSecurityScope
         )
         let ids = automaticOnly ? try await automaticSourceIDs() : Set(descriptors.map(\.id))
-        _ = await reconcileBestEffort(sourceIDs: ids)
-        return issues
+        let outcome = await reconcileBestEffort(sourceIDs: ids)
+        return (issues, outcome.changes)
     }
 
     /// Reauthorizes and reconciles one source. This is the operation exposed
     /// by a source row's “重新扫描” action; it must not restart or rescan
     /// unrelated folders in the same referenced library.
     @discardableResult
-    func refreshSource(_ sourceID: UUID) async throws -> [ReferencedSourceScopeIssue] {
-        guard !isClosed, await sourceStore.contains(id: sourceID) else { return [] }
+    func refreshSource(_ sourceID: UUID) async throws
+        -> (issues: [ReferencedSourceScopeIssue], changes: ReferencedReconcileChanges) {
+        guard !isClosed, await sourceStore.contains(id: sourceID) else { return ([], .init()) }
         let descriptor = try await sourceStore.load(id: sourceID)
         // Reauthorization may update the source status/bookmark, so keep the
         // durable part under the short mutation owner. The scan itself is a
@@ -371,20 +373,21 @@ final class ReferencedSourceReconciler {
                 requiresSecurityScope: self.requiresSecurityScope
             )
         }
-        _ = try await reconcile(sourceIDs: [sourceID])
-        return issues
+        let changes = try await reconcile(sourceIDs: [sourceID])
+        return (issues, changes)
     }
 
     /// Updates a source-level directory exclusion and immediately reconciles
     /// that source. The scanner owns the filter; the reconciler still owns
     /// Track/source authority and playlist membership, so an exclusion cannot
     /// silently mutate only one projection.
+    @discardableResult
     func setExcludedRelativePath(
         sourceID: UUID,
         relativePath: String,
         excluded: Bool
-    ) async throws {
-        guard !isClosed, await sourceStore.contains(id: sourceID) else { return }
+    ) async throws -> ReferencedReconcileChanges {
+        guard !isClosed, await sourceStore.contains(id: sourceID) else { return .init() }
         try await runShortMutation(kind: .sourceReconcileCommit, targetIDs: [sourceID.uuidString]) {
             _ = try await self.sourceStore.setExcludedRelativePath(
                 sourceID: sourceID,
@@ -392,7 +395,7 @@ final class ReferencedSourceReconciler {
                 excluded: excluded
             )
         }
-        _ = try await reconcile(sourceIDs: [sourceID])
+        return try await reconcile(sourceIDs: [sourceID])
     }
 
     /// Repairs tracks whose memberships reference a source descriptor that
@@ -408,6 +411,7 @@ final class ReferencedSourceReconciler {
         // The identity scan and bookmark resolution can touch every track.
         // Keep that long read outside the mutation queue; only each durable
         // descriptor/authority commit below enters the short owner.
+        if let failure = repository.lastScanFailure { throw failure }
         guard await shouldSkipForNewerLibraryRecords() == false else { return 0 }
         return try await repairOrphanedFileSourcesUncoordinated()
     }
@@ -596,6 +600,7 @@ final class ReferencedSourceReconciler {
     func replayPending(sourceID: UUID? = nil) async throws -> ReferencedReconcileChanges {
         var changes = ReferencedReconcileChanges()
         guard !isClosed else { return changes }
+        if let failure = repository.lastScanFailure { throw failure }
         for intent in try await intentStore.pending(libraryID: context.id, sourceID: sourceID) {
             try validate(intent)
             try await restoreReconnectAuthorizationIfNeeded(intent)
@@ -618,6 +623,7 @@ final class ReferencedSourceReconciler {
     func reconcile(sourceIDs: Set<UUID>) async throws -> ReferencedReconcileChanges {
         var changes = ReferencedReconcileChanges()
         guard !isClosed else { return changes }
+        if let failure = repository.lastScanFailure { throw failure }
         guard await shouldSkipForNewerLibraryRecords() == false else { return changes }
         for sourceID in sourceIDs.sorted(by: { $0.uuidString < $1.uuidString }) {
             try Task.checkCancellation()

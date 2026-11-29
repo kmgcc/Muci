@@ -73,6 +73,120 @@ final class RepositoryImportCommitTests: XCTestCase {
         XCTAssertTrue(tracks.first === original)
     }
 
+    func testSingleTrackEditReprojectsOldAndNewCollections() async throws {
+        let fixture = try RepositoryFixture()
+        defer { fixture.cleanup() }
+        let repository = SwiftDataLibraryRepository(libraryService: fixture.libraryService)
+        let moved = makeTrack(title: "Moved", root: fixture.paths.rootURL)
+        moved.artist = "Previous Artist"
+        moved.album = "Previous Album"
+        let untouched = makeTrack(title: "Untouched", root: fixture.paths.rootURL)
+        untouched.artist = "Other Artist"
+        untouched.album = "Other Album"
+        let imported = await repository.commitImportedTracks([moved, untouched])
+        XCTAssertEqual(imported.persistedTrackIDs.count, 2)
+        let oldEntries = await repository.fetchAlbumEntries()
+        let untouchedID = try XCTUnwrap(oldEntries.first { $0.displayTitle == "Other Album" }).id
+
+        moved.artist = "New Artist"
+        moved.album = "New Album"
+        let saved = await repository.persistTrackMetaOnly([moved], reason: "testCollectionMove")
+        XCTAssertEqual(saved.persistedTrackIDs, [moved.id])
+
+        let albums = await repository.fetchAlbumEntries()
+        let artists = await repository.fetchArtistEntries()
+        XCTAssertEqual(albums.first { $0.displayTitle == "New Album" }?.trackCount, 1)
+        XCTAssertEqual(albums.first { $0.displayTitle == "Other Album" }?.id, untouchedID)
+        XCTAssertFalse(albums.contains { $0.displayTitle == "Previous Album" && $0.trackCount != 0 })
+        XCTAssertEqual(artists.first { $0.displayName == "New Artist" }?.trackCount, 1)
+        XCTAssertFalse(artists.contains { $0.displayName == "Previous Artist" && $0.trackCount != 0 })
+    }
+
+    func testIncompleteReloadRetainsTracksPlaylistManifestAndSearch() async throws {
+        let fixture = try RepositoryFixture()
+        defer { fixture.cleanup() }
+        let index = LibrarySearchIndex(paths: fixture.paths)
+        let repository = SwiftDataLibraryRepository(libraryService: fixture.libraryService, searchIndex: index)
+        let damaged = makeTrack(title: "Quartz", root: fixture.paths.rootURL)
+        let healthy = makeTrack(title: "Granite", root: fixture.paths.rootURL)
+        let committed = await repository.commitImportedTracks([damaged, healthy])
+        XCTAssertEqual(Set(committed.persistedTrackIDs), Set([damaged.id, healthy.id]))
+        let playlist = try await repository.createPlaylist(name: "Minerals")
+        try await repository.replacePlaylistTracks([damaged], in: playlist, itemAddedAt: [:])
+        let successfulLoad = await repository.reloadFromLibrary()
+        XCTAssertEqual(successfulLoad, .loaded)
+        let initialHits = await index.search(query: "Quartz")
+        XCTAssertEqual(initialHits.map(\.trackID), [damaged.id])
+
+        let manifestURL = fixture.paths.libraryScanManifestURL
+        let acceptedManifest = try Data(contentsOf: manifestURL)
+        let metaURL = fixture.paths.trackMetaURL(for: damaged.id)
+        let originalMeta = try Data(contentsOf: metaURL)
+        try Data("{broken".utf8).write(to: metaURL, options: .atomic)
+
+        let reload = await repository.reloadFromLibrary()
+        XCTAssertEqual(reload, .incomplete(.unreadableRecords(1)))
+        let rebuild = await repository.clearIndexCacheAndRebuild()
+        XCTAssertEqual(rebuild, reload)
+        let coldRepository = SwiftDataLibraryRepository(libraryService: fixture.libraryService)
+        let coldLoad = await coldRepository.reloadFromLibrary()
+        XCTAssertEqual(coldLoad, reload)
+        let coldTracks = await coldRepository.fetchTracks(in: nil)
+        XCTAssertTrue(coldTracks.isEmpty)
+
+        let tracks = await repository.fetchTracks(in: nil)
+        let playlists = await repository.fetchPlaylists()
+        let hits = await index.search(query: "Quartz")
+        XCTAssertEqual(Set(tracks.map(\.id)), Set([damaged.id, healthy.id]))
+        XCTAssertEqual(playlists.first?.tracks.map(\.id), [damaged.id])
+        XCTAssertEqual(hits.map(\.trackID), [damaged.id])
+        XCTAssertEqual(try Data(contentsOf: manifestURL), acceptedManifest)
+
+        try originalMeta.write(to: metaURL, options: .atomic)
+        let playlistURL = fixture.paths.playlistURL(for: playlist.id)
+        let originalPlaylist = try Data(contentsOf: playlistURL)
+        try Data("{broken".utf8).write(to: playlistURL, options: .atomic)
+        let playlistFailure = await repository.reloadFromLibrary()
+        XCTAssertEqual(playlistFailure, .incomplete(.unreadableRecords(1)))
+        XCTAssertEqual(try Data(contentsOf: manifestURL), acceptedManifest)
+        try originalPlaylist.write(to: playlistURL, options: .atomic)
+        let recovered = await repository.reloadFromLibrary()
+        XCTAssertEqual(recovered, .loaded)
+        XCTAssertNil(repository.lastScanFailure)
+        await index.close()
+    }
+
+    func testUnavailableTracksDirectoryDiffersFromConfirmedEmptyLibrary() async throws {
+        let fixture = try RepositoryFixture()
+        defer { fixture.cleanup() }
+        let index = LibrarySearchIndex(paths: fixture.paths)
+        let repository = SwiftDataLibraryRepository(libraryService: fixture.libraryService, searchIndex: index)
+        let track = makeTrack(title: "Quartz", root: fixture.paths.rootURL)
+        _ = await repository.commitImportedTracks([track])
+        let successfulLoad = await repository.reloadFromLibrary()
+        XCTAssertEqual(successfulLoad, .loaded)
+        _ = await index.search(query: "Quartz")
+
+        let tracksRoot = fixture.paths.tracksRootURL
+        let offlineDirectory = fixture.root.appendingPathComponent("offline-tracks", isDirectory: true)
+        try FileManager.default.moveItem(at: tracksRoot, to: offlineDirectory)
+        let failedLoad = await repository.reloadFromLibrary()
+        let retained = await repository.fetchTracks(in: nil)
+        XCTAssertEqual(failedLoad, .incomplete(.unavailable))
+        XCTAssertEqual(retained.map(\.id), [track.id])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: tracksRoot.path))
+
+        try FileManager.default.moveItem(at: offlineDirectory, to: tracksRoot)
+        try FileManager.default.removeItem(at: fixture.paths.trackFolderURL(for: track.id))
+        let emptyLoad = await repository.reloadFromLibrary()
+        let remaining = await repository.fetchTracks(in: nil)
+        let emptyHits = await index.search(query: "Quartz")
+        XCTAssertEqual(emptyLoad, .loaded)
+        XCTAssertTrue(remaining.isEmpty)
+        XCTAssertTrue(emptyHits.isEmpty)
+        await index.close()
+    }
+
     func testDuplicateCommitInputWritesAndAttachesOnce() async throws {
         let fixture = try RepositoryFixture()
         defer { fixture.cleanup() }
@@ -426,6 +540,7 @@ final class RepositoryImportCommitTests: XCTestCase {
             LibraryDiskScanner(paths: fixture.paths).scanAll()
         }.value
         XCTAssertEqual(snapshot.newerSchemaTrackCount, 1)
+        XCTAssertNil(snapshot.failure)
         XCTAssertTrue(snapshot.trackMetas.isEmpty)
 
         let repository = SwiftDataLibraryRepository(libraryService: fixture.libraryService)

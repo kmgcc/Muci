@@ -66,6 +66,14 @@ final class LibrarySessionFactory: LibrarySessionBuilding {
             throw error
         }
 
+        // Missing authoritative directories must reach the repair flow as a
+        // read failure. Recreating them here would make them look empty.
+        guard context.paths.metadataDirectories.allSatisfy({
+            (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+        }) else {
+            writerLease.release()
+            throw LibraryScanFailure.unavailable
+        }
         try context.paths.createRequiredDirectories()
         // Replay interrupted range updates under the library's writer lease,
         // before any repository or derived index reads their projections. A

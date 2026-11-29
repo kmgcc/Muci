@@ -485,7 +485,7 @@ final class LibraryCompletionService {
         if !updatedTrackIDs.isEmpty {
             libraryVM.notifyTrackAuxiliaryDataChanged(trackIDs: Array(updatedTrackIDs))
         }
-        await libraryVM.refresh()
+        await libraryVM.finishRepositoryTrackUpdates()
 
         let stopped = shouldStop
         if stopped {

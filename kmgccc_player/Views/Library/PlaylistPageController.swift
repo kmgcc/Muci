@@ -33,6 +33,18 @@ final class PlaylistPageController {
         let libraryRootSnapshot: String
         let artworkFileName: String?
         let isMissing: Bool
+
+        init(track: Track) {
+            id = track.id
+            title = track.title
+            artist = track.artist
+            duration = track.duration
+            artworkData = track.artworkData
+            libraryRootSnapshot = track.libraryRootSnapshot
+            artworkFileName = track.artworkFileName
+            // Every non-playable state gets the same unavailable row style.
+            isMissing = !track.availability.isPlayable
+        }
     }
 
     private struct BuildResult: Sendable {
@@ -823,8 +835,42 @@ final class PlaylistPageController {
         cache.storeAccent(ArtworkAssetStore.rowAccentColor(fromThumbnail: image), forKey: key, generation: generation)
     }
 
-    func applyTargetedTrackRefresh(trackID _: UUID) {
-        scheduleRebuild(reason: "track-update")
+    func applyTargetedTrackRefresh(trackID: UUID) {
+        guard let libraryVM, let track = libraryVM.visibleTrack(id: trackID) else { return }
+        let selection = libraryVM.currentSelection
+        guard phase == .ready, let page, page.selection == selection else {
+            if currentDisplayedTracks(selection: selection, libraryVM: libraryVM).contains(where: { $0.id == trackID }) {
+                scheduleRebuild(reason: "track-update", restoreScroll: true)
+            }
+            return
+        }
+        guard let index = page.queueIndexMap[trackID] else { return }
+        guard normalizedSearch(searchText).isEmpty,
+              page.rows.indices.contains(index), page.rows[index].id == trackID else {
+            // Search matches and lyric excerpts can change even for a song
+            // that was previously excluded from the visible results.
+            scheduleRebuild(reason: "track-update")
+            return
+        }
+
+        let previousRow = page.rows[index]
+        let previousTrack = page.queueTracks[index]
+        let record = Self.makeRowRecord(for: PageTrackSource(track: track), searchHit: nil)
+        let updatedRow = PlaylistPageRowModel(record: record, artworkData: track.artworkData)
+        if updatedRow.title != previousRow.title || updatedRow.artist != previousRow.artist
+            || updatedRow.durationText != previousRow.durationText || previousTrack.duration != track.duration
+            || previousTrack.importedAt != track.importedAt || previousTrack.addedAt != track.addedAt
+            || (page.header != nil && updatedRow.artworkIdentity != previousRow.artworkIdentity) {
+            scheduleRebuild(reason: "track-update")
+            return
+        }
+        if previousTrack !== track {
+            self.page?.queueTracks[index] = track
+            latestTrackLookup[trackID] = track
+        }
+        if updatedRow != previousRow {
+            self.page?.rows[index] = updatedRow
+        }
     }
 
     func latestTrackFromLibrary(trackID: UUID) -> Track? {
@@ -832,7 +878,7 @@ final class PlaylistPageController {
             return track
         }
         guard let libraryVM else { return nil }
-        if let track = libraryVM.allTracks.first(where: { $0.id == trackID }) {
+        if let track = libraryVM.visibleTrack(id: trackID) {
             return track
         }
         return page?.queueTracks.first(where: { $0.id == trackID })
@@ -1181,21 +1227,7 @@ final class PlaylistPageController {
                 libraryVM: libraryVM
             )
             : [:]
-        let pageTrackSources = displayedTracks.map {
-            PageTrackSource(
-                id: $0.id,
-                title: $0.title,
-                artist: $0.artist,
-                duration: $0.duration,
-                artworkData: $0.artworkData,
-                libraryRootSnapshot: $0.libraryRootSnapshot,
-                artworkFileName: $0.artworkFileName,
-                // Grey out every non-playable state (missing file, offline
-                // volume, denied permission), not just .missing, so the row
-                // always reflects what playback can actually do.
-                isMissing: !$0.availability.isPlayable
-            )
-        }
+        let pageTrackSources = displayedTracks.map(PageTrackSource.init(track:))
 
         let buildResult = await Self.buildPageResult(
             displayedTracks: pageTrackSources,
@@ -2377,23 +2409,7 @@ final class PlaylistPageController {
             let displayedTrackByID = Dictionary(uniqueKeysWithValues: displayedTracks.map { ($0.id, $0) })
             let rowRecords = sortedFiltered.compactMap { entry -> PlaylistPageRowRecord? in
                 guard let track = displayedTrackByID[entry.id] else { return nil }
-                let artworkFileURL = resolvedArtworkURL(for: track)
-                return PlaylistPageRowRecord(
-                    id: track.id,
-                    title: track.title,
-                    artist: track.artist,
-                    lyricSnippetLine: searchHits[track.id]?.lyricSnippetLine,
-                    lyricSnippetStartTime: searchHits[track.id]?.lyricSnippetStartTime,
-                    lyricHighlightRanges: searchHits[track.id]?.lyricHighlightRanges ?? [],
-                    durationText: formatDuration(track.duration),
-                    artworkIdentity: PlaylistArtworkPipeline.rowSourceIdentity(
-                        trackID: track.id,
-                        artworkData: artworkFileURL == nil ? track.artworkData : nil,
-                        artworkFileURL: artworkFileURL
-                    ),
-                    artworkFileURL: artworkFileURL,
-                    isMissing: track.isMissing
-                )
+                return makeRowRecord(for: track, searchHit: searchHits[track.id])
             }
 
             let queueTrackIDs = queueEntries.map(\.id)
@@ -2411,6 +2427,29 @@ final class PlaylistPageController {
                 displayedTotalDuration: displayedTotalDuration
             )
         }.value
+    }
+
+    private nonisolated static func makeRowRecord(
+        for track: PageTrackSource,
+        searchHit: LibrarySearchHit?
+    ) -> PlaylistPageRowRecord {
+        let artworkFileURL = resolvedArtworkURL(for: track)
+        return PlaylistPageRowRecord(
+            id: track.id,
+            title: track.title,
+            artist: track.artist,
+            lyricSnippetLine: searchHit?.lyricSnippetLine,
+            lyricSnippetStartTime: searchHit?.lyricSnippetStartTime,
+            lyricHighlightRanges: searchHit?.lyricHighlightRanges ?? [],
+            durationText: formatDuration(track.duration),
+            artworkIdentity: PlaylistArtworkPipeline.rowSourceIdentity(
+                trackID: track.id,
+                artworkData: artworkFileURL == nil ? track.artworkData : nil,
+                artworkFileURL: artworkFileURL
+            ),
+            artworkFileURL: artworkFileURL,
+            isMissing: track.isMissing
+        )
     }
 
     private nonisolated static func resolvedArtworkURL(for track: PageTrackSource) -> URL? {

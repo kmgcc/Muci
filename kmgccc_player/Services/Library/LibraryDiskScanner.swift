@@ -8,26 +8,31 @@
 
 import Foundation
 
+nonisolated enum LibraryScanFailure: LocalizedError, Equatable, Sendable {
+    case unavailable
+    case unreadableRecords(Int)
+
+    var errorDescription: String? {
+        switch self {
+        case .unavailable:
+            return "资料库目录读取失败，请检查连接和访问权限后重试。"
+        case .unreadableRecords(let count):
+            return "有 \(count) 条资料库记录无法读取，请检查资料库后重试。"
+        }
+    }
+}
+
 nonisolated struct LibraryDiskSnapshot: Sendable {
     let trackMetas: [ScannedTrackMeta]
     let playlistSidecars: [PlaylistSidecar]
     let artistSidecars: [(sidecar: ArtistSidecar, folderURL: URL)]
     let albumSidecars: [(sidecar: AlbumSidecar, folderURL: URL)]
-    /// True when a library root could not be listed. The scan is then an
-    /// incomplete view of the library, and anything it cannot see would look
-    /// like an orphan to the metadata sync.
-    let hasEnumerationFailure: Bool
-    /// Track count of the previous scan manifest, used to notice a scan that
-    /// lost every track the last scan could see.
-    let previousTrackCount: Int
-    /// Track folders that exist but whose meta.json could not be read in this
-    /// scan. A scan that returns no tracks while it saw such folders is a
-    /// failed scan, not an empty library.
-    let unreadableTrackFolderCount: Int
+    let failure: LibraryScanFailure?
     /// Track records written by a build that uses a newer sidecar schema.
     /// They are not damaged: this build must leave them alone and stop source
     /// reconciliation instead of re-importing their files as new tracks.
     let newerSchemaTrackCount: Int
+    fileprivate let manifest: LibraryManifest
 }
 
 nonisolated struct LibraryDiskScanner: Sendable {
@@ -39,10 +44,10 @@ nonisolated struct LibraryDiskScanner: Sendable {
     }
 
     func scanAll() -> LibraryDiskSnapshot {
-        scanIncremental()
+        scanIncremental(persistManifest: false)
     }
 
-    func scanIncremental() -> LibraryDiskSnapshot {
+    func scanIncremental(persistManifest: Bool = true) -> LibraryDiskSnapshot {
         let start = Date()
         let rootURL = paths.rootURL
         let manifestLoad = loadPreferredManifest()
@@ -59,17 +64,6 @@ nonisolated struct LibraryDiskScanner: Sendable {
             || artists.enumerationFailed
             || albums.enumerationFailed
 
-        let snapshot = LibraryDiskSnapshot(
-            trackMetas: tracks.values,
-            playlistSidecars: playlists.values,
-            artistSidecars: artists.values,
-            albumSidecars: albums.values,
-            hasEnumerationFailure: enumerationFailure,
-            previousTrackCount: previousManifest?.tracks.count ?? 0,
-            unreadableTrackFolderCount: tracks.stats.missingMeta,
-            newerSchemaTrackCount: tracks.stats.newerSchema
-        )
-
         let newManifest = LibraryManifest(
             schemaVersion: Self.manifestSchemaVersion,
             generatedAt: now,
@@ -78,16 +72,27 @@ nonisolated struct LibraryDiskScanner: Sendable {
             artists: artists.manifestEntries,
             albums: albums.manifestEntries
         )
-        // Never overwrite the cache with a listing that failed to read part of
-        // the library; the previous manifest still describes the real folders.
-        if !enumerationFailure {
-            writeManifest(newManifest, at: paths.libraryScanManifestURL)
-        }
-
         let elapsed = Date().timeIntervalSince(start)
         let totalRescanned = tracks.stats.rescanned + playlists.stats.rescanned + artists.stats.rescanned + albums.stats.rescanned
         let totalRemoved = tracks.stats.removed + playlists.stats.removed + artists.stats.removed + albums.stats.removed
         let totalMissingMeta = tracks.stats.missingMeta + playlists.stats.missingMeta + artists.stats.missingMeta + albums.stats.missingMeta
+        let failure: LibraryScanFailure? = if enumerationFailure {
+            .unavailable
+        } else if totalMissingMeta > 0 {
+            .unreadableRecords(totalMissingMeta)
+        } else {
+            nil
+        }
+        let snapshot = LibraryDiskSnapshot(
+            trackMetas: tracks.values,
+            playlistSidecars: playlists.values,
+            artistSidecars: artists.values,
+            albumSidecars: albums.values,
+            failure: failure,
+            newerSchemaTrackCount: tracks.stats.newerSchema,
+            manifest: newManifest
+        )
+        if persistManifest { saveAcceptedManifest(snapshot) }
 
         let isSlow = elapsed > 2.0
         let hasChangesOrIssues = totalRescanned > 0 || totalRemoved > 0 || totalMissingMeta > 0 || isSlow
@@ -104,11 +109,16 @@ nonisolated struct LibraryDiskScanner: Sendable {
         }
 
         Log.info(
-            "[LibraryIncrementalScan] complete tracks=\(tracks.stats.total) playlists=\(playlists.stats.total) artists=\(artists.stats.total) albums=\(albums.stats.total) elapsed=\(String(format: "%.2f", elapsed))s",
+            "[LibraryIncrementalScan] \(failure == nil ? "complete" : "incomplete") tracks=\(tracks.stats.total) playlists=\(playlists.stats.total) artists=\(artists.stats.total) albums=\(albums.stats.total) elapsed=\(String(format: "%.2f", elapsed))s",
             category: .library
         )
 
         return snapshot
+    }
+
+    func saveAcceptedManifest(_ snapshot: LibraryDiskSnapshot) {
+        guard snapshot.failure == nil, !Task.isCancelled else { return }
+        writeManifest(snapshot.manifest, at: paths.libraryScanManifestURL)
     }
 
     func scanTracksOnly() -> [ScannedTrackMeta] {
@@ -122,7 +132,6 @@ nonisolated struct LibraryDiskScanner: Sendable {
         rootURL: URL,
         now: Date
     ) -> ScanResult<ScannedTrackMeta, ManifestTrackEntry> {
-        let fileManager = FileManager()
         let scanner = MusicLibraryScanner(paths: paths)
         let folders = directDirectories(at: paths.tracksRootURL)
         var values: [ScannedTrackMeta] = []
@@ -141,21 +150,13 @@ nonisolated struct LibraryDiskScanner: Sendable {
         }
 
         for folderURL in folders.urls {
-            if let id = UUID(uuidString: folderURL.lastPathComponent), pendingPrograms.contains(id) { continue }
+            guard let id = UUID(uuidString: folderURL.lastPathComponent), !pendingPrograms.contains(id) else { continue }
             let folderRelativePath = "Tracks/\(folderURL.lastPathComponent)"
             let metaRelativePath = "\(folderRelativePath)/meta.json"
             seen.insert(folderRelativePath)
 
             guard let fingerprint = fingerprint(for: rootURL.appendingPathComponent(metaRelativePath)) else {
-                if fileManager.fileExists(atPath: folderURL.path) {
-                    missingMeta += 1
-                    if LogConfig.libraryScanDebugEnabled {
-                        Log.warning(
-                            "[LibraryIncrementalScan] skipped track missing meta: \(folderRelativePath)",
-                            category: .library
-                        )
-                    }
-                }
+                missingMeta += 1
                 continue
             }
 
@@ -186,6 +187,7 @@ nonisolated struct LibraryDiskScanner: Sendable {
                     "[LibraryIncrementalScan] skipped damaged track meta: \(metaRelativePath)",
                     category: .library
                 )
+                missingMeta += 1
                 continue
             }
 
@@ -210,6 +212,29 @@ nonisolated struct LibraryDiskScanner: Sendable {
     }
 
     // MARK: - Playlist Sidecars
+
+    func loadCollectionSidecars(artistIDs: [UUID], albumIDs: [UUID]) -> (
+        artists: [(sidecar: ArtistSidecar, folderURL: URL)],
+        albums: [(sidecar: AlbumSidecar, folderURL: URL)],
+        incomplete: Bool
+    ) {
+        let decoder = makeDecoder()
+        let artists = artistIDs.compactMap { id -> (ArtistSidecar, URL)? in
+            let folder = paths.artistFolderURL(for: id)
+            guard let data = try? Data(contentsOf: paths.artistMetaURL(for: id)),
+                  let sidecar = try? decoder.decode(ArtistSidecar.self, from: data),
+                  sidecar.id == id else { return nil }
+            return (sidecar, folder)
+        }
+        let albums = albumIDs.compactMap { id -> (AlbumSidecar, URL)? in
+            let folder = paths.albumFolderURL(for: id)
+            guard let data = try? Data(contentsOf: paths.albumMetaURL(for: id)),
+                  let sidecar = try? decoder.decode(AlbumSidecar.self, from: data),
+                  sidecar.id == id else { return nil }
+            return (sidecar, folder)
+        }
+        return (artists, albums, artists.count != artistIDs.count || albums.count != albumIDs.count)
+    }
 
     func loadPlaylistSidecars() -> [PlaylistSidecar] {
         scanPlaylists(using: loadManifestForActiveRoot(), rootURL: paths.rootURL, now: Date()).values
@@ -250,7 +275,7 @@ nonisolated struct LibraryDiskScanner: Sendable {
         listingFailed: Bool
     ) {
         let result = scanArtists(using: loadManifestForActiveRoot(), rootURL: paths.rootURL, now: Date())
-        return (result.values, result.enumerationFailed)
+        return (result.values, result.enumerationFailed || result.stats.missingMeta > 0)
     }
 
     private func scanArtists(
@@ -285,7 +310,7 @@ nonisolated struct LibraryDiskScanner: Sendable {
         listingFailed: Bool
     ) {
         let result = scanAlbums(using: loadManifestForActiveRoot(), rootURL: paths.rootURL, now: Date())
-        return (result.values, result.enumerationFailed)
+        return (result.values, result.enumerationFailed || result.stats.missingMeta > 0)
     }
 
     private func scanAlbums(
@@ -328,6 +353,7 @@ nonisolated struct LibraryDiskScanner: Sendable {
         var manifestEntries: [String: ManifestSidecarEntry<T>] = [:]
         var cached = 0
         var rescanned = 0
+        var missingMeta = 0
         var seen = Set<String>()
 
         for fileURL in files {
@@ -335,6 +361,7 @@ nonisolated struct LibraryDiskScanner: Sendable {
             seen.insert(relativePath)
 
             guard let fingerprint = fingerprint(for: fileURL) else {
+                missingMeta += 1
                 continue
             }
 
@@ -359,6 +386,7 @@ nonisolated struct LibraryDiskScanner: Sendable {
                 )
                 rescanned += 1
             } catch {
+                missingMeta += 1
                 Log.warning(
                     "[LibraryIncrementalScan] skipped damaged \(sectionName) sidecar: \(relativePath)",
                     category: .library
@@ -370,7 +398,7 @@ nonisolated struct LibraryDiskScanner: Sendable {
         return ScanResult(
             values: values,
             manifestEntries: manifestEntries,
-            stats: ScanStats(total: values.count, cached: cached, rescanned: rescanned, removed: removed, missingMeta: 0),
+            stats: ScanStats(total: values.count, cached: cached, rescanned: rescanned, removed: removed, missingMeta: missingMeta),
             enumerationFailed: enumerationFailed
         )
     }
@@ -408,10 +436,6 @@ nonisolated struct LibraryDiskScanner: Sendable {
     @discardableResult
     private func writeManifest(_ manifest: LibraryManifest, at url: URL) -> Bool {
         do {
-            try FileManager.default.createDirectory(
-                at: url.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -430,41 +454,32 @@ nonisolated struct LibraryDiskScanner: Sendable {
     // MARK: - File Helpers
 
     private func directDirectories(at url: URL) -> DirectoryListing {
-        do {
-            let contents = try FileManager.default.contentsOfDirectory(
-                at: url,
-                includingPropertiesForKeys: [.isDirectoryKey],
-                options: [.skipsHiddenFiles]
-            )
-            return DirectoryListing(
-                urls: contents
-                    .filter {
-                        ((try? $0.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true)
-                    }
-                    .sorted { $0.lastPathComponent < $1.lastPathComponent },
-                failed: false
-            )
-        } catch {
-            Log.error(
-                "[LibraryScan] failed to enumerate directory \(url.path): \(error.localizedDescription)",
-                category: .library
-            )
-            return DirectoryListing(urls: [], failed: true)
-        }
+        listEntries(at: url, key: .isDirectoryKey, matching: \.isDirectory)
     }
 
     private func directFiles(at url: URL) -> DirectoryListing {
+        listEntries(at: url, key: .isRegularFileKey, matching: \.isRegularFile)
+    }
+
+    private func listEntries(
+        at url: URL,
+        key: URLResourceKey,
+        matching property: KeyPath<URLResourceValues, Bool?>
+    ) -> DirectoryListing {
         do {
+            let keys: Set<URLResourceKey> = [key]
             let contents = try FileManager.default.contentsOfDirectory(
                 at: url,
-                includingPropertiesForKeys: [.isRegularFileKey],
+                includingPropertiesForKeys: [key],
                 options: [.skipsHiddenFiles]
             )
             return DirectoryListing(
-                urls: contents
-                    .filter {
-                        ((try? $0.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true)
+                urls: try contents.filter {
+                    guard let matches = try $0.resourceValues(forKeys: keys)[keyPath: property] else {
+                        throw CocoaError(.fileReadUnknown)
                     }
+                    return matches
+                }
                     .sorted { $0.lastPathComponent < $1.lastPathComponent },
                 failed: false
             )
@@ -561,7 +576,7 @@ nonisolated private struct FileFingerprint: Codable {
     }
 }
 
-nonisolated private struct LibraryManifest: Codable {
+nonisolated fileprivate struct LibraryManifest: Codable, Sendable {
     let schemaVersion: Int
     let generatedAt: Date
     let tracks: [String: ManifestTrackEntry]

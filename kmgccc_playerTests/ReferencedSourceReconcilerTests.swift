@@ -2192,6 +2192,19 @@ final class ReferencedSourceReconcilerTests: XCTestCase {
         }
 
         for url in [
+            paths.playlistURL(for: UUID()),
+            paths.artistFolderURL(for: UUID()).appendingPathComponent("artwork.png"),
+            paths.albumFolderURL(for: UUID()).appendingPathComponent("artwork.png"),
+            paths.trackFolderURL(for: UUID()).appendingPathComponent("artwork.jpg.sb-test"),
+            paths.trackFolderURL(for: UUID()).appendingPathComponent("lyrics.ttml"),
+        ] {
+            XCTAssertFalse(filter.shouldProcess(.init(path: url.path, requiresFullScan: false, isOwnEvent: true)))
+        }
+
+        let audio = paths.trackFolderURL(for: UUID()).appendingPathComponent("audio.flac")
+        XCTAssertTrue(filter.shouldProcess(.init(path: audio.path, requiresFullScan: false, isOwnEvent: true)))
+
+        for url in [
             paths.cacheRootURL.appendingPathComponent("cache.json"),
             paths.trackIndexStoreURL,
             paths.searchIndexStoreURL.appendingPathExtension("wal"),
@@ -2203,9 +2216,10 @@ final class ReferencedSourceReconcilerTests: XCTestCase {
             XCTAssertFalse(filter.shouldProcess(.init(path: url.path, requiresFullScan: false)))
         }
 
-        XCTAssertFalse(
-            filter.shouldProcess(.init(path: paths.trackMetaURL(for: UUID()).path, requiresFullScan: false))
-        )
+        let meta = paths.trackMetaURL(for: UUID()).path
+        XCTAssertTrue(filter.shouldProcess(.init(path: meta, requiresFullScan: false)))
+        XCTAssertFalse(filter.shouldProcess(.init(path: meta, requiresFullScan: false, isOwnEvent: true)))
+        XCTAssertFalse(filter.shouldProcess(.init(path: meta + ".sb-test", requiresFullScan: false)))
     }
 
     func testInitialReconcileAttemptsEverySourceWhenOneFails() async throws {

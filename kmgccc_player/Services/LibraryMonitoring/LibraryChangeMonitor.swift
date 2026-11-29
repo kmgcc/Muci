@@ -10,6 +10,7 @@ nonisolated enum ReferencedSourceScanState: Sendable, Equatable {
 nonisolated struct LibraryFileEvent: Sendable, Equatable {
     var path: String
     var requiresFullScan: Bool
+    var isOwnEvent = false
 }
 
 nonisolated struct ManagedLibraryFileEventFilter: Sendable {
@@ -34,21 +35,30 @@ nonisolated struct ManagedLibraryFileEventFilter: Sendable {
             return false
         }
 
+        // Collection writers publish their committed projection directly.
+        // Keep external edits and recovery events eligible for discovery.
+        if event.isOwnEvent,
+           firstComponent == "Playlists" || firstComponent == "Artists" || firstComponent == "Albums" {
+            return false
+        }
+
         let fileName = URL(fileURLWithPath: path).lastPathComponent.lowercased()
-        // `meta.json` is the app's own per-track sidecar. The app writes it
-        // during ordinary operation (e.g. playback-stats checkpoints on a
-        // track switch) and refreshes the in-memory model itself; letting
-        // those writes reach the monitor would reload the entire library
-        // (state → .loading, SearchIndex rebuild ~7s) on every track change,
-        // which visibly re-renders the Home page during playback.
-        // `Data.write(.atomic)` first writes a `.sb-<pid>-<random>` temp file
-        // in the same directory and renames it, so the temp name must be
-        // filtered as well or the rename event still trips the monitor.
-        let isMetaJSON = fileName == "meta.json" || fileName.hasPrefix("meta.json.sb-")
+        if event.isOwnEvent, firstComponent == "Tracks" {
+            let assetName = fileName.components(separatedBy: ".sb-").first ?? fileName
+            switch assetName {
+            case "meta.json", LibraryPaths.preferredTrackArtworkFileName, LibraryPaths.legacyTrackArtworkFileName,
+                 "lyrics.ttml", "lyrics.txt", "lyrics.lrc":
+                return false
+            default:
+                break
+            }
+        }
+        // An external replacement of meta.json may repair an incomplete
+        // snapshot. Wait for the final file of an atomic replacement.
         return !fileName.hasSuffix(".sqlite")
             && !fileName.hasSuffix(".sqlite-wal")
             && !fileName.hasSuffix(".sqlite-shm")
-            && !isMetaJSON
+            && !fileName.hasPrefix("meta.json.sb-")
     }
 }
 
@@ -85,12 +95,16 @@ nonisolated final class FSEventsLibraryFileEventSource: LibraryFileEventSource, 
                 for index in 0..<min(count, paths.count) {
                     let flag = flags[index]
                     let fullMask = FSEventStreamEventFlags(kFSEventStreamEventFlagMustScanSubDirs | kFSEventStreamEventFlagUserDropped | kFSEventStreamEventFlagKernelDropped | kFSEventStreamEventFlagEventIdsWrapped | kFSEventStreamEventFlagRootChanged)
-                    events.append(.init(path: paths[index], requiresFullScan: flag & fullMask != 0))
+                    events.append(.init(
+                        path: paths[index],
+                        requiresFullScan: flag & fullMask != 0,
+                        isOwnEvent: flag & FSEventStreamEventFlags(kFSEventStreamEventFlagOwnEvent) != 0
+                    ))
                 }
                 box.handler(events)
             }
             let created = withExtendedLifetime(box) {
-                FSEventStreamCreate(nil, callback, &context, paths as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.2, UInt32(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagWatchRoot | kFSEventStreamCreateFlagUseCFTypes))
+                FSEventStreamCreate(nil, callback, &context, paths as CFArray, FSEventStreamEventId(kFSEventStreamEventIdSinceNow), 0.2, UInt32(kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagWatchRoot | kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagMarkSelf))
             }
             guard let created else {
                 throw CocoaError(.fileReadUnknown)

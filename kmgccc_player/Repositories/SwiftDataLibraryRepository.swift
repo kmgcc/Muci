@@ -69,16 +69,27 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
     private let mutationCoordinator: LibraryMutationCoordinator?
     private var changeHandler: LibraryRepositoryChangeHandler?
 
-    private var membershipRevision: UInt64 = 0
+    private var snapshotRevision: UInt64 = 0
+    private var manifestWriteTask: Task<Void, Never>?
+    private(set) var lastScanFailure: LibraryScanFailure?
     /// Track records on disk that were written by a build with a newer sidecar
     /// schema. They are intact but invisible here; source reconciliation must
     /// stop instead of re-importing their files as new tracks.
     private(set) var newerSchemaTrackCount = 0
     private var allTracks: [Track] = [] {
-        didSet { membershipRevision &+= 1 }
+        didSet {
+            snapshotRevision &+= 1
+            if trackPositions.count != allTracks.count { rebuildTrackPositions() }
+        }
     }
+    private var trackPositions: [UUID: Int] = [:]
+    private var groupingInputs: [UUID: TrackGroupingInput] = [:]
+    private var tracksByArtist: [String: Set<UUID>] = [:]
+    private var artistNamesByTrackID: [UUID: [String]] = [:]
+    private var tracksByAlbumTitle: [String: Set<UUID>] = [:]
+    private var sectionKeysByAlbumTitle: [String: Set<String>] = [:]
     private var playlists: [Playlist] = [] {
-        didSet { membershipRevision &+= 1 }
+        didSet { snapshotRevision &+= 1 }
     }
     private var runtimeArtists: [ArtistSection] = []
     private var runtimeAlbums: [AlbumSection] = []
@@ -161,22 +172,34 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
 
     // MARK: - Boot/Reload
 
-    func reloadFromLibrary() async {
-        let previousTrackCount = allTracks.count
-        libraryService.ensureLibraryFolders()
+    @discardableResult
+    func reloadFromLibrary() async -> LibraryReloadResult {
+        await reloadFromLibrary(rebuildIndexes: false)
+    }
+
+    private func reloadFromLibrary(rebuildIndexes: Bool) async -> LibraryReloadResult {
         var snapshot: LibraryDiskSnapshot
         var trackMetas: [ScannedTrackMeta]
         var existingManagedAudioPaths: Set<String>
         repeat {
-            let revision = membershipRevision
+            let revision = snapshotRevision
             snapshot = await scanLibrary(paths)
+            guard !Task.isCancelled else { return .cancelled }
+            if let failure = snapshot.failure {
+                guard revision == snapshotRevision else { continue }
+                lastScanFailure = failure
+                Log.error("[LibraryReload] retained previous snapshot: \(failure)", category: .library)
+                return .incomplete(failure)
+            }
             trackMetas = uniqueTrackMetas(snapshot.trackMetas)
             existingManagedAudioPaths = await Self.existingManagedAudioPaths(metas: trackMetas, paths: paths)
-            // Imports, deletions and playlist edits can finish while the disk
+            guard !Task.isCancelled else { return .cancelled }
+            // Imports, deletions and edits can finish while the disk
             // scan is suspended. Rescan before publishing so an older snapshot
             // cannot drop a committed song or resurrect a removed membership.
-            if membershipRevision == revision { break }
+            if snapshotRevision == revision { break }
         } while true
+        lastScanFailure = nil
         playlistItemAddedAtMap.removeAll()
         newerSchemaTrackCount = snapshot.newerSchemaTrackCount
         if newerSchemaTrackCount > 0 {
@@ -222,30 +245,33 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
         allTracks = tracks.sorted { ($0.importedAt ?? $0.addedAt) > ($1.importedAt ?? $1.addedAt) }
         playlists = loadedPlaylists.sorted { $0.createdAt < $1.createdAt }
         rebuildRuntimeDerivedState()
-        rebuildTrackIndexCache()
-        await scheduleSearchIndexRebuild(reason: "repositoryReload")
+        rebuildTrackIndexCache(force: rebuildIndexes)
+        let previousWrite = manifestWriteTask
+        let acceptedSnapshot = snapshot
+        let acceptedPaths = paths
+        let manifestWrite = Task.detached(priority: .utility) {
+            await previousWrite?.value
+            LibraryDiskScanner(paths: acceptedPaths).saveAcceptedManifest(acceptedSnapshot)
+        }
+        manifestWriteTask = manifestWrite
+        await scheduleSearchIndexRebuild(reason: "repositoryReload", force: rebuildIndexes)
 
-        // A scan that could not read part of the library, or that lost every
-        // track a previous scan could see, is not evidence that the metadata
-        // entries are orphans. Syncing it would delete artist/album folders
-        // that still hold user-edited content.
-        let lostEveryTrack = tracks.isEmpty
-            && (previousTrackCount > 0
-                || snapshot.previousTrackCount > 0
-                || snapshot.unreadableTrackFolderCount > 0)
-        if snapshot.hasEnumerationFailure || lostEveryTrack {
-            Log.error(
-                "[LibraryReload] untrusted scan enumerationFailure=\(snapshot.hasEnumerationFailure) scanTracks=\(tracks.count) previousTracks=\(previousTrackCount) manifestTracks=\(snapshot.previousTrackCount) unreadableTrackFolders=\(snapshot.unreadableTrackFolderCount); skipping metadata sync and maintenance",
-                category: .library
-            )
-        } else {
-            await applyMetadataSync(
-                artistSidecars: snapshot.artistSidecars,
-                albumSidecars: snapshot.albumSidecars,
-                reason: "repositoryReload"
-            )
+        await applyMetadataSync(
+            artistSidecars: snapshot.artistSidecars,
+            albumSidecars: snapshot.albumSidecars,
+            reason: "repositoryReload"
+        )
+        // Unsupported records are intact, but their collection membership is
+        // unknown to this build. Keep their sidecars out of orphan cleanup.
+        if snapshot.newerSchemaTrackCount == 0 {
             await performLibraryMaintenanceAfterReload(reason: "repositoryReload")
         }
+        await manifestWrite.value
+        return .loaded
+    }
+
+    func waitForPendingManifestWrite() async {
+        await manifestWriteTask?.value
     }
 
     // MARK: - Track Operations
@@ -255,7 +281,8 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
         locator: TrackMediaLocator,
         availability: TrackAvailability
     ) {
-        guard let track = allTracks.first(where: { $0.id == trackID }) else { return }
+        guard let position = trackPositions[trackID] else { return }
+        let track = allTracks[position]
         guard libraryService.writeMetaOnly(
             for: track,
             reason: "bookmarkRefresh",
@@ -267,8 +294,10 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
         }
         track.mediaLocator = locator
         track.availability = availability
-        rebuildTrackIndexCache()
-        changeHandler?(.trackUpdated(trackID))
+        snapshotRevision &+= 1
+        upsertTrackIndexEntries(for: [track])
+        scheduleSearchIndexUpsert(for: [track], reason: "bookmarkRefresh")
+        changeHandler?(.persistedTracksUpdated([trackID], collectionsChanged: false, titlesChanged: false))
     }
 
     func fetchTracks(in playlist: Playlist?) async -> [Track] {
@@ -277,9 +306,7 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
     }
 
     func fetchTracks(ids: [UUID]) async -> [Track] {
-        let idSet = Set(ids)
-        guard !idSet.isEmpty else { return [] }
-        return allTracks.filter { idSet.contains($0.id) }
+        tracksInLibraryOrder(Set(ids))
     }
 
     func persistedTrackIndexIDs() throws -> Set<UUID> {
@@ -486,14 +513,27 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
             return []
         }
 
-        allTracks = allTracks.map { refreshedByID[$0.id] ?? $0 }
-        for playlist in playlists {
+        var updatedTracks = allTracks
+        for (id, track) in refreshedByID {
+            if let position = trackPositions[id] { updatedTracks[position] = track }
+        }
+        allTracks = updatedTracks
+        for playlist in playlists where playlist.tracks.contains(where: { refreshedByID[$0.id] != nil }) {
             playlist.tracks = playlist.tracks.map { refreshedByID[$0.id] ?? $0 }
         }
-        rebuildRuntimeDerivedState()
-        rebuildTrackIndexCache()
-        await scheduleSearchIndexRebuild(reason: "refreshTracks")
-        await refreshArtistAndAlbumEntries(reason: "refreshTracks")
+        let visibleTracks = tracksInLibraryOrder(Set(refreshedByID.keys))
+        let projection = updateRuntimeDerivedState(for: visibleTracks)
+        let indexIDs = Set(visibleTracks.map(\.id)).union(projection.regroupedIDs)
+        upsertTrackIndexEntries(for: tracksInLibraryOrder(indexIDs))
+        scheduleSearchIndexUpsert(for: visibleTracks, reason: "refreshTracks")
+        await refreshCollectionMetadata(projection.metadataScope, reason: "refreshTracks")
+        if !indexIDs.isEmpty {
+            changeHandler?(.persistedTracksUpdated(
+                indexIDs.sorted { $0.uuidString < $1.uuidString },
+                collectionsChanged: !projection.metadataScope.isEmpty,
+                titlesChanged: projection.titlesChanged
+            ))
+        }
 
         let refreshedIDs = refreshedTracks.map(\.id.uuidString)
         Log.info(
@@ -703,7 +743,7 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
         guard !mutations.isEmpty else { return }
         let accepted = Dictionary(uniqueKeysWithValues: mutations.map { ($0.trackID, $0) })
         var changed: [Track] = []
-        for track in allTracks {
+        for track in tracksInLibraryOrder(Set(accepted.keys)) {
             guard let mutation = accepted[track.id] else { continue }
             track.mediaLocator = .referenced(mutation.locator)
             track.fileBookmarkData = mutation.locator.fileBookmarkData
@@ -712,10 +752,17 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
             changed.append(track)
         }
         guard !changed.isEmpty else { return }
-        upsertTrackIndexEntries(for: changed)
+        snapshotRevision &+= 1
+        let projection = updateRuntimeDerivedState(for: changed)
+        let changedIDs = Set(changed.map(\.id)).union(projection.regroupedIDs)
+        upsertTrackIndexEntries(for: tracksInLibraryOrder(changedIDs))
         scheduleSearchIndexUpsert(for: changed, reason: "referencedSourceReconcile")
-        rebuildRuntimeDerivedState()
-        changeHandler?(.tracksUpdated(changed.map(\.id)))
+        await refreshCollectionMetadata(projection.metadataScope, reason: "referencedSourceReconcile")
+        changeHandler?(.persistedTracksUpdated(
+            changedIDs.sorted { $0.uuidString < $1.uuidString },
+            collectionsChanged: !projection.metadataScope.isEmpty,
+            titlesChanged: projection.titlesChanged
+        ))
     }
 
     func trackExists(title: String, artist: String) async -> Bool {
@@ -762,6 +809,7 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
         )
         playlist.name = name
         playlist.userDescription = description
+        snapshotRevision &+= 1
     }
 
     func deletePlaylist(_ playlist: Playlist) async throws {
@@ -787,6 +835,7 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
         )
         playlist.tracks = proposedTracks
         playlistItemAddedAtMap[playlist.id] = dates
+        snapshotRevision &+= 1
     }
 
     func removeTracks(_ tracks: [Track], from playlist: Playlist) async throws {
@@ -806,6 +855,7 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
         )
         playlist.tracks = proposedTracks
         playlistItemAddedAtMap[playlist.id] = dates
+        snapshotRevision &+= 1
     }
 
     func replacePlaylistTracks(
@@ -825,6 +875,7 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
         )
         playlist.tracks = tracks
         playlistItemAddedAtMap[playlist.id] = dates
+        snapshotRevision &+= 1
     }
 
     // MARK: - Statistics & Runtime Sections
@@ -1158,22 +1209,9 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
         return newTracks
     }
 
-    func clearIndexCacheAndRebuild() async {
-        clearTrackIndexCache()
-        for url in TrackIndexStorePaths.relatedStoreFiles(in: paths) where fileManager.fileExists(atPath: url.path)
-        {
-            try? fileManager.removeItem(at: url)
-        }
-        await searchIndex.removeStoreFiles()
-        allTracks.removeAll()
-        playlists.removeAll()
-        runtimeArtists.removeAll()
-        runtimeAlbums.removeAll()
-        dedupCountByKey.removeAll()
-        playlistItemAddedAtMap.removeAll()
-        artistEntries.removeAll()
-        albumEntries.removeAll()
-        await reloadFromLibrary()
+    @discardableResult
+    func clearIndexCacheAndRebuild() async -> LibraryReloadResult {
+        await reloadFromLibrary(rebuildIndexes: true)
     }
 
     func save() async {
@@ -1182,17 +1220,39 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
 
     // MARK: - Private Helpers
 
-    func refreshArtistAndAlbumEntries(reason: String) async {
+    private struct CollectionMetadataScope {
+        var artistKeys = Set<String>()
+        var albumTitleKeys = Set<String>()
+
+        var isEmpty: Bool { artistKeys.isEmpty && albumTitleKeys.isEmpty }
+
+        func containsAlbum(key: String) -> Bool {
+            albumTitleKeys.contains(LibraryNormalization.albumTitleKey(forGroupKey: key))
+        }
+
+        func containsAlbum(_ entry: AlbumEntry) -> Bool {
+            containsAlbum(key: entry.canonicalKey)
+        }
+    }
+
+    private func refreshCollectionMetadata(_ scope: CollectionMetadataScope, reason: String) async {
+        guard !scope.isEmpty else { return }
+        let revision = snapshotRevision
+        let artistIDs = artistEntries.filter { scope.artistKeys.contains($0.canonicalName) }.map(\.id)
+        let albumIDs = albumEntries.filter(scope.containsAlbum).map(\.id)
         let capturedPaths = paths
-        let (artistScan, albumScan) = await Task.detached { @Sendable in
-            let scanner = LibraryDiskScanner(paths: capturedPaths)
-            return (scanner.loadArtistSidecars(), scanner.loadAlbumSidecars())
+        let sidecars = await Task.detached { @Sendable in
+            LibraryDiskScanner(paths: capturedPaths).loadCollectionSidecars(artistIDs: artistIDs, albumIDs: albumIDs)
         }.value
+        // A concurrently published full snapshot has already reconciled its
+        // collections. Never apply the older sidecars over that snapshot.
+        guard revision == snapshotRevision, !Task.isCancelled else { return }
         await applyMetadataSync(
-            artistSidecars: artistScan.sidecars,
-            albumSidecars: albumScan.sidecars,
-            listingFailed: artistScan.listingFailed || albumScan.listingFailed,
-            reason: reason
+            artistSidecars: sidecars.artists,
+            albumSidecars: sidecars.albums,
+            listingFailed: sidecars.incomplete,
+            reason: reason,
+            scope: scope
         )
     }
 
@@ -1200,7 +1260,8 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
         artistSidecars: [(sidecar: ArtistSidecar, folderURL: URL)],
         albumSidecars: [(sidecar: AlbumSidecar, folderURL: URL)],
         listingFailed: Bool = false,
-        reason: String
+        reason: String,
+        scope: CollectionMetadataScope? = nil
     ) async {
         guard !listingFailed else {
             // An unreadable Artists/Albums root looks exactly like "no entry
@@ -1212,18 +1273,45 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
             )
             return
         }
+        let scopedArtists: [ArtistSection]
+        let scopedAlbums: [AlbumSection]
+        let scopedTracks: [Track]
+        if let scope {
+            scopedArtists = runtimeArtists.filter { scope.artistKeys.contains($0.key) }
+            scopedAlbums = runtimeAlbums.filter { scope.containsAlbum(key: $0.key) }
+            var ids = Set<UUID>()
+            for artist in scope.artistKeys { ids.formUnion(tracksByArtist[artist] ?? []) }
+            for title in scope.albumTitleKeys { ids.formUnion(tracksByAlbumTitle[title] ?? []) }
+            scopedTracks = tracksInLibraryOrder(ids)
+        } else {
+            scopedArtists = runtimeArtists
+            scopedAlbums = runtimeAlbums
+            scopedTracks = allTracks
+        }
+        func publish(_ artists: [ArtistEntry], _ albums: [AlbumEntry]) {
+            if let scope {
+                artistEntries.removeAll { scope.artistKeys.contains($0.canonicalName) }
+                artistEntries.append(contentsOf: artists)
+                artistEntries.sort { $0.displayName.localizedCaseInsensitiveCompare($1.displayName) == .orderedAscending }
+                albumEntries.removeAll(where: scope.containsAlbum)
+                albumEntries.append(contentsOf: albums)
+                albumEntries.sort { $0.displayTitle.localizedCaseInsensitiveCompare($1.displayTitle) == .orderedAscending }
+            } else {
+                artistEntries = artists
+                albumEntries = albums
+            }
+        }
         do {
             guard let mutationCoordinator else {
                 let (artists, albums) = try metadataSync.sync(
-                    derivedArtists: runtimeArtists,
-                    derivedAlbums: runtimeAlbums,
-                    allTracks: allTracks,
+                    derivedArtists: scopedArtists,
+                    derivedAlbums: scopedAlbums,
+                    allTracks: scopedTracks,
                     artistSidecars: artistSidecars,
                     albumSidecars: albumSidecars,
                     libraryService: libraryService
                 )
-                artistEntries = artists
-                albumEntries = albums
+                publish(artists, albums)
                 return
             }
             // Plan first: an unchanged projection must not open a maintenance
@@ -1232,16 +1320,15 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
             // every reload froze the whole library whenever one such
             // transaction failed.
             let plan = try metadataSync.plan(
-                derivedArtists: runtimeArtists,
-                derivedAlbums: runtimeAlbums,
-                allTracks: allTracks,
+                derivedArtists: scopedArtists,
+                derivedAlbums: scopedAlbums,
+                allTracks: scopedTracks,
                 artistSidecars: artistSidecars,
                 albumSidecars: albumSidecars,
                 libraryService: libraryService
             )
             if plan.writeTargets.isEmpty {
-                artistEntries = plan.artists
-                albumEntries = plan.albums
+                publish(plan.artists, plan.albums)
                 return
             }
             let targetIDs = plan.writeTargets.map(\.uuidString).sorted()
@@ -1250,15 +1337,14 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
                 targetIDs: targetIDs
             ) { [self] in
                 let (artists, albums) = try metadataSync.sync(
-                    derivedArtists: runtimeArtists,
-                    derivedAlbums: runtimeAlbums,
-                    allTracks: allTracks,
+                    derivedArtists: scopedArtists,
+                    derivedAlbums: scopedAlbums,
+                    allTracks: scopedTracks,
                     artistSidecars: artistSidecars,
                     albumSidecars: albumSidecars,
                     libraryService: libraryService
                 )
-                artistEntries = artists
-                albumEntries = albums
+                publish(artists, albums)
             }
         } catch {
             // Keep the last coherent in-memory metadata projection. A failed
@@ -1463,45 +1549,224 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
         return track
     }
 
+    private struct TrackGroupingInput: Equatable {
+        let title: String
+        let duration: Double
+        let artist: String
+        let credits: [TrackCredit]
+        let album: String
+        let albumArtist: String?
+        let assignedAlbumKey: String?
+        let programAlbumKey: String?
+        let programArtist: String?
+        let releaseID: String?
+        let releaseYear: Int?
+        let isCompilation: Bool?
+
+        init(_ track: Track) {
+            title = track.title
+            duration = track.duration.isFinite ? track.duration : 0
+            artist = track.artist
+            credits = track.artistCredits
+            album = track.album
+            albumArtist = track.albumArtist
+            assignedAlbumKey = track.userMetadataOverride?.albumGroupKey
+            let programAlbum = track.audioProgramAlbum
+            programAlbumKey = programAlbum?.key
+            programArtist = programAlbum?.artist
+            releaseID = track.musicBrainzReleaseID
+            releaseYear = track.embeddedReleaseYear
+            isCompilation = track.embeddedCompilation
+        }
+
+        var dedupKey: String {
+            LibraryNormalization.normalizedDedupKey(title: title, artist: artist)
+        }
+
+        var albumTitleKey: String {
+            LibraryNormalization.normalizedAlbumKey(album: album)
+        }
+
+        func changesAlbumGrouping(from previous: Self) -> Bool {
+            artist != previous.artist || credits != previous.credits
+                || album != previous.album || albumArtist != previous.albumArtist
+                || assignedAlbumKey != previous.assignedAlbumKey
+                || programAlbumKey != previous.programAlbumKey || programArtist != previous.programArtist
+                || releaseID != previous.releaseID || releaseYear != previous.releaseYear
+                || isCompilation != previous.isCompilation
+        }
+    }
+
+    private func rebuildTrackPositions() {
+        trackPositions.removeAll(keepingCapacity: true)
+        for (position, track) in allTracks.enumerated() where trackPositions[track.id] == nil {
+            trackPositions[track.id] = position
+        }
+    }
+
+    private func tracksInLibraryOrder(_ ids: Set<UUID>) -> [Track] {
+        ids.compactMap { trackPositions[$0] }.sorted().map { allTracks[$0] }
+    }
+
     private func rebuildRuntimeDerivedState() {
-        var dedup: [String: Int] = [:]
-        var artistBucket: [String: (name: String, count: Int)] = [:]
-
+        rebuildTrackPositions()
+        groupingInputs.removeAll(keepingCapacity: true)
+        tracksByArtist.removeAll(keepingCapacity: true)
+        artistNamesByTrackID.removeAll(keepingCapacity: true)
+        tracksByAlbumTitle.removeAll(keepingCapacity: true)
+        sectionKeysByAlbumTitle.removeAll(keepingCapacity: true)
+        dedupCountByKey.removeAll(keepingCapacity: true)
+        var artistNames: [String: String] = [:]
         for track in allTracks {
-            let dedupKey = LibraryNormalization.normalizedDedupKey(
-                title: track.title,
-                artist: track.artist
-            )
-            dedup[dedupKey, default: 0] += 1
-
-            for component in LibraryNormalization.artistComponents(for: track) {
-                var artistValue = artistBucket[component.canonicalName] ?? (component.displayName, 0)
-                artistValue.count += 1
-                if artistValue.name == LibraryNormalization.unknownArtist {
-                    artistValue.name = component.displayName
+            let input = TrackGroupingInput(track)
+            groupingInputs[track.id] = input
+            dedupCountByKey[input.dedupKey, default: 0] += 1
+            tracksByAlbumTitle[input.albumTitleKey, default: []].insert(track.id)
+            let components = LibraryNormalization.artistComponents(for: track)
+            artistNamesByTrackID[track.id] = components.map(\.canonicalName)
+            for component in components {
+                let key = component.canonicalName
+                tracksByArtist[key, default: []].insert(track.id)
+                if artistNames[key] == nil || artistNames[key] == LibraryNormalization.unknownArtist {
+                    artistNames[key] = component.displayName
                 }
-                artistBucket[component.canonicalName] = artistValue
             }
         }
 
-        dedupCountByKey = dedup
-        runtimeArtists = artistBucket
-            .map { ArtistSection(key: $0.key, name: $0.value.name, trackCount: $0.value.count) }
+        runtimeArtists = artistNames.map { key, name in
+            ArtistSection(key: key, name: name, trackCount: tracksByArtist[key]?.count ?? 0)
+        }
             .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-
-        let albumGrouping = LibraryNormalization.buildAlbumGrouping(tracks: allTracks)
-        var albumKeyPool: [String: String] = [:]
+        // Reuse the normalizer's exact assignment, including explicit
+        // grouping and representative metadata for same-title albums.
+        let grouping = LibraryNormalization.buildAlbumGrouping(tracks: allTracks)
+        runtimeAlbums = grouping.sections
         for track in allTracks {
-            let key = albumGrouping.albumKeyByTrackID[track.id]
+            track.albumGroupKey = grouping.albumKeyByTrackID[track.id]
                 ?? LibraryNormalization.normalizedAlbumKey(album: track.album)
-            if let existing = albumKeyPool[key] {
-                track.albumGroupKey = existing
-            } else {
-                albumKeyPool[key] = key
-                track.albumGroupKey = key
+        }
+        for section in runtimeAlbums {
+            let title = LibraryNormalization.albumTitleKey(forGroupKey: section.key)
+            sectionKeysByAlbumTitle[title, default: []].insert(section.key)
+        }
+    }
+
+    private func artistSection(_ name: String) -> ArtistSection? {
+        guard let ids = tracksByArtist[name], !ids.isEmpty else { return nil }
+        let tracks = tracksInLibraryOrder(ids)
+        let displayName = tracks.lazy.compactMap { track in
+            LibraryNormalization.artistComponents(for: track)
+                .first(where: { $0.canonicalName == name })?.displayName
+        }.first { $0 != LibraryNormalization.unknownArtist } ?? LibraryNormalization.unknownArtist
+        return ArtistSection(key: name, name: displayName, trackCount: tracks.count)
+    }
+
+    /// One edit can affect every member of a same-title album bucket (for
+    /// example when two releases become distinguishable). Other buckets and
+    /// artwork-only or lyric-only edits reuse their committed projection.
+    private struct TrackProjectionUpdate {
+        var regroupedIDs = Set<UUID>()
+        var metadataScope = CollectionMetadataScope()
+        var titlesChanged = false
+    }
+
+    private func updateRuntimeDerivedState(for tracks: [Track]) -> TrackProjectionUpdate {
+        var metadataScope = CollectionMetadataScope()
+        var titlesChanged = false
+        var affectedArtists = Set<String>()
+        var affectedAlbumTitles = Set<String>()
+        for track in tracks {
+            let current = TrackGroupingInput(track)
+            guard let previous = groupingInputs[track.id] else {
+                rebuildRuntimeDerivedState()
+                return TrackProjectionUpdate(
+                    regroupedIDs: Set(allTracks.map(\.id)),
+                    metadataScope: CollectionMetadataScope(
+                        artistKeys: Set(tracksByArtist.keys),
+                        albumTitleKeys: Set(tracksByAlbumTitle.keys)
+                    ),
+                    titlesChanged: true
+                )
+            }
+            guard current != previous else { continue }
+            groupingInputs[track.id] = current
+            titlesChanged = titlesChanged || current.title != previous.title
+
+            if current.dedupKey != previous.dedupKey {
+                let count = (dedupCountByKey[previous.dedupKey] ?? 1) - 1
+                dedupCountByKey[previous.dedupKey] = count > 0 ? count : nil
+                dedupCountByKey[current.dedupKey, default: 0] += 1
+            }
+
+            if current.artist != previous.artist || current.credits != previous.credits {
+                let oldNames = artistNamesByTrackID[track.id] ?? []
+                for name in oldNames {
+                    tracksByArtist[name]?.remove(track.id)
+                    if tracksByArtist[name]?.isEmpty == true { tracksByArtist[name] = nil }
+                }
+                let newNames = LibraryNormalization.artistCanonicalNames(for: track)
+                artistNamesByTrackID[track.id] = newNames
+                for name in newNames {
+                    tracksByArtist[name, default: []].insert(track.id)
+                }
+                affectedArtists.formUnion(oldNames)
+                affectedArtists.formUnion(newNames)
+            }
+
+            if current.duration != previous.duration {
+                metadataScope.artistKeys.formUnion(artistNamesByTrackID[track.id] ?? [])
+                metadataScope.albumTitleKeys.insert(current.albumTitleKey)
+            }
+
+            if current.changesAlbumGrouping(from: previous) {
+                if current.albumTitleKey != previous.albumTitleKey {
+                    tracksByAlbumTitle[previous.albumTitleKey]?.remove(track.id)
+                    if tracksByAlbumTitle[previous.albumTitleKey]?.isEmpty == true {
+                        tracksByAlbumTitle[previous.albumTitleKey] = nil
+                    }
+                    tracksByAlbumTitle[current.albumTitleKey, default: []].insert(track.id)
+                }
+                affectedAlbumTitles.insert(previous.albumTitleKey)
+                affectedAlbumTitles.insert(current.albumTitleKey)
             }
         }
-        runtimeAlbums = albumGrouping.sections
+
+        if !affectedArtists.isEmpty {
+            runtimeArtists.removeAll { affectedArtists.contains($0.key) }
+            runtimeArtists.append(contentsOf: affectedArtists.compactMap(artistSection))
+            runtimeArtists.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        }
+
+        metadataScope.artistKeys.formUnion(affectedArtists)
+        metadataScope.albumTitleKeys.formUnion(affectedAlbumTitles)
+
+        var retiredAlbumKeys = Set<String>()
+        var updatedSections: [AlbumSection] = []
+        var regroupedIDs = Set<UUID>()
+        for title in affectedAlbumTitles {
+            retiredAlbumKeys.formUnion(sectionKeysByAlbumTitle.removeValue(forKey: title) ?? [])
+            let members = tracksInLibraryOrder(tracksByAlbumTitle[title] ?? [])
+            guard !members.isEmpty else { continue }
+            let grouping = LibraryNormalization.buildAlbumGrouping(tracks: members)
+            sectionKeysByAlbumTitle[title] = Set(grouping.sections.map(\.key))
+            updatedSections.append(contentsOf: grouping.sections)
+            for track in members {
+                metadataScope.artistKeys.formUnion(artistNamesByTrackID[track.id] ?? [])
+                let key = grouping.albumKeyByTrackID[track.id] ?? title
+                if track.albumGroupKey != key {
+                    track.albumGroupKey = key
+                    regroupedIDs.insert(track.id)
+                }
+            }
+        }
+        if !affectedAlbumTitles.isEmpty {
+            runtimeAlbums.removeAll { retiredAlbumKeys.contains($0.key) }
+            runtimeAlbums.append(contentsOf: updatedSections)
+            runtimeAlbums.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+        }
+        return TrackProjectionUpdate(
+            regroupedIDs: regroupedIDs, metadataScope: metadataScope, titlesChanged: titlesChanged
+        )
     }
 
     private func performLibraryMaintenanceAfterReload(reason: String) async {
@@ -2232,13 +2497,17 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
         }
     }
 
-    private func scheduleSearchIndexRebuild(reason: String) async {
+    private func scheduleSearchIndexRebuild(reason: String, force: Bool = false) async {
         let sources = makeSearchDocumentSources(for: allTracks)
         // Register the sync on the index actor before returning to any
         // caller that can immediately rebuild a search page. `search()` waits
         // for the actor's pending task; spawning a separate Task here left a
         // race where the query could observe the old/empty index first.
-        await searchIndex.scheduleSync(from: sources, reason: reason)
+        if force {
+            await searchIndex.scheduleFullRebuild(from: sources, reason: reason)
+        } else {
+            await searchIndex.scheduleSync(from: sources, reason: reason)
+        }
     }
 
     private func scheduleSearchIndexUpsert(for tracks: [Track], reason: String) {
@@ -2392,18 +2661,18 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
 
         if !persistedResults.isEmpty {
             applyPersistenceReferences(persistedResults, to: uniqueTracks)
-            rebuildRuntimeDerivedState()
-            let persistedTracks = allTracks.filter { persistedTrackIDSet.contains($0.id) }
-            upsertTrackIndexEntries(for: persistedTracks)
+            snapshotRevision &+= 1
+            let persistedTracks = tracksInLibraryOrder(persistedTrackIDSet)
+            let projection = updateRuntimeDerivedState(for: persistedTracks)
+            let changedIDs = persistedTrackIDSet.union(projection.regroupedIDs)
+            upsertTrackIndexEntries(for: tracksInLibraryOrder(changedIDs))
             scheduleSearchIndexUpsert(for: persistedTracks, reason: reason)
-        }
-
-        if !persistedTrackIDs.isEmpty {
-            if persistedTrackIDs.count == 1, let trackID = persistedTrackIDs.first {
-                changeHandler?(.trackUpdated(trackID))
-            } else {
-                changeHandler?(.tracksUpdated(persistedTrackIDs))
-            }
+            await refreshCollectionMetadata(projection.metadataScope, reason: reason)
+            changeHandler?(.persistedTracksUpdated(
+                changedIDs.sorted { $0.uuidString < $1.uuidString },
+                collectionsChanged: !projection.metadataScope.isEmpty,
+                titlesChanged: projection.titlesChanged
+            ))
         }
 
         Log.info(
@@ -2512,20 +2781,7 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
         )
     }
 
-    private func clearTrackIndexCache() {
-        guard let indexContext else { return }
-        do {
-            let entries = try indexContext.fetch(FetchDescriptor<TrackIndexEntry>())
-            for entry in entries {
-                indexContext.delete(entry)
-            }
-            try indexContext.save()
-        } catch {
-            Log.warning("清空索引缓存失败: \(error)", category: .library)
-        }
-    }
-
-    private func rebuildTrackIndexCache() {
+    private func rebuildTrackIndexCache(force: Bool = false) {
         guard let indexContext else { return }
 
         do {
@@ -2538,16 +2794,18 @@ final class SwiftDataLibraryRepository: LibraryRepositoryProtocol {
             }
 
             var toInsert: [TrackIndexEntry] = []
+            var replaced: [TrackIndexEntry] = []
             toInsert.reserveCapacity(allTracks.count)
             for track in allTracks {
                 let desired = makeTrackIndexEntry(for: track)
                 if let existing = unmatchedExisting[desired.id] {
                     unmatchedExisting.removeValue(forKey: desired.id)
-                    if trackIndexEntry(existing, isUpToDateWith: desired) { continue }
+                    if !force, trackIndexEntry(existing, isUpToDateWith: desired) { continue }
+                    replaced.append(existing)
                 }
                 toInsert.append(desired)
             }
-            let toDelete = Array(unmatchedExisting.values)
+            let toDelete = replaced + Array(unmatchedExisting.values)
 
             guard !toInsert.isEmpty || !toDelete.isEmpty else { return }
             for entry in toDelete {

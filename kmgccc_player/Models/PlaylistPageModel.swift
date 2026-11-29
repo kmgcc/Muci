@@ -106,8 +106,8 @@ struct PlaylistPageModel {
     let displayedTrackCount: Int
     let filteredTrackCount: Int
     let displayedTotalDuration: Double
-    let rows: [PlaylistPageRowModel]
-    let queueTracks: [Track]
+    var rows: [PlaylistPageRowModel]
+    var queueTracks: [Track]
     let queueIndexMap: [UUID: Int]
     var header: PlaylistPageHeaderModel?
 

@@ -33,6 +33,7 @@ enum SidebarNoticeStyle: Sendable {
 nonisolated enum SidebarNoticeTag: String, Sendable {
     case libraryMutation
     case librarySchemaMismatch
+    case libraryScan
     case audioPrograms
     case audioProgramRecovery
     case albumOrdering
