@@ -27,9 +27,10 @@ final class StubLibraryRepository: LibraryRepositoryProtocol {
         changeHandler = handler
     }
 
-    func reloadFromLibrary() async {
-        // No-op for stub
-    }
+    @discardableResult
+    func reloadFromLibrary() async -> LibraryReloadResult { .loaded }
+
+    var lastScanFailure: LibraryScanFailure? { nil }
 
     var newerSchemaTrackCount: Int { 0 }
 
@@ -320,9 +321,8 @@ final class StubLibraryRepository: LibraryRepositoryProtocol {
         })
     }
 
-    func clearIndexCacheAndRebuild() async {
-        // No-op for stub
-    }
+    @discardableResult
+    func clearIndexCacheAndRebuild() async -> LibraryReloadResult { .loaded }
 
     func save() async {
         // No-op for stub

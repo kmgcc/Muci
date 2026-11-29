@@ -11,6 +11,7 @@ import Foundation
 enum LibraryRepositoryChange: Sendable {
     case trackUpdated(UUID)
     case tracksUpdated([UUID])
+    case persistedTracksUpdated([UUID], collectionsChanged: Bool, titlesChanged: Bool)
     case tracksDeleted([UUID])
 }
 
@@ -21,6 +22,20 @@ struct LibraryTrackPersistenceResult: Sendable {
     let failedTrackIDs: [UUID]
 }
 
+nonisolated enum LibraryReloadResult: Equatable, Sendable {
+    case loaded
+    case incomplete(LibraryScanFailure)
+    case cancelled
+
+    func requireLoaded() throws {
+        switch self {
+        case .loaded: break
+        case .incomplete(let failure): throw failure
+        case .cancelled: throw CancellationError()
+        }
+    }
+}
+
 /// Protocol for library data access (tracks and playlists).
 /// Implemented by SwiftDataLibraryRepository for persistence.
 @MainActor
@@ -28,7 +43,9 @@ protocol LibraryRepositoryProtocol: AnyObject {
     func setChangeHandler(_ handler: LibraryRepositoryChangeHandler?)
 
     /// Reload repository state from authoritative Music Library on disk.
-    func reloadFromLibrary() async
+    @discardableResult func reloadFromLibrary() async -> LibraryReloadResult
+
+    var lastScanFailure: LibraryScanFailure? { get }
 
     /// Track records present on disk but written by a build that uses a newer
     /// sidecar schema. While this is non-zero, source reconciliation must not
@@ -96,9 +113,6 @@ protocol LibraryRepositoryProtocol: AnyObject {
 
     /// Reload just the specified tracks from the on-disk library sidecars into repository caches.
     func refreshTracks(ids: [UUID]) async -> [Track]
-
-    /// Reconcile collection metadata with the current in-memory track grouping.
-    func refreshArtistAndAlbumEntries(reason: String) async
 
     /// Resolve an existing referenced track by physical identity, with fingerprint fallback.
     func track(matching fingerprint: ReferencedFileFingerprint) async -> Track?
@@ -174,7 +188,7 @@ protocol LibraryRepositoryProtocol: AnyObject {
     func fetchPlaylistItemAddedAtMap() async -> [UUID: [UUID: Date]]
 
     /// Clear index cache and rebuild runtime/index state from Music Library.
-    func clearIndexCacheAndRebuild() async
+    @discardableResult func clearIndexCacheAndRebuild() async -> LibraryReloadResult
 
     // MARK: - Persistence
 
@@ -200,8 +214,4 @@ protocol LibraryRepositoryProtocol: AnyObject {
     // MARK: - Playlist Description
 
     func updatePlaylistDescription(_ playlist: Playlist, description: String) async throws
-}
-
-extension LibraryRepositoryProtocol {
-    func refreshArtistAndAlbumEntries(reason: String) async {}
 }

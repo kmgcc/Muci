@@ -404,6 +404,7 @@ final class LibraryViewModel {
     private(set) var allTracks: [Track] = [] {
         didSet {
             albumKeyFirstTrackMap = nil
+            visibleTracksByID = nil
             tracksRevision &+= 1
             onMotionAlignmentTracksChanged?(nil)
         }
@@ -424,6 +425,10 @@ final class LibraryViewModel {
     // state — purely a cache for fallback artwork lookups from rail cards.
     @ObservationIgnored
     private var albumKeyFirstTrackMap: [String: Track]?
+    @ObservationIgnored
+    private var visibleTracksByID: [UUID: Track]?
+    @ObservationIgnored
+    private var diagnosticInputsByTrackID: [UUID: LibraryTrackDiagnosticInput] = [:]
 
     /// Compatibility view of the currently selected playlist.
     var selectedPlaylistId: UUID? {
@@ -756,8 +761,10 @@ final class LibraryViewModel {
 
     // MARK: - Loading Task Management
 
-    private var loadTask: Task<Void, Never>?
+    private var loadTask: Task<LibraryReloadResult, Never>?
     private var diagnosticsTask: Task<Void, Never>?
+    @ObservationIgnored
+    private var repositoryTrackUpdateTask: Task<Void, Never>?
     // Readable from tests so they can assert that no full reload ran.
     private(set) var loadGeneration: UInt64 = 0
     private var currentTaskID: UUID?
@@ -875,13 +882,11 @@ final class LibraryViewModel {
     private func handleRepositoryChange(_ change: LibraryRepositoryChange) {
         switch change {
         case .trackUpdated(let trackID):
-            Task { @MainActor [weak self] in
-                await self?.applyRepositoryTrackUpdateBatch([trackID])
-            }
+            enqueueRepositoryTrackUpdates([trackID], collectionsChanged: true)
         case .tracksUpdated(let trackIDs):
-            Task { @MainActor [weak self] in
-                await self?.applyRepositoryTrackUpdateBatch(trackIDs)
-            }
+            enqueueRepositoryTrackUpdates(trackIDs, collectionsChanged: true)
+        case .persistedTracksUpdated(let trackIDs, let collectionsChanged, let titlesChanged):
+            enqueueRepositoryTrackUpdates(trackIDs, collectionsChanged: collectionsChanged, titlesChanged: titlesChanged)
         case .tracksDeleted(let trackIDs):
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -895,7 +900,30 @@ final class LibraryViewModel {
         }
     }
 
-    private func applyRepositoryTrackUpdateBatch(_ trackIDs: [UUID]) async {
+    private func enqueueRepositoryTrackUpdates(
+        _ trackIDs: [UUID],
+        collectionsChanged: Bool,
+        titlesChanged: Bool = false
+    ) {
+        let predecessor = repositoryTrackUpdateTask
+        repositoryTrackUpdateTask = Task { @MainActor [weak self] in
+            await predecessor?.value
+            guard let self, !Task.isCancelled, !rejectsUnownedMutations else { return }
+            await applyRepositoryTrackUpdateBatch(
+                trackIDs, collectionsChanged: collectionsChanged, titlesChanged: titlesChanged
+            )
+        }
+    }
+
+    func finishRepositoryTrackUpdates() async {
+        await repositoryTrackUpdateTask?.value
+    }
+
+    private func applyRepositoryTrackUpdateBatch(
+        _ trackIDs: [UUID],
+        collectionsChanged: Bool,
+        titlesChanged: Bool
+    ) async {
         let uniqueTrackIDs = Array(Set(trackIDs)).sorted { $0.uuidString < $1.uuidString }
         guard !uniqueTrackIDs.isEmpty else { return }
 
@@ -908,16 +936,29 @@ final class LibraryViewModel {
         let refreshedByID = Dictionary(uniqueKeysWithValues: refreshedTracks.map { ($0.id, $0) })
         guard !refreshedByID.isEmpty else { return }
 
-        allTracks = allTracks.map { refreshedByID[$0.id] ?? $0 }
-        for playlist in playlists {
-            playlist.tracks = playlist.tracks.map { refreshedByID[$0.id] ?? $0 }
+        // Committed edits normally mutate the canonical Track already held
+        // by each page. Only a disk re-read replaces object identity.
+        if refreshedTracks.contains(where: { visibleTrack(id: $0.id) !== $0 }) {
+            allTracks = allTracks.map { refreshedByID[$0.id] ?? $0 }
+            for playlist in playlists where playlist.tracks.contains(where: { refreshedByID[$0.id] != nil }) {
+                playlist.tracks = playlist.tracks.map { refreshedByID[$0.id] ?? $0 }
+            }
+        } else {
+            onMotionAlignmentTracksChanged?(uniqueTrackIDs)
         }
-        totalTrackCount = allTracks.count
-        scheduleDiagnosticsRebuild()
-        runtimeArtists = await repository.fetchArtistSections()
-        runtimeAlbums = await repository.fetchAlbumSections()
-        artistEntries = await repository.fetchArtistEntries()
-        albumEntries = await repository.fetchAlbumEntries()
+        if collectionsChanged {
+            albumKeyFirstTrackMap = nil
+            runtimeArtists = await repository.fetchArtistSections()
+            runtimeAlbums = await repository.fetchAlbumSections()
+            artistEntries = await repository.fetchArtistEntries()
+            albumEntries = await repository.fetchAlbumEntries()
+        }
+        if collectionsChanged || titlesChanged { markRefreshTrigger(affectsHome: true) }
+        if refreshedTracks.contains(where: {
+            diagnosticInputsByTrackID[$0.id] != LibraryTrackDiagnosticInputBuilder.make(from: $0)
+        }) {
+            scheduleDiagnosticsRebuild()
+        }
 
         Log.info(
             "[ImportEnrichmentReload] visible playlist rows refreshed for \(refreshedTracks.count) tracks",
@@ -938,6 +979,13 @@ final class LibraryViewModel {
             "[ImportEnrichmentReload] current detail/lyrics refreshed for current track if applicable",
             category: .library
         )
+    }
+
+    func visibleTrack(id: UUID) -> Track? {
+        if visibleTracksByID == nil {
+            visibleTracksByID = Dictionary(allTracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+        return visibleTracksByID?[id]
     }
 
     private func applyRepositoryTrackDeletionBatch(_ trackIDs: [UUID]) async {
@@ -1039,6 +1087,8 @@ final class LibraryViewModel {
         prepareTrackRelocationAction = nil
         relocateTrackAction = nil
         repository.setChangeHandler(nil)
+        repositoryTrackUpdateTask?.cancel()
+        repositoryTrackUpdateTask = nil
     }
 
     private func performOwnedLibraryMutation<Result>(
@@ -1409,7 +1459,7 @@ final class LibraryViewModel {
     /// Legacy entry point: delegates to `reloadLibrary()`.
     func load() async {
         Log.debug("load() called", category: .library)
-        await reloadLibrary()
+        guard await reloadLibrary() == .loaded else { return }
 
         // Explicitly set default selection to All Songs after load completes
         // This ensures the main content area shows All Songs by default
@@ -1420,7 +1470,8 @@ final class LibraryViewModel {
     }
 
     /// Unified reload entry point with phase tracking, cancellation, and stale-root guard.
-    func reloadLibrary() async {
+    @discardableResult
+    func reloadLibrary() async -> LibraryReloadResult {
         cancelCurrentLoad()
 
         let capturedRoot = libraryPaths.rootURL
@@ -1429,26 +1480,30 @@ final class LibraryViewModel {
         let taskID = UUID()
         currentTaskID = taskID
 
-        let task = Task { @MainActor [weak self] in
-            guard let self else { return }
-            await self.performReload(capturedRoot: capturedRoot, generation: generation)
+        let task: Task<LibraryReloadResult, Never> = Task { @MainActor [weak self] in
+            guard let self else { return .cancelled }
+            return await self.performReload(capturedRoot: capturedRoot, generation: generation)
         }
         loadTask = task
 
-        await task.value
+        let result = await withTaskCancellationHandler {
+            await task.value
+        } onCancel: {
+            task.cancel()
+        }
         if currentTaskID == taskID {
             loadTask = nil
             currentTaskID = nil
         }
+        return result
     }
 
-    private func performReload(capturedRoot: URL, generation: UInt64) async {
-        guard loadGeneration == generation else { return }
+    private func performReload(capturedRoot: URL, generation: UInt64) async -> LibraryReloadResult {
+        guard loadGeneration == generation else { return .cancelled }
         let startTime = Date()
+        let refreshing = state == .loaded
 
-        state = .loading
         loadingPhase = .preparing
-        lastLoadingError = nil
 
         do {
             // Phase: preparing
@@ -1458,7 +1513,7 @@ final class LibraryViewModel {
             // Phase: scanning
             loadingPhase = .scanning
             try Task.checkCancellation()
-            await repository.reloadFromLibrary()
+            let result = await repository.reloadFromLibrary()
 
             // Stale-root guard after repository reload
             guard libraryPaths.rootURL == capturedRoot else {
@@ -1472,6 +1527,14 @@ final class LibraryViewModel {
                 throw CancellationError()
             }
             try Task.checkCancellation()
+            switch result {
+            case .loaded: break
+            case .incomplete(let failure):
+                reportScanFailure(failure)
+                return result
+            case .cancelled:
+                throw CancellationError()
+            }
 
             // Phase: applying
             loadingPhase = .applying
@@ -1510,6 +1573,8 @@ final class LibraryViewModel {
 
             loadingPhase = .loaded
             state = .loaded
+            lastLoadingError = nil
+            if refreshing { markRefreshTrigger(affectsHome: true) }
             CacheManager.trimProcessMemory()
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(500))
@@ -1521,27 +1586,25 @@ final class LibraryViewModel {
                 "Library loaded: tracks=\(totalTrackCount) playlists=\(playlists.count) albums=\(albumEntries.count) artists=\(artistEntries.count) elapsed=\(String(format: "%.2f", elapsed))s",
                 category: .library
             )
-
-        } catch is CancellationError {
+            return .loaded
+        } catch {
             Log.debug("[LibraryVM] Load cancelled (generation=\(generation))", category: .library)
             if loadGeneration == generation {
-                loadingPhase = .idle
-                // Do not set state = .loaded on cancellation.
+                loadingPhase = lastLoadingError.map(LibraryLoadingPhase.failed) ?? .idle
             }
-        } catch {
-            Log.error("[LibraryVM] Load failed: \(error.localizedDescription)", category: .library)
-            if loadGeneration == generation {
-                lastLoadingError = error.localizedDescription
-                loadingPhase = .failed(error.localizedDescription)
-                state = .loaded
-            }
+            return .cancelled
         }
+    }
+
+    private func reportScanFailure(_ failure: LibraryScanFailure) {
+        let message = failure.localizedDescription
+        lastLoadingError = message
+        loadingPhase = .failed(message)
     }
 
     /// Refresh all data and trigger UI update.
     func refresh() async {
-        await reloadLibrary()
-        markRefreshTrigger(affectsHome: true)
+        guard await reloadLibrary() == .loaded else { return }
         Log.debug("Refresh triggered, refreshTrigger=\(refreshTrigger)", category: .library)
     }
 
@@ -1864,7 +1927,7 @@ final class LibraryViewModel {
     func renamePlaylist(_ playlist: Playlist, name: String) async {
         await performOwnedLibraryMutation(rejectingWith: ()) {
             try await self.repository.renamePlaylist(playlist, name: name)
-            await self.refresh()
+            await self.publishPlaylistHeaderChange(playlist.id)
         }
     }
 
@@ -1892,11 +1955,7 @@ final class LibraryViewModel {
                 name: name,
                 description: description ?? currentPlaylist.userDescription
             )
-            self.playlists = await self.repository.fetchPlaylists()
-            await self.invalidateDetailSelectionCachesIfNeeded(
-                selectionIdentities: self.selectionIdentityVariants(for: .playlist(playlistID))
-            )
-            self.refreshTrigger += 1
+            await self.publishPlaylistHeaderChange(playlistID)
         }
         guard let updated = playlists.first(where: { $0.id == playlistID }) else {
             throw LibraryAutomationMutationError.resultUnavailable
@@ -1913,11 +1972,16 @@ final class LibraryViewModel {
                 name: trimmedName,
                 description: description
             )
-            await self.invalidateDetailSelectionCachesIfNeeded(
-                selectionIdentities: self.selectionIdentityVariants(for: .playlist(playlist.id))
-            )
-            await self.refresh()
+            await self.publishPlaylistHeaderChange(playlist.id)
         }
+    }
+
+    private func publishPlaylistHeaderChange(_ playlistID: UUID) async {
+        playlists = await repository.fetchPlaylists()
+        await invalidateDetailSelectionCachesIfNeeded(
+            selectionIdentities: selectionIdentityVariants(for: .playlist(playlistID))
+        )
+        markRefreshTrigger(affectsHome: true)
     }
 
     func deletePlaylist(_ playlist: Playlist) async {
@@ -2029,7 +2093,10 @@ final class LibraryViewModel {
             }
             outcome.changedCount = result.persistedTrackIDs.count
             outcome.failedCount += changedTracks.count - persistedIDs.count
-            await self.refresh()
+            if !result.failedTrackIDs.isEmpty {
+                await self.repository.refreshTracks(ids: result.failedTrackIDs)
+            }
+            await self.finishRepositoryTrackUpdates()
             return outcome
         }
     }
@@ -2432,10 +2499,6 @@ final class LibraryViewModel {
         try await performAutomationLibraryMutation {
             let tracksByID = Dictionary(uniqueKeysWithValues: self.allTracks.map { ($0.id, $0) })
             var changedTracks: [Track] = []
-            var collectionChanges = Set<UUID>()
-            let groupingFields: Set<String> = [
-                "artist", "artistCredits", "album", "albumArtist", "releaseDate", "musicBrainzReleaseID",
-            ]
             for id in uniqueIDs {
                 guard let track = tracksByID[id] else {
                     skippedIDs.append(id)
@@ -2528,10 +2591,6 @@ final class LibraryViewModel {
                 track.markMetadataFieldsAsManual(patch.fields)
                 changed = changed || previousFields != track.userMetadataOverride?.protectedFields
                 if changed {
-                    let fields = LibraryMetadataEditSnapshot(track).changedFields(since: originalMetadata)
-                    if !fields.isDisjoint(with: groupingFields) {
-                        collectionChanges.insert(id)
-                    }
                     changedTracks.append(track)
                     updatedIDs.append(id)
                 } else {
@@ -2553,15 +2612,7 @@ final class LibraryViewModel {
                 // the way a full reload would have restored it.
                 await self.repository.refreshTracks(ids: Array(failedIDs))
             }
-            if !collectionChanges.isDisjoint(with: persistedIDs) {
-                await self.repository.refreshArtistAndAlbumEntries(reason: "automationMetadataPatch")
-            }
-            // Publish the committed projections after resolving failed writes
-            // and updating the destination artist and album entries.
-            await self.syncVisibleStateFromRepository(
-                reason: "automationMetadataPatch",
-                invalidatedSelectionIdentities: []
-            )
+            await self.finishRepositoryTrackUpdates()
         }
         return LibraryAutomationMetadataMutationOutcome(
             updatedTrackIDs: Array(Set(updatedIDs)).sorted { $0.uuidString < $1.uuidString },
@@ -2640,10 +2691,7 @@ final class LibraryViewModel {
                 // failed; see applyMetadataPatchForAutomation.
                 await self.repository.refreshTracks(ids: Array(failedIDs))
             }
-            await self.syncVisibleStateFromRepository(
-                reason: "automationArtworkApply",
-                invalidatedSelectionIdentities: []
-            )
+            await self.finishRepositoryTrackUpdates()
         }
         return LibraryAutomationArtworkMutationOutcome(
             updatedTrackIDs: Array(Set(updatedIDs)).sorted { $0.uuidString < $1.uuidString },
@@ -3472,7 +3520,10 @@ final class LibraryViewModel {
                 )
             )
         )
-        await refresh()
+        artistEntries = await repository.fetchArtistEntries()
+        albumEntries = await repository.fetchAlbumEntries()
+        await finishRepositoryTrackUpdates()
+        markRefreshTrigger(affectsHome: true)
     }
 
     func saveAlbumEntry(_ entry: AlbumEntry) async {
@@ -3635,7 +3686,10 @@ final class LibraryViewModel {
                 )
             )
         )
-        await refresh()
+        artistEntries = await repository.fetchArtistEntries()
+        albumEntries = await repository.fetchAlbumEntries()
+        await finishRepositoryTrackUpdates()
+        markRefreshTrigger(affectsHome: true)
     }
 
     func restoreDefaultAlbumArtwork(_ entry: AlbumEntry) async {
@@ -3654,9 +3708,9 @@ final class LibraryViewModel {
         updated.artworkData = fallbackArtwork
         updated.updatedAt = Date()
 
-        try await repository.updateAlbumEntry(updated)
-        if let idx = albumEntries.firstIndex(where: { $0.id == updated.id }) {
-            albumEntries[idx] = updated
+        let persisted = try await repository.updateAlbumEntry(updated)
+        if let idx = albumEntries.firstIndex(where: { $0.id == persisted.id }) {
+            albumEntries[idx] = persisted
         }
 
         await invalidateDetailSelectionCachesIfNeeded(
@@ -3665,7 +3719,7 @@ final class LibraryViewModel {
                 entityIDOverride: updated.id
             )
         )
-        await refresh()
+        markRefreshTrigger(affectsHome: true)
     }
 
     func deleteArtist(_ entry: ArtistEntry) async {
@@ -3789,12 +3843,18 @@ final class LibraryViewModel {
         _ track: Track, availability: TrackAvailability, refreshedBookmark: Data?
     ) async {
         await performOwnedLibraryMutation(rejectingWith: ()) {
+            let previousAvailability = track.availability
+            let previousBookmark = track.fileBookmarkData
             track.availability = availability
             if let newBookmark = refreshedBookmark {
                 track.fileBookmarkData = newBookmark
             }
-            await self.repository.persistTrackMetaOnly(track, reason: "availabilityRefresh")
-            await self.refresh()
+            let result = await self.repository.persistTrackMetaOnly([track], reason: "availabilityRefresh")
+            if !result.persistedTrackIDs.contains(track.id) {
+                track.availability = previousAvailability
+                track.fileBookmarkData = previousBookmark
+            }
+            await self.finishRepositoryTrackUpdates()
         }
     }
 
@@ -3809,7 +3869,11 @@ final class LibraryViewModel {
 
     private func relinkTrackWithoutOwnership(_ track: Track, to fileURL: URL) async {
         guard let current = allTracks.first(where: { $0.id == track.id }) else { return }
-        guard case var .referenced(locator) = current.mediaLocator else { return }
+        let previousLocator = current.mediaLocator
+        guard case var .referenced(locator) = previousLocator else { return }
+        let previousPath = current.originalFilePath
+        let previousAvailability = current.availability
+        let previousBookmark = current.fileBookmarkData
         locator.lastKnownPath = fileURL.path
         current.mediaLocator = .referenced(locator)
         current.originalFilePath = fileURL.path
@@ -3817,8 +3881,15 @@ final class LibraryViewModel {
         if let bookmark = try? SystemBookmarkResolver().refreshBookmark(for: fileURL) {
             current.fileBookmarkData = bookmark
         }
-        await repository.persistTrackMetaOnly(current, reason: "relinkLocation")
-        await refresh()
+        let result = await repository.persistTrackMetaOnly([current], reason: "relinkLocation")
+        if !result.persistedTrackIDs.contains(current.id) {
+            current.mediaLocator = previousLocator
+            current.originalFilePath = previousPath
+            current.availability = previousAvailability
+            current.fileBookmarkData = previousBookmark
+            return
+        }
+        await finishRepositoryTrackUpdates()
     }
 
     @discardableResult
@@ -4066,8 +4137,16 @@ final class LibraryViewModel {
 
     func clearIndexCacheAndRebuild() async {
         await performOwnedLibraryMutation(rejectingWith: ()) {
-            await self.repository.clearIndexCacheAndRebuild()
-            await self.refresh()
+            let result = await self.repository.clearIndexCacheAndRebuild()
+            switch result {
+            case .loaded:
+                await self.syncVisibleStateFromRepository(reason: "indexRebuild")
+                self.loadingPhase = .loaded
+                self.lastLoadingError = nil
+            case .incomplete(let failure):
+                self.reportScanFailure(failure)
+            case .cancelled: break
+            }
         }
     }
 
@@ -4172,6 +4251,7 @@ final class LibraryViewModel {
         let inputs = allTracks.map {
             LibraryTrackDiagnosticInputBuilder.make(from: $0)
         }
+        diagnosticInputsByTrackID = Dictionary(inputs.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let generation = loadGeneration
         diagnosticsTask = Task { [weak self, inputs] in
             let snapshot = await Task.detached(priority: .utility) {
@@ -4188,9 +4268,26 @@ final class LibraryViewModel {
         await syncVisibleStateFromRepository(reason: "import", invalidatedSelectionIdentities: [])
     }
 
-    private func syncVisibleStateFromRepository(
+    func publishSourceReconcileChanges(_ changes: ReferencedReconcileChanges) async {
+        guard !changes.isEmpty else { return }
+        await finishRepositoryTrackUpdates()
+        if changes.importedFiles > 0 {
+            await syncVisibleStateFromRepository(reason: "sourceReconcile", invalidatedSelectionIdentities: [])
+        } else if changes.playlistMembershipChanges > 0 {
+            await publishPlaylistMembershipChanges()
+        }
+    }
+
+    func publishPlaylistMembershipChanges() async {
+        playlists = await repository.fetchPlaylists()
+        playlistItemAddedAtMap = await repository.fetchPlaylistItemAddedAtMap()
+        reconcileSelectionAfterLoad()
+        markRefreshTrigger(affectsHome: true)
+    }
+
+    func syncVisibleStateFromRepository(
         reason: String,
-        invalidatedSelectionIdentities: Set<String>
+        invalidatedSelectionIdentities: Set<String> = []
     ) async {
         playlists = await repository.fetchPlaylists()
         allTracks = await repository.fetchTracks(in: nil)

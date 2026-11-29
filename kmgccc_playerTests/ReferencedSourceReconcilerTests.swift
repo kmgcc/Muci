@@ -2145,6 +2145,23 @@ final class ReferencedSourceReconcilerTests: XCTestCase {
         await concrete.close()
     }
 
+    func testFactoryLeavesAnUnavailableMetadataDirectoryForRepair() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let context = try makeLibraryContext(root: root, mode: .managed)
+        try FileManager.default.removeItem(at: context.paths.tracksRootURL)
+
+        do {
+            let session = try await LibrarySessionFactory().makeSession(for: context)
+            await session.close()
+            XCTFail("Expected an unavailable metadata directory to prevent opening the library")
+        } catch let error as LibraryScanFailure {
+            XCTAssertEqual(error, .unavailable)
+        }
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: context.paths.tracksRootURL.path))
+    }
+
     func testManagedAutomaticScanPreferenceStopsAndRestartsWatching() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -2192,6 +2209,19 @@ final class ReferencedSourceReconcilerTests: XCTestCase {
         }
 
         for url in [
+            paths.playlistURL(for: UUID()),
+            paths.artistFolderURL(for: UUID()).appendingPathComponent("artwork.png"),
+            paths.albumFolderURL(for: UUID()).appendingPathComponent("artwork.png"),
+            paths.trackFolderURL(for: UUID()).appendingPathComponent("artwork.jpg.sb-test"),
+            paths.trackFolderURL(for: UUID()).appendingPathComponent("lyrics.ttml"),
+        ] {
+            XCTAssertFalse(filter.shouldProcess(.init(path: url.path, requiresFullScan: false, isOwnEvent: true)))
+        }
+
+        let audio = paths.trackFolderURL(for: UUID()).appendingPathComponent("audio.flac")
+        XCTAssertTrue(filter.shouldProcess(.init(path: audio.path, requiresFullScan: false, isOwnEvent: true)))
+
+        for url in [
             paths.cacheRootURL.appendingPathComponent("cache.json"),
             paths.trackIndexStoreURL,
             paths.searchIndexStoreURL.appendingPathExtension("wal"),
@@ -2203,9 +2233,10 @@ final class ReferencedSourceReconcilerTests: XCTestCase {
             XCTAssertFalse(filter.shouldProcess(.init(path: url.path, requiresFullScan: false)))
         }
 
-        XCTAssertFalse(
-            filter.shouldProcess(.init(path: paths.trackMetaURL(for: UUID()).path, requiresFullScan: false))
-        )
+        let meta = paths.trackMetaURL(for: UUID()).path
+        XCTAssertTrue(filter.shouldProcess(.init(path: meta, requiresFullScan: false)))
+        XCTAssertFalse(filter.shouldProcess(.init(path: meta, requiresFullScan: false, isOwnEvent: true)))
+        XCTAssertFalse(filter.shouldProcess(.init(path: meta + ".sb-test", requiresFullScan: false)))
     }
 
     func testInitialReconcileAttemptsEverySourceWhenOneFails() async throws {
@@ -2459,8 +2490,9 @@ private func decodeTrackSidecar(
 
 private func makeLibraryContext(root: URL, mode: kmgccc_player.MusicLibraryMode) throws -> kmgccc_player.LibraryContext {
     let manifest = kmgccc_player.MusicLibraryManifest(displayName: "Test", mode: mode)
-    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-    try manifest.write(to: kmgccc_player.LibraryPaths(rootURL: root).manifestURL)
+    let paths = kmgccc_player.LibraryPaths(rootURL: root)
+    try paths.createRequiredDirectories()
+    try manifest.write(to: paths.manifestURL)
     return kmgccc_player.LibraryContext(
         manifest: manifest,
         rootURL: root,

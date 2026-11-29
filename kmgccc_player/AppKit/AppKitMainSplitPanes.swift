@@ -503,12 +503,26 @@ struct AppKitMainContentPaneRoot: View {
                 guard libraryVM.loadingPhase.isIdle || libraryVM.loadingPhase.isFailed else { return }
                 await libraryVM.load()
             }
+            .onChange(of: libraryVM.lastLoadingError, initial: true) { _, message in
+                guard let message else {
+                    uiState.dismissSidebarNotice(tag: .libraryScan)
+                    return
+                }
+                uiState.showSidebarNotice(
+                    message,
+                    style: .warning,
+                    actionTitle: "检查资料库",
+                    destination: .libraryRepair,
+                    isSticky: true,
+                    tag: .libraryScan
+                )
+            }
             .onChange(of: swiftUIColorScheme) { (_: ColorScheme, newScheme: ColorScheme) in
                 syncThemeStoreWithSwiftUIColorScheme(newScheme)
             }
             .onReceive(NotificationCenter.default.publisher(for: .libraryTrackDidUpdate)) { notification in
                 guard let trackID = notification.userInfo?["trackID"] as? UUID else { return }
-                guard let refreshedTrack = libraryVM.allTracks.first(where: { $0.id == trackID }) else {
+                guard let refreshedTrack = libraryVM.visibleTrack(id: trackID) else {
                     return
                 }
                 playerVM.refreshTracks([refreshedTrack])

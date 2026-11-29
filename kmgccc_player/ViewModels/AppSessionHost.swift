@@ -1097,7 +1097,7 @@ final class AppSessionHost: ObservableObject {
                 relativePath: relativePath
             )
         }
-        await session.libraryViewModel.reloadLibrary()
+        await session.libraryViewModel.publishPlaylistMembershipChanges()
     }
 
     @discardableResult
@@ -1120,7 +1120,7 @@ final class AppSessionHost: ObservableObject {
                 bindingID: bindingID
             )
         }
-        await session.libraryViewModel.reloadLibrary()
+        await session.libraryViewModel.publishPlaylistMembershipChanges()
         return removedCount
     }
 
@@ -1189,16 +1189,15 @@ final class AppSessionHost: ObservableObject {
             }
             do {
                 try await session.runLibraryOperation(as: .sourceScan) {
-                    await session.libraryViewModel.reloadLibrary()
+                    try await session.libraryViewModel.reloadLibrary().requireLoaded()
                     try Task.checkCancellation()
-                    if let error = session.libraryViewModel.lastLoadingError {
-                        throw CocoaError(.fileReadUnknown, userInfo: [NSLocalizedDescriptionKey: error])
-                    }
                     if session.context.mode == .referenced {
                         try await self.refreshAllReferencedSources(libraryID: session.context.id)
                     }
                 }
             } catch is CancellationError {
+                return
+            } catch is LibraryScanFailure {
                 return
             } catch {
                 guard activeLibraryBinding.activeSession === session else { return }
@@ -1647,7 +1646,7 @@ final class AppSessionHost: ObservableObject {
         do {
             try await session.runLibraryOperation { try await session.restoreAudioProgram(snapshotID) }
             guard activeLibraryBinding.activeSession === session else { return }
-            await session.libraryViewModel.reloadLibrary()
+            await session.libraryViewModel.syncVisibleStateFromRepository(reason: "restoreAudioProgram")
             uiState.dismissSidebarNotice(sourceID: snapshotID)
             uiState.showSidebarNotice("整轨资料已恢复")
             await refreshLibraryRepairReport()
@@ -1708,7 +1707,7 @@ final class AppSessionHost: ObservableObject {
             uiState.pendingAudioExpansions.removeAll { completed.contains($0.id) }
             if uiState.pendingAudioExpansions.isEmpty { uiState.dismissSidebarNotice(tag: .audioPrograms) }
             uiState.showSidebarNotice("已整理 \(count) 首歌曲")
-            await session.libraryViewModel.reloadLibrary()
+            await session.libraryViewModel.syncVisibleStateFromRepository(reason: "expandAudioPrograms")
         } catch {
             guard activeLibraryBinding.activeSession === session else { return }
             uiState.showSidebarNotice(error.localizedDescription, style: .warning,
@@ -1799,7 +1798,7 @@ final class AppSessionHost: ObservableObject {
             // instead of creating an empty replacement.
             await retryLibraryStartup()
         } else if let session = activeLibraryBinding.activeSession {
-            await session.libraryViewModel.reloadLibrary()
+            guard await session.libraryViewModel.reloadLibrary() == .loaded else { return }
             session.importEnrichmentService.resumeSavedWork(force: true)
             let remaining = await session.recoverPendingMutations()
             unresolvedLibraryMutationCount = remaining
@@ -2630,6 +2629,9 @@ final class AppSessionHost: ObservableObject {
             }
             if session.context.mode == .referenced {
                 do {
+                    if session.libraryViewModel.lastLoadingError != nil {
+                        try await session.libraryViewModel.reloadLibrary().requireLoaded()
+                    }
                     try await refreshAllReferencedSources(automatic: true)
                 } catch {
                     Log.warning(
@@ -3018,7 +3020,10 @@ final class AppSessionHost: ObservableObject {
                 category: .ui
             )
         } else if let trackID = scenario.trackID {
-            await repository.reloadFromLibrary()
+            guard await repository.reloadFromLibrary() == .loaded else {
+                scheduleDebugTerminationIfNeeded(after: scenario.quitAfterSeconds)
+                return
+            }
             let tracks = await repository.fetchTracks(in: nil)
             guard let track = tracks.first(where: { $0.id == trackID }) else {
                 Log.warning("DebugLaunch: track not found: \(trackID.uuidString)", category: .ui)

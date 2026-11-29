@@ -350,7 +350,7 @@ struct AutomationStorageHandler {
                     )
                 }
                 try LibraryScaffoldingRepair.repairIfNeeded(at: session.context.rootURL)
-                await session.libraryViewModel.reloadLibrary()
+                try await session.libraryViewModel.reloadLibrary().requireLoaded()
                 return AutomationResponseSupport.encodeResult(
                     storageResult(
                         for: session,
@@ -474,7 +474,7 @@ struct AutomationStorageHandler {
             }
             do {
                 let _: Void = try await session.runLibraryOperation(as: .other) {
-                    await session.libraryViewModel.reloadLibrary()
+                    try await session.libraryViewModel.reloadLibrary().requireLoaded()
                 }
                 return AutomationResponseSupport.encodeResult(
                     storageResult(

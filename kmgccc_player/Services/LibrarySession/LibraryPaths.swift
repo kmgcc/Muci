@@ -233,15 +233,11 @@ nonisolated struct LibraryPaths: Sendable, Equatable {
     }
 
     var requiredDirectories: [URL] {
-        [
+        metadataDirectories + [
             settingsRootURL,
             pendingTransactionsRootURL,
             completedTransactionsRootURL,
-            tracksRootURL,
             sourcesRootURL,
-            playlistsRootURL,
-            artistsRootURL,
-            albumsRootURL,
             playbackHistoryRootURL,
             indexRootURL,
             artworkCacheRootURL,
@@ -253,6 +249,10 @@ nonisolated struct LibraryPaths: Sendable, Equatable {
             libraryScanCacheRootURL,
             sourceScanCacheRootURL,
         ]
+    }
+
+    var metadataDirectories: [URL] {
+        [tracksRootURL, playlistsRootURL, artistsRootURL, albumsRootURL]
     }
 
     private func directory(_ name: String) -> URL {

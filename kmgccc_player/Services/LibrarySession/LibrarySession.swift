@@ -316,11 +316,10 @@ final class LibrarySession: LibrarySessionLifecycle {
     func activate() async throws {
         precondition(!isClosed)
         guard !isLoaded else { return }
-        try context.paths.createRequiredDirectories()
         let storedSettings = try? await LibraryScopedSettingsStore(paths: context.paths).load()
         automaticScanEnabled = storedSettings?.scansAutomatically ?? true
         await libraryChangeMonitor?.setAutomaticScanEnabled(automaticScanEnabled)
-        await libraryViewModel.reloadLibrary()
+        try await libraryViewModel.reloadLibrary().requireLoaded()
         try Task.checkCancellation()
         if let ncmRecoveryService {
             let candidates = libraryViewModel.allTracks.compactMap { track in
@@ -361,11 +360,15 @@ final class LibrarySession: LibrarySessionLifecycle {
     private func runPostActivationWork() async {
         guard let reconciler = referencedSourceReconciler else { return }
         do {
-            initialReconcileOutcome = try await Self.runInitialReconcile(
+            let outcome = try await Self.runInitialReconcile(
                 reconciler: reconciler,
                 operationCoordinator: operationCoordinator,
                 scanSources: automaticScanEnabled
             )
+            initialReconcileOutcome = outcome
+            if !Task.isCancelled {
+                await libraryViewModel.publishSourceReconcileChanges(outcome.changes)
+            }
         } catch is CancellationError {
             return
         } catch {
@@ -439,17 +442,18 @@ final class LibrarySession: LibrarySessionLifecycle {
 
         // Replay interrupted commits even when external-source discovery is off.
         if !scanSources {
-            _ = try await operationCoordinator.run {
+            let changes = try await operationCoordinator.run {
                 try await reconciler.replayPending()
             }
             return InitialReconcileOutcome(
-                attemptedSourceIDs: [], failedSources: [], startedAt: startedAt, finishedAt: Date()
+                attemptedSourceIDs: [], failedSources: [], startedAt: startedAt, finishedAt: Date(), changes: changes
             )
         }
 
         struct AttemptLedger: Sendable {
             var attempted: Set<UUID> = []
             var failures: [InitialReconcileOutcome.SourceFailure] = []
+            var changes = ReferencedReconcileChanges()
         }
 
         let ledger = try await operationCoordinator.run(as: .sourceScan) { () -> AttemptLedger in
@@ -458,7 +462,7 @@ final class LibrarySession: LibrarySessionLifecycle {
             for sourceID in sourceIDs.sorted(by: { $0.uuidString < $1.uuidString }) {
                 operationCoordinator.recordCheckpoint("来源扫描 \(sourceID.uuidString.prefix(8))")
                 do {
-                    _ = try await reconciler.reconcile(sourceIDs: [sourceID])
+                    ledger.changes += try await reconciler.reconcile(sourceIDs: [sourceID])
                     ledger.attempted.insert(sourceID)
                 } catch is CancellationError {
                     throw CancellationError()
@@ -480,7 +484,8 @@ final class LibrarySession: LibrarySessionLifecycle {
             attemptedSourceIDs: ledger.attempted,
             failedSources: ledger.failures,
             startedAt: startedAt,
-            finishedAt: Date()
+            finishedAt: Date(),
+            changes: ledger.changes
         )
     }
 
@@ -526,18 +531,16 @@ final class LibrarySession: LibrarySessionLifecycle {
                 for: selection.playlistSourceEntries,
                 result: result
             )
-            await libraryViewModel.reloadLibrary()
         } else if context.mode == .referenced,
                   selection.createPlaylistsForDirectories,
                   !result.sourceIDs.isEmpty {
             // Compatibility path for older callers that only supplied the
             // original boolean option. New UI always supplies explicit entries.
             try await referencedSourceReconciler?.createPlaylistsForSources(result.sourceIDs)
-            await libraryViewModel.reloadLibrary()
         }
         if context.mode == .referenced, !result.sourceIDs.isEmpty {
             do {
-                _ = try await refreshReferencedSources()
+                _ = try await refreshReferencedSources(publishChanges: false)
             } catch {
                 // Keep the sources and any playlists already created. The
                 // monitor can retry the scan, and the UI notice contains the
@@ -548,8 +551,8 @@ final class LibrarySession: LibrarySessionLifecycle {
                     category: .library
                 )
             }
-            await libraryViewModel.reloadLibrary()
         }
+        await libraryViewModel.syncVisibleStateFromRepositoryAfterImport()
         guard selection.urls.isEmpty || result.didSucceed else {
             throw LibraryInitialImportError.initialImportFailed(result)
         }
@@ -579,7 +582,7 @@ final class LibrarySession: LibrarySessionLifecycle {
         try await mutationCoordinator.run(kind: .userLibraryMutation,
             targetIDs: snapshot.oldTracks.map { $0.id.uuidString }) { [self] in
             try snapshot.restoreTrackFiles(paths: context.paths)
-            await repository.reloadFromLibrary()
+            try await repository.reloadFromLibrary().requireLoaded()
             let tracks = await repository.fetchTracks(in: nil)
             let byID = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0) })
             let playlists = await repository.fetchPlaylists()
@@ -680,7 +683,7 @@ final class LibrarySession: LibrarySessionLifecycle {
             } catch {
                 try snapshot.restoreTrackFiles(paths: context.paths)
                 try transaction.complete(paths: context.paths)
-                await repository.reloadFromLibrary()
+                try await repository.reloadFromLibrary().requireLoaded()
                 throw error
             }
             await importEnrichmentService.enqueueTracks(old)
@@ -759,7 +762,7 @@ final class LibrarySession: LibrarySessionLifecycle {
             } catch {
                 let replacementError = error
                 try snapshot.restoreTrackFiles(paths: paths)
-                await repository.reloadFromLibrary()
+                try await repository.reloadFromLibrary().requireLoaded()
                 let restored = await repository.fetchTracks(in: nil)
                 let restoredByID = Dictionary(uniqueKeysWithValues: restored.map { ($0.id, $0) })
                 let currentPlaylists = await repository.fetchPlaylists()
@@ -1767,7 +1770,7 @@ final class LibrarySession: LibrarySessionLifecycle {
                 playlistID: playlistID,
                 relativePath: nil
             )
-            await libraryViewModel.reloadLibrary()
+            await libraryViewModel.publishPlaylistMembershipChanges()
             operationCoordinator.recordCheckpoint("Source Playlist binding complete")
         } catch {
             operationCoordinator.recordPartialFailure(
@@ -1950,14 +1953,20 @@ final class LibrarySession: LibrarySessionLifecycle {
     }
 
     @discardableResult
-    func refreshReferencedSources(automatic: Bool = false) async throws -> [ReferencedSourceScopeIssue] {
+    func refreshReferencedSources(
+        automatic: Bool = false,
+        publishChanges: Bool = true
+    ) async throws -> [ReferencedSourceScopeIssue] {
         guard !automatic || automaticScanEnabled else { return [] }
         guard !isClosed,
               let referencedSourceReconciler,
               let libraryChangeMonitor else { return [] }
         await libraryChangeMonitor.stopAndWait()
         do {
-            let issues = try await referencedSourceReconciler.refreshSources(automaticOnly: automatic)
+            let (issues, changes) = try await referencedSourceReconciler.refreshSources(automaticOnly: automatic)
+            if publishChanges {
+                await libraryViewModel.publishSourceReconcileChanges(changes)
+            }
             try await startReferencedSourceMonitor(
                 libraryChangeMonitor,
                 reconciler: referencedSourceReconciler,
@@ -1981,13 +1990,13 @@ final class LibrarySession: LibrarySessionLifecycle {
         let originalRoots = try await referencedSourceReconciler.monitoredSourceRoots()
         await libraryChangeMonitor.stopAndWait()
         do {
-            let issues = try await referencedSourceReconciler.refreshSource(sourceID)
+            let (issues, changes) = try await referencedSourceReconciler.refreshSource(sourceID)
+            await libraryViewModel.publishSourceReconcileChanges(changes)
             try await startReferencedSourceMonitor(
                 libraryChangeMonitor,
                 reconciler: referencedSourceReconciler,
                 roots: try await referencedSourceReconciler.monitoredSourceRoots()
             )
-            await libraryViewModel.reloadLibrary()
             return issues
         } catch {
             try? await startReferencedSourceMonitor(
@@ -2010,7 +2019,7 @@ final class LibrarySession: LibrarySessionLifecycle {
         let originalRoots = try await referencedSourceReconciler.monitoredSourceRoots()
         await libraryChangeMonitor.stopAndWait()
         do {
-            try await referencedSourceReconciler.setExcludedRelativePath(
+            let changes = try await referencedSourceReconciler.setExcludedRelativePath(
                 sourceID: sourceID,
                 relativePath: relativePath,
                 excluded: excluded
@@ -2020,7 +2029,7 @@ final class LibrarySession: LibrarySessionLifecycle {
                 reconciler: referencedSourceReconciler,
                 roots: try await referencedSourceReconciler.monitoredSourceRoots()
             )
-            await libraryViewModel.reloadLibrary()
+            await libraryViewModel.publishSourceReconcileChanges(changes)
         } catch {
             try? await startReferencedSourceMonitor(
                 libraryChangeMonitor,
@@ -2235,30 +2244,30 @@ final class LibrarySession: LibrarySessionLifecycle {
             },
             initiallyDirty: initiallyDirty
         ) { [weak reconciler, weak libraryViewModel] dirtyIDs, _ in
-            if dirtyIDs.contains(libraryID) {
-                await libraryViewModel?.reloadLibrary()
+            guard let libraryViewModel else { return }
+            let hasScanFailure = await libraryViewModel.lastLoadingError != nil
+            if dirtyIDs.contains(libraryID) || hasScanFailure {
+                // Source reconciliation must see any external edits to the
+                // library's own files in this batch before it writes.
+                switch await libraryViewModel.reloadLibrary() {
+                case .loaded: break
+                case .incomplete:
+                    await monitor.markFailed(sourceIDs: dirtyIDs.union([libraryID]))
+                    return
+                case .cancelled: return
+                }
             }
 
             let sourceIDs = dirtyIDs.subtracting([libraryID])
-            guard !sourceIDs.isEmpty, let reconciler else { return }
-            // The monitor is itself a session-owned lifecycle boundary:
-            // `stopAndWait()` cancels and awaits this callback before a source
-            // reconnect, library switch, or shutdown proceeds. Keeping the
-            // callback out of the serial mutation coordinator also avoids a
-            // stop/reconcile deadlock when a scan is already queued behind a
-            // user-initiated source operation.
+            guard !Task.isCancelled, !sourceIDs.isEmpty, let reconciler else { return }
+            // The callback belongs to the monitor. Holding the session's
+            // operation queue here could deadlock with stopAndWait().
             let outcome = await reconciler.reconcileBestEffort(sourceIDs: sourceIDs)
+            guard !Task.isCancelled else { return }
             if !outcome.failedSourceIDs.isEmpty {
                 await monitor.markFailed(sourceIDs: outcome.failedSourceIDs)
             }
-            // Only pull a fresh snapshot into the UI when the reconcile
-            // actually changed repository/runtime state. Empty-diff rescans
-            // (the common case for FS-event debounces) used to trigger a full
-            // `reloadLibrary()` every time, which stalled the UI on large
-            // referenced libraries.
-            if !outcome.changes.isEmpty {
-                await libraryViewModel?.reloadLibrary()
-            }
+            await libraryViewModel.publishSourceReconcileChanges(outcome.changes)
         }
     }
 
@@ -2275,7 +2284,9 @@ final class LibrarySession: LibrarySessionLifecycle {
             initiallyDirty: initiallyDirty
         ) { [weak libraryViewModel] libraryIDs, _ in
             guard libraryIDs.contains(libraryID), let libraryViewModel else { return }
-            await libraryViewModel.reloadLibrary()
+            if case .incomplete = await libraryViewModel.reloadLibrary() {
+                await monitor.markFailed(sourceIDs: [libraryID])
+            }
         }
     }
 
@@ -2368,6 +2379,7 @@ final class LibrarySession: LibrarySessionLifecycle {
         isClosed = true
         libraryViewModel.prepareForSessionClose()
         playbackCoordinator.close()
+        await repository.waitForPendingManifestWrite()
         await searchIndex.close()
         await storageBackend.close()
         await cacheServices.close()
@@ -2390,6 +2402,7 @@ extension LibrarySession {
         let failedSources: [SourceFailure]
         let startedAt: Date
         let finishedAt: Date
+        let changes: ReferencedReconcileChanges
 
         var failedSourceIDs: Set<UUID> {
             Set(failedSources.map(\.sourceID))

@@ -173,7 +173,7 @@ nonisolated enum LibraryStartupFailurePolicy {
     }
 
     static func permitsFactoryDefaultFallback(after error: any Error) -> Bool {
-        if error is LibraryWriterLeaseError || error is LibraryMetadataReadError
+        if error is LibraryWriterLeaseError || error is LibraryMetadataReadError || error is LibraryScanFailure
             || error is MusicLibraryRegistryError || error is CancellationError
             || error is LibraryLifecycleTransactionGateError {
             return false

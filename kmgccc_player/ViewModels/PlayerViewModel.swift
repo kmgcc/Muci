@@ -153,11 +153,16 @@ final class PlayerViewModel {
     }
 
     func refreshTracks(_ tracks: [Track]) {
-        playbackService.refreshTracks(tracks)
+        let ids = Set(tracks.map(\.id))
+        let affectsCurrent = currentTrack.map { ids.contains($0.id) } ?? false
+        guard affectsCurrent || playbackService.currentQueueTracks().contains(where: { ids.contains($0.id) }) else {
+            return
+        }
+        if affectsCurrent { playbackService.refreshTracks(tracks) }
         // Newly attached motion assets must refresh the upcoming artwork work
         // even when the current song and queue order have not changed.
         queueRevision += 1
-        nowPlayingService.updateNowPlaying(force: true)
+        if affectsCurrent { nowPlayingService.updateNowPlaying(force: true) }
     }
 
     var currentQueueTracks: [Track] {

@@ -199,6 +199,7 @@ final class LibrarySessionController {
                 try await self.recoverPreviousSession(afterTargetFailure: error, generation: generation)
             }.value
             if error is CancellationError { throw CancellationError() }
+            if let failure = error as? LibraryScanFailure { throw failure }
             throw LibrarySessionControllerError.targetLoadFailed
         }
 
