@@ -179,6 +179,9 @@ final class FileImportService: FileImportServiceProtocol {
     /// Album-order outcomes are reported after the import task finishes so the
     /// UI can collect every failure in one place.
     var onAlbumOrderingResult: (@MainActor (AlbumOrderingOutcome) -> Void)?
+    /// A new library's first songs are saved. Album ordering and the source
+    /// scan still follow and can take minutes.
+    var onInitialTracksSaved: (@MainActor () async -> Void)?
 
     init(
         repository: LibraryRepositoryProtocol,
@@ -1314,6 +1317,7 @@ final class FileImportService: FileImportServiceProtocol {
 
         _ = await committer.cleanupFailedImportResidue(reason: "importCompleted")
         importSession.cleanupStaging()
+        if origin == .setup { await onInitialTracksSaved?() }
 
         let persistedTrackIDs = Set(persistedTracks.map(\.id))
         for record in importedRecords where persistedTrackIDs.contains(record.track.id) {

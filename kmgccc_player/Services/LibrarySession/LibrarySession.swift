@@ -539,6 +539,9 @@ final class LibrarySession: LibrarySessionLifecycle {
             try await referencedSourceReconciler?.createPlaylistsForSources(result.sourceIDs)
         }
         if context.mode == .referenced, !result.sourceIDs.isEmpty {
+            // The scan below walks every source again; the songs and playlists
+            // are complete without it.
+            await libraryViewModel.syncVisibleStateFromRepositoryAfterImport()
             do {
                 _ = try await refreshReferencedSources(publishChanges: false)
             } catch {

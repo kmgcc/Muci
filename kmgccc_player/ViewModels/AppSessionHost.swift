@@ -2325,6 +2325,9 @@ final class AppSessionHost: ObservableObject {
                 libraryVM?.refreshAlbumOrderingMetadata(albumKey: albumKey)
             }
         }
+        session.fileImportService.onInitialTracksSaved = { [weak libraryVM] in
+            await libraryVM?.syncVisibleStateFromRepositoryAfterImport()
+        }
         libraryVM.confirmSharedOriginalDeletion = { [weak uiState] tracks in
             guard let uiState else { return nil }
             let names = Set(tracks.compactMap { $0.mediaLocator.referencedFile?.lastKnownPath }.map { URL(fileURLWithPath: $0).lastPathComponent }).sorted()
