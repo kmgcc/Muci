@@ -156,6 +156,87 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
         XCTAssertGreaterThan(try XCTUnwrap(replay.groups.first).y, targetY + 0.1)
     }
 
+    @MainActor
+    func testLineClickCascadesThroughProgressPublicationAndRendererReadiness() throws {
+        let sourceKey = "playback.activeSource"
+        let defaults = UserDefaults.standard
+        let savedSource = defaults.object(forKey: sourceKey)
+        defaults.set(PlaybackSource.local.rawValue, forKey: sourceKey)
+        defer { defaults.set(savedSource, forKey: sourceKey) }
+
+        let manager = NativeLyricsSurfaceManager.shared
+        manager.shutdownAll()
+        let track = Track(
+            title: "Line click",
+            duration: 12,
+            ttmlLyricText: """
+            <tt xmlns='http://www.w3.org/ns/ttml'><body><div>
+              <p begin='1s' end='4s'>First</p>
+              <p begin='4s' end='8s'>Second</p>
+              <p begin='8s' end='12s'>Third</p>
+            </div></body></tt>
+            """
+        )
+        let player = PlayerViewModel(playbackService: StubAudioPlaybackService(), levelMeter: StubAudioLevelMeter())
+        player.restorePausedPlayback([track], startingAt: 0, positionSeconds: 2)
+        let coordinator = PlaybackCoordinator(
+            localPlayback: player,
+            appleMusicAdapter: AppleMusicPlaybackAdapter(previewLibraryTracksProvider: { [] }),
+            systemNowPlayingProvider: SystemNowPlayingProvider(previewLibraryTracksProvider: { [] }),
+            artworkCache: LibraryCacheServices.preview.trackArtworkCache
+        )
+        let lyrics = LyricsViewModel(settings: AppSettings.shared)
+        defer {
+            coordinator.close()
+            lyrics.clearLyrics()
+            manager.shutdownAll()
+        }
+        let pipeline = LyricsPlaybackPipeline(lyricsVM: lyrics, playbackCoordinator: coordinator)
+        pipeline.start()
+        coordinator.onPlaybackProgressChanged = { [weak pipeline] in pipeline?.syncProgressOnly($0) }
+        lyrics.onSeekRequest = { [weak coordinator] in coordinator?.seek(to: $0) }
+
+        manager.activate(role: .main)
+        let surface = manager.surface(for: .main)
+        surface.setRenderingActive(false)
+        let view = surface.view
+        view.frame = NSRect(x: 0, y: 0, width: 760, height: 720)
+        view.configuration.timing.enabled = false
+        view.configuration.timing.seekOffset = 0
+        view.configuration.spring = true
+        view.configuration.blur = false
+        view.configuration.motion.clickStagger = 0.18
+        let beforeClick = CACurrentMediaTime()
+        view.render(at: beforeClick - 6)
+        let before = view.render(at: beforeClick - 1)
+        XCTAssertEqual(before.timeline.focus, 0)
+
+        view.onSeek?(try XCTUnwrap(view.seekTime(forGroup: 1)))
+        let seekHost = CACurrentMediaTime()
+        let firstFrame = view.render(at: seekHost)
+        XCTAssertEqual(firstFrame.timeline.focus, 1)
+        let firstY = try XCTUnwrap(before.groups.first { $0.index == 0 }).y
+        let secondY = try XCTUnwrap(before.groups.first { $0.index == 1 }).y
+        XCTAssertEqual(try XCTUnwrap(firstFrame.groups.first { $0.index == 1 }).y, secondY, accuracy: 0.01)
+
+        // Deliver the renderer handoff at the seek position while the row
+        // springs are still running.
+        var rendering = coordinator.presentation
+        rendering.currentTime = 4
+        rendering.isPlaying = true
+        rendering.lyricsIsPlaying = false
+        pipeline.syncProgressOnly(rendering)
+        rendering.lyricsIsPlaying = true
+        pipeline.syncProgressOnly(rendering)
+
+        let leadingFrame = view.render(at: seekHost + 0.07)
+        XCTAssertLessThan(try XCTUnwrap(leadingFrame.groups.first { $0.index == 0 }).y, firstY - 0.1)
+        XCTAssertEqual(try XCTUnwrap(leadingFrame.groups.first { $0.index == 1 }).y, secondY, accuracy: 0.01)
+
+        let followingFrame = view.render(at: seekHost + 0.28)
+        XCTAssertLessThan(try XCTUnwrap(followingFrame.groups.first { $0.index == 1 }).y, secondY - 0.1)
+    }
+
     func testW3CRelativeProfileRemainsExplicit() throws {
         let document = try TTMLDecoder(profile: .w3cRelative).decode(Data(strictRelativeNestedTTML.utf8))
         XCTAssertEqual(document.groups.count, 2)

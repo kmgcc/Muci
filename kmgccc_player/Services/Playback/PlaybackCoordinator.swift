@@ -508,7 +508,10 @@ final class PlaybackCoordinator {
             }
             systemNowPlayingProvider.seek(to: seconds)
         }
-        refreshPresentation()
+        // Local and system playback can already report the optimistically
+        // published target. Lyrics still need that sample to consume the seek.
+        // Apple Music reports the new position asynchronously.
+        refreshPresentation(notifyUnchangedProgress: activeSource != .appleMusic)
         NowPlayingService.shared.updateNowPlaying(force: true)
     }
 
@@ -793,7 +796,7 @@ final class PlaybackCoordinator {
         NowPlayingService.shared.updateNowPlaying(force: true)
     }
 
-    func refreshPresentation() {
+    func refreshPresentation(notifyUnchangedProgress: Bool = false) {
         guard !isClosed else { return }
         let basePresentation: NowPlayingPresentation
         switch activeSource {
@@ -882,8 +885,9 @@ final class PlaybackCoordinator {
             currentTime: newPresentation.currentTime,
             duration: newPresentation.duration
         )
-        guard contentChanged || nextProgress != playbackProgress else { return }
-        playbackProgress = nextProgress
+        let progressChanged = nextProgress != playbackProgress
+        guard contentChanged || progressChanged || notifyUnchangedProgress else { return }
+        if progressChanged { playbackProgress = nextProgress }
         guard contentChanged else {
             // Progress-only tick: keep the lyric clock anchored without
             // republishing the now-playing content to every observer.

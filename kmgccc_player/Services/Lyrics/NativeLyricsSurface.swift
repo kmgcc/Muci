@@ -32,7 +32,7 @@ final class NativeLyricsSurface: NSObject {
     private var lastInputTrackID: UUID?
     private(set) var currentTime = 0.0
     private(set) var isPlaying = false
-    private var pendingClickSeek = false
+    private(set) var pendingClickSeek = false
     private struct DecodedDocument {
         let trackID: UUID?
         let text: String
@@ -70,9 +70,9 @@ final class NativeLyricsSurface: NSObject {
         }
 
         view.onSeek = { [weak self] seconds in
-            guard let self else { return }
+            guard let self, let onSeek = self.onSeek else { return }
             self.pendingClickSeek = true
-            self.onSeek?(seconds)
+            onSeek(seconds)
         }
     }
 
@@ -508,6 +508,12 @@ final class NativeLyricsSurfaceManager {
         surfaces.first {
             activeRoles.contains($0.key) && $0.key.receivesSharedPlaybackSnapshot
         }?.value
+    }
+
+    var hasPendingClickSeek: Bool {
+        surfaces.contains { role, surface in
+            activeRoles.contains(role) && role.receivesSharedPlaybackSnapshot && surface.pendingClickSeek
+        }
     }
 
     func isActive(_ role: LyricsSurfaceRole) -> Bool {

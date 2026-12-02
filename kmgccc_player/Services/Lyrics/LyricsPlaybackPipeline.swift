@@ -137,6 +137,7 @@ final class LyricsPlaybackPipeline {
         let restarted = (lastSyncedTime ?? 0) > 1.0
             && currentTime < 0.2
             && presentation.isPlaying
+            && !NativeLyricsSurfaceManager.shared.hasPendingClickSeek
         if restarted {
             // A same-track replay has no content-state change, but it is still
             // a new lyric entrance. Reinstall the document so MelismaKit can
@@ -152,6 +153,11 @@ final class LyricsPlaybackPipeline {
         let isPlaying = presentation.effectiveLyricsIsPlaying
         let rendererBecameReady = lastIsPlaying == false && isPlaying
             && lastTransportIsPlaying == true && presentation.isPlaying
+        let surfaceManager = LyricsSurfaceManager.shared
+        // A seek may already have anchored the surface at the renderer's
+        // starting position. Another forced seek there snaps its row springs.
+        let rendererNeedsReanchor = rendererBecameReady
+            && abs(surfaceManager.currentPlaybackTime - currentTime) >= 0.01
         // Assert the transport state on every sample instead of only on a
         // transition. Another caller (a scrub preview, a reactivated surface or
         // a stale snapshot) can start the native clock without this pipeline
@@ -162,11 +168,10 @@ final class LyricsPlaybackPipeline {
         // from the transport after a renderer re-anchor, a missed seek or a
         // free-running clock. Rebase it while paused so the next sample cannot
         // leave the lyrics stranded at the wrong position.
-        let surfaceTime = LyricsSurfaceManager.shared.currentPlaybackTime
-        let pausedDivergence = !isPlaying && abs(surfaceTime - currentTime) > 0.5
+        let pausedDivergence = !isPlaying && abs(surfaceManager.currentPlaybackTime - currentTime) > 0.5
         let timeChanged = lastSyncedTime == nil || abs((lastSyncedTime ?? 0) - currentTime) >= 0.01
-        if explicitSeek || rendererBecameReady || pausedDivergence || timeChanged {
-            lyricsVM.syncTime(currentTime, force: explicitSeek || rendererBecameReady || pausedDivergence)
+        if explicitSeek || rendererNeedsReanchor || pausedDivergence || timeChanged {
+            lyricsVM.syncTime(currentTime, force: explicitSeek || rendererNeedsReanchor || pausedDivergence)
         }
     }
 
