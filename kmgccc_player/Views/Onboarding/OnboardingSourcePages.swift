@@ -290,7 +290,7 @@ struct OnboardingAppleMusicPage: View {
             subtitle: "Muci 通过系统的“自动化”权限读取“音乐”App 正在播放的歌曲，并控制它的播放。"
         ) {
             OnboardingPermissionStatus(
-                icon: .appleMusic,
+                icon: .symbol("lock.shield.fill"),
                 title: statusTitle,
                 detail: statusDetail,
                 isGranted: model.appleMusicPermission == .allowed

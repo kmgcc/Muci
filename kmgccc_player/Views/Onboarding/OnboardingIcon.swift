@@ -41,7 +41,7 @@ extension String {
 }
 
 /// Two eighth notes under a slanted beam.
-private nonisolated struct OnboardingAppleMusicNote: Shape {
+nonisolated struct OnboardingAppleMusicNote: Shape {
     func path(in rect: CGRect) -> Path {
         var path = Path()
         // The beam and both stems, in a unit square.

@@ -8,7 +8,29 @@
 
 import SwiftUI
 
-/// Rings that spread from a tile. Each cell of the grid holds a whole
+/// Region around a center figure where the character grid stays empty.
+nonisolated struct OnboardingCharacterClearance: Sendable {
+    private let fill: Path
+    private let halo: Path
+    private let bounds: CGRect
+
+    init(shape path: Path, margin: CGFloat) {
+        self.fill = path
+        self.halo = path.strokedPath(StrokeStyle(
+            lineWidth: margin * 2,
+            lineCap: .round,
+            lineJoin: .round
+        ))
+        self.bounds = self.fill.boundingRect.union(self.halo.boundingRect)
+    }
+
+    func contains(_ point: CGPoint) -> Bool {
+        guard bounds.contains(point) else { return false }
+        return fill.contains(point) || halo.contains(point)
+    }
+}
+
+/// Rings that spread from a figure. Each cell of the grid holds a whole
 /// character and changes in its own time.
 struct OnboardingCharacterField: View {
     let time: TimeInterval
@@ -16,14 +38,14 @@ struct OnboardingCharacterField: View {
     let reveal: Double
     /// Where the rings start, in unit coordinates.
     let center: UnitPoint
-    /// Cells this close to the center stay empty for the tile.
-    let clearance: CGFloat
+    /// Cells inside this region stay empty for the center figure.
+    let clearance: OnboardingCharacterClearance
+    /// Rotation of the center figure at `time`, in radians.
+    let angle: Double
     let color: Color
 
     private static let cell = CGSize(width: 7, height: 10)
     private static let cyclesPerSecond = 0.32
-    /// Rows under the title stay empty.
-    private static let titleHeight: CGFloat = 112
 
     var body: some View {
         Canvas(rendersAsynchronously: true) { context, size in
@@ -34,14 +56,16 @@ struct OnboardingCharacterField: View {
     private func draw(in context: GraphicsContext, size: CGSize) {
         let cell = Self.cell
         let columns = Int(size.width / cell.width)
-        let rows = Int((size.height - Self.titleHeight) / cell.height)
+        let rows = Int(size.height / cell.height)
         guard columns > 0, rows > 0 else { return }
         let glyphs = OnboardingCharacterRamp.resolve(size: 10, color: color, in: context)
         let origin = CGPoint(
             x: (size.width - CGFloat(columns) * cell.width + cell.width) / 2,
-            y: cell.height
+            y: (size.height - CGFloat(rows) * cell.height + cell.height) / 2
         )
         let middle = CGPoint(x: size.width * center.x, y: size.height * center.y)
+        let cosAngle = cos(-angle)
+        let sinAngle = sin(-angle)
 
         for row in 0..<rows {
             for column in 0..<columns where isRevealed(column: column, row: row) {
@@ -51,7 +75,8 @@ struct OnboardingCharacterField: View {
                 )
                 let x = point.x - middle.x
                 let y = point.y - middle.y
-                guard max(abs(x), abs(y)) > clearance else { continue }
+                let local = CGPoint(x: x * cosAngle - y * sinAngle, y: x * sinAngle + y * cosAngle)
+                guard !clearance.contains(local) else { continue }
                 let distance = (x * x + y * y).squareRoot()
                 let wave = 0.5 + 0.5 * sin(distance * 0.105 - time * Self.cyclesPerSecond * 2 * .pi)
                 let brightness = wave * max(0.12, 1 - distance / 300)

@@ -102,6 +102,23 @@ private struct OnboardingStage: View {
 
     private static let period: TimeInterval = 3.6
     private static let pace = 0.28
+    private static let appleMusicNoteSize: CGFloat = 108
+    private static let rippleTileSide: CGFloat = 112
+    private static let rippleClearanceMargin: CGFloat = 12
+    private static let appleMusicClearance = OnboardingCharacterClearance(
+        shape: OnboardingAppleMusicNote().path(in: CGRect(
+            x: -appleMusicNoteSize / 2, y: -appleMusicNoteSize / 2,
+            width: appleMusicNoteSize, height: appleMusicNoteSize
+        )),
+        margin: rippleClearanceMargin
+    )
+    private static let tileClearance = OnboardingCharacterClearance(
+        shape: RoundedRectangle(cornerRadius: rippleTileSide * 0.27, style: .continuous).path(in: CGRect(
+            x: -rippleTileSide / 2, y: -rippleTileSide / 2,
+            width: rippleTileSide, height: rippleTileSide
+        )),
+        margin: rippleClearanceMargin
+    )
 
     var body: some View {
         let isStill = motionPolicy.resolving(accessibilityReduceMotion: reduceMotion) != .full
@@ -138,22 +155,31 @@ private struct OnboardingStage: View {
                 tile(icons[index], tone: [.yellow, .red, .blue][index], side: 104)
             }
         case .localMusic:
-            tide(
-                ["music.note", "waveform", "opticaldisc", "music.quarternote.3", "music.note", "music.mic"],
-                beat: beat, size: size
-            ) { symbol, depth in
-                Image(systemName: symbol)
-                    .font(.system(size: 22 + 40 * depth, weight: .semibold))
-                    .foregroundStyle(fill.accentForeground)
+            ZStack {
+                tide(
+                    ["music.note", "waveform", "opticaldisc", "music.quarternote.3", "music.note", "music.mic"],
+                    beat: beat, size: size
+                ) { symbol, depth in
+                    Image(systemName: symbol)
+                        .font(.system(size: 22 + 40 * depth, weight: .semibold))
+                        .foregroundStyle(fill.accentForeground)
+                }
             }
+            .frame(width: size.width, height: size.height)
+            .zIndex(0)
             tile(.symbol("folder.fill"), tone: .yellow, side: 112)
                 .rotationEffect(.degrees(sin(beat * .pi) * 4 - 6))
                 .position(x: size.width * 0.5, y: size.height * 0.42)
-                .zIndex(0.5)
+                .zIndex(1)
         case .appleMusic:
-            ripples(.appleMusic, tone: .yellow, time: time, reveal: reveal, size: size)
+            ripples(time: time, reveal: reveal, size: size, clearance: Self.appleMusicClearance) {
+                OnboardingIconView(icon: .appleMusic, size: Self.appleMusicNoteSize)
+                    .foregroundStyle(.black)
+            }
         case .otherPlayers:
-            ripples(.symbol("play.rectangle.on.rectangle"), tone: .orange, time: time, reveal: reveal, size: size)
+            ripples(time: time, reveal: reveal, size: size, clearance: Self.tileClearance) {
+                tile(.symbol("play.rectangle.on.rectangle"), fillColor: otherPlayersTileColor, side: Self.rippleTileSide)
+            }
         case .firstTrack:
             record(time: time, size: size)
         }
@@ -199,7 +225,7 @@ private struct OnboardingStage: View {
             let visibility = min(1, progress * 5) * min(1, (1 - progress) * 4)
             figure(items[index], depth)
                 .rotationEffect(.degrees(sin(beat * 0.8 + order * 2) * 8))
-                .blur(radius: abs(depth - 0.72) * 9 + 3 * (1 - visibility))
+                .blur(radius: (1 - depth) * 2.2 + (1 - visibility) * 1.0)
                 .opacity(visibility * (0.45 + 0.55 * depth))
                 .position(
                     x: size.width * lane + sin(beat * 0.9 + order) * 12,
@@ -209,18 +235,21 @@ private struct OnboardingStage: View {
         }
     }
 
-    /// Rings of characters spread from one tile.
-    @ViewBuilder private func ripples(
-        _ icon: OnboardingIcon, tone: OnboardingBackdropPalette.Tone,
-        time: TimeInterval, reveal: Double, size: CGSize
+    /// Rings of characters spread from one figure.
+    @ViewBuilder private func ripples<Center: View>(
+        time: TimeInterval, reveal: Double, size: CGSize,
+        clearance: OnboardingCharacterClearance,
+        @ViewBuilder centerFigure: () -> Center
     ) -> some View {
         let center = UnitPoint(x: 0.5, y: 0.41)
+        let angleDegrees = sin(time * 0.9) * 3
         OnboardingCharacterField(
-            time: time, reveal: reveal, center: center, clearance: 66,
+            time: time, reveal: reveal, center: center,
+            clearance: clearance, angle: angleDegrees * .pi / 180,
             color: fill.mix(with: fill.accentForeground, by: 0.45)
         )
-        tile(icon, tone: tone, side: 112)
-            .rotationEffect(.degrees(sin(time * 0.9) * 3))
+        centerFigure()
+            .rotationEffect(.degrees(angleDegrees))
             .position(x: size.width * center.x, y: size.height * center.y)
     }
 
@@ -245,12 +274,22 @@ private struct OnboardingStage: View {
 
     // MARK: Figures
 
+    private var otherPlayersTileColor: Color {
+        let lch = colorScheme == .dark
+            ? OKColor.OKLCH(l: 0.85, c: 0.145, h: 94.0 / 360.0)
+            : OKColor.OKLCH(l: 0.88, c: 0.135, h: 94.0 / 360.0)
+        return Color(nsColor: OKColor.okLCHToNSColor(lch, alpha: 1))
+    }
+
     /// The Apple Music tile keeps its own black and white.
     private func tile(_ icon: OnboardingIcon, tone: OnboardingBackdropPalette.Tone, side: CGFloat) -> some View {
-        let toned = Color(nsColor: OnboardingBackdropPalette.color(tone, for: colorScheme))
+        tile(icon, fillColor: Color(nsColor: OnboardingBackdropPalette.color(tone, for: colorScheme)), side: side)
+    }
+
+    private func tile(_ icon: OnboardingIcon, fillColor: Color, side: CGFloat) -> some View {
         let colors: (fill: Color, ink: Color) = switch icon {
         case .appleMusic: (.white, .black)
-        case .symbol: (toned, toned.accentForeground)
+        case .symbol: (fillColor, fillColor.accentForeground)
         }
         return RoundedRectangle(cornerRadius: side * 0.27, style: .continuous)
             .fill(colors.fill)
