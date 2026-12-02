@@ -430,7 +430,13 @@
           "description": "layer: {x, y, zoom, rotation, rotationX, rotationY, perspective}; positioned children pan and zoom scaled by 1 / (1 + depth)"
         },
         "motionBlur": {
-          "description": "layer with render gpu: a share of one frame's travel, 0 to 2; glyphs, particles and rings integrate their own move, the camera's included, along the path they took"
+          "description": "layer with render gpu: a share of one frame's travel, 0 to 12; glyphs, particles and rings integrate their own move, the camera's included, along the path they took"
+        },
+        "frameRate": {
+          "description": "layer with render gpu: optional step-print frame rate in frames per second (0 for the display's native refresh rate). Layers sharing the same frameRate step together on quantized ticks and keep their motion blur shutter across each stepped interval"
+        },
+        "aperture": {
+          "description": "layer with render gpu: optional active render rect {x, y, anchor, width, height} inside the layer; offscreen targets size to the aperture and pixels outside are left unrendered while the Metal drawable stays fixed-size"
         },
         "depth": {
           "description": "a positioned child of a layer with camera: 0 follows the camera fully, larger values move less, negative values move more (above -0.9)"

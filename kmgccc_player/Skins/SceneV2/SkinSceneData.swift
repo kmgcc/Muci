@@ -44,6 +44,8 @@ final class SkinSceneData {
     /// The scene's own motion settings and the MotionKit tokens in effect at its root.
     @ObservationIgnored var motion = SkinSceneMotion()
     @ObservationIgnored var motionTokens = MotionTokens.standard
+    /// Scene-wide named springs (`followShared()`), shared in lockstep across all GPU and SwiftUI nodes.
+    @ObservationIgnored let sharedFollowers = SkinFollowers()
     /// True while the playback flow eases between paused and playing, so nodes that read
     /// `time` stay on their timeline until it settles.
     private(set) var flowMoving = false

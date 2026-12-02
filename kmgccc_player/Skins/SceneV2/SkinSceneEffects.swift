@@ -384,7 +384,7 @@ final class SkinCameraSource {
     private var cached: (now: Double, camera: SkinSceneCamera)?
 
     func isStill(data: SkinSceneData, playing: Bool) -> Bool {
-        inputs.isStill(playing: playing, timeMoves: data.timeMoves(playing: playing), following: followers?.isMoving == true)
+        inputs.isStill(playing: playing, timeMoves: data.timeMoves(playing: playing), following: followers?.isMoving == true || data.sharedFollowers.isMoving)
     }
 
     func camera(at now: Double) -> SkinSceneCamera {

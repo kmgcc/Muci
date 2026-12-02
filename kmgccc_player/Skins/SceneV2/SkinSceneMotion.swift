@@ -157,7 +157,12 @@ struct SkinFollowSpring {
 final class SkinFollowers {
     private(set) var isMoving = false
     @ObservationIgnored private var springs: [Int: SkinFollowSpring] = [:]
+    @ObservationIgnored private var named: [String: SkinFollowSpring] = [:]
     @ObservationIgnored private var wanted = false
+
+    /// Synchronous read of whether any spring is currently in flight (before the next-turn
+    /// `@Observable` flip of `isMoving`).
+    var hasActiveSprings: Bool { wanted }
 
     func state(site: Int, target: Double, spec: MotionSpec?, ease: Double = 0, now: Double) -> (value: Double, velocity: Double) {
         // Reduced motion lands on the target at once.
@@ -179,7 +184,28 @@ final class SkinFollowers {
         }
         spring.advance(to: now, spec: spec, ease: ease)
         springs[site] = spring
-        if wanted, !springs.values.contains(where: \.moving) { request(false) }
+        if wanted, !springs.values.contains(where: \.moving), !named.values.contains(where: \.moving) { request(false) }
+        return (spring.value, spring.velocity)
+    }
+
+    func state(key: String, target: Double, spec: MotionSpec?, ease: Double = 0, now: Double) -> (value: Double, velocity: Double) {
+        guard let spec else {
+            named[key] = SkinFollowSpring(value: target, time: now)
+            return (target, 0)
+        }
+        guard var spring = named[key] else {
+            named[key] = SkinFollowSpring(value: target, time: now)
+            return (target, 0)
+        }
+        if spring.target != target {
+            if !spring.moving { spring.time = max(now, Date.timeIntervalSinceReferenceDate) }
+            spring.target = target
+            spring.moving = true
+            request(true)
+        }
+        spring.advance(to: now, spec: spec, ease: ease)
+        named[key] = spring
+        if wanted, !springs.values.contains(where: \.moving), !named.values.contains(where: \.moving) { request(false) }
         return (spring.value, spring.velocity)
     }
 
