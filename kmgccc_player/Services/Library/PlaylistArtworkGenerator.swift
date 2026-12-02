@@ -253,50 +253,53 @@ actor PlaylistArtworkGenerator {
     }
 
     private static nonisolated func recolor(baseImage: NSImage, lut: [NSColor]) -> NSImage? {
-        guard let tiff = baseImage.tiffRepresentation,
-              let bitmap = NSBitmapImageRep(data: tiff)
+        guard let source = baseImage.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+        let width = source.width
+        let height = source.height
+        guard width > 0, height > 0,
+              let context = CGContext(
+                  data: nil, width: width, height: height,
+                  bitsPerComponent: 8, bytesPerRow: width * 4,
+                  space: CGColorSpaceCreateDeviceRGB(),
+                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              )
         else { return nil }
+        context.draw(source, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let data = context.data else { return nil }
 
-        let width = bitmap.pixelsWide
-        let height = bitmap.pixelsHigh
-        guard width > 0, height > 0 else { return nil }
-
-        let out = NSBitmapImageRep(
-            bitmapDataPlanes: nil,
-            pixelsWide: width,
-            pixelsHigh: height,
-            bitsPerSample: 8,
-            samplesPerPixel: 4,
-            hasAlpha: true,
-            isPlanar: false,
-            colorSpaceName: .deviceRGB,
-            bytesPerRow: 0,
-            bitsPerPixel: 0
-        )
-        guard let output = out else { return nil }
-
-        for y in 0..<height {
-            for x in 0..<width {
-                guard let src = bitmap.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) else { continue }
-                let gray = Int(max(0, min(255, round(src.redComponent * 255))))
-                let mapped = lut[gray].usingColorSpace(.deviceRGB) ?? .gray
-                let alpha = src.alphaComponent
-                output.setColor(
-                    NSColor(
-                        calibratedRed: mapped.redComponent,
-                        green: mapped.greenComponent,
-                        blue: mapped.blueComponent,
-                        alpha: alpha
-                    ),
-                    atX: x,
-                    y: y
-                )
+        // The map is resolved to bytes once; per-pixel color objects made a
+        // full-size cover take seconds.
+        let map = lut.map { color -> (r: Int, g: Int, b: Int) in
+            let device = color.usingColorSpace(.deviceRGB) ?? .gray
+            let mapped = NSColor(
+                calibratedRed: device.redComponent, green: device.greenComponent,
+                blue: device.blueComponent, alpha: 1
+            ).usingColorSpace(.deviceRGB) ?? device
+            func byte(_ value: CGFloat) -> Int { Int(max(0, min(255, (value * 255).rounded()))) }
+            return (byte(mapped.redComponent), byte(mapped.greenComponent), byte(mapped.blueComponent))
+        }
+        let pixels = data.bindMemory(to: UInt8.self, capacity: width * height * 4)
+        map.withUnsafeBufferPointer { map in
+            for offset in stride(from: 0, to: width * height * 4, by: 4) {
+                let alpha = Int(pixels[offset + 3])
+                guard alpha > 0 else { continue }
+                let gray = min(255, Int(pixels[offset]) * 255 / alpha)
+                let color = map[gray]
+                pixels[offset] = UInt8(color.r * alpha / 255)
+                pixels[offset + 1] = UInt8(color.g * alpha / 255)
+                pixels[offset + 2] = UInt8(color.b * alpha / 255)
             }
         }
+        guard let output = context.makeImage() else { return nil }
+        return NSImage(cgImage: output, size: NSSize(width: width, height: height))
+    }
 
-        let image = NSImage(size: NSSize(width: width, height: height))
-        image.addRepresentation(output)
-        return image
+    /// One of the grayscale bases ("cov1" to "cov4") colored from dark to light.
+    nonisolated static func cover(baseName: String, stops: [NSColor], maxPixel: Int) -> NSImage? {
+        guard let base = ArtAssetLoader.shared.xcAssetImage(
+            named: baseName, maxPixel: maxPixel, fallbackToProgrammaticArt: true
+        ) else { return nil }
+        return recolor(baseImage: base, lut: buildLUT(from: stops))
     }
 
     /// Loads a deterministic grayscale base image, trying all four bases if the primary fails.
