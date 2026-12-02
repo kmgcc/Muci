@@ -227,6 +227,8 @@ struct SkinGPULayerInputs {
     var lens: SkinGPULens?
     /// The `bokeh` filter: a focus hunt at a lyric time.
     var bokeh: SkinGPUBokeh?
+    /// The `heat` filter: hot air between the camera and the scene.
+    var heat: SkinGPUHeat?
     /// The `lut` lookup runs in the last pass after the lens and before grain.
     var lut: SkinColorLUTFilter?
     var camera: (@MainActor (Double) -> SkinSceneCamera)?
@@ -298,7 +300,7 @@ final class SkinGPULayerModel {
         // A focus hunt that has yet to finish keeps the surface drawing while the lyrics run.
         if inputs.moves, inputs.playing,
            bokeh(lyricsTime: inputs.data.clock.lyricsTime(at: Date.timeIntervalSinceReferenceDate)) != nil { return false }
-        return !(inputs.grain > 0 && inputs.moves && timeMoves)
+        return !((inputs.grain > 0 || inputs.heat != nil) && inputs.moves && timeMoves)
     }
 
     /// Evaluates the layer's optional `aperture` rect in layer points (clamped inside `bounds`).
@@ -1548,6 +1550,7 @@ final class SkinGPURenderer {
         let fogComposite: [MTLRenderPipelineState]
         let bloomComposite: MTLRenderPipelineState
         let bokehComposite: MTLRenderPipelineState
+        let heat: MTLRenderPipelineState
         let lens: MTLRenderPipelineState
         let edgeBlur: MTLRenderPipelineState
     }
@@ -1562,6 +1565,10 @@ final class SkinGPURenderer {
     private let bloomUp: MTLRenderPipelineState
     private let bokehSource: MTLRenderPipelineState
     private let bokehGather: MTLRenderPipelineState
+    /// The `heat` turbulence, into its own small texture.
+    private let heatField: MTLRenderPipelineState
+    private let heatHalve: MTLRenderPipelineState
+    private let heatDown: MTLRenderPipelineState
     /// A fog into its own half-resolution surface, and that surface back onto the layer's with
     /// the fog's own blend (normal, additive).
     private let fogPass: MTLRenderPipelineState
@@ -1619,11 +1626,12 @@ final class SkinGPURenderer {
             guard quad.count == 2, dots.count == 2, ribbons.count == 2, glyphs.count == 2, fog.count == 2,
                   let bloom = pipeline("skinGPUPresentVertex", "skinGPUBloomCompositeFragment", additive: true, format: format),
                   let bokeh = pipeline("skinGPUPresentVertex", "skinGPUBokehCompositeFragment", additive: nil, format: format),
+                  let heat = pipeline("skinGPUPresentVertex", "skinGPUHeatFragment", additive: nil, format: format),
                   let lens = pipeline("skinGPUPresentVertex", "skinGPULensFragment", additive: nil, format: format),
                   let edgeBlur = pipeline("skinGPUPresentVertex", "skinGPUEdgeBlurFragment", additive: nil, format: format)
             else { return nil }
             return SurfacePipelines(quad: quad, dots: dots, ribbons: ribbons, glyphs: glyphs, fogComposite: fog,
-                                    bloomComposite: bloom, bokehComposite: bokeh, lens: lens, edgeBlur: edgeBlur)
+                                    bloomComposite: bloom, bokehComposite: bokeh, heat: heat, lens: lens, edgeBlur: edgeBlur)
         }
         guard let standardSurface = surfacePipelines(Self.drawableFormat),
               let gradedSurface = surfacePipelines(Self.gradedSurfaceFormat),
@@ -1646,8 +1654,12 @@ final class SkinGPURenderer {
         levels.sAddressMode = .clampToEdge; levels.tAddressMode = .clampToEdge
         guard let bokehSource = pipeline("skinGPUPresentVertex", "skinGPUBokehSourceFragment", additive: nil, format: Self.bloomFormat),
               let bokehGather = pipeline("skinGPUPresentVertex", "skinGPUBokehGatherFragment", additive: nil, format: Self.bloomFormat),
+              let heatField = pipeline("skinGPUPresentVertex", "skinGPUHeatFieldFragment", additive: nil, format: Self.bloomFormat),
+              let heatHalve = pipeline("skinGPUPresentVertex", "skinGPUHeatHalveFragment", additive: nil, format: Self.bloomFormat),
+              let heatDown = pipeline("skinGPUPresentVertex", "skinGPUHeatDownFragment", additive: nil, format: Self.bloomFormat),
               let levelSampler = device.makeSamplerState(descriptor: levels) else { return nil }
         self.bokehSource = bokehSource; self.bokehGather = bokehGather
+        self.heatField = heatField; self.heatHalve = heatHalve; self.heatDown = heatDown
         self.levelSampler = levelSampler
         runtimeBokeh = Self.runtimeBokeh(device: device, vertex: library.makeFunction(name: "skinGPUPresentVertex"))
         guard let present = pipeline("skinGPUPresentVertex", "skinGPUPresentFragment", additive: nil),
@@ -1801,6 +1813,36 @@ final class SkinGPURenderer {
         pass(target, composite, [source, blurred], samplers: [sampler, levelSampler])
     }
 
+    /// The surface bent and blurred by hot air into `target`: the turbulence first, then the
+    /// pyramid levels this frame's widest blur reads, then the one pass over the surface.
+    private func shimmer(_ heat: SkinGPUHeatPass, targets heatTargets: SkinGPUHeatTargets, from source: MTLTexture, into target: MTLTexture,
+                         composite: MTLRenderPipelineState, buffer: MTLCommandBuffer) {
+        var uniforms = heat
+        func pass(_ texture: MTLTexture, _ state: MTLRenderPipelineState, _ inputs: [MTLTexture], level: Int = 0) {
+            let descriptor = MTLRenderPassDescriptor()
+            descriptor.colorAttachments[0].texture = texture
+            descriptor.colorAttachments[0].level = level
+            descriptor.colorAttachments[0].loadAction = .dontCare
+            descriptor.colorAttachments[0].storeAction = .store
+            guard let encoder = buffer.makeRenderCommandEncoder(descriptor: descriptor) else { return }
+            encoder.setRenderPipelineState(state)
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<SkinGPUHeatPass>.stride, index: 0)
+            for (index, input) in inputs.enumerated() { encoder.setFragmentTexture(input, index: index) }
+            encoder.setFragmentSamplerState(sampler, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            encoder.endEncoding()
+        }
+        pass(heatTargets.field, heatField, [])
+        for level in 0..<min(heatTargets.levels.count, Int(heat.levels)) {
+            if level == 0 {
+                pass(heatTargets.pyramid, heatHalve, [source])
+            } else {
+                pass(heatTargets.pyramid, heatDown, [heatTargets.levels[level - 1]], level: level)
+            }
+        }
+        pass(target, composite, [source, heatTargets.field, heatTargets.pyramid])
+    }
+
     /// Offscreen textures the passes run through, each the size of the surface.
     struct Targets {
         var surface: MTLTexture
@@ -1937,11 +1979,12 @@ final class SkinGPURenderer {
         SkinGPUPresenter(queue: queue, pipeline: present, graded: presentGraded, sampler: sampler)
     }
 
-    /// The scene into `targets.surface`; the defocus, the lens and its edge blur at that
+    /// The scene into `targets.surface`; the heat, the defocus, the lens and its edge blur at that
     /// resolution. Returns the finished surface, which a `SkinGPUPresenter` scales up to the
     /// drawable with grain. `completed` receives the frame's GPU time.
     func draw(_ scene: SkinGPUScene, frame: SkinGPUFrame, lens: SkinGPULens?, targets: Targets,
               bokeh: (frame: SkinGPUBokehFrame, targets: SkinGPUBokehTargets)? = nil,
+              heat: (frame: SkinGPUHeatPass, targets: SkinGPUHeatTargets)? = nil,
               completed: (@Sendable (Double) -> Void)? = nil) -> MTLTexture? {
         guard let buffer = queue.makeCommandBuffer() else { return nil }
         let fresh = atlas.takePending()
@@ -2055,6 +2098,11 @@ final class SkinGPURenderer {
             encoder.endEncoding()
             source = target
         }
+        // The air stands between the scene and the lens, so it comes before the lens's own passes.
+        if let heat, let target = ([targets.surface] + targets.scratch).first(where: { $0 !== source }) {
+            shimmer(heat.frame, targets: heat.targets, from: source, into: target, composite: pipelines.heat, buffer: buffer)
+            source = target
+        }
         if let bokeh, let target = ([targets.surface] + targets.scratch).first(where: { $0 !== source }) {
             defocus(bokeh.frame, targets: bokeh.targets, from: source, into: target,
                     composite: pipelines.bokehComposite, buffer: buffer)
@@ -2164,6 +2212,8 @@ final class SkinGPULayerNSView: NSView {
     private var scratch: [MTLTexture] = []
     private var bloomTextures: [MTLTexture] = []
     private var fogTextures: [MTLTexture] = []
+    /// The `heat` filter's textures, held while the filter is on.
+    private var heatTargets: SkinGPUHeatTargets?
     private var clearedEmpty = false
     /// The defocus's textures, held only from a focus hunt's first open frame to its end.
     private var bokehTargets: SkinGPUBokehTargets?
@@ -2372,6 +2422,7 @@ final class SkinGPULayerNSView: NSView {
         // Offscreen targets size strictly to the active aperture so cropped areas are never rendered.
         let width = max(1, Int((activeSize.width * scale * share).rounded())), height = max(1, Int((activeSize.height * scale * share).rounded()))
         let surfaceFormat = inputs.lut == nil ? SkinGPURenderer.drawableFormat : SkinGPURenderer.gradedSurfaceFormat
+        let heat = inputs.moves && inputs.active ? inputs.heat : nil
         func target() -> MTLTexture? {
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: surfaceFormat, width: width, height: height, mipmapped: false)
             descriptor.usage = [.renderTarget, .shaderRead]
@@ -2382,6 +2433,7 @@ final class SkinGPULayerNSView: NSView {
             surface = target()
             scratch = []
         }
+        if heat == nil { heatTargets = nil }
         // The drawable holds the full layer's pixels (more only while there is grain) and stays
         // fixed-size across aperture transitions so `CAMetalLayer` never reallocates or flashes.
         let drawableShare = Self.drawableShare(inputs)
@@ -2392,8 +2444,8 @@ final class SkinGPULayerNSView: NSView {
             DebugUIHooks.record("gpu-layer surface=\(width)x\(height) drawable=\(drawableWidth)x\(drawableHeight) bounds=\(Int(bounds.width))x\(Int(bounds.height)) scale=\(scale) share=\(share)")
         }
         let bokeh = defocus(inputs, now: now, renderer: renderer, width: width, height: height, activeWidth: activeSize.width)
-        // The defocus and lens passes ping-pong between the surface and one more surface.
-        if inputs.lens?.bends == true || inputs.lens?.blurs == true || bokehTargets != nil, scratch.isEmpty {
+        // The heat, defocus and lens passes ping-pong between the surface and one more surface.
+        if inputs.lens?.bends == true || inputs.lens?.blurs == true || bokehTargets != nil || heat != nil, scratch.isEmpty {
             scratch = [target()].compactMap { $0 }
         }
         let camera = inputs.camera?(now)
@@ -2428,9 +2480,21 @@ final class SkinGPULayerNSView: NSView {
             let timing = bokehTiming
             completed = { seconds in Task { @MainActor in timing.record(seconds) } }
         }
+        var air: (frame: SkinGPUHeatPass, targets: SkinGPUHeatTargets)?
+        if let heat, !scene.items.isEmpty {
+            let extent = SIMD2(Float(activeSize.width), Float(activeSize.height))
+            if heatTargets?.fits(extent: extent, width: width, height: height) != true {
+                heatTargets = SkinGPUHeatTargets(device: renderer.device, extent: extent, width: width, height: height)
+            }
+            if let heatTargets {
+                air = (heat.pass(time: inputs.data.time(at: now), origin: SIMD2(Float(aperture.minX), Float(aperture.minY)),
+                                 extent: extent, surface: SIMD2(Float(width), Float(height)),
+                                 pyramidLevels: heatTargets.levels.count), heatTargets)
+            }
+        }
         guard let finished = renderer.draw(scene, frame: frame, lens: inputs.lens,
                                            targets: .init(surface: surface, scratch: scratch, bloom: bloom, fog: fogTextures),
-                                           bokeh: bokeh, completed: completed) else { return true }
+                                           bokeh: bokeh, heat: air, completed: completed) else { return true }
         // A lookup still loading draws the frame ungraded and keeps the surface awake until it lands.
         let lutResource = inputs.lut?.resource
         let lut = lutResource.flatMap { SkinColorLUTLibrary.shared.lut(for: $0) }
@@ -2459,7 +2523,7 @@ final class SkinGPULayerNSView: NSView {
             if bokehTiming.isOpen { bokehTiming.finish(refresh: Double(window?.screen?.maximumFramesPerSecond ?? 60)) }
             if bokehTargets != nil, now > bokehKeepUntil || !inputs.active {
                 bokehTargets = nil
-                if inputs.lens == nil { scratch = [] }
+                if inputs.lens == nil, inputs.heat == nil { scratch = [] }
             }
             return nil
         }

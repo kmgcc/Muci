@@ -17,7 +17,7 @@
       "color": "=mix(theme.accent, #FFFFFF, 0.94)",
       "glyphMotion": {
         "opacity": "=smoothstep(0, motion.emphasis * 0.4, glyph.age - glyph.index * motion.microInteraction * 0.3)",
-        "y": "=(1 - springTo(glyph.age - glyph.index * motion.microInteraction * 0.3, max(let.entryMin, let.entryTime) * 1.2, params.bounce * 0.5)) * viewport.min * 0.04"
+        "y": "=(1 - springTo(glyph.age - glyph.index * motion.microInteraction * 0.3, max(let.entryMin, let.entryTime) * 1.2, params.bounce * 0.5)) * let.stageMin * 0.04"
       },
       "frame": { "x": "50%", "y": "=let.infoTop + let.infoTitleH / 2", "width": "=let.infoW" }
     },

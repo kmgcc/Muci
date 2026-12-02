@@ -11,7 +11,7 @@
       "do": [
         {
           "do": "state.set", "key": "line",
-          "value": "=script('nextLine', state.line, { index: lyrics.currentIndex, line: lyrics.current, next: lyrics.next, before: lyrics.previous, after: lyrics.upcoming[1], duet: lyrics.hasDuet, now: clock.lyrics, track: track.id + '', title: track.title ?? '', duration: track.duration ?? 0, width: viewport.width, height: viewport.height, min: viewport.min, translate: lyrics.prefs.showTranslation, hidden: !host.lyricsVisible, fonts: { latin: let.fontLatin, cjk: let.fontCJK, weight: let.fontWeight, tr: let.fontCaption, trw: let.fontCaptionWeight, trk: let.captionK }, params: { size: let.size, font: params.font, layout: params.layout, accent: let.accentEnergy, comets: params.comets, bounce: params.bounce, entry: let.entryTime, entryMin: let.entryMin, spinChance: params.spinChance, spinAngle: params.spinAngle, defocus: params.defocus } }) ?? state.line"
+          "value": "=script('nextLine', state.line, { index: lyrics.currentIndex, line: lyrics.current, next: lyrics.next, before: lyrics.previous, after: lyrics.upcoming[1], duet: lyrics.hasDuet, now: clock.lyrics, track: track.id + '', title: track.title ?? '', duration: track.duration ?? 0, width: let.stageTargetW, height: let.stageTargetH, min: let.stageTargetMin, translate: lyrics.prefs.showTranslation, hidden: !host.lyricsVisible, fonts: { latin: let.fontLatin, cjk: let.fontCJK, weight: let.fontWeight, tr: let.fontCaption, trw: let.fontCaptionWeight, trk: let.captionK }, params: { size: let.size, font: params.font, layout: params.layout, accent: let.accentEnergy, comets: params.comets, bounce: params.bounce, entry: let.entryTime, entryMin: let.entryMin, spinChance: params.spinChance, spinAngle: params.spinAngle, defocus: params.defocus } }) ?? state.line"
         },
         { "do": "state.set", "key": "slots", "value": "=script('placeSlots', { slots: state.slots, line: state.line }) ?? state.slots" }
       ]
@@ -51,7 +51,7 @@
         { "do": "state.set", "key": "infoScrollX", "value": 0 },
         { "do": "state.set", "key": "infoZoom", "value": 1 },
         { "do": "state.set", "key": "infoCloseHover", "value": 0 },
-        { "do": "state.set", "key": "infoBg", "value": "={x: let.camScrollX, y: let.camScrollY, zoom: let.lyricsShown ? let.camLineZoom : 1}", "when": "=host.detailVisible" }
+        { "do": "state.set", "key": "infoBg", "value": "={x: let.camScrollXRaw, y: let.camScrollYRaw, zoom: let.lyricsShown ? let.camLineZoom : 1}", "when": "=host.detailVisible" }
       ]
     },
     {

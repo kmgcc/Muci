@@ -1,0 +1,8 @@
+{
+  "type": "shape",
+  "id": "cinemaBase",
+  "visible": "=let.cinemaBaseOn",
+  "color": "#000000",
+  "hitTesting": false,
+  "frame": { "x": 0, "y": 0, "anchor": "topLeading", "width": "100%", "height": "=max(viewport.height, host.layout.window.height)" }
+}

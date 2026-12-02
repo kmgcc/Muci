@@ -26,8 +26,8 @@
         "subpixel": true,
         "visible": "=clock.lyrics >= item.start - 0.5 && let.slotShown && let.gShown",
         "frame": {
-          "x": "=viewport.width / 2 + let.slotUnit * (props.line.cam.x + item.x) + let.slotDX",
-          "y": "=viewport.height / 2 + let.slotUnit * (props.line.cam.y + item.y) + let.slotDY",
+          "x": "=let.stageW / 2 + let.slotUnit * (props.line.cam.x + item.x) + let.slotDX",
+          "y": "=let.stageH / 2 + let.slotUnit * (props.line.cam.y + item.y) + let.slotDY",
           "width": "=item.v == 1 ? 112 * let.slotUnit * item.s : null"
         },
         "glow": {
@@ -59,7 +59,7 @@
       "font": "=props.line.font.tr ?? props.line.font.cjk",
       "weight": "=props.line.font.trw ?? 'medium'",
       "fontSize": "=let.slotUnit * (props.line.cap.size ?? 40)",
-      "tracking": "=viewport.min * 0.0012",
+      "tracking": "=let.stageMin * 0.0012",
       "lineLimit": 2,
       "alignment": "center",
       "subpixel": true,
@@ -73,8 +73,8 @@
       },
       "hitTesting": false,
       "frame": {
-        "x": "=viewport.width / 2 + let.slotUnit * props.line.cam.x",
-        "y": "=viewport.height / 2 + let.slotUnit * (props.line.cam.y + (props.line.cap.y ?? 0))",
+        "x": "=let.stageW / 2 + let.slotUnit * props.line.cam.x",
+        "y": "=let.stageH / 2 + let.slotUnit * (props.line.cam.y + (props.line.cap.y ?? 0))",
         "width": "=let.slotUnit * (props.line.cap.wrap ?? 600)"
       }
     }
