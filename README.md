@@ -124,6 +124,11 @@ git submodule update --init --recursive
 
 贡献代码前请阅读 `CONTRIBUTING.md`。
 
+> [!NOTE]
+> 本仓库于 2026-12-02 对 Git 历史进行了清理与瘦身（修正提交归属并移除早期历史构建产物）。在此之前克隆或 Fork 仓库的开发者，在提交新 PR 前请先同步到最新 `main`：
+> - 无未合并改动时，在 GitHub Fork 页面选择 **Sync fork → Discard commits**，或在本地执行 `git fetch origin && git reset --hard origin/main`。
+> - 已有本地开发分支时，请基于最新 `main` 新建分支，再通过 `git cherry-pick` 迁移自己的提交。
+
 ## 致谢
 
 ### 开源组件
