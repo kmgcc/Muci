@@ -43,6 +43,7 @@ struct SidebarView: View {
     @State private var showSettings = false
     @State private var showCrashReportSettingsTip = false
     @State private var crashReportTipTask: Task<Void, Never>?
+    @State private var showFolderSyncTip = false
     @State private var showingPlaylistSheet = false
     @State private var deletionRequest: SidebarDeletionRequest?
     @State private var failedEnrichmentEditRequest: FailedEnrichmentEditRequest?
@@ -214,6 +215,18 @@ struct SidebarView: View {
                         isTargeted: playlistHeaderDropTarget
                     ) { providers in
                         acceptPlaylistHeaderDrop(providers)
+                    }
+                    .popover(isPresented: $showFolderSyncTip, arrowEdge: .trailing) {
+                        FeatureTipTextView(
+                            title: "播放列表与文件夹同步",
+                            text: "由文件夹建立的播放列表会随文件夹更新，新增或移走的歌曲将自动反映在列表中。"
+                        ) {
+                            FeatureTipStore.shared.markDismissed(.folderPlaylistSync)
+                            showFolderSyncTip = false
+                        }
+                    }
+                    .task(id: folderSyncTipTaskID) {
+                        await scheduleFolderSyncTipIfNeeded()
                     }
                 }
 
@@ -546,7 +559,13 @@ struct SidebarView: View {
             crashReportTipTask = nil
             showCrashReportSettingsTip = false
             AppPromptCoordinator.shared.finishTip(.automaticCrashReports)
+            AppPromptCoordinator.shared.finishTip(.folderPlaylistSync)
             cancelPlaylistHeaderAutoExpand()
+        }
+        .onChange(of: showFolderSyncTip) { _, isPresented in
+            if !isPresented {
+                AppPromptCoordinator.shared.finishTip(.folderPlaylistSync)
+            }
         }
         .onChange(of: showCrashReportSettingsTip) { _, isPresented in
             if !isPresented {
@@ -1174,6 +1193,32 @@ struct SidebarView: View {
                 showCrashReportSettingsTip = true
                 return true
             }
+        }
+    }
+
+    private var folderSyncTipTaskID: String {
+        guard let context = appSession.activeLibraryBinding.context, context.mode == .referenced,
+              !libraryVM.playlists.isEmpty else { return "inactive" }
+        return "\(context.id)-\(libraryVM.playlists.count)"
+    }
+
+    /// Shown once a folder keeps a playlist in step.
+    private func scheduleFolderSyncTipIfNeeded() async {
+        let tip = FeatureTip.folderPlaylistSync
+        guard folderSyncTipTaskID != "inactive", FeatureTipStore.shared.isEligible(tip) else { return }
+        do {
+            try await Task.sleep(for: tip.presentationDelay)
+        } catch {
+            return
+        }
+        guard let sources = try? await appSession.referencedSources(), !Task.isCancelled,
+              sources.contains(where: { $0.mode == .directory && !$0.playlistBindings.isEmpty })
+        else { return }
+        AppPromptCoordinator.shared.requestTip(tip) { [self] in
+            guard folderSyncTipTaskID != "inactive", !showSettings, !showingPlaylistSheet,
+                  !FullscreenWindowManager.shared.usesFullscreenPlayerUI else { return false }
+            showFolderSyncTip = true
+            return true
         }
     }
 

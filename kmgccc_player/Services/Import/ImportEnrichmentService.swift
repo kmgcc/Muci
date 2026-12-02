@@ -136,7 +136,13 @@ nonisolated private struct ImportEnrichmentItemState: Sendable {
     }
 
     var hasOutstandingWork: Bool {
-        ImportEnrichmentPart.allCases.contains { partStates[$0]?.isOutstanding ?? false }
+        hasOutstandingWork(includingLyrics: true, includingMetadata: true)
+    }
+
+    func hasOutstandingWork(includingLyrics: Bool, includingMetadata: Bool) -> Bool {
+        partStates.contains { part, state in
+            state.isOutstanding && (part == .lyrics ? includingLyrics : includingMetadata)
+        }
     }
 
     var isTerminal: Bool {
@@ -530,6 +536,12 @@ final class ImportEnrichmentService {
             guard let state = itemStates[id] else { return completedPartWarnings[id] ?? [] }
             return Self.enrichmentWarnings(for: state)
         }
+    }
+
+    func hasOutstandingWork(for trackID: UUID, includingLyrics: Bool, includingMetadata: Bool) -> Bool {
+        !isClosed && itemStates[trackID]?.hasOutstandingWork(
+            includingLyrics: includingLyrics, includingMetadata: includingMetadata
+        ) == true
     }
 
     private static func enrichmentWarnings(for state: ImportEnrichmentItemState) -> [String] {
