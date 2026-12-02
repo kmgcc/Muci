@@ -25,6 +25,7 @@ enum ContentMode: Equatable {
 
 enum SidebarNoticeStyle: Sendable {
     case success
+    case info
     case warning
 }
 
@@ -276,8 +277,9 @@ final class UIStateViewModel {
                 albumOrderingFailures.append(failure)
             }
         }
-        if albumOrderingFailures.count > 20 {
-            albumOrderingFailures.removeFirst(albumOrderingFailures.count - 20)
+        // A large import can leave many albums waiting for a retry.
+        if albumOrderingFailures.count > 200 {
+            albumOrderingFailures.removeFirst(albumOrderingFailures.count - 200)
         }
         updateAlbumOrderingNotice()
     }
@@ -294,7 +296,7 @@ final class UIStateViewModel {
 
     private func updateAlbumOrderingNotice() {
         guard !albumOrderingFailures.isEmpty else { dismissSidebarNotice(tag: .albumOrdering); return }
-        showSidebarNotice("\(albumOrderingFailures.count) 张专辑的曲序待整理", style: .warning,
+        showSidebarNotice("\(albumOrderingFailures.count) 张专辑的曲序待整理", style: .info,
             actionTitle: "查看详情", destination: .albumOrderingFailures, isSticky: true, tag: .albumOrdering)
     }
 

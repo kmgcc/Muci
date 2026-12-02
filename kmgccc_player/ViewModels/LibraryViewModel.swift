@@ -1014,13 +1014,24 @@ final class LibraryViewModel {
 
     /// Manual online ordering from the album editor. The result is published
     /// through the same hook as the import-time pass.
-    func organizeAlbumTrackOrder(albumKey: String) async -> AlbumOrderingOutcome {
+    func organizeAlbumTrackOrder(
+        albumKey: String,
+        catalogAlbumID: String? = nil
+    ) async -> AlbumOrderingOutcome {
         guard let importService else { return .empty }
-        let outcome = await importService.organizeAlbumTrackOrder(albumKey: albumKey)
+        let outcome = await importService.organizeAlbumTrackOrder(
+            albumKey: albumKey,
+            catalogAlbumID: catalogAlbumID
+        )
         if outcome.updatedAlbumCount > 0 {
             refreshAlbumOrderingMetadata(albumKey: albumKey)
         }
         return outcome
+    }
+
+    func searchCatalogAlbums(title: String, artist: String) async throws -> [CatalogAlbumCandidate] {
+        guard let importService else { return [] }
+        return try await importService.searchCatalogAlbums(title: title, artist: artist)
     }
 
     /// Re-reads only the album's ordering metadata after a manual catalog pass.

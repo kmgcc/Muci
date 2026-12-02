@@ -2083,10 +2083,18 @@ private struct SidebarNoticeView: View {
 
     @EnvironmentObject private var themeStore: ThemeStore
 
+    private var symbolName: String {
+        switch notice.style {
+        case .success: "checkmark.circle.fill"
+        case .info: "info.circle.fill"
+        case .warning: "exclamationmark.triangle.fill"
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Image(systemName: notice.style == .warning ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                Image(systemName: symbolName)
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(notice.style == .warning ? Color.orange : themeStore.accentColor)
 

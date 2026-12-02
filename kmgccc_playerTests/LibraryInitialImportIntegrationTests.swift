@@ -640,8 +640,12 @@ final class LibraryInitialImportIntegrationTests: XCTestCase {
             await base.cancelEnrichment(for: trackIDs)
         }
 
-        func organizeAlbumTrackOrder(albumKey: String) async -> AlbumOrderingOutcome {
-            await base.organizeAlbumTrackOrder(albumKey: albumKey)
+        func organizeAlbumTrackOrder(albumKey: String, catalogAlbumID: String?) async -> AlbumOrderingOutcome {
+            await base.organizeAlbumTrackOrder(albumKey: albumKey, catalogAlbumID: catalogAlbumID)
+        }
+
+        func searchCatalogAlbums(title: String, artist: String) async throws -> [CatalogAlbumCandidate] {
+            try await base.searchCatalogAlbums(title: title, artist: artist)
         }
     }
 

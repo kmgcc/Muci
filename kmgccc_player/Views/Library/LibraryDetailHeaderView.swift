@@ -1252,6 +1252,12 @@ struct AlbumInfoEditSheet: View {
     @State private var metadataMessage: String?
     @State private var isOrderingInFlight = false
     @State private var orderingMessage: String?
+    @State private var orderSearchTitle = ""
+    @State private var orderSearchArtist = ""
+    @State private var orderCandidates: [CatalogAlbumCandidate] = []
+    @State private var appliedOrderCandidateID: String?
+    @State private var isOrderSearchInFlight = false
+    @State private var orderSearchMessage: String?
     @State private var isArtworkGenerationInFlight = false
     @State private var coverCoordinator: CoverSearchCoordinator?
     @State private var loudnessUnified = false
@@ -1413,6 +1419,8 @@ struct AlbumInfoEditSheet: View {
     private func load() {
         loudnessUnified = entry.loudnessUnifiedOverride ?? (automaticLoudnessExclusion == nil)
         displayTitle = entry.displayTitle
+        orderSearchTitle = entry.displayTitle
+        orderSearchArtist = entry.primaryArtistDisplayName
         description = entry.description
         releaseYearText = entry.releaseYear.map(String.init) ?? entry.year.map(String.init) ?? ""
         releaseDateText = formatDateForEditing(entry.releaseDate)
@@ -1456,45 +1464,146 @@ struct AlbumInfoEditSheet: View {
     private var trackOrderSection: some View {
         SettingsSection(
             "曲序",
-            info: "按 QQ 音乐的专辑曲序排列歌曲；联网整理后，歌曲前的数字会显示专辑内的实际轨号。"
+            info: "按网络上的专辑曲序排列歌曲；联网整理后，歌曲前的数字会显示专辑内的实际轨号。"
         ) {
-            HStack(spacing: 8) {
-                Button {
-                    organizeTrackOrder()
-                } label: {
-                    Label("联网整理曲序", systemImage: "arrow.up.arrow.down")
-                }
-                .buttonStyle(AppPanelButtonStyle())
-                .font(.system(size: SettingsStyleTokens.rowFontSize, weight: .medium))
-                .disabled(isOrderingInFlight)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Button {
+                        organizeTrackOrder()
+                    } label: {
+                        Label("联网整理曲序", systemImage: "arrow.up.arrow.down")
+                    }
+                    .buttonStyle(AppPanelButtonStyle())
+                    .font(.system(size: SettingsStyleTokens.rowFontSize, weight: .medium))
+                    .disabled(isOrderingInFlight)
 
-                if isOrderingInFlight {
-                    ProgressView()
-                        .controlSize(.small)
+                    if isOrderingInFlight {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+
+                    if let orderingMessage {
+                        Text(orderingMessage)
+                            .settingsDescriptionStyle()
+                    }
                 }
 
-                if let orderingMessage {
-                    Text(orderingMessage)
+                HStack(spacing: 8) {
+                    TextField("专辑名称", text: $orderSearchTitle)
+                    TextField("艺人", text: $orderSearchArtist)
+                    Button("搜索") { searchOrderCandidates() }
+                        .buttonStyle(AppPanelButtonStyle())
+                        .disabled(isOrderSearchInFlight || isOrderingInFlight || orderSearchIsEmpty)
+                    if isOrderSearchInFlight {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                }
+                .textFieldStyle(.roundedBorder)
+
+                if let orderSearchMessage {
+                    Text(orderSearchMessage)
                         .settingsDescriptionStyle()
+                }
+
+                ForEach(orderCandidates) { candidate in
+                    orderCandidateRow(candidate)
                 }
             }
         }
     }
 
-    private func organizeTrackOrder() {
+    private var orderSearchIsEmpty: Bool {
+        optionalTrimmed(orderSearchTitle) == nil && optionalTrimmed(orderSearchArtist) == nil
+    }
+
+    private func orderCandidateRow(_ candidate: CatalogAlbumCandidate) -> some View {
+        Button {
+            organizeTrackOrder(using: candidate)
+        } label: {
+            HStack(spacing: 10) {
+                AsyncImage(url: candidate.artworkURL) { image in
+                    image
+                        .resizable()
+                        .aspectRatio(contentMode: .fill)
+                } placeholder: {
+                    themeStore.appForegroundPalette.primaryColor.opacity(0.08)
+                }
+                .frame(width: 40, height: 40)
+                .clipShape(RoundedRectangle(cornerRadius: 6))
+
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(candidate.title)
+                        .font(.subheadline)
+                        .foregroundStyle(themeStore.appForegroundPalette.primaryColor)
+                    Text(candidate.artist)
+                        .font(.caption)
+                        .foregroundStyle(themeStore.appForegroundPalette.secondaryColor)
+                }
+                .lineLimit(1)
+
+                Spacer(minLength: 0)
+                if appliedOrderCandidateID == candidate.id {
+                    Image(systemName: "checkmark.circle.fill")
+                        .foregroundStyle(themeStore.accentColor)
+                }
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .appPopupContentBackground()
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isOrderingInFlight)
+        .accessibilityLabel("按此专辑整理曲序：\(candidate.title)，\(candidate.artist)")
+        .accessibilityAddTraits(appliedOrderCandidateID == candidate.id ? .isSelected : [])
+    }
+
+    private func searchOrderCandidates() {
+        guard !isOrderSearchInFlight, !orderSearchIsEmpty else { return }
+        isOrderSearchInFlight = true
+        orderSearchMessage = nil
+        orderCandidates = []
+        appliedOrderCandidateID = nil
+        Task {
+            defer { isOrderSearchInFlight = false }
+            do {
+                orderCandidates = try await libraryVM.searchCatalogAlbums(
+                    title: optionalTrimmed(orderSearchTitle) ?? "",
+                    artist: optionalTrimmed(orderSearchArtist) ?? ""
+                )
+                if orderCandidates.isEmpty { orderSearchMessage = "未在网络上找到相关专辑" }
+            } catch {
+                orderSearchMessage = "网络连接失败，请稍后重试"
+            }
+        }
+    }
+
+    private func organizeTrackOrder(using candidate: CatalogAlbumCandidate? = nil) {
         guard !isOrderingInFlight else { return }
-        guard displayTitle.trimmingCharacters(in: .whitespacesAndNewlines) == entry.displayTitle else {
+        guard candidate != nil
+            || displayTitle.trimmingCharacters(in: .whitespacesAndNewlines) == entry.displayTitle else {
             orderingMessage = "请先保存专辑名称"
             return
         }
         isOrderingInFlight = true
         orderingMessage = nil
+        appliedOrderCandidateID = nil
         Task {
-            let outcome = await libraryVM.organizeAlbumTrackOrder(albumKey: entry.canonicalKey)
+            let outcome = await libraryVM.organizeAlbumTrackOrder(
+                albumKey: entry.canonicalKey,
+                catalogAlbumID: candidate?.id
+            )
             if outcome.updatedAlbumCount > 0 {
                 await libraryVM.syncVisibleStateFromRepositoryAfterImport()
             }
             isOrderingInFlight = false
+            if let candidate, !outcome.updatedAlbumKeys.isEmpty {
+                appliedOrderCandidateID = candidate.id
+                // The metadata lookup and later ordering follow the same album.
+                qqMusicAlbumMid = candidate.id
+            }
             if outcome.updatedAlbumCount > 0 {
                 orderingMessage = "已按专辑曲序排列"
             } else if let failure = outcome.failures.first {
