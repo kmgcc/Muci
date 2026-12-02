@@ -207,7 +207,11 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
         view.configuration.blur = false
         view.configuration.motion.clickStagger = 0.18
         let beforeClick = CACurrentMediaTime()
+        // Let incremental layout, the load spring, and its handoff settle
+        // on separate frames before exercising a click on visible lyrics.
+        view.render(at: beforeClick - 8)
         view.render(at: beforeClick - 6)
+        view.render(at: beforeClick - 4)
         let before = view.render(at: beforeClick - 1)
         XCTAssertEqual(before.timeline.focus, 0)
 
