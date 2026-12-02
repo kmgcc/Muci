@@ -156,9 +156,8 @@ nonisolated enum AppStorageLocations {
             ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
                 .appendingPathComponent("Library", isDirectory: true)
         let support = library.appendingPathComponent("Application Support", isDirectory: true)
-        return [
-            support.appendingPathComponent(bundleID, isDirectory: true),
-            support.appendingPathComponent("kmgccc_player", isDirectory: true),
+        let supportNames = Set([bundleID, DevelopmentIdentity.sharedSupportDirectoryName])
+        return supportNames.sorted().map { support.appendingPathComponent($0, isDirectory: true) } + [
             StorageLocations.httpStoragesRootURL.appendingPathComponent(bundleID, isDirectory: true),
             library.appendingPathComponent("WebKit", isDirectory: true)
                 .appendingPathComponent(bundleID, isDirectory: true),

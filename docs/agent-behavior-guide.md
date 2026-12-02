@@ -51,6 +51,16 @@ Muci 的资料库是独占资源。所有主 App 实测都必须先完成进程�
 
 scripts/build_and_run.sh 使用运行锁，把这项检查放在构建前和启动前，并在启动后确认只存在一个主进程。不应通过其他命令绕过。
 
+全新安装、新手引导、更新公告与功能提示使用独立身份 “Muci Dev” 测试。它的偏好、资料库、缓存和系统权限与日常 App 分开：
+
+```bash
+./scripts/build_and_run.sh --fresh                  # 开发数据移入废纸篓，按全新安装启动
+./scripts/build_and_run.sh --upgrade-from <build>   # 按从该 build 升级后的首次启动
+./scripts/build_and_run.sh --dev                    # 沿用开发数据
+```
+
+`--upgrade-from` 需要已有的开发资料库，可先用 `--fresh` 完成一次引导。这三种方式同样遵守上述进程检查。
+
 ## 歌词组件 Swift Package 前置
 
 歌词组件通过 Swift Package `MelismaKit` 接入。日常构建按 Xcode 工程配置接受本地或远程来源，远程版本由工程的版本约束和 `Package.resolved` 管理。

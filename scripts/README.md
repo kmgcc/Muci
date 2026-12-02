@@ -28,6 +28,18 @@ CONFIGURATION=Release ./scripts/build_and_run.sh
 
 标准本机构建会读取可选的 `Config/LocalOverrides.xcconfig`。
 
+以独立身份运行 “Muci Dev”（`kmgccc.player.dev`），偏好、资料库、缓存与系统权限同日常使用的 Muci 分开：
+
+```sh
+./scripts/build_and_run.sh --dev      # 沿用上次的开发数据
+./scripts/build_and_run.sh --fresh    # 开发数据移入废纸篓，按全新安装启动
+./scripts/build_and_run.sh --upgrade-from 26   # 按从 Build 26 升级后的首次启动运行
+```
+
+`--upgrade-from` 沿用开发资料库，每次启动都重放升级后的首次启动，并缩短提示的等待时间。
+
+默认资料库位于 `~/Music/Muci Dev/`，构建产物位于 `build/DerivedData-dev/`。启动前仍会结束正在运行的 Muci。
+
 ### `build_app.sh`
 
 构建 App 并执行 bundle 完整性检查，默认保留 DerivedData 缓存。该入口显式禁用本机构建扩展；需要全新构建时使用 `CLEAN_BUILD=1`，也可通过 `DERIVED_DATA_PATH` 指定独立目录。

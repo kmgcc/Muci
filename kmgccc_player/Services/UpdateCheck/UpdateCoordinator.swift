@@ -202,7 +202,7 @@ final class UpdateCoordinator: NSObject, ObservableObject {
     var isDownloadDeferred: Bool { deferredDownload != nil }
 
     func startAutomaticUpdatesIfNeeded() {
-        guard startUpdaterIfNeeded() else { return }
+        guard !DevelopmentIdentity.isActive, startUpdaterIfNeeded() else { return }
         expireReadyUpdateIfNeeded()
 
         guard !isCheckInFlight else { return }

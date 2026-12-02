@@ -79,7 +79,7 @@ actor DSPPresetStore {
         ).first ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
             .appendingPathComponent("Library/Application Support", isDirectory: true)
         return applicationSupport
-            .appendingPathComponent("kmgccc_player", isDirectory: true)
+            .appendingPathComponent(DevelopmentIdentity.sharedSupportDirectoryName, isDirectory: true)
             .appendingPathComponent("AudioDSP", isDirectory: true)
     }
 

@@ -3,8 +3,10 @@ import Foundation
 /// The registry owns existing paths. These locations are used for adoption and creation.
 nonisolated enum LibraryLocationStore {
     private static var musicDirectory: URL {
-        FileManager.default.urls(for: .musicDirectory, in: .userDomainMask).first
+        let directory = FileManager.default.urls(for: .musicDirectory, in: .userDomainMask).first
             ?? URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+        guard DevelopmentIdentity.isActive else { return directory }
+        return directory.appendingPathComponent(DevelopmentIdentity.musicDirectoryName, isDirectory: true)
     }
 
     static var defaultLibraryRootURL: URL {

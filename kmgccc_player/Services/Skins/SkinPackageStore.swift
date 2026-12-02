@@ -70,7 +70,7 @@ final class SkinPackageStore {
     init(catalog: SkinCatalog, root: URL? = nil) {
         self.catalog = catalog
         self.root = root ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("kmgccc_player/Skins", isDirectory: true)
+            .appendingPathComponent("\(DevelopmentIdentity.sharedSupportDirectoryName)/Skins", isDirectory: true)
     }
 
     /// Package directories shipped in the App bundle, by skin ID.
