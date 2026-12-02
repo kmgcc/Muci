@@ -39,6 +39,7 @@ enum LibrarySetupPanelPresenter {
             controller.onClose = {
                 self.controller = nil
                 onClose()
+                appSession.librarySetupPanelDidClose()
             }
             controller.show()
         }

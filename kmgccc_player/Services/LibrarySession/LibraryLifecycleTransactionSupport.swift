@@ -6,7 +6,7 @@ nonisolated enum LibraryLifecycleTransactionGateError: Error, Equatable {
 
 @MainActor
 final class LibraryLifecycleTransactionGate {
-    private var isHeld = false
+    private(set) var isHeld = false
 
     func acquire() throws {
         guard !isHeld else { throw LibraryLifecycleTransactionGateError.transactionInProgress }
@@ -170,6 +170,17 @@ nonisolated enum LibraryStartupResolution: Sendable, Equatable {
 nonisolated enum LibraryStartupFailurePolicy {
     static func permitsFactoryDefaultCreation(in registry: MusicLibraryRegistry) -> Bool {
         registry.libraries.isEmpty || registry.pendingFactoryDefaultReplacement == true
+    }
+
+    /// With no library registered and nothing at the default location, launch
+    /// lets the setup wizard create the only library. Content that could not
+    /// be opened at the default location keeps the recovery path instead.
+    static func defersCreationToSetup(
+        in registry: MusicLibraryRegistry,
+        existingDefaultRoot: URL?
+    ) -> Bool {
+        registry.libraries.isEmpty
+            && (existingDefaultRoot.map(LibraryLocationStore.isVacant) ?? true)
     }
 
     static func permitsFactoryDefaultFallback(after error: any Error) -> Bool {

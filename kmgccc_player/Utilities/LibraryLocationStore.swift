@@ -30,4 +30,21 @@ nonisolated enum LibraryLocationStore {
             (try? MusicLibraryManifest.read(from: LibraryPaths(rootURL: $0).manifestURL)) != nil
         } ?? existing.first
     }
+
+    /// Nothing is at `url`, or only an empty directory.
+    static func isVacant(_ url: URL) -> Bool {
+        guard FileManager.default.fileExists(atPath: url.path) else { return true }
+        return (try? FileManager.default.contentsOfDirectory(atPath: url.path))?.isEmpty == true
+    }
+
+    /// The first library takes the default root when it is stored in the
+    /// default location, so a later reinstall finds and adopts it.
+    static func usesFactoryDefaultRoot(
+        forFirstLibraryIn parentURL: URL,
+        defaultRootURL: URL = LibraryLocationStore.defaultLibraryRootURL
+    ) -> Bool {
+        parentURL.standardizedFileURL.path
+            == defaultRootURL.deletingLastPathComponent().standardizedFileURL.path
+            && isVacant(defaultRootURL)
+    }
 }
