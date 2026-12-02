@@ -818,7 +818,7 @@ nonisolated struct AudioFadeConfiguration: Codable, Equatable, Sendable {
     nonisolated var floorDB: Double { Self.fixedFloorDB }
     nonisolated var curve: String { Self.fixedCurve }
 
-    nonisolated init(enabled: Bool = false) {
+    nonisolated init(enabled: Bool = true) {
         self.enabled = enabled
     }
 }

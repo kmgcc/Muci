@@ -329,6 +329,7 @@ final class AudioProgramSupportTests: XCTestCase {
         XCTAssertEqual(state.sidebarNotice?.tag, .albumOrdering)
         XCTAssertEqual(state.sidebarNotice?.destination, .albumOrderingFailures)
         XCTAssertEqual(state.sidebarNotice?.message, "2 张专辑的曲序待整理")
+        XCTAssertEqual(state.sidebarNotice?.style, .info)
         XCTAssertEqual(state.sidebarNotice?.isSticky, true)
         state.applyAlbumOrderingOutcome(AlbumOrderingOutcome(failures: [failures[0]]))
         XCTAssertEqual(state.albumOrderingFailures.count, 2)
