@@ -1127,6 +1127,10 @@ final class PlaybackCoordinator {
         }
         let assembleEnd = ProcessInfo.processInfo.systemUptime
         scheduleSidecarHydrationIfNeeded(for: target)
+        playbackProgress = PlaybackProgress(
+            currentTime: newPresentation.currentTime,
+            duration: newPresentation.duration
+        )
         guard !newPresentation.isEffectivelyEqual(to: previousPresentation) else {
             return newPresentation
         }

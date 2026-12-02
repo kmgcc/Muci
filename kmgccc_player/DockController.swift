@@ -6,13 +6,14 @@
 //
 
 import AppKit
+import SwiftUI
 
 @MainActor
 final class DockController: NSObject, NSMenuItemValidation {
     private struct DockPlaybackState: Equatable {
         var trackIdentity: String?
         var progress: Double?
-        var progressColorSignature: String?
+        var progressColor: NSColor?
         var isPlaying: Bool
         var isControlEnabled: Bool
     }
@@ -23,7 +24,7 @@ final class DockController: NSObject, NSMenuItemValidation {
     private var lastRenderedState = DockPlaybackState(
         trackIdentity: nil,
         progress: nil,
-        progressColorSignature: nil,
+        progressColor: nil,
         isPlaying: false,
         isControlEnabled: false
     )
@@ -42,7 +43,6 @@ final class DockController: NSObject, NSMenuItemValidation {
         tileView.autoresizingMask = [.width, .height]
         tileView.iconImage = NSApp.applicationIconImage
             ?? NSWorkspace.shared.icon(forFile: Bundle.main.bundlePath)
-        tileView.progressColor = dockProgressColor()
         dockTile.contentView = tileView
         dockTile.display()
         NotificationCenter.default.addObserver(
@@ -181,32 +181,40 @@ final class DockController: NSObject, NSMenuItemValidation {
 
         lastRenderedState = nextState
         tileView.progress = nextState.progress
-        tileView.progressColor = dockProgressColor()
+        tileView.progressColor = nextState.progressColor
         NSApp.dockTile.display()
     }
 
     private func currentPlaybackState() -> DockPlaybackState {
-        guard let presentation = playbackCoordinator?.presentation else {
+        guard let playbackCoordinator else {
             return DockPlaybackState(
                 trackIdentity: nil,
                 progress: nil,
-                progressColorSignature: nil,
+                progressColor: nil,
                 isPlaying: false,
                 isControlEnabled: false
             )
         }
 
+        let presentation = playbackCoordinator.presentation
+        let liveProgress = playbackCoordinator.playbackProgress
         let progress: Double?
-        if AppSettings.shared.dockProgressVisible, presentation.hasTrack, presentation.duration > 0 {
-            progress = quantizedProgress(presentation.progress)
+        let progressColor: NSColor?
+        if AppSettings.shared.dockProgressVisible, presentation.hasTrack, liveProgress.duration > 0 {
+            progress = quantizedProgress(liveProgress.currentTime / liveProgress.duration)
+            let palette = ThemeStore.shared.semanticPalette
+            progressColor = palette.scheme == .dark
+                ? palette.appForeground.primary
+                : palette.miniPlayerControl.progressFill
         } else {
             progress = nil
+            progressColor = nil
         }
 
         return DockPlaybackState(
             trackIdentity: trackIdentity(for: presentation),
             progress: progress,
-            progressColorSignature: progress == nil ? nil : colorSignature(for: dockProgressColor()),
+            progressColor: progressColor,
             isPlaying: presentation.isPlaying,
             isControlEnabled: presentation.isControlEnabled
         )
@@ -233,25 +241,6 @@ final class DockController: NSObject, NSMenuItemValidation {
             String(presentation.duration)
         ].joined(separator: "|")
     }
-
-    private func dockProgressColor() -> NSColor {
-        ThemeStore.shared.accentNSColor.usingColorSpace(.deviceRGB)
-            ?? ThemeStore.shared.accentNSColor
-    }
-
-    private func colorSignature(for color: NSColor) -> String {
-        guard let rgb = color.usingColorSpace(.deviceRGB) else {
-            return color.description
-        }
-        return [
-            rgb.redComponent,
-            rgb.greenComponent,
-            rgb.blueComponent,
-            rgb.alphaComponent
-        ]
-        .map { String(format: "%.4f", Double($0)) }
-        .joined(separator: ",")
-    }
 }
 
 private final class DockTileProgressView: NSView {
@@ -263,7 +252,7 @@ private final class DockTileProgressView: NSView {
         didSet { needsDisplay = true }
     }
 
-    var progressColor: NSColor = .controlAccentColor {
+    var progressColor: NSColor? {
         didSet { needsDisplay = true }
     }
 
@@ -276,8 +265,7 @@ private final class DockTileProgressView: NSView {
 
         guard !bounds.isEmpty else { return }
 
-        NSColor.clear.setFill()
-        bounds.fill()
+        NSGraphicsContext.current?.cgContext.clear(bounds)
 
         let image = iconImage ?? NSApp.applicationIconImage
         image?.draw(
@@ -289,8 +277,8 @@ private final class DockTileProgressView: NSView {
             hints: [.interpolation: NSImageInterpolation.high]
         )
 
-        if let progress {
-            drawProgressBar(progress)
+        if let progress, let progressColor {
+            drawProgressBar(progress, fillColor: progressColor)
         }
 
         if let badgeLabel = NSApp.dockTile.badgeLabel, !badgeLabel.isEmpty {
@@ -298,11 +286,11 @@ private final class DockTileProgressView: NSView {
         }
     }
 
-    private func drawProgressBar(_ progress: Double) {
-        let clamped = min(max(progress, 0), 1)
+    private func drawProgressBar(_ progress: Double, fillColor: NSColor) {
         let horizontalInset = bounds.width * 0.13
-        let barHeight = max(2.0, min(4.0, bounds.height * 0.028))
-        let bottomInset = bounds.height * 0.075
+        let barHeight = bounds.height * 0.06
+        // The Muci artwork starts about 10% above the tile bottom.
+        let bottomInset = bounds.height * 0.004
         let trackRect = NSRect(
             x: bounds.minX + horizontalInset,
             y: bounds.minY + bottomInset,
@@ -312,24 +300,24 @@ private final class DockTileProgressView: NSView {
         guard trackRect.width > 0 else { return }
 
         let radius = barHeight / 2
-        let shadowRect = trackRect.offsetBy(dx: 0, dy: -1)
-        NSColor.black.withAlphaComponent(0.28).setFill()
-        NSBezierPath(roundedRect: shadowRect, xRadius: radius, yRadius: radius).fill()
+        let trackPath = NSBezierPath(roundedRect: trackRect, xRadius: radius, yRadius: radius)
+        NSColor.black.withAlphaComponent(0.22).setFill()
+        trackPath.fill()
 
-        let themeColor = progressColor.usingColorSpace(.deviceRGB) ?? progressColor
-
-        themeColor.withAlphaComponent(0.30).setFill()
-        NSBezierPath(roundedRect: trackRect, xRadius: radius, yRadius: radius).fill()
-
+        let fillWidth = trackRect.width * CGFloat(progress)
+        guard fillWidth > 0 else { return }
         let fillRect = NSRect(
             x: trackRect.minX,
             y: trackRect.minY,
-            width: max(barHeight, trackRect.width * CGFloat(clamped)),
+            width: fillWidth,
             height: trackRect.height
-        ).intersection(trackRect)
+        )
 
-        themeColor.withAlphaComponent(0.98).setFill()
-        NSBezierPath(roundedRect: fillRect, xRadius: radius, yRadius: radius).fill()
+        NSGraphicsContext.saveGraphicsState()
+        trackPath.addClip()
+        fillColor.setFill()
+        fillRect.fill()
+        NSGraphicsContext.restoreGraphicsState()
     }
 
     private func drawBadge(label: String) {
