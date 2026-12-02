@@ -77,6 +77,7 @@ final class AppSessionHost: ObservableObject {
     @Published private(set) var isAwaitingFirstRunLibrarySetup = false
     /// The one slot for prompts the App shows on its own initiative.
     let promptCoordinator = AppPromptCoordinator.shared
+    private(set) lazy var onboarding = OnboardingController(appSession: self)
     /// Feature discovery for this App process; created when launch setup
     /// records the install history, started once launch prompts are queued.
     private(set) var featureDiscovery: FeatureDiscoveryEngine?
@@ -2149,13 +2150,14 @@ final class AppSessionHost: ObservableObject {
         }
     }
 
-    /// First-launch onboarding: after a fresh install no library exists yet,
-    /// so the setup wizard queues as a blocking prompt right behind the welcome
-    /// overview. The panel floats above the main window and never blocks its
-    /// loading or rendering.
+    /// When an established install has no library left, the setup wizard
+    /// queues as a blocking prompt. A fresh install gets its library from the
+    /// onboarding instead. The panel floats above the main window and never
+    /// blocks its loading or rendering.
     func autoPresentLibrarySetupIfNeeded() {
         guard hasCompletedInitialSetup, didScheduleDeferredLaunchPrompts,
-              isAwaitingFirstRunLibrarySetup, !didAutoPresentLibrarySetup else { return }
+              isAwaitingFirstRunLibrarySetup, !onboarding.ownsFirstLaunch,
+              !didAutoPresentLibrarySetup else { return }
         didAutoPresentLibrarySetup = true
         promptCoordinator.submit(AppPromptRequest(id: .firstRunLibrarySetup, tier: .blocking) { [weak self] in
             guard let self, self.isAwaitingFirstRunLibrarySetup,
@@ -2210,6 +2212,31 @@ final class AppSessionHost: ObservableObject {
         }
     }
 
+    /// Returns once a library is open, creating the factory-default one when
+    /// the onboarding has not made its own.
+    func ensureLibraryForOnboarding(handsOverOnFailure: Bool = false) async -> Bool {
+        while libraryLifecycleGate.isHeld {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        if activeLibraryBinding.activeSession != nil { return true }
+        guard isAwaitingFirstRunLibrarySetup else { return false }
+        if await ensureFactoryDefaultLibraryWithRetries() != nil {
+            await restorePlaybackMemoryIfNeeded()
+            return true
+        }
+        if handsOverOnFailure { isAwaitingFirstRunLibrarySetup = false }
+        return false
+    }
+
+    /// Imports into the open library in the background; takes over `selection`.
+    func importInBackgroundForOnboarding(_ selection: LibraryInitialImportSelection) {
+        guard let context = activeLibraryBinding.context else {
+            selection.release()
+            return
+        }
+        scheduleBackgroundInitialImport(context: context, selection: selection)
+    }
+
     /// Any activated library ends first-run setup, wherever it came from.
     private func concludeFirstRunLibrarySetup() {
         guard isAwaitingFirstRunLibrarySetup else { return }
@@ -2228,8 +2255,12 @@ final class AppSessionHost: ObservableObject {
         guard hasCompletedInitialSetup, hasPreparedLaunchDiagnostics,
               !didScheduleDeferredLaunchPrompts else { return }
         didScheduleDeferredLaunchPrompts = true
-        WhatsNewWindowManager.shared.requestPresentationIfNeeded(coordinator: promptCoordinator)
-        autoPresentLibrarySetupIfNeeded()
+        if onboarding.ownsFirstLaunch {
+            onboarding.requestFirstLaunch()
+        } else {
+            WhatsNewWindowManager.shared.requestPresentationIfNeeded(coordinator: promptCoordinator)
+            autoPresentLibrarySetupIfNeeded()
+        }
         promptCoordinator.endLaunchSequence()
         featureDiscovery?.start()
         Log.debug("[Lifecycle] launch prompts queued", category: .ui)

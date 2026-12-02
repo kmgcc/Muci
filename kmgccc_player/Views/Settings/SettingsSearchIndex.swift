@@ -118,7 +118,8 @@ nonisolated enum SettingsSearchIndex {
         }
 
         add(.general, nil, nil, "general.main", [
-            ("自动更新", "检查更新 update")
+            ("自动更新", "检查更新 update"),
+            ("新手引导", "重新进入 欢迎 onboarding")
         ])
         add(.general, nil, nil, "general.privacy", [
             ("帮助改进 Muci", "数据共享 匿名统计 遥测"),

@@ -216,6 +216,25 @@ final class AppKitMainSplitWindowController: NSWindowController, NSWindowDelegat
         sharedController?.splitViewController.currentSidebarWidth ?? 0
     }
 
+    /// Takes the toolbar out of the window while a modal covers all of it.
+    static func setToolbarSuppressed(_ suppressed: Bool) {
+        guard isToolbarSuppressed != suppressed else { return }
+        isToolbarSuppressed = suppressed
+        guard let controller = sharedController else { return }
+        guard suppressed else {
+            controller.installToolbarIfReady(reason: "modalDismissed")
+            return
+        }
+        if let window = controller.window {
+            controller.toolbarController?.detachFromWindow(window)
+            window.toolbar = nil
+        }
+        controller.toolbarController = nil
+        controller.didInstallToolbar = false
+    }
+
+    private static var isToolbarSuppressed = false
+
     static func releaseActiveLibraryReferences() {
         guard let controller = sharedController else { return }
         // The window belongs to the process, while its panes belong to a
@@ -241,7 +260,12 @@ final class AppKitMainSplitWindowController: NSWindowController, NSWindowDelegat
                 splitViewController: splitViewController
             )
             controller.configureToolbarReadiness()
-            controller.window?.contentViewController = controller.rootViewController
+            if let window = controller.window {
+                // Assigning the content resizes the window to fit it.
+                let frame = window.frame
+                window.contentViewController = controller.rootViewController
+                window.setFrame(frame, display: true)
+            }
         }
         _ = show(appSession: appSession)
         _ = rebuildState.consumeRebuildAfterPublish()
@@ -459,7 +483,7 @@ final class AppKitMainSplitWindowController: NSWindowController, NSWindowDelegat
     private func installToolbarIfReady(reason: String) {
         guard let window else { return }
         guard !isClosingMainWindow else { return }
-        guard !didInstallToolbar else { return }
+        guard !didInstallToolbar, !Self.isToolbarSuppressed else { return }
 
         FullscreenWindowManager.shared.resetStaleEmbeddedFullscreenForMainWindowAttach(window)
 

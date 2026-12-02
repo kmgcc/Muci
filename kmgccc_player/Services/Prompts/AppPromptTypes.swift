@@ -46,6 +46,8 @@ struct AppPromptID: Hashable, Sendable, CustomStringConvertible {
 extension AppPromptID {
     static let crashReport = AppPromptID("crashReport")
     static let whatsNew = AppPromptID("whatsNew")
+    static let onboarding = AppPromptID("onboarding")
+    static let onboardingFirstTrack = AppPromptID("onboardingFirstTrack")
     static let firstRunLibrarySetup = AppPromptID("firstRunLibrarySetup")
 
     static func featureTip(_ key: String) -> AppPromptID {

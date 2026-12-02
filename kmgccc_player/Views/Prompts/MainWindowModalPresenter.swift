@@ -15,8 +15,13 @@ import SwiftUI
 struct MainWindowModal: Identifiable {
     let id: String
     let content: AnyView
+    /// Covers the whole window behind the card. The toolbar steps aside and
+    /// App shortcuts stay inert while it is up.
+    var backdrop: AnyView? = nil
     /// Return or Enter.
     let onDefaultAction: @MainActor () -> Void
+
+    var coversWindow: Bool { backdrop != nil }
 }
 
 /// Owns the one in-window modal of the main window.
@@ -42,6 +47,7 @@ final class MainWindowModalPresenter {
         if let window = AppKitMainSplitWindowController.mainWindow {
             window.makeFirstResponder(nil)
         }
+        AppKitMainSplitWindowController.setToolbarSuppressed(modal.coversWindow)
         installKeyMonitor()
     }
 
@@ -49,6 +55,7 @@ final class MainWindowModalPresenter {
     func dismiss(id: String) {
         guard modal?.id == id else { return }
         modal = nil
+        AppKitMainSplitWindowController.setToolbarSuppressed(false)
         removeKeyMonitor()
     }
 
@@ -57,19 +64,35 @@ final class MainWindowModalPresenter {
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { [weak self] event in
             guard let self, let modal = self.modal,
                   let window = AppKitMainSplitWindowController.mainWindow,
-                  event.window === window, window.isKeyWindow,
-                  event.modifierFlags.intersection([.command, .control, .option]).isEmpty
+                  event.window === window, window.isKeyWindow
             else { return event }
+            let modifiers = event.modifierFlags.intersection([.command, .control, .option])
+            if modal.coversWindow {
+                // A focused field keeps its keys, input method included.
+                if window.firstResponder is NSTextView { return event }
+                guard modifiers.isEmpty else {
+                    return Self.isSystemShortcut(event) ? event : nil
+                }
+            }
+            guard modifiers.isEmpty else { return event }
             switch event.keyCode {
             case 36, 76: // Return, keypad Enter
                 modal.onDefaultAction()
                 return nil
             case 53: // Esc: absorbed, so it reaches nothing underneath.
                 return nil
-            default:
+            case 48, 49: // Tab and Space keep keyboard navigation working.
                 return event
+            default:
+                return modal.coversWindow ? nil : event
             }
         }
+    }
+
+    /// Quit, hide, minimize and close stay available behind a covering modal.
+    private static func isSystemShortcut(_ event: NSEvent) -> Bool {
+        guard event.modifierFlags.contains(.command) else { return false }
+        return ["q", "h", "m", "w"].contains(event.charactersIgnoringModifiers?.lowercased())
     }
 
     private func removeKeyMonitor() {
@@ -90,7 +113,19 @@ struct MainWindowModalLayer: View {
 
     var body: some View {
         ZStack {
-            if let modal = presenter.modal {
+            if let modal = presenter.modal, let backdrop = modal.backdrop {
+                backdrop
+                    .environmentObject(themeStore)
+                    .id("\(modal.id).backdrop")
+                    .transition(.opacity)
+            }
+            if let modal = presenter.modal, modal.coversWindow {
+                // The backdrop separates the card by color.
+                modal.content
+                    .environmentObject(themeStore)
+                    .id(modal.id)
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
+            } else if let modal = presenter.modal {
                 modal.content
                     .environmentObject(themeStore)
                     // Exception to the no-shadow rule: with no scrim, this
