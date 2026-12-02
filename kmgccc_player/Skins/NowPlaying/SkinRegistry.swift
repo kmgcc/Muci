@@ -108,7 +108,12 @@ enum SkinRegistry {
 
     static let defaultSkinID: String = "kmgccc.cassette"
 
+    /// Built-in skin that recovery falls back to: a failed or removed package
+    /// must land on something that always renders.
     static let defaultFullscreenSkinID: String = "kmgccc.cassette"
+
+    /// Fullscreen skin of an installation that never chose one.
+    static let newInstallFullscreenSkinID: String = "user.zichao"
 
     static var fullscreenSkins: [any NowPlayingSkin] {
         catalog.skins(for: .fullscreen)
