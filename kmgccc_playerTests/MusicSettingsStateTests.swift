@@ -66,6 +66,18 @@ final class MusicSettingsStateTests: XCTestCase {
         XCTAssertTrue(viewModel.isStorageLocationExplicitlyChosen)
     }
 
+    func testFirstRunSetupFillsInTheDefaultLocationOnce() {
+        let viewModel = LibrarySetupViewModel()
+        let parent = temporaryLibraryRoot()
+
+        viewModel.present(.setup(.referenced), storageParentURL: parent)
+        XCTAssertEqual(viewModel.storageParentURL, parent)
+
+        viewModel.dismiss()
+        viewModel.present(.setup(.referenced))
+        XCTAssertFalse(viewModel.isStorageLocationExplicitlyChosen)
+    }
+
     func testNewSetupDefaultsToReferencedAndDismissInvalidatesWork() {
         let viewModel = LibrarySetupViewModel()
         XCTAssertEqual(viewModel.mode, .referenced)

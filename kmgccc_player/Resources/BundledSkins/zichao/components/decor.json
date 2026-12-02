@@ -18,8 +18,8 @@
       "frame": {
         "x": "=let.dHeroX",
         "y": "=let.dHeroY",
-        "width": "=viewport.max * 1.1",
-        "height": "=viewport.min * 0.07"
+        "width": "=let.stageMax * 1.1",
+        "height": "=let.stageMin * 0.07"
       }
     },
     {
@@ -30,11 +30,11 @@
       "font": "=props.line.font.cjk",
       "weight": "=props.line.font.weight",
       "subpixel": true,
-      "fontSize": "=min(viewport.min * 0.62, 100 * let.slotUnit * props.line.ghost.scale)",
+      "fontSize": "=min(let.stageMin * 0.62, 100 * let.slotUnit * props.line.ghost.scale)",
       "lineLimit": 1,
       "color": "=mix(theme.accent, #FFFFFF, 0.7)",
       "opacity": "=0.075 * smoothstep(0, 0.9, let.dAge) * let.dFade",
-      "blur": "=viewport.min * 0.012 * (1 - smoothstep(0, 0.9, let.dAge))",
+      "blur": "=let.stageMin * 0.012 * (1 - smoothstep(0, 0.9, let.dAge))",
       "hitTesting": false,
       "frame": {
         "x": "=let.dX + let.slotUnit * props.line.ghost.x",
@@ -122,7 +122,7 @@
       "shape": "path",
       "visible": "=let.fGiantOn && count(props.line.items ?? []) > 0",
       "points": "=let.fGiantKind < 0.4 ? 'M0.920 0.500 L0.899 0.630 0.840 0.747 0.747 0.840 0.630 0.899 0.500 0.920 0.370 0.899 0.253 0.840 0.160 0.747 0.101 0.630 0.080 0.500 0.101 0.370 0.160 0.253 0.253 0.160 0.370 0.101 0.500 0.080 0.630 0.101 0.747 0.160 0.840 0.253 0.899 0.370 Z' : (let.fGiantKind < 0.7 ? 'M0.880 0.500 L0.927 0.564 0.913 0.627 0.842 0.665 0.771 0.685 0.740 0.723 0.737 0.797 0.716 0.874 0.658 0.902 0.585 0.870 0.525 0.827 0.475 0.827 0.415 0.870 0.342 0.902 0.284 0.874 0.263 0.797 0.260 0.723 0.229 0.685 0.158 0.665 0.087 0.627 0.073 0.564 0.120 0.500 0.176 0.451 0.187 0.403 0.158 0.335 0.143 0.257 0.183 0.206 0.263 0.203 0.336 0.216 0.380 0.195 0.415 0.130 0.468 0.069 0.532 0.069 0.585 0.130 0.620 0.195 0.664 0.216 0.737 0.203 0.817 0.206 0.857 0.257 0.842 0.335 0.813 0.403 0.824 0.451 Z' : 'M0.950 0.500 L0.911 0.558 0.813 0.590 0.706 0.592 0.635 0.584 0.622 0.602 0.651 0.667 0.682 0.770 0.682 0.873 0.639 0.928 0.572 0.909 0.511 0.826 0.476 0.724 0.462 0.654 0.440 0.647 0.388 0.695 0.299 0.757 0.202 0.788 0.136 0.765 0.134 0.695 0.194 0.612 0.280 0.547 0.341 0.511 0.341 0.489 0.280 0.453 0.194 0.388 0.134 0.305 0.136 0.235 0.202 0.212 0.299 0.243 0.387 0.305 0.440 0.353 0.462 0.346 0.476 0.276 0.511 0.174 0.572 0.091 0.639 0.072 0.682 0.127 0.682 0.230 0.651 0.333 0.622 0.398 0.635 0.416 0.706 0.408 0.813 0.410 0.911 0.442 Z')",
-      "stroke": { "width": "=viewport.min * (0.012 + 0.01 * random(props.line.index * 8.1 + 0.4))", "color": "=withLightness(saturate(theme.accent, 1.2), 0.42)" },
+      "stroke": { "width": "=let.stageMin * (0.012 + 0.01 * random(props.line.index * 8.1 + 0.4))", "color": "=withLightness(saturate(theme.accent, 1.2), 0.42)" },
       "brush": { "amount": "=params.brush", "dry": "=params.brushDry * 0.8", "wobble": "=params.brushWobble", "warp": "=params.brushWobble * 0.4", "seed": "=props.line.index * 2.3 + 0.9" },
       "trimEnd": "=min(let.fGiantGrow, 1 - let.fGone)",
       "rotation": "=random(props.line.index * 5.1 + 0.3) * 360 + time * motion.speed * (random(props.line.index * 2.9 + 0.8) < 0.5 ? -1.5 : 1.5)",

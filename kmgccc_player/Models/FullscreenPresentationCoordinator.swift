@@ -311,7 +311,10 @@ public final class FullscreenPresentationCoordinator {
     }
 
     private func loadLegacyConfiguration() -> FullscreenPresentationConfiguration {
-        let skinID = UserDefaults.standard.string(forKey: Keys.skinID) ?? "coverLed"
+        // An upgraded install that never opened fullscreen keeps the skin it had.
+        let isUpgradedInstall = AppInstallHistory.shared.installBaselineBuild != .legacyBaseline
+        let skinID = UserDefaults.standard.string(forKey: Keys.skinID)
+            ?? (isUpgradedInstall ? "coverLed" : SkinRegistry.newInstallFullscreenSkinID)
         let selection = AudioVisualizationPreferences.shared.selection(
             for: skinID,
             scope: .fullscreen
@@ -422,8 +425,8 @@ public final class FullscreenPresentationCoordinator {
     public func resetToDefaults() {
         UserDefaults.standard.removeObject(forKey: Keys.userExplicitlyDisabledMiniPlayerSpectrum)
         updateConfiguration(FullscreenPresentationConfiguration(
-            skinID: "coverLed",
-            visualizerMode: .skinVisualizer
+            skinID: SkinRegistry.newInstallFullscreenSkinID,
+            visualizerMode: .off
         ))
     }
 }

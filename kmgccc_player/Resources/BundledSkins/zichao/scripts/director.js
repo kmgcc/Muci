@@ -849,6 +849,8 @@ var Director = (function () {
     return {
       kind,
       dots: hash01(count * 2.31 + 0.7) < 0.3 ? 3 : 4 + Math.floor(hash01(count * 3.17 + 0.2) * 5),
+      // Capsule spectrum segments, 9 to 15.
+      bars: 9 + Math.floor(hash01(count * 4.43 + 0.9) * 7),
     }
   }
 

@@ -43,6 +43,7 @@ struct SidebarView: View {
     @State private var showSettings = false
     @State private var showCrashReportSettingsTip = false
     @State private var crashReportTipTask: Task<Void, Never>?
+    @State private var showFolderSyncTip = false
     @State private var showingPlaylistSheet = false
     @State private var deletionRequest: SidebarDeletionRequest?
     @State private var failedEnrichmentEditRequest: FailedEnrichmentEditRequest?
@@ -214,6 +215,18 @@ struct SidebarView: View {
                         isTargeted: playlistHeaderDropTarget
                     ) { providers in
                         acceptPlaylistHeaderDrop(providers)
+                    }
+                    .popover(isPresented: $showFolderSyncTip, arrowEdge: .trailing) {
+                        FeatureTipTextView(
+                            title: "播放列表与文件夹同步",
+                            text: "由文件夹建立的播放列表会随文件夹更新，新增或移走的歌曲将自动反映在列表中。"
+                        ) {
+                            FeatureTipStore.shared.markDismissed(.folderPlaylistSync)
+                            showFolderSyncTip = false
+                        }
+                    }
+                    .task(id: folderSyncTipTaskID) {
+                        await scheduleFolderSyncTipIfNeeded()
                     }
                 }
 
@@ -546,7 +559,13 @@ struct SidebarView: View {
             crashReportTipTask = nil
             showCrashReportSettingsTip = false
             AppPromptCoordinator.shared.finishTip(.automaticCrashReports)
+            AppPromptCoordinator.shared.finishTip(.folderPlaylistSync)
             cancelPlaylistHeaderAutoExpand()
+        }
+        .onChange(of: showFolderSyncTip) { _, isPresented in
+            if !isPresented {
+                AppPromptCoordinator.shared.finishTip(.folderPlaylistSync)
+            }
         }
         .onChange(of: showCrashReportSettingsTip) { _, isPresented in
             if !isPresented {
@@ -626,6 +645,7 @@ struct SidebarView: View {
             }
         }
         .motionAnimation(.microInteraction, value: importEnrichmentService.hasOutstandingWork)
+        .motionAnimation(.microInteraction, value: libraryCompletionService?.showsInSidebar)
         .motionAnimation(.microInteraction, value: uiState.sidebarNotice?.id)
         .motionAnimation(.microInteraction, value: hasSidebarTaskProgress)
         .sheet(item: $failedEnrichmentEditRequest) { request in
@@ -824,6 +844,7 @@ struct SidebarView: View {
             || updateCoordinator.postUpdateNotice != nil
             || importEnrichmentService.hasOutstandingWork
             || importEnrichmentService.completionSummary != nil
+            || libraryCompletionService?.showsInSidebar == true
             || activeLibraryImportTask != nil
             || !uiState.libraryImportFailureReports.isEmpty
             || backgroundLoudnessSidebarProgress != nil
@@ -832,6 +853,10 @@ struct SidebarView: View {
 
     private var activeSessionForLoudness: LibrarySession? {
         appSession.activeLibraryBinding.activeSession
+    }
+
+    private var libraryCompletionService: LibraryCompletionService? {
+        appSession.activeLibraryBinding.activeSession?.libraryCompletionService
     }
 
     /// Library-wide loudness measurement running in idle time. A Job the
@@ -945,6 +970,11 @@ struct SidebarView: View {
                     onDismiss: { importEnrichmentService.dismissCompletionSummary() }
                 )
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+
+            if let libraryCompletionService, libraryCompletionService.showsInSidebar {
+                SidebarLibraryCompletionRow(service: libraryCompletionService)
+                    .transition(.opacity)
             }
         }
     }
@@ -1174,6 +1204,32 @@ struct SidebarView: View {
                 showCrashReportSettingsTip = true
                 return true
             }
+        }
+    }
+
+    private var folderSyncTipTaskID: String {
+        guard let context = appSession.activeLibraryBinding.context, context.mode == .referenced,
+              !libraryVM.playlists.isEmpty else { return "inactive" }
+        return "\(context.id)-\(libraryVM.playlists.count)"
+    }
+
+    /// Shown once a folder keeps a playlist in step.
+    private func scheduleFolderSyncTipIfNeeded() async {
+        let tip = FeatureTip.folderPlaylistSync
+        guard folderSyncTipTaskID != "inactive", FeatureTipStore.shared.isEligible(tip) else { return }
+        do {
+            try await Task.sleep(for: tip.presentationDelay)
+        } catch {
+            return
+        }
+        guard let sources = try? await appSession.referencedSources(), !Task.isCancelled,
+              sources.contains(where: { $0.mode == .directory && !$0.playlistBindings.isEmpty })
+        else { return }
+        AppPromptCoordinator.shared.requestTip(tip) { [self] in
+            guard folderSyncTipTaskID != "inactive", !showSettings, !showingPlaylistSheet,
+                  !FullscreenWindowManager.shared.usesFullscreenPlayerUI else { return false }
+            showFolderSyncTip = true
+            return true
         }
     }
 
@@ -2038,10 +2094,18 @@ private struct SidebarNoticeView: View {
 
     @EnvironmentObject private var themeStore: ThemeStore
 
+    private var symbolName: String {
+        switch notice.style {
+        case .success: "checkmark.circle.fill"
+        case .info: "info.circle.fill"
+        case .warning: "exclamationmark.triangle.fill"
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Image(systemName: notice.style == .warning ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+                Image(systemName: symbolName)
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(notice.style == .warning ? Color.orange : themeStore.accentColor)
 
@@ -2254,12 +2318,7 @@ private struct SidebarNoticeCapsuleButtonStyle: ButtonStyle {
 
     init(accentColor: Color, accentNSColor: NSColor) {
         self.fillColor = accentColor
-        let rgb = accentNSColor.usingColorSpace(.deviceRGB) ?? accentNSColor
-        let luminance =
-            0.2126 * rgb.redComponent
-            + 0.7152 * rgb.greenComponent
-            + 0.0722 * rgb.blueComponent
-        self.labelColor = luminance > 0.56 ? Color.black.opacity(0.82) : Color.white.opacity(0.95)
+        self.labelColor = Color(nsColor: SemanticPaletteFactory.accentForeground(on: accentNSColor))
     }
 
     func makeBody(configuration: Configuration) -> some View {
@@ -2314,6 +2373,40 @@ private struct SidebarArtworkRenovationRow: View {
               source.isVisible, !source.isPaused, source.lastError == nil,
               scheduler.activity(of: .artworkRenovation).running > 0 else { return nil }
         return source
+    }
+}
+
+private struct SidebarLibraryCompletionRow: View {
+    let service: LibraryCompletionService
+
+    var body: some View {
+        Button {
+            LibraryCompletionDialogPresenter.present(service: service)
+        } label: {
+            SidebarTaskProgressView(progress: progress)
+        }
+        .buttonStyle(.plain)
+        .help("查看补全详情")
+    }
+
+    private var progress: SidebarTaskProgress {
+        if let result = service.result {
+            return SidebarTaskProgress(
+                title: result.cancelled ? "全库补全已停止" : "全库补全完成",
+                detail: "已检查 \(result.processedTrackCount) 首",
+                fractionCompleted: nil,
+                state: result.cancelled ? .reminder : (result.failureCount == 0 ? .completed : .failed)
+            )
+        }
+
+        let progress = service.progress
+        return SidebarTaskProgress(
+            title: service.isStopping ? "正在停止全库补全" : "正在补全本地曲库",
+            detail: progress.detail,
+            fractionCompleted: progress.totalCount > 0 ? progress.fractionCompleted : nil,
+            state: .running,
+            systemImage: "arrow.triangle.2.circlepath"
+        )
     }
 }
 

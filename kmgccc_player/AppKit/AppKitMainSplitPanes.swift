@@ -47,6 +47,8 @@ struct AppKitMainSidebarPaneRoot: View {
                 .preferredColorScheme(AppSettings.shared.colorScheme)
         } else if appSession.isLibraryTransitioning {
             LibraryLoadingIndicator()
+        } else if appSession.isAwaitingFirstRunLibrarySetup {
+            Color.clear
         } else if appSession.hasCompletedInitialSetup {
             // Setup finished without an active library: keep the sidebar and
             // content pane in the same explicit recovery state instead of
@@ -66,17 +68,22 @@ private struct LibraryLoadingIndicator: View {
     }
 }
 
-/// Recovery state shown only while the lifecycle owner is repairing the active
-/// library. A normal empty library is rendered by HomeView and is never
-/// represented as "没有音乐资料库".
+/// Shown while no library is open: before first-run setup creates one, or while
+/// the lifecycle owner is repairing the active library. A normal empty library
+/// is rendered by HomeView.
 private struct NoLibraryContentPane: View {
     @ObservedObject var appSession: AppSessionHost
+    /// The sidebar that hosts notices is absent here, so a failed open is
+    /// reported in place.
+    @State private var openFailureMessage: String?
 
     var body: some View {
         ZStack {
             ThemedBaseBackgroundColorView()
             if appSession.isLibraryTransitioning {
                 LibraryLoadingIndicator()
+            } else if appSession.hasCompletedInitialSetup, appSession.isAwaitingFirstRunLibrarySetup {
+                firstRunState
             } else if appSession.hasCompletedInitialSetup {
                 recoveryState
             } else {
@@ -86,6 +93,33 @@ private struct NoLibraryContentPane: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .preferredColorScheme(AppSettings.shared.colorScheme)
         .task { appSession.autoPresentLibrarySetupIfNeeded() }
+    }
+
+    private var firstRunState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "music.note.list")
+                .font(.system(size: 44, weight: .light))
+                .foregroundStyle(.secondary)
+
+            Text("建立资料库")
+                .font(.title3.weight(.semibold))
+
+            Text(openFailureMessage ?? "新建资料库，或打开已有的资料库。")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 460)
+
+            HStack(spacing: 10) {
+                Button("新建资料库…") { appSession.presentFirstRunLibrarySetup() }
+                    .buttonStyle(AppDialogGlassButtonStyle(kind: .primary, tint: ThemeStore.shared.accentColor))
+
+                Button("打开资料库…") { openLibraryPanel() }
+                    .buttonStyle(AppDialogGlassButtonStyle(kind: .secondary))
+            }
+            .padding(.top, 10)
+        }
+        .padding(32)
     }
 
     /// Laid out explicitly rather than with `ContentUnavailableView`: the
@@ -101,7 +135,7 @@ private struct NoLibraryContentPane: View {
             Text("资料库暂时无法打开")
                 .font(.title3.weight(.semibold))
 
-            Text(appSession.libraryStartupFailureMessage ?? "重试，或打开一个已有资料库。")
+            Text(openFailureMessage ?? appSession.libraryStartupFailureMessage ?? "重试，或打开一个已有资料库。")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -146,6 +180,7 @@ private struct NoLibraryContentPane: View {
         panel.prompt = "打开"
         panel.begin { result in
             guard result == .OK, let url = panel.url else { return }
+            openFailureMessage = nil
             let access = LibraryInitialImportSelection(urls: [url])
             Task { @MainActor in
                 defer { access.release() }
@@ -154,7 +189,7 @@ private struct NoLibraryContentPane: View {
                 } catch is CancellationError {
                     return
                 } catch {
-                    appSession.uiState.showSidebarNotice(LibraryOpenFailure.message(for: error), style: .warning)
+                    openFailureMessage = LibraryOpenFailure.message(for: error)
                 }
             }
         }

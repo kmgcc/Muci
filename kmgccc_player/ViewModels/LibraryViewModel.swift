@@ -40,6 +40,12 @@ enum TrackEditPersistenceMode {
     case metaLyricsAndArtwork
 }
 
+enum TrackEditOutcome {
+    case unchanged
+    case saved
+    case failed
+}
+
 /// App-owned metadata patch used by CLI/MCP. `fields` distinguishes an
 /// omitted value from an explicit clear while keeping this boundary free of
 /// wire-format types.
@@ -1014,13 +1020,24 @@ final class LibraryViewModel {
 
     /// Manual online ordering from the album editor. The result is published
     /// through the same hook as the import-time pass.
-    func organizeAlbumTrackOrder(albumKey: String) async -> AlbumOrderingOutcome {
+    func organizeAlbumTrackOrder(
+        albumKey: String,
+        catalogAlbumID: String? = nil
+    ) async -> AlbumOrderingOutcome {
         guard let importService else { return .empty }
-        let outcome = await importService.organizeAlbumTrackOrder(albumKey: albumKey)
+        let outcome = await importService.organizeAlbumTrackOrder(
+            albumKey: albumKey,
+            catalogAlbumID: catalogAlbumID
+        )
         if outcome.updatedAlbumCount > 0 {
             refreshAlbumOrderingMetadata(albumKey: albumKey)
         }
         return outcome
+    }
+
+    func searchCatalogAlbums(title: String, artist: String) async throws -> [CatalogAlbumCandidate] {
+        guard let importService else { return [] }
+        return try await importService.searchCatalogAlbums(title: title, artist: artist)
     }
 
     /// Re-reads only the album's ordering metadata after a manual catalog pass.
@@ -3905,6 +3922,23 @@ final class LibraryViewModel {
             )
         ) {
             await self.saveTrackEditsWithoutOwnership(track, mode: mode, reason: reason)
+        }
+    }
+
+    /// Recheck live state inside the mutation owner after an online lookup.
+    func applyLibraryCompletionEdit(
+        trackID: UUID,
+        mode: TrackEditPersistenceMode,
+        reason: String,
+        prepare: @escaping @MainActor (Track) -> Bool
+    ) async -> TrackEditOutcome {
+        guard !Task.isCancelled else { return .unchanged }
+        return await performOwnedLibraryMutation(rejectingWith: TrackEditOutcome.failed) {
+            guard !Task.isCancelled, let track = self.visibleTrack(id: trackID), prepare(track) else {
+                return .unchanged
+            }
+            let result = await self.saveTrackEditsWithoutOwnership(track, mode: mode, reason: reason)
+            return result.persistedTrackIDs.contains(trackID) ? .saved : .failed
         }
     }
 

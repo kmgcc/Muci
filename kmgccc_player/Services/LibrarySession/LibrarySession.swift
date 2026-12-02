@@ -57,6 +57,7 @@ final class LibrarySession: LibrarySessionLifecycle {
     let homeViewModel: HomeViewModel
     let libraryViewModel: LibraryViewModel
     let importEnrichmentService: ImportEnrichmentService
+    let libraryCompletionService: LibraryCompletionService
     let fileImportService: FileImportService
     let storageBackend: any LibraryStorageBackend
     let referencedSourceStore: ReferencedSourceStore?
@@ -285,6 +286,14 @@ final class LibrarySession: LibrarySessionLifecycle {
         self.homeViewModel = homeViewModel
         self.libraryViewModel = libraryViewModel
         self.importEnrichmentService = importEnrichmentService
+        self.libraryCompletionService = LibraryCompletionService(
+            libraryVM: libraryViewModel,
+            importEnrichmentService: importEnrichmentService,
+            qqMusicCoverService: cacheServices.qqMusicCoverService,
+            lyricsSearchCoordinator: cacheServices.lyricsSearchCoordinator,
+            amllDBService: cacheServices.amllDBService,
+            musicEnrichmentService: cacheServices.musicEnrichmentService
+        )
         self.fileImportService = fileImportService
         self.operationCoordinator = operationCoordinator
         self.mutationCoordinator = mutationCoordinator
@@ -539,6 +548,9 @@ final class LibrarySession: LibrarySessionLifecycle {
             try await referencedSourceReconciler?.createPlaylistsForSources(result.sourceIDs)
         }
         if context.mode == .referenced, !result.sourceIDs.isEmpty {
+            // The scan below walks every source again; the songs and playlists
+            // are complete without it.
+            await libraryViewModel.syncVisibleStateFromRepositoryAfterImport()
             do {
                 _ = try await refreshReferencedSources(publishChanges: false)
             } catch {
@@ -2339,6 +2351,7 @@ final class LibrarySession: LibrarySessionLifecycle {
     func quiesce() async {
         guard !isClosed else { return }
         operationCoordinator.stopAcceptingNewOperations()
+        await waitForQuiescenceStage("全库补全") { await libraryCompletionService.quiesce() }
         initialReconcileTask?.cancel()
         loudnessService.cancel()
         stopStorageMaintenance()
@@ -2361,6 +2374,7 @@ final class LibrarySession: LibrarySessionLifecycle {
     func close() async {
         guard !isClosed else { return }
         operationCoordinator.stopAcceptingNewOperations()
+        await libraryCompletionService.quiesce()
         initialReconcileTask?.cancel()
         loudnessService.cancel()
         stopStorageMaintenance()

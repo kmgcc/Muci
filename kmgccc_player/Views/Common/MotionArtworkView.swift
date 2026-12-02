@@ -844,7 +844,14 @@ private nonisolated struct MotionArtworkRenderedFrame: @unchecked Sendable {
 
 nonisolated enum MotionArtworkFrameOrientation {
     static func apply(_ image: CIImage, preferredTransform: CGAffineTransform) -> CIImage {
-        let oriented = image.transformed(by: preferredTransform)
+        // Track coordinates run down from the top, while Core Image runs up
+        // from the bottom. Reverse the Y axis on both sides of the transform.
+        // The final extent normalization supplies the translation.
+        let imageTransform = CGAffineTransform(
+            a: preferredTransform.a, b: -preferredTransform.b,
+            c: -preferredTransform.c, d: preferredTransform.d, tx: 0, ty: 0
+        )
+        let oriented = image.transformed(by: imageTransform)
         return oriented.transformed(by: CGAffineTransform(translationX: -oriented.extent.minX, y: -oriented.extent.minY))
     }
 }

@@ -114,7 +114,7 @@ struct SkinSceneNodeV2View: View {
         // then see the new line.
         _ = data.seekRevision
         let playing = components.snapshot.playback.isPlaying
-        return !active || node.frameInputs.isStill(playing: playing, timeMoves: data.timeMoves(playing: playing), following: followers.isMoving)
+        return !active || node.frameInputs.isStill(playing: playing, timeMoves: data.timeMoves(playing: playing), following: followers.isMoving || data.sharedFollowers.isMoving)
     }
 
     private var moves: Bool { configuredMotionPolicy.resolving(accessibilityReduceMotion: reduceMotion) == .full }
@@ -643,6 +643,7 @@ struct SkinSceneNodeV2View: View {
         }
         let lens = filters.first(where: { $0[member: "type"].textValue == "fov" }).map(SkinGPULens.init)
         let bokeh = filters.first(where: { $0[member: "type"].textValue == "bokeh" }).flatMap(SkinGPUBokeh.init)
+        let heat = filters.first(where: { $0[member: "type"].textValue == "heat" }).flatMap(SkinGPUHeat.init)
         let lut = filters.first(where: { $0[member: "type"].textValue == "lut" })
             .flatMap { SkinColorLUTFilter($0, root: resources) }
         let view = self, node = node, followers = followers, data = data
@@ -650,12 +651,13 @@ struct SkinSceneNodeV2View: View {
         if let property = node.camera {
             camera = { now in SkinSceneCamera(property.evaluate(view.context(now: now))) }
         }
+        let frameRate = max(0, values["frameRate"]?.number() ?? 0)
         return SkinGPULayerInputs(
             node: node, data: data, size: size, locals: locals, live: live, motionTokens: motionTokens, moves: moves,
             playing: components.snapshot.playback.isPlaying, active: active, renderScale: renderScale,
-            resolution: values["resolution"]?.numberValue ?? 1, grain: grain, grainRate: grainRate, lens: lens, bokeh: bokeh, lut: lut, camera: camera,
+            resolution: values["resolution"]?.numberValue ?? 1, frameRate: frameRate, grain: grain, grainRate: grainRate, lens: lens, bokeh: bokeh, heat: heat, lut: lut, camera: camera,
             cameraStill: { playing, timeMoves in
-                node.camera == nil || node.cameraInputs.isStill(playing: playing, timeMoves: timeMoves, following: followers.isMoving)
+                node.camera == nil || node.cameraInputs.isStill(playing: playing, timeMoves: timeMoves, following: followers.isMoving || data.sharedFollowers.isMoving)
             },
             metricsID: metricsID)
     }

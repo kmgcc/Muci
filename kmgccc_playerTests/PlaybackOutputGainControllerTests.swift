@@ -121,17 +121,18 @@ final class PlaybackOutputGainControllerTests: XCTestCase {
     func testDisabledFadeCommitsLatestTransportImmediately() {
         let queue = DispatchQueue(label: "test.transport-no-fade")
         let owner = PlaybackOutputGainController(queue: queue)
+        let configuration = AudioFadeConfiguration(enabled: false)
         queue.sync {
             owner.reset(playing: true)
             owner.publish = { state in
                 XCTAssertEqual(state.desiredTransport, state.actualPlaying ? "playing" : "paused")
                 XCTAssertEqual(state.phase, "idle")
             }
-            owner.transition(playing: false, configuration: AudioFadeConfiguration()) {}
+            owner.transition(playing: false, configuration: configuration) {}
             XCTAssertEqual(owner.envelope, 0)
-            owner.transition(playing: true, configuration: AudioFadeConfiguration()) {}
+            owner.transition(playing: true, configuration: configuration) {}
             XCTAssertEqual(owner.envelope, 1)
-            owner.transition(playing: false, configuration: AudioFadeConfiguration()) {}
+            owner.transition(playing: false, configuration: configuration) {}
             XCTAssertEqual(owner.envelope, 0)
         }
     }

@@ -294,6 +294,12 @@ final class SkinSystemTests: XCTestCase {
         // `bokeh` belongs to GPU layers; its focus hunt is seeded, bounded and ends sharp.
         XCTAssertNoThrow(try node(#"{"type":"layer","render":"gpu","filter":[{"type":"grain"},{"type":"bokeh","at":12.5,"seed":3,"radius":20}],"children":[{"type":"shape"}]}"#))
         XCTAssertThrowsError(try node(#"{"type":"text","text":"a","filter":{"type":"bokeh","at":1}}"#))
+        // `heat` belongs to GPU layers too, and at no strength it asks for nothing.
+        XCTAssertNoThrow(try node(#"{"type":"layer","render":"gpu","filter":[{"type":"heat","amount":0.5,"blur":12},{"type":"grain"}],"children":[{"type":"shape"}]}"#))
+        XCTAssertThrowsError(try node(#"{"type":"text","text":"a","filter":{"type":"heat"}}"#))
+        XCTAssertNil(SkinGPUHeat(.record(["amount": .number(0)])))
+        XCTAssertNil(SkinGPUHeat(.record(["distortion": .number(0), "blur": .number(0)])))
+        XCTAssertNotNil(SkinGPUHeat(.record(["amount": .number(0.5)])))
         for wave in -1...3 {
             for seed in [0.0, 17, 523] {
                 let duration = SkinFocusHunt.duration(seed: seed, wave: wave)
@@ -545,6 +551,15 @@ final class SkinSystemTests: XCTestCase {
         {"id":"a","title":"A","defaultValue":true,"control":{"type":"toggle"},"section":"歌词"}
         """.utf8))
         XCTAssertEqual(definition.section, "歌词")
+
+        let choiceDefinition = try JSONDecoder().decode(SkinParameterDefinition.self, from: Data("""
+        {"id":"style","title":"风格","defaultValue":"classic","control":{"type":"choice","choices":[{"id":"none","title":"无"},{"id":"classic","title":"经典","detail":"24 FPS 经典电影风格"}]}}
+        """.utf8))
+        if case .choice(let choices) = choiceDefinition.control {
+            XCTAssertEqual(choices.map(\.detail), [nil, "24 FPS 经典电影风格"])
+        } else {
+            XCTFail("Expected choice control")
+        }
     }
 
     @MainActor

@@ -14,7 +14,19 @@ static inline float4 skinLensDispersion(float4 red, float4 yellow, float4 centre
                + greenCyan * cyan.rgb + shortWave * blue.rgb;
     float3 coverage = longWave * red.a + yellowGreen * yellow.a + middle * centre.a
                     + greenCyan * cyan.a + shortWave * blue.a;
-    // Only the common coverage occludes the backdrop. The extra coverage carries the fringe's light.
+
     float shared = min(coverage.r, min(coverage.g, coverage.b));
+    float peakCoverage = max(coverage.r, max(coverage.g, coverage.b));
+    float separation = (peakCoverage - shared) / max(peakCoverage, 1e-4);
+
+    // Soften neutral light that spills beyond the source or veils a separated fringe.
+    // Subtract equally from the three channels to keep their colour differences intact.
+    float neutral = min(rgb.r, min(rgb.g, rgb.b));
+    float sourceNeutral = min(centre.r, min(centre.g, centre.b));
+    float spill = 0.65 * max(neutral - sourceNeutral, neutral * separation);
+    rgb -= spill;
+
+    // Fade any matching spill in coverage too, while keeping coverage through the original shape.
+    shared -= min(spill, max(0.0, shared - centre.a));
     return float4(rgb, saturate(max(shared, max(rgb.r, max(rgb.g, rgb.b)))));
 }

@@ -23,11 +23,11 @@
       "type": "shape",
       "id": "shock1",
       "shape": "circle",
-      "stroke": { "width": "=max(0.3, viewport.min * 0.016 * pow(1 - clamp(let.dAccentAge / 1.7, 0, 1), 1.5))", "color": "=mix(theme.accent, #FFFFFF, 0.9)" },
+      "stroke": { "width": "=max(0.3, let.stageMin * 0.016 * pow(1 - clamp(let.dAccentAge / 1.7, 0, 1), 1.5))", "color": "=mix(theme.accent, #FFFFFF, 0.9)" },
       "blendMode": "plusLighter",
       "visible": "=props.line.accent.kind == 2",
       "opacity": "=let.dAccentAge > 0 && let.dAccentAge < 1.7 ? 0.85 * pow(1 - clamp(let.dAccentAge / 1.7, 0, 1), 1.4) * let.dShow : 0",
-      "blur": "=viewport.min * 0.03 * smoothstep(0.25, 1, clamp(let.dAccentAge / 1.7, 0, 1))",
+      "blur": "=let.stageMin * 0.03 * smoothstep(0.25, 1, clamp(let.dAccentAge / 1.7, 0, 1))",
       "hitTesting": false,
       "frame": { "x": "=let.dHeroX", "y": "=let.dHeroY", "size": "=let.slotUnit * (let.dHeroSpan + 40) * (1 + 4.6 * (1 - pow(1 - clamp(let.dAccentAge / 1.7, 0, 1), 4)))" }
     }

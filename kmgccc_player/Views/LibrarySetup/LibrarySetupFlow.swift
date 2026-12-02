@@ -323,7 +323,10 @@ struct LibrarySetupFlow: View {
         case .setup:
             switch flow.step {
             case .storage:
-                SettingsTaskDialogButton("取消", kind: .secondary) { dismissFlow() }
+                SettingsTaskDialogButton(
+                    appSession.isAwaitingFirstRunLibrarySetup ? "使用默认设置" : "取消",
+                    kind: .secondary
+                ) { dismissFlow() }
                 SettingsTaskDialogButton("下一步", kind: .primary) { flow.step = .music }
             case .music:
                 SettingsTaskDialogButton("稍后添加", kind: .secondary) {
@@ -429,6 +432,7 @@ struct LibrarySetupFlow: View {
         let mode = flow.mode
         let displayName = flow.displayName
         let initialImportSelection = flow.initialImportSelection
+        let isFirstLibrary = appSession.isAwaitingFirstRunLibrarySetup
         let task = Task { @MainActor in
             defer { parentAccess.release() }
             do {
@@ -455,7 +459,9 @@ struct LibrarySetupFlow: View {
                 flow.fail(creationFailureMessage(error, parent: parent, displayName: displayName))
             }
         }
-        flow.setOperationCancellation { task.cancel() }
+        // Closing the wizard lets the first library finish: cancelling it late
+        // could leave its folder next to the default library created instead.
+        if !isFirstLibrary { flow.setOperationCancellation { task.cancel() } }
     }
 
     private func creationFailureMessage(_ error: Error, parent: URL, displayName: String) -> String {

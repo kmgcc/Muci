@@ -108,13 +108,15 @@ private struct AppPopupAppearance: ViewModifier {
 
     func body(content: Content) -> some View {
         let colors = foreground ?? themeStore.appForegroundPalette
+        let accent = self.accent ?? themeStore.accentColor
         content
             .popupAppearance(
                 style: style,
                 palette: PopupPalette(
                     primary: primaryColor ?? colors.primaryColor, secondary: secondaryColor ?? colors.secondaryColor,
-                    accent: accent ?? themeStore.accentColor,
-                    surface: themeStore.semanticPalette.ambientSurfaceColor
+                    accent: accent,
+                    surface: themeStore.semanticPalette.ambientSurfaceColor,
+                    accentForeground: accent.accentForeground
                 )
             )
             .foregroundStyle(primaryColor ?? colors.primaryColor)
@@ -164,6 +166,13 @@ extension View {
             .appPopupAppearance()
             .presentationBackground(.clear)
             .presentationCornerRadius(PopupStyle().cornerRadius)
+    }
+}
+
+extension Color {
+    /// Text and icons on a control filled with this color.
+    var accentForeground: Color {
+        Color(nsColor: SemanticPaletteFactory.accentForeground(on: NSColor(self)))
     }
 }
 

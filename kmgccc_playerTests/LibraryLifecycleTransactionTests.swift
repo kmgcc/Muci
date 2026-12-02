@@ -128,6 +128,64 @@ final class LibraryLifecycleTransactionTests: XCTestCase {
         XCTAssertTrue(LibraryStartupFailurePolicy.permitsFactoryDefaultCreation(in: MusicLibraryRegistry()))
     }
 
+    func testFirstLibraryIsLeftToSetupOnlyWhenNothingExists() throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let defaultRoot = fixture.root.appendingPathComponent(LibraryPaths.rootDirectoryName)
+        var registry = MusicLibraryRegistry()
+        registry.pendingFactoryDefaultReplacement = true
+        XCTAssertTrue(LibraryStartupFailurePolicy.defersCreationToSetup(in: MusicLibraryRegistry(), existingDefaultRoot: nil))
+        XCTAssertTrue(LibraryStartupFailurePolicy.defersCreationToSetup(in: registry, existingDefaultRoot: nil))
+
+        try FileManager.default.createDirectory(at: defaultRoot, withIntermediateDirectories: false)
+        XCTAssertTrue(LibraryStartupFailurePolicy.defersCreationToSetup(in: MusicLibraryRegistry(), existingDefaultRoot: defaultRoot))
+        XCTAssertTrue(LibraryLocationStore.usesFactoryDefaultRoot(forFirstLibraryIn: fixture.root, defaultRootURL: defaultRoot))
+
+        try Data("user content".utf8).write(to: defaultRoot.appendingPathComponent("keep.txt"))
+        XCTAssertFalse(LibraryStartupFailurePolicy.defersCreationToSetup(in: MusicLibraryRegistry(), existingDefaultRoot: defaultRoot))
+        XCTAssertFalse(LibraryLocationStore.usesFactoryDefaultRoot(forFirstLibraryIn: fixture.root, defaultRootURL: defaultRoot))
+        XCTAssertFalse(LibraryLocationStore.usesFactoryDefaultRoot(
+            forFirstLibraryIn: fixture.root.appendingPathComponent("elsewhere"),
+            defaultRootURL: defaultRoot
+        ))
+    }
+
+    func testRegisteredLibraryNeverEntersFirstRunSetup() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let root = fixture.root.appendingPathComponent("external")
+        _ = try fixture.makeLibrary(at: root, mode: .managed)
+        _ = try await fixture.openService.open(selectedURL: root)
+        try FileManager.default.removeItem(at: root)
+
+        let registry = await fixture.registry.snapshot()
+        XCTAssertFalse(LibraryStartupFailurePolicy.defersCreationToSetup(in: registry, existingDefaultRoot: nil))
+    }
+
+    func testNamedFirstLibraryIsTheOnlyLibraryAtTheDefaultRoot() async throws {
+        let fixture = try Fixture()
+        defer { fixture.cleanup() }
+        let parent = fixture.root.appendingPathComponent("Music")
+        try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: false)
+        let result = try await fixture.creationService().create(
+            mode: .managed,
+            parentURL: parent,
+            displayName: "我的音乐",
+            factoryDefaultRoot: LibraryLocationStore.usesFactoryDefaultRoot(
+                forFirstLibraryIn: parent,
+                defaultRootURL: parent.appendingPathComponent(LibraryPaths.rootDirectoryName)
+            ),
+            allowAlternateDestinationWhenOccupied: true
+        )
+
+        guard case .created(let context, _) = result else { return XCTFail("Expected the first library") }
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: parent.path), [LibraryPaths.rootDirectoryName])
+        XCTAssertEqual(try MusicLibraryManifest.read(from: context.paths.manifestURL).displayName, "我的音乐")
+        let registry = await fixture.registry.snapshot()
+        XCTAssertEqual(registry.libraries.map(\.id), [context.id])
+        XCTAssertEqual(registry.activeLibraryID, context.id)
+    }
+
     func testCreationInLegacyDefaultParentKeepsExistingLibraryUnchanged() async throws {
         let fixture = try Fixture()
         defer { fixture.cleanup() }

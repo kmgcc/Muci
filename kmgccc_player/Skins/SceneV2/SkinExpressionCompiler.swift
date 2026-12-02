@@ -432,6 +432,7 @@ private struct Compiler {
 
     private func call(_ name: String, _ arguments: [CompiledNode]) throws -> CompiledNode {
         if name == "follow" || name == "followVelocity" { return try follow(name, arguments) }
+        if name == "followShared" { return try followShared(arguments) }
         guard let function = SkinFunctions.table[name] else {
             let hint = SkinFunctions.table.keys.min { levenshtein($0, name) < levenshtein($1, name) }.map { "，是否指 \($0)()？" } ?? ""
             throw typeError("未知函数“\(name)”\(hint)")
@@ -525,6 +526,30 @@ private struct Compiler {
             let seconds = max(0, ease?(context).number() ?? 0)
             let state = followers.state(site: site &* 65_536 &+ context.followSlot, target: goal, spec: spec, ease: seconds, now: context.now)
             return .number(SkinFunctions.sanitized(readsVelocity ? state.velocity : state.value))
+        }
+        return CompiledNode(type: .number, tier: .frame, domains: base.domains.union([.follow]), capabilities: base.capabilities, evaluate: base.evaluate)
+    }
+
+    /// `followShared(key, target, token, ease)`: a single scene-wide MotionKit spring keyed by
+    /// `key` so multiple GPU surfaces, cameras and SwiftUI layers animate in exact lockstep,
+    /// including nodes that mount mid-transition.
+    private func followShared(_ arguments: [CompiledNode]) throws -> CompiledNode {
+        guard (2...4).contains(arguments.count) else { throw typeError("followShared() 需要 2 到 4 个参数，这里有 \(arguments.count) 个") }
+        guard arguments[0].type.conforms(to: .text) else { throw typeError("followShared() 的第 1 个参数需要文本键名") }
+        guard arguments[1].type.conforms(to: .number) else { throw typeError("followShared() 的第 2 个参数需要数字") }
+        if arguments.count == 4, !arguments[3].type.conforms(to: .number) { throw typeError("followShared() 的第 4 个参数需要数字") }
+        let keyEval = arguments[0].evaluate
+        let target = arguments[1].evaluate
+        let token = arguments.count >= 3 ? arguments[2].evaluate : nil
+        let ease = arguments.count == 4 ? arguments[3].evaluate : nil
+        let base = merge(arguments, type: .number) { context in
+            let goal = target(context).number()
+            guard context.followers != nil else { return .number(goal) }
+            let key = keyEval(context).textValue
+            let spec = context.motionSpec(token?(context) ?? .text(MotionToken.control.rawValue))
+            let seconds = max(0, ease?(context).number() ?? 0)
+            let state = context.data.sharedFollowers.state(key: key, target: goal, spec: spec, ease: seconds, now: context.now)
+            return .number(SkinFunctions.sanitized(state.value))
         }
         return CompiledNode(type: .number, tier: .frame, domains: base.domains.union([.follow]), capabilities: base.capabilities, evaluate: base.evaluate)
     }

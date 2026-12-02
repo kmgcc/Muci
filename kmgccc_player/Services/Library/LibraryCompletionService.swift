@@ -16,18 +16,6 @@ struct LibraryCompletionOptions: Equatable, Sendable {
     var hasSelection: Bool {
         fillMetadata || fillLyrics || fillMotionArtwork
     }
-
-    var selectedItemTitles: [String] {
-        var titles: [String] = []
-        if fillMetadata {
-            titles.append("元数据、封面、专辑信息与艺人信息")
-        }
-        if fillLyrics {
-            titles.append("缺失歌词")
-        }
-        if fillMotionArtwork { titles.append("动态封面") }
-        return titles
-    }
 }
 
 struct LibraryCompletionProgressEvent: Identifiable, Sendable {
@@ -318,9 +306,22 @@ final class LibraryCompletionService {
     private static let maxTrackCoverCacheEntryCount = 32
     private static let maxTrackCoverCacheBytes = 16 * 1_024 * 1_024
 
-    var progress: LibraryCompletionProgress = .idle
+    enum Stage: Equatable {
+        case selection
+        case running
+        case result
+    }
+
+    private(set) var stage: Stage = .selection
+    private(set) var options = LibraryCompletionOptions()
+    private(set) var progress: LibraryCompletionProgress = .idle
+    private(set) var result: LibraryCompletionResult?
+    private(set) var isStopping = false
+    private(set) var showsInSidebar = false
+    private(set) var isClosed = false
 
     @ObservationIgnored private let libraryVM: LibraryViewModel
+    @ObservationIgnored private let importEnrichmentService: ImportEnrichmentService
     @ObservationIgnored private let qqMusicCoverService: QQMusicCoverService
     @ObservationIgnored private let lyricsSearchCoordinator: LyricsSearchCoordinator
     @ObservationIgnored private let amllDBService: AMLLDBService
@@ -332,33 +333,82 @@ final class LibraryCompletionService {
     @ObservationIgnored private var trackCoverCache: [String: LibraryCompletionCachedCover] = [:]
     @ObservationIgnored private var trackCoverCacheBytes = 0
     @ObservationIgnored private var progressEvents: [LibraryCompletionProgressEvent] = []
-    @ObservationIgnored private var stopRequested = false
+    @ObservationIgnored private var task: Task<Void, Never>?
 
-    /// Stops after the songs in flight are saved, so nothing found is lost.
-    func requestStop() { stopRequested = true }
+    func start(options: LibraryCompletionOptions) {
+        guard !isClosed, stage == .selection, options.hasSelection else { return }
+        self.options = options
+        progress = LibraryCompletionProgress(
+            phase: .scanning,
+            processedCount: 0,
+            totalCount: 0,
+            currentTrackTitle: nil,
+            detail: "正在扫描本地曲库"
+        )
+        stage = .running
+        task = Task(priority: .utility) { [weak self] in
+            guard let self, !self.isClosed else { return }
+            let result = await self.completeLibrary(options: options)
+            self.task = nil
+            guard !self.isClosed else { return }
+            self.result = result
+            self.isStopping = false
+            self.stage = .result
+        }
+    }
 
-    private var shouldStop: Bool { stopRequested || Task.isCancelled }
+    func continueInBackground() {
+        guard !isClosed, stage != .selection else { return }
+        showsInSidebar = true
+    }
+
+    /// Stop scheduling work and let the current lookup save its results.
+    func requestStop() {
+        guard !isClosed, stage == .running else { return }
+        isStopping = true
+    }
+
+    func dismissResult() {
+        guard stage == .result else { return }
+        showsInSidebar = false
+        result = nil
+        progress = .idle
+        stage = .selection
+    }
+
+    /// A library switch must drain this job before releasing its repository.
+    func quiesce() async {
+        isClosed = true
+        showsInSidebar = false
+        task?.cancel()
+        await task?.value
+        task = nil
+        isStopping = false
+        result = nil
+        progress = .idle
+        stage = .selection
+    }
+
+    private var shouldStop: Bool { isStopping || Task.isCancelled }
 
     init(
         libraryVM: LibraryViewModel,
+        importEnrichmentService: ImportEnrichmentService,
         qqMusicCoverService: QQMusicCoverService,
         lyricsSearchCoordinator: LyricsSearchCoordinator,
         amllDBService: AMLLDBService,
         musicEnrichmentService: MusicEnrichmentService? = nil
     ) {
         self.libraryVM = libraryVM
+        self.importEnrichmentService = importEnrichmentService
         self.qqMusicCoverService = qqMusicCoverService
         self.lyricsSearchCoordinator = lyricsSearchCoordinator
         self.amllDBService = amllDBService
         self.musicEnrichmentService = musicEnrichmentService
     }
 
-    func completeLibrary(
-        options: LibraryCompletionOptions,
-        progress progressHandler: @escaping @MainActor (LibraryCompletionProgress) -> Void
-    ) async -> LibraryCompletionResult {
+    private func completeLibrary(options: LibraryCompletionOptions) async -> LibraryCompletionResult {
         clearCompletionCaches()
-        stopRequested = false
         defer { clearCompletionCaches() }
         artistEntryCache = Dictionary(uniqueKeysWithValues: libraryVM.artistEntries.map { ($0.canonicalName, $0) })
         albumEntryCache = Dictionary(uniqueKeysWithValues: libraryVM.albumEntries.map { ($0.canonicalKey, $0) })
@@ -378,7 +428,7 @@ final class LibraryCompletionService {
         var processedTrackCount = 0
         var motion = EnrichmentOutcome()
 
-        await report(
+        report(
             LibraryCompletionProgress(
                 phase: .scanning,
                 processedCount: 0,
@@ -388,20 +438,22 @@ final class LibraryCompletionService {
                 currentAlbum: nil,
                 currentTaskLabel: nil,
                 detail: "已读取本地曲库，共 \(tracks.count) 首"
-            ),
-            progressHandler
+            )
         )
 
         // Song information and lyrics come from per-song searches; motion
         // artwork alone needs no pass over every song.
         for (index, track) in tracks.enumerated() where options.fillMetadata || options.fillLyrics {
+            if index.isMultiple(of: 32) { await Task.yield() }
             if shouldStop { break }
 
-            let currentTrack = libraryVM.allTracks.first { $0.id == track.id } ?? track
+            await waitForImportedTrack(track, at: index, total: tracks.count, options: options)
+            if shouldStop { break }
+            guard let currentTrack = libraryVM.visibleTrack(id: track.id) else { continue }
             var trackUpdated = false
 
             if options.fillMetadata {
-                await report(
+                report(
                     LibraryCompletionProgress(
                         phase: .metadata,
                         processedCount: index,
@@ -411,14 +463,12 @@ final class LibraryCompletionService {
                         currentAlbum: currentTrack.album,
                         currentTaskLabel: "歌曲信息",
                         detail: "正在检查歌曲信息"
-                    ),
-                    progressHandler
+                    )
                 )
                 let outcome = await completeMetadata(
                     for: currentTrack,
                     index: index,
-                    totalCount: tracks.count,
-                    progressHandler: progressHandler
+                    totalCount: tracks.count
                 )
                 metadataItemsFilledCount += outcome.filledCount
                 skippedExistingDataCount += outcome.skippedExistingCount
@@ -426,25 +476,23 @@ final class LibraryCompletionService {
                 trackUpdated = trackUpdated || outcome.trackUpdated
             }
 
-            if options.fillLyrics, !shouldStop {
-                await report(
+            if options.fillLyrics, !shouldStop, let lyricsTrack = libraryVM.visibleTrack(id: track.id) {
+                report(
                     LibraryCompletionProgress(
                         phase: .lyrics,
                         processedCount: index,
                         totalCount: tracks.count,
-                        currentTrackTitle: currentTrack.title,
-                        currentArtist: currentTrack.artist,
-                        currentAlbum: currentTrack.album,
+                        currentTrackTitle: lyricsTrack.title,
+                        currentArtist: lyricsTrack.artist,
+                        currentAlbum: lyricsTrack.album,
                         currentTaskLabel: "歌词",
                         detail: "正在检查歌词"
-                    ),
-                    progressHandler
+                    )
                 )
                 let outcome = await completeLyrics(
-                    for: currentTrack,
+                    for: lyricsTrack,
                     index: index,
-                    totalCount: tracks.count,
-                    progressHandler: progressHandler
+                    totalCount: tracks.count
                 )
                 lyricsFilledTrackCount += outcome.filled ? 1 : 0
                 skippedExistingDataCount += outcome.skippedExisting ? 1 : 0
@@ -455,9 +503,9 @@ final class LibraryCompletionService {
             if trackUpdated {
                 updatedTrackIDs.insert(currentTrack.id)
             }
-            processedTrackCount = index + 1
+            processedTrackCount += 1
 
-            await report(
+            report(
                 LibraryCompletionProgress(
                     phase: options.fillLyrics ? .lyrics : .metadata,
                     processedCount: index + 1,
@@ -467,15 +515,15 @@ final class LibraryCompletionService {
                     currentAlbum: currentTrack.album,
                     currentTaskLabel: nil,
                     detail: "已处理 \(index + 1) / \(tracks.count)"
-                ),
-                progressHandler
+                )
             )
         }
 
         if !(options.fillMetadata || options.fillLyrics) { processedTrackCount = tracks.count }
         if let musicEnrichmentService, options.fillMetadata || options.fillMotionArtwork, !shouldStop {
             motion = await completeEnrichment(
-                tracks: tracks, options: options, service: musicEnrichmentService, progressHandler: progressHandler
+                tracks: tracks.compactMap { libraryVM.visibleTrack(id: $0.id) },
+                options: options, service: musicEnrichmentService
             )
             updatedTrackIDs.formUnion(motion.filledTrackIDs)
             failures.append(contentsOf: motion.failures)
@@ -489,9 +537,9 @@ final class LibraryCompletionService {
 
         let stopped = shouldStop
         if stopped {
-            await reportCancelled(processedCount: processedTrackCount, totalCount: tracks.count, progressHandler)
+            reportCancelled(processedCount: processedTrackCount, totalCount: tracks.count)
         } else {
-            await report(
+            report(
                 LibraryCompletionProgress(
                     phase: .completed,
                     processedCount: tracks.count,
@@ -501,8 +549,7 @@ final class LibraryCompletionService {
                     currentAlbum: nil,
                     currentTaskLabel: nil,
                     detail: "全库补全任务完成"
-                ),
-                progressHandler
+                )
             )
         }
 
@@ -518,6 +565,28 @@ final class LibraryCompletionService {
         result.motionArtworkAlbumCount = motion.motionAlbumCount
         result.motionArtworkTrackCount = motion.motionTrackCount
         return result
+    }
+
+    private func waitForImportedTrack(
+        _ track: Track, at index: Int, total: Int, options: LibraryCompletionOptions
+    ) async {
+        let hasOutstandingImportWork = {
+            self.importEnrichmentService.hasOutstandingWork(
+                for: track.id, includingLyrics: options.fillLyrics, includingMetadata: options.fillMetadata
+            )
+        }
+        guard hasOutstandingImportWork() else { return }
+        reportTrackProgress(
+            phase: options.fillMetadata ? .metadata : .lyrics,
+            index: index, totalCount: total, track: track, taskLabel: "等待导入补全"
+        )
+        // The import queue owns its lookups through the sidecar flush. Read
+        // the updated library snapshot before trying any remaining fields.
+        repeat {
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !shouldStop else { return }
+        } while hasOutstandingImportWork()
+        await libraryVM.finishRepositoryTrackUpdates()
     }
 
     private struct MetadataOutcome {
@@ -556,8 +625,7 @@ final class LibraryCompletionService {
     private func completeEnrichment(
         tracks: [Track],
         options: LibraryCompletionOptions,
-        service: MusicEnrichmentService,
-        progressHandler: @escaping @MainActor (LibraryCompletionProgress) -> Void
+        service: MusicEnrichmentService
     ) async -> EnrichmentOutcome {
         var outcome = EnrichmentOutcome()
         let motionBefore = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0.motionArtwork) })
@@ -566,7 +634,7 @@ final class LibraryCompletionService {
                 EnrichmentItem(trackID: track.id, queries: [MusicEnrichmentWorkSource.query(track)],
                     title: track.title, artist: track.artist, album: track.album)
             }
-            outcome.failures += await runParallel(items, phase: .metadata, label: "歌曲资料", progressHandler: progressHandler) { item in
+            outcome.failures += await runParallel(items, phase: .metadata, label: "歌曲资料") { item in
                 _ = try await service.completeIndependently(query: item.queries[0], includeMotion: false)
             }
         }
@@ -583,7 +651,7 @@ final class LibraryCompletionService {
                 return EnrichmentItem(trackID: first.id, queries: songs.map(MusicEnrichmentWorkSource.query),
                     title: first.album.isEmpty ? first.title : first.album, artist: first.albumArtist ?? first.artist, album: first.album)
             }
-            outcome.failures += await runParallel(items, phase: .motionArtwork, label: "动态封面", progressHandler: progressHandler) { item in
+            outcome.failures += await runParallel(items, phase: .motionArtwork, label: "动态封面") { item in
                 _ = try await service.completeAlbumMotion(queries: item.queries)
             }
         }
@@ -600,7 +668,6 @@ final class LibraryCompletionService {
         _ items: [EnrichmentItem],
         phase: LibraryCompletionPhase,
         label: String,
-        progressHandler: @escaping @MainActor (LibraryCompletionProgress) -> Void,
         work: @escaping @Sendable @MainActor (EnrichmentItem) async throws -> Void
     ) async -> [LibraryCompletionFailure] {
         var failures: [LibraryCompletionFailure] = []
@@ -608,7 +675,7 @@ final class LibraryCompletionService {
         await withTaskGroup(of: (EnrichmentItem, String?).self) { group in
             var pending = items.makeIterator()
             for _ in 0..<Self.parallelLimit {
-                guard let item = pending.next() else { break }
+                guard !shouldStop, let item = pending.next() else { break }
                 group.addTask { await Self.attempt(item, label: label, work) }
             }
             for await (item, error) in group {
@@ -616,11 +683,11 @@ final class LibraryCompletionService {
                 if let error {
                     failures.append(LibraryCompletionFailure(trackID: item.trackID, title: item.title, reason: error))
                 }
-                await report(LibraryCompletionProgress(
+                report(LibraryCompletionProgress(
                     phase: phase, processedCount: finished, totalCount: items.count,
                     currentTrackTitle: item.title, currentArtist: item.artist, currentAlbum: item.album,
                     currentTaskLabel: label, detail: "已处理 \(finished) / \(items.count)"
-                ), progressHandler)
+                ))
                 if !shouldStop, let next = pending.next() {
                     group.addTask { await Self.attempt(next, label: label, work) }
                 }
@@ -650,8 +717,7 @@ final class LibraryCompletionService {
     private func completeMetadata(
         for track: Track,
         index: Int,
-        totalCount: Int,
-        progressHandler: @escaping @MainActor (LibraryCompletionProgress) -> Void
+        totalCount: Int
     ) async -> MetadataOutcome {
         var outcome = MetadataOutcome()
         let artworkAlreadyPresent = await trackHasArtwork(track)
@@ -662,30 +728,41 @@ final class LibraryCompletionService {
         }
 
         if beforeTrack.hasMissingFields() {
+            let query = lookupQuery(for: track)
             switch await MetadataEnrichmentWorker.fetchTrackMetadata(
-                title: track.title,
-                artist: track.artist,
-                album: track.album,
-                duration: track.duration > 0 ? track.duration : nil
+                title: query.title,
+                artist: query.artist,
+                album: query.album,
+                duration: query.duration > 0 ? query.duration : nil
             ) {
             case .completed(let detail):
-                guard !Task.isCancelled else { return outcome }
-                let changed = MetadataDetailCoordinator.shared.applyMissingFields(detail, to: track)
-                if changed {
-                    let filled = beforeTrack.filledFieldCount(comparedWith: TrackMetadataFieldSnapshot(track))
+                var filled = 0
+                let write = await libraryVM.applyLibraryCompletionEdit(
+                    trackID: track.id, mode: .metaOnly, reason: "manualLibraryCompletionMetadata"
+                ) { current in
+                    guard self.canApplyLookup(query, to: current) else { return false }
+                    let before = TrackMetadataFieldSnapshot(current)
+                    guard MetadataDetailCoordinator.shared.applyMissingFields(detail, to: current) else { return false }
+                    filled = before.filledFieldCount(comparedWith: TrackMetadataFieldSnapshot(current))
+                    return true
+                }
+                switch write {
+                case .saved:
                     outcome.filledCount += filled
                     outcome.trackUpdated = true
-                    await libraryVM.saveTrackEdits(track, mode: .metaOnly, reason: "manualLibraryCompletionMetadata")
-                    await recordProgressEvent(
+                    recordProgressEvent(
                         title: "歌曲信息",
                         detail: metadataEventDetail(filledCount: filled),
                         phase: .metadata,
                         index: index,
                         totalCount: totalCount,
                         track: track,
-                        taskLabel: "歌曲信息",
-                        progressHandler
+                        taskLabel: "歌曲信息"
                     )
+                case .failed:
+                    outcome.failures.append(failure(track: track, reason: "歌曲信息保存失败"))
+                case .unchanged:
+                    break
                 }
             case .noResults:
                 outcome.failures.append(failure(track: track, reason: "暂未找到歌曲信息"))
@@ -694,58 +771,65 @@ final class LibraryCompletionService {
             }
         }
 
-        if !artworkAlreadyPresent && track.artworkIsUserSelected != true {
-            await reportTrackProgress(
+        guard !shouldStop, let track = libraryVM.visibleTrack(id: track.id) else { return outcome }
+        if !artworkAlreadyPresent && !track.hasArtwork && track.artworkIsUserSelected != true {
+            reportTrackProgress(
                 phase: .metadata,
                 index: index,
                 totalCount: totalCount,
                 track: track,
-                taskLabel: "封面",
-                progressHandler
+                taskLabel: "封面"
             )
+            let query = lookupQuery(for: track)
             switch await coverData(for: track) {
             case .found(let data):
-                guard !Task.isCancelled else { return outcome }
-                let hasArtwork = await trackHasArtwork(track)
-                if track.artworkIsUserSelected != true && !hasArtwork {
-                    track.artworkData = data
-                    track.artworkIsUserSelected = false
+                let write = await libraryVM.applyLibraryCompletionEdit(
+                    trackID: track.id, mode: .metaAndArtwork, reason: "manualLibraryCompletionArtwork"
+                ) { current in
+                    guard self.canApplyLookup(query, to: current),
+                          current.artworkIsUserSelected != true, !current.hasArtwork else { return false }
+                    current.artworkData = data
+                    current.artworkIsUserSelected = false
+                    return true
+                }
+                switch write {
+                case .saved:
                     outcome.filledCount += 1
                     outcome.trackUpdated = true
-                    await libraryVM.saveTrackEdits(track, mode: .metaAndArtwork, reason: "manualLibraryCompletionArtwork")
-                    await recordProgressEvent(
+                    recordProgressEvent(
                         title: "封面",
                         detail: "已找到歌曲封面",
                         phase: .metadata,
                         index: index,
                         totalCount: totalCount,
                         track: track,
-                        taskLabel: "封面",
-                        progressHandler
+                        taskLabel: "封面"
                     )
-                } else {
+                case .unchanged:
                     outcome.skippedExistingCount += 1
+                case .failed:
+                    outcome.failures.append(failure(track: track, reason: "封面保存失败"))
                 }
             case .missing(let reason):
                 outcome.failures.append(failure(track: track, reason: reason))
             }
         }
 
+        guard !shouldStop else { return outcome }
         let artistResult = await completeArtistMetadataIfNeeded(
             for: track,
             index: index,
-            totalCount: totalCount,
-            progressHandler: progressHandler
+            totalCount: totalCount
         )
         outcome.filledCount += artistResult.filledCount
         outcome.skippedExistingCount += artistResult.skippedExistingCount
         outcome.failures.append(contentsOf: artistResult.failures)
 
+        guard !shouldStop else { return outcome }
         let albumResult = await completeAlbumMetadataIfNeeded(
             for: track,
             index: index,
-            totalCount: totalCount,
-            progressHandler: progressHandler
+            totalCount: totalCount
         )
         outcome.filledCount += albumResult.filledCount
         outcome.skippedExistingCount += albumResult.skippedExistingCount
@@ -757,39 +841,47 @@ final class LibraryCompletionService {
     private func completeLyrics(
         for track: Track,
         index: Int,
-        totalCount: Int,
-        progressHandler: @escaping @MainActor (LibraryCompletionProgress) -> Void
+        totalCount: Int
     ) async -> LyricsOutcome {
         if !track.allowsAutomaticLyrics || trackHasLyrics(track) {
             return LyricsOutcome(filled: false, skippedExisting: true, failure: nil)
         }
 
+        let query = lookupQuery(for: track)
         switch await ImportEnrichmentWorker.fetchLyrics(
-            title: track.title,
-            artist: track.artist,
-            album: track.album,
-            duration: track.duration > 0 ? track.duration : nil,
+            title: query.title,
+            artist: query.artist,
+            album: query.album,
+            duration: query.duration > 0 ? query.duration : nil,
             lyricsSearchCoordinator: lyricsSearchCoordinator,
             amllDBService: amllDBService
         ) {
         case .completed(let ttml):
-            guard !Task.isCancelled else { return LyricsOutcome() }
-            if track.allowsAutomaticLyrics && !trackHasLyrics(track) {
-                track.ttmlLyricText = ttml
-                await libraryVM.saveTrackEdits(track, mode: .metaAndLyrics, reason: "manualLibraryCompletionLyrics")
-                await recordProgressEvent(
+            let write = await libraryVM.applyLibraryCompletionEdit(
+                trackID: track.id, mode: .metaAndLyrics, reason: "manualLibraryCompletionLyrics"
+            ) { current in
+                guard self.canApplyLookup(query, to: current),
+                      current.allowsAutomaticLyrics, !self.trackHasLyrics(current) else { return false }
+                current.ttmlLyricText = ttml
+                return true
+            }
+            switch write {
+            case .saved:
+                recordProgressEvent(
                     title: "歌词",
                     detail: "已找到歌词",
                     phase: .lyrics,
                     index: index,
                     totalCount: totalCount,
                     track: track,
-                    taskLabel: "歌词",
-                    progressHandler
+                    taskLabel: "歌词"
                 )
                 return LyricsOutcome(filled: true, skippedExisting: false, failure: nil)
+            case .unchanged:
+                return LyricsOutcome(filled: false, skippedExisting: true, failure: nil)
+            case .failed:
+                return LyricsOutcome(failure: failure(track: track, reason: "歌词保存失败"))
             }
-            return LyricsOutcome(filled: false, skippedExisting: true, failure: nil)
         case .noResults:
             return LyricsOutcome(filled: false, skippedExisting: false, failure: failure(track: track, reason: "暂未找到歌词"))
         case .failed(_):
@@ -800,8 +892,7 @@ final class LibraryCompletionService {
     private func completeArtistMetadataIfNeeded(
         for track: Track,
         index: Int,
-        totalCount: Int,
-        progressHandler: @escaping @MainActor (LibraryCompletionProgress) -> Void
+        totalCount: Int
     ) async -> MetadataOutcome {
         var outcome = MetadataOutcome()
         let canonical = LibraryNormalization.normalizeArtist(track.artist)
@@ -815,13 +906,12 @@ final class LibraryCompletionService {
         outcome.skippedExistingCount += before.existingFieldCount()
 
         if before.metadataMissingCount() > 0 {
-            await reportTrackProgress(
+            reportTrackProgress(
                 phase: .metadata,
                 index: index,
                 totalCount: totalCount,
                 track: track,
-                taskLabel: "艺人",
-                progressHandler
+                taskLabel: "艺人"
             )
             switch await MetadataEnrichmentWorker.fetchArtistMetadata(name: entry.displayName) {
             case .completed(let detail):
@@ -834,15 +924,14 @@ final class LibraryCompletionService {
                     artistEntryCache[canonical] = entry
                     outcome.filledCount += filled
                     await libraryVM.saveArtistEntry(entry)
-                    await recordProgressEvent(
+                    recordProgressEvent(
                         title: "艺人",
                         detail: "\(entry.displayName)  \(metadataEventDetail(filledCount: filled))",
                         phase: .metadata,
                         index: index,
                         totalCount: totalCount,
                         track: track,
-                        taskLabel: "艺人",
-                        progressHandler
+                        taskLabel: "艺人"
                     )
                 }
             case .noResults:
@@ -852,27 +941,25 @@ final class LibraryCompletionService {
             }
         }
 
-        if !ArtistMetadataFieldSnapshot(entry).hasArtwork {
-            await reportTrackProgress(
+        if !shouldStop && !ArtistMetadataFieldSnapshot(entry).hasArtwork {
+            reportTrackProgress(
                 phase: .metadata,
                 index: index,
                 totalCount: totalCount,
                 track: track,
-                taskLabel: "艺人封面",
-                progressHandler
+                taskLabel: "艺人封面"
             )
             let changed = await libraryVM.autofillArtistArtworkIfMissing(entry)
             if changed {
                 outcome.filledCount += 1
-                await recordProgressEvent(
+                recordProgressEvent(
                     title: "艺人封面",
                     detail: entry.displayName,
                     phase: .metadata,
                     index: index,
                     totalCount: totalCount,
                     track: track,
-                    taskLabel: "艺人封面",
-                    progressHandler
+                    taskLabel: "艺人封面"
                 )
             } else {
                 outcome.failures.append(failure(track: track, reason: "暂未找到艺人封面：\(entry.displayName)"))
@@ -885,8 +972,7 @@ final class LibraryCompletionService {
     private func completeAlbumMetadataIfNeeded(
         for track: Track,
         index: Int,
-        totalCount: Int,
-        progressHandler: @escaping @MainActor (LibraryCompletionProgress) -> Void
+        totalCount: Int
     ) async -> MetadataOutcome {
         var outcome = MetadataOutcome()
         guard !LibraryNormalization.isUnknownAlbum(track.album) else { return outcome }
@@ -899,13 +985,12 @@ final class LibraryCompletionService {
         outcome.skippedExistingCount += before.existingFieldCount()
 
         if before.metadataMissingCount() > 0 {
-            await reportTrackProgress(
+            reportTrackProgress(
                 phase: .metadata,
                 index: index,
                 totalCount: totalCount,
                 track: track,
-                taskLabel: "专辑",
-                progressHandler
+                taskLabel: "专辑"
             )
             switch await MetadataEnrichmentWorker.fetchAlbumMetadata(album: entry.displayTitle, artist: entry.primaryArtistDisplayName) {
             case .completed(let detail):
@@ -918,15 +1003,14 @@ final class LibraryCompletionService {
                     albumEntryCache[key] = entry
                     outcome.filledCount += filled
                     await libraryVM.saveAlbumEntry(entry)
-                    await recordProgressEvent(
+                    recordProgressEvent(
                         title: "专辑",
                         detail: "\(entry.displayTitle)  \(metadataEventDetail(filledCount: filled))",
                         phase: .metadata,
                         index: index,
                         totalCount: totalCount,
                         track: track,
-                        taskLabel: "专辑",
-                        progressHandler
+                        taskLabel: "专辑"
                     )
                 }
             case .noResults:
@@ -936,14 +1020,13 @@ final class LibraryCompletionService {
             }
         }
 
-        if !AlbumMetadataFieldSnapshot(entry).hasArtwork {
-            await reportTrackProgress(
+        if !shouldStop && !AlbumMetadataFieldSnapshot(entry).hasArtwork {
+            reportTrackProgress(
                 phase: .metadata,
                 index: index,
                 totalCount: totalCount,
                 track: track,
-                taskLabel: "专辑封面",
-                progressHandler
+                taskLabel: "专辑封面"
             )
             switch await MetadataEnrichmentWorker.fetchAlbumArtwork(
                 album: entry.displayTitle,
@@ -952,7 +1035,7 @@ final class LibraryCompletionService {
             ) {
             case .completed(let data):
                 guard !Task.isCancelled else { return outcome }
-                var latest = albumEntryCache[key] ?? entry
+                var latest = libraryVM.albumEntries.first { $0.canonicalKey == key } ?? entry
                 if !latest.hasArtwork {
                     latest.artworkData = data
                     latest.artworkFileName = "artwork.png"
@@ -960,15 +1043,14 @@ final class LibraryCompletionService {
                     albumEntryCache[key] = latest
                     outcome.filledCount += 1
                     await libraryVM.saveAlbumEntry(latest)
-                    await recordProgressEvent(
+                    recordProgressEvent(
                         title: "专辑封面",
                         detail: latest.displayTitle,
                         phase: .metadata,
                         index: index,
                         totalCount: totalCount,
                         track: track,
-                        taskLabel: "专辑封面",
-                        progressHandler
+                        taskLabel: "专辑封面"
                     )
                 } else {
                     outcome.skippedExistingCount += 1
@@ -1118,24 +1200,28 @@ final class LibraryCompletionService {
     }
 
     private func trackHasLyrics(_ track: Track) -> Bool {
-        if LyricsFormatSupport.normalizedTTMLText(track.ttmlLyricText) != nil {
-            return true
-        }
-        if track.ttmlLyricsFileName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false {
-            return true
-        }
-        return false
+        LyricsFormatSupport.normalizedTTMLText(track.ttmlLyricText) != nil
+            || [track.ttmlLyricsFileName, track.lyricsFileName, track.lyricsText].contains {
+                $0?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            }
+    }
+
+    private func lookupQuery(for track: Track) -> MusicEnrichmentQuery {
+        var query = MusicEnrichmentWorkSource.query(track)
+        query.storedMotionArtwork = nil
+        return query
+    }
+
+    private func canApplyLookup(_ query: MusicEnrichmentQuery, to track: Track) -> Bool {
+        !isClosed && lookupQuery(for: track) == query
     }
 
     private func failure(track: Track, reason: String) -> LibraryCompletionFailure {
         LibraryCompletionFailure(trackID: track.id, title: track.title, reason: reason)
     }
 
-    private func report(
-        _ newProgress: LibraryCompletionProgress,
-        _ progressHandler: @escaping @MainActor (LibraryCompletionProgress) -> Void
-    ) async {
-        let eventfulProgress = LibraryCompletionProgress(
+    private func report(_ newProgress: LibraryCompletionProgress) {
+        progress = LibraryCompletionProgress(
             phase: newProgress.phase,
             processedCount: newProgress.processedCount,
             totalCount: newProgress.totalCount,
@@ -1146,8 +1232,6 @@ final class LibraryCompletionService {
             recentEvents: newProgress.recentEvents.isEmpty ? progressEvents : newProgress.recentEvents,
             detail: newProgress.detail
         )
-        progress = eventfulProgress
-        progressHandler(eventfulProgress)
     }
 
     private func recordProgressEvent(
@@ -1157,16 +1241,15 @@ final class LibraryCompletionService {
         index: Int,
         totalCount: Int,
         track: Track,
-        taskLabel: String,
-        _ progressHandler: @escaping @MainActor (LibraryCompletionProgress) -> Void
-    ) async {
+        taskLabel: String
+    ) {
         progressEvents.append(
             LibraryCompletionProgressEvent(title: title, detail: detail)
         )
         if progressEvents.count > Self.maxProgressEventCount {
             progressEvents.removeFirst(progressEvents.count - Self.maxProgressEventCount)
         }
-        await report(
+        report(
             LibraryCompletionProgress(
                 phase: phase,
                 processedCount: index,
@@ -1177,8 +1260,7 @@ final class LibraryCompletionService {
                 currentTaskLabel: taskLabel,
                 recentEvents: progressEvents,
                 detail: detail
-            ),
-            progressHandler
+            )
         )
     }
 
@@ -1187,10 +1269,9 @@ final class LibraryCompletionService {
         index: Int,
         totalCount: Int,
         track: Track,
-        taskLabel: String,
-        _ progressHandler: @escaping @MainActor (LibraryCompletionProgress) -> Void
-    ) async {
-        await report(
+        taskLabel: String
+    ) {
+        report(
             LibraryCompletionProgress(
                 phase: phase,
                 processedCount: index,
@@ -1201,17 +1282,15 @@ final class LibraryCompletionService {
                 currentTaskLabel: taskLabel,
                 recentEvents: progressEvents,
                 detail: taskLabel
-            ),
-            progressHandler
+            )
         )
     }
 
     private func reportCancelled(
         processedCount: Int,
-        totalCount: Int,
-        _ progressHandler: @escaping @MainActor (LibraryCompletionProgress) -> Void
-    ) async {
-        await report(
+        totalCount: Int
+    ) {
+        report(
             LibraryCompletionProgress(
                 phase: .cancelled,
                 processedCount: processedCount,
@@ -1221,8 +1300,7 @@ final class LibraryCompletionService {
                 currentAlbum: nil,
                 currentTaskLabel: nil,
                 detail: "已取消，已完成的写入会保留"
-            ),
-            progressHandler
+            )
         )
     }
 

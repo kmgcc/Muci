@@ -348,7 +348,7 @@ extension SkinGPULayerModel {
             } else {
                 anchors.append(anchor)
             }
-            travel = shutterTravel(travel)
+            travel = glyphTravel(travel)
             guard glyphOpacity > 0.001, let entry = atlas.entry(font: glyph.font, glyph: glyph.glyph, em: em) else { continue }
             let size = CTFontGetSize(glyph.font)
             let rect = CGRect(x: entry.rect.minX * size, y: entry.rect.minY * size, width: entry.rect.width * size, height: entry.rect.height * size)
@@ -395,29 +395,28 @@ extension SkinGPULayerModel {
                 let light = Float(glow.strength * amount)
                 draw(ink: SIMD4(light, light, light, 1), alpha: glyphOpacity, blur: radius, smear: smear(motion, travel: travel, scale: worldScale),
                      additive: true, emits: true)
-                scene.bloomReach = max(scene.bloomReach, glow.radius * worldScale * motion.scale)
-                scene.bloomHaze = max(scene.bloomHaze, glow.haze)
+                scene.light(reach: glow.radius * worldScale * motion.scale, haze: glow.haze,
+                            weight: glow.strength * amount * glyphOpacity)
             }
             var ink = premultiplied(color)
             if let tint = motion.tint { ink *= premultiplied(tint) }
             draw(ink: ink, alpha: glyphOpacity, blur: radius, split: motion.split,
                  smear: smear(motion, travel: travel, scale: worldScale), additive: false)
             if let glow = lit, glow.core > 0.001 {
-                draw(ink: white, alpha: glyphOpacity * min(1, glow.core * amount), blur: radius, additive: true)
+                draw(ink: white, alpha: glyphOpacity * min(1, glow.core * amount), blur: radius,
+                     smear: smear(motion, travel: travel, scale: worldScale), additive: true)
             }
         }
         if anchors.count > layout.glyphs.count { anchors.removeSubrange(layout.glyphs.count..<anchors.count) }
     }
 
-    /// The authored `smearX/Y` plus this frame's travel, in glyph points: the vector the shader
-    /// integrates along. Capped so a cut or a re-layout cannot draw a glyph across the layer.
+    /// The authored `smearX/Y` plus this frame's capped travel, in glyph points: the vector the
+    /// shader integrates along.
     private func smear(_ motion: GlyphMotion, travel: CGPoint, scale: Double) -> CGSize {
         var smear = CGSize(width: motion.smearX, height: motion.smearY)
         guard scale > 1e-4, travel.x != 0 || travel.y != 0 else { return smear }
-        let length = hypot(travel.x, travel.y), cap = 160.0
-        let share = length > cap ? cap / length : 1
-        smear.width += travel.x * share / scale
-        smear.height += travel.y * share / scale
+        smear.width += travel.x / scale
+        smear.height += travel.y / scale
         return smear
     }
 

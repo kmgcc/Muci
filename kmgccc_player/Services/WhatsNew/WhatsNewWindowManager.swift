@@ -27,17 +27,12 @@ final class WhatsNewWindowManager: NSObject, NSWindowDelegate, ObservableObject 
         super.init()
     }
 
-    /// Asks the prompt coordinator to show the welcome overview (first launch)
-    /// or the release notes, when either has content this install has not seen.
+    /// Asks the prompt coordinator to show the release notes this install has not seen.
     func requestPresentationIfNeeded(coordinator: AppPromptCoordinator = .shared) {
-        guard !isPresented, WhatsNewConfig.shouldShowAnnouncement() else { return }
-        let isWelcome = WhatsNewConfig.shouldShowWelcome
-        coordinator.submit(AppPromptRequest(
-            id: .whatsNew,
-            tier: isWelcome ? .blocking : .release
-        ) { [weak self] in
+        guard !isPresented, WhatsNewConfig.shouldShowWhatsNew() else { return }
+        coordinator.submit(AppPromptRequest(id: .whatsNew, tier: .release) { [weak self] in
             guard let self, !self.isPresented else { return false }
-            self.show(whatsNew: isWelcome ? WhatsNewConfiguration.welcome : WhatsNewConfiguration.current)
+            self.show(whatsNew: WhatsNewConfiguration.current)
             return true
         })
     }

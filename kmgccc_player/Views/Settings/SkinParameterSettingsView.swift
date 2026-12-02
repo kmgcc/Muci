@@ -94,15 +94,27 @@ struct SkinParameterSettingsView: View {
         case .range(let minimum, let maximum, let step):
             rangeRow(definition, minimum: minimum, maximum: maximum, step: step)
         case .choice(let choices):
-            CapsulePicker(
-                label: definition.title,
-                options: choices,
-                displayName: \.title,
-                selection: Binding(
-                    get: { textValue(store.value(skinID: skinID, surface: surface, definition: definition), choices: choices) },
-                    set: { set(definition, value: .text($0)) }
+            let selection = textValue(store.value(skinID: skinID, surface: surface, definition: definition), choices: choices)
+            let detail = choices.first(where: { $0.id == selection })?.detail?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let visibleDetail = (detail?.isEmpty == false) ? detail : nil
+            VStack(alignment: .leading, spacing: visibleDetail == nil ? 0 : presentationStyle.scaled(6)) {
+                CapsulePicker(
+                    label: definition.title,
+                    options: choices,
+                    displayName: \.title,
+                    selection: Binding(
+                        get: { selection },
+                        set: { set(definition, value: .text($0)) }
+                    )
                 )
-            )
+                if let visibleDetail {
+                    Text(visibleDetail)
+                        .settingsDescriptionStyle()
+                        .id(selection)
+                        .transition(.opacity)
+                }
+            }
+            .motionAnimation(.contentReplacement, value: selection)
         case .color:
             ColorPicker(definition.title, selection: Binding(
                 get: { SkinValue(store.value(skinID: skinID, surface: surface, definition: definition)).colorValue?.swiftUIColor ?? themeStore.accentColor },

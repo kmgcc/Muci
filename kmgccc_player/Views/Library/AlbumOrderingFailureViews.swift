@@ -67,8 +67,8 @@ private struct AlbumOrderingFailureDialogView: View {
         SettingsTaskDialog(
             title: "专辑曲序",
             subtitle: subtitle,
-            systemImage: "exclamationmark.triangle",
-            iconColor: .orange,
+            systemImage: "list.number",
+            iconColor: themeStore.accentColor,
             onClose: onClose
         ) {
             if uiState.albumOrderingFailures.isEmpty {
@@ -110,9 +110,9 @@ private struct AlbumOrderingFailureDialogView: View {
 
     private func failureRow(_ failure: AlbumOrderingFailure) -> some View {
         HStack(alignment: .top, spacing: 10) {
-            Image(systemName: "exclamationmark.circle.fill")
+            Image(systemName: "info.circle")
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Color.orange)
+                .foregroundStyle(themeStore.accentColor)
                 .padding(.top, 1)
 
             VStack(alignment: .leading, spacing: 3) {

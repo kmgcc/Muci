@@ -179,6 +179,9 @@ final class FileImportService: FileImportServiceProtocol {
     /// Album-order outcomes are reported after the import task finishes so the
     /// UI can collect every failure in one place.
     var onAlbumOrderingResult: (@MainActor (AlbumOrderingOutcome) -> Void)?
+    /// A new library's first songs are saved. Album ordering and the source
+    /// scan still follow and can take minutes.
+    var onInitialTracksSaved: (@MainActor () async -> Void)?
 
     init(
         repository: LibraryRepositoryProtocol,
@@ -257,13 +260,24 @@ final class FileImportService: FileImportServiceProtocol {
     /// Explicit listener action from the album editor. It overrides an
     /// automatic sort preference on purpose, then reports the same outcome
     /// shape as the import pass.
-    func organizeAlbumTrackOrder(albumKey: String) async -> AlbumOrderingOutcome {
+    func organizeAlbumTrackOrder(
+        albumKey: String,
+        catalogAlbumID: String?
+    ) async -> AlbumOrderingOutcome {
         let outcome = await albumTrackOrderingService.applyCatalogOrder(
             toAlbumKeys: [albumKey],
-            force: true
+            force: true,
+            catalogAlbumID: catalogAlbumID
         )
-        onAlbumOrderingResult?(outcome)
+        // A wrong pick is answered in the editor, where the next one is made.
+        if catalogAlbumID == nil || outcome.failures.isEmpty {
+            onAlbumOrderingResult?(outcome)
+        }
         return outcome
+    }
+
+    func searchCatalogAlbums(title: String, artist: String) async throws -> [CatalogAlbumCandidate] {
+        try await albumTrackOrderingService.searchCatalogAlbums(title: title, artist: artist)
     }
 
     /// Stops accepting new imports and waits for the service-owned import
@@ -1314,6 +1328,7 @@ final class FileImportService: FileImportServiceProtocol {
 
         _ = await committer.cleanupFailedImportResidue(reason: "importCompleted")
         importSession.cleanupStaging()
+        if origin == .setup { await onInitialTracksSaved?() }
 
         let persistedTrackIDs = Set(persistedTracks.map(\.id))
         for record in importedRecords where persistedTrackIDs.contains(record.track.id) {

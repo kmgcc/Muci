@@ -8,9 +8,12 @@
   "hitTesting": false,
   "render": "gpu",
   "resolution": 0.5,
-  "motionBlur": "=params.motionBlur",
+  "frameRate": "=let.stepFps",
+  "motionBlur": "=let.sceneMotionBlur",
   "frame": { "x": "50%", "y": "50%", "width": "100%", "height": "100%" },
+  "aperture": { "width": "=let.stageW", "height": "=let.stageH" },
   "filter": [
+    { "type": "heat", "amount": "=let.heat > 0 ? 1 : 0", "distortion": "=let.heat * params.heatDistortion * let.heatUnit", "size": "=params.heatSize * let.heatUnit", "detail": "=params.heatDetail", "boil": "=params.heatBoil", "rise": "=params.heatRise * let.heatUnit", "blur": "=let.heat * params.heatBlur * let.heatUnit", "patch": "=params.heatPatch * let.heatUnit", "coverage": "=let.heat * params.heatCoverage", "softness": "=params.heatSoft", "blurRise": "=params.heatBlurRise * let.heatUnit", "pace": "=params.heatPace", "front": "=params.heatFront" },
     { "type": "bokeh", "at": "=state.line.accent.focusAt", "seed": "=state.line.accent.focusSeed ?? 0", "wave": "=let.defocusWave", "radius": "=params.defocusRadius", "speed": "=params.defocusSpeed", "breathing": "=0.006 * params.defocusBreathing", "detail": "=0.5 * params.defocusDetail", "glow": "=params.defocusGlow", "threshold": "=params.defocusThreshold", "swirl": "=params.defocusSwirl" },
     { "type": "lut", "file": "=params.lut", "amount": "=params.lutAmount" }
   ],

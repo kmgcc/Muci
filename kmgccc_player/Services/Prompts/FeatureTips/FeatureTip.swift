@@ -54,11 +54,27 @@ extension FeatureTip {
         presentationDelay: .seconds(5)
     )
 
+    static let folderPlaylistSync = FeatureTip(
+        key: "sidebar.folderPlaylistSync",
+        introducedBuild: nil,
+        maxDisplayCount: 1,
+        presentationDelay: .seconds(5)
+    )
+
+    static let editTrackInfo = FeatureTip(
+        key: "miniPlayer.editTrackInfo",
+        introducedBuild: nil,
+        maxDisplayCount: 1,
+        presentationDelay: .seconds(8)
+    )
+
     static let all: [FeatureTip] = [
         .playbackModeRetap,
         .shiftRangeSelection,
         .automaticCrashReports,
         .scrollWheelVolume,
+        .folderPlaylistSync,
+        .editTrackInfo,
     ]
 }
 

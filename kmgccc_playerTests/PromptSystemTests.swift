@@ -585,3 +585,39 @@ final class FeatureTipStoreTests: XCTestCase {
         XCTAssertFalse(upgraded.isEligible(Self.oldTip))
     }
 }
+
+// MARK: - Onboarding
+
+@MainActor
+final class OnboardingTests: XCTestCase {
+    func testSourcesAddUpToPlaybackSettings() {
+        func settings(_ sources: Set<OnboardingSource>) -> [Bool] {
+            let settings = OnboardingPlaybackSettings(sources: sources)
+            return [settings.showsSourceSwitcher, settings.enablesOtherPlayers]
+        }
+        XCTAssertEqual(settings([.local]), [false, false])
+        XCTAssertEqual(settings([.appleMusic]), [true, false])
+        XCTAssertEqual(settings([.otherPlayers]), [true, true])
+        XCTAssertEqual(settings([.local, .appleMusic]), [true, false])
+        XCTAssertEqual(settings([.local, .appleMusic, .otherPlayers]), [true, true])
+    }
+
+    func testTracksWithLyricsComeFirst() {
+        let older = Date(timeIntervalSince1970: 1)
+        let newer = Date(timeIntervalSince1970: 2)
+        let plain = Track(title: "plain", addedAt: newer)
+        let oldLyrics = Track(title: "old", addedAt: older, lyricsText: "a")
+        let newLyrics = Track(title: "new", addedAt: newer, ttmlLyricText: "a")
+        let missing = Track(title: "missing", addedAt: newer, availability: .missing, lyricsText: "a")
+        let tracks = [plain, oldLyrics, newLyrics, missing]
+
+        XCTAssertEqual(
+            OnboardingModel.readyTracks(in: tracks, includesTracksWithoutLyrics: false).map(\.title),
+            ["new", "old"]
+        )
+        XCTAssertEqual(
+            OnboardingModel.readyTracks(in: tracks, includesTracksWithoutLyrics: true).map(\.title),
+            ["new", "old", "plain"]
+        )
+    }
+}

@@ -185,8 +185,8 @@ final class SkinCompiledSceneNode: Identifiable {
         self.id = id; self.type = type; self.properties = properties; self.children = children
         self.variants = variants; self.actions = actions; self.mask = mask; self.component = component
         self.watches = watches
-        // A camera moves its children's geometry on its own timeline, so it never puts the layer there.
-        let evaluated = properties.filter { $0.key != "glyphMotion" && $0.key != "camera" }
+        // A camera or GPU aperture moves on its own timeline, so it never puts the layer there.
+        let evaluated = properties.filter { $0.key != "glyphMotion" && $0.key != "camera" && $0.key != "aperture" }
         tier = Self.ownTier(properties: properties.filter { $0.key != "camera" }, variants: variants)
         let own = Self.collectDomains(type: type, component: component, properties: properties, variants: variants, actions: actions, watches: watches)
         ownDomains = own

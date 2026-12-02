@@ -70,6 +70,12 @@ struct SkinGPUVertex {
     float4 blur;        // the stroke's blur (standard deviation), all in layer points
 };
 
+struct SkinGPURibbonMotion {
+    float2 travel;      // layer points travelled this frame (trail runs from -travel to 0)
+    int copies;         // instanced shutter samples (1 when still)
+    int pad;
+};
+
 struct SkinQuadOut {
     float4 position [[position]];
     float2 local;
@@ -251,7 +257,8 @@ static float skinGPUBrushRing(float d, float2 p, float2 r, float halfWidth, floa
 vertex SkinQuadOut skinGPUQuadVertex(uint vid [[vertex_id]],
                                      constant SkinGPUFrame &frame [[buffer(0)]],
                                      constant SkinGPUQuad &quad [[buffer(1)]]) {
-    float2 corner = float2(float(vid & 1), float(vid >> 1)) * quad.localSize;
+    float2 pad = (quad.kind == 0 || quad.kind == 1) ? abs(quad.velocity.xy) / max(quad.scale, 1e-3) * 0.5 : float2(0);
+    float2 corner = float2(float(vid & 1), float(vid >> 1)) * (quad.localSize + 2.0 * pad) - pad;
     SkinQuadOut out;
     out.position = skinGPUClip(quad.origin + corner * quad.scale, frame);
     out.local = corner;
@@ -349,14 +356,25 @@ static float4 skinGPULight(constant SkinGPUQuad &quad, constant float4 *stops, f
 fragment float4 skinGPUQuadFragment(SkinQuadOut in [[stage_in]],
                                     constant SkinGPUQuad &quad [[buffer(1)]],
                                     constant float4 *stops [[buffer(2)]]) {
-    if (quad.kind == 1 && int(quad.params.w) == 3) { return skinGPULight(quad, stops, in.local, in.position.xy); }
-    // An ellipse that travelled this frame integrates its own coverage along the move, once,
-    // here: no second pass, no velocity buffer. Its quad is padded by half the travel when it is
-    // built. Gradients, fog and solid rectangles are smooth or plain enough that a blur would not
-    // show, so they keep the single tap.
     float2 motion = quad.velocity.xy / max(quad.scale, 1e-3);
-    if (length(motion) > 0.5 && quad.kind == 3) {
-        int taps = clamp(int(ceil(length(motion) / 1.5)), 2, 16);
+    float motionLen = length(motion);
+    if (quad.kind == 1 && int(quad.params.w) == 3) {
+        if (motionLen > 0.5) {
+            int taps = clamp(int(ceil(motionLen / 2.0)), 2, 24);
+            float jitter = skinGPUHash(in.position.xy + 0.5);
+            float4 sum = float4(0);
+            for (int i = 0; i < taps; i++) {
+                float t = (float(i) + jitter) / float(taps) - 0.5;
+                sum += skinGPULight(quad, stops, in.local - motion * t, in.position.xy);
+            }
+            return sum / float(taps);
+        }
+        return skinGPULight(quad, stops, in.local, in.position.xy);
+    }
+    // Shapes and gradients that travelled this frame integrate coverage along the move directly;
+    // fog blurs in its own composite pass so FBM runs only once per pixel.
+    if (motionLen > 0.5 && (quad.kind == 0 || quad.kind == 1 || quad.kind == 3)) {
+        int taps = clamp(int(ceil(motionLen / 1.5)), 2, 24);
         float jitter = skinGPUHash(in.position.xy + 0.5);
         float4 sum = float4(0);
         for (int i = 0; i < taps; i++) {
@@ -376,6 +394,10 @@ static float4 skinGPUQuadColor(constant SkinGPUQuad &quad, constant float4 *stop
         color = quad.color * clamp(min(edge.x, edge.y) / aa + 0.5, 0.0, 1.0);
     } else if (quad.kind == 1) {
         float2 size = max(quad.localSize, float2(1));
+        float2 edge = min(local, size - local);
+        float aa = max(fwidth(local.x) + fwidth(local.y), 1e-4) * 0.5;
+        float clip = clamp(min(edge.x, edge.y) / aa + 0.5, 0.0, 1.0);
+        if (clip <= 0.0) { return float4(0); }
         float t;
         int mode = int(quad.params.w);
         if (mode == 1) {
@@ -388,7 +410,7 @@ static float4 skinGPUQuadColor(constant SkinGPUQuad &quad, constant float4 *stop
             float2 axis = b - a;
             t = dot(local - a, axis) / max(1e-4, dot(axis, axis));
         }
-        color = skinGPUStops(clamp(t, 0.0, 1.0), stops, quad.stopCount);
+        color = skinGPUStops(clamp(t, 0.0, 1.0), stops, quad.stopCount) * clip;
     } else if (quad.kind == 3) {
         // An ellipse's outline (`color`) and optional fill (`color2`): params hold the stroke's
         // half width, blur, and the radii; params2 the centre, in the quad's local points.
@@ -444,7 +466,8 @@ vertex SkinDotOut skinGPUDotVertex(uint vid [[vertex_id]], uint iid [[instance_i
     float2 sign = float2(float(vid & 1), float(vid >> 1)) * 2.0 - 1.0;
     float2 offset = along * sign.x * (reach + length2 * 0.5) + across * sign.y * reach;
     SkinDotOut out;
-    out.position = skinGPUClip(dot.centre + offset, frame);
+    // Place the streak strictly behind `dot.centre`, from `centre - streak` to `centre`.
+    out.position = skinGPUClip(dot.centre - dot.streak * 0.5 + offset, frame);
     out.offset = offset;
     out.streak = dot.streak;
     out.radius = dot.radius;
@@ -454,8 +477,9 @@ vertex SkinDotOut skinGPUDotVertex(uint vid [[vertex_id]], uint iid [[instance_i
 }
 
 fragment float4 skinGPUDotFragment(SkinDotOut in [[stage_in]]) {
-    // Distance to the blur segment, so a moving dot draws as a short streak.
+    // Distance to the blur segment, so a moving dot draws as a luminous streak.
     float2 half_ = in.streak * 0.5;
+    float streakLen = length(in.streak);
     float h = dot(half_, half_) > 1e-6 ? clamp(dot(in.offset + half_, in.streak) / dot(in.streak, in.streak), 0.0, 1.0) : 0.5;
     float d = length(in.offset + half_ - in.streak * h);
     float r = in.radius, s = in.soft;
@@ -469,18 +493,24 @@ fragment float4 skinGPUDotFragment(SkinDotOut in [[stage_in]]) {
         else if (d <= r + s) coverage = mix(0.5, 0.12, (d - r) / max(1e-4, s));
         else coverage = mix(0.12, 0.0, clamp((d - r - s) / max(1e-4, s), 0.0, 1.0));
     }
-    // A blur spreads the same ink along its length.
-    float body = 2.0 * (r + s);
-    coverage *= body / (body + length(in.streak));
+    // Perceptual energy falloff with a gentle tail taper so fast dust/motes/sparks read as
+    // continuous light-lines rather than vanishing below 1/255 alpha.
+    float body = max(2.0 * (r + s), 2.5);
+    float energy = pow(body / (body + streakLen), 0.38);
+    float taper = streakLen > 1.0 ? mix(0.35, 1.0, smoothstep(0.0, 0.85, h)) : 1.0;
+    coverage *= energy * taper;
     return in.color * coverage;
 }
 
-vertex SkinColorOut skinGPURibbonVertex(uint vid [[vertex_id]],
+vertex SkinColorOut skinGPURibbonVertex(uint vid [[vertex_id]], uint iid [[instance_id]],
                                         constant SkinGPUFrame &frame [[buffer(0)]],
-                                        const device SkinGPUVertex *vertices [[buffer(1)]]) {
+                                        const device SkinGPUVertex *vertices [[buffer(1)]],
+                                        constant SkinGPURibbonMotion &motion [[buffer(2)]]) {
+    int copies = max(1, motion.copies);
+    float t = copies > 1 ? (float(iid) + 0.5) / float(copies) : 0.0;
     SkinColorOut out;
-    out.position = skinGPUClip(vertices[vid].position, frame);
-    out.color = vertices[vid].color;
+    out.position = skinGPUClip(vertices[vid].position - motion.travel * t, frame);
+    out.color = vertices[vid].color / float(copies);
     out.distance = vertices[vid].edge.x;
     out.halfWidth = vertices[vid].edge.y;
     out.blur = vertices[vid].blur.x;
@@ -537,6 +567,24 @@ fragment float4 skinGPUPresentFragment(SkinPresentOut in [[stage_in]],
                                        texture2d<float> scene [[texture(0)]],
                                        sampler linear [[sampler(0)]]) {
     return skinGPUGrain(scene.sample(linear, in.uv), in.position.xy, post);
+}
+
+/// Composites a half-resolution fog layer onto the surface, optionally smearing along its
+/// frame-to-frame scroll + camera displacement (`post.axis` in UV space, `post.blur` in points).
+fragment float4 skinGPUFogCompositeFragment(SkinPresentOut in [[stage_in]],
+                                            constant SkinGPUPost &post [[buffer(0)]],
+                                            texture2d<float> scene [[texture(0)]],
+                                            sampler linear [[sampler(0)]]) {
+    if (post.blur <= 0.75) { return scene.sample(linear, in.uv); }
+    int taps = clamp(int(ceil(post.blur / 4.0)), 2, 20);
+    float jitter = skinGPUHash(in.position.xy + 0.5);
+    float4 sum = float4(0);
+    for (int i = 0; i < taps; i++) {
+        float t = (float(i) + jitter) / float(taps);
+        float2 uv = clamp(in.uv + post.axis * t, float2(0.0), float2(1.0));
+        sum += scene.sample(linear, uv);
+    }
+    return sum / float(taps);
 }
 
 /// The last pass with the `lut` filter: the finished surface through a 3D colour lookup (already
@@ -626,7 +674,7 @@ fragment float4 skinGPUGlyphFragment(SkinGlyphOut in [[stage_in]],
     float2 smearTexels = smear / max(texel, float2(1e-6));
     float smearLength = length(smearTexels);
     bool trail = smearLength > 1.5;
-    int copies = trail ? clamp(int(ceil(smearLength * 0.8)), 2, 16) : 1;
+    int copies = trail ? clamp(int(ceil(smearLength * 0.8)), 2, 32) : 1;
     bool splits = abs(split) > 1e-5;
     float jitter = skinGPUHash(in.position.xy + 0.5);
     // A sharp trail reads a mip that covers the gap between its taps. A soft one blurs each tap

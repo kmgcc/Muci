@@ -342,6 +342,57 @@ final class AlbumTrackOrderResolverTests: XCTestCase {
         XCTAssertEqual(resolution?.catalogPositionByTrackID[ten.id], 10)
     }
 
+    private func catalogAlbum(
+        _ mid: String,
+        _ title: String,
+        _ artist: String
+    ) -> AlbumCatalogMatcher.Candidate {
+        AlbumCatalogMatcher.Candidate(mid: mid, title: title, artist: artist)
+    }
+
+    func testCatalogAlbumIsFoundBelowUnrelatedSearchResults() {
+        let ranked = AlbumCatalogMatcher.ranked(
+            [
+                catalogAlbum("live", "乐队的夏天2 第12期", "乐队的夏天"),
+                catalogAlbum("cover", "我用什么把你留住", "薛志超"),
+                catalogAlbum("album", "我用什么把你留住", "福禄寿FloruitShow")
+            ],
+            titles: ["我用什么把你留住"],
+            artists: ["福禄寿FloruitShow"]
+        )
+        XCTAssertEqual(ranked.map(\.mid), ["album"])
+    }
+
+    func testTraditionalArtistMatchesSimplifiedCatalogArtist() {
+        let ranked = AlbumCatalogMatcher.ranked(
+            [catalogAlbum("album", "瓦合", "草东没有派对")],
+            titles: ["瓦合"],
+            artists: ["草東沒有派對"]
+        )
+        XCTAssertEqual(ranked.map(\.mid), ["album"])
+    }
+
+    func testExplicitEditionMatchesPlainAlbumTitle() {
+        let ranked = AlbumCatalogMatcher.ranked(
+            [
+                catalogAlbum("remix", "草栋没有派对-丑 REMIX", "张星OFGARY"),
+                catalogAlbum("album", "丑奴儿 (Explicit)", "草东没有派对")
+            ],
+            titles: ["丑奴儿"],
+            artists: ["草东没有派对"]
+        )
+        XCTAssertEqual(ranked.map(\.mid), ["album"])
+    }
+
+    func testCompilationSkipsArtistComparison() {
+        let ranked = AlbumCatalogMatcher.ranked(
+            [catalogAlbum("album", "摩登天空9", "华语群星")],
+            titles: ["摩登天空9"],
+            artists: []
+        )
+        XCTAssertEqual(ranked.map(\.mid), ["album"])
+    }
+
     private struct AlbumSongsPayload: Decodable {
         let songs: [QQMusicAlbumSong]
     }

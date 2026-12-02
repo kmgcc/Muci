@@ -29,8 +29,8 @@
         "subpixel": true,
         "visible": "=clock.lyrics >= item.start - 0.5 && let.slotShown && let.gShown",
         "frame": {
-          "x": "=viewport.width / 2 + let.slotUnit * (props.line.cam.x + item.x) + let.slotDX",
-          "y": "=viewport.height / 2 + let.slotUnit * (props.line.cam.y + item.y) + let.slotDY",
+          "x": "=let.stageW / 2 + let.slotUnit * (props.line.cam.x + item.x) + let.slotDX",
+          "y": "=let.stageH / 2 + let.slotUnit * (props.line.cam.y + item.y) + let.slotDY",
           "width": "=item.v == 1 ? 112 * let.slotUnit * item.s : null"
         },
         "glyphMotion": {

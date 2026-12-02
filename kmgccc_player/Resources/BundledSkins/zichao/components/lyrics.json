@@ -7,9 +7,12 @@
   "transition": { "type": "fade", "token": "backgroundTransition" },
   "hitTesting": false,
   "render": "gpu",
-  "motionBlur": "=params.motionBlur",
+  "frameRate": "=let.stepFps",
+  "motionBlur": "=let.sceneMotionBlur",
   "frame": { "x": "50%", "y": "50%", "width": "100%", "height": "100%" },
+  "aperture": { "width": "=let.stageW", "height": "=let.stageH" },
   "filter": [
+    { "type": "heat", "amount": "=let.heat > 0 ? 1 : 0", "distortion": "=let.heat * params.heatDistortion * let.heatUnit", "size": "=params.heatSize * let.heatUnit", "detail": "=params.heatDetail", "boil": "=params.heatBoil", "rise": "=params.heatRise * let.heatUnit", "blur": "=let.heat * params.heatBlur * let.heatUnit", "patch": "=params.heatPatch * let.heatUnit", "coverage": "=let.heat * params.heatCoverage", "softness": "=params.heatSoft", "blurRise": "=params.heatBlurRise * let.heatUnit", "pace": "=params.heatPace", "front": "=params.heatFront" },
     { "type": "fov", "distortion": "=let.distortion", "chromatic": "=let.aberration", "blur": "=let.edgeBlur", "start": "=let.edgeStart" },
     { "type": "lut", "file": "=params.lut", "amount": "=params.lutAmount" },
     { "type": "grain", "amount": "=let.grain * 0.7", "rate": "=params.grainRate" },

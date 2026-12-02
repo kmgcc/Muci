@@ -29,9 +29,10 @@ final class LibrarySetupViewModel {
     var step: Step = .storage
     var mode: MusicLibraryMode
     var displayName = "音乐资料库"
-    /// Explicitly chosen storage parent. Nil means the user has not selected a
-    /// destination yet; `effectiveStorageParentURL` is only a picker browsing
-    /// location and must never be passed to the creation service.
+    /// Chosen storage parent; first-run setup fills in the default location.
+    /// Nil means the user has not selected a destination yet;
+    /// `effectiveStorageParentURL` is only a picker browsing location and must
+    /// never be passed to the creation service.
     var storageParentURL: URL?
     var isStorageLocationExplicitlyChosen: Bool { storageParentURL != nil }
     private(set) var existingLibraryContext: LibraryContext?
@@ -95,7 +96,7 @@ final class LibrarySetupViewModel {
         self.mode = mode
     }
 
-    func present(_ presentation: Presentation) {
+    func present(_ presentation: Presentation, storageParentURL: URL? = nil) {
         operationGeneration &+= 1
         self.presentation = presentation
         operation = .idle
@@ -107,7 +108,7 @@ final class LibrarySetupViewModel {
             existingRequestedMode = nil
             playlistSourceEntries = []
             selectedMusicURLs = []
-            storageParentURL = nil
+            self.storageParentURL = storageParentURL
         }
     }
 

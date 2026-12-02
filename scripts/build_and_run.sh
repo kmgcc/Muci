@@ -3,13 +3,68 @@ set -euo pipefail
 
 # Default configuration is Debug
 CONFIGURATION="${CONFIGURATION:-Debug}"
-MODE="${1:-run}"
 APP_NAME="kmgccc_player"
 APP_PRODUCT="Muci"
 BUNDLE_ID="kmgccc.player"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+
+# --dev builds "Muci Dev", which keeps its own preferences, libraries and
+# permissions. --fresh also moves that data to the Trash first, so the App
+# starts as a new installation. --upgrade-from <build> starts it as the first
+# launch after upgrading from that build, to check release notes, discovery
+# cards and tips; every start with it replays that launch.
+DEV_IDENTITY=0
+FRESH_START=0
+UPGRADE_FROM=""
+while (($# > 0)); do
+    case "$1" in
+        --dev) DEV_IDENTITY=1 ;;
+        --fresh) DEV_IDENTITY=1; FRESH_START=1 ;;
+        --upgrade-from)
+            DEV_IDENTITY=1
+            UPGRADE_FROM="${2:-}"
+            [[ "$UPGRADE_FROM" =~ ^[0-9]+$ ]] || { echo "error: --upgrade-from needs a build number" >&2; exit 2; }
+            shift
+            ;;
+        *) break ;;
+    esac
+    shift
+done
+MODE="${1:-run}"
+
+if [[ -n "$UPGRADE_FROM" ]]; then
+    if ((FRESH_START)); then
+        echo "error: --fresh and --upgrade-from describe different installations" >&2
+        exit 2
+    fi
+    if [[ "$CONFIGURATION" != "Debug" ]]; then
+        echo "error: --upgrade-from needs the Debug configuration" >&2
+        exit 2
+    fi
+    export KMGCCC_DEBUG_PROMPTS_SANDBOX="dev-upgrade"
+    export KMGCCC_DEBUG_PROMPTS_RESET=1
+    export KMGCCC_DEBUG_INSTALL_HISTORY="upgrade:$UPGRADE_FROM"
+    export KMGCCC_DEBUG_PROMPTS_FAST="${KMGCCC_DEBUG_PROMPTS_FAST:-1}"
+fi
+
+IDENTITY_BUILD_SETTINGS=()
+if ((DEV_IDENTITY)); then
+    if [[ -n "${KMGCCC_PREBUILT_APP:-}" ]]; then
+        echo "error: --dev and --fresh build the App themselves; unset KMGCCC_PREBUILT_APP" >&2
+        exit 2
+    fi
+    APP_PRODUCT="Muci Dev"
+    BUNDLE_ID="kmgccc.player.dev"
+    DERIVED_DATA_PATH="${DERIVED_DATA_PATH:-$REPO_ROOT/build/DerivedData-dev}"
+    # Sparkle refuses an unknown channel, so the daily release never replaces this App.
+    IDENTITY_BUILD_SETTINGS=(
+        "APP_BUNDLE_IDENTIFIER=$BUNDLE_ID"
+        "APP_PRODUCT_NAME=$APP_PRODUCT"
+        "UPDATE_RELEASE_CHANNEL=development"
+    )
+fi
 
 # Keep manual runs out of the ad-hoc test/agent build directory: sharing one
 # DerivedData lets a rebuild swap the App bundle while another session's XCTest
@@ -47,10 +102,31 @@ esac
 case "$MODE" in
     run|--debug|debug|--logs|logs|--telemetry|telemetry|--verify|verify) ;;
     *)
-        echo "usage: $0 [run|--debug|--logs|--telemetry|--verify]" >&2
+        echo "usage: $0 [--dev|--fresh|--upgrade-from <build>] [run|--debug|--logs|--telemetry|--verify]" >&2
         exit 2
         ;;
 esac
+
+# Only ever touches data that belongs to the development identity.
+reset_dev_data() {
+    local dev_id="kmgccc.player.dev"
+    local path
+
+    for path in \
+        "$HOME/Library/Application Support/$dev_id" \
+        "$HOME/Library/Caches/$dev_id" \
+        "$HOME/Library/HTTPStorages/$dev_id" \
+        "$HOME/Library/WebKit/$dev_id" \
+        "$HOME/Library/Saved Application State/$dev_id.savedState" \
+        "$HOME/Music/Muci Dev"; do
+        if [[ -e "$path" ]]; then
+            /usr/bin/trash "$path"
+            echo "Moved to Trash: $path"
+        fi
+    done
+    /usr/bin/defaults delete "$dev_id" >/dev/null 2>&1 || true
+    /usr/bin/tccutil reset All "$dev_id" >/dev/null 2>&1 || true
+}
 
 dependency_preflight_args() {
     case "$MELISMAKIT_EXPECTED_SOURCE" in
@@ -172,6 +248,7 @@ if ! xcodebuild \
     -destination 'platform=macOS' \
     -derivedDataPath "$DERIVED_DATA_PATH" \
     CODE_SIGNING_ALLOWED="${CODE_SIGNING_ALLOWED:-YES}" \
+    ${IDENTITY_BUILD_SETTINGS[@]+"${IDENTITY_BUILD_SETTINGS[@]}"} \
     "${XCODEBUILD_EXTRA_ARGS[@]}" \
     -verbose \
     build >"$BUILD_LOG" 2>&1; then
@@ -241,6 +318,9 @@ echo "Launching $APP_BUNDLE..."
 echo "========================================"
 
 prepare_for_test
+if ((FRESH_START)); then
+    reset_dev_data
+fi
 
 if [ "$#" -gt 0 ]; then
     shift

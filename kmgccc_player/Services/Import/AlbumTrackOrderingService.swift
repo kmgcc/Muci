@@ -16,7 +16,6 @@ nonisolated struct AlbumOrderingFailure: Identifiable, Equatable, Sendable {
     nonisolated enum Reason: String, Sendable {
         case albumNotFound
         case artistMismatch
-        case albumMismatch
         case trackNumbersUnavailable
         case lowMatch
         case requestFailed
@@ -31,6 +30,14 @@ nonisolated struct AlbumOrderingFailure: Identifiable, Equatable, Sendable {
     let detail: String
 
     var id: String { albumKey }
+}
+
+/// A catalog album the listener can choose the track order from.
+nonisolated struct CatalogAlbumCandidate: Identifiable, Equatable, Sendable {
+    let id: String
+    let title: String
+    let artist: String
+    let artworkURL: URL?
 }
 
 nonisolated struct AlbumOrderingOutcome: Sendable {
@@ -366,6 +373,69 @@ nonisolated enum AlbumTrackOrderResolver {
     }
 }
 
+/// Picks the catalog albums that can be the local album. The catalog ranks
+/// search results by popularity, so its first row is often another album.
+nonisolated enum AlbumCatalogMatcher {
+    nonisolated struct Candidate: Equatable, Sendable {
+        let mid: String
+        let title: String
+        let artist: String
+    }
+
+    static let titleThreshold = 0.72
+    static let artistThreshold = 0.86
+
+    nonisolated static func normalizedTitle(
+        _ value: String
+    ) -> ExternalPlaybackTextNormalizer.NormalizedText {
+        ExternalPlaybackTextNormalizer.normalize(simplified(value))
+    }
+
+    nonisolated static func normalizedArtist(
+        _ value: String
+    ) -> ExternalPlaybackTextNormalizer.NormalizedArtist {
+        ExternalPlaybackTextNormalizer.normalizeArtist(simplified(value))
+    }
+
+    nonisolated static func titleSimilarity(_ title: String, to titles: [String]) -> Double {
+        let normalized = normalizedTitle(title)
+        return titles.map {
+            ExternalPlaybackTextNormalizer.stringSimilarity(normalizedTitle($0), normalized)
+        }.max() ?? 0
+    }
+
+    nonisolated static func artistSimilarity(_ artist: String, to artists: [String]) -> Double {
+        let normalized = normalizedArtist(artist)
+        return artists.map {
+            ExternalPlaybackTextNormalizer.artistSimilarity(normalizedArtist($0), normalized)
+        }.max() ?? 0
+    }
+
+    /// Candidates whose title and artist both agree, best first. An empty
+    /// `artists` skips the artist comparison.
+    nonisolated static func ranked(
+        _ candidates: [Candidate],
+        titles: [String],
+        artists: [String]
+    ) -> [Candidate] {
+        candidates.enumerated()
+            .compactMap { index, candidate -> (index: Int, score: Double, candidate: Candidate)? in
+                let title = titleSimilarity(candidate.title, to: titles)
+                guard title >= titleThreshold else { return nil }
+                let artist = artists.isEmpty ? 1 : artistSimilarity(candidate.artist, to: artists)
+                guard artist >= artistThreshold else { return nil }
+                return (index, title + artist, candidate)
+            }
+            .sorted { $0.score == $1.score ? $0.index < $1.index : $0.score > $1.score }
+            .map(\.candidate)
+    }
+
+    /// Traditional and simplified spellings name the same album and artist.
+    nonisolated private static func simplified(_ value: String) -> String {
+        value.applyingTransform(StringTransform("Hant-Hans"), reverse: false) ?? value
+    }
+}
+
 @MainActor
 final class AlbumTrackOrderingService {
     private struct AlbumCandidate {
@@ -404,6 +474,14 @@ final class AlbumTrackOrderingService {
                     + tracks.compactMap { $0.embeddedMetadataSnapshot?.artistDisplay }
             )
         }
+
+        /// Artists a catalog album has to agree with. Empty for compilations.
+        var matchableArtists: [String] {
+            guard !isCompilation else { return [] }
+            return localAlbumArtists.filter {
+                !LibraryNormalization.isCompilationAlbumType(nil, primaryArtist: $0)
+            }
+        }
     }
 
     private enum AlbumResolution {
@@ -412,16 +490,34 @@ final class AlbumTrackOrderingService {
         case failed(AlbumOrderingFailure)
     }
 
+    private struct CatalogMatch {
+        let order: [UUID]
+        let positions: [UUID: Int]
+        let matchedCount: Int
+    }
+
+    private enum CatalogEvaluation {
+        case matched(CatalogMatch)
+        case rejected(AlbumOrderingFailure)
+    }
+
     private struct CatalogQuery: Hashable {
         let album: String
         let artist: String
-        let albumMid: String?
     }
 
     private let libraryService: LocalLibraryService
     private let repository: LibraryRepositoryProtocol
     private let helper: QQMusicHelperProcess
-    private let maxDuration: TimeInterval = 15
+    /// Short searches return incomplete results, so ask for a full page.
+    private let searchLimit = 10
+    private let maxCandidatesPerQuery = 3
+
+    /// The import dialog waits for this pass; the budget grows with the number
+    /// of albums so ones late in the list are reached.
+    private static func maxDuration(albumCount: Int) -> TimeInterval {
+        min(120, max(15, TimeInterval(albumCount) * 3))
+    }
 
     /// An album the listener explicitly sorted by something other than custom
     /// order keeps that choice. Unknown legacy keys are ignored as before.
@@ -456,11 +552,27 @@ final class AlbumTrackOrderingService {
         )
     }
 
+    func searchCatalogAlbums(title: String, artist: String) async throws -> [CatalogAlbumCandidate] {
+        var seen = Set<String>()
+        return try await helper.searchAlbumArtwork(album: title, artist: artist, limit: searchLimit)
+            .compactMap { result in
+                guard let mid = trimmed(result.albumMid), seen.insert(mid).inserted else { return nil }
+                return CatalogAlbumCandidate(
+                    id: mid,
+                    title: result.album ?? "",
+                    artist: result.artist ?? "",
+                    artworkURL: result.imageURL.flatMap { URL(string: $0) }
+                )
+            }
+    }
+
     /// Resolves catalog order for the given album keys. Used by the import
-    /// pipeline and by the album editor's manual action.
+    /// pipeline and by the album editor's manual action. `catalogAlbumID` is
+    /// the album the listener chose; it replaces the search.
     func applyCatalogOrder(
         toAlbumKeys albumKeys: Set<String>,
         force: Bool = false,
+        catalogAlbumID: String? = nil,
         isCancelled: (() -> Bool)? = nil,
         progress: ((_ completed: Int, _ total: Int, _ albumTitle: String) -> Void)? = nil
     ) async -> AlbumOrderingOutcome {
@@ -519,22 +631,26 @@ final class AlbumTrackOrderingService {
         guard !candidates.isEmpty else { return outcome }
 
         var consecutiveRequestFailures = 0
-        let deadline = Date().addingTimeInterval(maxDuration)
+        let deadline = Date().addingTimeInterval(Self.maxDuration(albumCount: candidates.count))
 
-        for (index, candidate) in candidates.enumerated() {
+        albums: for (index, candidate) in candidates.enumerated() {
             if Task.isCancelled || isCancelled?() == true { break }
             if Date() >= deadline {
-                outcome.failures.append(
+                outcome.failures += candidates[index...].map {
                     failure(
-                        candidate: candidate,
+                        candidate: $0,
                         reason: .timedOut,
-                        detail: "查询专辑曲序超时，未整理"
+                        detail: "查询超时，曲序待整理"
                     )
-                )
+                }
                 break
             }
             progress?(index, candidates.count, candidate.title)
-            let resolution = await resolveOrder(for: candidate, force: force)
+            let resolution = await resolveOrder(
+                for: candidate,
+                force: force,
+                catalogAlbumID: catalogAlbumID
+            )
             switch resolution {
             case .ignored:
                 continue
@@ -545,10 +661,20 @@ final class AlbumTrackOrderingService {
                 } else {
                     consecutiveRequestFailures = 0
                 }
-                if consecutiveRequestFailures >= 2 { break }
+                if consecutiveRequestFailures >= 2 {
+                    // The network is down; the rest would fail the same way.
+                    outcome.failures += candidates[(index + 1)...].map {
+                        self.failure(
+                            candidate: $0,
+                            reason: .requestFailed,
+                            detail: Self.requestFailedDetail
+                        )
+                    }
+                    break albums
+                }
             case .ordered(let order, let positions):
                 consecutiveRequestFailures = 0
-                if Task.isCancelled || isCancelled?() == true { break }
+                if Task.isCancelled || isCancelled?() == true { break albums }
                 if candidate.sidecar.customTrackOrder == order,
                    candidate.sidecar.trackSortKey == TrackSortKey.custom.rawValue,
                    (candidate.sidecar.catalogTrackNumbers ?? [:]) == positions {
@@ -593,7 +719,8 @@ final class AlbumTrackOrderingService {
 
     private func resolveOrder(
         for candidate: AlbumCandidate,
-        force: Bool
+        force: Bool,
+        catalogAlbumID: String?
     ) async -> AlbumResolution {
         let sortKey = candidate.sidecar.trackSortKey?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -605,12 +732,16 @@ final class AlbumTrackOrderingService {
             )
             return .ignored
         }
-        if let conflict = artistConflictFailure(for: candidate) {
+        // The listener's own choice stands in for the identity checks; the
+        // tracks still have to match.
+        let isChosen = catalogAlbumID != nil
+        if !isChosen, let conflict = artistConflictFailure(for: candidate) {
             return .failed(conflict)
         }
 
-        let queries = catalogQueries(for: candidate)
-        guard !queries.isEmpty else {
+        let queries = isChosen ? [] : catalogQueries(for: candidate)
+        let knownMid = catalogAlbumID ?? trimmed(candidate.sidecar.qqMusicAlbumMid)
+        guard !queries.isEmpty || knownMid != nil else {
             return .failed(
                 failure(
                     candidate: candidate,
@@ -620,148 +751,200 @@ final class AlbumTrackOrderingService {
             )
         }
 
-        var lastFailure: AlbumOrderingFailure?
-        for query in queries {
-            if Task.isCancelled { return .ignored }
-            let songs: [QQMusicAlbumSong]
-            do {
-                songs = try await helper.fetchAlbumSongs(
-                    album: query.album.isEmpty ? nil : query.album,
-                    artist: query.artist.isEmpty ? nil : query.artist,
-                    albumMid: query.albumMid
+        var best: CatalogMatch?
+        var rejection: AlbumOrderingFailure?
+        var triedMids = Set<String>()
+        func record(_ evaluation: CatalogEvaluation) {
+            switch evaluation {
+            case .matched(let match):
+                if match.matchedCount > (best?.matchedCount ?? 0) { best = match }
+            case .rejected(let failure):
+                // A reason about the right album explains more than "not found".
+                if rejection == nil || rejection?.reason == .albumNotFound { rejection = failure }
+            }
+        }
+
+        do {
+            if let knownMid {
+                triedMids.insert(knownMid)
+                let songs = try await helper.fetchAlbumSongs(albumMid: knownMid)
+                record(await evaluate(songs, for: candidate, isChosen: isChosen))
+            }
+            for query in queries where best == nil {
+                if Task.isCancelled { return .ignored }
+                let results = try await helper.searchAlbumArtwork(
+                    album: query.album,
+                    artist: query.artist,
+                    limit: searchLimit
                 )
-            } catch is CancellationError {
-                return .ignored
-            } catch {
-                Log.warning(
-                    "[AlbumTrackOrdering] event=album-order-failed album=\(candidate.title) errorType=\(String(describing: type(of: error)))",
-                    category: .import
+                let ranked = AlbumCatalogMatcher.ranked(
+                    results.compactMap { result in
+                        guard let mid = trimmed(result.albumMid),
+                              !triedMids.contains(mid) else { return nil }
+                        return AlbumCatalogMatcher.Candidate(
+                            mid: mid,
+                            title: result.album ?? "",
+                            artist: result.artist ?? ""
+                        )
+                    },
+                    titles: candidate.localAlbumTitles,
+                    artists: candidate.matchableArtists
                 )
+                // Several releases can share a title and artist (a single and
+                // its album); the one holding the most local tracks wins.
+                for result in ranked.prefix(maxCandidatesPerQuery) {
+                    if Task.isCancelled { return .ignored }
+                    guard triedMids.insert(result.mid).inserted else { continue }
+                    let songs = try await helper.fetchAlbumSongs(albumMid: result.mid)
+                    record(await evaluate(songs, for: candidate))
+                    if best?.matchedCount == candidate.tracks.count { break }
+                }
+            }
+        } catch is CancellationError {
+            return .ignored
+        } catch {
+            Log.warning(
+                "[AlbumTrackOrdering] event=album-order-failed album=\(candidate.title) errorType=\(String(describing: type(of: error)))",
+                category: .import
+            )
+            if best == nil {
                 return .failed(
                     failure(
                         candidate: candidate,
                         reason: .requestFailed,
-                        detail: "无法连接 QQ 音乐，请稍后重试"
+                        detail: Self.requestFailedDetail
                     )
                 )
             }
-            guard songs.count >= 2 else {
-                lastFailure = failure(
-                    candidate: candidate,
-                    reason: .albumNotFound,
-                    detail: "未在 QQ 音乐找到这张专辑"
-                )
-                continue
-            }
+        }
 
-            // Without distinct catalog track numbers the payload order is not
-            // authoritative (some compilations tag every row as track 1).
-            let trackNumbers = songs.compactMap { $0.trackNumber }.filter { $0 > 0 }
-            guard trackNumbers.count >= 2, Set(trackNumbers).count >= 2 else {
-                lastFailure = failure(
-                    candidate: candidate,
-                    reason: .trackNumbersUnavailable,
-                    detail: "QQ 音乐没有提供可用的曲目序号"
-                )
-                continue
-            }
-            guard catalogMatchesLocalAlbum(songs, titles: candidate.localAlbumTitles) else {
-                lastFailure = failure(
-                    candidate: candidate,
-                    reason: .albumMismatch,
-                    detail: "找到的专辑与本地专辑信息不一致"
-                )
-                continue
-            }
-            guard catalogMatchesLocalArtist(
-                songs,
-                localArtists: candidate.localAlbumArtists,
-                isCompilation: candidate.isCompilation
-            ) else {
-                lastFailure = failure(
-                    candidate: candidate,
-                    reason: .artistMismatch,
-                    detail: "找到的专辑与本地艺人信息不一致"
-                )
-                continue
-            }
-
-            let orderedSongs = songs.sorted { lhs, rhs in
-                let lhsDisc = lhs.discNumber ?? 0
-                let rhsDisc = rhs.discNumber ?? 0
-                if lhsDisc != rhsDisc { return lhsDisc < rhsDisc }
-                let lhsTrack = lhs.trackNumber.flatMap { $0 > 0 ? $0 : nil } ?? Int.max
-                let rhsTrack = rhs.trackNumber.flatMap { $0 > 0 ? $0 : nil } ?? Int.max
-                return lhsTrack < rhsTrack
-            }
-            let catalog = orderedSongs.map {
-                AlbumTrackOrderResolver.CatalogSong(
-                    title: $0.title ?? "",
-                    duration: $0.duration.map { Double($0) },
-                    songMid: $0.songMid
-                )
-            }
-            let local = candidate.tracks.map { track in
-                AlbumTrackOrderResolver.LocalTrack(
-                    id: track.id,
-                    title: track.title,
-                    duration: track.duration,
-                    songMid: track.qqMusicSongMid,
-                    alternativeTitles: uniqueNonEmpty([
-                        track.embeddedMetadataSnapshot?.title,
-                        track.userMetadataOverride?.title
-                    ].filter { title in
-                        trimmed(title) != trimmed(track.title)
-                    })
-                )
-            }
-            // Large compilations make the pairwise title comparison expensive;
-            // keep it off the main actor during the import dialog.
-            let existingOrder = candidate.sidecar.customTrackOrder
-            let resolution = await Task.detached(priority: .utility) {
-                AlbumTrackOrderResolver.resolve(
-                    localTracks: local,
-                    catalog: catalog,
-                    existingOrder: existingOrder
-                )
-            }.value
-            guard let resolution else {
-                return .failed(
-                    failure(
-                        candidate: candidate,
-                        reason: .lowMatch,
-                        detail: "曲目匹配不足，未改动曲序"
-                    )
-                )
-            }
+        if let best {
             Log.info(
-                "[AlbumTrackOrdering] event=album-order-resolved album=\(candidate.title) matched=\(resolution.matchedCount) local=\(candidate.tracks.count)",
+                "[AlbumTrackOrdering] event=album-order-resolved album=\(candidate.title) matched=\(best.matchedCount) local=\(candidate.tracks.count)",
                 category: .import
             )
-            let discNumbers = Set(orderedSongs.compactMap(\.discNumber).filter { $0 > 0 })
-            let usesPerDiscNumbers = discNumbers.count <= 1
-            let catalogPositions = orderedSongs.enumerated().map { index, song -> Int in
-                if usesPerDiscNumbers, let trackNumber = song.trackNumber, trackNumber > 0 {
-                    return trackNumber
-                }
-                return index + 1
-            }
-            let positions = resolution.catalogPositionByTrackID.mapValues { position in
-                let index = position - 1
-                guard catalogPositions.indices.contains(index) else { return position }
-                return catalogPositions[index]
-            }
-            return .ordered(
-                order: resolution.orderedTrackIDs,
-                positions: positions
+            return .ordered(order: best.order, positions: best.positions)
+        }
+        return .failed(
+            rejection ?? failure(
+                candidate: candidate,
+                reason: .albumNotFound,
+                detail: Self.notFoundDetail
+            )
+        )
+    }
+
+    private static let notFoundDetail = "未在网络上找到这张专辑"
+    private static let requestFailedDetail = "网络连接失败，请稍后重试"
+
+    private func evaluate(
+        _ songs: [QQMusicAlbumSong],
+        for candidate: AlbumCandidate,
+        isChosen: Bool = false
+    ) async -> CatalogEvaluation {
+        if isChosen, songs.count < 2 {
+            return .rejected(
+                failure(
+                    candidate: candidate,
+                    reason: .lowMatch,
+                    detail: "所选专辑不足两首歌曲"
+                )
+            )
+        }
+        guard songs.count >= 2,
+              isChosen
+                || (catalogMatchesLocalAlbum(songs, titles: candidate.localAlbumTitles)
+                    && catalogMatchesLocalArtist(songs, localArtists: candidate.matchableArtists))
+        else {
+            return .rejected(
+                failure(
+                    candidate: candidate,
+                    reason: .albumNotFound,
+                    detail: Self.notFoundDetail
+                )
             )
         }
 
-        return .failed(
-            lastFailure ?? failure(
-                candidate: candidate,
-                reason: .albumNotFound,
-                detail: "未在 QQ 音乐找到这张专辑"
+        // Without distinct catalog track numbers the payload order is not
+        // authoritative (some compilations tag every row as track 1).
+        let trackNumbers = songs.compactMap { $0.trackNumber }.filter { $0 > 0 }
+        guard trackNumbers.count >= 2, Set(trackNumbers).count >= 2 else {
+            return .rejected(
+                failure(
+                    candidate: candidate,
+                    reason: .trackNumbersUnavailable,
+                    detail: "网络上的专辑缺少曲目序号"
+                )
+            )
+        }
+
+        let orderedSongs = songs.sorted { lhs, rhs in
+            let lhsDisc = lhs.discNumber ?? 0
+            let rhsDisc = rhs.discNumber ?? 0
+            if lhsDisc != rhsDisc { return lhsDisc < rhsDisc }
+            let lhsTrack = lhs.trackNumber.flatMap { $0 > 0 ? $0 : nil } ?? Int.max
+            let rhsTrack = rhs.trackNumber.flatMap { $0 > 0 ? $0 : nil } ?? Int.max
+            return lhsTrack < rhsTrack
+        }
+        let catalog = orderedSongs.map {
+            AlbumTrackOrderResolver.CatalogSong(
+                title: $0.title ?? "",
+                duration: $0.duration.map { Double($0) },
+                songMid: $0.songMid
+            )
+        }
+        let local = candidate.tracks.map { track in
+            AlbumTrackOrderResolver.LocalTrack(
+                id: track.id,
+                title: track.title,
+                duration: track.duration,
+                songMid: track.qqMusicSongMid,
+                alternativeTitles: uniqueNonEmpty([
+                    track.embeddedMetadataSnapshot?.title,
+                    track.userMetadataOverride?.title
+                ].filter { title in
+                    trimmed(title) != trimmed(track.title)
+                })
+            )
+        }
+        // Large compilations make the pairwise title comparison expensive;
+        // keep it off the main actor during the import dialog.
+        // A chosen album replaces the stored order instead of merging into it.
+        let existingOrder = isChosen ? nil : candidate.sidecar.customTrackOrder
+        let resolution = await Task.detached(priority: .utility) {
+            AlbumTrackOrderResolver.resolve(
+                localTracks: local,
+                catalog: catalog,
+                existingOrder: existingOrder
+            )
+        }.value
+        guard let resolution else {
+            return .rejected(
+                failure(
+                    candidate: candidate,
+                    reason: .lowMatch,
+                    detail: "曲目匹配不足，未改动曲序"
+                )
+            )
+        }
+        let discNumbers = Set(orderedSongs.compactMap(\.discNumber).filter { $0 > 0 })
+        let usesPerDiscNumbers = discNumbers.count <= 1
+        let catalogPositions = orderedSongs.enumerated().map { index, song -> Int in
+            if usesPerDiscNumbers, let trackNumber = song.trackNumber, trackNumber > 0 {
+                return trackNumber
+            }
+            return index + 1
+        }
+        let positions = resolution.catalogPositionByTrackID.mapValues { position in
+            let index = position - 1
+            guard catalogPositions.indices.contains(index) else { return position }
+            return catalogPositions[index]
+        }
+        return .matched(
+            CatalogMatch(
+                order: resolution.orderedTrackIDs,
+                positions: positions,
+                matchedCount: resolution.matchedCount
             )
         )
     }
@@ -777,7 +960,7 @@ final class AlbumTrackOrderingService {
             [candidate.artist] + candidate.tracks.compactMap { $0.albumArtist }
         )
         guard values.count > 1 else { return nil }
-        let normalized = values.map { ExternalPlaybackTextNormalizer.normalizeArtist($0) }
+        let normalized = values.map { AlbumCatalogMatcher.normalizedArtist($0) }
         for index in normalized.indices {
             for other in normalized.indices where other > index {
                 if ExternalPlaybackTextNormalizer.artistSimilarity(
@@ -799,30 +982,32 @@ final class AlbumTrackOrderingService {
         let albumValues = candidate.localAlbumTitles
         let artistValues = candidate.localAlbumArtists
         guard !albumValues.isEmpty else { return [] }
-        let mid = trimmed(candidate.sidecar.qqMusicAlbumMid)
         let primaryAlbum = albumValues[0]
         let primaryArtist = artistValues.first ?? ""
 
         var queries: [CatalogQuery] = []
         var seen = Set<String>()
-        func append(album: String, artist: String, mid: String?) {
+        func append(album: String, artist: String) {
             let album = album.trimmingCharacters(in: .whitespacesAndNewlines)
             let artist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !album.isEmpty || !artist.isEmpty || mid != nil else { return }
-            let key = "\(LibraryNormalization.normalizeAlbum(album))|\(LibraryNormalization.normalizeArtist(artist))|\(mid ?? "")"
+            guard !album.isEmpty || !artist.isEmpty else { return }
+            let key = "\(LibraryNormalization.normalizeAlbum(album))|\(LibraryNormalization.normalizeArtist(artist))"
             guard seen.insert(key).inserted else { return }
-            queries.append(CatalogQuery(album: album, artist: artist, albumMid: mid))
+            queries.append(CatalogQuery(album: album, artist: artist))
         }
 
-        if let mid {
-            append(album: primaryAlbum, artist: primaryArtist, mid: mid)
-        }
-        append(album: primaryAlbum, artist: primaryArtist, mid: nil)
+        append(album: primaryAlbum, artist: primaryArtist)
         for artist in artistValues.prefix(3) where artist != primaryArtist {
-            append(album: primaryAlbum, artist: artist, mid: nil)
+            append(album: primaryAlbum, artist: artist)
         }
         for album in albumValues.dropFirst().prefix(2) {
-            append(album: album, artist: primaryArtist, mid: nil)
+            append(album: album, artist: primaryArtist)
+        }
+        // A combined keyword can bury the album under covers and compilations;
+        // each name alone often brings it back.
+        append(album: primaryAlbum, artist: "")
+        if !candidate.matchableArtists.isEmpty {
+            append(album: "", artist: primaryArtist)
         }
         return queries
     }
@@ -833,49 +1018,24 @@ final class AlbumTrackOrderingService {
         _ songs: [QQMusicAlbumSong],
         titles: [String]
     ) -> Bool {
-        let localTitles = titles
-            .compactMap { trimmed($0) }
-            .map { ExternalPlaybackTextNormalizer.normalize($0) }
-        guard !localTitles.isEmpty else { return true }
-        var bestScore = 0.0
-        var hasAlbumName = false
-        for song in songs {
-            guard let album = trimmed(song.album) else { continue }
-            hasAlbumName = true
-            let normalizedAlbum = ExternalPlaybackTextNormalizer.normalize(album)
-            for localTitle in localTitles {
-                bestScore = max(
-                    bestScore,
-                    ExternalPlaybackTextNormalizer.stringSimilarity(localTitle, normalizedAlbum)
-                )
-            }
+        guard !titles.isEmpty else { return true }
+        let albums = Set(songs.compactMap { trimmed($0.album) })
+        return albums.isEmpty || albums.contains {
+            AlbumCatalogMatcher.titleSimilarity($0, to: titles) >= AlbumCatalogMatcher.titleThreshold
         }
-        return !hasAlbumName || bestScore >= 0.72
     }
 
     private func catalogMatchesLocalArtist(
         _ songs: [QQMusicAlbumSong],
-        localArtists: [String],
-        isCompilation: Bool
+        localArtists: [String]
     ) -> Bool {
-        guard !isCompilation else { return true }
-        let local = localArtists
-            .compactMap { trimmed($0) }
-            .filter { !LibraryNormalization.isCompilationAlbumType(nil, primaryArtist: $0) }
-            .map { ExternalPlaybackTextNormalizer.normalizeArtist($0) }
-        guard !local.isEmpty else { return true }
-        let songArtists = songs
-            .compactMap { trimmed($0.artist) }
-            .map { ExternalPlaybackTextNormalizer.normalizeArtist($0) }
+        guard !localArtists.isEmpty else { return true }
+        let songArtists = songs.compactMap { trimmed($0.artist) }
         guard !songArtists.isEmpty else { return true }
-        var matchCount = 0
-        for songArtist in songArtists {
-            if local.contains(where: {
-                ExternalPlaybackTextNormalizer.artistSimilarity($0, songArtist) >= 0.86
-            }) {
-                matchCount += 1
-            }
-        }
+        let matchCount = songArtists.filter {
+            AlbumCatalogMatcher.artistSimilarity($0, to: localArtists)
+                >= AlbumCatalogMatcher.artistThreshold
+        }.count
         guard matchCount > 0 else { return false }
         if songs.count >= 3,
            Double(matchCount) / Double(songArtists.count) < 0.25 {
@@ -895,13 +1055,8 @@ final class AlbumTrackOrderingService {
             tracks.compactMap { $0.albumArtist }
         )
         guard !trackArtists.isEmpty else { return true }
-        let sidecarNormalized = ExternalPlaybackTextNormalizer.normalizeArtist(sidecarArtist)
-        return trackArtists.contains {
-            ExternalPlaybackTextNormalizer.artistSimilarity(
-                sidecarNormalized,
-                ExternalPlaybackTextNormalizer.normalizeArtist($0)
-            ) >= 0.86
-        }
+        return AlbumCatalogMatcher.artistSimilarity(sidecarArtist, to: trackArtists)
+            >= AlbumCatalogMatcher.artistThreshold
     }
 
     private func failure(

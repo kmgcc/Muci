@@ -47,8 +47,12 @@ protocol FileImportServiceProtocol: AnyObject {
     /// Cancel background enrichment work and release strong references for deleted tracks.
     func cancelEnrichment(for trackIDs: Set<UUID>) async
 
-    /// Explicit online ordering action for one album.
-    func organizeAlbumTrackOrder(albumKey: String) async -> AlbumOrderingOutcome
+    /// Explicit online ordering action for one album. `catalogAlbumID` is the
+    /// catalog album the listener chose, or nil to search for it.
+    func organizeAlbumTrackOrder(albumKey: String, catalogAlbumID: String?) async -> AlbumOrderingOutcome
+
+    /// Catalog albums the listener can choose a track order from.
+    func searchCatalogAlbums(title: String, artist: String) async throws -> [CatalogAlbumCandidate]
 }
 
 extension FileImportServiceProtocol {

@@ -127,12 +127,18 @@ nonisolated struct SkinGPUVertex {
     var blur = SIMD4<Float>.zero
 }
 
+nonisolated struct SkinGPURibbonMotion {
+    var travel: SIMD2<Float> = .zero
+    var copies: Int32 = 1
+    var pad: Int32 = 0
+}
+
 struct SkinGPUScene {
     enum Item {
         /// `stops` holds eight colours and then the eight locations, as the shader reads them.
         case quad(SkinGPUQuad, stops: [SIMD4<Float>], additive: Bool)
         case dots(Range<Int>, additive: Bool)
-        case ribbons(Range<Int>, additive: Bool)
+        case ribbons(Range<Int>, additive: Bool, motion: SkinGPURibbonMotion = SkinGPURibbonMotion())
         case glyph(SkinGPUGlyph, texture: MTLTexture, additive: Bool)
     }
 
@@ -142,9 +148,15 @@ struct SkinGPUScene {
     /// Lit glyphs as grey luminance, one group per glow colour, each run through the bloom in
     /// turn so every light takes on its own colour.
     var blooms: [Bloom] = []
-    /// How far the widest light reaches, in layer points, and how strong its outer veil is.
-    var bloomReach = 0.0
-    var bloomHaze = 0.0
+    /// How far the lights reach, in layer points, and how strong their outer veil is: each lit
+    /// glyph's reach (in octaves) and haze averaged by its brightness. A light that fades in or
+    /// out moves the shared pyramid by as much as it shines, so the others keep their halo
+    /// instead of jumping to the widest light's.
+    var bloomReach: Double { bloomWeight > 1e-6 ? exp2(bloomOctaves / bloomWeight) : 0 }
+    var bloomHaze: Double { bloomWeight > 1e-6 ? bloomHazeSum / bloomWeight : 0 }
+    private var bloomOctaves = 0.0
+    private var bloomHazeSum = 0.0
+    private var bloomWeight = 0.0
     /// False once any node drawn has a per-frame input that still moves.
     var still = true
 
@@ -156,6 +168,15 @@ struct SkinGPUScene {
 
     /// The most bloom passes a frame runs; further colours join the nearest group.
     static let bloomGroups = 3
+
+    /// Counts one light's reach (layer points) and haze toward the shared bloom, weighted by how
+    /// brightly it shines.
+    mutating func light(reach: Double, haze: Double, weight: Double) {
+        guard weight > 0 else { return }
+        bloomOctaves += log2(max(1, reach)) * weight
+        bloomHazeSum += haze * weight
+        bloomWeight += weight
+    }
 
     /// Adds a lit glyph to the group of its colour.
     mutating func emit(_ item: Item, color: OKLCHColor?, saturation: Double) {
@@ -198,12 +219,16 @@ struct SkinGPULayerInputs {
     var active: Bool
     var renderScale: Double
     var resolution: Double
+    /// Optional step-print frame rate in fps (0 uses the display's native refresh rate).
+    var frameRate: Double
     var grain: Double
     /// `grain`'s tick rate; the pattern holds between ticks.
     var grainRate: Double
     var lens: SkinGPULens?
     /// The `bokeh` filter: a focus hunt at a lyric time.
     var bokeh: SkinGPUBokeh?
+    /// The `heat` filter: hot air between the camera and the scene.
+    var heat: SkinGPUHeat?
     /// The `lut` lookup runs in the last pass after the lens and before grain.
     var lut: SkinColorLUTFilter?
     var camera: (@MainActor (Double) -> SkinSceneCamera)?
@@ -226,6 +251,7 @@ final class SkinGPULayerModel {
     private var previousTime: Double?
     private var frameCamera: SkinSceneCamera?
     private var frameSize = CGSize.zero
+    private var previousActiveSize: CGSize?
     private var nodeDepth = 0.0
     private var motion = 0.0
 
@@ -242,6 +268,13 @@ final class SkinGPULayerModel {
         var seen = 0
         /// Each glyph's centre in layer points last frame, for its own motion.
         var anchors: [CGPoint] = []
+        /// Layer-space anchor last frame for strokes, comets and quads.
+        var anchor: CGPoint?
+        /// Previous orbital `progress` for curved shutter integration on `comet` nodes.
+        var cometProgress: Double?
+        /// Previous `(scrollX, scrollY)` and scene time for scrolling fog and particles.
+        var scroll: CGPoint?
+        var sampleTime: Double?
         /// The pass and text these anchors were taken at: a text drawn again after a gap, or a
         /// cell now showing other words, starts its motion afresh instead of streaking from
         /// where something else stood.
@@ -263,11 +296,47 @@ final class SkinGPULayerModel {
     func isStill() -> Bool {
         guard let inputs, inputs.active else { return true }
         let timeMoves = inputs.data.timeMoves(playing: inputs.playing)
-        if !lastStill || !inputs.cameraStill(inputs.playing, timeMoves) { return false }
+        if !lastStill || inputs.data.sharedFollowers.isMoving || !inputs.cameraStill(inputs.playing, timeMoves) { return false }
         // A focus hunt that has yet to finish keeps the surface drawing while the lyrics run.
         if inputs.moves, inputs.playing,
            bokeh(lyricsTime: inputs.data.clock.lyricsTime(at: Date.timeIntervalSinceReferenceDate)) != nil { return false }
-        return !(inputs.grain > 0 && inputs.moves && timeMoves)
+        return !((inputs.grain > 0 || inputs.heat != nil) && inputs.moves && timeMoves)
+    }
+
+    /// Evaluates the layer's optional `aperture` rect in layer points (clamped inside `bounds`).
+    /// Pixels outside this rect are never allocated or rendered.
+    func aperture(at now: Double, bounds: CGSize) -> CGRect {
+        let full = CGRect(origin: .zero, size: bounds)
+        guard let inputs, let property = inputs.node.properties["aperture"], bounds.width >= 1, bounds.height >= 1 else {
+            return full
+        }
+        let root = instance(inputs.node, cell: -2)
+        var context = SkinEvaluationContext(data: inputs.data, locals: inputs.locals, now: now, live: inputs.live)
+        context.locals["self"] = .record([:])
+        context.locals["parent"] = .record(["width": .number(bounds.width), "height": .number(bounds.height)])
+        context.motionTokens = inputs.motionTokens
+        context.moves = inputs.moves
+        context.followers = root.followers
+        context.memo = SkinLetMemo()
+        let rect = property.evaluate(context)
+        let viewport = inputs.live?.size ?? inputs.data.viewportSize
+        func dimension(_ value: SkinValue, horizontal: Bool, signed: Bool = false) -> Double? {
+            skinDimension(value, horizontal: horizontal, signed: signed, viewport: viewport, parent: bounds).map(Double.init)
+        }
+        let bw = Double(bounds.width), bh = Double(bounds.height)
+        let rawWidth = dimension(rect[member: "width"], horizontal: true) ?? dimension(rect[member: "size"], horizontal: true) ?? bw
+        let rawHeight = dimension(rect[member: "height"], horizontal: false) ?? dimension(rect[member: "size"], horizontal: false) ?? bh
+        let anchorName = rect[member: "anchor"].textValue
+        let anchor = unitPoint(anchorName.isEmpty ? "center" : anchorName)
+        let x = dimension(rect[member: "x"], horizontal: true, signed: true) ?? bw / 2
+        let y = dimension(rect[member: "y"], horizontal: false, signed: true) ?? bh / 2
+        let centreX = x + (0.5 - Double(anchor.x)) * rawWidth
+        let centreY = y + (0.5 - Double(anchor.y)) * rawHeight
+        let minX = min(max(0.0, centreX - rawWidth / 2), max(0.0, bw - 1))
+        let minY = min(max(0.0, centreY - rawHeight / 2), max(0.0, bh - 1))
+        let width = max(1.0, min(rawWidth, bw - minX))
+        let height = max(1.0, min(rawHeight, bh - minY))
+        return CGRect(x: minX, y: minY, width: width, height: height)
     }
 
     /// The focus hunt to draw at a lyric time: one under way, whether or not its line is still
@@ -286,14 +355,14 @@ final class SkinGPULayerModel {
         return current
     }
 
-    func frame(at now: Double, pointScale: Double, camera: SkinSceneCamera?) -> SkinGPUFrame? {
+    func frame(at now: Double, size: CGSize, pointScale: Double, camera: SkinSceneCamera?) -> SkinGPUFrame? {
         guard let inputs else { return nil }
         if inputs.moves, inputs.data.timeMoves(playing: inputs.playing) {
             grainTime = SkinGrain.clock(now.truncatingRemainder(dividingBy: 3600), rate: inputs.grainRate)
         }
-        var frame = SkinGPUFrame(size: SIMD2(Float(inputs.size.width), Float(inputs.size.height)), time: Float(grainTime),
+        var frame = SkinGPUFrame(size: SIMD2(Float(size.width), Float(size.height)), time: Float(grainTime),
                                  grain: Float(inputs.grain), pointScale: Float(pointScale))
-        if let camera { (frame.turn0, frame.turn1, frame.turn2) = Self.turn(camera, size: inputs.size) }
+        if let camera { (frame.turn0, frame.turn1, frame.turn2) = Self.turn(camera, size: size) }
         return frame
     }
 
@@ -320,36 +389,61 @@ final class SkinGPULayerModel {
         return (SIMD4(h.columns.0, 0), SIMD4(h.columns.1, 0), SIMD4(h.columns.2, 0))
     }
 
-    func scene(at now: Double, camera: SkinSceneCamera?, pixelsPerPoint: Double) -> SkinGPUScene {
+    func scene(at now: Double, size: CGSize, camera: SkinSceneCamera?, pixelsPerPoint: Double) -> SkinGPUScene {
         var scene = SkinGPUScene()
         guard let inputs else { return scene }
         pass += 1
+        // Compensate stored motion-blur anchors when the active aperture resizes so centred
+        // content sees zero false shift from the moving frame origin.
+        if let prev = previousActiveSize, abs(prev.width - size.width) > 1e-4 || abs(prev.height - size.height) > 1e-4 {
+            let dx = (size.width - prev.width) / 2
+            let dy = (size.height - prev.height) / 2
+            for item in instances.values {
+                if let anchor = item.anchor { item.anchor = CGPoint(x: anchor.x + dx, y: anchor.y + dy) }
+                if !item.anchors.isEmpty {
+                    for index in item.anchors.indices {
+                        item.anchors[index].x += dx
+                        item.anchors[index].y += dy
+                    }
+                }
+            }
+        }
+        previousActiveSize = size
         // The layer's own `visible` and `opacity`, which its view leaves to the surface.
         let root = instance(inputs.node, cell: -2)
         var context = SkinEvaluationContext(data: inputs.data, locals: inputs.locals, now: now, live: inputs.live)
         context.locals["self"] = .record([:])
-        context.locals["parent"] = .record(["width": .number(inputs.size.width), "height": .number(inputs.size.height)])
+        context.locals["parent"] = .record(["width": .number(size.width), "height": .number(size.height)])
         context.motionTokens = inputs.motionTokens
         context.moves = inputs.moves
         context.followers = root.followers
         context.memo = SkinLetMemo()
         let timeMoves = inputs.data.timeMoves(playing: inputs.playing)
-        if !inputs.node.frameInputs.isStill(playing: inputs.playing, timeMoves: timeMoves, following: root.followers.isMoving) { scene.still = false }
+        if !inputs.node.frameInputs.isStill(playing: inputs.playing, timeMoves: timeMoves, following: root.followers.isMoving || inputs.data.sharedFollowers.isMoving) { scene.still = false }
         let visible = inputs.node.properties["visible"]?.evaluate(context).isTruthy != false
         let opacity = inputs.node.properties["opacity"]?.evaluate(context).number(1) ?? 1
+        let fps = inputs.frameRate
         motion = Self.motionShare(inputs.node.properties["motionBlur"]?.evaluate(context))
-        // The exposure is a fixed share of a second, not of the display's refresh: on a fast
-        // display a frame is shorter, so its travel covers less of the shutter and the trail is
-        // stretched back to the same length.
-        let interval = previousTime.map { now - $0 } ?? (1.0 / 60)
-        if interval > 0, interval < 0.1 { motion *= min(4, max(0.5, (1.0 / 60) / interval)) }
-        // A gap between frames (a pause, a seek, a hidden surface) is no exposure: the camera
-        // did not travel across the shutter, it jumped.
-        if let previousTime, now - previousTime > 0.1 || now < previousTime { previousCamera = nil }
+        // At native refresh, keep exposure a fixed share of a second (1/60s) independent of 60Hz vs
+        // 120Hz. Under step-printing (`frameRate > 0`), the stepped frame interval IS the shutter,
+        // so longer intervals naturally produce longer slow-shutter trails.
+        let interval = previousTime.map { now - $0 } ?? (fps > 0 ? 1.0 / fps : 1.0 / 60)
+        let maxGap = fps > 0 ? max(0.15, (1.0 / fps) * 2.5) : 0.1
+        if fps <= 0 {
+            if interval > 0, interval < 0.1 { motion *= min(4, max(0.5, (1.0 / 60) / interval)) }
+        } else if interval > 0, interval < 1.0 / 60 {
+            motion *= min(4, (1.0 / 60) / interval)
+        }
+        // A gap well beyond the active frame interval (a pause, seek, or hidden surface) is a cut,
+        // not continuous travel; advancing `pass` also clears per-glyph previous anchors.
+        if let previousTime, now - previousTime > maxGap || now < previousTime {
+            previousCamera = nil
+            pass += 1
+        }
         frameCamera = camera
-        frameSize = inputs.size
+        frameSize = size
         if visible, opacity > 0.001 {
-            walk(inputs.node.children, locals: inputs.locals, cell: -1, local: .identity, depth: 0, size: inputs.size, opacity: opacity,
+            walk(inputs.node.children, locals: inputs.locals, cell: -1, local: .identity, depth: 0, size: size, opacity: opacity,
                  camera: camera, now: now, pixelsPerPoint: pixelsPerPoint, into: &scene)
         }
         previousCamera = camera
@@ -377,7 +471,7 @@ final class SkinGPULayerModel {
             context.memo = SkinLetMemo()
             // Checked before visibility: a hidden node whose `visible` follows the clock must
             // keep the surface awake until it appears.
-            if scene.still, !child.frameInputs.isStill(playing: inputs.playing, timeMoves: timeMoves, following: instance.followers.isMoving) {
+            if scene.still, !child.frameInputs.isStill(playing: inputs.playing, timeMoves: timeMoves, following: instance.followers.isMoving || inputs.data.sharedFollowers.isMoving) {
                 scene.still = false
             }
             if child.hidesWithoutTransition, child.properties["visible"]?.evaluate(context).isTruthy == false { continue }
@@ -387,7 +481,7 @@ final class SkinGPULayerModel {
             guard opacity > 0.001 else { continue }
             let depth = values["depth"]?.number() ?? inheritedDepth
             nodeDepth = depth
-            let world = local.concatenating(cameraTransform(camera, depth: depth, size: inputs.size))
+            let world = local.concatenating(cameraTransform(camera, depth: depth, size: frameSize))
             let frame = self.frame(values, parent: size)
             switch child.type {
             case "layer":
@@ -414,16 +508,23 @@ final class SkinGPULayerModel {
                      anchors: &instance.anchors, now: now, pixelsPerPoint: pixelsPerPoint, into: &scene)
             default:
                 let additive = values["blendMode"]?.textValue == "plusLighter"
+                let continuing = instance.drawn == pass - 1
                 let topLeft = CGPoint(x: frame.centre.x - frame.size.width / 2, y: frame.centre.y - frame.size.height / 2).applying(world)
-                let place = Placement(origin: topLeft, scale: sqrt(abs(world.a * world.d - world.b * world.c)), size: frame.size,
-                                      velocity: cameraTravel(at: topLeft))
+                let centre = frame.centre.applying(world)
+                let scale = sqrt(abs(world.a * world.d - world.b * world.c))
+                let trackedVelocity: CGPoint = (continuing ? instance.anchor : nil).map {
+                    vectorTravel(CGPoint(x: centre.x - $0.x, y: centre.y - $0.y))
+                } ?? cameraTravel(at: centre)
+                let place = Placement(origin: topLeft, scale: scale, size: frame.size, velocity: trackedVelocity)
                 switch child.type {
                 case "shape":
+                    instance.anchor = centre
+                    instance.drawn = pass
                     let color = values["color"]?.colorValue ?? inputs.data.theme["theme.appForeground.primary"]?.colorValue
                     let kind = values["shape"]?.textValue ?? "rectangle"
                     if kind == "path" {
                         let mask = child.mask.map { mask in mask.values(context, cache: self.instance(mask, cell: cell).cache) }
-                        stroke(values, mask: mask, frame: frame, world: world, opacity: opacity, additive: additive,
+                        stroke(values, mask: mask, frame: frame, world: world, travel: trackedVelocity, opacity: opacity, additive: additive,
                                pixelsPerPoint: pixelsPerPoint, into: &scene)
                     } else if kind == "circle" || kind == "ellipse" {
                         scene.items.append(.quad(ellipse(values, color: color, place: place, opacity: opacity), stops: Self.noStops, additive: additive))
@@ -433,12 +534,25 @@ final class SkinGPULayerModel {
                         scene.items.append(.quad(quad, stops: Self.noStops, additive: additive))
                     }
                 case "comet":
-                    comet(values, place: place, opacity: opacity, additive: additive, into: &scene)
+                    instance.anchor = centre
+                    comet(values, place: place, instance: instance, continuing: continuing, opacity: opacity, additive: additive, into: &scene)
                 case "gradient":
+                    instance.anchor = centre
+                    instance.drawn = pass
                     scene.items.append(.quad(gradient(values, place: place, opacity: opacity), stops: stops(values), additive: additive))
                 case "fog":
+                    let sx = values["scrollX"]?.number() ?? 0, sy = values["scrollY"]?.number() ?? 0
+                    let scrollTravel: CGPoint = (continuing ? instance.scroll : nil).map {
+                        vectorTravel(CGPoint(x: -(sx - $0.x) * scale, y: -(sy - $0.y) * scale))
+                    } ?? .zero
+                    instance.scroll = CGPoint(x: sx, y: sy)
+                    instance.anchor = centre
+                    instance.drawn = pass
+                    let camTravel = cameraTravel(at: centre)
+                    var fogPlace = place
+                    fogPlace.velocity = CGPoint(x: scrollTravel.x + camTravel.x, y: scrollTravel.y + camTravel.y)
                     let zones = fogZones(values["zones"])
-                    var quad = fog(values, place: place, opacity: opacity, now: now, inputs: inputs)
+                    var quad = fog(values, place: fogPlace, opacity: opacity, now: now, inputs: inputs)
                     if let zones {
                         quad.stopCount = Int32(zones.count)
                         quad.params2.w = zones.size
@@ -450,7 +564,8 @@ final class SkinGPULayerModel {
                     }
                     scene.items.append(.quad(quad, stops: zones?.stops ?? Self.noStops, additive: additive))
                 case "particles":
-                    particles(values, place: place, opacity: opacity, additive: additive, now: now, data: inputs.data, into: &scene)
+                    particles(values, place: place, instance: instance, continuing: continuing, opacity: opacity, additive: additive, now: now,
+                              data: inputs.data, usesLayerBlur: inputs.node.properties["motionBlur"] != nil, into: &scene)
                 default: break
                 }
             }
@@ -493,7 +608,7 @@ final class SkinGPULayerModel {
                              y: (earlier / scale - 1) * (point.y - cy) + earlier * factor * dy)
         travel.x *= motion
         travel.y *= motion
-        let length = hypot(travel.x, travel.y), cap = 96.0
+        let length = hypot(travel.x, travel.y), cap = ((inputs?.frameRate ?? 0) > 0 || motion > 2) ? 480.0 : 96.0
         guard length <= cap else { return CGPoint(x: travel.x * cap / length, y: travel.y * cap / length) }
         return travel
     }
@@ -502,6 +617,36 @@ final class SkinGPULayerModel {
     func shutterTravel(_ travel: CGPoint) -> CGPoint {
         guard motion > 0, travel.x != 0 || travel.y != 0 else { return .zero }
         return CGPoint(x: travel.x * motion, y: travel.y * motion)
+    }
+
+    /// Scales a layer-space displacement to the shutter and caps it cleanly.
+    func vectorTravel(_ travel: CGPoint, wideCap: Double = 480.0, normalCap: Double = 160.0) -> CGPoint {
+        var scaled = shutterTravel(travel)
+        guard scaled.x != 0 || scaled.y != 0 else { return .zero }
+        let cap = ((inputs?.frameRate ?? 0) > 0 || motion > 2) ? wideCap : normalCap
+        let length = hypot(scaled.x, scaled.y)
+        if length > cap {
+            let share = cap / length
+            scaled.x *= share
+            scaled.y *= share
+        }
+        return scaled
+    }
+
+    /// A glyph's move scaled to the shutter and capped so a cut cannot span the whole layer.
+    /// Widens under step-printing (`frameRate > 0`) or strong `motionBlur` for slow-shutter trails.
+    func glyphTravel(_ travel: CGPoint) -> CGPoint {
+        vectorTravel(travel, wideCap: 640.0, normalCap: 160.0)
+    }
+
+    /// Instanced shutter sampling for a ribbon (path stroke, comet, or spark trail) plus the extra
+    /// cross-width Gaussian blur needed so consecutive copies melt together without striping.
+    private func ribbonMotion(travel: CGPoint, strokeWidth: Double) -> (motion: SkinGPURibbonMotion, extraBlur: Double) {
+        let length = hypot(travel.x, travel.y)
+        guard length > 0.75 else { return (SkinGPURibbonMotion(), 0) }
+        let copies = min(64, max(4, Int(ceil(length / max(1.5, strokeWidth * 0.4)))))
+        let gap = length / Double(copies)
+        return (SkinGPURibbonMotion(travel: SIMD2(Float(travel.x), Float(travel.y)), copies: Int32(copies)), gap * 0.65)
     }
 
     /// A dot's streak, widened by the travel the camera gave it this frame.
@@ -515,7 +660,7 @@ final class SkinGPULayerModel {
     private static func motionShare(_ value: SkinValue?) -> Double {
         guard let value else { return 0 }
         let share = value.numberValue ?? value[member: "strength"].number(1)
-        return min(2, max(0, share))
+        return min(12, max(0, share))
     }
 
     /// `SkinSceneCamera.place` for every point of a child at `depth`.
@@ -748,9 +893,11 @@ final class SkinGPULayerModel {
     /// A painted stroke along `points` (tail to head): it widens from the dry tail to `width`
     /// at the head, ends in a round wet tip just ahead of it, and hands the shader its brush
     /// coordinates. `along` is each point's distance from where the flight began, so the bristle
-    /// streaks stay where they were laid while the comet moves on.
+    /// streaks stay where they were laid while the comet moves on. When `profile` is provided,
+    /// each sample uses its pre-integrated shutter `(shade, uMid)` along the curved path.
     private func brushRibbon(_ points: [CGPoint], along: [Double], width: Double, color: OKLCHColor?, alpha: Double, brush: Brush,
-                             place: Placement, into scene: inout SkinGPUScene) {
+                             place: Placement, extraBlur: Double = 0, profile: [(shade: Double, uMid: Double)]? = nil,
+                             wetTip: Double = 1, into scene: inout SkinGPUScene) {
         guard points.count > 2, along.count == points.count, width > 0.1 else { return }
         var lengths = [0.0]
         for index in points.indices.dropFirst() {
@@ -762,36 +909,42 @@ final class SkinGPULayerModel {
         let unit = 1 / (2 * width)
         var spine: [Sample] = []
         spine.reserveCapacity(points.count + 6)
+        let usesProfile = profile?.count == points.count
         for index in points.indices {
             let a = points[max(0, index - 1)], b = points[min(points.count - 1, index + 1)]
             let dx = b.x - a.x, dy = b.y - a.y
             let length = max(0.0001, hypot(dx, dy))
             let u = lengths[index] / total
+            let uShape = usesProfile ? max(0, min(1, profile![index].uMid)) : u
+            let shadeShare = usesProfile ? max(0, profile![index].shade) : pow(u, 1.5)
             // The hand presses and eases as it goes and wanders a little off the line; the paint
             // thins and dries towards the tail.
             let press = 0.66 + 0.68 * noise(along[index] * unit * 0.35, brush.seed)
             let normal = CGPoint(x: -dy / length, y: dx / length)
             let shift = width * brush.amount * 0.45 * (noise(along[index] * unit * 0.22, brush.seed + 17) - 0.5)
             let point = CGPoint(x: points[index].x + normal.x * shift, y: points[index].y + normal.y * shift)
-            spine.append(Sample(point: point, normal: normal, half: width * pow(u, 0.5) * press,
-                                along: along[index] * unit, shade: Float(alpha * pow(u, 1.5)), need: brush.dry * pow(1 - u, 0.8)))
+            spine.append(Sample(point: point, normal: normal, half: width * pow(uShape, 0.5) * press,
+                                along: along[index] * unit, shade: Float(alpha * shadeShare), need: brush.dry * pow(1 - uShape, 0.8)))
         }
-        // The wet tip: a round end as wide as the stroke at the head.
-        if let last = spine.last {
+        // The wet tip: a round end as wide as the stroke at the head (fades away once curved
+        // shutter integration already feathers the leading edge along the orbit).
+        if wetTip > 0.02, let last = spine.last, last.shade > 0.001 {
             let ahead = CGPoint(x: last.normal.y, y: -last.normal.x)
+            let tipShade = last.shade * Float(wetTip)
             for step in 1...6 {
                 let x = Double(step) / 6, reach = last.half * x
                 spine.append(Sample(point: CGPoint(x: last.point.x + ahead.x * reach, y: last.point.y + ahead.y * reach), normal: last.normal,
-                                    half: last.half * sqrt(max(0, 1 - x * x)), along: last.along + reach * unit, shade: last.shade, need: 0))
+                                    half: last.half * sqrt(max(0, 1 - x * x)), along: last.along + reach * unit, shade: tipShade, need: 0))
             }
         }
         let ink = premultiplied(color)
-        // A point and a half beyond each edge, so the shader can smooth it.
-        let margin = 1.5
+        // A point and a half beyond each edge, plus room for motion-blur softening across copies.
+        let localBlur = extraBlur / max(place.scale, 1e-3)
+        let margin = 1.5 + 3 * localBlur
         func vertex(_ s: Sample, _ side: Double) -> SkinGPUVertex {
             let half = max(0.05, s.half), reach = half + margin
             return SkinGPUVertex(position: place.point(CGPoint(x: s.point.x + s.normal.x * reach * side, y: s.point.y + s.normal.y * reach * side)),
-                                 edge: SIMD2(Float(reach / half * side), 0), color: ink * s.shade,
+                                 edge: SIMD2(Float(reach / half * side), Float(2.5 * localBlur / half)), color: ink * s.shade,
                                  blur: SIMD4(Float(brush.seed), Float(s.along), Float(s.need), Float(brush.amount)))
         }
         for index in 0..<(spine.count - 1) where spine[index].shade > 0.001 || spine[index + 1].shade > 0.001 {
@@ -867,7 +1020,7 @@ final class SkinGPULayerModel {
     /// A `path` shape's stroke as a ribbon that fades across its width, trimmed, turned about the
     /// frame's centre, blurred, and faded by its angular gradient mask, which stays unturned.
     private func stroke(_ values: [String: SkinValue], mask: [String: SkinValue]?, frame: (centre: CGPoint, size: CGSize), world: CGAffineTransform,
-                        opacity: Double, additive: Bool, pixelsPerPoint: Double, into scene: inout SkinGPUScene) {
+                        travel: CGPoint, opacity: Double, additive: Bool, pixelsPerPoint: Double, into scene: inout SkinGPUScene) {
         guard let style = strokeStyle(values), style.width > 0 else { return }
         let size = frame.size
         var path = SkinSceneShape(kind: "path", points: values["points"]?.textValue ?? "").path(in: CGRect(origin: .zero, size: size))
@@ -883,7 +1036,8 @@ final class SkinGPULayerModel {
             .translatedBy(x: -size.width / 2, y: -size.height / 2)
         let scale = sqrt(abs(world.a * world.d - world.b * world.c))
         let half = style.width / 2 * scale
-        let sigma = max(0, values["blur"]?.number() ?? 0) * 0.5 * scale
+        let (strokeMotion, extraBlur) = ribbonMotion(travel: travel, strokeWidth: style.width * scale)
+        let sigma = hypot(max(0, values["blur"]?.number() ?? 0) * 0.5 * scale, extraBlur)
         let reach = half + 3 * sigma + 1.5 / max(0.5, pixelsPerPoint)
         let ink = premultiplied(style.color, alpha: opacity)
         let maskStops: [(color: SIMD4<Float>, at: Double)]? = mask.map { mask in
@@ -1039,12 +1193,13 @@ final class SkinGPULayerModel {
                 scene.vertices.append(contentsOf: [vertex(i, 1), vertex(i, -1), vertex(i + 1, 1), vertex(i, -1), vertex(i + 1, -1), vertex(i + 1, 1)])
             }
         }
-        if scene.vertices.count > first { scene.items.append(.ribbons(first..<scene.vertices.count, additive: additive)) }
+        if scene.vertices.count > first { scene.items.append(.ribbons(first..<scene.vertices.count, additive: additive, motion: strokeMotion)) }
     }
 
     /// `SkinSceneComet`: the head flies in, circles the frame's centre and leaves, its tail the
     /// path it has just travelled; `rotation` turns the flight about the centre.
-    private func comet(_ values: [String: SkinValue], place: Placement, opacity: Double, additive: Bool, into scene: inout SkinGPUScene) {
+    private func comet(_ values: [String: SkinValue], place: Placement, instance: Instance, continuing: Bool, opacity: Double, additive: Bool,
+                       into scene: inout SkinGPUScene) {
         let orbit = values["orbit"]?.listValue.map { $0.number() } ?? []
         let rx = max(1, orbit.first ?? 120), ry = max(1, orbit.count > 1 ? orbit[1] : rx * 0.62)
         let progress = values["progress"]?.number() ?? 0
@@ -1073,21 +1228,65 @@ final class SkinGPULayerModel {
             let x = rx * rho * cos(theta), y = ry * rho * sin(theta)
             return CGPoint(x: centre.x + x * c - y * s, y: centre.y + x * s + y * c)
         }
-        let tail = max(0, progress - trail)
-        var times = (0...60).map { tail + (progress - tail) * Double($0) / 60 }
-        var points = times.map { point($0) }
-        // The tail stays about as long as the orbit is wide, as the view draws it.
+        let prevProgress = continuing ? instance.cometProgress : nil
+        instance.cometProgress = progress
+        instance.drawn = pass
+        let rawDP: Double
+        if let prev = prevProgress, progress >= prev, progress - prev < 0.45 {
+            rawDP = progress - prev
+        } else {
+            rawDP = 0
+        }
+        // Integrate the comet's own flight strictly along its curved orbital path `point(s)` over
+        // the shutter span `[p0, progress]`, instead of dragging the curved arc rigidly along a
+        // straight head-tangent chord. Camera/orbit-frame translation (`place.velocity`) is applied
+        // separately as rigid world motion blur.
+        let shutterDP = motion > 0 ? min(progress, max(0, rawDP * motion)) : 0
+        let p0 = progress - shutterDP
+        // Measure the instantaneous tail's parameter span after the `maxLength` cap so the curved
+        // shutter integral matches the exact visible comet length.
         let maxLength = 1.2 * max(rx, ry)
-        var lengths = [0.0]
-        for index in points.indices.dropFirst() {
-            lengths.append(lengths[index - 1] + hypot(points[index].x - points[index - 1].x, points[index].y - points[index - 1].y))
+        let instTail = max(0, progress - trail)
+        let instTimes = (0...36).map { instTail + (progress - instTail) * Double($0) / 36 }
+        let instPoints = instTimes.map { point($0) }
+        var instLengths = [0.0]
+        for index in instPoints.indices.dropFirst() {
+            instLengths.append(instLengths[index - 1] + hypot(instPoints[index].x - instPoints[index - 1].x, instPoints[index].y - instPoints[index - 1].y))
         }
-        if let full = lengths.last, full > maxLength, let index = lengths.firstIndex(where: { $0 >= full - maxLength }), index > 0 {
-            let a = points[index - 1], b = points[index]
-            let t = (full - maxLength - lengths[index - 1]) / max(0.0001, lengths[index] - lengths[index - 1])
-            points = [CGPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t)] + points[index...]
-            times = [times[index - 1] + (times[index] - times[index - 1]) * t] + times[index...]
+        var trimmedTail = instTail
+        if let full = instLengths.last, full > maxLength, let index = instLengths.firstIndex(where: { $0 >= full - maxLength }), index > 0 {
+            let t = (full - maxLength - instLengths[index - 1]) / max(0.0001, instLengths[index] - instLengths[index - 1])
+            trimmedTail = instTimes[index - 1] + (instTimes[index] - instTimes[index - 1]) * t
         }
+        let visibleTrail = max(1e-4, progress - trimmedTail)
+        let sweptStart = max(0, p0 - visibleTrail)
+        let steps = max(60, min(140, Int(ceil(60 * (progress - sweptStart) / max(1e-3, visibleTrail)))))
+        let times = (0...steps).map { sweptStart + (progress - sweptStart) * Double($0) / Double(steps) }
+        let points = times.map { point($0) }
+        guard let front = points.last else { return }
+        let headPoint = place.point(front)
+        let worldTravel = place.velocity
+        // Exact closed-form shutter integral of `u^exponent` along the curved orbit `[p0, progress]`.
+        func curvedProfile(exponent p: Double) -> [(shade: Double, uMid: Double)] {
+            times.map { s in
+                if shutterDP <= 1e-5 {
+                    let u = max(0, min(1, (s - (progress - visibleTrail)) / visibleTrail))
+                    return (pow(u, p), u)
+                }
+                let hMin = max(p0, s)
+                let hMax = min(progress, s + visibleTrail)
+                guard hMax > hMin else { return (0, 0) }
+                let uLo = max(0, min(1, 1 - (hMax - s) / visibleTrail))
+                let uHi = max(0, min(1, 1 - (hMin - s) / visibleTrail))
+                var shade = (visibleTrail / (shutterDP * (p + 1))) * (pow(uHi, p + 1) - pow(uLo, p + 1))
+                if p0 < 1e-4 {
+                    let entry = visibleTrail * 0.08
+                    if s < entry { shade *= SkinCometPath.smooth(s / max(1e-5, entry)) }
+                }
+                return (shade, 0.5 * (uLo + uHi))
+            }
+        }
+        let wetTip = shutterDP <= 0.002 ? 1.0 : max(0, 1 - (shutterDP - 0.002) / 0.012)
         let first = scene.vertices.count
         if let brush = brushStyle(values) {
             // A painted comet: no solid head; the stroke itself ends in a wet round tip. The
@@ -1098,34 +1297,69 @@ final class SkinGPULayerModel {
                 span += hypot(next.x - last.x, next.y - last.y)
                 last = next
             }
-            brushRibbon(points, along: times.map { $0 * span }, width: width, color: color, alpha: alpha, brush: brush, place: place, into: &scene)
-            if scene.vertices.count > first { scene.items.append(.ribbons(first..<scene.vertices.count, additive: additive)) }
+            let (cometMotion, extraBlur) = ribbonMotion(travel: worldTravel, strokeWidth: width * 2 * place.scale)
+            let profile = curvedProfile(exponent: 1.5)
+            brushRibbon(points, along: times.map { $0 * span }, width: width, color: color, alpha: alpha, brush: brush, place: place,
+                        extraBlur: extraBlur, profile: profile, wetTip: wetTip, into: &scene)
+            if scene.vertices.count > first { scene.items.append(.ribbons(first..<scene.vertices.count, additive: additive, motion: cometMotion)) }
             return
         }
-        ribbon(points, width: min(width, head), color: color, alpha: alpha, place: place, into: &scene)
-        if scene.vertices.count > first { scene.items.append(.ribbons(first..<scene.vertices.count, additive: additive)) }
-        guard let front = points.last else { return }
-        let dot = scene.dots.count
-        let headPoint = place.point(front)
-        scene.dots.append(SkinGPUDot(centre: headPoint, streak: travelStreak(.zero, at: headPoint), radius: Float(head * place.scale), soft: 0,
-                                     color: premultiplied(color, alpha: alpha)))
-        scene.items.append(.dots(dot..<scene.dots.count, additive: additive))
+        let drawnWidth = min(width, head)
+        let (cometMotion, extraBlur) = ribbonMotion(travel: worldTravel, strokeWidth: drawnWidth * 2 * place.scale)
+        var profile = curvedProfile(exponent: 2.2)
+        // For non-brush comets, fold the circular head's curved shutter sweep over `[p0, progress]`
+        // into the ribbon itself so the head blurs along the curve instead of a straight chord.
+        if shutterDP > 0.002 {
+            var headArc = 0.0
+            for index in points.indices.dropFirst() where times[index] >= p0 {
+                headArc += Double(hypot(points[index].x - points[index - 1].x, points[index].y - points[index - 1].y))
+            }
+            let headShare = min(1, (2 * head) / max(1, headArc)) * (1 - wetTip)
+            for index in times.indices {
+                let s = times[index]
+                guard s >= p0, s <= progress else { continue }
+                let edge = min((s - p0) / shutterDP, (progress - s) / shutterDP)
+                let sweep = headShare * SkinCometPath.smooth(edge / 0.15)
+                profile[index].shade = min(1, profile[index].shade + sweep)
+                profile[index].uMid = max(profile[index].uMid, min(1, 0.85 + 0.15 * sweep))
+            }
+        }
+        ribbon(points, width: drawnWidth, color: color, alpha: alpha, place: place, extraBlur: extraBlur, profile: profile, into: &scene)
+        if scene.vertices.count > first { scene.items.append(.ribbons(first..<scene.vertices.count, additive: additive, motion: cometMotion)) }
+        if wetTip > 0.02 {
+            let dot = scene.dots.count
+            scene.dots.append(SkinGPUDot(centre: headPoint, streak: SIMD2(Float(worldTravel.x), Float(worldTravel.y)), radius: Float(head * place.scale), soft: 0,
+                                         color: premultiplied(color, alpha: alpha * wetTip)))
+            scene.items.append(.dots(dot..<scene.dots.count, additive: additive))
+        }
     }
 
     // MARK: Particles (the same motion as `SkinSceneParticles`)
 
-    private func particles(_ values: [String: SkinValue], place: Placement, opacity: Double, additive: Bool, now: Double, data: SkinSceneData,
-                           into scene: inout SkinGPUScene) {
+    private func particles(_ values: [String: SkinValue], place: Placement, instance: Instance, continuing: Bool, opacity: Double, additive: Bool,
+                           now: Double, data: SkinSceneData, usesLayerBlur: Bool, into scene: inout SkinGPUScene) {
         let size = place.size
-        let scroll = ((values["scrollX"]?.number() ?? 0) / max(1, size.width), (values["scrollY"]?.number() ?? 0) / max(1, size.height))
+        let sx = values["scrollX"]?.number() ?? 0, sy = values["scrollY"]?.number() ?? 0
+        let curTime = data.time(at: now)
+        let prevScroll = continuing ? instance.scroll : nil
+        let prevTime = continuing ? instance.sampleTime : nil
+        instance.scroll = CGPoint(x: sx, y: sy)
+        instance.sampleTime = curTime
+        instance.drawn = pass
+        let scroll = (sx / max(1, size.width), sy / max(1, size.height))
+        let scrollDelta = prevScroll.map { CGPoint(x: -(sx - $0.x) * place.scale, y: -(sy - $0.y) * place.scale) } ?? .zero
+        let dt = prevTime.map { max(0, curTime - $0) } ?? 0
         let blur = (values["filter"].map { $0.type == .list ? $0.listValue : [$0] } ?? []).first { $0[member: "type"].textValue == "motionBlur" }
-        let streak = SIMD2(Float(blur?[member: "x"].number() ?? 0), Float(blur?[member: "y"].number() ?? 0)) * Float(place.scale)
+        let legacyStreak = SIMD2(Float(blur?[member: "x"].number() ?? 0), Float(blur?[member: "y"].number() ?? 0)) * Float(place.scale)
         let firstDot = scene.dots.count, firstVertex = scene.vertices.count
+        var ribbonMotionState = SkinGPURibbonMotion()
         if let lifetime = values["lifetime"]?.numberValue, lifetime > 0 {
-            emit(values, lifetime: lifetime, place: place, opacity: opacity, scroll: scroll, streak: streak, now: now, data: data, into: &scene)
+            ribbonMotionState = emit(values, lifetime: lifetime, place: place, opacity: opacity, scroll: scroll, scrollDelta: scrollDelta, dt: dt,
+                                     legacyStreak: legacyStreak, usesLayerBlur: usesLayerBlur, now: now, data: data, into: &scene)
         } else {
             let count = max(1, min(1024, values["count"]?.integer(80) ?? 80))
-            let time = data.time(at: now) * (values["speed"]?.number(0.1) ?? 0.1)
+            let speed = values["speed"]?.number(0.1) ?? 0.1
+            let time = curTime * speed
             let color = values["color"]?.colorValue
             let radius = values["size"]?.number(2) ?? 2
             let seed = values["seed"]?.number() ?? 0
@@ -1133,20 +1367,30 @@ final class SkinGPULayerModel {
             scene.dots.reserveCapacity(scene.dots.count + count)
             for index in 0..<count {
                 let n = Double(index) + seed
-                let drift = fract(sin(n * 311.7 + 7) * 96321.912 + time * (0.2 + fract(sin(n * 127.1 + 4) * 43758.5453)))
+                let rate = 0.2 + fract(sin(n * 127.1 + 4) * 43758.5453)
+                let drift = fract(sin(n * 311.7 + 7) * 96321.912 + time * rate)
                 let x = fract(sin(n * 127.1 + 4) * 43758.5453 - scroll.0)
                 let y = fract(drift + scroll.1)
                 let centre = place.point(CGPoint(x: x * size.width + radius, y: (1 - y) * size.height + radius))
-                scene.dots.append(SkinGPUDot(centre: centre, streak: travelStreak(streak, at: centre), radius: Float(radius * place.scale),
+                let dotStreak: SIMD2<Float>
+                if usesLayerBlur {
+                    let dyDrift = -dt * speed * rate * size.height * place.scale
+                    let own = vectorTravel(CGPoint(x: scrollDelta.x, y: scrollDelta.y + dyDrift))
+                    dotStreak = travelStreak(SIMD2(Float(own.x), Float(own.y)), at: centre)
+                } else {
+                    dotStreak = travelStreak(legacyStreak, at: centre)
+                }
+                scene.dots.append(SkinGPUDot(centre: centre, streak: dotStreak, radius: Float(radius * place.scale),
                                              soft: Float(soft * place.scale), color: premultiplied(color, alpha: (0.2 + x * 0.7) * opacity)))
             }
         }
-        if scene.vertices.count > firstVertex { scene.items.append(.ribbons(firstVertex..<scene.vertices.count, additive: additive)) }
+        if scene.vertices.count > firstVertex { scene.items.append(.ribbons(firstVertex..<scene.vertices.count, additive: additive, motion: ribbonMotionState)) }
         if scene.dots.count > firstDot { scene.items.append(.dots(firstDot..<scene.dots.count, additive: additive)) }
     }
 
-    private func emit(_ values: [String: SkinValue], lifetime: Double, place: Placement, opacity: Double, scroll: (Double, Double), streak: SIMD2<Float>,
-                      now: Double, data: SkinSceneData, into scene: inout SkinGPUScene) {
+    private func emit(_ values: [String: SkinValue], lifetime: Double, place: Placement, opacity: Double, scroll: (Double, Double),
+                      scrollDelta: CGPoint, dt: Double, legacyStreak: SIMD2<Float>, usesLayerBlur: Bool,
+                      now: Double, data: SkinSceneData, into scene: inout SkinGPUScene) -> SkinGPURibbonMotion {
         let size = place.size
         let count = max(1, min(512, values["count"]?.integer(12) ?? 12))
         let time = data.time(at: now)
@@ -1164,6 +1408,9 @@ final class SkinGPULayerModel {
         let brush = trail > 0 ? brushStyle(values) : nil
         // A painted tail's half width at the size `size` names; each particle scales it with its head.
         let brushWidth = values["width"]?.numberValue ?? radius * 3
+        let scrollTravel = usesLayerBlur ? vectorTravel(scrollDelta) : .zero
+        let ribbonTravel = CGPoint(x: scrollTravel.x + place.velocity.x, y: scrollTravel.y + place.velocity.y)
+        let (sparkRibbonMotion, sparkExtraBlur) = ribbonMotion(travel: ribbonTravel, strokeWidth: max(radius * 2, brush != nil ? brushWidth * 2 : 0) * place.scale)
         for index in 0..<count {
             let n = Double(index) + seed * 101
             let local = time / lifetime + hash(n, 1)
@@ -1196,21 +1443,35 @@ final class SkinGPULayerModel {
                     // Painted: the stroke ends in its own wet tip, so no solid head is drawn.
                     brush.seed += key
                     brushRibbon(points, along: times.map { velocity * $0 * lifetime }, width: brushWidth * dot / max(radius, 1e-4),
-                                color: color, alpha: alpha, brush: brush, place: place, into: &scene)
+                                color: color, alpha: alpha, brush: brush, place: place, extraBlur: sparkExtraBlur, into: &scene)
                     continue
                 }
-                ribbon(points, width: headRadius, color: color, alpha: alpha, place: place, into: &scene)
+                ribbon(points, width: headRadius, color: color, alpha: alpha, place: place, extraBlur: sparkExtraBlur, into: &scene)
             }
             guard alpha > 0.001 else { continue }
             let headPoint = place.point(head)
-            scene.dots.append(SkinGPUDot(centre: headPoint, streak: travelStreak(streak, at: headPoint), radius: Float(headRadius * place.scale), soft: 0,
+            let dotStreak: SIMD2<Float>
+            if usesLayerBlur {
+                var flight = CGPoint.zero
+                if dt > 0, t > 0 {
+                    let prev = point(max(0, t - dt / lifetime))
+                    flight = CGPoint(x: (head.x - prev.x) * place.scale, y: (head.y - prev.y) * place.scale)
+                }
+                let own = vectorTravel(CGPoint(x: scrollDelta.x + flight.x, y: scrollDelta.y + flight.y))
+                dotStreak = travelStreak(SIMD2(Float(own.x), Float(own.y)), at: headPoint)
+            } else {
+                dotStreak = travelStreak(legacyStreak, at: headPoint)
+            }
+            scene.dots.append(SkinGPUDot(centre: headPoint, streak: dotStreak, radius: Float(headRadius * place.scale), soft: 0,
                                          color: premultiplied(color, alpha: alpha)))
         }
+        return sparkRibbonMotion
     }
 
     /// The tapered tail of `SkinCometPath`: it widens from nothing to `width` and fades in by
     /// the share of its length, as the Canvas path's gradient does.
-    private func ribbon(_ points: [CGPoint], width: Double, color: OKLCHColor?, alpha: Double, place: Placement, into scene: inout SkinGPUScene) {
+    private func ribbon(_ points: [CGPoint], width: Double, color: OKLCHColor?, alpha: Double, place: Placement, extraBlur: Double = 0,
+                        profile: [(shade: Double, uMid: Double)]? = nil, into scene: inout SkinGPUScene) {
         var lengths = [0.0]
         for index in points.indices.dropFirst() {
             lengths.append(lengths[index - 1] + hypot(points[index].x - points[index - 1].x, points[index].y - points[index - 1].y))
@@ -1218,16 +1479,31 @@ final class SkinGPULayerModel {
         let total = lengths.last ?? 0
         guard total > 1, points.count > 2 else { return }
         let ink = premultiplied(color)
+        let soften = extraBlur > 0.05
+        let localBlur = soften ? extraBlur / max(place.scale, 1e-3) : 0
+        let usesProfile = profile?.count == points.count
         var left: [SkinGPUVertex] = [], right: [SkinGPUVertex] = []
         for index in points.indices {
             let a = points[max(0, index - 1)], b = points[min(points.count - 1, index + 1)]
             let dx = b.x - a.x, dy = b.y - a.y
             let length = max(0.0001, hypot(dx, dy))
             let u = lengths[index] / total
-            let half = width * pow(u, 1.6)
-            let shade = ink * Float(alpha * pow(u, 2.2))
-            left.append(SkinGPUVertex(position: place.point(CGPoint(x: points[index].x - dy / length * half, y: points[index].y + dx / length * half)), color: shade))
-            right.append(SkinGPUVertex(position: place.point(CGPoint(x: points[index].x + dy / length * half, y: points[index].y - dx / length * half)), color: shade))
+            let uShape = usesProfile ? max(0, min(1, profile![index].uMid)) : u
+            let shadeShare = usesProfile ? max(0, profile![index].shade) : pow(u, 2.2)
+            let half = width * pow(uShape, 1.6)
+            let reach = soften ? half + 3 * localBlur + 1.0 : half
+            let shade = ink * Float(alpha * shadeShare)
+            let nx = -dy / length * reach, ny = dx / length * reach
+            if soften {
+                let halfLayer = Float(half * place.scale), reachLayer = Float(reach * place.scale), blurLayer = Float(extraBlur)
+                left.append(SkinGPUVertex(position: place.point(CGPoint(x: points[index].x + nx, y: points[index].y + ny)),
+                                          edge: SIMD2(reachLayer, halfLayer), color: shade, blur: SIMD4(blurLayer, 0, 0, 0)))
+                right.append(SkinGPUVertex(position: place.point(CGPoint(x: points[index].x - nx, y: points[index].y - ny)),
+                                           edge: SIMD2(-reachLayer, halfLayer), color: shade, blur: SIMD4(blurLayer, 0, 0, 0)))
+            } else {
+                left.append(SkinGPUVertex(position: place.point(CGPoint(x: points[index].x + nx, y: points[index].y + ny)), color: shade))
+                right.append(SkinGPUVertex(position: place.point(CGPoint(x: points[index].x - nx, y: points[index].y - ny)), color: shade))
+            }
         }
         for index in 0..<(points.count - 1) {
             scene.vertices.append(contentsOf: [left[index], right[index], left[index + 1], right[index], right[index + 1], left[index + 1]])
@@ -1274,6 +1550,7 @@ final class SkinGPURenderer {
         let fogComposite: [MTLRenderPipelineState]
         let bloomComposite: MTLRenderPipelineState
         let bokehComposite: MTLRenderPipelineState
+        let heat: MTLRenderPipelineState
         let lens: MTLRenderPipelineState
         let edgeBlur: MTLRenderPipelineState
     }
@@ -1288,6 +1565,10 @@ final class SkinGPURenderer {
     private let bloomUp: MTLRenderPipelineState
     private let bokehSource: MTLRenderPipelineState
     private let bokehGather: MTLRenderPipelineState
+    /// The `heat` turbulence, into its own small texture.
+    private let heatField: MTLRenderPipelineState
+    private let heatHalve: MTLRenderPipelineState
+    private let heatDown: MTLRenderPipelineState
     /// A fog into its own half-resolution surface, and that surface back onto the layer's with
     /// the fog's own blend (normal, additive).
     private let fogPass: MTLRenderPipelineState
@@ -1341,15 +1622,16 @@ final class SkinGPURenderer {
             let dots = modes.compactMap { pipeline("skinGPUDotVertex", "skinGPUDotFragment", additive: $0, format: format) }
             let ribbons = modes.compactMap { pipeline("skinGPURibbonVertex", "skinGPURibbonFragment", additive: $0, format: format) }
             let glyphs = modes.compactMap { pipeline("skinGPUGlyphVertex", "skinGPUGlyphFragment", additive: $0, format: format) }
-            let fog = modes.compactMap { pipeline("skinGPUPresentVertex", "skinGPUPresentFragment", additive: $0, format: format) }
+            let fog = modes.compactMap { pipeline("skinGPUPresentVertex", "skinGPUFogCompositeFragment", additive: $0, format: format) }
             guard quad.count == 2, dots.count == 2, ribbons.count == 2, glyphs.count == 2, fog.count == 2,
                   let bloom = pipeline("skinGPUPresentVertex", "skinGPUBloomCompositeFragment", additive: true, format: format),
                   let bokeh = pipeline("skinGPUPresentVertex", "skinGPUBokehCompositeFragment", additive: nil, format: format),
+                  let heat = pipeline("skinGPUPresentVertex", "skinGPUHeatFragment", additive: nil, format: format),
                   let lens = pipeline("skinGPUPresentVertex", "skinGPULensFragment", additive: nil, format: format),
                   let edgeBlur = pipeline("skinGPUPresentVertex", "skinGPUEdgeBlurFragment", additive: nil, format: format)
             else { return nil }
             return SurfacePipelines(quad: quad, dots: dots, ribbons: ribbons, glyphs: glyphs, fogComposite: fog,
-                                    bloomComposite: bloom, bokehComposite: bokeh, lens: lens, edgeBlur: edgeBlur)
+                                    bloomComposite: bloom, bokehComposite: bokeh, heat: heat, lens: lens, edgeBlur: edgeBlur)
         }
         guard let standardSurface = surfacePipelines(Self.drawableFormat),
               let gradedSurface = surfacePipelines(Self.gradedSurfaceFormat),
@@ -1372,8 +1654,12 @@ final class SkinGPURenderer {
         levels.sAddressMode = .clampToEdge; levels.tAddressMode = .clampToEdge
         guard let bokehSource = pipeline("skinGPUPresentVertex", "skinGPUBokehSourceFragment", additive: nil, format: Self.bloomFormat),
               let bokehGather = pipeline("skinGPUPresentVertex", "skinGPUBokehGatherFragment", additive: nil, format: Self.bloomFormat),
+              let heatField = pipeline("skinGPUPresentVertex", "skinGPUHeatFieldFragment", additive: nil, format: Self.bloomFormat),
+              let heatHalve = pipeline("skinGPUPresentVertex", "skinGPUHeatHalveFragment", additive: nil, format: Self.bloomFormat),
+              let heatDown = pipeline("skinGPUPresentVertex", "skinGPUHeatDownFragment", additive: nil, format: Self.bloomFormat),
               let levelSampler = device.makeSamplerState(descriptor: levels) else { return nil }
         self.bokehSource = bokehSource; self.bokehGather = bokehGather
+        self.heatField = heatField; self.heatHalve = heatHalve; self.heatDown = heatDown
         self.levelSampler = levelSampler
         runtimeBokeh = Self.runtimeBokeh(device: device, vertex: library.makeFunction(name: "skinGPUPresentVertex"))
         guard let present = pipeline("skinGPUPresentVertex", "skinGPUPresentFragment", additive: nil),
@@ -1413,10 +1699,24 @@ final class SkinGPURenderer {
         }
     }
 
-    /// The bloom's levels for a light reaching `reach` surface pixels: each level is a Gaussian
-    /// about twice as wide as the last, starting at the half-resolution emission.
+    /// The bloom's depth for a light reaching `reach` surface pixels, as a whole level count and
+    /// how far it has crossed toward one more: each level is a Gaussian about twice as wide as
+    /// the last, starting at the half-resolution emission. Rounding to whole levels made the
+    /// halo jump a whole octave whenever the reach crossed a half step (a glyph lighting up a
+    /// little larger, the camera pushing in); the crossing now blends over the middle half of
+    /// the step, and outside it the halo is the rounded depth's exactly.
+    static func bloomDepth(reach: Double) -> (levels: Int, next: Double) {
+        let depth = min(8, max(2, log2(max(8, reach)) - 2))
+        let lower = Int(depth.rounded(.down))
+        let x = min(1, max(0, (depth - Double(lower) - 0.25) / 0.5))
+        return (lower, x * x * (3 - 2 * x))
+    }
+
+    /// The pyramid levels a light reaching `reach` surface pixels needs, its blend into the next
+    /// level included.
     static func bloomLevels(reach: Double) -> Int {
-        min(8, max(2, Int(log2(max(8, reach)).rounded()) - 2))
+        let depth = bloomDepth(reach: reach)
+        return depth.levels + (depth.next > 0 ? 1 : 0)
     }
 
     /// The pyramid's surfaces: the emission at half the surface's size, then each level half the
@@ -1513,6 +1813,36 @@ final class SkinGPURenderer {
         pass(target, composite, [source, blurred], samplers: [sampler, levelSampler])
     }
 
+    /// The surface bent and blurred by hot air into `target`: the turbulence first, then the
+    /// pyramid levels this frame's widest blur reads, then the one pass over the surface.
+    private func shimmer(_ heat: SkinGPUHeatPass, targets heatTargets: SkinGPUHeatTargets, from source: MTLTexture, into target: MTLTexture,
+                         composite: MTLRenderPipelineState, buffer: MTLCommandBuffer) {
+        var uniforms = heat
+        func pass(_ texture: MTLTexture, _ state: MTLRenderPipelineState, _ inputs: [MTLTexture], level: Int = 0) {
+            let descriptor = MTLRenderPassDescriptor()
+            descriptor.colorAttachments[0].texture = texture
+            descriptor.colorAttachments[0].level = level
+            descriptor.colorAttachments[0].loadAction = .dontCare
+            descriptor.colorAttachments[0].storeAction = .store
+            guard let encoder = buffer.makeRenderCommandEncoder(descriptor: descriptor) else { return }
+            encoder.setRenderPipelineState(state)
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<SkinGPUHeatPass>.stride, index: 0)
+            for (index, input) in inputs.enumerated() { encoder.setFragmentTexture(input, index: index) }
+            encoder.setFragmentSamplerState(sampler, index: 0)
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            encoder.endEncoding()
+        }
+        pass(heatTargets.field, heatField, [])
+        for level in 0..<min(heatTargets.levels.count, Int(heat.levels)) {
+            if level == 0 {
+                pass(heatTargets.pyramid, heatHalve, [source])
+            } else {
+                pass(heatTargets.pyramid, heatDown, [heatTargets.levels[level - 1]], level: level)
+            }
+        }
+        pass(target, composite, [source, heatTargets.field, heatTargets.pyramid])
+    }
+
     /// Offscreen textures the passes run through, each the size of the surface.
     struct Targets {
         var surface: MTLTexture
@@ -1585,7 +1915,8 @@ final class SkinGPURenderer {
             guard let encoder = pass(pyramid[level], load: false) else { return }
             filter(encoder, bloomDown, source: pyramid[level - 1], tint: SIMD3(repeating: 1))
         }
-        let tints = Self.bloomTints(levels: top, haze: scene.bloomHaze, color: group.color, saturation: group.saturation)
+        let tints = Self.bloomTints(levels: top, depth: Self.bloomDepth(reach: scene.bloomReach * Double(frame.pointScale)),
+                                    haze: scene.bloomHaze, color: group.color, saturation: group.saturation)
         for level in stride(from: top - 1, through: 0, by: -1) {
             guard let encoder = pass(pyramid[level], load: true) else { return }
             let keep = tints.weights[level]
@@ -1624,17 +1955,36 @@ final class SkinGPURenderer {
         return (weights, Float(max(1e-3, total)))
     }
 
+    /// The weights for a pyramid of `top` levels whose light sits `depth.next` of the way from
+    /// `depth.levels` to one level more. The climb up the pyramid is linear in the weights, so
+    /// mixing the two settings' normalised weights draws exactly the mix of the two halos.
+    static func bloomTints(levels top: Int, depth: (levels: Int, next: Double), haze: Double, color: OKLCHColor?,
+                           saturation: Double) -> (weights: [SIMD3<Float>], total: Float) {
+        let lower = depth.levels
+        guard depth.next > 0, lower >= 1, top == lower + 1 else {
+            return bloomTints(levels: top, haze: haze, color: color, saturation: saturation)
+        }
+        let a = bloomTints(levels: lower, haze: haze, color: color, saturation: saturation)
+        let b = bloomTints(levels: top, haze: haze, color: color, saturation: saturation)
+        let t = Float(depth.next)
+        let weights = (0...top).map { level -> SIMD3<Float> in
+            (level < a.weights.count ? a.weights[level] / a.total * (1 - t) : .zero) + b.weights[level] / b.total * t
+        }
+        return (weights, 1)
+    }
+
     /// A presenter for one layer, on this renderer's command queue so its passes run after the
     /// frame they finish.
     func makePresenter() -> SkinGPUPresenter {
         SkinGPUPresenter(queue: queue, pipeline: present, graded: presentGraded, sampler: sampler)
     }
 
-    /// The scene into `targets.surface`; the defocus, the lens and its edge blur at that
+    /// The scene into `targets.surface`; the heat, the defocus, the lens and its edge blur at that
     /// resolution. Returns the finished surface, which a `SkinGPUPresenter` scales up to the
     /// drawable with grain. `completed` receives the frame's GPU time.
     func draw(_ scene: SkinGPUScene, frame: SkinGPUFrame, lens: SkinGPULens?, targets: Targets,
               bokeh: (frame: SkinGPUBokehFrame, targets: SkinGPUBokehTargets)? = nil,
+              heat: (frame: SkinGPUHeatPass, targets: SkinGPUHeatTargets)? = nil,
               completed: (@Sendable (Double) -> Void)? = nil) -> MTLTexture? {
         guard let buffer = queue.makeCommandBuffer() else { return nil }
         let fresh = atlas.takePending()
@@ -1684,6 +2034,9 @@ final class SkinGPURenderer {
                 switch item {
                 case .quad(let quad, _, let additive) where quad.kind == 2 && fogIndex < targets.fog.count:
                     use(pipelines.fogComposite[additive ? 1 : 0])
+                    let vel = SIMD2(quad.velocity.x, quad.velocity.y)
+                    fogPost.axis = vel / SIMD2(max(1, frame.size.x), max(1, frame.size.y))
+                    fogPost.blur = hypot(vel.x, vel.y)
                     encoder.setFragmentBytes(&fogPost, length: MemoryLayout<SkinGPUPost>.stride, index: 0)
                     encoder.setFragmentTexture(targets.fog[fogIndex], index: 0)
                     encoder.setFragmentSamplerState(sampler, index: 0)
@@ -1701,11 +2054,12 @@ final class SkinGPURenderer {
                     use(pipelines.dots[additive ? 1 : 0])
                     encoder.setVertexBuffer(dotBuffer, offset: range.lowerBound * MemoryLayout<SkinGPUDot>.stride, index: 1)
                     encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: range.count)
-                case .ribbons(let range, let additive):
+                case .ribbons(let range, let additive, var ribbonMotion):
                     guard let vertexBuffer else { continue }
                     use(pipelines.ribbons[additive ? 1 : 0])
                     encoder.setVertexBuffer(vertexBuffer, offset: range.lowerBound * MemoryLayout<SkinGPUVertex>.stride, index: 1)
-                    encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: range.count)
+                    encoder.setVertexBytes(&ribbonMotion, length: MemoryLayout<SkinGPURibbonMotion>.stride, index: 2)
+                    encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: range.count, instanceCount: max(1, Int(ribbonMotion.copies)))
                 case .glyph(var glyph, let texture, let additive):
                     use(pipelines.glyphs[additive ? 1 : 0])
                     encoder.setVertexBytes(&glyph, length: MemoryLayout<SkinGPUGlyph>.stride, index: 1)
@@ -1742,6 +2096,11 @@ final class SkinGPURenderer {
             encoder.setFragmentSamplerState(sampler, index: 0)
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             encoder.endEncoding()
+            source = target
+        }
+        // The air stands between the scene and the lens, so it comes before the lens's own passes.
+        if let heat, let target = ([targets.surface] + targets.scratch).first(where: { $0 !== source }) {
+            shimmer(heat.frame, targets: heat.targets, from: source, into: target, composite: pipelines.heat, buffer: buffer)
             source = target
         }
         if let bokeh, let target = ([targets.surface] + targets.scratch).first(where: { $0 !== source }) {
@@ -1789,9 +2148,10 @@ nonisolated final class SkinGPUPresenter: @unchecked Sendable {
         lock.withLock { defer { waits.removeAll(keepingCapacity: true) }; return waits }
     }
 
-    /// Scale the scene into the drawable, then apply its grade and grain.
+    /// Scale the scene into the drawable (or into `viewport`, a normalized `[0, 1]` sub-rect whose
+    /// exterior is cleared transparent without shading), then apply its grade and grain.
     func present(_ surface: MTLTexture, to layer: CAMetalLayer, grain: Float, time: Float, pointScale: Float,
-                 lut: MTLTexture? = nil, lutAmount: Float = 0) {
+                 lut: MTLTexture? = nil, lutAmount: Float = 0, viewport: CGRect? = nil) {
         lock.withLock { pending = true }
         nonisolated(unsafe) let layer = layer
         nonisolated(unsafe) let surface = surface
@@ -1805,10 +2165,29 @@ nonisolated final class SkinGPUPresenter: @unchecked Sendable {
             guard let drawable, let buffer = queue.makeCommandBuffer() else { return }
             let pass = MTLRenderPassDescriptor()
             pass.colorAttachments[0].texture = drawable.texture
-            pass.colorAttachments[0].loadAction = .dontCare
+            if viewport != nil {
+                pass.colorAttachments[0].loadAction = .clear
+                pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
+            } else {
+                pass.colorAttachments[0].loadAction = .dontCare
+            }
             pass.colorAttachments[0].storeAction = .store
             if let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) {
-                var uniforms = SkinGPUPost(size: SIMD2(Float(drawable.texture.width), Float(drawable.texture.height)),
+                let dw = drawable.texture.width, dh = drawable.texture.height
+                var viewW = dw, viewH = dh
+                if let rect = viewport, dw >= 1, dh >= 1 {
+                    let x0 = max(0, min(dw - 1, Int((Double(rect.minX) * Double(dw)).rounded())))
+                    let y0 = max(0, min(dh - 1, Int((Double(rect.minY) * Double(dh)).rounded())))
+                    let x1 = max(x0 + 1, min(dw, Int((Double(rect.maxX) * Double(dw)).rounded())))
+                    let y1 = max(y0 + 1, min(dh, Int((Double(rect.maxY) * Double(dh)).rounded())))
+                    viewW = x1 - x0
+                    viewH = y1 - y0
+                    encoder.setViewport(MTLViewport(originX: Double(x0), originY: Double(y0),
+                                                    width: Double(viewW), height: Double(viewH),
+                                                    znear: 0, zfar: 1))
+                    encoder.setScissorRect(MTLScissorRect(x: x0, y: y0, width: viewW, height: viewH))
+                }
+                var uniforms = SkinGPUPost(size: SIMD2(Float(viewW), Float(viewH)),
                                            grain: grain, time: time, pointScale: pointScale, lut: min(1, lutAmount))
                 encoder.setRenderPipelineState(lut == nil ? pipeline : graded)
                 encoder.setFragmentBytes(&uniforms, length: MemoryLayout<SkinGPUPost>.stride, index: 0)
@@ -1833,6 +2212,8 @@ final class SkinGPULayerNSView: NSView {
     private var scratch: [MTLTexture] = []
     private var bloomTextures: [MTLTexture] = []
     private var fogTextures: [MTLTexture] = []
+    /// The `heat` filter's textures, held while the filter is on.
+    private var heatTargets: SkinGPUHeatTargets?
     private var clearedEmpty = false
     /// The defocus's textures, held only from a focus hunt's first open frame to its end.
     private var bokehTargets: SkinGPUBokehTargets?
@@ -1841,6 +2222,17 @@ final class SkinGPULayerNSView: NSView {
     private let presenter = SkinGPURenderer.shared?.makePresenter()
     /// The display time of the last frame drawn, nil while the surface rests.
     private var lastDrawn: CFTimeInterval?
+    /// Quantized step-print bucket last drawn so multiple GPU layers step in lockstep.
+    private var lastStepBucket: Int64?
+    /// Monotonic sample timestamp last passed to the scene model.
+    private var lastSampleNow: Double?
+    /// Forces the next tick to draw immediately (resize, seek, pause, or frameRate change).
+    private var immediateDraw = false
+    private var lastSeekRevision: UInt64 = 0
+    private var lastFrameRate = 0.0
+    private var lastPlaying: Bool?
+    /// Last active aperture rect drawn, so aperture transitions glide smoothly even during step-printing.
+    private var lastDrawnAperture: CGRect?
     /// Whether the `lut` filter's lookup is still loading, so the surface draws until it is ready.
     private var lutPending = false
     /// Whether a tracking registration is still waiting for the inputs it read to change.
@@ -1883,24 +2275,17 @@ final class SkinGPULayerNSView: NSView {
         resize()
     }
 
-    override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); resize(); wake() }
-    override func setFrameSize(_ newSize: NSSize) { super.setFrameSize(newSize); resize(); wake() }
+    override func viewDidChangeBackingProperties() { super.viewDidChangeBackingProperties(); immediateDraw = true; resize(); wake() }
+    override func setFrameSize(_ newSize: NSSize) { super.setFrameSize(newSize); immediateDraw = true; resize(); wake() }
 
     private func resize() {
         let scale = window?.backingScaleFactor ?? 2
         metal?.contentsScale = scale
-        // The first draw sizes the drawable from the layer's own resolution; until SwiftUI hands
-        // over inputs, keep it small instead of holding full-size surfaces for a frame that may
-        // never draw.
-        guard let inputs = model.inputs else {
+        // Keep the drawable tiny until SwiftUI hands over inputs; once mounted, `draw(at:)`
+        // updates `drawableSize` right before `nextDrawable()` so resizing never flashes blank.
+        if model.inputs == nil {
             metal?.drawableSize = CGSize(width: 1, height: 1)
-            return
         }
-        let share = Self.drawableShare(inputs)
-        metal?.drawableSize = CGSize(
-            width: max(1, (bounds.width * scale * share).rounded()),
-            height: max(1, (bounds.height * scale * share).rounded())
-        )
     }
 
     /// The drawable's share of the backing resolution: the surface's own, so a scene drawn at a
@@ -1916,19 +2301,66 @@ final class SkinGPULayerNSView: NSView {
     /// Draws again from the next display frame; called when SwiftUI hands over new inputs.
     func wake() { link?.isPaused = false }
 
+    func update(inputs: SkinGPULayerInputs) {
+        let seek = inputs.data.seekRevision
+        if !inputs.playing || inputs.frameRate != lastFrameRate || seek != lastSeekRevision || inputs.playing != lastPlaying {
+            immediateDraw = true
+            if inputs.frameRate != lastFrameRate { lastStepBucket = nil }
+            lastFrameRate = inputs.frameRate
+            lastSeekRevision = seek
+            lastPlaying = inputs.playing
+        }
+        model.inputs = inputs
+        wake()
+    }
+
     @objc private func tick(_ link: CADisplayLink) {
         let now = Date.timeIntervalSinceReferenceDate + (link.targetTimestamp - CACurrentMediaTime())
+        var sampleNow = now
+        var steppedBucket: Int64?
+        if let inputs = model.inputs, inputs.frameRate > 0 {
+            let maxFPS = Double(max(60, window?.screen?.maximumFramesPerSecond ?? 60))
+            let fps = inputs.frameRate
+            if fps < maxFPS - 0.5 {
+                let bucket = Int64(floor(now * fps))
+                if inputs.data.seekRevision != lastSeekRevision {
+                    lastSeekRevision = inputs.data.seekRevision
+                    immediateDraw = true
+                }
+                var apertureMoving = false
+                if inputs.node.properties["aperture"] != nil, bounds.width >= 1, bounds.height >= 1 {
+                    let peek = model.aperture(at: now, bounds: bounds.size)
+                    apertureMoving = inputs.data.sharedFollowers.hasActiveSprings
+                        || lastDrawnAperture.map {
+                            abs($0.minX - peek.minX) > 0.05 || abs($0.minY - peek.minY) > 0.05
+                                || abs($0.width - peek.width) > 0.05 || abs($0.height - peek.height) > 0.05
+                        } ?? true
+                }
+                if !immediateDraw, !apertureMoving, let lastStepBucket, bucket == lastStepBucket {
+                    return
+                }
+                sampleNow = (immediateDraw || apertureMoving) ? now : Double(bucket) / fps
+                steppedBucket = apertureMoving ? nil : bucket
+            } else {
+                lastStepBucket = nil
+                immediateDraw = false
+            }
+        } else {
+            lastStepBucket = nil
+            immediateDraw = false
+        }
+        if let lastSampleNow, sampleNow < lastSampleNow { sampleNow = lastSampleNow }
         var still = false
         var drawn = true
         // Whatever the frame read wakes the surface when it changes, so it may rest in between.
         // A registration never fires while its inputs stay put, so only one is kept pending: a
         // fresh one per frame would pile up a registrar entry per frame on the scene it reads.
         if observing {
-            drawn = draw(at: now)
+            drawn = draw(at: sampleNow)
             still = model.isStill()
         } else {
             withObservationTracking {
-                drawn = draw(at: now)
+                drawn = draw(at: sampleNow)
                 still = model.isStill()
             } onChange: { [weak self] in
                 Task { @MainActor in
@@ -1937,6 +2369,11 @@ final class SkinGPULayerNSView: NSView {
                 }
             }
             observing = true
+        }
+        if drawn {
+            if let steppedBucket { lastStepBucket = steppedBucket }
+            lastSampleNow = sampleNow
+            immediateDraw = false
         }
         pace(link, drawn: drawn)
         // A skipped frame is drawn on the next tick, even when nothing moves any more.
@@ -1949,7 +2386,8 @@ final class SkinGPULayerNSView: NSView {
     private func pace(_ link: CADisplayLink, drawn: Bool) {
         guard let inputs = model.inputs else { return }
         let key = inputs.metricsID + "/" + inputs.node.id
-        let interval = max(1.0 / 240, link.targetTimestamp - link.timestamp)
+        let displayInterval = max(1.0 / 240, link.targetTimestamp - link.timestamp)
+        let interval = inputs.frameRate > 0 ? max(displayInterval, 1.0 / inputs.frameRate) : displayInterval
         let waits = presenter?.takeWaits() ?? []
         var gap: Double?
         if drawn {
@@ -1975,9 +2413,16 @@ final class SkinGPULayerNSView: NSView {
         guard let renderer = SkinGPURenderer.shared, let metal, let inputs = model.inputs, bounds.width >= 1, bounds.height >= 1 else { return true }
         if presenter?.isBusy == true { return false }
         let scale = metal.contentsScale
+        let rawAperture = model.aperture(at: now, bounds: bounds.size)
+        let fullBounds = rawAperture.minX <= 0.25 && rawAperture.minY <= 0.25
+            && abs(rawAperture.width - bounds.width) <= 0.5 && abs(rawAperture.height - bounds.height) <= 0.5
+        let aperture = fullBounds ? CGRect(origin: .zero, size: bounds.size) : rawAperture
+        let activeSize = aperture.size
         let share = SkinRenderScale.factor(inputs.resolution * SkinRenderScale.factor(inputs.renderScale))
-        let width = max(1, Int((bounds.width * scale * share).rounded())), height = max(1, Int((bounds.height * scale * share).rounded()))
+        // Offscreen targets size strictly to the active aperture so cropped areas are never rendered.
+        let width = max(1, Int((activeSize.width * scale * share).rounded())), height = max(1, Int((activeSize.height * scale * share).rounded()))
         let surfaceFormat = inputs.lut == nil ? SkinGPURenderer.drawableFormat : SkinGPURenderer.gradedSurfaceFormat
+        let heat = inputs.moves && inputs.active ? inputs.heat : nil
         func target() -> MTLTexture? {
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: surfaceFormat, width: width, height: height, mipmapped: false)
             descriptor.usage = [.renderTarget, .shaderRead]
@@ -1988,8 +2433,9 @@ final class SkinGPULayerNSView: NSView {
             surface = target()
             scratch = []
         }
-        // The drawable holds the surface's pixels (more only while there is grain) and Core
-        // Animation scales it into the view; see `drawableShare`.
+        if heat == nil { heatTargets = nil }
+        // The drawable holds the full layer's pixels (more only while there is grain) and stays
+        // fixed-size across aperture transitions so `CAMetalLayer` never reallocates or flashes.
         let drawableShare = Self.drawableShare(inputs)
         let drawableWidth = max(1, Int((bounds.width * scale * drawableShare).rounded()))
         let drawableHeight = max(1, Int((bounds.height * scale * drawableShare).rounded()))
@@ -1997,15 +2443,15 @@ final class SkinGPULayerNSView: NSView {
             metal.drawableSize = CGSize(width: drawableWidth, height: drawableHeight)
             DebugUIHooks.record("gpu-layer surface=\(width)x\(height) drawable=\(drawableWidth)x\(drawableHeight) bounds=\(Int(bounds.width))x\(Int(bounds.height)) scale=\(scale) share=\(share)")
         }
-        let bokeh = defocus(inputs, now: now, renderer: renderer, width: width, height: height)
-        // The defocus and lens passes ping-pong between the surface and one more surface.
-        if inputs.lens?.bends == true || inputs.lens?.blurs == true || bokehTargets != nil, scratch.isEmpty {
+        let bokeh = defocus(inputs, now: now, renderer: renderer, width: width, height: height, activeWidth: activeSize.width)
+        // The heat, defocus and lens passes ping-pong between the surface and one more surface.
+        if inputs.lens?.bends == true || inputs.lens?.blurs == true || bokehTargets != nil || heat != nil, scratch.isEmpty {
             scratch = [target()].compactMap { $0 }
         }
         let camera = inputs.camera?(now)
-        guard let surface, var frame = model.frame(at: now, pointScale: scale, camera: camera) else { return true }
-        frame.pointScale = Float(CGFloat(width) / max(1, bounds.width))
-        let scene = model.scene(at: now, camera: camera, pixelsPerPoint: scale * share)
+        guard let surface, var frame = model.frame(at: now, size: activeSize, pointScale: scale, camera: camera) else { return true }
+        frame.pointScale = Float(CGFloat(width) / max(1, activeSize.width))
+        let scene = model.scene(at: now, size: activeSize, camera: camera, pixelsPerPoint: scale * share)
         // An empty surface draws one clear frame and then hides, so the window server has
         // nothing of it to composite until something appears again.
         if scene.items.isEmpty {
@@ -2034,15 +2480,34 @@ final class SkinGPULayerNSView: NSView {
             let timing = bokehTiming
             completed = { seconds in Task { @MainActor in timing.record(seconds) } }
         }
+        var air: (frame: SkinGPUHeatPass, targets: SkinGPUHeatTargets)?
+        if let heat, !scene.items.isEmpty {
+            let extent = SIMD2(Float(activeSize.width), Float(activeSize.height))
+            if heatTargets?.fits(extent: extent, width: width, height: height) != true {
+                heatTargets = SkinGPUHeatTargets(device: renderer.device, extent: extent, width: width, height: height)
+            }
+            if let heatTargets {
+                air = (heat.pass(time: inputs.data.time(at: now), origin: SIMD2(Float(aperture.minX), Float(aperture.minY)),
+                                 extent: extent, surface: SIMD2(Float(width), Float(height)),
+                                 pyramidLevels: heatTargets.levels.count), heatTargets)
+            }
+        }
         guard let finished = renderer.draw(scene, frame: frame, lens: inputs.lens,
                                            targets: .init(surface: surface, scratch: scratch, bloom: bloom, fog: fogTextures),
-                                           bokeh: bokeh, completed: completed) else { return true }
+                                           bokeh: bokeh, heat: air, completed: completed) else { return true }
         // A lookup still loading draws the frame ungraded and keeps the surface awake until it lands.
         let lutResource = inputs.lut?.resource
         let lut = lutResource.flatMap { SkinColorLUTLibrary.shared.lut(for: $0) }
         lutPending = lut == nil && (lutResource.map { SkinColorLUTLibrary.shared.isLoading($0) } ?? false)
+        let presentViewport: CGRect? = fullBounds ? nil : CGRect(
+            x: aperture.minX / bounds.width,
+            y: aperture.minY / bounds.height,
+            width: aperture.width / bounds.width,
+            height: aperture.height / bounds.height
+        )
         presenter?.present(finished, to: metal, grain: frame.grain, time: frame.time, pointScale: frame.pointScale,
-                           lut: lut?.texture, lutAmount: Float(inputs.lut?.amount ?? 0))
+                           lut: lut?.texture, lutAmount: Float(inputs.lut?.amount ?? 0), viewport: presentViewport)
+        lastDrawnAperture = aperture
         SkinSceneRuntimeMetrics.shared.frame(inputs.metricsID, audioReaders: inputs.data.audioReaders.count)
         return true
     }
@@ -2051,14 +2516,14 @@ final class SkinGPULayerNSView: NSView {
     /// seconds before a hunt starts, so its first frame allocates nothing, and kept eight seconds
     /// after it ends, so hunts close together reuse them. Each hunt's GPU time is logged at its end.
     private func defocus(_ inputs: SkinGPULayerInputs, now: Double, renderer: SkinGPURenderer, width: Int,
-                         height: Int) -> (frame: SkinGPUBokehFrame, targets: SkinGPUBokehTargets)? {
+                         height: Int, activeWidth: CGFloat) -> (frame: SkinGPUBokehFrame, targets: SkinGPUBokehTargets)? {
         let lyricsTime = inputs.data.clock.lyricsTime(at: now)
         guard inputs.moves, inputs.active, let bokeh = model.bokeh(lyricsTime: lyricsTime),
               bokeh.approaching(lyricsTime: lyricsTime, lead: 2) else {
             if bokehTiming.isOpen { bokehTiming.finish(refresh: Double(window?.screen?.maximumFramesPerSecond ?? 60)) }
             if bokehTargets != nil, now > bokehKeepUntil || !inputs.active {
                 bokehTargets = nil
-                if inputs.lens == nil { scratch = [] }
+                if inputs.lens == nil, inputs.heat == nil { scratch = [] }
             }
             return nil
         }
@@ -2073,7 +2538,7 @@ final class SkinGPULayerNSView: NSView {
             bokehTiming.begin("\(inputs.metricsID)/\(inputs.node.id) surface=\(width)x\(height) "
                               + "source=\(bokehTargets.source.width)x\(bokehTargets.source.height)")
         }
-        let pixelsPerPoint = Double(width) / max(1, bounds.width)
+        let pixelsPerPoint = Double(width) / max(1.0, Double(activeWidth))
         return (SkinGPUBokehFrame(radius: bokeh.radius * level * pixelsPerPoint, breathing: bokeh.breathing * level, glow: bokeh.glow,
                                   threshold: bokeh.threshold, swirl: bokeh.swirl),
                 bokehTargets)
@@ -2085,12 +2550,11 @@ struct SkinGPULayerSurface: NSViewRepresentable {
 
     func makeNSView(context: Context) -> SkinGPULayerNSView {
         let view = SkinGPULayerNSView(frame: .zero)
-        view.model.inputs = inputs
+        view.update(inputs: inputs)
         return view
     }
 
     func updateNSView(_ view: SkinGPULayerNSView, context: Context) {
-        view.model.inputs = inputs
-        view.wake()
+        view.update(inputs: inputs)
     }
 }

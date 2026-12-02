@@ -4,6 +4,8 @@ struct SkinParameterDefinition: Identifiable, Codable {
     struct Choice: Identifiable, Codable, Hashable {
         let id: String
         let title: String
+        /// Optional note shown beneath the picker when this option is selected.
+        var detail: String? = nil
     }
 
     enum Control: Codable {

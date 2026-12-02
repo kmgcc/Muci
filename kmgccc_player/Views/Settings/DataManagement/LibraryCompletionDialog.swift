@@ -6,7 +6,6 @@
 //
 
 import AppKit
-import Observation
 import SwiftUI
 
 @MainActor
@@ -14,125 +13,37 @@ enum LibraryCompletionDialogPresenter {
     private static var activeController: LibraryCompletionDialogController?
 
     static func present(
-        libraryVM: LibraryViewModel,
-        cacheServices: LibraryCacheServices
+        service: LibraryCompletionService,
+        onBackgrounded: (() -> Void)? = nil
     ) {
-        if let activeController {
+        guard !service.isClosed else { return }
+        if let activeController, activeController.service === service {
+            if let onBackgrounded { activeController.onBackgrounded = onBackgrounded }
             activeController.bringToFront()
             return
         }
 
-        let controller = LibraryCompletionDialogController(
-            libraryVM: libraryVM,
-            cacheServices: cacheServices
-        )
+        activeController?.closeImmediately()
+        let controller = LibraryCompletionDialogController(service: service)
+        controller.onBackgrounded = onBackgrounded
         activeController = controller
-        controller.onClose = {
-            activeController = nil
+        controller.onClose = { [weak controller] in
+            if activeController === controller { activeController = nil }
         }
         controller.show()
     }
 }
 
 @MainActor
-@Observable
-private final class LibraryCompletionDialogViewModel {
-    enum Stage {
-        case selection
-        case running
-        case result
-    }
-
-    var stage: Stage = .selection
-    var options = LibraryCompletionOptions()
-    var progress: LibraryCompletionProgress = .idle
-    var result: LibraryCompletionResult?
-    var isRunning = false
-    var isStopping = false
-
-    @ObservationIgnored private let service: LibraryCompletionService
-    @ObservationIgnored private var task: Task<Void, Never>?
-
-    init(libraryVM: LibraryViewModel, cacheServices: LibraryCacheServices) {
-        service = LibraryCompletionService(
-            libraryVM: libraryVM,
-            qqMusicCoverService: cacheServices.qqMusicCoverService,
-            lyricsSearchCoordinator: cacheServices.lyricsSearchCoordinator,
-            amllDBService: cacheServices.amllDBService,
-            musicEnrichmentService: cacheServices.musicEnrichmentService
-        )
-    }
-
-    var canStart: Bool {
-        options.hasSelection && !isRunning
-    }
-
-    var selectedItemTitles: [String] {
-        options.selectedItemTitles
-    }
-
-    func start() {
-        guard canStart else { return }
-        isRunning = true
-        isStopping = false
-        result = nil
-        stage = .running
-        progress = LibraryCompletionProgress(
-            phase: .scanning,
-            processedCount: 0,
-            totalCount: 0,
-            currentTrackTitle: nil,
-            currentArtist: nil,
-            currentAlbum: nil,
-            currentTaskLabel: nil,
-            recentEvents: [],
-            detail: "正在准备扫描整个本地曲库"
-        )
-
-        let selectedOptions = options
-        task = Task { [weak self] in
-            guard let self else { return }
-            let result = await service.completeLibrary(options: selectedOptions) { [weak self] progress in
-                self?.progress = progress
-            }
-            guard !Task.isCancelled || result.cancelled else { return }
-            self.result = result
-            self.isRunning = false
-            self.stage = .result
-            self.task = nil
-        }
-    }
-
-    func cancel() {
-        guard isRunning, !isStopping else { return }
-        isStopping = true
-        progress = LibraryCompletionProgress(
-            phase: .cancelled,
-            processedCount: progress.processedCount,
-            totalCount: progress.totalCount,
-            currentTrackTitle: progress.currentTrackTitle,
-            currentArtist: progress.currentArtist,
-            currentAlbum: progress.currentAlbum,
-            currentTaskLabel: progress.currentTaskLabel,
-            recentEvents: progress.recentEvents,
-            detail: "正在停止，进行中的歌曲保存后结束"
-        )
-        // Not a task cancel: songs in flight finish and are saved.
-        service.requestStop()
-    }
-}
-
-@MainActor
 private final class LibraryCompletionDialogController: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
-    private let viewModel: LibraryCompletionDialogViewModel
+    private var dismissalID: UUID?
+    let service: LibraryCompletionService
+    var onBackgrounded: (() -> Void)?
     var onClose: (() -> Void)?
 
-    init(libraryVM: LibraryViewModel, cacheServices: LibraryCacheServices) {
-        viewModel = LibraryCompletionDialogViewModel(
-            libraryVM: libraryVM,
-            cacheServices: cacheServices
-        )
+    init(service: LibraryCompletionService) {
+        self.service = service
         super.init()
     }
 
@@ -158,15 +69,11 @@ private final class LibraryCompletionDialogController: NSObject, NSWindowDelegat
         panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
         panel.standardWindowButton(.zoomButton)?.isHidden = true
 
-
         let rootView = LibraryCompletionDialogView(
-            viewModel: viewModel,
-            onCancel: { [weak self] in
-                self?.dismiss()
-            },
-            onCloseResult: { [weak self] in
-                self?.dismiss()
-            }
+            service: service,
+            onClose: { [weak self] in self?.dismissForUser() },
+            onContinueInBackground: { [weak self] in self?.continueInBackground() },
+            onSessionClosed: { [weak self] in self?.closeImmediately() }
         )
         .environment(AppSettings.shared)
         .environmentObject(ThemeStore.shared)
@@ -187,29 +94,54 @@ private final class LibraryCompletionDialogController: NSObject, NSWindowDelegat
     }
 
     func bringToFront() {
-        panel?.makeKeyAndOrderFront(nil)
-        panel?.orderFrontRegardless()
+        guard let panel else { return }
+        if dismissalID != nil {
+            dismissalID = nil
+            AppDialogTokens.animatePanelOpacity(panel, to: 1)
+        }
+        panel.makeKeyAndOrderFront(nil)
+        panel.orderFrontRegardless()
     }
 
-    func dismiss() {
-        guard let panel, !viewModel.isRunning else { return }
+    private func continueInBackground() {
+        service.continueInBackground()
+        let onBackgrounded = onBackgrounded
+        self.onBackgrounded = nil
+        onBackgrounded?()
+        dismiss(discardingResult: false)
+    }
 
-        AppDialogTokens.animatePanelOpacity(panel, to: 0) { [weak self] in
-            guard let self else { return }
-            let onClose = self.onClose
-            self.onClose = nil
-            self.panel = nil
-            panel.close()
-            onClose?()
+    private func dismissForUser() {
+        if service.stage == .running {
+            continueInBackground()
+        } else {
+            dismiss(discardingResult: true)
         }
     }
 
+    private func dismiss(discardingResult: Bool) {
+        guard let panel, dismissalID == nil else { return }
+        let id = UUID()
+        dismissalID = id
+        AppDialogTokens.animatePanelOpacity(panel, to: 0) { [weak self] in
+            guard let self, self.dismissalID == id else { return }
+            if discardingResult { self.service.dismissResult() }
+            self.closeImmediately()
+        }
+    }
+
+    func closeImmediately() {
+        panel?.close()
+    }
+
     func windowShouldClose(_ sender: NSWindow) -> Bool {
-        !viewModel.isRunning
+        dismissForUser()
+        return false
     }
 
     func windowWillClose(_ notification: Notification) {
         panel = nil
+        dismissalID = nil
         let onClose = onClose
         self.onClose = nil
         onClose?()
@@ -227,9 +159,12 @@ private final class LibraryCompletionDialogController: NSObject, NSWindowDelegat
 }
 
 private struct LibraryCompletionDialogView: View {
-    @Bindable var viewModel: LibraryCompletionDialogViewModel
-    let onCancel: () -> Void
-    let onCloseResult: () -> Void
+    let service: LibraryCompletionService
+    let onClose: () -> Void
+    let onContinueInBackground: () -> Void
+    let onSessionClosed: () -> Void
+
+    @State private var options = LibraryCompletionOptions()
 
     @EnvironmentObject private var themeStore: ThemeStore
 
@@ -239,54 +174,57 @@ private struct LibraryCompletionDialogView: View {
             subtitle: headerSubtitle,
             systemImage: headerIconName,
             iconColor: headerIconColor,
-            floatsActions: viewModel.stage == .running || viewModel.stage == .result,
-            onClose: viewModel.stage == .running ? nil : (viewModel.stage == .result ? onCloseResult : onCancel)
+            floatsActions: service.stage == .running || service.stage == .result,
+            onClose: service.stage == .running ? nil : onClose
         ) {
             contentView
         } footer: {
             footerView
         }
+        .onChange(of: service.isClosed) { _, isClosed in
+            if isClosed { onSessionClosed() }
+        }
     }
 
     private var headerTitle: String {
-        switch viewModel.stage {
+        switch service.stage {
         case .selection:
             return "补全所有歌曲信息"
         case .running:
             return "正在补全本地曲库"
         case .result:
-            return viewModel.result?.cancelled == true ? "补全已取消" : "补全完成"
+            return service.result?.cancelled == true ? "补全已取消" : "补全完成"
         }
     }
 
     private var headerSubtitle: String {
-        switch viewModel.stage {
+        switch service.stage {
         case .selection:
             return "选择补全范围。"
         case .running:
-            return "处理中，可随时取消。"
+            return service.isStopping ? "正在保存已处理的内容" : service.progress.phase.title
         case .result:
-            return viewModel.result?.cancelled == true ? "已找到的内容均已保存。" : "本次补全结果。"
+            return service.result?.cancelled == true ? "已找到的内容均已保存。" : "本次补全结果。"
         }
     }
 
     private var headerIconName: String {
-        switch viewModel.stage {
+        switch service.stage {
         case .selection:
             return "wand.and.sparkles"
         case .running:
             return "arrow.triangle.2.circlepath"
         case .result:
-            return viewModel.result?.cancelled == true ? "stop.circle.fill" : "checkmark.circle.fill"
+            return service.result?.cancelled == true ? "stop.circle.fill" : "checkmark.circle.fill"
         }
     }
 
     private var headerIconColor: Color {
-        switch viewModel.stage {
+        switch service.stage {
         case .selection, .running:
             return themeStore.accentColor
         case .result:
-            guard let result = viewModel.result else { return themeStore.accentColor }
+            guard let result = service.result else { return themeStore.accentColor }
             if result.cancelled { return .orange }
             return result.failureCount == 0 ? .green : .orange
         }
@@ -294,7 +232,7 @@ private struct LibraryCompletionDialogView: View {
 
     @ViewBuilder
     private var contentView: some View {
-        switch viewModel.stage {
+        switch service.stage {
         case .selection:
             selectionContent
         case .running:
@@ -315,19 +253,19 @@ private struct LibraryCompletionDialogView: View {
                 SettingsTaskOptionToggle(
                     title: "补全歌曲信息",
                     detail: "补全歌曲资料、封面、专辑和艺人信息。",
-                    isOn: $viewModel.options.fillMetadata
+                    isOn: $options.fillMetadata
                 )
 
                 SettingsTaskOptionToggle(
                     title: "补全动态封面",
                     detail: "按专辑查找，同一专辑的歌曲共用一份。",
-                    isOn: $viewModel.options.fillMotionArtwork
+                    isOn: $options.fillMotionArtwork
                 )
 
                 SettingsTaskOptionToggle(
                     title: "补全歌词",
                     detail: "为没有歌词的歌曲查找并保存歌词。",
-                    isOn: $viewModel.options.fillLyrics
+                    isOn: $options.fillLyrics
                 )
             }
         }
@@ -335,24 +273,27 @@ private struct LibraryCompletionDialogView: View {
     }
 
     private var runningContent: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        let progress = service.progress
+        return VStack(alignment: .leading, spacing: 16) {
             SettingsTaskPanel(accentColor: themeStore.accentColor) {
                 VStack(alignment: .leading, spacing: 12) {
-                    HStack {
-                        Text("已处理 \(viewModel.progress.processedCount) / \(viewModel.progress.totalCount)")
-                            .font(.system(size: 14, weight: .medium))
-                        Spacer()
-                        Text("\(Int(viewModel.progress.fractionCompleted * 100))%")
-                            .font(.system(size: 13, weight: .medium))
-                            .monospacedDigit()
-                            .foregroundStyle(themeStore.appForegroundPalette.secondaryColor)
+                    if progress.totalCount > 0 {
+                        HStack {
+                            Text("已处理 \(progress.processedCount) / \(progress.totalCount)")
+                                .font(.system(size: 14, weight: .medium))
+                            Spacer()
+                            Text("\(Int(progress.fractionCompleted * 100))%")
+                                .font(.system(size: 13, weight: .medium))
+                                .monospacedDigit()
+                                .foregroundStyle(themeStore.appForegroundPalette.secondaryColor)
+                        }
                     }
 
-                    ProgressView(value: viewModel.progress.fractionCompleted)
+                    ProgressView(value: progress.totalCount > 0 ? progress.fractionCompleted : nil)
                         .progressViewStyle(.linear)
 
                     HStack(spacing: 8) {
-                        if let currentTaskLabel = viewModel.progress.currentTaskLabel,
+                        if let currentTaskLabel = service.progress.currentTaskLabel,
                            !currentTaskLabel.isEmpty {
                             Text(currentTaskLabel)
                                 .font(.system(size: 12, weight: .semibold))
@@ -365,7 +306,7 @@ private struct LibraryCompletionDialogView: View {
                         Spacer()
                     }
 
-                    if let currentTrackTitle = viewModel.progress.currentTrackTitle,
+                    if let currentTrackTitle = service.progress.currentTrackTitle,
                        !currentTrackTitle.isEmpty {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(currentTrackTitle)
@@ -384,14 +325,14 @@ private struct LibraryCompletionDialogView: View {
                 }
             }
 
-            if !viewModel.progress.recentEvents.isEmpty {
+            if !service.progress.recentEvents.isEmpty {
                 SettingsTaskPanel(accentColor: nil) {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("已找到内容")
                             .font(.system(size: 14, weight: .medium))
                             .foregroundStyle(themeStore.appForegroundPalette.primaryColor)
 
-                        ForEach(viewModel.progress.recentEvents) { event in
+                        ForEach(service.progress.recentEvents) { event in
                             HStack(alignment: .top, spacing: 10) {
                                 Image(systemName: "sparkle.magnifyingglass")
                                     .font(.system(size: 12, weight: .semibold))
@@ -420,10 +361,10 @@ private struct LibraryCompletionDialogView: View {
 
     private var resultContent: some View {
         VStack(alignment: .leading, spacing: 14) {
-            if let result = viewModel.result {
+            if let result = service.result {
                 SettingsTaskPanel(accentColor: result.failureCount == 0 ? .green : .orange) {
                     VStack(alignment: .leading, spacing: 10) {
-                        let options = viewModel.options
+                        let options = service.options
                         resultRow("已检查", value: "\(result.processedTrackCount) 首")
                         if options.fillMetadata {
                             resultRow("补全歌曲信息", value: "\(result.metadataItemsFilledCount) 项")
@@ -473,24 +414,30 @@ private struct LibraryCompletionDialogView: View {
 
     private var footerView: some View {
         Group {
-            switch viewModel.stage {
+            switch service.stage {
             case .selection:
-                SettingsTaskDialogButton("取消", kind: .secondary, action: onCancel)
+                SettingsTaskDialogButton("取消", kind: .secondary, action: onClose)
                 SettingsTaskDialogButton(
                     "开始补全",
                     kind: .primary,
-                    disabled: !viewModel.canStart,
-                    action: viewModel.start
-                )
+                    disabled: !options.hasSelection
+                ) {
+                    service.start(options: options)
+                }
             case .running:
                 SettingsTaskDialogButton(
-                    viewModel.isStopping ? "正在停止" : "停止",
+                    service.isStopping ? "正在停止" : "停止",
                     kind: .secondary,
-                    disabled: viewModel.isStopping,
-                    action: viewModel.cancel
+                    disabled: service.isStopping,
+                    action: service.requestStop
+                )
+                SettingsTaskDialogButton(
+                    "在后台继续",
+                    kind: .secondary,
+                    action: onContinueInBackground
                 )
             case .result:
-                SettingsTaskDialogButton("关闭", kind: .primary, action: onCloseResult)
+                SettingsTaskDialogButton("关闭", kind: .primary, action: onClose)
             }
         }
     }
@@ -510,8 +457,8 @@ private struct LibraryCompletionDialogView: View {
 
     private var currentTrackSubtitle: String {
         [
-            viewModel.progress.currentArtist,
-            viewModel.progress.currentAlbum
+            service.progress.currentArtist,
+            service.progress.currentAlbum
         ]
         .compactMap { value in
             let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)

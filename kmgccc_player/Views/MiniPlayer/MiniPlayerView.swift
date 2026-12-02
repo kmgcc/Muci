@@ -21,6 +21,7 @@ struct MiniPlayerView: View {
     @Environment(PlaybackCoordinator.self) private var playbackCoordinator
     @Environment(LibraryViewModel.self) private var libraryVM
     @Environment(LibraryCacheServices.self) private var cacheServices
+    @Environment(ImportEnrichmentService.self) private var importEnrichmentService: ImportEnrichmentService?
     @Environment(UIStateViewModel.self) private var uiState
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -46,6 +47,7 @@ struct MiniPlayerView: View {
     @State private var isShowingExternalMatchEditor = false
     @State private var isShowingMusicEnrichment = false
     @State private var showPlaybackModeRetapTip = false
+    @State private var showEditTrackInfoTip = false
 
     private var playbackModeExpandedWidth: CGFloat { 168 }
     private var playbackModeCollapsedWidth: CGFloat { 44 }
@@ -105,6 +107,18 @@ struct MiniPlayerView: View {
                 .layoutPriority(1)
                 .task(id: currentArtworkTaskKey(for: presentation)) {
                     await loadArtworkThumbnail(for: presentation)
+                }
+                .popover(isPresented: $showEditTrackInfoTip, attachmentAnchor: .rect(.bounds), arrowEdge: .top) {
+                    FeatureTipTextView(
+                        title: "完善歌曲信息",
+                        text: "这首歌的歌词或封面暂缺。在封面上点按右键，选择“编辑歌曲信息”，即可自行补充。"
+                    ) {
+                        FeatureTipStore.shared.markDismissed(.editTrackInfo)
+                        showEditTrackInfoTip = false
+                    }
+                }
+                .task(id: playbackModeRetapTipTaskID(for: presentation)) {
+                    await scheduleEditTrackInfoTipIfNeeded()
                 }
                 .sheet(isPresented: $isShowingExternalMatchEditor) {
                     ExternalPlaybackInfoEditorView(
@@ -203,6 +217,12 @@ struct MiniPlayerView: View {
             isVolumeAdjusting = false
             showPlaybackModeRetapTip = false
             AppPromptCoordinator.shared.finishTip(.playbackModeRetap)
+            showEditTrackInfoTip = false
+            AppPromptCoordinator.shared.finishTip(.editTrackInfo)
+        }
+        .onChange(of: showEditTrackInfoTip) { wasPresented, isPresented in
+            guard wasPresented, !isPresented else { return }
+            AppPromptCoordinator.shared.finishTip(.editTrackInfo)
         }
         .onChange(of: showPlaybackModeRetapTip) { wasPresented, isPresented in
             guard wasPresented, !isPresented else { return }
@@ -350,6 +370,38 @@ struct MiniPlayerView: View {
             showPlaybackModeRetapTip = false
         }
         AppPromptCoordinator.shared.finishTip(.playbackModeRetap)
+    }
+
+    /// The track playing here that automatic completion left without lyrics or artwork.
+    private var trackWithMissingInfo: Track? {
+        guard playbackModeRetapTipTaskID(for: playbackCoordinator.presentation) != "inactive",
+              let track = playbackCoordinator.presentation.localTrack,
+              !track.hasStoredLyrics || !track.hasArtwork else { return nil }
+        return track
+    }
+
+    @MainActor
+    private func scheduleEditTrackInfoTipIfNeeded() async {
+        let tip = FeatureTip.editTrackInfo
+        guard FeatureTipStore.shared.isEligible(tip), trackWithMissingInfo != nil else { return }
+        repeat {
+            do {
+                try await Task.sleep(for: tip.presentationDelay)
+            } catch {
+                return
+            }
+            guard let track = trackWithMissingInfo else { return }
+            let isPending = importEnrichmentService?.hasOutstandingWork(
+                for: track.id, includingLyrics: true, includingMetadata: true
+            ) == true
+            if !isPending { break }
+        } while !Task.isCancelled
+
+        AppPromptCoordinator.shared.requestTip(tip) { [self] in
+            guard trackWithMissingInfo != nil, trackToEdit == nil else { return false }
+            showEditTrackInfoTip = true
+            return true
+        }
     }
 
     private var progressBar: some View {

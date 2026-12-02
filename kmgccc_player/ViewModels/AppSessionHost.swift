@@ -71,12 +71,13 @@ final class AppSessionHost: ObservableObject {
         didSet { refreshSidebarTaskVisibility() }
     }
     private var didAutoPresentLibrarySetup = false
-    /// Set when this launch auto-created the factory-default library because
-    /// the machine had no library at all (true fresh install / full reset).
-    /// Drives the first-run setup wizard after the welcome overview.
-    private var shouldPresentFirstRunLibrarySetup = false
+    /// True while the machine has no library at all (fresh install / full
+    /// reset) and the setup wizard is to create the first one. Nothing exists
+    /// on disk yet; closing the wizard creates the factory-default library.
+    @Published private(set) var isAwaitingFirstRunLibrarySetup = false
     /// The one slot for prompts the App shows on its own initiative.
     let promptCoordinator = AppPromptCoordinator.shared
+    private(set) lazy var onboarding = OnboardingController(appSession: self)
     /// Feature discovery for this App process; created when launch setup
     /// records the install history, started once launch prompts are queued.
     private(set) var featureDiscovery: FeatureDiscoveryEngine?
@@ -247,6 +248,7 @@ final class AppSessionHost: ObservableObject {
         sessionController.didActivateSession = { [weak self] session in
             guard let self, let session = session as? LibrarySession else { return }
             await self.publishActiveSession(session)
+            self.concludeFirstRunLibrarySetup()
             // A live session is the final state the recovery marker was
             // waiting for; its library and the durable selection now agree.
             self.persistedLibraryRecoveryState = nil
@@ -420,6 +422,8 @@ final class AppSessionHost: ObservableObject {
         }
         let requiresDefaultReplacement = await registryStore.snapshot().pendingFactoryDefaultReplacement == true
         libraryLifecycleGate.release()
+        // The setup wizard reads the registry too; it owns the first creation.
+        guard !isAwaitingFirstRunLibrarySetup else { return }
         if didClose || requiresDefaultReplacement {
             if await ensureFactoryDefaultLibraryIfNeeded(allowUnreachableActiveLibrary: true) == nil,
                requiresDefaultReplacement {
@@ -528,6 +532,8 @@ final class AppSessionHost: ObservableObject {
                 mode: mode,
                 parentURL: parentURL,
                 displayName: displayName,
+                factoryDefaultRoot: isAwaitingFirstRunLibrarySetup
+                    && LibraryLocationStore.usesFactoryDefaultRoot(forFirstLibraryIn: parentURL),
                 initialImport: LibraryInitialImportPayload(selectedURLs: selectedMusicURLs),
                 allowAlternateDestinationWhenOccupied: allowAlternateDestinationWhenOccupied
             )
@@ -1527,12 +1533,16 @@ final class AppSessionHost: ObservableObject {
         case .noActive:
             if persistedLibraryRecoveryState != nil {
                 Log.info("[LibrarySession] no active library; persisted recovery state defers default creation", category: .library)
-            } else if let defaultContext = await ensureFactoryDefaultLibraryIfNeeded() {
+            } else if let defaultContext = await ensureFactoryDefaultLibraryIfNeeded(
+                defersFirstLibraryToSetup: true
+            ) {
                 // The default-library path is either opened or created by the
                 // lifecycle service. Both paths activate the session before
                 // returning, so the normal empty-library UI can render.
                 await restorePlaybackMemoryIfNeeded()
                 _ = defaultContext
+            } else if isAwaitingFirstRunLibrarySetup {
+                Log.info("[LibrarySession] no library yet; waiting for first-run setup", category: .library)
             } else {
                 Log.info("[LibrarySession] no active library; waiting for chooser", category: .library)
             }
@@ -1548,11 +1558,13 @@ final class AppSessionHost: ObservableObject {
             }
         }
 
-        // A normal launch must never publish a completed setup with a nil
-        // session. This bounded retry also covers a short-lived contention
-        // window when a previous instance is still releasing its writer lease.
+        // Apart from first-run setup, a normal launch must never publish a
+        // completed setup with a nil session. This bounded retry also covers a
+        // short-lived contention window when a previous instance is still
+        // releasing its writer lease.
         if lifecycleRecoverySucceeded,
            persistedLibraryRecoveryState == nil,
+           !isAwaitingFirstRunLibrarySetup,
            activeLibraryBinding.activeSession == nil {
             _ = await ensureFactoryDefaultLibraryWithRetries()
         }
@@ -1974,7 +1986,8 @@ final class AppSessionHost: ObservableObject {
     /// Reopens an existing library or creates the first or explicitly replaced
     /// default library. Offline registrations keep their reconnect path.
     private func ensureFactoryDefaultLibraryIfNeeded(
-        allowUnreachableActiveLibrary: Bool = false
+        allowUnreachableActiveLibrary: Bool = false,
+        defersFirstLibraryToSetup: Bool = false
     ) async -> LibraryContext? {
         guard !Task.isCancelled,
               let registryStore,
@@ -2038,7 +2051,8 @@ final class AppSessionHost: ObservableObject {
             )
             return nil
         }
-        if let existingRoot = LibraryLocationStore.existingFactoryDefaultRoot(in: defaultCandidates) {
+        let existingDefaultRoot = LibraryLocationStore.existingFactoryDefaultRoot(in: defaultCandidates)
+        if let existingRoot = existingDefaultRoot {
             if registry.pendingFactoryDefaultReplacement == true {
                 guard let manifest = try? MusicLibraryManifest.read(from: LibraryPaths(rootURL: existingRoot).manifestURL),
                       let descriptor = registry.library(id: manifest.libraryID),
@@ -2082,6 +2096,14 @@ final class AppSessionHost: ObservableObject {
         guard LibraryStartupFailurePolicy.permitsFactoryDefaultCreation(in: registry) else {
             return nil
         }
+        if defersFirstLibraryToSetup,
+           LibraryStartupFailurePolicy.defersCreationToSetup(
+               in: registry,
+               existingDefaultRoot: existingDefaultRoot
+           ) {
+            isAwaitingFirstRunLibrarySetup = true
+            return nil
+        }
         let parentURL = defaultRoot.deletingLastPathComponent()
         do {
             let result = try await libraryCreationService.create(
@@ -2095,7 +2117,6 @@ final class AppSessionHost: ObservableObject {
             switch result {
             case .created(let context, _):
                 await completeFactoryDefaultReplacementIfPossible(libraryID: context.id)
-                shouldPresentFirstRunLibrarySetup = true
                 return context
             case .existingLibrary(let context):
                 guard registry.pendingFactoryDefaultReplacement != true else { return nil }
@@ -2129,35 +2150,102 @@ final class AppSessionHost: ObservableObject {
         }
     }
 
-    /// First-launch onboarding: after a fresh install the factory-default
-    /// library is already open, so the setup wizard queues as a blocking
-    /// prompt right behind the welcome overview. The panel floats above the
-    /// main window and never blocks its loading or rendering.
+    /// When an established install has no library left, the setup wizard
+    /// queues as a blocking prompt. A fresh install gets its library from the
+    /// onboarding instead. The panel floats above the main window and never
+    /// blocks its loading or rendering.
     func autoPresentLibrarySetupIfNeeded() {
         guard hasCompletedInitialSetup, didScheduleDeferredLaunchPrompts,
-              shouldPresentFirstRunLibrarySetup, !didAutoPresentLibrarySetup else { return }
+              isAwaitingFirstRunLibrarySetup, !onboarding.ownsFirstLaunch,
+              !didAutoPresentLibrarySetup else { return }
         didAutoPresentLibrarySetup = true
         promptCoordinator.submit(AppPromptRequest(id: .firstRunLibrarySetup, tier: .blocking) { [weak self] in
-            guard let self, self.librarySetupFlow.presentation == .none else { return false }
-            self.presentFirstRunLibrarySetupPanel()
+            guard let self, self.isAwaitingFirstRunLibrarySetup,
+                  self.librarySetupFlow.presentation == .none else { return false }
+            Task { @MainActor in
+                // Let the main window finish its first render before floating
+                // the panel above it.
+                try? await Task.sleep(nanoseconds: 350_000_000)
+                self.presentFirstRunLibrarySetup { [weak self] in
+                    self?.promptCoordinator.finish(.firstRunLibrarySetup)
+                }
+            }
             return true
         })
     }
 
-    private func presentFirstRunLibrarySetupPanel() {
-        Task { @MainActor in
-            // Let the main window finish its first render before floating
-            // the panel above it.
-            try? await Task.sleep(nanoseconds: 350_000_000)
-            guard librarySetupFlow.presentation == .none else {
-                promptCoordinator.finish(.firstRunLibrarySetup)
-                return
-            }
-            librarySetupFlow.present(.setup(.referenced))
-            LibrarySetupPanelPresenter.present(appSession: self, onClose: { [weak self] in
-                self?.promptCoordinator.finish(.firstRunLibrarySetup)
-            })
+    /// Opens the first-run wizard with the default location filled in, or
+    /// brings the open one forward.
+    func presentFirstRunLibrarySetup(onClose: @escaping @MainActor () -> Void = {}) {
+        guard isAwaitingFirstRunLibrarySetup else {
+            onClose()
+            return
         }
+        if librarySetupFlow.presentation == .none {
+            librarySetupFlow.present(
+                .setup(.referenced),
+                storageParentURL: librarySetupFlow.defaultStorageParentURL
+            )
+        }
+        LibrarySetupPanelPresenter.present(appSession: self, onClose: onClose)
+    }
+
+    /// Closing the first-run wizard without a library falls back to the
+    /// factory-default one, so the App never stays without a library.
+    func librarySetupPanelDidClose() {
+        guard isAwaitingFirstRunLibrarySetup else { return }
+        Task { @MainActor in
+            // A creation or open started in the wizard continues after it
+            // closes; only its absence or failure calls for the fallback.
+            while libraryLifecycleGate.isHeld {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            guard isAwaitingFirstRunLibrarySetup,
+                  activeLibraryBinding.activeSession == nil,
+                  librarySetupFlow.presentation == .none else { return }
+            if await ensureFactoryDefaultLibraryWithRetries() != nil {
+                await restorePlaybackMemoryIfNeeded()
+            } else {
+                // Nothing could be created: hand over to the recovery surface.
+                isAwaitingFirstRunLibrarySetup = false
+            }
+        }
+    }
+
+    /// Returns once a library is open, creating the factory-default one when
+    /// the onboarding has not made its own.
+    func ensureLibraryForOnboarding(handsOverOnFailure: Bool = false) async -> Bool {
+        while libraryLifecycleGate.isHeld {
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        if activeLibraryBinding.activeSession != nil { return true }
+        guard isAwaitingFirstRunLibrarySetup else { return false }
+        if await ensureFactoryDefaultLibraryWithRetries() != nil {
+            await restorePlaybackMemoryIfNeeded()
+            return true
+        }
+        if handsOverOnFailure { isAwaitingFirstRunLibrarySetup = false }
+        return false
+    }
+
+    /// Imports into the open library in the background; takes over `selection`.
+    func importInBackgroundForOnboarding(_ selection: LibraryInitialImportSelection) {
+        guard let context = activeLibraryBinding.context else {
+            selection.release()
+            return
+        }
+        scheduleBackgroundInitialImport(context: context, selection: selection)
+    }
+
+    /// Any activated library ends first-run setup, wherever it came from.
+    private func concludeFirstRunLibrarySetup() {
+        guard isAwaitingFirstRunLibrarySetup else { return }
+        isAwaitingFirstRunLibrarySetup = false
+        promptCoordinator.withdraw(.firstRunLibrarySetup)
+        // The wizard closes itself when its own operation completes.
+        guard librarySetupFlow.operation != .working else { return }
+        librarySetupFlow.dismiss()
+        LibrarySetupPanelPresenter.close()
     }
 
     /// Queues every launch prompt, then ends the coordinator's launch hold so
@@ -2167,8 +2255,12 @@ final class AppSessionHost: ObservableObject {
         guard hasCompletedInitialSetup, hasPreparedLaunchDiagnostics,
               !didScheduleDeferredLaunchPrompts else { return }
         didScheduleDeferredLaunchPrompts = true
-        WhatsNewWindowManager.shared.requestPresentationIfNeeded(coordinator: promptCoordinator)
-        autoPresentLibrarySetupIfNeeded()
+        if onboarding.ownsFirstLaunch {
+            onboarding.requestFirstLaunch()
+        } else {
+            WhatsNewWindowManager.shared.requestPresentationIfNeeded(coordinator: promptCoordinator)
+            autoPresentLibrarySetupIfNeeded()
+        }
         promptCoordinator.endLaunchSequence()
         featureDiscovery?.start()
         Log.debug("[Lifecycle] launch prompts queued", category: .ui)
@@ -2263,6 +2355,9 @@ final class AppSessionHost: ObservableObject {
             for albumKey in outcome.updatedAlbumKeys {
                 libraryVM?.refreshAlbumOrderingMetadata(albumKey: albumKey)
             }
+        }
+        session.fileImportService.onInitialTracksSaved = { [weak libraryVM] in
+            await libraryVM?.syncVisibleStateFromRepositoryAfterImport()
         }
         libraryVM.confirmSharedOriginalDeletion = { [weak uiState] tracks in
             guard let uiState else { return nil }
@@ -2394,6 +2489,11 @@ final class AppSessionHost: ObservableObject {
         AppDelegate.applicationWillTerminateHandler = { [weak self] in
             UpdateCoordinator.shared.handleApplicationWillTerminate()
             self?.prepareForTermination(reason: "app-termination")
+        }
+        // A window shown without a library holds no library observers. Rebuild
+        // it the same way a library switch does.
+        if !AppKitMainSplitWindowController.isRebuildingAfterLibrarySwitch {
+            AppKitMainSplitWindowController.releaseActiveLibraryReferences()
         }
         AppKitMainSplitWindowController.rebuildAfterLibrarySwitchIfNeeded(appSession: self)
         startPlaybackMemoryAutosave()
