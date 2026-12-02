@@ -15,14 +15,15 @@ final class AudioProcessingGlobalsControllerTests: XCTestCase {
         controller.bindPlayback { _, revision, _ in appliedRevisions.append(revision) }
         XCTAssertEqual(appliedRevisions.count, 1)
 
-        var candidate = controller.configuration
-        candidate.fade.enabled = true
+        let initialConfiguration = controller.configuration
+        var candidate = initialConfiguration
+        candidate.fade.enabled.toggle()
         let startingRevision = controller.revisionString
         XCTAssertEqual(
             try controller.apply(candidate, expectedRevision: startingRevision, dryRun: true),
             startingRevision
         )
-        XCTAssertEqual(controller.configuration.fade.enabled, false)
+        XCTAssertEqual(controller.configuration, initialConfiguration)
         XCTAssertNil(defaults.data(forKey: storageKey))
         XCTAssertEqual(appliedRevisions.count, 1)
 
