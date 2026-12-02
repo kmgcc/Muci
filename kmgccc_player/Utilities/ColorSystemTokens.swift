@@ -257,6 +257,24 @@ nonisolated enum ColorSystemTokens {
         static let chromaShoulderSoftness: CGFloat = 0.010
     }
 
+    // MARK: - Foreground on accent
+    //
+    // Text and icons on an accent-filled control. A bright accent takes a deep
+    // tint of its own hue, dark enough to read as near-black; yellows turn
+    // toward orange on the way down, so they deepen to brown rather than olive.
+
+    enum OnAccent {
+        /// OKLCH lightness from which white text gives way to the deep tint.
+        static let brightAccentMinL: CGFloat = 0.70
+        static let deepL: CGFloat = 0.33
+        static let chromaScale: CGFloat = 0.62
+        static let chromaCap: CGFloat = 0.066
+        /// Yellow range (0...1 hue) and how far it turns toward orange.
+        static let yellowHueLo: CGFloat = 0.18
+        static let yellowHueHi: CGFloat = 0.33
+        static let yellowHueShift: CGFloat = 0.05
+    }
+
     // MARK: - OKLCH fallback accent
     //
     // OKLCH replacement for `FallbackAccent`. Applied to the user's configured

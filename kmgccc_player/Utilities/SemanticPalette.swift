@@ -1500,6 +1500,21 @@ nonisolated enum SemanticPaletteFactory {
         return OKColor.okLCHToNSColor(crushed, alpha: color.alphaComponent)
     }
 
+    /// Text and icons on a control filled with `accent`.
+    nonisolated static func accentForeground(on accent: NSColor) -> NSColor {
+        let T = ColorSystemTokens.OnAccent.self
+        guard let lch = OKColor.nsColorToOKLCH(accent), lch.l >= T.brightAccentMinL else { return .white }
+        let isYellow = (T.yellowHueLo...T.yellowHueHi).contains(lch.h)
+        return OKColor.okLCHToNSColor(
+            OKColor.OKLCH(
+                l: T.deepL,
+                c: Swift.min(lch.c * T.chromaScale, T.chromaCap),
+                h: isYellow ? lch.h - T.yellowHueShift : lch.h
+            ),
+            alpha: 1
+        )
+    }
+
     nonisolated private static func clampLightnessOKLCH(
         _ color: NSColor,
         lo: CGFloat,

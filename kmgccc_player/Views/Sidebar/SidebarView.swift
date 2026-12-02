@@ -2254,12 +2254,7 @@ private struct SidebarNoticeCapsuleButtonStyle: ButtonStyle {
 
     init(accentColor: Color, accentNSColor: NSColor) {
         self.fillColor = accentColor
-        let rgb = accentNSColor.usingColorSpace(.deviceRGB) ?? accentNSColor
-        let luminance =
-            0.2126 * rgb.redComponent
-            + 0.7152 * rgb.greenComponent
-            + 0.0722 * rgb.blueComponent
-        self.labelColor = luminance > 0.56 ? Color.black.opacity(0.82) : Color.white.opacity(0.95)
+        self.labelColor = Color(nsColor: SemanticPaletteFactory.accentForeground(on: accentNSColor))
     }
 
     func makeBody(configuration: Configuration) -> some View {
