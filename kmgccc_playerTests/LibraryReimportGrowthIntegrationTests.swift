@@ -9,6 +9,69 @@ import XCTest
 /// produce duplicate Track records or duplicate managed copies.
 @MainActor
 final class LibraryReimportGrowthIntegrationTests: XCTestCase {
+    func testLibraryCompletionRetainsBackgroundResultAndStopsWithSession() async throws {
+        let fixture = try makeFixture(initialFileCount: 1)
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        let host = try makeHost(registryURL: fixture.registryURL)
+        _ = try await host.createMusicLibrary(
+            mode: .managed,
+            parentURL: fixture.libraryParent,
+            displayName: "Background Completion",
+            initialImportSelection: nil
+        )
+        let session = try XCTUnwrap(host.activeLibraryBinding.activeSession)
+        let service = session.libraryCompletionService
+        let nothing = LibraryCompletionOptions(fillMetadata: false, fillLyrics: false, fillMotionArtwork: false)
+        let lyricsOnly = LibraryCompletionOptions(fillMetadata: false, fillLyrics: true, fillMotionArtwork: false)
+
+        service.start(options: nothing)
+        XCTAssertEqual(service.stage, .selection)
+
+        service.start(options: lyricsOnly)
+        XCTAssertEqual(service.stage, .running)
+        XCTAssertFalse(service.showsInSidebar)
+        service.start(options: LibraryCompletionOptions())
+        XCTAssertEqual(service.options, lyricsOnly)
+        service.continueInBackground()
+        XCTAssertTrue(service.showsInSidebar)
+        let completed = try await waitForCompletionResult(service)
+        XCTAssertFalse(completed.cancelled)
+        XCTAssertEqual(completed.processedTrackCount, 0)
+        XCTAssertTrue(service.showsInSidebar)
+
+        service.dismissResult()
+        XCTAssertEqual(service.stage, .selection)
+        XCTAssertFalse(service.showsInSidebar)
+        XCTAssertNil(service.result)
+
+        service.start(options: lyricsOnly)
+        service.requestStop()
+        service.continueInBackground()
+        let stopped = try await waitForCompletionResult(service)
+        XCTAssertTrue(stopped.cancelled)
+        XCTAssertTrue(service.showsInSidebar)
+        service.dismissResult()
+
+        service.start(options: lyricsOnly)
+        service.continueInBackground()
+        await session.quiesce()
+        XCTAssertTrue(service.isClosed)
+        XCTAssertFalse(service.showsInSidebar)
+        service.start(options: lyricsOnly)
+        XCTAssertEqual(service.stage, .selection)
+        XCTAssertNil(service.result)
+        await session.close()
+    }
+
+    private func waitForCompletionResult(_ service: LibraryCompletionService) async throws -> LibraryCompletionResult {
+        let deadline = ContinuousClock.now + .seconds(5)
+        while service.stage == .running, ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(service.stage, .result)
+        return try XCTUnwrap(service.result)
+    }
+
     func testMigrationImportMapsExpandedAndReusedInputsWithoutOnlineEnrichment() async throws {
         let fixture = try makeFixture(initialFileCount: 2)
         defer { try? FileManager.default.removeItem(at: fixture.root) }

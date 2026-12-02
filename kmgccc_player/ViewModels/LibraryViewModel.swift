@@ -40,6 +40,12 @@ enum TrackEditPersistenceMode {
     case metaLyricsAndArtwork
 }
 
+enum TrackEditOutcome {
+    case unchanged
+    case saved
+    case failed
+}
+
 /// App-owned metadata patch used by CLI/MCP. `fields` distinguishes an
 /// omitted value from an explicit clear while keeping this boundary free of
 /// wire-format types.
@@ -3916,6 +3922,23 @@ final class LibraryViewModel {
             )
         ) {
             await self.saveTrackEditsWithoutOwnership(track, mode: mode, reason: reason)
+        }
+    }
+
+    /// Recheck live state inside the mutation owner after an online lookup.
+    func applyLibraryCompletionEdit(
+        trackID: UUID,
+        mode: TrackEditPersistenceMode,
+        reason: String,
+        prepare: @escaping @MainActor (Track) -> Bool
+    ) async -> TrackEditOutcome {
+        guard !Task.isCancelled else { return .unchanged }
+        return await performOwnedLibraryMutation(rejectingWith: TrackEditOutcome.failed) {
+            guard !Task.isCancelled, let track = self.visibleTrack(id: trackID), prepare(track) else {
+                return .unchanged
+            }
+            let result = await self.saveTrackEditsWithoutOwnership(track, mode: mode, reason: reason)
+            return result.persistedTrackIDs.contains(trackID) ? .saved : .failed
         }
     }
 

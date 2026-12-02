@@ -645,6 +645,7 @@ struct SidebarView: View {
             }
         }
         .motionAnimation(.microInteraction, value: importEnrichmentService.hasOutstandingWork)
+        .motionAnimation(.microInteraction, value: libraryCompletionService?.showsInSidebar)
         .motionAnimation(.microInteraction, value: uiState.sidebarNotice?.id)
         .motionAnimation(.microInteraction, value: hasSidebarTaskProgress)
         .sheet(item: $failedEnrichmentEditRequest) { request in
@@ -843,6 +844,7 @@ struct SidebarView: View {
             || updateCoordinator.postUpdateNotice != nil
             || importEnrichmentService.hasOutstandingWork
             || importEnrichmentService.completionSummary != nil
+            || libraryCompletionService?.showsInSidebar == true
             || activeLibraryImportTask != nil
             || !uiState.libraryImportFailureReports.isEmpty
             || backgroundLoudnessSidebarProgress != nil
@@ -851,6 +853,10 @@ struct SidebarView: View {
 
     private var activeSessionForLoudness: LibrarySession? {
         appSession.activeLibraryBinding.activeSession
+    }
+
+    private var libraryCompletionService: LibraryCompletionService? {
+        appSession.activeLibraryBinding.activeSession?.libraryCompletionService
     }
 
     /// Library-wide loudness measurement running in idle time. A Job the
@@ -964,6 +970,11 @@ struct SidebarView: View {
                     onDismiss: { importEnrichmentService.dismissCompletionSummary() }
                 )
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+
+            if let libraryCompletionService, libraryCompletionService.showsInSidebar {
+                SidebarLibraryCompletionRow(service: libraryCompletionService)
+                    .transition(.opacity)
             }
         }
     }
@@ -2362,6 +2373,40 @@ private struct SidebarArtworkRenovationRow: View {
               source.isVisible, !source.isPaused, source.lastError == nil,
               scheduler.activity(of: .artworkRenovation).running > 0 else { return nil }
         return source
+    }
+}
+
+private struct SidebarLibraryCompletionRow: View {
+    let service: LibraryCompletionService
+
+    var body: some View {
+        Button {
+            LibraryCompletionDialogPresenter.present(service: service)
+        } label: {
+            SidebarTaskProgressView(progress: progress)
+        }
+        .buttonStyle(.plain)
+        .help("查看补全详情")
+    }
+
+    private var progress: SidebarTaskProgress {
+        if let result = service.result {
+            return SidebarTaskProgress(
+                title: result.cancelled ? "全库补全已停止" : "全库补全完成",
+                detail: "已检查 \(result.processedTrackCount) 首",
+                fractionCompleted: nil,
+                state: result.cancelled ? .reminder : (result.failureCount == 0 ? .completed : .failed)
+            )
+        }
+
+        let progress = service.progress
+        return SidebarTaskProgress(
+            title: service.isStopping ? "正在停止全库补全" : "正在补全本地曲库",
+            detail: progress.detail,
+            fractionCompleted: progress.totalCount > 0 ? progress.fractionCompleted : nil,
+            state: .running,
+            systemImage: "arrow.triangle.2.circlepath"
+        )
     }
 }
 
