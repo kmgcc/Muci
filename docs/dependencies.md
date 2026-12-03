@@ -12,8 +12,22 @@ flowchart LR
 
 ## 准备环境
 
+开发环境需要：
+
+- Xcode 26.2 或更新版本（Swift 6）
+- Node.js 22（含 Corepack）
+- ARM64 Python 3.12
+- CMake 3.15 或更新版本
+- Git、curl 和 Xcode Command Line Tools
+
 ```sh
 ./scripts/bootstrap.sh
+```
+
+如果已经用普通 `git clone` 下载仓库，先补齐 submodule：
+
+```sh
+git submodule update --init --recursive
 ```
 
 首次运行会下载依赖并构建 Apple Silicon 产物，之后根据源码、工具链和架构状态复用缓存。CI 与本地开发使用同一入口，贡献者不需要手工寻找或替换二进制文件。
@@ -27,6 +41,8 @@ flowchart LR
 ```
 
 组件名为 `amll`、`lddc`、`qqmusic-helper`、`mediaremote` 和 `sacad`。
+
+本机可选构建输入通过 `Config/LocalOverrides.xcconfig` 配置（可从同目录 `.example` 复制）。该文件缺失时工程照常构建，`verify.sh` 与 `build_app.sh` 会显式禁用本机构建扩展，确保结果可由 clean clone 复现。
 
 ## 组件概览
 
@@ -45,6 +61,13 @@ flowchart LR
 `scripts/build-audio-codecs.sh` 构建 FFmpeg 8.1.3、WavPack 5.8.1 与固定提交的 DSD Nexus `libsacd_lite`，产物位于 App 的 `Resources/AudioCodecs`。Swift 通过统一解码工厂读取 PCM，运行时从 bundle 加载这些库。
 
 脚本锁定源码版本、归档校验值、补丁和配置摘要。FFmpeg 使用 LGPL 配置，WavPack 使用 BSD-3-Clause，DSD Nexus 使用 LGPL-2.1-or-later。具体源码标识、修改说明与许可证见 `Dependencies/AudioCodecs/NOTICE.txt` 及随库打包的许可证文本。
+
+### 解码与兼容性说明
+
+- **统一入库验证**：导入、拖放和原位扫描使用统一的格式列表，入库前由对应解码器读取 PCM 验证。
+- **整轨与镜像**：外置 CUE、FLAC 内嵌 CUE 与 SACD ISO 按曲目入库，每首独立匹配歌曲资料与歌词，同一专辑共享封面；托管模式下只保留一份整轨音频或 ISO 文件。
+- **DSD 转换链路**：DSF、DFF（支持 DSD64/128/256 及 DFF 的 DST 压缩）与 SACD ISO 解码时转为 176.4 kHz Float32 PCM，接入现有音量、音效与频谱链路，技术信息中仍保留源采样率。
+- **WavPack 混合模式**：`.wvc` 校正文件应与 `.wv` 放在同一目录并保持同名，解码时自动配对以还原无损音频。
 
 ## AMLL
 
@@ -104,6 +127,16 @@ bootstrap 把下载、源码、中间工作目录、最终产品和日志分开�
 组件检查会验证固定版本、校验值、工具链状态、产品结构和 `arm64` 架构。App 运行时只从 `Bundle.main.resourceURL` 解析组件，不扫描仓库路径，不退回系统解释器，也不依赖环境变量寻找替代文件。
 
 这条边界保证干净 clone、CI 和日常开发使用相同产品布局，也让单个组件失败时能够沿表中的方式独立降级。
+
+## 常见问题与构建排查
+
+- **AMLL submodule 缺失或 commit 不一致**：运行 `git submodule sync --recursive`，再执行 `git submodule update --init --recursive`。
+- **找不到 node 或 corepack**：安装 Node.js 22，确认两个命令都在 `PATH` 中。
+- **Python 版本或架构不符**：安装 ARM64 Python 3.12，或用 `KMGCCC_ARM_PYTHON=/path/to/python3.12 ./scripts/bootstrap.sh` 指定解释器路径。
+- **找不到 CMake**：安装 CMake 3.15 或更新版本（MediaRemoteAdapter 构建需要）。
+- **Xcode 报外部组件产物缺失**：回到仓库根目录运行 `./scripts/bootstrap.sh`。
+- **产物被判定为 stale 或单组件构建失败**：使用 `./scripts/bootstrap.sh --force --component <name>` 重建对应组件，并在 `.build/logs/` 查看完整构建日志。
+- **Swift Package 解析失败**：确认网络可访问 GitHub 后在 Xcode 中重新解析依赖。
 
 ## 许可证
 

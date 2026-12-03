@@ -11,8 +11,9 @@
 | 文档 | 核心关注点 |
 | --- | --- |
 | [实现约束与坑（PITFALLS）](PITFALLS.md) | **修改代码前必读**。收录所有现行生效的架构铁律、组件踩坑与调试陷阱 |
+| [参与贡献与源码构建](../CONTRIBUTING.md) | 源码构建流程、开发环境要求、验证门禁、PR 规范与旧 Fork 同步说明 |
 | [架构概览](architecture.md) | 应用启动组合根、单向数据流、统一展示模型（`NowPlayingPresentation`）、双模式资料库 Session 与外部服务接入 |
-| [外部组件与构建依赖](dependencies.md) | 外部独立运行组件（AMLL 背景、LDDC、QQ Music Helper、MediaRemoteAdapter、SACAD）与 Swift Package 依赖管理 |
+| [外部组件与构建依赖](dependencies.md) | 外部运行组件、音频解码与兼容性说明、Swift Package 依赖及构建失败排查 |
 
 ### 2. 歌词与视听系统
 
@@ -34,7 +35,7 @@
 
 | 文档 | 核心关注点 |
 | --- | --- |
-| [产品文案与界面规范](product-ui-guidelines.md) | 极简书面语风格、自然长句、禁用装饰点号、胶囊按钮、设置行规范与视觉层级 |
+| [产品文案与界面规范](product-ui-guidelines.md) | 原生界面、README 与产品介绍文案规范，极简书面语风格、胶囊按钮、设置行与视觉层级 |
 | [弹窗标准](popup-standards.md) | `PopupKit` 共享视觉标准、长内容边缘淡出与悬浮动作区、交互式玻璃点击命中顺序与单一退出入口规则 |
 | [原生皮肤开发](skin-authoring-native.md) | Beta 阶段的原生场景 v2：版本与能力、数据绑定、脚本、效果、包管理与样例 |
 | [皮肤包 JSON Schema v2](skin-package-v2.schema.json) | 皮肤清单与场景节点的编辑器补全及结构定义 |

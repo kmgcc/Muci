@@ -1,133 +1,118 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="pages/assets/icon-dark.png" />
-    <img src="pages/assets/icon.png" width="192" alt="Muci Icon" />
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/icon-dark.png" />
+    <img src="docs/assets/readme/icon-light.png" width="160" alt="Muci Icon" />
   </picture>
 </p>
 
 <h1 align="center">Muci</h1>
 
 <p align="center">
-  面向 macOS 26 的本地音乐播放器。<br>
-  原生开发，注重美学与沉浸式体验。
+  一款面向 macOS 26 的开源原生音乐播放器，专注于本地音乐与富有艺术感的播放体验。
 </p>
 
-> [!WARNING]
-> Muci 是个人项目，可能存在缺陷、未完成特性或行为变动。不建议在重要环境中作为唯一播放器使用。欢迎通过官网或 Issue 反馈问题。
+<p align="center">
+  <a href="https://github.com/kmgcc/Muci/releases/latest">下载最新版本</a>
+  &nbsp;&nbsp;|&nbsp;&nbsp;
+  <a href="https://player.kmgccc.cn">官方网站</a>
+  &nbsp;&nbsp;|&nbsp;&nbsp;
+  <a href="docs/README.md">技术文档</a>
+</p>
 
-[Muci 官网](https://player.kmgccc.cn)
+<p align="center">
+  <img src="docs/assets/readme/main-light.webp" width="48.8%" alt="Muci 浅色模式主界面" />
+  &nbsp;
+  <img src="docs/assets/readme/main-dark.webp" width="48.8%" alt="Muci 深色模式主界面" />
+</p>
 
-作为喜欢音乐，绘画多年的枸，我想为音乐播放器添加一份随性与独特的美感。感谢你的使用和喜欢！
+如果在使用过程中遇到问题，或有什么好的想法，欢迎通过 [GitHub Issues](https://github.com/kmgcc/Muci/issues) 或官网与我交流。
+
+> 我喜欢音乐，也喜欢绘画，希望能为日常听歌增添一点随性而独特的美感。感谢你的使用与喜欢！
+>
+> —— 枸
+
+## 皮肤与视觉
+
+你可以根据自己的喜好选择不同的播放界面。Muci 提供画框、光碟、磁带、全景、字潮、Apple 风格和 AM 等皮肤，既有对经典音乐播放设备的还原，也有以歌词和动态画面为主的设计。
+
+界面可以随专辑封面自动调整配色，也可以使用预设的颜色。每款皮肤的歌词字体、字号与字重均可独立调整。
+
+<p align="center">
+  <img src="docs/assets/readme/skin-zichao-1.webp" width="48.8%" alt="字潮全屏皮肤：双语动态歌词与电影画幅" />
+  &nbsp;
+  <img src="docs/assets/readme/skin-zichao-2.webp" width="48.8%" alt="字潮全屏皮肤：中文动态歌词与光晕效果" />
+  <br>
+  <img src="docs/assets/readme/skin-panorama-light.webp" width="48.8%" alt="全景全屏皮肤：封面渐进模糊与逐字歌词" />
+  &nbsp;
+  <img src="docs/assets/readme/skin-disc.webp" width="48.8%" alt="光碟全屏皮肤：旋转光碟与实时频谱" />
+  <br>
+  <img src="docs/assets/readme/skin-frame.webp" width="48.8%" alt="画框全屏皮肤：专辑封面、频谱与歌词" />
+  &nbsp;
+  <img src="docs/assets/readme/skin-cassette.webp" width="48.8%" alt="磁带皮肤：磁带卡座与插画背景" />
+</p>
 
 ## 主要功能
 
-- **现代本地曲库**：支持多资料库独立管理与原位目录引用，无需移动或复制音频文件即可直接映射既有文件夹，并提供专辑、艺人与文件夹层级平行的双轴浏览体验。
-- **原生 Swift 歌词**：采用纯原生 Core Text 排版与 Core Animation 动效管线，紧随音频硬件时钟起伏实现细腻的逐字呼吸与弹簧滚动，能耗与发热显著降低，并完美支持 ProMotion 120Hz 高刷新率。
-- **外部播放协同**：无缝读取 Apple Music 及系统全局媒体的正在播放状态，自动关联高精度歌词与高清封面。
-- **多元视听皮肤**：内置多款精心调校的 Now Playing 与全屏皮肤，支持随乐曲脉动的多形态实时音频频谱与波形可视化。
-- **动态色彩系统**：从专辑封面中提炼具有视觉张力的 OKLCH 语义色，自适应生成舒适通透的视窗质感与高可读性歌词配色。
-- **纯粹本地优先**：全部元数据解析、全文搜索索引与偏好统计皆在 Mac 本地无声运行，无需注册账号，零网络依赖，尊重听者的隐私与数据掌控。
+### 歌词与视觉效果
+
+- **动态歌词**：支持逐字同步、平滑滚动、翻译、罗马音和注音。你可以在主窗口、全屏或悬浮窗口中查看歌词，点击歌词即可跳转到歌曲中的对应位置。支持自动查找歌词，也可以导入 LRC、YRC、QRC、TTML 等格式的歌词文件。
+- **字潮**：一款以动态歌词为主要表现形式的皮肤，结合了文字排版、光影与粒子效果。开启电影模式后，可以体验不同的电影画幅、刻意保留的低帧率顿挫感，以及自然的运动模糊，让原本流畅的歌词动画呈现出类似电影片段的观感。你也可以使用热浪滤镜，模拟热空气造成的画面扭曲。
+- **音频可视化**：在本地播放时，可以通过实时频谱、波形和 LED 电平表观察音乐的变化。HDR 电平表可在支持 XDR 的屏幕上呈现更明亮的灯光效果。
+- **动态封面**：可以为歌曲或专辑查找 Apple Music 的动态封面，也可以使用自己喜欢的视频作为封面。支持将 MP4、M4V 和 MOV 视频直接导入资料库播放。
+- **自定义皮肤（Beta）**：如果你喜欢设计，也可以自己创作播放皮肤，自由安排界面布局、动画、滤镜和交互方式，并在制作过程中实时预览。详见[皮肤制作指南](docs/skin-authoring-native.md)。
+
+### 本地音乐资料库
+
+- **音乐收藏**：支持建立多个独立资料库。你可以直接使用已有的音乐文件夹，保留原有的文件位置，也可以将音乐交由 Muci 统一管理。支持按专辑、艺人、文件夹或歌单浏览。
+- **歌曲资料补全**：可以自动或手动查找歌词、高清封面、艺人与专辑介绍，并按发行时的曲序整理专辑。整套资料库的信息可以在后台补全，手动修改过的内容会得到保留。
+- **搜索与歌单**：可以通过歌名、艺人、专辑或歌词内容搜索音乐。支持拖动歌曲调整顺序，也可以将歌单与本地文件夹关联，让歌单随文件夹内容更新。
+- **随机播放**：除了普通随机播放，还可以选择偏好随机播放，根据平时的收听习惯调整选曲，让喜欢的音乐更容易再次听到。
+
+资料库和搜索均在本地运行。查找歌词、封面及歌曲资料等功能需要联网。你可以选择自动扫描音乐文件夹，也可以手动刷新资料库。
+
+### 音频播放与音效
+
+- **播放体验**：支持无缝播放、播放与暂停时的淡入淡出，以及保留歌曲原有动态的音量均衡。支持蓝牙设备延迟适配，并可在兼容设备上使用 macOS 的空间音频与头部跟踪功能。
+- **音效**：内置参数均衡器、低音增强、混响、立体声扩展、交叉馈送、电子管模拟、动态压缩等音效，也支持自行编写音效脚本。你可以自由调整音效的顺序，为不同的耳机和扬声器分别保存设置。
+
+### 外部播放
+
+使用 Apple Music 或其他受支持的播放器听歌时，也可以在 Muci 中查看封面和动态歌词，使用全屏皮肤欣赏音乐，并进行播放控制。Muci 可以自动查找对应的歌词与封面，你也可以为不同的播放来源单独调整歌词的时间偏移。
+
+### AI 与自动化
+
+Muci 提供 MCP、CLI 和 Agent Skill。接入 AI Agent 后，你可以直接用自然语言让它帮你整理音乐资料库、批量补充歌曲信息和封面、创建歌单、调整音效或控制播放。
+
+如果你习惯使用命令行，也可以通过 CLI 完成这些操作。详见 [MCP 接入指南](docs/automation-mcp.md)和 [CLI 使用文档](docs/automation-cli-reference.md)。
 
 ## 音频格式
 
-| 类型 | 格式 |
+| 类型 | 支持格式 |
 | --- | --- |
-| 无损与 PCM | FLAC、ALAC、WAV、AIFF、CAF、APE、WavPack、TTA、RF64、Wave64、WMA Lossless |
+| 无损与 PCM | FLAC、ALAC、WAV、AIFF、CAF、APE、WavPack（含 `.wvc` 混合校正）、TTA、RF64、Wave64、WMA Lossless |
 | 有损 | MP3、AAC、Ogg Vorbis、Opus、无 DRM 的 WMA |
-| DSD | DSF、DFF，支持 DSD64/128/256 和 DFF 的 DST 压缩 |
-| 整轨与镜像 | 外置 CUE、FLAC 内嵌 CUE、SACD ISO |
+| DSD | DSF、DFF（支持 DSD64 / 128 / 256 及 DFF 的 DST 压缩） |
+| 整轨、镜像与视频 | 外置 CUE、FLAC 内嵌 CUE、SACD ISO、MP4 / M4V / MOV（视频导入） |
+| 加密转换 | NCM（导入时解密转换） |
 
-CUE 和 SACD 按曲目入库，每首独立匹配歌曲资料与歌词，同一专辑共享封面。托管模式保留一份整轨音频或 ISO。DSD 转为 176.4 kHz Float32 PCM，接入现有音量、音效与频谱链路，技术信息保留源采样率。
+CUE 整轨和 SACD ISO 支持按曲目导入，可以分别播放、匹配歌曲资料和歌词。DSD 播放时转换为 176.4 kHz PCM。WavPack 混合模式支持同名 `.wvc` 校正文件。
 
-WavPack 混合模式的 `.wvc` 校正文件应与 `.wv` 放在同一目录并保持同名。导入、拖放和原位扫描使用统一的格式列表，入库前由对应解码器读取 PCM 验证。
+更多格式及兼容性说明见[音频解码文档](docs/dependencies.md#音频解码库)。
 
-## 安装与更新
+## 系统要求与安装
 
-打开下载的 DMG，将 `Muci.app` 拖入「应用程序」。已安装旧版的用户可通过播放器内的更新功能升级，原有资料库仍从原位置打开。
+**macOS 26.0 或更新版本，搭载 Apple 芯片的 Mac（暂不支持 Intel Mac）。**
 
-- [下载安装包](https://github.com/kmgcc/Muci/releases/latest)
-- [接入 MCP、CLI 或 Agent Skill](docs/automation-mcp.md)
+前往 [GitHub Releases](https://github.com/kmgcc/Muci/releases/latest) 下载最新的 DMG 安装包，打开后将 Muci 拖入「应用程序」即可。已经安装 Muci 的用户可以在应用内直接更新，并继续使用原有的资料库。
 
-## 系统要求
+## 文档与参与贡献
 
-- macOS 26.0 或更新版本
-- Apple Silicon Mac
+- [文档总览](docs/README.md)
+- [源码构建与参与贡献](CONTRIBUTING.md)
+- [自定义皮肤制作](docs/skin-authoring-native.md)
+- [MCP 接入指南](docs/automation-mcp.md)
 
-## 从源码构建
-
-```sh
-git clone --recurse-submodules https://github.com/kmgcc/Muci.git
-cd Muci
-./scripts/bootstrap.sh
-./scripts/verify.sh
-open kmgccc_player.xcodeproj
-```
-
-如果已经用普通 `git clone` 下载，先补齐 submodule：
-
-```sh
-git submodule update --init --recursive
-```
-
-`bootstrap.sh` 会下载并构建 AMLL、LDDC Fetch Core、QQ Music Helper、MediaRemoteAdapter 和 SACAD 五个外部运行组件。首次运行需要下载依赖并编译多个 ARM64 产物，耗时较长；之后会比对源码和工具链状态，未变化的组件直接复用缓存。
-
-`verify.sh` 在提交改动前运行，依次执行 bootstrap、ARM64 Debug 构建、LRC 回归测试、单元测试和 App bundle 检查。
-
-构建并运行 Debug App：
-
-```sh
-./scripts/build_and_run.sh
-```
-
-验证 Release 构建及 App bundle 完整性：
-
-```sh
-./scripts/build_app.sh Release
-```
-
-本机可选构建输入通过 `Config/LocalOverrides.xcconfig` 配置；可从同目录的 `.example` 复制。该文件缺失时工程照常构建，`verify.sh` 与 `build_app.sh` 会显式禁用本机构建扩展，确保结果可由 clean clone 复现。
-
-开发环境需要：
-
-- Xcode 26.2 或更新版本（Swift 6）
-- Node.js 22（含 Corepack）
-- ARM64 Python 3.12
-- CMake 3.15 或更新版本
-- Git、curl 和 Xcode Command Line Tools
-
-外部组件的详细说明见 `docs/dependencies.md`。
-
-## 技术文档
-
-我们在 [`docs/README.md`](docs/README.md) 中系统梳理了应用的架构理念、核心算法与工程实现，文档面向开源贡献者与对实现细节感兴趣的开发者：
-
-- [应用架构](docs/architecture.md)：应用组合根、资料库 Session 隔离、本地与外部播放主链路及统一展示模型；
-- [原生 Swift 歌词系统](docs/native-lyrics.md)：Core Text 字体排版度量、Core Animation 遮罩动效、弹簧物理滚动与硬件时钟同步；
-- [现代本地音乐资料库体系](docs/library-system.md)：原位引用与托管双模式、多资料库隔离、标签与目录双轴浏览哲学；
-- [色彩系统](docs/color-system.md)：基于 OKLCH 与 Display P3 的封面取色、语义映射与局部可读性算法；
-- [曲库搜索](docs/search.md) 与 [偏好随机播放](docs/smart-shuffle.md)：基于 SQLite FTS5 的本地检索以及结合听觉行为的探索衰减模型；
-- [实现约束与坑](docs/PITFALLS.md)：关键业务逻辑中生效的硬性约束与避坑备忘录。
-
-## 常见问题
-
-- **AMLL submodule 缺失或 commit 不一致**：运行 `git submodule sync --recursive`，再 `git submodule update --init --recursive`。
-- **找不到 node 或 corepack**：安装 Node.js 22，确认两个命令都在 PATH 中。
-- **Python 版本或架构不符**：安装 ARM64 Python 3.12，或用 `KMGCCC_ARM_PYTHON=/path/to/python3.12 ./scripts/bootstrap.sh` 指定。
-- **找不到 CMake**：安装 CMake 3.15 或更新版本（MediaRemoteAdapter 需要）。
-- **Xcode 报外部组件产物缺失**：回到仓库根目录运行 `./scripts/bootstrap.sh`。
-- **产物被判定为 stale**：用 `./scripts/bootstrap.sh --force --component <name>` 重建对应组件。失败时查看 `.build/logs/`。
-- **Swift Package 解析失败**：确认网络可访问 GitHub 后重试。
-
-## 参与贡献
-
-缺陷和功能建议可提交到 [GitHub Issues](https://github.com/kmgcc/Muci/issues)。请先搜索已有 Issue，附上 macOS 版本、Mac 架构、复现步骤和预期结果。安全问题不要发公开 Issue，请按 `SECURITY.md` 的私密渠道报告。
-
-贡献代码前请阅读 `CONTRIBUTING.md`。
-
-> [!NOTE]
-> 本仓库于 2026-12-02 对 Git 历史进行了清理与瘦身（修正提交归属并移除早期历史构建产物）。在此之前克隆或 Fork 仓库的开发者，在提交新 PR 前请先同步到最新 `main`：
-> - 无未合并改动时，在 GitHub Fork 页面选择 **Sync fork → Discard commits**，或在本地执行 `git fetch origin && git reset --hard origin/main`。
-> - 已有本地开发分支时，请基于最新 `main` 新建分支，再通过 `git cherry-pick` 迁移自己的提交。
+欢迎通过 [GitHub Issues](https://github.com/kmgcc/Muci/issues) 提出建议或反馈问题，也欢迎参与项目开发。安全问题请通过 [SECURITY.md](SECURITY.md) 中的渠道报告。
 
 ## 致谢
 

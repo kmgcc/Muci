@@ -14,7 +14,23 @@ git switch -c your-branch-name
 
 不要把与改动无关的本地文件、格式化结果或历史实验带入 PR。
 
+> [!NOTE]
+> 本仓库于 2026-12-02 对 Git 历史进行了清理与瘦身（修正提交归属并移除早期历史构建产物）。在此之前克隆或 Fork 仓库的开发者，在提交新 PR 前请先同步到最新 `main`：
+> - 无未合并改动时，在 GitHub Fork 页面选择 **Sync fork → Discard commits**，或在本地执行 `git fetch origin && git reset --hard origin/main`。
+> - 已有本地开发分支时，请基于最新 `main` 新建分支，再通过 `git cherry-pick` 迁移自己的提交。
+
 ## 搭建开发环境
+
+### 环境要求
+
+- macOS 26.0 或更新版本（Apple Silicon Mac）
+- Xcode 26.2 或更新版本（Swift 6）
+- Node.js 22（含 Corepack）
+- ARM64 Python 3.12
+- CMake 3.15 或更新版本
+- Git、curl 和 Xcode Command Line Tools
+
+### 克隆与首次构建
 
 ```sh
 git clone --recurse-submodules https://github.com/kmgcc/Muci.git
@@ -23,6 +39,18 @@ cd Muci
 ./scripts/verify.sh
 open kmgccc_player.xcodeproj
 ```
+
+如果已经用普通 `git clone` 下载，先补齐 submodule：
+
+```sh
+git submodule update --init --recursive
+```
+
+`bootstrap.sh` 会下载并构建 AMLL、LDDC Fetch Core、QQ Music Helper、MediaRemoteAdapter 和 SACAD 五个外部运行组件。首次运行需要下载依赖并编译多个 ARM64 产物，耗时较长；之后会比对源码和工具链状态，未变化的组件直接复用缓存。
+
+本机可选构建输入通过 `Config/LocalOverrides.xcconfig` 配置，可从同目录的 `.example` 复制。该文件缺失时工程照常构建，`verify.sh` 与 `build_app.sh` 会显式禁用本机构建扩展，确保结果可由 clean clone 复现。
+
+外部组件说明、构建失败排查与常见问题见 [外部组件与构建依赖](docs/dependencies.md)。
 
 ## 选择 Issue
 
