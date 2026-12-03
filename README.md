@@ -8,7 +8,7 @@
 <h1 align="center">Muci</h1>
 
 <p align="center">
-  一款面向 macOS 26 的开源原生音乐播放器，专注于本地音乐与富有艺术感的播放体验。
+  一款面向 macOS 的开源原生音乐播放器，专注于本地音乐与富有艺术感的播放体验。
 </p>
 
 <p align="center">
@@ -150,3 +150,5 @@ CUE 整轨和 SACD ISO 支持按曲目导入，可以分别播放、匹配歌曲
 ## 许可证
 
 代码基于 GNU Affero General Public License v3.0 (AGPL-3.0) 发布。第三方组件遵循各自的开源许可证，详见应用内 About 页面及 `Licenses` 目录。
+
+支持 macOS 26 及以上 Apple Silicon Mac。
