@@ -16,17 +16,20 @@ struct DSPRangeSliderRow: View {
     let step: Double
     var unit: String = "dB"
     var fractionDigits: Int = 1
+    var freeRange: ClosedRange<Double>? = nil
     var defaultValue: Double? = nil
     var defaultMarkerColor: Color = .secondary
     /// Supplementary note shown from an info mark beside the title.
     var info: String? = nil
     var onCommit: (() -> Void)? = nil
 
+    @Environment(\.fullscreenSettingsPresentationStyle) private var presentationStyle
+
     static let sliderWidth: CGFloat = 168
     static let valueWidth: CGFloat = 58
 
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: presentationStyle.scaled(12)) {
             Text(title)
                 .settingsRowLabelStyle()
                 .lineLimit(1)
@@ -36,7 +39,7 @@ struct DSPRangeSliderRow: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             slider
-                .frame(width: Self.sliderWidth)
+                .frame(width: presentationStyle.scaled(Self.sliderWidth))
                 .accessibilityLabel(title)
 
             ScrubbableNumberField(
@@ -46,9 +49,10 @@ struct DSPRangeSliderRow: View {
                 unit: unit,
                 fractionDigits: fractionDigits,
                 alignment: .trailing,
+                freeRange: freeRange,
                 onCommit: onCommit
             )
-            .frame(width: Self.valueWidth, alignment: .trailing)
+            .frame(width: presentationStyle.scaled(Self.valueWidth + (freeRange == nil ? 0 : 8)), alignment: .trailing)
             .accessibilityLabel(title)
         }
     }

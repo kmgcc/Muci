@@ -73,7 +73,18 @@ final class AppleMusicPlaybackAdapter {
     }
 
     private enum ControlAction: Sendable {
-        case playPause
+        var isPlayStateIntent: Bool {
+            switch self {
+            case .play, .pause: return true
+            default: return false
+            }
+        }
+
+        var isSeekIntent: Bool {
+            if case .seek = self { return true }
+            return false
+        }
+
         case play
         case pause
         case next
@@ -84,7 +95,6 @@ final class AppleMusicPlaybackAdapter {
 
         var diagnosticCode: String {
             switch self {
-            case .playPause: return "play_pause"
             case .play: return "play"
             case .pause: return "pause"
             case .next: return "next"
@@ -120,10 +130,21 @@ final class AppleMusicPlaybackAdapter {
             }
         }
 
-        var identity: String?
-        var source: Source
-        var data: Data?
-        var displayTrackID: UUID?
+        let identity: String?
+        let source: Source
+        let data: Data?
+        let displayTrackID: UUID?
+        /// Hashed once here: every poll rebuilds the presentation from this value,
+        /// and hashing the full cover each time showed up in idle profiles.
+        let checksum: UInt64
+
+        init(identity: String?, source: Source, data: Data?, displayTrackID: UUID?) {
+            self.identity = identity
+            self.source = source
+            self.data = data
+            self.displayTrackID = displayTrackID
+            self.checksum = ArtworkAssetStore.checksum(for: data)
+        }
 
         static let none = ResolvedArtwork(
             identity: nil,
@@ -131,10 +152,6 @@ final class AppleMusicPlaybackAdapter {
             data: nil,
             displayTrackID: nil
         )
-
-        var checksum: UInt64 {
-            ArtworkAssetStore.checksum(for: data)
-        }
 
         func presentationIdentity(checksum: UInt64?) -> String? {
             guard let identity, let data, !data.isEmpty, let checksum else { return nil }
@@ -158,6 +175,9 @@ final class AppleMusicPlaybackAdapter {
     private let lyricsSearchCoordinator: LyricsSearchCoordinator
     private let amllDBService: AMLLDBService
     private let pollQueue = DispatchQueue(label: "kmgccc_player.applemusic.poll", qos: .utility)
+    /// Music.app answers Apple Events one at a time and may take seconds, so
+    /// every command waits here, never on the main thread.
+    private let controlQueue = DispatchQueue(label: "kmgccc_player.applemusic.control", qos: .userInitiated)
     private let temporaryUnavailableThreshold = 2
     private let disconnectedFailureThreshold = 8
     private let processMissingDisconnectThreshold = 3
@@ -169,6 +189,9 @@ final class AppleMusicPlaybackAdapter {
     private var volumeWriteTask: Task<Void, Never>?
     private var modeWriteTask: Task<Void, Never>?
     private var isTransportControlInFlight = false
+    /// Transport intents waiting for the command in flight. A newer play or
+    /// pause replaces an older one; a newer seek replaces an older seek.
+    private var queuedTransport: [ControlAction] = []
     private var lyricsTask: Task<Void, Never>?
     private var artworkTask: Task<Void, Never>?
     private var resolutionTask: Task<Void, Never>?
@@ -189,6 +212,12 @@ final class AppleMusicPlaybackAdapter {
     private var pendingPlaybackModeStartedAt: Date?
     private var pendingVolume: Double?
     private var pendingVolumeStartedAt: Date?
+    /// Shown at once when the user plays, pauses or seeks; cleared when Music
+    /// reports the same state or after a few seconds.
+    private var pendingIsPlaying: Bool?
+    private var pendingIsPlayingStartedAt: Date?
+    private var pendingSeekPosition: Double?
+    private var pendingSeekStartedAt: Date?
     private var lastControlFailureLogAt: Date = .distantPast
     private var connectionState: ExternalPlaybackConnectionState = .disconnected
     private var consecutiveFailureCount = 0
@@ -256,6 +285,8 @@ final class AppleMusicPlaybackAdapter {
         modeWriteTask?.cancel()
         modeWriteTask = nil
         isTransportControlInFlight = false
+        queuedTransport.removeAll()
+        clearPendingTransport()
     }
 
     func refresh() {
@@ -298,27 +329,36 @@ final class AppleMusicPlaybackAdapter {
     }
 
     func playPause() {
-        runControl(.playPause)
+        let isPlaying = pendingIsPlaying ?? (latestInfo?.state == .playing)
+        isPlaying ? pause() : play()
     }
 
     func play() {
-        runControl(.play)
+        setPendingIsPlaying(true)
+        enqueueTransport(.play)
     }
 
     func pause() {
-        runControl(.pause)
+        setPendingIsPlaying(false)
+        enqueueTransport(.pause)
     }
 
     func next() {
-        runControl(.next)
+        clearPendingTransport()
+        enqueueTransport(.next)
     }
 
     func previous() {
-        runControl(.previous)
+        clearPendingTransport()
+        enqueueTransport(.previous)
     }
 
     func seek(to seconds: Double) {
-        runControl(.seek(seconds))
+        guard seconds.isFinite else { return }
+        pendingSeekPosition = max(0, seconds)
+        pendingSeekStartedAt = Date()
+        updatePresentationFromLatestInfo()
+        enqueueTransport(.seek(seconds))
     }
 
     func setVolume(_ volume: Double) {
@@ -329,10 +369,11 @@ final class AppleMusicPlaybackAdapter {
 
         volumeWriteTask?.cancel()
         let bridge = self.bridge
+        let queue = controlQueue
         volumeWriteTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 120_000_000)
             guard !Task.isCancelled else { return }
-            let success = await Self.performControl(.volume(clamped), bridge: bridge)
+            let success = await Self.performControl(.volume(clamped), bridge: bridge, on: queue)
             await MainActor.run {
                 guard let self else { return }
                 if !success {
@@ -362,8 +403,9 @@ final class AppleMusicPlaybackAdapter {
 
         modeWriteTask?.cancel()
         let bridge = self.bridge
+        let queue = controlQueue
         modeWriteTask = Task { [weak self] in
-            let success = await Self.performControl(.playbackMode(mode), bridge: bridge)
+            let success = await Self.performControl(.playbackMode(mode), bridge: bridge, on: queue)
             await MainActor.run {
                 guard let self else { return }
                 if !success {
@@ -704,8 +746,8 @@ final class AppleMusicPlaybackAdapter {
         empty.externalConnectionState = connectionState
         empty.emptyTitleKey = titleKey
         empty.volume = visibleVolume(actual: Double(info.volume) / 100)
-        empty.isPlaying = info.state == .playing
-        empty.currentTime = info.position
+        empty.isPlaying = visibleIsPlaying(actual: info.state == .playing)
+        empty.currentTime = visiblePosition(actual: info.position)
         empty.isControlEnabled = true
         empty.appleMusicPlaybackMode = visiblePlaybackMode(actual: AppleMusicPlaybackMode(
             shuffleEnabled: info.shuffleEnabled,
@@ -783,8 +825,8 @@ final class AppleMusicPlaybackAdapter {
             artworkDisplayTrackID: displayedArtworkForPresentation.displayTrackID,
             isArtworkLoading: isArtworkLoading,
             duration: info.duration,
-            currentTime: info.position,
-            isPlaying: info.state == .playing,
+            currentTime: visiblePosition(actual: info.position),
+            isPlaying: visibleIsPlaying(actual: info.state == .playing),
             volume: volume,
             lyricsText: finalLyricsText,
             lyricsIdentity: finalLyricsIdentity,
@@ -841,6 +883,21 @@ final class AppleMusicPlaybackAdapter {
             }
         }
 
+        if let pendingIsPlaying {
+            if pendingIsPlaying == (info.state == .playing) || isExpired(pendingIsPlayingStartedAt, seconds: 4) {
+                self.pendingIsPlaying = nil
+                pendingIsPlayingStartedAt = nil
+            }
+        }
+
+        if pendingSeekPosition != nil {
+            let expected = visiblePosition(actual: info.position)
+            if abs(info.position - expected) < 1.5 || isExpired(pendingSeekStartedAt, seconds: 4) {
+                pendingSeekPosition = nil
+                pendingSeekStartedAt = nil
+            }
+        }
+
         if let pendingVolume {
             let actualVolume = Double(info.volume) / 100
             if abs(pendingVolume - actualVolume) < 0.015 || isExpired(pendingVolumeStartedAt, seconds: 5) {
@@ -856,6 +913,30 @@ final class AppleMusicPlaybackAdapter {
 
     private func visibleVolume(actual: Double) -> Double {
         pendingVolume ?? actual
+    }
+
+    private func visibleIsPlaying(actual: Bool) -> Bool {
+        pendingIsPlaying ?? actual
+    }
+
+    /// The seek target, advanced by the time since the seek while playing.
+    private func visiblePosition(actual: Double) -> Double {
+        guard let pendingSeekPosition, let pendingSeekStartedAt else { return actual }
+        let isPlaying = visibleIsPlaying(actual: latestInfo?.state == .playing)
+        return pendingSeekPosition + (isPlaying ? Date().timeIntervalSince(pendingSeekStartedAt) : 0)
+    }
+
+    private func setPendingIsPlaying(_ isPlaying: Bool) {
+        pendingIsPlaying = isPlaying
+        pendingIsPlayingStartedAt = Date()
+        updatePresentationFromLatestInfo()
+    }
+
+    private func clearPendingTransport() {
+        pendingIsPlaying = nil
+        pendingIsPlayingStartedAt = nil
+        pendingSeekPosition = nil
+        pendingSeekStartedAt = nil
     }
 
     private func isExpired(_ date: Date?, seconds: TimeInterval) -> Bool {
@@ -1249,37 +1330,73 @@ final class AppleMusicPlaybackAdapter {
 
     // MARK: - Controls
 
-    private func runControl(_ action: ControlAction, requiresTransportGate: Bool = true) {
-        if requiresTransportGate {
-            guard !isTransportControlInFlight else { return }
-            isTransportControlInFlight = true
+    /// Transport commands run one at a time. Intents that arrive meanwhile
+    /// wait, and only the newest play/pause and the newest seek are kept.
+    private func enqueueTransport(_ action: ControlAction) {
+        if isTransportControlInFlight {
+            switch action {
+            case .play, .pause:
+                queuedTransport.removeAll { $0.isPlayStateIntent }
+            case .seek:
+                queuedTransport.removeAll { $0.isSeekIntent }
+            default:
+                break
+            }
+            queuedTransport.append(action)
+            return
         }
+        runTransport(action)
+    }
 
+    private func runTransport(_ action: ControlAction) {
+        isTransportControlInFlight = true
+        // Launching Music goes through NSWorkspace on the main thread; the
+        // wait for it to come up happens on the control queue.
+        if case .play = action, !self.bridge.isMusicAppRunning() {
+            _ = self.bridge.launchMusicApp()
+        }
         let bridge = self.bridge
+        let queue = controlQueue
         controlTask = Task { [weak self] in
-            let success = await Self.performControl(action, bridge: bridge)
-            await MainActor.run {
-                guard let self else { return }
-                if requiresTransportGate {
-                    self.isTransportControlInFlight = false
+            let success = await Self.performControl(action, bridge: bridge, on: queue)
+            guard let self, !Task.isCancelled else { return }
+            self.isTransportControlInFlight = false
+            if !success {
+                self.logControlFailureIfNeeded(action)
+                if action.isPlayStateIntent || action.isSeekIntent {
+                    self.clearPendingTransport()
+                    self.updatePresentationFromLatestInfo()
                 }
-                if !success {
-                    self.logControlFailureIfNeeded(action)
-                }
+            }
+            if !self.queuedTransport.isEmpty {
+                self.runTransport(self.queuedTransport.removeFirst())
+            } else {
                 self.schedulePoll()
             }
         }
     }
 
+    /// Hands the blocking Apple Event work to `queue`. Only the hand-off runs
+    /// on the caller's actor.
     private nonisolated static func performControl(
         _ action: ControlAction,
-        bridge: AppleMusicBridge
+        bridge: AppleMusicBridge,
+        on queue: DispatchQueue
     ) async -> Bool {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume(returning: performControlBlocking(action, bridge: bridge))
+            }
+        }
+    }
+
+    private nonisolated static func performControlBlocking(
+        _ action: ControlAction,
+        bridge: AppleMusicBridge
+    ) -> Bool {
         switch action {
-        case .playPause:
-            return await performPlayPauseStateMachine(bridge: bridge)
         case .play:
-            return await performDefaultPlayStateMachine(bridge: bridge)
+            return performPlayBlocking(bridge: bridge)
         case .pause:
             return bridge.pause()
         case .next:
@@ -1298,55 +1415,14 @@ final class AppleMusicPlaybackAdapter {
         }
     }
 
-    private nonisolated static func performPlayPauseStateMachine(bridge: AppleMusicBridge) async -> Bool {
-        guard bridge.isMusicAppRunning() else {
-            return await performDefaultPlayStateMachine(bridge: bridge)
+    /// `play` on a playing Music is harmless, so no state read comes first.
+    private nonisolated static func performPlayBlocking(bridge: AppleMusicBridge) -> Bool {
+        let deadline = Date().addingTimeInterval(6)
+        while !bridge.isMusicAppRunning() {
+            guard Date() < deadline else { return false }
+            Thread.sleep(forTimeInterval: 0.2)
         }
-
-        let info = bridge.fetchFullInfo()
-        switch info.state {
-        case .playing:
-            return bridge.pause()
-        case .paused:
-            return bridge.play()
-        case .stopped, .unknown:
-            return await performDefaultPlayStateMachine(bridge: bridge)
-        }
-    }
-
-    private nonisolated static func performDefaultPlayStateMachine(bridge: AppleMusicBridge) async -> Bool {
-        if !bridge.isMusicAppRunning() {
-            let launched = await MainActor.run {
-                bridge.launchMusicApp()
-            }
-            guard launched else { return false }
-            guard await waitForMusicAppRunning(bridge: bridge, timeout: 6.0) else {
-                return false
-            }
-        }
-
-        let info = bridge.fetchFullInfo()
-        switch info.state {
-        case .playing:
-            return true
-        case .paused, .stopped, .unknown:
-            return bridge.play()
-        }
-    }
-
-    private nonisolated static func waitForMusicAppRunning(
-        bridge: AppleMusicBridge,
-        timeout: TimeInterval
-    ) async -> Bool {
-        let deadline = Date().addingTimeInterval(timeout)
-        while Date() < deadline {
-            guard !Task.isCancelled else { return false }
-            if bridge.isMusicAppRunning() {
-                return true
-            }
-            try? await Task.sleep(nanoseconds: 200_000_000)
-        }
-        return bridge.isMusicAppRunning()
+        return bridge.play()
     }
 
     private func logControlFailureIfNeeded(_ action: ControlAction) {

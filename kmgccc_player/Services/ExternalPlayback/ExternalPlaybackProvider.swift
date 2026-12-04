@@ -5,6 +5,7 @@
 //  Lightweight command/presentation surface for non-local playback sources.
 //
 
+import AppKit
 import Foundation
 
 struct ExternalPlaybackCapabilities: Equatable, Sendable {
@@ -36,6 +37,7 @@ protocol ExternalPlaybackProvider: AnyObject {
     var source: PlaybackSource { get }
     var presentation: NowPlayingPresentation { get }
     var capabilities: ExternalPlaybackCapabilities { get }
+    var audioCaptureTarget: ExternalAudioTarget? { get }
 
     func start()
     func stop()
@@ -56,6 +58,7 @@ protocol ExternalPlaybackProvider: AnyObject {
 
 extension ExternalPlaybackProvider {
     var capabilities: ExternalPlaybackCapabilities { .unavailable }
+    var audioCaptureTarget: ExternalAudioTarget? { nil }
     func tickPresentation() {}
     func setVolume(_ volume: Double) {}
     func updateLyricsOffsetOnly() {}
@@ -64,4 +67,15 @@ extension ExternalPlaybackProvider {
 extension AppleMusicPlaybackAdapter: ExternalPlaybackProvider {
     var source: PlaybackSource { .appleMusic }
     var capabilities: ExternalPlaybackCapabilities { .appleMusic }
+    var audioCaptureTarget: ExternalAudioTarget? {
+        let running = NSRunningApplication.runningApplications(
+            withBundleIdentifier: "com.apple.Music"
+        ).first(where: { !$0.isTerminated })
+        return ExternalAudioTarget(
+            source: .appleMusic,
+            bundleIdentifier: "com.apple.Music",
+            pid: running?.processIdentifier,
+            displayName: "Apple Music"
+        )
+    }
 }

@@ -9,6 +9,8 @@
 		<string>kmgccc</string>
 		<string>kmgccc_player</string>
 	</array>
+	<key>NSAudioCaptureUsageDescription</key>
+	<string>用于实时读取外部播放器的音频信号，驱动频谱与可视化动效。音频仅在内存中进行实时分析。</string>
 	<key>KMGProductionUpdatePublicEDKey</key>
 	<string>$(PRODUCTION_UPDATE_PUBLIC_ED_KEY)</string>
 	<key>KMGTestUpdateFallbackFeedURL</key>

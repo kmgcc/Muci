@@ -143,7 +143,7 @@ final class AMLLDBService: ObservableObject {
         duration: Double? = nil,
         limit: Int = 20,
         allowFuzzy: Bool = false
-    ) -> [AMLLDBSearchResult] {
+    ) async -> [AMLLDBSearchResult] {
         Self.logger.debug("[AMLLDB] Search called - title: '\(title)', artist: '\(artist ?? "nil")', album: '\(album ?? "nil")'")
 
         // Ensure we have entries
@@ -166,8 +166,11 @@ final class AMLLDBService: ObservableObject {
             durationMs: durationMs
         )
 
-        // Perform search
-        let candidates = AMLLDBSearcher.search(entries: entries, params: params, allowFuzzy: allowFuzzy)
+        // Scoring walks the whole index; it runs off the main actor so playback,
+        // lyrics and window layout keep their frames while a search is in flight.
+        let candidates = await Task.detached(priority: .userInitiated) {
+            AMLLDBSearcher.search(entries: entries, params: params, allowFuzzy: allowFuzzy)
+        }.value
 
         Self.logger.debug("[AMLLDB] Search returned \(candidates.count) results")
 

@@ -9,6 +9,8 @@
 
 import Accelerate
 import Foundation
+import os
+import Synchronization
 
 /// Raw FFT data provided to consumers.
 nonisolated public struct AudioAnalysisData: Sendable {
@@ -29,13 +31,41 @@ nonisolated public struct AudioAnalysisData: Sendable {
     public let fastRMS: Float
     public let fastPeak: Float
     public let fastWindow: Int
+    /// Monotonic Mach timestamps for Debug end-to-end latency instrumentation.
+    let timingStamp: AudioFrameTimingStamp
+
+    init(
+        pcmSamples: [Float],
+        hostTime: Double,
+        magnitudes: [Float],
+        sampleRate: Float,
+        fftSize: Int,
+        rms: Float,
+        peak: Float,
+        fastRMS: Float,
+        fastPeak: Float,
+        fastWindow: Int,
+        timingStamp: AudioFrameTimingStamp = .zero
+    ) {
+        self.pcmSamples = pcmSamples
+        self.hostTime = hostTime
+        self.magnitudes = magnitudes
+        self.sampleRate = sampleRate
+        self.fftSize = fftSize
+        self.rms = rms
+        self.peak = peak
+        self.fastRMS = fastRMS
+        self.fastPeak = fastPeak
+        self.fastWindow = fastWindow
+        self.timingStamp = timingStamp
+    }
 }
 
 nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
 
     private let processingQueue = DispatchQueue(
         label: "AudioAnalysisHub.processing",
-        qos: .utility
+        qos: .userInitiated
     )
     private let processingQueueKey = DispatchSpecificKey<Void>()
 
@@ -84,8 +114,10 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
     /// it. This delivers the newest `fftSize` samples on every renderer buffer,
     /// straight from the ring buffer, without touching the FFT cadence above.
     private nonisolated(unsafe) var sampleTap: (@Sendable ([Float], Float) -> Void)?
+    private nonisolated(unsafe) var timedSampleTap: (@Sendable ([Float], Float, AudioFrameTimingStamp) -> Void)?
     private let sampleTapLock = NSLock()
     private nonisolated(unsafe) var sampleTapBuffer: [Float] = []
+    private nonisolated(unsafe) var lastSampleTapUptime: TimeInterval = 0
     private nonisolated(unsafe) var skippedProcessReads: UInt64 = 0
     private nonisolated(unsafe) var processedFrames: UInt64 = 0
     private nonisolated(unsafe) var lastDiagnosticsDumpUptime: TimeInterval = 0
@@ -94,7 +126,23 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
     private nonisolated(unsafe) var consecutiveSkippedDiagnosticWindows: Int = 0
     private nonisolated(unsafe) var consecutiveNoProcessedFrameWindows: Int = 0
 
-    // Serializes renderer feed enablement with PCM enqueueing and timer state.
+    // Latest published analysis snapshot for direct pull by Metal / GPU skins
+    // without waiting for an extra MainActor Task hop.
+    private let latestDataLock = OSAllocatedUnfairLock<AudioAnalysisData?>(initialState: nil)
+
+    // Event-driven coalescing so fresh PCM triggers analysis immediately (capped
+    // around 60Hz) instead of waiting up to 33ms for the 30Hz fallback timer.
+    private let eventProcessScheduled = Atomic<Bool>(false)
+    private let analysisGeneration = Atomic<UInt64>(0)
+    private nonisolated(unsafe) var lastEventProcessUptime: TimeInterval = 0
+    private nonisolated(unsafe) var latestCallbackHostTimeMach: UInt64 = 0
+    private nonisolated(unsafe) var latestInputSampleHostTimeMach: UInt64 = 0
+    private nonisolated(unsafe) var latestCallbackFrameCount: Int = 0
+    private nonisolated(unsafe) var latestOverrunDrops: UInt64 = 0
+    private nonisolated(unsafe) var latestStaleSkippedFrames: UInt64 = 0
+    private nonisolated(unsafe) var activeFeedLabel: String = "local"
+
+    // Serializes renderer/external feed enablement with PCM enqueueing and timer state.
     private let stateLock = NSLock()
 
     // Config
@@ -108,6 +156,10 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
     private nonisolated(unsafe) var pauseLingerGeneration: UInt64 = 0
     /// The active renderer timeline supplies PCM directly to this hub.
     private nonisolated(unsafe) var isRendererFeedEnabled = false
+    /// An active Core Audio Process Tap supplies real-time external PCM to this hub.
+    private nonisolated(unsafe) var isExternalTapFeedEnabled = false
+    private static let minEventDrivenAnalysisInterval: TimeInterval = 1.0 / 60.0
+    private static let minExternalSampleTapInterval: TimeInterval = 1.0 / 75.0
     private static let pauseLingerSeconds: TimeInterval = 0.45
     private static let sampleBusDiagnosticsInterval: TimeInterval = 2.0
     private static let sampleBusWarningThrottle: TimeInterval = 10.0
@@ -168,7 +220,22 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
     nonisolated func setSampleTap(_ tap: (@Sendable ([Float], Float) -> Void)?) {
         sampleTapLock.lock()
         sampleTap = tap
+        timedSampleTap = nil
         sampleTapLock.unlock()
+    }
+
+    /// Registers a timing-instrumented sample tap for low-latency spectrum analysis.
+    nonisolated func setTimedSampleTap(_ tap: (@Sendable ([Float], Float, AudioFrameTimingStamp) -> Void)?) {
+        sampleTapLock.lock()
+        timedSampleTap = tap
+        sampleTap = nil
+        sampleTapLock.unlock()
+    }
+
+    /// Returns the most recent analyzed frame without awaiting a MainActor hop.
+    /// Ideal for Metal / CADisplayLink renderers that already tick on display vsync.
+    nonisolated func latestAnalysisData() -> AudioAnalysisData? {
+        latestDataLock.withLock { $0 }
     }
 
     func addConsumer(_ callback: @escaping @Sendable (AudioAnalysisData) -> Void) -> UUID {
@@ -306,20 +373,131 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
                 writeIndex = destinationIndex
             }
         }
+        let callbackMach = AudioPipelineLatencyTracker.shared.nowMach()
+        latestCallbackHostTimeMach = callbackMach
+        latestInputSampleHostTimeMach = callbackMach
+        latestCallbackFrameCount = pcm.frames
+        latestOverrunDrops = 0
+        latestStaleSkippedFrames = 0
+        activeFeedLabel = "local"
         ringLock.unlock()
         stateLock.unlock()
 
-        deliverSampleTap()
+        let tapStamp = AudioFrameTimingStamp(
+            generation: 0,
+            inputSampleHostTimeMach: callbackMach,
+            callbackHostTimeMach: callbackMach,
+            analysisEnteredMach: 0,
+            analysisFinishedMach: 0
+        )
+        deliverSampleTap(stamp: tapStamp, throttleExternal: false)
+        scheduleEventDrivenProcessIfNeeded()
     }
 
-    /// Hands the newest `fftSize` samples to the renderer-clock tap. Cheap and
-    /// non-blocking: a contended lock just drops this buffer (the tap runs at
-    /// 60Hz, so the next one is 16ms away and the window overlaps anyway).
-    private func deliverSampleTap() {
+    /// Feeds mono Float32 PCM captured by `CoreAudioProcessTapEngine` directly
+    /// into the shared ring buffer without intermediate `CanonicalPCM` allocation.
+    nonisolated func enqueueExternalTapMonoPCM(
+        _ samples: UnsafePointer<Float>,
+        count: Int,
+        sampleRate incomingRate: Float,
+        callbackHostTimeMach: UInt64,
+        inputSampleHostTimeMach: UInt64,
+        overrunDrops: UInt64,
+        staleSkippedFrames: UInt64
+    ) {
+        guard count > 0, incomingRate > 0 else { return }
+
+        stateLock.lock()
+        guard isExternalTapFeedEnabled else {
+            stateLock.unlock()
+            return
+        }
+
+        consumerLock.lock()
+        let hasConsumers = !consumers.isEmpty
+        consumerLock.unlock()
+        sampleTapLock.lock()
+        let hasSampleTap = (sampleTap != nil || timedSampleTap != nil)
+        sampleTapLock.unlock()
+        guard hasConsumers || hasSampleTap else {
+            stateLock.unlock()
+            return
+        }
+
+        guard ringLock.try() else {
+            droppedRendererBuffers &+= 1
+            stateLock.unlock()
+            return
+        }
+
+        sampleRate = incomingRate
+        let capacity = ringBuffer.count
+        ringBuffer.withUnsafeMutableBufferPointer { destination in
+            guard let destinationBase = destination.baseAddress else { return }
+            if count > capacity {
+                let sourceOffset = count - capacity
+                let finalWriteIndex = (writeIndex + count) % capacity
+                let firstCount = min(capacity - finalWriteIndex, capacity)
+                destinationBase
+                    .advanced(by: finalWriteIndex)
+                    .update(from: samples.advanced(by: sourceOffset), count: firstCount)
+                if firstCount < capacity {
+                    destinationBase.update(
+                        from: samples.advanced(by: sourceOffset + firstCount),
+                        count: capacity - firstCount
+                    )
+                }
+                writeIndex = finalWriteIndex
+            } else {
+                let firstCount = min(count, capacity - writeIndex)
+                destinationBase
+                    .advanced(by: writeIndex)
+                    .update(from: samples, count: firstCount)
+                if firstCount < count {
+                    destinationBase.update(
+                        from: samples.advanced(by: firstCount),
+                        count: count - firstCount
+                    )
+                }
+                writeIndex = (writeIndex + count) % capacity
+            }
+        }
+        latestCallbackHostTimeMach = callbackHostTimeMach
+        latestInputSampleHostTimeMach = inputSampleHostTimeMach
+        latestCallbackFrameCount = count
+        latestOverrunDrops = overrunDrops
+        latestStaleSkippedFrames &+= staleSkippedFrames
+        activeFeedLabel = "external_tap"
+        ringLock.unlock()
+        stateLock.unlock()
+
+        let tapStamp = AudioFrameTimingStamp(
+            generation: 0,
+            inputSampleHostTimeMach: inputSampleHostTimeMach,
+            callbackHostTimeMach: callbackHostTimeMach,
+            analysisEnteredMach: 0,
+            analysisFinishedMach: 0
+        )
+        deliverSampleTap(stamp: tapStamp, throttleExternal: true)
+        scheduleEventDrivenProcessIfNeeded()
+    }
+
+    /// Hands the newest `fftSize` samples to the renderer-clock / external-tap sample tap.
+    /// Cheap and non-blocking: a contended lock just drops this buffer.
+    private func deliverSampleTap(stamp: AudioFrameTimingStamp, throttleExternal: Bool) {
         sampleTapLock.lock()
         let tap = sampleTap
+        let timedTap = timedSampleTap
+        if throttleExternal {
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - lastSampleTapUptime < Self.minExternalSampleTapInterval {
+                sampleTapLock.unlock()
+                return
+            }
+            lastSampleTapUptime = now
+        }
         sampleTapLock.unlock()
-        guard let tap else { return }
+        guard tap != nil || timedTap != nil else { return }
         guard ringLock.try() else { return }
 
         let capacity = ringBuffer.count
@@ -327,17 +505,50 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
             guard let base = out.baseAddress else { return }
             var readIndex = writeIndex - fftSize
             if readIndex < 0 { readIndex += capacity }
-            for i in 0..<fftSize {
-                base[i] = ringBuffer[readIndex]
-                readIndex += 1
-                if readIndex >= capacity { readIndex = 0 }
+            let firstChunk = min(fftSize, capacity - readIndex)
+            ringBuffer.withUnsafeBufferPointer { ring in
+                guard let ringBase = ring.baseAddress else { return }
+                base.update(from: ringBase.advanced(by: readIndex), count: firstChunk)
+                if firstChunk < fftSize {
+                    base.advanced(by: firstChunk).update(from: ringBase, count: fftSize - firstChunk)
+                }
             }
         }
         let rate = sampleRate
         ringLock.unlock()
 
         let samples = sampleTapBuffer
-        tap(samples, rate)
+        if let timedTap {
+            timedTap(samples, rate, stamp)
+        } else if let tap {
+            tap(samples, rate)
+        }
+    }
+
+    /// Coalesced event-driven analysis trigger so consumers (LED meter, Metal
+    /// skins) get fresh FFT/fastRMS results immediately upon PCM arrival instead
+    /// of waiting up to 33ms for the 30Hz fallback timer.
+    private func scheduleEventDrivenProcessIfNeeded() {
+        let now = ProcessInfo.processInfo.systemUptime
+        stateLock.lock()
+        let canRun = (isRendererFeedEnabled || isExternalTapFeedEnabled) && (isPlaying || pauseLingerActive)
+        let elapsed = now - lastEventProcessUptime
+        guard canRun, elapsed >= Self.minEventDrivenAnalysisInterval else {
+            stateLock.unlock()
+            return
+        }
+        lastEventProcessUptime = now
+        stateLock.unlock()
+
+        guard !eventProcessScheduled.exchange(true, ordering: .acquiringAndReleasing) else {
+            AudioPipelineLatencyTracker.shared.recordCoalescedFrame()
+            return
+        }
+        processingQueue.async { [weak self] in
+            guard let self else { return }
+            self.eventProcessScheduled.store(false, ordering: .releasing)
+            self.process()
+        }
     }
 
     private func resetBuffer() {
@@ -355,12 +566,14 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
     func enableRendererFeed() {
         stateLock.lock()
         isRendererFeedEnabled = false
+        isExternalTapFeedEnabled = false
         stateLock.unlock()
         syncOnProcessingQueue {
             resetBuffer()
         }
         stateLock.lock()
         isRendererFeedEnabled = true
+        activeFeedLabel = "local"
         stateLock.unlock()
         updateTimerState()
     }
@@ -373,6 +586,39 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
         syncOnProcessingQueue {
             resetBuffer()
         }
+        latestDataLock.withLock { $0 = nil }
+        updateTimerState()
+    }
+
+    /// Enables external Core Audio Process Tap PCM input and clears stale samples.
+    func enableExternalTapFeed() {
+        stateLock.lock()
+        isExternalTapFeedEnabled = false
+        isRendererFeedEnabled = false
+        stateLock.unlock()
+        syncOnProcessingQueue {
+            resetBuffer()
+        }
+        stateLock.lock()
+        isExternalTapFeedEnabled = true
+        activeFeedLabel = "external_tap"
+        lastEventProcessUptime = 0
+        stateLock.unlock()
+        sampleTapLock.lock()
+        lastSampleTapUptime = 0
+        sampleTapLock.unlock()
+        updateTimerState()
+    }
+
+    /// Disables external tap input and clears captured samples from memory.
+    func disableExternalTapFeed() {
+        stateLock.lock()
+        isExternalTapFeedEnabled = false
+        stateLock.unlock()
+        syncOnProcessingQueue {
+            resetBuffer()
+        }
+        latestDataLock.withLock { $0 = nil }
         updateTimerState()
     }
 
@@ -431,7 +677,7 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
     private func updateTimerState() {
         stateLock.lock()
         let hasConsumers = hasActiveSamplingDemandLocked()
-        let inputAvailable = isRendererFeedEnabled
+        let inputAvailable = isRendererFeedEnabled || isExternalTapFeedEnabled
         let shouldRun = inputAvailable && hasConsumers && (isPlaying || pauseLingerActive)
         if shouldRun {
             if timer == nil { startTimer() }
@@ -475,6 +721,7 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
             fftImag = [Float](repeating: 0, count: fftSize / 2)
             fftMagnitudes = [Float](repeating: 0, count: fftSize / 2)
             sampleRate = 44_100
+            latestDataLock.withLock { $0 = nil }
             stateLock.unlock()
         }
     }
@@ -488,6 +735,9 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
     }
 
     nonisolated private func process() {
+        let tracker = AudioPipelineLatencyTracker.shared
+        let analysisEnteredMach = tracker.nowMach()
+
         // 1. Read latest window from ring buffer
         guard ringLock.try() else {
             skippedProcessReads &+= 1
@@ -495,16 +745,27 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
             return
         }
         let capacity = ringBuffer.count
-        // Read backward from writeIndex
+        // Read backward from writeIndex using two bulk memcpys instead of scalar loop.
         var readIdx = writeIndex - fftSize
         if readIdx < 0 { readIdx += capacity }
-
-        for i in 0..<fftSize {
-            fftInput[i] = ringBuffer[readIdx]
-            readIdx += 1
-            if readIdx >= capacity { readIdx = 0 }
+        let firstChunk = min(fftSize, capacity - readIdx)
+        fftInput.withUnsafeMutableBufferPointer { dst in
+            ringBuffer.withUnsafeBufferPointer { src in
+                guard let dstBase = dst.baseAddress, let srcBase = src.baseAddress else { return }
+                dstBase.update(from: srcBase.advanced(by: readIdx), count: firstChunk)
+                if firstChunk < fftSize {
+                    dstBase.advanced(by: firstChunk).update(from: srcBase, count: fftSize - firstChunk)
+                }
+            }
         }
         let currentSampleRate = sampleRate
+        let cbHostMach = latestCallbackHostTimeMach
+        let inHostMach = latestInputSampleHostTimeMach
+        let cbFrames = latestCallbackFrameCount
+        let overruns = latestOverrunDrops
+        let staleSkipped = latestStaleSkippedFrames
+        latestStaleSkippedFrames = 0
+        let feedLabel = activeFeedLabel
         ringLock.unlock()  // Release lock ASAP
 
         let pcmSamples = fftInput
@@ -564,9 +825,28 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
             }
         }
 
-        // 5. Notify Consumers
+        let analysisFinishedMach = tracker.nowMach()
+        let generation = analysisGeneration.wrappingAdd(1, ordering: .relaxed).newValue
+        let stamp = AudioFrameTimingStamp(
+            generation: generation,
+            inputSampleHostTimeMach: inHostMach,
+            callbackHostTimeMach: cbHostMach,
+            analysisEnteredMach: analysisEnteredMach,
+            analysisFinishedMach: analysisFinishedMach
+        )
+        tracker.recordAnalysis(
+            sourceLabel: feedLabel,
+            sampleRate: Double(currentSampleRate),
+            callbackFrames: cbFrames,
+            stamp: stamp,
+            overrunDrops: overruns,
+            staleSkippedFrames: staleSkipped
+        )
+
+        // 5. Publish latest snapshot (for direct Metal/GPU reads) & notify consumers
         let data = AudioAnalysisData(
-            pcmSamples: pcmSamples, hostTime: ProcessInfo.processInfo.systemUptime,
+            pcmSamples: pcmSamples,
+            hostTime: ProcessInfo.processInfo.systemUptime,
             magnitudes: fftMagnitudes,
             sampleRate: currentSampleRate,
             fftSize: fftSize,
@@ -574,8 +854,10 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
             peak: peak,
             fastRMS: fastRMS,
             fastPeak: fastPeak,
-            fastWindow: fastWindow
+            fastWindow: fastWindow,
+            timingStamp: stamp
         )
+        latestDataLock.withLock { $0 = data }
 
         consumerLock.lock()
         let currentConsumers = consumerSnapshot
@@ -644,7 +926,7 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
     private nonisolated func isPlaybackActiveForDiagnostics() -> Bool {
         stateLock.lock()
         let hasConsumers = hasActiveSamplingDemandLocked()
-        let inputAvailable = isRendererFeedEnabled
+        let inputAvailable = isRendererFeedEnabled || isExternalTapFeedEnabled
         let active = inputAvailable && hasConsumers && (isPlaying || pauseLingerActive)
         stateLock.unlock()
         return active

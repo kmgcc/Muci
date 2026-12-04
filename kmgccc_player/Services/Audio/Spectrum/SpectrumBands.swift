@@ -192,52 +192,88 @@ nonisolated enum BandAnalyzer {
         return (1024, 2048, BandLayout.make(count: n, binWidth: sampleRate / 4096.0, lowEdge: lowEdge))
     }
 
+    /// Reusable FFT workspace so real-time callers (60 Hz) never recreate
+    /// `FFTSetup`, recompute the 2048-point cosine Hann window, or reallocate
+    /// split-complex scratch buffers on every tick. Produces bit-identical
+    /// magnitudes to `BandAnalyzer.magnitudes(samples:fftSize:)`.
+    nonisolated final class FFTWorkspace {
+        let fftSize: Int
+        private let half: Int
+        private let log2n: vDSP_Length
+        private let setup: FFTSetup?
+        private let window: [Float]
+        private let magScale: Float
+        private var re: [Float]
+        private var im: [Float]
+        private var windowed: [Float]
+        private var mags: [Float]
+        private var scaled: [Float]
+
+        init(fftSize: Int) {
+            let clamped = max(2, fftSize)
+            self.fftSize = clamped
+            self.half = clamped / 2
+            self.log2n = vDSP_Length(log2(Double(clamped)))
+            self.setup = vDSP_create_fftsetup(self.log2n, FFTRadix(kFFTRadix2))
+            self.magScale = Float(2.0 / Double(self.half) / 2.0)
+
+            var hann = [Float](repeating: 0, count: clamped)
+            for i in 0..<clamped {
+                hann[i] = 0.5 - 0.5 * cos(2 * .pi * Float(i) / Float(clamped))
+            }
+            self.window = hann
+            self.re = [Float](repeating: 0, count: self.half)
+            self.im = [Float](repeating: 0, count: self.half)
+            self.windowed = [Float](repeating: 0, count: clamped)
+            self.mags = [Float](repeating: 0, count: self.half)
+            self.scaled = [Float](repeating: 0, count: self.half)
+        }
+
+        deinit {
+            if let setup {
+                vDSP_destroy_fftsetup(setup)
+            }
+        }
+
+        func magnitudes(fromTailOf samples: [Float]) -> [Float] {
+            guard let setup, samples.count >= fftSize else { return [] }
+            let startOffset = samples.count - fftSize
+            samples.withUnsafeBufferPointer { src in
+                guard let base = src.baseAddress else { return }
+                let tail = base.advanced(by: startOffset)
+                vDSP_vmul(tail, 1, window, 1, &windowed, 1, vDSP_Length(fftSize))
+                re.withUnsafeMutableBufferPointer { rp in
+                    im.withUnsafeMutableBufferPointer { ip in
+                        guard let realBase = rp.baseAddress, let imagBase = ip.baseAddress else { return }
+                        var split = DSPSplitComplex(realp: realBase, imagp: imagBase)
+                        windowed.withUnsafeBufferPointer { wp in
+                            guard let wBase = wp.baseAddress else { return }
+                            wBase.withMemoryRebound(to: DSPComplex.self, capacity: half) { cp in
+                                vDSP_ctoz(cp, 2, &split, 1, vDSP_Length(half))
+                                vDSP_fft_zrip(setup, &split, 1, log2n, FFTDirection(FFT_FORWARD))
+                            }
+                        }
+                        vDSP_zvabs(&split, 1, &mags, 1, vDSP_Length(half))
+                    }
+                }
+            }
+            if magScale != 1 {
+                var s = magScale
+                vDSP_vsmul(mags, 1, &s, &scaled, 1, vDSP_Length(half))
+                return scaled
+            }
+            return mags
+        }
+    }
+
     /// 一帧 Hann 窗幅度谱。所有段数共用这一份结果——6 根、9 根、36 根都是同一个
     /// 频谱按各自边界求和，不存在第二个窗、也不存在两套量纲。
     /// 缩放沿用 Apple 的口径：vDSP 的实 FFT 输出是 numpy rfft 的 2 倍，先除 2 再套 2/(N/2)，
     /// 于是单音的峰高与窗长无关。
     static func magnitudes(samples: [Float], fftSize: Int) -> [Float] {
         guard fftSize >= 2, samples.count >= fftSize else { return [] }
-        let log2n = vDSP_Length(log2(Double(fftSize)))
-        guard let setup = vDSP_create_fftsetup(log2n, FFTRadix(kFFTRadix2)) else { return [] }
-        defer { vDSP_destroy_fftsetup(setup) }
-
-        var window = [Float](repeating: 0, count: fftSize)
-        for i in 0..<fftSize {
-            window[i] = 0.5 - 0.5 * cos(2 * .pi * Float(i) / Float(fftSize))
-        }
-
-        let half = fftSize / 2
-        let magScale = Float(2.0 / Double(half) / 2.0)
-        var re = [Float](repeating: 0, count: half)
-        var im = [Float](repeating: 0, count: half)
-        var windowed = [Float](repeating: 0, count: fftSize)
-        var mags = [Float](repeating: 0, count: half)
-
-        samples.withUnsafeBufferPointer { src in
-            vDSP_vmul(src.baseAddress!, 1, window, 1, &windowed, 1, vDSP_Length(fftSize))
-            re.withUnsafeMutableBufferPointer { rp in
-                im.withUnsafeMutableBufferPointer { ip in
-                    var split = DSPSplitComplex(realp: rp.baseAddress!, imagp: ip.baseAddress!)
-                    windowed.withUnsafeBufferPointer { wp in
-                        wp.baseAddress!.withMemoryRebound(to: DSPComplex.self, capacity: half) { cp in
-                            vDSP_ctoz(cp, 2, &split, 1, vDSP_Length(half))
-                            vDSP_fft_zrip(setup, &split, 1, log2n, FFTDirection(FFT_FORWARD))
-                        }
-                    }
-                    vDSP_zvabs(&split, 1, &mags, 1, vDSP_Length(half))
-                }
-            }
-        }
-        if magScale != 1 {
-            // magScale 是 2 的幂，Float 乘法是精确的（指数移位），
-            // 所以 6 段求和的数值与旧实现逐位相同。
-            var s = magScale
-            var scaled = [Float](repeating: 0, count: half)
-            vDSP_vsmul(mags, 1, &s, &scaled, 1, vDSP_Length(half))
-            return scaled
-        }
-        return mags
+        let workspace = FFTWorkspace(fftSize: fftSize)
+        return workspace.magnitudes(fromTailOf: Array(samples.prefix(fftSize)))
     }
 
     /// 把一帧幅度谱按布局求和，已乘 K = 2*sqrt(8/3)（与 lab/fe60.py 的 accs() 一致）。

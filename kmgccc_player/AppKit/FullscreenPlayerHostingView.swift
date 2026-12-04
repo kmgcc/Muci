@@ -123,13 +123,33 @@ final class FullscreenPlayerHostingView: NSHostingView<AnyView> {
         let startPoint = window.convertPoint(toScreen: initialEvent.locationInWindow)
         let eventMask: NSEvent.EventTypeMask = [.leftMouseDragged, .leftMouseUp]
 
-        while let event = NSApp.nextEvent(
+        HomeWindowLayoutState.shared.setWindowLiveResizing(true)
+        defer { HomeWindowLayoutState.shared.setWindowLiveResizing(false) }
+
+        var mouseReleased = false
+        while !mouseReleased, var event = NSApp.nextEvent(
             matching: eventMask,
             until: .distantFuture,
             inMode: .eventTracking,
             dequeue: true
         ) {
             guard event.type == .leftMouseDragged else { break }
+
+            // Each setFrame runs a full synchronous layout. Drags queued while it
+            // ran are stale; only the latest pointer position matters, so the
+            // window keeps up with the cursor instead of replaying every event.
+            while let queued = NSApp.nextEvent(
+                matching: eventMask,
+                until: .distantPast,
+                inMode: .eventTracking,
+                dequeue: true
+            ) {
+                if queued.type == .leftMouseUp {
+                    mouseReleased = true
+                    break
+                }
+                event = queued
+            }
 
             let currentPoint = window.convertPoint(toScreen: event.locationInWindow)
             let deltaX = currentPoint.x - startPoint.x

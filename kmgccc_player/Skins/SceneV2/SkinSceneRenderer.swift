@@ -474,7 +474,7 @@ struct SkinSceneNodeV2View: View {
                 }))
             }
             return AnyView(SkinGlyphLayer(style: glyphs, alignment: aligned, content: layout(Text(value)).foregroundStyle(foreground)))
-        case "symbol": return AnyView(Image(systemName: values["name"]?.textValue ?? "circle").resizable().scaledToFit().foregroundStyle(foreground))
+        case "symbol": return AnyView(SkinSymbolGlyph(name: values["name"]?.textValue ?? "circle", size: size, color: foreground))
         case "artwork":
             if let id = values["track"]?.textValue, let trackID = UUID(uuidString: id) {
                 return host?.trackArtwork(id: trackID, fills: values["fit"]?.textValue == "fill") ?? AnyView(Color.clear)

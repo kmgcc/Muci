@@ -274,6 +274,7 @@ final class CapsuleSpectrumHostView: NSView {
     private var isPlaying = false
     private var lastForwardedPlaybackState: Bool?
     private var latestWaveFrame = SpectrumWaveFrame(legacy: [], detailed: [])
+    private var pendingRenderTimingStamp: AudioFrameTimingStamp = .zero
     private weak var observedWindow: NSWindow?
 
     private var lastLayoutSize: CGSize = .zero
@@ -476,6 +477,9 @@ final class CapsuleSpectrumHostView: NSView {
 
     private func applyWave(_ frame: SpectrumWaveFrame) {
         latestWaveFrame = frame
+        if frame.timingStamp.generation > 0 {
+            pendingRenderTimingStamp = frame.timingStamp
+        }
         // While paused in collapse-to-dots mode the bars stay down; ignore the
         // service's idle-pose frames so they don't fight the collapse target.
         if !isPlaying, configuration.pausedBehavior == .collapseToDots { return }
@@ -582,6 +586,10 @@ final class CapsuleSpectrumHostView: NSView {
             if shouldCommitRender() {
                 renderHeights()
                 lastRenderedPositions = position
+                if pendingRenderTimingStamp.generation > 0 {
+                    AudioPipelineLatencyTracker.shared.recordRenderConsumed(stamp: pendingRenderTimingStamp)
+                    pendingRenderTimingStamp = .zero
+                }
                 #if DEBUG
                 if probeEnabled { probeCommits += 1 }
                 #endif

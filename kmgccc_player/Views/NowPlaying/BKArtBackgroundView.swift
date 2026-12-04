@@ -994,6 +994,14 @@ private final class BKArtBackgroundLayerView: NSView {
     override func layout() {
         super.layout()
         guard !bounds.isEmpty else { return }
+        // Container layers are standalone CALayers, so a frame change would
+        // otherwise run Core Animation's implicit 0.25s animation. During a
+        // window resize that left them trailing the view, with the black root
+        // layer showing along the growing edges.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+
         ensureRootLayerIfNeeded()
         layer?.frame = bounds
 

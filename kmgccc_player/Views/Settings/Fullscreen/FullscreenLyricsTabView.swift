@@ -11,6 +11,7 @@ import SwiftUI
 struct FullscreenLyricsTabView: View {
     @Environment(AppSettings.self) private var settings
     @Environment(LyricsViewModel.self) private var lyricsVM
+    @Environment(PlaybackCoordinator.self) private var playbackCoordinator
     @EnvironmentObject private var themeStore: ThemeStore
     @Environment(\.fullscreenSettingsPresentationStyle) private var presentationStyle
     @Environment(\.settingsAppForegroundColors) private var appColors
@@ -70,6 +71,10 @@ struct FullscreenLyricsTabView: View {
                     .environment(settings)
                     .environment(lyricsVM)
                     .settingsSearchAnchor("lyrics.timing")
+            }
+
+            if presentationStyle.isCompact, playbackCoordinator.activeSource.isExternal {
+                ExternalLyricsTimingSection(sources: [playbackCoordinator.activeSource])
             }
         }
         .onAppear {

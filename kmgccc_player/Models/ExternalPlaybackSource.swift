@@ -12,6 +12,39 @@ struct ExternalPlaybackSourcePreference: Codable, Equatable, Identifiable, Senda
     var bundleIdentifier: String
     var displayName: String
     var isDisabled: Bool
+    var isPinned: Bool
+
+    init(
+        id: String,
+        bundleIdentifier: String,
+        displayName: String,
+        isDisabled: Bool,
+        isPinned: Bool = false
+    ) {
+        self.id = id
+        self.bundleIdentifier = bundleIdentifier
+        self.displayName = displayName
+        self.isDisabled = isDisabled
+        self.isPinned = isDisabled ? false : isPinned
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case id
+        case bundleIdentifier
+        case displayName
+        case isDisabled
+        case isPinned
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        id = try container.decode(String.self, forKey: .id)
+        bundleIdentifier = try container.decode(String.self, forKey: .bundleIdentifier)
+        displayName = try container.decode(String.self, forKey: .displayName)
+        isDisabled = try container.decode(Bool.self, forKey: .isDisabled)
+        let decodedPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
+        isPinned = isDisabled ? false : decodedPinned
+    }
 }
 
 enum ExternalPlaybackSourcePlaybackState: String, Codable, Equatable, Sendable {
@@ -35,6 +68,7 @@ struct ExternalPlaybackSourceSnapshot: Equatable, Identifiable, Sendable {
     var bundleIdentifier: String
     var displayName: String
     var isDisabled: Bool
+    var isPinned: Bool
     var playbackState: ExternalPlaybackSourcePlaybackState
     var isCurrent: Bool
     var lastDetectedAt: Date?

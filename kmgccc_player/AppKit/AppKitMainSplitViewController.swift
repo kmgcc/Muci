@@ -40,6 +40,10 @@ final class AppKitMainSplitViewController: NSSplitViewController {
         let sidebarController = NSHostingController(
             rootView: AppKitMainSidebarPaneRoot(appSession: appSession)
         )
+        // Pane sizes come from the split items' explicit thickness limits.
+        // Letting SwiftUI publish content sizes as constraints makes every
+        // resize tick re-measure each pane for the window's min-size solver.
+        sidebarController.sizingOptions = []
         sidebarController.title = "sidebar"
 
         // Center pane uses a Home-aware hosting view: in Home mode hits
@@ -67,9 +71,16 @@ final class AppKitMainSplitViewController: NSSplitViewController {
         )
         mainController.title = "main"
 
-        let lyricsController: NSViewController = LyricsDebugFlags.windowUseFlatAppKitHost
-            ? LyricsFlatAppKitHostViewController(appSession: appSession)
-            : NSHostingController(rootView: AppKitMainLyricsPaneRoot(appSession: appSession))
+        let lyricsController: NSViewController
+        if LyricsDebugFlags.windowUseFlatAppKitHost {
+            lyricsController = LyricsFlatAppKitHostViewController(appSession: appSession)
+        } else {
+            let hostingController = NSHostingController(
+                rootView: AppKitMainLyricsPaneRoot(appSession: appSession)
+            )
+            hostingController.sizingOptions = []
+            lyricsController = hostingController
+        }
         lyricsController.title = "lyrics"
 
         let sidebarItem = NSSplitViewItem(sidebarWithViewController: sidebarController)
@@ -699,7 +710,10 @@ final class CenterPanePassthroughViewController: NSViewController {
     }
 
     override func loadView() {
-        view = CenterPanePassthroughHostingView(rootView: hostedRoot)
+        let host = CenterPanePassthroughHostingView(rootView: hostedRoot)
+        // Width limits live on the split item; see the sidebar controller.
+        host.sizingOptions = []
+        view = host
     }
 }
 
@@ -754,6 +768,8 @@ final class LyricsFlatAppKitHostViewController: NSViewController {
         let bgVC = NSHostingController(
             rootView: FlatLyricsBackgroundView().environment(AppSettings.shared)
         )
+        // Frame-driven children of this pane; their content never sizes it.
+        bgVC.sizingOptions = []
         bgVC.view.frame = view.bounds
         bgVC.view.autoresizingMask = [.width, .height]
         view.addSubview(bgVC.view, positioned: .below, relativeTo: nativeLyricsView)
@@ -840,6 +856,7 @@ final class LyricsFlatAppKitHostViewController: NSViewController {
             .environment(lyricsVM)
             .environmentObject(ThemeStore.shared)
         let vc = NSHostingController(rootView: driverView)
+        vc.sizingOptions = []
         vc.view.frame = .zero
         addChild(vc)
         view.addSubview(vc.view)
@@ -877,6 +894,7 @@ final class LyricsFlatAppKitHostViewController: NSViewController {
             .tint(ThemeStore.shared.accentColor)
             .accentColor(ThemeStore.shared.accentColor)
         let vc = NSHostingController(rootView: queueView)
+        vc.sizingOptions = []
         vc.view.frame = view.bounds
         vc.view.autoresizingMask = [.width, .height]
         vc.view.wantsLayer = true

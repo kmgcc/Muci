@@ -18,6 +18,7 @@ nonisolated final class AudioVisualizationVisibilityRegistry: @unchecked Sendabl
     enum ConsumerKind: String, Sendable {
         case spectrum
         case ledMeter
+        case skinAudio
     }
 
     static let shared = AudioVisualizationVisibilityRegistry()
@@ -26,26 +27,58 @@ nonisolated final class AudioVisualizationVisibilityRegistry: @unchecked Sendabl
     private var leases: [UUID: ConsumerKind] = [:]
     private var isExternalMode = false
     private var isPlaying = false
+    private var isSimulatorAllowed = true
+    private var demandObserver: (@Sendable (Bool) -> Void)?
 
     private init() {}
+
+    func setDemandObserver(_ observer: (@Sendable (Bool) -> Void)?) {
+        lock.lock()
+        demandObserver = observer
+        let visible = !leases.isEmpty
+        lock.unlock()
+        observer?(visible)
+    }
+
+    func setExternalSimulatorAllowed(_ allowed: Bool) {
+        lock.lock()
+        guard isSimulatorAllowed != allowed else {
+            lock.unlock()
+            return
+        }
+        isSimulatorAllowed = allowed
+        let snapshot = demandSnapshotLocked()
+        lock.unlock()
+        apply(snapshot)
+    }
 
     func acquire(_ kind: ConsumerKind) -> UUID {
         let id = UUID()
         lock.lock()
+        let wasVisible = !leases.isEmpty
         leases[id] = kind
-        apply(demandSnapshotLocked())
+        let isVisible = !leases.isEmpty
+        let snapshot = demandSnapshotLocked()
+        let observer = wasVisible != isVisible ? demandObserver : nil
         lock.unlock()
+        apply(snapshot)
+        observer?(isVisible)
         return id
     }
 
     func release(_ id: UUID) {
         lock.lock()
+        let wasVisible = !leases.isEmpty
         guard leases.removeValue(forKey: id) != nil else {
             lock.unlock()
             return
         }
-        apply(demandSnapshotLocked())
+        let isVisible = !leases.isEmpty
+        let snapshot = demandSnapshotLocked()
+        let observer = wasVisible != isVisible ? demandObserver : nil
         lock.unlock()
+        apply(snapshot)
+        observer?(isVisible)
     }
 
     func setExternalMode(_ enabled: Bool) {
@@ -55,8 +88,9 @@ nonisolated final class AudioVisualizationVisibilityRegistry: @unchecked Sendabl
             return
         }
         isExternalMode = enabled
-        apply(demandSnapshotLocked())
+        let snapshot = demandSnapshotLocked()
         lock.unlock()
+        apply(snapshot)
     }
 
     func setPlaying(_ playing: Bool) {
@@ -66,17 +100,18 @@ nonisolated final class AudioVisualizationVisibilityRegistry: @unchecked Sendabl
             return
         }
         isPlaying = playing
-        apply(demandSnapshotLocked())
+        let snapshot = demandSnapshotLocked()
         lock.unlock()
+        apply(snapshot)
     }
 
-    private func demandSnapshotLocked() -> (external: Bool, visible: Bool, playing: Bool) {
-        (isExternalMode, !leases.isEmpty, isPlaying)
+    private func demandSnapshotLocked() -> (external: Bool, visible: Bool, playing: Bool, simulatorAllowed: Bool) {
+        (isExternalMode, !leases.isEmpty, isPlaying, isSimulatorAllowed)
     }
 
-    private func apply(_ snapshot: (external: Bool, visible: Bool, playing: Bool)) {
+    private func apply(_ snapshot: (external: Bool, visible: Bool, playing: Bool, simulatorAllowed: Bool)) {
         ExternalPlaybackSpectrumSimulator.shared.updateDemand(
-            isExternalMode: snapshot.external,
+            isExternalMode: snapshot.external && snapshot.simulatorAllowed,
             hasVisibleConsumers: snapshot.visible,
             isPlaying: snapshot.playing
         )

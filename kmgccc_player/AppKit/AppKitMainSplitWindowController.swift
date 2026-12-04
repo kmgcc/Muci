@@ -369,7 +369,18 @@ final class AppKitMainSplitWindowController: NSWindowController, NSWindowDelegat
         }
     }
 
+    func windowWillStartLiveResize(_ notification: Notification) {
+        guard (notification.object as? NSWindow) === window else { return }
+        HomeWindowLayoutState.shared.setWindowLiveResizing(true)
+    }
+
     func windowDidEndLiveResize(_ notification: Notification) {
+        if (notification.object as? NSWindow) === window {
+            HomeWindowLayoutState.shared.setWindowLiveResizing(false)
+            // The final snapshot just committed; lay out now so the Home host
+            // takes the final size in the same pass instead of on its timer.
+            window?.contentView?.needsLayout = true
+        }
         saveMainWindowFrame(from: notification)
     }
 
@@ -548,6 +559,15 @@ private final class AppKitMainRootViewController: NSViewController {
         fileDropOverlayHost.shouldAcceptHitTest = { false }
         self.fileDropOverlayHost = fileDropOverlayHost
         super.init(nibName: nil, bundle: nil)
+
+        // These layers always fill the window by frame. Measuring their SwiftUI
+        // content for min/ideal/max sizes only feeds the window's min-size
+        // solver, which then re-measures the whole Home tree on every resize
+        // tick. The window's minimum size is set explicitly instead.
+        backgroundController.sizingOptions = []
+        homeFullWindowHost.sizingOptions = []
+        fileDropOverlayHost.sizingOptions = []
+        modalHost.sizingOptions = []
     }
 
     @available(*, unavailable)
@@ -637,7 +657,8 @@ private final class AppKitMainRootViewController: NSViewController {
         fileDropOverlayHost.frame = view.bounds
         modalHost.frame = view.bounds
         backgroundView.autoresizingMask = [.width, .height]
-        homeFullWindowHost.autoresizingMask = [.width, .height]
+        // Sized by `layoutHomeHost()`, which paces resizes during a window drag.
+        homeFullWindowHost.autoresizingMask = []
         splitView.autoresizingMask = [.width, .height]
         fileDropOverlayHost.autoresizingMask = [.width, .height]
         modalHost.autoresizingMask = [.width, .height]
@@ -646,17 +667,73 @@ private final class AppKitMainRootViewController: NSViewController {
     override func viewDidLayout() {
         super.viewDidLayout()
         backgroundController.view.frame = view.bounds
-        homeFullWindowHost.frame = view.bounds
         splitViewController.view.frame = view.bounds
         fileDropOverlayHost.frame = view.bounds
         modalHost.frame = view.bounds
 
+        // Geometry first, so a paced Home update below commits the snapshot
+        // for the size it applies.
         splitViewController.publishHomeLayoutGeometry(windowSize: view.bounds.size)
+        layoutHomeHost()
 
         // Keep the sidebar and center-pane glass sampling the Home layer below
         // the split view. The lyrics inspector is handled separately: it hosts
         // a continuously animated layer tree, so whichever backdrop it samples
         _ = applyWithinWindowBlendingModeToPaneGlass()
+    }
+
+    /// Every size change re-lays out the whole Home tree in SwiftUI, which costs
+    /// most of a frame. During a window drag Home updates at most 30 times a
+    /// second, and each update applies the host size and the layout snapshot
+    /// together, so Home never lays out with one ahead of the other. In between
+    /// the host keeps its size, pinned to the window's top-left corner; the art
+    /// background fills any strip it has not reached yet. A trailing update
+    /// lands the last size.
+    private static let homeLiveResizeInterval: TimeInterval = 1.0 / 30.0
+    private var lastHomeLiveResizeUptime: TimeInterval = 0
+    private var isHomeLiveResizeScheduled = false
+
+    private func layoutHomeHost() {
+        let bounds = view.bounds
+        let layoutState = HomeWindowLayoutState.shared
+        let current = homeFullWindowHost.frame
+
+        // The window's own drag, or the embedded fullscreen resize loop.
+        guard view.inLiveResize || layoutState.isWindowLiveResizing else {
+            if current != bounds { homeFullWindowHost.frame = bounds }
+            return
+        }
+        guard current.size != bounds.size || layoutState.hasPendingLiveResizeSnapshot else {
+            if current.origin != bounds.origin { homeFullWindowHost.frame = bounds }
+            return
+        }
+
+        let now = ProcessInfo.processInfo.systemUptime
+        let elapsed = now - lastHomeLiveResizeUptime
+        if elapsed >= Self.homeLiveResizeInterval {
+            applyLiveResizeHomeUpdate()
+            return
+        }
+
+        // Keep the stale size, anchored to the top edge (this view is not flipped).
+        homeFullWindowHost.setFrameOrigin(
+            NSPoint(x: bounds.minX, y: bounds.maxY - current.height)
+        )
+        guard !isHomeLiveResizeScheduled else { return }
+        isHomeLiveResizeScheduled = true
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + (Self.homeLiveResizeInterval - elapsed)
+        ) { [weak self] in
+            guard let self else { return }
+            self.isHomeLiveResizeScheduled = false
+            self.applyLiveResizeHomeUpdate()
+        }
+    }
+
+    private func applyLiveResizeHomeUpdate() {
+        lastHomeLiveResizeUptime = ProcessInfo.processInfo.systemUptime
+        homeFullWindowHost.frame = view.bounds
+        HomeWindowLayoutState.shared.commitDiscreteSnapshotImmediately()
     }
 
     /// Backdrop policy for the lyrics inspector pane.

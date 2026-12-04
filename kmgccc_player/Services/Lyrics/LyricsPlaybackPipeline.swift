@@ -30,6 +30,8 @@ final class LyricsPlaybackPipeline {
     private var lastIsPlaying: Bool?
     private var lastTransportIsPlaying: Bool?
     private var lastSyncedTime: Double?
+    private var lastReplayTime: Double?
+    private var lastExternalLyricsDelay: Double = 0
     private var lastSeekRevision: Int?
 
     init(
@@ -134,8 +136,11 @@ final class LyricsPlaybackPipeline {
         let currentTime = presentation.lyricsCurrentTime
         let seekRevision = playbackCoordinator?.lyricsSeekRevision
         let explicitSeek = seekRevision != nil && seekRevision != lastSeekRevision
-        let restarted = (lastSyncedTime ?? 0) > 1.0
-            && currentTime < 0.2
+        let delayChanged = presentation.externalLyricsDelay != lastExternalLyricsDelay
+        let replayTime = presentation.source.isExternal ? presentation.currentTime : currentTime
+        let restarted = !delayChanged
+            && (lastReplayTime ?? 0) > 1.0
+            && replayTime < 0.2
             && presentation.isPlaying
             && !NativeLyricsSurfaceManager.shared.hasPendingClickSeek
         if restarted {
@@ -170,8 +175,9 @@ final class LyricsPlaybackPipeline {
         // leave the lyrics stranded at the wrong position.
         let pausedDivergence = !isPlaying && abs(surfaceManager.currentPlaybackTime - currentTime) > 0.5
         let timeChanged = lastSyncedTime == nil || abs((lastSyncedTime ?? 0) - currentTime) >= 0.01
-        if explicitSeek || rendererNeedsReanchor || pausedDivergence || timeChanged {
-            lyricsVM.syncTime(currentTime, force: explicitSeek || rendererNeedsReanchor || pausedDivergence)
+        let forceTime = explicitSeek || delayChanged || rendererNeedsReanchor || pausedDivergence
+        if forceTime || timeChanged {
+            lyricsVM.syncTime(currentTime, force: forceTime)
         }
     }
 
@@ -183,7 +189,10 @@ final class LyricsPlaybackPipeline {
         lastHadTrack = presentation.hasTrack
         lastIsPlaying = presentation.effectiveLyricsIsPlaying
         lastTransportIsPlaying = presentation.isPlaying
-        lastSyncedTime = presentation.lyricsCurrentTime
+        let lyricsTime = presentation.lyricsCurrentTime
+        lastSyncedTime = lyricsTime
+        lastReplayTime = presentation.source.isExternal ? presentation.currentTime : lyricsTime
+        lastExternalLyricsDelay = presentation.externalLyricsDelay
         lastSeekRevision = playbackCoordinator?.lyricsSeekRevision
     }
 

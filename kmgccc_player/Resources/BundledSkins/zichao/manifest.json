@@ -153,15 +153,15 @@
     {
       "id": "cinemaStyle",
       "title": "风格",
-      "defaultValue": "classic",
+      "defaultValue": "none",
       "control": {
         "type": "choice",
         "choices": [
           { "id": "none", "title": "无" },
-          { "id": "detached", "title": "抽离", "detail": "6 FPS 抽帧，带运动模糊" },
-          { "id": "linger", "title": "滞留", "detail": "15 FPS 抽帧，较强运动模糊" },
-          { "id": "classic", "title": "经典", "detail": "24 FPS 经典电影风格" },
-          { "id": "pure", "title": "纯净", "detail": "原生帧率，无运动模糊" }
+          { "id": "detached", "title": "抽离" },
+          { "id": "linger", "title": "滞留" },
+          { "id": "classic", "title": "经典" },
+          { "id": "pure", "title": "纯净" }
         ]
       },
       "isUserVisible": true,

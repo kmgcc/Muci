@@ -56,6 +56,44 @@ final class MusicLibraryManifestTests: XCTestCase {
 }
 
 final class MusicLibraryRegistryTests: XCTestCase {
+    func testRetiredAppleMusicLibraryFallsBackToRecentLocalAndKeepsBookmark() throws {
+        let root = temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let registryURL = root.appendingPathComponent("LibraryRegistry.json")
+        let managed = descriptor(mode: .managed, path: root.appendingPathComponent("managed"))
+        let referenced = descriptor(mode: .referenced, path: root.appendingPathComponent("referenced"))
+        let retiredID = UUID()
+        let retired = [
+            "id": retiredID.uuidString,
+            "displayName": "Apple Music",
+            "rootBookmarkData": Data([10]).base64EncodedString(),
+            "lastKnownPath": root.appendingPathComponent("mirror").path,
+            "modeProjection": "appleMusic"
+        ]
+        let localRows = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode([managed, referenced])) as? [[String: Any]])
+        let original = try JSONSerialization.data(withJSONObject: [
+            "schemaVersion": 1,
+            "libraries": localRows + [retired],
+            "activeLibraryID": retiredID.uuidString,
+            "recentLocalLibraryID": referenced.id.uuidString,
+            "recentManagedLibraryID": managed.id.uuidString,
+            "recentReferencedLibraryID": referenced.id.uuidString
+        ])
+        try original.write(to: registryURL)
+
+        let restored = try MusicLibraryRegistryFile.load(from: registryURL)
+        XCTAssertEqual(restored.activeLibraryID, referenced.id)
+        XCTAssertEqual(restored.libraries, [managed, referenced])
+        XCTAssertEqual(try Data(contentsOf: registryURL), original)
+
+        try MusicLibraryRegistryFile.save(restored, to: registryURL)
+        XCTAssertEqual(try MusicLibraryRegistryFile.load(from: registryURL), restored)
+        let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: registryURL)) as? [String: Any])
+        let savedRows = try XCTUnwrap(saved["libraries"] as? [[String: String]])
+        XCTAssertEqual(savedRows.first { $0["id"] == retiredID.uuidString }, retired)
+        XCTAssertEqual(saved["recentLocalLibraryID"] as? String, referenced.id.uuidString)
+    }
+
     func testRegistryRoundTripTracksActiveAndPerModeRecents() async throws {
         let root = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

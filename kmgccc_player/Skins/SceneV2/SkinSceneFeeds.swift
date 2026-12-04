@@ -86,7 +86,7 @@ struct SkinSceneFeeds: View {
         presentation.controlForeground == .fixedLight ? .dark : theme.colorScheme
     }
 
-    private var audioKey: String { "\(active)|\(snapshot.playback.isPlaying)|\(playback.stablePresentation.source)|\(data.audioReaders.isEmpty)" }
+    private var audioKey: String { "\(active)|\(snapshot.playback.isPlaying)|\(playback.stablePresentation.source)|\(meter.usesLiveExternalAudio)|\(data.audioReaders.isEmpty)" }
 
     private func updateAudio() {
         audioLease.update(data.audio, provider: meter, source: playback.stablePresentation.source,
@@ -351,7 +351,8 @@ private struct SkinSceneClockFeed: View {
         let lyricsTime = playback.liveLyricsTime
         let playing = p.isPlaying, lyricsPlaying = p.effectiveLyricsIsPlaying
         let seek = playback.lyricsSeekRevision
-        let key = [progress.currentTime, lyricsTime, playing ? 1 : 0, lyricsPlaying ? 1 : 0, progress.duration, lead, Double(seek)]
+        let sourceDelay = p.externalLyricsDelay
+        let key = [progress.currentTime, lyricsTime, playing ? 1 : 0, lyricsPlaying ? 1 : 0, progress.duration, lead, sourceDelay, Double(seek)]
         Color.clear.onChange(of: key, initial: true) { _, _ in
             let manager = NativeLyricsSurfaceManager.shared
             let config = manager.configurationForConsumers(role: role)
@@ -361,21 +362,23 @@ private struct SkinSceneClockFeed: View {
             // are eased in so the scene never steps back.
             let lyricOffset = lead - config.timing.trackOffset
             let jump = seek != state.seek || lyricOffset != state.offset
+            let jumpLyrics = jump || sourceDelay != state.sourceDelay
             state.seek = seek; state.offset = lyricOffset
+            state.sourceDelay = sourceDelay
             let lyricPosition = lyricsTime + lyricOffset
             data.clock.lyricsOffset = progress.currentTime - lyricPosition
             data.clock.seekOffset = config.timing.seekOffset
-            data.clock.updateLyrics(position: lyricPosition, isPlaying: lyricsPlaying, now: now, jump: jump)
+            data.clock.updateLyrics(position: lyricPosition, isPlaying: lyricsPlaying, now: now, jump: jumpLyrics)
             data.clock.update(position: progress.currentTime, isPlaying: playing, duration: progress.duration, now: now, jump: jump)
             data.updateFlow(playing: playing)
         }
     }
 
-    /// The last seek revision and lyric offset the clock saw; a reference, so writing it
-    /// from the change handler does not invalidate the view.
+    /// Remember the inputs that warrant an immediate clock update without invalidating the view.
     @State private var state = Remembered()
     private final class Remembered {
         var seek = -1
         var offset = 0.0
+        var sourceDelay = 0.0
     }
 }

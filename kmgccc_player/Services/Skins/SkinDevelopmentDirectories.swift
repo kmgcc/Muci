@@ -96,11 +96,13 @@ final class SkinDevelopmentDirectories {
     }
 
     private func watch(_ directory: URL, id: String) {
+        let limit = SkinArchiveInspection.maximumFiles
         tasks[id] = Task { @MainActor [weak self] in
-            var previous = Self.fingerprint(directory)
+            var previous = await Self.scan(directory, limit: limit)
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                let next = Self.fingerprint(directory)
+                let next = await Self.scan(directory, limit: limit)
+                guard !Task.isCancelled else { return }
                 guard next != previous else { continue }
                 previous = next
                 do { try self?.catalog.packages.reloadPackage(id) }
@@ -109,11 +111,17 @@ final class SkinDevelopmentDirectories {
         }
     }
 
-    private static func fingerprint(_ directory: URL) -> String {
+    /// Walking the package tree reads metadata for every file; it runs off the main
+    /// actor so an idle App keeps its frames while a folder is linked.
+    private nonisolated static func scan(_ directory: URL, limit: Int) async -> String {
+        await Task.detached(priority: .utility) { fingerprint(directory, limit: limit) }.value
+    }
+
+    private nonisolated static func fingerprint(_ directory: URL, limit: Int) -> String {
         guard let files = FileManager.default.enumerator(at: directory, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey], options: [.skipsHiddenFiles]) else { return "" }
         var values: [String] = []
         for case let url as URL in files {
-            if values.count > SkinArchiveInspection.maximumFiles { break }
+            if values.count > limit { break }
             if let resource = try? url.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey]) {
                 values.append("\(url.path):\(resource.contentModificationDate?.timeIntervalSinceReferenceDate ?? 0):\(resource.fileSize ?? 0)")
             }

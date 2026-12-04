@@ -10,6 +10,7 @@ import AVFoundation
 import Accelerate
 import Foundation
 import Observation
+import os
 import SwiftUI
 
 nonisolated struct LEDMeterConfig: Sendable {
@@ -55,6 +56,16 @@ final class LEDMeterService: AudioLevelMeterProtocol {
     private var runGeneration: UInt64 = 0
     private var frameConsumers: [UUID: FrameConsumer] = [:]
 
+    private struct PendingPublishState {
+        var led: LEDMeterMetrics?
+        var audio: AudioMetrics?
+        var stamp: AudioFrameTimingStamp = .zero
+        var generation: UInt64 = 0
+        var scheduled: Bool = false
+    }
+    @ObservationIgnored
+    private let publishMailbox = OSAllocatedUnfairLock(initialState: PendingPublishState())
+
     private let hub = AudioAnalysisHub.shared
 
     private(set) var metrics: LEDMeterMetrics
@@ -91,14 +102,39 @@ final class LEDMeterService: AudioLevelMeterProtocol {
         hub.start()
 
         let processor = self.processor
-        consumerID = hub.addConsumer { [weak self, processor] data in
+        let mailbox = self.publishMailbox
+        consumerID = hub.addConsumer { [weak self, processor, mailbox] data in
             let result = processor.process(data: data)
-            Task { @MainActor in
+            let shouldSchedule = mailbox.withLock { state -> Bool in
+                state.led = result.led
+                state.audio = result.audio
+                state.stamp = data.timingStamp
+                state.generation = generation
+                if state.scheduled {
+                    return false
+                }
+                state.scheduled = true
+                return true
+            }
+            guard shouldSchedule else {
+                AudioPipelineLatencyTracker.shared.recordCoalescedFrame()
+                return
+            }
+            Task { @MainActor [weak self, mailbox] in
                 guard let self else { return }
-                guard self.isRunning, self.runGeneration == generation else { return }
-                self.metrics = result.led
-                self.audioMetrics = result.audio
+                let drained = mailbox.withLock { state -> (led: LEDMeterMetrics?, audio: AudioMetrics?, stamp: AudioFrameTimingStamp, generation: UInt64) in
+                    let snapshot = (state.led, state.audio, state.stamp, state.generation)
+                    state.scheduled = false
+                    return snapshot
+                }
+                guard self.isRunning,
+                      self.runGeneration == drained.generation,
+                      let led = drained.led,
+                      let audio = drained.audio else { return }
+                self.metrics = led
+                self.audioMetrics = audio
                 self.publishFrameToConsumers()
+                AudioPipelineLatencyTracker.shared.recordRenderConsumed(stamp: drained.stamp)
             }
         }
 
@@ -172,6 +208,7 @@ nonisolated final class LEDMeterProcessor: @unchecked Sendable {
     private var lastLed: LEDMeterMetrics
     private var lastAudio: AudioMetrics = AudioMetrics.zero
     private var sampleRate: Float = 44100
+    private var lastAnalyzeUptime: TimeInterval = 0
 
     private var fftInput: [Float]
     private var fftReal: [Float]
@@ -214,6 +251,7 @@ nonisolated final class LEDMeterProcessor: @unchecked Sendable {
 
     func reset() {
         env = 0
+        lastAnalyzeUptime = 0
         smoothedBands = [Float](repeating: 0, count: bandCount)
         ringBuffer.reset()
     }
@@ -274,6 +312,7 @@ nonisolated final class LEDMeterProcessor: @unchecked Sendable {
         // envelope falls back to the full-window RMS/peak.
         return analyze(
             magnitudes: fftMagnitudes,
+            pcmSamples: fftInput,
             rms: rms,
             peak: peak,
             levelRMS: rms,
@@ -285,6 +324,7 @@ nonisolated final class LEDMeterProcessor: @unchecked Sendable {
         sampleRate = data.sampleRate
         return analyze(
             magnitudes: data.magnitudes,
+            pcmSamples: data.pcmSamples,
             rms: data.rms,
             peak: data.peak,
             levelRMS: data.fastRMS,
@@ -300,6 +340,7 @@ nonisolated final class LEDMeterProcessor: @unchecked Sendable {
     /// full-window values for both (no separate fast window available there).
     private func analyze(
         magnitudes: [Float],
+        pcmSamples: [Float],
         rms: Float,
         peak: Float,
         levelRMS: Float,
@@ -352,8 +393,17 @@ nonisolated final class LEDMeterProcessor: @unchecked Sendable {
         // Apply gate
         let gatedLevel = curved * noiseGate
 
-        // Envelope smoothing
-        let dt = 1.0 / Double(max(1, currentConfig.targetHz))
+        // Envelope smoothing using actual frame-to-frame dt so 60Hz event-driven
+        // updates preserve identical visual dynamics to the 30Hz cadence.
+        let uptimeNow = ProcessInfo.processInfo.systemUptime
+        let defaultDt = 1.0 / Double(max(1, currentConfig.targetHz))
+        let dt: Double
+        if lastAnalyzeUptime > 0 {
+            dt = min(0.1, max(0.004, uptimeNow - lastAnalyzeUptime))
+        } else {
+            dt = defaultDt
+        }
+        lastAnalyzeUptime = uptimeNow
         let speed = max(0.1, Double(currentConfig.speed))
         let attackTime = baseAttack / speed
         let releaseTime = baseRelease / speed
@@ -382,12 +432,12 @@ nonisolated final class LEDMeterProcessor: @unchecked Sendable {
         let now = Date().timeIntervalSinceReferenceDate
         let ledMetrics = LEDMeterMetrics(timestamp: now, level: env, leds: leds)
 
-        // AudioMetrics (bands for skins). Asymmetric smoothing: fast attack so a
-        // kick punches through to bassEnergy / mesh bass-impact promptly, slower
-        // release for inertia.
-        let bands = computeBands(power: fftMagnitudes, bandCount: bandCount)
-        let bandAttack: Float = 0.6
-        let bandRelease: Float = 0.2
+        // AudioMetrics (bands for skins). Asymmetric smoothing normalized to dt
+        // so higher cadence keeps the same attack/release feel.
+        let bands = computeBands(power: magnitudes, bandCount: bandCount)
+        let dtScale = Float(dt * 30.0)
+        let bandAttack: Float = 1.0 - pow(1.0 - 0.6, dtScale)
+        let bandRelease: Float = 1.0 - pow(1.0 - 0.2, dtScale)
         if smoothedBands.count != bands.count {
             smoothedBands = [Float](repeating: 0, count: bands.count)
         }
@@ -456,7 +506,7 @@ nonisolated final class LEDMeterProcessor: @unchecked Sendable {
             smoothedBands: smoothedBands,
             smoothedLevel: env,
             bassEnergy: bassEnergy,
-            waveform: downsampleWaveform(samples: fftInput, target: 64),
+            waveform: downsampleWaveform(samples: pcmSamples, target: 64),
             transientLevel: 0,
             midEnergy: midDb,
             lowBandDb: lowBandDb,

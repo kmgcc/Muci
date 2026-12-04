@@ -548,10 +548,19 @@ final class SkinLyricsTimeline {
 // MARK: - Audio
 
 /// The scene's latest analysis frame. The host feeds it while a visible node reads audio and
-/// local playback is running; external sources report that no PCM is available.
+/// live audio (local or captured external) is running; otherwise external sources report unavailable.
 @MainActor
 final class SkinSceneAudio {
-    enum Availability: String { case inactive, localAudio, externalAudioUnavailable }
+    enum Availability: String {
+        case inactive
+        case localAudio
+        case externalAudio
+        case externalAudioUnavailable
+
+        var isLiveAudio: Bool {
+            self == .localAudio || self == .externalAudio
+        }
+    }
 
     var availability = Availability.inactive
 
@@ -563,6 +572,7 @@ final class SkinSceneAudio {
     private var rms: Double = 0, peak: Double = 0, fastRMS: Double = 0, fastPeak: Double = 0
     private var ledLevel: Double = 0
     private var leds: [Double] = []
+    private var lastPulledGeneration: UInt64 = 0
 
     private var smoothed: [String: [Double]] = [:]
     private var smoothedAt: [String: Double] = [:]
@@ -578,6 +588,35 @@ final class SkinSceneAudio {
     func clear() {
         magnitudes = []; pcm = []
         rms = 0; peak = 0; fastRMS = 0; fastPeak = 0; ledLevel = 0; leds = []
+        lastPulledGeneration = 0
+    }
+
+    /// Direct zero-backlog pull from `AudioAnalysisHub` on display/Metal render ticks.
+    func pullLatestFromHubIfNeeded() {
+        guard availability.isLiveAudio,
+              let frame = AudioAnalysisHub.shared.latestAnalysisData() else {
+            return
+        }
+        let gen = frame.timingStamp.generation
+        if gen > 0 && gen == lastPulledGeneration {
+            return
+        }
+        if gen > 0 {
+            lastPulledGeneration = gen
+        }
+        receive(
+            magnitudes: frame.magnitudes,
+            pcm: frame.pcmSamples,
+            sampleRate: Double(frame.sampleRate),
+            fftSize: frame.fftSize,
+            rms: Double(frame.rms),
+            peak: Double(frame.peak),
+            fastRMS: Double(frame.fastRMS),
+            fastPeak: Double(frame.fastPeak)
+        )
+        if gen > 0 {
+            AudioPipelineLatencyTracker.shared.recordRenderConsumed(stamp: frame.timingStamp)
+        }
     }
 
     /// `magnitudes` are FFT power bins of `fftSize`, `pcm` the analysis window in −1…1.
@@ -607,8 +646,9 @@ final class SkinSceneAudio {
     }
 
     func value(_ key: String, now: Double) -> SkinValue {
+        pullLatestFromHubIfNeeded()
         switch key {
-        case "audio.available": return .boolean(availability == .localAudio)
+        case "audio.available": return .boolean(availability.isLiveAudio)
         case "audio.availability": return .text(availability.rawValue)
         case "audio.rms": return .number(rms)
         case "audio.peak": return .number(peak)
@@ -631,11 +671,13 @@ final class SkinSceneAudio {
     }
 
     func band(lowHz: Double, highHz: Double, now: Double) -> Double {
+        pullLatestFromHubIfNeeded()
         let key = "band.\(lowHz).\(highHz)"
         return smooth(key, [energy(lowHz, highHz)], now: now)[0]
     }
 
     func spectrum(count: Int, lowHz: Double, highHz: Double, now: Double) -> [Double] {
+        pullLatestFromHubIfNeeded()
         let low = max(10, min(lowHz, highHz - 1)), high = max(low + 1, highHz)
         let ratio = high / low
         let targets = (0..<count).map { index -> Double in
@@ -647,6 +689,7 @@ final class SkinSceneAudio {
     }
 
     func waveform(count: Int) -> [Double] {
+        pullLatestFromHubIfNeeded()
         guard !pcm.isEmpty else { return Array(repeating: 0, count: count) }
         let chunk = max(1, pcm.count / count)
         return (0..<count).map { index in

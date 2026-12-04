@@ -8,16 +8,21 @@
 import Foundation
 import Darwin
 
-nonisolated struct MusicLibraryBookmark: Codable, Sendable, Equatable, Identifiable {
+nonisolated struct LibraryBookmark<Mode: Codable & Sendable & Equatable>: Codable, Sendable, Equatable, Identifiable {
     let id: UUID
     var displayName: String
     var rootBookmarkData: Data
     var lastKnownPath: String
-    var modeProjection: MusicLibraryMode
+    var modeProjection: Mode
 }
+
+typealias MusicLibraryBookmark = LibraryBookmark<MusicLibraryMode>
 
 nonisolated struct MusicLibraryRegistry: Codable, Sendable, Equatable {
     static let schemaVersion = 1
+
+    private typealias StoredBookmark = LibraryBookmark<String>
+    private static let retiredMode = "appleMusic"
 
     var schemaVersion: Int
     var libraries: [MusicLibraryBookmark]
@@ -25,6 +30,8 @@ nonisolated struct MusicLibraryRegistry: Codable, Sendable, Equatable {
     var recentManagedLibraryID: UUID?
     var recentReferencedLibraryID: UUID?
     var pendingFactoryDefaultReplacement: Bool?
+    // Keep the old bookmarks available to the archived app when this registry is saved.
+    private var retiredBookmarks: [StoredBookmark] = []
 
     init(
         schemaVersion: Int = MusicLibraryRegistry.schemaVersion,
@@ -42,24 +49,84 @@ nonisolated struct MusicLibraryRegistry: Codable, Sendable, Equatable {
         self.pendingFactoryDefaultReplacement = pendingFactoryDefaultReplacement
     }
 
+    private enum CodingKeys: String, CodingKey {
+        case schemaVersion, libraries, activeLibraryID, recentManagedLibraryID, recentReferencedLibraryID
+        case recentLocalLibraryID, pendingFactoryDefaultReplacement
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        schemaVersion = try values.decode(Int.self, forKey: .schemaVersion)
+        let stored = try values.decode([StoredBookmark].self, forKey: .libraries)
+        retiredBookmarks = stored.filter { $0.modeProjection == Self.retiredMode }
+        libraries = try stored.filter { $0.modeProjection != Self.retiredMode }.map { bookmark in
+            guard let mode = MusicLibraryMode(rawValue: bookmark.modeProjection) else {
+                throw MusicLibraryRegistryError.corruptedRegistry("Unknown library mode: \(bookmark.modeProjection)")
+            }
+            return MusicLibraryBookmark(
+                id: bookmark.id,
+                displayName: bookmark.displayName,
+                rootBookmarkData: bookmark.rootBookmarkData,
+                lastKnownPath: bookmark.lastKnownPath,
+                modeProjection: mode
+            )
+        }
+        activeLibraryID = try values.decodeIfPresent(UUID.self, forKey: .activeLibraryID)
+        recentManagedLibraryID = try values.decodeIfPresent(UUID.self, forKey: .recentManagedLibraryID)
+        recentReferencedLibraryID = try values.decodeIfPresent(UUID.self, forKey: .recentReferencedLibraryID)
+        pendingFactoryDefaultReplacement = try values.decodeIfPresent(Bool.self, forKey: .pendingFactoryDefaultReplacement)
+
+        if let activeLibraryID, retiredBookmarks.contains(where: { $0.id == activeLibraryID }) {
+            let recentLocalID = try values.decodeIfPresent(UUID.self, forKey: .recentLocalLibraryID)
+            let localIDs = Set(libraries.map(\.id))
+            self.activeLibraryID = [recentLocalID, recentManagedLibraryID, recentReferencedLibraryID]
+                .compactMap { $0 }
+                .first(where: localIDs.contains) ?? libraries.last?.id
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        let activeBookmarks = libraries.map { bookmark in
+            StoredBookmark(
+                id: bookmark.id,
+                displayName: bookmark.displayName,
+                rootBookmarkData: bookmark.rootBookmarkData,
+                lastKnownPath: bookmark.lastKnownPath,
+                modeProjection: bookmark.modeProjection.rawValue
+            )
+        }
+        try values.encode(schemaVersion, forKey: .schemaVersion)
+        try values.encode(activeBookmarks + retiredBookmarks, forKey: .libraries)
+        try values.encodeIfPresent(activeLibraryID, forKey: .activeLibraryID)
+        try values.encodeIfPresent(recentManagedLibraryID, forKey: .recentManagedLibraryID)
+        try values.encodeIfPresent(recentReferencedLibraryID, forKey: .recentReferencedLibraryID)
+        try values.encodeIfPresent(pendingFactoryDefaultReplacement, forKey: .pendingFactoryDefaultReplacement)
+        if !retiredBookmarks.isEmpty {
+            try values.encodeIfPresent(activeLibraryID, forKey: .recentLocalLibraryID)
+        }
+    }
+
     func validated() throws -> MusicLibraryRegistry {
         guard schemaVersion == Self.schemaVersion else {
             throw MusicLibraryRegistryError.unsupportedSchema(schemaVersion)
         }
 
-        let ids = libraries.map(\.id)
+        let localIDs = libraries.map(\.id)
+        let ids = localIDs + retiredBookmarks.map(\.id)
         guard Set(ids).count == ids.count else {
             throw MusicLibraryRegistryError.duplicateLibraryID
         }
 
-        let normalizedPaths = libraries.map {
-            URL(fileURLWithPath: $0.lastKnownPath).standardizedFileURL.path
+        let paths = libraries.map(\.lastKnownPath) + retiredBookmarks.map(\.lastKnownPath)
+        let normalizedPaths = paths.map {
+            URL(fileURLWithPath: $0).standardizedFileURL.path
         }
         guard Set(normalizedPaths).count == normalizedPaths.count else {
             throw MusicLibraryRegistryError.duplicateLibraryPath
         }
 
-        let knownIDs = Set(ids)
+        let knownIDs = Set(localIDs)
         for pointer in [activeLibraryID, recentManagedLibraryID, recentReferencedLibraryID].compactMap({ $0 }) {
             guard knownIDs.contains(pointer) else {
                 throw MusicLibraryRegistryError.danglingLibraryReference(pointer)

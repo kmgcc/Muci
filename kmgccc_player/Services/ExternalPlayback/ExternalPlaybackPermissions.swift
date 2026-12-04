@@ -71,6 +71,11 @@ enum ExternalPlaybackPermissions {
     }
 
     @MainActor
+    static func openSystemAudioCaptureSettings() {
+        openSystemSettings(path: "Privacy_ScreenCapture")
+    }
+
+    @MainActor
     static func openPrivacySettings() {
         openSystemSettings(path: nil)
     }
