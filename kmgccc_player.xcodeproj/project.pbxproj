@@ -30,6 +30,7 @@
 		A0100000000000000000000F /* zichao-preview-poster.jpg in Resources */ = {isa = PBXBuildFile; fileRef = B0100000000000000000000F /* zichao-preview-poster.jpg */; };
 		A01000000000000000000010 /* BundledSkins in Resources */ = {isa = PBXBuildFile; fileRef = B01000000000000000000010 /* BundledSkins */; };
 		AA1100000000000000000012 /* kmgccc_playerTests/AudioProgramSupportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1100000000000000000011 /* kmgccc_playerTests/AudioProgramSupportTests.swift */; };
+		AA1100000000000000000014 /* kmgccc_playerTests/ExternalAudioCaptureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = AA1100000000000000000013 /* kmgccc_playerTests/ExternalAudioCaptureTests.swift */; };
 		B437C0F1E10A4C68AAB31001 /* kmgccc_playerTests/SidebarSetBarConfigurationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B437C0F1E10A4C68AAB31002 /* kmgccc_playerTests/SidebarSetBarConfigurationTests.swift */; };
 		C02000000000000000000001 /* kmgccc_playerTests/MetadataMatchScorerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C02000000000000000000011 /* kmgccc_playerTests/MetadataMatchScorerTests.swift */; };
 		C02000000000000000000002 /* kmgccc_playerTests/SkinRoutePolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C02000000000000000000012 /* kmgccc_playerTests/SkinRoutePolicyTests.swift */; };
@@ -121,6 +122,7 @@
 		A10000000000000000000001 /* Project.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Project.xcconfig; sourceTree = "<group>"; };
 		A10000000000000000000002 /* LocalOverrides.xcconfig.example */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = LocalOverrides.xcconfig.example; sourceTree = "<group>"; };
 		AA1100000000000000000011 /* kmgccc_playerTests/AudioProgramSupportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/AudioProgramSupportTests.swift; sourceTree = SOURCE_ROOT; };
+		AA1100000000000000000013 /* kmgccc_playerTests/ExternalAudioCaptureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/ExternalAudioCaptureTests.swift; sourceTree = SOURCE_ROOT; };
 		B01000000000000000000001 /* youdowhat.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = youdowhat.wav; path = kmgccc_player/Resources/Audio/youdowhat.wav; sourceTree = "<group>"; };
 		B01000000000000000000002 /* youdowhatreversed.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = youdowhatreversed.wav; path = kmgccc_player/Resources/Audio/youdowhatreversed.wav; sourceTree = "<group>"; };
 		B01000000000000000000003 /* AGPL-3.0.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = "AGPL-3.0.txt"; path = "kmgccc_player/Resources/Licenses/AGPL-3.0.txt"; sourceTree = "<group>"; };
@@ -488,6 +490,7 @@
 				C33000000000000000000011 /* kmgccc_playerTests/NowPlayingPresentationTests.swift */,
 				C34000000000000000000011 /* kmgccc_playerTests/AlbumTrackOrderResolverTests.swift */,
 				AA1100000000000000000011 /* kmgccc_playerTests/AudioProgramSupportTests.swift */,
+				AA1100000000000000000013 /* kmgccc_playerTests/ExternalAudioCaptureTests.swift */,
 				DA0000000000000000000011 /* kmgccc_playerTests/PromptSystemTests.swift */,
 				DA0000000000000000000022 /* kmgccc_playerTests/LibraryAutomationPatchRefreshTests.swift */,
 				D30000000000000000000011 /* kmgccc_playerTests/NativeLyricsSurfaceManagerTests.swift */,
@@ -919,6 +922,7 @@
 				C33000000000000000000001 /* kmgccc_playerTests/NowPlayingPresentationTests.swift in Sources */,
 				C34000000000000000000001 /* kmgccc_playerTests/AlbumTrackOrderResolverTests.swift in Sources */,
 				AA1100000000000000000012 /* kmgccc_playerTests/AudioProgramSupportTests.swift in Sources */,
+				AA1100000000000000000014 /* kmgccc_playerTests/ExternalAudioCaptureTests.swift in Sources */,
 				DA0000000000000000000001 /* kmgccc_playerTests/PromptSystemTests.swift in Sources */,
 				DA0000000000000000000021 /* kmgccc_playerTests/LibraryAutomationPatchRefreshTests.swift in Sources */,
 				D30000000000000000000001 /* kmgccc_playerTests/NativeLyricsSurfaceManagerTests.swift in Sources */,

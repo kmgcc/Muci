@@ -408,7 +408,7 @@ struct FullscreenMiniPlayerView: View {
                 onInteraction()
                 dragProgress = seekTime
                 LyricsSurfaceManager.shared.updatePlaybackTimePreview(
-                    lyricsPreviewTime(for: seekTime, presentation: presentation)
+                    playbackCoordinator.lyricsSeekPreviewTime(at: seekTime, from: presentation)
                 )
             },
             onDragStart: {
@@ -428,8 +428,8 @@ struct FullscreenMiniPlayerView: View {
                 // the drag, which would restart the lyric clock.
                 let live = playbackCoordinator.presentation
                 LyricsSurfaceManager.shared.endPlaybackTimePreview(
-                    at: lyricsPreviewTime(for: dragProgress, presentation: live),
-                    isPlaying: live.effectiveLyricsIsPlaying
+                    at: playbackCoordinator.lyricsSeekPreviewTime(at: dragProgress, from: live),
+                    isPlaying: live.lyricsPlaying(at: dragProgress)
                 )
                 isDragging = false
                 onProgressDraggingChanged(false)
@@ -437,14 +437,6 @@ struct FullscreenMiniPlayerView: View {
             onInteraction: onInteraction,
             onDragStateChanged: onProgressDraggingChanged
         )
-    }
-
-    private func lyricsPreviewTime(
-        for seekTime: Double,
-        presentation: NowPlayingPresentation
-    ) -> Double {
-        max(0, presentation.lyricsCurrentTime
-            + (seekTime - playbackCoordinator.playbackProgress.currentTime))
     }
 
     private func loadArtworkThumbnail() async {

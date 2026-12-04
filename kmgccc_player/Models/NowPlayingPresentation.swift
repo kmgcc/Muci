@@ -53,6 +53,8 @@ struct NowPlayingPresentation {
     var externalLyricsStatusMessage: String?
     var externalConnectionState: ExternalPlaybackConnectionState?
     var externalLyricsTimeOffsetMs: Double? = nil
+    /// Source-level visual delay in seconds, independent of the track's seek offset.
+    var externalLyricsDelay: Double = 0
     var lyricsIsPlaying: Bool? = nil
     var lyricsCurrentTimeOverride: Double? = nil
     var isControlEnabled: Bool
@@ -198,14 +200,25 @@ struct NowPlayingPresentation {
     }
 
     var lyricsCurrentTime: Double {
+        lyricsTime(at: currentTime)
+    }
+
+    func lyricsTime(at playbackTime: Double) -> Double {
         if let override = lyricsCurrentTimeOverride {
             return override
         }
-        return max(0, currentTime - max(0, audioOutputDelay))
+        return max(0, playbackTime - max(0, audioOutputDelay) - externalLyricsDelay)
     }
 
     var effectiveLyricsIsPlaying: Bool {
-        lyricsIsPlaying ?? isPlaying
+        lyricsPlaying(at: currentTime)
+    }
+
+    func lyricsPlaying(at playbackTime: Double) -> Bool {
+        let isPastDelay = externalLyricsDelay <= 0
+            || lyricsCurrentTimeOverride != nil
+            || playbackTime >= externalLyricsDelay
+        return (lyricsIsPlaying ?? isPlaying) && isPastDelay
     }
 }
 
@@ -244,6 +257,8 @@ extension NowPlayingPresentation {
             lyricsText == other.lyricsText &&
             lyricsIsPlaying == other.lyricsIsPlaying &&
             lyricsCurrentTimeOverride == other.lyricsCurrentTimeOverride &&
+            externalLyricsDelay == other.externalLyricsDelay &&
+            effectiveLyricsIsPlaying == other.effectiveLyricsIsPlaying &&
             appleMusicPlaybackMode == other.appleMusicPlaybackMode &&
             externalStableKey == other.externalStableKey &&
             externalRawTitle == other.externalRawTitle &&

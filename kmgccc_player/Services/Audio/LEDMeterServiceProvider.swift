@@ -37,9 +37,26 @@ final class LEDMeterServiceProvider: AudioLevelMeterProtocol {
     /// Read-only runtime acceptance telemetry; includes all App leases.
     var skinDebugSessionCount: Int { sessionCount }
 #endif
-    /// Metrics from the real service or the external simulator.
+    /// True while real-time Core Audio Process Tap audio is feeding `AudioAnalysisHub`
+    /// in external playback mode. Observed by skin audio leases so they switch
+    /// seamlessly between real external PCM and fallback/unavailable state.
+    private(set) var usesLiveExternalAudio: Bool = false
+    private var usesSimulatedExternalFallback: Bool = true
+
+    private var shouldUseLiveHubService: Bool {
+        !playbackSource.isExternal || usesLiveExternalAudio
+    }
+
+    private var shouldUseExternalSimulator: Bool {
+        playbackSource.isExternal && !usesLiveExternalAudio && usesSimulatedExternalFallback
+    }
+
+    /// Metrics from the real service or the external simulator fallback.
     var metrics: LEDMeterMetrics {
-        if playbackSource.isExternal {
+        if !shouldUseLiveHubService {
+            guard shouldUseExternalSimulator else {
+                return LEDMeterMetrics.zero(count: config.ledCount)
+            }
             _ = externalPulse
             let simLed = ExternalPlaybackSpectrumSimulator.shared.lastLedMetrics
             return LEDMeterMetrics(
@@ -60,18 +77,20 @@ final class LEDMeterServiceProvider: AudioLevelMeterProtocol {
         }
     }
 
-    /// Audio metrics from the real service or the external simulator.
+    /// Audio metrics from the real service or the external simulator fallback.
     var audioMetrics: AudioMetrics {
-        if playbackSource.isExternal {
+        if !shouldUseLiveHubService {
+            guard shouldUseExternalSimulator else { return .zero }
             _ = externalPulse
             return ExternalPlaybackSpectrumSimulator.shared.lastAudioMetrics
         }
         return _service?.audioMetrics ?? .zero
     }
 
-    /// Normalized level from the real service or the external simulator.
+    /// Normalized level from the real service or the external simulator fallback.
     var normalizedLevel: Float {
-        if playbackSource.isExternal {
+        if !shouldUseLiveHubService {
+            guard shouldUseExternalSimulator else { return 0 }
             _ = externalPulse
             return ExternalPlaybackSpectrumSimulator.shared.lastAudioMetrics.smoothedLevel
         }
@@ -82,17 +101,39 @@ final class LEDMeterServiceProvider: AudioLevelMeterProtocol {
     var playbackSource: PlaybackSource = .local {
         didSet {
             guard oldValue != playbackSource else { return }
-            if playbackSource.isExternal {
-                detachServiceFrameConsumer()
-                _service?.stop()
-                _service = nil
-            } else {
-                stopExternalPolling()
+            if !playbackSource.isExternal {
+                usesLiveExternalAudio = false
             }
-            syncActiveState()
-            syncFrameConsumerForwarder()
-            publishFrameToConsumers()
+            reconcileRoutingMode()
         }
+    }
+
+    /// Updates whether external playback feeds real captured PCM or falls back to simulation.
+    func setExternalAudioRouting(
+        usesLiveExternalAudio: Bool,
+        usesSimulatedFallback: Bool
+    ) {
+        let nextLive = playbackSource.isExternal && usesLiveExternalAudio
+        guard self.usesLiveExternalAudio != nextLive
+            || self.usesSimulatedExternalFallback != usesSimulatedFallback else {
+            return
+        }
+        self.usesLiveExternalAudio = nextLive
+        self.usesSimulatedExternalFallback = usesSimulatedFallback
+        reconcileRoutingMode()
+    }
+
+    private func reconcileRoutingMode() {
+        if shouldUseLiveHubService {
+            stopExternalPolling()
+        } else {
+            detachServiceFrameConsumer()
+            _service?.stop()
+            _service = nil
+        }
+        syncActiveState()
+        syncFrameConsumerForwarder()
+        publishFrameToConsumers()
     }
 
     /// Creates a provider that lazily instantiates the LED meter on demand.
@@ -103,7 +144,7 @@ final class LEDMeterServiceProvider: AudioLevelMeterProtocol {
     /// Gets the existing service or creates it if needed.
     /// Use this when you need the actual LEDMeterService instance (e.g., for environment injection).
     func getOrCreate() -> LEDMeterService? {
-        if playbackSource.isExternal {
+        guard shouldUseLiveHubService else {
             return nil
         }
         if let service = _service {
@@ -140,11 +181,12 @@ final class LEDMeterServiceProvider: AudioLevelMeterProtocol {
         lastObservedPlaying = isPlaying
         _service?.updatePlaybackState(isPlaying: isPlaying)
         externalIsPlaying = isPlaying
-        // Idle-CPU (external mode): the 30Hz pulse only exists to re-read the
-        // simulator's changing frames. While paused, the simulator idle-suspends
-        // to a frozen frame, so stop the pulse after a short settle (lets the LED
-        // show the fade-out first) and restart it on resume.
-        guard playbackSource.isExternal else { return }
+        // Idle-CPU (external simulator fallback): the 30Hz pulse only exists to
+        // re-read the simulator's changing frames.
+        guard shouldUseExternalSimulator else {
+            stopExternalPolling()
+            return
+        }
         if isPlaying {
             startExternalPolling()
         } else {
@@ -188,13 +230,16 @@ final class LEDMeterServiceProvider: AudioLevelMeterProtocol {
             if visibilityLeaseID == nil {
                 visibilityLeaseID = AudioVisualizationVisibilityRegistry.shared.acquire(.ledMeter)
             }
-            if playbackSource.isExternal {
-                startExternalPolling()
-            } else {
+            if shouldUseLiveHubService {
+                stopExternalPolling()
                 if let service = getOrCreate() {
                     service.start()
                     service.updatePlaybackState(isPlaying: lastObservedPlaying)
                 }
+            } else if shouldUseExternalSimulator {
+                startExternalPolling()
+            } else {
+                stopExternalPolling()
             }
         } else {
             _service?.stop()
@@ -276,9 +321,13 @@ final class LEDMeterServiceProvider: AudioLevelMeterProtocol {
             return
         }
 
-        if playbackSource.isExternal {
+        if !shouldUseLiveHubService {
             detachServiceFrameConsumer()
-            startExternalPolling()
+            if shouldUseExternalSimulator {
+                startExternalPolling()
+            } else {
+                stopExternalPolling()
+            }
             return
         }
 
@@ -329,10 +378,10 @@ final class LEDMeterServiceProvider: AudioLevelMeterProtocol {
         // While externally paused the simulator output is frozen, so there is
         // nothing new to re-read — skip the 30Hz pulse. The static frame is
         // still read once on the next SwiftUI evaluation.
-        guard externalIsPlaying else { return }
+        guard externalIsPlaying, shouldUseExternalSimulator else { return }
         let timer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, self.playbackSource.isExternal else { return }
+                guard let self, self.shouldUseExternalSimulator else { return }
                 self.externalPulse &+= 1
                 self.publishFrameToConsumers()
             }
@@ -347,7 +396,7 @@ final class LEDMeterServiceProvider: AudioLevelMeterProtocol {
         externalPollSuspendWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
-            guard self.playbackSource.isExternal, !self.externalIsPlaying else { return }
+            guard self.shouldUseExternalSimulator, !self.externalIsPlaying else { return }
             self.stopExternalPolling()
         }
         externalPollSuspendWork = work

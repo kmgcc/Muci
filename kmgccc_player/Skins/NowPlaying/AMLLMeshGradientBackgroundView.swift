@@ -80,7 +80,7 @@ struct AMLLMeshGradientBackgroundView: NSViewRepresentable {
     }
 
     @MainActor
-    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    final class Coordinator: NSObject {
         private struct RuntimeConfig: Equatable {
             let dynamic: Bool
             let fps: Int
@@ -91,6 +91,7 @@ struct AMLLMeshGradientBackgroundView: NSViewRepresentable {
         private weak var hostView: NSView?
         private var webView: WKWebView?
         private var isReady = false
+        private var isWebViewCreationScheduled = false
         private var lastConfiguration: Configuration?
         private var lastAppliedRuntimeConfig: RuntimeConfig?
         private var lastAppliedPlaying: Bool?
@@ -119,7 +120,42 @@ struct AMLLMeshGradientBackgroundView: NSViewRepresentable {
                     self?.hostVisibilityDidChange()
                 }
             }
-            let webView = ensureWebView()
+            guard let webView = webView ?? adoptSpareWebView() else {
+                scheduleWebViewCreation()
+                return
+            }
+            install(webView, in: hostView)
+        }
+
+        /// A paused WebView left by an earlier mesh background is adopted at once;
+        /// it already has the renderer loaded.
+        private func adoptSpareWebView() -> WKWebView? {
+            guard let spare = AMLLMeshWebViewPool.shared.takeSpare(for: self) else { return nil }
+            webView = spare.webView
+            if spare.isReady { markReady() }
+            return spare.webView
+        }
+
+        /// Creating a WebView blocks the main thread for a noticeable moment. The
+        /// fallback gradient covers the host until the renderer reports ready anyway,
+        /// so the creation waits one run-loop turn and the skin's first frame shows
+        /// without it.
+        private func scheduleWebViewCreation() {
+            guard !isWebViewCreationScheduled else { return }
+            isWebViewCreationScheduled = true
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                self.isWebViewCreationScheduled = false
+                guard self.webView == nil, let hostView = self.hostView else { return }
+                // The outgoing view may be dismantled after this one mounts; its
+                // WebView becomes the spare in the meantime.
+                let webView = self.adoptSpareWebView() ?? AMLLMeshWebViewPool.shared.makeWebView(for: self)
+                self.webView = webView
+                self.install(webView, in: hostView)
+            }
+        }
+
+        private func install(_ webView: WKWebView, in hostView: NSView) {
             guard webView.superview !== hostView else {
                 webView.frame = hostView.bounds
                 hostVisibilityDidChange()
@@ -149,11 +185,9 @@ struct AMLLMeshGradientBackgroundView: NSViewRepresentable {
         func dispose() {
             stopSampling()
             (hostView as? AMLLMeshGradientHostView)?.onVisibilityChanged = nil
-            call("window.AMLLBackground?.dispose?.()", label: "dispose")
-            webView?.configuration.userContentController.removeScriptMessageHandler(forName: "backgroundReady")
-            webView?.configuration.userContentController.removeScriptMessageHandler(forName: "backgroundDebug")
-            webView?.navigationDelegate = nil
-            webView?.removeFromSuperview()
+            if let webView {
+                AMLLMeshWebViewPool.shared.recycle(webView)
+            }
             webView = nil
             hostView = nil
             isReady = false
@@ -170,31 +204,9 @@ struct AMLLMeshGradientBackgroundView: NSViewRepresentable {
             lastLowFreqPushTime = 0
         }
 
-        func userContentController(
-            _ userContentController: WKUserContentController,
-            didReceive message: WKScriptMessage
-        ) {
-            switch message.name {
-            case "backgroundReady":
-                Log.info("AMLL background ready message: \(String(describing: message.body))", category: .webview)
-                markReady()
-            case "backgroundDebug":
-                logBackgroundWebMessage(message.body)
-            default:
-                break
-            }
-        }
-
-        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            Log.info("AMLL background navigation finished frame=\(webView.frame)", category: .webview)
-        }
-
-        func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-            Log.error("AMLL background navigation failed: \(error.localizedDescription)", category: .webview)
-        }
-
-        func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-            Log.error("AMLL background provisional navigation failed: \(error.localizedDescription)", category: .webview)
+        /// Called by the pool once this coordinator's WebView reports its renderer ready.
+        func backgroundDidBecomeReady() {
+            markReady()
         }
 
         private func markReady() {
@@ -210,40 +222,6 @@ struct AMLLMeshGradientBackgroundView: NSViewRepresentable {
                 )
             }
             collectDiagnostics(label: "ready")
-        }
-
-        private func ensureWebView() -> WKWebView {
-            if let webView {
-                return webView
-            }
-
-            let contentController = WKUserContentController()
-            contentController.add(self, name: "backgroundReady")
-            contentController.add(self, name: "backgroundDebug")
-
-            let config = WKWebViewConfiguration()
-            config.userContentController = contentController
-            config.suppressesIncrementalRendering = false
-            config.preferences.setValue(true, forKey: "developerExtrasEnabled")
-            config.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
-
-            let webView = WKWebView(frame: .zero, configuration: config)
-            webView.navigationDelegate = self
-            webView.setValue(false, forKey: "drawsBackground")
-            webView.allowsMagnification = false
-            webView.allowsBackForwardNavigationGestures = false
-            webView.isHidden = false
-
-            if let htmlURL = Bundle.main.url(forResource: "background", withExtension: "html", subdirectory: "AMLL"),
-               let readAccessURL = Bundle.main.resourceURL?.appendingPathComponent("AMLL", isDirectory: true) {
-                Log.info("Loading AMLL background from: \(htmlURL.absoluteString)", category: .webview)
-                webView.loadFileURL(htmlURL, allowingReadAccessTo: readAccessURL)
-            } else {
-                Log.error("AMLL background.html missing from app bundle", category: .webview)
-            }
-
-            self.webView = webView
-            return webView
         }
 
         private func applyConfig(_ configuration: Configuration) {
@@ -445,15 +423,6 @@ struct AMLLMeshGradientBackgroundView: NSViewRepresentable {
             call("window.AMLLBackground?.diagnostics?.('\(label)')", label: "diagnostics.\(label)")
         }
 
-        private func logBackgroundWebMessage(_ body: Any) {
-            let text = String(describing: body)
-            if text.contains("error") || text.contains("rejection") || text.contains("bootstrap-failed") {
-                Log.error("[AMLLBackground] \(text)", category: .webview)
-            } else {
-                Log.info("[AMLLBackground] \(text)", category: .webview)
-            }
-        }
-
         private func imageMIMEType(for data: Data) -> String {
             if data.starts(with: [0xFF, 0xD8, 0xFF]) {
                 return "image/jpeg"
@@ -466,6 +435,132 @@ struct AMLLMeshGradientBackgroundView: NSViewRepresentable {
             }
             return "image/jpeg"
         }
+    }
+}
+
+/// Owns the mesh background WebViews. Each one is created here and handed to one
+/// coordinator at a time. When its skin goes away the WebView is paused and kept
+/// for a short while, so returning to the skin or re-entering fullscreen adopts a
+/// loaded renderer instead of building a new one on the main thread.
+@MainActor
+private final class AMLLMeshWebViewPool: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
+    static let shared = AMLLMeshWebViewPool()
+
+    private static let spareLifetime: Duration = .seconds(60)
+
+    private final class WeakOwner {
+        weak var coordinator: AMLLMeshGradientBackgroundView.Coordinator?
+        init(_ coordinator: AMLLMeshGradientBackgroundView.Coordinator) { self.coordinator = coordinator }
+    }
+
+    private var owners: [ObjectIdentifier: WeakOwner] = [:]
+    private var readyWebViews: Set<ObjectIdentifier> = []
+    private var spare: WKWebView?
+    private var spareEvictionTask: Task<Void, Never>?
+
+    func takeSpare(
+        for owner: AMLLMeshGradientBackgroundView.Coordinator
+    ) -> (webView: WKWebView, isReady: Bool)? {
+        guard let webView = spare else { return nil }
+        spare = nil
+        spareEvictionTask?.cancel()
+        spareEvictionTask = nil
+        owners[ObjectIdentifier(webView)] = WeakOwner(owner)
+        return (webView, readyWebViews.contains(ObjectIdentifier(webView)))
+    }
+
+    func makeWebView(for owner: AMLLMeshGradientBackgroundView.Coordinator) -> WKWebView {
+        let contentController = WKUserContentController()
+        contentController.add(self, name: "backgroundReady")
+        contentController.add(self, name: "backgroundDebug")
+
+        let config = WKWebViewConfiguration()
+        config.userContentController = contentController
+        config.suppressesIncrementalRendering = false
+        config.preferences.setValue(true, forKey: "developerExtrasEnabled")
+        config.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
+
+        let webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = self
+        webView.setValue(false, forKey: "drawsBackground")
+        webView.allowsMagnification = false
+        webView.allowsBackForwardNavigationGestures = false
+        webView.isHidden = false
+        owners[ObjectIdentifier(webView)] = WeakOwner(owner)
+
+        if let htmlURL = Bundle.main.url(forResource: "background", withExtension: "html", subdirectory: "AMLL"),
+           let readAccessURL = Bundle.main.resourceURL?.appendingPathComponent("AMLL", isDirectory: true) {
+            Log.info("Loading AMLL background from: \(htmlURL.absoluteString)", category: .webview)
+            webView.loadFileURL(htmlURL, allowingReadAccessTo: readAccessURL)
+        } else {
+            Log.error("AMLL background.html missing from app bundle", category: .webview)
+        }
+        return webView
+    }
+
+    /// Pauses a WebView whose skin went away and keeps it as the spare; a second
+    /// one is torn down, since only one mesh background is on screen at a time.
+    func recycle(_ webView: WKWebView) {
+        owners[ObjectIdentifier(webView)] = nil
+        webView.removeFromSuperview()
+        guard spare == nil else {
+            destroy(webView)
+            return
+        }
+        webView.evaluateJavaScript("window.AMLLBackground?.setPlaying?.(false)", completionHandler: nil)
+        webView.evaluateJavaScript("window.AMLLBackground?.setLowFreqVolume?.(0)", completionHandler: nil)
+        spare = webView
+        spareEvictionTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.spareLifetime)
+            guard !Task.isCancelled, let self, let spare = self.spare, spare === webView else { return }
+            self.spare = nil
+            self.spareEvictionTask = nil
+            self.destroy(spare)
+        }
+    }
+
+    private func destroy(_ webView: WKWebView) {
+        webView.evaluateJavaScript("window.AMLLBackground?.dispose?.()", completionHandler: nil)
+        let contentController = webView.configuration.userContentController
+        contentController.removeScriptMessageHandler(forName: "backgroundReady")
+        contentController.removeScriptMessageHandler(forName: "backgroundDebug")
+        webView.navigationDelegate = nil
+        readyWebViews.remove(ObjectIdentifier(webView))
+        owners[ObjectIdentifier(webView)] = nil
+    }
+
+    func userContentController(
+        _ userContentController: WKUserContentController,
+        didReceive message: WKScriptMessage
+    ) {
+        switch message.name {
+        case "backgroundReady":
+            Log.info("AMLL background ready message: \(String(describing: message.body))", category: .webview)
+            guard let webView = message.webView else { return }
+            readyWebViews.insert(ObjectIdentifier(webView))
+            owners[ObjectIdentifier(webView)]?.coordinator?.backgroundDidBecomeReady()
+        case "backgroundDebug":
+            let text = String(describing: message.body)
+            if text.contains("error") || text.contains("rejection") || text.contains("bootstrap-failed") {
+                Log.error("[AMLLBackground] \(text)", category: .webview)
+            } else {
+                Log.info("[AMLLBackground] \(text)", category: .webview)
+            }
+        default:
+            break
+        }
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        Log.info("AMLL background navigation finished frame=\(webView.frame)", category: .webview)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        Log.error("AMLL background navigation failed: \(error.localizedDescription)", category: .webview)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        Log.error("AMLL background provisional navigation failed: \(error.localizedDescription)", category: .webview)
     }
 }
 

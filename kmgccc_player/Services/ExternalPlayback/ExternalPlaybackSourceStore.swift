@@ -87,10 +87,16 @@ final class ExternalPlaybackSourceStore {
         rebuildSnapshots()
     }
 
-    func updateSourceSections(activeIDs: [String], disabledIDs: [String]) {
+    var pinnedSourceID: String? {
+        preferences.first(where: { $0.isPinned && !$0.isDisabled })?.id
+    }
+
+    func updateSourceSections(pinnedID: String?, activeIDs: [String], disabledIDs: [String]) {
+        let normalizedPinnedID = normalizedSourceID(pinnedID)
         var orderedIDs: [String] = []
         var seen = Set<String>()
-        for rawID in activeIDs + disabledIDs {
+        let combined = (normalizedPinnedID.map { [$0] } ?? []) + activeIDs + disabledIDs
+        for rawID in combined {
             guard let id = normalizedSourceID(rawID), seen.insert(id).inserted else { continue }
             orderedIDs.append(id)
         }
@@ -98,16 +104,26 @@ final class ExternalPlaybackSourceStore {
             orderedIDs.append(preference.id)
         }
 
-        let disabledSet = Set(disabledIDs.compactMap { normalizedSourceID($0) })
+        var disabledSet = Set(disabledIDs.compactMap { normalizedSourceID($0) })
+        if let normalizedPinnedID {
+            disabledSet.remove(normalizedPinnedID)
+        }
         let byID = Dictionary(uniqueKeysWithValues: preferences.map { ($0.id, $0) })
         let updated = orderedIDs.compactMap { id -> ExternalPlaybackSourcePreference? in
             guard var preference = byID[id] else { return nil }
-            preference.isDisabled = disabledSet.contains(id)
+            let isPinned = (id == normalizedPinnedID)
+            preference.isPinned = isPinned
+            preference.isDisabled = !isPinned && disabledSet.contains(id)
             return preference
         }
         preferences = updated
         settings.externalPlaybackSourcePreferences = updated
         rebuildSnapshots()
+    }
+
+    func isPinned(_ rawID: String?) -> Bool {
+        guard let id = normalizedSourceID(rawID) else { return false }
+        return pinnedSourceID == id
     }
 
     func isDisabled(_ rawID: String?) -> Bool {
@@ -169,6 +185,7 @@ final class ExternalPlaybackSourceStore {
                 bundleIdentifier: preference.bundleIdentifier,
                 displayName: preference.displayName,
                 isDisabled: preference.isDisabled,
+                isPinned: preference.isPinned,
                 playbackState: runtime?.playbackState ?? .unknown,
                 isCurrent: currentSourceID == preference.id,
                 lastDetectedAt: runtime?.lastDetectedAt,

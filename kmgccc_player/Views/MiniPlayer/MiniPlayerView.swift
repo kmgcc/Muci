@@ -469,13 +469,13 @@ struct MiniPlayerView: View {
             onSeek: { seekTime in
                 dragProgress = seekTime
                 LyricsSurfaceManager.shared.updatePlaybackTimePreview(
-                    lyricsPreviewTime(for: seekTime, presentation: presentation)
+                    playbackCoordinator.lyricsSeekPreviewTime(at: seekTime, from: presentation)
                 )
             },
             onDragStart: {
                 isDragging = true
                 LyricsSurfaceManager.shared.beginPlaybackTimePreview(
-                    at: presentation.lyricsCurrentTime,
+                    at: presentation.source.isExternal ? playbackCoordinator.liveLyricsTime : presentation.lyricsCurrentTime,
                     isPlaying: presentation.effectiveLyricsIsPlaying
                 )
             },
@@ -487,8 +487,8 @@ struct MiniPlayerView: View {
                 // the transport is already stopped.
                 let live = playbackCoordinator.presentation
                 LyricsSurfaceManager.shared.endPlaybackTimePreview(
-                    at: lyricsPreviewTime(for: dragProgress, presentation: live),
-                    isPlaying: live.effectiveLyricsIsPlaying
+                    at: playbackCoordinator.lyricsSeekPreviewTime(at: dragProgress, from: live),
+                    isPlaying: live.lyricsPlaying(at: dragProgress)
                 )
                 isDragging = false
             }
@@ -507,14 +507,6 @@ struct MiniPlayerView: View {
         isDragging ? dragProgress : playbackCoordinator.playbackProgress.currentTime
     }
 
-    private func lyricsPreviewTime(
-        for seekTime: Double,
-        presentation: NowPlayingPresentation
-    ) -> Double {
-        max(0, presentation.lyricsCurrentTime
-            + (seekTime - playbackCoordinator.playbackProgress.currentTime))
-    }
-    
     private func currentArtworkTaskKey(for presentation: NowPlayingPresentation) -> String {
         // Local-track artwork source shortcut is local-playback only; for
         // external playback the provider-resolved `artworkData` is authoritative.

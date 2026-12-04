@@ -262,7 +262,7 @@ nonisolated struct AMLLDBRawIndexEntry: Equatable, Sendable {
 // MARK: - Search Candidate
 
 /// Represents a scored candidate during AMLLDB search
-struct AMLLDBSearchCandidate: Identifiable, Equatable {
+nonisolated struct AMLLDBSearchCandidate: Identifiable, Equatable, Sendable {
     let id: String // rawLyricFile as unique ID
     let entry: AMLLDBRawIndexEntry
     let matchScore: AMLLDBMatchScore
@@ -291,7 +291,7 @@ struct AMLLDBSearchCandidate: Identifiable, Equatable {
 // MARK: - Match Score
 
 /// Multi-dimensional match score for AMLLDB search results
-struct AMLLDBMatchScore: Equatable {
+nonisolated struct AMLLDBMatchScore: Equatable, Sendable {
     let titleScore: Double      // 0.0 - 1.0, weight 50%
     let artistScore: Double     // 0.0 - 1.0, weight 30%
     let durationScore: Double   // 0.0 - 1.0, weight 15%
@@ -339,7 +339,7 @@ struct AMLLDBMatchScore: Equatable {
 
 // MARK: - Match Level
 
-enum AMLLDBMatchLevel: String, Equatable {
+nonisolated enum AMLLDBMatchLevel: String, Equatable, Sendable {
     case perfect = "Perfect"
     case veryHigh = "VeryHigh"
     case high = "High"
@@ -361,7 +361,7 @@ enum AMLLDBMatchLevel: String, Equatable {
 // MARK: - Search Params
 
 /// AMLLDB search input parameters
-struct AMLLDBSearchParams: Equatable {
+nonisolated struct AMLLDBSearchParams: Equatable, Sendable {
     let title: String
     let artists: [String]
     let album: String?

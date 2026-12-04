@@ -237,7 +237,7 @@ final class LyricsSearchCoordinator {
 
         guard !Task.isCancelled, status.hasIndexData else { return }
 
-        let results = service.search(
+        let results = await service.search(
             title: title,
             artist: artist,
             album: album,

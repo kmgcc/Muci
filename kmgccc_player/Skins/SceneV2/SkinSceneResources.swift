@@ -30,6 +30,97 @@ struct SkinPackageImage: View {
     }
 }
 
+/// A `symbol` node. The scene's environment changes on every viewport tick, and a
+/// system-named `Image` looks its symbol up in the asset catalog again each time the
+/// environment changes. Drawing from a cached bitmap keeps that lookup off the resize
+/// path; the bitmap is rendered at or above the drawn pixel size, so it only scales down.
+struct SkinSymbolGlyph: View {
+    let name: String
+    let size: CGSize
+    let color: Color
+    @Environment(\.displayScale) private var displayScale
+
+    var body: some View {
+        if let glyph = SkinSymbolGlyphCache.shared.glyph(named: name, fitting: size, scale: displayScale) {
+            Image(decorative: glyph, scale: displayScale)
+                .renderingMode(.template)
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .foregroundStyle(color)
+        } else {
+            Image(systemName: name).resizable().scaledToFit().foregroundStyle(color)
+        }
+    }
+}
+
+@MainActor
+final class SkinSymbolGlyphCache {
+    static let shared = SkinSymbolGlyphCache()
+
+    /// Bitmaps are rendered in steps of this many pixels on the long side, so a window
+    /// drag re-renders a symbol a handful of times rather than every frame.
+    private static let pixelStep: CGFloat = 16
+    private static let entryLimit = 128
+    private static let headroom: CGFloat = 1.25
+
+    private struct Key: Hashable {
+        let name: String
+        let longSidePixels: Int
+    }
+
+    private var symbols: [String: NSImage] = [:]
+    private var glyphs: [Key: CGImage] = [:]
+
+    func glyph(named name: String, fitting size: CGSize, scale: CGFloat) -> CGImage? {
+        guard let symbol = symbol(named: name),
+              symbol.size.width > 0, symbol.size.height > 0,
+              size.width > 0, size.height > 0
+        else { return nil }
+
+        let fit = min(size.width / symbol.size.width, size.height / symbol.size.height)
+        // Headroom keeps a node's own `scale` motion (hover, pulse) from enlarging the bitmap.
+        let longSide = max(symbol.size.width, symbol.size.height) * fit * max(scale, 1) * Self.headroom
+        let step = Self.pixelStep
+        let pixels = Int(max(step, (longSide / step).rounded(.up) * step))
+        let key = Key(name: name, longSidePixels: pixels)
+        if let cached = glyphs[key] { return cached }
+
+        guard let rendered = render(symbol, longSidePixels: CGFloat(pixels)) else { return nil }
+        if glyphs.count >= Self.entryLimit { glyphs.removeAll(keepingCapacity: true) }
+        glyphs[key] = rendered
+        return rendered
+    }
+
+    private func symbol(named name: String) -> NSImage? {
+        if let cached = symbols[name] { return cached }
+        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil) else { return nil }
+        symbols[name] = image
+        return image
+    }
+
+    private func render(_ symbol: NSImage, longSidePixels: CGFloat) -> CGImage? {
+        let ratio = longSidePixels / max(symbol.size.width, symbol.size.height)
+        let width = max(1, Int((symbol.size.width * ratio).rounded()))
+        let height = max(1, Int((symbol.size.height * ratio).rounded()))
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+        symbol.draw(in: NSRect(x: 0, y: 0, width: width, height: height))
+        NSGraphicsContext.restoreGraphicsState()
+        return context.makeImage()
+    }
+}
+
 struct SkinPackageVideo: NSViewRepresentable {
     let path: String
     let active: Bool

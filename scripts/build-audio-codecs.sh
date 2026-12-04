@@ -22,7 +22,7 @@ if [[ "${1:-}" == --check ]]; then
   exit
 fi
 
-mkdir -p "$SOURCE" "$DOWNLOADS" "$WORK"
+mkdir -p "$SOURCE" "$DOWNLOADS" "$WORK" "$(dirname "$PRODUCT")"
 if [[ ! -f "$PRODUCT/.stamp" || "$(cat "$PRODUCT/.stamp")" != "$STAMP" ]]; then
   ARCHIVE="$DOWNLOADS/ffmpeg-$FFMPEG_VERSION.tar.xz"
   if [[ ! -f "$ARCHIVE" ]]; then

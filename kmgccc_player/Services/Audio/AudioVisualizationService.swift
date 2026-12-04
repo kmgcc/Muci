@@ -17,6 +17,8 @@ nonisolated struct SpectrumWaveFrame: Sendable {
     /// Independent N-band waves for the counts consumers asked for (> 6).
     /// Empty until a consumer registers a count.
     var custom: [Int: [Float]] = [:]
+    /// Monotonic Mach timestamps for Debug end-to-end latency instrumentation.
+    var timingStamp: AudioFrameTimingStamp = .zero
 }
 
 nonisolated final class AudioVisualizationService: @unchecked Sendable {
@@ -46,7 +48,7 @@ nonisolated final class AudioVisualizationService: @unchecked Sendable {
     private let hub = AudioAnalysisHub.shared
     private let processingQueue = DispatchQueue(
         label: "AudioVisualizationService.processing",
-        qos: .utility
+        qos: .userInitiated
     )
     private let consumerLock = NSLock()
 
@@ -84,7 +86,19 @@ nonisolated final class AudioVisualizationService: @unchecked Sendable {
 
     private var pendingPCM: [Float] = []
     private var pendingSampleRate: Float = Constants.defaultSampleRate
+    private var pendingTimingStamp: AudioFrameTimingStamp = .zero
     private var hasPendingFFT = false
+
+    /// Single-slot latest-PCM intake mailbox so rapid audio callbacks overwrite
+    /// stale windows instead of queuing closures on `processingQueue`.
+    private struct PCMIntakeState {
+        var samples: [Float] = []
+        var sampleRate: Float = Constants.defaultSampleRate
+        var stamp: AudioFrameTimingStamp = .zero
+        var scheduled: Bool = false
+    }
+    private let pcmIntake = OSAllocatedUnfairLock(initialState: PCMIntakeState())
+    private var spectrumGeneration: UInt64 = 0
 
     /// Player volume (0...1) retained for diagnostics. Renderer PCM is supplied
     /// before master gain, so source loudness needs no volume correction.
@@ -127,9 +141,15 @@ nonisolated final class AudioVisualizationService: @unchecked Sendable {
     private var lastPublishTime: TimeInterval = 0
     private var lastRestartAttemptTime: TimeInterval = 0
 
-    // MARK: - External Simulation
+    // MARK: - External Audio & Simulation Fallback
 
     private var isExternalMode = false
+    private var externalUsesLiveCapture = false
+    private var externalUsesSimulatedFallback = true
+
+    private var shouldUseLiveHub: Bool {
+        !isExternalMode || externalUsesLiveCapture
+    }
 
     static let shared = AudioVisualizationService()
 
@@ -167,20 +187,43 @@ nonisolated final class AudioVisualizationService: @unchecked Sendable {
     }
 
     func setExternalMode(_ enabled: Bool) {
+        setExternalAudioMode(
+            isExternal: enabled,
+            usesLiveCapture: enabled ? externalUsesLiveCapture : false,
+            usesSimulatedFallback: externalUsesSimulatedFallback
+        )
+    }
+
+    func setExternalAudioMode(
+        isExternal: Bool,
+        usesLiveCapture: Bool,
+        usesSimulatedFallback: Bool
+    ) {
         processingQueue.async { [weak self] in
             guard let self else { return }
-            let wasEnabled = self.isExternalMode
-            self.isExternalMode = enabled
+            let previousLiveHub = self.shouldUseLiveHub
+            self.isExternalMode = isExternal
+            self.externalUsesLiveCapture = isExternal && usesLiveCapture
+            self.externalUsesSimulatedFallback = usesSimulatedFallback
+            let nextLiveHub = self.shouldUseLiveHub
 
-            if enabled && !wasEnabled {
-                self.lastDataTime = Date().timeIntervalSinceReferenceDate
-                if self.isRunning {
-                    self.detachHubLocked()
-                }
-            } else if !enabled && wasEnabled {
+            if previousLiveHub != nextLiveHub {
                 self.hasPendingFFT = false
+                self.pendingTimingStamp = .zero
+                self.pcmIntake.withLock { state in
+                    state.samples = []
+                    state.scheduled = false
+                }
                 if self.isRunning {
-                    self.attachHubLocked()
+                    if nextLiveHub {
+                        self.tunedEngine.reset()
+                        self.lastDataTime = Date().timeIntervalSinceReferenceDate
+                        self.lastSpectrumStepTime = self.lastDataTime
+                        self.attachHubLocked()
+                    } else {
+                        self.detachHubLocked()
+                        self.lastDataTime = Date().timeIntervalSinceReferenceDate
+                    }
                 }
             }
         }
@@ -323,7 +366,7 @@ nonisolated final class AudioVisualizationService: @unchecked Sendable {
         coalescedFrameCount = 0
 
         visibilityLeaseID = AudioVisualizationVisibilityRegistry.shared.acquire(.spectrum)
-        if !isExternalMode {
+        if shouldUseLiveHub {
             attachHubLocked()
         }
         startTimerLocked()
@@ -387,8 +430,8 @@ nonisolated final class AudioVisualizationService: @unchecked Sendable {
         // arrive at 60Hz -- half the cadence means every attack is quantized to
         // 33ms and the tuned chain's three-tick reference stretches to 100ms.
         // The tap carries the same newest-2048-samples window, unthrottled.
-        hub.setSampleTap { [weak self] samples, rate in
-            self?.enqueueSamples(samples, sampleRate: rate)
+        hub.setTimedSampleTap { [weak self] samples, rate, stamp in
+            self?.enqueueSamples(samples, sampleRate: rate, stamp: stamp)
         }
         // Keep a consumer registration purely as the hub lease: it is what makes
         // the hub keep the renderer feed enabled for us.
@@ -396,7 +439,7 @@ nonisolated final class AudioVisualizationService: @unchecked Sendable {
     }
 
     private func detachHubLocked() {
-        hub.setSampleTap(nil)
+        hub.setTimedSampleTap(nil)
         if let id = hubConsumerId {
             hub.removeConsumer(id)
             hubConsumerId = nil
@@ -416,18 +459,42 @@ nonisolated final class AudioVisualizationService: @unchecked Sendable {
         lastPublishedCustomWaves = [:]
     }
 
-    /// Renderer-clock PCM tap. Runs on the renderer's analysis queue, so the
-    /// actual work is handed to `processingQueue` (which also runs the idle /
-    /// decay timer, so chain steps stay serialized).
-    private func enqueueSamples(_ samples: [Float], sampleRate: Float) {
+    /// Renderer-clock / external-tap PCM intake. Uses a single-slot coalescing
+    /// mailbox so bursts never backlog stale windows in `processingQueue`.
+    private func enqueueSamples(
+        _ samples: [Float],
+        sampleRate: Float,
+        stamp: AudioFrameTimingStamp
+    ) {
+        let shouldSchedule = pcmIntake.withLock { state -> Bool in
+            state.samples = samples
+            state.sampleRate = sampleRate
+            state.stamp = stamp
+            if state.scheduled {
+                return false
+            }
+            state.scheduled = true
+            return true
+        }
+        guard shouldSchedule else {
+            AudioPipelineLatencyTracker.shared.recordCoalescedFrame()
+            return
+        }
         processingQueue.async { [weak self] in
-            guard let self, self.isRunning else { return }
-            self.pendingPCM = samples
-            self.pendingSampleRate = sampleRate
+            guard let self else { return }
+            let intake = self.pcmIntake.withLock { state -> (samples: [Float], sampleRate: Float, stamp: AudioFrameTimingStamp) in
+                let snapshot = (state.samples, state.sampleRate, state.stamp)
+                state.scheduled = false
+                return snapshot
+            }
+            guard self.isRunning, !intake.samples.isEmpty else { return }
+            self.pendingPCM = intake.samples
+            self.pendingSampleRate = intake.sampleRate
+            self.pendingTimingStamp = intake.stamp
             self.hasPendingFFT = true
             self.lastDataTime = Date().timeIntervalSinceReferenceDate
             // Step the chain on the frame, not on the UI timer: the tuned
-            // constants are tick-based, so the tick has to be the renderer's.
+            // constants are tick-based, so the tick has to be the audio stream's.
             self.tick()
         }
     }
@@ -474,19 +541,27 @@ nonisolated final class AudioVisualizationService: @unchecked Sendable {
             return
         }
 
-        if isExternalMode {
-            // External sources have no PCM tap, so the simulator drives the
-            // baseline wave and the detailed view is its interpolation — the
-            // same shape the old detail processor produced with no FFT input.
-            liveWave = ExternalPlaybackSpectrumSimulator.shared.lastWave
-            if hasDetailedConsumers {
-                liveDetailedWave = TunedSpectrumEngine.resample(
-                    liveWave,
-                    to: TunedSpectrumEngine.detailedBandCount
-                )
+        var publishedTimingStamp: AudioFrameTimingStamp = .zero
+        if !shouldUseLiveHub {
+            if externalUsesSimulatedFallback {
+                // External capture is unavailable/disabled; optional simulator fallback
+                // drives the baseline wave and detailed resampling.
+                liveWave = ExternalPlaybackSpectrumSimulator.shared.lastWave
+                if hasDetailedConsumers {
+                    liveDetailedWave = TunedSpectrumEngine.resample(
+                        liveWave,
+                        to: TunedSpectrumEngine.detailedBandCount
+                    )
+                }
+            } else {
+                liveWave = Array(repeating: 0, count: Constants.bandCount)
+                if hasDetailedConsumers {
+                    liveDetailedWave = DetailedSpectrumProcessor.zeroWave
+                }
             }
             lastDataTime = now
         } else if hasPendingFFT {
+            let enteredMach = AudioPipelineLatencyTracker.shared.nowMach()
             let stepDt = Float(max(0.001, min(0.1, now - lastSpectrumStepTime)))
             lastSpectrumStepTime = now
             tunedEngine.ingest(pcm: pendingPCM, sampleRate: Double(pendingSampleRate))
@@ -497,6 +572,15 @@ nonisolated final class AudioVisualizationService: @unchecked Sendable {
                     bandCount: TunedSpectrumEngine.detailedBandCount
                 )
             }
+            let finishedMach = AudioPipelineLatencyTracker.shared.nowMach()
+            spectrumGeneration &+= 1
+            publishedTimingStamp = AudioFrameTimingStamp(
+                generation: spectrumGeneration,
+                inputSampleHostTimeMach: pendingTimingStamp.inputSampleHostTimeMach,
+                callbackHostTimeMach: pendingTimingStamp.callbackHostTimeMach,
+                analysisEnteredMach: enteredMach,
+                analysisFinishedMach: finishedMach
+            )
             hasPendingFFT = false
         } else if isPlaying, now - lastDataTime > Constants.staleDataThreshold {
             // Only force a decay tick while playing; while paused we keep the
@@ -512,7 +596,7 @@ nonisolated final class AudioVisualizationService: @unchecked Sendable {
             }
         }
 
-        if !isExternalMode,
+        if shouldUseLiveHub,
            isPlaying,
            now - lastDataTime > Constants.staleRestartThreshold,
            now - lastRestartAttemptTime > Constants.restartCooldown
@@ -547,7 +631,7 @@ nonisolated final class AudioVisualizationService: @unchecked Sendable {
             // the rest pose resampled to the same count.
             var custom: [Int: [Float]] = [:]
             for count in requestedCustomBandCounts() {
-                let live = isExternalMode
+                let live = !shouldUseLiveHub
                     ? TunedSpectrumEngine.resample(liveWave, to: count)
                     : tunedEngine.wave(bandCount: count)
                 let pose = TunedSpectrumEngine.resample(Self.restPose, to: count)
@@ -612,7 +696,8 @@ nonisolated final class AudioVisualizationService: @unchecked Sendable {
             SpectrumWaveFrame(
                 legacy: outputWave,
                 detailed: outputDetailedWave,
-                custom: outputCustomWaves
+                custom: outputCustomWaves,
+                timingStamp: publishedTimingStamp
             )
         )
     }
@@ -685,8 +770,8 @@ nonisolated final class AudioVisualizationService: @unchecked Sendable {
             hubConsumerId = nil
         }
 
-        hub.setSampleTap { [weak self] samples, rate in
-            self?.enqueueSamples(samples, sampleRate: rate)
+        hub.setTimedSampleTap { [weak self] samples, rate, stamp in
+            self?.enqueueSamples(samples, sampleRate: rate, stamp: stamp)
         }
         hubConsumerId = hub.addConsumer { _ in }
         lastDataTime = now

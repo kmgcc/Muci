@@ -131,6 +131,20 @@ if ((output_count == 0)); then
 fi
 
 LC_ALL=C sort -u "$NEXT_STATE" -o "$NEXT_STATE"
+
+# Hardened builds keep library validation on, so loadable code from the hook
+# must carry the same signing identity as the App. Xcode signs only what it
+# embeds itself; sign hook bundles that contain an executable here.
+SIGN_IDENTITY="${EXPANDED_CODE_SIGN_IDENTITY:-}"
+if [[ "${CODE_SIGNING_ALLOWED:-YES}" != NO && -n "$SIGN_IDENTITY" && "$SIGN_IDENTITY" != - ]]; then
+  while IFS= read -r name; do
+    [[ -n "$name" && -d "$PREPARED_DIR/$name/Contents/MacOS" ]] || continue
+    /usr/bin/codesign --force --options runtime --timestamp=none \
+      --sign "$SIGN_IDENTITY" "$PREPARED_DIR/$name" \
+      || fail "could not sign optional build output: $name"
+  done < "$NEXT_STATE"
+fi
+
 {
   [[ -f "$STATE_FILE" ]] && cat "$STATE_FILE"
   cat "$NEXT_STATE"

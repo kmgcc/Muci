@@ -378,7 +378,8 @@ nonisolated enum LibraryNormalization {
         LibraryTextNormalization.collapsedWhitespace(value)
     }
 
-    private static var artistSplitPattern: NSRegularExpression? {
+    // Compiled once: artist matching runs for every track a Home card scans.
+    private static let artistSplitPattern: NSRegularExpression? = {
         // "&", "+" and "/" are deliberately absent: plan §10.2/§3 forbids
         // splitting them without explicit user confirmation.
         do {
@@ -390,7 +391,7 @@ nonisolated enum LibraryNormalization {
             Log.error("Failed to compile artist split pattern: \(error)", category: .library)
             return nil
         }
-    }
+    }()
 
     /// Every split artist name, including unknown placeholders, for callers
     /// that must notice a placeholder hidden inside a joined credit.

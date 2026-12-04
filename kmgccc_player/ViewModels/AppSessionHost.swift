@@ -2433,6 +2433,7 @@ final class AppSessionHost: ObservableObject {
             audioProcessingGlobalsController?.setSourceIsLocal(!source.isExternal)
             ledMeterProvider?.playbackSource = source
             AudioVisualizationService.shared.setExternalMode(source.isExternal)
+            ExternalAudioCaptureCoordinator.shared.syncRoutingToConsumers()
             lyricsVM?.refreshConfigFromSettings()
         }
         TelemetryService.shared.configure(playbackCoordinator: playbackCoordinator)
@@ -2446,6 +2447,10 @@ final class AppSessionHost: ObservableObject {
         CrashBreadcrumbRecorder.shared.record(.dependenciesReady)
         ledMeterProvider.playbackSource = playbackCoordinator.activeSource
         AudioVisualizationService.shared.setExternalMode(playbackCoordinator.activeSource.isExternal)
+        ExternalAudioCaptureCoordinator.shared.configure(
+            ledMeterProvider: ledMeterProvider,
+            settings: AppSettings.shared
+        )
 
         mainThreadStallMonitor.playbackStateProvider = { [weak playerVM] in
             let isPlaying = playerVM?.isPlaying ?? false
@@ -2487,6 +2492,7 @@ final class AppSessionHost: ObservableObject {
             self.prepareForTermination(reason: "normal-quit", completion: completion)
         }
         AppDelegate.applicationWillTerminateHandler = { [weak self] in
+            ExternalAudioCaptureCoordinator.shared.shutdownForTermination()
             UpdateCoordinator.shared.handleApplicationWillTerminate()
             self?.prepareForTermination(reason: "app-termination")
         }

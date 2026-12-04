@@ -98,10 +98,11 @@ struct HomeAmbientShapesBackground: NSViewRepresentable {
 final class HomeAmbientRootView: NSView {
     private struct Presentation {
         let id: Int
+        let spec: HomeAmbientShapeSpec
         let assetIndex: Int
         let shapeImage: CGImage?
         let color: NSColor
-        let side: CGFloat
+        var side: CGFloat
         let sideDirection: HomeAmbientShapeSpec.Side
         let sizeTier: HomeAmbientShapeSpec.SizeTier
         let boundaryOffsetX: CGFloat
@@ -127,6 +128,15 @@ final class HomeAmbientRootView: NSView {
         let shapeFileSignature: Int
         let paletteSignature: PaletteSignature
         let colorScheme: ColorScheme
+
+        /// Palette, shape assets and appearance. Geometry alone never picks a
+        /// new shape set: a resize or pane toggle scales and slides the
+        /// shapes already on screen instead of reshuffling them.
+        func hasSameContent(as other: LayoutSignature) -> Bool {
+            shapeFileSignature == other.shapeFileSignature
+                && paletteSignature == other.paletteSignature
+                && colorScheme == other.colorScheme
+        }
     }
 
     private struct PaletteSignature: Equatable {
@@ -413,11 +423,11 @@ final class HomeAmbientRootView: NSView {
         let signature = makeLayoutSignature(for: geometry)
         if !forceFullRebuild,
            let prev = lastLayoutSignature,
-           prev == signature,
+           prev.hasSameContent(as: signature),
            !presentations.isEmpty {
-            // Hot path: bucketed inputs unchanged, only continuous geometry
-            // moved. Just slide the cached presentations to new positions and
-            // re-apply layer transforms — no palette / spec / image work.
+            // Hot path: only geometry moved. Resize and slide the cached
+            // presentations and re-apply layer transforms — no palette /
+            // spec / image work, and no new random layout mid-drag.
             repositionPresentations(for: geometry)
             applyLayerTransforms()
             return
@@ -522,6 +532,7 @@ final class HomeAmbientRootView: NSView {
             built.append(
                 Presentation(
                     id: spec.id,
+                    spec: spec,
                     assetIndex: assetIndex,
                     shapeImage: image,
                     color: color,
@@ -547,42 +558,23 @@ final class HomeAmbientRootView: NSView {
     private func repositionPresentations(for geometry: HomeWindowLayoutState.Geometry) {
         let centerW = geometry.centerWidth
         let layoutProgress = HomeAmbientPalette.layoutProgress(centerWidth: centerW)
+        let wideExpansion = HomeAmbientPalette.wideExpansion(centerWidth: centerW)
         for index in presentations.indices {
+            let spec = presentations[index].spec
+            let side = sideLength(
+                for: spec,
+                geometry: geometry,
+                layoutProgress: layoutProgress,
+                wideExpansion: wideExpansion
+            )
+            presentations[index].side = side
             presentations[index].basePosition = basePosition(
-                forPresentation: presentations[index],
+                for: spec,
+                side: side,
                 geometry: geometry,
                 layoutProgress: layoutProgress
             )
         }
-    }
-
-    private func basePosition(
-        forPresentation presentation: Presentation,
-        geometry: HomeWindowLayoutState.Geometry,
-        layoutProgress: CGFloat
-    ) -> CGPoint {
-        let half = presentation.side * 0.5
-        let isUltraShape10 = presentation.sizeTier == .ultra && presentation.isShape10
-        let boundary: CGFloat = presentation.sideDirection == .left
-            ? geometry.centerMinXInWindow
-            : geometry.centerMaxXInWindow
-        let fluidBoundaryScale = 0.48 + layoutProgress * 0.52
-
-        let boundaryOffsetX: CGFloat
-        if isUltraShape10 {
-            let outwardDistance = max(abs(presentation.boundaryOffsetX), presentation.side * 0.70)
-            boundaryOffsetX = presentation.sideDirection == .left ? -outwardDistance : outwardDistance
-        } else {
-            boundaryOffsetX = presentation.boundaryOffsetX * fluidBoundaryScale
-        }
-
-        let x = clamp(
-            boundary + boundaryOffsetX,
-            min: -half * (isUltraShape10 ? 1.15 : 0.72),
-            max: geometry.windowWidth + half * (isUltraShape10 ? 1.15 : 0.72)
-        )
-
-        return CGPoint(x: x, y: presentation.baseY)
     }
 
     private static func makeRandomLayoutSeed() -> UInt64 {
@@ -843,6 +835,10 @@ final class HomeAmbientRootView: NSView {
             guard let layer = layersByID[presentation.id] else { continue }
             let scroll = scrollTransform(for: presentation, scrollOffsetY: scrollOffsetY)
 
+            // The side follows the center width on the reposition path.
+            if layer.bounds.width != presentation.side {
+                layer.bounds = CGRect(x: 0, y: 0, width: presentation.side, height: presentation.side)
+            }
             layer.position = CGPoint(
                 x: presentation.basePosition.x + scroll.x,
                 y: presentation.basePosition.y + scroll.y

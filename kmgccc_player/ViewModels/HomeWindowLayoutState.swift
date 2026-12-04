@@ -149,6 +149,17 @@ final class HomeWindowLayoutState {
     @ObservationIgnored
     private var discreteSnapshotCommitWorkItem: DispatchWorkItem?
 
+    /// True while the user drags the main window's edge. Bucket flips then
+    /// wait for the main window's root controller, which commits them in the
+    /// same pass that resizes the Home host. Home always lays out with a
+    /// snapshot that matches its host size; two separate timers let one run
+    /// ahead of the other and Home visibly jumped between them.
+    @ObservationIgnored
+    private(set) var isWindowLiveResizing = false
+
+    /// A live-resize bucket flip is waiting for the root controller's next tick.
+    var hasPendingLiveResizeSnapshot: Bool { pendingDiscreteSnapshot != nil }
+
     private static let contentWidthBucketStep: CGFloat = 16
     /// Step size for `leftInset` / `rightInset` quantization. Sidebar /
     /// lyrics toggles animate over ~250ms with the divider sliding a few
@@ -203,6 +214,15 @@ final class HomeWindowLayoutState {
             return
         }
 
+        if isWindowLiveResizing {
+            // Committed by the root controller together with the host size;
+            // see `isWindowLiveResizing`.
+            discreteSnapshotCommitWorkItem?.cancel()
+            discreteSnapshotCommitWorkItem = nil
+            pendingDiscreteSnapshot = target
+            return
+        }
+
         pendingDiscreteSnapshot = target
         discreteSnapshotCommitWorkItem?.cancel()
 
@@ -219,6 +239,14 @@ final class HomeWindowLayoutState {
             deadline: .now() + Self.snapshotDebounceInterval,
             execute: workItem
         )
+    }
+
+    /// Called by the main window controller around an AppKit live resize.
+    /// The trailing debounce stays for pane toggles and divider animations.
+    func setWindowLiveResizing(_ active: Bool) {
+        guard isWindowLiveResizing != active else { return }
+        isWindowLiveResizing = active
+        commitDiscreteSnapshotImmediately()
     }
 
     /// Fullscreen exit restores AppKit pane frames synchronously, then lets

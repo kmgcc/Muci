@@ -36,20 +36,29 @@ struct ExternalPlaybackSettingsView: View {
     @Environment(\.motionPolicy) private var configuredMotionPolicy
 
     @State private var sourceStore = ExternalPlaybackSourceStore.shared
+    @State private var captureCoordinator = ExternalAudioCaptureCoordinator.shared
     @State private var showClearCacheAlert = false
     @State private var isClearingCaches = false
     @State private var showPlaybackSourceSwitcher: Bool = AppSettings.shared.showPlaybackSourceSwitcher
     @State private var enableSystemNowPlaying: Bool = AppSettings.shared.enableSystemNowPlayingMode
+    @State private var externalAudioCaptureEnabled: Bool = AppSettings.shared.externalAudioCaptureEnabled
     @State private var appleMusicPermission: ExternalPlaybackPermissionState = .unknown
     @State private var systemNowPlayingPermission: ExternalPlaybackPermissionState = .unknown
     @State private var isCheckingSystemNowPlayingPermission = false
+    private enum SourceSection: Equatable {
+        case pinned
+        case active
+        case disabled
+    }
+
+    @State private var pinnedSourceID: String?
     @State private var activeSourceIDs: [String] = []
     @State private var disabledSourceIDs: [String] = []
 
     @State private var draggingSourceID: String?
-    @State private var dragStartSectionIsDisabled = false
+    @State private var dragStartSection: SourceSection = .active
     @State private var dragStartIndex = 0
-    @State private var dragLastTargetSectionIsDisabled = false
+    @State private var dragLastTargetSection: SourceSection = .active
     @State private var dragLastTargetIndex = 0
     @State private var dragFloatingX: CGFloat = 0
     @State private var dragFloatingY: CGFloat = 0
@@ -92,6 +101,8 @@ struct ExternalPlaybackSettingsView: View {
             }
             .settingsSearchAnchor("external.main")
 
+            externalAudioCaptureSection
+
             SettingsSection("Apple Music") {
                 permissionRow(
                     title: "权限",
@@ -127,6 +138,8 @@ struct ExternalPlaybackSettingsView: View {
             }
             .settingsSearchAnchor("external.other")
 
+            lyricsTimingSection
+
             SettingsSection {
                 VStack(alignment: .leading, spacing: 12) {
                     Button(role: .destructive) {
@@ -152,6 +165,7 @@ struct ExternalPlaybackSettingsView: View {
         .onAppear {
             showPlaybackSourceSwitcher = settings.showPlaybackSourceSwitcher
             enableSystemNowPlaying = settings.enableSystemNowPlayingMode
+            externalAudioCaptureEnabled = settings.externalAudioCaptureEnabled
             syncSourceSections()
         }
         .task {
@@ -166,6 +180,14 @@ struct ExternalPlaybackSettingsView: View {
                 playbackCoordinator.setActiveSource(.local)
             }
         }
+        .onChange(of: externalAudioCaptureEnabled) { _, newValue in
+            settings.externalAudioCaptureEnabled = newValue
+            if newValue {
+                captureCoordinator.triggerAuthorizationOrRetry()
+            } else {
+                captureCoordinator.setCaptureEnabled(false)
+            }
+        }
         .onChange(of: sourceStore.snapshots) { _, _ in
             syncSourceSections()
         }
@@ -177,6 +199,94 @@ struct ExternalPlaybackSettingsView: View {
         } message: {
             Text("将清除外部播放自动匹配结果、自动下载封面、自动歌词和相关解析缓存。不会删除手动匹配、手动歌词、播放源规则或本地资料库歌曲。")
         }
+    }
+
+    private var externalAudioCaptureSection: some View {
+        SettingsSection("实时音频可视化") {
+            VStack(alignment: .leading, spacing: 14) {
+                SettingsSwitchRow(title: "捕获外部播放器音频", isOn: $externalAudioCaptureEnabled)
+
+                HStack(spacing: 10) {
+                    Text("捕获状态")
+                        .settingsRowLabelStyle()
+
+                    Spacer()
+
+                    Text(captureCoordinator.state.statusTitle)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(
+                            captureCoordinator.state == .capturingLive
+                                ? themeStore.accentColor
+                                : (appColors?.secondary ?? .secondary)
+                        )
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .background(
+                            Capsule()
+                                .fill(
+                                    captureCoordinator.state == .capturingLive
+                                        ? themeStore.accentColor.opacity(0.12)
+                                        : (appColors?.secondary ?? .secondary).opacity(0.08)
+                                )
+                        )
+
+                    if captureCoordinator.state == .permissionNeeded {
+                        Button("系统设置") {
+                            ExternalPlaybackPermissions.openSystemAudioCaptureSettings()
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 12, weight: .medium))
+                    }
+
+                    if externalAudioCaptureEnabled,
+                       captureCoordinator.state == .permissionNeeded || isFailedCaptureState
+                    {
+                        Button("重试") {
+                            captureCoordinator.triggerAuthorizationOrRetry()
+                        }
+                        .buttonStyle(.borderless)
+                        .font(.system(size: 12, weight: .medium))
+                    }
+                }
+
+                Text(externalAudioCaptureDescription)
+                    .settingsDescriptionStyle()
+            }
+        }
+        .settingsSearchAnchor("external.audioCapture")
+    }
+
+    private var isFailedCaptureState: Bool {
+        if case .failed = captureCoordinator.state {
+            return true
+        }
+        return false
+    }
+
+    private var externalAudioCaptureDescription: String {
+        switch captureCoordinator.state {
+        case .permissionNeeded:
+            return "请在系统设置的「屏幕与系统音频录制」中允许 Muci 录制系统音频。部分受版权保护的音频流可能输出静音。"
+        case .unsupportedOS:
+            return "实时音频捕获需要 macOS 14.2 或更高版本。"
+        default:
+            return "外部播放时仅采集当前接入播放源的实时音频以驱动频谱与可视化，音频仅在内存中实时分析、不落盘存储。开启后由系统请求录制权限，菜单栏可能显示紫色录制提示；关闭时改用模拟频谱。"
+        }
+    }
+
+    private var lyricsTimingSection: some View {
+        ExternalLyricsTimingSection(sources: [.appleMusic, .systemNowPlaying])
+            .settingsSearchAnchor("external.lyricsTiming")
+    }
+
+    private var pinnedSourceIDs: [String] {
+        pinnedSourceID.map { [$0] } ?? []
+    }
+
+    private var isPinnedDropHighlighted: Bool {
+        draggingSourceID != nil
+            && dragStartSection != .pinned
+            && dragLastTargetSection == .pinned
     }
 
     private var sourcePriorityEditor: some View {
@@ -193,15 +303,21 @@ struct ExternalPlaybackSettingsView: View {
             }
 
             VStack(alignment: .leading, spacing: 0) {
-                sourceSectionTitle("使用中")
+                sourceSectionTitle("固定")
                 Spacer().frame(height: sourceSectionTitleSpacing)
-                sourceRows(ids: activeSourceIDs, isDisabledSection: false)
+                sourceRows(ids: pinnedSourceIDs, section: .pinned)
+
+                Spacer().frame(height: sourceSectionSpacing)
+
+                sourceSectionTitle("启用")
+                Spacer().frame(height: sourceSectionTitleSpacing)
+                sourceRows(ids: activeSourceIDs, section: .active)
 
                 Spacer().frame(height: sourceSectionSpacing)
 
                 sourceSectionTitle("禁用")
                 Spacer().frame(height: sourceSectionTitleSpacing)
-                sourceRows(ids: disabledSourceIDs, isDisabledSection: true)
+                sourceRows(ids: disabledSourceIDs, section: .disabled)
             }
             .background(
                 GeometryReader { proxy in
@@ -232,14 +348,14 @@ struct ExternalPlaybackSettingsView: View {
             .frame(height: sourceSectionTitleHeight, alignment: .center)
     }
 
-    private func sourceRows(ids: [String], isDisabledSection: Bool) -> some View {
+    private func sourceRows(ids: [String], section: SourceSection) -> some View {
         VStack(spacing: sourceRowSpacing) {
             if ids.isEmpty {
-                sourceEmptyPill(isDisabledSection: isDisabledSection)
+                sourceEmptyPill(section: section)
             } else {
                 ForEach(ids, id: \.self) { id in
                     if let snapshot = snapshot(for: id) {
-                        sourceRow(snapshot, isDisabledSection: isDisabledSection)
+                        sourceRow(snapshot, section: section)
                     }
                 }
             }
@@ -248,26 +364,46 @@ struct ExternalPlaybackSettingsView: View {
 
     private func sourceRow(
         _ source: ExternalPlaybackSourceSnapshot,
-        isDisabledSection: Bool
+        section: SourceSection
     ) -> some View {
         let isDragging = draggingSourceID == source.id
         return ZStack {
             sourcePlaceholderPill()
                 .opacity(isDragging ? 1 : 0)
-            sourcePill(source, isDisabledSection: isDisabledSection, isFloating: false)
+            sourcePill(source, section: section, isFloating: false)
                 .opacity(isDragging ? 0 : 1)
         }
         .frame(height: sourceRowHeight)
         .contentShape(Capsule())
-        .highPriorityGesture(reorderGesture(for: source, isDisabledSection: isDisabledSection))
+        .highPriorityGesture(reorderGesture(for: source, section: section))
     }
 
-    private func sourceEmptyPill(isDisabledSection: Bool) -> some View {
-        Text(isDisabledSection ? "没有禁用的播放源" : "尚未检测到播放源")
+    private func sourceEmptyPill(section: SourceSection) -> some View {
+        let isHighlighted = section == .pinned && isPinnedDropHighlighted
+        let title: String
+        switch section {
+        case .pinned:
+            title = "拖入此处锁定播放源"
+        case .active:
+            title = "尚未检测到播放源"
+        case .disabled:
+            title = "没有禁用的播放源"
+        }
+        return Text(title)
             .font(.system(size: 12))
-            .foregroundStyle(appColors?.tertiary ?? Color.secondary)
+            .foregroundStyle(
+                isHighlighted
+                    ? themeStore.accentColor
+                    : (appColors?.tertiary ?? Color.secondary)
+            )
             .frame(maxWidth: .infinity, minHeight: sourceRowHeight)
-            .background(Capsule().fill((appColors?.secondary ?? .secondary).opacity(0.045)))
+            .background(
+                Capsule().fill(
+                    isHighlighted
+                        ? themeStore.accentColor.opacity(colorScheme == .dark ? 0.16 : 0.10)
+                        : (appColors?.secondary ?? .secondary).opacity(0.045)
+                )
+            )
             .contentShape(Capsule())
     }
 
@@ -279,22 +415,36 @@ struct ExternalPlaybackSettingsView: View {
     }
 
     private func sourceFloatingPill(_ source: ExternalPlaybackSourceSnapshot) -> some View {
-        sourcePill(source, isDisabledSection: false, isFloating: true)
+        sourcePill(
+            source,
+            section: dragLastTargetSection == .pinned ? .pinned : .active,
+            isFloating: true
+        )
     }
 
     private func sourcePill(
         _ source: ExternalPlaybackSourceSnapshot,
-        isDisabledSection: Bool,
+        section: SourceSection,
         isFloating: Bool
     ) -> some View {
-        HStack(spacing: 10) {
-            Circle()
-                .fill(
-                    source.isCurrent && !isDisabledSection
-                        ? themeStore.accentColor
-                        : (appColors?.secondary ?? .secondary).opacity(0.38)
-                )
-                .frame(width: 7, height: 7)
+        let isDisabledSection = section == .disabled
+        let isPinnedSection = section == .pinned
+        let isBeingReplaced = isPinnedSection && !isFloating && isPinnedDropHighlighted
+        return HStack(spacing: 10) {
+            if isPinnedSection {
+                Image(systemName: "pin.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(themeStore.accentColor)
+                    .frame(width: 10, height: 10)
+            } else {
+                Circle()
+                    .fill(
+                        source.isCurrent && !isDisabledSection
+                            ? themeStore.accentColor
+                            : (appColors?.secondary ?? .secondary).opacity(0.38)
+                    )
+                    .frame(width: 7, height: 7)
+            }
 
             Text(source.displayName)
                 .font(.system(size: 13, weight: .medium))
@@ -327,9 +477,9 @@ struct ExternalPlaybackSettingsView: View {
         .glassEffect(isDisabledSection ? .clear : .regular, in: Capsule())
         .background(
             Capsule()
-                .fill(sourceFillColor(source, isDisabledSection: isDisabledSection, isFloating: isFloating))
+                .fill(sourceFillColor(source, section: section, isFloating: isFloating))
         )
-        .opacity(isDisabledSection ? 0.62 : 1)
+        .opacity(isDisabledSection ? 0.62 : (isBeingReplaced ? 0.55 : 1))
         .shadow(
             color: isFloating ? GlassStyleTokens.subtleShadowColor : .clear,
             radius: isFloating ? GlassStyleTokens.subtleShadowRadius : 0,
@@ -341,13 +491,13 @@ struct ExternalPlaybackSettingsView: View {
 
     private func sourceFillColor(
         _ source: ExternalPlaybackSourceSnapshot,
-        isDisabledSection: Bool,
+        section: SourceSection,
         isFloating: Bool
     ) -> Color {
-        if isDisabledSection {
+        if section == .disabled {
             return (appColors?.secondary ?? .secondary).opacity(0.045)
         }
-        if source.isCurrent || isFloating {
+        if section == .pinned || source.isCurrent || isFloating {
             return themeStore.accentColor.opacity(colorScheme == .dark ? 0.16 : 0.11)
         }
         return (appColors?.primary ?? .primary).opacity(colorScheme == .dark ? 0.05 : 0.035)
@@ -355,21 +505,27 @@ struct ExternalPlaybackSettingsView: View {
 
     private func reorderGesture(
         for source: ExternalPlaybackSourceSnapshot,
-        isDisabledSection: Bool
+        section: SourceSection
     ) -> some Gesture {
         DragGesture(minimumDistance: 2, coordinateSpace: .named(sourceReorderSpace))
             .onChanged { value in
                 if draggingSourceID != source.id {
-                    beginSourceDrag(source.id, isDisabledSection: isDisabledSection)
+                    beginSourceDrag(source.id, section: section)
                 }
 
                 let metrics = sourceSectionMetrics(
                     activeCount: dragActiveCount,
                     disabledCount: dragDisabledCount
                 )
-                let startY = dragStartSectionIsDisabled
-                    ? metrics.disabledRowsStart + CGFloat(dragStartIndex) * sourceRowStride
-                    : metrics.activeRowsStart + CGFloat(dragStartIndex) * sourceRowStride
+                let startY: CGFloat
+                switch dragStartSection {
+                case .pinned:
+                    startY = metrics.pinnedRowsStart
+                case .active:
+                    startY = metrics.activeRowsStart + CGFloat(dragStartIndex) * sourceRowStride
+                case .disabled:
+                    startY = metrics.disabledRowsStart + CGFloat(dragStartIndex) * sourceRowStride
+                }
                 dragFloatingY = startY + value.translation.height
                 dragFloatingX = max(
                     -dragHorizontalLimit,
@@ -377,18 +533,18 @@ struct ExternalPlaybackSettingsView: View {
                 )
 
                 let target = targetSectionAndIndex(forCenterY: dragFloatingY + sourceRowHeight / 2)
-                guard target.isDisabled != dragLastTargetSectionIsDisabled
+                guard target.section != dragLastTargetSection
                         || target.index != dragLastTargetIndex else { return }
-                dragLastTargetSectionIsDisabled = target.isDisabled
+                dragLastTargetSection = target.section
                 dragLastTargetIndex = target.index
-                if target.isDisabled == dragStartSectionIsDisabled {
-                    moveSource(source.id, toDisabledSection: target.isDisabled, index: target.index)
+                if target.section == dragStartSection, target.section != .pinned {
+                    moveSource(source.id, to: target.section, index: target.index)
                 }
             }
             .onEnded { value in
                 moveSource(
                     source.id,
-                    toDisabledSection: dragLastTargetSectionIsDisabled,
+                    to: dragLastTargetSection,
                     index: dragLastTargetIndex
                 )
                 saveSourceSections()
@@ -396,52 +552,90 @@ struct ExternalPlaybackSettingsView: View {
             }
     }
 
-    private func beginSourceDrag(_ id: String, isDisabledSection: Bool) {
+    private func beginSourceDrag(_ id: String, section: SourceSection) {
         draggingSourceID = id
-        dragStartSectionIsDisabled = isDisabledSection
+        dragStartSection = section
         dragActiveCount = max(activeSourceIDs.count, 1)
         dragDisabledCount = max(disabledSourceIDs.count, 1)
-        dragStartIndex = (isDisabledSection ? disabledSourceIDs : activeSourceIDs).firstIndex(of: id) ?? 0
-        dragLastTargetSectionIsDisabled = isDisabledSection
+        switch section {
+        case .pinned:
+            dragStartIndex = 0
+        case .active:
+            dragStartIndex = activeSourceIDs.firstIndex(of: id) ?? 0
+        case .disabled:
+            dragStartIndex = disabledSourceIDs.firstIndex(of: id) ?? 0
+        }
+        dragLastTargetSection = section
         dragLastTargetIndex = dragStartIndex
         isFinishingDrag = false
     }
 
-    private func targetSectionAndIndex(forCenterY centerY: CGFloat) -> (isDisabled: Bool, index: Int) {
+    private func targetSectionAndIndex(forCenterY centerY: CGFloat) -> (section: SourceSection, index: Int) {
         let metrics = sourceSectionMetrics(activeCount: dragActiveCount, disabledCount: dragDisabledCount)
-        let isDisabled = centerY >= metrics.disabledTitleStart
-        let rowsStart = isDisabled ? metrics.disabledRowsStart : metrics.activeRowsStart
-        let baseCount = isDisabled
-            ? disabledSourceIDs.filter { $0 != draggingSourceID }.count
-            : activeSourceIDs.filter { $0 != draggingSourceID }.count
-        let rawIndex = Int(((centerY - rowsStart) / sourceRowStride).rounded(.down))
-        return (isDisabled, max(0, min(baseCount, rawIndex)))
+        if centerY < metrics.activeTitleStart {
+            return (.pinned, 0)
+        }
+        if centerY >= metrics.disabledTitleStart {
+            let baseCount = disabledSourceIDs.filter { $0 != draggingSourceID }.count
+            let rawIndex = Int(((centerY - metrics.disabledRowsStart) / sourceRowStride).rounded(.down))
+            return (.disabled, max(0, min(baseCount, rawIndex)))
+        }
+        let baseCount = activeSourceIDs.filter { $0 != draggingSourceID }.count
+        let rawIndex = Int(((centerY - metrics.activeRowsStart) / sourceRowStride).rounded(.down))
+        return (.active, max(0, min(baseCount, rawIndex)))
     }
 
-    private func moveSource(_ id: String, toDisabledSection isDisabled: Bool, index: Int) {
+    private func moveSource(_ id: String, to section: SourceSection, index: Int) {
+        var pinned = pinnedSourceID == id ? nil : pinnedSourceID
         var active = activeSourceIDs.filter { $0 != id }
         var disabled = disabledSourceIDs.filter { $0 != id }
-        if isDisabled {
-            disabled.insert(id, at: max(0, min(disabled.count, index)))
-        } else {
+        switch section {
+        case .pinned:
+            if let previousPinned = pinned, previousPinned != id {
+                active.insert(previousPinned, at: 0)
+            }
+            pinned = id
+        case .active:
             active.insert(id, at: max(0, min(active.count, index)))
+        case .disabled:
+            disabled.insert(id, at: max(0, min(disabled.count, index)))
         }
-        guard active != activeSourceIDs || disabled != disabledSourceIDs else { return }
+        guard pinned != pinnedSourceID
+                || active != activeSourceIDs
+                || disabled != disabledSourceIDs else { return }
         withAnimation(reorderAnimation()) {
+            pinnedSourceID = pinned
             activeSourceIDs = active
             disabledSourceIDs = disabled
         }
     }
 
     private func settleSourceDrag(_ id: String, releaseVelocity: CGFloat = 0) {
-        let isDisabled = disabledSourceIDs.contains(id)
-        let index = (isDisabled ? disabledSourceIDs : activeSourceIDs).firstIndex(of: id) ?? dragStartIndex
+        let section: SourceSection
+        let index: Int
+        if pinnedSourceID == id {
+            section = .pinned
+            index = 0
+        } else if let disabledIndex = disabledSourceIDs.firstIndex(of: id) {
+            section = .disabled
+            index = disabledIndex
+        } else {
+            section = .active
+            index = activeSourceIDs.firstIndex(of: id) ?? dragStartIndex
+        }
         let metrics = sourceSectionMetrics(
             activeCount: max(activeSourceIDs.count, 1),
             disabledCount: max(disabledSourceIDs.count, 1)
         )
-        let finalY = (isDisabled ? metrics.disabledRowsStart : metrics.activeRowsStart)
-            + CGFloat(index) * sourceRowStride
+        let finalY: CGFloat
+        switch section {
+        case .pinned:
+            finalY = metrics.pinnedRowsStart
+        case .active:
+            finalY = metrics.activeRowsStart + CGFloat(index) * sourceRowStride
+        case .disabled:
+            finalY = metrics.disabledRowsStart + CGFloat(index) * sourceRowStride
+        }
         let initialVelocity = MotionSpec.clampedInitialVelocity(
             MotionSpec.normalizedInitialVelocity(
                 from: dragFloatingY,
@@ -476,12 +670,21 @@ struct ExternalPlaybackSettingsView: View {
     private func sourceSectionMetrics(
         activeCount: Int,
         disabledCount: Int
-    ) -> (activeRowsStart: CGFloat, disabledTitleStart: CGFloat, disabledRowsStart: CGFloat) {
-        let activeRowsStart = sourceSectionTitleHeight + sourceSectionTitleSpacing
+    ) -> (
+        pinnedRowsStart: CGFloat,
+        activeTitleStart: CGFloat,
+        activeRowsStart: CGFloat,
+        disabledTitleStart: CGFloat,
+        disabledRowsStart: CGFloat
+    ) {
+        let pinnedRowsStart = sourceSectionTitleHeight + sourceSectionTitleSpacing
+        let pinnedHeight = sourceListHeight(count: 1)
+        let activeTitleStart = pinnedRowsStart + pinnedHeight + sourceSectionSpacing
+        let activeRowsStart = activeTitleStart + sourceSectionTitleHeight + sourceSectionTitleSpacing
         let activeHeight = sourceListHeight(count: activeCount)
         let disabledTitleStart = activeRowsStart + activeHeight + sourceSectionSpacing
         let disabledRowsStart = disabledTitleStart + sourceSectionTitleHeight + sourceSectionTitleSpacing
-        return (activeRowsStart, disabledTitleStart, disabledRowsStart)
+        return (pinnedRowsStart, activeTitleStart, activeRowsStart, disabledTitleStart, disabledRowsStart)
     }
 
     private func sourceListHeight(count: Int) -> CGFloat {
@@ -531,8 +734,12 @@ struct ExternalPlaybackSettingsView: View {
 
     private func syncSourceSections() {
         guard draggingSourceID == nil else { return }
-        let active = sourceStore.snapshots.filter { !$0.isDisabled }.map(\.id)
+        let pinned = sourceStore.snapshots.first(where: { $0.isPinned && !$0.isDisabled })?.id
+        let active = sourceStore.snapshots.filter { !$0.isDisabled && !$0.isPinned }.map(\.id)
         let disabled = sourceStore.snapshots.filter(\.isDisabled).map(\.id)
+        if pinnedSourceID != pinned {
+            pinnedSourceID = pinned
+        }
         if activeSourceIDs != active {
             activeSourceIDs = active
         }
@@ -543,6 +750,7 @@ struct ExternalPlaybackSettingsView: View {
 
     private func saveSourceSections() {
         sourceStore.updateSourceSections(
+            pinnedID: pinnedSourceID,
             activeIDs: activeSourceIDs,
             disabledIDs: disabledSourceIDs
         )
@@ -616,5 +824,58 @@ struct ExternalPlaybackSettingsView: View {
             playbackCoordinator: playbackCoordinator,
             metadataStore: cacheServices.externalPlaybackMetadataStore
         )
+    }
+}
+
+struct ExternalLyricsTimingSection: View {
+    let sources: [PlaybackSource]
+
+    @Environment(AppSettings.self) private var settings
+    @Environment(PlaybackCoordinator.self) private var playbackCoordinator
+    @Environment(\.fullscreenSettingsPresentationStyle) private var presentationStyle
+
+    var body: some View {
+        SettingsSection("时间对齐", info: "正值延后歌词，负值提前。数值框可输入 ±60 秒。") {
+            VStack(alignment: .leading, spacing: presentationStyle.groupSpacing) {
+                ForEach(sources) { source in
+                    if let config = rowConfig(for: source) {
+                        DSPRangeSliderRow(
+                            title: config.title,
+                            value: Binding(
+                                get: { settings[keyPath: config.adjustment] },
+                                set: { value in
+                                    settings[keyPath: config.adjustment] = value
+                                    if playbackCoordinator.activeSource == source {
+                                        playbackCoordinator.refreshPresentation()
+                                    }
+                                }
+                            ),
+                            range: -3...3,
+                            step: 0.1,
+                            unit: "s",
+                            fractionDigits: 2,
+                            freeRange: AppSettings.externalLyricsAdjustmentRange,
+                            defaultValue: 0,
+                            defaultMarkerColor: presentationStyle.usesUnifiedOverlayForeground
+                                ? presentationStyle.secondaryTextColor
+                                : .secondary
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private func rowConfig(
+        for source: PlaybackSource
+    ) -> (title: String, adjustment: ReferenceWritableKeyPath<AppSettings, Double>)? {
+        switch source {
+        case .appleMusic:
+            return ("Apple Music", \.appleMusicLyricsAdjustment)
+        case .systemNowPlaying:
+            return ("其他播放器", \.systemNowPlayingLyricsAdjustment)
+        case .local:
+            return nil
+        }
     }
 }

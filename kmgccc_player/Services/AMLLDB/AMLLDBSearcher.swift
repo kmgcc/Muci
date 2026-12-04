@@ -9,8 +9,9 @@
 import Foundation
 import os.log
 
-/// AMLLDB search engine with multi-dimensional scoring
-struct AMLLDBSearcher {
+/// AMLLDB search engine with multi-dimensional scoring.
+/// Pure computation over a snapshot of the index; it runs off the main actor.
+nonisolated struct AMLLDBSearcher {
 
     // MARK: - Logger
 

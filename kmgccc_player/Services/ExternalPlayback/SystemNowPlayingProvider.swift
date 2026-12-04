@@ -51,7 +51,7 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
         var payload: Payload
     }
 
-    nonisolated private struct Payload: Decodable, Equatable, Sendable {
+    nonisolated struct Payload: Decodable, Equatable, Sendable {
         var bundleIdentifier: String?
         var parentApplicationBundleIdentifier: String?
         var clientBundleIdentifier: String?
@@ -74,6 +74,28 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
         var shuffleMode: Int?
         var uniqueIdentifier: String?
         var contentItemIdentifier: String?
+
+        var isPlaying: Bool {
+            playing ?? ((playbackRate ?? 0) > 0)
+        }
+
+        @MainActor
+        func currentElapsedTime(at now: Date = Date()) -> Double? {
+            // The adapter extrapolates using the reported rate even when playing is false.
+            // Paused sources (such as QQ Music) can retain a nonzero rate.
+            if isPlaying, let elapsedTimeNow {
+                return max(0, elapsedTimeNow)
+            }
+            guard var elapsed = elapsedTime else { return nil }
+            if isPlaying, let sampledAt = timestamp.flatMap(SystemNowPlayingProvider.parseTimestamp) {
+                elapsed += now.timeIntervalSince(sampledAt) * max(playbackRate ?? 1, 0)
+            }
+            let position = max(0, elapsed)
+            if let duration, duration > 0 {
+                return min(position, duration)
+            }
+            return position
+        }
 
         var hasAnyValue: Bool {
             bundleIdentifier != nil ||
@@ -435,6 +457,38 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
 
     private(set) var presentation: NowPlayingPresentation = .emptySystemNowPlaying
     var capabilities: ExternalPlaybackCapabilities { currentCapabilities }
+
+    var audioCaptureTarget: ExternalAudioTarget? {
+        let ownerBundle = lockedExternalOwner ?? activeExternalOwnerBundle
+        let cleanedBundle: String?
+        if let ownerBundle, !ownerBundle.isEmpty, ownerBundle != "unknown" {
+            cleanedBundle = ownerBundle
+        } else {
+            cleanedBundle = nil
+        }
+
+        let payloadPID: pid_t?
+        if let rawPID = lastPayload?.processIdentifier ?? lastPayload?.pid, rawPID > 0 {
+            payloadPID = pid_t(rawPID)
+        } else if let cleanedBundle,
+                  let running = NSRunningApplication.runningApplications(withBundleIdentifier: cleanedBundle)
+                      .first(where: { !$0.isTerminated })
+        {
+            payloadPID = running.processIdentifier
+        } else {
+            payloadPID = nil
+        }
+
+        guard cleanedBundle != nil || payloadPID != nil else { return nil }
+        let displayName = cleanedBundle.flatMap { sourceStore.preference(for: $0)?.displayName }
+            ?? cleanedBundle
+        return ExternalAudioTarget(
+            source: .systemNowPlaying,
+            bundleIdentifier: cleanedBundle,
+            pid: payloadPID,
+            displayName: displayName
+        )
+    }
 
     init(
         libraryTracksProvider: @escaping @MainActor () -> [Track],
@@ -986,7 +1040,7 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
                 source: source,
                 forceProgress: progressBaseline == nil
             )
-            resolveCooldownIfOptimisticMatches(incomingPlaying: isPayloadPlaying(mergedPayload))
+            resolveCooldownIfOptimisticMatches(incomingPlaying: mergedPayload.isPlaying)
             return
         }
 
@@ -1235,7 +1289,16 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
     }
 
     private func shouldIgnoreExternalOwner(_ payload: Payload, source: PayloadSource) -> Bool {
+        let pinnedSourceID = sourceStore.pinnedSourceID
         guard let owner = effectiveExternalBundleId(for: payload) else {
+            if let pinnedSourceID {
+                let activeOwner = lockedExternalOwner ?? activeExternalOwnerBundle
+                if activeOwner == pinnedSourceID, isSameCoreAsStablePayload(payload) {
+                    return false
+                }
+                logIgnoredNonLockedOwnerIfNeeded(incoming: "unknown", locked: pinnedSourceID, source: source)
+                return true
+            }
             if let lockedExternalOwner {
                 if isSameCoreAsStablePayload(payload) {
                     return false
@@ -1256,9 +1319,20 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
             return true
         }
 
+        if let pinnedSourceID {
+            if owner != pinnedSourceID {
+                logIgnoredNonLockedOwnerIfNeeded(incoming: owner, locked: pinnedSourceID, source: source)
+                return true
+            }
+            if let lockedExternalOwner, lockedExternalOwner != pinnedSourceID {
+                unlockExternalOwner(reason: "pinned_owner_active pinned=\(pinnedSourceID)")
+            }
+            return false
+        }
+
         if let lockedExternalOwner, owner != lockedExternalOwner {
             if sourceStore.hasHigherPriority(owner, than: lockedExternalOwner),
-               isPayloadPlaying(payload) {
+               payload.isPlaying {
                 Log.info(
                     "[SystemNowPlaying] higher priority owner preempted locked owner incoming=\(owner) locked=\(lockedExternalOwner) source=\(source.rawValue)",
                     category: .playback
@@ -1296,11 +1370,23 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
 
     private func handleSourcePreferencesChanged() {
         sourceStore.reloadPreferences()
-        guard let owner = lockedExternalOwner ?? activeExternalOwnerBundle,
-              sourceStore.isDisabled(owner) else { return }
-        Log.info("[SystemNowPlaying] active owner disabled by user owner=\(owner)", category: .playback)
-        sourceStore.setCurrentSourceID(nil)
-        clearTemporarilyUnavailable()
+        guard let owner = lockedExternalOwner ?? activeExternalOwnerBundle else { return }
+        if sourceStore.isDisabled(owner) {
+            Log.info("[SystemNowPlaying] active owner disabled by user owner=\(owner)", category: .playback)
+            unlockExternalOwner(reason: "owner_disabled owner=\(owner)")
+            sourceStore.setCurrentSourceID(nil)
+            clearTemporarilyUnavailable()
+            return
+        }
+        if let pinnedSourceID = sourceStore.pinnedSourceID, owner != pinnedSourceID {
+            Log.info(
+                "[SystemNowPlaying] active owner cleared because pinned source changed owner=\(owner) pinned=\(pinnedSourceID)",
+                category: .playback
+            )
+            unlockExternalOwner(reason: "pinned_source_changed pinned=\(pinnedSourceID)")
+            sourceStore.setCurrentSourceID(nil)
+            clearTemporarilyUnavailable()
+        }
     }
 
     private func logIgnoredSelfOwnedPayloadIfNeeded(_ payload: Payload, source: PayloadSource) {
@@ -1596,7 +1682,9 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
     private func refreshReliabilityForAge() {
         guard let lastValidPayloadAt else { return }
         let age = Date().timeIntervalSince(lastValidPayloadAt)
-        if lockedExternalOwner != nil, age > 30 {
+        if let lockedExternalOwner,
+           lockedExternalOwner != sourceStore.pinnedSourceID,
+           age > 30 {
             unlockExternalOwner(reason: "locked_owner_timeout age=\(formatTime(age))s")
         }
         guard reliability != .unavailable else { return }
@@ -1790,8 +1878,8 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
         merged.artist = nonEmpty(merged.artist) ?? previous.artist
         merged.album = nonEmpty(merged.album) ?? previous.album
         merged.duration = merged.duration ?? previous.duration
+        // elapsedTimeNow is an estimate at receipt and stays with its original payload.
         merged.elapsedTime = merged.elapsedTime ?? previous.elapsedTime
-        merged.elapsedTimeNow = merged.elapsedTimeNow ?? previous.elapsedTimeNow
         merged.timestamp = merged.timestamp ?? previous.timestamp
         merged.artworkMimeType = nonEmpty(merged.artworkMimeType) ?? previous.artworkMimeType
         merged.artworkData = nonEmpty(merged.artworkData) ?? previous.artworkData
@@ -1937,8 +2025,8 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
             artist: nonEmpty(payload.artist) ?? "",
             album: nonEmpty(payload.album),
             duration: normalizedTime(payload.duration ?? 0),
-            playing: isPayloadPlaying(payload),
-            playbackRate: normalizedTime(payload.playbackRate ?? (isPayloadPlaying(payload) ? 1 : 0))
+            playing: payload.isPlaying,
+            playbackRate: payload.isPlaying ? normalizedTime(payload.playbackRate ?? 1) : 0
         )
     }
 
@@ -2155,7 +2243,7 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
             isArtworkLoading: pendingArtworkIdentity == identity,
             duration: progressBaseline?.duration ?? payload.duration ?? 0,
             currentTime: computedCurrentTime,
-            isPlaying: progressBaseline?.isPlaying ?? isPayloadPlaying(payload),
+            isPlaying: progressBaseline?.isPlaying ?? payload.isPlaying,
             volume: presentation.volume,
             lyricsText: finalLyricsText,
             lyricsIdentity: finalLyricsIdentity,
@@ -2209,13 +2297,9 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
         let isPlaying = stableKey.playing
         let playbackRate = stableKey.playbackRate
         let duration = payload.duration ?? progressBaseline?.duration ?? 0
-        let incomingElapsed = currentElapsedTime(from: payload) ?? progressBaseline?.estimatedTime() ?? 0
-        let incomingTimestamp: Date
-        if payload.elapsedTimeNow != nil {
-            incomingTimestamp = Date()
-        } else {
-            incomingTimestamp = payload.timestamp.flatMap(Self.parseTimestamp) ?? Date()
-        }
+        let incomingTimestamp = Date()
+        let incomingElapsed = payload.currentElapsedTime(at: incomingTimestamp)
+            ?? progressBaseline?.estimatedTime(at: incomingTimestamp) ?? 0
         let localEstimate = progressBaseline?.estimatedTime(at: incomingTimestamp) ?? incomingElapsed
         let correctionDelta = abs(incomingElapsed - localEstimate)
         let shouldCorrectTime = correctionDelta > 0.75
@@ -2615,7 +2699,7 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
         activeControlRollbackState = rollbackState
         // Capture pre-command snapshot for later verification.
         let preCore = latestStableMetadataKey?.identifier
-        let prePlaying: Bool? = rollbackState.payload.map { isPayloadPlaying($0) }
+        let prePlaying = rollbackState.payload?.isPlaying
         controlGeneration &+= 1
         let generation = controlGeneration
         configureControlExpectation(for: action, preCore: preCore, prePlaying: prePlaying)
@@ -2777,7 +2861,7 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
             recordControlVerificationFailure(action, reason: "sentButNoExternalState")
             return true
         }
-        let actualPlaying = isPayloadPlaying(actual)
+        let actualPlaying = actual.isPlaying
         let actualCore = trackCoreIdentity(for: actual)
         let matched: Bool
         let stateChanged: Bool
@@ -2802,7 +2886,7 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
             stateChanged = preCore != nil && actualCore != nil && preCore != actualCore
             matched = stateChanged
         case .seek(let expected):
-            let actualElapsed = currentElapsedTime(from: actual) ?? progressBaseline?.estimatedTime() ?? 0
+            let actualElapsed = actual.currentElapsedTime() ?? progressBaseline?.estimatedTime() ?? 0
             matched = abs(actualElapsed - max(0, expected)) <= 1.5
             stateChanged = matched
             logSeekCommandVerification(expected: max(0, expected), actual: actualElapsed, matched: matched)
@@ -3194,7 +3278,7 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
         if case .seek = action,
            let expectedPostControlSeek,
            isSameTrackAsStablePayload(payload),
-           let incomingElapsed = currentElapsedTime(from: payload),
+           let incomingElapsed = payload.currentElapsedTime(),
            abs(incomingElapsed - expectedPostControlSeek) > 1.5 {
             logSuppressingRollback(
                 action: action,
@@ -3466,34 +3550,6 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
 
     private func currentProviderArtworkPayload() -> SystemNowPlayingArtworkPayloadCache.Snapshot? {
         providerArtworkPayloadCache.resolve(encoded: lastPayload?.artworkData)
-    }
-
-    private func estimatedCurrentTime(from payload: Payload) -> Double {
-        let duration = payload.duration ?? 0
-        var elapsed = payload.elapsedTime ?? 0
-        if isPayloadPlaying(payload),
-           let timestamp = payload.timestamp.flatMap(Self.parseTimestamp) {
-            elapsed += Date().timeIntervalSince(timestamp) * max(payload.playbackRate ?? 1, 0)
-        }
-        if duration > 0 {
-            return min(max(elapsed, 0), duration)
-        }
-        return max(elapsed, 0)
-    }
-
-    private func currentElapsedTime(from payload: Payload) -> Double? {
-        if let elapsedTimeNow = payload.elapsedTimeNow {
-            return max(0, elapsedTimeNow)
-        }
-        guard payload.elapsedTime != nil else { return nil }
-        return estimatedCurrentTime(from: payload)
-    }
-
-    private func isPayloadPlaying(_ payload: Payload) -> Bool {
-        if let playing = payload.playing {
-            return playing
-        }
-        return (payload.playbackRate ?? 0) > 0
     }
 
     private func playingSignal(for payload: Payload?) -> Bool? {

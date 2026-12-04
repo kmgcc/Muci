@@ -96,6 +96,9 @@ nonisolated final class TunedSpectrumChain {
     /// Latest three pre-boost values, newest first.
     private var history: [[Double]]
     private var slow: [Double]
+    private var valueScratch: [Double]
+    private var smoothedScratch: [Double]
+    private var zeroAcc: [Double]
     private(set) var output: [Float]
 
     init(bandCount: Int, binWidth: Double) {
@@ -113,6 +116,9 @@ nonisolated final class TunedSpectrumChain {
         let n = max(1, layout.count)
         self.history = [[Double]](repeating: [Double](repeating: 0, count: n), count: 3)
         self.slow = [Double](repeating: 0, count: n)
+        self.valueScratch = [Double](repeating: 0, count: n)
+        self.smoothedScratch = [Double](repeating: 0, count: n)
+        self.zeroAcc = [Double](repeating: 0, count: n)
         self.output = [Float](repeating: 0, count: n)
     }
 
@@ -123,40 +129,41 @@ nonisolated final class TunedSpectrumChain {
         let n = output.count
 
         // 1. Normalize each band on its own (no shared contour).
-        var value = [Double](repeating: 0, count: n)
         for i in 0..<n {
             let raw = acc[i] * gain[i]
-            value[i] = min(1.0, max(0.0, pow(max(0.0, raw), exponent[i])))
+            valueScratch[i] = min(1.0, max(0.0, pow(max(0.0, raw), exponent[i])))
         }
 
         // 2. Slow envelope for the gate, advanced in real time.
         let alpha = 1.0 - exp(-max(0.001, min(0.2, dt)) / TunedSpectrumParameters.slowTau)
-        for i in 0..<n { slow[i] += (value[i] - slow[i]) * alpha }
+        for i in 0..<n { slow[i] += (valueScratch[i] - slow[i]) * alpha }
 
         // 3. Attack boost against the 3-tick reference.
-        var smoothed = [Double](repeating: 0, count: n)
+        for i in 0..<n { smoothedScratch[i] = 0 }
         for (k, weight) in TunedSpectrumParameters.referenceKernel.enumerated() {
             let source = history[min(k, 2)]
-            for i in 0..<n { smoothed[i] += weight * source[i] }
+            for i in 0..<n { smoothedScratch[i] += weight * source[i] }
         }
         let low = TunedSpectrumParameters.deadbandLow
         let high = TunedSpectrumParameters.deadbandHigh
         for i in 0..<n {
-            let rise = max(0.0, value[i] - smoothed[i])
+            let rise = max(0.0, valueScratch[i] - smoothedScratch[i])
             let gate = min(1.0, max(0.0, 1.0 - slow[i] / TunedSpectrumParameters.gateLow))
             let amount = punch[i] * gate + TunedSpectrumParameters.punchBase
             let shape = high > low ? min(1.0, max(0.0, (rise - low) / (high - low))) : 1.0
-            output[i] = Float(min(1.0, max(0.0, value[i] + amount * rise * shape)))
+            output[i] = Float(min(1.0, max(0.0, valueScratch[i] + amount * rise * shape)))
         }
 
-        // 4. Rotate history (newest first).
-        history[2] = history[1]
-        history[1] = history[0]
-        history[0] = value
+        // 4. Rotate history (newest first) without reallocating rows.
+        for i in 0..<n {
+            history[2][i] = history[1][i]
+            history[1][i] = history[0][i]
+            history[0][i] = valueScratch[i]
+        }
     }
 
     func decay(dt: Double) {
-        step(acc: [Double](repeating: 0, count: max(1, output.count)), dt: dt)
+        step(acc: zeroAcc, dt: dt)
     }
 
     func reset() {
@@ -203,6 +210,8 @@ nonisolated final class TunedSpectrumEngine: @unchecked Sendable {
     private var extraCounts: Set<Int> = []
     private var sampleRate: Double = 48_000
     private var layoutBinWidth: Double = 48_000.0 / 1024.0
+    private let fftWorkspace = BandAnalyzer.FFTWorkspace(fftSize: TunedSpectrumEngine.windowSize)
+    private let appleLayout = BandLayout(edges: BandLayout.appleEdges)
 
     private var lastPCM: [Float] = []
     private var elapsedSinceTick: Double = 0
@@ -306,13 +315,12 @@ nonisolated final class TunedSpectrumEngine: @unchecked Sendable {
     private func processTick(dt: Double) {
         let size = Self.windowSize
         guard lastPCM.count >= size else { return }
-        let window = Array(lastPCM.suffix(size))
 
         ensureChains()
 
-        // One FFT. Every layout below is a summation of this same magnitude
-        // spectrum, so 6, 9 and 36 bars can never disagree about the signal.
-        let mags = BandAnalyzer.magnitudes(samples: window, fftSize: size)
+        // One reused FFT workspace. Every layout below is a summation of this same
+        // magnitude spectrum, so 6, 9 and 36 bars can never disagree about the signal.
+        let mags = fftWorkspace.magnitudes(fromTailOf: lastPCM)
         guard !mags.isEmpty else { return }
         let binWidth = sampleRate / Double(size)
 
@@ -323,7 +331,7 @@ nonisolated final class TunedSpectrumEngine: @unchecked Sendable {
         let appleRow = BandAnalyzer.bands(
             magnitudes: mags,
             binWidth: binWidth,
-            layout: BandLayout(edges: BandLayout.appleEdges)
+            layout: appleLayout
         )
         let coarse = (0..<6).map { appleRow[$0] / TunedSpectrumParameters.windowCalibration[$0] }
 

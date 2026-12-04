@@ -1409,6 +1409,44 @@ public final class AppSettings {
 
     private enum ExternalPlaybackKeys {
         static let sourcePreferences = "externalPlaybackSourcePreferences"
+        static let appleMusicLyricsAdjustment = "appleMusicLyricsAdjustment"
+        static let systemNowPlayingLyricsAdjustment = "systemNowPlayingLyricsAdjustment"
+    }
+
+    static let externalLyricsAdjustmentRange: ClosedRange<Double> = -60...60
+
+    var appleMusicLyricsAdjustment = UserDefaults.standard.double(
+        forKey: ExternalPlaybackKeys.appleMusicLyricsAdjustment
+    ) {
+        didSet {
+            UserDefaults.standard.set(appleMusicLyricsAdjustment, forKey: ExternalPlaybackKeys.appleMusicLyricsAdjustment)
+        }
+    }
+
+    var systemNowPlayingLyricsAdjustment = UserDefaults.standard.double(
+        forKey: ExternalPlaybackKeys.systemNowPlayingLyricsAdjustment
+    ) {
+        didSet {
+            UserDefaults.standard.set(systemNowPlayingLyricsAdjustment, forKey: ExternalPlaybackKeys.systemNowPlayingLyricsAdjustment)
+        }
+    }
+
+    func externalLyricsDelay(for source: PlaybackSource) -> Double {
+        // Built-in calibration is relative to the provider's published playback time.
+        switch source {
+        case .local:
+            return 0
+        case .appleMusic:
+            return 0.15 + clampedExternalLyricsAdjustment(appleMusicLyricsAdjustment)
+        case .systemNowPlaying:
+            return -0.65 + clampedExternalLyricsAdjustment(systemNowPlayingLyricsAdjustment)
+        }
+    }
+
+    private func clampedExternalLyricsAdjustment(_ value: Double) -> Double {
+        guard value.isFinite else { return 0 }
+        let range = Self.externalLyricsAdjustmentRange
+        return min(max(value, range.lowerBound), range.upperBound)
     }
 
     /// Whether to show the playback source switcher (local / Apple Music) in the sidebar.
@@ -1425,6 +1463,11 @@ public final class AppSettings {
     /// or Apple Music can safely disable it to declutter the UI.
     @ObservationIgnored
     @AppStorage("enableSystemNowPlayingMode") var enableSystemNowPlayingMode: Bool = false
+
+    /// Whether real-time Core Audio Process Tap capture is enabled for external playback visualization.
+    /// Defaults to false so system audio recording permission is requested only on explicit user action.
+    @ObservationIgnored
+    @AppStorage("externalAudioCaptureEnabled") var externalAudioCaptureEnabled: Bool = false
 
     var externalPlaybackSourcePreferences: [ExternalPlaybackSourcePreference] {
         get {
@@ -1454,6 +1497,7 @@ public final class AppSettings {
         _ preferences: [ExternalPlaybackSourcePreference]
     ) -> [ExternalPlaybackSourcePreference] {
         var seen = Set<String>()
+        var hasPinned = false
         var normalized: [ExternalPlaybackSourcePreference] = []
         normalized.reserveCapacity(preferences.count)
         for preference in preferences {
@@ -1464,12 +1508,17 @@ public final class AppSettings {
                 .lowercased()
             let displayName = preference.displayName
                 .trimmingCharacters(in: .whitespacesAndNewlines)
+            let isPinned = !preference.isDisabled && preference.isPinned && !hasPinned
+            if isPinned {
+                hasPinned = true
+            }
             normalized.append(
                 ExternalPlaybackSourcePreference(
                     id: id,
                     bundleIdentifier: bundleIdentifier.isEmpty ? id : bundleIdentifier,
                     displayName: displayName.isEmpty ? id : displayName,
-                    isDisabled: preference.isDisabled
+                    isDisabled: preference.isDisabled,
+                    isPinned: isPinned
                 )
             )
         }

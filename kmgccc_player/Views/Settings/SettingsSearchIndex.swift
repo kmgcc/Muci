@@ -179,10 +179,16 @@ nonisolated enum SettingsSearchIndex {
             ("效果链", "音效 均衡器 EQ 混响 压缩器 声场 DSP")
         ])
         add(.externalPlayback, nil, nil, "external.main", [("从外部播放", "来源 播放器")])
+        add(.externalPlayback, nil, nil, "external.audioCapture", [
+            ("实时音频可视化", "捕获 外部播放器 频谱 系统音频录制 权限"),
+        ])
         add(.externalPlayback, nil, nil, "external.apple", [("Apple Music 权限", "授权 音乐")])
         add(.externalPlayback, nil, nil, "external.other", [
             ("启用其他播放器", "外部播放 系统播放 beta"),
-            ("其他播放器权限", "读取系统正在播放 授权"), ("播放来源顺序", "外部 播放器 排序")
+            ("其他播放器权限", "读取系统正在播放 授权"), ("播放来源顺序", "外部 播放器 排序 固定 锁定")
+        ])
+        add(.externalPlayback, nil, nil, "external.lyricsTiming", [
+            ("外部播放歌词同步", "时间对齐 Apple Music 其他播放器 延迟 提前 偏移 校准")
         ])
         add(.externalPlayback, nil, nil, "external.cache", [("清理外部播放缓存", "匹配 封面 歌词")])
 

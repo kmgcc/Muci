@@ -278,7 +278,12 @@ struct CoverGradientBlurBackgroundView: View {
     
     @State private var currentSize: CGSize = .zero
     @State private var latestSize: CGSize = .zero
-    @State private var isLiveResizing = false
+    /// Resize renders follow the window at most every `resizeRenderInterval`
+    /// and never cancel a render still in flight, so each one lands.
+    @State private var lastSizeCommitUptime: TimeInterval = 0
+    @State private var isSizeCommitScheduled = false
+    @State private var isRenderInFlight = false
+    private static let resizeRenderInterval: TimeInterval = 0.15
     /// Live motion artwork delivers a new frame ~30 times a second. Rebuilding
     /// the whole-canvas blur for each of them costs a full render plus an
     /// upload per video frame, which competes with the lyric animation for no
@@ -320,7 +325,6 @@ struct CoverGradientBlurBackgroundView: View {
         }
         .background {
             CoverGradientBlurResizeObserver { resizing in
-                isLiveResizing = resizing
                 if !resizing { updateCurrentSize(latestSize) }
             }
         }
@@ -347,9 +351,22 @@ struct CoverGradientBlurBackgroundView: View {
     @ViewBuilder
     private func renderedImageLayer(geometry: GeometryProxy) -> some View {
         if let cgImage = renderedCGImage {
+            // A settled render matches the view exactly. While the next size
+            // is still rendering, the previous one keeps its aspect ratio and
+            // fills the view from the artwork's side, so the cover never
+            // stretches.
+            let renderedSize = lastRenderKey?.size ?? .zero
+            let aspectSize = renderedSize.width > 0 && renderedSize.height > 0
+                ? renderedSize
+                : CGSize(width: max(1, geometry.size.width), height: max(1, geometry.size.height))
             Image(decorative: cgImage, scale: 1.0)
                 .resizable()
-                .frame(width: geometry.size.width, height: geometry.size.height)
+                .aspectRatio(aspectSize, contentMode: .fill)
+                .frame(
+                    width: geometry.size.width,
+                    height: geometry.size.height,
+                    alignment: config.artworkPlacement == .leading ? .leading : .center
+                )
                 .clipped()
         }
     }
@@ -398,14 +415,19 @@ struct CoverGradientBlurBackgroundView: View {
         let now = ProcessInfo.processInfo.systemUptime
         let sinceLastRequest = now - lastRenderRequestUptime
         lastRenderRequestUptime = now
+        // Resize renders are already paced by `updateCurrentSize`.
         if renderedCGImage != nil,
+           lastRenderKey?.size == key.size,
            sinceLastRequest < Self.liveArtworkQuietInterval,
            now - lastAcceptedRenderUptime < Self.liveArtworkRenderInterval {
-            // A burst of live artwork frames. Keep the current backdrop; the
-            // next accepted frame catches up within one interval.
-            return
+            // A burst of live artwork frames. Keep the current backdrop and
+            // render this key once the interval has passed; a newer key
+            // cancels the wait, so the last request of a burst always lands.
+            let wait = Self.liveArtworkRenderInterval - (now - lastAcceptedRenderUptime)
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled else { return }
         }
-        lastAcceptedRenderUptime = now
+        lastAcceptedRenderUptime = ProcessInfo.processInfo.systemUptime
 
         guard artworkData != nil || artworkImage != nil else {
             // Same hold semantics as above for the artwork-bytes gap.
@@ -415,6 +437,8 @@ struct CoverGradientBlurBackgroundView: View {
             return
         }
 
+        isRenderInFlight = true
+        defer { isRenderInFlight = false }
         let renderedBox = await CoverGradientBlurRenderStore.shared.image(for: key.cacheKey) {
             guard !Task.isCancelled else { return nil }
             let prepareTask = Task.detached(priority: .utility) { () -> CGImage? in
@@ -520,12 +544,26 @@ struct CoverGradientBlurBackgroundView: View {
 
     private func updateCurrentSize(_ size: CGSize) {
         latestSize = size
-        // Stretch the last render while dragging; create the final-size bitmap
-        // once AppKit ends live resize. A newly mounted surface may render once.
-        guard !isLiveResizing || currentSize == .zero else { return }
         let quantizedSize = RenderKey.quantized(size)
         guard quantizedSize != currentSize else { return }
-        currentSize = quantizedSize
+        // A newly mounted surface renders at once. Later sizes follow at most
+        // every `resizeRenderInterval` and wait for the render in flight, so
+        // a drag shows real renders instead of only the final one; in between
+        // the last render keeps its aspect ratio.
+        let now = ProcessInfo.processInfo.systemUptime
+        let elapsed = now - lastSizeCommitUptime
+        if currentSize == .zero || (elapsed >= Self.resizeRenderInterval && !isRenderInFlight) {
+            lastSizeCommitUptime = now
+            currentSize = quantizedSize
+            return
+        }
+        guard !isSizeCommitScheduled else { return }
+        isSizeCommitScheduled = true
+        let delay = max(Self.resizeRenderInterval - elapsed, 1.0 / 60.0)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            isSizeCommitScheduled = false
+            updateCurrentSize(latestSize)
+        }
     }
 
     @MainActor

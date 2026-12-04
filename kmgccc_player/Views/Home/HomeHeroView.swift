@@ -25,6 +25,14 @@ struct HomeHeroView: View {
     @State private var coverImage: NSImage?
     @State private var heroBackdropImage: CGImage?
     @State private var heroBackdropLayoutSize: CGSize = .zero
+    /// The card size the backdrop renders for. It follows the layout size at
+    /// most every `heroBackdropResizeInterval` and never while a render is in
+    /// flight, so a drag shows real renders instead of only the final one.
+    @State private var heroBackdropRenderSize: CGSize = .zero
+    @State private var lastHeroBackdropSizeCommit: TimeInterval = 0
+    @State private var isHeroBackdropSizeCommitScheduled = false
+    @State private var isHeroBackdropRendering = false
+    private static let heroBackdropResizeInterval: TimeInterval = 0.12
     @State private var heroArtworkChecksum: UInt64 = 0
     @State private var heroAnalysis: ArtworkColorAnalysis?
     @State private var isHovering = false
@@ -513,7 +521,10 @@ struct HomeHeroView: View {
     /// Dynamic backdrop render target size matching the actual card aspect
     /// ratio so the cover area is not cropped by a mismatched fixed size.
     private var heroBackdropTargetSize: CGSize {
-        let aspect = heroLayoutWidth / max(1, heroHeight)
+        let renderSize = heroBackdropRenderSize
+        let aspect = renderSize.width > 1 && renderSize.height > 1
+            ? renderSize.width / renderSize.height
+            : heroLayoutWidth / max(1, heroHeight)
         let targetHeight = Self.backdropRenderHeight
         let targetWidth = round(targetHeight * aspect)
         return CGSize(width: max(1, targetWidth), height: targetHeight)
@@ -526,6 +537,31 @@ struct HomeHeroView: View {
             return
         }
         heroBackdropLayoutSize = size
+        commitHeroBackdropRenderSize()
+    }
+
+    private func commitHeroBackdropRenderSize() {
+        let size = heroBackdropLayoutSize
+        guard size.width > 1, size.height > 1 else { return }
+        guard abs(size.width - heroBackdropRenderSize.width) > 0.5
+                || abs(size.height - heroBackdropRenderSize.height) > 0.5 else {
+            return
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        let elapsed = now - lastHeroBackdropSizeCommit
+        if heroBackdropRenderSize == .zero
+            || (elapsed >= Self.heroBackdropResizeInterval && !isHeroBackdropRendering) {
+            lastHeroBackdropSizeCommit = now
+            heroBackdropRenderSize = size
+            return
+        }
+        guard !isHeroBackdropSizeCommitScheduled else { return }
+        isHeroBackdropSizeCommitScheduled = true
+        let delay = max(Self.heroBackdropResizeInterval - elapsed, 1.0 / 60.0)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            isHeroBackdropSizeCommitScheduled = false
+            commitHeroBackdropRenderSize()
+        }
     }
 
     /// Changes when the artwork, its decoded cover or the rendered card aspect
@@ -573,11 +609,24 @@ struct HomeHeroView: View {
     }
 
     private func heroBackdropLayer(_ image: CGImage, geometry: GeometryProxy) -> some View {
-        return Image(decorative: image, scale: 1, orientation: .up)
-            .resizable()
-            .interpolation(.medium)
-            .frame(width: geometry.size.width, height: geometry.size.height, alignment: .leading)
-            .clipped()
+        // The composite keeps its own aspect ratio at the card's height, so
+        // the cover stays square and aligned with `artworkLeadingWidth` while
+        // the next size renders. Beneath it the same composite fills the card;
+        // only its blurred right side shows, where stretching reads as nothing.
+        let height = max(1, geometry.size.height)
+        let fittedWidth = height * CGFloat(image.width) / CGFloat(max(1, image.height))
+        return ZStack(alignment: .leading) {
+            Image(decorative: image, scale: 1, orientation: .up)
+                .resizable()
+                .interpolation(.medium)
+                .frame(width: geometry.size.width, height: geometry.size.height)
+            Image(decorative: image, scale: 1, orientation: .up)
+                .resizable()
+                .interpolation(.medium)
+                .frame(width: fittedWidth, height: height)
+        }
+        .frame(width: geometry.size.width, height: geometry.size.height, alignment: .leading)
+        .clipped()
     }
 
     private var heroContent: some View {
@@ -941,8 +990,8 @@ struct HomeHeroView: View {
     }
 
     /// Regenerate the single composited cover + progressive-blur backdrop for
-    /// the current card aspect ratio. A short debounce prevents detached Core
-    /// Image renders from piling up during live resize; the old composite stays
+    /// the current card aspect ratio. `commitHeroBackdropRenderSize` paces
+    /// resize requests so renders never pile up; the old composite stays
     /// visible until the new one is ready, so there is no empty flash.
     private func refreshHeroBackdropsForCurrentLayout() async {
         guard
@@ -968,16 +1017,13 @@ struct HomeHeroView: View {
             return
         }
 
-        do {
-            try await Task.sleep(for: .milliseconds(120))
-        } catch {
-            return
-        }
         guard !Task.isCancelled else { return }
 
         let checksum = heroArtworkChecksum
         let requestID = heroBackdropRequestID
         let targetSize = heroBackdropTargetSize
+        isHeroBackdropRendering = true
+        defer { isHeroBackdropRendering = false }
         let backdrop = await renderHeroBackdrop(
             coverImage: coverImage,
             checksum: checksum,

@@ -22,32 +22,53 @@ struct SkinSceneAppHost: SkinSceneHostAdapter {
 }
 
 /// A lease on the shared analysis Hub and LED provider. A scene holds at most one, only while
-/// a visible node reads audio and local playback is running.
+/// a visible node reads audio and live audio (local or captured external) is running.
 @MainActor
 final class SkinSceneAudioLease {
     private var consumerID: UUID?
     private var ledConsumerID: UUID?
+    private var visibilityLeaseID: UUID?
     private var provider: LEDMeterServiceProvider?
     private var generation: UInt64 = 0
 
     func update(_ audio: SkinSceneAudio, provider: LEDMeterServiceProvider, source: PlaybackSource,
                 active: Bool, isPlaying: Bool, usesLED: Bool) {
-        let next: SkinSceneAudio.Availability = !active ? .inactive : (source != .local ? .externalAudioUnavailable : (isPlaying ? .localAudio : .inactive))
-        let keepsPausedFrame = active && source == .local && !isPlaying
-        guard next != audio.availability || (next == .localAudio && usesLED != (ledConsumerID != nil)) else { return }
-        release(audio, clear: !keepsPausedFrame)
+        let hasExternalLive = source.isExternal && provider.usesLiveExternalAudio
+        let next: SkinSceneAudio.Availability
+        if !active {
+            next = .inactive
+        } else if source == .local {
+            next = isPlaying ? .localAudio : .inactive
+        } else if hasExternalLive {
+            next = isPlaying ? .externalAudio : .inactive
+        } else {
+            next = .externalAudioUnavailable
+        }
+
+        // Hold a visibility lease whenever an active scene reads audio in external
+        // mode so ExternalAudioCaptureCoordinator knows a surface needs live PCM.
+        if active && source.isExternal {
+            if visibilityLeaseID == nil {
+                visibilityLeaseID = AudioVisualizationVisibilityRegistry.shared.acquire(.skinAudio)
+            }
+        } else if let visibilityLeaseID {
+            AudioVisualizationVisibilityRegistry.shared.release(visibilityLeaseID)
+            self.visibilityLeaseID = nil
+        }
+
+        let keepsPausedFrame = active && !isPlaying && (source == .local || hasExternalLive)
+        guard next != audio.availability || (next.isLiveAudio && usesLED != (ledConsumerID != nil)) else { return }
+        release(audio, clear: !keepsPausedFrame, keepVisibilityLease: active && source.isExternal)
         audio.availability = next
-        guard next == .localAudio else { return }
+        guard next.isLiveAudio else { return }
         self.provider = provider
         provider.acquireSession()
         let expected = generation
-        consumerID = AudioAnalysisHub.shared.addConsumer { [weak self, weak audio] frame in
-            Task { @MainActor [weak self, weak audio] in
-                guard let self, let audio, self.generation == expected, audio.availability == .localAudio else { return }
-                audio.receive(magnitudes: frame.magnitudes, pcm: frame.pcmSamples, sampleRate: Double(frame.sampleRate), fftSize: frame.fftSize,
-                              rms: Double(frame.rms), peak: Double(frame.peak), fastRMS: Double(frame.fastRMS), fastPeak: Double(frame.fastPeak))
-            }
-        }
+        // Keep a lightweight hub consumer registration purely to express active
+        // demand; `SkinSceneAudio.pullLatestFromHubIfNeeded()` reads the newest
+        // frame directly on Metal / display-link render ticks with zero Task backlog.
+        consumerID = AudioAnalysisHub.shared.addConsumer { _ in }
+        audio.pullLatestFromHubIfNeeded()
         if usesLED {
             ledConsumerID = provider.addFrameConsumer { [weak self, weak audio] metrics, _ in
                 guard let self, let audio, self.generation == expected else { return }
@@ -57,11 +78,11 @@ final class SkinSceneAudioLease {
     }
 
     func stop(_ audio: SkinSceneAudio) {
-        release(audio, clear: true)
+        release(audio, clear: true, keepVisibilityLease: false)
         audio.availability = .inactive
     }
 
-    private func release(_ audio: SkinSceneAudio, clear: Bool) {
+    private func release(_ audio: SkinSceneAudio, clear: Bool, keepVisibilityLease: Bool) {
         generation &+= 1
         if let consumerID { AudioAnalysisHub.shared.removeConsumer(consumerID) }
         if let ledConsumerID { provider?.removeFrameConsumer(ledConsumerID) }
@@ -69,6 +90,10 @@ final class SkinSceneAudioLease {
         ledConsumerID = nil
         provider?.releaseSession()
         provider = nil
+        if !keepVisibilityLease, let visibilityLeaseID {
+            AudioVisualizationVisibilityRegistry.shared.release(visibilityLeaseID)
+            self.visibilityLeaseID = nil
+        }
         if clear { audio.clear() }
     }
 }

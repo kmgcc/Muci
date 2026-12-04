@@ -176,8 +176,16 @@ final class PlaybackCoordinator {
         if activeSource == .local, let localPlayback {
             return max(0, localPlayback.currentTime - localPlayback.audioOutputDelay)
         }
-        return max(0, playbackProgress.currentTime - max(0, presentation.audioOutputDelay))
+        return presentation.lyricsTime(at: playbackProgress.currentTime)
     }
+
+    func lyricsSeekPreviewTime(at seekTime: Double, from presentation: NowPlayingPresentation) -> Double {
+        if presentation.source.isExternal {
+            return presentation.lyricsTime(at: seekTime)
+        }
+        return max(0, presentation.lyricsCurrentTime + (seekTime - playbackProgress.currentTime))
+    }
+
     /// Monotonic marker for explicit transport seeks. Lyrics use it to
     /// distinguish a deliberate small backward seek from a stale 4 Hz
     /// presentation sample, which the native display clock intentionally
@@ -321,6 +329,11 @@ final class PlaybackCoordinator {
 
         activeSource = source
         AudioVisualizationVisibilityRegistry.shared.setExternalMode(source.isExternal)
+        ExternalAudioCaptureCoordinator.shared.updatePlaybackContext(
+            source: source,
+            isPlaying: false,
+            target: source.isExternal ? activeExternalProvider?.audioCaptureTarget : nil
+        )
         lastSyncedPlayingState = nil
         UserDefaults.standard.set(source.rawValue, forKey: Keys.activeSource)
         onActiveSourceChanged?(source)
@@ -810,6 +823,9 @@ final class PlaybackCoordinator {
         }
 
         var newPresentation = basePresentation
+        if newPresentation.hasTrack, newPresentation.source.isExternal {
+            newPresentation.externalLyricsDelay = settings.externalLyricsDelay(for: newPresentation.source)
+        }
         enrichPresentation(&newPresentation)
         if settings.volumeControlTarget == .system {
             newPresentation.volume = SystemVolumeService.shared.systemVolume
@@ -826,6 +842,11 @@ final class PlaybackCoordinator {
         }
         let isPlaying = newPresentation.isPlaying
         AudioVisualizationVisibilityRegistry.shared.setPlaying(isPlaying)
+        ExternalAudioCaptureCoordinator.shared.updatePlaybackContext(
+            source: activeSource,
+            isPlaying: isPlaying,
+            target: activeSource.isExternal ? activeExternalProvider?.audioCaptureTarget : nil
+        )
         // Propagate play/pause to the meter + FFT chain for ALL sources (local
         // included, which previously never notified the meter) so the shared
         // analysis hub can suspend the FFT while paused, and re-cadence the
