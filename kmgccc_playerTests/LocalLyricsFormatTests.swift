@@ -32,6 +32,27 @@ final class LocalLyricsFormatTests: XCTestCase {
         await assertConversionFails("   \n", with: .emptyText)
     }
 
+    func testMusicAppCacheRequiresWordTimingWithinTheLine() {
+        let line = #"""
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" itunes:timing="Line">
+                <body><div><p begin="00:01.000" end="00:02.000">Hello world</p></div></body>
+            </tt>
+            """#
+        let singleSpan = line
+            .replacingOccurrences(of: #"itunes:timing="Line""#, with: #"itunes:timing="Word""#)
+            .replacingOccurrences(of: "Hello world", with: #"<span begin="00:01.000" end="00:02.000">Hello world</span>"#)
+        let untimed = line.replacingOccurrences(of: #"itunes:timing="Line""#, with: #"itunes:timing="None""#)
+        let words = singleSpan.replacingOccurrences(
+            of: #"<span begin="00:01.000" end="00:02.000">Hello world</span>"#,
+            with: #"<span begin="00:01.000" end="00:01.500">Hello</span> <span begin="00:01.500" end="00:02.000">world</span>"#
+        )
+
+        XCTAssertEqual(MusicAppLyricsCache.preferredLyrics(in: [line]), .lineTimed)
+        XCTAssertEqual(MusicAppLyricsCache.preferredLyrics(in: [singleSpan]), .lineTimed)
+        XCTAssertEqual(MusicAppLyricsCache.preferredLyrics(in: ["invalid", untimed]), .missing)
+        XCTAssertEqual(MusicAppLyricsCache.preferredLyrics(in: [line, words]), .wordTimed(words))
+    }
+
     // MARK: - Parsers
 
     func testYRCParsesWordsAndBackgroundParentheses() {

@@ -627,13 +627,27 @@ final class AppleMusicPlaybackAdapter {
     ) {
         let needsArtwork = displayedArtwork.identity != identity
         guard resolvedRawMetadata != raw || needsArtwork else { return }
-        guard resolutionTask == nil else { return }
+        guard resolutionTask == nil, lyricsTask == nil else { return }
 
         let metadataStore = self.metadataStore
         let libraryTracks = libraryTracksProvider()
         resolutionTask = Task { [weak self] in
             let resolution = await metadataStore.resolve(raw: raw, libraryTracks: libraryTracks)
-            let localLyricsText = await resolution.matchedTrack?.loadTTMLLyricsOffMainIfNeeded()
+            let preferredLyrics: (text: String, source: String)?
+            if metadataStore.hasManualLyricsDecision(for: identity) {
+                preferredLyrics = nil
+            } else {
+                switch await MusicAppLyricsCache.shared.lookup(title: raw.title, artist: raw.artist, duration: raw.duration) {
+                case .wordTimed(let ttml):
+                    preferredLyrics = (ttml, "musicAppCache")
+                case .lineTimed:
+                    preferredLyrics = nil
+                    Log.debug("[AMAdapter] skipping line-timed Music.app lyrics", category: .lyrics)
+                case .missing:
+                    let text = await resolution.matchedTrack?.loadTTMLLyricsOffMainIfNeeded()
+                    preferredLyrics = LyricsFormatSupport.normalizedTTMLText(text).map { ($0, "localLibrary") }
+                }
+            }
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self else { return }
@@ -643,7 +657,7 @@ final class AppleMusicPlaybackAdapter {
                     resolution,
                     info: info,
                     identity: identity,
-                    localLyricsText: localLyricsText
+                    preferredLyrics: preferredLyrics
                 )
             }
         }
@@ -653,7 +667,7 @@ final class AppleMusicPlaybackAdapter {
         _ resolution: ExternalPlaybackResolution,
         info: AppleMusicBridge.NowPlayingInfo,
         identity: String,
-        localLyricsText: String?
+        preferredLyrics: (text: String, source: String)?
     ) {
         let didResolveDifferentRaw = resolvedRawMetadata != resolution.raw
         latestEffectiveMetadata = resolution.effective
@@ -661,21 +675,17 @@ final class AppleMusicPlaybackAdapter {
         latestMatchedTrack = resolution.matchedTrack
 
         let manualLyrics = metadataStore.manualLyrics(for: identity)
-        let localLyrics = (
-            text: LyricsFormatSupport.normalizedTTMLText(localLyricsText),
-            source: localLyricsText == nil ? nil : "ttmlLyricsFile"
-        )
         let hasManualDecision = metadataStore.hasManualLyricsDecision(for: identity)
-        let autoLyrics = (!hasManualDecision && localLyrics.text == nil && resolution.cacheRecord.lyricsSource == "networkOriginalV2")
+        let autoLyrics = (!hasManualDecision && preferredLyrics == nil && resolution.cacheRecord.lyricsSource == "networkOriginalV2")
             ? metadataStore.cachedAutoLyrics(for: identity)
             : nil
         let newLyricsText = hasManualDecision
             ? manualLyrics
-            : (localLyrics.text ?? autoLyrics)
+            : (preferredLyrics?.text ?? autoLyrics)
 
-        if hasManualDecision || localLyrics.text != nil || autoLyrics != nil {
+        if hasManualDecision || newLyricsText != nil {
             resolvedRawMetadata = resolution.raw
-            resolvedLyricsSource = hasManualDecision ? "userLyrics" : (localLyrics.text != nil ? "localLibrary" : "automaticLyricsCache")
+            resolvedLyricsSource = hasManualDecision ? "userLyrics" : (preferredLyrics?.source ?? "automaticLyricsCache")
             resolvedLyricsText = newLyricsText
             autoLyricsLookupState = .idle
             updatePresentationFromLatestInfo()
@@ -703,7 +713,7 @@ final class AppleMusicPlaybackAdapter {
         logLocalMatchResolution(
             resolution,
             identity: identity,
-            localLyricsSource: localLyrics.source,
+            localLyricsSource: preferredLyrics?.source == "localLibrary" ? "ttmlLyricsFile" : nil,
             manualLyricsAvailable: manualLyrics != nil,
             cachedAutoLyricsAvailable: autoLyrics != nil
         )
