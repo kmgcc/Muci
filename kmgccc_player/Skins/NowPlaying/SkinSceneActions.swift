@@ -39,6 +39,8 @@ struct SkinSceneActions {
     var showAlbum: () -> Void = {}
     /// A device UID, or nil to follow the system output.
     var selectOutput: (String?) -> Void = { _ in }
+    /// Views the cover video on its own; nil when the track has none or it is already showing.
+    var viewMotionArtwork: (() -> Void)?
 }
 
 /// Host overlays a scene reads as `host.*`: the Quick Panel, and a track detail the scene draws.

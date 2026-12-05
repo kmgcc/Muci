@@ -88,8 +88,15 @@ struct SkinSceneHost: View {
     private var isActive: Bool {
         viewport.surface == .fullscreen || fullscreen.presentationMode == .none
     }
+    /// The cover video's backdrop hides the whole scene. It stays mounted, so
+    /// it resumes in place when the exit begins, but its clocks, renderers and
+    /// lyrics pause meanwhile.
+    private var isCoveredByMotionArtwork: Bool {
+        viewport.surface == .fullscreen && motionFullscreen?.coversSkin == true
+    }
+    private var sceneRuns: Bool { isActive && !isCoveredByMotionArtwork }
     private var nativeLyricsVisible: Bool {
-        lyricsConfiguration != nil && lyricsVisible && isActive && !uiState.isWindowPlaybackQueueVisible
+        lyricsConfiguration != nil && lyricsVisible && sceneRuns && !uiState.isWindowPlaybackQueueVisible
             && (viewport.surface != .window || uiState.skinSceneLyricsVisible)
     }
 
@@ -137,14 +144,12 @@ struct SkinSceneHost: View {
                     .skinControlRegion()
             }
           }
+          .motionArtworkCovered(isCoveredByMotionArtwork)
           // Inside the control host, so the items reach its sheets and the scene's actions.
           .contentShape(Rectangle())
           .contextMenuWithVisibleIcons {
+              SkinMotionArtworkMenuItem(action: videoFullscreenAction)
               SkinSceneTrackMenuItems()
-              if let videoFullscreenAction {
-                  Divider()
-                  Button("全屏播放", action: videoFullscreenAction)
-              }
               if viewport.surface == .fullscreen {
                   Divider()
                   SkinSceneQuickAppearanceMenuItem()
@@ -155,13 +160,15 @@ struct SkinSceneHost: View {
                   Button("恢复默认皮肤", action: onRestore)
               }
           }
+          // Menus the scene draws itself (`menu.player`, the background's) offer it too.
+          .transformEnvironment(\.skinSceneActions) { $0.viewMotionArtwork = videoFullscreenAction }
         }
         .environment(\.skinSceneSurface, viewport.surface)
         .environment(\.skinScenePresentation, skin.descriptor.presentation)
         .environment(\.skinSceneFullscreenHost, viewport.fullscreenHost)
         .environment(\.skinSceneLyricsRenderingEnabled, nativeLyricsVisible)
         .environment(\.skinSceneLyricsVisible, lyricsVisible && (viewport.surface == .fullscreen || uiState.skinSceneLyricsVisible))
-        .environment(\.skinSceneIsActive, isActive)
+        .environment(\.skinSceneIsActive, sceneRuns)
         .environment(\.skinSceneSession, session)
         .environment(\.skinSceneHost, SkinSceneAppHost())
         .environment(\.skinPackageResources, resourceDirectory)

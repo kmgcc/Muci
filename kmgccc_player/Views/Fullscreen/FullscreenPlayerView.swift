@@ -121,6 +121,7 @@ struct FullscreenPlayerView: View {
     @State private var bottomControls = FullscreenBottomControlsCoordinator()
     @State private var motionFullscreenCoordinator = MotionArtworkFullscreenCoordinator()
     @State private var lastRightPanelStateBeforeVideoFullscreen: RightPanelDisplayState? = nil
+    @State private var motionArtworkEscapeDismissID: UUID?
     @State private var isDetailReaderPanelPresented = false
     @State private var detailReaderTrack: Track? = nil
     /// Cover Blur fullscreen background readability maps, written by the skin
@@ -410,29 +411,8 @@ struct FullscreenPlayerView: View {
         .onChange(of: settings.fullscreenMiniPlayerAutoHideSeconds) { _, _ in
             resetFullscreenBottomControlsAutoHideState()
         }
-        .onChange(of: motionFullscreenCoordinator.isActive) { _, isActive in
-            if isActive {
-                lastRightPanelStateBeforeVideoFullscreen = rightPanelDisplayState
-                if motionFullscreenCoordinator.phase == .active {
-                    hideLyricsForVideoFullscreen()
-                }
-                resetFullscreenBottomControlsAutoHideState()
-            } else {
-                restoreLyricsAfterVideoFullscreen()
-                resetFullscreenBottomControlsAutoHideState()
-            }
-        }
         .onChange(of: motionFullscreenCoordinator.phase) { oldPhase, newPhase in
-            if newPhase == .active, oldPhase != .active {
-                hideLyricsForVideoFullscreen()
-            }
-            if newPhase == .exiting {
-                // The mini player is part of the exit affordance. Keep it and
-                // the artwork's control-visible position stable until the
-                // video layer is gone, even if its two-second timer elapsed.
-                cancelFullscreenBottomControlsAutoHide()
-                setFullscreenBottomControlsVisible(true)
-            }
+            handleMotionArtworkFullscreenPhaseChange(from: oldPhase, to: newPhase)
         }
         .onChange(of: bkController.lyricsColorSampleRevision) { _, _ in
             guard lyricsCoordinator.pendingBackgroundCapture else { return }
@@ -573,13 +553,7 @@ struct FullscreenPlayerView: View {
         setLeftActionsExpanded(false, reason: "fullscreen-disappear")
         setVolumeExpanded(false, reason: "fullscreen-disappear")
         clearFullscreenLyricsTheme()
-        if motionFullscreenCoordinator.isActive {
-            motionFullscreenCoordinator.resetImmediately()
-            if lastRightPanelStateBeforeVideoFullscreen == .lyrics {
-                setRightPanelDisplayState(.lyrics)
-            }
-            lastRightPanelStateBeforeVideoFullscreen = nil
-        }
+        resetMotionArtworkFullscreenImmediately()
         skinSession.deactivate()
 
         // Embedded fullscreen shares the current track with the still-mounted
@@ -704,21 +678,113 @@ struct FullscreenPlayerView: View {
         }
     }
 
-    /// Lyrics leave only after the zoom has settled, so the artwork does not
-    /// reflow underneath a transition that is still measuring the cover.
-    private func hideLyricsForVideoFullscreen() {
+    private func motionArtworkVideoOverlay(viewportSize: CGSize) -> some View {
+        FullscreenMotionArtworkVideoOverlay(
+            coordinator: motionFullscreenCoordinator,
+            resource: playbackCoordinator.stablePresentation.motionArtwork
+                ?? playbackCoordinator.stablePresentation.tallMotionArtwork,
+            isPlaying: playbackCoordinator.stablePresentation.isPlaying,
+            fallbackPoster: artworkSnapshot?.fullImage,
+            viewportSize: viewportSize,
+            backdropColor: themeStore.semanticPalette.motionArtworkBackdrop,
+            motionPolicy: motionPolicy,
+            motionTokens: motionTokens
+        )
+    }
+
+    /// A scene skin's own controls sit under the video's backdrop, so the
+    /// shared mini player stands in for them until the exit begins. A skin
+    /// that wants the video alone declares `motionArtworkControls: hidden`.
+    private func showsHostControlsOverMotionArtwork(for skin: any NowPlayingSkin) -> Bool {
+        // A skin that stays visible around the video keeps its own controls.
+        guard skin.descriptor.presentation.motionArtworkControls == .host,
+              !motionFullscreenCoordinator.keepsSkinVisible else { return false }
+        switch motionFullscreenCoordinator.phase {
+        case .entering, .active:
+            return true
+        case .exiting, .idle:
+            // The scene's controls return with the skin as the video shrinks.
+            return false
+        }
+    }
+
+    /// Two ways to view the cover video:
+    /// - Behind a backdrop (most skins): the skin keeps its layout, so the
+    ///   video returns exactly to the cover it left. The skin and its lyrics
+    ///   pause only while the backdrop fully covers them.
+    /// - Over a skin that stays visible (the panorama): the right panel leaves
+    ///   as the video arrives and returns as it leaves, so the skin moves its
+    ///   cover in step with the video instead of after it.
+    private func handleMotionArtworkFullscreenPhaseChange(
+        from oldPhase: MotionArtworkFullscreenCoordinator.Phase,
+        to newPhase: MotionArtworkFullscreenCoordinator.Phase
+    ) {
+        let keepsSkinVisible = motionFullscreenCoordinator.keepsSkinVisible
+        switch newPhase {
+        case .entering, .active:
+            if oldPhase == .idle {
+                lastRightPanelStateBeforeVideoFullscreen = rightPanelDisplayState
+                resetFullscreenBottomControlsAutoHideState()
+                registerMotionArtworkEscapeDismiss()
+            }
+            if keepsSkinVisible {
+                hideRightPanelForVideoFullscreen()
+            }
+        case .exiting:
+            // The mini player is part of the exit affordance. Keep it and
+            // the artwork's control-visible position stable until the
+            // video layer is gone, even if its two-second timer elapsed.
+            cancelFullscreenBottomControlsAutoHide()
+            setFullscreenBottomControlsVisible(true)
+            if keepsSkinVisible {
+                restoreRightPanelAfterVideoFullscreen()
+            }
+        case .idle:
+            restoreRightPanelAfterVideoFullscreen()
+            unregisterMotionArtworkEscapeDismiss()
+            resetFullscreenBottomControlsAutoHideState()
+        }
+        syncNativeFullscreenRenderingState()
+    }
+
+    private func hideRightPanelForVideoFullscreen() {
         guard motionFullscreenCoordinator.isActive,
-              lastRightPanelStateBeforeVideoFullscreen == .lyrics,
-              rightPanelDisplayState == .lyrics else { return }
+              lastRightPanelStateBeforeVideoFullscreen != nil,
+              rightPanelDisplayState != .hidden else { return }
         setRightPanelDisplayState(.hidden)
     }
 
-    private func restoreLyricsAfterVideoFullscreen() {
-        guard lastRightPanelStateBeforeVideoFullscreen != nil else { return }
-        if lastRightPanelStateBeforeVideoFullscreen == .lyrics {
-            setRightPanelDisplayState(.lyrics)
-        }
+    private func restoreRightPanelAfterVideoFullscreen() {
+        guard let previous = lastRightPanelStateBeforeVideoFullscreen else { return }
         lastRightPanelStateBeforeVideoFullscreen = nil
+        if previous != .hidden, rightPanelDisplayState != previous {
+            setRightPanelDisplayState(previous)
+        }
+    }
+
+    /// Esc first returns from the cover video to the skin.
+    private func registerMotionArtworkEscapeDismiss() {
+        guard motionArtworkEscapeDismissID == nil else { return }
+        motionArtworkEscapeDismissID = FullscreenTransientDismissCoordinator.shared.register {
+            [weak coordinator = motionFullscreenCoordinator, policy = motionPolicy, tokens = motionTokens] in
+            guard let coordinator,
+                  coordinator.phase == .entering || coordinator.phase == .active else { return false }
+            coordinator.exit(motionPolicy: policy, motionTokens: tokens)
+            return true
+        }
+    }
+
+    private func resetMotionArtworkFullscreenImmediately() {
+        guard motionFullscreenCoordinator.isActive else { return }
+        motionFullscreenCoordinator.resetImmediately()
+        restoreRightPanelAfterVideoFullscreen()
+        unregisterMotionArtworkEscapeDismiss()
+    }
+
+    private func unregisterMotionArtworkEscapeDismiss() {
+        guard let id = motionArtworkEscapeDismissID else { return }
+        FullscreenTransientDismissCoordinator.shared.unregister(id)
+        motionArtworkEscapeDismissID = nil
     }
 
     private func fullscreenContextMenu() -> some View {
@@ -842,29 +908,25 @@ struct FullscreenPlayerView: View {
                     .id(skinIdentity)
                     .modifier(SkinSceneSwitchTransition())
 
-                    FullscreenMotionArtworkVideoOverlay(
-                        coordinator: motionFullscreenCoordinator,
-                        resource: playbackCoordinator.stablePresentation.motionArtwork ?? playbackCoordinator.stablePresentation.tallMotionArtwork,
-                        isPlaying: playbackCoordinator.stablePresentation.isPlaying,
-                        fallbackPoster: artworkSnapshot?.fullImage,
-                        viewportSize: proxy.size,
-                        motionPolicy: motionPolicy,
-                        motionTokens: motionTokens
-                    )
+                    motionArtworkVideoOverlay(viewportSize: proxy.size)
 
-                    // Scene skins draw their own mini player inside the scene,
-                    // beneath the video layer. While the video owns the screen,
-                    // the shared mini player must stay above it for the auto-hide
-                    // exit affordance and the rest of the transport controls.
-                    if motionFullscreenCoordinator.isActive {
-                        fullscreenBottomBarLayer(
-                            scale: scale,
-                            screenWidth: proxy.size.width,
-                            screenHeight: proxy.size.height
-                        )
-                        .frame(width: proxy.size.width, height: proxy.size.height)
-                        .id("\(skinIdentity)_videoControls")
+                    // Scene skins draw their own controls inside the scene,
+                    // which the video's backdrop covers. The shared mini player
+                    // takes over above the video unless the skin opts out; it
+                    // fades in as the scene's own controls recede.
+                    Group {
+                        if showsHostControlsOverMotionArtwork(for: selectedSkin) {
+                            fullscreenBottomBarLayer(
+                                scale: scale,
+                                screenWidth: proxy.size.width,
+                                screenHeight: proxy.size.height
+                            )
+                            .frame(width: proxy.size.width, height: proxy.size.height)
+                            .id("\(skinIdentity)_videoControls")
+                            .transition(.opacity)
+                        }
                     }
+                    .motionAnimation(.emphasis, value: showsHostControlsOverMotionArtwork(for: selectedSkin))
                 } else {
                     fullscreenBackgroundLayer(
                         selectedSkin: selectedSkin,
@@ -872,6 +934,7 @@ struct FullscreenPlayerView: View {
                         viewportSize: proxy.size
                     )
                         .id("\(skinIdentity)_bg")
+                        .motionArtworkCovered(motionFullscreenCoordinator.coversSkin)
                         .environment(\.fullscreenBackdropReadabilityState, backdropReadabilityState)
                         .onAppear { FSDiagnostics.emit("skinBg onAppear skin=\(settings.fullscreen.skinID) t=\(String(format: "%.4f", ProcessInfo.processInfo.systemUptime))", category: .fullscreen) }
                         .onDisappear { FSDiagnostics.emit("skinBg onDisappear skin=\(settings.fullscreen.skinID) t=\(String(format: "%.4f", ProcessInfo.processInfo.systemUptime))", category: .fullscreen) }
@@ -916,6 +979,7 @@ struct FullscreenPlayerView: View {
                         )
                     )
                         .frame(width: proxy.size.width, height: proxy.size.height)
+                        .motionArtworkCovered(motionFullscreenCoordinator.coversSkin)
 
                     // Layer 2: Scaled container for artwork only. Cover Blur uses
                     // its background as the artwork and returns EmptyView here, so
@@ -928,19 +992,12 @@ struct FullscreenPlayerView: View {
                             .scaleEffect(scale, anchor: .center)
                             .frame(width: Self.baseCanvasWidth * scale, height: Self.baseCanvasHeight * scale)
                             .id("\(skinIdentity)_scaled")
+                            .motionArtworkCovered(motionFullscreenCoordinator.coversSkin)
                             .onAppear { FSDiagnostics.emit("skinScaled onAppear skin=\(settings.fullscreen.skinID) t=\(String(format: "%.4f", ProcessInfo.processInfo.systemUptime))", category: .fullscreen) }
                             .onDisappear { FSDiagnostics.emit("skinScaled onDisappear skin=\(settings.fullscreen.skinID) t=\(String(format: "%.4f", ProcessInfo.processInfo.systemUptime))", category: .fullscreen) }
                     }
 
-                    FullscreenMotionArtworkVideoOverlay(
-                        coordinator: motionFullscreenCoordinator,
-                        resource: playbackCoordinator.stablePresentation.motionArtwork ?? playbackCoordinator.stablePresentation.tallMotionArtwork,
-                        isPlaying: playbackCoordinator.stablePresentation.isPlaying,
-                        fallbackPoster: artworkSnapshot?.fullImage,
-                        viewportSize: proxy.size,
-                        motionPolicy: motionPolicy,
-                        motionTokens: motionTokens
-                    )
+                    motionArtworkVideoOverlay(viewportSize: proxy.size)
 
                     // Layer 3: Bottom bar at actual resolution - on top
                     fullscreenBottomBarLayer(
@@ -990,8 +1047,7 @@ struct FullscreenPlayerView: View {
             }
         }
         .frame(width: proxy.size.width, height: proxy.size.height)
-        .coordinateSpace(.named(FullscreenVideoCoordinateSpace.name))
-        .environment(\.motionArtworkFullscreenCoordinator, motionFullscreenCoordinator)
+        .motionArtworkFullscreenViewport(coordinator: motionFullscreenCoordinator)
         .motionAnimation(.navigation, value: isDetailReaderPanelPresented)
         .onAppear {
             currentFullscreenScale = scale
@@ -2918,13 +2974,7 @@ struct FullscreenPlayerView: View {
 
     private func handlePresentationTrackIdentityChange(_ oldId: String?, _ newId: String?) {
         guard oldId != newId else { return }
-        if motionFullscreenCoordinator.isActive {
-            motionFullscreenCoordinator.resetImmediately()
-            if lastRightPanelStateBeforeVideoFullscreen == .lyrics {
-                setRightPanelDisplayState(.lyrics)
-            }
-            lastRightPanelStateBeforeVideoFullscreen = nil
-        }
+        resetMotionArtworkFullscreenImmediately()
         cancelPendingFullscreenLyricsThemeWork()
         lyricsCoordinator.coverBlurTheme = nil
         // The fullscreen art background samples its new surface after the
@@ -3603,7 +3653,9 @@ struct FullscreenPlayerView: View {
 
     private func syncNativeFullscreenRenderingState() {
         let manager = NativeLyricsSurfaceManager.shared
+        // Lyrics under the cover video's backdrop rest until the exit begins.
         let shouldRenderLyrics = rightPanelDisplayState == .lyrics
+            && !motionFullscreenCoordinator.coversSkin
         manager.existingSurface(for: .fullscreen)?.setRenderingActive(
             shouldRenderLyrics && manager.isActive(.fullscreen)
         )

@@ -383,7 +383,7 @@ struct SkinActionStackPart: View {
             SkinGlyphButton(
                 symbol: motionArtwork ? "rectangle.compress.vertical" : (lyricsShown ? "quote.bubble.fill" : "quote.bubble"),
                 size: size, symbolSize: symbolSize, color: color,
-                help: motionArtwork ? "退出视频全屏" : (lyricsShown ? "隐藏歌词" : "显示歌词")
+                help: motionArtwork ? "收起动态封面" : (lyricsShown ? "隐藏歌词" : "显示歌词")
             ) {
                 if motionArtwork { native?.actions.exitMotionArtworkFullscreen() } else { actions.toggleLyrics() }
             }

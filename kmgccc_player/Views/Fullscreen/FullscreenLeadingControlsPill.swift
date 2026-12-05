@@ -103,7 +103,7 @@ struct FullscreenLeadingControlsPill: View {
             ? "rectangle.compress.vertical"
             : (presentation.isShowingLyrics ? "quote.bubble.fill" : "quote.bubble")
         let helpText: LocalizedStringKey = isVideoFullscreen
-            ? "退出视频全屏"
+            ? "收起动态封面"
             : (presentation.isShowingLyrics ? "Hide Lyrics" : "Show Lyrics")
         return leadingControlButton(size: size, help: helpText) {
             Image(systemName: icon)

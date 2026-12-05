@@ -31,6 +31,20 @@ struct SkinSceneTrackMenuItems: View {
     }
 }
 
+/// Every scene menu offers the cover video, whichever menu the skin draws.
+struct SkinMotionArtworkMenuItem: View {
+    let action: (() -> Void)?
+
+    var body: some View {
+        if let action {
+            Button(action: action) {
+                Label("查看动态封面", systemImage: "play.rectangle")
+            }
+            Divider()
+        }
+    }
+}
+
 extension LibraryViewModel {
     /// The playlist the current queue was started from, when it still holds `track`.
     func queueSourcePlaylist(containing track: Track, source: LibraryQueueSource?) -> Playlist? {

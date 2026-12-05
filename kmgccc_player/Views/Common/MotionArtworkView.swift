@@ -55,8 +55,11 @@ struct MotionArtworkView<Poster: View>: View {
     }
 
     private var activeResource: MotionArtworkResource? {
+        // A skin paused under the cover video keeps this player: it feeds the
+        // video layer, and a second player would restart the clip.
+        let sceneKeepsPlayer = skinSceneIsActive || fullscreenCoordinator?.isActive == true
         guard motionArtworkEnabled, let resource, resource.url.isFileURL,
-              resource != failedResource, isActive, skinSceneIsActive,
+              resource != failedResource, isActive, sceneKeepsPlayer,
               configuredMotionPolicy.resolving(accessibilityReduceMotion: reduceMotion) == .full else { return nil }
         return resource
     }
@@ -85,6 +88,8 @@ struct MotionArtworkView<Poster: View>: View {
     /// rebuilding and uploading a second copy of every frame.
     private var suppressesVideoRendering: Bool {
         guard let fullscreenCoordinator, fullscreenCoordinator.isActive else { return false }
+        // A skin that stays visible around the video keeps drawing from it.
+        if fullscreenCoordinator.keepsSkinVisible { return false }
         switch fullscreenCoordinator.sourceGeometry?.handoffStyle ?? .directLiftOff {
         case .directLiftOff:
             // Resume the hidden cover while it shrinks, so the handoff frame
@@ -905,10 +910,50 @@ enum MotionArtworkFullscreenHandoffStyle: Equatable {
     case maskedCrossfade
 }
 
+/// What surrounds the video while it is viewed on its own.
+enum MotionArtworkFullscreenBackdrop: Equatable {
+    /// A tinted backdrop covers the skin, and the skin pauses underneath.
+    case solid
+    /// The skin keeps drawing around the video. A panorama skin extends the
+    /// cover to both edges, so its own rendering is the backdrop.
+    case skin
+}
+
 struct MotionArtworkCoverSourceGeometry: Equatable {
     var frame: CGRect
     var cornerRadius: CGFloat
     var handoffStyle: MotionArtworkFullscreenHandoffStyle
+    var backdrop: MotionArtworkFullscreenBackdrop = .solid
+    /// The view that published it. A rebuilt cover publishes the same frame
+    /// under a new owner, so the outgoing one cannot remove it.
+    var owner: UUID?
+}
+
+private struct MotionArtworkCoverSourceAnchor {
+    let owner: UUID
+    weak var view: NSView?
+    var localSize: CGSize
+    var cornerRadius: CGFloat
+    var insetScale: CGFloat
+    var handoffStyle: MotionArtworkFullscreenHandoffStyle
+    var backdrop: MotionArtworkFullscreenBackdrop
+}
+
+/// How the video leaves: it shrinks onto the cover and dissolves into it in
+/// the last stretch, or, with no cover on screen, simply fades where it is.
+struct MotionArtworkFullscreenExitTiming {
+    var fadeStart: TimeInterval
+    var fadeSpec: MotionSpec
+    var total: TimeInterval
+
+    @MainActor
+    static func resolve(hasSource: Bool, policy: MotionPolicy, tokens: MotionTokens) -> Self {
+        let move = policy.visualCompletionDelay(for: tokens[.emphasis])
+        let fadeSpec = tokens.phaseSpec(for: .contentReplacement, duration: 0.32, bounce: 0)
+        let fade = policy.visualCompletionDelay(for: fadeSpec)
+        let fadeStart = hasSource ? move * 0.55 : 0
+        return Self(fadeStart: fadeStart, fadeSpec: fadeSpec, total: max(move, fadeStart + fade))
+    }
 }
 
 @Observable
@@ -923,6 +968,14 @@ final class MotionArtworkFullscreenCoordinator {
 
     private(set) var phase: Phase = .idle
     private(set) var sourceGeometry: MotionArtworkCoverSourceGeometry?
+    /// Raised on enter and exit so every cover measures itself again. A cover
+    /// moved only by an ancestor's scale or offset may not report on its own.
+    private(set) var measurementRequest = 0
+    /// The last part of the exit, where the video dissolves into the cover.
+    private(set) var isExitFading = false
+    private(set) var exitTiming = MotionArtworkFullscreenExitTiming.resolve(
+        hasSource: true, policy: .full, tokens: .standard
+    )
     /// Pixel dimensions of the playing video. It is the only per-resource
     /// value the SwiftUI overlay reads, and it changes at most once per clip.
     private(set) var mediaSize: CGSize = .zero
@@ -936,8 +989,18 @@ final class MotionArtworkFullscreenCoordinator {
     @ObservationIgnored private var frameSinkID: UUID?
     @ObservationIgnored private var frameSink: ((CGImage) -> Void)?
     @ObservationIgnored private var phaseTask: Task<Void, Never>?
+    @ObservationIgnored private weak var viewportAnchorView: NSView?
+    @ObservationIgnored private var activeSourceAnchor: MotionArtworkCoverSourceAnchor?
 
     var isActive: Bool { phase != .idle }
+
+    /// The skin stays on screen around the video.
+    var keepsSkinVisible: Bool { sourceGeometry?.backdrop == .skin }
+
+    /// The settled video and its backdrop hide the skin entirely, so the skin
+    /// can pause. It resumes as soon as the exit begins, under the backdrop
+    /// that is still fading out.
+    var coversSkin: Bool { phase == .active && !keepsSkinVisible }
 
     func canEnter(
         for resource: MotionArtworkResource?,
@@ -954,7 +1017,8 @@ final class MotionArtworkFullscreenCoordinator {
     }
 
     func shouldHideStationaryCoverVisual(for resource: MotionArtworkResource?) -> Bool {
-        guard phase != .idle,
+        // The cover returns under the video as it starts to dissolve.
+        guard phase == .entering || phase == .active || (phase == .exiting && !isExitFading),
               sourceGeometry?.handoffStyle == .directLiftOff,
               let resource,
               latestFrameResource == resource else {
@@ -1022,6 +1086,138 @@ final class MotionArtworkFullscreenCoordinator {
         }
     }
 
+    func registerViewportAnchor(_ view: NSView) {
+        viewportAnchorView = view
+    }
+
+    func unregisterViewportAnchor(_ view: NSView) {
+        if viewportAnchorView === view {
+            viewportAnchorView = nil
+        }
+    }
+
+    fileprivate func registerSourceAnchor(_ anchor: MotionArtworkCoverSourceAnchor) {
+        activeSourceAnchor = anchor
+    }
+
+    /// Reads the cover's real visual frame inside the fullscreen viewport via
+    /// Core Animation layer conversion, so ancestor `scaleEffect` and `offset`
+    /// transforms are always accounted for.
+    @discardableResult
+    func refreshSourceGeometryFromAnchor() -> Bool {
+        guard let anchor = activeSourceAnchor,
+              let sourceView = anchor.view,
+              let viewportView = viewportAnchorView,
+              let viewportFrame = Self.measureViewportFrame(of: sourceView, in: viewportView),
+              let geometry = Self.resolvedGeometry(
+                viewportFrame: viewportFrame,
+                localSize: anchor.localSize,
+                cornerRadius: anchor.cornerRadius,
+                insetScale: anchor.insetScale,
+                handoffStyle: anchor.handoffStyle,
+                backdrop: anchor.backdrop,
+                owner: anchor.owner
+              ) else {
+            return false
+        }
+        updateSourceGeometry(geometry)
+        return true
+    }
+
+    static func measureViewportFrame(of sourceView: NSView, in viewportView: NSView) -> CGRect? {
+        guard let window = sourceView.window,
+              window === viewportView.window,
+              let sourceLayer = sourceView.layer,
+              let viewportLayer = viewportView.layer else {
+            return nil
+        }
+        return measureViewportFrame(of: sourceLayer, in: viewportLayer)
+    }
+
+    static func measureViewportFrame(of sourceLayer: CALayer, in viewportLayer: CALayer) -> CGRect? {
+        guard sourceLayer.bounds.width > 1,
+              sourceLayer.bounds.height > 1,
+              viewportLayer.bounds.width > 1,
+              viewportLayer.bounds.height > 1 else {
+            return nil
+        }
+        let converted = sourceLayer.convert(sourceLayer.bounds, to: viewportLayer).standardized
+        let topLeft = viewportLayer.isGeometryFlipped
+            ? converted
+            : CGRect(
+                x: converted.minX,
+                y: viewportLayer.bounds.height - converted.maxY,
+                width: converted.width,
+                height: converted.height
+            )
+        guard topLeft.minX.isFinite,
+              topLeft.minY.isFinite,
+              topLeft.width.isFinite,
+              topLeft.height.isFinite,
+              topLeft.width > 1,
+              topLeft.height > 1 else {
+            return nil
+        }
+        return topLeft
+    }
+
+    static func resolvedGeometry(
+        viewportFrame: CGRect,
+        localSize: CGSize,
+        cornerRadius: CGFloat,
+        insetScale: CGFloat,
+        handoffStyle: MotionArtworkFullscreenHandoffStyle,
+        backdrop: MotionArtworkFullscreenBackdrop,
+        owner: UUID
+    ) -> MotionArtworkCoverSourceGeometry? {
+        guard viewportFrame.minX.isFinite,
+              viewportFrame.minY.isFinite,
+              viewportFrame.width.isFinite,
+              viewportFrame.height.isFinite,
+              viewportFrame.width > 1,
+              viewportFrame.height > 1 else {
+            return nil
+        }
+        let clampedScale = max(0.1, min(1.5, insetScale))
+        let insetWidth = viewportFrame.width * clampedScale
+        let insetHeight = viewportFrame.height * clampedScale
+        let resolvedFrame = CGRect(
+            x: viewportFrame.midX - insetWidth * 0.5,
+            y: viewportFrame.midY - insetHeight * 0.5,
+            width: insetWidth,
+            height: insetHeight
+        )
+        let scaleFactor = localSize.width > 1
+            ? (viewportFrame.width / localSize.width)
+            : 1.0
+        let resolvedCornerRadius = min(
+            max(0, cornerRadius * scaleFactor * clampedScale),
+            min(insetWidth, insetHeight) * 0.5
+        )
+        return MotionArtworkCoverSourceGeometry(
+            frame: resolvedFrame,
+            cornerRadius: resolvedCornerRadius,
+            handoffStyle: handoffStyle,
+            backdrop: backdrop,
+            owner: owner
+        )
+    }
+
+    /// A source that leaves (a skin switch) takes its geometry with it, so
+    /// the next skin never inherits its backdrop or position. Only the view
+    /// that published the current geometry can remove it.
+    func removeSourceGeometry(owner: UUID) {
+        if activeSourceAnchor?.owner == owner {
+            activeSourceAnchor = nil
+        }
+        guard sourceGeometry?.owner == owner else { return }
+        var transaction = Transaction()
+        transaction.animation = nil
+        withTransaction(transaction) {
+            sourceGeometry = nil
+        }
+    }
+
     func enter(
         resource: MotionArtworkResource?,
         fallbackPoster: NSImage?,
@@ -1037,6 +1233,7 @@ final class MotionArtworkFullscreenCoordinator {
 
         phaseTask?.cancel()
         phaseTask = nil
+        refreshSourceGeometryFromAnchor()
         if let fallbackPoster {
             self.fallbackPoster = fallbackPoster
         }
@@ -1057,6 +1254,8 @@ final class MotionArtworkFullscreenCoordinator {
         var transaction = Transaction()
         transaction.animation = nil
         withTransaction(transaction) {
+            measurementRequest &+= 1
+            isExitFading = false
             phase = delay > 0 ? .entering : .active
         }
 
@@ -1076,10 +1275,12 @@ final class MotionArtworkFullscreenCoordinator {
         guard phase == .entering || phase == .active else { return }
         phaseTask?.cancel()
         phaseTask = nil
+        refreshSourceGeometryFromAnchor()
 
-        let spec = motionTokens[.emphasis]
-        let delay = motionPolicy.visualCompletionDelay(for: spec)
-        if delay <= 0 {
+        let timing = MotionArtworkFullscreenExitTiming.resolve(
+            hasSource: sourceGeometry != nil, policy: motionPolicy, tokens: motionTokens
+        )
+        if timing.total <= 0 {
             finishExit()
             return
         }
@@ -1087,10 +1288,22 @@ final class MotionArtworkFullscreenCoordinator {
         var transaction = Transaction()
         transaction.animation = nil
         withTransaction(transaction) {
+            exitTiming = timing
+            measurementRequest &+= 1
+            isExitFading = timing.fadeStart <= 0
             phase = .exiting
         }
         phaseTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(delay + 0.15))
+            if timing.fadeStart > 0 {
+                try? await Task.sleep(for: .seconds(timing.fadeStart))
+                guard !Task.isCancelled, let self, self.phase == .exiting else { return }
+                var fade = Transaction()
+                fade.animation = nil
+                withTransaction(fade) {
+                    self.isExitFading = true
+                }
+            }
+            try? await Task.sleep(for: .seconds(timing.total - timing.fadeStart + 0.05))
             guard !Task.isCancelled, let self, self.phase == .exiting else { return }
             self.finishExit()
         }
@@ -1104,6 +1317,7 @@ final class MotionArtworkFullscreenCoordinator {
         transaction.animation = nil
         withTransaction(transaction) {
             phase = .idle
+            isExitFading = false
             fallbackPoster = nil
         }
     }
@@ -1115,6 +1329,7 @@ final class MotionArtworkFullscreenCoordinator {
         transaction.animation = nil
         withTransaction(transaction) {
             phase = .idle
+            isExitFading = false
             sourceGeometry = nil
             mediaSize = .zero
             latestUncroppedFrame = nil
@@ -1133,20 +1348,120 @@ private nonisolated struct MotionArtworkFullscreenSourceProbe: Equatable, Sendab
     var localSize: CGSize
 }
 
+private final class MotionArtworkAnchorNSView: NSView {
+    var onAttachToWindow: (() -> Void)?
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override var isOpaque: Bool { false }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        guard window != nil else { return }
+        onAttachToWindow?()
+    }
+}
+
+private struct MotionArtworkViewportAnchor: NSViewRepresentable {
+    let coordinator: MotionArtworkFullscreenCoordinator
+
+    @MainActor
+    final class Holder {
+        weak var coordinator: MotionArtworkFullscreenCoordinator?
+    }
+
+    func makeCoordinator() -> Holder { Holder() }
+
+    func makeNSView(context: Context) -> MotionArtworkAnchorNSView {
+        let view = MotionArtworkAnchorNSView()
+        context.coordinator.coordinator = coordinator
+        coordinator.registerViewportAnchor(view)
+        view.onAttachToWindow = { [weak coordinator] in
+            Task { @MainActor [weak coordinator] in
+                coordinator?.refreshSourceGeometryFromAnchor()
+            }
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: MotionArtworkAnchorNSView, context: Context) {
+        context.coordinator.coordinator = coordinator
+        coordinator.registerViewportAnchor(nsView)
+    }
+
+    static func dismantleNSView(_ nsView: MotionArtworkAnchorNSView, coordinator: Holder) {
+        nsView.onAttachToWindow = nil
+        coordinator.coordinator?.unregisterViewportAnchor(nsView)
+    }
+}
+
+private struct MotionArtworkSourceAnchor: NSViewRepresentable {
+    let coordinator: MotionArtworkFullscreenCoordinator?
+    let owner: UUID
+    let localSize: CGSize
+    let cornerRadius: CGFloat
+    let insetScale: CGFloat
+    let handoffStyle: MotionArtworkFullscreenHandoffStyle
+    let backdrop: MotionArtworkFullscreenBackdrop
+
+    func makeNSView(context: Context) -> MotionArtworkAnchorNSView {
+        let view = MotionArtworkAnchorNSView()
+        register(view)
+        view.onAttachToWindow = { [weak coordinator] in
+            Task { @MainActor [weak coordinator] in
+                coordinator?.refreshSourceGeometryFromAnchor()
+            }
+        }
+        return view
+    }
+
+    func updateNSView(_ nsView: MotionArtworkAnchorNSView, context: Context) {
+        register(nsView)
+    }
+
+    static func dismantleNSView(_ nsView: MotionArtworkAnchorNSView, coordinator: ()) {
+        nsView.onAttachToWindow = nil
+    }
+
+    private func register(_ view: NSView) {
+        coordinator?.registerSourceAnchor(
+            MotionArtworkCoverSourceAnchor(
+                owner: owner,
+                view: view,
+                localSize: localSize,
+                cornerRadius: cornerRadius,
+                insetScale: insetScale,
+                handoffStyle: handoffStyle,
+                backdrop: backdrop
+            )
+        )
+    }
+}
+
 struct MotionArtworkFullscreenSourceModifier: ViewModifier {
     let context: SkinContext
     var cornerRadius: CGFloat = 12
     var insetScale: CGFloat = 1.0
     var handoffStyle: MotionArtworkFullscreenHandoffStyle = .directLiftOff
+    var backdrop: MotionArtworkFullscreenBackdrop = .solid
 
     @Environment(\.motionArtworkFullscreenCoordinator) private var coordinator
     @State private var lastProbe: MotionArtworkFullscreenSourceProbe?
+    @State private var owner = UUID()
 
     private var hidesSourceVisual: Bool {
         // Keep the skin artwork (glow, frame, shell) under the growing video
         // during both handoffs. It is hidden only while the video owns the
         // screen, so no decoration pops at the moment the zoom begins.
-        guard let coordinator, coordinator.isActive else { return false }
+        guard backdrop == .solid, let coordinator, coordinator.isActive else { return false }
         return coordinator.phase == .active
     }
 
@@ -1162,60 +1477,118 @@ struct MotionArtworkFullscreenSourceModifier: ViewModifier {
                 lastProbe = probe
                 publishGeometry(probe)
             }
+            .onChange(of: cornerRadius) { _, _ in
+                refreshGeometry()
+            }
             .onChange(of: handoffStyle) { _, _ in
-                if let lastProbe {
-                    publishGeometry(lastProbe)
-                }
+                refreshGeometry()
             }
             .onChange(of: insetScale) { _, _ in
-                if let lastProbe {
-                    publishGeometry(lastProbe)
+                refreshGeometry()
+            }
+            .onChange(of: backdrop) { _, _ in
+                refreshGeometry()
+            }
+            // Anchor a transparent AppKit view so `CALayer.convert` measures
+            // the cover's real visual rect through ancestor scales and offsets.
+            .background {
+                if let coordinator {
+                    GeometryReader { proxy in
+                        MotionArtworkSourceAnchor(
+                            coordinator: coordinator,
+                            owner: owner,
+                            localSize: proxy.size,
+                            cornerRadius: cornerRadius,
+                            insetScale: insetScale,
+                            handoffStyle: handoffStyle,
+                            backdrop: backdrop
+                        )
+                        .onChange(of: coordinator.measurementRequest) { _, _ in
+                            let probe = MotionArtworkFullscreenSourceProbe(
+                                viewportFrame: proxy.frame(in: .named(FullscreenVideoCoordinateSpace.name)),
+                                localSize: proxy.size
+                            )
+                            lastProbe = probe
+                            publishGeometry(probe)
+                        }
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 }
+            }
+            .onDisappear {
+                coordinator?.removeSourceGeometry(owner: owner)
             }
     }
 
-    private func publishGeometry(_ probe: MotionArtworkFullscreenSourceProbe) {
-        guard let coordinator,
-              probe.viewportFrame.width > 1,
-              probe.viewportFrame.height > 1 else {
+    private func refreshGeometry() {
+        guard let coordinator else { return }
+        if coordinator.refreshSourceGeometryFromAnchor() {
             return
         }
-        let clampedScale = max(0.1, min(1.5, insetScale))
-        let insetWidth = probe.viewportFrame.width * clampedScale
-        let insetHeight = probe.viewportFrame.height * clampedScale
-        let resolvedFrame = CGRect(
-            x: probe.viewportFrame.midX - insetWidth * 0.5,
-            y: probe.viewportFrame.midY - insetHeight * 0.5,
-            width: insetWidth,
-            height: insetHeight
-        )
-        let scaleFactor = probe.localSize.width > 1
-            ? (probe.viewportFrame.width / probe.localSize.width)
-            : 1.0
-        let resolvedCornerRadius = max(0, cornerRadius * scaleFactor)
-        coordinator.updateSourceGeometry(
-            MotionArtworkCoverSourceGeometry(
-                frame: resolvedFrame,
-                cornerRadius: resolvedCornerRadius,
-                handoffStyle: handoffStyle
-            )
-        )
+        if let lastProbe {
+            publishGeometry(lastProbe)
+        }
+    }
+
+    private func publishGeometry(_ probe: MotionArtworkFullscreenSourceProbe) {
+        guard let coordinator else { return }
+        if coordinator.refreshSourceGeometryFromAnchor() {
+            return
+        }
+        guard let geometry = MotionArtworkFullscreenCoordinator.resolvedGeometry(
+            viewportFrame: probe.viewportFrame,
+            localSize: probe.localSize,
+            cornerRadius: cornerRadius,
+            insetScale: insetScale,
+            handoffStyle: handoffStyle,
+            backdrop: backdrop,
+            owner: owner
+        ) else {
+            return
+        }
+        coordinator.updateSourceGeometry(geometry)
     }
 }
 
 extension View {
+    /// Marks the fullscreen viewport that hosts the cover video overlay, so
+    /// covers inside scaled or offset containers measure their real visual rect.
+    func motionArtworkFullscreenViewport(
+        coordinator: MotionArtworkFullscreenCoordinator
+    ) -> some View {
+        coordinateSpace(.named(FullscreenVideoCoordinateSpace.name))
+            .background {
+                MotionArtworkViewportAnchor(coordinator: coordinator)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+            .environment(\.motionArtworkFullscreenCoordinator, coordinator)
+    }
+
+    /// Takes a skin layer out of compositing while the cover video's backdrop
+    /// covers it. The switch never animates: the backdrop is opaque on both
+    /// sides of it.
+    func motionArtworkCovered(_ isCovered: Bool) -> some View {
+        opacity(isCovered ? 0 : 1)
+            .transaction(value: isCovered) { $0.animation = nil }
+            .allowsHitTesting(!isCovered)
+    }
+
     func motionArtworkFullscreenSource(
         context: SkinContext,
         cornerRadius: CGFloat = 12,
         insetScale: CGFloat = 1.0,
-        handoffStyle: MotionArtworkFullscreenHandoffStyle = .directLiftOff
+        handoffStyle: MotionArtworkFullscreenHandoffStyle = .directLiftOff,
+        backdrop: MotionArtworkFullscreenBackdrop = .solid
     ) -> some View {
         modifier(
             MotionArtworkFullscreenSourceModifier(
                 context: context,
                 cornerRadius: cornerRadius,
                 insetScale: insetScale,
-                handoffStyle: handoffStyle
+                handoffStyle: handoffStyle,
+                backdrop: backdrop
             )
         )
     }
@@ -1228,6 +1601,7 @@ struct FullscreenMotionArtworkVideoOverlay: View {
     let fallbackPoster: NSImage?
     let viewportSize: CGSize
     let fallbackSourceRect: CGRect
+    let backdropColor: NSColor
     let motionPolicy: MotionPolicy
     let motionTokens: MotionTokens
 
@@ -1238,6 +1612,7 @@ struct FullscreenMotionArtworkVideoOverlay: View {
         fallbackPoster: NSImage? = nil,
         viewportSize: CGSize,
         fallbackSourceRect: CGRect = .zero,
+        backdropColor: NSColor = .black,
         motionPolicy: MotionPolicy,
         motionTokens: MotionTokens
     ) {
@@ -1247,6 +1622,7 @@ struct FullscreenMotionArtworkVideoOverlay: View {
         self.fallbackPoster = fallbackPoster
         self.viewportSize = viewportSize
         self.fallbackSourceRect = fallbackSourceRect
+        self.backdropColor = backdropColor
         self.motionPolicy = motionPolicy
         self.motionTokens = motionTokens
     }
@@ -1282,17 +1658,14 @@ struct FullscreenMotionArtworkVideoOverlay: View {
                 handoffStyle: .directLiftOff
             )
         }
-        let side = max(1, min(viewportSize.width, viewportSize.height) * 0.5)
-        guard viewportSize.width > 1, viewportSize.height > 1 else { return nil }
+        // No cover on screen to return to: the video settles back a little
+        // and dissolves where it stands.
+        let target = targetRect
+        guard target.width > 1, target.height > 1 else { return nil }
         return MotionArtworkCoverSourceGeometry(
-            frame: CGRect(
-                x: (viewportSize.width - side) * 0.5,
-                y: (viewportSize.height - side) * 0.5,
-                width: side,
-                height: side
-            ),
-            cornerRadius: 12,
-            handoffStyle: .directLiftOff
+            frame: target.insetBy(dx: target.width * 0.03, dy: target.height * 0.03),
+            cornerRadius: 0,
+            handoffStyle: .maskedCrossfade
         )
     }
 
@@ -1341,7 +1714,10 @@ struct FullscreenMotionArtworkVideoOverlay: View {
                     sourceCornerRadius: source.cornerRadius,
                     targetRect: targetRect,
                     handoffStyle: source.handoffStyle,
+                    backdropColor: source.backdrop == .solid ? backdropColor : nil,
                     phase: coordinator.phase,
+                    isExitFading: coordinator.isExitFading,
+                    exitFadeSpec: coordinator.exitTiming.fadeSpec,
                     motionPolicy: motionPolicy,
                     motionTokens: motionTokens
                 )
@@ -1349,14 +1725,16 @@ struct FullscreenMotionArtworkVideoOverlay: View {
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
 
-                if coordinator.phase == .active {
+                // The skin under the growing video is already leaving; a
+                // click during the entrance returns to it instead of reaching it.
+                if coordinator.phase == .entering || coordinator.phase == .active {
                     Color.clear
                         .frame(width: viewportSize.width, height: viewportSize.height)
                         .contentShape(Rectangle())
                         .onTapGesture {
                             coordinator.exit(motionPolicy: motionPolicy, motionTokens: motionTokens)
                         }
-                        .accessibilityLabel("退出视频全屏")
+                        .accessibilityLabel("收起动态封面")
                         .accessibilityAddTraits(.isButton)
                 }
             }
@@ -1402,7 +1780,12 @@ private struct MotionArtworkFullscreenVideoLayer: NSViewRepresentable {
     let sourceCornerRadius: CGFloat
     let targetRect: CGRect
     let handoffStyle: MotionArtworkFullscreenHandoffStyle
+    /// Nil when the skin itself stays around the video.
+    let backdropColor: NSColor?
     let phase: MotionArtworkFullscreenCoordinator.Phase
+    /// The closing stretch of the exit, when the video dissolves into the cover.
+    let isExitFading: Bool
+    let exitFadeSpec: MotionSpec
     let motionPolicy: MotionPolicy
     let motionTokens: MotionTokens
 
@@ -1419,6 +1802,7 @@ private struct MotionArtworkFullscreenVideoLayer: NSViewRepresentable {
             sourceCornerRadius: sourceCornerRadius,
             targetRect: targetRect,
             handoffStyle: handoffStyle,
+            backdropColor: backdropColor,
             phase: phase,
             motionPolicy: motionPolicy,
             spec: emphasis,
@@ -1426,7 +1810,9 @@ private struct MotionArtworkFullscreenVideoLayer: NSViewRepresentable {
                 for: .emphasis,
                 duration: emphasis.duration,
                 bounce: 0
-            )
+            ),
+            isExitFading: isExitFading,
+            exitFadeSpec: exitFadeSpec
         )
     }
 
@@ -1441,9 +1827,13 @@ private final class MotionArtworkFullscreenVideoLayerView: NSView {
         static let position = "kmgccc.videoFullscreen.position"
         static let cornerRadius = "kmgccc.videoFullscreen.cornerRadius"
         static let opacity = "kmgccc.videoFullscreen.opacity"
+        static let backdropOpacity = "kmgccc.videoFullscreen.backdropOpacity"
     }
 
+    /// Fades in under the growing video and covers the skin once it settles.
+    private let backdropLayer = CALayer()
     private let videoLayer = CALayer()
+    private var backdropColor: NSColor?
     private weak var coordinator: MotionArtworkFullscreenCoordinator?
     private var sinkID = UUID()
     private var configured = false
@@ -1460,6 +1850,13 @@ private final class MotionArtworkFullscreenVideoLayerView: NSView {
         duration: MotionTokens.standard[.emphasis].duration,
         bounce: 0
     )
+    private var exitFadeSpec = MotionTokens.standard.phaseSpec(
+        for: .contentReplacement,
+        duration: 0.32,
+        bounce: 0
+    )
+    private var appliedExitFading = false
+    private var enterStartedAt: CFTimeInterval = 0
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -1469,6 +1866,9 @@ private final class MotionArtworkFullscreenVideoLayerView: NSView {
         layer = root
         wantsLayer = true
         root.masksToBounds = false
+
+        backdropLayer.opacity = 0
+        root.addSublayer(backdropLayer)
 
         videoLayer.anchorPoint = CGPoint(x: 0.5, y: 0.5)
         videoLayer.bounds = .zero
@@ -1511,10 +1911,13 @@ private final class MotionArtworkFullscreenVideoLayerView: NSView {
         sourceCornerRadius: CGFloat,
         targetRect: CGRect,
         handoffStyle: MotionArtworkFullscreenHandoffStyle,
+        backdropColor: NSColor?,
         phase: MotionArtworkFullscreenCoordinator.Phase,
         motionPolicy: MotionPolicy,
         spec: MotionSpec,
-        opacitySpec: MotionSpec
+        opacitySpec: MotionSpec,
+        isExitFading: Bool,
+        exitFadeSpec: MotionSpec
     ) {
         if self.coordinator !== coordinator {
             self.coordinator?.removeFrameSink(id: sinkID)
@@ -1537,14 +1940,20 @@ private final class MotionArtworkFullscreenVideoLayerView: NSView {
         self.motionPolicy = motionPolicy
         motionSpec = spec
         self.opacitySpec = opacitySpec
+        self.exitFadeSpec = exitFadeSpec
+        let fadeBegins = phase == .exiting && isExitFading && !appliedExitFading
+        appliedExitFading = isExitFading
+        applyBackdrop(color: backdropColor)
 
         guard !configured else {
             if phase != appliedPhase {
                 appliedPhase = phase
                 switch phase {
                 case .entering:
+                    enterStartedAt = CACurrentMediaTime()
                     setFrame(sourceRect, cornerRadius: sourceCornerRadius, opacity: startOpacity)
-                    animate(to: targetRect, cornerRadius: 0, opacity: 1)
+                    animate(to: targetRect, cornerRadius: 0, opacity: 1, fromSource: true)
+                    setBackdropOpacity(1, animated: true)
                 case .active:
                     // A menu-triggered enter can report active before the
                     // spring has physically settled. Let the running spring
@@ -1552,30 +1961,50 @@ private final class MotionArtworkFullscreenVideoLayerView: NSView {
                     if videoLayer.animation(forKey: AnimationKey.bounds) == nil {
                         setFrame(targetRect, cornerRadius: 0, opacity: 1)
                     }
+                    if backdropLayer.animation(forKey: AnimationKey.backdropOpacity) == nil {
+                        setBackdropOpacity(1, animated: false)
+                    }
                 case .exiting:
-                    animate(to: sourceRect, cornerRadius: sourceCornerRadius, opacity: endOpacity)
+                    // A masked handoff dissolves on the way; a lifted cover
+                    // stays solid until the closing fade. When the closing
+                    // fade begins immediately (no cover on screen), leave the
+                    // layer opacity intact for `fadeOutVideo()` right below.
+                    animate(
+                        to: sourceRect,
+                        cornerRadius: sourceCornerRadius,
+                        opacity: (!fadeBegins && handoffStyle == .maskedCrossfade) ? endOpacity : nil
+                    )
+                    setBackdropOpacity(0, animated: true)
+                case .idle:
+                    setBackdropOpacity(0, animated: false)
+                }
+            } else {
+                switch phase {
+                case .active:
+                    if viewportChanged || targetChanged,
+                       videoLayer.animation(forKey: AnimationKey.bounds) == nil {
+                        setFrame(targetRect, cornerRadius: 0, opacity: 1)
+                    }
+                case .entering:
+                    // The cover is measured again as the entrance starts; a
+                    // correction in the first frames restarts from where the
+                    // cover really is.
+                    if sourceChanged, CACurrentMediaTime() - enterStartedAt < 0.12 {
+                        setFrame(sourceRect, cornerRadius: sourceCornerRadius, opacity: startOpacity)
+                        animate(to: targetRect, cornerRadius: 0, opacity: 1, fromSource: true)
+                    } else if targetChanged {
+                        animate(to: targetRect, cornerRadius: 0, opacity: 1)
+                    }
+                case .exiting:
+                    if sourceChanged || viewportChanged {
+                        animate(to: sourceRect, cornerRadius: sourceCornerRadius, opacity: nil)
+                    }
                 case .idle:
                     break
                 }
-                return
             }
-
-            switch phase {
-            case .active:
-                if viewportChanged || targetChanged,
-                   videoLayer.animation(forKey: AnimationKey.bounds) == nil {
-                    setFrame(targetRect, cornerRadius: 0, opacity: 1)
-                }
-            case .entering:
-                if targetChanged {
-                    animate(to: targetRect, cornerRadius: 0, opacity: 1)
-                }
-            case .exiting:
-                if sourceChanged || viewportChanged {
-                    animate(to: sourceRect, cornerRadius: sourceCornerRadius, opacity: endOpacity)
-                }
-            case .idle:
-                break
+            if fadeBegins {
+                fadeOutVideo()
             }
             return
         }
@@ -1584,15 +2013,41 @@ private final class MotionArtworkFullscreenVideoLayerView: NSView {
         appliedPhase = phase
         switch phase {
         case .entering:
+            enterStartedAt = CACurrentMediaTime()
             setFrame(sourceRect, cornerRadius: sourceCornerRadius, opacity: startOpacity)
             animate(to: targetRect, cornerRadius: 0, opacity: 1, fromSource: true)
+            setBackdropOpacity(1, animated: true)
         case .active:
             setFrame(targetRect, cornerRadius: 0, opacity: 1)
+            setBackdropOpacity(1, animated: false)
         case .exiting:
-            setFrame(sourceRect, cornerRadius: sourceCornerRadius, opacity: endOpacity)
+            setFrame(sourceRect, cornerRadius: sourceCornerRadius, opacity: isExitFading ? 0 : endOpacity)
+            setBackdropOpacity(0, animated: false)
         case .idle:
             break
         }
+    }
+
+    /// The closing dissolve: the video thins out over the skin's own cover,
+    /// which is already back in place beneath it.
+    private func fadeOutVideo() {
+        let from = videoLayer.presentation()?.opacity ?? videoLayer.opacity
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        videoLayer.removeAnimation(forKey: AnimationKey.opacity)
+        videoLayer.opacity = 0
+        if from > 0.001, motionPolicy.resolve(exitFadeSpec) != nil {
+            _ = MotionLayerAnimator.animate(
+                layer: videoLayer,
+                keyPath: "opacity",
+                fromValue: NSNumber(value: from),
+                toValue: NSNumber(value: Float(0)),
+                spec: exitFadeSpec,
+                policy: motionPolicy,
+                animationKey: AnimationKey.opacity
+            )
+        }
+        CATransaction.commit()
     }
 
     func detach() {
@@ -1600,6 +2055,51 @@ private final class MotionArtworkFullscreenVideoLayerView: NSView {
         coordinator = nil
         videoLayer.removeAllAnimations()
         videoLayer.contents = nil
+        backdropLayer.removeAllAnimations()
+        backdropLayer.opacity = 0
+    }
+
+    /// Sizes and tints the backdrop.
+    private func applyBackdrop(color: NSColor?) {
+        let hadBackdrop = backdropColor != nil
+        let colorChanged = backdropColor != color
+        backdropColor = color
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        backdropLayer.frame = CGRect(origin: .zero, size: viewportSize)
+        if colorChanged, let color {
+            backdropLayer.backgroundColor = color.cgColor
+        }
+        CATransaction.commit()
+        guard colorChanged else { return }
+        // The skin decides whether it stays visible; follow it at once.
+        if hadBackdrop != (color != nil) {
+            let showing = appliedPhase == .entering || appliedPhase == .active
+            setBackdropOpacity(showing ? 1 : 0, animated: true)
+        }
+    }
+
+    /// The backdrop rides the same spring as the video's own fade, so the
+    /// skin recedes while the clip grows and returns while it shrinks.
+    private func setBackdropOpacity(_ value: Float, animated: Bool) {
+        let target: Float = backdropColor == nil ? 0 : value
+        let from = backdropLayer.presentation()?.opacity ?? backdropLayer.opacity
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        backdropLayer.removeAnimation(forKey: AnimationKey.backdropOpacity)
+        backdropLayer.opacity = target
+        if animated, abs(from - target) > 0.001, motionPolicy.resolve(opacitySpec) != nil {
+            _ = MotionLayerAnimator.animate(
+                layer: backdropLayer,
+                keyPath: "opacity",
+                fromValue: NSNumber(value: from),
+                toValue: NSNumber(value: target),
+                spec: opacitySpec,
+                policy: motionPolicy,
+                animationKey: AnimationKey.backdropOpacity
+            )
+        }
+        CATransaction.commit()
     }
 
     private var startOpacity: Float {
@@ -1641,13 +2141,14 @@ private final class MotionArtworkFullscreenVideoLayerView: NSView {
         )
     }
 
+    /// A nil `opacity` leaves the layer's fade, running or settled, alone.
     private func animate(
         to target: CGRect,
         cornerRadius: CGFloat,
-        opacity: Float,
+        opacity: Float?,
         fromSource: Bool = false
     ) {
-        let current = fromSource ? nil : videoLayer.presentation()
+        let current = fromSource ? nil : (videoLayer.presentation() ?? videoLayer)
         let fromRect: CGRect
         let fromCornerRadius: CGFloat
         let fromOpacity: Float
@@ -1668,21 +2169,26 @@ private final class MotionArtworkFullscreenVideoLayerView: NSView {
         }
 
         guard motionPolicy.resolve(motionSpec) != nil else {
-            setFrame(target, cornerRadius: cornerRadius, opacity: opacity)
+            setFrame(target, cornerRadius: cornerRadius, opacity: opacity ?? videoLayer.opacity)
             return
         }
 
-        videoLayer.removeAllAnimations()
         let targetLayerRect = layerRect(for: target)
         let targetBounds = CGRect(origin: .zero, size: targetLayerRect.size)
         let fromBounds = CGRect(origin: .zero, size: fromRect.size)
 
         CATransaction.begin()
         CATransaction.setDisableActions(true)
+        for key in [AnimationKey.bounds, AnimationKey.position, AnimationKey.cornerRadius] {
+            videoLayer.removeAnimation(forKey: key)
+        }
         videoLayer.bounds = targetBounds
         videoLayer.position = CGPoint(x: targetLayerRect.midX, y: targetLayerRect.midY)
         videoLayer.cornerRadius = cornerRadius
-        videoLayer.opacity = opacity
+        if let opacity {
+            videoLayer.removeAnimation(forKey: AnimationKey.opacity)
+            videoLayer.opacity = opacity
+        }
         addSpring(
             keyPath: "bounds",
             from: NSValue(rect: fromBounds),
@@ -1704,7 +2210,7 @@ private final class MotionArtworkFullscreenVideoLayerView: NSView {
             key: AnimationKey.cornerRadius,
             spec: motionSpec
         )
-        if handoffStyle == .maskedCrossfade {
+        if let opacity, handoffStyle == .maskedCrossfade {
             addSpring(
                 keyPath: "opacity",
                 from: NSNumber(value: fromOpacity),

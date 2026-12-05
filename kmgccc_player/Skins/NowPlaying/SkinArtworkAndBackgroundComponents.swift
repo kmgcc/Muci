@@ -75,6 +75,7 @@ struct SkinBackgroundComponent: View {
                 .clipped()
                 .contentShape(Rectangle())
                 .contextMenuWithVisibleIcons {
+                    SkinMotionArtworkMenuItem(action: actions.viewMotionArtwork)
                     SkinSceneTrackMenuItems()
                     if SkinRegistry.customizationEnabled {
                         Divider()

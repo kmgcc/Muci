@@ -71,7 +71,7 @@ struct FullscreenSkinContextMenu: View {
         Group {
             if let onEnterVideoFullscreen {
                 Button(action: onEnterVideoFullscreen) {
-                    Label("全屏播放", systemImage: "arrow.up.left.and.arrow.down.right")
+                    Label("查看动态封面", systemImage: "play.rectangle")
                 }
             }
 

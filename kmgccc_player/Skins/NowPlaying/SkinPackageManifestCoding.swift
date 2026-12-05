@@ -87,7 +87,7 @@ extension SkinDescriptor {
 
 // Partial author overrides inherit current defaults for omitted fields.
 extension SkinPresentationPolicy {
-    private nonisolated enum CodingKeys: String, CodingKey { case windowBackgroundPlacement, backgroundOwner, backgroundDimming, artworkLayout, lyricsBackdrop, controlForeground, movesArtworkWithControls, artBackgroundResourceProfile, panelPlacement, scrollVolume, trackDetail }
+    private nonisolated enum CodingKeys: String, CodingKey { case windowBackgroundPlacement, backgroundOwner, backgroundDimming, artworkLayout, lyricsBackdrop, controlForeground, movesArtworkWithControls, artBackgroundResourceProfile, panelPlacement, scrollVolume, trackDetail, motionArtworkControls }
 
     nonisolated init(from decoder: any Decoder) throws {
         self.init()
@@ -103,6 +103,7 @@ extension SkinPresentationPolicy {
         panelPlacement = try keys.decodeIfPresent(PanelPlacement.self, forKey: .panelPlacement) ?? panelPlacement
         scrollVolume = try keys.decodeIfPresent(Bool.self, forKey: .scrollVolume) ?? scrollVolume
         trackDetail = try keys.decodeIfPresent(TrackDetailPresentation.self, forKey: .trackDetail) ?? trackDetail
+        motionArtworkControls = try keys.decodeIfPresent(MotionArtworkControls.self, forKey: .motionArtworkControls) ?? motionArtworkControls
     }
 
     nonisolated func encode(to encoder: any Encoder) throws {
@@ -118,6 +119,7 @@ extension SkinPresentationPolicy {
         try keys.encode(panelPlacement, forKey: .panelPlacement)
         try keys.encode(scrollVolume, forKey: .scrollVolume)
         try keys.encode(trackDetail, forKey: .trackDetail)
+        try keys.encode(motionArtworkControls, forKey: .motionArtworkControls)
     }
 }
 

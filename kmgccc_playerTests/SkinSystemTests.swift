@@ -705,6 +705,18 @@ final class SkinSystemTests: XCTestCase {
         XCTAssertEqual(manager.configurationForConsumers(role: role).fontSize, baseline.fontSize)
     }
 
+    func testCoverVideoControlsDefaultToHostAndCanBeHidden() throws {
+        let decoder = JSONDecoder()
+        let omitted = try decoder.decode(SkinPresentationPolicy.self, from: Data(#"{"scrollVolume":true}"#.utf8))
+        XCTAssertEqual(omitted.motionArtworkControls, .host)
+        let hidden = try decoder.decode(
+            SkinPresentationPolicy.self, from: Data(#"{"motionArtworkControls":"hidden"}"#.utf8)
+        )
+        XCTAssertEqual(hidden.motionArtworkControls, .hidden)
+        let roundTrip = try decoder.decode(SkinPresentationPolicy.self, from: JSONEncoder().encode(hidden))
+        XCTAssertEqual(roundTrip.motionArtworkControls, .hidden)
+    }
+
     @MainActor
     private func manifestJSON(id: String, name: String) throws -> Data {
         let manifest = SkinPackageManifest(

@@ -525,6 +525,8 @@ float4 skinFragment(float2 uv, constant SkinUniforms& u, texture2d<float> artwor
 
 查看详情默认在窗口内弹出玻璃卡片。`presentation.trackDetail` 设为 `scene` 后改由场景绘制：`host.detailVisible` 为 true 时，`host.detail` 提供 `title`、`artist`、`album`、`heading`、`text` 与 `note`，皮肤执行 `trackDetail.close` 结束显示。
 
+全屏右键“查看动态封面”时，视频从 `artwork` 组件所在位置展开，覆盖以封面色调为底的整屏背景；场景随之隐去并暂停，`host.isActive` 为 false，收起时从原处恢复。此时宿主默认在视频上方提供迷你播放器。`presentation.motionArtworkControls` 设为 `hidden` 后只留视频，点击画面或按 Esc 即可收起。
+
 场景的右键菜单列出当前歌曲的喜欢、添加到播放列表、查看详情、编辑歌曲信息与从资料库删除；从某个播放列表开始播放时，另有从该播放列表移除。支持自定义皮肤的版本在菜单末尾另有刷新皮肤与恢复默认皮肤。
 
 `lyricsLead` 是宿主识别的保留参数，单位为秒。声明后，它只把该皮肤的歌词时钟提前对应秒数，不改变原生歌词与其他皮肤；`clock.lyrics`、`lyrics.current` 与逐词进度都会一起前移。正值提前，默认 0.4 表示提前 400 毫秒。

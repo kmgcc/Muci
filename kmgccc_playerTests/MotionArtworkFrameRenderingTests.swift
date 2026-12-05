@@ -1,5 +1,6 @@
 import AppKit
 import CoreImage
+import QuartzCore
 import XCTest
 @testable import kmgccc_player
 
@@ -17,6 +18,150 @@ final class MotionArtworkFrameRenderingTests: XCTestCase {
         XCTAssertTrue(gate.finish(firstRequest))
         XCTAssertFalse(gate.isInFlight)
         XCTAssertNotNil(gate.begin())
+    }
+
+    func testCoverVideoPausesOnlyTheSkinItCovers() async throws {
+        let coordinator = MotionArtworkFullscreenCoordinator()
+        let resource = MotionArtworkResource(
+            url: URL(fileURLWithPath: "/motion-artwork-test/clip.mp4"), startTime: 0, duration: 8
+        )
+        coordinator.updateSourceGeometry(MotionArtworkCoverSourceGeometry(
+            frame: CGRect(x: 40, y: 40, width: 240, height: 240),
+            cornerRadius: 12,
+            handoffStyle: .directLiftOff
+        ))
+        coordinator.enter(resource: resource, fallbackPoster: nil, motionPolicy: .full, motionTokens: .standard)
+
+        XCTAssertEqual(coordinator.phase, .entering)
+        XCTAssertFalse(coordinator.coversSkin, "The skin stays on screen while the video grows over it")
+
+        try await Task.sleep(for: .seconds(2))
+        XCTAssertEqual(coordinator.phase, .active)
+        XCTAssertTrue(coordinator.coversSkin)
+        XCTAssertFalse(coordinator.keepsSkinVisible)
+
+        coordinator.updateSourceGeometry(MotionArtworkCoverSourceGeometry(
+            frame: CGRect(x: 40, y: 0, width: 320, height: 320),
+            cornerRadius: 0,
+            handoffStyle: .maskedCrossfade,
+            backdrop: .skin
+        ))
+        XCTAssertTrue(coordinator.keepsSkinVisible)
+        XCTAssertFalse(coordinator.coversSkin, "A panorama skin keeps drawing around the video")
+
+        coordinator.exit(motionPolicy: .full, motionTokens: .standard)
+        XCTAssertEqual(coordinator.phase, .exiting)
+        XCTAssertFalse(coordinator.coversSkin)
+    }
+
+    func testSourceGeometryRemovalRespectsOwner() {
+        let coordinator = MotionArtworkFullscreenCoordinator()
+        let firstOwner = UUID()
+        let secondOwner = UUID()
+        let frame = CGRect(x: 40, y: 600, width: 72, height: 72)
+
+        coordinator.updateSourceGeometry(MotionArtworkCoverSourceGeometry(
+            frame: frame,
+            cornerRadius: 7,
+            handoffStyle: .directLiftOff,
+            owner: firstOwner
+        ))
+        coordinator.updateSourceGeometry(MotionArtworkCoverSourceGeometry(
+            frame: frame,
+            cornerRadius: 7,
+            handoffStyle: .directLiftOff,
+            owner: secondOwner
+        ))
+
+        coordinator.removeSourceGeometry(owner: firstOwner)
+        XCTAssertEqual(coordinator.sourceGeometry?.owner, secondOwner)
+
+        coordinator.removeSourceGeometry(owner: secondOwner)
+        XCTAssertNil(coordinator.sourceGeometry)
+    }
+
+    func testMeasureViewportFrameAccountsForAncestorLayerScaleAndOffset() throws {
+        let viewportLayer = CALayer()
+        viewportLayer.bounds = CGRect(x: 0, y: 0, width: 1400, height: 900)
+        viewportLayer.position = CGPoint(x: 700, y: 450)
+
+        let scaledLayer = CALayer()
+        scaledLayer.bounds = CGRect(x: 0, y: 0, width: 1400, height: 900)
+        scaledLayer.position = CGPoint(x: 700, y: 450)
+        scaledLayer.transform = CATransform3DMakeScale(0.5, 0.5, 1)
+        viewportLayer.addSublayer(scaledLayer)
+
+        let offsetLayer = CALayer()
+        offsetLayer.bounds = CGRect(x: 0, y: 0, width: 400, height: 400)
+        offsetLayer.position = CGPoint(x: 500, y: 650)
+        scaledLayer.addSublayer(offsetLayer)
+
+        let sourceLayer = CALayer()
+        sourceLayer.bounds = CGRect(x: 0, y: 0, width: 400, height: 400)
+        sourceLayer.position = CGPoint(x: 200, y: 200)
+        offsetLayer.addSublayer(sourceLayer)
+
+        let measured = try XCTUnwrap(
+            MotionArtworkFullscreenCoordinator.measureViewportFrame(of: sourceLayer, in: viewportLayer)
+        )
+        XCTAssertEqual(measured.origin.x, 500, accuracy: 0.1)
+        XCTAssertEqual(measured.origin.y, 250, accuracy: 0.1)
+        XCTAssertEqual(measured.size.width, 200, accuracy: 0.1)
+        XCTAssertEqual(measured.size.height, 200, accuracy: 0.1)
+
+        let owner = UUID()
+        let resolved = try XCTUnwrap(
+            MotionArtworkFullscreenCoordinator.resolvedGeometry(
+                viewportFrame: measured,
+                localSize: CGSize(width: 400, height: 400),
+                cornerRadius: 200,
+                insetScale: 0.90,
+                handoffStyle: .maskedCrossfade,
+                backdrop: .solid,
+                owner: owner
+            )
+        )
+        XCTAssertEqual(resolved.frame.origin.x, 510, accuracy: 0.1)
+        XCTAssertEqual(resolved.frame.origin.y, 260, accuracy: 0.1)
+        XCTAssertEqual(resolved.frame.size.width, 180, accuracy: 0.1)
+        XCTAssertEqual(resolved.frame.size.height, 180, accuracy: 0.1)
+        XCTAssertEqual(resolved.cornerRadius, 90, accuracy: 0.1)
+        XCTAssertEqual(resolved.owner, owner)
+    }
+
+    func testExitFadesImmediatelyWithoutCoverAndDelaysDissolveWithCover() {
+        let withCoverTiming = MotionArtworkFullscreenExitTiming.resolve(
+            hasSource: true, policy: .full, tokens: .standard
+        )
+        let withoutCoverTiming = MotionArtworkFullscreenExitTiming.resolve(
+            hasSource: false, policy: .full, tokens: .standard
+        )
+        XCTAssertGreaterThan(withCoverTiming.fadeStart, 0)
+        XCTAssertGreaterThanOrEqual(withCoverTiming.total, withCoverTiming.fadeStart)
+        XCTAssertEqual(withoutCoverTiming.fadeStart, 0)
+        XCTAssertGreaterThan(withoutCoverTiming.total, 0)
+
+        let resource = MotionArtworkResource(
+            url: URL(fileURLWithPath: "/motion-artwork-test/clip.mp4"), startTime: 0, duration: 8
+        )
+
+        let withCover = MotionArtworkFullscreenCoordinator()
+        withCover.updateSourceGeometry(MotionArtworkCoverSourceGeometry(
+            frame: CGRect(x: 40, y: 40, width: 240, height: 240),
+            cornerRadius: 12,
+            handoffStyle: .directLiftOff,
+            owner: UUID()
+        ))
+        withCover.enter(resource: resource, fallbackPoster: nil, motionPolicy: .full, motionTokens: .standard)
+        withCover.exit(motionPolicy: .full, motionTokens: .standard)
+        XCTAssertEqual(withCover.phase, .exiting)
+        XCTAssertFalse(withCover.isExitFading)
+
+        let withoutCover = MotionArtworkFullscreenCoordinator()
+        withoutCover.enter(resource: resource, fallbackPoster: nil, motionPolicy: .full, motionTokens: .standard)
+        withoutCover.exit(motionPolicy: .full, motionTokens: .standard)
+        XCTAssertEqual(withoutCover.phase, .exiting)
+        XCTAssertTrue(withoutCover.isExitFading)
     }
 
     func testTrackTransformsMatchDisplayOrientationAndNormalizeOrigin() throws {

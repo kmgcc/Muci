@@ -60,7 +60,7 @@ struct SkinActionButton: View {
         case .next: "Next Track"
         case .lyricsToggle:
             if native?.presentation.isMotionArtworkFullscreenActive == true {
-                "退出视频全屏"
+                "收起动态封面"
             } else {
                 native?.presentation.isShowingLyrics == true ? "Hide Lyrics" : "Show Lyrics"
             }

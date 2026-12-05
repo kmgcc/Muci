@@ -238,11 +238,23 @@ private struct CoverGradientBlurSkinBackgroundBridge: View {
                 motionArtwork(size: geometry.size, centered: settledCenteredLayerOpacity > 0.5,
                               mountsCenteredBackground: shouldMountCenteredBackground)
                     .zIndex(1.5)
+
+                // The cover video is viewed where the centered panorama puts
+                // the cover: the panorama moves its cover there while the
+                // video fades in on top, and its sides keep extending the
+                // live clip to both edges.
+                let coverSide = renderedArtworkWidth(for: geometry.size)
+                Color.clear
+                    .frame(width: coverSide, height: coverSide)
                     .motionArtworkFullscreenSource(
                         context: context,
                         cornerRadius: 0,
-                        handoffStyle: .maskedCrossfade
+                        handoffStyle: .maskedCrossfade,
+                        backdrop: .skin
                     )
+                    .position(x: geometry.size.width * 0.5, y: geometry.size.height * 0.5)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
 
                 if shouldMountTransitionBackground {
                     transitionBackground(size: geometry.size)

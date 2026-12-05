@@ -1025,6 +1025,13 @@ extension SemanticPalette {
     var artBackgroundSecondaryDisplayP3NSColor: NSColor { ColorRenderingAdapter.makeNSColor(artBackgroundSecondary) }
     var coverGradientDominantDisplayP3NSColor: NSColor { ColorRenderingAdapter.makeNSColor(coverGradientDominant) }
     var coverGradientTextColor: Color { ColorRenderingAdapter.makeSwiftUIColor(coverGradientText) }
+
+    /// Behind a cover video viewed on its own: the cover's dominant hue sunk
+    /// close to black, so the margins recede and the controls stay legible.
+    var motionArtworkBackdrop: NSColor {
+        let base = coverGradientDominantDisplayP3NSColor
+        return (base.blended(withFraction: 0.86, of: .black) ?? .black).withAlphaComponent(1)
+    }
 }
 
 extension LyricsSurfaceColorSet {

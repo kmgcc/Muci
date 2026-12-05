@@ -165,6 +165,7 @@ private struct SkinPlayerMenuItems: View {
 
     var body: some View {
         let presentation = playback.stablePresentation
+        SkinMotionArtworkMenuItem(action: actions.viewMotionArtwork)
         if sections.contains("info"), presentation.musicEnrichment != nil {
             Button(action: actions.openMusicInfo) { Label("音乐资料", systemImage: "text.book.closed") }
         }
