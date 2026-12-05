@@ -130,7 +130,9 @@ nonisolated struct SkinGPUVertex {
 nonisolated struct SkinGPURibbonMotion {
     var travel: SIMD2<Float> = .zero
     var copies: Int32 = 1
-    var pad: Int32 = 0
+    /// 1 when the copies composite source-over (set at draw time from the pipeline), so each copy
+    /// takes the alpha whose `copies`-fold stack equals the stroke's own; additive copies split it.
+    var over: Int32 = 0
 }
 
 struct SkinGPUScene {
@@ -847,29 +849,24 @@ final class SkinGPULayerModel {
     }
 
     /// A shape's outline as a hand draws it, in the shape's own points so it holds still under
-    /// the camera: the whole shape bends a little out of true, the line trembles finely, and a
-    /// closed outline runs on past its start and misses it, instead of meeting it exactly.
-    /// `points` are already smoothed; returns the new points and whether they still close.
-    private func handDrawn(_ points: [CGPoint], closed: Bool, size: CGSize, width: Double, brush: Brush) -> (points: [CGPoint], closed: Bool) {
-        guard brush.warp > 0.001, points.count > 2 else { return (points, closed) }
+    /// the camera. The hand's own slant squashes and leans the whole shape a little about its
+    /// centre, a broad bend and a gentler wander pull it out of true (a wave line's crests rise
+    /// and fall unevenly, its baseline drifts), and the line trembles only faintly. Every offset
+    /// follows the position, so a closed outline still meets itself; it then carries on a short
+    /// way past its start along the very same line, the way a pen closes a ring.
+    /// `points` are already smoothed; returns the new points, whether they still close, and for
+    /// a closed outline the length of one round (0 otherwise) so the stroke's sway can repeat
+    /// with it and the overlap lands exactly on the start.
+    private func handDrawn(_ points: [CGPoint], closed: Bool, size: CGSize, width: Double, brush: Brush) -> (points: [CGPoint], closed: Bool, loop: Double) {
+        guard brush.warp > 0.001, points.count > 2 else { return (points, closed, 0) }
         let extent = max(1, Double(max(size.width, size.height)))
+        let cx = Double(size.width) / 2, cy = Double(size.height) / 2
         let salt = brush.seed * 1.37 + 5.1
-        var run = points
-        if closed {
-            // Carry on past the start for a short overlap; the miss below keeps the ends apart.
-            var total = 0.0
-            for i in 1..<run.count { total += Double(hypot(run[i].x - run[i - 1].x, run[i].y - run[i - 1].y)) }
-            let over = total * (0.04 + 0.08 * hash(salt, 3))
-            var gone = 0.0
-            for i in 1..<points.count where gone < over {
-                gone += Double(hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y))
-                run.append(points[i])
-            }
-        }
-        let bend = extent * 0.6, bendSize = extent * 0.055 * brush.warp
-        let tremble = max(14, 2.5 * width), trembleSize = min(0.35 * width, 0.015 * extent) * brush.warp
-        let turn = hash(salt, 7) * 2 * .pi, miss = extent * 0.035 * brush.warp
-        let last = Double(max(1, run.count - 1))
+        let squash = 0.1 * brush.warp * (2 * hash(salt, 3) - 1), lean = 0.12 * brush.warp * (2 * hash(salt, 5) - 1)
+        let axis = hash(salt, 7) * .pi, ca = cos(axis), sa = sin(axis)
+        let bend = extent * 0.75, bendSize = extent * 0.07 * brush.warp
+        let wander = extent * 0.3, wanderSize = extent * 0.035 * brush.warp
+        let tremble = max(24, 4 * width), trembleSize = min(0.12 * width, 0.005 * extent) * brush.warp
         func field(_ x: Double, _ y: Double, _ salt: Double) -> Double {
             let ix = floor(x), iy = floor(y), fx = x - ix, fy = y - iy
             let ux = fx * fx * (3 - 2 * fx), uy = fy * fy * (3 - 2 * fy)
@@ -878,16 +875,38 @@ final class SkinGPULayerModel {
             let bottom = corner(ix, iy + 1) * (1 - ux) + corner(ix + 1, iy + 1) * ux
             return 2 * (top * (1 - uy) + bottom * uy) - 1
         }
-        let warped = run.enumerated().map { (i, p) -> CGPoint in
-            let x = Double(p.x), y = Double(p.y)
-            let drift = closed ? Double(i) / last : 0
-            let dx = bendSize * field(x / bend, y / bend, salt + 11) + trembleSize * field(x / tremble, y / tremble, salt + 23)
-                + miss * drift * cos(turn)
-            let dy = bendSize * field(x / bend + 4.3, y / bend, salt + 13) + trembleSize * field(x / tremble, y / tremble + 7.7, salt + 29)
-                + miss * drift * sin(turn)
+        var run = points.map { p -> CGPoint in
+            // The slant, in the hand's own frame.
+            var u = (Double(p.x) - cx) * ca + (Double(p.y) - cy) * sa, v = -(Double(p.x) - cx) * sa + (Double(p.y) - cy) * ca
+            u = u * (1 + squash) + lean * v
+            v *= 1 - squash
+            let x = cx + u * ca - v * sa, y = cy + u * sa + v * ca
+            let dx = bendSize * field(x / bend, y / bend, salt + 11) + wanderSize * field(x / wander + 2.1, y / wander, salt + 17)
+                + trembleSize * field(x / tremble, y / tremble, salt + 23)
+            let dy = bendSize * field(x / bend + 4.3, y / bend, salt + 13) + wanderSize * field(x / wander, y / wander + 5.3, salt + 19)
+                + trembleSize * field(x / tremble, y / tremble + 7.7, salt + 29)
             return CGPoint(x: x + dx, y: y + dy)
         }
-        return (warped, false)
+        guard closed else { return (run, false, 0) }
+        var loop = 0.0
+        for i in 1..<run.count { loop += Double(hypot(run[i].x - run[i - 1].x, run[i].y - run[i - 1].y)) }
+        let over = min(loop * 0.05, 2.5 * width)
+        var gone = 0.0
+        for i in 1..<run.count where gone < over {
+            gone += Double(hypot(run[i].x - run[i - 1].x, run[i].y - run[i - 1].y))
+            run.append(run[i])
+        }
+        return (run, false, loop)
+    }
+
+    /// Smooth value noise along a closed round of length `loop`, 0…1, about one value every
+    /// `wave`: it repeats each round, so a stroke that overlaps its own start sways the same way.
+    private func loopNoise(_ s: Double, loop: Double, wave: Double, salt: Double) -> Double {
+        let cells = max(1, (loop / max(1e-3, wave)).rounded())
+        let x = s / loop * cells, i = floor(x), f = x - i
+        let u = f * f * (3 - 2 * f)
+        func at(_ k: Double) -> Double { hash(k - cells * floor(k / cells), salt) }
+        return at(i) * (1 - u) + at(i + 1) * u
     }
 
     /// A painted stroke along `points` (tail to head): it widens from the dry tail to `width`
@@ -1086,6 +1105,9 @@ final class SkinGPULayerModel {
             }
         }
         finish(false)
+        // For a hand-drawn closed outline: the length of one round and where the run starts on
+        // it, so its sway repeats each round (0 when the run is open).
+        var rounds = [(loop: Double, phase: Double)](repeating: (0, 0), count: runs.count)
         if let brush {
             // A painted line follows a smooth curve through its points, sampled every few points
             // on screen so it shows no polyline corners, then strays from it the way a hand does.
@@ -1095,18 +1117,24 @@ final class SkinGPULayerModel {
                                       size: size, width: Double(style.width), brush: brush)
                 runs[index] = drawn.points
                 closed[index] = drawn.closed
+                rounds[index] = (drawn.loop, 0)
             }
             if from > 0 || to < 1 {
                 let spans = runs.map { run in zip(run, run.dropFirst()).reduce(0.0) { $0 + Double(hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y)) } }
                 let total = spans.reduce(0, +)
-                var start = 0.0, kept: [[CGPoint]] = [], keptClosed: [Bool] = []
+                var start = 0.0, kept: [[CGPoint]] = [], keptClosed: [Bool] = [], keptRounds: [(loop: Double, phase: Double)] = []
                 for index in runs.indices {
                     let piece = Self.cut(runs[index], from: from * total - start, to: to * total - start)
-                    if piece.count > 1 { kept.append(piece); keptClosed.append(closed[index] && from <= 0 && to >= 1) }
+                    if piece.count > 1 {
+                        kept.append(piece)
+                        keptClosed.append(closed[index] && from <= 0 && to >= 1)
+                        keptRounds.append((rounds[index].loop, max(0, from * total - start)))
+                    }
                     start += spans[index]
                 }
                 runs = kept
                 closed = keptClosed
+                rounds = keptRounds
             }
         }
         let first = scene.vertices.count
@@ -1171,11 +1199,17 @@ final class SkinGPULayerModel {
                     let land: Double = 0.55 + 0.45 * SkinCometPath.smooth(lengths[i] / (0.7 * localWidth))
                     let tail: Double = min(1, max(0, (runLength - lengths[i]) / ((1.4 + 0.8 * hash(salt, 41)) * localWidth)))
                     let lift: Double = land * pow(tail, 0.65) * (1 - 0.25 * SkinCometPath.smooth((t - 0.6) / 0.4))
-                    let pace: Double = lengths[i] / max(40, 3 * localWidth)
-                    let press: Double = (1 + (0.15 + 0.3 * brush.wobble) * (2 * noise(pace, salt) - 1)) * lift
+                    // Round a closed outline the pressure and the sway repeat, so the stretch that
+                    // runs past the start lies exactly on it.
+                    let cycle = rounds[index]
+                    func wave(_ length: Double, _ salt: Double) -> Double {
+                        cycle.loop > 0 ? loopNoise(lengths[i] + cycle.phase, loop: cycle.loop, wave: length, salt: salt)
+                            : noise(lengths[i] / length, salt)
+                    }
+                    let press: Double = (1 + (0.15 + 0.3 * brush.wobble) * (2 * wave(max(40, 3 * localWidth), salt) - 1)) * lift
                     let width: Double = max(0.05, halfWidth * press)
                     let sway: Double = Double(scale) * min(0.45 * localWidth, 5) * brush.wobble
-                    let shift: Double = sway * (2 * noise(lengths[i] / 70, salt + 17) - 1)
+                    let shift: Double = sway * (2 * wave(70, salt + 17) - 1)
                     let out: Double = width + 3 * blur + 1.5 / max(0.5, Double(pixelsPerPoint))
                     var offset: Double = shift + out * side
                     let stretch: Double = max(1, Double(hypot(n.x, n.y)))
@@ -2057,6 +2091,7 @@ final class SkinGPURenderer {
                 case .ribbons(let range, let additive, var ribbonMotion):
                     guard let vertexBuffer else { continue }
                     use(pipelines.ribbons[additive ? 1 : 0])
+                    ribbonMotion.over = additive ? 0 : 1
                     encoder.setVertexBuffer(vertexBuffer, offset: range.lowerBound * MemoryLayout<SkinGPUVertex>.stride, index: 1)
                     encoder.setVertexBytes(&ribbonMotion, length: MemoryLayout<SkinGPURibbonMotion>.stride, index: 2)
                     encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: range.count, instanceCount: max(1, Int(ribbonMotion.copies)))

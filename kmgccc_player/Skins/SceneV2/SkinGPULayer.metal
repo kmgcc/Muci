@@ -73,7 +73,7 @@ struct SkinGPUVertex {
 struct SkinGPURibbonMotion {
     float2 travel;      // layer points travelled this frame (trail runs from -travel to 0)
     int copies;         // instanced shutter samples (1 when still)
-    int pad;
+    int over;           // 1 when the copies composite source-over, 0 when additive
 };
 
 struct SkinQuadOut {
@@ -97,6 +97,7 @@ struct SkinColorOut {
     float halfWidth [[flat]];
     float blur [[flat]];
     float4 brush;       // a painted stroke: place across (±1 at the edges), along, dry threshold, amount
+    float copies [[flat]]; // source-over shutter copies the fragment shares its alpha with (1: none)
 };
 
 static float skinGPUErf(float x) {
@@ -508,14 +509,31 @@ vertex SkinColorOut skinGPURibbonVertex(uint vid [[vertex_id]], uint iid [[insta
                                         constant SkinGPURibbonMotion &motion [[buffer(2)]]) {
     int copies = max(1, motion.copies);
     float t = copies > 1 ? (float(iid) + 0.5) / float(copies) : 0.0;
+    // Additive copies each add 1/copies of the stroke, which sums to the stroke. Source-over
+    // copies of 1/copies would stack to only 1 − (1 − 1/copies)^copies of an opaque stroke
+    // (about 0.65), so a moving stroke dimmed and snapped back when the camera settled; they
+    // keep the full colour and the fragment splits the alpha instead.
+    bool over = motion.over != 0 && copies > 1;
     SkinColorOut out;
     out.position = skinGPUClip(vertices[vid].position - motion.travel * t, frame);
-    out.color = vertices[vid].color / float(copies);
+    out.color = over ? vertices[vid].color : vertices[vid].color / float(copies);
     out.distance = vertices[vid].edge.x;
     out.halfWidth = vertices[vid].edge.y;
     out.blur = vertices[vid].blur.x;
     out.brush = float4(vertices[vid].edge.x, vertices[vid].blur.yzw);
+    out.copies = over ? float(copies) : 1.0;
     return out;
+}
+
+/// One of `copies` source-over shutter copies of a premultiplied colour: the alpha a whose
+/// `copies`-fold stack 1 − (1 − a)^copies gives the colour's own alpha where all copies meet,
+/// with the colour kept. Alpha is held just under 1 so the ends of the trail, where fewer copies
+/// meet, still thin out.
+static float4 skinGPUShutterCopy(float4 color, float copies) {
+    if (copies <= 1.0 || color.a <= 0.0) { return color; }
+    float a = min(color.a, 0.995);
+    float each = 1.0 - pow(1.0 - a, 1.0 / copies);
+    return color * (each / color.a);
 }
 
 fragment float4 skinGPURibbonFragment(SkinColorOut in [[stage_in]]) {
@@ -524,11 +542,11 @@ fragment float4 skinGPURibbonFragment(SkinColorOut in [[stage_in]]) {
     float across = fwidth(in.brush.x);
     if (in.brush.w > 0.0) {
         float soft = sqrt(across * across + in.halfWidth * in.halfWidth);
-        return in.color * skinGPUBrush(in.brush.x, in.brush.y, in.brush.z, in.blur, min(in.brush.w, 1.0), soft,
-                                       2.0 / max(across, 1e-4));
+        return skinGPUShutterCopy(in.color * skinGPUBrush(in.brush.x, in.brush.y, in.brush.z, in.blur, min(in.brush.w, 1.0), soft,
+                                                          2.0 / max(across, 1e-4)), in.copies);
     }
-    if (in.halfWidth <= 0) { return in.color; }
-    return in.color * skinGPUBand(in.distance, in.halfWidth, in.blur, fwidth(in.distance));
+    if (in.halfWidth <= 0) { return skinGPUShutterCopy(in.color, in.copies); }
+    return skinGPUShutterCopy(in.color * skinGPUBand(in.distance, in.halfWidth, in.blur, fwidth(in.distance)), in.copies);
 }
 
 vertex SkinPresentOut skinGPUPresentVertex(uint vid [[vertex_id]]) {
