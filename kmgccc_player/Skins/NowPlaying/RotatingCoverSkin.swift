@@ -1835,8 +1835,7 @@ private struct PillSpectrumContainer: NSViewRepresentable {
             capsuleCount: bandCount,
             capsuleWidth: capsuleWidth,
             capsuleSpacing: capsuleSpacing,
-            strokeWidth: 0.5,
-            usesExactBands: true
+            strokeWidth: 0.5
         )
     }
 

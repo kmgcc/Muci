@@ -88,6 +88,24 @@ nonisolated struct BandLayout: Sendable {
     /// Apple 实测的 7 个边界（8 条灵动岛录屏那一版口径）。
     static let appleEdges: [Double] = [20, 81, 170, 527, 1500, 4500, 10000]
 
+    /// 多段时显示下限的封顶值。60–81 Hz 始终含一个落在底鼓基频上的频点。
+    static let lowEdgeCeiling: Double = 60
+
+    /// 随段数上移的显示下限：最左一根柱子与平均每根柱子覆盖同样的八度数，
+    /// 下限就落在 81 Hz 往下这一宽度处。7 段约 40 Hz，12 段约 52 Hz，18 段起封顶 60 Hz。
+    /// 段数多、柱子细时，若下限仍停在 40 Hz，最左一根只剩 40–65 Hz 一个超低频频点，
+    /// 多数音乐里它几乎不动；上移后最左一根始终是整条 81 Hz 以下的底鼓区。
+    static func adaptiveLowEdge(count n: Int, floor: Double) -> Double {
+        guard n > 6 else { return floor }
+        var low = floor
+        // 下限与总八度数互相依赖，迭代几次即收敛。
+        for _ in 0..<8 {
+            let width = log2(appleEdges[6] / low) / Double(n)
+            low = min(lowEdgeCeiling, max(floor, appleEdges[1] / pow(2, width)))
+        }
+        return low
+    }
+
     /// 生成 n 段边界。
     ///
     /// n = 6 时原样返回 Apple 的七条边界。n > 6 时：
@@ -99,12 +117,13 @@ nonisolated struct BandLayout: Sendable {
     /// 2. **每段至少一个频点**，装不下的名额按「当前每根柱子覆盖的八度数」从大到小
     ///    补给还有频点余量的母带。
     /// 3. 段边界落在频点边界上，段宽因此不是严格等比，肉眼看不出来。
-    /// 4. 多段时显示下限抬到 `lowEdge`：20–40 Hz 在八条参考曲里几乎为空
-    ///    （手机录放都滚掉了），切出两段以上最左边永远是根矮桩。
+    /// 4. 多段时显示下限至少抬到 `lowEdge`：20–40 Hz 在八条参考曲里几乎为空
+    ///    （手机录放都滚掉了），切出两段以上最左边永远是根矮桩。段数再多时下限
+    ///    继续随段数上移，见 `adaptiveLowEdge`。
     static func make(count n: Int, binWidth: Double, lowEdge: Double = 20) -> BandLayout {
         let base = appleEdges
         guard n > 6 else { return BandLayout(edges: base, binWidth: binWidth) }
-        let lo0 = min(max(lowEdge, 20), base[1] * 0.9)
+        let lo0 = min(max(adaptiveLowEdge(count: n, floor: lowEdge), 20), base[1] * 0.9)
 
         // 每条母带的显示下限与频点范围
         let lows = (0..<6).map { $0 == 0 ? lo0 : base[$0] }
