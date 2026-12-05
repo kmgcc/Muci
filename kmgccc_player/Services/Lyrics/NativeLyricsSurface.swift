@@ -74,6 +74,49 @@ final class NativeLyricsSurface: NSObject {
             self.pendingClickSeek = true
             onSeek(seconds)
         }
+
+        view.copyLyricsMenuTitle = NSLocalizedString("lyrics.menu.copy", comment: "Copy the clicked lyric line")
+        view.contextMenuItems = { [weak self] in self?.lineVisibilityMenuItems() ?? [] }
+    }
+
+    /// Context-menu switches for the translation and pronunciation lines.
+    /// Each appears only when the current lyrics carry that line.
+    private func lineVisibilityMenuItems() -> [NSMenuItem] {
+        guard let groups = view.document?.groups else { return [] }
+        let lines = groups.flatMap { group in [group.main] + (group.background.map { [$0] } ?? []) }
+        let settings = AppSettings.shared
+        var items: [NSMenuItem] = []
+        if lines.contains(where: { !$0.translations.isEmpty }) {
+            let item = NSMenuItem(
+                title: NSLocalizedString("lyrics.menu.show_translation", comment: "Toggle the translation line"),
+                action: #selector(toggleTranslationLine),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.state = settings.lyricsShowTranslation ? .on : .off
+            items.append(item)
+        }
+        if lines.contains(where: { !$0.romanizations.isEmpty }) {
+            let item = NSMenuItem(
+                title: NSLocalizedString("lyrics.menu.show_romanization", comment: "Toggle the pronunciation line"),
+                action: #selector(toggleRomanizationLine),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.state = settings.lyricsShowRomanization ? .on : .off
+            items.append(item)
+        }
+        return items
+    }
+
+    @objc private func toggleTranslationLine() {
+        AppSettings.shared.lyricsShowTranslation.toggle()
+        NativeLyricsSurfaceManager.shared.reapplyLineVisibility()
+    }
+
+    @objc private func toggleRomanizationLine() {
+        AppSettings.shared.lyricsShowRomanization.toggle()
+        NativeLyricsSurfaceManager.shared.reapplyLineVisibility()
     }
 
     var isReady: Bool { lastError == nil }
@@ -611,12 +654,24 @@ final class NativeLyricsSurfaceManager {
         if resolved.cacheBudgetBytes > role.glyphCacheBudgetBytes {
             resolved.cacheBudgetBytes = role.glyphCacheBudgetBytes
         }
+        // The listener's choice applies on every surface; a skin may still
+        // hide a line on its own.
+        let settings = AppSettings.shared
+        resolved.showTranslation = resolved.showTranslation && settings.lyricsShowTranslation
+        resolved.showRomanization = resolved.showRomanization && settings.lyricsShowRomanization
         let configurationChanged = configurations[role] != resolved
         configurations[role] = resolved
         if activeRoles.contains(role) {
             surfaces[role]?.apply(configuration: resolved)
         }
         if configurationChanged { documentPublication.changed() }
+    }
+
+    /// Re-resolve every surface after a lyric line visibility preference changes.
+    func reapplyLineVisibility() {
+        for role in Set(baseConfigurations.keys).union(surfaces.keys) {
+            applyConfiguration(baseConfigurations[role] ?? NativeLyricsConfigurationMapper.base(role: role), for: role)
+        }
     }
 
     func applyConfigurationJSON(_ json: String, for role: LyricsSurfaceRole) {

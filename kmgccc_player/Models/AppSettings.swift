@@ -979,6 +979,8 @@ public final class AppSettings {
         static let highResolutionLyricsEnabled = "amllHighResolutionLyricsEnabled"
         static let discreteWordHighlightEnabled = "amllDiscreteWordHighlightEnabled"
         static let springEnabled = "amllLyricsSpringEnabled"
+        static let showTranslation = "lyricsShowTranslation"
+        static let showRomanization = "lyricsShowRomanization"
         static let springDuration = "amllLyricsSpringDuration"
         static let springBounce = "amllLyricsSpringBounce"
         // This migration is intentionally keyed separately from the earlier
@@ -1083,6 +1085,36 @@ public final class AppSettings {
         set {
             withMutation(keyPath: \.amllLyricsSpringEnabled) {
                 UserDefaults.standard.set(newValue, forKey: AMLLKeys.springEnabled)
+            }
+        }
+    }
+
+    /// Whether lyric surfaces show the translation line when the lyrics carry one.
+    var lyricsShowTranslation: Bool {
+        get {
+            access(keyPath: \.lyricsShowTranslation)
+            let defaults = UserDefaults.standard
+            guard defaults.object(forKey: AMLLKeys.showTranslation) != nil else { return true }
+            return defaults.bool(forKey: AMLLKeys.showTranslation)
+        }
+        set {
+            withMutation(keyPath: \.lyricsShowTranslation) {
+                UserDefaults.standard.set(newValue, forKey: AMLLKeys.showTranslation)
+            }
+        }
+    }
+
+    /// Whether lyric surfaces show the pronunciation (romanization) line when the lyrics carry one.
+    var lyricsShowRomanization: Bool {
+        get {
+            access(keyPath: \.lyricsShowRomanization)
+            let defaults = UserDefaults.standard
+            guard defaults.object(forKey: AMLLKeys.showRomanization) != nil else { return true }
+            return defaults.bool(forKey: AMLLKeys.showRomanization)
+        }
+        set {
+            withMutation(keyPath: \.lyricsShowRomanization) {
+                UserDefaults.standard.set(newValue, forKey: AMLLKeys.showRomanization)
             }
         }
     }
