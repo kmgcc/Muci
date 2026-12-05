@@ -204,7 +204,11 @@ struct ExternalPlaybackSettingsView: View {
     private var externalAudioCaptureSection: some View {
         SettingsSection("实时音频可视化") {
             VStack(alignment: .leading, spacing: 14) {
-                SettingsSwitchRow(title: "捕获外部播放器音频", isOn: $externalAudioCaptureEnabled)
+                SettingsSwitchRow(
+                    title: "捕获外部播放器音频",
+                    isOn: $externalAudioCaptureEnabled,
+                    info: "外部播放时仅采集当前接入播放源的实时音频以驱动频谱与可视化，音频仅在内存中实时分析、不落盘存储。开启后由系统请求录制权限，菜单栏可能显示紫色录制提示；关闭时改用模拟频谱。"
+                )
 
                 HStack(spacing: 10) {
                     Text("捕获状态")
@@ -249,8 +253,10 @@ struct ExternalPlaybackSettingsView: View {
                     }
                 }
 
-                Text(externalAudioCaptureDescription)
-                    .settingsDescriptionStyle()
+                if let detail = externalAudioCaptureStatusDetail {
+                    Text(detail)
+                        .settingsDescriptionStyle()
+                }
             }
         }
         .settingsSearchAnchor("external.audioCapture")
@@ -263,14 +269,14 @@ struct ExternalPlaybackSettingsView: View {
         return false
     }
 
-    private var externalAudioCaptureDescription: String {
+    private var externalAudioCaptureStatusDetail: String? {
         switch captureCoordinator.state {
         case .permissionNeeded:
             return "请在系统设置的「屏幕与系统音频录制」中允许 Muci 录制系统音频。部分受版权保护的音频流可能输出静音。"
         case .unsupportedOS:
             return "实时音频捕获需要 macOS 14.2 或更高版本。"
         default:
-            return "外部播放时仅采集当前接入播放源的实时音频以驱动频谱与可视化，音频仅在内存中实时分析、不落盘存储。开启后由系统请求录制权限，菜单栏可能显示紫色录制提示；关闭时改用模拟频谱。"
+            return nil
         }
     }
 
