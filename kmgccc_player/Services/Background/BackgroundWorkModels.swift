@@ -189,6 +189,8 @@ protocol BackgroundWorkSource: AnyObject {
     var resources: BackgroundWorkResources { get }
     /// Counts for cards and progress notices.
     var progress: BackgroundWorkProgress { get }
+    /// A cheap count already maintained by the source, when available.
+    var telemetryBacklog: Int? { get }
     /// Whether a unit at exactly `priority` could be handed out now.
     func hasWork(priority: BackgroundWorkPriority, excluding: Set<String>) -> Bool
     /// The most urgent unit at exactly `priority`, skipping `excluding`, which
@@ -200,6 +202,7 @@ protocol BackgroundWorkSource: AnyObject {
 }
 
 extension BackgroundWorkSource {
+    var telemetryBacklog: Int? { nil }
     func unitDidEnd(unitID: String, outcome: BackgroundWorkOutcome) {}
 }
 

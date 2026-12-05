@@ -616,3 +616,42 @@ final class SidebarTaskVisibilityTests: XCTestCase {
         XCTAssertEqual(PageThumbnailSizeHints.artistRail(defaults: defaults), 256)
     }
 }
+
+final class BackgroundTaskSamplingTests: XCTestCase {
+    func testTimePartitionsIgnoreSleepAndFollowPowerAndPlaybackChanges() {
+        var sampling = BackgroundTaskSampling()
+        let waiting = BackgroundTaskSampling.State(
+            context: "ac/local/foreground/gentle", anyRunning: false, idleActivity: "waiting_cpu_sample",
+            cpuBand: "unknown", thermal: 0, memory: 0
+        )
+        var running = waiting
+        running.context = "battery/local/background/gentle"
+        running.idleActivity = "running"
+        running.anyRunning = true
+        sampling.advance(to: 0, state: waiting)
+        sampling.recordOverlappingBlocks(["waiting_cpu_sample", "memory_pressure"], primary: "waiting_cpu_sample")
+        sampling.recordShortfall()
+        sampling.advance(to: 3, state: nil)
+        sampling.recordShortfall()
+        sampling.advance(to: 300, state: running)
+        sampling.recordShortfall()
+        sampling.advance(to: 302, state: nil)
+
+        let first = sampling.snapshot.contexts[waiting.context]
+        let second = sampling.snapshot.contexts[running.context]
+        XCTAssertEqual(first?.observed_ms, 3_000)
+        XCTAssertEqual(first?.idle_ms, ["waiting_cpu_sample": 3_000])
+        XCTAssertEqual(first?.overlapping_blocks, ["memory_pressure": 1])
+        XCTAssertEqual(first?.supply_other, 1)
+        XCTAssertEqual(second?.observed_ms, 2_000)
+        XCTAssertEqual(second?.running_ms, 2_000)
+        XCTAssertEqual(second?.idle_ms, ["running": 2_000])
+        XCTAssertEqual(second?.supply_running, 1)
+    }
+
+    func testHistogramUsesInclusiveBounds() {
+        XCTAssertEqual(BackgroundTaskSampling.bucket(for: 0.25), 0)
+        XCTAssertEqual(BackgroundTaskSampling.bucket(for: 0.251), 1)
+        XCTAssertEqual(BackgroundTaskSampling.bucket(for: 21_601), 9)
+    }
+}

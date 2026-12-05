@@ -189,3 +189,111 @@ nonisolated struct BackgroundSchedulingSummary: Equatable, Sendable {
         self.preparationEnabled = preparationEnabled
     }
 }
+
+/// Bounded aggregates for the consented telemetry session. No task identifiers
+/// or error descriptions cross this boundary.
+nonisolated struct BackgroundTaskSampling: Sendable {
+    static let histogramBoundsMS = [250, 1_000, 5_000, 15_000, 60_000, 300_000, 900_000, 3_600_000, 21_600_000]
+
+    struct Context: Codable, Sendable {
+        var observed_ms = 0
+        var running_ms = 0
+        var idle_ms: [String: Int] = [:]
+        var cpu_running_ms: [String: Int] = [:]
+        var cpu_other_ms: [String: Int] = [:]
+        var memory_running_ms: [String: Int] = [:]
+        var memory_other_ms: [String: Int] = [:]
+        var thermal_running_ms: [String: Int] = [:]
+        var thermal_other_ms: [String: Int] = [:]
+        var supply_running = 0
+        var supply_other = 0
+        var overlapping_blocks: [String: Int] = [:]
+    }
+
+    struct Domain: Codable, Sendable {
+        var submitted = 0
+        var started = 0
+        var completed = 0
+        var failed = 0
+        var cancelled = 0
+        var retried = 0
+        var paused = 0
+        var interrupted = 0
+        var queued_ms = Array(repeating: 0, count: BackgroundTaskSampling.histogramBoundsMS.count + 1)
+        var execution_ms = Array(repeating: 0, count: BackgroundTaskSampling.histogramBoundsMS.count + 1)
+        var work_ms = 0
+        var backlog = 0
+        var derived_backlog: Int?
+        var oldest_queued_ms: Int?
+    }
+
+    struct Snapshot: Codable, Sendable {
+        var version = 2
+        var strategy = 1
+        var contexts: [String: Context] = [:]
+        var domains: [String: Domain] = [:]
+    }
+
+    struct State: Sendable {
+        var context: String
+        var anyRunning: Bool
+        var idleActivity: String?
+        var cpuBand: String
+        var thermal: Int
+        var memory: Int
+    }
+
+    private(set) var snapshot = Snapshot()
+    private var previous: State?
+    private var lastMS: Int?
+
+    /// Quantize at interval boundaries so all duration partitions use the same delta.
+    mutating func advance(to now: TimeInterval, state: State?) {
+        let nowMS = Int((now * 1_000).rounded())
+        if let previous, let lastMS, nowMS > lastMS {
+            let duration = nowMS - lastMS
+            let key = previous.context
+            snapshot.contexts[key, default: Context()].observed_ms += duration
+            if let activity = previous.idleActivity {
+                snapshot.contexts[key, default: Context()].idle_ms[activity, default: 0] += duration
+            }
+            if previous.anyRunning {
+                snapshot.contexts[key, default: Context()].running_ms += duration
+                snapshot.contexts[key, default: Context()].cpu_running_ms[previous.cpuBand, default: 0] += duration
+                snapshot.contexts[key, default: Context()].memory_running_ms[String(previous.memory), default: 0] += duration
+                snapshot.contexts[key, default: Context()].thermal_running_ms[String(previous.thermal), default: 0] += duration
+            } else {
+                snapshot.contexts[key, default: Context()].cpu_other_ms[previous.cpuBand, default: 0] += duration
+                snapshot.contexts[key, default: Context()].memory_other_ms[String(previous.memory), default: 0] += duration
+                snapshot.contexts[key, default: Context()].thermal_other_ms[String(previous.thermal), default: 0] += duration
+            }
+        }
+        previous = state
+        lastMS = nowMS
+    }
+
+    mutating func recordShortfall() {
+        guard let state = previous else { return }
+        if state.anyRunning {
+            snapshot.contexts[state.context, default: Context()].supply_running += 1
+        } else {
+            snapshot.contexts[state.context, default: Context()].supply_other += 1
+        }
+    }
+
+    mutating func recordOverlappingBlocks(_ reasons: Set<String>, primary: String?) {
+        guard let state = previous else { return }
+        for reason in reasons where reason != primary {
+            snapshot.contexts[state.context, default: Context()].overlapping_blocks[reason, default: 0] += 1
+        }
+    }
+
+    mutating func editDomain(_ domain: BackgroundWorkDomain, _ update: (inout Domain) -> Void) {
+        update(&snapshot.domains[domain.rawValue, default: Domain()])
+    }
+
+    static func bucket(for seconds: TimeInterval) -> Int {
+        let milliseconds = max(0, seconds) * 1_000
+        return histogramBoundsMS.firstIndex { milliseconds <= Double($0) } ?? histogramBoundsMS.count
+    }
+}

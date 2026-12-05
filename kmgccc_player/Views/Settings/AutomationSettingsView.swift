@@ -41,22 +41,6 @@ struct AutomationSettingsView: View {
             }
             .settingsSearchAnchor("automation.general")
 
-            SettingsSection("MCP 接入") {
-                VStack(alignment: .leading, spacing: 14) {
-                    commandBlock(
-                        title: "MCP stdio",
-                        command: "player-automation mcp-stdio --profile core",
-                        buttonTitle: didCopyMCPConfiguration ? "已复制" : "复制 MCP 配置",
-                        buttonSystemImage: didCopyMCPConfiguration ? "checkmark" : "doc.on.doc",
-                        action: copyMCPConfiguration
-                    )
-
-                    Text("配置可直接粘贴到 agent 工具的配置文件。")
-                        .settingsDescriptionStyle()
-                }
-            }
-            .settingsSearchAnchor("automation.mcp")
-
             SettingsSection("Agent 技能") {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(
@@ -106,6 +90,22 @@ struct AutomationSettingsView: View {
             }
             .settingsSearchAnchor("automation.skill")
             .task { syncAgentSkillExport() }
+
+            SettingsSection("MCP 接入") {
+                VStack(alignment: .leading, spacing: 14) {
+                    commandBlock(
+                        title: "MCP stdio",
+                        command: "player-automation mcp-stdio --profile core",
+                        buttonTitle: didCopyMCPConfiguration ? "已复制" : "复制 MCP 配置",
+                        buttonSystemImage: didCopyMCPConfiguration ? "checkmark" : "doc.on.doc",
+                        action: copyMCPConfiguration
+                    )
+
+                    Text("配置可直接粘贴到 agent 工具的配置文件。")
+                        .settingsDescriptionStyle()
+                }
+            }
+            .settingsSearchAnchor("automation.mcp")
 
             TrustedAudioRootSettingsSection()
                 .settingsSearchAnchor("automation.trusted")
@@ -330,6 +330,7 @@ private struct TrustedAudioRootSettingsSection: View {
                             .buttonStyle(.borderless)
                             .controlSize(.small)
                     }
+                    .frame(maxWidth: .infinity, alignment: .trailing)
                 } else {
                     Button("选择目录…") { chooseTrustedAudioRoot() }
                         .buttonStyle(AppPanelButtonStyle())

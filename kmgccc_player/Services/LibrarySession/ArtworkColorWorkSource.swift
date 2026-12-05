@@ -52,6 +52,8 @@ final class ArtworkColorWorkSource: BackgroundWorkSource {
         return BackgroundWorkProgress(completed: done, failed: 0, remaining: max(0, total - done))
     }
 
+    var telemetryBacklog: Int? { progress.remaining }
+
     func hasWork(priority: BackgroundWorkPriority, excluding: Set<String>) -> Bool {
         nextBatch(priority: priority, excluding: excluding) != nil
     }

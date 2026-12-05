@@ -42,6 +42,11 @@ final class BackgroundWorkScheduler {
         case task(String)
     }
 
+    private struct ObservedAttempt: Hashable {
+        var origin: Origin
+        var unitID: String
+    }
+
     private enum RestPool: Hashable {
         case heavy
         case network
@@ -80,6 +85,7 @@ final class BackgroundWorkScheduler {
         let order: UInt64
         let handle: BackgroundTaskHandle
         var isRunning = false
+        var submittedAt: TimeInterval?
     }
 
     private final class SourceBox {
@@ -93,6 +99,7 @@ final class BackgroundWorkScheduler {
 
     private struct Gate {
         var idleReason: BackgroundWaitReason?
+        var otherObservedConditions: Set<String>
         var thermal: SystemThermalLevel
         var memory: SystemMemoryPressureLevel
         var supplyConstrained: Bool
@@ -148,6 +155,16 @@ final class BackgroundWorkScheduler {
     @ObservationIgnored private var libraryGeneration: UInt64 = 0
     @ObservationIgnored private var wakeTask: Task<Void, Never>?
     @ObservationIgnored private var wakeAt: TimeInterval?
+    @ObservationIgnored private var sampling: BackgroundTaskSampling?
+    @ObservationIgnored private var samplingPlayback = "stopped"
+    @ObservationIgnored private var samplingForeground = false
+    @ObservationIgnored private var samplingAsleep = false
+    @ObservationIgnored private var samplingSleepObservers: [NSObjectProtocol] = []
+    @ObservationIgnored private var lastIdleBlocks: [String] = []
+    @ObservationIgnored private var lastSamplingIdleWork = false
+    @ObservationIgnored private var retryAttempts: Set<ObservedAttempt> = []
+    @ObservationIgnored private var sampledRuns: Set<UInt64> = []
+    @ObservationIgnored private var sampledSourceQueue: [ObservedAttempt: (BackgroundWorkDomain, TimeInterval)] = [:]
     @ObservationIgnored private var statistics: BackgroundSchedulingStatistics
     @ObservationIgnored private var lastDailyLog: TimeInterval
     @ObservationIgnored private var statisticsTask: Task<Void, Never>?
@@ -232,6 +249,7 @@ final class BackgroundWorkScheduler {
     }
 
     func unregister(sourceID: String) {
+        discardSampledSourceQueue(for: sourceID)
         sources[sourceID] = nil
         sourceOrder.removeAll { $0 == sourceID }
         for run in running.values where run.origin == .source(sourceID) {
@@ -280,8 +298,10 @@ final class BackgroundWorkScheduler {
         tasks[key] = TaskEntry(
             key: key, owner: owner, domain: domain, priority: priority, resources: resources,
             networkHost: networkHost, runsToCompletion: runsToCompletion,
-            work: work, order: nextOrder, handle: handle
+            work: work, order: nextOrder, handle: handle,
+            submittedAt: sampling != nil && priority != .userRequested ? clock() : nil
         )
+        if priority != .userRequested { sampling?.editDomain(domain) { $0.submitted += 1 } }
         reschedule()
         return handle
     }
@@ -326,6 +346,7 @@ final class BackgroundWorkScheduler {
             }
         } else {
             tasks[taskKey] = nil
+            if entry.priority != .userRequested { sampling?.editDomain(entry.domain) { $0.cancelled += 1 } }
             entry.handle.fulfill(.cancelled)
         }
         reschedule()
@@ -461,10 +482,12 @@ final class BackgroundWorkScheduler {
                 }
             } else {
                 tasks[entry.key] = nil
+                if entry.priority != .userRequested { sampling?.editDomain(entry.domain) { $0.cancelled += 1 } }
                 entry.handle.fulfill(.cancelled)
             }
         }
         for (id, box) in sources where box.source == nil || box.source?.owner == owner {
+            discardSampledSourceQueue(for: id)
             sources[id] = nil
             sourceOrder.removeAll { $0 == id }
         }
@@ -497,6 +520,7 @@ final class BackgroundWorkScheduler {
     /// Audio supply ran short; idle work yields for a while and upcoming
     /// network work drops to one at a time.
     func noteAudioSupplyShortfall() {
+        sampling?.recordShortfall()
         supplyShortfallUntil = clock() + Self.supplyShortfallSeconds
         reschedule()
     }
@@ -587,15 +611,140 @@ final class BackgroundWorkScheduler {
 
     var currentStatistics: BackgroundSchedulingStatistics { statistics }
 
-    func statisticsSummary() -> BackgroundSchedulingSummary {
-        updateStatistics(now: clock(), gate: makeGate(now: clock()))
-        let configuration = configurationProvider()
-        return BackgroundSchedulingSummary(
-            statistics: statistics,
-            learnedBaseline: baselineStore.learnedBaseline(today: CPUBaselineStore.dayIndex(for: Date())),
-            pacing: configuration.pacing,
-            preparationEnabled: configuration.preparationEnabled
-        )
+    /// Tied to the usage-statistics session, independently of local diagnostics.
+    func setSampling(active: Bool, playback: String, foreground: Bool) {
+        if active == (sampling != nil),
+           playback == samplingPlayback, foreground == samplingForeground { return }
+        let now = clock()
+        if !active {
+            sampling = nil
+            lastIdleBlocks.removeAll()
+            retryAttempts.removeAll()
+            sampledSourceQueue.removeAll()
+
+            sampledRuns.removeAll()
+            for key in Array(tasks.keys) { tasks[key]?.submittedAt = nil }
+            for observer in samplingSleepObservers {
+                NSWorkspace.shared.notificationCenter.removeObserver(observer)
+            }
+            samplingSleepObservers.removeAll()
+            samplingAsleep = false
+        } else if sampling == nil {
+            sampling = BackgroundTaskSampling()
+            let center = NSWorkspace.shared.notificationCenter
+            samplingSleepObservers = [
+                center.addObserver(forName: NSWorkspace.willSleepNotification, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.setSamplingAsleep(true) }
+                },
+                center.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+                    MainActor.assumeIsolated { self?.setSamplingAsleep(false) }
+                },
+            ]
+        }
+        samplingPlayback = playback
+        samplingForeground = foreground
+        updateSampling(now: now)
+    }
+
+    private func setSamplingAsleep(_ asleep: Bool) {
+        guard sampling != nil else { return }
+        samplingAsleep = asleep
+        updateSampling(now: clock())
+    }
+
+    func samplingSnapshot() -> BackgroundTaskSampling.Snapshot? {
+        guard sampling != nil else { return nil }
+        let now = clock()
+        updateSampling(now: now)
+        var result = sampling?.snapshot
+        for (domain, submittedAt) in sampledSourceQueue.values {
+            result?.domains[domain.rawValue, default: BackgroundTaskSampling.Domain()].backlog += 1
+            let age = Int(max(0, now - submittedAt) * 1_000)
+            let existing = result?.domains[domain.rawValue]?.oldest_queued_ms ?? 0
+            result?.domains[domain.rawValue, default: BackgroundTaskSampling.Domain()].oldest_queued_ms = max(existing, age)
+        }
+        for entry in tasks.values where entry.priority != .userRequested && !entry.isRunning {
+            let domain = entry.domain.rawValue
+            result?.domains[domain, default: BackgroundTaskSampling.Domain()].backlog += 1
+            if let submittedAt = entry.submittedAt {
+                let age = Int(max(0, now - submittedAt) * 1_000)
+                let existing = result?.domains[domain]?.oldest_queued_ms ?? 0
+                result?.domains[domain, default: BackgroundTaskSampling.Domain()].oldest_queued_ms = max(existing, age)
+            }
+        }
+        for box in sources.values {
+            guard let source = box.source, !revokedOwners.contains(source.owner) else { continue }
+            if let count = source.telemetryBacklog {
+                let previous = result?.domains[source.domain.rawValue]?.derived_backlog ?? 0
+                result?.domains[source.domain.rawValue, default: BackgroundTaskSampling.Domain()].derived_backlog =
+                    previous + max(0, count)
+            }
+        }
+        return result
+    }
+
+    /// Used by sources with a real enqueue event. Identity is used only to
+    /// match the local enqueue and dispatch, then discarded.
+    func noteSampledSourceEnqueue(sourceID: String, domain: BackgroundWorkDomain, unitID: String) {
+        guard sampling != nil else { return }
+        let key = ObservedAttempt(origin: .source(sourceID), unitID: unitID)
+        guard sampledSourceQueue[key] == nil else { return }
+        sampling?.editDomain(domain) { $0.submitted += 1 }
+        if sampledSourceQueue.count < 512 {
+            sampledSourceQueue[key] = (domain, clock())
+        }
+    }
+
+    func withdrawSampledSourceQueue(sourceID: String, unitID: String) {
+        let key = ObservedAttempt(origin: .source(sourceID), unitID: unitID)
+        if let (domain, _) = sampledSourceQueue.removeValue(forKey: key) {
+            sampling?.editDomain(domain) { $0.cancelled += 1 }
+        }
+    }
+
+    private func discardSampledSourceQueue(for sourceID: String) {
+        guard !sampledSourceQueue.isEmpty else { return }
+        for key in Array(sampledSourceQueue.keys) where key.origin == .source(sourceID) {
+            withdrawSampledSourceQueue(sourceID: sourceID, unitID: key.unitID)
+        }
+    }
+
+    private func updateSampling(now: TimeInterval, idleWork: Bool? = nil, gate: Gate? = nil) {
+        guard sampling != nil else { return }
+        if samplingAsleep {
+            sampling?.advance(to: now, state: nil)
+            return
+        }
+        let idleRunning = running.values.contains { $0.priority == .idleBatch && $0.state == .running }
+        let anyRunning = running.values.contains { $0.priority != .userRequested && $0.state == .running }
+        let context = [
+            conditions.isOnACPower ? "ac" : "battery",
+            samplingPlayback,
+            samplingForeground ? "foreground" : "background",
+            configurationProvider().pacing.rawValue,
+        ].joined(separator: "/")
+        let activity: String?
+        if idleRunning {
+            activity = "running"
+        } else if (idleWork ?? lastSamplingIdleWork) || !lastIdleBlocks.isEmpty {
+            activity = lastIdleBlocks.first ?? gate?.idleReason.map(samplingReason) ?? "unknown"
+        } else {
+            activity = nil
+        }
+        let band = conditions.otherCPULoadPercent.map(BackgroundSchedulingSummary.baselineBand) ?? "unknown"
+        sampling?.advance(to: now, state: .init(
+            context: context, anyRunning: anyRunning, idleActivity: activity, cpuBand: band,
+            thermal: conditions.thermalLevel.rawValue, memory: conditions.memoryPressure.rawValue
+        ))
+    }
+
+    private func recordIdleBlock(_ reason: String, in reasons: inout [String]) {
+        if !reasons.contains(reason) { reasons.append(reason) }
+    }
+
+    private func samplingReason(_ reason: BackgroundWaitReason) -> String {
+        if reason == .confirmingIdle, !cpuGate.hasSample { return "waiting_cpu_sample" }
+        return reason.statisticsKey
     }
 
     // MARK: - Scheduling pass
@@ -622,6 +771,8 @@ final class BackgroundWorkScheduler {
         let gate = makeGate(now: now)
         var occupants: [(priority: BackgroundWorkPriority, resources: BackgroundWorkResources, host: String?)] = []
         var pausedChannels = Set<BackgroundWorkChannel>()
+        var idleBlocks: [String] = []
+        var sourceBlocks: [String: String] = [:]
 
         for priority in BackgroundWorkPriority.allCases {
             // Units that are already in flight, oldest first.
@@ -648,14 +799,42 @@ final class BackgroundWorkScheduler {
                         occupants.append((priority, unit.resources, unit.networkHost))
                         if unit.state == .paused { resume(runID: unit.runID, now: now) }
                     } else {
+                        if sampling != nil, priority == .idleBatch {
+                            recordIdleBlock(blocked.map(samplingReason) ?? "resource_busy", in: &idleBlocks)
+                        }
                         stepAside(runID: unit.runID, now: now, pausedChannels: &pausedChannels)
                     }
                 }
             }
-            startNewUnits(priority: priority, gate: gate, now: now, occupants: &occupants)
+            startNewUnits(
+                priority: priority, gate: gate, now: now, occupants: &occupants,
+                idleBlocks: &idleBlocks, sourceBlocks: &sourceBlocks
+            )
         }
 
-        let idleWork = hasIdleWork()
+        let idleWork = hasIdleWork { sourceID in
+            if let blocker = sourceBlocks[sourceID] { recordIdleBlock(blocker, in: &idleBlocks) }
+        }
+        lastSamplingIdleWork = idleWork
+        if sampling != nil {
+            if !idleWork, idleBlocks.isEmpty {
+                for sourceID in sourceOrder {
+                    guard let blocker = sourceBlocks[sourceID],
+                          let remaining = sources[sourceID]?.source?.telemetryBacklog,
+                          remaining > 0 else { continue }
+                    recordIdleBlock(blocker, in: &idleBlocks)
+                }
+            }
+            lastIdleBlocks = idleBlocks
+            if lastIdleBlocks.isEmpty, idleWork, let reason = gate.idleReason {
+                lastIdleBlocks.append(samplingReason(reason))
+            }
+            updateSampling(now: now, idleWork: idleWork, gate: gate)
+            if idleWork || !idleBlocks.isEmpty {
+                let primary = idleBlocks.first ?? gate.idleReason.map(samplingReason)
+                sampling?.recordOverlappingBlocks(Set(idleBlocks).union(gate.otherObservedConditions), primary: primary)
+            }
+        }
         publishGate(gate, now: now)
         updateCPUSampling(idleWork: idleWork)
         updateStatistics(now: now, gate: gate, idleWork: idleWork)
@@ -667,21 +846,34 @@ final class BackgroundWorkScheduler {
         priority: BackgroundWorkPriority,
         gate: Gate,
         now: TimeInterval,
-        occupants: inout [(priority: BackgroundWorkPriority, resources: BackgroundWorkResources, host: String?)]
+        occupants: inout [(priority: BackgroundWorkPriority, resources: BackgroundWorkResources, host: String?)],
+        idleBlocks: inout [String],
+        sourceBlocks: inout [String: String]
     ) {
+        let observeIdle = sampling != nil && priority == .idleBatch
+        let pausedBlocks = observeIdle ? idleBlocks : []
         var progressed = true
         var iterations = 0
         while progressed && iterations < 16 {
             progressed = false
             iterations += 1
+            if observeIdle {
+                idleBlocks = pausedBlocks
+                sourceBlocks.removeAll(keepingCapacity: true)
+            }
 
             let candidates = tasks.values
                 .filter { !$0.isRunning && $0.priority == priority }
                 .sorted { $0.order < $1.order }
             for entry in candidates {
-                guard blockReason(priority: priority, domain: entry.domain, resources: entry.resources, gate: gate, now: now) == nil,
-                      fits(entry.resources, priority: priority, host: entry.networkHost, occupants: occupants, gate: gate)
-                else { continue }
+                if let reason = blockReason(priority: priority, domain: entry.domain, resources: entry.resources, gate: gate, now: now) {
+                    if observeIdle { recordIdleBlock(samplingReason(reason), in: &idleBlocks) }
+                    continue
+                }
+                guard fits(entry.resources, priority: priority, host: entry.networkHost, occupants: occupants, gate: gate) else {
+                    if observeIdle { recordIdleBlock("resource_busy", in: &idleBlocks) }
+                    continue
+                }
                 var started = entry
                 started.isRunning = true
                 tasks[entry.key] = started
@@ -699,14 +891,20 @@ final class BackgroundWorkScheduler {
                 let index = (rotation + offset) % sourceOrder.count
                 let id = sourceOrder[index]
                 guard let source = sources[id]?.source else { continue }
-                guard !revokedOwners.contains(source.owner),
-                      blockReason(priority: priority, domain: source.domain, resources: source.resources, gate: gate, now: now) == nil,
-                      fits(source.resources, priority: priority, host: nil, occupants: occupants, gate: gate)
-                else { continue }
+                guard !revokedOwners.contains(source.owner) else { continue }
+                let reason = blockReason(priority: priority, domain: source.domain, resources: source.resources, gate: gate, now: now)
+                if reason != nil || !fits(source.resources, priority: priority, host: nil, occupants: occupants, gate: gate) {
+                    if observeIdle { sourceBlocks[id] = reason.map(samplingReason) ?? "resource_busy" }
+                    continue
+                }
                 let excluded = excludedUnitIDs(sourceID: id, priority: priority, now: now)
-                guard let unit = source.nextUnit(priority: priority, excluding: excluded) else { continue }
+                guard let unit = source.nextUnit(priority: priority, excluding: excluded) else {
+                    if observeIdle { sourceBlocks[id] = "no_dispatchable_unit" }
+                    continue
+                }
                 if let host = unit.networkHost,
                    !fits(source.resources, priority: priority, host: host, occupants: occupants, gate: gate) {
+                    if observeIdle { sourceBlocks[id] = "resource_busy" }
                     continue
                 }
                 launch(unit, origin: .source(id), owner: source.owner, domain: source.domain,
@@ -844,8 +1042,23 @@ final class BackgroundWorkScheduler {
         } else {
             reason = cpuGate.waitReason
         }
+        var observedConditions: Set<String> = []
+        if sampling != nil {
+            if !configuration.preparationEnabled { observedConditions.insert("disabled") }
+            if !conditions.isLaunchSettled { observedConditions.insert("launching") }
+            if !conditions.isOnACPower { observedConditions.insert("on_battery") }
+            if conditions.isLowPowerModeEnabled { observedConditions.insert("low_power_mode") }
+            if thermal >= .serious { observedConditions.insert("thermal") }
+            if memory == .critical || recentMemoryEvent { observedConditions.insert("memory_pressure") }
+            if holdRegistry.isHeld(.libraryWrite) { observedConditions.insert("library_busy") }
+            if holdRegistry.isHeld(.importing) { observedConditions.insert("importing") }
+            if userActive || holdRegistry.isHeld(.fullscreen) { observedConditions.insert("user_active") }
+            if now < supplyShortfallUntil { observedConditions.insert("playback_supply") }
+            if cpuGate.hasSample, let cpuReason = cpuGate.waitReason { observedConditions.insert(samplingReason(cpuReason)) }
+        }
         return Gate(
             idleReason: reason,
+            otherObservedConditions: observedConditions,
             thermal: thermal,
             memory: memory,
             supplyConstrained: now < supplyShortfallUntil,
@@ -904,6 +1117,21 @@ final class BackgroundWorkScheduler {
             await self?.unitDidFinish(runID: runID, outcome: outcome)
         }
         running[runID] = record
+        if sampling != nil, unit.priority != .userRequested {
+            sampledRuns.insert(runID)
+            let attempt = ObservedAttempt(origin: origin, unitID: unit.id)
+            let retry = retryAttempts.remove(attempt) != nil
+            let queuedAt: TimeInterval?
+            switch origin {
+            case .task(let key): queuedAt = tasks[key]?.submittedAt
+            case .source: queuedAt = sampledSourceQueue.removeValue(forKey: attempt)?.1
+            }
+            sampling?.editDomain(domain) {
+                $0.started += 1
+                if retry { $0.retried += 1 }
+                if let queuedAt, !retry { $0.queued_ms[BackgroundTaskSampling.bucket(for: now - queuedAt)] += 1 }
+            }
+        }
         activityRevision &+= 1
     }
 
@@ -914,6 +1142,7 @@ final class BackgroundWorkScheduler {
         unit.state = .paused
         unit.context.setPaused(true)
         running[runID] = unit
+        if sampledRuns.contains(runID) { sampling?.editDomain(unit.domain) { $0.paused += 1 } }
         signposter.emitEvent("pause", "\(unit.domain.rawValue, privacy: .public)")
         activityRevision &+= 1
     }
@@ -954,6 +1183,9 @@ final class BackgroundWorkScheduler {
         unit.context.cancel()
         unit.task?.cancel()
         running[runID] = unit
+        if sampledRuns.contains(runID), reason == .overflow {
+            sampling?.editDomain(unit.domain) { $0.interrupted += 1 }
+        }
         signposter.emitEvent("stop", "\(unit.domain.rawValue, privacy: .public)")
         activityRevision &+= 1
     }
@@ -963,6 +1195,21 @@ final class BackgroundWorkScheduler {
         let now = clock()
         if let since = unit.activeSince { unit.activeSeconds += now - since }
         if let state = unit.signpost { signposter.endInterval("unit", state) }
+        if sampledRuns.remove(runID) != nil {
+            sampling?.editDomain(unit.domain) {
+                switch outcome {
+                case .completed: $0.completed += 1
+                case .failed: $0.failed += 1
+                case .cancelled: $0.cancelled += 1
+                }
+                $0.execution_ms[BackgroundTaskSampling.bucket(for: unit.activeSeconds)] += 1
+                $0.work_ms += Int(max(0, unit.activeSeconds) * 1_000)
+            }
+            if unit.stopReason == .overflow || (outcome != .completed && outcome != .cancelled) {
+                if retryAttempts.count >= 256 { retryAttempts.removeAll(keepingCapacity: true) }
+                retryAttempts.insert(.init(origin: unit.origin, unitID: unit.unitID))
+            }
+        }
 
         switch unit.origin {
         case .source(let id):
@@ -1067,14 +1314,17 @@ final class BackgroundWorkScheduler {
         }
     }
 
-    private func hasIdleWork() -> Bool {
+    private func hasIdleWork(onPendingSource: (String) -> Void = { _ in }) -> Bool {
         if tasks.values.contains(where: { $0.priority == .idleBatch }) { return true }
         if running.values.contains(where: { $0.priority == .idleBatch }) { return true }
         let now = clock()
         for id in sourceOrder {
             guard let source = sources[id]?.source else { continue }
             let excluded = excludedUnitIDs(sourceID: id, priority: .idleBatch, now: now)
-            if source.hasWork(priority: .idleBatch, excluding: excluded) { return true }
+            if source.hasWork(priority: .idleBatch, excluding: excluded) {
+                onPendingSource(id)
+                return true
+            }
         }
         return false
     }
@@ -1104,6 +1354,7 @@ final class BackgroundWorkScheduler {
         conditions.refreshMemoryPressure()
         let now = clock()
         updateStatistics(now: now, gate: makeGate(now: now))
+        updateSampling(now: now)
     }
 
     // MARK: - Wake-ups

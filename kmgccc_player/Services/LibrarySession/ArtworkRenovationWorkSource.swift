@@ -104,6 +104,8 @@ final class ArtworkRenovationWorkSource: BackgroundWorkSource {
         BackgroundWorkProgress(completed: completed - failed, failed: failed, remaining: max(0, total - completed))
     }
 
+    var telemetryBacklog: Int? { progress.remaining }
+
     func prepare() async { await loadTask?.value }
     func flush() async { await persistenceTask?.value }
 

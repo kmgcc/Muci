@@ -510,6 +510,7 @@ final class LibraryLoudnessService: BackgroundWorkSource {
             switch priority {
             case .userRequested:
                 if pendingPriority[id] == .userRequested { continue }
+                scheduler?.withdrawSampledSourceQueue(sourceID: sourceID, unitID: id.uuidString)
                 upcomingQueue.removeAll { $0 == id }
                 userQueue.append(id)
                 pendingPriority[id] = .userRequested
@@ -517,6 +518,7 @@ final class LibraryLoudnessService: BackgroundWorkSource {
                 if let existing = pendingPriority[id], existing <= .upcoming { continue }
                 upcomingQueue.append(id)
                 pendingPriority[id] = .upcoming
+                scheduler?.noteSampledSourceEnqueue(sourceID: sourceID, domain: domain, unitID: id.uuidString)
             case .idleBatch:
                 break
             }
