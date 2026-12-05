@@ -164,11 +164,23 @@ final class TelemetryService: NSObject {
         consentStore.isEnabled
     }
 
-    /// Supplies the background scheduling summary attached to the session
-    /// summary. It is only read when telemetry consent is on, and holds
-    /// bands and ratios, never library content. Set by the App dependency
-    /// owner.
-    var backgroundSchedulingProvider: (@MainActor () -> BackgroundSchedulingSummary?)?
+    var backgroundSamplingProvider: (@MainActor () -> BackgroundTaskSampling.Snapshot?)?
+    var backgroundSamplingStateDidChange: (@MainActor (Bool, String, Bool) -> Void)?
+    private var backgroundCheckpoint: TelemetryJSONValue?
+    private var nextBackgroundCheckpoint = 0.0
+
+    private func publishBackgroundSamplingState(active: Bool, source: PlaybackSource? = nil, playing: Bool? = nil) {
+        let isPlaying = playing ?? playbackCoordinator?.presentation.isPlaying ?? false
+        let currentSource = source ?? playbackCoordinator?.activeSource ?? .local
+        let playback = isPlaying ? (currentSource == .local ? "local" : "other") : "stopped"
+        backgroundSamplingStateDidChange?(active, playback, NSApp.isActive)
+    }
+
+    private func captureBackgroundSampling() -> TelemetryJSONValue? {
+        guard let snapshot = backgroundSamplingProvider?(),
+              let data = try? JSONEncoder().encode(snapshot), data.count <= 40 * 1024 else { return nil }
+        return try? JSONDecoder().decode(TelemetryJSONValue.self, from: data)
+    }
 
     var anonymousInstallID: String {
         guard Self.isReportingAllowed else { return "" }
@@ -264,6 +276,8 @@ final class TelemetryService: NSObject {
             startSessionIfNeeded()
             flushQueue()
         } else {
+            publishBackgroundSamplingState(active: false)
+            backgroundCheckpoint = nil
             Log.info("[Telemetry] anonymous telemetry disabled", category: .telemetry)
             uploadTask?.cancel()
             uploadTask = nil
@@ -281,15 +295,22 @@ final class TelemetryService: NSObject {
     func endSession(reason: TelemetrySessionEndReason) {
         guard Self.isReportingAllowed else { return }
         guard consentStore.isEnabled, let summary = accumulator?.finish(reason: reason) else { return }
-        queue.enqueue(summaryEvent(from: summary, background: backgroundSchedulingProvider?()))
+        let background = captureBackgroundSampling()
+        let saved = queue.enqueue(summaryEvent(from: summary, background: background))
+        if !saved {
+            backgroundCheckpoint = background
+            checkpoint()
+        }
+        publishBackgroundSamplingState(active: false)
+        backgroundCheckpoint = nil
         accumulator = nil
         if reason != .appTerminated {
             CrashBreadcrumbRecorder.shared.updateSessionID(nil)
         }
         checkpointTimer?.invalidate()
         checkpointTimer = nil
-        recoveryStore.clear()
-        if reason == .appTerminated {
+        if saved { recoveryStore.clear() }
+        if reason == .appTerminated, saved {
             // The summary is already durable in the local queue. Do not perform
             // network I/O while AppKit is synchronously terminating the process;
             // the next launch flushes this queue asynchronously.
@@ -297,7 +318,7 @@ final class TelemetryService: NSObject {
                 "[Telemetry] session persisted for next launch; skipping termination upload",
                 category: .telemetry
             )
-        } else {
+        } else if reason != .appTerminated {
             flushQueue()
         }
     }
@@ -321,6 +342,9 @@ final class TelemetryService: NSObject {
             fullscreenSkinID: currentFullscreenSkinID(),
             skinContext: currentSkinUsageContext()
         )
+        publishBackgroundSamplingState(active: true, source: source, playing: isPlaying)
+        backgroundCheckpoint = nil
+        nextBackgroundCheckpoint = ProcessInfo.processInfo.systemUptime + 30
         CrashBreadcrumbRecorder.shared.updateSessionID(sessionID)
         queue.enqueue(baseEvent(
             eventID: UUID().uuidString,
@@ -337,8 +361,9 @@ final class TelemetryService: NSObject {
         guard Self.isReportingAllowed, accumulator == nil else { return }
         guard consentStore.isEnabled, let checkpoint = recoveryStore.load() else { return }
         let summary = checkpoint.recoveredSummary()
-        queue.enqueue(summaryEvent(from: summary))
-        recoveryStore.clear()
+        if queue.containsSummary(sessionID: summary.sessionID) || queue.enqueue(summaryEvent(from: summary, background: checkpoint.backgroundSampling)) {
+            recoveryStore.clear()
+        }
     }
 
     private func enqueueInstallSeenIfNeeded() {
@@ -363,6 +388,7 @@ final class TelemetryService: NSObject {
         guard consentStore.isEnabled else { return }
         startSessionIfNeeded()
         accumulator?.update(mode: TelemetryPlaybackMode(source: source), isPlaying: isPlaying)
+        publishBackgroundSamplingState(active: true, source: source, playing: isPlaying)
         checkpoint()
     }
 
@@ -371,6 +397,7 @@ final class TelemetryService: NSObject {
         guard consentStore.isEnabled else { return }
         startSessionIfNeeded()
         accumulator?.updateForeground(isActive: true)
+        publishBackgroundSamplingState(active: accumulator != nil)
         checkpoint()
     }
 
@@ -378,6 +405,7 @@ final class TelemetryService: NSObject {
         guard Self.isReportingAllowed else { return }
         guard consentStore.isEnabled else { return }
         accumulator?.updateForeground(isActive: false)
+        publishBackgroundSamplingState(active: accumulator != nil)
         checkpoint()
         flushQueue()
     }
@@ -458,7 +486,7 @@ final class TelemetryService: NSObject {
         checkpointTimer?.invalidate()
         let timer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                self?.checkpoint()
+                self?.checkpoint(refreshBackground: true)
                 self?.flushQueue()
             }
         }
@@ -466,10 +494,14 @@ final class TelemetryService: NSObject {
         checkpointTimer = timer
     }
 
-    private func checkpoint() {
-        guard Self.isReportingAllowed else { return }
-        guard var accumulator else { return }
-        recoveryStore.save(accumulator.checkpoint())
+    private func checkpoint(refreshBackground: Bool = false) {
+        guard Self.isReportingAllowed, consentStore.isEnabled, var accumulator else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        if refreshBackground, now >= nextBackgroundCheckpoint {
+            backgroundCheckpoint = captureBackgroundSampling()
+            nextBackgroundCheckpoint = now + 120
+        }
+        recoveryStore.save(accumulator.checkpoint(background: backgroundCheckpoint))
         self.accumulator = accumulator
     }
 
@@ -559,7 +591,7 @@ final class TelemetryService: NSObject {
     private func flushQueue() {
         guard Self.isReportingAllowed else { return }
         guard consentStore.isEnabled, uploadTask == nil else { return }
-        let events = queue.pendingEvents()
+        let events = queue.pendingUploadEvents()
         guard !events.isEmpty else { return }
 
         let device = deviceSnapshot
@@ -567,6 +599,8 @@ final class TelemetryService: NSObject {
             guard let self else { return }
             do {
                 let canSign = await self.ensureRegistered()
+                try Task.checkCancellation()
+                guard self.consentStore.isEnabled else { return }
                 // Re-read install_id AFTER ensureRegistered, because a 409 conflict
                 // may have reset it. Events queued before the reset still carry the
                 // old ID and must be re-tagged, otherwise the server rejects the
@@ -588,6 +622,7 @@ final class TelemetryService: NSObject {
                     }
                 }
             } catch {
+                guard !Task.isCancelled else { return }
                 await MainActor.run {
                     if case TelemetryUploadError.unauthorized = error {
                         // Server no longer recognizes our key; re-register next flush.
@@ -662,14 +697,14 @@ final class TelemetryService: NSObject {
             appVersion: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0.0",
             buildNumber: Bundle.main.infoDictionary?["CFBundleVersion"] as? String,
             platform: "macOS",
-            schemaVersion: 3,
+            schemaVersion: 4,
             properties: properties
         )
     }
 
     private func summaryEvent(
         from summary: TelemetrySessionSummary,
-        background: BackgroundSchedulingSummary? = nil
+        background: TelemetryJSONValue? = nil
     ) -> TelemetryQueuedEvent {
         var properties: [String: TelemetryJSONValue] = [
             "session_duration_seconds": .int(summary.sessionDurationSeconds),
@@ -703,41 +738,15 @@ final class TelemetryService: NSObject {
             })
         ]
         if let background {
-            properties["background_scheduling"] = Self.backgroundSchedulingProperties(background)
+            properties["background_scheduling"] = background
         }
         return baseEvent(
-            eventID: UUID().uuidString,
+            eventID: summary.sessionID,
             occurredAt: summary.endedAt,
             sessionID: summary.sessionID,
             eventType: "app_session_summary",
             properties: properties
         )
-    }
-
-    /// Bands and whole-number percentages only: no time series, no content.
-    private static func backgroundSchedulingProperties(
-        _ summary: BackgroundSchedulingSummary
-    ) -> TelemetryJSONValue {
-        func percent(_ ratio: Double) -> TelemetryJSONValue {
-            .int(Int((min(1, max(0, ratio)) * 100).rounded()))
-        }
-        func percents(_ ratios: [String: Double]) -> TelemetryJSONValue {
-            .object(ratios.mapValues(percent))
-        }
-        var values: [String: TelemetryJSONValue] = [
-            "ac_power_percent": percent(summary.acPowerRatio),
-            "thermal_percent": percents(summary.thermalRatios),
-            "memory_pressure_percent": percents(summary.memoryRatios),
-            "idle_pending_percent": percent(summary.idlePendingRatio),
-            "idle_run_percent": percent(summary.idleRunRatio),
-            "idle_wait_percent": percents(summary.waitRatios),
-            "pacing": .string(summary.pacing),
-            "preparation_enabled": .int(summary.preparationEnabled ? 1 : 0),
-        ]
-        if let band = summary.cpuBaselineBand {
-            values["cpu_baseline_band"] = .string(band)
-        }
-        return .object(values)
     }
 
     private func currentWindowSkinID() -> String {
@@ -847,6 +856,16 @@ private final class AnonymousInstallIdentityStore {
     }
 }
 
+// Round cumulative time so the split always sums to the rounded playback total.
+private func roundedPlaybackDurations(
+    local: TimeInterval, appleMusic: TimeInterval, external: TimeInterval, sessionSeconds: Int
+) -> (total: Int, local: Int, appleMusic: Int, external: Int) {
+    let localEnd = min(Int(local.rounded()), sessionSeconds)
+    let appleMusicEnd = min(Int((local + appleMusic).rounded()), sessionSeconds)
+    let total = min(Int((local + appleMusic + external).rounded()), sessionSeconds)
+    return (total, localEnd, appleMusicEnd - localEnd, total - appleMusicEnd)
+}
+
 private struct SessionMetricsAccumulator {
     static let maxTimelineSegments = 300
 
@@ -948,8 +967,12 @@ private struct SessionMetricsAccumulator {
         return summary(reason: reason, endedAt: now)
     }
 
-    mutating func checkpoint() -> TelemetrySessionCheckpoint {
+    mutating func checkpoint(background: TelemetryJSONValue?) -> TelemetrySessionCheckpoint {
         settle()
+        let playback = roundedPlaybackDurations(
+            local: playbackLocalDuration, appleMusic: playbackAppleMusicDuration,
+            external: playbackExternalDuration, sessionSeconds: offsetSeconds(at: lastCheckpointAt)
+        )
         return TelemetrySessionCheckpoint(
             sessionID: sessionID,
             startedAt: startedAt,
@@ -961,16 +984,17 @@ private struct SessionMetricsAccumulator {
             localModeDurationSeconds: Int(localModeDuration.rounded()),
             appleMusicModeDurationSeconds: Int(appleMusicModeDuration.rounded()),
             externalModeDurationSeconds: Int(externalModeDuration.rounded()),
-            playbackLocalDurationSeconds: Int(playbackLocalDuration.rounded()),
-            playbackAppleMusicDurationSeconds: Int(playbackAppleMusicDuration.rounded()),
-            playbackExternalDurationSeconds: Int(playbackExternalDuration.rounded()),
+            playbackLocalDurationSeconds: playback.local,
+            playbackAppleMusicDurationSeconds: playback.appleMusic,
+            playbackExternalDurationSeconds: playback.external,
             timelineSegments: timelineSegments,
             openTimelineSegments: openTimelineSegments,
             timelineLimitReached: timelineLimitReached,
             windowSkinID: windowSkinID,
             fullscreenSkinID: fullscreenSkinID,
             skinContext: skinContext,
-            skinUsageDurations: skinUsageDurations
+            skinUsageDurations: skinUsageDurations,
+            backgroundSampling: background
         )
     }
 
@@ -1078,19 +1102,23 @@ private struct SessionMetricsAccumulator {
     }
 
     private func summary(reason: TelemetrySessionEndReason, endedAt: Date) -> TelemetrySessionSummary {
-        let playbackTotal = playbackLocalDuration + playbackAppleMusicDuration + playbackExternalDuration
+        let sessionDuration = Int(max(0, endedAt.timeIntervalSince(startedAt)).rounded())
+        let playback = roundedPlaybackDurations(
+            local: playbackLocalDuration, appleMusic: playbackAppleMusicDuration,
+            external: playbackExternalDuration, sessionSeconds: sessionDuration
+        )
         return TelemetrySessionSummary(
             sessionID: sessionID,
             endedAt: endedAt,
-            sessionDurationSeconds: Int(max(0, endedAt.timeIntervalSince(startedAt)).rounded()),
+            sessionDurationSeconds: sessionDuration,
             foregroundDurationSeconds: Int(foregroundDuration.rounded()),
             localModeDurationSeconds: Int(localModeDuration.rounded()),
             appleMusicModeDurationSeconds: Int(appleMusicModeDuration.rounded()),
             externalModeDurationSeconds: Int(externalModeDuration.rounded()),
-            playbackTotalDurationSeconds: Int(playbackTotal.rounded()),
-            playbackLocalDurationSeconds: Int(playbackLocalDuration.rounded()),
-            playbackAppleMusicDurationSeconds: Int(playbackAppleMusicDuration.rounded()),
-            playbackExternalDurationSeconds: Int(playbackExternalDuration.rounded()),
+            playbackTotalDurationSeconds: playback.total,
+            playbackLocalDurationSeconds: playback.local,
+            playbackAppleMusicDurationSeconds: playback.appleMusic,
+            playbackExternalDurationSeconds: playback.external,
             endReason: reason,
             timelineSegments: timelineSegments,
             skinUsage: skinUsageSummary()
@@ -1173,11 +1201,14 @@ private struct TelemetrySessionCheckpoint: Codable {
     let skinContext: TelemetrySkinUsageContext?
     let skinUsageDurations: [String: TimeInterval]
 
+    let backgroundSampling: TelemetryJSONValue?
+
     func recoveredSummary() -> TelemetrySessionSummary {
         let sessionDuration = Int(max(0, lastCheckpointAt.timeIntervalSince(startedAt)).rounded())
-        let playbackTotal = playbackLocalDurationSeconds
-            + playbackAppleMusicDurationSeconds
-            + playbackExternalDurationSeconds
+        let playback = roundedPlaybackDurations(
+            local: Double(playbackLocalDurationSeconds), appleMusic: Double(playbackAppleMusicDurationSeconds),
+            external: Double(playbackExternalDurationSeconds), sessionSeconds: sessionDuration
+        )
         let recoveredTimelineSegments = Self.closeOpenTimelineSegments(
             closedSegments: timelineSegments,
             openSegments: openTimelineSegments,
@@ -1192,10 +1223,10 @@ private struct TelemetrySessionCheckpoint: Codable {
             localModeDurationSeconds: localModeDurationSeconds,
             appleMusicModeDurationSeconds: appleMusicModeDurationSeconds,
             externalModeDurationSeconds: externalModeDurationSeconds,
-            playbackTotalDurationSeconds: playbackTotal,
-            playbackLocalDurationSeconds: playbackLocalDurationSeconds,
-            playbackAppleMusicDurationSeconds: playbackAppleMusicDurationSeconds,
-            playbackExternalDurationSeconds: playbackExternalDurationSeconds,
+            playbackTotalDurationSeconds: playback.total,
+            playbackLocalDurationSeconds: playback.local,
+            playbackAppleMusicDurationSeconds: playback.appleMusic,
+            playbackExternalDurationSeconds: playback.external,
             endReason: .recoveredAfterUngracefulExit,
             timelineSegments: recoveredTimelineSegments,
             skinUsage: recoveredSkinUsageSummary()
@@ -1307,13 +1338,15 @@ private final class TelemetryLocalQueue {
     private let fileURL = TelemetryFilePaths.applicationSupport
         .appendingPathComponent("telemetry-queue.json")
 
-    func enqueue(_ event: TelemetryQueuedEvent) {
+    @discardableResult
+    func enqueue(_ event: TelemetryQueuedEvent) -> Bool {
         var events = pendingEvents()
+        guard !events.contains(where: { $0.eventID == event.eventID }) else { return true }
         events.append(event)
         if events.count > maxEvents {
             events = Array(events.suffix(maxEvents))
         }
-        save(events)
+        return save(events)
     }
 
     func pendingEvents() -> [TelemetryQueuedEvent] {
@@ -1323,6 +1356,20 @@ private final class TelemetryLocalQueue {
         return (try? decoder.decode([TelemetryQueuedEvent].self, from: data)) ?? []
     }
 
+    func pendingUploadEvents() -> [TelemetryQueuedEvent] {
+        let encoder = JSONEncoder()
+        encoder.dateEncodingStrategy = .iso8601
+        var bytes = 1_024
+        var batch: [TelemetryQueuedEvent] = []
+        for event in pendingEvents().prefix(50) {
+            guard let data = try? encoder.encode(event) else { break }
+            if !batch.isEmpty, bytes + data.count > 112 * 1_024 { break }
+            batch.append(event)
+            bytes += data.count + 1
+        }
+        return batch
+    }
+
     func remove(eventIDs: [String]) {
         let removed = Set(eventIDs)
         save(pendingEvents().filter { !removed.contains($0.eventID) })
@@ -1330,6 +1377,10 @@ private final class TelemetryLocalQueue {
 
     func contains(eventID: String) -> Bool {
         pendingEvents().contains { $0.eventID == eventID }
+    }
+
+    func containsSummary(sessionID: String) -> Bool {
+        pendingEvents().contains { $0.sessionID == sessionID && $0.eventType == "app_session_summary" }
     }
 
     func clear() {
@@ -1346,12 +1397,18 @@ private final class TelemetryLocalQueue {
         save(events)
     }
 
-    private func save(_ events: [TelemetryQueuedEvent]) {
+    @discardableResult
+    private func save(_ events: [TelemetryQueuedEvent]) -> Bool {
         TelemetryFilePaths.ensureApplicationSupportExists()
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601
-        if let data = try? encoder.encode(events) {
-            try? data.write(to: fileURL, options: .atomic)
+        do {
+            let data = try encoder.encode(events)
+            try data.write(to: fileURL, options: .atomic)
+            return true
+        } catch {
+            Log.warning("[Telemetry] could not save the local event queue", category: .telemetry)
+            return false
         }
     }
 }

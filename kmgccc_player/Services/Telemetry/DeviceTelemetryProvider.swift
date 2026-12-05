@@ -32,13 +32,13 @@ enum DeviceTelemetryProvider {
         let memoryGB = DeviceTelemetryClassifier.memoryGB(
             fromBytes: ProcessInfo.processInfo.physicalMemory
         )
-        let chipTier = DeviceTelemetryClassifier.chipTier(
+        let reportedChip = DeviceTelemetryClassifier.chipTier(
             fromCandidates: [brandString, socName, marketingName],
             memoryGB: memoryGB
         )
         let family = DeviceTelemetryClassifier.deviceFamily(
             fromCandidates: [marketingName, modelIdentifier],
-            chipTier: chipTier
+            chipTier: reportedChip
         )
         let osMajor = DeviceTelemetryClassifier.osMajor(
             fromMajorVersion: ProcessInfo.processInfo.operatingSystemVersion.majorVersion
@@ -46,7 +46,7 @@ enum DeviceTelemetryProvider {
 
         return DeviceTelemetrySnapshot(
             deviceFamily: family,
-            chipTier: chipTier,
+            chipTier: DeviceTelemetryClassifier.macChipTier(reportedChip, deviceFamily: family),
             memoryGB: memoryGB,
             osMajor: osMajor
         )

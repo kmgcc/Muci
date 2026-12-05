@@ -27,7 +27,7 @@ enum DeviceTelemetryClassifier {
     /// an Intel-style model identifier such as "MacBookPro18,3") into a coarse
     /// product-family label.
     ///
-    /// Accepts an optional `chipTier` to correlate A-series chips with MacBook Neo.
+    /// Accepts A18 Pro as additional evidence for a generic MacBook name.
     static func deviceFamily(
         fromCandidate candidate: String?,
         chipTier: String? = nil
@@ -39,15 +39,9 @@ enum DeviceTelemetryClassifier {
         // 1. MacBook Neo
         // Direct neo mention with arbitrary punctuation/spaces (e.g. "MacBook Neo",
         // "MacBookNeo1,1", "MacBook (Neo, 13-inch, 2026)", "MacBook, Neo")
-        if (lower.contains("macbook") && lower.contains("neo")) || lower.contains("macbookneo") {
+        if lower.range(of: #"^macbook[\s,(\-]*neo(?=\b|[0-9])"#, options: .regularExpression) != nil {
             return "MacBook Neo"
         }
-        // If candidate is a generic "MacBook" and chip is A-series (A17/A18/A19), it is MacBook Neo
-        if let chip = chipTier?.lowercased(), chip.hasPrefix("a"),
-           lower.contains("macbook"), !lower.contains("pro"), !lower.contains("air") {
-            return "MacBook Neo"
-        }
-
         // 2. Standard product families (order matters: specific before generic)
         if lower.contains("macbook pro") || lower.contains("macbookpro") { return "MacBook Pro" }
         if lower.contains("macbook air") || lower.contains("macbookair") { return "MacBook Air" }
@@ -57,7 +51,11 @@ enum DeviceTelemetryClassifier {
         // and we deliberately fold "iMac Pro" into the coarse "iMac" bucket.
         if lower.contains("imac") { return "iMac" }
         if lower.contains("mac pro") || lower.contains("macpro") { return "Mac Pro" }
-        if lower.contains("macbook") { return "MacBook" }
+        // A bare laptop family can come from a coarse product-name. Leave
+        // it unresolved so hw.model can supply the actual family.
+        if chipTier == "A18 Pro", lower == "macbook" || lower.hasPrefix("macbook (") {
+            return "MacBook Neo"
+        }
 
         // 3. Apple Silicon model identifier fallback when IORegistry product-name is missing
         if let fallback = appleSiliconModelFallback(raw) {
@@ -70,26 +68,29 @@ enum DeviceTelemetryClassifier {
     /// Known Apple Silicon Mac... model identifiers mapping as fallback.
     static func appleSiliconModelFallback(_ identifier: String) -> String? {
         let airModels: Set<String> = [
-            "Mac14,2", "Mac14,15", "Mac15,12", "Mac15,13"
+            "Mac14,2", "Mac14,15", "Mac15,12", "Mac15,13",
+            "Mac16,12", "Mac16,13", "Mac17,3", "Mac17,4"
         ]
         let proModels: Set<String> = [
             "Mac14,5", "Mac14,6", "Mac14,7", "Mac14,9", "Mac14,10",
             "Mac15,3", "Mac15,6", "Mac15,7", "Mac15,8", "Mac15,9", "Mac15,10", "Mac15,11",
-            "Mac16,5", "Mac16,6", "Mac16,7", "Mac16,8"
+            "Mac16,1", "Mac16,5", "Mac16,6", "Mac16,7", "Mac16,8",
+            "Mac17,2", "Mac17,6", "Mac17,7", "Mac17,8", "Mac17,9"
         ]
         let miniModels: Set<String> = [
             "Mac14,3", "Mac14,12", "Mac16,10", "Mac16,11"
         ]
         let studioModels: Set<String> = [
-            "Mac14,13", "Mac14,14"
+            "Mac13,1", "Mac13,2", "Mac14,13", "Mac14,14", "Mac15,14", "Mac16,9", "Mac17,15"
         ]
         let macProModels: Set<String> = [
             "Mac14,8"
         ]
         let imacModels: Set<String> = [
-            "Mac15,4", "Mac15,5"
+            "Mac15,4", "Mac15,5", "Mac16,2", "Mac16,3"
         ]
 
+        if identifier == "Mac17,5" { return "MacBook Neo" }
         if airModels.contains(identifier) { return "MacBook Air" }
         if proModels.contains(identifier) { return "MacBook Pro" }
         if miniModels.contains(identifier) { return "Mac mini" }
@@ -107,8 +108,15 @@ enum DeviceTelemetryClassifier {
         chipTier: String? = nil
     ) -> String {
         for candidate in candidates {
-            if let family = deviceFamily(fromCandidate: candidate, chipTier: chipTier) {
+            if let family = deviceFamily(fromCandidate: candidate) {
                 return family
+            }
+        }
+        if chipTier == "A18" || chipTier == "A18 Pro" {
+            for candidate in candidates {
+                if let family = deviceFamily(fromCandidate: candidate, chipTier: "A18 Pro") {
+                    return family
+                }
             }
         }
         return unknown
@@ -155,7 +163,8 @@ enum DeviceTelemetryClassifier {
         for candidate in candidates {
             guard let classified = classifyChip(candidate: candidate) else { continue }
             if let current = best {
-                if classified.rank > current.rank {
+                if classified.rank > current.rank,
+                   classified.tier.split(separator: " ").first == current.tier.split(separator: " ").first {
                     best = classified
                 }
             } else {
@@ -166,6 +175,13 @@ enum DeviceTelemetryClassifier {
         return best?.tier ?? unknown
     }
 
+    static func macChipTier(_ chip: String, deviceFamily: String) -> String {
+        if deviceFamily == "MacBook Neo", chip == unknown || chip == "A18" {
+            return "A18 Pro"
+        }
+        return chip == "A18" ? unknown : chip
+    }
+
     /// Classify a candidate string into a tier and rank.
     static func classifyChip(candidate: String?) -> ChipClassification? {
         guard let raw = candidate?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -173,7 +189,7 @@ enum DeviceTelemetryClassifier {
 
         // 1. Apple Silicon M/A pattern:
         // Matches "M1", "M1 Pro", "M3 Max", "M3-Max", "M3Max", "M5 Ultra", "A18 Pro"
-        let pattern = #"\b([MA])(\d{1,3})(?:[\s-]*(Pro|Max|Ultra)\b)?"#
+        let pattern = #"\b([MA])([1-9][0-9]{0,2})(?:[\s-]*(Pro|Max|Ultra))?\b"#
         if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]) {
             let range = NSRange(raw.startIndex..., in: raw)
             if let match = regex.firstMatch(in: raw, range: range),

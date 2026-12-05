@@ -78,6 +78,23 @@ struct DeviceTelemetryClassifierRegressionTests {
             "Expected generic MacBook with A18 Pro to classify as MacBook Neo"
         )
 
+        expect(
+            DeviceTelemetryClassifier.deviceFamily(fromCandidates: ["MacBook", "Mac17,5"]) == "MacBook Neo",
+            "A generic marketing name must not hide the Neo identifier"
+        )
+        expect(
+            DeviceTelemetryClassifier.deviceFamily(fromCandidates: ["MacBook", "Mac17,4"]) == "MacBook Air",
+            "A generic marketing name must not hide the Air identifier"
+        )
+        expect(DeviceTelemetryClassifier.deviceFamily(fromCandidates: ["MacBook", "Mac99,1"]) == "unknown",
+               "Unresolved generic marketing names must be unknown")
+        expect(DeviceTelemetryClassifier.macChipTier("A18", deviceFamily: "MacBook Neo") == "A18 Pro",
+               "Neo must report its Mac chip")
+        expect(DeviceTelemetryClassifier.macChipTier("A18", deviceFamily: "unknown") == "unknown",
+               "A bare A18 without corroborating family evidence must stay unknown")
+        expectAppleSilicon("Apple A1800", DeviceTelemetryClassifier.unknown)
+        expectAppleSilicon("Apple M3Maximus", DeviceTelemetryClassifier.unknown)
+
         // Standard families
         expectDeviceFamily("MacBook Pro", "MacBook Pro")
         expectDeviceFamily("MacBookPro18,3", "MacBook Pro")

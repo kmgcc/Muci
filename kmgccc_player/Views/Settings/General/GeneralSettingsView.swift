@@ -39,7 +39,7 @@ struct GeneralSettingsView: View {
                     SettingsSwitchRow(
                         title: "帮助改进 Muci",
                         isOn: telemetryEnabledBinding,
-                        detail: "发送匿名使用统计，如用户数量、播放来源、皮肤使用与性能指标；统计中不含播放记录、本地文件路径等敏感数据。"
+                        detail: "发送与随机安装标识关联的使用与性能统计，包括后台任务的等待、完成情况和播放缓冲不足次数。"
                     )
                     SettingsSwitchRow(
                         title: "自动发送崩溃报告",

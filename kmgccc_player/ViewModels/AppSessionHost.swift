@@ -1433,8 +1433,11 @@ final class AppSessionHost: ObservableObject {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.backgroundWorkScheduler.reevaluate() }
         }
-        TelemetryService.shared.backgroundSchedulingProvider = { [weak self] in
-            self?.backgroundWorkScheduler.statisticsSummary()
+        TelemetryService.shared.backgroundSamplingProvider = { [weak self] in
+            self?.backgroundWorkScheduler.samplingSnapshot()
+        }
+        TelemetryService.shared.backgroundSamplingStateDidChange = { [weak self] active, playback, foreground in
+            self?.backgroundWorkScheduler.setSampling(active: active, playback: playback, foreground: foreground)
         }
         equalLoudnessController.onContextChange = { [weak self] context in
             self?.activeLibraryBinding.activeSession?.setEqualLoudnessContext(context)
