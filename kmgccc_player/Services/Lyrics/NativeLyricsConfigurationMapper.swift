@@ -102,8 +102,8 @@ enum NativeLyricsConfigurationMapper {
         if role == .main { configuration.alignPosition = 0.27 }
         configuration.glow = true
         configuration.emphasis = true
-        configuration.showTranslation = true
-        configuration.showRomanization = true
+        configuration.showTranslation = AppSettings.shared.lyricsShowTranslation
+        configuration.showRomanization = AppSettings.shared.lyricsShowRomanization
         configuration.showRuby = true
         return configuration
     }

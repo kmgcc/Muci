@@ -127,9 +127,6 @@ struct CapsuleSpectrumConfiguration {
     var levelShaping: LevelShaping
     /// Opts adaptive MiniPlayer spectra into raw-FFT sub-band sampling.
     var usesDetailedSampling: Bool
-    /// Asks the service for an independent chain with exactly `capsuleCount`
-    /// bands (> 6) instead of resampling the 36-band wave.
-    var usesExactBands: Bool
     /// Selects the follower implementation. Production defaults to the closed
     /// form integrator; the Apple evaluator is an opt-in debug A/B backend.
     var motionBackend: CapsuleSpectrumMotionBackend
@@ -159,7 +156,6 @@ struct CapsuleSpectrumConfiguration {
         heightBoost: CGFloat = 1.0,
         levelShaping: LevelShaping = .standard,
         usesDetailedSampling: Bool = false,
-        usesExactBands: Bool = false,
         motionBackend: CapsuleSpectrumMotionBackend = .closedForm,
         metrics: @escaping (_ bounds: CGRect, _ count: Int) -> CapsuleSpectrumMetrics
     ) {
@@ -171,7 +167,6 @@ struct CapsuleSpectrumConfiguration {
         self.heightBoost = heightBoost
         self.levelShaping = levelShaping
         self.usesDetailedSampling = usesDetailedSampling
-        self.usesExactBands = usesExactBands
         self.motionBackend = motionBackend
         self.metrics = metrics
     }
@@ -190,7 +185,6 @@ struct CapsuleSpectrumConfiguration {
         pausedBehavior: CapsuleSpectrumPausedBehavior = .idlePose,
         levelShaping: LevelShaping = .standard,
         usesDetailedSampling: Bool = false,
-        usesExactBands: Bool = false,
         motionBackend: CapsuleSpectrumMotionBackend = .closedForm
     ) -> CapsuleSpectrumConfiguration {
         CapsuleSpectrumConfiguration(
@@ -202,7 +196,6 @@ struct CapsuleSpectrumConfiguration {
             heightBoost: 1.0,
             levelShaping: levelShaping,
             usesDetailedSampling: usesDetailedSampling,
-            usesExactBands: usesExactBands,
             motionBackend: motionBackend
         ) { bounds, count in
             let totalWidth = CGFloat(count) * capsuleWidth
@@ -320,9 +313,9 @@ final class CapsuleSpectrumHostView: NSView {
     private var count: Int { max(1, configuration.capsuleCount) }
 
     /// The exact band count to request from the service, or nil to use the
-    /// shared 6 / 36 waves.
+    /// shared six-band wave.
     private var exactBandRequest: Int? {
-        configuration.usesExactBands && count > TunedSpectrumEngine.baselineBandCount ? count : nil
+        count > TunedSpectrumEngine.baselineBandCount ? count : nil
     }
 
     // MARK: Configuration
@@ -335,7 +328,6 @@ final class CapsuleSpectrumHostView: NSView {
         let samplingChanged = newConfiguration.usesDetailedSampling != configuration.usesDetailedSampling
         let nextMotionBackend = Self.resolveMotionBackend(newConfiguration.motionBackend)
         let motionBackendChanged = nextMotionBackend != motionBackend
-        let wasExactBands = configuration.usesExactBands
         configuration = newConfiguration
         motionBackend = nextMotionBackend
         if motionBackendChanged {
@@ -346,7 +338,7 @@ final class CapsuleSpectrumHostView: NSView {
             rebuildCapsuleLayers()
             lastColorSignature = nil // force color re-apply for the new layers
         }
-        if countChanged || newConfiguration.usesExactBands != wasExactBands, let consumerID {
+        if countChanged, let consumerID {
             service.setAdaptiveBandCount(consumerID, count: exactBandRequest)
         }
         if countChanged || samplingChanged {
@@ -484,14 +476,12 @@ final class CapsuleSpectrumHostView: NSView {
         // service's idle-pose frames so they don't fight the collapse target.
         if !isPlaying, configuration.pausedBehavior == .collapseToDots { return }
 
-        // Above six bars the six-band contour can no longer address every
-        // capsule, so surfaces fall back to the engine's independent
-        // sub-band wave (36 values) and resample it to their own count.
+        // Above six bars every count has its own chain, laid out for exactly
+        // that many capsules. The 36-band wave only covers the first frames
+        // before the service publishes the new count.
         let wave: [Float]
-        if configuration.usesExactBands, let exact = frame.custom[count] {
-            wave = exact
-        } else if count > TunedSpectrumEngine.baselineBandCount {
-            wave = frame.detailed
+        if count > TunedSpectrumEngine.baselineBandCount {
+            wave = frame.custom[count] ?? frame.detailed
         } else {
             wave = frame.legacy
         }

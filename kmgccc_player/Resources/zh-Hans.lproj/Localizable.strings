@@ -257,6 +257,9 @@
 // MARK: - Mini Player
 "mini.not_playing" = "未在播放";
 "lyrics.empty_state" = "这才是真正的音乐。";
+"lyrics.menu.copy" = "拷贝歌词";
+"lyrics.menu.show_translation" = "显示翻译";
+"lyrics.menu.show_romanization" = "显示发音";
 
 // MARK: - Notifications / Alerts
 "alert.loading" = "加载中...";

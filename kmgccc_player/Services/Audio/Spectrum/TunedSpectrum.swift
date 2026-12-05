@@ -29,10 +29,11 @@
 //  The display spring is NOT here: every surface already owns one
 //  (CapsuleSpectrumDynamics). This class publishes the pre-spring target.
 //
-//  Band count: surfaces ask for 9 (< = baseline) or 36 (adaptive sub-bands),
-//  and resample further themselves. The low edge moves to 40 Hz above six
-//  bands because 20-40 Hz is empty in every reference track, and each band is
-//  capped by the number of FFT bins it actually contains.
+//  Band count: every surface above six bars gets its own chain laid out for
+//  its exact count. The low edge moves to 40 Hz above six bands because
+//  20-40 Hz is empty in every reference track, then rises with the count
+//  (up to 60 Hz) so the first bar keeps the kick. Each band is capped by the
+//  number of FFT bins it actually contains.
 //
 
 import Foundation
@@ -61,7 +62,8 @@ nonisolated enum TunedSpectrumParameters {
     static let deadbandLow: Double = 0.01
     static let deadbandHigh: Double = 0.06
 
-    /// Display low edge once the count exceeds six bands.
+    /// Lowest display edge once the count exceeds six bands; wider counts raise
+    /// it further (`BandLayout.adaptiveLowEdge`).
     static let multiBandLowEdge: Double = 40
 
     /// Front-end calibration from the 2048-point window back onto the numbers the
