@@ -1,0 +1,278 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1048 812" width="1048" height="812" role="img" aria-labelledby="roadmap-title roadmap-desc">
+  <title id="roadmap-title">Muci 路线图</title>
+  <desc id="roadmap-desc">Muci 接下来的演进方向，以应用图标为起点，通过平滑分叉曲线连接主胶囊与细分方向。</desc>
+  <style>
+    text {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", sans-serif;
+    }
+    .header-title {
+      font-size: 21px;
+      font-weight: 650;
+      letter-spacing: -0.01em;
+    }
+    .header-sub {
+      font-size: 13.5px;
+      font-weight: 400;
+    }
+    .origin-caption {
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+    }
+    .pill-text {
+      font-size: 14.5px;
+      letter-spacing: 0.005em;
+    }
+    .twig-text {
+      font-size: 13px;
+      font-weight: 500;
+      letter-spacing: 0.005em;
+    }
+  </style>
+  <defs>
+    <filter id="icon-shadow" x="-20%" y="-15%" width="140%" height="145%">
+      <feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#000000" flood-opacity="0.34"/>
+    </filter>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="0.5" y="0.5" width="1047" height="811" rx="18" fill="#151920" stroke="#242B36" stroke-width="1"/>
+
+  <!-- Header -->
+  <g id="header">
+    <text x="40" y="48" class="header-title" fill="#EEF2F6">Muci 路线图</text>
+    <text x="40" y="72" class="header-sub" fill="#8591A0">从本地原生出发，向更自由的视觉与听觉体验延伸</text>
+  </g>
+
+  <!-- Connecting Branches -->
+  <g id="branches">
+    <path d="M 132.0 434.0 C 190.3 434.0, 181.7 656.0, 240.0 656.0" fill="none" stroke="#3C485A" stroke-width="2.7" stroke-linecap="round"/>
+    <path d="M 142.0 434.0 C 194.9 434.0, 187.1 574.0, 240.0 574.0" fill="none" stroke="#3C485A" stroke-width="2.7" stroke-linecap="round"/>
+    <path d="M 102.0 434.0 L 148.0 434.0" fill="none" stroke="#586A82" stroke-width="3.2" stroke-linecap="round"/>
+    <path d="M 120.0 434.0 C 160.3 434.0, 151.7 206.0, 192.0 206.0" fill="none" stroke="#586A82" stroke-width="3.2" stroke-linecap="round"/>
+    <path d="M 148.0 434.0 C 185.4 434.0, 182.6 384.0, 220.0 384.0" fill="none" stroke="#586A82" stroke-width="3.2" stroke-linecap="round"/>
+    <path d="M 120.0 434.0 C 160.3 434.0, 151.7 742.0, 192.0 742.0" fill="none" stroke="#586A82" stroke-width="3.2" stroke-linecap="round"/>
+    <path d="M 148.0 434.0 C 185.4 434.0, 182.6 478.0, 220.0 478.0" fill="none" stroke="#586A82" stroke-width="3.2" stroke-linecap="round"/>
+    <path d="M 353.0 206.0 C 401.4 206.0, 397.6 124.0, 446.0 124.0" fill="none" stroke="#3C485A" stroke-width="2.7" stroke-linecap="round"/>
+    <path d="M 353.0 206.0 L 446.0 206.0" fill="none" stroke="#3C485A" stroke-width="2.7" stroke-linecap="round"/>
+    <path d="M 353.0 206.0 C 401.4 206.0, 397.6 288.0, 446.0 288.0" fill="none" stroke="#3C485A" stroke-width="2.7" stroke-linecap="round"/>
+    <path d="M 607.0 206.0 L 692.0 206.0" fill="none" stroke="#3C485A" stroke-width="2.7" stroke-linecap="round"/>
+    <path d="M 396.0 384.0 L 480.0 384.0" fill="none" stroke="#3C485A" stroke-width="2.7" stroke-linecap="round"/>
+    <path d="M 396.0 478.0 L 566.0 478.0" fill="none" stroke="#3C485A" stroke-width="2.7" stroke-linecap="round"/>
+    <path d="M 416.0 574.0 L 500.0 574.0" fill="none" stroke="#3C485A" stroke-width="2.7" stroke-linecap="round"/>
+    <path d="M 401.0 656.0 L 486.0 656.0" fill="none" stroke="#3C485A" stroke-width="2.7" stroke-linecap="round"/>
+    <path d="M 624.0 124.0 C 648.8 124.0, 645.2 102.0, 670.0 102.0" fill="none" stroke="#2E3848" stroke-width="1.9" stroke-linecap="round"/>
+    <path d="M 624.0 124.0 C 648.8 124.0, 645.2 146.0, 670.0 146.0" fill="none" stroke="#2E3848" stroke-width="1.9" stroke-linecap="round"/>
+    <path d="M 624.0 124.0 L 812.0 124.0" fill="none" stroke="#2E3848" stroke-width="1.9" stroke-linecap="round"/>
+    <path d="M 618.0 288.0 C 642.8 288.0, 639.2 266.0, 664.0 266.0" fill="none" stroke="#2E3848" stroke-width="1.9" stroke-linecap="round"/>
+    <path d="M 618.0 288.0 C 642.8 288.0, 639.2 310.0, 664.0 310.0" fill="none" stroke="#2E3848" stroke-width="1.9" stroke-linecap="round"/>
+    <path d="M 618.0 288.0 L 808.0 288.0" fill="none" stroke="#2E3848" stroke-width="1.9" stroke-linecap="round"/>
+    <path d="M 628.0 384.0 C 652.8 384.0, 649.2 362.0, 674.0 362.0" fill="none" stroke="#2E3848" stroke-width="1.9" stroke-linecap="round"/>
+    <path d="M 628.0 384.0 C 652.8 384.0, 649.2 406.0, 674.0 406.0" fill="none" stroke="#2E3848" stroke-width="1.9" stroke-linecap="round"/>
+    <path d="M 398.0 478.0 C 422.8 478.0, 419.2 452.0, 444.0 452.0" fill="none" stroke="#2E3848" stroke-width="1.9" stroke-linecap="round"/>
+    <path d="M 398.0 478.0 C 422.8 478.0, 419.2 504.0, 444.0 504.0" fill="none" stroke="#2E3848" stroke-width="1.9" stroke-linecap="round"/>
+    <path d="M 699.0 478.0 C 723.8 478.0, 720.2 456.0, 745.0 456.0" fill="none" stroke="#2E3848" stroke-width="1.9" stroke-linecap="round"/>
+    <path d="M 699.0 478.0 C 723.8 478.0, 720.2 500.0, 745.0 500.0" fill="none" stroke="#2E3848" stroke-width="1.9" stroke-linecap="round"/>
+    <path d="M 678.0 574.0 C 702.8 574.0, 699.2 552.0, 724.0 552.0" fill="none" stroke="#2E3848" stroke-width="1.9" stroke-linecap="round"/>
+    <path d="M 678.0 574.0 C 702.8 574.0, 699.2 596.0, 724.0 596.0" fill="none" stroke="#2E3848" stroke-width="1.9" stroke-linecap="round"/>
+    <path d="M 664.0 656.0 C 688.8 656.0, 685.2 634.0, 710.0 634.0" fill="none" stroke="#2E3848" stroke-width="1.9" stroke-linecap="round"/>
+    <path d="M 664.0 656.0 C 688.8 656.0, 685.2 678.0, 710.0 678.0" fill="none" stroke="#2E3848" stroke-width="1.9" stroke-linecap="round"/>
+    <path d="M 370.0 742.0 C 394.8 742.0, 391.2 720.0, 416.0 720.0" fill="none" stroke="#2E3848" stroke-width="1.9" stroke-linecap="round"/>
+    <path d="M 370.0 742.0 C 394.8 742.0, 391.2 764.0, 416.0 764.0" fill="none" stroke="#2E3848" stroke-width="1.9" stroke-linecap="round"/>
+    <path d="M 370.0 742.0 L 546.0 742.0" fill="none" stroke="#2E3848" stroke-width="1.9" stroke-linecap="round"/>
+    <path d="M 546.0 742.0 C 566.5 742.0, 563.5 720.0, 584.0 720.0" fill="none" stroke="#2E3848" stroke-width="1.9" stroke-linecap="round"/>
+    <path d="M 546.0 742.0 C 566.5 742.0, 563.5 764.0, 584.0 764.0" fill="none" stroke="#2E3848" stroke-width="1.9" stroke-linecap="round"/>
+  </g>
+
+  <!-- Muci App Icon Origin -->
+  <g id="origin">
+    <image x="38.0" y="400.0" width="68" height="68" filter="url(#icon-shadow)" href="data:image/png;base64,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"/>
+    <text x="72.0" y="488.0" text-anchor="middle" class="origin-caption" fill="#9AA6B5">Muci</text>
+  </g>
+
+  <!-- Fine-grained Twig Points -->
+  <g id="twigs">
+    <g>
+      <circle cx="670.0" cy="102.0" r="3.0" fill="#647285" fill-opacity="0.76"/>
+      <text x="680.0" y="106.5" class="twig-text" fill="#8B97A7">可视化编辑预览</text>
+    </g>
+    <g>
+      <circle cx="670.0" cy="146.0" r="3.0" fill="#647285" fill-opacity="0.76"/>
+      <text x="680.0" y="150.5" class="twig-text" fill="#8B97A7">社区皮肤市场</text>
+    </g>
+    <g>
+      <circle cx="812.0" cy="124.0" r="3.0" fill="#647285" fill-opacity="0.76"/>
+      <text x="822.0" y="128.5" class="twig-text" fill="#8B97A7">带来更多皮肤</text>
+    </g>
+    <g>
+      <circle cx="664.0" cy="266.0" r="3.0" fill="#C4655E" fill-opacity="0.76"/>
+      <text x="674.0" y="270.5" class="twig-text" fill="#C9A19E">依曲风自动换肤</text>
+    </g>
+    <g>
+      <circle cx="664.0" cy="310.0" r="3.0" fill="#C4655E" fill-opacity="0.76"/>
+      <text x="674.0" y="314.5" class="twig-text" fill="#C9A19E">Agent 编排画面</text>
+    </g>
+    <g>
+      <circle cx="808.0" cy="288.0" r="3.0" fill="#C4655E" fill-opacity="0.76"/>
+      <text x="818.0" y="292.5" class="twig-text" fill="#C9A19E">基于音频分析的皮肤调度</text>
+    </g>
+    <g>
+      <circle cx="674.0" cy="362.0" r="3.0" fill="#557EA0" fill-opacity="0.76"/>
+      <text x="684.0" y="366.5" class="twig-text" fill="#9CB6CC">Navidrome 接入</text>
+    </g>
+    <g>
+      <circle cx="674.0" cy="406.0" r="3.0" fill="#557EA0" fill-opacity="0.76"/>
+      <text x="684.0" y="410.5" class="twig-text" fill="#9CB6CC">自建音乐服务端</text>
+    </g>
+    <g>
+      <circle cx="444.0" cy="452.0" r="3.0" fill="#6D8960" fill-opacity="0.76"/>
+      <text x="454.0" y="456.5" class="twig-text" fill="#ABC49F">桌面歌词</text>
+    </g>
+    <g>
+      <circle cx="444.0" cy="504.0" r="3.0" fill="#6D8960" fill-opacity="0.76"/>
+      <text x="454.0" y="508.5" class="twig-text" fill="#ABC49F">菜单栏歌词</text>
+    </g>
+    <g>
+      <circle cx="745.0" cy="456.0" r="3.0" fill="#6D8960" fill-opacity="0.76"/>
+      <text x="755.0" y="460.5" class="twig-text" fill="#ABC49F">壁纸专属皮肤模式</text>
+    </g>
+    <g>
+      <circle cx="745.0" cy="500.0" r="3.0" fill="#6D8960" fill-opacity="0.76"/>
+      <text x="755.0" y="504.5" class="twig-text" fill="#ABC49F">自定义桌面布局</text>
+    </g>
+    <g>
+      <circle cx="724.0" cy="552.0" r="3.0" fill="#647285" fill-opacity="0.76"/>
+      <text x="734.0" y="556.5" class="twig-text" fill="#8B97A7">本地时间轴微调</text>
+    </g>
+    <g>
+      <circle cx="724.0" cy="596.0" r="3.0" fill="#647285" fill-opacity="0.76"/>
+      <text x="734.0" y="600.5" class="twig-text" fill="#8B97A7">多源智能匹配</text>
+    </g>
+    <g>
+      <circle cx="710.0" cy="634.0" r="3.0" fill="#647285" fill-opacity="0.76"/>
+      <text x="720.0" y="638.5" class="twig-text" fill="#8B97A7">实时声部处理</text>
+    </g>
+    <g>
+      <circle cx="710.0" cy="678.0" r="3.0" fill="#647285" fill-opacity="0.76"/>
+      <text x="720.0" y="682.5" class="twig-text" fill="#8B97A7">音效预设分享</text>
+    </g>
+    <g>
+      <circle cx="416.0" cy="720.0" r="3.0" fill="#A87B55" fill-opacity="0.76"/>
+      <text x="426.0" y="724.5" class="twig-text" fill="#C9AB90">使用指南与常见问题</text>
+    </g>
+    <g>
+      <circle cx="416.0" cy="764.0" r="3.0" fill="#A87B55" fill-opacity="0.76"/>
+      <text x="426.0" y="768.5" class="twig-text" fill="#C9AB90">皮肤开发样例库</text>
+    </g>
+    <g>
+      <circle cx="584.0" cy="720.0" r="3.0" fill="#A87B55" fill-opacity="0.76"/>
+      <text x="594.0" y="724.5" class="twig-text" fill="#C9AB90">自动化与 MCP 指南</text>
+    </g>
+    <g>
+      <circle cx="584.0" cy="764.0" r="3.0" fill="#A87B55" fill-opacity="0.76"/>
+      <text x="594.0" y="768.5" class="twig-text" fill="#C9AB90">架构与贡献指引</text>
+    </g>
+  </g>
+
+  <!-- Main Capsules -->
+  <g id="capsules">
+    <g>
+      <rect x="184.0" y="186.0" width="177.0" height="40" rx="20.0" fill="#C4655E"/>
+      <g transform="translate(199.0, 198.0)" color="#FFFFFF" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity="0.94">
+        <path d="M8 2.2 2 5.4 8 8.6 14 5.4Z"/><path d="M2 8.4 8 11.6 14 8.4"/><path d="M2 11.4 8 14.6 14 11.4"/>
+      </g>
+      <text x="223.0" y="211.2" class="pill-text" font-weight="600" fill="#FFFFFF">自定义皮肤正式版</text>
+    </g>
+    <g>
+      <rect x="438.0" y="104.0" width="192.0" height="40" rx="20.0" fill="#202733"/>
+      <g transform="translate(453.0, 116.0)" color="#8B97A7" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity="0.80">
+        <rect x="2.3" y="2.3" width="4.6" height="4.6" rx="1.2"/><rect x="9.1" y="2.3" width="4.6" height="4.6" rx="1.2"/><rect x="2.3" y="9.1" width="4.6" height="4.6" rx="1.2"/><rect x="9.1" y="9.1" width="4.6" height="4.6" rx="1.2"/>
+      </g>
+      <text x="477.0" y="129.2" class="pill-text" font-weight="500" fill="#8B97A7">创作工具与皮肤生态</text>
+    </g>
+    <g>
+      <rect x="438.0" y="186.0" width="177.0" height="40" rx="20.0" fill="#3E2A2D"/>
+      <g transform="translate(453.0, 198.0)" color="#E4BBB7" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity="0.88">
+        <path d="M2.2 11.4c1.8-3.4 3.7-3.4 5.6 0 1.9 3.4 3.8 3.4 6-1.2"/><path d="M3.2 6.2c1.4-2.1 2.9-2.1 4.4 0"/><circle cx="12.5" cy="4.2" r="1.2" fill="currentColor" stroke="none"/>
+      </g>
+      <text x="477.0" y="211.2" class="pill-text" font-weight="550" fill="#E4BBB7">程序化笔触与动效</text>
+    </g>
+    <g>
+      <rect x="684.0" y="186.0" width="177.0" height="40" rx="20.0" fill="#3E2A2D"/>
+      <g transform="translate(699.0, 198.0)" color="#E4BBB7" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity="0.88">
+        <rect x="2" y="3.2" width="12" height="9.6" rx="2.2"/><path d="M6.6 6.1 10.4 8 6.6 9.9Z" fill="currentColor" stroke="none"/>
+      </g>
+      <text x="723.0" y="211.2" class="pill-text" font-weight="550" fill="#E4BBB7">歌词画面导出分享</text>
+    </g>
+    <g>
+      <rect x="438.0" y="268.0" width="186.0" height="40" rx="20.0" fill="#3E2A2D"/>
+      <g transform="translate(453.0, 280.0)" color="#E4BBB7" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity="0.88">
+        <path d="M8.5 1.8 9.9 6.1 14.2 7.5 9.9 8.9 8.5 13.2 7.1 8.9 2.8 7.5 7.1 6.1Z"/><path d="M3.2 2.4v2.4M2 3.6h2.4"/>
+      </g>
+      <text x="477.0" y="293.2" class="pill-text" font-weight="550" fill="#E4BBB7">AI 视觉与显示调度</text>
+    </g>
+    <g>
+      <rect x="212.0" y="364.0" width="192.0" height="40" rx="20.0" fill="#557EA0"/>
+      <g transform="translate(227.0, 376.0)" color="#FFFFFF" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity="0.94">
+        <ellipse cx="8" cy="3.8" rx="5.2" ry="2.1"/><path d="M2.8 3.8v8.4c0 1.16 2.33 2.1 5.2 2.1s5.2-.94 5.2-2.1V3.8"/><path d="M2.8 8c0 1.16 2.33 2.1 5.2 2.1s5.2-.94 5.2-2.1"/>
+      </g>
+      <text x="251.0" y="389.2" class="pill-text" font-weight="600" fill="#FFFFFF">SQLite 本地资料库</text>
+    </g>
+    <g>
+      <rect x="472.0" y="364.0" width="162.0" height="40" rx="20.0" fill="#223240"/>
+      <g transform="translate(487.0, 376.0)" color="#B5CFE3" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity="0.88">
+        <path d="M4.6 12.6h7.2a2.8 2.8 0 0 0 .4-5.57A4.2 4.2 0 0 0 4.1 6.2a3.1 3.1 0 0 0 .5 6.4Z"/>
+      </g>
+      <text x="511.0" y="389.2" class="pill-text" font-weight="550" fill="#B5CFE3">云端与自建服务</text>
+    </g>
+    <g>
+      <rect x="212.0" y="458.0" width="192.0" height="40" rx="20.0" fill="#6D8960"/>
+      <g transform="translate(227.0, 470.0)" color="#FFFFFF" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity="0.94">
+        <rect x="2" y="2.6" width="12" height="10.8" rx="2.2"/><path d="M2 6h12"/><path d="M7.6 6v7.4"/>
+      </g>
+      <text x="251.0" y="483.2" class="pill-text" font-weight="600" fill="#FFFFFF">桌面小组件与菜单栏</text>
+    </g>
+    <g>
+      <rect x="558.0" y="458.0" width="147.0" height="40" rx="20.0" fill="#273528"/>
+      <g transform="translate(573.0, 470.0)" color="#C1D6B8" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity="0.88">
+        <rect x="2" y="2.6" width="12" height="9.4" rx="2"/><path d="M2.5 10.2 5.8 7.2 8.6 9.6 10.8 7.7 13.6 10.2"/><path d="M5.6 14h4.8"/>
+      </g>
+      <text x="597.0" y="483.2" class="pill-text" font-weight="550" fill="#C1D6B8">桌面壁纸模式</text>
+    </g>
+    <g>
+      <rect x="232.0" y="554.0" width="192.0" height="40" rx="20.0" fill="#233436"/>
+      <g transform="translate(247.0, 566.0)" color="#B3CFD0" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity="0.88">
+        <path d="M6.8 9.2a3.2 3.2 0 0 0 4.5 0l1.6-1.6a3.2 3.2 0 0 0-4.5-4.5L7.5 4"/><path d="M9.2 6.8a3.2 3.2 0 0 0-4.5 0L3.1 8.4a3.2 3.2 0 0 0 4.5 4.5L8.5 12"/>
+      </g>
+      <text x="271.0" y="579.2" class="pill-text" font-weight="550" fill="#B3CFD0">更多外部播放器联动</text>
+    </g>
+    <g>
+      <rect x="492.0" y="554.0" width="192.0" height="40" rx="20.0" fill="#202733"/>
+      <g transform="translate(507.0, 566.0)" color="#8B97A7" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity="0.80">
+        <path d="M2.5 4.2h11"/><path d="M2.5 8h7.5"/><path d="M2.5 11.8h5.5"/><circle cx="12.2" cy="11.2" r="1.7"/><path d="M13.9 11.2V7.2"/>
+      </g>
+      <text x="531.0" y="579.2" class="pill-text" font-weight="500" fill="#8B97A7">歌词编辑与多源拓展</text>
+    </g>
+    <g>
+      <rect x="232.0" y="636.0" width="177.0" height="40" rx="20.0" fill="#202733"/>
+      <g transform="translate(247.0, 648.0)" color="#8B97A7" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity="0.80">
+        <path d="M2.6 6.8v2.4"/><path d="M6.2 4.2v7.6"/><path d="M9.8 2.6v10.8"/><path d="M13.4 5.4v5.2"/>
+      </g>
+      <text x="271.0" y="661.2" class="pill-text" font-weight="500" fill="#8B97A7">歌曲音质信息呈现</text>
+    </g>
+    <g>
+      <rect x="478.0" y="636.0" width="192.0" height="40" rx="20.0" fill="#202733"/>
+      <g transform="translate(493.0, 648.0)" color="#8B97A7" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity="0.80">
+        <path d="M2.4 4.2h11.2M2.4 8h11.2M2.4 11.8h11.2"/><circle cx="5.5" cy="4.2" r="1.5" fill="currentColor" stroke="none"/><circle cx="10.8" cy="8" r="1.5" fill="currentColor" stroke="none"/><circle cx="6.8" cy="11.8" r="1.5" fill="currentColor" stroke="none"/>
+      </g>
+      <text x="517.0" y="661.2" class="pill-text" font-weight="500" fill="#8B97A7">进阶音效与音频处理</text>
+    </g>
+    <g>
+      <rect x="184.0" y="722.0" width="192.0" height="40" rx="20.0" fill="#A87B55"/>
+      <g transform="translate(199.0, 734.0)" color="#FFFFFF" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none" opacity="0.94">
+        <path d="M8 4.2c-1.4-1.2-3.4-1.6-5.6-1.4v9.4c2.2-.2 4.2.2 5.6 1.4"/><path d="M8 4.2c1.4-1.2 3.4-1.6 5.6-1.4v9.4c-2.2-.2-4.2.2-5.6 1.4"/><path d="M8 4.2v9.4"/>
+      </g>
+      <text x="223.0" y="747.2" class="pill-text" font-weight="600" fill="#FFFFFF">完善使用与开发文档</text>
+    </g>
+  </g>
+</svg>

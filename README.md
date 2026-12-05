@@ -103,6 +103,17 @@ CUE 整轨和 SACD ISO 支持按曲目导入，可以分别播放、匹配歌曲
 
 前往 [GitHub Releases](https://github.com/kmgcc/Muci/releases/latest) 下载最新的 DMG 安装包，打开后将 Muci 拖入「应用程序」即可。已经安装 Muci 的用户可以在应用内直接更新，并继续使用原有的资料库。
 
+## 路线图
+
+以下是 Muci 接下来的主要演进方向，会随实际开发节奏动态调整，欢迎在 [GitHub Issues](https://github.com/kmgcc/Muci/issues) 中交流想法。
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/roadmap-dark.svg" />
+    <img src="docs/assets/readme/roadmap-light.svg" width="100%" alt="Muci 路线图" />
+  </picture>
+</p>
+
 ## 文档与参与贡献
 
 - [文档总览](docs/README.md)
