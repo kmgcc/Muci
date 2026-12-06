@@ -12,6 +12,24 @@
 </p>
 
 <p align="center">
+  <a href="https://github.com/kmgcc/Muci/releases/latest">
+    <img src="https://img.shields.io/github/v/release/kmgcc/Muci?style=flat-square&label=Release&color=B55852&labelColor=2B2D28" alt="最新版本" />
+  </a>
+  <a href="#系统要求与安装">
+    <img src="https://img.shields.io/badge/macOS-26%2B%20Apple%20Silicon-4E6F88?style=flat-square&labelColor=2B2D28" alt="macOS 26+ Apple Silicon" />
+  </a>
+  <a href="https://github.com/kmgcc/Muci/releases">
+    <img src="https://img.shields.io/github/downloads/kmgcc/Muci/total?style=flat-square&label=Downloads&color=687B57&labelColor=2B2D28" alt="总下载量" />
+  </a>
+  <a href="https://github.com/kmgcc/Muci/stargazers">
+    <img src="https://img.shields.io/github/stars/kmgcc/Muci?style=flat-square&label=Stars&color=9B704D&labelColor=2B2D28" alt="GitHub Stars" />
+  </a>
+  <a href="LICENSE.txt">
+    <img src="https://img.shields.io/badge/License-AGPL--3.0-5C6458?style=flat-square&labelColor=2B2D28" alt="AGPL-3.0 许可证" />
+  </a>
+</p>
+
+<p align="center">
   <a href="https://github.com/kmgcc/Muci/releases/latest">下载最新版本</a>
   &nbsp;&nbsp;|&nbsp;&nbsp;
   <a href="https://player.kmgccc.cn">官方网站</a>
@@ -117,11 +135,12 @@ CUE 整轨和 SACD ISO 支持按曲目导入，可以分别播放、匹配歌曲
 ## 文档与参与贡献
 
 - [文档总览](docs/README.md)
+- [更新日志](CHANGELOG.md)
 - [源码构建与参与贡献](CONTRIBUTING.md)
 - [自定义皮肤制作](docs/skin-authoring-native.md)
 - [MCP 接入指南](docs/automation-mcp.md)
 
-欢迎通过 [GitHub Issues](https://github.com/kmgcc/Muci/issues) 提出建议或反馈问题，也欢迎参与项目开发。安全问题请通过 [SECURITY.md](SECURITY.md) 中的渠道报告。
+欢迎通过 [GitHub Issues](https://github.com/kmgcc/Muci/issues) 反馈问题或提出建议，也欢迎在 [GitHub Discussions](https://github.com/kmgcc/Muci/discussions) 中分享自定义皮肤与使用交流。安全问题请通过 [SECURITY.md](SECURITY.md) 中的渠道报告。
 
 ## 致谢
 
@@ -161,3 +180,13 @@ CUE 整轨和 SACD ISO 支持按曲目导入，可以分别播放、匹配歌曲
 代码基于 GNU Affero General Public License v3.0 (AGPL-3.0) 发布。第三方组件遵循各自的开源许可证，详见应用内 About 页面及 `Licenses` 目录。
 
 支持 macOS 26 及以上 Apple Silicon Mac。
+
+## Star History
+
+<a href="https://star-history.com/#kmgcc/Muci&Date">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=kmgcc/Muci&type=Date&theme=dark" />
+    <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=kmgcc/Muci&type=Date" />
+    <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=kmgcc/Muci&type=Date" width="100%" />
+  </picture>
+</a>
