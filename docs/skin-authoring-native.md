@@ -202,7 +202,7 @@ manifest 顶层的 `let` 为反复出现的表达式命名，例如 `"let": {"he
 | `lyrics` | `lyrics.document@1`、`lyrics.derived@1`、`lyrics.prefs@1`、`lyrics.source@1` | 全文、逐词时间、翻译、罗马音、背景人声；当前行与间奏；用户的歌词设置；TTML 源文本 |
 | `theme` | `theme@1`、`theme.foreground@1`、`theme.analysis@1` | ThemeStore 的语义角色；各控件前景策略下的颜色；封面分析结果 |
 | `audio` | `audio.raw@1`、`audio.bands@1`、`audio.led@1`、`audio.spectrum@1` | 共享 PCM、FFT、RMS、峰值与可用状态；分频能量与鼓点；LED；`spectrum()` |
-| `viewport`、`motion` | `viewport@1`、`motion@1` | 实际视口、显示比例、可访问性；按用户动画速度换算的 token 时长 |
+| `viewport`、`motion` | `viewport@1`、`motion@1` | 实际视口、显示比例、深浅外观、可访问性；按用户动画速度换算的 token 时长 |
 | `host`、`prefs` | `host@1`、`host.pointer@1`、`prefs@1` | 宿主状态与布局、指针；用户设置 |
 | `like`、`library` | `like@1`、`like.state@1`、`library.playlists@1` | 喜欢状态（`like.state` 为 none、liked 或 disliked）、播放列表 |
 | `output` | `output@1` | 当前输出设备的名称与图标、是否跟随系统、可选设备列表 |
@@ -326,7 +326,7 @@ token 可以是名称，也可以是与 `animation` 相同的记录。`spring` �
 }}
 ```
 
-`easeIn`、`easeOut`、`easeInOut` 与 `backOut` 把 0 到 1 的进度映射为缓动曲线，`backOut` 带回弹。表达式里的时长宜写成 MotionKit token 的倍数：声明 `motion@1` 后，`motion.emphasis`、`motion.contentReplacement` 等给出各 token 按用户动画速度换算后的秒数，`motion.speed` 为相对标准速度的倍率；上例的 0.5 可写作 `motion.emphasis`。颜色同理取自 `theme.*`，皮肤便随歌曲换色。`presentation.controlForeground` 为 `fixedLight` 的皮肤画在暗场上，`theme.*` 与 `viewport.isDark` 始终按深色外观给出，日间模式下也取夜间配色。逐字运动与 `glyphs` 过渡可以叠加；`outline` 为每个字描边，写成宽度，或 `{width, color, hollow}`，`hollow` 只留外圈，适合做空心衬底大字；宽度为 0 时不描边。`extrude` 为每个字加上实心的厚度，写成深度，或 `{depth, angle, color, endColor}`，颜色由近及远渐变。glyphMotion 另有 `split`（红蓝错开的点数，逐字色散）与 `smearX`/`smearY`（沿位移方向的拖影）。`glow` 写成 `{radius, color, core}`，给每个字加上贴合字形的辉光：一层模糊副本取半径的七分之一（模糊最多 16 点），贴着字形形成亮边；更远的光是一团以字为中心、随距离近似平方衰减的圆形光晕，伸到字外约 1.5 倍半径，不用模糊，所以大半径也不拖慢渲染；这些都以加亮叠在字上，`core`（0 到 1）同时把字本身提亮到接近白色；亮度由 glyphMotion 的 `glow` 逐字决定（0 不亮，1 全亮，大于 1 是更亮的一闪），光随字一起运动；半径为 0 时不发光。在 `render: "gpu"` 图层里，辉光是真实的泛光：发光的字先画进一组逐级减半的高动态范围画面，各级按倍频程等权叠加，得到光在空气与镜头中散射的平方反比衰减，近处贴合字形，远处化作一层宽阔的薄晕，`radius` 即这层薄晕所及的距离。`strength`（默认 2.5）为曝光，`haze`（默认 1.4）加厚最外两级的薄晕，`saturation`（0 到 2，默认 1）调节光色浓淡，0 为无色的白光；光越淡，颜色越饱和，色相按色系偏移：淡黄偏向橙红，红偏向紫，绿与青偏向蓝。每个字的辉光取自己的颜色，同一画面最多分三组光色，更多颜色并入最接近的一组。减弱动态效果时逐字运动停止，描边与厚度保留。
+`easeIn`、`easeOut`、`easeInOut` 与 `backOut` 把 0 到 1 的进度映射为缓动曲线，`backOut` 带回弹。表达式里的时长宜写成 MotionKit token 的倍数：声明 `motion@1` 后，`motion.emphasis`、`motion.contentReplacement` 等给出各 token 按用户动画速度换算后的秒数，`motion.speed` 为相对标准速度的倍率；上例的 0.5 可写作 `motion.emphasis`。颜色同理取自 `theme.*`，皮肤便随歌曲换色。`presentation.controlForeground` 为 `fixedLight` 的皮肤画在暗场上，`theme.*` 与 `viewport.isDark` 始终按深色外观给出，日间模式下也取夜间配色；App 自身的深浅外观由 `viewport.appIsDark` 与 `viewport.appColorScheme`（`"dark"` 或 `"light"`）给出，任何皮肤读到的都是实际外观，可据此在日间调亮场景。逐字运动与 `glyphs` 过渡可以叠加；`outline` 为每个字描边，写成宽度，或 `{width, color, hollow}`，`hollow` 只留外圈，适合做空心衬底大字；宽度为 0 时不描边。`extrude` 为每个字加上实心的厚度，写成深度，或 `{depth, angle, color, endColor}`，颜色由近及远渐变。glyphMotion 另有 `split`（红蓝错开的点数，逐字色散）与 `smearX`/`smearY`（沿位移方向的拖影）。`glow` 写成 `{radius, color, core}`，给每个字加上贴合字形的辉光：一层模糊副本取半径的七分之一（模糊最多 16 点），贴着字形形成亮边；更远的光是一团以字为中心、随距离近似平方衰减的圆形光晕，伸到字外约 1.5 倍半径，不用模糊，所以大半径也不拖慢渲染；这些都以加亮叠在字上，`core`（0 到 1）同时把字本身提亮到接近白色；亮度由 glyphMotion 的 `glow` 逐字决定（0 不亮，1 全亮，大于 1 是更亮的一闪），光随字一起运动；半径为 0 时不发光。在 `render: "gpu"` 图层里，辉光是真实的泛光：发光的字先画进一组逐级减半的高动态范围画面，各级按倍频程等权叠加，得到光在空气与镜头中散射的平方反比衰减，近处贴合字形，远处化作一层宽阔的薄晕，`radius` 即这层薄晕所及的距离。`strength`（默认 2.5）为曝光，`haze`（默认 1.4）加厚最外两级的薄晕，`saturation`（0 到 2，默认 1）调节光色浓淡，0 为无色的白光；光越淡，颜色越饱和，色相按色系偏移：淡黄偏向橙红，红偏向紫，绿与青偏向蓝。每个字的辉光取自己的颜色，同一画面最多分三组光色，更多颜色并入最接近的一组。减弱动态效果时逐字运动停止，描边与厚度保留。
 
 文字默认按像素栅格绘制，缓慢缩放或平移时会一格一格地跳。`text` 写上 `"subpixel": true` 后，每个字按字形轮廓填充，位置与字号连续变化，适合镜头缓推和逐字慢移的大字；表情符号等没有轮廓的字仍按原方式绘制。
 

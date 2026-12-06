@@ -134,7 +134,8 @@ enum SkinDataSchema {
             ("viewport.min", .number), ("viewport.max", .number), ("viewport.aspect", .number),
             ("viewport.displayScale", .number), ("viewport.maximumRefreshRate", .number), ("viewport.surface", .text),
             ("viewport.fullscreenHost", .text), ("viewport.isFullscreen", .boolean), ("viewport.colorScheme", .text),
-            ("viewport.isDark", .boolean), ("viewport.reduceMotion", .boolean), ("viewport.reduceTransparency", .boolean),
+            ("viewport.isDark", .boolean), ("viewport.appIsDark", .boolean), ("viewport.appColorScheme", .text),
+            ("viewport.reduceMotion", .boolean), ("viewport.reduceTransparency", .boolean),
             ("viewport.increaseContrast", .boolean), ("viewport.safeArea", .record),
         ])
         // MotionKit token durations in seconds after the user's motion speed, for timing written in expressions.

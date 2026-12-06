@@ -242,6 +242,9 @@ struct SkinSceneFeeds: View {
             "viewport.surface": .text(viewport.surface.rawValue), "viewport.fullscreenHost": .text(String(describing: viewport.fullscreenHost)),
             "viewport.isFullscreen": .boolean(viewport.surface == .fullscreen), "viewport.isDark": .boolean(scheme == .dark),
             "viewport.colorScheme": .text(scheme == .dark ? "dark" : "light"),
+            // The app's own appearance, which a fixed-light skin's palette above never follows.
+            "viewport.appIsDark": .boolean(theme.colorScheme == .dark),
+            "viewport.appColorScheme": .text(theme.colorScheme == .dark ? "dark" : "light"),
             "viewport.reduceMotion": .boolean(reduceMotion), "viewport.reduceTransparency": .boolean(reduceTransparency),
             "viewport.increaseContrast": .boolean(contrast == .increased), "viewport.safeArea": .record([:]),
             "motion.speed": .number(MotionTokens.standard.emphasis.duration / max(0.001, motionTokens.emphasis.duration)),
