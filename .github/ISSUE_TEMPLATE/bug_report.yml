@@ -1,0 +1,72 @@
+name: 问题反馈
+description: 报告程序异常、崩溃或与预期表现不符的问题
+title: "[Bug] "
+labels:
+  - bug
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢反馈。尽量补充版本、复现步骤与截图，有助于更快定位问题。
+
+  - type: textarea
+    id: description
+    attributes:
+      label: 问题描述
+      description: 简明说明遇到了什么现象，以及你期望的行为。
+      placeholder: 例如：切歌后全屏歌词停留在上一首，或导入某类音频文件时无响应。
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 列出可以触发该问题的操作顺序。
+      placeholder: |
+        1. 打开 Muci 并播放……
+        2. 切换到……
+        3. 观察到……
+    validations:
+      required: true
+
+  - type: input
+    id: app_version
+    attributes:
+      label: Muci 版本
+      description: 可在菜单栏「Muci → 关于 Muci」中查看版本号与构建号。
+      placeholder: 例如：2.4.2 (123)
+    validations:
+      required: true
+
+  - type: input
+    id: macos_version
+    attributes:
+      label: macOS 版本与机型
+      placeholder: 例如：macOS 26.2，MacBook Pro M3 Pro
+    validations:
+      required: true
+
+  - type: dropdown
+    id: playback_source
+    attributes:
+      label: 涉及的播放来源或功能区域
+      options:
+        - 本地音乐资料库
+        - 外部播放（Apple Music 等）
+        - 动态歌词
+        - 皮肤与全屏显示
+        - 音频播放与音效（DSP）
+        - AI 自动化（MCP / CLI）
+        - 安装、更新或启动
+        - 其他
+    validations:
+      required: false
+
+  - type: textarea
+    id: evidence
+    attributes:
+      label: 截图、录屏或崩溃报告
+      description: 可直接拖入截图或录屏；如发生崩溃，可在下次启动的报告弹窗点击「保存报告…」，核对内容后附上必要的脱敏片段。
+    validations:
+      required: false

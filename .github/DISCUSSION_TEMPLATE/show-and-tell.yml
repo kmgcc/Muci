@@ -1,0 +1,50 @@
+title: "[作品展示] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        欢迎分享你制作的自定义皮肤、DSP 音效脚本或桌面听歌搭配。
+
+  - type: dropdown
+    id: showcase_type
+    attributes:
+      label: 分享类型
+      options:
+        - 自定义皮肤
+        - DSP 音效脚本或预设
+        - 桌面与视觉搭配
+        - 其他创作
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: 作品简介与设计思路
+      description: 简短介绍它的视觉风格、交互特点或适用场景。
+    validations:
+      required: true
+
+  - type: textarea
+    id: preview
+    attributes:
+      label: 预览截图或演示视频
+      description: 直接拖入截图、GIF 或短视频，方便大家第一时间看到效果。
+    validations:
+      required: true
+
+  - type: input
+    id: compat
+    attributes:
+      label: 适用的 Muci 版本
+      placeholder: 例如：Muci 2.4.2 及以上
+    validations:
+      required: false
+
+  - type: textarea
+    id: link
+    attributes:
+      label: 获取方式或仓库链接
+      description: 附上皮肤 `.zip` 包、GitHub 仓库链接或脚本内容，并注明使用说明或许可方式。
+    validations:
+      required: false

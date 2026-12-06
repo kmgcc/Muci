@@ -1,0 +1,11 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 社区讨论与皮肤展示（GitHub Discussions）
+    url: https://github.com/kmgcc/Muci/discussions
+    about: 使用答疑、想法交流、自定义皮肤与音效脚本分享
+  - name: 官方网站与文档
+    url: https://player.kmgccc.cn
+    about: 查看最新版本介绍与使用说明
+  - name: 安全问题报告
+    url: https://github.com/kmgcc/Muci/blob/main/SECURITY.md
+    about: 安全漏洞请按说明通过私密渠道反馈

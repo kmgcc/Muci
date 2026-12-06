@@ -1,0 +1,51 @@
+name: 皮肤与视觉反馈
+description: 反馈内置皮肤显示异常、自定义皮肤引擎问题或视觉能力建议
+title: "[Skin] "
+labels:
+  - skin
+body:
+  - type: dropdown
+    id: skin_scope
+    attributes:
+      label: 涉及的皮肤类型
+      options:
+        - 内置皮肤（字潮 / 全景 / 光碟 / 画框 / 磁带 / Apple / AM）
+        - 自定义皮肤制作与引擎能力
+        - 封面配色与音频可视化
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: display_mode
+    attributes:
+      label: 出现问题的显示模式
+      options:
+        - label: 主窗口普通播放页
+        - label: 主窗口内嵌全屏
+        - label: 独立全屏窗口
+        - label: 系统全屏
+        - label: 悬浮歌词窗口 / MiniPlayer
+
+  - type: textarea
+    id: details
+    attributes:
+      label: 具体现象或建议
+      description: 说明触发条件、使用的皮肤名称与参数配置；如果是自制皮肤，欢迎附上最小复现包或场景片段。
+    validations:
+      required: true
+
+  - type: input
+    id: env
+    attributes:
+      label: 版本与显示环境
+      placeholder: 例如：Muci 2.4.2，macOS 26.2，外接 4K 显示器 / 内置 XDR 屏幕
+    validations:
+      required: false
+
+  - type: textarea
+    id: media
+    attributes:
+      label: 截图或录屏
+      description: 视觉与动效问题附上截图或短视频能极大加快排查。
+    validations:
+      required: false

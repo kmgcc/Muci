@@ -1,0 +1,29 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        使用过程中遇到任何疑问都可以在这里提问。明确的版本与场景信息有助于更快获得解答。
+
+  - type: textarea
+    id: question
+    attributes:
+      label: 你的问题
+      description: 清楚说明想实现的效果或遇到的困惑。
+    validations:
+      required: true
+
+  - type: input
+    id: env
+    attributes:
+      label: 环境信息
+      placeholder: 例如：Muci 2.4.2，macOS 26.2，MacBook Air M3
+    validations:
+      required: false
+
+  - type: textarea
+    id: tried
+    attributes:
+      label: 已尝试的方法或补充截图
+      description: 可选，附上设置截图或排查过程。
+    validations:
+      required: false

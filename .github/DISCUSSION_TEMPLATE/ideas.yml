@@ -1,0 +1,21 @@
+body:
+  - type: markdown
+    attributes:
+      value: |
+        适合抛出尚未成型的新构想、交互探讨或视觉灵感。如果是明确的程序缺陷，建议提交到 Issues。
+
+  - type: textarea
+    id: idea
+    attributes:
+      label: 想法概述
+      description: 描述你想探讨的方向或期待的体验。
+    validations:
+      required: true
+
+  - type: textarea
+    id: context
+    attributes:
+      label: 使用场景与参考
+      description: 可选，分享你的听歌习惯、设计参考或示意图。
+    validations:
+      required: false
