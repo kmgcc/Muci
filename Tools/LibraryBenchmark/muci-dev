@@ -1,0 +1,17 @@
+#!/bin/bash
+# Automation CLI bound to the Muci Dev build of this worktree. Never starts an
+# App (--no-launch) and never talks to the daily Muci socket.
+#
+#   Tools/LibraryBenchmark/muci-dev automation call library.list --json
+#   Tools/LibraryBenchmark/muci-dev library tracks --limit 5
+#
+# Launch the App first with scripts/build_and_run.sh --unattended (pickers and
+# confirmations answered from the command line) or --dev (a person answers).
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+CONFIGURATION="${CONFIGURATION:-Release}"
+APP="${MUCI_DEV_APP:-$ROOT/build/DerivedData-dev/Build/Products/$CONFIGURATION/Muci Dev.app}"
+CLI="$APP/Contents/Resources/Tools/player-automation"
+[[ -x "$CLI" ]] || { echo "error: automation CLI not found at $CLI (build with scripts/build_and_run.sh --dev)" >&2; exit 1; }
+export KMGCCC_AUTOMATION_SOCKET="$HOME/Library/Application Support/kmgccc.player.dev/Automation/automation.sock"
+exec "$CLI" "$@" --no-launch
