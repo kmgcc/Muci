@@ -1,0 +1,82 @@
+import Foundation
+import LibraryStoreProto
+
+// proto-import <library-dir> <source-dir> [--batch N] [--reads N] [--virtual COUNT]
+// Imports a source folder (or COUNT virtual files) into a prototype library
+// and reports time, footprint before/peak/after, and batches.
+
+let arguments = CommandLine.arguments
+guard arguments.count >= 3 else {
+    FileHandle.standardError.write(Data("usage: proto-import <library-dir> <source-dir> [--batch N] [--reads N] [--virtual COUNT]\n".utf8))
+    exit(2)
+}
+func option(_ name: String) -> Int? {
+    guard let index = arguments.firstIndex(of: name), index + 1 < arguments.count else { return nil }
+    return Int(arguments[index + 1])
+}
+let libraryURL = URL(fileURLWithPath: arguments[1])
+let sourceURL = URL(fileURLWithPath: arguments[2])
+let batchSize = option("--batch") ?? 100
+var options = ImportOptions()
+options.maxConcurrentReads = option("--reads") ?? 4
+let virtualCount = option("--virtual")
+
+final class PeakSampler: @unchecked Sendable {
+    private let lock = NSLock()
+    private var peak: UInt64 = 0
+    private var samples: [(Double, UInt64)] = []
+    private let start = Date()
+    func sample() {
+        let value = Footprint.current()
+        lock.lock(); defer { lock.unlock() }
+        peak = max(peak, value)
+        samples.append((Date().timeIntervalSince(start), value))
+    }
+    var result: (peak: UInt64, samples: [(Double, UInt64)]) {
+        lock.lock(); defer { lock.unlock() }
+        return (peak, samples)
+    }
+}
+
+let sampler = PeakSampler()
+let before = Footprint.current()
+let store = try LibraryStore.create(at: libraryURL, name: "Prototype")
+let sampling = Task.detached {
+    while !Task.isCancelled {
+        sampler.sample()
+        try? await Task.sleep(for: .milliseconds(100))
+    }
+}
+let start = Date()
+var firstVisible: TimeInterval?
+let summary: ImportSummary
+if let virtualCount {
+    summary = try await store.importFiles(
+        from: VirtualBatchSequence(count: virtualCount, batchSize: batchSize),
+        sourceID: "virtual", reader: SyntheticMetadataReader(), options: options
+    ) { batch in
+        if batch.summary.batches == 1 { print(String(format: "first batch visible at %.2f s", Date().timeIntervalSince(start))) }
+    }
+} else {
+    summary = try await store.importFiles(
+        from: DirectoryBatchSequence(root: sourceURL, batchSize: batchSize),
+        sourceID: "source-1", reader: AVFoundationMetadataReader(), options: options
+    ) { batch in
+        if batch.summary.batches == 1 { print(String(format: "first batch visible at %.2f s", Date().timeIntervalSince(start))) }
+    }
+}
+let elapsed = Date().timeIntervalSince(start)
+sampling.cancel()
+sampler.sample()
+let after = Footprint.current()
+let (peak, samples) = sampler.result
+print(String(format: "scanned %d imported %d duplicates %d failed %d batches %d in %.2f s",
+             summary.scanned, summary.imported, summary.duplicates, summary.failed, summary.batches, elapsed))
+print(String(format: "footprint MB: before %.1f  peak %.1f  after %.1f  peak-before %.1f",
+             Footprint.megabytes(before), Footprint.megabytes(peak), Footprint.megabytes(after),
+             Footprint.megabytes(peak) - Footprint.megabytes(before)))
+// Footprint at each tenth of the run, to show whether the curve is flat.
+let stride = max(1, samples.count / 10)
+let curve = Swift.stride(from: 0, to: samples.count, by: stride).map { String(format: "%.0f", Footprint.megabytes(samples[$0].1)) }
+print("footprint curve MB: " + curve.joined(separator: " "))
+print("tracks in database: \(try store.trackCount()), change_seq \(try store.changeSeq())")
