@@ -15,12 +15,18 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 # starts as a new installation. --upgrade-from <build> starts it as the first
 # launch after upgrading from that build, to check release notes, discovery
 # cards and tips; every start with it replays that launch.
+#
+# --unattended (implies --dev) lets automation scripts drive Muci Dev without a
+# person: App-owned pickers take the path the caller passed and foreground
+# confirmations are answered yes. The App honors it only under the development
+# bundle identifier; see AutomationUnattended.swift.
 DEV_IDENTITY=0
 FRESH_START=0
 UPGRADE_FROM=""
 while (($# > 0)); do
     case "$1" in
         --dev) DEV_IDENTITY=1 ;;
+        --unattended) DEV_IDENTITY=1; export KMGCCC_AUTOMATION_UNATTENDED=1 KMGCCC_LOG_PUBLIC=1 ;;
         --fresh) DEV_IDENTITY=1; FRESH_START=1 ;;
         --upgrade-from)
             DEV_IDENTITY=1
@@ -102,7 +108,7 @@ esac
 case "$MODE" in
     run|--debug|debug|--logs|logs|--telemetry|telemetry|--verify|verify) ;;
     *)
-        echo "usage: $0 [--dev|--fresh|--upgrade-from <build>] [run|--debug|--logs|--telemetry|--verify]" >&2
+        echo "usage: $0 [--dev|--fresh|--unattended|--upgrade-from <build>] [run|--debug|--logs|--telemetry|--verify]" >&2
         exit 2
         ;;
 esac

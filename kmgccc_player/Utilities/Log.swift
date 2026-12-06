@@ -191,6 +191,14 @@ enum LogConfig {
         set { _trackArtworkCacheVerbose = newValue }
     }
 
+    /// Development builds only: `KMGCCC_LOG_PUBLIC=1` writes message text as
+    /// public so `log show`/`log stream` can read it from the command line
+    /// (benchmarks, unattended automation). Release identity always redacts.
+    nonisolated static let publicMessages: Bool = {
+        Bundle.main.bundleIdentifier == "kmgccc.player.dev"
+            && processEnvironment["KMGCCC_LOG_PUBLIC"] == "1"
+    }()
+
     nonisolated static let printToConsole: Bool = {
         #if DEBUG
         return processEnvironment["KMGCCC_LOG_PRINT_TO_CONSOLE"] == "1"
@@ -365,15 +373,28 @@ nonisolated private func _log(
     
     let logger = _getLogger(for: category)
     
-    switch level {
-    case .error:
-        logger.error("\(formattedMessage)")
-    case .warning:
-        logger.warning("\(formattedMessage)")
-    case .info:
-        logger.info("\(formattedMessage)")
-    case .debug, .trace:
-        logger.debug("\(formattedMessage)")
+    if LogConfig.publicMessages {
+        switch level {
+        case .error:
+            logger.error("\(formattedMessage, privacy: .public)")
+        case .warning:
+            logger.warning("\(formattedMessage, privacy: .public)")
+        case .info:
+            logger.info("\(formattedMessage, privacy: .public)")
+        case .debug, .trace:
+            logger.debug("\(formattedMessage, privacy: .public)")
+        }
+    } else {
+        switch level {
+        case .error:
+            logger.error("\(formattedMessage)")
+        case .warning:
+            logger.warning("\(formattedMessage)")
+        case .info:
+            logger.info("\(formattedMessage)")
+        case .debug, .trace:
+            logger.debug("\(formattedMessage)")
+        }
     }
     
     if LogConfig.printToConsole {

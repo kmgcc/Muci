@@ -19,6 +19,12 @@ enum AutomationInteraction {
         mode: ReferencedSourceMode,
         requestedPath: String?
     ) async throws -> URL? {
+        if AutomationUnattended.isActive {
+            return AutomationUnattended.resolve(
+                requestedPath: requestedPath, expectDirectory: mode == .directory,
+                createIfMissing: false, purpose: "source"
+            )
+        }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = mode == .directory
         panel.canChooseFiles = mode == .file
@@ -41,6 +47,12 @@ enum AutomationInteraction {
     /// caller-provided path is only used to choose the panel's initial folder;
     /// it is never treated as sandbox authorization by itself.
     static func requestArtworkURL(requestedPath: String?) async throws -> URL? {
+        if AutomationUnattended.isActive {
+            return AutomationUnattended.resolve(
+                requestedPath: requestedPath, expectDirectory: false,
+                createIfMissing: false, purpose: "artwork"
+            )
+        }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
@@ -64,6 +76,9 @@ enum AutomationInteraction {
     }
 
     static func requestExportDirectory() async -> URL? {
+        if AutomationUnattended.isActive {
+            return AutomationUnattended.exportDirectory()
+        }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -85,6 +100,12 @@ enum AutomationInteraction {
         prompt: String,
         allowsCreatingDirectories: Bool
     ) async -> URL? {
+        if AutomationUnattended.isActive {
+            return AutomationUnattended.resolve(
+                requestedPath: requestedPath, expectDirectory: true,
+                createIfMissing: allowsCreatingDirectories, purpose: "library location (\(title))"
+            )
+        }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -108,6 +129,10 @@ enum AutomationInteraction {
     }
 
     static func confirmDestructiveOperation(title: String, message: String) async -> Bool {
+        if AutomationUnattended.isActive {
+            AutomationUnattended.note("confirmed: \(title)")
+            return true
+        }
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = title
