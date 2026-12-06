@@ -605,6 +605,25 @@ fragment float4 skinGPUFogCompositeFragment(SkinPresentOut in [[stage_in]],
     return sum / float(taps);
 }
 
+/// A package shader's frame (premultiplied sRGB, in its own half-float texture) placed over its
+/// quad, in the surface's Display P3. Values out of range or not finite are clamped away, so a
+/// shader's mistake never spreads through the layer's later passes.
+fragment float4 skinGPUShaderFragment(SkinQuadOut in [[stage_in]],
+                                      constant SkinGPUQuad &quad [[buffer(1)]],
+                                      texture2d<float> frame [[texture(0)]],
+                                      sampler linear [[sampler(0)]]) {
+    float4 c = frame.sample(linear, in.local / max(quad.localSize, float2(1e-3)));
+    c = select(c, float4(0), isnan(c));
+    c = clamp(c, float4(0), float4(1));
+    if (c.a <= 0.0005) { return float4(0); }
+    float3 encoded = clamp(c.rgb / c.a, float3(0), float3(1));
+    float3 light = select(pow((encoded + 0.055) / 1.055, float3(2.4)), encoded / 12.92, encoded <= 0.04045);
+    // sRGB to Display P3, in linear light, by columns.
+    float3x3 toP3 = float3x3(float3(0.8225, 0.0332, 0.0171), float3(0.1774, 0.9669, 0.0724), float3(0.0, 0.0, 0.9108));
+    float alpha = c.a * quad.opacity;
+    return float4(skinGPUEncode(toP3 * light) * alpha, alpha);
+}
+
 /// The last pass with the `lut` filter: the finished surface through a 3D colour lookup (already
 /// baked for the drawable's Display P3 encoding), mixed in by `post.lut`, then grain.
 /// Dither at the final 8-bit write.

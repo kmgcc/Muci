@@ -6,7 +6,8 @@ import QuartzCore
 import simd
 import SwiftUI
 
-/// `render: "gpu"` on a layer draws its children (shapes, gradients, fog, particles, comets and text) into
+/// `render: "gpu"` on a layer draws its children (shapes, gradients, fog, particles, comets, text and
+/// package shaders) into
 /// one Metal surface on its own display clock, instead of one SwiftUI view per child that SwiftUI
 /// rebuilds, compares and lays out every frame. The surface draws at the layer's `resolution`
 /// (times the render quality), and the layer's `grain` filter is added as it is scaled up, so the
@@ -22,6 +23,10 @@ enum SkinGPULayer {
     private static let shapeKinds: Set<String> = ["rectangle", "circle", "ellipse", "path"]
     private static let layerKeys: Set<String> = ["frame", "visible", "opacity", "depth", "hitTesting", "offsetX", "offsetY"]
     private static let repeatKeys: Set<String> = ["frame", "visible", "items", "limit", "layout", "hitTesting"]
+    private static let shaderKeys: Set<String> = [
+        "frame", "visible", "opacity", "blendMode", "depth", "hitTesting", "path", "function", "resolution", "feedback",
+        "spectrum", "waveform", "args", "images",
+    ]
     private static let textKeys: Set<String> = [
         "frame", "visible", "opacity", "depth", "hitTesting", "text", "font", "weight", "fontSize", "lineLimit", "alignment", "tracking",
         "lineSpacing", "color", "rotation", "scale", "offsetX", "offsetY", "blur", "subpixel", "glow", "glyphMotion", "key",
@@ -44,7 +49,8 @@ enum SkinGPULayer {
             case "repeat": allowed = repeatKeys
             case "text": allowed = textKeys
             case let type where shapeTypes.contains(type): allowed = shapeKeys
-            default: throw error(path, "render: gpu 的子节点限于 layer、repeat、text、shape、gradient、fog、particles、comet")
+            case "shader": allowed = shaderKeys
+            default: throw error(path, "render: gpu 的子节点限于 layer、repeat、text、shape、gradient、fog、particles、comet、shader")
             }
             guard child.actions.isEmpty, child.watches.isEmpty, child.camera == nil else {
                 throw error(path, "render: gpu 的子节点不带事件或镜头")
@@ -142,6 +148,8 @@ struct SkinGPUScene {
         case dots(Range<Int>, additive: Bool)
         case ribbons(Range<Int>, additive: Bool, motion: SkinGPURibbonMotion = SkinGPURibbonMotion())
         case glyph(SkinGPUGlyph, texture: MTLTexture, additive: Bool)
+        /// A package shader: drawn into its own texture of `pixels`, then placed by `quad`.
+        case shader(SkinShaderProgram, quad: SkinGPUQuad, pixels: CGSize, additive: Bool)
     }
 
     var items: [Item] = []
@@ -237,6 +245,10 @@ struct SkinGPULayerInputs {
     /// Whether the layer's camera rests, given whether playback runs and scene time moves.
     var cameraStill: @MainActor (Bool, Bool) -> Bool
     var metricsID: String
+    /// The package root, for a `shader` child's source and images.
+    var resources: URL?
+    /// The track, theme and playback a `shader` child reads.
+    var snapshot: SkinSceneSnapshot
 }
 
 @MainActor
@@ -282,6 +294,8 @@ final class SkinGPULayerModel {
         /// where something else stood.
         var drawn = -1
         var text = ""
+        /// A `shader` child's compiled source, inputs and frames.
+        var shader: SkinShaderProgram?
     }
 
     private var instances: [InstanceKey: Instance] = [:]
@@ -568,10 +582,44 @@ final class SkinGPULayerModel {
                 case "particles":
                     particles(values, place: place, instance: instance, continuing: continuing, opacity: opacity, additive: additive, now: now,
                               data: inputs.data, usesLayerBlur: inputs.node.properties["motionBlur"] != nil, into: &scene)
+                case "shader":
+                    shader(values: values, instance: instance, place: place, opacity: opacity, additive: additive, now: now,
+                           pixelsPerPoint: pixelsPerPoint, into: &scene)
                 default: break
                 }
             }
         }
+    }
+
+    // MARK: Shaders
+
+    /// A package shader draws at its own `resolution` of the surface's density, over its frame
+    /// before the camera's zoom, so the camera moving its frame never resizes (and clears) its
+    /// feedback. The renderer draws it into its own texture, then places that on the surface.
+    private func shader(values: [String: SkinValue], instance: Instance, place: Placement, opacity: Double,
+                        additive: Bool, now: Double, pixelsPerPoint: Double, into scene: inout SkinGPUScene) {
+        guard let inputs, let device = SkinGPURenderer.shared?.device else { return }
+        let program = instance.shader ?? {
+            let created = SkinShaderProgram(device: device)
+            instance.shader = created
+            return created
+        }()
+        let root = inputs.resources
+        let path = values["path"]?.textValue ?? ""
+        let images = (values["images"]?.listValue ?? []).prefix(4).map { item in root.flatMap { try? SkinResourceResolver.resolve(item.textValue, root: $0) } }
+        program.update(url: root.flatMap { try? SkinResourceResolver.resolve(path, root: $0) }, images: images, values: values,
+                       data: inputs.data, snapshot: inputs.snapshot, now: now)
+        guard program.failure == nil else { return }
+        // Its own clock: the surface keeps drawing while the scene's time moves.
+        if inputs.moves, inputs.data.timeMoves(playing: inputs.playing) { scene.still = false }
+        let share = pixelsPerPoint * SkinRenderScale.factor(values["resolution"]?.numberValue ?? 1)
+        let side = Double(SkinShaderProgram.maxTextureSide * 2)
+        let pixels = CGSize(width: min(side, max(1, (place.size.width * share).rounded())),
+                            height: min(side, max(1, (place.size.height * share).rounded())))
+        program.uniforms.pixelsPerPoint = Float(pixels.width / max(1, place.size.width))
+        var quad = place.quad(kind: 4, opacity: opacity)
+        quad.velocity = .zero
+        scene.items.append(.shader(program, quad: quad, pixels: pixels, additive: additive))
     }
 
     // MARK: Placement
@@ -1582,6 +1630,8 @@ final class SkinGPURenderer {
         let ribbons: [MTLRenderPipelineState]
         let glyphs: [MTLRenderPipelineState]
         let fogComposite: [MTLRenderPipelineState]
+        /// A package shader's frame placed like a quad, normal and additive.
+        let shader: [MTLRenderPipelineState]
         let bloomComposite: MTLRenderPipelineState
         let bokehComposite: MTLRenderPipelineState
         let heat: MTLRenderPipelineState
@@ -1657,14 +1707,15 @@ final class SkinGPURenderer {
             let ribbons = modes.compactMap { pipeline("skinGPURibbonVertex", "skinGPURibbonFragment", additive: $0, format: format) }
             let glyphs = modes.compactMap { pipeline("skinGPUGlyphVertex", "skinGPUGlyphFragment", additive: $0, format: format) }
             let fog = modes.compactMap { pipeline("skinGPUPresentVertex", "skinGPUFogCompositeFragment", additive: $0, format: format) }
-            guard quad.count == 2, dots.count == 2, ribbons.count == 2, glyphs.count == 2, fog.count == 2,
+            let shader = modes.compactMap { pipeline("skinGPUQuadVertex", "skinGPUShaderFragment", additive: $0, format: format) }
+            guard quad.count == 2, dots.count == 2, ribbons.count == 2, glyphs.count == 2, fog.count == 2, shader.count == 2,
                   let bloom = pipeline("skinGPUPresentVertex", "skinGPUBloomCompositeFragment", additive: true, format: format),
                   let bokeh = pipeline("skinGPUPresentVertex", "skinGPUBokehCompositeFragment", additive: nil, format: format),
                   let heat = pipeline("skinGPUPresentVertex", "skinGPUHeatFragment", additive: nil, format: format),
                   let lens = pipeline("skinGPUPresentVertex", "skinGPULensFragment", additive: nil, format: format),
                   let edgeBlur = pipeline("skinGPUPresentVertex", "skinGPUEdgeBlurFragment", additive: nil, format: format)
             else { return nil }
-            return SurfacePipelines(quad: quad, dots: dots, ribbons: ribbons, glyphs: glyphs, fogComposite: fog,
+            return SurfacePipelines(quad: quad, dots: dots, ribbons: ribbons, glyphs: glyphs, fogComposite: fog, shader: shader,
                                     bloomComposite: bloom, bokehComposite: bokeh, heat: heat, lens: lens, edgeBlur: edgeBlur)
         }
         guard let standardSurface = surfacePipelines(Self.drawableFormat),
@@ -1897,6 +1948,32 @@ final class SkinGPURenderer {
         }
     }
 
+    /// Each package shader's frame for this pass, by program. They draw in a command buffer of
+    /// their own, committed ahead of the surface's on the same queue, so its GPU time is theirs
+    /// alone and a slow shader is stopped by its own budget, never the layer's other passes. A
+    /// program whose last frames are still on the GPU places its last frame again.
+    private func shaders(_ scene: SkinGPUScene) -> [ObjectIdentifier: MTLTexture] {
+        var frames: [ObjectIdentifier: MTLTexture] = [:]
+        var drawn: [SkinShaderProgram] = []
+        guard scene.items.contains(where: { if case .shader = $0 { true } else { false } }),
+              let buffer = queue.makeCommandBuffer() else { return frames }
+        for item in scene.items {
+            guard case .shader(let program, _, let pixels, _) = item, frames[ObjectIdentifier(program)] == nil else { continue }
+            let ready = program.canDraw
+            guard let texture = program.frame(into: buffer, size: pixels) else { continue }
+            frames[ObjectIdentifier(program)] = texture
+            if ready { drawn.append(program); program.began() }
+        }
+        let programs = drawn
+        buffer.addCompletedHandler { buffer in
+            let message = buffer.error?.localizedDescription
+            let seconds = buffer.gpuEndTime - buffer.gpuStartTime
+            Task { @MainActor in for program in programs { program.finished(seconds: seconds, error: message) } }
+        }
+        buffer.commit()
+        return frames
+    }
+
     func fogTextures(width: Int, height: Int, count: Int, reusing old: [MTLTexture]) -> [MTLTexture] {
         let w = max(1, (width + 1) / 2), h = max(1, (height + 1) / 2)
         return (0..<count).compactMap { index in
@@ -2027,6 +2104,7 @@ final class SkinGPURenderer {
             blit.endEncoding()
         }
         let pipelines = targets.surface.pixelFormat == Self.gradedSurfaceFormat ? gradedSurface : standardSurface
+        let shaderFrames = shaders(scene)
         var frame = frame
         // Each fog into its half-resolution surface first; the clip space is the same at any size.
         var fogIndex = 0
@@ -2095,6 +2173,15 @@ final class SkinGPURenderer {
                     encoder.setVertexBuffer(vertexBuffer, offset: range.lowerBound * MemoryLayout<SkinGPUVertex>.stride, index: 1)
                     encoder.setVertexBytes(&ribbonMotion, length: MemoryLayout<SkinGPURibbonMotion>.stride, index: 2)
                     encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: range.count, instanceCount: max(1, Int(ribbonMotion.copies)))
+                case .shader(let program, var quad, _, let additive):
+                    guard let texture = shaderFrames[ObjectIdentifier(program)] else { continue }
+                    use(pipelines.shader[additive ? 1 : 0])
+                    encoder.setVertexBytes(&quad, length: MemoryLayout<SkinGPUQuad>.stride, index: 1)
+                    encoder.setFragmentBytes(&quad, length: MemoryLayout<SkinGPUQuad>.stride, index: 1)
+                    encoder.setFragmentTexture(texture, index: 0)
+                    encoder.setFragmentSamplerState(sampler, index: 0)
+                    encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0, vertexCount: 4)
+                    encoder.setFragmentSamplerState(glyphSampler, index: 0)
                 case .glyph(var glyph, let texture, let additive):
                     use(pipelines.glyphs[additive ? 1 : 0])
                     encoder.setVertexBytes(&glyph, length: MemoryLayout<SkinGPUGlyph>.stride, index: 1)

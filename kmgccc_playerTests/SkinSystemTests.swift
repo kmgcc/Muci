@@ -297,6 +297,9 @@ final class SkinSystemTests: XCTestCase {
         // `heat` belongs to GPU layers too, and at no strength it asks for nothing.
         XCTAssertNoThrow(try node(#"{"type":"layer","render":"gpu","filter":[{"type":"heat","amount":0.5,"blur":12},{"type":"grain"}],"children":[{"type":"shape"}]}"#))
         XCTAssertThrowsError(try node(#"{"type":"text","text":"a","filter":{"type":"heat"}}"#))
+        // A package shader can draw inside a GPU layer, so the layer's filters reach it.
+        XCTAssertNoThrow(try node(#"{"type":"layer","render":"gpu","filter":[{"type":"lut","file":"a.cube"},{"type":"grain"}],"children":[{"type":"shader","path":"s.metal","function":"f","feedback":true,"resolution":0.5,"args":[1],"depth":3,"blendMode":"plusLighter"}]}"#))
+        XCTAssertThrowsError(try node(#"{"type":"layer","render":"gpu","children":[{"type":"shader","path":"s.metal","blur":4}]}"#))
         XCTAssertNil(SkinGPUHeat(.record(["amount": .number(0)])))
         XCTAssertNil(SkinGPUHeat(.record(["distortion": .number(0), "blur": .number(0)])))
         XCTAssertNotNil(SkinGPUHeat(.record(["amount": .number(0.5)])))

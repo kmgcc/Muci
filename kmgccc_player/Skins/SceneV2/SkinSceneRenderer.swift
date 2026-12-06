@@ -659,7 +659,7 @@ struct SkinSceneNodeV2View: View {
             cameraStill: { playing, timeMoves in
                 node.camera == nil || node.cameraInputs.isStill(playing: playing, timeMoves: timeMoves, following: followers.isMoving || data.sharedFollowers.isMoving)
             },
-            metricsID: metricsID)
+            metricsID: metricsID, resources: resources, snapshot: components.snapshot)
     }
 
     private func perform(_ event: String, now: Double, gesture: SkinValue? = nil) {

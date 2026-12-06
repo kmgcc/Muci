@@ -15,7 +15,7 @@
 | `requires` | 包用到的能力，每项写成“名称@主版本”，例如 `scene@2`、`lyrics.document@1`、`control.miniPlayer@1` |
 | `version` | 皮肤包自身的版本，由作者维护，默认 `1.0.0` |
 
-`formatVersion` 与 `hostAPIVersion` 须同为 2，否则包无法载入。`requires` 中有宿主未提供的能力时，编译报错并指出该项。数据字段、读取数据的函数、节点与组件各属一项能力：数据与函数的能力见[数据与表达式](#数据与表达式)，宿主组件的能力是组件名加 `@1`，例如 `panel.queue@1`；节点与通用写法的能力有 `scene@2`、`layout@1`、`scroll@1`、`text@1`、`image@1`、`shape@1`、`gradient@1`、`symbol@1`、`repeat@1`、`lyricLine@1`、`visualizer.spectrum@1`、`visualizer.waveform@1`、`visualizer.meter@1`、`material@1`、`glass@1`、`blend@1`、`mask@1`、`filters@1`、`effects@1`、`shader@1`、`particles@1`、`fog@1`、`video@1`、`fonts@1`、`camera@1`、`stroke@1`、`glyphMotion@1`、`animation@1`、`keyframes@1`、`state@1`、`events@1`、`gestures@1`、`actions@1`、`components@1`、`templates@1` 与 `lyrics.native@1`。以下几项各对应一种写法：`scripts@1` 对应包内 `scripts/*.js` 与 `script()`，`comet@1` 对应 `comet` 节点，`render.gpu@1` 对应 `render: "gpu"` 图层，`filters.lut@1`、`filters.bokeh@1`、`filters.fov@1`、`filters.heat@1` 分别对应 `lut`、`bokeh`、`fov`、`heat` 滤镜，用到时一并写入 `requires`。`skin.capabilities` 列出当前 App 提供的全部能力，表达式中 `has("queue.items@1")` 判断宿主是否提供某项能力。
+`formatVersion` 与 `hostAPIVersion` 须同为 2，否则包无法载入。`requires` 中有宿主未提供的能力时，编译报错并指出该项。数据字段、读取数据的函数、节点与组件各属一项能力：数据与函数的能力见[数据与表达式](#数据与表达式)，宿主组件的能力是组件名加 `@1`，例如 `panel.queue@1`；节点与通用写法的能力有 `scene@2`、`layout@1`、`scroll@1`、`text@1`、`image@1`、`shape@1`、`gradient@1`、`symbol@1`、`repeat@1`、`lyricLine@1`、`visualizer.spectrum@1`、`visualizer.waveform@1`、`visualizer.meter@1`、`material@1`、`glass@1`、`blend@1`、`mask@1`、`filters@1`、`effects@1`、`shader@1`、`particles@1`、`fog@1`、`video@1`、`fonts@1`、`camera@1`、`stroke@1`、`glyphMotion@1`、`animation@1`、`keyframes@1`、`state@1`、`events@1`、`gestures@1`、`actions@1`、`components@1`、`templates@1` 与 `lyrics.native@1`。以下几项各对应一种写法：`scripts@1` 对应包内 `scripts/*.js` 与 `script()`，`comet@1` 对应 `comet` 节点，`render.gpu@1` 对应 `render: "gpu"` 图层，`render.gpu.shader@1` 对应其中的 `shader` 子节点，`filters.lut@1`、`filters.bokeh@1`、`filters.fov@1`、`filters.heat@1` 分别对应 `lut`、`bokeh`、`fov`、`heat` 滤镜，用到时一并写入 `requires`。`skin.capabilities` 列出当前 App 提供的全部能力，表达式中 `has("queue.items@1")` 判断宿主是否提供某项能力。
 
 兼容约定：同一能力在 1.x 之内只增加字段、参数与取值；含义改变时主版本加一，例如 `@2`，旧版本至少提前一个发布版本标记为弃用。Beta 期间仍可能出现不兼容的改动，届时在发布说明中列出。
 
@@ -452,7 +452,9 @@ declare const host: {
 
 节点的 `resolution`（0.25 至 1）让其内容以更低分辨率绘制后放大，再乘以渲染质量，适合雾、渐变等柔和的背景；节点自身的滤镜与泛光随后按常规分辨率叠加，颗粒依旧清晰。
 
-整屏画面可在 layer 上写 `render: "gpu"`，其子节点合进一张 Metal 画面，按自己的显示时钟绘制，画面静止时随之停歇。子节点可用 `shape`（矩形、圆、椭圆与 `path`，可带 `stroke`、`trimStart`、`trimEnd`、`rotation`、`blur`，`path` 还可带 angular `gradient` 遮罩）、`gradient`、`fog`、`particles`、`comet` 与 `text`，也可嵌套 `layer`（可带 `offsetX`、`offsetY`）与 `layout: "free"` 的 `repeat`；属性与表达式照常书写，粒子可带 `motionBlur`，嵌套节点各按自己的 `depth` 取镜头视差，未写时随父层。画面空无一物时随之隐去。`text` 取字体、字号、字距、行距、对齐、行数、颜色、旋转、缩放、偏移、`blur`、`glow` 与 `glyphMotion`，字形经 Core Text 排版后按字号缓存，在 GPU 上逐字绘制，适合整屏逐字运动的歌词。图层的镜头取 `x`、`y`、`zoom`、`perspective`、`rotation`、`rotationX` 与 `rotationY`，倾斜与同一镜头下的其他图层重合；滤镜取 `grain`、`fov`、`bokeh`、`heat` 与 `lut`，热浪、虚焦、畸变、光谱色散和边缘模糊依次在这张画面上完成，放大时依次叠加调色与颗粒；`resolution` 决定这张画面的分辨率。
+整屏画面可在 layer 上写 `render: "gpu"`，其子节点合进一张 Metal 画面，按自己的显示时钟绘制，画面静止时随之停歇。子节点可用 `shape`（矩形、圆、椭圆与 `path`，可带 `stroke`、`trimStart`、`trimEnd`、`rotation`、`blur`，`path` 还可带 angular `gradient` 遮罩）、`gradient`、`fog`、`particles`、`comet`、`text` 与 `shader`，也可嵌套 `layer`（可带 `offsetX`、`offsetY`）与 `layout: "free"` 的 `repeat`；属性与表达式照常书写，粒子可带 `motionBlur`，嵌套节点各按自己的 `depth` 取镜头视差，未写时随父层。画面空无一物时随之隐去。`text` 取字体、字号、字距、行距、对齐、行数、颜色、旋转、缩放、偏移、`blur`、`glow` 与 `glyphMotion`，字形经 Core Text 排版后按字号缓存，在 GPU 上逐字绘制，适合整屏逐字运动的歌词。图层的镜头取 `x`、`y`、`zoom`、`perspective`、`rotation`、`rotationX` 与 `rotationY`，倾斜与同一镜头下的其他图层重合；滤镜取 `grain`、`fov`、`bokeh`、`heat` 与 `lut`，热浪、虚焦、畸变、光谱色散和边缘模糊依次在这张画面上完成，放大时依次叠加调色与颗粒；`resolution` 决定这张画面的分辨率。
+
+`shader` 放进 `render: "gpu"` 图层后，先画进一张自己的画面，再像其他子节点一样按 `frame`、`depth` 与镜头摆上图层，图层的滤镜因此也作用于它；混合方式可写 `blendMode: "plusLighter"`。它的 `resolution` 是图层画面分辨率的份额，画面大小按 `frame` 计、不随镜头推拉改变，`feedback` 的上一帧因此不会被镜头清空。图层若定格绘制（`frameRate`），着色器随之定格，`deltaTime` 为两次绘制之间的秒数，指针输入不可用。用到时在 `requires` 写入 `render.gpu.shader@1`。
 
 `motionBlur` 让整张画面按一帧的位移留下拖尾，写成 0 到 2 的份额，0 关闭。位移是镜头运镜与元素自身运动之和：镜头平移、推拉时，画面里的字、粒子、圆环一起拖；镜头静止时，逐字入场、粒子飞行仍有自己的拖尾。每个字、每颗粒子、每个圆环只在自己的像素上沿自身轨迹积分，采样数随位移长度自适应，静止时不足半像素即跳过，因此没有额外的一遍全屏处理，字的拖尾也不会被相邻的元素拖出色边。悬浮控件不在 `render: "gpu"` 图层里，保持清晰。
 
@@ -502,7 +504,7 @@ float4 skinFragment(float2 uv, constant SkinUniforms& u, texture2d<float> artwor
 
 `in.position` 为像素坐标；`skinLinear` 与 `skinRepeat` 是两种现成的采样器。节点的 `resolution`（0.25 至 1）决定着色器画面的分辨率，柔和的背景用 0.5 至 0.75 足够。输出按预乘 alpha 与下层叠加，写 1 即为不透明。
 
-编译异步进行，错误显示在该节点。源码至多 1 MB；图片与封面按长边至多 2048 像素解码并生成 mip；GPU 上至多排队两帧，较慢的着色器只降低自己的帧率；GPU 耗时连续 60 帧超过每帧 25 毫秒时，节点停用并显示原因。请从[流彩样例](examples/skins/shader/shaders/flow.metal)开始。
+编译异步进行，错误显示在该节点。源码至多 1 MB；图片与封面按长边至多 2048 像素解码并生成 mip；GPU 上至多排队两帧，较慢的着色器只降低自己的帧率；GPU 耗时连续 60 帧超过每帧 25 毫秒时，节点停用并显示原因；在 `render: "gpu"` 图层里只计着色器自己的耗时，停用后不再绘制。请从[流彩样例](examples/skins/shader/shaders/flow.metal)开始。
 
 ## 参数、安装和开发
 
