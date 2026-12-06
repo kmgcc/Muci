@@ -22,13 +22,13 @@ body:
     id: steps
     attributes:
       label: 复现步骤
-      description: 列出可以触发该问题的操作顺序。
+      description: 列出可以触发该问题的操作顺序（如能稳定复现）。
       placeholder: |
         1. 打开 Muci 并播放……
         2. 切换到……
         3. 观察到……
     validations:
-      required: true
+      required: false
 
   - type: input
     id: app_version

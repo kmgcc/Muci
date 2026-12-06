@@ -10,19 +10,11 @@ body:
         欢迎分享你的想法。提交前可以先看看 README 中的开发路线图，确认是否已在规划中。
 
   - type: textarea
-    id: scenario
-    attributes:
-      label: 使用场景
-      description: 描述你在什么听歌或管理曲库的场景下产生了这个需求。
-      placeholder: 例如：在整理多张古典乐专辑时，希望可以……
-    validations:
-      required: true
-
-  - type: textarea
     id: proposal
     attributes:
-      label: 期望的体验或方案
-      description: 描述你理想中的交互或功能表现。
+      label: 使用场景与期望体验
+      description: 描述你在什么听歌或管理曲库的场景下产生了这个需求，以及理想中的交互或功能表现。
+      placeholder: 例如：在整理多张古典乐专辑时，希望可以……
     validations:
       required: true
 
