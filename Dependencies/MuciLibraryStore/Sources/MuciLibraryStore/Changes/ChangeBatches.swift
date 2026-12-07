@@ -221,12 +221,25 @@ public struct ChangeDependency: Sendable {
 
     /// Visible rows whose content changed (no list refetch).
     public func rowsAffected(by batch: LibraryChangeBatch, visible: Set<String>) -> Set<String> {
+        changedRows(in: batch).intersection(visible)
+    }
+
+    /// Track rows whose shown content changed; a row cache drops the ones it holds.
+    public func changedRows(in batch: LibraryChangeBatch) -> Set<String> {
         guard rows else { return [] }
         var changed = Set(batch.tracksUpdated.filter { $0.value.contains(.display) }.keys)
         changed.formUnion(batch.resources)
         changed.formUnion(batch.media)
         if stats { changed.formUnion(batch.stats) }
-        return changed.intersection(visible)
+        return changed
+    }
+
+    /// What a batch means for a page with this dependency: requery, drop
+    /// some cached rows, or nothing.
+    public func invalidation(by batch: LibraryChangeBatch) -> Invalidation {
+        if listAffected(by: batch) || collectionsAffected(by: batch) || !tracksAffected(by: batch).isEmpty { return .all }
+        let rows = changedRows(in: batch)
+        return rows.isEmpty ? .none : .rows(rows)
     }
 
     /// The declared tracks that changed in any way, deletion included.
@@ -259,103 +272,4 @@ public struct ChangeDependency: Sendable {
         listAffected(by: batch) || !rowsAffected(by: batch, visible: visible).isEmpty
             || !tracksAffected(by: batch).isEmpty || collectionsAffected(by: batch)
     }
-}
-
-/// Reference page model for an ordered track list (§8.2 rules 1–6),
-/// independent of SwiftUI so tests can drive it. Phase 4 query models
-/// follow the same subscribe-then-query and snapshot-seq rules.
-public actor TrackListModel {
-    public private(set) var ids: [String] = []
-    public private(set) var appliedSeq: Int64 = -1
-    public private(set) var listQueries = 0
-    public private(set) var rowRefreshes = 0
-    public private(set) var discardedResults = 0
-
-    private let store: LibraryStore
-    private let hub: ChangeHub
-    private let dependency: ChangeDependency
-    private let query: @Sendable (LibraryStore) throws -> Snapshot<[String]>
-    private var subscription: ChangeSubscription?
-    private var querying = false
-    /// Newest batch that arrived while a query ran (rule 3).
-    private var pendingSeq: Int64 = -1
-    private var listener: Task<Void, Never>?
-    /// Test hook: delay before a query's result is applied.
-    private let resultDelay: @Sendable (Int) async -> Void
-
-    public init(store: LibraryStore, hub: ChangeHub, dependency: ChangeDependency,
-                resultDelay: @escaping @Sendable (Int) async -> Void = { _ in },
-                query: @escaping @Sendable (LibraryStore) throws -> Snapshot<[String]>) {
-        self.store = store
-        self.hub = hub
-        self.dependency = dependency
-        self.query = query
-        self.resultDelay = resultDelay
-    }
-
-    /// Subscribe first, then query (rule 2).
-    public func start() async {
-        let subscription = hub.subscribe()
-        self.subscription = subscription
-        listener = Task { [weak self] in
-            while let event = await subscription.next() {
-                await self?.handle(event)
-            }
-        }
-        await refetch()
-    }
-
-    public func stop() {
-        if let subscription { hub.unsubscribe(subscription) }
-        listener?.cancel()
-    }
-
-    public var maxQueued: Int { subscription?.maxQueued ?? 0 }
-    public var overflows: Int { subscription?.overflows ?? 0 }
-
-    private func handle(_ event: ChangeEvent) async {
-        // Rule 2: the current result already contains it.
-        guard event.seq > appliedSeq else { return }
-        switch event {
-        case .overflow(let seq):
-            await requestList(seq)
-        case .batch(let batch):
-            if dependency.listAffected(by: batch) {
-                await requestList(batch.seq)
-            } else if !dependency.rowsAffected(by: batch, visible: Set(ids.prefix(60))).isEmpty {
-                rowRefreshes += 1
-            }
-        }
-    }
-
-    /// Rule 3: while a query runs, batches only mark the model dirty.
-    private func requestList(_ seq: Int64) async {
-        if querying { pendingSeq = max(pendingSeq, seq); return }
-        await refetch()
-    }
-
-    private func refetch() async {
-        querying = true
-        repeat {
-            listQueries += 1
-            let number = listQueries
-            let store = self.store
-            let query = self.query
-            guard let result = try? await Task.detached(operation: { try query(store) }).value else { break }
-            await resultDelay(number)
-            apply(result)
-            // Batches already inside this snapshot need nothing more.
-        } while pendingSeq > appliedSeq
-        querying = false
-    }
-
-    /// Rule 4: an older snapshot never overwrites a newer one.
-    func apply(_ result: Snapshot<[String]>) {
-        guard result.seq >= appliedSeq else { discardedResults += 1; return }
-        ids = result.value
-        appliedSeq = result.seq
-    }
-
-    /// Test entry for out-of-order results arriving from elsewhere.
-    public func applyExternal(_ result: Snapshot<[String]>) { apply(result) }
 }

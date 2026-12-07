@@ -65,12 +65,25 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
     private(set) var info: LibraryInfo?
     private var isClosed = false
     private var tasks: [Task<Void, Never>] = []
+    /// Stops for the live queries started in this session (§11.4 step 1).
+    private var liveQueryStops: [ObjectIdentifier: @Sendable () async -> Void] = [:]
 
     init(context: LibraryContext) {
         self.context = context
     }
 
     var generation: UInt64 { context.generation }
+    var isOpen: Bool { store != nil && !isClosed }
+
+    /// Ends with the session: a page that forgets to stop its query does
+    /// not keep a subscription to a closed store.
+    func register<Value: Sendable>(_ query: LiveQuery<Value>) {
+        liveQueryStops[ObjectIdentifier(query)] = { await query.stop() }
+    }
+
+    func unregister<Value: Sendable>(_ query: LiveQuery<Value>) {
+        liveQueryStops[ObjectIdentifier(query)] = nil
+    }
 
     func load() async throws {
         guard store == nil else { return }
@@ -109,6 +122,9 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
     func flush() async throws {}
 
     func quiesce() async {
+        let stops = liveQueryStops.values
+        liveQueryStops.removeAll()
+        for stop in stops { await stop() }
         let running = tasks
         tasks.removeAll()
         running.forEach { $0.cancel() }

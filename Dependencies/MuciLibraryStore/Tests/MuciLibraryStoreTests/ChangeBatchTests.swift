@@ -30,7 +30,7 @@ import Testing
         }
     }
 
-    private func settle(_ model: TrackListModel, seq: Int64) async throws {
+    private func settle(_ model: LiveQuery<[String]>, seq: Int64) async throws {
         for _ in 0..<500 {
             if await model.appliedSeq >= seq { return }
             try await Task.sleep(for: .milliseconds(5))
@@ -44,10 +44,9 @@ import Testing
         let hub = ChangeHub(after: try store.changeSeq())
         try addTracks(store, hub, ["Alpha", "Beta"])
         let gate = AsyncGate()
-        let model = TrackListModel(store: store, hub: hub, dependency: ChangeDependency(membership: .all, orderedBy: .title, rows: true),
-                                   resultDelay: { number in if number == 1 { await gate.wait() } }) {
-            try $0.trackIDs(scope: .all, sort: .title)
-        }
+        let model = LiveQuery<[String]>(store: store, hub: hub, dependency: ChangeDependency(membership: .all, orderedBy: .title, rows: true),
+                                        query: { try $0.trackIDs(scope: .all, sort: .title) },
+                                        resultDelay: { number in if number == 1 { await gate.wait() } })
         let started = Task { await model.start() }
         // Writes land while the first result is held back.
         try await Task.sleep(for: .milliseconds(30))
@@ -56,7 +55,7 @@ import Testing
         await started.value
         try await settle(model, seq: try store.changeSeq())
         let fresh = try store.trackIDs(scope: .all, sort: .title)
-        #expect(await model.ids == fresh.value)
+        #expect(await model.value == fresh.value)
         // One first query plus one merged requery, not one per batch.
         #expect(await model.listQueries <= 2)
         await model.stop()
@@ -65,10 +64,11 @@ import Testing
     @Test func olderResultNeverOverwritesNewer() async throws {
         let (store, root) = try makeStore()
         defer { try? FileManager.default.removeItem(at: root) }
-        let model = TrackListModel(store: store, hub: ChangeHub(after: 0), dependency: ChangeDependency(membership: .all)) { _ in Snapshot(value: [], seq: 0) }
+        let model = LiveQuery<[String]>(store: store, hub: ChangeHub(after: 0), dependency: ChangeDependency(membership: .all),
+                                        query: { _ in Snapshot(value: [], seq: 0) })
         await model.applyExternal(Snapshot(value: ["new"], seq: 10))
         await model.applyExternal(Snapshot(value: ["old"], seq: 9))
-        #expect(await model.ids == ["new"])
+        #expect(await model.value == ["new"])
         #expect(await model.discardedResults == 1)
     }
 
@@ -77,14 +77,12 @@ import Testing
         defer { try? FileManager.default.removeItem(at: root) }
         let hub = ChangeHub(after: try store.changeSeq())
         try addTracks(store, hub, ["One", "Two"])
-        let byTitle = TrackListModel(store: store, hub: hub, dependency: ChangeDependency(membership: .all, orderedBy: .title, rows: true)) {
-            try $0.trackIDs(scope: .all, sort: .title)
-        }
-        let byPlays = TrackListModel(store: store, hub: hub, dependency: ChangeDependency(membership: .all, orderedBy: .playCount)) {
-            try $0.trackIDs(scope: .all, sort: .playCount, ascending: false)
-        }
+        let byTitle = LiveQuery<[String]>(store: store, hub: hub, dependency: ChangeDependency(membership: .all, orderedBy: .title, rows: true),
+                                          query: { try $0.trackIDs(scope: .all, sort: .title) })
+        let byPlays = LiveQuery<[String]>(store: store, hub: hub, dependency: ChangeDependency(membership: .all, orderedBy: .playCount),
+                                          query: { try $0.trackIDs(scope: .all, sort: .playCount, ascending: false) })
         await byTitle.start(); await byPlays.start()
-        let target = try #require(await byTitle.ids.last)
+        let target = try #require(await byTitle.value?.last)
         let batch = try store.command { db, batch in
             try db.execute(sql: "INSERT INTO track_stats (track_id, play_count) VALUES (?, 5)", arguments: [target])
             batch.stats.insert(target)
@@ -94,7 +92,7 @@ import Testing
         try await Task.sleep(for: .milliseconds(30))
         #expect(await byTitle.listQueries == 1)
         #expect(await byPlays.listQueries == 2)
-        #expect(await byPlays.ids.first == target)
+        #expect(await byPlays.value?.first == target)
         await byTitle.stop(); await byPlays.stop()
     }
 
@@ -123,9 +121,8 @@ import Testing
         let (store, root) = try makeStore()
         defer { try? FileManager.default.removeItem(at: root) }
         let hub = ChangeHub(after: try store.changeSeq())
-        let model = TrackListModel(store: store, hub: hub, dependency: ChangeDependency(membership: .all, orderedBy: .title)) {
-            try $0.trackIDs(scope: .all, sort: .title)
-        }
+        let model = LiveQuery<[String]>(store: store, hub: hub, dependency: ChangeDependency(membership: .all, orderedBy: .title),
+                                        query: { try $0.trackIDs(scope: .all, sort: .title) })
         await model.start()
         try await withThrowingTaskGroup(of: Void.self) { group in
             for writer in 0..<4 {
@@ -135,8 +132,8 @@ import Testing
         }
         let last = try store.changeSeq()
         try await settle(model, seq: last)
-        #expect(await model.ids == (try store.trackIDs(scope: .all, sort: .title)).value)
-        #expect(await model.ids.count == 1000)
+        #expect(await model.value == (try store.trackIDs(scope: .all, sort: .title)).value)
+        #expect(await model.value?.count == 1000)
         #expect(await model.maxQueued <= 64)
         await model.stop()
     }

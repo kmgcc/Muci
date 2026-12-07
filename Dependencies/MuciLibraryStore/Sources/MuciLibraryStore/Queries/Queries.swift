@@ -6,6 +6,12 @@ import GRDB
 public struct Snapshot<Value: Sendable>: Sendable {
     public let value: Value
     public let seq: Int64
+
+    /// For values combined from several reads: pass the lowest sequence.
+    public init(value: Value, seq: Int64) {
+        self.value = value
+        self.seq = seq
+    }
 }
 
 public enum TrackScope: Sendable, Hashable {
@@ -34,7 +40,7 @@ public enum TrackSort: String, Sendable, CaseIterable {
     case importedAt, addedAt, title, artist, duration, playCount, preference, custom
 }
 
-public struct TrackRow: Sendable, Equatable {
+public struct TrackRow: Sendable, Equatable, Identifiable {
     public var id: String
     public var title: String
     public var artist: String
@@ -240,10 +246,17 @@ extension LibraryStore {
     // MARK: Rows (B) — fetched per visible window
 
     public func trackRows(_ ids: [String]) throws -> [TrackRow] {
-        guard !ids.isEmpty else { return [] }
+        try trackRowsSnapshot(ids).value
+    }
+
+    /// Rows with the `change_seq` they were read at, so a row cache can
+    /// tell whether a later batch already replaced them (§8.2 rule 4).
+    public func trackRowsSnapshot(_ ids: [String]) throws -> Snapshot<[TrackRow]> {
         let json = String(decoding: try JSONEncoder().encode(ids), as: UTF8.self)
-        let rows = try pool.read { db in
-            try Row.fetchAll(db, sql: """
+        return try snapshot { db in
+            guard !ids.isEmpty else { return [] }
+            var byID: [String: TrackRow] = [:]
+            for row in try Row.fetchAll(db, sql: """
                 SELECT t.id, t.title, t.artist_display, t.album_title, t.duration_ms, t.availability, t.has_artwork, t.has_lyrics,
                        t.has_motion OR EXISTS (SELECT 1 FROM motion_link WHERE owner_type = 'album' AND owner_id = t.album_id AND motion_hash IS NOT NULL) AS has_motion,
                        coalesce(s.play_count, 0) AS play_count, coalesce(s.like_state, 'none') AS like_state, rl.resource_hash
@@ -251,17 +264,15 @@ extension LibraryStore {
                 LEFT JOIN track_stats s ON s.track_id = t.id
                 LEFT JOIN resource_link rl ON rl.owner_type = 'track' AND rl.owner_id = t.id AND rl.role = 'artwork'
                 WHERE t.id IN (SELECT value FROM json_each(?))
-                """, arguments: [json])
+                """, arguments: [json]) {
+                let id: String = row["id"]
+                byID[id] = TrackRow(id: id, title: row["title"], artist: row["artist_display"], album: row["album_title"],
+                                    durationMs: row["duration_ms"], available: (row["availability"] as String) == "available",
+                                    hasArtwork: row["has_artwork"], hasLyrics: row["has_lyrics"], hasMotion: row["has_motion"],
+                                    playCount: row["play_count"], likeState: row["like_state"], artworkHash: row["resource_hash"])
+            }
+            return ids.compactMap { byID[$0] }
         }
-        var byID: [String: TrackRow] = [:]
-        for row in rows {
-            let id: String = row["id"]
-            byID[id] = TrackRow(id: id, title: row["title"], artist: row["artist_display"], album: row["album_title"],
-                                durationMs: row["duration_ms"], available: (row["availability"] as String) == "available",
-                                hasArtwork: row["has_artwork"], hasLyrics: row["has_lyrics"], hasMotion: row["has_motion"],
-                                playCount: row["play_count"], likeState: row["like_state"], artworkHash: row["resource_hash"])
-        }
-        return ids.compactMap { byID[$0] }
     }
 
     // MARK: Counts (D)
