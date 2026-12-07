@@ -45,6 +45,8 @@ struct AppKitMainSidebarPaneRoot: View {
                 .tint(ThemeStore.shared.accentColor)
                 .accentColor(ThemeStore.shared.accentColor)
                 .preferredColorScheme(AppSettings.shared.colorScheme)
+        } else if let storeSession = appSession.storeSession {
+            StoreLibrarySidebarPane(session: storeSession)
         } else if appSession.isLibraryTransitioning {
             LibraryLoadingIndicator()
         } else if appSession.isAwaitingFirstRunLibrarySetup {
@@ -286,6 +288,8 @@ struct AppKitMainContentPaneRoot: View {
                     cacheServices: cacheServices,
                     skinManager: skinManager
                 )
+            } else if let storeSession = appSession.storeSession {
+                StoreLibraryContentPane(session: storeSession)
             } else {
                 NoLibraryContentPane(appSession: appSession)
             }

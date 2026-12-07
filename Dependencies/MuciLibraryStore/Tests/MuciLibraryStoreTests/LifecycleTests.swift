@@ -143,3 +143,20 @@ import Testing
         #expect(last == .restart("structural change: library.json"), "\(last)")
     }
 }
+
+/// §16.2 session open: identity recorded once, reads run off the caller.
+@Suite struct SessionOpenTests {
+    @Test func openSessionRecordsIdentityAndReadsAsync() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("so-\(UUID().uuidString)")
+        try LibraryStore.create(at: root, name: "S").close()
+        let first = try LibraryStore.openSession(at: root, registry: LibraryRegistryV2())
+        #expect(first.identity == .firstOpen)
+        #expect(first.info.displayName == "S" && first.info.mode == "referenced")
+        let count = try await first.store.reading { try $0.trackCount() }
+        #expect(count == 0)
+        try first.store.close()
+        let second = try LibraryStore.openSession(at: root, registry: LibraryRegistryV2())
+        #expect(second.identity == .same)
+        try second.store.close()
+    }
+}

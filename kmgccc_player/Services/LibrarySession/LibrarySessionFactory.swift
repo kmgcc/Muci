@@ -33,6 +33,7 @@ final class LibrarySessionFactory: LibrarySessionBuilding {
     }
 
     func makeSession(for context: LibraryContext) async throws -> any LibrarySessionLifecycle {
+        if context.format == .v2 { return StoreLibrarySession(context: context) }
         let rootAccessLease = try LibraryRootAccessLease(
             context: context,
             resolver: libraryRootBookmarkResolver,

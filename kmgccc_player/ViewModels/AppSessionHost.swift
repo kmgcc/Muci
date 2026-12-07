@@ -21,6 +21,10 @@ nonisolated enum DebugLaunchScenarioPolicy {
 @MainActor
 final class AppSessionHost: ObservableObject {
     @Published private(set) var libraryVM: LibraryViewModel?
+    /// The active v2 library session, when the active library is a v2
+    /// database (phase 4a). Exclusive with `libraryVM`.
+    @Published private(set) var storeSession: StoreLibrarySession?
+    private var storeSessionGeneration: UInt64 = 1 << 32
     @Published private(set) var playerVM: PlayerViewModel?
     @Published private(set) var playbackCoordinator: PlaybackCoordinator?
     @Published private(set) var lyricsVM: LyricsViewModel?
@@ -246,6 +250,12 @@ final class AppSessionHost: ObservableObject {
             await self?.releaseActiveSessionBindings()
         }
         sessionController.didActivateSession = { [weak self] session in
+            if let self, let storeSession = session as? StoreLibrarySession {
+                self.storeSession = storeSession
+                self.concludeFirstRunLibrarySetup()
+                self.libraryStartupFailureMessage = nil
+                return
+            }
             guard let self, let session = session as? LibrarySession else { return }
             await self.publishActiveSession(session)
             self.concludeFirstRunLibrarySetup()
@@ -1363,6 +1373,20 @@ final class AppSessionHost: ObservableObject {
         }
     }
 
+    /// Opens the active v2 library, if the v2 registry names one. Returns
+    /// whether it handled startup (opened, or failed with a message shown).
+    private func openActiveStoreLibraryIfNeeded() async -> Bool {
+        storeSessionGeneration &+= 1
+        guard let context = LibraryRegistryV2File.activeContext(generation: storeSessionGeneration) else { return false }
+        do {
+            try await sessionController.switchToLibrary(context)
+        } catch {
+            libraryStartupFailureMessage = (error as? LocalizedError)?.errorDescription ?? "\(error)"
+            Log.error("[StoreSession] open failed library=\(context.id): \(error)", category: .library)
+        }
+        return true
+    }
+
     func setupIfNeeded() async {
         if let setupTask {
             await setupTask.value
@@ -1493,6 +1517,13 @@ final class AppSessionHost: ObservableObject {
                 libraryStartupFailureMessage = LibraryOpenFailure.message(for: error)
                 Log.error("[LibraryLifecycle] pending removal repair failed", category: .library)
             }
+        }
+        // Phase 4a: an active v2 entry in `LibraryRegistry-v2.json` opens
+        // through the database session; v1 startup is skipped.
+        // Automation and v1 launch prompts come back with 4i / phase 5.
+        if lifecycleRecoverySucceeded, await openActiveStoreLibraryIfNeeded() {
+            hasCompletedInitialSetup = true
+            return
         }
         let startupResolution: LibraryStartupResolution
         if lifecycleRecoverySucceeded, let registryStore {
@@ -2525,6 +2556,7 @@ final class AppSessionHost: ObservableObject {
     }
 
     private func releaseActiveSessionBindings() async {
+        storeSession = nil
         audioDSPController.detachPlayback()
         audioProcessingGlobalsController.detachPlayback()
         await cacheServices?.detachBackgroundSources()

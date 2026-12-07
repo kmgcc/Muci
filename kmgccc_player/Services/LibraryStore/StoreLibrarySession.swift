@@ -1,0 +1,142 @@
+//
+//  StoreLibrarySession.swift
+//  kmgccc_player
+//
+//  A v2 library session: one open `LibraryStore` (design §1.3, §11.4, §16.2).
+//
+
+import Foundation
+import MuciLibraryStore
+
+/// `LibraryRegistry-v2.json` next to the v1 registry (design §16.1). The v1
+/// registry stays read-only for v2 work so an older build still opens its
+/// libraries.
+nonisolated enum LibraryRegistryV2File {
+    static func defaultURL() -> URL {
+        MusicLibraryRegistryFile.defaultURL()
+            .deletingLastPathComponent()
+            .appendingPathComponent("LibraryRegistry-v2.json")
+    }
+
+    static func load() throws -> LibraryRegistryV2 {
+        try LibraryRegistryV2.load(defaultURL())
+    }
+
+    /// The active entry when it is a v2 library, as a session context.
+    static func activeContext(generation: UInt64 = 0) -> LibraryContext? {
+        guard let registry = try? load(), let id = registry.activeLibraryID,
+              let entry = registry.entries.first(where: { $0.id == id && $0.format == "v2" }) else { return nil }
+        return context(for: entry, generation: generation)
+    }
+
+    static func context(for entry: LibraryRegistryV2.Entry, generation: UInt64) -> LibraryContext? {
+        guard let id = UUID(uuidString: entry.id) else { return nil }
+        let root = URL(fileURLWithPath: entry.path, isDirectory: true)
+        // v2 entries carry the library's mode in the database, not the
+        // registry; the session reads it on open.
+        return LibraryContext(id: id, mode: .referenced, rootURL: root, rootBookmarkData: Data(),
+                              generation: generation, format: .v2)
+    }
+}
+
+nonisolated enum StoreLibrarySessionError: LocalizedError, Equatable {
+    case identityMismatch
+    /// A Finder copy of another registered library (design §16.3): the user
+    /// chooses "open as new" or "open the original" (phase 5 UI).
+    case copyNeedsDecision(original: String)
+    case closed
+
+    var errorDescription: String? {
+        switch self {
+        case .identityMismatch: "资料库的标识与注册表不一致"
+        case .copyNeedsDecision(let original): "这是 \(original) 的副本，需要先决定作为新资料库打开还是打开原资料库"
+        case .closed: "资料库已关闭"
+        }
+    }
+}
+
+/// Owns the open store for one generation. Every query goes through
+/// `read`, which runs off the main thread and drops results from an older
+/// generation (design §11.4).
+@MainActor
+final class StoreLibrarySession: LibrarySessionLifecycle {
+    let context: LibraryContext
+    private(set) var store: LibraryStore?
+    private(set) var info: LibraryInfo?
+    private var isClosed = false
+    private var tasks: [Task<Void, Never>] = []
+
+    init(context: LibraryContext) {
+        self.context = context
+    }
+
+    var generation: UInt64 { context.generation }
+
+    func load() async throws {
+        guard store == nil else { return }
+        let root = context.rootURL
+        let opened = try await Self.offMain { () throws -> OpenedLibrary in
+            try LibraryStore.openSession(at: root, registry: (try? LibraryRegistryV2File.load()) ?? LibraryRegistryV2())
+        }
+        if case .copyOf(let original) = opened.identity {
+            await Self.close(opened.store)
+            throw StoreLibrarySessionError.copyNeedsDecision(original: original)
+        }
+        guard UUID(uuidString: opened.info.id) == context.id else {
+            await Self.close(opened.store)
+            throw StoreLibrarySessionError.identityMismatch
+        }
+        guard !isClosed else {
+            await Self.close(opened.store)
+            throw StoreLibrarySessionError.closed
+        }
+        store = opened.store
+        info = opened.info
+        Log.info("[StoreSession] opened \(opened.info.displayName) (\(opened.info.mode)) identity=\(opened.identity) "
+                 + "compensated=\(opened.compensation.completed.count + opened.compensation.failed.count)", category: .library)
+    }
+
+    /// Runs a query off the main thread. Throws `.closed` once the session
+    /// ended, so a late caller never reads a closed pool.
+    func read<T: Sendable>(_ body: @escaping @Sendable (LibraryStore) throws -> T) async throws -> T {
+        guard let store, !isClosed else { throw StoreLibrarySessionError.closed }
+        return try await store.reading(body)
+    }
+
+    /// Session-scoped work; cancelled on quiesce (§11.4 step 1).
+    func track(_ task: Task<Void, Never>) { tasks.append(task) }
+
+    func flush() async throws {}
+
+    func quiesce() async {
+        let running = tasks
+        tasks.removeAll()
+        running.forEach { $0.cancel() }
+        for task in running { await task.value }
+    }
+
+    /// §11.4 steps 1, 3, 4: stop work, checkpoint, close, drop the lease.
+    func close() async {
+        guard !isClosed else { return }
+        isClosed = true
+        await quiesce()
+        if let store {
+            self.store = nil
+            await Self.close(store)
+        }
+    }
+
+    private static func close(_ store: LibraryStore) async {
+        do { try await offMain { try store.close() } } catch {
+            Log.error("[StoreSession] close failed: \(error)", category: .library)
+        }
+    }
+
+    /// Opening may upgrade the schema and compensate file operations; none
+    /// of it belongs on the main thread.
+    private static func offMain<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result { try body() }) }
+        }
+    }
+}
