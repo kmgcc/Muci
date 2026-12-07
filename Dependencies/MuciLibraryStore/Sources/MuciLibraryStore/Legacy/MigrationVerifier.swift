@@ -35,12 +35,37 @@ extension LegacyMigrator {
             let new = Set(try db.read { db in try String.fetchAll(db, sql: "SELECT id FROM \(table)") })
             let unsupported = report.anomalies["track.unsupportedLocator"]?.count ?? 0
             let missing = old.subtracting(new)
-            let extra = new.subtracting(old)
+            var extra = new.subtracting(old)
+            // Albums v1 showed only at runtime have no sidecar (D9).
+            if table == "album" {
+                let keys = try db.read { db in
+                    try Row.fetchAll(db, sql: "SELECT id, canonical_key FROM album").reduce(into: [String: String]()) { $0[$1["id"]] = $1["canonical_key"] }
+                }
+                extra = extra.filter { keys[$0].map(runtimeAlbumID) != $0 }
+            }
             // Artists created from credits that had no v1 artist sidecar are expected extras.
             let expectedExtra = table == "artist" ? report.counts["artists.createdFromCredits", default: 0] : 0
             check("ids.\(table)", (table == "track" && missing.count == unsupported ? [] : missing.sorted().map { "missing \($0)" })
                   + (extra.count == expectedExtra ? [] : extra.sorted().map { "extra \($0)" }))
         }
+
+        // D9: every track sits in the album v1 grouping gives it.
+        var albumProblems: [String] = []
+        let albumIDs = try db.read { db in
+            try Row.fetchAll(db, sql: "SELECT canonical_key, id FROM album").reduce(into: [String: String]()) { $0[$1["canonical_key"]] = $1["id"] }
+        }
+        let trackAlbums = try db.read { db in
+            try Row.fetchAll(db, sql: "SELECT id, coalesce(album_id, '') AS album FROM track").reduce(into: [String: String]()) { $0[$1["id"]] = $1["album"] }
+        }
+        for group in legacyAlbumGroups() {
+            let expected = albumIDs[group.key] ?? ""
+            if expected.isEmpty { albumProblems.append("no album for group \(group.key)") }
+            // Tracks v1 grouped but the migration skipped are checked by ids.track.
+            for track in group.trackIDs {
+                if let actual = trackAlbums[track], actual != expected { albumProblems.append("\(track): \(actual) vs \(expected)") }
+            }
+        }
+        check("albums.grouping", albumProblems)
 
         // Playlists, order and entries.
         var playlistProblems: [String] = []

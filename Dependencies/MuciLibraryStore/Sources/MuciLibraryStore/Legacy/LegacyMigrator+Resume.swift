@@ -131,10 +131,13 @@ extension LegacyMigrator {
     /// Rebuilds the tracks removed by `prepareReprocess` whose folders still
     /// exist; removed ones stay removed.
     func reprocessTracks() throws {
+        var context = try trackContext()
         guard let text = try store.pool.read({ db in
             try String.fetchOne(db, sql: "SELECT value FROM migration_state WHERE key = 'reprocess.tracks'")
-        }), let ids = try? JSONDecoder().decode([String].self, from: Data(text.utf8)), !ids.isEmpty else { return }
-        var context = try trackContext()
+        }), let ids = try? JSONDecoder().decode([String].self, from: Data(text.utf8)), !ids.isEmpty else {
+            try reassignAlbums(context)
+            return
+        }
         let dirs = ids.map { legacy.appendingPathComponent("Tracks/\($0)") }
             .filter { FileManager.default.fileExists(atPath: $0.appendingPathComponent("meta.json").path) }
         // Rows of a batch never exist yet, so a crash mid-way only repeats
@@ -143,6 +146,7 @@ extension LegacyMigrator {
             Set(try String.fetchAll(db, sql: "SELECT id FROM track WHERE id IN (SELECT value FROM json_each(?))", arguments: [text]))
         }
         try writeTracks(dirs.filter { !done.contains($0.lastPathComponent) }, context: &context) { _ in [] }
+        try reassignAlbums(context)
         try store.pool.write { db in try db.execute(sql: "DELETE FROM migration_state WHERE key = 'reprocess.tracks'") }
     }
 

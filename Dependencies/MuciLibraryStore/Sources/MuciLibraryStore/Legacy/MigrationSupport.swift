@@ -79,6 +79,8 @@ public struct MigrationReport: Codable, Sendable {
     public var failures: [String] = []
     /// Tracks rebuilt by old ID after the old library changed (§14.4).
     public var reprocessedTracks = 0
+    /// Unchanged tracks moved to another album by a resume (D9 grouping).
+    public var regroupedTracks = 0
     /// Why an earlier attempt was discarded (structural change, > 20 %).
     public var restartedBecause: String?
     public var checks: [String: String] = [:]

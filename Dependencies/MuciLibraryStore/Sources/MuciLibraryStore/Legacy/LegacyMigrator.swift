@@ -24,6 +24,8 @@ public final class LegacyMigrator {
     private var usedPaths: Set<String> = []
     /// Program assets (CUE / SACD) already written: later segments only add their track.
     var sharedAssets: Set<String> = []
+    /// v1 album grouping of the old library (D9), computed once per run.
+    var albumGroups: [LegacyGrouping.Group]?
 
     /// Cancel at the next batch boundary; progress per batch and stage.
     let control: MigrationControl?
@@ -199,19 +201,26 @@ public final class LegacyMigrator {
         // Relative paths come from the enumerator itself: trimming the
         // root's path breaks when the root is reached through a symlink
         // (`/var` → `/private/var`).
+        // The enumerator autoreleases every path; drained per entry.
         guard let walker = FileManager.default.enumerator(atPath: root.path) else { return [] }
+        let base = root.path
         var result: [StatEntry] = []
-        while let path = walker.nextObject() as? String {
+        while let entry = autoreleasepool(invoking: { () -> StatEntry?? in
+            guard let path = walker.nextObject() as? String else { return nil }
             // SQLite side files of the history store change whenever any
             // reader maps them; they are compared through the main file.
-            if path.hasSuffix("-shm") || path.hasSuffix(".lock") { continue }
+            if path.hasSuffix("-shm") || path.hasSuffix(".lock") { return .some(nil) }
             var info = stat()
-            guard lstat(root.appendingPathComponent(path).path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { continue }
-            result.append(StatEntry(
-                path: path, size: Int64(info.st_size),
+            guard lstat(base + "/" + path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return .some(nil) }
+            var owned = path
+            owned.makeContiguousUTF8()
+            return StatEntry(
+                path: owned, size: Int64(info.st_size),
                 mtimeNs: Int64(info.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(info.st_mtimespec.tv_nsec),
                 fileID: Int64(bitPattern: UInt64(info.st_ino))
-            ))
+            )
+        }) {
+            if let entry { result.append(entry) }
         }
         return result
     }
@@ -430,6 +439,7 @@ public final class LegacyMigrator {
             sortOrder(&ops, scope: "album", id: id, json: meta, customKey: "customTrackOrder")
             count("albums")
         }
+        try runtimeAlbumOps(&ops, sidecarKeys: keys)
         try store.pool.write { db in try ops.apply(db) }
     }
 
@@ -483,8 +493,8 @@ public final class LegacyMigrator {
     struct TrackContext {
         var sourcePaths: [String: String]
         var knownArtists: [String: String]
-        var albumsByKey: [String: String] = [:]
-        var albumsByTitle: [String: [(id: String, key: String, artist: String)]] = [:]
+        /// D9: the album v1 grouping puts each track in.
+        var albumByTrack: [String: String] = [:]
         var enrichment: [String: TrackEnrichment]
     }
 
@@ -494,15 +504,14 @@ public final class LegacyMigrator {
                 .reduce(into: [String: String]()) { $0[$1["id"]] = $1["last_known_path"] ?? "" }
             let artists = try Row.fetchAll(db, sql: "SELECT canonical_name, id FROM artist WHERE disambiguation = '' OR disambiguation = id")
                 .reduce(into: [String: String]()) { $0[$1["canonical_name"]] = $0[$1["canonical_name"]] ?? $1["id"] }
-            let albums = try Row.fetchAll(db, sql: "SELECT id, canonical_key, primary_artist_canonical_name FROM album")
-                .map { (id: $0["id"] as String, key: $0["canonical_key"] as String, artist: $0["primary_artist_canonical_name"] as String) }
+            let albums = try Row.fetchAll(db, sql: "SELECT canonical_key, id FROM album")
+                .reduce(into: [String: String]()) { $0[$1["canonical_key"]] = $1["id"] }
             return (sources, artists, albums)
         }
         var context = TrackContext(sourcePaths: sourcePaths, knownArtists: artistIDs, enrichment: loadTrackEnrichment())
-        for album in albums {
-            context.albumsByKey[album.key] = album.id
-            let title = String(album.key.split(separator: "•", maxSplits: 1).first ?? "")
-            context.albumsByTitle[LegacyText.comparisonKey(title), default: []].append(album)
+        for group in legacyAlbumGroups() {
+            guard let album = albums[group.key] else { continue }
+            for track in group.trackIDs { context.albumByTrack[track] = album }
         }
         usedPaths = try store.pool.read { db in
             Set(try Row.fetchAll(db, sql: "SELECT source_id, relative_path FROM media_location WHERE source_id IS NOT NULL AND relative_path IS NOT NULL")
@@ -521,7 +530,7 @@ public final class LegacyMigrator {
             for dir in batch {
                 try autoreleasepool {
                     try trackOps(&ops, dir: dir, sourcePaths: context.sourcePaths, knownArtists: &context.knownArtists,
-                                 albumsByKey: context.albumsByKey, albumsByTitle: context.albumsByTitle, enrichment: context.enrichment)
+                                 albumByTrack: context.albumByTrack, enrichment: context.enrichment)
                 }
             }
             for (sql, arguments) in extra(batch) { ops.add(sql, arguments) }
@@ -546,8 +555,7 @@ public final class LegacyMigrator {
     }
 
     func trackOps(_ ops: inout Ops, dir: URL, sourcePaths: [String: String], knownArtists: inout [String: String],
-                          albumsByKey: [String: String], albumsByTitle: [String: [(id: String, key: String, artist: String)]],
-                          enrichment: [String: TrackEnrichment]) throws {
+                          albumByTrack: [String: String], enrichment: [String: TrackEnrichment]) throws {
         guard let meta = load(dir.appendingPathComponent("meta.json"), kind: "track") else { return }
         let id = dir.lastPathComponent
         if meta["id"].string != id { report.anomaly("track.idMismatch", id) }
@@ -654,17 +662,11 @@ public final class LegacyMigrator {
                                ref["primaryLocationID"].string ?? id, meta["ncmSourcePath"].string))
         }
 
-        // Album (simplified v1 grouping; see LegacyText.albumKey).
+        // Album: v1 grouping (D9), computed over the whole library beforehand.
         let override = meta["userMetadataOverride"]
         let credits = meta["artistCredits"].array
-        var albumID: String?
-        if let groupKey = override["albumGroupKey"].string { albumID = albumsByKey[groupKey] }
-        if albumID == nil, let key = LegacyText.albumKey(override["album"].string ?? meta["album"].string) {
-            let candidates = albumsByTitle[key] ?? []
-            let primary = credits.first?["canonicalName"].string ?? ""
-            albumID = candidates.count == 1 ? candidates[0].id : (candidates.first { $0.artist == primary } ?? candidates.first)?.id
-            if candidates.isEmpty { report.anomaly("track.albumNotMatched", "\(id): \(meta["album"].string ?? "")") }
-        }
+        let albumID = albumByTrack[id]
+        if albumID == nil { report.anomaly("track.albumNotMatched", "\(id): \(meta["album"].string ?? "")") }
 
         // Track row: v1 top-level fields are the effective values shown today.
         let title = meta["title"].string ?? ""
