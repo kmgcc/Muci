@@ -116,13 +116,6 @@ enum LegacyText {
         (value ?? "").split(whereSeparator: \.isWhitespace).joined(separator: " ")
     }
 
-    /// Simplified v1 album key (title part only). Phase 3 reuses
-    /// `LibraryNormalization` itself; the prototype reports misses.
-    static func albumKey(_ album: String?) -> String? {
-        let text = collapsed(album)
-        return text.isEmpty ? nil : comparisonKey(text)
-    }
-
     static func sortKey(_ value: String?) -> String { comparisonKey(collapsed(value)) }
 }
 
