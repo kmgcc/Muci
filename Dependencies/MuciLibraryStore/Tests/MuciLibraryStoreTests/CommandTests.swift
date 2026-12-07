@@ -86,7 +86,7 @@ import Testing
     @Test func artistEditRebuildsCredits() async throws {
         let f = try Fixture()
         let id = try await f.track("T", artist: "A")
-        let batch = try await f.store.setTrackMetadata([id], ["artist": .text("A feat B、C")], source: .user(at: 2))
+        let batch = try await f.store.setTrackMetadata([id], ["artist": .text("A feat. B、C")], source: .user(at: 2))
         let credits = try await f.store.pool.read { db in
             try Row.fetchAll(db, sql: """
                 SELECT ar.display_name, ta.position, ta.role FROM track_artist ta JOIN artist ar ON ar.id = ta.artist_id
@@ -96,6 +96,17 @@ import Testing
         #expect(credits == ["primary:0:A", "primary:1:B", "primary:2:C"])
         #expect(batch?.artists.isEmpty == false)
         #expect(batch?.tracksUpdated[id]?.contains(.display) == true)
+    }
+
+    @Test func featuringWithADotSplitsCleanly() {
+        let cases: [String: [String]] = [
+            "A feat. B": ["A", "B"], "A ft.B": ["A", "B"], "A vs. B": ["A", "B"], "A feat B": ["A", "B"],
+            "A (feat. B)": ["A", "B"], "A（ft. B）": ["A", "B"], "A featuring B": ["A", "B"],
+            "Without Words": ["Without Words"], "Feather": ["Feather"], "A & B": ["A & B"],
+        ]
+        for (input, expected) in cases {
+            #expect(LibraryText.splitArtistDisplayNames(input) == expected, "\(input)")
+        }
     }
 
     // MARK: Album placement (D9)

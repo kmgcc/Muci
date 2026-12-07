@@ -107,13 +107,15 @@ enum LibraryText {
     // MARK: Artist credits (v1 `artistComponents(_:)`)
 
     /// Compiled once. "&", "+" and "/" are deliberately absent: v1 never
-    /// splits them without the user confirming.
+    /// splits them without the user confirming. The word boundary comes
+    /// before the optional dot: v1 put it after (`feat\.?\b`), which
+    /// backtracked past the dot and split "A feat. B" into "A" and ". B".
     private static let artistSplitPattern = try! NSRegularExpression(
-        pattern: #"\s*(?:[,;、，；×]|\\|\b(?:feat\.?|ft\.?|featuring|with|vs\.?)\b)\s*"#,
+        pattern: #"\s*(?:[,;、，；×]|\\|\b(?:(?:feat|ft|vs)\b\.?|(?:featuring|with)\b))\s*"#,
         options: [.caseInsensitive])
 
     static func splitArtistDisplayNames(_ value: String) -> [String] {
-        let prepared = value.replacingOccurrences(of: "[（(]\\s*(?:feat\\.?|ft\\.?|featuring|with)\\b", with: "; ",
+        let prepared = value.replacingOccurrences(of: "[（(]\\s*(?:(?:feat|ft)\\b\\.?|(?:featuring|with)\\b)", with: "; ",
                                                   options: [.regularExpression, .caseInsensitive])
         let matches = artistSplitPattern.matches(in: prepared, range: NSRange(prepared.startIndex..., in: prepared))
         guard !matches.isEmpty else { return [collapsedArtistComponent(prepared)].filter { !$0.isEmpty } }
