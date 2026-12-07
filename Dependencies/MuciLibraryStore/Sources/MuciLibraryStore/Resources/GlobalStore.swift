@@ -96,6 +96,22 @@ public final class GlobalStore: Sendable {
                 ) STRICT, WITHOUT ROWID;
                 """)
         }
+        // File GC candidates: content no choice points at any more, deleted
+        // after a 24-hour grace period (same rule as a library's areas, §7).
+        migrator.registerMigration("v2") { db in
+            try db.execute(sql: """
+                CREATE TABLE file_gc (
+                  area TEXT NOT NULL CHECK (area IN ('Artwork','Motion')),
+                  hash TEXT NOT NULL,
+                  ext TEXT NOT NULL,
+                  byte_size INTEGER NOT NULL,
+                  state TEXT NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting','deleting','quarantined')),
+                  not_before INTEGER NOT NULL,
+                  last_error TEXT,
+                  PRIMARY KEY (area, hash)
+                ) STRICT, WITHOUT ROWID;
+                """)
+        }
         return migrator
     }
 }
