@@ -353,10 +353,13 @@ public final class LegacyMigrator {
         HashFileArea.sha256(Data(text.trimmingCharacters(in: .whitespacesAndNewlines).utf8))
     }
 
+    /// v1 reads a top-level list's missing direction as descending; a
+    /// sidecar choice without a direction is no choice (`validSortPreference`).
     func sortOrder(_ ops: inout Ops, scope: String, id: String, json: LJ, customKey: String) {
-        if let key = json["trackSortKey"].string ?? json["sortKey"].string {
+        if let key = json["trackSortKey"].string ?? json["sortKey"].string,
+           let order = json["trackSortOrder"].string ?? json["sortOrder"].string ?? (id.isEmpty ? "descending" : nil) {
             ops.add("INSERT OR REPLACE INTO collection_order (scope_type, scope_id, sort_key, sort_order) VALUES (?, ?, ?, ?)",
-                    [scope, id, key, json["trackSortOrder"].string ?? json["sortOrder"].string ?? "ascending"])
+                    [scope, id, key, order])
         }
         for (position, item) in json[customKey].strings.enumerated() {
             ops.add("INSERT OR REPLACE INTO collection_custom_position (scope_type, scope_id, item_id, position) VALUES (?, ?, ?, ?)",
@@ -379,12 +382,15 @@ public final class LegacyMigrator {
                 report.anomaly("artist.duplicateCanonicalName", "\(canonical) → kept apart by id")
             }
             ops.add("""
-                INSERT INTO artist (id, canonical_name, disambiguation, display_name, sort_name, updated_seq, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)
+                INSERT INTO artist (id, canonical_name, disambiguation, display_name, sort_name, updated_seq, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, 1, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET canonical_name = excluded.canonical_name, disambiguation = excluded.disambiguation,
-                  display_name = excluded.display_name, sort_name = excluded.sort_name, created_at = excluded.created_at
+                  display_name = excluded.display_name, sort_name = excluded.sort_name, created_at = excluded.created_at,
+                  updated_at = excluded.updated_at
                 """,
                     [id, canonical, disambiguation, meta["displayName"].string ?? canonical,
-                     store.collation.key(meta["displayName"].string ?? canonical), meta["createdAt"].isoMs])
+                     store.collation.key(meta["displayName"].string ?? canonical), meta["createdAt"].isoMs,
+                     Self.entryUpdatedAt(meta)])
             let manual = Set(meta["manuallyEditedFields"].strings)
             entityMetadata(&ops, type: "artist", id: id, meta: meta,
                            fields: ["description", "metadataSource", "metadataFetchedAt", "metadataConfidence"], manual: manual)
@@ -401,13 +407,20 @@ public final class LegacyMigrator {
         try store.pool.write { db in try ops.apply(db) }
     }
 
+    /// v1 sidecars decode a missing `updatedAt` as `createdAt`.
+    static func entryUpdatedAt(_ meta: LJ) -> Int64? {
+        meta["updatedAt"].isoMs ?? meta["createdAt"].isoMs
+    }
+
     func migrateAlbums() throws {
         var ops = Ops()
-        // v1 sorts albums by the primary artist's display name.
+        // v1 shows and sorts an album by its runtime group's artist name
+        // (LibraryMetadataSync), then the sidecar's, then the artist's.
         let artistNames = try store.pool.read { db in
             try Row.fetchAll(db, sql: "SELECT canonical_name, display_name FROM artist")
                 .reduce(into: [String: String]()) { $0[$1["canonical_name"]] = $0[$1["canonical_name"]] ?? $1["display_name"] }
         }
+        let groupArtists = Dictionary(legacyAlbumGroups().map { ($0.key, $0.artistDisplayName) }, uniquingKeysWith: { a, _ in a })
         var keys: Set<String> = []
         for dir in children("Albums") where isDirectory(dir) {
             guard let meta = load(dir.appendingPathComponent("meta.json"), kind: "album") else { continue }
@@ -417,17 +430,21 @@ public final class LegacyMigrator {
                 report.anomaly("album.duplicateCanonicalKey", key)
                 key += "•dup:\(id)"
             }
+            let artistCanonical = meta["primaryArtistCanonicalName"].string ?? ""
+            let artist = groupArtists[key] ?? meta["primaryArtistDisplayName"].nonEmpty ?? artistNames[artistCanonical] ?? artistCanonical
             ops.add("""
-                INSERT INTO album (id, canonical_key, display_title, primary_artist_canonical_name, title_sort, artist_sort, year, loudness_unified, updated_seq, created_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                INSERT INTO album (id, canonical_key, display_title, artist_display, primary_artist_canonical_name, title_sort, artist_sort,
+                                   year, loudness_unified, updated_seq, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET canonical_key = excluded.canonical_key, display_title = excluded.display_title,
+                  artist_display = excluded.artist_display,
                   primary_artist_canonical_name = excluded.primary_artist_canonical_name, title_sort = excluded.title_sort,
                   artist_sort = excluded.artist_sort, year = excluded.year, loudness_unified = excluded.loudness_unified,
-                  created_at = excluded.created_at
-                """, [id, key, meta["displayTitle"].string ?? "", meta["primaryArtistCanonicalName"].string ?? "",
-                      store.collation.key(meta["displayTitle"].string ?? ""),
-                      store.collation.key(artistNames[meta["primaryArtistCanonicalName"].string ?? ""] ?? meta["primaryArtistCanonicalName"].string ?? ""),
-                      meta["year"].int ?? meta["releaseYear"].int, meta["loudnessUnified"].bool, meta["createdAt"].isoMs])
+                  created_at = excluded.created_at, updated_at = excluded.updated_at
+                """, [id, key, meta["displayTitle"].string ?? "", artist, artistCanonical,
+                      store.collation.key(meta["displayTitle"].string ?? ""), store.collation.key(artist),
+                      meta["year"].int ?? meta["releaseYear"].int, meta["loudnessUnified"].bool, meta["createdAt"].isoMs,
+                      Self.entryUpdatedAt(meta)])
             let manual = Set(meta["manuallyEditedFields"].strings)
             entityMetadata(&ops, type: "album", id: id, meta: meta,
                            fields: ["description", "albumType", "language", "labelOrCompany", "releaseDate", "releaseYear",

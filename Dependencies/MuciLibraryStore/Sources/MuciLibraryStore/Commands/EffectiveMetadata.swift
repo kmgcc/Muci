@@ -247,8 +247,9 @@ extension LibraryStore {
             """, arguments: [canonicalName]) { return id }
         let id = UUID().uuidString
         try db.execute(sql: """
-            INSERT INTO artist (id, canonical_name, disambiguation, display_name, sort_name, updated_seq, created_at) VALUES (?, ?, '', ?, ?, ?, ?)
-            """, arguments: [id, canonicalName, displayName, collation.key(displayName), context.seq, context.now])
+            INSERT INTO artist (id, canonical_name, disambiguation, display_name, sort_name, updated_seq, created_at, updated_at)
+            VALUES (?, ?, '', ?, ?, ?, ?, ?)
+            """, arguments: [id, canonicalName, displayName, collation.key(displayName), context.seq, context.now, context.now])
         context.batch.artists.insert(id)
         return id
     }

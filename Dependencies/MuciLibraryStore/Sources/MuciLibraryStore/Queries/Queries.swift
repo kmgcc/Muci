@@ -24,6 +24,22 @@ public enum TrackScope: Sendable, Hashable {
 }
 
 extension TrackScope {
+    var isPlaylist: Bool {
+        if case .playlist = self { true } else { false }
+    }
+
+    /// Where this list's sort choice is saved (v1 `ordering.json` for All
+    /// Songs, the sidecar for the others). Folders have none.
+    public var orderScope: OrderScope? {
+        switch self {
+        case .all: .allSongs
+        case .album(let id): .album(id)
+        case .artist(let id): .artist(id)
+        case .playlist(let id): .playlist(id)
+        case .folder: nil
+        }
+    }
+
     /// `collection_custom_position.scope_type` of the scope's own track order.
     var orderScopeType: String {
         switch self {
@@ -53,29 +69,6 @@ public struct TrackRow: Sendable, Equatable, Identifiable {
     public var playCount: Int
     public var likeState: String
     public var artworkHash: String?
-}
-
-public struct AlbumRow: Sendable {
-    public var id: String
-    public var title: String
-    public var artistCanonical: String
-    public var trackCount: Int
-    public var durationMs: Int64
-    public var artworkHash: String?
-}
-
-public struct ArtistRow: Sendable {
-    public var id: String
-    public var name: String
-    public var trackCount: Int
-    public var albumCount: Int
-}
-
-public struct PlaylistRow: Sendable {
-    public var id: String
-    public var name: String
-    public var trackCount: Int
-    public var durationMs: Int64
 }
 
 public enum HomeSection: String, Sendable, CaseIterable {
@@ -223,13 +216,12 @@ extension LibraryStore {
             order = "coalesce(s.preference_score, 0) \(direction), t.title_sort, t.id"
         case .custom:
             switch scope {
-            case .playlist:
-                order = "pe.position"
-            case .album(let id), .artist(let id):
+            case .album(let id), .artist(let id), .playlist(let id):
                 // v1: tracks in the saved order first, the rest in library order.
                 joins += " LEFT JOIN collection_custom_position cp ON cp.scope_type = ? AND cp.scope_id = ? AND cp.item_id = t.id"
                 joinArguments.append(scope.orderScopeType); joinArguments.append(id)
-                order = "cp.position IS NULL, cp.position, t.added_at, t.id"
+                // A playlist without a saved order keeps its entry order.
+                order = "cp.position IS NULL, cp.position, \(scope.isPlaylist ? "pe.position" : "t.added_at, t.id")"
             case .all, .folder:
                 order = "t.added_at, t.id"
             }
@@ -287,46 +279,6 @@ extension LibraryStore {
         return try snapshot { db in
             let row = try Row.fetchOne(db, sql: "SELECT count(*) AS n, coalesce(sum(duration_ms), 0) AS d FROM (\(inner))", arguments: arguments)!
             return (row["n"], row["d"])
-        }
-    }
-
-    // MARK: Grids and lists (F, G)
-
-    public func albumGrid(byArtist: Bool = false) throws -> Snapshot<[AlbumRow]> {
-        try snapshot { db in
-            try Row.fetchAll(db, sql: """
-                SELECT a.id, a.display_title, a.primary_artist_canonical_name, count(t.id) AS n, coalesce(sum(t.duration_ms), 0) AS d,
-                       (SELECT resource_hash FROM resource_link WHERE owner_type = 'album' AND owner_id = a.id AND role = 'artwork') AS art
-                FROM album a JOIN track t ON t.album_id = a.id
-                GROUP BY a.id
-                ORDER BY \(byArtist ? "a.artist_sort, a.title_sort, a.id" : "a.title_sort, a.id")
-                """).map {
-                AlbumRow(id: $0["id"], title: $0["display_title"], artistCanonical: $0["primary_artist_canonical_name"],
-                         trackCount: $0["n"], durationMs: $0["d"], artworkHash: $0["art"])
-            }
-        }
-    }
-
-    public func artistList() throws -> Snapshot<[ArtistRow]> {
-        try snapshot { db in
-            try Row.fetchAll(db, sql: """
-                SELECT ar.id, ar.display_name, count(DISTINCT ta.track_id) AS n, count(DISTINCT t.album_id) AS albums
-                FROM artist ar JOIN track_artist ta ON ta.artist_id = ar.id JOIN track t ON t.id = ta.track_id
-                GROUP BY ar.id
-                ORDER BY ar.sort_name, ar.id
-                """).map { ArtistRow(id: $0["id"], name: $0["display_name"], trackCount: $0["n"], albumCount: $0["albums"]) }
-        }
-    }
-
-    public func playlists() throws -> Snapshot<[PlaylistRow]> {
-        try snapshot { db in
-            try Row.fetchAll(db, sql: """
-                SELECT p.id, p.name, count(pe.track_id) AS n, coalesce(sum(t.duration_ms), 0) AS d
-                FROM playlist p LEFT JOIN playlist_entry pe ON pe.playlist_id = p.id LEFT JOIN track t ON t.id = pe.track_id
-                GROUP BY p.id
-                """).map { PlaylistRow(id: $0["id"], name: $0["name"], trackCount: $0["n"], durationMs: $0["d"]) }
-                // Few rows: sorted in Swift with v1's comparison.
-                .sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
         }
     }
 

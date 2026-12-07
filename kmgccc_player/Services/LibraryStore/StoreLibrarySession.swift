@@ -65,6 +65,10 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
     private(set) var info: LibraryInfo?
     /// Player, coordinator, meter and lyrics model of this library.
     private(set) var playback: StorePlaybackStack?
+    /// The page shown and the sort choices.
+    private(set) var browse: LibraryBrowseModel?
+    private(set) var sidebar: SidebarCollectionsModel?
+    private(set) var thumbnails: LibraryThumbnails?
     private var isClosed = false
     private var tasks: [Task<Void, Never>] = []
     /// Stops for the live queries started in this session (§11.4 step 1).
@@ -118,6 +122,11 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
             })
         self.playback = playback
         track(playback.followChanges(of: opened.store, session: self))
+        let browse = LibraryBrowseModel(storage: .session(self))
+        self.browse = browse
+        sidebar = SidebarCollectionsModel(session: self)
+        thumbnails = LibraryThumbnails(store: opened.store)
+        await browse.loadOrders()
         if !sourceAccess.unavailable.isEmpty {
             Log.warning("[StoreSession] \(sourceAccess.unavailable.count) source root(s) unavailable", category: .library)
         }
@@ -130,6 +139,19 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
     func read<T: Sendable>(_ body: @escaping @Sendable (LibraryStore) throws -> T) async throws -> T {
         guard let store, !isClosed else { throw StoreLibrarySessionError.closed }
         return try await store.reading(body)
+    }
+
+    /// Runs a command. Commands run on the store's writer, not the caller's thread.
+    func write<T: Sendable>(_ body: @escaping @Sendable (LibraryStore) async throws -> T) async throws -> T {
+        guard let store, !isClosed else { throw StoreLibrarySessionError.closed }
+        return try await body(store)
+    }
+
+    /// A list's tracks as the player queues them (playback snapshots).
+    func tracks(in scope: TrackScope) async throws -> [Track] {
+        guard let playback else { throw StoreLibrarySessionError.closed }
+        let ids = try await read { try $0.trackIDs(scope: scope, sort: .custom).value }
+        return try await playback.tracks(ids, session: self)
     }
 
     /// Session-scoped work; cancelled on quiesce (§11.4 step 1).
@@ -155,6 +177,12 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
         if let playback {
             self.playback = nil
             await playback.close()
+        }
+        browse = nil
+        sidebar = nil
+        if let thumbnails {
+            self.thumbnails = nil
+            await thumbnails.flush()
         }
         if let store {
             self.store = nil

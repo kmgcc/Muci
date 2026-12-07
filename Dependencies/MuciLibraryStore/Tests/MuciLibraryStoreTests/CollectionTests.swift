@@ -1,0 +1,148 @@
+import Foundation
+import GRDB
+import Testing
+@testable import MuciLibraryStore
+
+/// design §8.1 F, G: collection lists in v1's order, and the sort choices
+/// a track list opens with.
+@Suite struct CollectionTests {
+    typealias Fixture = CommandTests.Fixture
+
+    private func plays(_ f: Fixture, _ counts: [String: Int]) async throws {
+        try await f.store.updateStats(Array(counts.keys)) { id, stats in stats.playCount = counts[id] ?? 0 }
+    }
+
+    @Test func albumsSortLikeV1() async throws {
+        let f = try Fixture()
+        let a1 = try await f.track("1", artist: "Zed", album: "Beta")
+        let a2 = try await f.track("2", artist: "Zed", album: "Beta")
+        let b1 = try await f.track("3", artist: "Amy", album: "Alpha")
+        let c1 = try await f.track("4", artist: "Kim", album: "Gamma")
+        try await plays(f, [b1: 3, c1: 1])
+        let album = { (id: String) throws -> String in try #require(try f.column("SELECT album_id FROM track WHERE id = ?", [id])) }
+        let (beta, alpha, gamma) = (try album(a1), try album(b1), try album(c1))
+
+        #expect(try f.store.albums(sortedBy: .title, ascending: true).value.map(\.id) == [alpha, beta, gamma])
+        #expect(try f.store.albums(sortedBy: .title, ascending: false).value.map(\.id) == [gamma, beta, alpha])
+        #expect(try f.store.albums(sortedBy: .artist, ascending: true).value.map(\.id) == [alpha, gamma, beta])
+        // Ties fall back to the title, ascending, whatever the direction.
+        #expect(try f.store.albums(sortedBy: .trackCount, ascending: false).value.map(\.id) == [beta, alpha, gamma])
+        // Play totals always run high to low; albums never played come last.
+        #expect(try f.store.albums(sortedBy: .playCountTotal, ascending: true).value.map(\.id) == [alpha, gamma, beta])
+
+        let rows = try f.store.albums(sortedBy: .title, ascending: true).value
+        #expect(rows.first { $0.id == beta }?.trackCount == 2)
+        #expect(rows.first { $0.id == beta }?.durationMs == 2000)
+        #expect(rows.first { $0.id == beta }?.artist == "Zed")
+        #expect(rows.first { $0.id == alpha }?.plays == AggregateMetric(value: 3, hasData: true))
+        _ = a2
+    }
+
+    @Test func artistsApplyTheDirectionToPlayTotals() async throws {
+        let f = try Fixture()
+        let a = try await f.track("1", artist: "Amy", album: "X")
+        let b = try await f.track("2", artist: "Bob", album: "Y")
+        _ = try await f.track("3", artist: "Cat", album: "Z")
+        try await plays(f, [a: 5, b: 2])
+        let names = { (sort: ArtistSort, ascending: Bool) throws -> [String] in
+            try f.store.artists(sortedBy: sort, ascending: ascending).value.map(\.name)
+        }
+        #expect(try names(.playCountTotal, false) == ["Amy", "Bob", "Cat"])
+        // v1 `compareArtists`: ascending puts the artist without plays first.
+        #expect(try names(.playCountTotal, true) == ["Cat", "Bob", "Amy"])
+        #expect(try names(.name, true) == ["Amy", "Bob", "Cat"])
+    }
+
+    @Test func artworkFallsBackToATrackAndPlaylistsFollowTheirMode() async throws {
+        let f = try Fixture()
+        let t = try await f.track("1", artist: "A", album: "Al")
+        let albumID: String = try #require(try f.column("SELECT album_id FROM track WHERE id = ?", [t]))
+        let trackCover = try f.store.storeArtwork(data: ResourceCommandTests.png(width: 4, height: 4, seed: 1), ext: "png")
+        try await f.store.setArtwork(.track(t), hash: trackCover, source: .embedded(at: 1))
+        #expect(try f.store.albums(sortedBy: .title, ascending: true).value.first?.artworkHash == trackCover)
+
+        let albumCover = try f.store.storeArtwork(data: ResourceCommandTests.png(width: 4, height: 4, seed: 2), ext: "png")
+        try await f.store.setArtwork(.album(albumID), hash: albumCover, source: .user(at: 2))
+        #expect(try f.store.albums(sortedBy: .title, ascending: true).value.first?.artworkHash == albumCover)
+
+        let playlist = try await f.store.createPlaylist(name: "P")
+        try await f.store.addToPlaylist(playlist, trackIDs: [t])
+        try await f.store.setArtwork(.playlist(playlist), hash: albumCover, source: .user(at: 3))
+        try await f.store.setArtwork(.playlist(playlist), hash: trackCover, source: .generated(at: 4))
+        let row = try #require(try f.store.playlists(sortedBy: .name, ascending: true).value.first)
+        #expect(row.trackCount == 1)
+        #expect(row.artworkHash == albumCover)
+    }
+
+    @Test func artworkChangesStampTheEntryUpdateTime() async throws {
+        let f = try Fixture()
+        let t = try await f.track("1", artist: "A", album: "Al")
+        let albumID: String = try #require(try f.column("SELECT album_id FROM track WHERE id = ?", [t]))
+        try await f.store.pool.write { db in try db.execute(sql: "UPDATE album SET updated_at = 5") }
+        let video = f.root.appendingPathComponent("loop.mov")
+        try Data("video".utf8).write(to: video)
+        let motion = try f.store.storeMotionFile(at: video)
+        try await f.store.setMotionArtwork(.album(albumID), variant: "square", hash: motion, source: .network(provider: "appleWeb", at: 1))
+        #expect(try f.store.albums(sortedBy: .updatedAt, ascending: false).value.first?.updatedAt == 5)
+
+        let cover = try f.store.storeArtwork(data: ResourceCommandTests.png(width: 4, height: 4, seed: 1), ext: "png")
+        try await f.store.setArtwork(.album(albumID), hash: cover, source: .user(at: 2))
+        #expect((try f.store.albums(sortedBy: .updatedAt, ascending: false).value.first?.updatedAt ?? 0) > 5)
+    }
+
+    @Test func customOrderPutsSavedPositionsFirst() async throws {
+        let f = try Fixture()
+        let x = try await f.store.createPlaylist(name: "X")
+        let y = try await f.store.createPlaylist(name: "Y")
+        let z = try await f.store.createPlaylist(name: "Z")
+        try await f.store.setCustomOrder(.allPlaylists, itemIDs: [z, x])
+        #expect(try f.store.playlists(sortedBy: .custom, ascending: true).value.map(\.id) == [z, x, y])
+        #expect(try f.store.playlists(sortedBy: .name, ascending: false).value.map(\.id) == [z, y, x])
+
+        let dependency = ChangeDependency(collections: [.playlists], orders: [.allPlaylists])
+        let reordered = try #require(try await f.store.setCustomOrder(.allPlaylists, itemIDs: [x, z]))
+        #expect(dependency.collectionsAffected(by: reordered))
+        let resorted = try #require(try await f.store.setCollectionOrder(.allPlaylists, sortKey: "createdAt", ascending: true))
+        #expect(dependency.collectionsAffected(by: resorted))
+        let elsewhere = try #require(try await f.store.setCollectionOrder(.allAlbums, sortKey: "title", ascending: true))
+        #expect(!dependency.collectionsAffected(by: elsewhere))
+    }
+
+    @Test func trackListsOpenInTheirSavedOrderOrTheAllSongsOne() async throws {
+        let f = try Fixture()
+        let t = try await f.track("1", artist: "A", album: "Al")
+        let album: String = try #require(try f.column("SELECT album_id FROM track WHERE id = ?", [t]))
+        let playlist = try await f.store.createPlaylist(name: "P")
+
+        // Nothing saved: imported, newest first.
+        #expect(try f.store.trackOrder(for: .all) == TrackOrder(sort: .importedAt, ascending: false))
+        #expect(try f.store.trackOrder(for: .album(album)) == TrackOrder(sort: .importedAt, ascending: false))
+
+        try await f.store.setCollectionOrder(.allSongs, sortKey: "title", ascending: true)
+        #expect(try f.store.trackOrder(for: .album(album)) == TrackOrder(sort: .title, ascending: true))
+
+        // A custom choice needs saved positions, except in a playlist.
+        try await f.store.setCollectionOrder(.album(album), sortKey: "custom", ascending: true)
+        #expect(try f.store.trackOrder(for: .album(album)) == TrackOrder(sort: .title, ascending: true))
+        try await f.store.setCustomOrder(.album(album), itemIDs: [t])
+        #expect(try f.store.trackOrder(for: .album(album)) == TrackOrder(sort: .custom, ascending: true))
+        try await f.store.setCollectionOrder(.playlist(playlist), sortKey: "custom", ascending: true)
+        #expect(try f.store.trackOrder(for: .playlist(playlist)) == TrackOrder(sort: .custom, ascending: true))
+
+        // All Songs never opens in a custom order.
+        try await f.store.setCollectionOrder(.allSongs, sortKey: "custom", ascending: false)
+        #expect(try f.store.trackOrder(for: .all) == TrackOrder(sort: .importedAt, ascending: false))
+    }
+
+    @Test func aPlaylistsSavedCustomOrderWinsOverItsEntryOrder() async throws {
+        let f = try Fixture()
+        let a = try await f.track("A")
+        let b = try await f.track("B")
+        let c = try await f.track("C")
+        let playlist = try await f.store.createPlaylist(name: "P")
+        try await f.store.addToPlaylist(playlist, trackIDs: [a, b, c])
+        #expect(try f.store.trackIDs(scope: .playlist(playlist), sort: .custom).value == [a, b, c])
+        try await f.store.setCustomOrder(.playlist(playlist), itemIDs: [c, a])
+        #expect(try f.store.trackIDs(scope: .playlist(playlist), sort: .custom).value == [c, a, b])
+    }
+}

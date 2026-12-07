@@ -188,15 +188,18 @@ public struct ChangeDependency: Sendable {
     /// Specific tracks (the current track, a detail panel).
     public var tracks: Set<String>
     public var collections: Set<Collection>
+    /// Sort choices and custom orders the result follows.
+    public var orders: Set<OrderScope>
 
     public init(membership: TrackScope? = nil, orderedBy: TrackSort? = nil, rows: Bool = false, stats: Bool = false,
-                tracks: Set<String> = [], collections: Set<Collection> = []) {
+                tracks: Set<String> = [], collections: Set<Collection> = [], orders: Set<OrderScope> = []) {
         self.membership = membership
         self.orderedBy = orderedBy
         self.rows = rows
         self.stats = stats
         self.tracks = tracks
         self.collections = collections
+        self.orders = orders
     }
 
     /// Whether the ID list must be fetched again.
@@ -207,9 +210,8 @@ public struct ChangeDependency: Sendable {
         if moved { return true }
         if let orderedBy, [.playCount, .preference].contains(orderedBy), !batch.stats.isEmpty { return true }
         switch membership {
-        case .playlist(let id):
-            if batch.playlistEntries.contains(id) || batch.playlists.contains(id) { return true }
-        case .album(let id), .artist(let id):
+        case .playlist(let id), .album(let id), .artist(let id):
+            if membership.isPlaylist, batch.playlistEntries.contains(id) || batch.playlists.contains(id) { return true }
             if orderedBy == .custom, batch.orders.contains("\(membership.orderScopeType):\(id)") { return true }
         case .folder(let source, _):
             if batch.sources.contains(source) || !batch.media.isEmpty { return true }
@@ -252,6 +254,7 @@ public struct ChangeDependency: Sendable {
 
     /// A declared collection list must be fetched again.
     public func collectionsAffected(by batch: LibraryChangeBatch) -> Bool {
+        if orders.contains(where: { batch.orders.contains($0.key) }) { return true }
         let tracksChanged = !batch.tracksInserted.isEmpty || !batch.tracksDeleted.isEmpty
             || batch.tracksUpdated.values.contains { $0.contains(.membership) }
         for collection in collections {

@@ -67,6 +67,26 @@ extension LegacyMigrator {
         }
         check("albums.grouping", albumProblems)
 
+        // Album artist as v1 shows it (the runtime group's name), and the
+        // entry update time behind the "recently updated" sort.
+        let groupArtists = Dictionary(legacyAlbumGroups().map { ($0.key, $0.artistDisplayName) }, uniquingKeysWith: { a, _ in a })
+        var entryProblems: [String] = []
+        for (table, relative) in [("artist", "Artists"), ("album", "Albums")] {
+            let stored = try db.read { db in
+                try Row.fetchAll(db, sql: "SELECT * FROM \(table)").reduce(into: [String: Row]()) { $0[$1["id"]] = $1 }
+            }
+            for name in dirIDs(relative) {
+                guard let meta = try? LJ.load(legacy.appendingPathComponent("\(relative)/\(name)/meta.json")) else { continue }
+                let id = meta["id"].string ?? name
+                guard let row = stored[id] else { continue }
+                if row["updated_at"] as Int64? != Self.entryUpdatedAt(meta) { entryProblems.append("\(table) \(id): updated_at") }
+                if table == "album", let artist = groupArtists[row["canonical_key"]], row["artist_display"] != artist {
+                    entryProblems.append("album \(id): artist \(row["artist_display"] as String) vs \(artist)")
+                }
+            }
+        }
+        check("entries.display", entryProblems)
+
         // D7: recomputing from the source rows shows what the migration wrote.
         var columnProblems: [String] = []
         try db.read { db in

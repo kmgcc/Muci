@@ -187,6 +187,7 @@ extension LibraryStore {
             guard try self.putResourceLink(db, owner, role: role, hash: hash, format: nil, source: source,
                                            keepEmbedded: role == "artwork", now: context.now) else { return }
             try self.ownerChanged(db, owner, context: &context)
+            try Self.entryArtworkChanged(db, owner, context: context)
         }
     }
 
@@ -203,6 +204,7 @@ extension LibraryStore {
                            arguments: [owner.type, owner.id])
             for hash in old where !hash.isEmpty { try Self.releaseResource(db, hash, now: context.now) }
             try self.ownerChanged(db, owner, context: &context)
+            try Self.entryArtworkChanged(db, owner, context: context)
         }
     }
 
@@ -352,6 +354,19 @@ extension LibraryStore {
         } else {
             try db.execute(sql: "DELETE FROM resource WHERE hash = ? AND NOT EXISTS (SELECT 1 FROM resource_link WHERE resource_hash = ?)",
                            arguments: [hash, hash])
+        }
+    }
+
+    /// v1 stamps an artist or album entry's `updatedAt` when its artwork
+    /// changes (the "recently updated" sort); motion artwork does not count.
+    private static func entryArtworkChanged(_ db: Database, _ owner: ResourceOwner, context: CommandContext) throws {
+        switch owner {
+        case .album(let id):
+            try db.execute(sql: "UPDATE album SET updated_at = ?, updated_seq = ? WHERE id = ?", arguments: [context.now, context.seq, id])
+        case .artist(let id):
+            try db.execute(sql: "UPDATE artist SET updated_at = ?, updated_seq = ? WHERE id = ?", arguments: [context.now, context.seq, id])
+        case .track, .playlist:
+            break
         }
     }
 

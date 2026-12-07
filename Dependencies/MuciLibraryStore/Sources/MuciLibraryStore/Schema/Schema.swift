@@ -126,6 +126,8 @@ enum Schema {
           sort_name BLOB NOT NULL,
           updated_seq INTEGER NOT NULL DEFAULT 0,
           created_at INTEGER,
+          -- Last user change to the entry itself (name, artwork): v1 `updatedAt`, the "recently updated" sort.
+          updated_at INTEGER,
           UNIQUE (canonical_name, disambiguation)
         ) STRICT;
 
@@ -141,7 +143,9 @@ enum Schema {
           year INTEGER,
           loudness_unified INTEGER,
           updated_seq INTEGER NOT NULL DEFAULT 0,
-          created_at INTEGER
+          created_at INTEGER,
+          -- As artist.updated_at.
+          updated_at INTEGER
         ) STRICT;
 
         CREATE INDEX album_title_sort ON album(title_sort, id);

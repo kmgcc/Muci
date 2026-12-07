@@ -20,6 +20,28 @@ public struct OrderScope: Sendable, Hashable {
     var key: String { "\(type):\(id)" }
 }
 
+/// A track list's sort choice.
+public struct TrackOrder: Sendable, Hashable {
+    public var sort: TrackSort
+    public var ascending: Bool
+
+    public init(sort: TrackSort, ascending: Bool) {
+        self.sort = sort
+        self.ascending = ascending
+    }
+}
+
+/// A collection list's sort choice.
+public struct CollectionOrder<Sort: RawRepresentable & Sendable & Hashable>: Sendable, Hashable where Sort.RawValue == String {
+    public var sort: Sort
+    public var ascending: Bool
+
+    public init(sort: Sort, ascending: Bool) {
+        self.sort = sort
+        self.ascending = ascending
+    }
+}
+
 /// A `library_setting` value. Settings keep their stored SQLite type.
 public enum SettingValue: Sendable, Equatable {
     case text(String)
@@ -103,11 +125,42 @@ extension LibraryStore {
         }
     }
 
+    /// A top-level list's saved choice; `nil` when none or not a key of `Sort`.
+    public func collectionOrder<Sort>(_ scope: OrderScope, as _: Sort.Type) throws -> CollectionOrder<Sort>? {
+        try collectionOrder(scope).flatMap { saved in Sort(rawValue: saved.sortKey).map { CollectionOrder(sort: $0, ascending: saved.ascending) } }
+    }
+
     public func collectionOrder(_ scope: OrderScope) throws -> (sortKey: String, ascending: Bool)? {
         try pool.read { db in
             try Row.fetchOne(db, sql: "SELECT sort_key, sort_order FROM collection_order WHERE scope_type = ? AND scope_id = ?",
                              arguments: [scope.type, scope.id])
                 .map { ($0["sort_key"], ($0["sort_order"] as String) != "descending") }
+        }
+    }
+
+    /// The order a track list opens in (v1 `applySortPreferenceForCurrentSelection`):
+    /// the list's saved choice, else the All Songs choice (never custom),
+    /// else imported, newest first. A saved custom order counts only where
+    /// one exists: a playlist always has its entry order, an album or artist
+    /// needs saved positions.
+    public func trackOrder(for scope: TrackScope) throws -> TrackOrder {
+        try pool.read { db in
+            func saved(_ scope: OrderScope) throws -> (sort: TrackSort?, ascending: Bool)? {
+                try Row.fetchOne(db, sql: "SELECT sort_key, sort_order FROM collection_order WHERE scope_type = ? AND scope_id = ?",
+                                 arguments: [scope.type, scope.id])
+                    .map { (TrackSort(rawValue: $0["sort_key"]), ($0["sort_order"] as String) != "descending") }
+            }
+            let allSongs = try saved(.allSongs)
+            let fallback = TrackOrder(sort: allSongs?.sort.flatMap { $0 == .custom ? nil : $0 } ?? .importedAt,
+                                      ascending: allSongs?.ascending ?? false)
+            guard scope != .all, let orderScope = scope.orderScope else { return fallback }
+            guard let own = try saved(orderScope), let sort = own.sort else { return fallback }
+            if sort == .custom, !scope.isPlaylist {
+                let positions = try Bool.fetchOne(db, sql: "SELECT 1 FROM collection_custom_position WHERE scope_type = ? AND scope_id = ? LIMIT 1",
+                                                  arguments: [orderScope.type, orderScope.id]) ?? false
+                guard positions else { return fallback }
+            }
+            return TrackOrder(sort: sort, ascending: own.ascending)
         }
     }
 

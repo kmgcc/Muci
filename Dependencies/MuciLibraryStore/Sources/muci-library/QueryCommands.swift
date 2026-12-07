@@ -105,10 +105,10 @@ func bench() throws {
         return n
     })
     line("counts.all", try measure { try store.counts(scope: .all).value.count })
-    line("albumGrid.title", try measure { try store.albumGrid().value.count })
-    line("albumGrid.artist", try measure { try store.albumGrid(byArtist: true).value.count })
-    line("artistList", try measure { try store.artistList().value.count })
-    line("playlists", try measure { try store.playlists().value.count })
+    line("albums.title", try measure { try store.albums(sortedBy: .title, ascending: true).value.count })
+    line("albums.playCount", try measure { try store.albums(sortedBy: .playCountTotal, ascending: false).value.count })
+    line("artists.name", try measure { try store.artists(sortedBy: .name, ascending: true).value.count })
+    line("playlists.name", try measure { try store.playlists(sortedBy: .name, ascending: true).value.count })
     let (album, artist, playlist, source) = try store.pool.read { db in
         (try String.fetchOne(db, sql: "SELECT album_id FROM track WHERE album_id IS NOT NULL GROUP BY album_id ORDER BY count(*) DESC LIMIT 1"),
          try String.fetchOne(db, sql: "SELECT artist_id FROM track_artist GROUP BY artist_id ORDER BY count(*) DESC LIMIT 1"),

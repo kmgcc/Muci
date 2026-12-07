@@ -67,9 +67,9 @@ struct StoreLibraryContentPane: View {
                        dependency: ChangeDependency(membership: .all, collections: [.albums, .artists, .playlists]),
                        debounce: .seconds(1)) { store in
             let counts = try store.counts(scope: .all)
-            let albums = try store.albumGrid()
-            let artists = try store.artistList()
-            let playlists = try store.playlists()
+            let albums = try store.albums(sortedBy: .title, ascending: true)
+            let artists = try store.artists(sortedBy: .name, ascending: true)
+            let playlists = try store.playlists(sortedBy: .name, ascending: true)
             let value = StoreLibraryOverview(tracks: counts.value.count, durationMs: counts.value.durationMs,
                                              albums: albums.value.count, artists: artists.value.count,
                                              playlists: playlists.value.count)

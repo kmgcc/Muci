@@ -61,9 +61,9 @@ extension LibraryStore {
             ?? LibraryText.artistComponents(columns.artist).first?.displayName ?? ""
         try db.execute(sql: """
             INSERT INTO album (id, canonical_key, display_title, artist_display, primary_artist_canonical_name, title_sort, artist_sort,
-                               updated_seq, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, arguments: [id, key, title, artist, artistKey ?? "", collation.key(title), collation.key(artist), context.seq, context.now])
+                               updated_seq, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, arguments: [id, key, title, artist, artistKey ?? "", collation.key(title), collation.key(artist), context.seq, context.now, context.now])
         context.batch.albums.insert(id)
         return id
     }
