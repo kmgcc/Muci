@@ -2413,7 +2413,7 @@ struct FullscreenPlayerView: View {
         if playbackCoordinator.presentation.source.isExternal {
             trackOffsetMs = max(-15000, min(15000, playbackCoordinator.presentation.externalLyricsTimeOffsetMs ?? 0))
         } else {
-            trackOffsetMs = max(-15000, min(15000, playbackCoordinator.presentation.localTrack?.lyricsTimeOffsetMs ?? 0))
+            trackOffsetMs = max(-15000, min(15000, playbackCoordinator.presentation.localLyricsTimeOffsetMs))
         }
         let typography = settings.effectiveFullscreenLyricsTypography
         return [
@@ -2780,7 +2780,7 @@ struct FullscreenPlayerView: View {
         if presentation.source.isExternal {
             trackOffsetMs = max(-15000, min(15000, presentation.externalLyricsTimeOffsetMs ?? 0))
         } else {
-            trackOffsetMs = max(-15000, min(15000, presentation.localTrack?.lyricsTimeOffsetMs ?? 0))
+            trackOffsetMs = max(-15000, min(15000, presentation.localLyricsTimeOffsetMs))
         }
         let effectiveGlobalAdvanceMs = max(
             -5000,

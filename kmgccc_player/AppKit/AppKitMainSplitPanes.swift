@@ -858,7 +858,7 @@ struct AppKitMainWindowArtBackgroundLayer: View {
                         artworkData: renderingArtworkData(playbackCoordinator: playbackCoordinator),
                         isPlaying: playbackCoordinator.stablePresentation.isPlaying,
                         artworkFileURL: playbackCoordinator.stablePresentation.source == .local
-                            ? playbackCoordinator.stablePresentation.localTrack?.existingArtworkURL()
+                            ? playbackCoordinator.stablePresentation.localArtworkFileURL
                             : nil,
                         animationEnabled: appSession.uiState.contentMode == .nowPlaying
                             && !fullscreenWindowManager.usesFullscreenPlayerUI,
@@ -945,7 +945,7 @@ struct AppKitMainWindowArtBackgroundLayer: View {
         }
         // A file-backed cover is a real source even when its inline bytes were
         // released. Let BKArt resolve that file instead of coloring a fallback.
-        if presentation.source == .local, presentation.localTrack?.existingArtworkURL() != nil {
+        if presentation.source == .local, presentation.localArtworkFileURL != nil {
             return nil
         }
         guard ArtworkRenderingFallback.shouldUse(
@@ -979,7 +979,7 @@ struct AppKitMainWindowArtBackgroundLayer: View {
                 artworkData: effectiveArtworkData,
                 artworkFileURL: presentation.source == .local
                     && presentation.artworkData?.isEmpty != false
-                    ? presentation.localTrack?.existingArtworkURL()
+                    ? presentation.localArtworkFileURL
                     : nil,
                 artworkImage: nil,
                 displayedArtworkID: nil,
@@ -1168,22 +1168,10 @@ struct LyricsFlatDriverView: View {
     }
 
     private func reloadLyrics(reason: String, forceLyricsReload: Bool = false) {
-        let presentation = playbackCoordinator.presentation
-        switch presentation.source {
-        case .local:
-            lyricsVM.ensureLyricsLoaded(
-                track: presentation.localTrack,
-                currentTime: playbackCoordinator.liveLyricsTime,
-                isPlaying: presentation.isPlaying,
-                reason: reason,
-                forceLyricsReload: forceLyricsReload
-            )
-        case .appleMusic, .systemNowPlaying:
-            lyricsVM.ensureExternalLyricsLoaded(
-                presentation: presentation,
-                reason: reason,
-                forceLyricsReload: forceLyricsReload
-            )
-        }
+        lyricsVM.ensureLyricsLoaded(
+            presentation: playbackCoordinator.presentation,
+            reason: reason,
+            forceLyricsReload: forceLyricsReload
+        )
     }
 }

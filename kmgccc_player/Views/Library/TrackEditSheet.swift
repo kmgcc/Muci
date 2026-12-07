@@ -101,6 +101,7 @@ struct TrackEditSheet: View {
     @Environment(LibraryViewModel.self) private var libraryVM
     @Environment(PlayerViewModel.self) private var playerVM
     @Environment(LyricsViewModel.self) private var lyricsVM
+    @Environment(PlaybackCoordinator.self) private var playbackCoordinator
 
     let track: Track
 
@@ -408,10 +409,10 @@ struct TrackEditSheet: View {
 
     private func refreshLiveLyricsIfEditingCurrentTrack(reason: String) {
         guard playerVM.currentTrack?.id == track.id else { return }
+        // The content source reads the edited track into the presentation.
+        playbackCoordinator.refreshPresentation()
         lyricsVM.ensureLyricsLoaded(
-            track: track,
-            currentTime: playerVM.lyricsCurrentTime,
-            isPlaying: playerVM.isPlaying,
+            presentation: playbackCoordinator.presentation,
             reason: reason,
             forceLyricsReload: true
         )

@@ -24,6 +24,7 @@ final class StorePlaybackStack {
     let playerViewModel: PlayerViewModel
     let playbackCoordinator: PlaybackCoordinator
     let lyricsViewModel: LyricsViewModel
+    let currentTrack: CurrentTrackModel
     let loudness = StoreLoudnessPlanner()
     let libraryRoot: URL
 
@@ -34,7 +35,7 @@ final class StorePlaybackStack {
             .appendingPathComponent(instanceID, isDirectory: true)
     }
 
-    init(libraryRoot: URL, instanceID: String, sourceAccess: StoreSourceAccess) {
+    init(libraryRoot: URL, instanceID: String, sourceAccess: StoreSourceAccess, readCurrentTrack: @escaping CurrentTrackModel.Read) {
         self.libraryRoot = libraryRoot
         let cacheServices = LibraryCacheServices(paths: LibraryPaths(rootURL: Self.cacheRoot(instanceID: instanceID)))
         let preferenceStatsService = PreferenceStatsService(persistsToLibrary: false)
@@ -63,8 +64,10 @@ final class StorePlaybackStack {
             )
         )
         let playerViewModel = PlayerViewModel(playbackService: playbackService, levelMeter: ledMeterProvider)
+        let currentTrack = CurrentTrackModel(read: readCurrentTrack)
         let playbackCoordinator = PlaybackCoordinator(
             localPlayback: playerViewModel,
+            contentSource: currentTrack,
             appleMusicAdapter: AppleMusicPlaybackAdapter(
                 libraryTracksProvider: { [] },
                 metadataStore: cacheServices.externalPlaybackMetadataStore,
@@ -101,6 +104,7 @@ final class StorePlaybackStack {
         self.playerViewModel = playerViewModel
         self.playbackCoordinator = playbackCoordinator
         self.lyricsViewModel = lyricsViewModel
+        self.currentTrack = currentTrack
 
         playbackService.loudnessPlanProvider = { [weak loudness] track, _, configuration in
             loudness?.plan(track: track, configuration: configuration) ?? .disabled
@@ -152,6 +156,7 @@ final class StorePlaybackStack {
             await withTaskCancellationHandler {
                 while let event = await subscription.next() {
                     guard let self, let session else { break }
+                    self.currentTrack.apply(event)
                     let queued = Set(self.queuedIDs())
                     guard !queued.isEmpty else { continue }
                     let touched: StoreQueueChange
@@ -208,9 +213,12 @@ final class StorePlaybackStack {
     }
 
     /// Ends playback and drops the source scopes (§11.4 step 1).
+    /// v1's close order: stop playback, then the coordinator (timers, content
+    /// reads, system Now Playing), then the caches.
     func close() async {
-        playbackCoordinator.stop()
         playerViewModel.stop()
+        playerViewModel.stopLevelMeter()
+        playbackCoordinator.close()
         await cacheServices.detachBackgroundSources()
         sourceRoots.removeAll()
     }

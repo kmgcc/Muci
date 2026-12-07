@@ -1266,9 +1266,7 @@ struct BatchTrackEditSheet: View {
         print("[BatchTrackEditSheet] Restoring window lyrics surface after batch editor dismissal.")
         LyricsSurfaceManager.shared.reportMainVisible(true)
         lyricsVM.ensureLyricsLoaded(
-            track: playerVM.currentTrack,
-            currentTime: playerVM.lyricsCurrentTime,
-            isPlaying: playerVM.isPlaying,
+            presentation: playbackCoordinator.presentation,
             reason: "batch editor dismissed restore window lyrics",
             forceLyricsReload: true
         )
@@ -1333,10 +1331,10 @@ struct BatchTrackEditSheet: View {
 
     private func refreshLiveLyricsIfEditingCurrentTrack(_ track: Track, reason: String) {
         guard playerVM.currentTrack?.id == track.id else { return }
+        // The content source reads the edited track into the presentation.
+        playbackCoordinator.refreshPresentation()
         lyricsVM.ensureLyricsLoaded(
-            track: track,
-            currentTime: playerVM.lyricsCurrentTime,
-            isPlaying: playerVM.isPlaying,
+            presentation: playbackCoordinator.presentation,
             reason: reason,
             forceLyricsReload: true
         )

@@ -258,7 +258,10 @@ extension LibraryStore {
             var byID: [String: TrackRow] = [:]
             for row in try Row.fetchAll(db, sql: """
                 SELECT t.id, t.title, t.artist_display, t.album_title, t.duration_ms, t.availability, t.has_artwork, t.has_lyrics,
-                       t.has_motion OR EXISTS (SELECT 1 FROM motion_link WHERE owner_type = 'album' AND owner_id = t.album_id AND motion_hash IS NOT NULL) AS has_motion,
+                       t.has_motion OR EXISTS (
+                         SELECT 1 FROM motion_link am WHERE am.owner_type = 'album' AND am.owner_id = t.album_id AND am.motion_hash IS NOT NULL
+                           AND NOT EXISTS (SELECT 1 FROM motion_link tm WHERE tm.owner_type = 'track' AND tm.owner_id = t.id AND tm.variant = am.variant)
+                       ) AS has_motion,
                        coalesce(s.play_count, 0) AS play_count, coalesce(s.like_state, 'none') AS like_state, rl.resource_hash
                 FROM track t
                 LEFT JOIN track_stats s ON s.track_id = t.id

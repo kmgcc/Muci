@@ -441,7 +441,7 @@ struct FullscreenMiniPlayerView: View {
 
     private func loadArtworkThumbnail() async {
         let presentation = playbackCoordinator.stablePresentation
-        let source = presentation.localTrack?.trackArtworkSource(fallbackData: presentation.artworkData)
+        let source = presentation.localDisplayArtworkSource
         if let source {
             let image = await cacheServices.trackArtworkCache.thumbnail(for: source)
             guard !Task.isCancelled else { return }
@@ -483,10 +483,6 @@ struct FullscreenMiniPlayerView: View {
     ) -> String {
         if let sourceKey = presentation.localArtworkSourceKey {
             return "local-\(sourceKey)-thumb"
-        }
-        if presentation.source != .local,
-           let source = presentation.localTrack?.trackArtworkSource(fallbackData: presentation.artworkData) {
-            return "local-\(source.sourceKey)-thumb"
         }
         let identity = presentation.artworkIdentity
             ?? presentation.lyricsIdentity
@@ -974,6 +970,7 @@ private nonisolated enum MiniPlayerFGDiagnostics {
     let appleMusicAdapter = AppleMusicPlaybackAdapter(previewLibraryTracksProvider: { [weak libraryVM] in libraryVM?.allTracks ?? [] })
     let playbackCoordinator = PlaybackCoordinator(
         localPlayback: playerVM,
+        contentSource: TrackFileNowPlayingContent(),
         appleMusicAdapter: appleMusicAdapter,
         systemNowPlayingProvider: SystemNowPlayingProvider(previewLibraryTracksProvider: { [weak libraryVM] in libraryVM?.allTracks ?? [] }),
         artworkCache: cacheServices.trackArtworkCache

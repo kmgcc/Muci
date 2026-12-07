@@ -273,7 +273,7 @@ struct NowPlayingHostView: View {
 
         let snapshot: ArtworkAssetSnapshot?
         if presentation.source == .local,
-           let source = presentation.localTrack?.trackArtworkSource(fallbackData: presentation.artworkData) {
+           let source = presentation.localDisplayArtworkSource {
             snapshot = await cacheServices.trackArtworkCache.snapshot(
                 for: source,
                 fullImageMaxPixelSize: preferredArtworkFullImageMaxPixel

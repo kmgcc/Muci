@@ -181,6 +181,7 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
         player.restorePausedPlayback([track], startingAt: 0, positionSeconds: 2)
         let coordinator = PlaybackCoordinator(
             localPlayback: player,
+            contentSource: TrackFileNowPlayingContent(),
             appleMusicAdapter: AppleMusicPlaybackAdapter(previewLibraryTracksProvider: { [] }),
             systemNowPlayingProvider: SystemNowPlayingProvider(previewLibraryTracksProvider: { [] }),
             artworkCache: LibraryCacheServices.preview.trackArtworkCache
@@ -414,7 +415,7 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
     }
 
     @MainActor
-    func testPendingSidecarLoadCannotReplaceExternalLyricsForTheSameTrack() async throws {
+    func testExternalPresentationReplacesTheLocalDocumentOfTheSameTrack() async throws {
         let nativeManager = NativeLyricsSurfaceManager.shared
         nativeManager.shutdownAll()
         let lyricsViewModel = LyricsViewModel(settings: AppSettings.shared)
@@ -423,30 +424,14 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
             nativeManager.shutdownAll()
         }
 
-        let trackID = UUID()
-        let libraryRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("lyrics-cancel-\(UUID().uuidString)", isDirectory: true)
-        let paths = LibraryPaths(rootURL: libraryRoot)
-        try FileManager.default.createDirectory(
-            at: paths.trackFolderURL(for: trackID),
-            withIntermediateDirectories: true
-        )
-        let lyricsURL = try XCTUnwrap(paths.trackAssetURL(for: trackID, fileName: "legacy.lrc"))
-        try Data("[00:01.000]Local sidecar".utf8).write(to: lyricsURL)
-        defer { try? FileManager.default.removeItem(at: libraryRoot) }
-
-        let track = Track(
-            id: trackID,
-            title: "Matched local track",
-            libraryRootSnapshot: libraryRoot.path,
-            lyricsFileName: "legacy.lrc"
-        )
-        lyricsViewModel.ensureLyricsLoaded(
-            track: track,
-            currentTime: 1,
-            isPlaying: false,
-            reason: "test pending sidecar"
-        )
+        let track = Track(title: "Matched local track")
+        var local = NowPlayingPresentation.emptyLocal
+        local.localTrack = track
+        local.title = track.title
+        local.lyricsText = "<tt xmlns='http://www.w3.org/ns/ttml'><body><div><p begin='1s' end='5s'>Local</p></div></body></tt>"
+        local.lyricsIdentity = track.id.uuidString
+        local.currentTime = 1
+        lyricsViewModel.ensureLyricsLoaded(presentation: local, reason: "test local")
 
         var external = NowPlayingPresentation.emptyAppleMusic
         external.localTrack = track
@@ -457,82 +442,49 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
         external.lyricsCurrentTimeOverride = 3
         external.isPlaying = false
         external.lyricsIsPlaying = false
-        lyricsViewModel.ensureExternalLyricsLoaded(
-            presentation: external,
-            reason: "test source switch"
-        )
+        lyricsViewModel.ensureLyricsLoaded(presentation: external, reason: "test source switch")
 
         try await Task.sleep(for: .milliseconds(100))
 
         XCTAssertTrue(nativeManager.currentTTML.contains("Main"))
         XCTAssertEqual(nativeManager.currentPlaybackTime, 3, accuracy: 0.0001)
-        XCTAssertNil(track.lyricsText, "A cancelled track load must not start its legacy sidecar read")
     }
 
     @MainActor
-    func testPendingLegacyLyricsMigrationCannotReplaceExternalLyricsForTheSameTrack() async throws {
-        let nativeManager = NativeLyricsSurfaceManager.shared
-        nativeManager.shutdownAll()
-        let lyricsViewModel = LyricsViewModel(settings: AppSettings.shared)
-        defer {
-            lyricsViewModel.clearLyrics()
-            nativeManager.shutdownAll()
-        }
-
+    func testLegacyLRCConversionIsDroppedWhenTheContentSourceResets() async throws {
+        let content = TrackFileNowPlayingContent()
         let track = Track(
             title: "Matched local track with legacy lyrics",
             lyricsText: "[00:01.000]Local line\n[00:03.000]Next local line"
         )
-        lyricsViewModel.applyTrack(track, currentTime: 1, isPlaying: false)
+        var changed: [UUID] = []
+        content.onContentChanged = { changed.append($0) }
 
-        var external = NowPlayingPresentation.emptyAppleMusic
-        external.localTrack = track
-        external.title = "External playback"
-        external.lyricsText = mainTTML
-        external.lyricsIdentity = "test-external-legacy-race"
-        external.currentTime = 3
-        external.lyricsCurrentTimeOverride = 3
-        external.isPlaying = false
-        external.lyricsIsPlaying = false
-        lyricsViewModel.ensureExternalLyricsLoaded(
-            presentation: external,
-            reason: "test legacy source switch"
-        )
-
+        XCTAssertNil(content.content(for: track, startsReads: true).lyricsText)
+        // Switching to an external source resets the local content source.
+        content.reset()
         try await Task.sleep(for: .milliseconds(500))
 
-        XCTAssertTrue(nativeManager.currentTTML.contains("Main"))
-        XCTAssertEqual(nativeManager.currentPlaybackTime, 3, accuracy: 0.0001)
         XCTAssertNil(track.ttmlLyricText)
+        XCTAssertTrue(changed.isEmpty)
     }
 
     @MainActor
-    func testPendingSidecarLoadInstallsAtLatestSeekAndPlayingState() async throws {
-        let nativeManager = NativeLyricsSurfaceManager.shared
-        nativeManager.shutdownAll()
-        let lyricsViewModel = LyricsViewModel(settings: AppSettings.shared)
-        defer {
-            lyricsViewModel.clearLyrics()
-            nativeManager.shutdownAll()
-        }
-
-        let track = Track(title: "Pending sidecar seek")
-        lyricsViewModel.syncTime(1, force: true)
-        lyricsViewModel.setPlaying(true)
-        lyricsViewModel.ensureLyricsLoaded(
-            track: track,
-            currentTime: 1,
-            isPlaying: true,
-            reason: "test pending seek"
+    func testLegacyLRCIsShownConverted() async throws {
+        let content = TrackFileNowPlayingContent()
+        let track = Track(
+            title: "Legacy lyrics",
+            lyricsText: "[00:01.000]Local line\n[00:03.000]Next local line"
         )
+        var changed: [UUID] = []
+        content.onContentChanged = { changed.append($0) }
 
-        lyricsViewModel.syncTime(6, force: true)
-        lyricsViewModel.setPlaying(false)
-        try await Task.sleep(for: .milliseconds(100))
+        _ = content.content(for: track, startsReads: true)
+        for _ in 0..<50 where changed.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
 
-        XCTAssertEqual(nativeManager.currentPlaybackTime, 6, accuracy: 0.0001)
-        XCTAssertEqual(LyricsSurfaceManager.shared.currentPlaybackTime, 6, accuracy: 0.0001)
-        XCTAssertFalse(LyricsSurfaceManager.shared.currentPlaybackIsPlaying)
+        XCTAssertEqual(changed, [track.id])
+        XCTAssertTrue(content.content(for: track, startsReads: true).lyricsText?.contains("Local line") == true)
+        XCTAssertNil(track.lyricsText)
     }
 
     @MainActor

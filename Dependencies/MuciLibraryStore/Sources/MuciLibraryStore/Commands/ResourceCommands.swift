@@ -41,6 +41,13 @@ public struct RecordedSource: Sendable, Equatable {
     public var recordedAt: Int64?
     public var rawSource: String?
 
+    init(origin: String, userSelected: Bool, provider: String = "", recordedAt: Int64? = nil) {
+        self.origin = origin
+        self.userSelected = userSelected
+        self.provider = provider
+        self.recordedAt = recordedAt
+    }
+
     init(row: Row) {
         origin = row["origin"]
         userSelected = (row["selected_by"] as String) == "user"
@@ -403,16 +410,18 @@ extension LibraryStore {
 
     /// The track's lyrics texts, TTML first (v1 preference), then LRC, then text.
     public func lyrics(_ trackID: String) throws -> [Lyrics] {
-        try pool.read { db in
-            try Row.fetchAll(db, sql: """
-                SELECT rl.*, rd.data FROM resource_link rl JOIN resource_data rd ON rd.hash = rl.resource_hash
-                WHERE rl.owner_type = 'track' AND rl.owner_id = ? AND rl.role LIKE 'lyrics.%'
-                """, arguments: [trackID]).compactMap { row -> Lyrics? in
-                guard let format = LyricsFormat(rawValue: String((row["role"] as String).dropFirst("lyrics.".count))) else { return nil }
-                return Lyrics(format: format, text: String(decoding: row["data"] as Data, as: UTF8.self), provenance: RecordedSource(row: row))
-            }
-            .sorted { LyricsFormat.allCases.firstIndex(of: $0.format)! < LyricsFormat.allCases.firstIndex(of: $1.format)! }
+        try pool.read { db in try Self.lyrics(db, trackID: trackID) }
+    }
+
+    static func lyrics(_ db: Database, trackID: String) throws -> [Lyrics] {
+        try Row.fetchAll(db, sql: """
+            SELECT rl.*, rd.data FROM resource_link rl JOIN resource_data rd ON rd.hash = rl.resource_hash
+            WHERE rl.owner_type = 'track' AND rl.owner_id = ? AND rl.role LIKE 'lyrics.%'
+            """, arguments: [trackID]).compactMap { row -> Lyrics? in
+            guard let format = LyricsFormat(rawValue: String((row["role"] as String).dropFirst("lyrics.".count))) else { return nil }
+            return Lyrics(format: format, text: String(decoding: row["data"] as Data, as: UTF8.self), provenance: RecordedSource(row: row))
         }
+        .sorted { LyricsFormat.allCases.firstIndex(of: $0.format)! < LyricsFormat.allCases.firstIndex(of: $1.format)! }
     }
 
     /// The original image file, for ImageIO decoding at the target size (§6.2).

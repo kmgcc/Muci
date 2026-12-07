@@ -298,23 +298,11 @@ struct LyricsPanelView: View {
         reason: String,
         forceLyricsReload: Bool = false
     ) {
-        let presentation = playbackCoordinator.presentation
-        switch presentation.source {
-        case .local:
-            lyricsVM.ensureLyricsLoaded(
-                track: presentation.localTrack,
-                currentTime: playbackCoordinator.liveLyricsTime,
-                isPlaying: presentation.isPlaying,
-                reason: reason,
-                forceLyricsReload: forceLyricsReload
-            )
-        case .appleMusic, .systemNowPlaying:
-            lyricsVM.ensureExternalLyricsLoaded(
-                presentation: presentation,
-                reason: reason,
-                forceLyricsReload: forceLyricsReload
-            )
-        }
+        lyricsVM.ensureLyricsLoaded(
+            presentation: playbackCoordinator.presentation,
+            reason: reason,
+            forceLyricsReload: forceLyricsReload
+        )
     }
 
     private var emptyStateView: some View {
@@ -731,6 +719,7 @@ private struct WindowPlaybackQueueRow: View {
     let appleMusicAdapter = AppleMusicPlaybackAdapter(previewLibraryTracksProvider: { [weak libraryVM] in libraryVM?.allTracks ?? [] })
     let playbackCoordinator = PlaybackCoordinator(
         localPlayback: playerVM,
+        contentSource: TrackFileNowPlayingContent(),
         appleMusicAdapter: appleMusicAdapter,
         systemNowPlayingProvider: SystemNowPlayingProvider(previewLibraryTracksProvider: { [weak libraryVM] in libraryVM?.allTracks ?? [] }),
         artworkCache: cacheServices.trackArtworkCache

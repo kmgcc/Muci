@@ -427,6 +427,7 @@ final class LibrarySessionFactory: LibrarySessionBuilding {
         )
         let playbackCoordinator = PlaybackCoordinator(
             localPlayback: playerViewModel,
+            contentSource: TrackFileNowPlayingContent(),
             appleMusicAdapter: appleMusicAdapter,
             systemNowPlayingProvider: systemNowPlayingProvider,
             preferenceStatsService: preferenceStatsService,

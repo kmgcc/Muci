@@ -110,7 +110,12 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
         }
         store = opened.store
         info = opened.info
-        let playback = StorePlaybackStack(libraryRoot: root, instanceID: opened.info.instanceID, sourceAccess: sourceAccess)
+        let playback = StorePlaybackStack(
+            libraryRoot: root, instanceID: opened.info.instanceID, sourceAccess: sourceAccess,
+            readCurrentTrack: { [weak self] id in
+                guard let self else { throw StoreLibrarySessionError.closed }
+                return try await self.read { try $0.nowPlayingTrack(id) }
+            })
         self.playback = playback
         track(playback.followChanges(of: opened.store, session: self))
         if !sourceAccess.unavailable.isEmpty {

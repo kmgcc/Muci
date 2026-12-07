@@ -1648,6 +1648,7 @@ struct AppleMusicPlaybackModeSlider: View {
     let appleMusicAdapter = AppleMusicPlaybackAdapter(previewLibraryTracksProvider: { [weak libraryVM] in libraryVM?.allTracks ?? [] })
     let playbackCoordinator = PlaybackCoordinator(
         localPlayback: playerVM,
+        contentSource: TrackFileNowPlayingContent(),
         appleMusicAdapter: appleMusicAdapter,
         systemNowPlayingProvider: SystemNowPlayingProvider(previewLibraryTracksProvider: { [weak libraryVM] in libraryVM?.allTracks ?? [] }),
         artworkCache: cacheServices.trackArtworkCache

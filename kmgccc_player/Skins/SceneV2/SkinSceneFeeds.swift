@@ -183,7 +183,7 @@ struct SkinSceneFeeds: View {
             "track.external.lyricsTimeOffset": .number((p.externalLyricsTimeOffsetMs ?? 0) / 1000),
             "track.metadataSources": .record(p.metadataSources.mapValues { .text($0) }),
             "track.hasMusicInfo": .boolean(p.musicEnrichment != nil),
-            "track.audio": Self.audioProperties(p.localTrack?.audioProperties),
+            "track.audio": Self.audioProperties(p.localAudioProperties),
         ]
         let size = track?.artworkImage?.size ?? .zero
         result[.artwork] = [

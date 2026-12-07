@@ -16,8 +16,7 @@ enum NativeLyricsConfigurationMapper {
         settings: AppSettings,
         palette: ThemePalette?,
         playbackSource: PlaybackSource,
-        currentTrack: Track?,
-        lyricsTimeOffsetMs: Double? = nil,
+        lyricsTimeOffsetMs: Double,
         role: LyricsSurfaceRole = .main
     ) -> LyricsConfiguration {
         let isDark = ThemeStore.shared.colorScheme == .dark
@@ -25,8 +24,7 @@ enum NativeLyricsConfigurationMapper {
         let translationWeight = isDark
             ? settings.lyricsTranslationFontWeightDark
             : settings.lyricsTranslationFontWeightLight
-        let rawTrackOffset = max(-15000, min(15000, lyricsTimeOffsetMs
-            ?? (playbackSource.isExternal ? 0 : (currentTrack?.lyricsTimeOffsetMs ?? 0))))
+        let rawTrackOffset = max(-15000, min(15000, lyricsTimeOffsetMs))
         let globalAdvance = settings.lyricsGlobalAdvanceMs
         let overlay = LyricsRuntimeOverlayResolver.overlay(
             context: .mainPanel,

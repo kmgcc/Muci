@@ -1138,6 +1138,7 @@ private struct ScrollOffsetSensor: View {
         .environment(playerVM)
         .environment(PlaybackCoordinator(
             localPlayback: playerVM,
+            contentSource: TrackFileNowPlayingContent(),
             appleMusicAdapter: AppleMusicPlaybackAdapter(previewLibraryTracksProvider: { [weak libraryVM] in libraryVM?.allTracks ?? [] }),
             systemNowPlayingProvider: SystemNowPlayingProvider(previewLibraryTracksProvider: { [weak libraryVM] in libraryVM?.allTracks ?? [] }),
             artworkCache: cacheServices.trackArtworkCache
