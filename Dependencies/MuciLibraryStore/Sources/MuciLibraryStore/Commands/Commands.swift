@@ -56,7 +56,34 @@ public struct ValueSource: Sendable, Hashable {
         ValueSource(origin: .inferred, userSelected: false, provider: provider, confidence: confidence, recordedAt: time)
     }
 
+    /// A local file the user picked (artwork image, lyrics file, motion video).
+    public static func userFile(path: String?, at time: Int64) -> ValueSource {
+        ValueSource(origin: .userFile, userSelected: true, sourceURL: path, recordedAt: time)
+    }
+
+    /// A local file found automatically (a lyrics file next to the audio).
+    public static func localFile(path: String?, at time: Int64) -> ValueSource {
+        ValueSource(origin: .localFile, userSelected: false, sourceURL: path, recordedAt: time)
+    }
+
+    /// Made by the program (a generated playlist cover).
+    public static func generated(provider: String = "", at time: Int64) -> ValueSource {
+        ValueSource(origin: .generated, userSelected: false, provider: provider, recordedAt: time)
+    }
+
     var selectedBy: String { userSelected ? "user" : "auto" }
+
+    /// design §5.5 table: who may decide each origin.
+    func validate() throws {
+        switch origin {
+        case .user, .userFile:
+            guard userSelected else { throw CommandError.invalid("\(origin.rawValue) values are always the user's choice") }
+        case .localFile, .inferred, .generated:
+            guard !userSelected else { throw CommandError.invalid("\(origin.rawValue) values are always automatic") }
+        case .embedded, .network:
+            break
+        }
+    }
 
     static let columns = "origin, selected_by, provider, provider_item_id, source_url, confidence, match_kind, recorded_at, raw_source"
     static let placeholders = "?, ?, ?, ?, ?, ?, ?, ?, NULL"

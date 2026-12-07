@@ -89,6 +89,9 @@ public final class LegacyMigrator {
         try stage("segments", migrateSegmentState)
         try stage("albumTrackNumbers", migrateAlbumTrackNumbers)
         try stage("albumMotion", migrateAlbumMotion)
+        // v1 flags claim files that could not be read and motion inherited
+        // from the album; v2 flags follow the track's own links.
+        try stage("resourceFlags") { try self.store.pool.write { db in try LibraryStore.syncResourceFlags(db, trackID: nil) } }
         try stage("playlists", migratePlaylists)
         try stage("ordering", migrateOrdering)
         try stage("enrichment", migrateEnrichmentRecords)

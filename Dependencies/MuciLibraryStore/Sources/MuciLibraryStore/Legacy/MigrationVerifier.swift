@@ -90,6 +90,17 @@ extension LegacyMigrator {
         }
         check("effective_columns", columnProblems)
 
+        // Track flags agree with the links the resource commands keep them in step with.
+        let flagProblems = try db.read { db in
+            try String.fetchAll(db, sql: """
+                SELECT t.id FROM track t WHERE
+                  t.has_artwork != EXISTS (SELECT 1 FROM resource_link WHERE owner_type = 'track' AND owner_id = t.id AND role = 'artwork' AND resource_hash IS NOT NULL)
+                  OR t.has_lyrics != EXISTS (SELECT 1 FROM resource_link WHERE owner_type = 'track' AND owner_id = t.id AND role LIKE 'lyrics.%' AND resource_hash IS NOT NULL)
+                  OR t.has_motion != EXISTS (SELECT 1 FROM motion_link WHERE owner_type = 'track' AND owner_id = t.id AND motion_hash IS NOT NULL)
+                """)
+        }
+        check("resource_flags", flagProblems)
+
         // Playlists, order and entries.
         var playlistProblems: [String] = []
         let tracks = Set(try db.read { db in try String.fetchAll(db, sql: "SELECT id FROM track") })
@@ -240,6 +251,10 @@ extension LegacyMigrator {
         if unknownMetadata > 0 { provenanceProblems.append("\(unknownMetadata) metadata rows with origin unknown") }
         let bareLegacy = try db.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM metadata_value WHERE origin = 'legacy' AND (raw_source IS NULL OR selected_by != 'auto')") ?? 0 }
         if bareLegacy > 0 { provenanceProblems.append("\(bareLegacy) legacy rows without reason or not auto") }
+        // §5.5: who may decide each origin (the rule the commands enforce).
+        for (rule, count) in try db.read({ db in try LibraryStore.provenanceProblems(db) }).sorted(by: { $0.key < $1.key }) {
+            provenanceProblems.append("\(rule): \(count)")
+        }
         check("provenance", provenanceProblems)
 
         // Old library unchanged since the manifest (design §14.4).

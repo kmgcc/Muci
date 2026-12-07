@@ -115,6 +115,7 @@ extension LibraryStore {
 
     /// Writes or removes one source row. Returns whether anything changed.
     func putMetadata(_ db: Database, type: String, id: String, field: String, value: FieldValue?, source: ValueSource) throws -> Bool {
+        try source.validate()
         let stored = value?.databaseValue ?? .null
         if source.userSelected {
             let existing = try Row.fetchOne(db, sql: """

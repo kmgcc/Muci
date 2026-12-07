@@ -293,7 +293,7 @@ import Testing
         let artwork = f.root.appendingPathComponent("cover.jpg")
         try Data("jpeg".utf8).write(to: artwork)
         let hash = try f.store.storeArtworkFile(at: artwork)
-        try f.store.linkArtwork(ownerType: "track", ownerID: id, hash: hash)
+        try await f.store.setArtwork(.track(id), hash: hash, source: .userFile(path: artwork.path, at: 2))
         let playlist = try await f.store.createPlaylist(name: "P")
         try await f.store.addToPlaylist(playlist, trackIDs: [id])
         try await f.store.pool.write { db in

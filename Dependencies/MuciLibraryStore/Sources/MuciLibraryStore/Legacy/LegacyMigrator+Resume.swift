@@ -22,7 +22,7 @@ public struct MigrationProgress: Sendable, Equatable {
 /// again (each is safe to repeat), and a structural change restarts.
 extension LegacyMigrator {
     /// Stages that read the track rows; rerun after any re-processing.
-    static let stagesAfterTracks = ["segments", "albumTrackNumbers", "albumMotion", "playlists", "ordering", "enrichment",
+    static let stagesAfterTracks = ["segments", "albumTrackNumbers", "albumMotion", "resourceFlags", "playlists", "ordering", "enrichment",
                                     "external", "conversions", "history", "analysis", "retention"]
 
     func checkCancelled() throws {

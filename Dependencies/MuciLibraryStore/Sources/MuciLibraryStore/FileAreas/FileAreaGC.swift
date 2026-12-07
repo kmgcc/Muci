@@ -54,52 +54,21 @@ extension LibraryStore {
 
     // MARK: Storing and linking
 
-    /// §7.2 write order: intent, staging copy + rename, then rows and link.
-    public func storeArtworkFile(at file: URL) throws -> String {
-        let opID = UUID().uuidString
-        let ext = file.pathExtension.isEmpty ? "img" : file.pathExtension.lowercased()
-        try pool.write { db in
-            try db.execute(sql: "INSERT INTO pending_file_operation (id, kind, state, payload, created_at) VALUES (?, 'asset_file_write', 'prepared', ?, ?)",
-                           arguments: [opID, "{\"area\":\"Artwork\",\"source\":\"\(file.lastPathComponent)\"}", Self.nowMs()])
-        }
-        let stored = try artwork.storeFile(at: file, ext: ext)
-        try pool.write { db in
-            try db.execute(sql: "INSERT OR IGNORE INTO resource (hash, kind, storage, ext, byte_size) VALUES (?, 'image', 'file', ?, ?)",
-                           arguments: [stored.hash, ext, stored.byteSize])
-            try db.execute(sql: "DELETE FROM pending_file_operation WHERE id = ?", arguments: [opID])
-            // A file brought back within its grace period is no longer a candidate.
-            try db.execute(sql: "DELETE FROM pending_file_operation WHERE kind = 'asset_file_gc' AND state = 'waiting' AND json_extract(payload, '$.hash') = ?",
-                           arguments: [stored.hash])
-        }
-        return stored.hash
+    /// Links that keep a content row alive (§7.3 condition 1).
+    static func linkCount(_ db: Database, area: Area, hash: String) throws -> Int {
+        try Int.fetchOne(db, sql: area == .artwork
+            ? "SELECT (SELECT count(*) FROM resource_link WHERE resource_hash = ?1) + (SELECT count(*) FROM conversion_record WHERE cover_resource = ?1)"
+            : "SELECT count(*) FROM motion_link WHERE motion_hash = ?1", arguments: [hash]) ?? 0
     }
 
-    /// Replaces an owner's artwork link. A resource row left with no link
-    /// is deleted in the same transaction and its file queued for GC.
-    public func linkArtwork(ownerType: String, ownerID: String, hash: String?, now: Int64 = LibraryStore.nowMs()) throws -> LibraryChangeBatch {
-        try command { db, batch in
-            let old = try String.fetchOne(db, sql: "SELECT resource_hash FROM resource_link WHERE owner_type = ? AND owner_id = ? AND role = 'artwork'",
-                                          arguments: [ownerType, ownerID])
-            if let hash {
-                try db.execute(sql: """
-                    INSERT OR REPLACE INTO resource_link (owner_type, owner_id, role, resource_hash, origin, selected_by, provider, recorded_at)
-                    VALUES (?, ?, 'artwork', ?, 'user_file', 'user', '', ?)
-                    """, arguments: [ownerType, ownerID, hash, now])
-                try db.execute(sql: "DELETE FROM pending_file_operation WHERE kind = 'asset_file_gc' AND state = 'waiting' AND json_extract(payload, '$.hash') = ?",
-                               arguments: [hash])
-            } else {
-                try db.execute(sql: "DELETE FROM resource_link WHERE owner_type = ? AND owner_id = ? AND role = 'artwork'", arguments: [ownerType, ownerID])
-            }
-            if let old, old != hash { try Self.releaseIfUnreferenced(db, area: .artwork, hash: old, now: now) }
-            batch.resources.insert(ownerID)
-        }
+    /// A link to this hash was written: it is no longer a candidate.
+    static func cancelCandidate(_ db: Database, _ hash: String) throws {
+        try db.execute(sql: "DELETE FROM pending_file_operation WHERE kind = 'asset_file_gc' AND state = 'waiting' AND json_extract(payload, '$.hash') = ?",
+                       arguments: [hash])
     }
 
     static func releaseIfUnreferenced(_ db: Database, area: Area, hash: String, now: Int64) throws {
-        let links = area == .artwork
-            ? try Int.fetchOne(db, sql: "SELECT count(*) FROM resource_link WHERE resource_hash = ?", arguments: [hash]) ?? 0
-            : try Int.fetchOne(db, sql: "SELECT count(*) FROM motion_link WHERE motion_hash = ?", arguments: [hash]) ?? 0
-        guard links == 0 else { return }
+        guard try linkCount(db, area: area, hash: hash) == 0 else { return }
         let row = area == .artwork
             ? try Row.fetchOne(db, sql: "SELECT ext, byte_size FROM resource WHERE hash = ? AND storage = 'file'", arguments: [hash])
             : try Row.fetchOne(db, sql: "SELECT ext, byte_size FROM motion_artwork WHERE hash = ?", arguments: [hash])
@@ -138,8 +107,8 @@ extension LibraryStore {
 
     // MARK: GC (§7.3)
 
-    /// Files on disk that neither the database nor a pending operation
-    /// knows become candidates (their grace starts now).
+    /// Files on disk that no row or no link uses become candidates (their
+    /// grace starts now); a file already queued keeps its date.
     public func scanOrphans(now: Int64 = LibraryStore.nowMs()) throws -> Int {
         var found = 0
         for area in [Area.artwork, .motion] {
@@ -157,7 +126,9 @@ extension LibraryStore {
                     let known = area == .artwork
                         ? try Int.fetchOne(db, sql: "SELECT count(*) FROM resource WHERE hash = ?", arguments: [file.hash]) ?? 0
                         : try Int.fetchOne(db, sql: "SELECT count(*) FROM motion_artwork WHERE hash = ?", arguments: [file.hash]) ?? 0
-                    if known == 0 {
+                    // No row, or a row no link uses (a crash between store and link).
+                    let linked = try Self.linkCount(db, area: area, hash: file.hash)
+                    if known == 0 || linked == 0 {
                         let before = try Int.fetchOne(db, sql: "SELECT total_changes()") ?? 0
                         try Self.queueCandidate(db, area: area, hash: file.hash, ext: file.ext, size: file.size, now: now)
                         if (try Int.fetchOne(db, sql: "SELECT total_changes()") ?? 0) > before { found += 1 }
@@ -184,12 +155,9 @@ extension LibraryStore {
                   let area = Area(rawValue: areaName) else { continue }
             let state: String = candidate["state"]
             if state == "waiting", let notBefore = candidate["not_before"] as Int64?, notBefore > now { report.notDue += 1; continue }
-            // 1. Referenced again (undo, same file chosen elsewhere)?
-            let referenced = try pool.read { db in
-                area == .artwork
-                    ? try Int.fetchOne(db, sql: "SELECT count(*) FROM resource WHERE hash = ?", arguments: [hash]) ?? 0
-                    : try Int.fetchOne(db, sql: "SELECT count(*) FROM motion_artwork WHERE hash = ?", arguments: [hash]) ?? 0
-            }
+            // 1. Linked again (undo, same file chosen elsewhere)? A stored
+            //    but never linked row does not count.
+            let referenced = try pool.read { db in try Self.linkCount(db, area: area, hash: hash) }
             if referenced > 0 {
                 try pool.write { db in try db.execute(sql: "DELETE FROM pending_file_operation WHERE id = ?", arguments: [id]) }
                 report.cancelledReferenced.append(hash); continue
@@ -203,13 +171,29 @@ extension LibraryStore {
                 try pool.write { db in try db.execute(sql: "UPDATE pending_file_operation SET state = 'waiting', not_before = ? WHERE id = ?", arguments: [now + 600_000, id]) }
                 report.heldInUse.append(hash); continue
             }
-            // Durable intent before touching the file.
+            // Durable intent before touching the file; an unlinked row goes with it.
             if state != "deleting" {
-                try durableWrite { db in
+                let linked = try durableWrite { db -> Bool in
+                    guard try Self.linkCount(db, area: area, hash: hash) == 0 else {
+                        try db.execute(sql: "DELETE FROM pending_file_operation WHERE id = ?", arguments: [id])
+                        return true
+                    }
+                    try db.execute(sql: area == .artwork ? "DELETE FROM resource WHERE hash = ?" : "DELETE FROM motion_artwork WHERE hash = ?", arguments: [hash])
                     try db.execute(sql: "UPDATE pending_file_operation SET state = 'deleting', updated_at = ? WHERE id = ?", arguments: [now, id])
+                    return false
                 }
+                if linked { report.cancelledReferenced.append(hash); continue }
             }
             if crashAfterIntent { continue }
+            // Stored again after the intent (its row is back): keep the file.
+            let restored = try pool.read { db in
+                try Bool.fetchOne(db, sql: area == .artwork ? "SELECT 1 FROM resource WHERE hash = ?" : "SELECT 1 FROM motion_artwork WHERE hash = ?",
+                                  arguments: [hash]) == true
+            }
+            if restored {
+                try pool.write { db in try db.execute(sql: "DELETE FROM pending_file_operation WHERE id = ?", arguments: [id]) }
+                report.cancelledReferenced.append(hash); continue
+            }
             let file = self.area(area).url(hash: hash, ext: ext)
             if FileManager.default.fileExists(atPath: file.path) {
                 let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? -1
