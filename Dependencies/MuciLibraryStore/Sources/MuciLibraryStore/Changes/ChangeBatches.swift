@@ -175,28 +175,47 @@ extension LibraryStore {
     }
 }
 
-/// What a page model depends on (§8.2 table).
+/// What a page model depends on (§8.2 table). The App's query models
+/// declare one and requery only for batches it says matter.
 public struct ChangeDependency: Sendable {
+    /// Lists other than track lists.
+    public enum Collection: Sendable, Hashable { case albums, artists, playlists, sources, settings, history }
+
     public var membership: TrackScope?
     public var orderedBy: TrackSort?
     public var rows: Bool
     public var stats: Bool
+    /// Specific tracks (the current track, a detail panel).
+    public var tracks: Set<String>
+    public var collections: Set<Collection>
 
-    public init(membership: TrackScope? = nil, orderedBy: TrackSort? = nil, rows: Bool = false, stats: Bool = false) {
+    public init(membership: TrackScope? = nil, orderedBy: TrackSort? = nil, rows: Bool = false, stats: Bool = false,
+                tracks: Set<String> = [], collections: Set<Collection> = []) {
         self.membership = membership
         self.orderedBy = orderedBy
         self.rows = rows
         self.stats = stats
+        self.tracks = tracks
+        self.collections = collections
     }
 
     /// Whether the ID list must be fetched again.
     public func listAffected(by batch: LibraryChangeBatch) -> Bool {
-        guard membership != nil else { return stats && !batch.stats.isEmpty }
+        guard let membership else { return stats && !batch.stats.isEmpty }
         if !batch.tracksInserted.isEmpty || !batch.tracksDeleted.isEmpty { return true }
         let moved = batch.tracksUpdated.values.contains { !$0.isDisjoint(with: [.order, .membership]) }
         if moved { return true }
         if let orderedBy, [.playCount, .preference].contains(orderedBy), !batch.stats.isEmpty { return true }
-        if case .playlist(let id)? = membership, batch.playlists.contains(id) { return true }
+        switch membership {
+        case .playlist(let id):
+            if batch.playlistEntries.contains(id) || batch.playlists.contains(id) { return true }
+        case .album(let id), .artist(let id):
+            if orderedBy == .custom, batch.orders.contains("\(membership.orderScopeType):\(id)") { return true }
+        case .folder(let source, _):
+            if batch.sources.contains(source) || !batch.media.isEmpty { return true }
+        case .all:
+            break
+        }
         return false
     }
 
@@ -205,12 +224,46 @@ public struct ChangeDependency: Sendable {
         guard rows else { return [] }
         var changed = Set(batch.tracksUpdated.filter { $0.value.contains(.display) }.keys)
         changed.formUnion(batch.resources)
+        changed.formUnion(batch.media)
+        if stats { changed.formUnion(batch.stats) }
         return changed.intersection(visible)
+    }
+
+    /// The declared tracks that changed in any way, deletion included.
+    public func tracksAffected(by batch: LibraryChangeBatch) -> Set<String> {
+        guard !tracks.isEmpty else { return [] }
+        var changed = Set(batch.tracksUpdated.keys).union(batch.tracksDeleted).union(batch.resources).union(batch.media)
+        if stats { changed.formUnion(batch.stats) }
+        return changed.intersection(tracks)
+    }
+
+    /// A declared collection list must be fetched again.
+    public func collectionsAffected(by batch: LibraryChangeBatch) -> Bool {
+        let tracksChanged = !batch.tracksInserted.isEmpty || !batch.tracksDeleted.isEmpty
+            || batch.tracksUpdated.values.contains { $0.contains(.membership) }
+        for collection in collections {
+            switch collection {
+            case .albums: if tracksChanged || !batch.albums.isEmpty { return true }
+            case .artists: if tracksChanged || !batch.artists.isEmpty { return true }
+            case .playlists: if !batch.playlists.isEmpty || !batch.playlistEntries.isEmpty || !batch.tracksDeleted.isEmpty { return true }
+            case .sources: if !batch.sources.isEmpty { return true }
+            case .settings: if !batch.settings.isEmpty || !batch.orders.isEmpty { return true }
+            case .history: if batch.history { return true }
+            }
+        }
+        return false
+    }
+
+    /// Anything this dependency cares about.
+    public func affected(by batch: LibraryChangeBatch, visible: Set<String> = []) -> Bool {
+        listAffected(by: batch) || !rowsAffected(by: batch, visible: visible).isEmpty
+            || !tracksAffected(by: batch).isEmpty || collectionsAffected(by: batch)
     }
 }
 
-/// Prototype page model for an ordered track list (§8.2 rules 1–6),
-/// independent of SwiftUI so tests can drive it.
+/// Reference page model for an ordered track list (§8.2 rules 1–6),
+/// independent of SwiftUI so tests can drive it. Phase 4 query models
+/// follow the same subscribe-then-query and snapshot-seq rules.
 public actor TrackListModel {
     public private(set) var ids: [String] = []
     public private(set) var appliedSeq: Int64 = -1

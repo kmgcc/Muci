@@ -17,6 +17,18 @@ public enum TrackScope: Sendable, Hashable {
     case folder(source: String, prefix: String)
 }
 
+extension TrackScope {
+    /// `collection_custom_position.scope_type` of the scope's own track order.
+    var orderScopeType: String {
+        switch self {
+        case .album: "album"
+        case .artist: "artist"
+        case .playlist: "playlist"
+        case .all, .folder: ""
+        }
+    }
+}
+
 /// v1 `TrackSortKey` (custom = playlist / album order).
 public enum TrackSort: String, Sendable, CaseIterable {
     case importedAt, addedAt, title, artist, duration, playCount, preference, custom
@@ -78,12 +90,80 @@ public struct FolderListing: Sendable {
     public var trackIDs: [String]
 }
 
+/// One source row of a field, as the detail panel's "source" shows it.
+public struct MetadataSourceValue: Sendable, Equatable {
+    /// nil: empty (for a user row, cleared by the user).
+    public var value: FieldValue?
+    public var source: RecordedSource
+    /// The row the shown value comes from (§5.1 order).
+    public var isEffective: Bool
+}
+
+public struct MediaLocationInfo: Sendable, Equatable {
+    public enum Kind: String, Sendable { case managed, referenced }
+    public var kind: Kind
+    /// Managed: path inside `Media/`. Referenced: the source path joined
+    /// with the relative path, or the last known path.
+    public var path: String?
+    public var sourceID: String?
+    public var availability: String
+    public var isPrimary: Bool
+}
+
+public struct MediaInfo: Sendable, Equatable {
+    public var assetID: String
+    public var kind: String
+    public var originalFileName: String
+    public var format: String?
+    public var codec: String?
+    public var bitrate: Int?
+    public var sampleRate: Double?
+    public var bitDepth: Int?
+    public var channels: Int?
+    public var isLossless: Bool?
+    public var byteSize: Int64
+    /// CUE / SACD segment: index, start and length in `timescale` units.
+    public var segment: (index: Int, start: Int64, length: Int64?, timescale: Int64?)?
+    public var locations: [MediaLocationInfo]
+
+    public static func == (a: MediaInfo, b: MediaInfo) -> Bool {
+        a.assetID == b.assetID && a.locations == b.locations && a.byteSize == b.byteSize && a.segment?.index == b.segment?.index
+    }
+}
+
+public struct ArtistCredit: Sendable, Equatable {
+    public var artistID: String
+    public var name: String
+    public var role: String
+}
+
+/// Query A (§8.1): everything the detail panel and the editor show.
 public struct TrackDetail: Sendable {
     public var row: TrackRow
-    /// field → (value, origin) of the effective value (§5.1 order).
-    public var effective: [String: String]
-    public var locations: [String]
-    public var resourceRoles: [String]
+    public var albumArtist: String?
+    public var albumID: String?
+    public var year: Int?
+    public var genre: String?
+    public var releaseDate: String?
+    public var trackNumber: Int?
+    public var discNumber: Int?
+    public var lyricsOffsetMs: Int64
+    public var addedAt: Int64
+    public var importedAt: Int64?
+    public var credits: [ArtistCredit]
+    /// Every source row by field, the effective one first.
+    public var values: [String: [MetadataSourceValue]]
+    public var media: MediaInfo
+    public var resources: [ResourceLink]
+    public var motion: [MotionLink]
+    public var stats: TrackStats
+}
+
+/// A library track that may be the one an external player is playing.
+public struct TrackMatch: Sendable, Equatable {
+    public var id: String
+    /// 0…1: title equal, plus artist, album and duration agreement.
+    public var score: Double
 }
 
 extension LibraryStore {
@@ -99,6 +179,7 @@ extension LibraryStore {
 
     package static func trackIDsSQL(scope: TrackScope, sort: TrackSort, ascending: Bool, playableOnly: Bool) -> (String, StatementArguments) {
         var joins = ""
+        var joinArguments: [(any DatabaseValueConvertible)?] = []
         var conditions: [String] = []
         var arguments: [(any DatabaseValueConvertible)?] = []
         switch scope {
@@ -109,7 +190,7 @@ extension LibraryStore {
         case .artist(let id):
             conditions.append("t.id IN (SELECT track_id FROM track_artist WHERE artist_id = ?)"); arguments.append(id)
         case .playlist(let id):
-            joins += " JOIN playlist_entry pe ON pe.track_id = t.id AND pe.playlist_id = ?"; arguments.append(id)
+            joins += " JOIN playlist_entry pe ON pe.track_id = t.id AND pe.playlist_id = ?"; joinArguments.append(id)
         case .folder(let source, let prefix):
             // Range over (source_id, relative_path): "a/b/" ≤ path < "a/b0".
             joins += " JOIN media_location ml ON ml.media_asset_id = t.media_asset_id AND ml.is_primary = 1"
@@ -132,13 +213,23 @@ extension LibraryStore {
             joins += " LEFT JOIN track_stats s ON s.track_id = t.id"
             order = "coalesce(s.play_count, 0) \(direction), t.title_sort, t.id"
         case .preference:
-            if !joins.contains("track_stats") { joins += " LEFT JOIN track_stats s ON s.track_id = t.id" }
+            joins += " LEFT JOIN track_stats s ON s.track_id = t.id"
             order = "coalesce(s.preference_score, 0) \(direction), t.title_sort, t.id"
         case .custom:
-            if case .playlist = scope { order = "pe.position" } else { order = "t.added_at, t.id" }
+            switch scope {
+            case .playlist:
+                order = "pe.position"
+            case .album(let id), .artist(let id):
+                // v1: tracks in the saved order first, the rest in library order.
+                joins += " LEFT JOIN collection_custom_position cp ON cp.scope_type = ? AND cp.scope_id = ? AND cp.item_id = t.id"
+                joinArguments.append(scope.orderScopeType); joinArguments.append(id)
+                order = "cp.position IS NULL, cp.position, t.added_at, t.id"
+            case .all, .folder:
+                order = "t.added_at, t.id"
+            }
         }
         let filter = conditions.isEmpty ? "" : " WHERE " + conditions.joined(separator: " AND ")
-        return ("SELECT t.id FROM track t\(joins)\(filter) ORDER BY \(order)", StatementArguments(arguments))
+        return ("SELECT t.id FROM track t\(joins)\(filter) ORDER BY \(order)", StatementArguments(joinArguments + arguments))
     }
 
     public func trackIDs(scope: TrackScope, sort: TrackSort, ascending: Bool = true, playableOnly: Bool = false) throws -> Snapshot<[String]> {
@@ -297,26 +388,116 @@ extension LibraryStore {
 
     // MARK: Single track (A)
 
-    public func track(_ id: String) throws -> TrackDetail? {
+    public func trackDetail(_ id: String) throws -> Snapshot<TrackDetail>? {
         guard let row = try trackRows([id]).first else { return nil }
-        return try pool.read { db in
-            var effective: [String: (rank: Int, value: String)] = [:]
-            for value in try Row.fetchAll(db, sql: """
-                SELECT field, value, origin, selected_by FROM metadata_value WHERE entity_type = 'track' AND entity_id = ?
-                """, arguments: [id]) {
-                let rank = (value["selected_by"] as String) == "user" ? 0
-                    : ["legacy": 1, "embedded": 2, "network": 3, "inferred": 4][value["origin"] as String] ?? 9
-                let field: String = value["field"]
-                if effective[field].map({ rank < $0.rank }) ?? true {
-                    effective[field] = (rank, "\((value["value"] as DatabaseValue).description) [\(value["origin"] as String)]")
-                }
+        let snapshot = try snapshot { db -> TrackDetail? in
+            guard let track = try Row.fetchOne(db, sql: "SELECT * FROM track WHERE id = ?", arguments: [id]) else { return nil }
+            let credits = try Row.fetchAll(db, sql: """
+                SELECT ta.artist_id, ta.role, ar.display_name FROM track_artist ta JOIN artist ar ON ar.id = ta.artist_id
+                WHERE ta.track_id = ? ORDER BY ta.role != 'primary', ta.role, ta.position
+                """, arguments: [id]).map { ArtistCredit(artistID: $0["artist_id"], name: $0["display_name"], role: $0["role"]) }
+            var values: [String: [MetadataSourceValue]] = [:]
+            var rowsByField: [String: [Row]] = [:]
+            for value in try Row.fetchAll(db, sql: "SELECT * FROM metadata_value WHERE entity_type = 'track' AND entity_id = ?", arguments: [id]) {
+                rowsByField[value["field"], default: []].append(value)
             }
-            let locations = try String.fetchAll(db, sql: """
-                SELECT coalesce(last_known_path, relative_path, '') FROM media_location
-                WHERE media_asset_id = (SELECT media_asset_id FROM track WHERE id = ?) ORDER BY is_primary DESC
-                """, arguments: [id])
-            let roles = try String.fetchAll(db, sql: "SELECT role FROM resource_link WHERE owner_type = 'track' AND owner_id = ?", arguments: [id])
-            return TrackDetail(row: row, effective: effective.mapValues(\.value), locations: locations, resourceRoles: roles)
+            for (field, rows) in rowsByField {
+                let candidates = rows.map {
+                    EffectiveMetadata.Candidate(value: $0["value"], origin: $0["origin"], selectedBy: $0["selected_by"],
+                                                confidence: $0["confidence"], recordedAt: $0["recorded_at"])
+                }
+                let chosen = EffectiveMetadata.chooseIndex(candidates)
+                values[field] = rows.enumerated().map { index, row in
+                    MetadataSourceValue(value: Self.fieldValue(field: field, row["value"]), source: RecordedSource(row: row), isEffective: index == chosen)
+                }.sorted { $0.isEffective && !$1.isEffective }
+            }
+            let asset = try Row.fetchOne(db, sql: "SELECT * FROM media_asset WHERE id = ?", arguments: [track["media_asset_id"] as String])!
+            let locations = try Row.fetchAll(db, sql: """
+                SELECT ml.*, s.last_known_path AS source_path FROM media_location ml LEFT JOIN source s ON s.id = ml.source_id
+                WHERE ml.media_asset_id = ? ORDER BY ml.is_primary DESC
+                """, arguments: [asset["id"] as String]).map { location -> MediaLocationInfo in
+                let kind = MediaLocationInfo.Kind(rawValue: location["kind"]) ?? .referenced
+                let joined = (location["source_path"] as String?).flatMap { root in
+                    (location["relative_path"] as String?).map { root + "/" + $0 }
+                }
+                return MediaLocationInfo(kind: kind, path: kind == .managed ? location["managed_path"] : (joined ?? location["last_known_path"]),
+                                         sourceID: location["source_id"], availability: location["availability"], isPrimary: location["is_primary"])
+            }
+            let segment: (Int, Int64, Int64?, Int64?)? = (track["segment_index"] as Int?).map {
+                ($0, track["segment_start"], track["segment_length"], track["segment_timescale"])
+            }
+            let media = MediaInfo(assetID: asset["id"], kind: asset["kind"], originalFileName: asset["original_file_name"], format: asset["format"],
+                                  codec: asset["codec"], bitrate: asset["bitrate"], sampleRate: asset["sample_rate"], bitDepth: asset["bit_depth"],
+                                  channels: asset["channels"], isLossless: asset["is_lossless"], byteSize: asset["byte_size"],
+                                  segment: segment, locations: locations)
+            let resources = try Row.fetchAll(db, sql: "SELECT * FROM resource_link WHERE owner_type = 'track' AND owner_id = ? ORDER BY role", arguments: [id])
+                .map { ResourceLink(role: $0["role"], hash: $0["resource_hash"], format: $0["format"], provenance: RecordedSource(row: $0)) }
+            let motion = try Row.fetchAll(db, sql: "SELECT * FROM motion_link WHERE owner_type = 'track' AND owner_id = ? ORDER BY variant", arguments: [id])
+                .map { MotionLink(variant: $0["variant"], hash: $0["motion_hash"], loopStartMs: $0["loop_start_ms"],
+                                  loopDurationMs: $0["loop_duration_ms"], provenance: RecordedSource(row: $0)) }
+            let stats = try Row.fetchOne(db, sql: "SELECT * FROM track_stats WHERE track_id = ?", arguments: [id]).map(TrackStats.init(row:)) ?? TrackStats()
+            return TrackDetail(row: row, albumArtist: track["album_artist_display"], albumID: track["album_id"], year: track["year"],
+                               genre: track["genre"], releaseDate: track["release_date"], trackNumber: track["track_number"],
+                               discNumber: track["disc_number"], lyricsOffsetMs: track["lyrics_offset_ms"], addedAt: track["added_at"],
+                               importedAt: track["imported_at"], credits: credits, values: values, media: media,
+                               resources: resources, motion: motion, stats: stats)
+        }
+        return snapshot.value.map { Snapshot(value: $0, seq: snapshot.seq) }
+    }
+
+    /// Stored values back as `FieldValue`; list fields are JSON arrays.
+    static func fieldValue(field: String, _ value: DatabaseValue) -> FieldValue? {
+        switch value.storage {
+        case .null: return nil
+        case .int64(let number): return .integer(number)
+        case .double(let number): return .real(number)
+        case .blob(let data): return .text(String(decoding: data, as: UTF8.self))
+        case .string(let text):
+            if field == MetadataField.genreTags.rawValue, let list = try? JSONDecoder().decode([String].self, from: Data(text.utf8)) {
+                return .textList(list)
+            }
+            return .text(text)
+        }
+    }
+
+    // MARK: External playback matching (K)
+
+    /// Candidates by equal title (the case-insensitive collation key, one
+    /// index seek), scored by artist, album and duration. Best first.
+    public func matchTracks(title: String, artist: String?, album: String?, durationMs: Int64?, limit: Int = 5) throws -> [TrackMatch] {
+        let key = collation.key(title.trimmingCharacters(in: .whitespacesAndNewlines))
+        let rows = try pool.read { db in
+            try Row.fetchAll(db, sql: "SELECT id, artist_display, album_title, duration_ms FROM track WHERE title_sort = ? LIMIT 200", arguments: [key])
+        }
+        let wantedArtists = Set(LibraryText.artistComponents(artist).map(\.canonicalName))
+        let wantedAlbum = album.map { LibraryText.comparisonKey(LibraryText.collapsedWhitespace($0)) }
+        return rows.map { row -> TrackMatch in
+            var score = 0.4
+            let artists = Set(LibraryText.artistComponents(row["artist_display"]).map(\.canonicalName))
+            if !wantedArtists.isEmpty, !artists.isDisjoint(with: wantedArtists) { score += 0.3 }
+            if let wantedAlbum, !wantedAlbum.isEmpty, LibraryText.comparisonKey(LibraryText.collapsedWhitespace(row["album_title"] as String)) == wantedAlbum { score += 0.15 }
+            if let durationMs, durationMs > 0 {
+                let difference = abs((row["duration_ms"] as Int64) - durationMs)
+                if difference <= 2000 { score += 0.15 } else if difference <= 5000 { score += 0.07 }
+            }
+            return TrackMatch(id: row["id"], score: min(score, 1))
+        }
+        .sorted { ($0.score, $1.id) > ($1.score, $0.id) }
+        .prefix(limit).map { $0 }
+    }
+
+    // MARK: Background walks (C, L)
+
+    /// Every track ID in batches, each batch its own short read; `body`
+    /// returns false to stop. Writes may land between batches.
+    public func enumerateTrackIDs(batchSize: Int = 500, _ body: ([String]) throws -> Bool) throws {
+        var after = ""
+        while true {
+            let batch = try pool.read { db in
+                try String.fetchAll(db, sql: "SELECT id FROM track WHERE id > ? ORDER BY id LIMIT ?", arguments: [after, batchSize])
+            }
+            guard let last = batch.last, try body(batch) else { return }
+            after = last
         }
     }
 }

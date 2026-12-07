@@ -128,7 +128,7 @@ func bench() throws {
             line("folder.tracks.recursive", try measure { try store.trackIDs(scope: .folder(source: source, prefix: first), sort: .title).value.count })
         }
     }
-    line("track.detail", try measure { try store.track(ids[ids.count / 3]) == nil ? 0 : 1 })
+    line("track.detail", try measure { try store.trackDetail(ids[ids.count / 3]) == nil ? 0 : 1 })
     // Query plans: full scans and temp B-trees of the ID-list queries.
     try store.pool.read { db in
         for sort in TrackSort.allCases where sort != .custom {

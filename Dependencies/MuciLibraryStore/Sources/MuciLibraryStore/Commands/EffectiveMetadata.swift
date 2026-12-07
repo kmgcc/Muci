@@ -17,20 +17,26 @@ enum EffectiveMetadata {
     /// then time, inferred by confidence. Automatic rows with no text do not
     /// count (v1 `firstNonEmpty`). `nil`: no source has a value.
     static func choose(_ rows: [Candidate]) -> DatabaseValue? {
-        if let user = rows.first(where: { $0.selectedBy == "user" }) { return user.value }
-        let usable = rows.filter { row in
+        chooseIndex(rows).map { rows[$0].value }
+    }
+
+    /// Which candidate `choose` takes.
+    static func chooseIndex(_ rows: [Candidate]) -> Int? {
+        if let user = rows.firstIndex(where: { $0.selectedBy == "user" }) { return user }
+        let usable = rows.indices.filter { index in
+            let row = rows[index]
             if row.value.isNull { return false }
             if let text = String.fromDatabaseValue(row.value) { return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
             return true
         }
         for origin in ["legacy", "embedded"] {
-            if let row = usable.first(where: { $0.origin == origin }) { return row.value }
+            if let index = usable.first(where: { rows[$0].origin == origin }) { return index }
         }
         for origin in ["network", "inferred"] {
-            let best = usable.filter { $0.origin == origin }.max {
-                ($0.confidence ?? 0, $0.recordedAt ?? 0) < ($1.confidence ?? 0, $1.recordedAt ?? 0)
+            let best = usable.filter { rows[$0].origin == origin }.max {
+                (rows[$0].confidence ?? 0, rows[$0].recordedAt ?? 0) < (rows[$1].confidence ?? 0, rows[$1].recordedAt ?? 0)
             }
-            if let best { return best.value }
+            if let best { return best }
         }
         return nil
     }
