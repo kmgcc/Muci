@@ -95,6 +95,7 @@
 		D30000000000000000000001 /* kmgccc_playerTests/NativeLyricsSurfaceManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30000000000000000000011 /* kmgccc_playerTests/NativeLyricsSurfaceManagerTests.swift */; };
 		D40000000000000000000001 /* kmgccc_playerTests/DisplayHDRCapabilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40000000000000000000011 /* kmgccc_playerTests/DisplayHDRCapabilityTests.swift */; };
 		D50000000000000000000001 /* MotionKit in Frameworks */ = {isa = PBXBuildFile; productRef = D50000000000000000000002 /* MotionKit */; };
+		D70000000000000000000001 /* MuciLibraryStore in Frameworks */ = {isa = PBXBuildFile; productRef = D70000000000000000000002 /* MuciLibraryStore */; };
 		D60000000000000000000001 /* PopupKit in Frameworks */ = {isa = PBXBuildFile; productRef = D60000000000000000000002 /* PopupKit */; };
 		D80000000000000000000001 /* kmgccc_playerTests/MotionArtworkFrameRenderingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D80000000000000000000011 /* kmgccc_playerTests/MotionArtworkFrameRenderingTests.swift */; };
 		DA0000000000000000000001 /* kmgccc_playerTests/PromptSystemTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0000000000000000000011 /* kmgccc_playerTests/PromptSystemTests.swift */; };
@@ -306,6 +307,7 @@
 			files = (
 				D60000000000000000000001 /* PopupKit in Frameworks */,
 				D50000000000000000000001 /* MotionKit in Frameworks */,
+				D70000000000000000000001 /* MuciLibraryStore in Frameworks */,
 				D20000000000000000000001 /* MelismaKit in Frameworks */,
 				93A3C95B304949AC00BFA17B /* PlayerAutomationIPC in Frameworks */,
 				93A3C95A304949AC00BFA17B /* PlayerAutomationProtocol in Frameworks */,
@@ -551,6 +553,7 @@
 			packageProductDependencies = (
 				D60000000000000000000002 /* PopupKit */,
 				D50000000000000000000002 /* MotionKit */,
+				D70000000000000000000002 /* MuciLibraryStore */,
 				D20000000000000000000003 /* MelismaKit */,
 				AA0000000000000000000004 /* CrashReporter */,
 				AA0000000000000000000006 /* Sparkle */,
@@ -619,6 +622,7 @@
 				AA0000000000000000000005 /* XCRemoteSwiftPackageReference "Sparkle" */,
 				D10000000000000000000001 /* XCLocalSwiftPackageReference "Dependencies/PlayerAutomation" */,
 				D50000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MotionKit" */,
+				D70000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciLibraryStore" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 935118932F3231C500766A5F /* Products */;
@@ -1277,6 +1281,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Dependencies/MotionKit;
 		};
+		D70000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciLibraryStore" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Dependencies/MuciLibraryStore;
+		};
 		D60000000000000000000003 /* XCLocalSwiftPackageReference "Tools/PopupLab" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Tools/PopupLab;
@@ -1358,6 +1366,11 @@
 			isa = XCSwiftPackageProductDependency;
 			package = D60000000000000000000003 /* XCLocalSwiftPackageReference "Tools/PopupLab" */;
 			productName = PopupKit;
+		};
+		D70000000000000000000002 /* MuciLibraryStore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D70000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciLibraryStore" */;
+			productName = MuciLibraryStore;
 		};
 		E10000000000000000000002 /* MotionKit */ = {
 			isa = XCSwiftPackageProductDependency;

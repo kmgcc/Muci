@@ -1,0 +1,14 @@
+import Foundation
+
+// muci-library: development entry for Library V2 (implementation plan, phase 3).
+//   import <library> <source> [--batch N] [--reads N] [--virtual COUNT]
+//   migrate <v1 library> <target .muci-migrating>   (env MIGRATE_GLOBAL, MIGRATE_OVERRIDES, MIGRATE_COMMIT_REGISTRY)
+//   sortcheck|bench|thumbs|areas|backup|check <library>
+//   mkbackup <library> <name> | bump <library> <n> | restore-child <library> <backup> | scale <src> <dst> <factor>
+let arguments = CommandLine.arguments
+switch arguments.count > 1 ? arguments[1] : "" {
+case "import": try await runImport(Array(arguments.dropFirst()))
+case "migrate": runMigrate(Array(arguments.dropFirst()))
+case "": print("usage: muci-library import|migrate|sortcheck|bench|thumbs|areas|backup|check|mkbackup|bump|restore-child|scale …"); exit(2)
+default: try runQuery(arguments)
+}
