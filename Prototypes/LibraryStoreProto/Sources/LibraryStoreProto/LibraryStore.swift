@@ -5,8 +5,12 @@ import GRDB
 /// configuration, and the import command.
 public final class LibraryStore: Sendable {
     public let rootURL: URL
-    let pool: DatabasePool
+    public let pool: DatabasePool
     let artwork: HashFileArea
+    /// Sort keys are ICU collation keys of one locale (design §8.4). The
+    /// locale is stored with the library; a changed system locale means a
+    /// background job regenerates the keys (phase 3), never a mixed order.
+    let collation: CollationKeyMaker
 
     public static func create(at rootURL: URL, name: String) throws -> LibraryStore {
         try FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
@@ -20,6 +24,29 @@ public final class LibraryStore: Sendable {
             }
         }
         return store
+    }
+
+    /// Library row of a migrated library: keeps the v1 library ID (design §14).
+    static func createMigrating(at rootURL: URL, id: String, name: String, mode: String,
+                                migratedFrom: String, createdAt: Int64?) throws -> LibraryStore {
+        try FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
+        let store = try LibraryStore(rootURL: rootURL)
+        try store.pool.write { db in
+            if try Int.fetchOne(db, sql: "SELECT count(*) FROM library") == 0 {
+                try db.execute(
+                    sql: """
+                    INSERT INTO library (id, instance_id, display_name, mode, generation, migrated_from, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    arguments: StatementArguments([id, UUID().uuidString, name, mode, UUID().uuidString, migratedFrom, createdAt] as [(any DatabaseValueConvertible)?])
+                )
+            }
+        }
+        return store
+    }
+
+    var motion: HashFileArea {
+        HashFileArea(root: rootURL.appendingPathComponent("Motion"), staging: rootURL.appendingPathComponent("Staging"))
     }
 
     public init(rootURL: URL) throws {
@@ -46,6 +73,13 @@ public final class LibraryStore: Sendable {
             }
         }
         try Schema.migrator.migrate(pool)
+        let locale = try pool.write { db -> String in
+            if let stored = try String.fetchOne(db, sql: "SELECT value FROM library_setting WHERE key = 'collation.locale'") { return stored }
+            let current = Locale.current.identifier
+            try db.execute(sql: "INSERT INTO library_setting (key, value) VALUES ('collation.locale', ?)", arguments: [current])
+            return current
+        }
+        collation = CollationKeyMaker(locale: locale)
         artwork = HashFileArea(root: rootURL.appendingPathComponent("Artwork"),
                                staging: rootURL.appendingPathComponent("Staging"))
     }

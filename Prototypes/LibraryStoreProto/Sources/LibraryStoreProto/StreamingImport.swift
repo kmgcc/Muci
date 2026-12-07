@@ -91,6 +91,13 @@ extension LibraryStore {
                 sql: "INSERT INTO background_job (id, kind, state, created_at) VALUES (?, 'import', 'running', ?)",
                 arguments: [jobID, Self.nowMs()]
             )
+            try db.execute(
+                sql: """
+                INSERT OR IGNORE INTO source (id, kind, display_name, monitor_policy, status, created_at)
+                VALUES (?, 'directory', ?, 'on', 'available', ?)
+                """,
+                arguments: [sourceID, sourceID, Self.nowMs()]
+            )
         }
         var summary = ImportSummary(jobID: jobID)
         var seenKeys = Set<String>()
@@ -152,21 +159,25 @@ extension LibraryStore {
 
     private func existingKeys(for files: [ScannedFile], sourceID: String) async throws -> Set<String> {
         guard !files.isEmpty else { return [] }
-        let fileIDs = files.compactMap { $0.fileID.map { Int64(bitPattern: $0) } }
+        // Group by volume so the lookup is an index SEARCH on
+        // (volume_uuid, file_id), not a scan of every location per batch.
+        var idsByVolume: [String: [Int64]] = [:]
+        for file in files {
+            if let volume = file.volumeUUID, let id = file.fileID {
+                idsByVolume[volume, default: []].append(Int64(bitPattern: id))
+            }
+        }
         let paths = files.map(\.relativePath)
+        let lookups = idsByVolume
         return try await pool.read { db in
             var keys = Set<String>()
-            if !fileIDs.isEmpty {
-                let rows = try Row.fetchCursor(
+            for (volume, ids) in lookups {
+                let rows = try Int64.fetchCursor(
                     db,
-                    sql: "SELECT volume_uuid, file_id FROM media_location WHERE file_id IN (\(databaseQuestionMarks(count: fileIDs.count)))",
-                    arguments: StatementArguments(fileIDs)
+                    sql: "SELECT file_id FROM media_location WHERE volume_uuid = ? AND file_id IN (\(databaseQuestionMarks(count: ids.count)))",
+                    arguments: StatementArguments([volume] + ids.map { $0 as (any DatabaseValueConvertible)? })
                 )
-                while let row = try rows.next() {
-                    if let volume: String = row[0], let id: Int64 = row[1] {
-                        keys.insert("\(volume):\(UInt64(bitPattern: id))")
-                    }
-                }
+                while let id = try rows.next() { keys.insert("\(volume):\(UInt64(bitPattern: id))") }
             }
             let pathRows = try String.fetchCursor(
                 db,
@@ -297,7 +308,7 @@ extension LibraryStore {
                                                            file.size, file.mtimeNs])
                     let title = meta.title ?? file.url.deletingPathExtension().lastPathComponent
                     try insertTrack.execute(arguments: [
-                        trackID, assetID, title, meta.artist ?? "", meta.album ?? "", title.lowercased(),
+                        trackID, assetID, title, meta.artist ?? "", meta.album ?? "", collation.key(title),
                         meta.trackNumber, meta.year, meta.genre, meta.durationMs,
                         track.artworkHash != nil, meta.lyrics != nil, now, seq, seq,
                     ])
@@ -330,5 +341,5 @@ extension LibraryStore {
         }
     }
 
-    static func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
+    public static func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
 }

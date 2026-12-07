@@ -1,0 +1,235 @@
+import Foundation
+import GRDB
+
+/// design §16.1 registry (`LibraryRegistry-v2.json`), written atomically
+/// (temp + F_FULLFSYNC + rename + directory fsync, §9.6).
+public struct LibraryRegistryV2: Codable, Equatable, Sendable {
+    public struct Entry: Codable, Equatable, Sendable {
+        public var id: String
+        public var instanceID: String
+        public var displayName: String
+        public var path: String
+        public var format: String
+    }
+
+    public struct PendingMigration: Codable, Equatable, Sendable {
+        public var legacyID: String
+        public var migratingPath: String
+        public var finalPath: String
+        public var newLibraryID: String
+        public var state: String
+    }
+
+    public var schemaVersion = 1
+    public var activeLibraryID: String?
+    public var entries: [Entry] = []
+    public var pendingMigration: PendingMigration?
+
+    public init() {}
+
+    public static func load(_ url: URL) throws -> LibraryRegistryV2 {
+        guard FileManager.default.fileExists(atPath: url.path) else { return LibraryRegistryV2() }
+        return try JSONDecoder().decode(LibraryRegistryV2.self, from: Data(contentsOf: url))
+    }
+
+    public func save(_ url: URL) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try LibraryRegistryV2.atomicWrite(try encoder.encode(self), to: url)
+    }
+
+    static func atomicWrite(_ data: Data, to url: URL) throws {
+        let directory = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let temp = directory.appendingPathComponent(".\(url.lastPathComponent).\(UUID().uuidString)")
+        try data.write(to: temp)
+        try LibraryStore.fullFsync(temp)
+        guard rename(temp.path, url.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        try LibraryStore.fullFsync(directory)
+    }
+}
+
+public enum MigrationCommitError: Error, Equatable {
+    case notVerified
+    case targetExists
+    case wrongState(String)
+}
+
+/// design §14.6: the three-step enable with one commit point.
+public enum MigrationCommit {
+    public enum Outcome: Equatable, Sendable {
+        case nothingPending
+        /// Step 2 had not happened: renamed and registered now.
+        case redidRenameAndRegistry
+        /// Step 2 had happened: registry written now.
+        case finishedRegistry
+        /// Something else took the final name; migration directory kept.
+        case nameTaken
+        /// Neither directory exists; entry dropped, old library untouched.
+        case artifactsLost
+    }
+
+    /// Test hook: stop after step 1 or 2 to simulate a crash.
+    public static func commit(registryURL: URL, legacyID: String, migrating: URL, final: URL, crashAfterStep: Int? = nil) throws {
+        let (id, instance, name, phase) = try libraryIdentity(at: migrating)
+        guard phase == "verified" else { throw MigrationCommitError.notVerified }
+        var registry = try LibraryRegistryV2.load(registryURL)
+        registry.pendingMigration = .init(legacyID: legacyID, migratingPath: migrating.path, finalPath: final.path, newLibraryID: id, state: "renaming")
+        try registry.save(registryURL)
+        if crashAfterStep == 1 { return }
+        try renameExclusive(migrating, final)
+        if crashAfterStep == 2 { return }
+        try finishRegistry(registryURL, final: final, id: id, instance: instance, name: name)
+    }
+
+    /// Startup: resolve a pending migration per the §14.6 table.
+    public static func recover(registryURL: URL) throws -> Outcome {
+        var registry = try LibraryRegistryV2.load(registryURL)
+        guard let pending = registry.pendingMigration else { return .nothingPending }
+        let migrating = URL(fileURLWithPath: pending.migratingPath), final = URL(fileURLWithPath: pending.finalPath)
+        let fm = FileManager.default
+        let migratingExists = fm.fileExists(atPath: migrating.path), finalExists = fm.fileExists(atPath: final.path)
+        if finalExists {
+            if let identity = try? libraryIdentity(at: final), identity.id == pending.newLibraryID, identity.phase == "verified" || identity.phase == "committed" {
+                try finishRegistry(registryURL, final: final, id: identity.id, instance: identity.instance, name: identity.name)
+                return .finishedRegistry
+            }
+            if migratingExists { return .nameTaken }
+        }
+        if migratingExists {
+            let identity = try libraryIdentity(at: migrating)
+            try renameExclusive(migrating, final)
+            try finishRegistry(registryURL, final: final, id: identity.id, instance: identity.instance, name: identity.name)
+            return .redidRenameAndRegistry
+        }
+        if !finalExists {
+            registry.pendingMigration = nil
+            try registry.save(registryURL)
+            return .artifactsLost
+        }
+        return .nameTaken
+    }
+
+    static func renameExclusive(_ from: URL, _ to: URL) throws {
+        guard renamex_np(from.path, to.path, UInt32(RENAME_EXCL)) == 0 else {
+            if errno == EEXIST { throw MigrationCommitError.targetExists }
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+
+    /// Step 3, the commit point, then `migration_state.phase = committed`.
+    static func finishRegistry(_ registryURL: URL, final: URL, id: String, instance: String, name: String) throws {
+        var registry = try LibraryRegistryV2.load(registryURL)
+        registry.entries.removeAll { $0.id == id }
+        registry.entries.append(.init(id: id, instanceID: instance, displayName: name, path: final.path, format: "v2"))
+        registry.activeLibraryID = id
+        registry.pendingMigration = nil
+        try registry.save(registryURL)
+        let store = try LibraryStore(rootURL: final)
+        _ = try store.durableWrite { db in
+            try db.execute(sql: "INSERT OR REPLACE INTO migration_state (key, value) VALUES ('phase', 'committed')")
+        }
+        try store.recordFileIdentity()
+    }
+
+    static func libraryIdentity(at root: URL) throws -> (id: String, instance: String, name: String, phase: String?) {
+        var config = Configuration()
+        config.readonly = true
+        let queue = try DatabaseQueue(path: root.appendingPathComponent("Library.sqlite").path, configuration: config)
+        defer { try? queue.close() }
+        return try queue.read { db in
+            let row = try Row.fetchOne(db, sql: "SELECT id, instance_id, display_name FROM library")!
+            let phase = try String.fetchOne(db, sql: "SELECT value FROM migration_state WHERE key = 'phase'")
+            return (row["id"], row["instance_id"], row["display_name"], phase)
+        }
+    }
+}
+
+// MARK: - §14.4 resume after the old library changed
+
+public enum LegacyResumeDecision: Equatable, Sendable {
+    case unchanged
+    /// Changed sidecars are re-processed by old ID (phase 3); the list is
+    /// what changed.
+    case reprocess([String])
+    /// library.json, sources or mode changed, or more than 20 % of files:
+    /// discard the migration directory and start again.
+    case restart(String)
+}
+
+extension LegacyMigrator {
+    /// Compares the old library with the manifest recorded at the start.
+    public static func resumeDecision(legacyRoot: URL, target: URL) throws -> LegacyResumeDecision {
+        var config = Configuration()
+        config.readonly = true
+        let queue = try DatabaseQueue(path: target.appendingPathComponent("Library.sqlite").path, configuration: config)
+        defer { try? queue.close() }
+        let manifest = try queue.read { db in
+            try Row.fetchAll(db, sql: "SELECT relative_path, size, mtime_ns, file_id FROM migration_source_item")
+                .map { StatEntry(path: $0["relative_path"], size: $0["size"], mtimeNs: $0["mtime_ns"], fileID: $0["file_id"]) }
+        }
+        guard !manifest.isEmpty else { return .restart("no manifest") }
+        let before = Dictionary(manifest.map { ($0.path, $0) }, uniquingKeysWith: { a, _ in a })
+        let now = statTree(legacyRoot)
+        var changed = now.filter { before[$0.path] != $0 }.map(\.path)
+        changed += Set(before.keys).subtracting(now.map(\.path)).sorted()
+        guard !changed.isEmpty else { return .unchanged }
+        if let structural = changed.first(where: { $0 == "library.json" || $0.hasPrefix("Sources/") || $0.hasPrefix("Settings/library") }) {
+            return .restart("structural change: \(structural)")
+        }
+        if Double(changed.count) > Double(manifest.count) * 0.2 { return .restart("\(changed.count) of \(manifest.count) files changed") }
+        return .reprocess(changed.sorted())
+    }
+}
+
+// MARK: - §16.3 copies and moves
+
+public enum LibraryOpenIdentity: Equatable, Sendable {
+    case firstOpen
+    case same
+    /// A Finder copy of a library still present at `original`.
+    case copyOf(original: String)
+    /// The database file moved (original location gone).
+    case moved
+}
+
+extension LibraryStore {
+    /// Volume UUID and file ID of `Library.sqlite`.
+    public func currentFileIdentity() throws -> String {
+        let url = rootURL.appendingPathComponent("Library.sqlite")
+        let values = try url.resourceValues(forKeys: [.volumeUUIDStringKey])
+        var info = stat()
+        guard stat(url.path, &info) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        return "\(values.volumeUUIDString ?? "?"):\(info.st_ino)"
+    }
+
+    public func recordFileIdentity() throws {
+        let identity = try currentFileIdentity()
+        try pool.write { db in try db.execute(sql: "UPDATE library SET db_file_identity = ?", arguments: [Data(identity.utf8)]) }
+    }
+
+    /// §16.3 decision; the caller asks the user for `.copyOf`.
+    public func checkOpenIdentity(registry: LibraryRegistryV2) throws -> LibraryOpenIdentity {
+        let (stored, id, instance) = try pool.read { db -> (Data?, String, String) in
+            let row = try Row.fetchOne(db, sql: "SELECT db_file_identity, id, instance_id FROM library")!
+            return (row["db_file_identity"], row["id"], row["instance_id"])
+        }
+        let current = try currentFileIdentity()
+        guard let stored else { return .firstOpen }
+        if String(decoding: stored, as: UTF8.self) == current { return .same }
+        for entry in registry.entries where entry.id == id && entry.path != rootURL.path {
+            let other = URL(fileURLWithPath: entry.path)
+            if let identity = try? MigrationCommit.libraryIdentity(at: other), identity.instance == instance { return .copyOf(original: entry.path) }
+        }
+        return .moved
+    }
+
+    /// "Open as a new library": new IDs; derived data keyed by them is not shared.
+    public func becomeNewLibrary() throws {
+        try pool.write { db in
+            try db.execute(sql: "UPDATE library SET id = ?, instance_id = ?, generation = ?",
+                           arguments: [UUID().uuidString, UUID().uuidString, UUID().uuidString])
+        }
+        try recordFileIdentity()
+    }
+}

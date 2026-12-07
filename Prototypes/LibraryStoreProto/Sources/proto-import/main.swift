@@ -48,6 +48,8 @@ let sampling = Task.detached {
     }
 }
 let start = Date()
+final class Lap: @unchecked Sendable { var value = Date() }
+let lap = Lap()
 var firstVisible: TimeInterval?
 let summary: ImportSummary
 if let virtualCount {
@@ -56,6 +58,11 @@ if let virtualCount {
         sourceID: "virtual", reader: SyntheticMetadataReader(), options: options
     ) { batch in
         if batch.summary.batches == 1 { print(String(format: "first batch visible at %.2f s", Date().timeIntervalSince(start))) }
+        // Seconds per 5,000 files: flat = linear total time.
+        if batch.summary.imported % 5_000 == 0 {
+            print(String(format: "  %6d files  %.2f s for the last 5,000", batch.summary.imported, Date().timeIntervalSince(lap.value)))
+            lap.value = Date()
+        }
     }
 } else {
     summary = try await store.importFiles(

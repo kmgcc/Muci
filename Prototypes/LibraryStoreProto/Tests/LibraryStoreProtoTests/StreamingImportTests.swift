@@ -83,7 +83,7 @@ private func temporaryLibrary() throws -> URL {
             from: VirtualBatchSequence(count: 20_000, batchSize: 100),
             sourceID: "virtual", reader: SyntheticMetadataReader()
         ) { batch in
-            samples.record(batch: batch.summary.batches, footprint: Footprint.current())
+            samples.record(batch: batch.summary.batches, footprint: Footprint.current(), at: Date())
         }
         #expect(summary.imported == 20_000)
         let values = samples.values
@@ -93,6 +93,19 @@ private func temporaryLibrary() throws -> URL {
         print(String(format: "footprint after 2k: %.1f MB, max after: %.1f MB, growth %.1f MB",
                      Footprint.megabytes(early), Footprint.megabytes(late), growth))
         #expect(growth < 40, "footprint grew \(growth) MB between 2k and 20k files")
+
+        // Linear time (design §22). Per-batch cost steps up once after the
+        // first few thousand rows (B-trees leave their small phase; measured
+        // flat from 5K to 40K files, unchanged with an 8x page cache), so
+        // the reference window starts at 5K. A per-batch scan of all rows
+        // would make 18K–20K about 3x slower than 5K–7K.
+        func span(_ range: Range<Int>) -> TimeInterval {
+            values[range.upperBound - 1].at.timeIntervalSince(values[range.lowerBound].at)
+        }
+        let earlySpan = span(50..<70)
+        let lateSpan = span((values.count - 20)..<values.count)
+        print(String(format: "20 batches at 5K %.2f s, at 18K %.2f s", earlySpan, lateSpan))
+        #expect(lateSpan < earlySpan * 2.0, "late batches \(lateSpan) s vs early \(earlySpan) s")
     }
 
     @Test func byteBudgetLetsOversizedRequestRunAlone() async {
@@ -113,9 +126,9 @@ final class Counter: @unchecked Sendable {
 }
 
 final class Samples: @unchecked Sendable {
-    struct Sample { var batch: Int; var footprint: UInt64 }
+    struct Sample { var batch: Int; var footprint: UInt64; var at: Date }
     private let lock = NSLock()
     private var storage: [Sample] = []
-    func record(batch: Int, footprint: UInt64) { lock.lock(); storage.append(.init(batch: batch, footprint: footprint)); lock.unlock() }
+    func record(batch: Int, footprint: UInt64, at: Date) { lock.lock(); storage.append(.init(batch: batch, footprint: footprint, at: at)); lock.unlock() }
     var values: [Sample] { lock.lock(); defer { lock.unlock() }; return storage }
 }

@@ -10,6 +10,8 @@ let package = Package(
     products: [
         .library(name: "LibraryStoreProto", targets: ["LibraryStoreProto"]),
         .executable(name: "proto-import", targets: ["proto-import"]),
+        .executable(name: "proto-migrate", targets: ["proto-migrate"]),
+        .executable(name: "proto-query", targets: ["proto-query"]),
     ],
     dependencies: [
         // GRDB 7.12.1 tag tarball, vendored locally because GitHub fetches were failing.
@@ -18,11 +20,20 @@ let package = Package(
     targets: [
         .target(
             name: "LibraryStoreProto",
-            dependencies: [.product(name: "GRDB", package: "GRDB.swift")]
+            dependencies: [.product(name: "GRDB", package: "GRDB.swift")],
+            linkerSettings: [.linkedLibrary("icucore")]
         ),
         .executableTarget(
             name: "proto-import",
             dependencies: ["LibraryStoreProto"]
+        ),
+        .executableTarget(
+            name: "proto-migrate",
+            dependencies: ["LibraryStoreProto"]
+        ),
+        .executableTarget(
+            name: "proto-query",
+            dependencies: ["LibraryStoreProto", .product(name: "GRDB", package: "GRDB.swift")]
         ),
         .testTarget(
             name: "LibraryStoreProtoTests",
