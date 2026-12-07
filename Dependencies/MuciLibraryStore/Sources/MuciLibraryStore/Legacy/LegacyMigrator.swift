@@ -392,8 +392,7 @@ public final class LegacyMigrator {
                      store.collation.key(meta["displayName"].string ?? canonical), meta["createdAt"].isoMs,
                      Self.entryUpdatedAt(meta)])
             let manual = Set(meta["manuallyEditedFields"].strings)
-            entityMetadata(&ops, type: "artist", id: id, meta: meta,
-                           fields: ["description", "metadataSource", "metadataFetchedAt", "metadataConfidence"], manual: manual)
+            entityMetadata(&ops, type: "artist", id: id, meta: meta, fields: Self.artistMetadataFields, manual: manual)
             if let mid = meta["qqMusicSingerMid"].nonEmpty {
                 ops.add("INSERT OR REPLACE INTO entity_external_id (owner_type, owner_id, provider, value) VALUES ('artist', ?, 'qqmusic', ?)", [id, mid])
             }
@@ -406,6 +405,12 @@ public final class LegacyMigrator {
         }
         try store.pool.write { db in try ops.apply(db) }
     }
+
+    /// Sidecar fields of v1 `ArtistEntry` / `AlbumEntry` kept as metadata rows.
+    static let artistMetadataFields = ["description", "genreTags", "region", "foreignName",
+                                       "metadataSource", "metadataFetchedAt", "metadataConfidence"]
+    static let albumMetadataFields = ["description", "albumType", "genreTags", "language", "labelOrCompany", "releaseDate", "releaseYear",
+                                      "metadataSource", "metadataFetchedAt", "metadataConfidence"]
 
     /// v1 sidecars decode a missing `updatedAt` as `createdAt`.
     static func entryUpdatedAt(_ meta: LJ) -> Int64? {
@@ -446,9 +451,7 @@ public final class LegacyMigrator {
                       meta["year"].int ?? meta["releaseYear"].int, meta["loudnessUnified"].bool, meta["createdAt"].isoMs,
                       Self.entryUpdatedAt(meta)])
             let manual = Set(meta["manuallyEditedFields"].strings)
-            entityMetadata(&ops, type: "album", id: id, meta: meta,
-                           fields: ["description", "albumType", "language", "labelOrCompany", "releaseDate", "releaseYear",
-                                    "metadataSource", "metadataFetchedAt", "metadataConfidence"], manual: manual)
+            entityMetadata(&ops, type: "album", id: id, meta: meta, fields: Self.albumMetadataFields, manual: manual)
             if let mid = meta["qqMusicAlbumMid"].nonEmpty {
                 ops.add("INSERT OR REPLACE INTO entity_external_id (owner_type, owner_id, provider, value) VALUES ('album', ?, 'qqmusic', ?)", [id, mid])
             }

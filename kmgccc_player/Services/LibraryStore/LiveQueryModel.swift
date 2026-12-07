@@ -21,6 +21,8 @@ final class LiveQueryModel<Value: Sendable> {
 
     /// Rows changed at a sequence; a row cache owner listens here.
     @ObservationIgnored var onRowsChanged: ((Set<String>, Int64) -> Void)?
+    /// A new value arrived; a page that follows it with other queries listens here.
+    @ObservationIgnored var onValueChanged: (() -> Void)?
     @ObservationIgnored private var query: LiveQuery<Value>?
     @ObservationIgnored private weak var session: StoreLibrarySession?
     @ObservationIgnored private var generation: UInt64 = 0
@@ -69,6 +71,7 @@ final class LiveQueryModel<Value: Sendable> {
             value = newValue
             seq = update.seq
             failure = nil
+            onValueChanged?()
         case .rows(let ids):
             onRowsChanged?(ids, update.seq)
         case .failed(let message):

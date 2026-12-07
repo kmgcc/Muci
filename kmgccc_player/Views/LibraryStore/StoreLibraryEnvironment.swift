@@ -19,7 +19,7 @@ extension View {
     func storeLibraryEnvironment(_ session: StoreLibrarySession) -> some View {
         environment(\.storeLibrarySession, session)
             .environment(session.browse)
-            .environment(session.sidebar)
+            .environment(session.collections)
             .environment(session.thumbnails)
             .environment(session.playback?.playerViewModel)
             .environment(session.playback?.playbackCoordinator)

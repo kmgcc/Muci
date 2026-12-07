@@ -62,6 +62,8 @@ public struct AlbumRow: Sendable, Equatable, Identifiable {
     /// The album's artist as v1 shows it (the runtime group's name).
     public var artist: String
     public var artistCanonical: String
+    /// v1 `AlbumEntry.year`, shown on the album list.
+    public var year: Int?
     public var trackCount: Int
     public var durationMs: Int64
     /// The album's own artwork; without a link, the first track's that has one.
@@ -78,6 +80,9 @@ public struct ArtistRow: Sendable, Equatable, Identifiable {
     public var albumCount: Int
     public var durationMs: Int64
     public var artworkHash: String?
+    /// Without artwork of its own: the cover v1 draws the artist's
+    /// placeholder from (the first of its tracks by ID that has one).
+    public var placeholderArtwork: ArtworkFile?
     public var updatedAt: Int64?
     public var plays: AggregateMetric
     public var preference: AggregateMetric
@@ -86,6 +91,7 @@ public struct ArtistRow: Sendable, Equatable, Identifiable {
 public struct PlaylistRow: Sendable, Equatable, Identifiable {
     public var id: String
     public var name: String
+    public var description: String
     public var trackCount: Int
     public var durationMs: Int64
     public var createdAt: Int64?
@@ -93,6 +99,50 @@ public struct PlaylistRow: Sendable, Equatable, Identifiable {
     public var artworkHash: String?
     public var plays: AggregateMetric
     public var preference: AggregateMetric
+}
+
+/// A playlist page's header (v1 `LibraryDetailHeaderView`).
+public struct PlaylistDetail: Sendable, Equatable {
+    public var id: String
+    public var name: String
+    public var description: String
+    public var trackCount: Int
+    public var durationMs: Int64
+    /// As `PlaylistRow.artworkHash`, as the original file.
+    public var artwork: ArtworkFile?
+}
+
+/// An album page's header (v1 `LibraryDetailHeaderView`).
+public struct AlbumDetail: Sendable, Equatable {
+    public var id: String
+    public var title: String
+    public var artist: String
+    /// The album artist's entry, for the header's artist link.
+    public var artistID: String?
+    /// v1 `releaseYear ?? year`.
+    public var year: Int?
+    public var albumType: String
+    public var genres: [String]
+    public var description: String
+    public var trackCount: Int
+    public var durationMs: Int64
+    /// As `AlbumRow.artworkHash`, as the original file.
+    public var artwork: ArtworkFile?
+}
+
+/// An artist page's header.
+public struct ArtistDetail: Sendable, Equatable {
+    public var id: String
+    public var name: String
+    public var genres: [String]
+    public var region: String
+    public var foreignName: String
+    public var description: String
+    public var trackCount: Int
+    public var albumCount: Int
+    public var durationMs: Int64
+    public var artwork: ArtworkFile?
+    public var placeholderArtwork: ArtworkFile?
 }
 
 /// Sort inputs shared by the three lists.
@@ -107,7 +157,7 @@ extension LibraryStore {
     public func albums(sortedBy sort: AlbumSort, ascending: Bool) throws -> Snapshot<[AlbumRow]> {
         try snapshot { db in
             let rows = try Row.fetchAll(db, sql: """
-                SELECT a.id, a.display_title, a.artist_display, a.primary_artist_canonical_name, a.title_sort, a.artist_sort,
+                SELECT a.id, a.display_title, a.artist_display, a.primary_artist_canonical_name, a.title_sort, a.artist_sort, a.year,
                        coalesce(a.updated_at, a.created_at) AS updated, \(Self.aggregateColumns),
                        EXISTS (SELECT 1 FROM resource_link WHERE owner_type = 'album' AND owner_id = a.id AND role = 'artwork') AS linked,
                        (SELECT resource_hash FROM resource_link WHERE owner_type = 'album' AND owner_id = a.id AND role = 'artwork') AS art,
@@ -120,7 +170,8 @@ extension LibraryStore {
             let ranked = rows.map { row -> Ranked<(AlbumRow, artistKey: Data)> in
                 let id: String = row["id"]
                 let album = AlbumRow(id: id, title: row["display_title"], artist: row["artist_display"],
-                                     artistCanonical: row["primary_artist_canonical_name"], trackCount: row["n"], durationMs: row["d"],
+                                     artistCanonical: row["primary_artist_canonical_name"], year: row["year"],
+                                     trackCount: row["n"], durationMs: row["d"],
                                      artworkHash: (row["linked"] as Bool) ? row["art"] : fallback[id], updatedAt: row["updated"],
                                      plays: Self.plays(row), preference: Self.preference(row))
                 return Ranked(row: (album, row["artist_sort"]), id: id, nameKey: row["title_sort"], customPosition: row["position"])
@@ -153,10 +204,11 @@ extension LibraryStore {
                 LEFT JOIN collection_custom_position cp ON cp.scope_type = 'allArtists' AND cp.scope_id = '' AND cp.item_id = ar.id
                 GROUP BY ar.id
                 """)
+            let placeholders = try self.artistPlaceholderArtwork(db, artistIDs: rows.filter { ($0["art"] as String?) == nil }.map { $0["id"] })
             let ranked = rows.map { row -> Ranked<ArtistRow> in
                 let id: String = row["id"]
                 let artist = ArtistRow(id: id, name: row["display_name"], trackCount: row["n"], albumCount: row["albums"],
-                                       durationMs: row["d"], artworkHash: row["art"], updatedAt: row["updated"],
+                                       durationMs: row["d"], artworkHash: row["art"], placeholderArtwork: placeholders[id], updatedAt: row["updated"],
                                        plays: Self.plays(row), preference: Self.preference(row))
                 return Ranked(row: artist, id: id, nameKey: row["sort_name"], customPosition: row["position"])
             }
@@ -178,9 +230,8 @@ extension LibraryStore {
         let collation = self.collation
         return try snapshot { db in
             let rows = try Row.fetchAll(db, sql: """
-                SELECT p.id, p.name, p.created_at, p.artwork_mode, \(Self.aggregateColumns),
-                       (SELECT resource_hash FROM resource_link WHERE owner_type = 'playlist' AND owner_id = p.id AND role = 'playlist.custom') AS custom,
-                       (SELECT resource_hash FROM resource_link WHERE owner_type = 'playlist' AND owner_id = p.id AND role = 'playlist.generated') AS generated,
+                SELECT p.id, p.name, p.description, p.created_at, p.artwork_mode, \(Self.aggregateColumns),
+                       \(Self.playlistArtworkColumns),
                        cp.position
                 FROM playlist p LEFT JOIN playlist_entry pe ON pe.playlist_id = p.id LEFT JOIN track t ON t.id = pe.track_id
                 LEFT JOIN track_stats s ON s.track_id = t.id
@@ -189,11 +240,9 @@ extension LibraryStore {
                 """)
             let ranked = rows.map { row -> Ranked<PlaylistRow> in
                 let id: String = row["id"]
-                let custom: String? = row["custom"]
-                let generated: String? = row["generated"]
-                let artwork = (row["artwork_mode"] as String) == "generated" ? generated ?? custom : custom ?? generated
-                let playlist = PlaylistRow(id: id, name: row["name"], trackCount: row["n"], durationMs: row["d"], createdAt: row["created_at"],
-                                           artworkHash: artwork, plays: Self.plays(row), preference: Self.preference(row))
+                let playlist = PlaylistRow(id: id, name: row["name"], description: row["description"] ?? "",
+                                           trackCount: row["n"], durationMs: row["d"], createdAt: row["created_at"],
+                                           artworkHash: Self.playlistArtwork(row), plays: Self.plays(row), preference: Self.preference(row))
                 return Ranked(row: playlist, id: id, nameKey: collation.key(playlist.name), customPosition: row["position"])
             }
             // v1 `sortedPlaylistsForDisplay`: play and preference totals always run high to low.
@@ -206,6 +255,99 @@ extension LibraryStore {
             case .totalDuration: return Self.sort(ranked, ascending: ascending) { Self.compare($0.row.durationMs, $1.row.durationMs) }.map(\.row)
             case .custom: return Self.custom(ranked).map(\.row)
             }
+        }
+    }
+
+    // MARK: Album and artist pages (header)
+
+    public func playlistDetail(_ id: String) throws -> Snapshot<PlaylistDetail?> {
+        try snapshot { db in
+            guard let row = try Row.fetchOne(db, sql: """
+                SELECT p.id, p.name, p.description, p.artwork_mode, count(t.id) AS n, coalesce(sum(t.duration_ms), 0) AS d,
+                       \(Self.playlistArtworkColumns)
+                FROM playlist p LEFT JOIN playlist_entry pe ON pe.playlist_id = p.id LEFT JOIN track t ON t.id = pe.track_id
+                WHERE p.id = ? GROUP BY p.id
+                """, arguments: [id]) else { return nil }
+            return PlaylistDetail(id: id, name: row["name"], description: row["description"] ?? "",
+                                  trackCount: row["n"], durationMs: row["d"],
+                                  artwork: try Self.playlistArtwork(row).flatMap { try self.artworkFile(db, hash: $0) })
+        }
+    }
+
+    /// The custom and generated covers of `p`.
+    private static let playlistArtworkColumns = """
+        (SELECT resource_hash FROM resource_link WHERE owner_type = 'playlist' AND owner_id = p.id AND role = 'playlist.custom') AS custom,
+        (SELECT resource_hash FROM resource_link WHERE owner_type = 'playlist' AND owner_id = p.id AND role = 'playlist.generated') AS generated
+        """
+
+    /// The cover the playlist's mode shows, falling back to the other one (v1).
+    private static func playlistArtwork(_ row: Row) -> String? {
+        let custom: String? = row["custom"]
+        let generated: String? = row["generated"]
+        return (row["artwork_mode"] as String) == "generated" ? generated ?? custom : custom ?? generated
+    }
+
+    public func albumDetail(_ id: String) throws -> Snapshot<AlbumDetail?> {
+        try snapshot { db in
+            guard let row = try Row.fetchOne(db, sql: """
+                SELECT a.id, a.display_title, a.artist_display, a.primary_artist_canonical_name, a.year,
+                       count(t.id) AS n, coalesce(sum(t.duration_ms), 0) AS d,
+                       EXISTS (SELECT 1 FROM resource_link WHERE owner_type = 'album' AND owner_id = a.id AND role = 'artwork') AS linked
+                FROM album a LEFT JOIN track t ON t.album_id = a.id
+                WHERE a.id = ? GROUP BY a.id
+                """, arguments: [id]) else { return nil }
+            let canonical: String = row["primary_artist_canonical_name"]
+            let artistID = canonical.isEmpty ? nil : try String.fetchOne(db, sql: """
+                SELECT id FROM artist WHERE canonical_name = ? ORDER BY disambiguation != '', id LIMIT 1
+                """, arguments: [canonical])
+            let fields = try Self.entryFields(db, type: "album", id: id,
+                                              fields: ["description", "albumType", "genreTags", "releaseYear"])
+            let artwork: ArtworkFile?
+            if row["linked"] as Bool {
+                artwork = try self.artworkFile(db, ownerType: "album", ownerID: id)
+            } else {
+                artwork = try Self.trackArtwork(db, albumIDs: [id])[id].flatMap { try self.artworkFile(db, hash: $0) }
+            }
+            return AlbumDetail(
+                id: id, title: row["display_title"], artist: row["artist_display"], artistID: artistID,
+                year: EffectiveMetadata.integer(fields["releaseYear"]).map(Int.init) ?? row["year"],
+                albumType: EffectiveMetadata.text(fields["albumType"]) ?? "",
+                genres: Self.genres(fields["genreTags"]),
+                description: EffectiveMetadata.text(fields["description"]) ?? "",
+                trackCount: row["n"], durationMs: row["d"], artwork: artwork)
+        }
+    }
+
+    /// The album's catalog positions by track ID, as an online catalog
+    /// lookup recorded them; empty when the album never had one.
+    public func albumTrackNumbers(_ albumID: String) throws -> Snapshot<[String: Int]> {
+        try snapshot { db in
+            let rows = try Row.fetchAll(db, sql: "SELECT track_id, number FROM album_track_number WHERE album_id = ?",
+                                        arguments: [albumID])
+            return Dictionary(rows.map { ($0["track_id"] as String, $0["number"] as Int) }, uniquingKeysWith: { first, _ in first })
+        }
+    }
+
+    public func artistDetail(_ id: String) throws -> Snapshot<ArtistDetail?> {
+        try snapshot { db in
+            guard let row = try Row.fetchOne(db, sql: """
+                SELECT ar.id, ar.display_name, count(t.id) AS n, count(DISTINCT t.album_id) AS albums, coalesce(sum(t.duration_ms), 0) AS d
+                FROM artist ar LEFT JOIN (SELECT DISTINCT artist_id, track_id FROM track_artist) ta ON ta.artist_id = ar.id
+                LEFT JOIN track t ON t.id = ta.track_id
+                WHERE ar.id = ? GROUP BY ar.id
+                """, arguments: [id]) else { return nil }
+            let fields = try Self.entryFields(db, type: "artist", id: id,
+                                              fields: ["description", "genreTags", "region", "foreignName"])
+            let artwork = try self.artworkFile(db, ownerType: "artist", ownerID: id)
+            return ArtistDetail(
+                id: id, name: row["display_name"],
+                genres: Self.genres(fields["genreTags"]),
+                region: EffectiveMetadata.text(fields["region"]) ?? "",
+                foreignName: EffectiveMetadata.text(fields["foreignName"]) ?? "",
+                description: EffectiveMetadata.text(fields["description"]) ?? "",
+                trackCount: row["n"], albumCount: row["albums"], durationMs: row["d"],
+                artwork: artwork,
+                placeholderArtwork: artwork == nil ? try self.artistPlaceholderArtwork(db, artistIDs: [id])[id] : nil)
         }
     }
 
@@ -227,6 +369,48 @@ extension LibraryStore {
 
     private static func preference(_ row: Row) -> AggregateMetric {
         AggregateMetric(value: row["pref"], hasData: row["has_pref"])
+    }
+
+    /// Effective values of an album's or artist's own fields.
+    private static func entryFields(_ db: Database, type: String, id: String, fields: Set<String>) throws -> [String: DatabaseValue] {
+        let candidates = try EffectiveMetadata.candidates(db, type: type, ids: [id], fields: fields)[id] ?? [:]
+        return candidates.compactMapValues { EffectiveMetadata.choose($0) }
+    }
+
+    /// v1 `genreTags`: a JSON list, or one plain value.
+    private static func genres(_ value: DatabaseValue?) -> [String] {
+        guard let text = EffectiveMetadata.text(value) else { return [] }
+        let list = text.hasPrefix("[") ? (try? JSONDecoder().decode([String].self, from: Data(text.utf8))) ?? [] : [text]
+        return list.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+    }
+
+    /// The original file behind an owner's artwork link.
+    private func artworkFile(_ db: Database, ownerType: String, ownerID: String) throws -> ArtworkFile? {
+        try String.fetchOne(db, sql: """
+            SELECT resource_hash FROM resource_link WHERE owner_type = ? AND owner_id = ? AND role = 'artwork'
+            """, arguments: [ownerType, ownerID]).flatMap { try artworkFile(db, hash: $0) }
+    }
+
+    private func artworkFile(_ db: Database, hash: String) throws -> ArtworkFile? {
+        try Row.fetchOne(db, sql: "SELECT hash, ext, byte_size FROM resource WHERE hash = ? AND storage = 'file'", arguments: [hash])
+            .map { ArtworkFile(hash: $0["hash"], url: artwork.url(hash: $0["hash"], ext: $0["ext"]), byteSize: $0["byte_size"]) }
+    }
+
+    /// v1 `ArtistArtworkGenerator`: the placeholder takes its colours from
+    /// the first of the artist's tracks, by ID, that has a cover.
+    private func artistPlaceholderArtwork(_ db: Database, artistIDs: [String]) throws -> [String: ArtworkFile] {
+        guard !artistIDs.isEmpty else { return [:] }
+        var result: [String: ArtworkFile] = [:]
+        for row in try Row.fetchAll(db, sql: """
+            SELECT ta.artist_id, r.hash, r.ext, r.byte_size
+            FROM (SELECT DISTINCT artist_id, track_id FROM track_artist WHERE artist_id IN (SELECT value FROM json_each(?))) ta
+            JOIN resource_link rl ON rl.owner_type = 'track' AND rl.owner_id = ta.track_id AND rl.role = 'artwork' AND rl.resource_hash IS NOT NULL
+            JOIN resource r ON r.hash = rl.resource_hash AND r.storage = 'file'
+            ORDER BY ta.artist_id, ta.track_id
+            """, arguments: [EffectiveMetadata.jsonArray(artistIDs)]) where result[row["artist_id"]] == nil {
+            result[row["artist_id"]] = ArtworkFile(hash: row["hash"], url: artwork.url(hash: row["hash"], ext: row["ext"]), byteSize: row["byte_size"])
+        }
+        return result
     }
 
     /// v1 shows an album without its own artwork with a track's.

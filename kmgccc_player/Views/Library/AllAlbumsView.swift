@@ -31,6 +31,7 @@ struct AllAlbumsView: View {
 
     @Environment(LibraryViewModel.self) private var libraryVM
     @Environment(UIStateViewModel.self) private var uiState
+    @Environment(LibraryCacheServices.self) private var cacheServices
     @EnvironmentObject private var themeStore: ThemeStore
 
     @State private var deletionRequest: AlbumDeletionRequest?
@@ -177,8 +178,12 @@ struct AllAlbumsView: View {
                     },
                     rowContent: { album, _, _ in
                         AlbumListRow(
-                            album: album,
+                            title: album.displayTitle,
+                            artist: album.presentationArtistDisplayName,
                             trackCount: trackCount(for: album),
+                            year: album.year,
+                            artworkIdentity: album.id.uuidString,
+                            loadArtwork: { await loadArtwork(for: album) },
                             titleColor: primary,
                             subtitleColor: secondary,
                             metaColor: tertiary,
@@ -190,8 +195,12 @@ struct AllAlbumsView: View {
                     },
                     floatingContent: { album in
                         AlbumListRow(
-                            album: album,
+                            title: album.displayTitle,
+                            artist: album.presentationArtistDisplayName,
                             trackCount: trackCount(for: album),
+                            year: album.year,
+                            artworkIdentity: album.id.uuidString,
+                            loadArtwork: { await loadArtwork(for: album) },
                             titleColor: primary,
                             subtitleColor: secondary,
                             metaColor: tertiary,
@@ -352,163 +361,13 @@ struct AllAlbumsView: View {
     }
 }
 
-// MARK: - Row
+// MARK: - Row artwork
 
-private struct AlbumListRow: View {
-    let album: AlbumEntry
-    let trackCount: Int
-    var titleColor: Color = .primary
-    var subtitleColor: Color = .secondary
-    var metaColor: Color = Color.secondary.opacity(0.7)
-    var enableSecondaryInteractions = true
-    let onOpen: () -> Void
-    let onEdit: () -> Void
-    let onDelete: () -> Void
-
-    @Environment(LibraryViewModel.self) private var libraryVM
-    @Environment(LibraryCacheServices.self) private var cacheServices
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var image: NSImage?
-    @State private var isHovering = false
-
-    private let artworkSize: CGFloat = 60
-    private let cornerRadius: CGFloat = 10
-
-    var body: some View {
-        HStack(spacing: 14) {
-            artworkView
-            textBlock
-            Spacer(minLength: 8)
-            trailingActions
-        }
-        .padding(.leading, 12)
-        .padding(
-            .trailing,
-            max(0, 12 - (Constants.Layout.TrackRow.trailingMenuHitSize - 13) / 2)
-        )
-        .padding(.vertical, 8)
-        .frame(minHeight: 76)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(isHovering
-                      ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
-                      : Color.clear)
-        )
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard enableSecondaryInteractions else { return }
-            onOpen()
-        }
-        .onHover { isHovering = enableSecondaryInteractions && $0 }
-        .contextMenuWithVisibleIcons {
-            if enableSecondaryInteractions {
-                Button(action: onOpen) {
-                    Label("打开专辑", systemImage: "square.stack")
-                }
-                Button(action: onEdit) {
-                    Label("编辑专辑", systemImage: "info.circle")
-                }
-                Divider()
-                Button(role: .destructive, action: onDelete) {
-                    Label("删除专辑", systemImage: "trash")
-                        .labelStyle(.titleOnly)
-                }
-            }
-        }
-        .task { await loadArtwork() }
-    }
-
-    private var artworkView: some View {
-        Group {
-            if let image {
-                Image(nsImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-            } else {
-                ArtworkPlaceholderView(
-                    size: artworkSize,
-                    cornerRadius: cornerRadius,
-                    clipShape: .continuous,
-                    iconSize: 22,
-                    iconOpacity: 0.0,
-                    themeColor: Color.primary.opacity(0.04)
-                )
-            }
-        }
-        .motionAnimation(.microInteraction, value: image != nil)
-        .frame(width: artworkSize, height: artworkSize)
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        .shadow(
-            color: .black.opacity(colorScheme == .dark ? 0.3 : 0.1),
-            radius: 4, y: 2
-        )
-    }
-
-    private var textBlock: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(album.displayTitle)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(titleColor)
-                .lineLimit(1)
-            Text(album.presentationArtistDisplayName)
-                .font(.system(size: 12))
-                .foregroundStyle(subtitleColor)
-                .lineLimit(1)
-            HStack(spacing: 8) {
-                Text("\(trackCount) 首歌曲")
-                if let year = album.year, year > 0 {
-                    Text(String(year))
-                }
-            }
-            .font(.system(size: 11))
-            .foregroundStyle(metaColor)
-            .lineLimit(1)
-        }
-    }
-
-    private var trailingActions: some View {
-        Menu {
-            Button(action: onOpen) {
-                Label("打开专辑", systemImage: "square.stack")
-            }
-            Button(action: onEdit) {
-                Label("编辑专辑", systemImage: "info.circle")
-            }
-            Divider()
-            Button(role: .destructive, action: onDelete) {
-                Label("删除专辑", systemImage: "trash")
-            }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(subtitleColor)
-                .frame(
-                    width: Constants.Layout.TrackRow.trailingMenuHitSize,
-                    height: Constants.Layout.TrackRow.trailingMenuHitSize
-                )
-                .contentShape(Rectangle())
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .frame(
-            width: Constants.Layout.TrackRow.trailingMenuHitSize,
-            height: Constants.Layout.TrackRow.trailingMenuHitSize
-        )
-        .opacity(isHovering ? 1 : 0.4)
-        .disabled(!enableSecondaryInteractions)
-        .allowsHitTesting(enableSecondaryInteractions)
-    }
-
-    private func formattedDuration(_ seconds: Double) -> String {
-        let total = Int(seconds)
-        let h = total / 3600
-        let m = (total % 3600) / 60
-        if h > 0 { return "\(h) 小时 \(m) 分" }
-        return "\(m) 分"
-    }
-
-    private func loadArtwork() async {
-        let targetSize = CGSize(width: 132, height: 132)
+extension AllAlbumsView {
+    /// The album's own cover, else its first track's.
+    fileprivate func loadArtwork(for album: AlbumEntry) async -> NSImage? {
+        let side = AlbumListRow.artworkPixelSide
+        let targetSize = CGSize(width: side, height: side)
         if let data = album.artworkData, !data.isEmpty {
             let checksum = ArtworkLoader.checksum(for: data)
             let key = ArtworkLoader.cacheKey(
@@ -516,13 +375,12 @@ private struct AlbumListRow: View {
                 checksum: checksum,
                 targetPixelSize: targetSize
             )
-            image = await ArtworkLoader.loadImage(
+            return await ArtworkLoader.loadImage(
                 artworkData: data,
                 cacheKey: key,
                 targetPixelSize: targetSize,
                 derivativeStore: cacheServices.artworkDerivativeStore
             )
-            return
         }
         if let artworkFileURL = album.artworkFileURL,
            let loaded = await ArtworkLoader.loadImage(
@@ -535,32 +393,30 @@ private struct AlbumListRow: View {
                derivativeStore: cacheServices.artworkDerivativeStore
            )
         {
-            image = loaded
-            return
+            return loaded
         }
         let key = album.canonicalKey
-        guard let firstTrack = libraryVM.allTracks.first(where: { $0.albumGroupKey == key }) else { return }
+        guard let firstTrack = libraryVM.allTracks.first(where: { $0.albumGroupKey == key }) else { return nil }
         if let artworkFileURL = firstTrack.existingArtworkURL() {
             let cacheKey = ArtworkLoader.fileCacheKey(
                 fileURL: artworkFileURL,
                 targetPixelSize: targetSize
             )
-            image = await ArtworkLoader.loadImage(
+            return await ArtworkLoader.loadImage(
                 fileURL: artworkFileURL,
                 cacheKey: cacheKey,
                 targetPixelSize: targetSize,
                 derivativeStore: cacheServices.artworkDerivativeStore
             )
-            return
         }
-        guard let data = await firstTrack.loadArtworkDataOffMainIfNeeded(), !data.isEmpty else { return }
+        guard let data = await firstTrack.loadArtworkDataOffMainIfNeeded(), !data.isEmpty else { return nil }
         let checksum = ArtworkLoader.checksum(for: data)
         let cacheKey = ArtworkLoader.cacheKey(
             trackID: album.id,
             checksum: checksum,
             targetPixelSize: targetSize
         )
-        image = await ArtworkLoader.loadImage(
+        return await ArtworkLoader.loadImage(
             artworkData: data,
             cacheKey: cacheKey,
             targetPixelSize: targetSize,

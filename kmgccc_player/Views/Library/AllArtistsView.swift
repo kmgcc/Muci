@@ -31,6 +31,7 @@ struct AllArtistsView: View {
 
     @Environment(LibraryViewModel.self) private var libraryVM
     @Environment(UIStateViewModel.self) private var uiState
+    @Environment(LibraryCacheServices.self) private var cacheServices
     @EnvironmentObject private var themeStore: ThemeStore
 
     @State private var deletionRequest: ArtistDeletionRequest?
@@ -173,9 +174,11 @@ struct AllArtistsView: View {
                     },
                     rowContent: { artist, _, _ in
                         ArtistListRow(
-                            artist: artist,
+                            name: artist.displayName,
                             trackCount: trackCount(for: artist),
                             albumCount: albumCount(for: artist),
+                            artworkIdentity: artworkIdentity(for: artist),
+                            loadArtwork: { await loadArtwork(for: artist) },
                             titleColor: primary,
                             subtitleColor: secondary,
                             onOpen: { handleRowTap(artist) },
@@ -186,9 +189,11 @@ struct AllArtistsView: View {
                     },
                     floatingContent: { artist in
                         ArtistListRow(
-                            artist: artist,
+                            name: artist.displayName,
                             trackCount: trackCount(for: artist),
                             albumCount: albumCount(for: artist),
+                            artworkIdentity: artworkIdentity(for: artist),
+                            loadArtwork: { await loadArtwork(for: artist) },
                             titleColor: primary,
                             subtitleColor: secondary,
                             enableSecondaryInteractions: false,
@@ -354,159 +359,11 @@ struct AllArtistsView: View {
     }
 }
 
-// MARK: - Row
+// MARK: - Row artwork
 
-private struct ArtistListRow: View {
-    let artist: ArtistEntry
-    let trackCount: Int
-    let albumCount: Int
-    var titleColor: Color = .primary
-    var subtitleColor: Color = .secondary
-    var enableSecondaryInteractions = true
-    let onOpen: () -> Void
-    let onEdit: () -> Void
-    let onDelete: () -> Void
-
-    @Environment(LibraryViewModel.self) private var libraryVM
-    @Environment(LibraryCacheServices.self) private var cacheServices
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var image: NSImage?
-    @State private var isHovering = false
-
-    private let artworkSize: CGFloat = 60
-
-    var body: some View {
-        HStack(spacing: 14) {
-            artworkView
-            textBlock
-            Spacer(minLength: 8)
-            trailingActions
-        }
-        .padding(.leading, 12)
-        .padding(
-            .trailing,
-            max(0, 12 - (Constants.Layout.TrackRow.trailingMenuHitSize - 13) / 2)
-        )
-        .padding(.vertical, 8)
-        .frame(minHeight: 76)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(isHovering
-                      ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
-                      : Color.clear)
-        )
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard enableSecondaryInteractions else { return }
-            onOpen()
-        }
-        .onHover { isHovering = enableSecondaryInteractions && $0 }
-        .contextMenuWithVisibleIcons {
-            if enableSecondaryInteractions {
-                Button(action: onOpen) {
-                    Label("打开艺人", systemImage: "person.crop.circle")
-                }
-                Button(action: onEdit) {
-                    Label("编辑艺人", systemImage: "info.circle")
-                }
-                Divider()
-                Button(role: .destructive, action: onDelete) {
-                    Label("删除艺人", systemImage: "trash")
-                        .labelStyle(.titleOnly)
-                }
-            }
-        }
-        .task(id: artworkLoadIdentity) {
-            await loadArtwork()
-        }
-    }
-
-    private var artworkView: some View {
-        Group {
-            if let image {
-                Image(nsImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-            } else {
-                ArtworkPlaceholderView(
-                    size: artworkSize,
-                    cornerRadius: artworkSize / 2,
-                    clipShape: .circle,
-                    iconSize: 22,
-                    iconOpacity: 0.0,
-                    themeColor: Color.primary.opacity(0.04)
-                )
-            }
-        }
-        .motionAnimation(.microInteraction, value: image != nil)
-        .frame(width: artworkSize, height: artworkSize)
-        .clipShape(Circle())
-        .shadow(
-            color: .black.opacity(colorScheme == .dark ? 0.3 : 0.1),
-            radius: 4, y: 2
-        )
-    }
-
-    private var textBlock: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(artist.displayName)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(titleColor)
-                .lineLimit(1)
-            HStack(spacing: 8) {
-                Text("\(trackCount) 首歌曲")
-                if albumCount > 0 {
-                    Text("\(albumCount) 张专辑")
-                }
-            }
-            .font(.system(size: 12))
-            .foregroundStyle(subtitleColor)
-            .lineLimit(1)
-        }
-    }
-
-    private var trailingActions: some View {
-        Menu {
-            Button(action: onOpen) {
-                Label("打开艺人", systemImage: "person.crop.circle")
-            }
-            Button(action: onEdit) {
-                Label("编辑艺人", systemImage: "info.circle")
-            }
-            Divider()
-            Button(role: .destructive, action: onDelete) {
-                Label("删除艺人", systemImage: "trash")
-            }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(subtitleColor)
-                .frame(
-                    width: Constants.Layout.TrackRow.trailingMenuHitSize,
-                    height: Constants.Layout.TrackRow.trailingMenuHitSize
-                )
-                .contentShape(Rectangle())
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .frame(
-            width: Constants.Layout.TrackRow.trailingMenuHitSize,
-            height: Constants.Layout.TrackRow.trailingMenuHitSize
-        )
-        .opacity(isHovering ? 1 : 0.4)
-        .disabled(!enableSecondaryInteractions)
-        .allowsHitTesting(enableSecondaryInteractions)
-    }
-
-    private func formattedDuration(_ seconds: Double) -> String {
-        let total = Int(seconds)
-        let h = total / 3600
-        let m = (total % 3600) / 60
-        if h > 0 { return "\(h) 小时 \(m) 分" }
-        return "\(m) 分"
-    }
-
-    private var artworkLoadIdentity: String {
+extension AllArtistsView {
+    /// Changes when the stored cover does.
+    fileprivate func artworkIdentity(for artist: ArtistEntry) -> String {
         [
             artist.id.uuidString,
             String(artist.updatedAt.timeIntervalSince1970),
@@ -515,19 +372,21 @@ private struct ArtistListRow: View {
         ].joined(separator: ":")
     }
 
-    private func loadArtwork() async {
+    /// The stored cover, else one fetched online, else one drawn from the
+    /// artist's track covers.
+    fileprivate func loadArtwork(for artist: ArtistEntry) async -> NSImage? {
         let current = libraryVM.artistEntries.first(where: { $0.id == artist.id }) ?? artist
-        if await loadPersistedArtwork(from: current) {
-            return
+        if let image = await loadPersistedArtwork(from: current) {
+            return image
         }
 
         let didAutofill = await libraryVM.autofillArtistArtworkIfMissing(current)
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return nil }
         if didAutofill,
            let refreshed = libraryVM.artistEntries.first(where: { $0.id == artist.id }),
-           await loadPersistedArtwork(from: refreshed)
+           let image = await loadPersistedArtwork(from: refreshed)
         {
-            return
+            return image
         }
 
         let canonical = artist.canonicalName
@@ -535,14 +394,15 @@ private struct ArtistListRow: View {
             LibraryNormalization.containsArtist(canonical, in: $0)
         }
         let trackSources = tracks.map { $0.artistArtworkSource() }
-        image = await ArtistArtworkGenerator.shared.generateArtwork(
+        return await ArtistArtworkGenerator.shared.generateArtwork(
             artistName: artist.displayName,
             trackSources: trackSources
         )
     }
 
-    private func loadPersistedArtwork(from entry: ArtistEntry) async -> Bool {
-        let targetSize = CGSize(width: 132, height: 132)
+    private func loadPersistedArtwork(from entry: ArtistEntry) async -> NSImage? {
+        let side = ArtistListRow.artworkPixelSide
+        let targetSize = CGSize(width: side, height: side)
         if let data = entry.artworkData, !data.isEmpty {
             let checksum = ArtworkLoader.checksum(for: data)
             let key = ArtworkLoader.cacheKey(
@@ -550,25 +410,23 @@ private struct ArtistListRow: View {
                 checksum: checksum,
                 targetPixelSize: targetSize
             )
-            image = await ArtworkLoader.loadImage(
+            return await ArtworkLoader.loadImage(
                 artworkData: data,
                 cacheKey: key,
                 targetPixelSize: targetSize,
                 derivativeStore: cacheServices.artworkDerivativeStore
             )
-            return image != nil
         }
-        guard let artworkFileURL = entry.artworkFileURL else { return false }
+        guard let artworkFileURL = entry.artworkFileURL else { return nil }
         let key = ArtworkLoader.fileCacheKey(
             fileURL: artworkFileURL,
             targetPixelSize: targetSize
         )
-        image = await ArtworkLoader.loadImage(
+        return await ArtworkLoader.loadImage(
             fileURL: artworkFileURL,
             cacheKey: key,
             targetPixelSize: targetSize,
             derivativeStore: cacheServices.artworkDerivativeStore
         )
-        return image != nil
     }
 }

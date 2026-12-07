@@ -33,13 +33,31 @@ struct StoreLibraryContentPane: View {
 
     var body: some View {
         Group {
-            if let browse = session.browse, browse.selection == .allSongs {
-                StoreTrackListView(session: session, browse: browse, selection: browse.selection)
+            if let browse = session.browse, let collections = session.collections {
+                page(browse: browse, collections: collections)
             } else {
                 StoreLibraryOverviewPane(session: session)
             }
         }
         .storeLibraryEnvironment(session)
+    }
+
+    @ViewBuilder
+    private func page(browse: LibraryBrowseModel, collections: LibraryCollectionsModel) -> some View {
+        switch browse.selection {
+        case .allSongs, .playlist, .album, .artist:
+            StoreTrackListView(session: session, browse: browse, selection: browse.selection)
+        case .allAlbums:
+            StoreCollectionListView(session: session, browse: browse, collections: collections, kind: .albums)
+        case .allArtists:
+            StoreCollectionListView(session: session, browse: browse, collections: collections, kind: .artists)
+        case .allPlaylists:
+            StoreCollectionListView(session: session, browse: browse, collections: collections, kind: .playlists)
+        case .folders:
+            StoreFolderView(session: session, browse: browse)
+        case .home:
+            StoreLibraryOverviewPane(session: session)
+        }
     }
 }
 

@@ -153,7 +153,12 @@ struct AllPlaylistsView: View {
                     },
                     rowContent: { playlist, _, _ in
                         PlaylistListRow(
-                            playlist: playlist,
+                            name: playlist.name,
+                            description: playlist.userDescription,
+                            trackCount: playlist.trackCount,
+                            durationSeconds: playlist.totalDuration,
+                            artworkIdentity: artworkIdentity(for: playlist),
+                            loadArtwork: { await loadArtwork(for: playlist) },
                             titleColor: primary,
                             subtitleColor: secondary,
                             metaColor: tertiary,
@@ -165,7 +170,12 @@ struct AllPlaylistsView: View {
                     },
                     floatingContent: { playlist in
                         PlaylistListRow(
-                            playlist: playlist,
+                            name: playlist.name,
+                            description: playlist.userDescription,
+                            trackCount: playlist.trackCount,
+                            durationSeconds: playlist.totalDuration,
+                            artworkIdentity: artworkIdentity(for: playlist),
+                            loadArtwork: { await loadArtwork(for: playlist) },
                             titleColor: primary,
                             subtitleColor: secondary,
                             metaColor: tertiary,
@@ -288,155 +298,10 @@ struct AllPlaylistsView: View {
     }
 }
 
-private struct PlaylistListRow: View {
-    let playlist: Playlist
-    @Environment(LibraryViewModel.self) private var libraryVM
-    @Environment(LibraryCacheServices.self) private var cacheServices
-    var titleColor: Color = .primary
-    var subtitleColor: Color = .secondary
-    var metaColor: Color = Color.secondary.opacity(0.7)
-    var enableSecondaryInteractions = true
-    let onOpen: () -> Void
-    let onPlay: () -> Void
-    let onDelete: () -> Void
+// MARK: - Row artwork
 
-    @Environment(\.colorScheme) private var colorScheme
-    @State private var image: NSImage?
-    @State private var isHovering = false
-
-    private let artworkSize: CGFloat = 60
-    private let cornerRadius: CGFloat = 10
-
-    var body: some View {
-        HStack(spacing: 14) {
-            artworkView
-            textBlock
-            Spacer(minLength: 8)
-            trailingActions
-        }
-        .padding(.leading, 12)
-        .padding(
-            .trailing,
-            max(0, 12 - (Constants.Layout.TrackRow.trailingMenuHitSize - 13) / 2)
-        )
-        .padding(.vertical, 8)
-        .frame(minHeight: 76)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(isHovering
-                      ? Color.primary.opacity(colorScheme == .dark ? 0.06 : 0.04)
-                      : Color.clear)
-        )
-        .contentShape(Rectangle())
-        .onTapGesture {
-            guard enableSecondaryInteractions else { return }
-            onOpen()
-        }
-        .onHover { isHovering = enableSecondaryInteractions && $0 }
-        .contextMenuWithVisibleIcons {
-            if enableSecondaryInteractions {
-                Button(action: onOpen) {
-                    Label("打开播放列表", systemImage: "music.note.list")
-                }
-                Button(action: onPlay) {
-                    Label("播放该播放列表", systemImage: "play.fill")
-                }
-                Divider()
-                Button(role: .destructive, action: onDelete) {
-                    Label(NSLocalizedString("edit.playlist.delete", comment: ""), systemImage: "trash")
-                        .labelStyle(.titleOnly)
-                }
-            }
-        }
-        .task(id: artworkIdentity) {
-            await loadArtwork()
-        }
-    }
-
-    private var artworkView: some View {
-        Group {
-            if let image {
-                Image(nsImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-            } else {
-                ArtworkPlaceholderView(
-                    size: artworkSize,
-                    cornerRadius: cornerRadius,
-                    clipShape: .continuous,
-                    iconSize: 22,
-                    iconOpacity: 0.0,
-                    themeColor: Color.primary.opacity(0.04)
-                )
-            }
-        }
-        .motionAnimation(.microInteraction, value: image != nil)
-        .frame(width: artworkSize, height: artworkSize)
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        .shadow(
-            color: .black.opacity(colorScheme == .dark ? 0.3 : 0.1),
-            radius: 4, y: 2
-        )
-    }
-
-    private var textBlock: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(playlist.name)
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(titleColor)
-                .lineLimit(1)
-            if !playlist.userDescription.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                Text(playlist.userDescription)
-                    .font(.system(size: 12))
-                    .foregroundStyle(subtitleColor)
-                    .lineLimit(1)
-            }
-            HStack(spacing: 8) {
-                Text("\(playlist.trackCount) 首歌曲")
-                if playlist.totalDuration > 0 {
-                    Text(formattedDuration(playlist.totalDuration))
-                }
-            }
-            .font(.system(size: 11))
-            .foregroundStyle(metaColor)
-            .lineLimit(1)
-        }
-    }
-
-    private var trailingActions: some View {
-        Menu {
-            Button(action: onOpen) {
-                Label("打开播放列表", systemImage: "music.note.list")
-            }
-            Button(action: onPlay) {
-                Label("播放该播放列表", systemImage: "play.fill")
-            }
-            Divider()
-            Button(role: .destructive, action: onDelete) {
-                Label(NSLocalizedString("edit.playlist.delete", comment: ""), systemImage: "trash")
-            }
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(subtitleColor)
-                .frame(
-                    width: Constants.Layout.TrackRow.trailingMenuHitSize,
-                    height: Constants.Layout.TrackRow.trailingMenuHitSize
-                )
-                .contentShape(Rectangle())
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .frame(
-            width: Constants.Layout.TrackRow.trailingMenuHitSize,
-            height: Constants.Layout.TrackRow.trailingMenuHitSize
-        )
-        .opacity(isHovering ? 1 : 0.4)
-        .disabled(!enableSecondaryInteractions)
-        .allowsHitTesting(enableSecondaryInteractions)
-    }
-
-    private var artworkIdentity: String {
+extension AllPlaylistsView {
+    fileprivate func artworkIdentity(for playlist: Playlist) -> String {
         let selectionIdentity = "playlist-\(playlist.id.uuidString)"
         if let revision = libraryVM.playlistArtworkRevision(playlistID: playlist.id),
            !revision.isEmpty
@@ -449,7 +314,7 @@ private struct PlaylistListRow: View {
 
     /// Decodes the cover through the pipeline, off the main thread. Only a
     /// playlist with no persisted artwork yet goes through generation.
-    private func loadArtwork() async {
+    fileprivate func loadArtwork(for playlist: Playlist) async -> NSImage? {
         let selectionIdentity = "playlist-\(playlist.id.uuidString)"
         let resolver = libraryVM.detailHeaderArtworkResolver
         var resolved = resolver.resolvePersistedFile(playlistID: playlist.id, selectionIdentity: selectionIdentity)
@@ -460,12 +325,10 @@ private struct PlaylistListRow: View {
                 tracks: playlist.tracks
             ))
         }
-        if let image = await loadCoverImage(from: resolved) {
-            self.image = image
-        }
+        return await loadCoverImage(from: resolved, artworkIdentity: artworkIdentity(for: playlist))
     }
 
-    private func loadCoverImage(from resolved: ResolvedHeaderArtwork?) async -> NSImage? {
+    private func loadCoverImage(from resolved: ResolvedHeaderArtwork?, artworkIdentity: String) async -> NSImage? {
         guard let resolved else { return nil }
         if let image = resolved.image {
             return image
@@ -473,13 +336,5 @@ private struct PlaylistListRow: View {
         return await cacheServices.playlistArtworkPipeline.load(
             PlaylistArtworkPipeline.coverRequest(artworkIdentity: artworkIdentity, fileURL: resolved.fileURL)
         )
-    }
-
-    private func formattedDuration(_ seconds: Double) -> String {
-        let total = Int(seconds)
-        let h = total / 3600
-        let m = (total % 3600) / 60
-        if h > 0 { return "\(h) 小时 \(m) 分" }
-        return "\(m) 分"
     }
 }

@@ -24,7 +24,7 @@ struct SidebarView: View {
 
     @Environment(LibraryViewModel.self) private var libraryVM
     @Environment(LibraryBrowseModel.self) private var browse
-    @Environment(SidebarCollectionsModel.self) private var collections
+    @Environment(LibraryCollectionsModel.self) private var collections
     @Environment(\.storeLibrarySession) private var storeSession
     @Environment(LibraryThumbnails.self) private var thumbnails: LibraryThumbnails?
     @Environment(ImportEnrichmentService.self) private var importEnrichmentService
@@ -1192,9 +1192,9 @@ struct SidebarView: View {
     /// Playlists always run (the header shows their count); artists and
     /// albums only while their section is open.
     private func syncCollectionQueries(_ state: CollectionQueryState) {
-        collections.show(.playlists, orders: state.orders)
-        if state.artistsExpanded { collections.show(.artists, orders: state.orders) } else { collections.hide(.artists) }
-        if state.albumsExpanded { collections.show(.albums, orders: state.orders) } else { collections.hide(.albums) }
+        collections.show(.playlists, for: .sidebar, orders: state.orders)
+        if state.artistsExpanded { collections.show(.artists, for: .sidebar, orders: state.orders) } else { collections.hide(.artists, for: .sidebar) }
+        if state.albumsExpanded { collections.show(.albums, for: .sidebar, orders: state.orders) } else { collections.hide(.albums, for: .sidebar) }
     }
 
     private var playlistsExpandedStorageKey: String {

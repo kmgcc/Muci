@@ -87,6 +87,28 @@ extension LegacyMigrator {
         }
         check("entries.display", entryProblems)
 
+        // Every sidecar field v1 shows on the album and artist pages has a
+        // metadata row holding its value.
+        var entryMetadataProblems: [String] = []
+        for (table, relative, fields) in [("artist", "Artists", Self.artistMetadataFields), ("album", "Albums", Self.albumMetadataFields)] {
+            let stored = try db.read { db in
+                try Row.fetchAll(db, sql: "SELECT entity_id, field, value FROM metadata_value WHERE entity_type = ?", arguments: [table])
+                    .reduce(into: [String: [DatabaseValue]]()) { $0["\($1["entity_id"] as String)\u{1}\($1["field"] as String)", default: []].append($1["value"]) }
+            }
+            for name in dirIDs(relative) {
+                guard let meta = try? LJ.load(legacy.appendingPathComponent("\(relative)/\(name)/meta.json")) else { continue }
+                let id = meta["id"].string ?? name
+                let manual = Set(meta["manuallyEditedFields"].strings)
+                for field in fields where meta[field].exists || manual.contains(field) {
+                    let expected = meta[field].databaseValue?.databaseValue ?? .null
+                    if !(stored["\(id)\u{1}\(field)"] ?? []).contains(expected) {
+                        entryMetadataProblems.append("\(table) \(id): \(field)")
+                    }
+                }
+            }
+        }
+        check("entries.metadata", entryMetadataProblems)
+
         // D7: recomputing from the source rows shows what the migration wrote.
         var columnProblems: [String] = []
         try db.read { db in

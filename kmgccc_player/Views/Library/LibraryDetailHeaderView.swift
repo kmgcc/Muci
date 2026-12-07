@@ -2099,7 +2099,7 @@ private struct HeaderArtworkActionButton: View {
     }
 }
 
-private struct HeaderPlayButton: View {
+struct HeaderPlayButton: View {
     @Environment(\.libraryPresentedAccentColor) private var presentedAccentColor
 
     let canPlay: Bool

@@ -1,10 +1,11 @@
 //
-//  SidebarCollectionsModel.swift
+//  LibraryCollectionsModel.swift
 //  kmgccc_player
 //
-//  The sidebar's playlist, artist and album lists (design §8.1 F, G), in
-//  the order of their All pages. A list runs only while its section is
-//  open and restarts when its sort choice changes.
+//  The library's playlist, artist and album lists (design §8.1 F, G), in
+//  the order of their All pages. The sidebar and the All pages read the
+//  same lists: a list runs while either shows it and restarts when its
+//  sort choice changes.
 //
 
 import Foundation
@@ -13,8 +14,10 @@ import Observation
 
 @MainActor
 @Observable
-final class SidebarCollectionsModel {
+final class LibraryCollectionsModel {
     enum List: Hashable { case playlists, artists, albums }
+    /// Who shows a list; it stops when none does.
+    enum Viewer: Hashable { case sidebar, page }
 
     let playlists = LiveQueryModel<[PlaylistRow]>()
     let artists = LiveQueryModel<[ArtistRow]>()
@@ -23,6 +26,7 @@ final class SidebarCollectionsModel {
     @ObservationIgnored private weak var session: StoreLibrarySession?
     /// The order each running list was started with.
     @ObservationIgnored private var running: [List: AnyHashable] = [:]
+    @ObservationIgnored private var viewers: [List: Set<Viewer>] = [:]
 
     /// Renames and counts settle within a moment; a burst of writes costs one query.
     private static let debounce = Duration.milliseconds(300)
@@ -31,8 +35,24 @@ final class SidebarCollectionsModel {
         self.session = session
     }
 
-    /// Starts `list` in `orders`, or restarts it when its order changed.
-    func show(_ list: List, orders: CollectionOrders) {
+    /// `viewer` shows `list` in `orders`: starts it, or restarts it when
+    /// its order changed.
+    func show(_ list: List, for viewer: Viewer, orders: CollectionOrders) {
+        viewers[list, default: []].insert(viewer)
+        start(list, orders: orders)
+    }
+
+    func hide(_ list: List, for viewer: Viewer) {
+        viewers[list]?.remove(viewer)
+        guard viewers[list]?.isEmpty ?? true, running.removeValue(forKey: list) != nil else { return }
+        switch list {
+        case .playlists: playlists.stop()
+        case .artists: artists.stop()
+        case .albums: albums.stop()
+        }
+    }
+
+    private func start(_ list: List, orders: CollectionOrders) {
         guard let session else { return }
         switch list {
         case .playlists:
@@ -40,7 +60,10 @@ final class SidebarCollectionsModel {
             guard running[list] != AnyHashable(order) else { return }
             running[list] = order
             let dependency = ChangeDependency(stats: Self.usesStats(order.sort.rawValue), collections: [.playlists], orders: [.allPlaylists])
-            playlists.start(session: session, dependency: dependency, debounce: Self.debounce) { store in
+            // A playlist's cover is its own or a generated one.
+            playlists.start(session: session, debounce: Self.debounce, classify: { batch in
+                batch.resources.isEmpty ? dependency.invalidation(by: batch) : .all
+            }) { store in
                 try store.playlists(sortedBy: order.sort, ascending: order.ascending)
             }
         case .artists:
@@ -48,7 +71,10 @@ final class SidebarCollectionsModel {
             guard running[list] != AnyHashable(order) else { return }
             running[list] = order
             let dependency = ChangeDependency(stats: Self.usesStats(order.sort.rawValue), collections: [.artists], orders: [.allArtists])
-            artists.start(session: session, dependency: dependency, debounce: Self.debounce) { store in
+            // An artist without its own artwork is drawn from a track's.
+            artists.start(session: session, debounce: Self.debounce, classify: { batch in
+                batch.resources.isEmpty ? dependency.invalidation(by: batch) : .all
+            }) { store in
                 try store.artists(sortedBy: order.sort, ascending: order.ascending)
             }
         case .albums:
@@ -62,15 +88,6 @@ final class SidebarCollectionsModel {
             }) { store in
                 try store.albums(sortedBy: order.sort, ascending: order.ascending)
             }
-        }
-    }
-
-    func hide(_ list: List) {
-        guard running.removeValue(forKey: list) != nil else { return }
-        switch list {
-        case .playlists: playlists.stop()
-        case .artists: artists.stop()
-        case .albums: albums.stop()
         }
     }
 

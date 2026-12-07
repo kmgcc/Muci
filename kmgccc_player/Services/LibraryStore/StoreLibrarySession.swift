@@ -67,7 +67,7 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
     private(set) var playback: StorePlaybackStack?
     /// The page shown and the sort choices.
     private(set) var browse: LibraryBrowseModel?
-    private(set) var sidebar: SidebarCollectionsModel?
+    private(set) var collections: LibraryCollectionsModel?
     private(set) var thumbnails: LibraryThumbnails?
     private var isClosed = false
     private var tasks: [Task<Void, Never>] = []
@@ -124,7 +124,7 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
         track(playback.followChanges(of: opened.store, session: self))
         let browse = LibraryBrowseModel(storage: .session(self))
         self.browse = browse
-        sidebar = SidebarCollectionsModel(session: self)
+        collections = LibraryCollectionsModel(session: self)
         thumbnails = LibraryThumbnails(store: opened.store)
         await browse.loadOrders()
         if !sourceAccess.unavailable.isEmpty {
@@ -179,7 +179,7 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
             await playback.close()
         }
         browse = nil
-        sidebar = nil
+        collections = nil
         if let thumbnails {
             self.thumbnails = nil
             await thumbnails.flush()

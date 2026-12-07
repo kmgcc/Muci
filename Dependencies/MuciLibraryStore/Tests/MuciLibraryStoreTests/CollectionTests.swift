@@ -72,6 +72,17 @@ import Testing
         let row = try #require(try f.store.playlists(sortedBy: .name, ascending: true).value.first)
         #expect(row.trackCount == 1)
         #expect(row.artworkHash == albumCover)
+
+        // The page header shows the same cover, as its file, and the description.
+        try await f.store.pool.write { db in try db.execute(sql: "UPDATE playlist SET description = 'Notes'") }
+        let detail = try #require(try f.store.playlistDetail(playlist).value)
+        #expect(detail.name == "P")
+        #expect(detail.description == "Notes")
+        #expect(detail.trackCount == 1)
+        #expect(detail.durationMs == 1000)
+        #expect(detail.artwork?.hash == albumCover)
+        #expect(try f.store.playlists(sortedBy: .name, ascending: true).value.first?.description == "Notes")
+        #expect(try f.store.playlistDetail("missing").value == nil)
     }
 
     @Test func artworkChangesStampTheEntryUpdateTime() async throws {
@@ -144,5 +155,82 @@ import Testing
         #expect(try f.store.trackIDs(scope: .playlist(playlist), sort: .custom).value == [a, b, c])
         try await f.store.setCustomOrder(.playlist(playlist), itemIDs: [c, a])
         #expect(try f.store.trackIDs(scope: .playlist(playlist), sort: .custom).value == [c, a, b])
+    }
+
+    @Test func albumPageHeaderShowsItsFields() async throws {
+        let f = try Fixture()
+        let t1 = try await f.track("1", artist: "Zed", album: "Beta")
+        _ = try await f.track("2", artist: "Zed", album: "Beta")
+        let albumID: String = try #require(try f.column("SELECT album_id FROM track WHERE id = ?", [t1]))
+        let artistID: String = try #require(try f.column("SELECT id FROM artist WHERE display_name = 'Zed'"))
+        let cover = try f.store.storeArtwork(data: ResourceCommandTests.png(width: 4, height: 4, seed: 1), ext: "png")
+        try await f.store.setArtwork(.track(t1), hash: cover, source: .embedded(at: 1))
+        try await f.store.setAlbumMetadata([albumID], [
+            .description: .text(" Notes "), "albumType": .text("EP"), .genreTags: .textList(["Pop", " ", "Rock"]),
+            .releaseYear: .integer(2020),
+        ], source: .user(at: 2))
+
+        let detail = try #require(try f.store.albumDetail(albumID).value)
+        #expect(detail.title == "Beta")
+        #expect(detail.artist == "Zed")
+        #expect(detail.artistID == artistID)
+        #expect(detail.year == 2020)
+        #expect(detail.albumType == "EP")
+        #expect(detail.genres == ["Pop", "Rock"])
+        #expect(detail.description == " Notes ")
+        #expect(detail.trackCount == 2)
+        #expect(detail.durationMs == 2000)
+        // No album cover: the first track's, as the original file.
+        #expect(detail.artwork?.hash == cover)
+        #expect(detail.artwork?.url.lastPathComponent.hasPrefix(cover) == true)
+        #expect(try f.store.albumDetail("missing").value == nil)
+    }
+
+    @Test func albumTrackNumbersAreTheRecordedCatalogPositions() async throws {
+        let f = try Fixture()
+        let t1 = try await f.track("1", artist: "Zed", album: "Beta")
+        let t2 = try await f.track("2", artist: "Zed", album: "Beta")
+        let albumID: String = try #require(try f.column("SELECT album_id FROM track WHERE id = ?", [t1]))
+        #expect(try f.store.albumTrackNumbers(albumID).value.isEmpty)
+
+        try await f.store.pool.write { db in
+            try db.execute(sql: "INSERT INTO album_track_number (album_id, track_id, number) VALUES (?, ?, 4)", arguments: [albumID, t1])
+        }
+        // A song the catalog lookup did not match has no number.
+        #expect(try f.store.albumTrackNumbers(albumID).value == [t1: 4])
+        #expect(try f.store.albumTrackNumbers(albumID).value[t2] == nil)
+    }
+
+    @Test func artistWithoutCoverNamesTheTrackCoverItsPlaceholderUses() async throws {
+        let f = try Fixture()
+        let a = try await f.track("1", artist: "Amy", album: "X")
+        let b = try await f.track("2", artist: "Amy", album: "Y")
+        let artistID: String = try #require(try f.column("SELECT id FROM artist WHERE display_name = 'Amy'"))
+        let coverA = try f.store.storeArtwork(data: ResourceCommandTests.png(width: 4, height: 4, seed: 1), ext: "png")
+        let coverB = try f.store.storeArtwork(data: ResourceCommandTests.png(width: 4, height: 4, seed: 2), ext: "png")
+        try await f.store.setArtwork(.track(a), hash: coverA, source: .embedded(at: 1))
+        try await f.store.setArtwork(.track(b), hash: coverB, source: .embedded(at: 1))
+        try await f.store.setArtistMetadata([artistID], [
+            "region": .text("UK"), "foreignName": .text("エイミー"), .genreTags: .textList(["Folk"]),
+        ], source: .user(at: 2))
+
+        // v1 takes the first track by ID that has a cover.
+        let first = min(a, b) == a ? coverA : coverB
+        let detail = try #require(try f.store.artistDetail(artistID).value)
+        #expect(detail.artwork == nil)
+        #expect(detail.placeholderArtwork?.hash == first)
+        #expect(detail.trackCount == 2)
+        #expect(detail.albumCount == 2)
+        #expect(detail.region == "UK")
+        #expect(detail.foreignName == "エイミー")
+        #expect(detail.genres == ["Folk"])
+        #expect(try f.store.artists(sortedBy: .name, ascending: true).value.first?.placeholderArtwork?.hash == first)
+
+        let own = try f.store.storeArtwork(data: ResourceCommandTests.png(width: 4, height: 4, seed: 3), ext: "png")
+        try await f.store.setArtwork(.artist(artistID), hash: own, source: .user(at: 3))
+        let withCover = try #require(try f.store.artistDetail(artistID).value)
+        #expect(withCover.artwork?.hash == own)
+        #expect(withCover.placeholderArtwork == nil)
+        #expect(try f.store.artists(sortedBy: .name, ascending: true).value.first?.placeholderArtwork == nil)
     }
 }

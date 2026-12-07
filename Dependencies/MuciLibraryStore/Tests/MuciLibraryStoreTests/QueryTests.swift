@@ -33,4 +33,52 @@ import Testing
         #expect(try store.folderChildren(source: "S", prefix: "a/b").value.folders == ["c"])
         #expect(Set(try store.trackIDs(scope: .folder(source: "S", prefix: "a"), sort: .title).value) == ["T1", "T2", "T3", "T6"])
     }
+
+    /// The folders page (v1 `ReferencedFolderView`): every folder with the
+    /// songs below it, excluded folders marked, songs by path then title,
+    /// and songs added alone listed apart from folder sources.
+    @Test func foldersPageTreeAndSongs() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("folders-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try LibraryStore.create(at: root, name: "Folders")
+        let paths = ["a/b/y.mp3", "a/x.mp3", "a/b/c/z.mp3", "root.mp3", "a10/q.mp3", "a2/p.mp3"]
+        _ = try store.command { db, batch in
+            try db.execute(sql: "INSERT INTO source (id, kind, display_name, last_known_path, monitor_policy, status, updated_seq, created_at) VALUES ('S', 'directory', 'Music', '/M', 'on', 'offline', 1, 1)")
+            try db.execute(sql: "INSERT INTO source (id, kind, display_name, last_known_path, monitor_policy, status, updated_seq, created_at) VALUES ('F', 'file', 'one.mp3', '/x/one.mp3', 'on', 'available', 1, 2)")
+            try db.execute(sql: "INSERT INTO source_excluded_path (source_id, relative_path) VALUES ('S', 'skip/deep')")
+            try db.execute(sql: "INSERT INTO playlist (id, name, artwork_mode, updated_seq) VALUES ('P', 'Bound', 'none', 1)")
+            try db.execute(sql: "INSERT INTO playlist_source_binding (id, playlist_id, source_id, relative_path, monitor_policy) VALUES ('B', 'P', 'S', 'a', 'on')")
+            for (index, path) in paths.enumerated() + [(9, "one.mp3")] {
+                let id = "T\(index)"
+                let source = index == 9 ? "F" : "S"
+                try db.execute(sql: "INSERT INTO media_asset (id, kind, original_file_name, byte_size) VALUES (?, 'file', ?, 0)", arguments: [id, path])
+                try db.execute(sql: "INSERT INTO media_location (id, media_asset_id, kind, source_id, relative_path, last_known_path, is_primary, availability) VALUES (?, ?, 'referenced', ?, ?, ?, 1, 'available')",
+                               arguments: ["L\(index)", id, source, path, "/x/\(path)"])
+                try db.execute(sql: """
+                    INSERT INTO track (id, media_asset_id, title, artist_display, album_title, title_sort, duration_ms, availability, added_at, updated_seq, search_seq)
+                    VALUES (?, ?, ?, 'Ar', '', ?, 1, 'available', 0, 1, 1)
+                    """, arguments: [id, id, "t\(index)", store.collation.key(path)])
+            }
+        }
+        let sources = try store.sources().value
+        #expect(sources.map(\.id) == ["S", "F"])
+        #expect(sources[0].kind == .directory)
+        #expect(sources[0].status == "offline")
+        #expect(sources[0].excludedPaths == ["skip/deep"])
+        #expect(sources[0].bindings == [SourceBinding(id: "B", playlistID: "P", playlistName: "Bound", relativePath: "a")])
+
+        let tree = try store.folderTree(source: "S").value
+        #expect(tree.map(\.path) == ["a", "a/b", "a/b/c", "a2", "a10", "skip", "skip/deep"])
+        #expect(tree.map(\.trackCount) == [3, 2, 1, 1, 1, 0, 0])
+        #expect(tree.map(\.isExcluded) == [false, false, false, false, false, false, true])
+        #expect(tree.first { $0.path == "a/b/c" }?.depth == 2)
+
+        #expect(try store.folderTracks(.source("S", folder: "a/b")).value.map(\.path) == ["a/b/c/z.mp3", "a/b/y.mp3"])
+        #expect(try store.folderTracks(.source("S", folder: nil)).value.count == 6)
+        // "a" must not take "a10" or "a2".
+        #expect(try store.folderTracks(.source("S", folder: "a")).value.count == 3)
+        let standalone = try store.folderTracks(.standalone).value
+        #expect(standalone.map(\.id) == ["T9"])
+        #expect(standalone.first?.path == "/x/one.mp3")
+    }
 }

@@ -1,0 +1,155 @@
+import Foundation
+import GRDB
+
+// The folders page (design §8.1 J): the library's sources, each source's
+// folder tree with song counts, and the songs under a folder, in v1's
+// order. Tracks reach a source through any of their media's locations.
+
+/// A source as the folders page lists it.
+public struct SourceRow: Sendable, Equatable, Identifiable {
+    public enum Kind: String, Sendable { case directory, file }
+
+    public var id: String
+    public var kind: Kind
+    public var displayName: String
+    public var lastKnownPath: String
+    public var rootBookmark: Data?
+    /// v1 `ReferencedSourceStatus` raw value: available, stale, permissionDenied, offline.
+    public var status: String
+    public var excludedPaths: [String]
+    public var bindings: [SourceBinding]
+}
+
+/// A playlist that follows a source (or one folder of it).
+public struct SourceBinding: Sendable, Equatable, Identifiable {
+    public var id: String
+    public var playlistID: String
+    public var playlistName: String
+    /// Empty: the whole source.
+    public var relativePath: String
+}
+
+/// One folder of a source's tree.
+public struct FolderEntry: Sendable, Equatable, Identifiable {
+    /// Relative to the source root, "/" separated.
+    public var path: String
+    /// Songs anywhere below it.
+    public var trackCount: Int
+    /// The folder or one of its ancestors is excluded.
+    public var isExcluded: Bool
+
+    public var id: String { path }
+    public var depth: Int { path.split(separator: "/").count - 1 }
+}
+
+/// A song row of the folders page.
+public struct FolderTrackRow: Sendable, Equatable, Identifiable {
+    public var id: String
+    public var title: String
+    public var artist: String
+    public var available: Bool
+    /// In a source: its path relative to the root; added alone: the file's last known path.
+    public var path: String
+}
+
+/// Which songs the folders page lists.
+public enum FolderScope: Sendable, Hashable {
+    /// A source's songs, or only those under `folder`.
+    case source(String, folder: String?)
+    /// Songs added one by one, outside any folder source.
+    case standalone
+}
+
+extension LibraryStore {
+    public func sources() throws -> Snapshot<[SourceRow]> {
+        try snapshot { db in
+            let excluded = Dictionary(grouping: try Row.fetchAll(db, sql: "SELECT source_id, relative_path FROM source_excluded_path ORDER BY relative_path"),
+                                      by: { $0["source_id"] as String }).mapValues { $0.map { $0["relative_path"] as String } }
+            let bindings = Dictionary(grouping: try Row.fetchAll(db, sql: """
+                SELECT b.id, b.source_id, b.playlist_id, b.relative_path, p.name FROM playlist_source_binding b
+                JOIN playlist p ON p.id = b.playlist_id ORDER BY b.created_at, b.id
+                """), by: { $0["source_id"] as String }).mapValues { rows in
+                rows.map { SourceBinding(id: $0["id"], playlistID: $0["playlist_id"], playlistName: $0["name"], relativePath: $0["relative_path"]) }
+            }
+            return try Row.fetchAll(db, sql: """
+                SELECT id, kind, display_name, last_known_path, root_bookmark, status FROM source ORDER BY created_at, id
+                """).map { row in
+                let id: String = row["id"]
+                return SourceRow(id: id, kind: SourceRow.Kind(rawValue: row["kind"]) ?? .directory,
+                                 displayName: row["display_name"], lastKnownPath: row["last_known_path"] ?? "",
+                                 rootBookmark: row["root_bookmark"], status: row["status"],
+                                 excludedPaths: excluded[id] ?? [], bindings: bindings[id] ?? [])
+            }
+        }
+    }
+
+    /// Every folder that holds songs (at any depth) or is excluded, with
+    /// the songs below it, in Finder's order (v1).
+    public func folderTree(source: String) throws -> Snapshot<[FolderEntry]> {
+        try snapshot { db in
+            var tracksByFolder: [String: Set<String>] = [:]
+            func add(_ folder: Substring, track: String?) {
+                var end = folder.startIndex
+                while end < folder.endIndex {
+                    end = folder[folder.index(after: end)...].firstIndex(of: "/") ?? folder.endIndex
+                    let path = String(folder[..<end])
+                    if let track { tracksByFolder[path, default: []].insert(track) } else if tracksByFolder[path] == nil { tracksByFolder[path] = [] }
+                }
+            }
+            let rows = try Row.fetchCursor(db, sql: """
+                SELECT ml.relative_path, t.id FROM media_location ml JOIN track t ON t.media_asset_id = ml.media_asset_id
+                WHERE ml.source_id = ? AND ml.relative_path IS NOT NULL
+                """, arguments: [source])
+            while let row = try rows.next() {
+                let path: String = row["relative_path"]
+                guard let slash = path.lastIndex(of: "/") else { continue }
+                add(path[..<slash], track: row["id"])
+            }
+            let excluded = try String.fetchAll(db, sql: "SELECT relative_path FROM source_excluded_path WHERE source_id = ?", arguments: [source])
+            for path in excluded where !path.isEmpty { add(Substring(path), track: nil) }
+            return tracksByFolder.map { path, tracks in
+                FolderEntry(path: path, trackCount: tracks.count,
+                            isExcluded: excluded.contains { path == $0 || path.hasPrefix($0 + "/") })
+            }
+            .sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+        }
+    }
+
+    /// The songs of `scope`, by path then title (v1).
+    public func folderTracks(_ scope: FolderScope) throws -> Snapshot<[FolderTrackRow]> {
+        try snapshot { db in
+            let rows: [Row]
+            switch scope {
+            case .source(let source, let folder):
+                let prefix = folder.map { $0.isEmpty ? "" : $0 + "/" }
+                rows = try Row.fetchAll(db, sql: """
+                    SELECT t.id, t.title, t.artist_display, t.availability, min(ml.relative_path) AS path
+                    FROM media_location ml JOIN track t ON t.media_asset_id = ml.media_asset_id
+                    WHERE ml.source_id = ? AND ml.relative_path IS NOT NULL
+                      AND (? IS NULL OR substr(ml.relative_path, 1, length(?)) = ?)
+                    GROUP BY t.id
+                    """, arguments: [source, prefix, prefix, prefix])
+            case .standalone:
+                // Referenced songs none of whose locations is in a folder source.
+                rows = try Row.fetchAll(db, sql: """
+                    SELECT t.id, t.title, t.artist_display, t.availability,
+                           (SELECT last_known_path FROM media_location WHERE media_asset_id = t.media_asset_id
+                            ORDER BY is_primary DESC LIMIT 1) AS path
+                    FROM track t
+                    WHERE EXISTS (SELECT 1 FROM media_location WHERE media_asset_id = t.media_asset_id AND kind = 'referenced')
+                      AND NOT EXISTS (SELECT 1 FROM media_location ml JOIN source s ON s.id = ml.source_id
+                                      WHERE ml.media_asset_id = t.media_asset_id AND s.kind = 'directory')
+                    """)
+            }
+            return rows.map { row in
+                FolderTrackRow(id: row["id"], title: row["title"], artist: row["artist_display"],
+                               available: (row["availability"] as String) == "available", path: row["path"] ?? "")
+            }
+            .sorted {
+                let byPath = $0.path.localizedStandardCompare($1.path)
+                if byPath != .orderedSame { return byPath == .orderedAscending }
+                return $0.title.localizedStandardCompare($1.title) == .orderedAscending
+            }
+        }
+    }
+}

@@ -2,9 +2,10 @@
 //  StoreTrackListView.swift
 //  kmgccc_player
 //
-//  A v2 library's track list page (All Songs; album, artist and playlist
-//  pages add their headers on top). The rows are the library's shared
-//  row view in the shared AppKit table; only the visible ones are read.
+//  A v2 library's track list page: All Songs, and playlist, album and
+//  artist pages with their header on top. The rows are the
+//  library's shared row view in the shared AppKit table; only the visible
+//  ones are read.
 //
 
 import MotionKit
@@ -17,6 +18,7 @@ struct StoreTrackListView: View {
     let selection: BrowseSelection
 
     @State private var page: StoreTrackListPage?
+    @State private var header = LiveQueryModel<StoreDetailHeader?>()
     @State private var scrollFadeTopChromeInset: CGFloat = 0
 
     private struct PageKey: Hashable {
@@ -37,6 +39,11 @@ struct StoreTrackListView: View {
                 let page = StoreTrackListPage(session: session, selection: selection, playback: .session(session))
                 self.page = page
                 page?.show(order: browse.trackOrder)
+                if hasHeader {
+                    header.start(session: session, selection: selection)
+                } else {
+                    header.stop()
+                }
             }
             .onChange(of: browse.trackOrder) { _, order in
                 page?.show(order: order)
@@ -44,7 +51,15 @@ struct StoreTrackListView: View {
             .onDisappear {
                 page?.stop()
                 page = nil
+                header.stop()
             }
+    }
+
+    private var hasHeader: Bool {
+        switch selection {
+        case .playlist, .album, .artist: true
+        default: false
+        }
     }
 
     @ViewBuilder
@@ -55,24 +70,35 @@ struct StoreTrackListView: View {
                 page.summary.refresh()
             }
         } else if let page, let ids = page.ids {
-            if ids.isEmpty {
+            if ids.isEmpty, !hasHeader {
                 LibraryNoSongsView()
             } else {
                 trackList(page: page, ids: ids)
             }
         } else {
-            PlaylistDetailSkeletonView(showHeader: selection != .allSongs)
+            PlaylistDetailSkeletonView(showHeader: hasHeader)
         }
     }
 
     private func trackList(page: StoreTrackListPage, ids: [String]) -> some View {
         GeometryReader { proxy in
             ScrollView(.vertical) {
-                StoreTrackRows(page: page, ids: ids)
-                    .padding(.top, contentTopPadding + scrollFadeTopChromeInset)
-                    .padding(.bottom, listBottomPadding)
-                    .padding(.horizontal, Constants.Layout.listHorizontalPadding)
-                    .transaction { $0.animation = nil }
+                VStack(spacing: 0) {
+                    if let value = header.value ?? nil {
+                        StoreDetailHeaderView(
+                            header: value,
+                            canPlay: (page.summary.value?.count ?? 0) > 0,
+                            onPlay: { playAll(page) },
+                            onOpenArtist: { browse.push(.artist($0)) }
+                        )
+                        Spacer().frame(height: 12)
+                    }
+                    StoreTrackRows(page: page, ids: ids)
+                        .padding(.horizontal, Constants.Layout.listHorizontalPadding)
+                }
+                .padding(.top, contentTopPadding + scrollFadeTopChromeInset)
+                .padding(.bottom, listBottomPadding)
+                .transaction { $0.animation = nil }
             }
             .frame(width: proxy.size.width, height: proxy.size.height + scrollFadeTopChromeInset, alignment: .topLeading)
             .modifier(
@@ -85,6 +111,16 @@ struct StoreTrackListView: View {
             .offset(y: -scrollFadeTopChromeInset)
         }
         .id(PageKey(generation: session.generation, selection: selection))
+    }
+
+    private func playAll(_ page: StoreTrackListPage) {
+        Task {
+            do {
+                try await page.playAll()
+            } catch {
+                Log.error("[StoreTrackList] play all failed: \(error)", category: .audio)
+            }
+        }
     }
 
     private var contentTopPadding: CGFloat { 16 }
@@ -103,6 +139,8 @@ private struct StoreTrackRowsData: Equatable {
 /// What makes visible rows rebuild in place.
 private struct StoreTrackRowsPresentation: Equatable {
     let rowsRevision: Int
+    /// Album pages: the catalog numbers arrived or changed.
+    let trackNumbersSeq: Int64
     let currentTrackID: UUID?
     let colorScheme: ColorScheme
     let accentColor: Color
@@ -130,6 +168,7 @@ private struct StoreTrackRows: View {
         let palette = themeStore.appForegroundPalette
         let presentation = StoreTrackRowsPresentation(
             rowsRevision: page.list.rowsRevision,
+            trackNumbersSeq: page.trackNumbers?.seq ?? -1,
             currentTrackID: playerVM.currentTrack?.id,
             colorScheme: themeStore.colorScheme,
             accentColor: themeStore.accentColor,
@@ -147,7 +186,7 @@ private struct StoreTrackRows: View {
             rowID: { AnyHashable(ids[$0]) },
             rowHeight: { _ in rowHeight },
             rowContent: { index in
-                row(ids[index], presentation: presentation)
+                row(ids[index], at: index, presentation: presentation)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .frame(height: rowHeight, alignment: .leading)
             },
@@ -158,12 +197,14 @@ private struct StoreTrackRows: View {
     }
 
     @ViewBuilder
-    private func row(_ id: String, presentation: StoreTrackRowsPresentation) -> some View {
+    private func row(_ id: String, at index: Int, presentation: StoreTrackRowsPresentation) -> some View {
         Group {
             if let model = page.row(id) {
                 TrackRowView(
                     model: model,
                     isPlaying: presentation.currentTrackID == model.id,
+                    leadingIndexText: page.leadingIndexText(for: id, at: index),
+                    showsArtwork: page.showsArtwork,
                     onTap: { _ in play(from: id) },
                     rowPrimaryColor: presentation.primaryColor,
                     rowSecondaryColor: presentation.secondaryColor,

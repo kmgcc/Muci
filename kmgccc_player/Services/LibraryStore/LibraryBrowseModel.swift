@@ -260,7 +260,7 @@ extension LibraryBrowseStorage {
             },
             saveOrder: { [weak session] scope, sortKey, ascending in
                 guard let session else { throw StoreLibrarySessionError.closed }
-                try await session.write { try await $0.setCollectionOrder(scope, sortKey: sortKey, ascending: ascending) }
+                _ = try await session.write { try await $0.setCollectionOrder(scope, sortKey: sortKey, ascending: ascending) }
             })
     }
 }
