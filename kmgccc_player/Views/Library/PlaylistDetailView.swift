@@ -501,60 +501,19 @@ struct PlaylistDetailView: View {
     }
 
     private func errorView(message: String) -> some View {
-        VStack(spacing: 16) {
-            Spacer()
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 48))
-                .foregroundStyle(.secondary)
-            Text("加载失败")
-                .font(.title3)
-            Text(message)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            Button("重试") {
-                Task {
-                    await libraryVM.reloadLibrary()
-                }
+        LibraryLoadFailedView(message: message) {
+            Task {
+                await libraryVM.reloadLibrary()
             }
-            .buttonStyle(.borderedProminent)
-            .clipShape(Capsule())
-            Spacer()
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var emptyStateView: some View {
-        VStack(spacing: 16) {
-            Spacer()
-
-            Image(systemName: "music.note.list")
-                .font(.system(size: 48))
-                .foregroundStyle(.tertiary)
-
-            Text("library.no_songs")
-                .font(.title3)
-                .foregroundStyle(.secondary)
-
-            Text("library.import_desc")
-                .font(.subheadline)
-                .foregroundStyle(.tertiary)
-
-            Button {
-                Task {
-                    await libraryVM.importToCurrentContext(contentMode: uiState.contentMode)
-                }
-            } label: {
-                Label(
-                    "library.import_btn",
-                    systemImage: "plus.circle.fill")
+        LibraryNoSongsView {
+            Task {
+                await libraryVM.importToCurrentContext(contentMode: uiState.contentMode)
             }
-            .buttonStyle(.borderedProminent)
-            .controlSize(.large)
-
-            Spacer()
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private var noResultsView: some View {

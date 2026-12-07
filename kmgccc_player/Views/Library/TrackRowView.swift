@@ -21,6 +21,9 @@ struct TrackRowModel: Identifiable, Equatable {
     let artworkData: Data?
     let artworkFileURL: URL?
     let artworkIdentity: String
+    /// A v2 library's cover, read from its thumbnails; `artworkData` and
+    /// `artworkFileURL` are then nil.
+    let artworkHash: String?
     let isMissing: Bool
     /// Row identity can differ from the track identity for event timelines
     /// (for example, two history records for the same song). Artwork requests
@@ -38,6 +41,7 @@ struct TrackRowModel: Identifiable, Equatable {
         artworkData: Data?,
         artworkFileURL: URL?,
         artworkIdentity: String,
+        artworkHash: String? = nil,
         isMissing: Bool,
         artworkTrackID: UUID? = nil
     ) {
@@ -51,6 +55,7 @@ struct TrackRowModel: Identifiable, Equatable {
         self.artworkData = artworkData
         self.artworkFileURL = artworkFileURL
         self.artworkIdentity = artworkIdentity
+        self.artworkHash = artworkHash
         self.isMissing = isMissing
         self.artworkTrackID = artworkTrackID ?? id
     }
@@ -138,6 +143,7 @@ struct TrackRowView<MenuContent: View>: View {
 
     @Environment(\.colorScheme) private var environmentColorScheme
     @Environment(LibraryCacheServices.self) private var cacheServices
+    @Environment(LibraryThumbnails.self) private var libraryThumbnails: LibraryThumbnails?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.motionTokens) private var motionTokens
     @Environment(\.motionPolicy) private var configuredMotionPolicy
@@ -727,6 +733,11 @@ struct TrackRowView<MenuContent: View>: View {
         guard enableArtworkLoading else { return }
         if artworkImage != nil { return }
 
+        if let hash = model.artworkHash {
+            await loadLibraryThumbnail(hash)
+            return
+        }
+
         let hasData = model.artworkData != nil && !model.artworkData!.isEmpty
         let hasFileURL = model.artworkFileURL != nil
         guard hasData || hasFileURL else {
@@ -774,6 +785,26 @@ struct TrackRowView<MenuContent: View>: View {
             artworkImage = nil
             isArtworkReady = false
         }
+    }
+}
+
+private extension TrackRowView {
+    /// v2 rows: the library's thumbnail at the row's pixel size, kept in the
+    /// row cover cache under the row's key so a recycled row shows it at once.
+    @MainActor
+    func loadLibraryThumbnail(_ hash: String) async {
+        let scale = NSScreen.main?.backingScaleFactor ?? 2.0
+        let pixelSize = Int((Constants.Layout.artworkSmallSize * scale).rounded(.up))
+        guard let image = await libraryThumbnails?.image(for: hash, pixelSize: pixelSize) else {
+            guard !Task.isCancelled else { return }
+            artworkImage = nil
+            isArtworkReady = false
+            return
+        }
+        FastArtworkMemoryCache.shared.store(image, forKey: model.highArtworkCacheKey)
+        guard !Task.isCancelled else { return }
+        artworkImage = image
+        isArtworkReady = true
     }
 }
 

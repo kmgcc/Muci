@@ -26,7 +26,24 @@ struct StoreLibrarySidebarPane: View {
     }
 }
 
+/// Shows the page the browse model selects. Pages that have not moved
+/// to the v2 session yet show the library overview.
 struct StoreLibraryContentPane: View {
+    let session: StoreLibrarySession
+
+    var body: some View {
+        Group {
+            if let browse = session.browse, browse.selection == .allSongs {
+                StoreTrackListView(session: session, browse: browse, selection: browse.selection)
+            } else {
+                StoreLibraryOverviewPane(session: session)
+            }
+        }
+        .storeLibraryEnvironment(session)
+    }
+}
+
+private struct StoreLibraryOverviewPane: View {
     let session: StoreLibrarySession
     @State private var overview = LiveQueryModel<StoreLibraryOverview>()
 

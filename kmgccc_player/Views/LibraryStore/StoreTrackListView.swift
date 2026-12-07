@@ -1,0 +1,218 @@
+//
+//  StoreTrackListView.swift
+//  kmgccc_player
+//
+//  A v2 library's track list page (All Songs; album, artist and playlist
+//  pages add their headers on top). The rows are the library's shared
+//  row view in the shared AppKit table; only the visible ones are read.
+//
+
+import MotionKit
+import MuciLibraryStore
+import SwiftUI
+
+struct StoreTrackListView: View {
+    let session: StoreLibrarySession
+    let browse: LibraryBrowseModel
+    let selection: BrowseSelection
+
+    @State private var page: StoreTrackListPage?
+    @State private var scrollFadeTopChromeInset: CGFloat = 0
+
+    private struct PageKey: Hashable {
+        let generation: UInt64
+        let selection: BrowseSelection
+    }
+
+    var body: some View {
+        content
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .background(
+                PlaylistTopChromeInsetReader(topInset: $scrollFadeTopChromeInset)
+                    .allowsHitTesting(false)
+            )
+            .frame(minWidth: 320)
+            .task(id: PageKey(generation: session.generation, selection: selection)) {
+                page?.stop()
+                let page = StoreTrackListPage(session: session, selection: selection, playback: .session(session))
+                self.page = page
+                page?.show(order: browse.trackOrder)
+            }
+            .onChange(of: browse.trackOrder) { _, order in
+                page?.show(order: order)
+            }
+            .onDisappear {
+                page?.stop()
+                page = nil
+            }
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        if let page, let failure = page.failure {
+            LibraryLoadFailedView(message: failure) {
+                page.list.ids.refresh()
+                page.summary.refresh()
+            }
+        } else if let page, let ids = page.ids {
+            if ids.isEmpty {
+                LibraryNoSongsView()
+            } else {
+                trackList(page: page, ids: ids)
+            }
+        } else {
+            PlaylistDetailSkeletonView(showHeader: selection != .allSongs)
+        }
+    }
+
+    private func trackList(page: StoreTrackListPage, ids: [String]) -> some View {
+        GeometryReader { proxy in
+            ScrollView(.vertical) {
+                StoreTrackRows(page: page, ids: ids)
+                    .padding(.top, contentTopPadding + scrollFadeTopChromeInset)
+                    .padding(.bottom, listBottomPadding)
+                    .padding(.horizontal, Constants.Layout.listHorizontalPadding)
+                    .transaction { $0.animation = nil }
+            }
+            .frame(width: proxy.size.width, height: proxy.size.height + scrollFadeTopChromeInset, alignment: .topLeading)
+            .modifier(
+                ScrollEdgeFadeTrackingMask(
+                    topFadeHeight: fadeHeight,
+                    bottomFadeHeight: fadeHeight,
+                    topChromeInset: scrollFadeTopChromeInset
+                )
+            )
+            .offset(y: -scrollFadeTopChromeInset)
+        }
+        .id(PageKey(generation: session.generation, selection: selection))
+    }
+
+    private var contentTopPadding: CGFloat { 16 }
+    private var listBottomPadding: CGFloat { 16 }
+    private var fadeHeight: CGFloat { 32 }
+}
+
+/// What makes the table reload: another list or a new ID list.
+private struct StoreTrackRowsData: Equatable {
+    let selection: BrowseSelection
+    let order: TrackOrder?
+    let seq: Int64
+    let count: Int
+}
+
+/// What makes visible rows rebuild in place.
+private struct StoreTrackRowsPresentation: Equatable {
+    let rowsRevision: Int
+    let currentTrackID: UUID?
+    let colorScheme: ColorScheme
+    let accentColor: Color
+    let primaryColor: Color
+    let secondaryColor: Color
+    let tertiaryColor: Color
+    let artworkTintMode: AppSettings.ArtworkTintMode
+}
+
+private struct StoreTrackRows: View {
+    let page: StoreTrackListPage
+    let ids: [String]
+
+    @Environment(\.storeLibrarySession) private var session
+    @Environment(PlayerViewModel.self) private var playerVM
+    @Environment(AppSettings.self) private var settings
+    @EnvironmentObject private var themeStore: ThemeStore
+    @Environment(\.motionTokens) private var motionTokens
+    @Environment(\.motionPolicy) private var motionPolicy
+
+    private let rowHeight = Constants.Layout.TrackRow.height
+    private let bottomSpacerHeight: CGFloat = 160
+
+    var body: some View {
+        let palette = themeStore.appForegroundPalette
+        let presentation = StoreTrackRowsPresentation(
+            rowsRevision: page.list.rowsRevision,
+            currentTrackID: playerVM.currentTrack?.id,
+            colorScheme: themeStore.colorScheme,
+            accentColor: themeStore.accentColor,
+            primaryColor: palette.primaryColor,
+            secondaryColor: palette.secondaryColor,
+            tertiaryColor: palette.tertiaryColor,
+            artworkTintMode: settings.artworkTintMode
+        )
+        TrackRowsTable(
+            rowCount: ids.count,
+            dataRevision: StoreTrackRowsData(selection: page.selection, order: page.order,
+                                             seq: page.list.ids.seq, count: ids.count),
+            presentation: presentation,
+            holdsUpdates: false,
+            rowID: { AnyHashable(ids[$0]) },
+            rowHeight: { _ in rowHeight },
+            rowContent: { index in
+                row(ids[index], presentation: presentation)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: rowHeight, alignment: .leading)
+            },
+            onRowPrepared: { page.prepareRows(around: $0) }
+        )
+        .frame(maxWidth: .infinity)
+        .frame(height: CGFloat(ids.count) * rowHeight + bottomSpacerHeight, alignment: .top)
+    }
+
+    @ViewBuilder
+    private func row(_ id: String, presentation: StoreTrackRowsPresentation) -> some View {
+        Group {
+            if let model = page.row(id) {
+                TrackRowView(
+                    model: model,
+                    isPlaying: presentation.currentTrackID == model.id,
+                    onTap: { _ in play(from: id) },
+                    rowPrimaryColor: presentation.primaryColor,
+                    rowSecondaryColor: presentation.secondaryColor,
+                    rowTertiaryColor: presentation.tertiaryColor,
+                    artworkTintMode: presentation.artworkTintMode,
+                    rowColorScheme: presentation.colorScheme
+                ) {
+                    EmptyView()
+                }
+                .equatable()
+            } else {
+                Color.clear
+            }
+        }
+        // Each cell is its own hosting root.
+        .modifier(StoreHostedRowEnvironment(session: session, presentation: presentation,
+                                            motionTokens: motionTokens, motionPolicy: motionPolicy))
+    }
+
+    private func play(from id: String) {
+        Task {
+            do {
+                try await page.play(from: id)
+            } catch {
+                Log.error("[StoreTrackList] play failed: \(error)", category: .audio)
+            }
+        }
+    }
+}
+
+private struct StoreHostedRowEnvironment: ViewModifier {
+    let session: StoreLibrarySession?
+    let presentation: StoreTrackRowsPresentation
+    let motionTokens: MotionTokens
+    let motionPolicy: MotionPolicy
+
+    func body(content: Content) -> some View {
+        Group {
+            if let session {
+                content.storeLibraryEnvironment(session)
+            } else {
+                content
+            }
+        }
+        .environment(\.libraryPresentedAccentColor, presentation.accentColor)
+        .tint(presentation.accentColor)
+        .accentColor(presentation.accentColor)
+        .environment(\.colorScheme, presentation.colorScheme)
+        .environment(\.motionTokens, motionTokens)
+        .environment(\.motionPolicy, motionPolicy)
+    }
+}

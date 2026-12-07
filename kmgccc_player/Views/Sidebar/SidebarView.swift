@@ -1519,6 +1519,7 @@ private struct SidebarArtworkThumbnail: View {
 
     @State private var image: NSImage?
     @Environment(LibraryThumbnails.self) private var thumbnails: LibraryThumbnails?
+    @Environment(\.displayScale) private var displayScale
 
     private let side: CGFloat = 24
 
@@ -1537,7 +1538,7 @@ private struct SidebarArtworkThumbnail: View {
         .clipShape(style == .artist ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 5, style: .continuous)))
         .task(id: hash) {
             guard let hash else { image = nil; return }
-            let loaded = await thumbnails?.image(for: hash)
+            let loaded = await thumbnails?.image(for: hash, pixelSize: Int((side * displayScale).rounded(.up)))
             guard !Task.isCancelled else { return }
             image = loaded
         }

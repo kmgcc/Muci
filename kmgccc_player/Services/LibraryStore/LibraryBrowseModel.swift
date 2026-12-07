@@ -35,6 +35,22 @@ enum BrowseSelection: Hashable, Sendable {
         case .home, .folders, .allPlaylists, .allAlbums, .allArtists: nil
         }
     }
+
+    /// Names the page a queue came from, in v1's format ("playlist-<id>"),
+    /// which skins and the toolbar read.
+    var queueIdentity: String {
+        switch self {
+        case .home: "home"
+        case .allSongs: "allSongs"
+        case .folders: "folders"
+        case .allPlaylists: "allPlaylists"
+        case .allAlbums: "allAlbums"
+        case .allArtists: "allArtists"
+        case .playlist(let id): "playlist-\(id)"
+        case .artist(let id): "artist-\(id)"
+        case .album(let id): "album-\(id)"
+        }
+    }
 }
 
 /// Sort choices of the three collection lists (All pages and sidebar).

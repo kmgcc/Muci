@@ -15,33 +15,42 @@ import Observation
 @MainActor
 @Observable
 final class LibraryThumbnails {
+    private nonisolated struct Request: Hashable, Sendable {
+        let hash: String
+        /// Longest side in pixels; `nil` keeps the stored size.
+        let pixelSize: Int?
+    }
+
     @ObservationIgnored private let service: ThumbnailService
     /// One at a time: two requests never make the same thumbnail twice.
     @ObservationIgnored private let queue = DispatchQueue(label: "muci.library.thumbnails", qos: .userInitiated)
+    @ObservationIgnored private var waiting: [Request: [CheckedContinuation<NSImage?, Never>]] = [:]
+    @ObservationIgnored private var batchScheduled = false
 
     init(store: LibraryStore) {
         service = ThumbnailService(store: store)
     }
 
-    func image(for hash: String) async -> NSImage? {
-        await images(for: [hash])[hash]
-    }
-
-    /// One read for a screenful; missing ones are made from the originals.
-    func images(for hashes: [String]) async -> [String: NSImage] {
-        guard !hashes.isEmpty else { return [:] }
-        let service = self.service
-        let images = await withCheckedContinuation { continuation in
-            queue.async {
-                do {
-                    continuation.resume(returning: try service.thumbnails(for: hashes))
-                } catch {
-                    Log.error("[Thumbnails] read failed: \(error)", category: .library)
-                    continuation.resume(returning: [:])
-                }
+    /// One cover. Rows ask one by one as they appear; requests made in the
+    /// same main-actor turn are read together, scaled to `pixelSize` so a
+    /// small row keeps a small bitmap.
+    func image(for hash: String, pixelSize: Int? = nil) async -> NSImage? {
+        await withCheckedContinuation { continuation in
+            waiting[Request(hash: hash, pixelSize: pixelSize), default: []].append(continuation)
+            guard !batchScheduled else { return }
+            batchScheduled = true
+            Task { @MainActor [weak self] in
+                await Task.yield()
+                await self?.runBatch()
             }
         }
-        return images.mapValues { NSImage(cgImage: $0, size: .zero) }
+    }
+
+    /// A screenful at the stored size; also warms the service cache for
+    /// rows that ask next.
+    func images(for hashes: [String]) async -> [String: NSImage] {
+        let images = await read(Set(hashes.map { Request(hash: $0, pixelSize: nil) }))
+        return Dictionary(uniqueKeysWithValues: images.map { ($0.key.hash, $0.value) })
     }
 
     /// Writes thumbnails made since the last batch; the session calls it before closing.
@@ -53,5 +62,56 @@ final class LibraryThumbnails {
                 continuation.resume()
             }
         }
+    }
+
+    private func runBatch() async {
+        batchScheduled = false
+        let batch = waiting
+        waiting.removeAll()
+        guard !batch.isEmpty else { return }
+        let images = await read(Set(batch.keys))
+        for (request, continuations) in batch {
+            let image = images[request]
+            for continuation in continuations { continuation.resume(returning: image) }
+        }
+    }
+
+    private func read(_ requests: Set<Request>) async -> [Request: NSImage] {
+        guard !requests.isEmpty else { return [:] }
+        let service = self.service
+        let images = await withCheckedContinuation { (continuation: CheckedContinuation<[Request: CGImage], Never>) in
+            queue.async {
+                let stored: [String: CGImage]
+                do {
+                    stored = try service.thumbnails(for: Array(Set(requests.map(\.hash))))
+                } catch {
+                    Log.error("[Thumbnails] read failed: \(error)", category: .library)
+                    stored = [:]
+                }
+                var result: [Request: CGImage] = [:]
+                for request in requests {
+                    guard let image = stored[request.hash] else { continue }
+                    result[request] = request.pixelSize.flatMap { Self.scaled(image, to: $0) } ?? image
+                }
+                continuation.resume(returning: result)
+            }
+        }
+        return images.mapValues { NSImage(cgImage: $0, size: .zero) }
+    }
+
+    /// `nil` when the image is already no larger than `pixelSize`.
+    private nonisolated static func scaled(_ image: CGImage, to pixelSize: Int) -> CGImage? {
+        let longest = max(image.width, image.height)
+        guard pixelSize > 0, longest > pixelSize else { return nil }
+        let scale = Double(pixelSize) / Double(longest)
+        let width = max(1, Int((Double(image.width) * scale).rounded()))
+        let height = max(1, Int((Double(image.height) * scale).rounded()))
+        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+        else { return nil }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage()
     }
 }

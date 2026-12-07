@@ -83,7 +83,10 @@ final class LiveQueryModel<Value: Sendable> {
 @Observable
 final class TrackListPageModel {
     let ids = LiveQueryModel<[String]>()
-    private(set) var rows = RowCache<TrackRow>(capacity: 1_200)
+    /// Bumped whenever cached rows arrive or are dropped; views showing rows
+    /// observe this instead of the cache.
+    private(set) var rowsRevision = 0
+    @ObservationIgnored private var rows = RowCache<TrackRow>(capacity: 1_200)
 
     @ObservationIgnored private weak var session: StoreLibrarySession?
     @ObservationIgnored private var generation: UInt64 = 0
@@ -93,16 +96,21 @@ final class TrackListPageModel {
 
     init() {}
 
-    func start(session: StoreLibrarySession, scope: TrackScope, sort: TrackSort, ascending: Bool = true) {
+    func start(session: StoreLibrarySession, scope: TrackScope, order: TrackOrder) {
         self.session = session
         generation = session.generation
         rows.removeAll()
+        rowsRevision += 1
         wanted.removeAll()
-        ids.onRowsChanged = { [weak self] changed, seq in self?.rows.invalidate(changed, seq: seq) }
+        ids.onRowsChanged = { [weak self] changed, seq in
+            guard let self else { return }
+            self.rows.invalidate(changed, seq: seq)
+            self.rowsRevision += 1
+        }
         ids.start(session: session,
-                  dependency: ChangeDependency(membership: scope, orderedBy: sort, rows: true,
-                                               stats: sort == .playCount || sort == .preference)) { store in
-            try store.trackIDs(scope: scope, sort: sort, ascending: ascending)
+                  dependency: ChangeDependency(membership: scope, orderedBy: order.sort, rows: true,
+                                               stats: order.sort == .playCount || order.sort == .preference)) { store in
+            try store.trackIDs(scope: scope, sort: order.sort, ascending: order.ascending)
         }
     }
 
@@ -137,6 +145,7 @@ final class TrackListPageModel {
                 guard let snapshot = try? await session.read({ try $0.trackRowsSnapshot(chunk) }) else { return }
                 guard let self, session.isOpen, session.generation == generation, self.generation == generation else { return }
                 let result = self.rows.store(snapshot, requested: chunk)
+                if !result.stored.isEmpty { self.rowsRevision += 1 }
                 if !result.stale.isEmpty { self.ensureRows(result.stale) }
             }
         }
