@@ -11,12 +11,21 @@ func runMigrate(_ arguments: [String]) -> Never {
     // MIGRATE_GLOBAL: global store directory (default: <target>/../Global).
     // MIGRATE_OVERRIDES: v1 externalPlayback.matchOverrides.v1 exported as JSON.
     let environment = ProcessInfo.processInfo.environment
+    // Ctrl-C cancels at the next batch boundary; running again resumes.
+    let control = MigrationControl()
+    signal(SIGINT, SIG_IGN)
+    let interrupt = DispatchSource.makeSignalSource(signal: SIGINT, queue: .global())
+    interrupt.setEventHandler { print("cancelling at the next batch…"); control.cancel() }
+    interrupt.resume()
     let migrator = LegacyMigrator(legacyRoot: URL(fileURLWithPath: arguments[1]), targetRoot: URL(fileURLWithPath: arguments[2]),
                                   globalRoot: environment["MIGRATE_GLOBAL"].map { URL(fileURLWithPath: $0) },
-                                  externalOverrides: environment["MIGRATE_OVERRIDES"].map { URL(fileURLWithPath: $0) }, batchSize: batch)
+                                  externalOverrides: environment["MIGRATE_OVERRIDES"].map { URL(fileURLWithPath: $0) }, batchSize: batch,
+                                  control: control)
     do {
         let report = try migrator.run()
         print(String(format: "done in %.2f s, peak footprint %.1f MB", report.totalSeconds, report.peakFootprintMB))
+        if report.reprocessedTracks > 0 { print("re-processed \(report.reprocessedTracks) changed tracks") }
+        if let reason = report.restartedBecause { print("restarted: \(reason)") }
         for (stage, seconds) in report.stageSeconds.sorted(by: { $0.value > $1.value }) { print(String(format: "  %-18@ %.2f s", stage as NSString, seconds)) }
         print("counts:", report.counts.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: " "))
         print("files:", report.files)

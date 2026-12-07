@@ -77,6 +77,10 @@ public struct MigrationReport: Codable, Sendable {
     public var notMigrated: [String] = []
     /// 迁移引入的差异: any entry fails the migration (design §14.5).
     public var failures: [String] = []
+    /// Tracks rebuilt by old ID after the old library changed (§14.4).
+    public var reprocessedTracks = 0
+    /// Why an earlier attempt was discarded (structural change, > 20 %).
+    public var restartedBecause: String?
     public var checks: [String: String] = [:]
     /// table → "origin/selected_by" → rows.
     public var provenance: [String: [String: Int]] = [:]

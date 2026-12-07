@@ -110,6 +110,7 @@ extension LegacyMigrator {
     func migrateSegmentState() throws {
         let assets = Set(try store.pool.read { db in try String.fetchAll(db, sql: "SELECT id FROM media_asset WHERE kind = 'program'") })
         var ops = Ops()
+        ops.add("DELETE FROM track_segment_state", [])
         if let removals = load(url("Sources/logical-track-removals.json"), kind: "segmentRemovals") {
             for key in removals.strings {
                 // logicalKey = "<groupID>:<area or -1>:<trackNumber>"

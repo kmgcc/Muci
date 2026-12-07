@@ -25,7 +25,14 @@ public final class LegacyMigrator {
     /// Program assets (CUE / SACD) already written: later segments only add their track.
     var sharedAssets: Set<String> = []
 
-    public init(legacyRoot: URL, targetRoot: URL, globalRoot: URL? = nil, externalOverrides: URL? = nil, batchSize: Int = 200) {
+    /// Cancel at the next batch boundary; progress per batch and stage.
+    let control: MigrationControl?
+    let progress: (@Sendable (MigrationProgress) -> Void)?
+
+    public init(legacyRoot: URL, targetRoot: URL, globalRoot: URL? = nil, externalOverrides: URL? = nil, batchSize: Int = 200,
+                control: MigrationControl? = nil, progress: (@Sendable (MigrationProgress) -> Void)? = nil) {
+        self.control = control
+        self.progress = progress
         legacy = legacyRoot.standardizedFileURL
         target = targetRoot.standardizedFileURL
         self.globalRoot = (globalRoot ?? target.deletingLastPathComponent().appendingPathComponent("Global")).standardizedFileURL
@@ -50,10 +57,12 @@ public final class LegacyMigrator {
             throw MigrationError.incompatible("mode \(library["mode"].string ?? "nil")")
         }
         guard let libraryID = library["libraryID"].string else { throw MigrationError.incompatible("no libraryID") }
-        store = try LibraryStore.createMigrating(
-            at: target, id: libraryID, name: library["displayName"].string ?? "Library", mode: mode,
-            migratedFrom: "v1:\(libraryID)", createdAt: library["createdAt"].isoMs
-        )
+        let open = { [target] in
+            try LibraryStore.createMigrating(
+                at: target, id: libraryID, name: library["displayName"].string ?? "Library", mode: mode,
+                migratedFrom: "v1:\(libraryID)", createdAt: library["createdAt"].isoMs)
+        }
+        store = try open()
         global = try GlobalStore(rootURL: globalRoot)
 
         // Resume: counts and anomalies of committed work come back with it.
@@ -65,11 +74,16 @@ public final class LegacyMigrator {
             report.failures = []
             report.trackBatchFootprintMB = []
         }
+        // §14.4: the old library may have changed while the migration was paused.
+        if let reason = try prepareResume() {
+            try restartTarget(reason: reason, create: open)
+        }
         try stage("manifest", recordManifest)
         try stage("library", migrateLibraryAndSources)
         try stage("artists", migrateArtists)
         try stage("albums", migrateAlbums)
         try stage("tracks", migrateTracks)
+        try stage("reprocess", reprocessTracks)
         try stage("segments", migrateSegmentState)
         try stage("albumTrackNumbers", migrateAlbumTrackNumbers)
         try stage("albumMotion", migrateAlbumMotion)
@@ -107,12 +121,19 @@ public final class LegacyMigrator {
             try String.fetchOne(db, sql: "SELECT value FROM migration_state WHERE key = ?", arguments: ["stage.\(name)"])
         }
         if done == "done" { return }
+        try checkCancelled()
+        progress?(MigrationProgress(stage: name, done: 0))
         let start = Date()
         try body()
         let saved = savedReport()
         try store.pool.write { db in
             try db.execute(sql: "INSERT OR REPLACE INTO migration_state (key, value) VALUES (?, 'done')", arguments: ["stage.\(name)"])
             try db.execute(sql: "INSERT OR REPLACE INTO migration_state (key, value) VALUES ('report', ?)", arguments: [saved])
+            // The report as of the first full track pass: a later resume
+            // that re-processes tracks starts its report again from here.
+            if name == "tracks" {
+                try db.execute(sql: "INSERT OR REPLACE INTO migration_state (key, value) VALUES ('report.afterTracks', ?)", arguments: [saved])
+            }
         }
         report.stageSeconds[name] = Date().timeIntervalSince(start)
         let footprint = Footprint.megabytes(Footprint.current())
@@ -163,6 +184,7 @@ public final class LegacyMigrator {
     func recordManifest() throws {
         let entries = Self.statTree(legacy)
         try store.pool.write { db in
+            try db.execute(sql: "DELETE FROM migration_source_item")
             for entry in entries {
                 try db.execute(sql: "INSERT OR REPLACE INTO migration_source_item (relative_path, size, mtime_ns, file_id) VALUES (?, ?, ?, ?)",
                                arguments: [entry.path, entry.size, entry.mtimeNs, entry.fileID])
@@ -344,7 +366,11 @@ public final class LegacyMigrator {
                 disambiguation = id
                 report.anomaly("artist.duplicateCanonicalName", "\(canonical) → kept apart by id")
             }
-            ops.add("INSERT INTO artist (id, canonical_name, disambiguation, display_name, sort_name, updated_seq, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)",
+            ops.add("""
+                INSERT INTO artist (id, canonical_name, disambiguation, display_name, sort_name, updated_seq, created_at) VALUES (?, ?, ?, ?, ?, 1, ?)
+                ON CONFLICT(id) DO UPDATE SET canonical_name = excluded.canonical_name, disambiguation = excluded.disambiguation,
+                  display_name = excluded.display_name, sort_name = excluded.sort_name, created_at = excluded.created_at
+                """,
                     [id, canonical, disambiguation, meta["displayName"].string ?? canonical,
                      store.collation.key(meta["displayName"].string ?? canonical), meta["createdAt"].isoMs])
             let manual = Set(meta["manuallyEditedFields"].strings)
@@ -382,6 +408,10 @@ public final class LegacyMigrator {
             ops.add("""
                 INSERT INTO album (id, canonical_key, display_title, primary_artist_canonical_name, title_sort, artist_sort, year, loudness_unified, updated_seq, created_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
+                ON CONFLICT(id) DO UPDATE SET canonical_key = excluded.canonical_key, display_title = excluded.display_title,
+                  primary_artist_canonical_name = excluded.primary_artist_canonical_name, title_sort = excluded.title_sort,
+                  artist_sort = excluded.artist_sort, year = excluded.year, loudness_unified = excluded.loudness_unified,
+                  created_at = excluded.created_at
                 """, [id, key, meta["displayTitle"].string ?? "", meta["primaryArtistCanonicalName"].string ?? "",
                       store.collation.key(meta["displayTitle"].string ?? ""),
                       store.collation.key(artistNames[meta["primaryArtistCanonicalName"].string ?? ""] ?? meta["primaryArtistCanonicalName"].string ?? ""),
@@ -449,8 +479,16 @@ public final class LegacyMigrator {
         return result
     }
 
-    func migrateTracks() throws {
-        // Lookups from earlier stages (also valid on resume).
+    /// Lookups the track stage needs from earlier stages (valid on resume).
+    struct TrackContext {
+        var sourcePaths: [String: String]
+        var knownArtists: [String: String]
+        var albumsByKey: [String: String] = [:]
+        var albumsByTitle: [String: [(id: String, key: String, artist: String)]] = [:]
+        var enrichment: [String: TrackEnrichment]
+    }
+
+    func trackContext() throws -> TrackContext {
         let (sourcePaths, artistIDs, albums) = try store.pool.read { db in
             let sources = try Row.fetchAll(db, sql: "SELECT id, last_known_path FROM source")
                 .reduce(into: [String: String]()) { $0[$1["id"]] = $1["last_known_path"] ?? "" }
@@ -460,38 +498,50 @@ public final class LegacyMigrator {
                 .map { (id: $0["id"] as String, key: $0["canonical_key"] as String, artist: $0["primary_artist_canonical_name"] as String) }
             return (sources, artists, albums)
         }
-        var albumsByTitle: [String: [(id: String, key: String, artist: String)]] = [:]
-        var albumsByKey: [String: String] = [:]
+        var context = TrackContext(sourcePaths: sourcePaths, knownArtists: artistIDs, enrichment: loadTrackEnrichment())
         for album in albums {
-            albumsByKey[album.key] = album.id
+            context.albumsByKey[album.key] = album.id
             let title = String(album.key.split(separator: "•", maxSplits: 1).first ?? "")
-            albumsByTitle[LegacyText.comparisonKey(title), default: []].append(album)
-        }
-        var knownArtists = artistIDs
-        let enrichment = loadTrackEnrichment()
-        let cursor = try store.pool.read { db in
-            try String.fetchOne(db, sql: "SELECT value FROM migration_state WHERE key = 'tracks.cursor'")
+            context.albumsByTitle[LegacyText.comparisonKey(title), default: []].append(album)
         }
         usedPaths = try store.pool.read { db in
             Set(try Row.fetchAll(db, sql: "SELECT source_id, relative_path FROM media_location WHERE source_id IS NOT NULL AND relative_path IS NOT NULL")
                 .map { "\($0["source_id"] as String)/\($0["relative_path"] as String)" })
         }
         sharedAssets = Set(try store.pool.read { db in try String.fetchAll(db, sql: "SELECT id FROM media_asset WHERE kind = 'program'") })
-        let dirs = children("Tracks").filter { cursor == nil || $0.lastPathComponent > cursor! }
+        return context
+    }
+
+    /// Writes the given track folders in batches; `extra` rides with each
+    /// batch's transaction (cursor, report).
+    func writeTracks(_ dirs: [URL], context: inout TrackContext, extra: (ArraySlice<URL>) -> [(String, [DBValue])]) throws {
         for batch in stride(from: 0, to: dirs.count, by: batchSize).map({ dirs[$0..<min($0 + batchSize, dirs.count)] }) {
+            try checkCancelled()
             var ops = Ops()
             for dir in batch {
                 try autoreleasepool {
-                    try trackOps(&ops, dir: dir, sourcePaths: sourcePaths, knownArtists: &knownArtists,
-                             albumsByKey: albumsByKey, albumsByTitle: albumsByTitle, enrichment: enrichment)
+                    try trackOps(&ops, dir: dir, sourcePaths: context.sourcePaths, knownArtists: &context.knownArtists,
+                                 albumsByKey: context.albumsByKey, albumsByTitle: context.albumsByTitle, enrichment: context.enrichment)
                 }
             }
-            ops.add("INSERT OR REPLACE INTO migration_state (key, value) VALUES ('tracks.cursor', ?)", [batch.last!.lastPathComponent])
+            for (sql, arguments) in extra(batch) { ops.add(sql, arguments) }
             ops.add("INSERT OR REPLACE INTO migration_state (key, value) VALUES ('report', ?)", [savedReport()])
             try store.pool.write { db in try ops.apply(db) }
             let footprint = Footprint.megabytes(Footprint.current())
             report.trackBatchFootprintMB.append((footprint * 10).rounded() / 10)
             report.peakFootprintMB = max(report.peakFootprintMB, footprint)
+            progress?(MigrationProgress(stage: "tracks", done: batch.count))
+        }
+    }
+
+    func migrateTracks() throws {
+        var context = try trackContext()
+        let cursor = try store.pool.read { db in
+            try String.fetchOne(db, sql: "SELECT value FROM migration_state WHERE key = 'tracks.cursor'")
+        }
+        let dirs = children("Tracks").filter { cursor == nil || $0.lastPathComponent > cursor! }
+        try writeTracks(dirs, context: &context) { batch in
+            [("INSERT OR REPLACE INTO migration_state (key, value) VALUES ('tracks.cursor', ?)", [batch.last!.lastPathComponent])]
         }
     }
 
@@ -743,8 +793,9 @@ public final class LegacyMigrator {
             let catalog = info?.appleAlbumID.map { "apple:\($0)" }
             for identity in Set([info?.albumMotionIdentity, motion["albumIdentity"].string, named, catalog].compactMap { $0 }) {
                 // Committed with the batch, so a resumed track stage keeps earlier votes.
-                ops.add("INSERT INTO migration_state (key, value) VALUES (?, 1) ON CONFLICT(key) DO UPDATE SET value = value + 1",
-                        ["vote\u{1}\(identity)\u{1}\(albumID)"])
+                // One row per track, so a re-processed track replaces its own vote.
+                ops.add("INSERT OR REPLACE INTO migration_state (key, value) VALUES (?, 1)",
+                        ["vote\u{1}\(identity)\u{1}\(albumID)\u{1}\(id)"])
             }
         }
         trackMotion(&ops, id: id, motion: motion, info: info, albumID: albumID)
@@ -991,8 +1042,8 @@ public final class LegacyMigrator {
         var fallback: [String: LJ] = [:]
         for row in try store.pool.read({ db in try Row.fetchAll(db, sql: "SELECT key, value FROM migration_state WHERE key LIKE 'vote%' OR key LIKE 'fallback%'") }) {
             let parts = (row["key"] as String).split(separator: "\u{1}", omittingEmptySubsequences: false).map(String.init)
-            if parts[0] == "vote", parts.count == 3 {
-                votes[parts[1], default: [:]][parts[2]] = row["value"]
+            if parts[0] == "vote", parts.count == 4 {
+                votes[parts[1], default: [:]][parts[2], default: 0] += 1
             } else if parts[0] == "fallback", parts.count == 2, let text = row["value"] as String? {
                 fallback[parts[1]] = LJ(try? JSONSerialization.jsonObject(with: Data(text.utf8)))
             }
@@ -1060,6 +1111,8 @@ public final class LegacyMigrator {
             }
         }
         var ops = Ops()
+        // Rebuilt whole when the stage runs again (resume after a change).
+        ops.add("DELETE FROM playlist", [])
         var seenMemberships: Set<String> = []
         for file in children("Playlists") where file.pathExtension == "json" {
             guard let playlist = load(file, kind: "playlist"), let id = playlist["id"].string else { continue }
@@ -1153,7 +1206,7 @@ public final class LegacyMigrator {
                     return
                 }
                 // Payload kept byte for byte: every provider snapshot survives.
-                batch.add("INSERT INTO enrichment_record (query_key, entity_type, payload, fetched_at) VALUES (?, ?, ?, ?) ON CONFLICT(query_key) DO NOTHING",
+                batch.add("INSERT INTO enrichment_record (query_key, entity_type, payload, fetched_at) VALUES (?, ?, ?, ?) ON CONFLICT(query_key) DO UPDATE SET payload = excluded.payload, fetched_at = excluded.fetched_at",
                           [key, String(key.prefix { $0 != ":" }), String(decoding: data, as: UTF8.self), record["updatedAt"].isoMs])
                 count("enrichmentRecords")
             }
@@ -1207,11 +1260,14 @@ public final class LegacyMigrator {
         defer { try? FileManager.default.removeItem(at: copy) }
         let queue = try DatabaseQueue(path: copy.appendingPathComponent("PlaybackHistory.sqlite").path)
         let tracks = try store.pool.read { db in Set(try String.fetchAll(db, sql: "SELECT id FROM track")) }
+        // Rebuilt whole: rows without a v1 UUID could not be matched on a rerun.
+        try store.pool.write { db in try db.execute(sql: "DELETE FROM playback_event") }
         // Pages of 1,000 rows: memory does not depend on the history length.
         var lastPK: Int64 = -1
         var total = 0
         var gone = 0
         while true {
+            try checkCancelled()
             let rows = try queue.read { db in
                 try Row.fetchAll(db, sql: """
                     SELECT Z_PK, ZID, ZPLAYEDAT, ZPLAYEDSECONDS, ZDURATION, ZTITLE, ZARTIST, ZALBUM, ZTRACKID
@@ -1248,6 +1304,8 @@ public enum MigrationError: Error, Equatable {
     case incompatible(String)
     /// An older Muci has the library open (its writer lock is held).
     case legacyInUse
+    /// Stopped by `MigrationControl.cancel()`; run again to resume.
+    case cancelled
 }
 
 extension JSONEncoder {

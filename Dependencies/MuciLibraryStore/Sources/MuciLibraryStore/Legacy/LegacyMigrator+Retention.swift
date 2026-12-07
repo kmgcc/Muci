@@ -307,8 +307,8 @@ extension LegacyMigrator {
             // v1 gives up after 3 attempts.
             let due = renovation["trackIDs"].strings.filter { tracks.contains($0) && (last[$0] == nil || (last[$0] == "failed" && attempts[$0, default: 0] < 3)) }
             if !due.isEmpty, renovation["declined"].bool != true {
-                ops.add("INSERT OR IGNORE INTO background_job (id, kind, state, payload, created_at) VALUES (?, 'legacy.artworkRenovation', 'queued', ?, ?)",
-                        [UUID().uuidString, LJ(due).jsonText, Int64(Date().timeIntervalSince1970 * 1000)])
+                ops.add("INSERT OR REPLACE INTO background_job (id, kind, state, payload, created_at) VALUES (?, 'legacy.artworkRenovation', 'queued', ?, ?)",
+                        [derivedID("v1-job:artworkRenovation"), LJ(due).jsonText, Int64(Date().timeIntervalSince1970 * 1000)])
                 count("jobs.artworkRenovationDue", due.count)
             }
             dropped("log.artworkRenovationResults", last.count)

@@ -87,11 +87,11 @@ private func temporaryLibrary() throws -> URL {
         }
         #expect(summary.imported == 20_000)
         let values = samples.values
-        let early = values.first { $0.batch >= 20 }!.footprint
-        let late = values.max { $0.footprint < $1.footprint }!.footprint
-        let growth = Footprint.megabytes(late) - Footprint.megabytes(early)
+        let base = values.first { $0.batch >= 20 }!.footprint
+        let peak = values.max { $0.footprint < $1.footprint }!.footprint
+        let growth = Footprint.megabytes(peak) - Footprint.megabytes(base)
         print(String(format: "footprint after 2k: %.1f MB, max after: %.1f MB, growth %.1f MB",
-                     Footprint.megabytes(early), Footprint.megabytes(late), growth))
+                     Footprint.megabytes(base), Footprint.megabytes(peak), growth))
         #expect(growth < 40, "footprint grew \(growth) MB between 2k and 20k files")
 
         // Linear time (design §22). Per-batch cost steps up once after the
@@ -99,13 +99,16 @@ private func temporaryLibrary() throws -> URL {
         // flat from 5K to 40K files, unchanged with an 8x page cache), so
         // the reference window starts at 5K. A per-batch scan of all rows
         // would make 18K–20K about 3x slower than 5K–7K.
-        func span(_ range: Range<Int>) -> TimeInterval {
-            values[range.upperBound - 1].at.timeIntervalSince(values[range.lowerBound].at)
+        // Median batch time: other suites run in parallel, and a burst of
+        // their work inside one window must not read as a slower import.
+        func median(_ range: Range<Int>) -> TimeInterval {
+            let times = range.dropFirst().map { values[$0].at.timeIntervalSince(values[$0 - 1].at) }.sorted()
+            return times[times.count / 2]
         }
-        let earlySpan = span(50..<70)
-        let lateSpan = span((values.count - 20)..<values.count)
-        print(String(format: "20 batches at 5K %.2f s, at 18K %.2f s", earlySpan, lateSpan))
-        #expect(lateSpan < earlySpan * 2.0, "late batches \(lateSpan) s vs early \(earlySpan) s")
+        let early = median(50..<70)
+        let late = median((values.count - 20)..<values.count)
+        print(String(format: "median batch at 5K %.1f ms, at 18K %.1f ms", early * 1000, late * 1000))
+        #expect(late < early * 2.0, "late batches \(late) s vs early \(early) s")
     }
 
     @Test func byteBudgetLetsOversizedRequestRunAlone() async {
