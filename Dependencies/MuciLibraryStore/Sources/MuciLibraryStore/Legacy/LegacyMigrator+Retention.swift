@@ -163,14 +163,22 @@ extension LegacyMigrator {
     /// identity it was computed from; rows whose input no longer matches the
     /// migrated file are dropped (they would be recomputed anyway).
     func migrateAnalysis() throws {
+        // v1 keys both caches by track; v2 by asset and segment (design §6).
         var locations: [String: (Int64, Int64)] = [:]
+        var assets: [String: (asset: String, segment: String)] = [:]
         var motionPaths: [String: String] = [:]
         var motionSizes: [String: Int64] = [:]
         try store.pool.read { db in
-            for row in try Row.fetchAll(db, sql: "SELECT media_asset_id, size, mtime_ns FROM media_location WHERE is_primary = 1") {
-                let id: String = row["media_asset_id"]
+            for row in try Row.fetchAll(db, sql: """
+                SELECT t.id, t.media_asset_id, t.segment_start, t.segment_length, t.segment_timescale, l.size, l.mtime_ns
+                FROM track t JOIN media_location l ON l.media_asset_id = t.media_asset_id AND l.is_primary = 1
+                """) {
+                let id: String = row["id"]
                 let size: Int64 = row["size"], mtime: Int64 = row["mtime_ns"]
                 locations[id] = (size, mtime)
+                let start: Int64? = row["segment_start"]
+                let segment = start.map { "\($0)+\(row["segment_length"] as Int64)@\(row["segment_timescale"] as Int64)" } ?? ""
+                assets[id] = (row["media_asset_id"], segment)
             }
             let prefix = "motionPath\u{1}".count
             for row in try Row.fetchAll(db, sql: "SELECT key, value FROM migration_state WHERE key LIKE 'motionPath%'") {
@@ -196,8 +204,8 @@ extension LegacyMigrator {
                 ops.add("""
                     INSERT OR REPLACE INTO audio_analysis (media_asset_id, segment_key, kind, algorithm_version, input_size, input_mtime_ns,
                                                            input_digest, "values", analyzed_at)
-                    VALUES (?, '', 'loudness', ?, ?, ?, NULL, ?, ?)
-                    """, [id, json["cacheRecordVersion"].int ?? 1, size, mtime, data, analyzedAt])
+                    VALUES (?, ?, 'loudness', ?, ?, ?, NULL, ?, ?)
+                    """, [assets[id]!.asset, assets[id]!.segment, json["cacheRecordVersion"].int ?? 1, size, mtime, data, analyzedAt])
                 count("analysis.loudness")
             }
         }
@@ -222,8 +230,8 @@ extension LegacyMigrator {
             ops.add("""
                 INSERT OR REPLACE INTO motion_alignment (media_asset_id, segment_key, motion_hash, algorithm_version, input_size, input_mtime_ns,
                                                          input_digest, offset_ms, matched, confidence, analyzed_at)
-                VALUES (?, '', ?, 1, ?, ?, NULL, ?, 1, NULL, NULL)
-                """, [id, hash, location.0, location.1, json["offset"].double.map { Int64(($0 * 1000).rounded()) }])
+                VALUES (?, ?, ?, 1, ?, ?, NULL, ?, 1, NULL, NULL)
+                """, [assets[id]!.asset, assets[id]!.segment, hash, location.0, location.1, json["offset"].double.map { Int64(($0 * 1000).rounded()) }])
             count("analysis.alignment")
         }
         if let ledger = load(url("Enrichment/motion-alignment-v1.json"), kind: "alignmentLedger") {

@@ -9,6 +9,7 @@ let arguments = CommandLine.arguments
 switch arguments.count > 1 ? arguments[1] : "" {
 case "import": try await runImport(Array(arguments.dropFirst()))
 case "migrate": runMigrate(Array(arguments.dropFirst()))
+case "assess": runAssess(Array(arguments.dropFirst()))
 case "": print("usage: muci-library import|migrate|sortcheck|bench|thumbs|areas|backup|check|mkbackup|bump|restore-child|scale …"); exit(2)
 default: try runQuery(arguments)
 }

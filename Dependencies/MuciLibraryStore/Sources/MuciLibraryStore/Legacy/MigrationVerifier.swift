@@ -72,6 +72,7 @@ extension LegacyMigrator {
         var provenanceProblems: [String] = []
         var effectiveProblems: [String] = []
         var coverageProblems: [String] = []
+        var mediaProblems: [String] = []
         var statsCompared = 0
         for id in dirIDs("Tracks").sorted() where tracks.contains(id) {
             try autoreleasepool {
@@ -79,6 +80,7 @@ extension LegacyMigrator {
                 try verifyTrackProvenance(id: id, meta: meta, problems: &provenanceProblems)
                 try verifyEffectiveValues(id: id, meta: meta, problems: &effectiveProblems)
                 try verifyCoverage(id: id, meta: meta, problems: &coverageProblems)
+                try verifyMedia(id: id, meta: meta, problems: &mediaProblems)
                 statsCompared += try verifyStats(id: id, stats: meta["preferenceStats"], problems: &statsProblems)
             }
         }
@@ -86,6 +88,7 @@ extension LegacyMigrator {
         check("stats_fields", statsProblems)
         check("effective_values", effectiveProblems)
         check("sidecar_coverage", coverageProblems)
+        check("media", mediaProblems)
         check("history_fields", try verifyHistory(tracks: tracks))
         let pending = (try? fm.contentsOfDirectory(atPath: legacy.appendingPathComponent("Transactions/Pending").path))?.filter { !$0.hasPrefix(".") } ?? []
         check("legacy_transactions", pending.map { "pending v1 transaction \($0)" })
@@ -400,14 +403,16 @@ extension LegacyMigrator {
             "originalFilePath", "artworkFileName", "lyricsFileName", "lyricsType", "ttmlLyricsFileName", "ncmSourcePath",
             "ncmSourceIdentity", "ncmConversionAssociation", "playCount", "preferenceStats", "mediaLocator", "availability",
             "embeddedMetadataSnapshot", "userMetadataOverride", "enrichmentSuggestions", "importProvenance", "audioProperties",
+            // Managed mode: the file name under the track folder, the same as the locator's path.
+            "audioFileName",
         ]
-        // `audioFileName` is the managed-mode file name: managed libraries are outside the prototype.
         for key in meta.keys where !topLevel.contains(key) { problems.append("\(id): sidecar key \(key) not migrated") }
         let ref = meta["mediaLocator"]["referenced"]
         let locator: Set<String> = ["fileBookmarkData", "fingerprint", "lastKnownPath", "ncmSourceIdentity", "primaryAudioProperties",
                                     "primaryLocationID", "primarySourceID", "sourceMemberships", "alternateLocations", "primaryContentDigest",
                                     "videoSource", "primaryAvailabilityRaw"]
         for key in ref.keys where !locator.contains(key) { problems.append("\(id): locator key \(key) not migrated") }
+        for key in meta["mediaLocator"]["managed"].keys where key != "libraryRelativePath" { problems.append("\(id): managed locator key \(key) not migrated") }
         let alternate: Set<String> = ["id", "contentDigest", "fileBookmarkData", "fingerprint", "lastKnownPath", "sourceMemberships",
                                       "audioProperties", "ncmSourceIdentity", "videoSource", "availabilityRaw"]
         for location in ref["alternateLocations"].array {
@@ -415,7 +420,10 @@ extension LegacyMigrator {
         }
         try store.pool.read { db in
             if let membership = ref["sourceMemberships"].array.first(where: { $0["sourceID"].string == ref["primarySourceID"].string }) {
-                let row = try Row.fetchOne(db, sql: "SELECT source_id, relative_path FROM media_location WHERE media_asset_id = ? AND is_primary = 1", arguments: [id])
+                let row = try Row.fetchOne(db, sql: """
+                    SELECT source_id, relative_path FROM media_location
+                    WHERE media_asset_id = (SELECT media_asset_id FROM track WHERE id = ?) AND is_primary = 1
+                    """, arguments: [id])
                 if (row?["source_id"] as String?) != membership["sourceID"].string || (row?["relative_path"] as String?) != membership["relativePath"].string {
                     problems.append("\(id): source membership differs")
                 }
@@ -429,6 +437,54 @@ extension LegacyMigrator {
             let suggestions = meta["enrichmentSuggestions"].array.count
             if suggestions > 0, try Int.fetchOne(db, sql: "SELECT count(*) FROM metadata_value WHERE entity_type = 'track' AND entity_id = ? AND origin = 'inferred'", arguments: [id]) == 0 {
                 problems.append("\(id): enrichment suggestions lost")
+            }
+        }
+    }
+
+    /// design §14.5: managed audio per D5 (clone: size and file identity;
+    /// copy: full-file hash), segments and shared programs.
+    private func verifyMedia(id: String, meta: LJ, problems: inout [String]) throws {
+        let locator = meta["mediaLocator"]
+        let ref = locator["referenced"]
+        let selection = locator["kind"].string == "referenced" && ref["primaryAudioProperties"]["mediaSelection"].exists
+            ? ref["primaryAudioProperties"]["mediaSelection"] : meta["audioProperties"]["mediaSelection"]
+        let segment = selection.exists ? LegacySegment(selection) : nil
+        guard let row = try store.pool.read({ db in try Row.fetchOne(db, sql: """
+            SELECT t.media_asset_id, t.segment_index, t.segment_start, t.segment_length, t.segment_timescale, a.kind AS asset_kind,
+                   l.kind AS location_kind, l.managed_path, l.size, l.file_id, l.content_digest, l.availability
+            FROM track t JOIN media_asset a ON a.id = t.media_asset_id
+            LEFT JOIN media_location l ON l.media_asset_id = t.media_asset_id AND l.is_primary = 1
+            WHERE t.id = ?
+            """, arguments: [id]) }) else { problems.append("\(id): no track or asset"); return }
+        if let segment {
+            let actual = [row["segment_index"], row["segment_start"], row["segment_length"], row["segment_timescale"]] as [Int64?]
+            if row["media_asset_id"] != segment.groupID || row["asset_kind"] != "program"
+                || actual != [Int64(segment.trackNumber), segment.start, segment.length, segment.timeScale] {
+                problems.append("\(id): segment differs")
+            }
+        } else if (row["segment_index"] as Int64?) != nil || row["asset_kind"] != "file" || row["media_asset_id"] != id {
+            problems.append("\(id): whole-file track became a segment")
+        }
+        guard locator["kind"].string == "managed" else { return }
+        guard row["location_kind"] == "managed", let path: String = row["managed_path"] else { problems.append("\(id): managed location missing"); return }
+        let old = legacy.appendingPathComponent(locator["managed"]["libraryRelativePath"].string ?? "")
+        guard FileManager.default.fileExists(atPath: old.path) else {
+            // Already missing in v1: reported as an old-library anomaly, kept as missing.
+            if row["availability"] != "missing" { problems.append("\(id): v1 file missing but location not marked missing") }
+            return
+        }
+        let file = store.media.url(path)
+        guard let size = try? ManagedMediaArea.size(of: file), size == (try? ManagedMediaArea.size(of: old)), size == (row["size"] as Int64) else {
+            problems.append("\(id): managed file size differs"); return
+        }
+        if let digest: String = row["content_digest"] {
+            // Copied: the whole file must hash as recorded.
+            if HashFileArea.hashFile(file) != digest { problems.append("\(id): copied file hash differs") }
+        } else {
+            // Cloned: still the same file that was placed.
+            var info = stat()
+            if stat(file.path, &info) != 0 || Int64(bitPattern: UInt64(info.st_ino)) != (row["file_id"] as Int64?) {
+                problems.append("\(id): cloned file identity differs")
             }
         }
     }

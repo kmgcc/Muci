@@ -43,3 +43,18 @@ func runMigrate(_ arguments: [String]) -> Never {
         exit(1)
     }
 }
+
+// muci-library assess <v1 library> <target parent directory>
+func runAssess(_ arguments: [String]) -> Never {
+    guard arguments.count == 3 else {
+        print("usage: muci-library assess <v1 library> <target parent directory>")
+        exit(2)
+    }
+    let start = Date()
+    let result = MigrationAssessment.assess(legacyRoot: URL(fileURLWithPath: arguments[1]), targetParent: URL(fileURLWithPath: arguments[2]))
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
+    print(String(decoding: (try? encoder.encode(result)) ?? Data(), as: UTF8.self))
+    print(String(format: "canStart=%@ in %.0f ms", result.canStart ? "yes" : "no", Date().timeIntervalSince(start) * 1000))
+    exit(result.canStart ? 0 : 1)
+}

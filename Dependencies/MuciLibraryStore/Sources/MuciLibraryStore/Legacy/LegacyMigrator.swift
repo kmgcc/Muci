@@ -22,6 +22,8 @@ public final class LegacyMigrator {
     // Lookups shared between stages; rebuilt from the new DB on resume.
     var bindings: [(id: String, playlistID: String, sourceID: String, json: LJ)] = []
     private var usedPaths: Set<String> = []
+    /// Program assets (CUE / SACD) already written: later segments only add their track.
+    var sharedAssets: Set<String> = []
 
     public init(legacyRoot: URL, targetRoot: URL, globalRoot: URL? = nil, externalOverrides: URL? = nil, batchSize: Int = 200) {
         legacy = legacyRoot.standardizedFileURL
@@ -35,12 +37,18 @@ public final class LegacyMigrator {
 
     public func run() throws -> MigrationReport {
         let started = Date()
+        // §14.4: an old App must not write the library while it is read.
+        // Holding its lock writes nothing; it is dropped when run returns.
+        let legacyLock: LibraryLease?
+        do { legacyLock = try LibraryLease.holdLegacy(libraryRoot: legacy) } catch LibraryLeaseError.inUse {
+            throw MigrationError.legacyInUse
+        }
+        defer { legacyLock?.release() }
         let library = try LJ.load(legacy.appendingPathComponent("library.json"))
         guard library["schemaVersion"].int == 1 else { throw MigrationError.incompatible("library.json schema \(library["schemaVersion"].int ?? -1)") }
         guard let mode = library["mode"].string, mode == "referenced" || mode == "managed" else {
             throw MigrationError.incompatible("mode \(library["mode"].string ?? "nil")")
         }
-        guard mode == "referenced" else { throw MigrationError.incompatible("managed libraries are not in the prototype") }
         guard let libraryID = library["libraryID"].string else { throw MigrationError.incompatible("no libraryID") }
         store = try LibraryStore.createMigrating(
             at: target, id: libraryID, name: library["displayName"].string ?? "Library", mode: mode,
@@ -62,6 +70,7 @@ public final class LegacyMigrator {
         try stage("artists", migrateArtists)
         try stage("albums", migrateAlbums)
         try stage("tracks", migrateTracks)
+        try stage("segments", migrateSegmentState)
         try stage("albumTrackNumbers", migrateAlbumTrackNumbers)
         try stage("albumMotion", migrateAlbumMotion)
         try stage("playlists", migratePlaylists)
@@ -467,12 +476,13 @@ public final class LegacyMigrator {
             Set(try Row.fetchAll(db, sql: "SELECT source_id, relative_path FROM media_location WHERE source_id IS NOT NULL AND relative_path IS NOT NULL")
                 .map { "\($0["source_id"] as String)/\($0["relative_path"] as String)" })
         }
+        sharedAssets = Set(try store.pool.read { db in try String.fetchAll(db, sql: "SELECT id FROM media_asset WHERE kind = 'program'") })
         let dirs = children("Tracks").filter { cursor == nil || $0.lastPathComponent > cursor! }
         for batch in stride(from: 0, to: dirs.count, by: batchSize).map({ dirs[$0..<min($0 + batchSize, dirs.count)] }) {
             var ops = Ops()
             for dir in batch {
-                autoreleasepool {
-                    trackOps(&ops, dir: dir, sourcePaths: sourcePaths, knownArtists: &knownArtists,
+                try autoreleasepool {
+                    try trackOps(&ops, dir: dir, sourcePaths: sourcePaths, knownArtists: &knownArtists,
                              albumsByKey: albumsByKey, albumsByTitle: albumsByTitle, enrichment: enrichment)
                 }
             }
@@ -487,13 +497,14 @@ public final class LegacyMigrator {
 
     func trackOps(_ ops: inout Ops, dir: URL, sourcePaths: [String: String], knownArtists: inout [String: String],
                           albumsByKey: [String: String], albumsByTitle: [String: [(id: String, key: String, artist: String)]],
-                          enrichment: [String: TrackEnrichment]) {
+                          enrichment: [String: TrackEnrichment]) throws {
         guard let meta = load(dir.appendingPathComponent("meta.json"), kind: "track") else { return }
         let id = dir.lastPathComponent
         if meta["id"].string != id { report.anomaly("track.idMismatch", id) }
         let locator = meta["mediaLocator"]
-        guard locator["kind"].string == "referenced" else {
-            report.anomaly("track.unsupportedLocator", "\(id): \(locator["kind"].string ?? "nil")")
+        let kind = locator["kind"].string
+        guard kind == "referenced" || kind == "managed" else {
+            report.anomaly("track.unsupportedLocator", "\(id): \(kind ?? "nil")")
             return
         }
         let ref = locator["referenced"]
@@ -501,47 +512,76 @@ public final class LegacyMigrator {
         let identity = LegacyFileIdentity(fingerprint["identity"])
         let lastPath = ref["lastKnownPath"].string ?? meta["originalFilePath"].string
         let audio = meta["audioProperties"].exists ? meta["audioProperties"] : ref["primaryAudioProperties"]
+        // v1 `Track.mediaSelection`: the referenced locator's properties first.
+        let selectionJSON = kind == "referenced" && ref["primaryAudioProperties"]["mediaSelection"].exists
+            ? ref["primaryAudioProperties"]["mediaSelection"] : meta["audioProperties"]["mediaSelection"]
+        let segment = selectionJSON.exists ? LegacySegment(selectionJSON) : nil
+        if selectionJSON.exists && segment == nil { report.anomaly("track.badSegment", id) }
+        // One asset per physical file. A CUE / SACD program is shared by its
+        // segment tracks: v1's groupID already hashes the physical file and
+        // becomes the asset ID (design §6 shared media, audit E5).
+        let assetID = segment?.groupID ?? id
+        let firstUse = segment == nil || sharedAssets.insert(assetID).inserted
+        let fileName = kind == "managed"
+            ? URL(fileURLWithPath: locator["managed"]["libraryRelativePath"].string ?? "").lastPathComponent
+            : lastPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? ""
+        var availability = meta["availability"].string ?? "available"
 
-        // Media asset and locations. Asset ID = track ID (v1 has one asset per
-        // track; CUE/SACD segments are not in the prototype).
-        ops.add("""
-            INSERT INTO media_asset (id, kind, original_file_name, format, codec, bitrate, sample_rate, bit_depth, channels,
-                                     decoded_sample_rate, is_lossless, byte_size, content_digest)
-            VALUES (?, 'file', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """, [id, lastPath.map { URL(fileURLWithPath: $0).lastPathComponent } ?? "", audio["format"].string, audio["codec"].string,
-                  audio["bitrateKbps"].int, audio["sampleRateHz"].double, audio["bitDepth"].int, audio["channelCount"].int,
-                  audio["decodedSampleRateHz"].double, audio["isLossless"].bool, fingerprint["fileSize"].int ?? 0,
-                  ref["primaryContentDigest"].string])
-        var sourceID = ref["primarySourceID"].string
-        if let candidate = sourceID, sourcePaths[candidate] == nil {
-            report.anomaly("location.unknownSource", "\(id) → \(candidate)")
-            sourceID = nil
+        if firstUse, kind == "managed" {
+            availability = try managedMediaOps(&ops, id: id, assetID: assetID, locator: locator, segment: segment, audio: audio)
+        } else if firstUse {
+            ops.add("""
+                INSERT INTO media_asset (id, kind, original_file_name, format, codec, bitrate, sample_rate, bit_depth, channels,
+                                         decoded_sample_rate, is_lossless, byte_size, content_digest)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, [assetID, segment == nil ? "file" : "program", fileName, audio["format"].string, audio["codec"].string,
+                      audio["bitrateKbps"].int, audio["sampleRateHz"].double, audio["bitDepth"].int, audio["channelCount"].int,
+                      audio["decodedSampleRateHz"].double, audio["isLossless"].bool, fingerprint["fileSize"].int ?? 0,
+                      ref["primaryContentDigest"].string])
+            var sourceID = ref["primarySourceID"].string
+            if let candidate = sourceID, sourcePaths[candidate] == nil {
+                report.anomaly("location.unknownSource", "\(id) → \(candidate)")
+                sourceID = nil
+            }
+            var relative: String?
+            // v1 records the source membership (source + relative path) itself;
+            // the path under the source root is the fallback.
+            if let membership = ref["sourceMemberships"].array.first(where: { $0["sourceID"].string == sourceID }) {
+                relative = membership["relativePath"].string
+            } else if let sourceID, let root = sourcePaths[sourceID], let lastPath {
+                relative = Self.relative(lastPath, under: root)
+            }
+            if ref["sourceMemberships"].array.count > 1 { report.anomaly("location.multipleMemberships", id) }
+            if let sourceID, let path = relative, !usedPaths.insert("\(sourceID)/\(path)").inserted {
+                report.anomaly("location.duplicatePath", "\(id): \(path)")
+                relative = nil
+            }
+            ops.add("""
+                INSERT INTO media_location (id, media_asset_id, kind, source_id, relative_path, file_bookmark, last_known_path, is_primary,
+                                            availability, volume_uuid, file_id, size, mtime_ns, content_digest, video_source)
+                VALUES (?, ?, 'referenced', ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
+                """, [ref["primaryLocationID"].string ?? derivedID("v1-location:\(assetID)"), assetID, sourceID, relative,
+                      ref["fileBookmarkData"].base64, lastPath,
+                      ref["primaryAvailabilityRaw"].string ?? availability, identity.volumeUUID, identity.fileID, fingerprint["fileSize"].int ?? 0,
+                      Int64((fingerprint["modifiedAt"].double ?? 0) * 1_000_000_000), ref["primaryContentDigest"].string, ref["videoSource"].jsonText])
+            // The CUE sheet of a program lives beside the audio in the source.
+            if let segment, let descriptor = segment.descriptorPath, descriptor != lastPath {
+                if let sourceID, let root = sourcePaths[sourceID], let cueRelative = Self.relative(descriptor, under: root) {
+                    let cue = segment.descriptorFingerprint
+                    ops.add("""
+                        INSERT OR IGNORE INTO media_companion (media_asset_id, role, source_id, relative_path, volume_uuid, file_id, size, mtime_ns)
+                        VALUES (?, 'cue', ?, ?, ?, ?, ?, ?)
+                        """, [assetID, sourceID, cueRelative, cue.identity.volumeUUID, cue.identity.fileID, cue.size, cue.mtimeNs])
+                    count("companions.cue")
+                } else {
+                    report.anomaly("companion.outsideSource", "\(id): \(descriptor)")
+                }
+            }
         }
-        var relative: String?
-        // v1 records the source membership (source + relative path) itself;
-        // the path under the source root is the fallback.
-        if let membership = ref["sourceMemberships"].array.first(where: { $0["sourceID"].string == sourceID }) {
-            relative = membership["relativePath"].string
-        } else if let sourceID, let root = sourcePaths[sourceID], let lastPath {
-            if lastPath == root { relative = "" }
-            else if lastPath.hasPrefix(root + "/") { relative = String(lastPath.dropFirst(root.count + 1)) }
-        }
-        if ref["sourceMemberships"].array.count > 1 { report.anomaly("location.multipleMemberships", id) }
-        if let sourceID, let path = relative, !usedPaths.insert("\(sourceID)/\(path)").inserted {
-            report.anomaly("location.duplicatePath", "\(id): \(path)")
-            relative = nil
-        }
-        let availability = meta["availability"].string ?? "available"
-        ops.add("""
-            INSERT INTO media_location (id, media_asset_id, kind, source_id, relative_path, file_bookmark, last_known_path, is_primary,
-                                        availability, volume_uuid, file_id, size, mtime_ns, content_digest, video_source)
-            VALUES (?, ?, 'referenced', ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?)
-            """, [ref["primaryLocationID"].string ?? UUID().uuidString, id, sourceID, relative, ref["fileBookmarkData"].base64, lastPath,
-                  ref["primaryAvailabilityRaw"].string ?? availability, identity.volumeUUID, identity.fileID, fingerprint["fileSize"].int ?? 0,
-                  Int64((fingerprint["modifiedAt"].double ?? 0) * 1_000_000_000), ref["primaryContentDigest"].string, ref["videoSource"].jsonText])
-        // NCM originals, written after the track row and its own conversion record.
+        // Alternate locations and NCM origins belong to the asset: written
+        // once for a shared program.
         var ncmPending: [(identity: LJ, locationID: String, path: String?)] = []
-        for alternate in ref["alternateLocations"].array {
+        for alternate in firstUse ? ref["alternateLocations"].array : [] {
             if alternate["ncmSourceIdentity"].exists {
                 ncmPending.append((alternate["ncmSourceIdentity"], alternate["id"].string ?? id, nil))
             }
@@ -551,7 +591,7 @@ public final class LegacyMigrator {
                 INSERT INTO media_location (id, media_asset_id, kind, file_bookmark, last_known_path, is_primary, availability,
                                             volume_uuid, file_id, size, mtime_ns, content_digest, video_source)
                 VALUES (?, ?, 'referenced', ?, ?, 0, ?, ?, ?, ?, ?, ?, ?)
-                """, [alternate["id"].string ?? UUID().uuidString, id, alternate["fileBookmarkData"].base64, alternate["lastKnownPath"].string,
+                """, [alternate["id"].string ?? UUID().uuidString, assetID, alternate["fileBookmarkData"].base64, alternate["lastKnownPath"].string,
                       alternate["availabilityRaw"].string ?? "unknown",
                       altIdentity.volumeUUID, altIdentity.fileID, alternate["fingerprint"]["fileSize"].int ?? 0,
                       Int64((alternate["fingerprint"]["modifiedAt"].double ?? 0) * 1_000_000_000), alternate["contentDigest"].string,
@@ -559,7 +599,7 @@ public final class LegacyMigrator {
             count("locations.alternate")
         }
 
-        if ref["ncmSourceIdentity"].exists || meta["ncmSourceIdentity"].exists {
+        if firstUse, ref["ncmSourceIdentity"].exists || meta["ncmSourceIdentity"].exists {
             ncmPending.append((ref["ncmSourceIdentity"].exists ? ref["ncmSourceIdentity"] : meta["ncmSourceIdentity"],
                                ref["primaryLocationID"].string ?? id, meta["ncmSourcePath"].string))
         }
@@ -587,11 +627,12 @@ public final class LegacyMigrator {
         let rawLyricsName = meta["lyricsFileName"].string
         let motion = meta["motionArtwork"]
         ops.add("""
-            INSERT INTO track (id, media_asset_id, album_id, title, artist_display, album_title, album_artist_display, title_sort, artist_sort,
+            INSERT INTO track (id, media_asset_id, segment_index, segment_start, segment_length, segment_timescale, segment_area,
+                               album_id, title, artist_display, album_title, album_artist_display, title_sort, artist_sort,
                                album_sort, year, genre, release_date, duration_ms, availability, has_lyrics, has_artwork, has_motion,
                                added_at, imported_at, import_fingerprint, import_content_digest, lyrics_offset_ms, updated_seq, search_seq)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1)
-            """, [id, id, albumID, title, meta["artist"].string ?? "", meta["album"].string ?? "", meta["albumArtist"].string,
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1)
+            """, [id, assetID, segment?.trackNumber, segment?.start, segment?.length, segment?.timeScale, segment?.area.map(String.init), albumID, title, meta["artist"].string ?? "", meta["album"].string ?? "", meta["albumArtist"].string,
                   store.collation.key(title), store.collation.key(meta["artist"].string ?? ""), store.collation.key(meta["album"].string ?? ""),
                   releaseDate.flatMap { Int($0.prefix(4)) }, meta["genreTags"].strings.first, releaseDate,
                   Int64((meta["duration"].double ?? 0) * 1000), availability, ttmlName != nil || rawLyricsName != nil, hasArtwork,
@@ -647,10 +688,10 @@ public final class LegacyMigrator {
                 INSERT INTO conversion_record (id, source_path, source_identity, output_media_asset_id, track_id, state, payload)
                 VALUES (?, ?, ?, ?, ?, 'completed', ?) ON CONFLICT(id) DO NOTHING
                 """, [association["operationID"].string ?? UUID().uuidString, association["sourcePath"].string ?? meta["ncmSourcePath"].string,
-                      association["sourceIdentity"].jsonText, id, id, association.jsonText ?? "{}"])
+                      association["sourceIdentity"].jsonText, assetID, id, association.jsonText ?? "{}"])
         }
         for pending in ncmPending {
-            ncmIdentity(&ops, pending.identity, asset: id, track: id, locationID: pending.locationID, sourcePath: pending.path)
+            ncmIdentity(&ops, pending.identity, asset: assetID, track: id, locationID: pending.locationID, sourcePath: pending.path)
         }
 
         trackMetadata(&ops, id: id, meta: meta)
@@ -709,7 +750,10 @@ public final class LegacyMigrator {
         trackMotion(&ops, id: id, motion: motion, info: info, albumID: albumID)
 
         // Files in the track folder that no field points to.
-        let known = Set([artworkName, ttmlName, rawLyricsName, "meta.json"].compactMap { $0 })
+        // Managed mode: the audio file and its WavPack correction moved to Media/.
+        let managedName = (locator["managed"]["libraryRelativePath"].string as NSString?)?.lastPathComponent
+        let correction = managedName.map { (($0 as NSString).deletingPathExtension) + ".wvc" }
+        let known = Set([artworkName, ttmlName, rawLyricsName, "meta.json", managedName, correction].compactMap { $0 })
         for file in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? [] where !known.contains(file) && !file.hasPrefix("motion-") && !file.hasPrefix(".") {
             report.anomaly("track.unreferencedFile", "\(id)/\(file) (not migrated)")
             unmigratedUserFile("Tracks/\(id)/\(file)")
@@ -1200,8 +1244,10 @@ public final class LegacyMigrator {
     }
 }
 
-public enum MigrationError: Error {
+public enum MigrationError: Error, Equatable {
     case incompatible(String)
+    /// An older Muci has the library open (its writer lock is held).
+    case legacyInUse
 }
 
 extension JSONEncoder {

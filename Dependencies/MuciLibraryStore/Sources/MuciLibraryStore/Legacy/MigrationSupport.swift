@@ -56,6 +56,8 @@ public struct MigrationReport: Codable, Sendable {
     public struct FileStats: Codable, Sendable {
         public var artworkCloned = 0, artworkCopied = 0, artworkDeduped = 0
         public var motionCloned = 0, motionCopied = 0, motionDeduped = 0
+        public var mediaCloned = 0, mediaCopied = 0, mediaAlreadyPlaced = 0
+        public var mediaCopiedBytes: Int64 = 0
         public var missing = 0
     }
 

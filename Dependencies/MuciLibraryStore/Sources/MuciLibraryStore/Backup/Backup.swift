@@ -24,9 +24,9 @@ public enum BackupError: Error, Equatable {
 /// database.
 extension LibraryStore {
     static func fullFsync(_ url: URL) throws {
-        let fd = open(url.path, O_RDONLY)
+        let fd = Darwin.open(url.path, O_RDONLY)
         guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        defer { close(fd) }
+        defer { Darwin.close(fd) }
         if fcntl(fd, F_FULLFSYNC) != 0 { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
     }
 

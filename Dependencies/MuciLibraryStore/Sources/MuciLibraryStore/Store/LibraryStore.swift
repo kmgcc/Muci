@@ -7,6 +7,8 @@ public final class LibraryStore: Sendable {
     public let rootURL: URL
     package let pool: DatabasePool
     let schemaSteps: [SchemaStep]
+    /// Writer lease, held from open to close (design §16.2 step 2).
+    let lease: LibraryLease?
     /// What opening found, before the upgrade it may have run.
     public let schemaState: SchemaState
     let artwork: HashFileArea
@@ -15,9 +17,11 @@ public final class LibraryStore: Sendable {
     /// background job regenerates the keys (phase 3), never a mixed order.
     let collation: CollationKeyMaker
 
+    /// Creates a library and holds its writer lease (design §16.4).
     public static func create(at rootURL: URL, name: String) throws -> LibraryStore {
         try FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
-        let store = try LibraryStore(rootURL: rootURL)
+        let lease = try LibraryLease.acquire(libraryRoot: rootURL)
+        let store = try LibraryStore(rootURL: rootURL, schemaSteps: Schema.steps, lease: lease)
         try store.pool.write { db in
             if try Int.fetchOne(db, sql: "SELECT count(*) FROM library") == 0 {
                 try db.execute(
@@ -33,7 +37,8 @@ public final class LibraryStore: Sendable {
     static func createMigrating(at rootURL: URL, id: String, name: String, mode: String,
                                 migratedFrom: String, createdAt: Int64?) throws -> LibraryStore {
         try FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
-        let store = try LibraryStore(rootURL: rootURL)
+        let lease = try LibraryLease.acquire(libraryRoot: rootURL)
+        let store = try LibraryStore(rootURL: rootURL, schemaSteps: Schema.steps, lease: lease)
         try store.pool.write { db in
             if try Int.fetchOne(db, sql: "SELECT count(*) FROM library") == 0 {
                 try db.execute(
@@ -52,14 +57,17 @@ public final class LibraryStore: Sendable {
         HashFileArea(root: rootURL.appendingPathComponent("Motion"), staging: rootURL.appendingPathComponent("Staging"))
     }
 
-    public convenience init(rootURL: URL) throws {
-        try self.init(rootURL: rootURL, schemaSteps: Schema.steps)
+    /// Opens without the writer lease: tools, tests and the migrator's
+    /// internal steps. The App opens with `open(at:)`.
+    package convenience init(rootURL: URL) throws {
+        try self.init(rootURL: rootURL, schemaSteps: Schema.steps, lease: nil)
     }
 
     /// `schemaSteps` lets tests add a future step to exercise upgrades.
-    package init(rootURL: URL, schemaSteps: [SchemaStep]) throws {
+    package init(rootURL: URL, schemaSteps: [SchemaStep], lease: LibraryLease? = nil) throws {
         self.rootURL = rootURL
         self.schemaSteps = schemaSteps
+        self.lease = lease
         var config = Configuration()
         config.foreignKeysEnabled = true
         config.maximumReaderCount = 4
