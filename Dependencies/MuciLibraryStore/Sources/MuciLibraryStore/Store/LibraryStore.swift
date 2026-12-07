@@ -16,6 +16,8 @@ public final class LibraryStore: Sendable {
     /// locale is stored with the library; a changed system locale means a
     /// background job regenerates the keys (phase 3), never a mixed order.
     let collation: CollationKeyMaker
+    /// Change batches of this library, in `seq` order (design §8.2).
+    public let changes: ChangeHub
 
     /// Creates a library and holds its writer lease (design §16.4).
     public static func create(at rootURL: URL, name: String) throws -> LibraryStore {
@@ -89,6 +91,7 @@ public final class LibraryStore: Sendable {
             return current
         }
         collation = CollationKeyMaker(locale: locale)
+        changes = ChangeHub(after: try pool.read { db in try Int64.fetchOne(db, sql: "SELECT change_seq FROM library") ?? 0 })
         artwork = HashFileArea(root: rootURL.appendingPathComponent("Artwork"),
                                staging: rootURL.appendingPathComponent("Staging"))
     }

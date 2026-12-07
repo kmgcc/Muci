@@ -107,8 +107,8 @@ struct LegacyGroupingTrack {
 /// it recomputed this on every launch, so the migration runs it once and
 /// keeps the result. Not used for new imports.
 enum LegacyGrouping {
-    static let unknownArtist = "未知歌手"
-    static let unknownAlbum = "未知专辑"
+    static let unknownArtist = LibraryText.unknownArtist
+    static let unknownAlbum = LibraryText.unknownAlbum
 
     struct Group {
         var key: String
@@ -118,99 +118,24 @@ enum LegacyGrouping {
         var artistDisplayName: String
     }
 
-    enum Disambiguation {
-        case none
-        case albumArtist(String)
-        case artistCluster(String)
-        case musicBrainzRelease(String)
-        case releaseYear(Int)
-        case folder(String)
-    }
+    typealias Disambiguation = LibraryText.Disambiguation
 
-    // MARK: Text (v1 LibraryTextNormalization)
-
-    static func collapsedWhitespace(_ value: String?) -> String {
-        (value ?? "")
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
-    }
-
-    static func comparisonKey(_ value: String) -> String { LegacyText.comparisonKey(value) }
-
-    static func normalize(_ value: String?, fallback: String) -> String {
-        let collapsed = collapsedWhitespace(value)
-        return comparisonKey(collapsed.isEmpty ? fallback : collapsed)
-    }
-
-    static func normalizeArtist(_ value: String?) -> String { normalize(value, fallback: unknownArtist) }
-
-    static func displayArtist(_ value: String?) -> String {
-        let collapsed = collapsedWhitespace(value)
-        return collapsed.isEmpty ? unknownArtist : collapsed
-    }
-
-    private static let unknownAlbumAliases: Set<String> = [
-        "", "unknown album", "untitled album", "无专辑", "未知专辑", "未知唱片集", "未标注专辑",
-    ]
-
-    static func canonicalAlbumTitle(_ value: String?) -> String {
-        let collapsed = collapsedWhitespace(value)
-        guard !collapsed.isEmpty else { return unknownAlbum }
-        return unknownAlbumAliases.contains(comparisonKey(collapsed)) ? unknownAlbum : collapsed
-    }
-
-    static func normalizedAlbumKey(_ album: String?) -> String { comparisonKey(canonicalAlbumTitle(album)) }
-
-    // MARK: Keys
-
+    // Text and key rules are the kept runtime rules (LibraryText).
+    static func collapsedWhitespace(_ value: String?) -> String { LibraryText.collapsedWhitespace(value) }
+    static func comparisonKey(_ value: String) -> String { LibraryText.comparisonKey(value) }
+    static func normalize(_ value: String?, fallback: String) -> String { LibraryText.normalize(value, fallback: fallback) }
+    static func normalizeArtist(_ value: String?) -> String { LibraryText.normalizeArtist(value) }
+    static func displayArtist(_ value: String?) -> String { LibraryText.displayArtist(value) }
+    static func canonicalAlbumTitle(_ value: String?) -> String { LibraryText.canonicalAlbumTitle(value) }
+    static func normalizedAlbumKey(_ album: String?) -> String { LibraryText.normalizedAlbumKey(album) }
     static func composeAlbumKey(album: String?, disambiguation: Disambiguation = .none,
                                 musicBrainzReleaseID: String? = nil, releaseYear: Int? = nil) -> String {
-        let base = normalizedAlbumKey(album)
-        if let mbid = musicBrainzReleaseID?.trimmingCharacters(in: .whitespacesAndNewlines), !mbid.isEmpty {
-            return "\(base)•mbid:\(mbid)"
-        }
-        switch disambiguation {
-        case .none:
-            if let releaseYear { return "\(base)•year:\(releaseYear)" }
-            return base
-        case .albumArtist(let key): return "\(base)•albumartist:\(key)"
-        case .artistCluster(let key): return "\(base)•artistcluster:\(key)"
-        case .musicBrainzRelease(let id): return "\(base)•mbid:\(id)"
-        case .releaseYear(let year): return "\(base)•year:\(year)"
-        case .folder(let hint): return "\(base)•folder:\(hint)"
-        }
+        LibraryText.composeAlbumKey(album: album, disambiguation: disambiguation,
+                                    musicBrainzReleaseID: musicBrainzReleaseID, releaseYear: releaseYear)
     }
-
-    /// v1 `parseAlbumKey(_:).normalizedAlbumTitle`.
-    static func titleKey(ofGroupKey key: String) -> String {
-        for marker in ["•albumartist:", "•artistcluster:", "•mbid:"] {
-            if let range = key.range(of: marker) { return String(key[..<range.lowerBound]) }
-        }
-        if let range = key.range(of: "•year:"), Int(String(key[range.upperBound...])) != nil {
-            return String(key[..<range.lowerBound])
-        }
-        if let range = key.range(of: "•folder:") { return String(key[..<range.lowerBound]) }
-        return key
-    }
-
-    // MARK: Artists
-
-    static func normalizedNonUnknownArtist(_ value: String?) -> String? {
-        let collapsed = collapsedWhitespace(value)
-        guard !collapsed.isEmpty else { return nil }
-        let normalized = normalizeArtist(collapsed)
-        return normalized == normalizeArtist(nil) ? nil : normalized
-    }
-
-    static func primaryArtistClusterKey(_ value: String?) -> String? {
-        let collapsed = collapsedWhitespace(value)
-        guard !collapsed.isEmpty else { return nil }
-        let simplified = collapsed
-            .replacingOccurrences(of: "\\s*(?:\\(|（)?(?:feat\\.?|ft\\.?|featuring|with)\\b.*$", with: "",
-                                  options: [.regularExpression, .caseInsensitive])
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        return normalizedNonUnknownArtist(simplified)
-    }
+    static func titleKey(ofGroupKey key: String) -> String { LibraryText.titleKey(ofGroupKey: key) }
+    static func normalizedNonUnknownArtist(_ value: String?) -> String? { LibraryText.normalizedNonUnknownArtist(value) }
+    static func primaryArtistClusterKey(_ value: String?) -> String? { LibraryText.primaryArtistClusterKey(value) }
 
     static func primaryArtistClusterKey(for track: LegacyGroupingTrack) -> String? {
         if let primary = track.credits.first(where: { $0.role == "primary" }), track.credits.count > 1 {

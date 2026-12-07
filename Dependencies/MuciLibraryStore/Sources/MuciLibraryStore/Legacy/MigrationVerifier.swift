@@ -67,6 +67,29 @@ extension LegacyMigrator {
         }
         check("albums.grouping", albumProblems)
 
+        // D7: recomputing from the source rows shows what the migration wrote.
+        var columnProblems: [String] = []
+        try db.read { db in
+            let ids = try String.fetchAll(db, sql: "SELECT id FROM track")
+            for chunk in stride(from: 0, to: ids.count, by: 500).map({ Array(ids[$0..<min($0 + 500, ids.count)]) }) {
+                let candidates = try EffectiveMetadata.candidates(db, type: "track", ids: chunk, fields: TrackColumns.fields)
+                let rows = try Row.fetchAll(db, sql: """
+                    SELECT t.*, m.original_file_name FROM track t JOIN media_asset m ON m.id = t.media_asset_id
+                    WHERE t.id IN (SELECT value FROM json_each(?))
+                    """, arguments: [EffectiveMetadata.jsonArray(chunk)])
+                for row in rows {
+                    let id: String = row["id"]
+                    let stored = TrackColumns(row: row)
+                    // Fields the migration filled outside metadata rows when v1 had no source for them.
+                    var fresh = TrackColumns(candidates: candidates[id] ?? [:], fileName: row["original_file_name"])
+                    fresh.trackNumber = fresh.trackNumber ?? stored.trackNumber
+                    fresh.discNumber = fresh.discNumber ?? stored.discNumber
+                    if fresh != stored { columnProblems.append("\(id): \(Self.columnDiff(stored, fresh))") }
+                }
+            }
+        }
+        check("effective_columns", columnProblems)
+
         // Playlists, order and entries.
         var playlistProblems: [String] = []
         let tracks = Set(try db.read { db in try String.fetchAll(db, sql: "SELECT id FROM track") })
@@ -512,5 +535,13 @@ extension LegacyMigrator {
                 problems.append("\(id): cloned file identity differs")
             }
         }
+    }
+
+    static func columnDiff(_ a: TrackColumns, _ b: TrackColumns) -> String {
+        Mirror(reflecting: a).children.compactMap { child -> String? in
+            let other = Mirror(reflecting: b).children.first { $0.label == child.label }?.value
+            let left = String(describing: child.value), right = String(describing: other ?? "nil")
+            return left == right ? nil : "\(child.label ?? "?") \(left) → \(right)"
+        }.joined(separator: ", ")
     }
 }

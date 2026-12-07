@@ -1,0 +1,143 @@
+import Foundation
+import GRDB
+
+/// Playlist commands. Membership rules are v1's
+/// `ReferencedPlaylistMembershipStore` (design §3.3 playlist_entry): a member
+/// is manual, or brought in by source bindings, or both.
+extension LibraryStore {
+    /// Creates an empty playlist and returns its ID.
+    public func createPlaylist(name: String, description: String? = nil, id: String = UUID().uuidString) async throws -> String {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { throw CommandError.invalid("playlist name is empty") }
+        _ = try await perform { db, context in
+            try db.execute(sql: """
+                INSERT INTO playlist (id, name, description, artwork_mode, updated_seq, created_at) VALUES (?, ?, ?, 'none', ?, ?)
+                """, arguments: [id, name, description, context.seq, context.now])
+            context.batch.playlists.insert(id)
+        }
+        return id
+    }
+
+    /// Renames or re-describes a playlist; `nil` leaves a field as it is.
+    @discardableResult
+    public func updatePlaylist(_ id: String, name: String? = nil, description: String?? = nil) async throws -> LibraryChangeBatch? {
+        let name = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if name?.isEmpty == true { throw CommandError.invalid("playlist name is empty") }
+        return try await perform { db, context in
+            guard let row = try Row.fetchOne(db, sql: "SELECT name, description FROM playlist WHERE id = ?", arguments: [id]) else {
+                throw CommandError.notFound(id)
+            }
+            let newName = name ?? row["name"]
+            let newDescription: String? = description ?? row["description"]
+            guard newName != row["name"] as String || newDescription != row["description"] as String? else { return }
+            try db.execute(sql: "UPDATE playlist SET name = ?, description = ?, updated_seq = ? WHERE id = ?",
+                           arguments: [newName, newDescription, context.seq, id])
+            context.batch.playlists.insert(id)
+        }
+    }
+
+    @discardableResult
+    public func deletePlaylist(_ id: String) async throws -> LibraryChangeBatch? {
+        try await perform { db, context in
+            try db.execute(sql: "DELETE FROM playlist WHERE id = ?", arguments: [id])
+            guard db.changesCount > 0 else { return }
+            try context.tombstone(db, "playlist", id)
+            context.batch.playlists.insert(id)
+            context.batch.playlistEntries.insert(id)
+        }
+    }
+
+    /// Adds tracks by hand, in the given order, at the end or before
+    /// `index`. A track already in the playlist stays where it is and
+    /// becomes manual. Earlier removals of these tracks are forgotten:
+    /// their source bindings may bring them back again.
+    @discardableResult
+    public func addToPlaylist(_ id: String, trackIDs: [String], at index: Int? = nil) async throws -> LibraryChangeBatch? {
+        guard !trackIDs.isEmpty else { return nil }
+        return try await perform { db, context in
+            guard try Bool.fetchOne(db, sql: "SELECT 1 FROM playlist WHERE id = ?", arguments: [id]) == true else { throw CommandError.notFound(id) }
+            let known = try self.existingTracks(db, trackIDs)
+            let members = Set(try String.fetchAll(db, sql: "SELECT track_id FROM playlist_entry WHERE playlist_id = ?", arguments: [id]))
+            var seen: Set<String> = []
+            let fresh = trackIDs.filter { known.contains($0) && !members.contains($0) && seen.insert($0).inserted }
+            var changed = false
+            for track in trackIDs where known.contains(track) {
+                try db.execute(sql: "DELETE FROM playlist_exclusion WHERE playlist_id = ? AND track_id = ?", arguments: [id, track])
+                try db.execute(sql: """
+                    DELETE FROM binding_exclusion WHERE track_id = ? AND binding_id IN (SELECT id FROM playlist_source_binding WHERE playlist_id = ?)
+                    """, arguments: [track, id])
+                if members.contains(track) {
+                    try db.execute(sql: "UPDATE playlist_entry SET manual = 1 WHERE playlist_id = ? AND track_id = ? AND manual = 0", arguments: [id, track])
+                    changed = changed || db.changesCount > 0
+                }
+            }
+            if !fresh.isEmpty {
+                let count = try Int.fetchOne(db, sql: "SELECT count(*) FROM playlist_entry WHERE playlist_id = ?", arguments: [id]) ?? 0
+                let start = min(max(index ?? count, 0), count)
+                // Positions stay 0..<n: open a gap of `fresh.count` at `start`.
+                try db.execute(sql: "UPDATE playlist_entry SET position = position + ? WHERE playlist_id = ? AND position >= ?",
+                               arguments: [fresh.count, id, start])
+                for (offset, track) in fresh.enumerated() {
+                    try db.execute(sql: "INSERT INTO playlist_entry (playlist_id, track_id, position, added_at, manual) VALUES (?, ?, ?, ?, 1)",
+                                   arguments: [id, track, start + offset, context.now])
+                }
+                changed = true
+            }
+            if changed { context.batch.playlistEntries.insert(id) }
+        }
+    }
+
+    /// Removes tracks by hand. Bindings that brought a track in record an
+    /// exclusion so a rescan does not bring it back; a track no binding
+    /// brought gets a playlist exclusion (design §10.5).
+    @discardableResult
+    public func removeFromPlaylist(_ id: String, trackIDs: [String]) async throws -> LibraryChangeBatch? {
+        guard !trackIDs.isEmpty else { return nil }
+        return try await perform { db, context in
+            var removed = false
+            for track in Set(trackIDs) {
+                guard try Bool.fetchOne(db, sql: "SELECT 1 FROM playlist_entry WHERE playlist_id = ? AND track_id = ?", arguments: [id, track]) == true
+                else { continue }
+                let bindings = try String.fetchAll(db, sql: "SELECT binding_id FROM playlist_entry_source WHERE playlist_id = ? AND track_id = ?",
+                                                   arguments: [id, track])
+                for binding in bindings {
+                    try db.execute(sql: "INSERT OR IGNORE INTO binding_exclusion (binding_id, track_id) VALUES (?, ?)", arguments: [binding, track])
+                }
+                if bindings.isEmpty {
+                    try db.execute(sql: "INSERT OR IGNORE INTO playlist_exclusion (playlist_id, track_id) VALUES (?, ?)", arguments: [id, track])
+                }
+                try db.execute(sql: "DELETE FROM playlist_entry WHERE playlist_id = ? AND track_id = ?", arguments: [id, track])
+                removed = true
+            }
+            guard removed else { return }
+            try self.compactPositions(db, playlist: id)
+            context.batch.playlistEntries.insert(id)
+        }
+    }
+
+    /// Puts the members in this order. `trackIDs` must list every member once.
+    @discardableResult
+    public func reorderPlaylist(_ id: String, trackIDs: [String]) async throws -> LibraryChangeBatch? {
+        try await perform { db, context in
+            let current = try String.fetchAll(db, sql: "SELECT track_id FROM playlist_entry WHERE playlist_id = ? ORDER BY position", arguments: [id])
+            guard Set(current) == Set(trackIDs), current.count == trackIDs.count else {
+                throw CommandError.invalid("the new order must list every member of \(id) once")
+            }
+            guard current != trackIDs else { return }
+            for (position, track) in trackIDs.enumerated() {
+                try db.execute(sql: "UPDATE playlist_entry SET position = ? WHERE playlist_id = ? AND track_id = ?", arguments: [position, id, track])
+            }
+            context.batch.playlistEntries.insert(id)
+        }
+    }
+
+    /// Renumbers positions 0..<n keeping their order.
+    func compactPositions(_ db: Database, playlist: String) throws {
+        try db.execute(sql: """
+            UPDATE playlist_entry SET position = ranked.n FROM
+              (SELECT track_id, row_number() OVER (ORDER BY position) - 1 AS n FROM playlist_entry WHERE playlist_id = ?) AS ranked
+            WHERE playlist_entry.playlist_id = ? AND playlist_entry.track_id = ranked.track_id AND playlist_entry.position != ranked.n
+            """, arguments: [playlist, playlist])
+    }
+
+}

@@ -250,7 +250,7 @@ extension LibraryStore {
         jobID: String,
         firstItemSeq: Int
     ) async throws -> (Int64, Int) {
-        try await pool.write { db in
+        let (seq, inserted) = try await pool.write { db -> (Int64, [String]) in
             // design §9.3: only a batch that changes library data advances
             // change_seq. Job items are run state and do not count.
             let changesData = prepared.contains { if case .ready = $0 { true } else { false } }
@@ -292,7 +292,7 @@ extension LibraryStore {
                 """)
 
             var itemSeq = firstItemSeq
-            var inserted = 0
+            var inserted: [String] = []
             for result in prepared {
                 switch result {
                 case .failed(let file, let error):
@@ -312,12 +312,13 @@ extension LibraryStore {
                         meta.trackNumber, meta.year, meta.genre, meta.durationMs,
                         track.artworkHash != nil, meta.lyrics != nil, now, seq, seq,
                     ])
-                    for (field, value) in [("title", meta.title), ("artist", meta.artist), ("album", meta.album),
-                                           ("genre", meta.genre)] as [(String, String?)] {
+                    for (field, value) in [("title", meta.title), ("artist", meta.artist), ("album", meta.album)] as [(String, String?)] {
                         if let value { try insertValue.execute(arguments: [trackID, field, value, now]) }
                     }
+                    // Field names and value shapes of `MetadataField` (genres are a JSON list).
+                    if let genre = meta.genre { try insertValue.execute(arguments: [trackID, "genreTags", EffectiveMetadata.jsonArray([genre]), now]) }
                     if let trackNumber = meta.trackNumber { try insertValue.execute(arguments: [trackID, "trackNumber", trackNumber, now]) }
-                    if let year = meta.year { try insertValue.execute(arguments: [trackID, "year", year, now]) }
+                    if let year = meta.year { try insertValue.execute(arguments: [trackID, "releaseYear", year, now]) }
                     if let hash = track.artworkHash {
                         try insertResource.execute(arguments: [hash, "image", "file", meta.artworkExt, track.artworkSize])
                         try insertLink.execute(arguments: [trackID, "artwork", hash, now])
@@ -329,7 +330,7 @@ extension LibraryStore {
                         try insertLink.execute(arguments: [trackID, "lyrics.text", hash, now])
                     }
                     try insertItem.execute(arguments: [jobID, itemSeq, file.relativePath, "succeeded", trackID, nil])
-                    inserted += 1
+                    inserted.append(trackID)
                 }
                 itemSeq += 1
             }
@@ -339,6 +340,13 @@ extension LibraryStore {
             }
             return (seq, inserted)
         }
+        // Every advanced change_seq is published, or the hub would wait on the gap.
+        if !inserted.isEmpty {
+            var batch = LibraryChangeBatch(seq: seq)
+            batch.tracksInserted = Set(inserted)
+            changes.publish(batch)
+        }
+        return (seq, inserted.count)
     }
 
     public static func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }

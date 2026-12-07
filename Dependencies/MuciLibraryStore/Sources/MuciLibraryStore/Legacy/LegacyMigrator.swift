@@ -924,6 +924,11 @@ public final class LegacyMigrator {
             else { raw = embedded.exists ? "v1.sidecar;notInEmbedded\(sourceNote)" : "v1.sidecar;noEmbeddedSnapshot\(sourceNote)" }
             putMetadata(&ops, type: "track", id: id, field: field, value: value.databaseValue, .legacy(provider: nil, raw: raw))
         }
+        // The lyrics offset is set in the lyrics panel; v1 marks only some
+        // of those edits as manual. The rest is kept as shown (D7).
+        if let offset = meta["lyricsTimeOffsetMs"].int, offset != 0, !manual.contains("lyricsTimeOffsetMs") {
+            putMetadata(&ops, type: "track", id: id, field: "lyricsTimeOffsetMs", value: offset, .legacy(provider: nil, raw: "v1.sidecar;lyricsPanel"))
+        }
         if let mbid = meta["musicBrainzReleaseID"].nonEmpty, !manual.contains("musicBrainzReleaseID") {
             putMetadata(&ops, type: "track", id: id, field: "musicBrainzReleaseID", value: mbid, .legacy(provider: nil, raw: "v1.sidecar;promotedRoot"))
         }

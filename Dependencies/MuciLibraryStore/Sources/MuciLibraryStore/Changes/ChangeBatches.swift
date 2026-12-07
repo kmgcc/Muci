@@ -11,18 +11,40 @@ public struct LibraryChangeBatch: Sendable, Equatable {
         case order
         /// Album or artist membership.
         case membership
+        /// Source rows only (the detail panel's "source"); shown values unchanged.
+        case sources
     }
 
     public var seq: Int64
     public var tracksInserted: Set<String> = []
     public var tracksUpdated: [String: Set<FieldGroup>] = [:]
     public var tracksDeleted: Set<String> = []
+    /// Play counts, likes, scores: kept apart so playback does not refresh lists.
     public var stats: Set<String> = []
     public var albums: Set<String> = []
+    public var artists: Set<String> = []
+    /// Playlist rows (name, description, artwork mode, created or deleted).
     public var playlists: Set<String> = []
+    /// Playlists whose members or member order changed.
+    public var playlistEntries: Set<String> = []
+    public var sources: Set<String> = []
+    /// Owners whose artwork, lyrics or motion artwork changed.
     public var resources: Set<String> = []
+    /// Tracks whose playability changed.
+    public var media: Set<String> = []
+    /// `scope_type:scope_id` of changed sort choices and custom orders.
+    public var orders: Set<String> = []
+    public var settings: Set<String> = []
+    /// Playback history rows added or removed.
+    public var history = false
 
     public init(seq: Int64) { self.seq = seq }
+
+    public var isEmpty: Bool {
+        tracksInserted.isEmpty && tracksUpdated.isEmpty && tracksDeleted.isEmpty && stats.isEmpty && albums.isEmpty
+            && artists.isEmpty && playlists.isEmpty && playlistEntries.isEmpty && sources.isEmpty && resources.isEmpty
+            && media.isEmpty && orders.isEmpty && settings.isEmpty && !history
+    }
 }
 
 public enum ChangeEvent: Sendable, Equatable {
@@ -141,12 +163,15 @@ extension LibraryStore {
     /// A write command: advances `change_seq` in the same transaction and
     /// returns the batch; the caller publishes it after the commit.
     package func command(_ body: @Sendable (Database, inout LibraryChangeBatch) throws -> Void) throws -> LibraryChangeBatch {
-        try pool.write { db in
+        let batch = try pool.write { db in
             let seq = try Int64.fetchOne(db, sql: "UPDATE library SET change_seq = change_seq + 1 RETURNING change_seq") ?? 0
             var batch = LibraryChangeBatch(seq: seq)
             try body(db, &batch)
             return batch
         }
+        // Every advanced change_seq is published, or the hub would wait on the gap.
+        changes.publish(batch)
+        return batch
     }
 }
 
