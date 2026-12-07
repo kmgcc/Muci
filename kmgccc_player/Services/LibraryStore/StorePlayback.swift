@@ -44,6 +44,28 @@ nonisolated enum StorePlaybackTracks {
         )
     }
 
+    /// v1 queues shared the library's mutable `Track`s, so an edit showed
+    /// up in the queue at once. A v2 queue owns its `Track`s; a re-read
+    /// copies the snapshot fields into them the same way.
+    @MainActor
+    static func adopt(_ new: Track, into track: Track) {
+        track.title = new.title
+        track.artist = new.artist
+        track.artistCredits = new.artistCredits
+        track.album = new.album
+        track.albumArtist = new.albumArtist
+        track.genreTags = new.genreTags
+        track.releaseDate = new.releaseDate
+        track.albumGroupKey = new.albumGroupKey
+        track.duration = new.duration
+        track.addedAt = new.addedAt
+        track.importedAt = new.importedAt
+        track.lyricsTimeOffsetMs = new.lyricsTimeOffsetMs
+        track.mediaLocator = new.mediaLocator
+        track.availability = new.availability
+        track.audioProperties = new.audioProperties
+    }
+
     static func locator(_ item: PlaybackSnapshot) -> TrackMediaLocator? {
         guard let primary = item.locations.first else { return nil }
         if primary.isManaged {
@@ -153,5 +175,131 @@ nonisolated struct StoreSourceAccess: Sendable {
             roots[id] = AuthorizedSourceRoot(url: url, scopeOwner: lease)
         }
         return StoreSourceAccess(roots: roots, unavailable: unavailable)
+    }
+}
+
+/// Loudness for a v2 library in phase 4a: playback reads the measurements
+/// the migration carried over (`audio_analysis`, D11) and judges albums by
+/// the v1 rules. Nothing is measured yet; a song without a current result
+/// plays at unity until the analysis jobs arrive (4g).
+@MainActor
+final class StoreLoudnessPlanner {
+    private struct Album {
+        var type: String?
+        var unified: Bool?
+        var memberIDs: [UUID]
+    }
+
+    private var records: [UUID: LoudnessTrackRecord] = [:]
+    private var members: [UUID: LoudnessAlbumMember] = [:]
+    private var albumOfTrack: [UUID: String] = [:]
+    private var albums: [String: Album] = [:]
+
+    /// Decoded off the main thread together with the snapshots.
+    nonisolated struct Loaded: Sendable {
+        var records: [UUID: LoudnessTrackRecord] = [:]
+        var members: [UUID: LoudnessAlbumMember] = [:]
+        var albumOfTrack: [UUID: String] = [:]
+        var albums: [String: (type: String?, unified: Bool?, memberIDs: [UUID])] = [:]
+    }
+
+    nonisolated static func decode(_ inputs: LoudnessInputs) -> Loaded {
+        var loaded = Loaded()
+        let decoder = JSONDecoder()
+        for (key, member) in inputs.tracks {
+            guard let id = UUID(uuidString: key) else { continue }
+            loaded.members[id] = LoudnessAlbumMember(
+                trackID: id, album: member.album, albumArtist: member.albumArtist, artist: member.artist,
+                codec: member.codec ?? member.format, sampleRateHz: member.sampleRate.map { Int($0.rounded()) })
+            if let albumID = member.albumID { loaded.albumOfTrack[id] = albumID }
+            // A record measured from a file that has since changed is not used.
+            if member.measurementMatchesInput, let data = member.measurement,
+               let record = try? decoder.decode(LoudnessTrackRecord.self, from: data) {
+                loaded.records[id] = record
+            }
+        }
+        for (key, album) in inputs.albums {
+            loaded.albums[key] = (album.albumType, album.unified, album.memberIDs.compactMap(UUID.init(uuidString:)))
+        }
+        return loaded
+    }
+
+    func absorb(_ loaded: Loaded) {
+        records.merge(loaded.records) { _, new in new }
+        members.merge(loaded.members) { _, new in new }
+        albumOfTrack.merge(loaded.albumOfTrack) { _, new in new }
+        for (key, album) in loaded.albums {
+            albums[key] = Album(type: album.type, unified: album.unified, memberIDs: album.memberIDs)
+        }
+    }
+
+    func forget(_ ids: Set<UUID>) {
+        for id in ids {
+            records[id] = nil
+            members[id] = nil
+            albumOfTrack[id] = nil
+        }
+    }
+
+    func plan(track: Track, configuration: AudioLoudnessConfiguration) -> LoudnessPlaybackPlan {
+        guard configuration.enabled else { return .disabled }
+        let trimEnabled = AppSettings.shared.audioAACGaplessTrimEnabled
+        let record = currentRecord(track.id, trimEnabled: trimEnabled)
+        let trackDecision = LoudnessGainSelector.trackGain(configuration: configuration, measurement: record?.measurement)
+        let trackMeasured = record?.measurement?.isUsable == true
+        let trackOnly = LoudnessPlaybackPlan(decision: trackDecision, albumKey: nil, awaitingAlbum: false, trackMeasured: trackMeasured)
+
+        guard let albumID = albumOfTrack[track.id], let album = albums[albumID] else { return trackOnly }
+        let judgement = LoudnessAlbumPolicy.judge(
+            albumKey: albumID, albumType: album.type,
+            members: album.memberIDs.compactMap { members[$0] }, override: album.unified)
+        guard judgement.unifies, judgement.memberIDs.count > 1 else { return trackOnly }
+
+        var measurements: [LoudnessMeasurement] = []
+        var missing = false
+        for id in judgement.memberIDs {
+            if let memberRecord = currentRecord(id, trimEnabled: trimEnabled) {
+                if let measurement = memberRecord.measurement, measurement.isUsable { measurements.append(measurement) }
+            } else if let stored = records[id], stored.measurement == nil,
+                      stored.cacheRecordVersion == LoudnessTrackRecord.currentCacheRecordVersion {
+                // Measured, but the file could not be decoded: left out, as in v1.
+                continue
+            } else {
+                missing = true
+            }
+        }
+        if !missing, let albumDecision = LoudnessGainSelector.albumGain(configuration: configuration, measurements: measurements) {
+            return LoudnessPlaybackPlan(decision: albumDecision, albumKey: albumID, awaitingAlbum: false, trackMeasured: trackMeasured)
+        }
+        return LoudnessPlaybackPlan(decision: trackDecision, albumKey: albumID, awaitingAlbum: true, trackMeasured: trackMeasured)
+    }
+
+    /// v1's `isCurrentVersion`: same record format, analyzer, trim policy
+    /// and gapless-trim setting.
+    private func currentRecord(_ id: UUID, trimEnabled: Bool) -> LoudnessTrackRecord? {
+        guard let record = records[id],
+              record.cacheRecordVersion == LoudnessTrackRecord.currentCacheRecordVersion,
+              record.playbackAACGaplessTrimEnabled == trimEnabled,
+              let measurement = record.measurement,
+              measurement.analyzerVersion == LoudnessMeasurement.currentAnalyzerVersion,
+              measurement.trimPolicyVersion == LoudnessMeasurement.currentTrimPolicyVersion else { return nil }
+        return record
+    }
+}
+
+/// Which queued songs one change batch touches.
+nonisolated struct StoreQueueChange: Equatable {
+    var deleted: Set<String> = []
+    /// Shown values, playability or stats changed: read again.
+    var reread: Set<String> = []
+
+    var isEmpty: Bool { deleted.isEmpty && reread.isEmpty }
+
+    init(reread: Set<String>) { self.reread = reread }
+
+    init(batch: LibraryChangeBatch, queued: Set<String>) {
+        deleted = batch.tracksDeleted.intersection(queued)
+        let changed = Set(batch.tracksUpdated.keys).union(batch.media).union(batch.stats)
+        reread = changed.intersection(queued).subtracting(deleted)
     }
 }

@@ -34,6 +34,7 @@
 		B437C0F1E10A4C68AAB31001 /* kmgccc_playerTests/SidebarSetBarConfigurationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B437C0F1E10A4C68AAB31002 /* kmgccc_playerTests/SidebarSetBarConfigurationTests.swift */; };
 		C02000000000000000000001 /* kmgccc_playerTests/MetadataMatchScorerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C02000000000000000000011 /* kmgccc_playerTests/MetadataMatchScorerTests.swift */; };
 		C02000000000000000000002 /* kmgccc_playerTests/SkinRoutePolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C02000000000000000000012 /* kmgccc_playerTests/SkinRoutePolicyTests.swift */; };
+		C0B2A0000000000000000001 /* kmgccc_playerTests/StorePlaybackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0B2A0000000000000000011 /* kmgccc_playerTests/StorePlaybackTests.swift */; };
 		C02000000000000000000005 /* kmgccc_playerTests/CrashReportingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C02000000000000000000016 /* kmgccc_playerTests/CrashReportingTests.swift */; };
 		C0200000000000000000000C /* kmgccc_playerTests/UpdatePolicyTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0200000000000000000001D /* kmgccc_playerTests/UpdatePolicyTests.swift */; };
 		C03000000000000000000001 /* kmgccc_playerTests/MusicLibraryRegistryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C03000000000000000000011 /* kmgccc_playerTests/MusicLibraryRegistryTests.swift */; };
@@ -144,6 +145,7 @@
 		C02000000000000000000010 /* kmgccc_playerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = kmgccc_playerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		C02000000000000000000011 /* kmgccc_playerTests/MetadataMatchScorerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/MetadataMatchScorerTests.swift; sourceTree = "<group>"; };
 		C02000000000000000000012 /* kmgccc_playerTests/SkinRoutePolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/SkinRoutePolicyTests.swift; sourceTree = "<group>"; };
+		C0B2A0000000000000000011 /* kmgccc_playerTests/StorePlaybackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/StorePlaybackTests.swift; sourceTree = "<group>"; };
 		C02000000000000000000013 /* ExternalPlaybackTextNormalizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ExternalPlaybackTextNormalizer.swift; path = kmgccc_player/Services/ExternalPlayback/ExternalPlaybackTextNormalizer.swift; sourceTree = "<group>"; };
 		C02000000000000000000014 /* SkinRoutePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SkinRoutePolicy.swift; path = kmgccc_player/Skins/NowPlaying/SkinRoutePolicy.swift; sourceTree = "<group>"; };
 		C02000000000000000000016 /* kmgccc_playerTests/CrashReportingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/CrashReportingTests.swift; sourceTree = "<group>"; };
@@ -419,6 +421,7 @@
 				C02000000000000000000011 /* kmgccc_playerTests/MetadataMatchScorerTests.swift */,
 				C32000000000000000000011 /* kmgccc_playerTests/SystemFontFamilySearchTests.swift */,
 				C02000000000000000000012 /* kmgccc_playerTests/SkinRoutePolicyTests.swift */,
+				C0B2A0000000000000000011 /* kmgccc_playerTests/StorePlaybackTests.swift */,
 				C02000000000000000000013 /* ExternalPlaybackTextNormalizer.swift */,
 				C02000000000000000000014 /* SkinRoutePolicy.swift */,
 				C02000000000000000000016 /* kmgccc_playerTests/CrashReportingTests.swift */,
@@ -881,6 +884,7 @@
 				C02000000000000000000001 /* kmgccc_playerTests/MetadataMatchScorerTests.swift in Sources */,
 				C32000000000000000000001 /* kmgccc_playerTests/SystemFontFamilySearchTests.swift in Sources */,
 				C02000000000000000000002 /* kmgccc_playerTests/SkinRoutePolicyTests.swift in Sources */,
+				C0B2A0000000000000000001 /* kmgccc_playerTests/StorePlaybackTests.swift in Sources */,
 				C02000000000000000000005 /* kmgccc_playerTests/CrashReportingTests.swift in Sources */,
 				C0200000000000000000000C /* kmgccc_playerTests/UpdatePolicyTests.swift in Sources */,
 				C03000000000000000000001 /* kmgccc_playerTests/MusicLibraryRegistryTests.swift in Sources */,

@@ -24,6 +24,7 @@ final class StorePlaybackStack {
     let playerViewModel: PlayerViewModel
     let playbackCoordinator: PlaybackCoordinator
     let lyricsViewModel: LyricsViewModel
+    let loudness = StoreLoudnessPlanner()
     let libraryRoot: URL
 
     /// Discardable per-library caches (design §2.2): never inside the library.
@@ -100,12 +101,28 @@ final class StorePlaybackStack {
         self.playerViewModel = playerViewModel
         self.playbackCoordinator = playbackCoordinator
         self.lyricsViewModel = lyricsViewModel
+
+        playbackService.loudnessPlanProvider = { [weak loudness] track, _, configuration in
+            loudness?.plan(track: track, configuration: configuration) ?? .disabled
+        }
+        // Switching normalization applies to the playing song at once.
+        playbackService.onLoudnessEnabledChanged = { [weak playbackService] _ in
+            playbackService?.reapplyLoudnessPlans(glideSeconds: 0.25)
+        }
     }
 
-    /// Playback `Track`s for `ids`, in order; their stats seed shuffle weights.
+    /// Every track of the library, by title: the queue a shuffle restore
+    /// starts from, as v1 restores shuffle over the whole library.
+    func allTracks(session: StoreLibrarySession) async throws -> [Track] {
+        let ids = try await session.read { try $0.trackIDs(scope: .all, sort: .title).value }
+        return try await tracks(ids, session: session)
+    }
+
+    /// Playback `Track`s for `ids`, in order; their stats seed shuffle
+    /// weights and their loudness inputs are loaded with them.
     func tracks(_ ids: [String], session: StoreLibrarySession) async throws -> [Track] {
         let root = libraryRoot
-        let built = try await session.read { store -> [(Track, TrackPreferenceStats)] in
+        let (built, loudnessInputs) = try await session.read { store -> ([(Track, TrackPreferenceStats)], StoreLoudnessPlanner.Loaded) in
             var result: [(Track, TrackPreferenceStats)] = []
             result.reserveCapacity(ids.count)
             for start in stride(from: 0, to: ids.count, by: 500) {
@@ -115,12 +132,79 @@ final class StorePlaybackStack {
                     result.append((track, StorePlaybackTracks.stats(item.stats)))
                 }
             }
-            return result
+            return (result, StoreLoudnessPlanner.decode(try store.loudnessInputs(ids).value))
         }
         for (track, stats) in built {
             preferenceStatsService.replaceStats(for: track.id, with: stats)
         }
+        loudness.absorb(loudnessInputs)
         return built.map(\.0)
+    }
+
+    // MARK: Following the library (design §8.5)
+
+    /// Keeps the queue in step with the library: deleted songs leave it
+    /// (the current one stops playback, as in v1), and songs whose shown
+    /// values, playability or stats changed are re-read in place.
+    func followChanges(of store: LibraryStore, session: StoreLibrarySession) -> Task<Void, Never> {
+        let subscription = store.changes.subscribe()
+        return Task { [weak self, weak session] in
+            await withTaskCancellationHandler {
+                while let event = await subscription.next() {
+                    guard let self, let session else { break }
+                    let queued = Set(self.queuedIDs())
+                    guard !queued.isEmpty else { continue }
+                    let touched: StoreQueueChange
+                    switch event {
+                    case .batch(let batch): touched = StoreQueueChange(batch: batch, queued: queued)
+                    case .overflow: touched = StoreQueueChange(reread: queued)
+                    }
+                    guard !touched.isEmpty else { continue }
+                    await self.apply(touched, session: session)
+                }
+            } onCancel: {
+                subscription.cancel()
+            }
+            store.changes.unsubscribe(subscription)
+        }
+    }
+
+    private func queuedIDs() -> [String] {
+        var ids = playerViewModel.currentQueueTracks.map(\.id.uuidString)
+        if let current = playerViewModel.currentTrack?.id.uuidString, !ids.contains(current) { ids.append(current) }
+        return ids
+    }
+
+    private func apply(_ change: StoreQueueChange, session: StoreLibrarySession) async {
+        let reread = Array(change.reread)
+        guard let fresh = try? await tracks(reread, session: session) else { return }
+        let freshByID = Dictionary(fresh.map { ($0.id, $0) }) { first, _ in first }
+        // Re-read IDs that no longer exist were deleted in the meantime.
+        var deleted = Set(change.deleted.compactMap(UUID.init(uuidString:)))
+        for id in reread.compactMap(UUID.init(uuidString:)) where freshByID[id] == nil { deleted.insert(id) }
+
+        var refreshed: [Track] = []
+        for track in playerViewModel.currentQueueTracks + [playerViewModel.currentTrack].compactMap({ $0 }) {
+            guard let new = freshByID[track.id], !refreshed.contains(where: { $0 === track }) else { continue }
+            StorePlaybackTracks.adopt(new, into: track)
+            refreshed.append(track)
+        }
+        if !refreshed.isEmpty { playerViewModel.refreshTracks(refreshed) }
+
+        guard !deleted.isEmpty else { return }
+        loudness.forget(deleted)
+        if let current = playerViewModel.currentTrack?.id, deleted.contains(current) {
+            playerViewModel.stop()
+            return
+        }
+        let queue = playerViewModel.currentQueueTracks
+        let remaining = queue.filter { !deleted.contains($0.id) }
+        guard remaining.count != queue.count else { return }
+        if remaining.isEmpty {
+            playerViewModel.stop()
+        } else {
+            playerViewModel.updateQueueTracks(remaining)
+        }
     }
 
     /// Ends playback and drops the source scopes (§11.4 step 1).

@@ -199,3 +199,86 @@ extension LibraryStore {
         }
     }
 }
+
+/// One track as the loudness plan sees it (design §8.5 "响度计划"): what
+/// the album judgement reads, plus its stored measurement.
+public struct LoudnessMember: Sendable, Equatable {
+    public var trackID: String
+    public var albumID: String?
+    public var album: String
+    public var albumArtist: String?
+    public var artist: String
+    public var codec: String?
+    public var format: String?
+    public var sampleRate: Double?
+    /// The stored `loudness` analysis (v1 record JSON), if any.
+    public var measurement: Data?
+    /// False when the file changed after it was measured (D11 input check).
+    public var measurementMatchesInput: Bool
+}
+
+public struct LoudnessAlbum: Sendable, Equatable {
+    public var id: String
+    /// Effective `albumType` of the album.
+    public var albumType: String?
+    /// The album's own switch; nil follows the automatic judgement.
+    public var unified: Bool?
+    public var memberIDs: [String]
+}
+
+public struct LoudnessInputs: Sendable, Equatable {
+    public var tracks: [String: LoudnessMember]
+    public var albums: [String: LoudnessAlbum]
+}
+
+extension LibraryStore {
+    /// The tracks, their albums, and every member of those albums, so the
+    /// App can plan track and album gain without another read.
+    public func loudnessInputs(_ trackIDs: [String]) throws -> Snapshot<LoudnessInputs> {
+        let json = EffectiveMetadata.jsonArray(trackIDs)
+        return try snapshot { db in
+            guard !trackIDs.isEmpty else { return LoudnessInputs(tracks: [:], albums: [:]) }
+            var tracks: [String: LoudnessMember] = [:]
+            var albumMembers: [String: [String]] = [:]
+            for row in try Row.fetchAll(db, sql: """
+                WITH wanted(id) AS (
+                  SELECT value FROM json_each(?1)
+                  UNION SELECT t2.id FROM track t1 JOIN track t2 ON t2.album_id = t1.album_id
+                  WHERE t1.id IN (SELECT value FROM json_each(?1)) AND t1.album_id IS NOT NULL
+                )
+                SELECT t.id, t.album_id, t.album_title, t.album_artist_display, t.artist_display,
+                       a.codec, a.format, a.sample_rate, aa."values" AS measurement,
+                       aa.input_size, aa.input_mtime_ns, aa.input_digest, ml.size, ml.mtime_ns, ml.content_digest
+                FROM wanted w
+                JOIN track t ON t.id = w.id
+                JOIN media_asset a ON a.id = t.media_asset_id
+                LEFT JOIN media_location ml ON ml.media_asset_id = t.media_asset_id AND ml.is_primary = 1
+                LEFT JOIN audio_analysis aa ON aa.media_asset_id = t.media_asset_id AND aa.kind = 'loudness'
+                     AND aa.segment_key = CASE WHEN t.segment_start IS NULL THEN ''
+                         ELSE t.segment_start || '+' || coalesce(t.segment_length, 0) || '@' || coalesce(t.segment_timescale, 0) END
+                ORDER BY t.album_id, t.disc_number, t.track_number, t.title_sort, t.id
+                """, arguments: [json]) {
+                let id: String = row["id"]
+                let stored = InputIdentity(size: row["input_size"] ?? -1, mtimeNs: row["input_mtime_ns"] ?? -1, digest: row["input_digest"])
+                let current = InputIdentity(size: row["size"] ?? -2, mtimeNs: row["mtime_ns"] ?? -2, digest: row["content_digest"])
+                let albumID: String? = row["album_id"]
+                tracks[id] = LoudnessMember(
+                    trackID: id, albumID: albumID, album: row["album_title"], albumArtist: row["album_artist_display"],
+                    artist: row["artist_display"], codec: row["codec"], format: row["format"], sampleRate: row["sample_rate"],
+                    measurement: row["measurement"], measurementMatchesInput: stored.matches(current))
+                if let albumID { albumMembers[albumID, default: []].append(id) }
+            }
+            let albumIDs = Array(albumMembers.keys)
+            let types = try EffectiveMetadata.candidates(db, type: "album", ids: albumIDs, fields: ["albumType"])
+            var albums: [String: LoudnessAlbum] = [:]
+            for row in try Row.fetchAll(db, sql: "SELECT id, loudness_unified FROM album WHERE id IN (SELECT value FROM json_each(?))",
+                                        arguments: [EffectiveMetadata.jsonArray(albumIDs)]) {
+                let id: String = row["id"]
+                let albumType = EffectiveMetadata.text(EffectiveMetadata.choose(types[id]?["albumType"] ?? []))
+                albums[id] = LoudnessAlbum(id: id, albumType: albumType, unified: row["loudness_unified"],
+                                           memberIDs: albumMembers[id] ?? [])
+            }
+            return LoudnessInputs(tracks: tracks, albums: albums)
+        }
+    }
+}

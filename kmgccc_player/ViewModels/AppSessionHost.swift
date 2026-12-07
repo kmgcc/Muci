@@ -253,6 +253,7 @@ final class AppSessionHost: ObservableObject {
             if let self, let storeSession = session as? StoreLibrarySession {
                 if let playback = storeSession.playback { self.publishStorePlayback(playback) }
                 self.storeSession = storeSession
+                await self.restoreStorePlaybackMemory(storeSession)
                 self.concludeFirstRunLibrarySetup()
                 self.libraryStartupFailureMessage = nil
                 return
@@ -2376,6 +2377,36 @@ final class AppSessionHost: ObservableObject {
         }
     }
 
+    /// Quit and update-relaunch save playback memory and pending state
+    /// first; the same for v1 and v2 sessions.
+    private func installTerminationHandlers() {
+        UpdateCoordinator.shared.terminationPreparationHandler = { [weak self] completion in
+            guard let self else {
+                completion()
+                return
+            }
+            self.prepareForTermination(reason: "update-relaunch", completion: completion)
+        }
+        UpdateCoordinator.shared.installationDidAbortHandler = { [weak self] in
+            self?.resetTerminationPreparationAfterAbortedUpdate()
+        }
+        AppDelegate.shouldCancelTerminationForPendingUpdateHandler = {
+            UpdateCoordinator.shared.isInstallReplyPending
+        }
+        AppDelegate.applicationShouldTerminateHandler = { [weak self] completion in
+            guard let self else {
+                completion()
+                return
+            }
+            self.prepareForTermination(reason: "normal-quit", completion: completion)
+        }
+        AppDelegate.applicationWillTerminateHandler = { [weak self] in
+            ExternalAudioCaptureCoordinator.shared.shutdownForTermination()
+            UpdateCoordinator.shared.handleApplicationWillTerminate()
+            self?.prepareForTermination(reason: "app-termination")
+        }
+    }
+
     /// A v2 library session in phase 4a: playback, DSP and the meter; the
     /// library pages come in later 4a steps.
     private func publishStorePlayback(_ playback: StorePlaybackStack) {
@@ -2386,6 +2417,7 @@ final class AppSessionHost: ObservableObject {
         playback.playbackService.bindAudioDSP(audioDSPController)
         playback.playbackService.bindAudioDSPDevices(audioDSPDeviceController)
         playback.playbackService.bindAudioProcessingGlobals(audioProcessingGlobalsController)
+        playback.playbackService.setEqualLoudnessContext(equalLoudnessController.context)
         PreferenceStatsLifecycleHandler.shared.configure(statsService: playback.preferenceStatsService) { _ in nil }
         publishPlayback(
             playerVM: playback.playerViewModel,
@@ -2393,6 +2425,8 @@ final class AppSessionHost: ObservableObject {
             lyricsVM: playback.lyricsViewModel,
             ledMeterProvider: playback.ledMeterProvider
         )
+        installTerminationHandlers()
+        startPlaybackMemoryAutosave()
     }
 
     private func publishActiveSession(_ session: LibrarySession) async {
@@ -2542,31 +2576,7 @@ final class AppSessionHost: ObservableObject {
             uiState: uiState
         )
         AppDelegate.shared?.configureDockPlayback(playbackCoordinator: playbackCoordinator)
-        UpdateCoordinator.shared.terminationPreparationHandler = { [weak self] completion in
-            guard let self else {
-                completion()
-                return
-            }
-            self.prepareForTermination(reason: "update-relaunch", completion: completion)
-        }
-        UpdateCoordinator.shared.installationDidAbortHandler = { [weak self] in
-            self?.resetTerminationPreparationAfterAbortedUpdate()
-        }
-        AppDelegate.shouldCancelTerminationForPendingUpdateHandler = {
-            UpdateCoordinator.shared.isInstallReplyPending
-        }
-        AppDelegate.applicationShouldTerminateHandler = { [weak self] completion in
-            guard let self else {
-                completion()
-                return
-            }
-            self.prepareForTermination(reason: "normal-quit", completion: completion)
-        }
-        AppDelegate.applicationWillTerminateHandler = { [weak self] in
-            ExternalAudioCaptureCoordinator.shared.shutdownForTermination()
-            UpdateCoordinator.shared.handleApplicationWillTerminate()
-            self?.prepareForTermination(reason: "app-termination")
-        }
+        installTerminationHandlers()
         // A window shown without a library holds no library observers. Rebuild
         // it the same way a library switch does.
         if !AppKitMainSplitWindowController.isRebuildingAfterLibrarySwitch {
@@ -2593,6 +2603,7 @@ final class AppSessionHost: ObservableObject {
     }
 
     private func releaseActiveSessionBindings() async {
+        if storeSession != nil { savePlaybackMemory() }
         storeSession = nil
         audioDSPController.detachPlayback()
         audioProcessingGlobalsController.detachPlayback()
@@ -3021,7 +3032,9 @@ final class AppSessionHost: ObservableObject {
     }
 
     private func savePlaybackMemory(onlyIfChanged: Bool = false) {
-        guard let libraryID = activeLibraryBinding.activeSession?.context.id else { return }
+        // A migrated v2 library keeps its v1 library and track IDs, so both
+        // share one memory slot and the last song survives the migration.
+        guard let libraryID = activeLibraryBinding.activeSession?.context.id ?? storeSession?.context.id else { return }
         let lastWrite = lastPlaybackMemoryWrite?.libraryID == libraryID ? lastPlaybackMemoryWrite : nil
         guard playbackCoordinator?.activeSource == .local,
               let playerVM, let currentTrack = playerVM.currentTrack else {
@@ -3134,6 +3147,46 @@ final class AppSessionHost: ObservableObject {
             reason: "playback memory restored",
             forceLyricsReload: true
         )
+    }
+
+    /// v2 counterpart of `restorePlaybackMemoryIfNeeded`: the same paused
+    /// restore, with the queue read from the database by ID.
+    private func restoreStorePlaybackMemory(_ session: StoreLibrarySession) async {
+        guard !didAttemptPlaybackMemoryRestore else { return }
+        didAttemptPlaybackMemoryRestore = true
+        guard DebugLaunchScenario.current == nil, let playback = session.playback, let playerVM,
+              let memory = PlaybackMemoryStore.loadValid(libraryID: session.context.id) else { return }
+        let savedMode = memory.playbackOrderMode.flatMap(PlaybackOrderMode.init(rawValue:))
+        let useWholeLibrary = savedMode == .shuffle || AppSettings.shared.playbackOrderMode == .shuffle
+        let savedIDs = (memory.queueTrackIDs ?? []).map(\.uuidString)
+        let restoredQueue: [Track]
+        do {
+            func wholeLibrary() async throws -> [Track] {
+                try await playback.allTracks(session: session).filter { $0.availability != .missing }
+            }
+            if useWholeLibrary || savedIDs.isEmpty {
+                restoredQueue = try await wholeLibrary()
+            } else {
+                let rebuilt = try await playback.tracks(savedIDs, session: session).filter { $0.availability != .missing }
+                restoredQueue = rebuilt.isEmpty ? try await wholeLibrary() : rebuilt
+            }
+        } catch {
+            Log.error("[PlaybackMemory] v2 restore failed: \(error)", category: .playback)
+            return
+        }
+        guard storeSession === session, !restoredQueue.isEmpty else { return }
+        guard let startIndex = restoredQueue.firstIndex(where: { $0.id == memory.trackID }) else {
+            PlaybackMemoryStore.clear(libraryID: session.context.id)
+            return
+        }
+        let restorableTime = PlaybackMemoryStore.restorableTime(from: memory)
+        Log.info(
+            "[PlaybackMemory] restoring paused v2 session track=\(memory.trackID.uuidString) index=\(startIndex)/\(restoredQueue.count) savedTime=\(String(format: "%.1f", restorableTime))",
+            category: .playback
+        )
+        playerVM.restorePausedPlayback(restoredQueue, startingAt: startIndex, positionSeconds: restorableTime)
+        playbackCoordinator?.refreshPresentation()
+        lyricsPlaybackPipeline?.refreshCurrent(reason: "playback memory restored", forceLyricsReload: true)
     }
 
     private func runDebugLaunchScenarioIfNeeded(

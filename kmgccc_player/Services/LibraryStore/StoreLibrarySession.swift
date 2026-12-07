@@ -110,7 +110,9 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
         }
         store = opened.store
         info = opened.info
-        playback = StorePlaybackStack(libraryRoot: root, instanceID: opened.info.instanceID, sourceAccess: sourceAccess)
+        let playback = StorePlaybackStack(libraryRoot: root, instanceID: opened.info.instanceID, sourceAccess: sourceAccess)
+        self.playback = playback
+        track(playback.followChanges(of: opened.store, session: self))
         if !sourceAccess.unavailable.isEmpty {
             Log.warning("[StoreSession] \(sourceAccess.unavailable.count) source root(s) unavailable", category: .library)
         }

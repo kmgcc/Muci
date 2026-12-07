@@ -77,4 +77,39 @@ import Testing
         #expect(items[1].companions.first?.relativePath == "disc.cue")
         #expect(items[1].stats.playCount == 0 && items[1].stats.likeState == "none")
     }
+
+    @Test func loudnessInputsBringTheWholeAlbumAndCheckTheInput() async throws {
+        let f = try Fixture()
+        let a = try await f.track("A", artist: "X", album: "Al", albumArtist: "X")
+        let b = try await f.track("B", artist: "X", album: "Al", albumArtist: "X")
+        let other = try await f.track("C", artist: "Y", album: "Other")
+        for id in [a, b, other] {
+            let asset: String = try #require(try f.column("SELECT media_asset_id FROM track WHERE id = ?", [id]))
+            try await f.store.pool.write { db in
+                try db.execute(sql: """
+                    INSERT INTO media_location (id, media_asset_id, kind, file_bookmark, is_primary, availability, size, mtime_ns)
+                    VALUES (?, ?, 'referenced', x'00', 1, 'available', 100, 7)
+                    """, arguments: [UUID().uuidString, asset])
+            }
+        }
+        let album: String = try #require(try f.column("SELECT album_id FROM track WHERE id = ?", [a]))
+        _ = try await f.store.setAlbumMetadata([album], ["albumType": .text("Compilation")], source: .user(at: 2))
+        try await f.store.pool.write { db in try db.execute(sql: "UPDATE album SET loudness_unified = 1 WHERE id = ?", arguments: [album]) }
+        let target = try #require(try f.store.analysisTarget(trackID: a))
+        #expect(try f.store.recordAnalysis(target, kind: "loudness", algorithmVersion: 3, values: Data("{}".utf8)))
+
+        let inputs = try f.store.loudnessInputs([a]).value
+        #expect(Set(inputs.tracks.keys) == [a, b])
+        #expect(inputs.albums[album]?.memberIDs.sorted() == [a, b].sorted())
+        #expect(inputs.albums[album]?.albumType == "Compilation" && inputs.albums[album]?.unified == true)
+        #expect(inputs.tracks[a]?.measurement == Data("{}".utf8) && inputs.tracks[a]?.measurementMatchesInput == true)
+        #expect(inputs.tracks[b]?.measurement == nil)
+
+        // The file changed after it was measured.
+        try await f.store.pool.write { db in
+            try db.execute(sql: "UPDATE media_location SET size = 101 WHERE media_asset_id = ?", arguments: [target.assetID])
+        }
+        #expect(try f.store.loudnessInputs([a]).value.tracks[a]?.measurementMatchesInput == false)
+        #expect(try f.store.loudnessInputs([]).value.tracks.isEmpty)
+    }
 }
