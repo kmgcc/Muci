@@ -76,10 +76,12 @@ import Testing
         func file(_ path: String) throws -> String { try String(contentsOf: store.media.url(path), encoding: .utf8) }
         #expect(try file("a/A.mp3") == "mp3 bytes")
         #expect(try file("b/B.wv") == "wavpack")
-        #expect(try file("b/B.wvc.wvc") == "correction")
+        // WavPack finds the correction file as the audio path plus "c".
+        #expect(try file("b/B.wvc") == "correction")
+        #expect(store.media.url("b/B.wv").path + "c" == store.media.url("b/B.wvc").path)
         let bucket = String(group.prefix(2)).lowercased()
         #expect(try file("\(bucket)/\(group).flac") == "a whole disc")
-        #expect(try file("\(bucket)/\(group).cue.cue") == "FILE disc.flac")
+        #expect(try file("\(bucket)/\(group).cue") == "FILE disc.flac")
 
         try store.pool.read { db in
             // One program asset, three segment tracks.

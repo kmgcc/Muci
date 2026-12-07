@@ -52,8 +52,15 @@ final class PreferenceStatsService {
         return recentSkipTimestamps.count >= Self.browsingBurstThreshold
     }
 
-    init() {
-        pendingRecoveryStats = Self.loadPendingJournal()
+    /// False for a v2 library session during phase 4a: its stats are kept
+    /// in memory for shuffle weights, but nothing is written until the
+    /// database writes arrive in 4b. The journal key is shared with v1
+    /// libraries, so this session must neither read nor replace it.
+    private let persistsToLibrary: Bool
+
+    init(persistsToLibrary: Bool = true) {
+        self.persistsToLibrary = persistsToLibrary
+        pendingRecoveryStats = persistsToLibrary ? Self.loadPendingJournal() : [:]
     }
 
     func bindPersistence(to libraryService: LocalLibraryService) {
@@ -265,6 +272,10 @@ final class PreferenceStatsService {
         trackProvider: ((UUID) -> Track?)? = nil,
         synchronously: Bool = false
     ) {
+        guard persistsToLibrary else {
+            dirtyTrackIDs.removeAll()
+            return
+        }
         let tracksToSave = Array(dirtyTrackIDs)
 
         guard !tracksToSave.isEmpty else { return }
@@ -314,6 +325,10 @@ final class PreferenceStatsService {
     }
 
     private func performSaveAllPending(trackProvider: ((UUID) -> Track?)?) async {
+        guard persistsToLibrary else {
+            dirtyTrackIDs.removeAll()
+            return
+        }
         let tracksToSave = Array(dirtyTrackIDs)
         guard !tracksToSave.isEmpty else { return }
 
@@ -455,6 +470,7 @@ final class PreferenceStatsService {
     }
 
     private func persistPendingJournal() {
+        guard persistsToLibrary else { return }
         guard !pendingRecoveryStats.isEmpty else {
             UserDefaults.standard.removeObject(forKey: Self.pendingJournalKey)
             return

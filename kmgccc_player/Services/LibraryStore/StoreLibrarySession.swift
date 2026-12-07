@@ -63,6 +63,8 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
     let context: LibraryContext
     private(set) var store: LibraryStore?
     private(set) var info: LibraryInfo?
+    /// Player, coordinator, meter and lyrics model of this library.
+    private(set) var playback: StorePlaybackStack?
     private var isClosed = false
     private var tasks: [Task<Void, Never>] = []
     /// Stops for the live queries started in this session (§11.4 step 1).
@@ -88,8 +90,11 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
     func load() async throws {
         guard store == nil else { return }
         let root = context.rootURL
-        let opened = try await Self.offMain { () throws -> OpenedLibrary in
-            try LibraryStore.openSession(at: root, registry: (try? LibraryRegistryV2File.load()) ?? LibraryRegistryV2())
+        let (opened, sourceAccess) = try await Self.offMain { () throws -> (OpenedLibrary, StoreSourceAccess) in
+            let opened = try LibraryStore.openSession(at: root, registry: (try? LibraryRegistryV2File.load()) ?? LibraryRegistryV2())
+            // Bookmarks of source roots may wait on a slow volume.
+            let roots = (try? opened.store.playbackSourceRoots()) ?? []
+            return (opened, StoreSourceAccess.resolve(roots))
         }
         if case .copyOf(let original) = opened.identity {
             await Self.close(opened.store)
@@ -105,6 +110,10 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
         }
         store = opened.store
         info = opened.info
+        playback = StorePlaybackStack(libraryRoot: root, instanceID: opened.info.instanceID, sourceAccess: sourceAccess)
+        if !sourceAccess.unavailable.isEmpty {
+            Log.warning("[StoreSession] \(sourceAccess.unavailable.count) source root(s) unavailable", category: .library)
+        }
         Log.info("[StoreSession] opened \(opened.info.displayName) (\(opened.info.mode)) identity=\(opened.identity) "
                  + "compensated=\(opened.compensation.completed.count + opened.compensation.failed.count)", category: .library)
     }
@@ -136,6 +145,10 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
         guard !isClosed else { return }
         isClosed = true
         await quiesce()
+        if let playback {
+            self.playback = nil
+            await playback.close()
+        }
         if let store {
             self.store = nil
             await Self.close(store)

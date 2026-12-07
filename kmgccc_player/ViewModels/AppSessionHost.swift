@@ -251,6 +251,7 @@ final class AppSessionHost: ObservableObject {
         }
         sessionController.didActivateSession = { [weak self] session in
             if let self, let storeSession = session as? StoreLibrarySession {
+                if let playback = storeSession.playback { self.publishStorePlayback(playback) }
                 self.storeSession = storeSession
                 self.concludeFirstRunLibrarySetup()
                 self.libraryStartupFailureMessage = nil
@@ -2311,6 +2312,89 @@ final class AppSessionHost: ObservableObject {
         await restorePlaybackMemoryIfNeeded()
     }
 
+    /// Publishes the playback objects of a session (v1 or v2) and connects
+    /// lyrics, theme, meter and diagnostics to them.
+    private func publishPlayback(
+        playerVM: PlayerViewModel,
+        playbackCoordinator: PlaybackCoordinator,
+        lyricsVM: LyricsViewModel,
+        ledMeterProvider: LEDMeterServiceProvider
+    ) {
+        self.playerVM = playerVM
+        self.playbackCoordinator = playbackCoordinator
+        flushPendingPlaybackCommands()
+        self.lyricsVM = lyricsVM
+        self.ledMeterProvider = ledMeterProvider
+
+        let lyricsPlaybackPipeline = LyricsPlaybackPipeline(
+            lyricsVM: lyricsVM,
+            playbackCoordinator: playbackCoordinator
+        )
+        self.lyricsPlaybackPipeline = lyricsPlaybackPipeline
+
+        // A local track switch resolves its artwork palette before publishing,
+        // so the new colors and the new document land in the same render pass.
+        playbackCoordinator.prepareSwitchAppearance = { presentation in
+            guard ProcessInfo.processInfo.environment["KMGCCC_DEBUG_SKIP_SWITCH_THEME"] != "1" else { return }
+            await ThemeStore.shared.updateTheme(for: presentation)
+        }
+
+        lyricsPlaybackPipeline.start()
+        playbackCoordinator.onPlaybackProgressChanged = { [weak lyricsPlaybackPipeline] presentation in
+            lyricsPlaybackPipeline?.syncProgressOnly(presentation)
+        }
+
+        playbackCoordinator.onActiveSourceChanged = { [weak ledMeterProvider, weak lyricsVM, weak audioDSPController, weak audioProcessingGlobalsController] source in
+            audioDSPController?.setSourceIsLocal(!source.isExternal)
+            audioProcessingGlobalsController?.setSourceIsLocal(!source.isExternal)
+            ledMeterProvider?.playbackSource = source
+            AudioVisualizationService.shared.setExternalMode(source.isExternal)
+            ExternalAudioCaptureCoordinator.shared.syncRoutingToConsumers()
+            lyricsVM?.refreshConfigFromSettings()
+        }
+        TelemetryService.shared.configure(playbackCoordinator: playbackCoordinator)
+        CrashBreadcrumbRecorder.shared.updateAppContext { context in
+            context.playbackSourceCategory = TelemetryPlaybackMode(
+                source: playbackCoordinator.activeSource
+            ).rawValue
+            context.isPlaying = playerVM.isPlaying
+            context.lastOperationCategory = "library_session_active"
+        }
+        CrashBreadcrumbRecorder.shared.record(.dependenciesReady)
+        ledMeterProvider.playbackSource = playbackCoordinator.activeSource
+        AudioVisualizationService.shared.setExternalMode(playbackCoordinator.activeSource.isExternal)
+        ExternalAudioCaptureCoordinator.shared.configure(
+            ledMeterProvider: ledMeterProvider,
+            settings: AppSettings.shared
+        )
+
+        mainThreadStallMonitor.playbackStateProvider = { [weak playerVM] in
+            let isPlaying = playerVM?.isPlaying ?? false
+            let trackPrefix = FirstUseHitchDiagnostics.trackIDPrefix(playerVM?.currentTrack?.id)
+            let surface = LyricsSurfaceManager.shared.activeSurfaceDescription
+            return (isPlaying, trackPrefix, surface)
+        }
+    }
+
+    /// A v2 library session in phase 4a: playback, DSP and the meter; the
+    /// library pages come in later 4a steps.
+    private func publishStorePlayback(_ playback: StorePlaybackStack) {
+        let source = playback.playbackCoordinator.activeSource
+        audioDSPController.setSourceIsLocal(!source.isExternal)
+        audioProcessingGlobalsController.setSourceIsLocal(!source.isExternal)
+        audioDSPScriptController.bind(dspController: audioDSPController)
+        playback.playbackService.bindAudioDSP(audioDSPController)
+        playback.playbackService.bindAudioDSPDevices(audioDSPDeviceController)
+        playback.playbackService.bindAudioProcessingGlobals(audioProcessingGlobalsController)
+        PreferenceStatsLifecycleHandler.shared.configure(statsService: playback.preferenceStatsService) { _ in nil }
+        publishPlayback(
+            playerVM: playback.playerViewModel,
+            playbackCoordinator: playback.playbackCoordinator,
+            lyricsVM: playback.lyricsViewModel,
+            ledMeterProvider: playback.ledMeterProvider
+        )
+    }
+
     private func publishActiveSession(_ session: LibrarySession) async {
         uiState.clearLibraryImportFailureReports()
         uiState.clearAlbumOrderingFailures()
@@ -2431,11 +2515,6 @@ final class AppSessionHost: ObservableObject {
         }
 
         self.libraryVM = libraryVM
-        self.playerVM = playerVM
-        self.playbackCoordinator = playbackCoordinator
-        flushPendingPlaybackCommands()
-        self.lyricsVM = lyricsVM
-        self.ledMeterProvider = ledMeterProvider
         self.importEnrichmentService = importEnrichmentService
 
         PreferenceStatsLifecycleHandler.shared.configure(
@@ -2444,54 +2523,12 @@ final class AppSessionHost: ObservableObject {
             libraryVM?.allTracks.first { $0.id == trackID }
         }
 
-        let lyricsPlaybackPipeline = LyricsPlaybackPipeline(
+        publishPlayback(
+            playerVM: playerVM,
+            playbackCoordinator: playbackCoordinator,
             lyricsVM: lyricsVM,
-            playbackCoordinator: playbackCoordinator
+            ledMeterProvider: ledMeterProvider
         )
-        self.lyricsPlaybackPipeline = lyricsPlaybackPipeline
-
-        // A local track switch resolves its artwork palette before publishing,
-        // so the new colors and the new document land in the same render pass.
-        playbackCoordinator.prepareSwitchAppearance = { presentation in
-            guard ProcessInfo.processInfo.environment["KMGCCC_DEBUG_SKIP_SWITCH_THEME"] != "1" else { return }
-            await ThemeStore.shared.updateTheme(for: presentation)
-        }
-
-        lyricsPlaybackPipeline.start()
-        playbackCoordinator.onPlaybackProgressChanged = { [weak lyricsPlaybackPipeline] presentation in
-            lyricsPlaybackPipeline?.syncProgressOnly(presentation)
-        }
-
-        playbackCoordinator.onActiveSourceChanged = { [weak ledMeterProvider, weak lyricsVM, weak audioDSPController, weak audioProcessingGlobalsController] source in
-            audioDSPController?.setSourceIsLocal(!source.isExternal)
-            audioProcessingGlobalsController?.setSourceIsLocal(!source.isExternal)
-            ledMeterProvider?.playbackSource = source
-            AudioVisualizationService.shared.setExternalMode(source.isExternal)
-            ExternalAudioCaptureCoordinator.shared.syncRoutingToConsumers()
-            lyricsVM?.refreshConfigFromSettings()
-        }
-        TelemetryService.shared.configure(playbackCoordinator: playbackCoordinator)
-        CrashBreadcrumbRecorder.shared.updateAppContext { context in
-            context.playbackSourceCategory = TelemetryPlaybackMode(
-                source: playbackCoordinator.activeSource
-            ).rawValue
-            context.isPlaying = playerVM.isPlaying
-            context.lastOperationCategory = "library_session_active"
-        }
-        CrashBreadcrumbRecorder.shared.record(.dependenciesReady)
-        ledMeterProvider.playbackSource = playbackCoordinator.activeSource
-        AudioVisualizationService.shared.setExternalMode(playbackCoordinator.activeSource.isExternal)
-        ExternalAudioCaptureCoordinator.shared.configure(
-            ledMeterProvider: ledMeterProvider,
-            settings: AppSettings.shared
-        )
-
-        mainThreadStallMonitor.playbackStateProvider = { [weak playerVM] in
-            let isPlaying = playerVM?.isPlaying ?? false
-            let trackPrefix = FirstUseHitchDiagnostics.trackIDPrefix(playerVM?.currentTrack?.id)
-            let surface = LyricsSurfaceManager.shared.activeSurfaceDescription
-            return (isPlaying, trackPrefix, surface)
-        }
 
         guard let skinManager else { return }
         FullscreenWindowManager.shared.configure(

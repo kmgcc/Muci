@@ -30,7 +30,9 @@ final class SmartPlaybackController {
 
     private let playbackHistoryStore: PlaybackHistoryStore
     private let preferenceStatsService: PreferenceStatsService
-    private let libraryService: LocalLibraryService
+    /// nil for a v2 library session in phase 4a: stats stay in memory until
+    /// the database writes arrive in 4b.
+    private let libraryService: LocalLibraryService?
 
     /// The active shuffle session.
     private var shuffleSession: ShuffleSession?
@@ -71,7 +73,7 @@ final class SmartPlaybackController {
     init(
         playbackHistoryStore: PlaybackHistoryStore,
         preferenceStatsService: PreferenceStatsService = .shared,
-        libraryService: LocalLibraryService
+        libraryService: LocalLibraryService?
     ) {
         self.playbackHistoryStore = playbackHistoryStore
         self.preferenceStatsService = preferenceStatsService
@@ -698,7 +700,7 @@ final class SmartPlaybackController {
         if let trackIDs = notification.userInfo?["trackIDs"] as? [UUID] {
             for trackID in trackIDs {
                 if let track = sourceTracksByID[trackID] {
-                    libraryService.writeMetaOnlyInBackground(for: track, reason: "playbackStats")
+                    libraryService?.writeMetaOnlyInBackground(for: track, reason: "playbackStats")
                 }
             }
         }

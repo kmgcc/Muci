@@ -12,13 +12,17 @@ public enum ManagedMediaError: Error, Equatable {
 /// main file and `Media/<aa>/<assetID>.<role>.<ext>` for companions, where
 /// `<aa>` is the asset ID's first two hex digits. Unlike `Artwork/` and
 /// `Motion/` the name is the asset ID, not the content hash.
+///
+/// A companion whose role is its extension drops the role: WavPack opens
+/// the correction file as the audio path plus `c` (`<assetID>.wvc` beside
+/// `<assetID>.wv`), so `<assetID>.wvc.wvc` would never be found.
 struct ManagedMediaArea: Sendable {
     let root: URL
     let staging: URL
 
     static func relativePath(assetID: String, role: String? = nil, ext: String) -> String {
         let bucket = assetID.prefix(2).lowercased()
-        let name = role.map { "\(assetID).\($0)" } ?? assetID
+        let name = role.map { $0.lowercased() == ext.lowercased() ? assetID : "\(assetID).\($0)" } ?? assetID
         return ext.isEmpty ? "\(bucket)/\(name)" : "\(bucket)/\(name).\(ext.lowercased())"
     }
 
