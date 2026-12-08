@@ -4,6 +4,7 @@ import CoreImage
 import MotionKit
 import QuartzCore
 import SwiftUI
+import VideoToolbox
 
 /// Displays a library-owned video's first frame with a static fallback. Fetching and
 /// persistence belong to the enrichment service; this leaf only plays local media.
@@ -177,9 +178,35 @@ nonisolated struct MotionArtworkFrameProcessor: @unchecked Sendable {
 }
 
 @MainActor
-final class MotionArtworkFrameCapture {
+@Observable
+private final class MotionArtworkFrameDisplayModel {
     var image: CGImage?
-    var resource: MotionArtworkResource?
+    @ObservationIgnored var latestImage: CGImage?
+    @ObservationIgnored var resource: MotionArtworkResource?
+
+    init(image: CGImage? = nil) {
+        self.image = image
+        self.latestImage = image
+    }
+}
+
+private struct MotionArtworkFrameImageView: View {
+    let model: MotionArtworkFrameDisplayModel
+    let size: CGSize
+    let opacity: Double
+
+    var body: some View {
+        if let frame = model.image {
+            Image(decorative: frame, scale: 1)
+                .resizable()
+                .interpolation(.medium)
+                .scaledToFill()
+                .frame(width: size.width, height: size.height)
+                .clipped()
+                .opacity(opacity)
+                .transaction { $0.animation = nil }
+        }
+    }
 }
 
 private struct MotionArtworkFrameSurface: View {
@@ -196,8 +223,7 @@ private struct MotionArtworkFrameSurface: View {
     let onUncroppedFrame: ((CGImage) -> Void)?
     let onFrame: ((CGImage) -> Void)?
     let onFailure: () -> Void
-    @State private var frame: CGImage?
-    @State private var latestCapture = MotionArtworkFrameCapture()
+    @State private var displayModel: MotionArtworkFrameDisplayModel
 
     init(resource: MotionArtworkResource, isPlaying: Bool, defersPlayback: Bool, followsSong: Bool,
          processor: MotionArtworkFrameProcessor?, firstFrame: CGImage?, uncroppedFirstFrame: CGImage? = nil,
@@ -217,7 +243,9 @@ private struct MotionArtworkFrameSurface: View {
         self.onUncroppedFrame = onUncroppedFrame
         self.onFrame = onFrame
         self.onFailure = onFailure
-        _frame = State(initialValue: processor == nil ? firstFrame : nil)
+        _displayModel = State(initialValue: MotionArtworkFrameDisplayModel(
+            image: processor == nil ? firstFrame : nil
+        ))
     }
 
     var body: some View {
@@ -226,6 +254,9 @@ private struct MotionArtworkFrameSurface: View {
                 // This transparent AppKit leaf owns playback and visibility.
                 // The resulting SwiftUI image participates in masks, transforms,
                 // artistic frames and compositing groups on every skin.
+                // Only `MotionArtworkFrameImageView` observes `displayModel.image`,
+                // so per-frame updates never re-evaluate this container or call
+                // `updateNSView` on the player surface.
                 MotionArtworkPlayerSurface(
                     resource: resource, isPlaying: isPlaying, defersPlayback: defersPlayback,
                     followsSong: followsSong, processor: processor,
@@ -233,20 +264,17 @@ private struct MotionArtworkFrameSurface: View {
                     keepsPlayingInHierarchy: keepsPlayingInHierarchy,
                     onFailure: onFailure
                 ) { uncropped, raw, rendered in
-                    latestCapture.resource = resource
-                    latestCapture.image = rendered
+                    displayModel.resource = resource
+                    displayModel.latestImage = rendered
                     onUncroppedFrame?(uncropped)
                     onFrame?(raw)
-                    if displaysFrames { frame = rendered }
+                    if displaysFrames { displayModel.image = rendered }
                 }
-                if let frame {
-                    Image(decorative: frame, scale: 1)
-                        .resizable().interpolation(.high).scaledToFill()
-                        .frame(width: geometry.size.width, height: geometry.size.height)
-                        .clipped()
-                        .opacity(frameOpacity)
-                        .transaction { $0.animation = nil }
-                }
+                MotionArtworkFrameImageView(
+                    model: displayModel,
+                    size: geometry.size,
+                    opacity: frameOpacity
+                )
             }
         }
         // Keep the last video frame until a frame of the new resource arrives.
@@ -254,8 +282,8 @@ private struct MotionArtworkFrameSurface: View {
         .onChange(of: displaysFrames) { _, displays in
             // A paused clip has no next frame to deliver; restore the exact
             // frame the fullscreen layer was showing.
-            guard displays, let image = latestCapture.image else { return }
-            frame = image
+            guard displays, let image = displayModel.latestImage else { return }
+            displayModel.image = image
         }
     }
 }
@@ -358,7 +386,7 @@ nonisolated enum MotionArtworkLoopRange {
 
 private final class MotionArtworkPlayerView: NSView {
     private var videoOutput: AVPlayerItemVideoOutput?
-    private var frameTimer: Timer?
+    private var frameLink: CADisplayLink?
     private var frameTask: Task<Void, Never>?
     private var frameFlightGate = MotionArtworkFrameFlightGate()
     private var pendingProcessorRedraw: CGImage?
@@ -416,6 +444,10 @@ private final class MotionArtworkPlayerView: NSView {
 
     deinit {
         preparationTask?.cancel()
+        MainActor.assumeIsolated {
+            frameLink?.invalidate()
+            frameLink = nil
+        }
         NotificationCenter.default.removeObserver(self)
     }
 
@@ -427,6 +459,9 @@ private final class MotionArtworkPlayerView: NSView {
                 onFailure: @escaping () -> Void, onFrame: @escaping (CGImage, CGImage, CGImage) -> Void) {
         self.onFrame = onFrame
         self.onFailure = onFailure
+        let followsSongChanged = self.followsSong != followsSong
+        let defersPlaybackChanged = self.defersPlayback != defersPlayback
+        let keepsPlayingChanged = self.keepsPlayingInHierarchy != keepsPlayingInHierarchy
         self.followsSong = followsSong
         self.defersPlayback = defersPlayback
         self.keepsPlayingInHierarchy = keepsPlayingInHierarchy
@@ -436,13 +471,15 @@ private final class MotionArtworkPlayerView: NSView {
             frameTask?.cancel()
         }
         frameProcessor = processor
-        if self.resource != resource {
+        let resourceChanged = self.resource != resource
+        if resourceChanged {
             stopPlayer()
             self.resource = resource
             latestUncroppedFrame = nil
             latestRawFrame = nil
             failedResource = nil
         }
+        let wantsPlaybackChanged = wantsPlayback != isPlaying
         if wantsPlayback && !isPlaying {
             // A transition freezes the frame already on screen. Discard an
             // unfinished video frame without losing that displayed source;
@@ -457,7 +494,10 @@ private final class MotionArtworkPlayerView: NSView {
             // one-flight processing gate and skin processor as live frames.
             processFrame(.image(firstFrame))
         }
-        reconcilePlayback()
+        if resourceChanged || wantsPlaybackChanged || defersPlaybackChanged
+            || followsSongChanged || keepsPlayingChanged || player == nil {
+            reconcilePlayback()
+        }
         if processorChanged, let latest = latestUncroppedFrame ?? latestRawFrame { processFrame(.image(latest)) }
     }
 
@@ -495,31 +535,56 @@ private final class MotionArtworkPlayerView: NSView {
             return
         }
         if player == nil { preparePlayer() }
+        guard let player else { return }
         guard (wantsPlayback && !defersPlayback) || latestRawFrame == nil else {
-            player?.pause()
-            frameTimer?.invalidate()
-            frameTimer = nil
+            if player.rate != 0 || player.timeControlStatus != .paused {
+                player.pause()
+            }
+            stopDisplayLink()
             return
         }
-        player?.play()
-        syncToSong(force: false)
-        startFrameTimer()
-    }
-
-    private func startFrameTimer() {
-        guard frameTimer == nil, player != nil else { return }
-        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.readFrame() }
+        if player.rate == 0 && player.timeControlStatus == .paused {
+            player.play()
+            syncToSong(force: false)
         }
-        RunLoop.main.add(timer, forMode: .common)
-        frameTimer = timer
+        startDisplayLink()
     }
 
-    private func readFrame() {
+    private func startDisplayLink() {
+        guard frameLink == nil, player != nil, window != nil else { return }
+        let link = displayLink(target: self, selector: #selector(handleDisplayLink(_:)))
+        link.add(to: .main, forMode: .common)
+        frameLink = link
+    }
+
+    private func stopDisplayLink() {
+        frameLink?.invalidate()
+        frameLink = nil
+    }
+
+    @objc private func handleDisplayLink(_ link: CADisplayLink) {
+        readFrame(hostTime: link.targetTimestamp)
+    }
+
+    private func currentVideoOutput(for player: AVQueuePlayer) -> AVPlayerItemVideoOutput? {
+        if let item = player.currentItem {
+            if let existing = videoOutput, item.outputs.contains(where: { $0 === existing }) {
+                return existing
+            }
+            let attached = videoOutput(for: item)
+            videoOutput = attached
+            return attached
+        }
+        return videoOutput
+    }
+
+    private func readFrame(hostTime: CFTimeInterval) {
         checkSongTimeline()
-        guard !isSeeking, frameTask == nil, let output = videoOutput, let player else { return }
+        guard !isSeeking, frameTask == nil, let player,
+              let output = currentVideoOutput(for: player) else { return }
         let captureStarted = CACurrentMediaTime()
-        let time = player.currentTime()
+        let hostItemTime = output.itemTime(forHostTime: hostTime)
+        let time = (hostItemTime.isValid && !hostItemTime.isIndefinite) ? hostItemTime : player.currentTime()
         guard output.hasNewPixelBuffer(forItemTime: time),
               let buffer = output.copyPixelBuffer(forItemTime: time, itemTimeForDisplay: nil) else { return }
         let captureMilliseconds = (CACurrentMediaTime() - captureStarted) * 1000
@@ -532,6 +597,33 @@ private final class MotionArtworkPlayerView: NSView {
                 pendingProcessorRedraw = image
             }
             return
+        }
+        // Unprocessed upright video frames wrap the IOSurface-backed CVPixelBuffer
+        // directly without GPU->CPU readback or async task-hop jitter.
+        // Static seed/redraw `.image` inputs stay async so `updateNSView` never
+        // mutates SwiftUI observation state during a view update pass.
+        if case .buffer(let buffer, _) = input,
+           frameProcessor == nil,
+           MotionArtworkFrameOrientation.isIdentity(preferredTransform) {
+            let started = CACurrentMediaTime()
+            if let uncropped = MotionArtworkPixelBufferDecoder.decodeZeroCopy(
+                buffer,
+                colorSpace: Self.frameColorSpace(of: buffer)
+            ) {
+                let square = MotionArtworkFrameGeometry.centerSquareCrop(uncropped)
+                let processingMilliseconds = (CACurrentMediaTime() - started) * 1000
+                deliverFrame(
+                    MotionArtworkRenderedFrame(
+                        uncropped: uncropped,
+                        raw: square,
+                        rendered: square,
+                        processingMilliseconds: processingMilliseconds
+                    ),
+                    input: input,
+                    handoffMilliseconds: 0
+                )
+                return
+            }
         }
         guard let requestID = frameFlightGate.begin() else { return }
         let processor = frameProcessor
@@ -549,17 +641,16 @@ private final class MotionArtworkPlayerView: NSView {
                 let square: CGImage
                 switch input {
                 case .buffer(let buffer, _):
-                    let image = MotionArtworkFrameOrientation.apply(CIImage(cvPixelBuffer: buffer), preferredTransform: transform)
                     // Keep the stream's own color space on the frame, as the
                     // first-frame poster does. An untagged image skips ColorSync,
                     // so wide-gamut displays would oversaturate Rec.709 video.
                     let frameSpace = Self.frameColorSpace(of: buffer)
                     guard !Task.isCancelled,
-                          let decoded = Self.imageContext.createCGImage(
-                            image,
-                            from: image.extent,
-                            format: .BGRA8,
-                            colorSpace: frameSpace
+                          let decoded = MotionArtworkPixelBufferDecoder.decode(
+                            buffer,
+                            preferredTransform: transform,
+                            colorSpace: frameSpace,
+                            imageContext: Self.imageContext
                           ) else { return nil }
                     uncropped = decoded
                     square = MotionArtworkFrameGeometry.centerSquareCrop(decoded)
@@ -583,26 +674,34 @@ private final class MotionArtworkPlayerView: NSView {
             let pendingRedraw = self.pendingProcessorRedraw
             self.pendingProcessorRedraw = nil
             if self.frameGeneration == generation, !Task.isCancelled, let frame {
-                let isFirstFrame = self.latestRawFrame == nil
-                self.latestUncroppedFrame = frame.uncropped
-                self.latestRawFrame = frame.raw
-                self.onFrame?(frame.uncropped, frame.raw, frame.rendered)
-                if isFirstFrame { self.reconcilePlayback() }
-                if case .buffer(_, let captureMilliseconds) = input, self.wantsPlayback {
-                    let handoffMilliseconds = max(
-                        0,
-                        (CACurrentMediaTime() - requestStartedAt) * 1000 - frame.processingMilliseconds
-                    )
-                    self.recordFrameDelivery(
-                        captureMilliseconds: captureMilliseconds,
-                        processingMilliseconds: frame.processingMilliseconds,
-                        handoffMilliseconds: handoffMilliseconds
-                    )
-                }
+                let handoffMilliseconds = max(
+                    0,
+                    (CACurrentMediaTime() - requestStartedAt) * 1000 - frame.processingMilliseconds
+                )
+                self.deliverFrame(frame, input: input, handoffMilliseconds: handoffMilliseconds)
             }
             if let pendingRedraw {
                 self.processFrame(.image(pendingRedraw))
             }
+        }
+    }
+
+    private func deliverFrame(
+        _ frame: MotionArtworkRenderedFrame,
+        input: MotionArtworkFrameInput,
+        handoffMilliseconds: Double
+    ) {
+        let isFirstFrame = latestRawFrame == nil
+        latestUncroppedFrame = frame.uncropped
+        latestRawFrame = frame.raw
+        onFrame?(frame.uncropped, frame.raw, frame.rendered)
+        if isFirstFrame { reconcilePlayback() }
+        if case .buffer(_, let captureMilliseconds) = input, wantsPlayback {
+            recordFrameDelivery(
+                captureMilliseconds: captureMilliseconds,
+                processingMilliseconds: frame.processingMilliseconds,
+                handoffMilliseconds: handoffMilliseconds
+            )
         }
     }
 
@@ -680,6 +779,7 @@ private final class MotionArtworkPlayerView: NSView {
         let player = AVQueuePlayer()
         player.isMuted = true
         player.volume = 0
+        player.automaticallyWaitsToMinimizeStalling = false
         player.preventsDisplaySleepDuringVideoPlayback = false
         self.player = player
         videoRange = range
@@ -772,8 +872,10 @@ private final class MotionArtworkPlayerView: NSView {
             return output
         }
         let output = AVPlayerItemVideoOutput(pixelBufferAttributes: [
-            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: any Sendable]
         ])
+        output.suppressesPlayerRendering = true
         item.add(output)
         return output
     }
@@ -786,8 +888,7 @@ private final class MotionArtworkPlayerView: NSView {
         frameGeneration = UUID()
         frameTask?.cancel()
         pendingProcessorRedraw = nil
-        frameTimer?.invalidate()
-        frameTimer = nil
+        stopDisplayLink()
         videoOutput = nil
         itemObservation?.invalidate()
         itemObservation = nil
@@ -807,6 +908,11 @@ private final class MotionArtworkPlayerView: NSView {
         reconcilePlayback()
     }
 
+    @objc private func screenDidChange(_ notification: Notification) {
+        stopDisplayLink()
+        reconcilePlayback()
+    }
+
     private func installVisibilityObservers() {
         guard observedWindow !== window else { return }
         NotificationCenter.default.removeObserver(self)
@@ -821,6 +927,10 @@ private final class MotionArtworkPlayerView: NSView {
                 self, selector: #selector(visibilityDidChange(_:)), name: name, object: window
             )
         }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(screenDidChange(_:)),
+            name: NSWindow.didChangeScreenNotification, object: window
+        )
     }
 
     func releaseResources() {
@@ -848,6 +958,13 @@ private nonisolated struct MotionArtworkRenderedFrame: @unchecked Sendable {
 }
 
 nonisolated enum MotionArtworkFrameOrientation {
+    static func isIdentity(_ preferredTransform: CGAffineTransform) -> Bool {
+        abs(preferredTransform.a - 1) < 1e-4
+            && abs(preferredTransform.b) < 1e-4
+            && abs(preferredTransform.c) < 1e-4
+            && abs(preferredTransform.d - 1) < 1e-4
+    }
+
     static func apply(_ image: CIImage, preferredTransform: CGAffineTransform) -> CIImage {
         // Track coordinates run down from the top, while Core Image runs up
         // from the bottom. Reverse the Y axis on both sides of the transform.
@@ -858,6 +975,44 @@ nonisolated enum MotionArtworkFrameOrientation {
         )
         let oriented = image.transformed(by: imageTransform)
         return oriented.transformed(by: CGAffineTransform(translationX: -oriented.extent.minX, y: -oriented.extent.minY))
+    }
+}
+
+nonisolated enum MotionArtworkPixelBufferDecoder {
+    /// Wraps an upright `CVPixelBuffer` into a `CGImage` without GPU->CPU readback.
+    static func decodeZeroCopy(_ buffer: CVPixelBuffer, colorSpace: CGColorSpace) -> CGImage? {
+        var cgImage: CGImage?
+        let status = VTCreateCGImageFromCVPixelBuffer(buffer, options: nil, imageOut: &cgImage)
+        guard status == noErr, let cgImage else { return nil }
+        if CVImageBufferGetColorSpace(buffer) == nil || cgImage.colorSpace == nil {
+            return cgImage.copy(colorSpace: colorSpace) ?? cgImage
+        }
+        return cgImage
+    }
+
+    /// Decodes a `CVPixelBuffer` into an oriented `CGImage`, preferring the
+    /// zero-copy VideoToolbox path for upright frames and falling back to
+    /// Core Image only for rotated/mirrored tracks or unsupported buffers.
+    static func decode(
+        _ buffer: CVPixelBuffer,
+        preferredTransform: CGAffineTransform,
+        colorSpace: CGColorSpace,
+        imageContext: CIContext
+    ) -> CGImage? {
+        if MotionArtworkFrameOrientation.isIdentity(preferredTransform),
+           let zeroCopy = decodeZeroCopy(buffer, colorSpace: colorSpace) {
+            return zeroCopy
+        }
+        let image = MotionArtworkFrameOrientation.apply(
+            CIImage(cvPixelBuffer: buffer),
+            preferredTransform: preferredTransform
+        )
+        return imageContext.createCGImage(
+            image,
+            from: image.extent,
+            format: .BGRA8,
+            colorSpace: colorSpace
+        )
     }
 }
 
@@ -1875,7 +2030,7 @@ private final class MotionArtworkFullscreenVideoLayerView: NSView {
         videoLayer.contentsGravity = .resizeAspectFill
         videoLayer.masksToBounds = true
         videoLayer.cornerCurve = .continuous
-        videoLayer.minificationFilter = .trilinear
+        videoLayer.minificationFilter = .linear
         videoLayer.magnificationFilter = .linear
         videoLayer.allowsEdgeAntialiasing = true
         root.addSublayer(videoLayer)
