@@ -25,12 +25,21 @@ fi
 mkdir -p "$SOURCE" "$DOWNLOADS" "$WORK" "$(dirname "$PRODUCT")"
 if [[ ! -f "$PRODUCT/.stamp" || "$(cat "$PRODUCT/.stamp")" != "$STAMP" ]]; then
   ARCHIVE="$DOWNLOADS/ffmpeg-$FFMPEG_VERSION.tar.xz"
-  if [[ ! -f "$ARCHIVE" ]]; then
-    curl -fsSL --retry 2 "https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz" -o "$ARCHIVE"
-  fi
-  if [[ "$(shasum -a 256 "$ARCHIVE" | cut -d ' ' -f1)" != "$FFMPEG_SHA" ]]; then
-    echo 'error: FFmpeg source checksum mismatch' >&2
-    exit 1
+  if [[ ! -f "$ARCHIVE" ]] || [[ "$(shasum -a 256 "$ARCHIVE" | cut -d ' ' -f1)" != "$FFMPEG_SHA" ]]; then
+    (
+      FFMPEG_URL="https://ffmpeg.org/releases/ffmpeg-$FFMPEG_VERSION.tar.xz"
+      TEMP_ARCHIVE="$(mktemp "$ARCHIVE.XXXXXX")"
+      trap 'rm -f "$TEMP_ARCHIVE"' EXIT
+      if ! curl -fsSL --http1.1 --retry 2 --connect-timeout 15 --max-time 300 "$FFMPEG_URL" -o "$TEMP_ARCHIVE"; then
+        echo "error: Failed to download FFmpeg source from $FFMPEG_URL" >&2
+        exit 1
+      fi
+      if [[ "$(shasum -a 256 "$TEMP_ARCHIVE" | cut -d ' ' -f1)" != "$FFMPEG_SHA" ]]; then
+        echo 'error: FFmpeg source checksum mismatch' >&2
+        exit 1
+      fi
+      mv -f "$TEMP_ARCHIVE" "$ARCHIVE"
+    )
   fi
   for ITEM in WavPack dsd-nexus; do
     if [[ "$ITEM" == WavPack ]]; then
