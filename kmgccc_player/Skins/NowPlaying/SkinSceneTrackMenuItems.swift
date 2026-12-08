@@ -10,16 +10,16 @@ struct SkinSceneTrackMenuItems: View {
     @Environment(\.skinSceneSurface) private var surface
     @Environment(PlaybackCoordinator.self) private var playback
     @Environment(PlayerViewModel.self) private var player
-    @Environment(LibraryViewModel.self) private var library
+    @Environment(\.libraryTrackActions) private var trackActions
 
     var body: some View {
         if let track = playback.stablePresentation.localTrack {
-            let playlist = library.queueSourcePlaylist(containing: track, source: player.activeLibraryQueueSource)
+            let playlist = trackActions.queueSourcePlaylist(player.activeLibraryQueueSource)
             TrackActionMenuContent(
                 track: track, onPlay: {}, onEditTrack: { _ in actions.openTrackEdit() },
                 onDeleteFromLibraryRequest: { _ in actions.deleteTrack() },
-                onRemoveFromCurrentPlaylist: playlist.map { playlist in
-                    { track in Task { await library.removeTracksFromPlaylist([track], playlist: playlist) } }
+                onRemoveFromCurrentPlaylist: playlist.flatMap { playlist in
+                    trackActions.removeFromPlaylist.map { remove in { (track: Track) in _ = Task { await remove([track], playlist.id) } } }
                 },
                 onShowDetails: { _ in actions.openTrackDetail() },
                 showsPlay: false, showsNavigation: surface == .window,
@@ -45,14 +45,12 @@ struct SkinMotionArtworkMenuItem: View {
     }
 }
 
-extension LibraryViewModel {
-    /// The playlist the current queue was started from, when it still holds `track`.
-    func queueSourcePlaylist(containing track: Track, source: LibraryQueueSource?) -> Playlist? {
+extension LibraryTrackActions {
+    /// The playlist the current queue was started from.
+    func queueSourcePlaylist(_ source: LibraryQueueSource?) -> PlaylistEntry? {
         let prefix = "playlist-"
-        guard case .librarySelection(let identity)? = source, identity.hasPrefix(prefix),
-              let id = UUID(uuidString: String(identity.dropFirst(prefix.count))),
-              let playlist = playlists.first(where: { $0.id == id }),
-              playlist.tracks.contains(where: { $0.id == track.id }) else { return nil }
-        return playlist
+        guard case .librarySelection(let identity)? = source, identity.hasPrefix(prefix) else { return nil }
+        let id = String(identity.dropFirst(prefix.count))
+        return playlists().first { $0.id.caseInsensitiveCompare(id) == .orderedSame }
     }
 }

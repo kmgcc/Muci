@@ -101,7 +101,9 @@ struct LibraryEnrichmentSettingsSection: View {
 }
 
 private struct ResetSettingsView: View {
-    @Environment(LibraryViewModel.self) private var libraryVM
+    /// v1 library only; nil on a v2 library until these sections move to
+    /// the store (4b, 4c).
+    @Environment(LibraryViewModel.self) private var libraryVM: LibraryViewModel?
     @Environment(PlayerViewModel.self) private var playerVM
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.motionTokens) private var motionTokens
@@ -149,8 +151,8 @@ private struct ResetSettingsView: View {
                 .help(isMoreSettingsExpanded ? "收起" : "展开")
                 .accessibilityLabel(isMoreSettingsExpanded ? "收起更多设置" : "展开更多设置")
             }) {
-                if isMoreSettingsExpanded {
-                    musicPreferenceResetControl
+                if isMoreSettingsExpanded, let libraryVM {
+                    musicPreferenceResetControl(libraryVM)
                 } else {
                     Text("包含播放统计数据重置")
                         .settingsDescriptionStyle()
@@ -181,7 +183,7 @@ private struct ResetSettingsView: View {
         UserDefaults.standard.synchronize()
     }
 
-    private var musicPreferenceResetControl: some View {
+    private func musicPreferenceResetControl(_ libraryVM: LibraryViewModel) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Button("重置播放统计数据", role: .destructive) {
                 MusicPreferenceResetDialogPresenter.present(

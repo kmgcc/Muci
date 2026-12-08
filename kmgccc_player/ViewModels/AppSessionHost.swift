@@ -24,6 +24,9 @@ final class AppSessionHost: ObservableObject {
     /// The active v2 library session, when the active library is a v2
     /// database (phase 4a). Exclusive with `libraryVM`.
     @Published private(set) var storeSession: StoreLibrarySession?
+    /// What the window's playing-track surfaces can do with the active
+    /// library's tracks.
+    @Published private(set) var trackActions = LibraryTrackActions.inert
     private var storeSessionGeneration: UInt64 = 1 << 32
     @Published private(set) var playerVM: PlayerViewModel?
     @Published private(set) var playbackCoordinator: PlaybackCoordinator?
@@ -103,7 +106,7 @@ final class AppSessionHost: ObservableObject {
     let activeLibraryBinding: ActiveLibraryBinding
 
     var cacheServices: LibraryCacheServices? {
-        activeLibraryBinding.activeSession?.cacheServices
+        storeSession?.playback?.cacheServices ?? activeLibraryBinding.activeSession?.cacheServices
     }
 
     var homeVM: HomeViewModel {
@@ -111,7 +114,8 @@ final class AppSessionHost: ObservableObject {
     }
 
     var playbackHistoryStore: PlaybackHistoryStore {
-        activeLibraryBinding.activeSession?.playbackHistoryStore ?? placeholderPlaybackHistoryStore
+        storeSession?.playback?.playbackHistoryStore
+            ?? activeLibraryBinding.activeSession?.playbackHistoryStore ?? placeholderPlaybackHistoryStore
     }
 
     /// Shared by the history page and AppKit's main-window toolbar so search,
@@ -251,8 +255,10 @@ final class AppSessionHost: ObservableObject {
         }
         sessionController.didActivateSession = { [weak self] session in
             if let self, let storeSession = session as? StoreLibrarySession {
+                self.trackActions = .store(storeSession, uiState: self.uiState)
                 if let playback = storeSession.playback { self.publishStorePlayback(playback) }
                 self.storeSession = storeSession
+                self.attachStoreWindow()
                 await self.restoreStorePlaybackMemory(storeSession)
                 self.concludeFirstRunLibrarySetup()
                 self.libraryStartupFailureMessage = nil
@@ -1520,122 +1526,19 @@ final class AppSessionHost: ObservableObject {
                 Log.error("[LibraryLifecycle] pending removal repair failed", category: .library)
             }
         }
-        // Phase 4a: an active v2 entry in `LibraryRegistry-v2.json` opens
-        // through the database session; v1 startup is skipped.
-        // Automation and v1 launch prompts come back with 4i / phase 5.
+        // The window shows v2 libraries only (phase 4a step 10): the active
+        // entry in `LibraryRegistry-v2.json` opens through the database
+        // session. A v1 library is migrated first (command-line migration
+        // during development; the in-App flow comes with phase 5).
         if lifecycleRecoverySucceeded, await openActiveStoreLibraryIfNeeded() {
+            DebugUIHooks.installIfEnabled(appSession: self)
             hasCompletedInitialSetup = true
             return
         }
-        let startupResolution: LibraryStartupResolution
-        if lifecycleRecoverySucceeded, let registryStore {
-            startupResolution = await LibraryStartupContextResolver(registryStore: registryStore)
-                .resolve(allowSuccessorAfterRemoval: successorModeAfterRemoval)
-        } else if lifecycleRecoverySucceeded, let initialLibraryContext {
-            startupResolution = .context(initialLibraryContext)
-        } else if lifecycleRecoverySucceeded {
-            startupResolution = .noActive
-        } else {
-            startupResolution = .unavailable
+        if libraryStartupFailureMessage == nil {
+            libraryStartupFailureMessage = "没有可打开的新格式资料库。旧资料库需要先迁移。"
         }
-        switch startupResolution {
-        case .context(let startupContext):
-            do {
-                guard let libraryOpenService else { throw LibraryOpenError.libraryNotRegistered }
-                _ = try await libraryOpenService.open(selectedURL: startupContext.rootURL, expectedContext: startupContext)
-                await restorePlaybackMemoryIfNeeded()
-            } catch {
-                libraryStartupFailureMessage = LibraryOpenFailure.message(for: error)
-                Log.error(
-                    "[LibrarySession] initial load failed library=\(startupContext.id): \(error)",
-                    category: .library
-                )
-                await releaseActiveSessionBindings()
-                if persistedLibraryRecoveryState == nil,
-                   LibraryStartupFailurePolicy.permitsFactoryDefaultFallback(after: error) {
-                    if let defaultContext = await ensureFactoryDefaultLibraryIfNeeded(
-                        allowUnreachableActiveLibrary: true
-                    ) {
-                        await restorePlaybackMemoryIfNeeded()
-                        _ = defaultContext
-                    }
-                } else {
-                    Log.warning(
-                        "[LibrarySession] active library activation deferred; default creation suppressed: \(error)",
-                        category: .library
-                    )
-                }
-            }
-        case .noActive:
-            if persistedLibraryRecoveryState != nil {
-                Log.info("[LibrarySession] no active library; persisted recovery state defers default creation", category: .library)
-            } else if let defaultContext = await ensureFactoryDefaultLibraryIfNeeded(
-                defersFirstLibraryToSetup: true
-            ) {
-                // The default-library path is either opened or created by the
-                // lifecycle service. Both paths activate the session before
-                // returning, so the normal empty-library UI can render.
-                await restorePlaybackMemoryIfNeeded()
-                _ = defaultContext
-            } else if isAwaitingFirstRunLibrarySetup {
-                Log.info("[LibrarySession] no library yet; waiting for first-run setup", category: .library)
-            } else {
-                Log.info("[LibrarySession] no active library; waiting for chooser", category: .library)
-            }
-        case .unavailable:
-            if lifecycleRecoverySucceeded, persistedLibraryRecoveryState == nil,
-               let defaultContext = await ensureFactoryDefaultLibraryIfNeeded(
-                allowUnreachableActiveLibrary: true
-            ) {
-                await restorePlaybackMemoryIfNeeded()
-                _ = defaultContext
-            } else {
-                Log.info("[LibrarySession] active library unavailable; waiting for reconnect", category: .library)
-            }
-        }
-
-        // Apart from first-run setup, a normal launch must never publish a
-        // completed setup with a nil session. This bounded retry also covers a
-        // short-lived contention window when a previous instance is still
-        // releasing its writer lease.
-        if lifecycleRecoverySucceeded,
-           persistedLibraryRecoveryState == nil,
-           !isAwaitingFirstRunLibrarySetup,
-           activeLibraryBinding.activeSession == nil {
-            _ = await ensureFactoryDefaultLibraryWithRetries()
-        }
-        if activeLibraryBinding.activeSession != nil { libraryStartupFailureMessage = nil }
-
-#if DEBUG
-        DebugCrashTrigger.scheduleIfRequested()
-#endif
         hasCompletedInitialSetup = true
-        showPreservedRelocationCopiesIfNeeded()
-        scheduleDeferredLaunchPromptsIfNeeded()
-        DebugUIHooks.installIfEnabled(appSession: self)
-        if AppSettings.shared.automationEndpointEnabled {
-            do {
-                try await automationIPCServer?.start()
-                isAutomationRunning = automationIPCServer?.isRunning == true
-            } catch {
-                // Automation is an optional control plane. A stale socket or a
-                // transient listener failure must not prevent normal playback and
-                // library UI startup; the CLI receives a bounded unavailable
-                // result until the next App launch.
-                isAutomationRunning = false
-                Log.error(
-                    "[Automation] failed to start IPC server: \(error.localizedDescription)",
-                    category: .library
-                )
-            }
-        }
-        CacheManager.trimProcessMemory()
-        Task { @MainActor in
-            try? await Task.sleep(for: .seconds(1))
-            CacheManager.trimProcessMemory()
-            try? await Task.sleep(for: .seconds(7))
-            CacheManager.trimRoutinePlaybackMemory()
-        }
     }
 
     /// Re-attempts the factory-default recovery path without repeating all
@@ -2425,8 +2328,30 @@ final class AppSessionHost: ObservableObject {
             lyricsVM: playback.lyricsViewModel,
             ledMeterProvider: playback.ledMeterProvider
         )
+        if let skinManager {
+            FullscreenWindowManager.shared.configure(
+                trackActions: trackActions,
+                playerVM: playback.playerViewModel,
+                playbackCoordinator: playback.playbackCoordinator,
+                lyricsVM: playback.lyricsViewModel,
+                ledMeterProvider: playback.ledMeterProvider,
+                cacheServices: playback.cacheServices,
+                skinManager: skinManager,
+                uiState: uiState
+            )
+        }
+        AppDelegate.shared?.configureDockPlayback(playbackCoordinator: playback.playbackCoordinator)
         installTerminationHandlers()
         startPlaybackMemoryAutosave()
+    }
+
+    /// A window shown without a library holds no library observers; rebuild
+    /// it the way a library switch does once the v2 session is published.
+    private func attachStoreWindow() {
+        if !AppKitMainSplitWindowController.isRebuildingAfterLibrarySwitch {
+            AppKitMainSplitWindowController.releaseActiveLibraryReferences()
+        }
+        AppKitMainSplitWindowController.rebuildAfterLibrarySwitchIfNeeded(appSession: self)
     }
 
     private func publishActiveSession(_ session: LibrarySession) async {
@@ -2566,7 +2491,7 @@ final class AppSessionHost: ObservableObject {
 
         guard let skinManager else { return }
         FullscreenWindowManager.shared.configure(
-            libraryVM: libraryVM,
+            trackActions: .inert,
             playerVM: playerVM,
             playbackCoordinator: playbackCoordinator,
             lyricsVM: lyricsVM,
@@ -2605,6 +2530,7 @@ final class AppSessionHost: ObservableObject {
     private func releaseActiveSessionBindings() async {
         if storeSession != nil { savePlaybackMemory() }
         storeSession = nil
+        trackActions = .inert
         audioDSPController.detachPlayback()
         audioProcessingGlobalsController.detachPlayback()
         await cacheServices?.detachBackgroundSources()

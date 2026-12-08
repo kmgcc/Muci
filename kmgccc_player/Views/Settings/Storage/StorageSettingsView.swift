@@ -11,7 +11,9 @@ import SwiftUI
 struct StorageSettingsView: View {
     @EnvironmentObject private var appSession: AppSessionHost
     @EnvironmentObject private var themeStore: ThemeStore
-    @Environment(LibraryViewModel.self) private var libraryVM
+    /// v1 library only; nil on a v2 library until these sections move to
+    /// the store (4b, 4c).
+    @Environment(LibraryViewModel.self) private var libraryVM: LibraryViewModel?
     @Environment(LibraryCacheServices.self) private var cacheServices
     @Environment(PlaybackCoordinator.self) private var playbackCoordinator
 
@@ -156,7 +158,7 @@ struct StorageSettingsView: View {
         guard !isRebuildingIndex else { return }
         isRebuildingIndex = true
         Task {
-            await libraryVM.clearIndexCacheAndRebuild()
+            await libraryVM?.clearIndexCacheAndRebuild()
             isRebuildingIndex = false
             await refresh()
         }
@@ -168,7 +170,7 @@ struct StorageSettingsView: View {
         await model.refresh(
             storage: cacheServices.storageLocations,
             activeLibraryID: context.id,
-            tracks: libraryVM.allTracks,
+            tracks: libraryVM?.allTracks ?? [],
             registry: registry
         )
     }

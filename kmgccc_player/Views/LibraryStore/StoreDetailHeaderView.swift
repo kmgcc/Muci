@@ -25,7 +25,7 @@ struct StoreDetailHeaderView: View {
     @State private var artwork: NSImage?
     @State private var isShowingDescriptionReader = false
 
-    private static let artworkSide = LibraryDetailHeaderView.artworkSide
+    private static let artworkSide = LibraryDetailHeaderMetrics.artworkSide
     private static let visibleDescriptionLineCount = 6
     private var buttonHeight: CGFloat { GlassStyleTokens.headerControlHeight }
 

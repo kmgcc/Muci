@@ -382,11 +382,6 @@ final class HomeWindowLayoutState {
         guard isHomeMode != active else { return }
         isHomeMode = active
         onHomeModeChange?(active)
-        if !active {
-            // Keep the bounded Home artwork caches for the return transition.
-            // Memory-pressure and fullscreen paths still release them explicitly.
-            HomeArtworkPreheater.shared.cancel()
-        }
     }
 
     func setEmbeddedFullscreenActive(_ active: Bool) {

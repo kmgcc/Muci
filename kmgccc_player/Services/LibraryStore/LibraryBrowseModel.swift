@@ -91,6 +91,18 @@ final class LibraryBrowseModel {
     var folderSearchText = ""
     private(set) var folderSearchScope: FolderSearchScope?
 
+    /// The track list page on screen, for the toolbar's play item.
+    private(set) var activeTrackPage: StoreTrackListPage?
+    /// "Locate the playing song": the page scrolls to it once its list is
+    /// read, then clears the request.
+    private(set) var revealRequest: RevealRequest?
+
+    struct RevealRequest: Equatable {
+        let selection: BrowseSelection
+        let trackID: String
+        let token: Int
+    }
+
     private(set) var collectionOrders = CollectionOrders()
     /// The selected page's track order; `nil` while it is read and on
     /// pages without a track list.
@@ -161,6 +173,29 @@ final class LibraryBrowseModel {
         backStack.removeAll()
         forwardStack.removeAll()
         isHomeDrilldown = false
+    }
+
+    // MARK: Toolbar
+
+    func setActiveTrackPage(_ page: StoreTrackListPage) {
+        activeTrackPage = page
+    }
+
+    func clearActiveTrackPage(_ page: StoreTrackListPage) {
+        if activeTrackPage === page { activeTrackPage = nil }
+    }
+
+    /// Shows `target` and scrolls it to `trackID`.
+    func reveal(_ trackID: String, in target: BrowseSelection) {
+        if target != selection {
+            clearHistory()
+            select(target)
+        }
+        revealRequest = RevealRequest(selection: target, trackID: trackID, token: (revealRequest?.token ?? 0) + 1)
+    }
+
+    func finishReveal(_ request: RevealRequest) {
+        if revealRequest == request { revealRequest = nil }
     }
 
     // MARK: Folder search

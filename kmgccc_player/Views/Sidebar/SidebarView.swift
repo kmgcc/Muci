@@ -22,12 +22,15 @@ import SwiftUI
 /// The NavigationSplitView sidebar column automatically gets system Liquid Glass.
 struct SidebarView: View {
 
-    @Environment(LibraryViewModel.self) private var libraryVM
+    /// v1 library only: the settings sheet and the failed-enrichment editor
+    /// still read it until those move to the store (4b, 4e).
+    @Environment(LibraryViewModel.self) private var libraryVM: LibraryViewModel?
     @Environment(LibraryBrowseModel.self) private var browse
     @Environment(LibraryCollectionsModel.self) private var collections
     @Environment(\.storeLibrarySession) private var storeSession
     @Environment(LibraryThumbnails.self) private var thumbnails: LibraryThumbnails?
-    @Environment(ImportEnrichmentService.self) private var importEnrichmentService
+    /// v1 import enrichment; v2 imports return in 4c.
+    @Environment(ImportEnrichmentService.self) private var importEnrichmentService: ImportEnrichmentService?
     @Environment(PlayerViewModel.self) private var playerVM
     @Environment(PlaybackCoordinator.self) private var playbackCoordinator
     @Environment(LyricsViewModel.self) private var lyricsVM
@@ -492,7 +495,7 @@ struct SidebarView: View {
                 }
             }
         }
-        .motionAnimation(.microInteraction, value: importEnrichmentService.hasOutstandingWork)
+        .motionAnimation(.microInteraction, value: importEnrichmentService?.hasOutstandingWork)
         .motionAnimation(.microInteraction, value: libraryCompletionService?.showsInSidebar)
         .motionAnimation(.microInteraction, value: uiState.sidebarNotice?.id)
         .motionAnimation(.microInteraction, value: hasSidebarTaskProgress)
@@ -688,8 +691,8 @@ struct SidebarView: View {
             || updateSidebarProgress != nil
             || updateCoordinator.readyUpdate != nil
             || updateCoordinator.postUpdateNotice != nil
-            || importEnrichmentService.hasOutstandingWork
-            || importEnrichmentService.completionSummary != nil
+            || importEnrichmentService?.hasOutstandingWork == true
+            || importEnrichmentService?.completionSummary != nil
             || libraryCompletionService?.showsInSidebar == true
             || activeLibraryImportTask != nil
             || !uiState.libraryImportFailureReports.isEmpty
@@ -798,18 +801,18 @@ struct SidebarView: View {
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
 
-            if importEnrichmentService.hasOutstandingWork {
+            if let importEnrichmentService, importEnrichmentService.hasOutstandingWork {
                 // Deferred enrichment runs after the import sheet closes, so
                 // this card is the only place its progress appears.
                 Button {
                     EnrichmentStatusDialogPresenter.present(service: importEnrichmentService)
                 } label: {
-                    SidebarTaskProgressView(progress: importEnrichmentSidebarProgress)
+                    SidebarTaskProgressView(progress: Self.enrichmentProgress(importEnrichmentService))
                 }
                 .buttonStyle(.plain)
                 .help("点击查看每首歌曲的补全状态")
                 .transition(.opacity)
-            } else if let summary = importEnrichmentService.completionSummary {
+            } else if let importEnrichmentService, let summary = importEnrichmentService.completionSummary {
                 SidebarEnrichmentCompletionNotice(
                     summary: summary,
                     onShowFailures: { showFailedEnrichmentEditor(failedTrackIDs: summary.failedTrackIDs) },
@@ -1348,8 +1351,8 @@ struct SidebarView: View {
         }
     }
 
-    private var importEnrichmentSidebarProgress: SidebarTaskProgress {
-        let progress = importEnrichmentService.progress
+    private static func enrichmentProgress(_ service: ImportEnrichmentService) -> SidebarTaskProgress {
+        let progress = service.progress
         let fraction = progress.totalEnqueued > 0
             ? Double(progress.completedCount) / Double(progress.totalEnqueued)
             : nil
@@ -1363,7 +1366,7 @@ struct SidebarView: View {
 
     private func showFailedEnrichmentEditor(failedTrackIDs: [UUID]) {
         let failedSet = Set(failedTrackIDs)
-        let tracks = libraryVM.allTracks.filter { failedSet.contains($0.id) }
+        let tracks = (libraryVM?.allTracks ?? []).filter { failedSet.contains($0.id) }
         guard !tracks.isEmpty else { return }
         failedEnrichmentEditRequest = FailedEnrichmentEditRequest(tracks: tracks)
     }

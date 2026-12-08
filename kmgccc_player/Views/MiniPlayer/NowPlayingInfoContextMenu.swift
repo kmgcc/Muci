@@ -90,7 +90,7 @@ struct TrackActionMenuContent: View {
     var removeFromPlaylistName: String?
     var diagnosticSurface: String = "TrackContextMenu"
 
-    @Environment(LibraryViewModel.self) private var libraryVM
+    @Environment(\.libraryTrackActions) private var actions
     @Environment(UIStateViewModel.self) private var uiState
 
     init(
@@ -142,7 +142,7 @@ struct TrackActionMenuContent: View {
     var body: some View {
         FirstUseHitchDiagnostics.measure(
             "TrackActionMenuContent.body",
-            detail: "surface=\(diagnosticSurface), track=\(trackIDPrefix), playlists=\(libraryVM.playlists.count)"
+            detail: "surface=\(diagnosticSurface), track=\(trackIDPrefix)"
         ) {
             menuBody
         }
@@ -198,13 +198,13 @@ struct TrackActionMenuContent: View {
             Divider()
         }
 
-        if showsLike {
+        if showsLike, let setLikeState = actions.setLikeState {
             let isManuallyLiked = currentManualLikeState == .liked
             Button {
                 let nextState: ManualLikeState = isManuallyLiked ? .none : .liked
                 invokeAction(isManuallyLiked ? "unlike" : "like") {
                     Task {
-                        await libraryVM.setManualLikeState(nextState, for: track)
+                        await setLikeState(nextState, track)
                     }
                 }
             } label: {
@@ -216,13 +216,13 @@ struct TrackActionMenuContent: View {
             }
         }
 
-        if showsDislike {
+        if showsDislike, let setLikeState = actions.setLikeState {
             let isManuallyDisliked = currentManualLikeState == .disliked
             Button {
                 let nextState: ManualLikeState = isManuallyDisliked ? .none : .disliked
                 invokeAction(isManuallyDisliked ? "undislike" : "dislike") {
                     Task {
-                        await libraryVM.setManualLikeState(nextState, for: track)
+                        await setLikeState(nextState, track)
                     }
                 }
             } label: {
@@ -232,13 +232,16 @@ struct TrackActionMenuContent: View {
 
         Divider()
 
-        Menu {
-            playlistSubmenuContent
-        } label: {
-            Label("添加到播放列表...", systemImage: "plus.circle")
-                .labelStyle(.titleOnly)
+        if let addToPlaylist = actions.addToPlaylist {
+            let playlists = actions.playlists()
+            Menu {
+                playlistSubmenuContent(playlists, add: addToPlaylist)
+            } label: {
+                Label("添加到播放列表...", systemImage: "plus.circle")
+                    .labelStyle(.titleOnly)
+            }
+            .id("single_add_to_playlist_\(playlists.count)")
         }
-        .id("single_add_to_playlist_\(libraryVM.playlists.count)")
 
         if let onRemoveFromCurrentPlaylist {
             Button {
@@ -269,20 +272,19 @@ struct TrackActionMenuContent: View {
             }
         }
 
-        Button {
-            invokeAction("editTrack") {
-                onEditTrack(track)
+        if actions.editor != nil {
+            Button {
+                invokeAction("editTrack") {
+                    onEditTrack(track)
+                }
+            } label: {
+                Label("编辑歌曲信息", systemImage: "info.circle")
             }
-        } label: {
-            Label("编辑歌曲信息", systemImage: "info.circle")
         }
 
-        if canRelocateAudioFile {
+        if canRelocateAudioFile, let relocate = actions.relocate {
             Button {
-                TrackAudioRelocationAction(
-                    libraryVM: libraryVM,
-                    uiState: uiState
-                ).run(for: track)
+                relocate(track)
             } label: {
                 Label("重新定位音频文件…", systemImage: "waveform.badge.magnifyingglass")
             }
@@ -291,7 +293,7 @@ struct TrackActionMenuContent: View {
         if showsNavigation && shouldShowArtistNavigation {
             Button {
                 invokeAction("navigateArtist") {
-                    libraryVM.navigateToArtist(for: track, uiState: uiState)
+                    actions.showArtist?(track)
                 }
             } label: {
                 Label("查看艺人", systemImage: "person.crop.circle")
@@ -301,14 +303,14 @@ struct TrackActionMenuContent: View {
         if showsNavigation && shouldShowAlbumNavigation {
             Button {
                 invokeAction("navigateAlbum") {
-                    libraryVM.navigateToAlbum(for: track, uiState: uiState)
+                    actions.showAlbum?(track)
                 }
             } label: {
                 Label("查看专辑", systemImage: "rectangle.stack")
             }
         }
 
-        if showsDeleteFromLibrary {
+        if showsDeleteFromLibrary, actions.delete != nil {
             Divider()
 
             Button(role: .destructive) {
@@ -326,8 +328,11 @@ struct TrackActionMenuContent: View {
     }
 
     @ViewBuilder
-    private var playlistSubmenuContent: some View {
-        let detail = "track=\(trackIDPrefix), playlists=\(libraryVM.playlists.count)"
+    private func playlistSubmenuContent(
+        _ playlists: [LibraryTrackActions.PlaylistEntry],
+        add: @escaping ([Track], LibraryTrackActions.PlaylistEntry) async -> Void
+    ) -> some View {
+        let detail = "track=\(trackIDPrefix), playlists=\(playlists.count)"
         let submenuToken = ContextMenuDiagnostics.beginSubmenuBuild(
             surface: diagnosticSurface,
             detail: detail
@@ -344,15 +349,15 @@ struct TrackActionMenuContent: View {
         let _ = FirstUseHitchDiagnostics.end(playlistToken)
         let _ = ContextMenuDiagnostics.end(submenuToken)
 
-        ForEach(libraryVM.playlists) { playlist in
-            if selectedPlaylistID != playlist.id {
+        ForEach(playlists) { playlist in
+            if selectedPlaylistID?.uuidString != playlist.id {
                 Button {
                     let token = ContextMenuDiagnostics.beginActionInvoke(
                         surface: diagnosticSurface,
-                        detail: "action=addToPlaylist, track=\(trackIDPrefix), playlist=\(FirstUseHitchDiagnostics.trackIDPrefix(playlist.id))"
+                        detail: "action=addToPlaylist, track=\(trackIDPrefix), playlist=\(playlist.id.prefix(8))"
                     )
                     Task {
-                        await libraryVM.addTracksToPlaylist([track], playlist: playlist)
+                        await add([track], playlist)
                         ContextMenuDiagnostics.end(token)
                     }
                 } label: {
@@ -362,24 +367,22 @@ struct TrackActionMenuContent: View {
             }
         }
 
-        Divider()
+        if let addToNewPlaylist = actions.addToNewPlaylist {
+            Divider()
 
-        Button {
-            let token = ContextMenuDiagnostics.beginActionInvoke(
-                surface: diagnosticSurface,
-                detail: "action=createPlaylistAndAdd, track=\(trackIDPrefix)"
-            )
-            Task {
-                guard let playlist = await libraryVM.createNewPlaylist() else {
+            Button {
+                let token = ContextMenuDiagnostics.beginActionInvoke(
+                    surface: diagnosticSurface,
+                    detail: "action=createPlaylistAndAdd, track=\(trackIDPrefix)"
+                )
+                Task {
+                    await addToNewPlaylist([track])
                     ContextMenuDiagnostics.end(token)
-                    return
                 }
-                await libraryVM.addTracksToPlaylist([track], playlist: playlist)
-                ContextMenuDiagnostics.end(token)
+            } label: {
+                Label("新建播放列表", systemImage: "plus")
+                    .labelStyle(.titleOnly)
             }
-        } label: {
-            Label("新建播放列表", systemImage: "plus")
-                .labelStyle(.titleOnly)
         }
     }
 
@@ -388,8 +391,7 @@ struct TrackActionMenuContent: View {
     }
 
     private var currentManualLikeState: ManualLikeState {
-        let _ = libraryVM.refreshTrigger
-        return libraryVM.preferenceStats(for: track.id).manualLikeState
+        actions.likeState(track.id)
     }
 
     private func invokeAction(_ actionName: String, _ action: () -> Void) {
@@ -402,12 +404,14 @@ struct TrackActionMenuContent: View {
     }
 
     private var shouldShowArtistNavigation: Bool {
-        guard case .artist = libraryVM.currentSelection else { return true }
+        guard actions.showArtist != nil else { return false }
+        guard case .artist = actions.selection() else { return true }
         return false
     }
 
     private var shouldShowAlbumNavigation: Bool {
-        guard case .album = libraryVM.currentSelection else { return true }
+        guard actions.showAlbum != nil else { return false }
+        guard case .album = actions.selection() else { return true }
         return false
     }
 
@@ -425,25 +429,24 @@ struct NowPlayingInfoContextMenu: View {
     let onEditTrack: (Track) -> Void
     let onEditExternalInfo: () -> Void
 
-    @Environment(LibraryViewModel.self) private var libraryVM
-    @Environment(UIStateViewModel.self) private var uiState
+    @Environment(\.libraryTrackActions) private var actions
 
     var body: some View {
         if let track = presentation.localTrack {
-            Button {
-                onEditTrack(track)
-            } label: {
-                Label("编辑歌曲信息", systemImage: "info.circle")
+            if actions.editor != nil {
+                Button {
+                    onEditTrack(track)
+                } label: {
+                    Label("编辑歌曲信息", systemImage: "info.circle")
+                }
             }
 
             if track.availability != .available,
                case let .referenced(locator) = track.mediaLocator,
-               locator.sourceMemberships.isEmpty {
+               locator.sourceMemberships.isEmpty,
+               let relocate = actions.relocate {
                 Button {
-                    TrackAudioRelocationAction(
-                        libraryVM: libraryVM,
-                        uiState: uiState
-                    ).run(for: track)
+                    relocate(track)
                 } label: {
                     Label("重新定位音频文件…", systemImage: "waveform.badge.magnifyingglass")
                 }
@@ -458,54 +461,5 @@ struct NowPlayingInfoContextMenu: View {
                 Label("编辑外部播放覆盖信息", systemImage: "slider.horizontal.3")
             }
         }
-    }
-}
-
-@MainActor
-private struct TrackAudioRelocationAction {
-    let libraryVM: LibraryViewModel
-    let uiState: UIStateViewModel
-
-    func run(for track: Track) {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = AudioFormatSupport.playableOpenPanelContentTypes
-        panel.prompt = "选择"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-
-        let access = LibraryInitialImportSelection(urls: [url])
-        Task {
-            defer { access.release() }
-            do {
-                let proposal = try await libraryVM.prepareTrackRelocation(
-                    trackID: track.id,
-                    selectedURL: url
-                )
-                let confirmed = !proposal.requiresReplacementConfirmation
-                    || confirmReplacement(fileName: url.lastPathComponent)
-                guard confirmed else { return }
-                try await libraryVM.relocateTrack(
-                    proposal,
-                    confirmedReplacement: confirmed
-                )
-                uiState.showSidebarNotice("音频文件已连接")
-            } catch SourceReconnectServiceError.unsupportedAudioFormat {
-                uiState.showSidebarNotice("不支持所选音频格式", style: .warning)
-            } catch {
-                uiState.showSidebarNotice("音频文件没有连接", style: .warning)
-            }
-        }
-    }
-
-    private func confirmReplacement(fileName: String) -> Bool {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "替换音频文件？"
-        alert.informativeText = "“\(fileName)”与原文件身份不同。继续后会保留歌曲信息，只更新音频位置。"
-        alert.addButton(withTitle: "替换")
-        alert.addButton(withTitle: "取消")
-        return alert.runModal() == .alertFirstButtonReturn
     }
 }

@@ -2,7 +2,7 @@
 //  DetailHeaderConfig.swift
 //  myPlayer2
 //
-//  Configuration enum for LibraryDetailHeaderView.
+//  Configuration enum for the detail-page header.
 //  Drives content, artwork source, and edit behavior for each selection type.
 //
 

@@ -5,7 +5,9 @@ import SwiftUI
 struct MusicSettingsView: View {
     @EnvironmentObject private var appSession: AppSessionHost
     @EnvironmentObject private var themeStore: ThemeStore
-    @Environment(LibraryViewModel.self) private var libraryVM
+    /// v1 library only; nil on a v2 library until these sections move to
+    /// the store (4b, 4c).
+    @Environment(LibraryViewModel.self) private var libraryVM: LibraryViewModel?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.motionTokens) private var motionTokens
     @Environment(\.motionPolicy) private var configuredMotionPolicy
@@ -72,8 +74,10 @@ struct MusicSettingsView: View {
 
             librarySection
                 .settingsSearchAnchor("library.libraries")
-            libraryDiagnosticsSection
-                .settingsSearchAnchor("library.overview")
+            if let libraryVM {
+                libraryDiagnosticsSection(libraryVM)
+                    .settingsSearchAnchor("library.overview")
+            }
 
             if activeMode == .referenced {
                 sourceSection
@@ -98,12 +102,12 @@ struct MusicSettingsView: View {
             LibraryEnrichmentSettingsSection()
                 .settingsSearchAnchor("library.enrichment")
 
-            if !libraryVM.diagnostics.duplicateGroups.isEmpty {
-                duplicateTracksSection
+            if let libraryVM, !libraryVM.diagnostics.duplicateGroups.isEmpty {
+                duplicateTracksSection(libraryVM)
                     .settingsSearchAnchor("library.duplicates")
             }
 
-            if activeMode == .referenced {
+            if activeMode == .referenced, libraryVM != nil {
                 missingTracksSection
                     .settingsSearchAnchor("library.missing")
             }
@@ -120,7 +124,7 @@ struct MusicSettingsView: View {
         // Deleting the last song of a single-file source retires that source.
         // Refresh the list in place so an open window never keeps a row for a
         // source that no longer exists.
-        .onChange(of: libraryVM.allTracks.count) { _, _ in
+        .onChange(of: libraryVM?.allTracks.count) { _, _ in
             Task { await reload() }
         }
         .onChange(of: flow.presentation) { _, presentation in
@@ -136,7 +140,9 @@ struct MusicSettingsView: View {
             }
         }
         .sheet(isPresented: $isDuplicateReviewPresented) {
-            LibraryDuplicateReviewView(snapshot: libraryVM.diagnostics)
+            if let libraryVM {
+                LibraryDuplicateReviewView(snapshot: libraryVM.diagnostics)
+            }
         }
         .confirmationDialog(
             "移到废纸篓？",
@@ -342,7 +348,7 @@ struct MusicSettingsView: View {
         }
     }
 
-    private var libraryDiagnosticsSection: some View {
+    private func libraryDiagnosticsSection(_ libraryVM: LibraryViewModel) -> some View {
         let summary = libraryVM.diagnostics.summary
         return SettingsSection("资料库概览") {
             libraryOverviewContent(summary)
@@ -573,14 +579,14 @@ struct MusicSettingsView: View {
     /// whole source offline (.volumeUnavailable) or unreadable
     /// (.permissionDenied). Matches the greyed-row state in track lists.
     private var unavailableTracks: [Track] {
-        libraryVM.allTracks.filter {
+        (libraryVM?.allTracks ?? []).filter {
             $0.availability == .missing
                 || $0.availability == .volumeUnavailable
                 || $0.availability == .permissionDenied
         }
     }
 
-    private var duplicateTracksSection: some View {
+    private func duplicateTracksSection(_ libraryVM: LibraryViewModel) -> some View {
         SettingsSection("重复歌曲") {
             Button {
                 isDuplicateReviewPresented = true
@@ -726,7 +732,7 @@ struct MusicSettingsView: View {
         let ids = Set(tracks.map(\.id))
         deletingTrackIDs.formUnion(ids)
         Task { @MainActor in
-            await libraryVM.deleteTracks(tracks)
+            await libraryVM?.deleteTracks(tracks)
             deletingTrackIDs.subtract(ids)
             await reload()
         }

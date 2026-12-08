@@ -42,6 +42,9 @@ public struct NowPlayingTrack: Sendable, Equatable {
     /// otherwise the album's.
     public var motion: [MotionFile]
     public var stats: TrackStats
+    /// The track's description, else its album's, else its primary artist's
+    /// (v1 detail rule).
+    public var detail = TrackDescription()
 
     /// Whether `batch` may change this value. Album-level motion is read
     /// through the album, so the album's resources count too.
@@ -49,6 +52,24 @@ public struct NowPlayingTrack: Sendable, Equatable {
         batch.tracksUpdated[id] != nil || batch.tracksDeleted.contains(id) || batch.stats.contains(id)
             || batch.media.contains(id) || batch.resources.contains(id)
             || albumID.map { batch.resources.contains($0) || batch.albums.contains($0) } == true
+            || credits.contains { batch.artists.contains($0.artistID) }
+    }
+}
+
+/// Where a track's detail text comes from.
+public struct TrackDescription: Sendable, Equatable {
+    public enum Origin: Sendable, Equatable {
+        case track
+        case album(title: String)
+        case artist(name: String)
+    }
+
+    public var text: String
+    public var origin: Origin?
+
+    public init(text: String = "", origin: Origin? = nil) {
+        self.text = text
+        self.origin = origin
     }
 }
 
@@ -85,12 +106,45 @@ extension LibraryStore {
                                          fromAlbum: (row["owner_type"] as String) == "album"))
             }
             let stats = try Row.fetchOne(db, sql: "SELECT * FROM track_stats WHERE track_id = ?", arguments: [id]).map(TrackStats.init(row:)) ?? TrackStats()
+            let detail = try Self.trackDescription(db, trackID: id, albumID: albumID, albumTitle: track["album_title"],
+                                                        primaryArtist: credits.first { $0.role == "primary" })
             return NowPlayingTrack(
                 id: id, title: track["title"], artist: track["artist_display"], credits: credits,
                 album: track["album_title"], albumArtist: track["album_artist_display"], albumID: albumID,
                 durationMs: track["duration_ms"], lyricsOffsetMs: track["lyrics_offset_ms"],
                 available: (track["availability"] as String) == "available",
-                artwork: artwork, lyrics: lyrics, motion: motion, stats: stats)
+                artwork: artwork, lyrics: lyrics, motion: motion, stats: stats, detail: detail)
         }
+    }
+
+    /// The album and primary artist a track's "Show album / artist" menu
+    /// items open; nil when the track is gone.
+    public func trackOwners(_ id: String) throws -> (albumID: String?, artistID: String?)? {
+        try snapshot { db -> (albumID: String?, artistID: String?)? in
+            guard let row = try Row.fetchOne(db, sql: "SELECT album_id FROM track WHERE id = ?", arguments: [id]) else { return nil }
+            let artistID = try String.fetchOne(db, sql: """
+                SELECT artist_id FROM track_artist WHERE track_id = ? ORDER BY role != 'primary', role, position LIMIT 1
+                """, arguments: [id])
+            return (row["album_id"], artistID)
+        }.value
+    }
+
+    static func trackDescription(_ db: Database, trackID: String, albumID: String?, albumTitle: String,
+                                 primaryArtist: ArtistCredit?) throws -> TrackDescription {
+        func text(_ type: String, _ id: String) throws -> String {
+            EffectiveMetadata.text(try entryFields(db, type: type, id: id, fields: ["description"])["description"])?
+                .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        }
+        let own = try text("track", trackID)
+        if !own.isEmpty { return TrackDescription(text: own, origin: .track) }
+        if let albumID {
+            let album = try text("album", albumID)
+            if !album.isEmpty { return TrackDescription(text: album, origin: .album(title: albumTitle)) }
+        }
+        if let primaryArtist {
+            let artist = try text("artist", primaryArtist.artistID)
+            if !artist.isEmpty { return TrackDescription(text: artist, origin: .artist(name: primaryArtist.name)) }
+        }
+        return TrackDescription()
     }
 }

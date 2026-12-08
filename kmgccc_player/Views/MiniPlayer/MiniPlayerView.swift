@@ -19,7 +19,7 @@ struct MiniPlayerView: View {
 
     @Environment(PlayerViewModel.self) private var playerVM
     @Environment(PlaybackCoordinator.self) private var playbackCoordinator
-    @Environment(LibraryViewModel.self) private var libraryVM
+    @Environment(\.libraryTrackActions) private var trackActions
     @Environment(LibraryCacheServices.self) private var cacheServices
     @Environment(ImportEnrichmentService.self) private var importEnrichmentService: ImportEnrichmentService?
     @Environment(UIStateViewModel.self) private var uiState
@@ -84,7 +84,7 @@ struct MiniPlayerView: View {
                     emptyTitleKey: presentation.emptyTitleKey,
                     artworkImage: artworkImage,
                     isPlaying: presentation.isPlaying,
-                    contextMenuRefreshTrigger: libraryVM.refreshTrigger,
+                    contextMenuLikeState: presentation.localTrack.map { trackActions.likeState($0.id) } ?? .none,
                     isFullscreenPresented: fullscreenWindowManager.isFullscreenPlayerPresented,
                     textForegroundProfile: miniPlayerTextForegroundProfile,
                     trackToEdit: $trackToEdit,
@@ -200,8 +200,9 @@ struct MiniPlayerView: View {
             .libraryTrackDropTarget(.playNow, cornerRadius: GlassStyleTokens.miniPlayerHeight / 2, highlight: .overlay)
         }
         .sheet(item: $trackToEdit) { track in
-            TrackEditSheet(track: track)
-                .environmentObject(themeStore)
+            if let editor = trackActions.editor {
+                editor(track).environmentObject(themeStore)
+            }
         }
         .sheet(item: $trackForDetailReader) { track in
             TrackDetailDescriptionSheet(track: track)
@@ -209,7 +210,7 @@ struct MiniPlayerView: View {
         }
         .trackDeletionConfirmation(item: $trackDeletionRequest) { tracks in
             Task {
-                await libraryVM.deleteTracks(tracks)
+                await trackActions.delete?(tracks)
             }
         }
         .onDisappear {
@@ -731,7 +732,7 @@ private struct MiniPlayerLeftSection: View, Equatable {
     let emptyTitleKey: String
     let artworkImage: NSImage?
     let isPlaying: Bool
-    let contextMenuRefreshTrigger: Int
+    let contextMenuLikeState: ManualLikeState
     let isFullscreenPresented: Bool
     let textForegroundProfile: PlusBlendTextForegroundProfile
 
@@ -746,7 +747,6 @@ private struct MiniPlayerLeftSection: View, Equatable {
 
     @Environment(PlaybackCoordinator.self) private var playbackCoordinator
     @Environment(PlayerViewModel.self) private var playerVM
-    @Environment(LibraryViewModel.self) private var libraryVM
 
     @State private var isArtworkHovering = false
 
@@ -762,7 +762,7 @@ private struct MiniPlayerLeftSection: View, Equatable {
             && lhs.emptyTitleKey == rhs.emptyTitleKey
             && lhs.artworkImage === rhs.artworkImage
             && lhs.isPlaying == rhs.isPlaying
-            && lhs.contextMenuRefreshTrigger == rhs.contextMenuRefreshTrigger
+            && lhs.contextMenuLikeState == rhs.contextMenuLikeState
             && lhs.isFullscreenPresented == rhs.isFullscreenPresented
             && lhs.textForegroundProfile == rhs.textForegroundProfile
     }
@@ -1634,45 +1634,5 @@ struct AppleMusicPlaybackModeSlider: View {
 
     private func clampOffset(_ value: CGFloat, maxValue: CGFloat) -> CGFloat {
         min(max(0, value), maxValue)
-    }
-}
-
-// MARK: - Preview
-
-#Preview("Mini Player") { @MainActor in
-    let playbackService = StubAudioPlaybackService()
-    let levelMeter = StubAudioLevelMeter()
-    let playerVM = PlayerViewModel(playbackService: playbackService, levelMeter: levelMeter)
-    let libraryVM = LibraryViewModel.preview(repository: StubLibraryRepository())
-    let cacheServices = LibraryCacheServices.preview
-    let appleMusicAdapter = AppleMusicPlaybackAdapter(previewLibraryTracksProvider: { [weak libraryVM] in libraryVM?.allTracks ?? [] })
-    let playbackCoordinator = PlaybackCoordinator(
-        localPlayback: playerVM,
-        contentSource: TrackFileNowPlayingContent(),
-        appleMusicAdapter: appleMusicAdapter,
-        systemNowPlayingProvider: SystemNowPlayingProvider(previewLibraryTracksProvider: { [weak libraryVM] in libraryVM?.allTracks ?? [] }),
-        artworkCache: cacheServices.trackArtworkCache
-    )
-    let uiState = UIStateViewModel()
-
-    let track = Track(
-        title: "Blinding Lights", artist: "The Weeknd", album: "After Hours", duration: 203,
-        fileBookmarkData: Data())
-
-    VStack {
-        Spacer()
-        MiniPlayerView()
-            .environment(playerVM)
-            .environment(playbackCoordinator)
-            .environment(libraryVM)
-            .environment(cacheServices)
-            .environment(uiState)
-            .environmentObject(ThemeStore.shared)
-            .padding()
-    }
-    .frame(width: 800, height: 200)
-    .background(Color.black.opacity(0.8))
-    .onAppear {
-        playerVM.playTracks([track])
     }
 }

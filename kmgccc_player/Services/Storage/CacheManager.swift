@@ -347,7 +347,6 @@ nonisolated enum CacheManager {
             ArtistArtworkGenerator.clearMemory()
 
             if !HomeWindowLayoutState.shared.isHomeMode {
-                HomeArtworkPreheater.shared.cancel()
                 HomeArtworkMemoryStore.shared.clearMemory()
                 clearHomeHeroArtworkMemoryCaches()
                 HomePlaylistCardCoverStore.shared.clearMemory()
@@ -399,7 +398,6 @@ nonisolated enum CacheManager {
 
     @MainActor
     static func purgeHomePresentationMemoryCaches() {
-        HomeArtworkPreheater.shared.cancel()
         HomeArtworkMemoryStore.shared.clearMemory()
         clearHomeHeroArtworkMemoryCaches()
         HomePlaylistCardCoverStore.shared.clearMemory()

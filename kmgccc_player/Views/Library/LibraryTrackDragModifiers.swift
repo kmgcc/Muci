@@ -53,7 +53,7 @@ private struct LibraryTrackDragModifier: ViewModifier {
     let previewContent: AnyView?
     let previewHeight: CGFloat?
     let payload: () -> LibraryTrackDragPayload
-    @Environment(LibraryViewModel.self) private var libraryVM
+    @Environment(\.libraryTrackActions) private var trackActions
     @Environment(LibraryCacheServices.self) private var cacheServices
     @Environment(AppSettings.self) private var settings
     @EnvironmentObject private var themeStore: ThemeStore
@@ -64,7 +64,7 @@ private struct LibraryTrackDragModifier: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if isEnabled {
+        if isEnabled, trackActions.dragTracks != nil {
             content
                 .background(LibraryTrackDragSourceAnchor(makeStart: makeStart))
                 .highPriorityGesture(DragGesture(minimumDistance: 4))
@@ -75,7 +75,7 @@ private struct LibraryTrackDragModifier: ViewModifier {
 
     private func makeStart() -> LibraryTrackDragStart? {
         let payload = payload()
-        let tracks = libraryVM.tracks(forDragPayload: payload)
+        let tracks = trackActions.dragTracks?(payload) ?? []
         guard !tracks.isEmpty else { return nil }
         let cardHeight = previewHeight ?? Constants.Layout.TrackRow.height
         // The row's own card describes a single-track drag exactly; a
@@ -181,9 +181,7 @@ private struct LibraryTrackDropModifier: ViewModifier {
     let cornerRadius: CGFloat
     let highlight: LibraryTrackDropHighlight
     let sinkAnchor: LibraryTrackDropSinkAnchor
-    @Environment(LibraryViewModel.self) private var libraryVM
-    @Environment(PlaybackCoordinator.self) private var playbackCoordinator
-    @Environment(UIStateViewModel.self) private var uiState
+    @Environment(\.libraryTrackActions) private var trackActions
     @EnvironmentObject private var themeStore: ThemeStore
     @Environment(\.colorScheme) private var colorScheme
     @State private var isTargeted = false
@@ -194,9 +192,21 @@ private struct LibraryTrackDropModifier: ViewModifier {
         return .center
     }
 
+    @ViewBuilder
     func body(content: Content) -> some View {
+        if let drop = trackActions.drop {
+            dropTarget(content, drop: drop)
+        } else {
+            content
+        }
+    }
+
+    private func dropTarget(
+        _ content: Content,
+        drop: @escaping (LibraryTrackDragPayload, LibraryTrackDropTarget) async -> Bool
+    ) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        content
+        return content
             .background {
                 if highlight == .underlay {
                     shape
@@ -219,49 +229,10 @@ private struct LibraryTrackDropModifier: ViewModifier {
                 cornerRadius: cornerRadius,
                 setTargeted: { isTargeted = $0 }
             ) { payload in
-                await LibraryTrackDropActions.perform(
-                    payload, target: target, libraryVM: libraryVM,
-                    playbackCoordinator: playbackCoordinator, uiState: uiState
-                )
+                await drop(payload, target)
             })
     }
 
     private var underlayOpacity: Double { colorScheme == .dark ? 0.34 : 0.26 }
     private var overlayOpacity: Double { colorScheme == .dark ? 0.24 : 0.18 }
-}
-
-@MainActor
-enum LibraryTrackDropActions {
-    static func perform(
-        _ payload: LibraryTrackDragPayload,
-        target: LibraryTrackDropTarget,
-        libraryVM: LibraryViewModel,
-        playbackCoordinator: PlaybackCoordinator,
-        uiState: UIStateViewModel
-    ) async -> Bool {
-        if target == .playNow {
-            let tracks = libraryVM.tracks(forDragPayload: payload)
-            guard playbackCoordinator.playDroppedTracks(tracks) > 0 else {
-                uiState.showSidebarNotice("没有可播放的歌曲", style: .warning)
-                return false
-            }
-            return true
-        }
-        guard let result = await libraryVM.applyTrackDrop(payload, to: target) else {
-            uiState.showSidebarNotice("未能完成拖放操作", style: .warning)
-            return false
-        }
-        if result.failedCount > 0 {
-            uiState.showSidebarNotice("\(result.failedCount) 首歌曲未能保存", style: .warning)
-            return false
-        }
-        if case .playlist = target {
-            uiState.showSidebarNotice(result.changedCount > 0
-                ? "已添加 \(result.changedCount) 首歌曲" : "歌曲已在播放列表中")
-        } else {
-            uiState.showSidebarNotice(result.changedCount > 0
-                ? "已更新 \(result.changedCount) 首歌曲" : "歌曲归属未变")
-        }
-        return true
-    }
 }

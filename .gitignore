@@ -101,7 +101,9 @@ dist/
 
 # Local build outputs
 .derivedDataLocalBuild/
-/archive/
+/archive/*
+# Library V2 archives replaced v1 code here as a behaviour reference (design §21).
+!/archive/library-v1/
 *.flac
 *.bak
 *.profraw

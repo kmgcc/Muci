@@ -14,7 +14,7 @@ import SwiftUI
 
 /// Queue view for fullscreen player with Liquid Glass styling
 struct FullscreenQueueView: View {
-    @Environment(LibraryViewModel.self) private var libraryVM
+    @Environment(\.libraryTrackActions) private var trackActions
     let tracks: [Track]
     let currentTrackID: UUID?
     let playbackMode: PlaybackOrderMode
@@ -165,7 +165,7 @@ struct FullscreenQueueView: View {
                             onTrackTap(track)
                         }
                         .libraryTrackDrag(title: track.title) {
-                            LibraryTrackDragPayload(sessionID: libraryVM.trackDragSessionID, trackIDs: [track.id])
+                            LibraryTrackDragPayload(sessionID: trackActions.dragSessionID, trackIDs: [track.id])
                         }
                     }
 

@@ -21,7 +21,9 @@ private struct PlaybackHistoryDeletionRequest: Identifiable {
 }
 
 struct PlaybackHistoryView: View {
-    @Environment(LibraryViewModel.self) private var libraryVM
+    /// v1 library only; the history page reads the store in 4b.
+    @Environment(LibraryViewModel.self) private var libraryVM: LibraryViewModel?
+    @Environment(\.libraryTrackActions) private var trackActions
     @Environment(AppSettings.self) private var settings
     @Environment(PlayerViewModel.self) private var playerVM
     @Environment(PlaybackCoordinator.self) private var playbackCoordinator
@@ -38,7 +40,7 @@ struct PlaybackHistoryView: View {
     var body: some View {
         let filterDate = uiState.playbackHistoryDate
         let visibleItems = historyVM.visibleItems
-        let tracksByID = Dictionary(uniqueKeysWithValues: libraryVM.allTracks.map { ($0.id, $0) })
+        let tracksByID = Dictionary(uniqueKeysWithValues: (libraryVM?.allTracks ?? []).map { ($0.id, $0) })
         let queueTracks = uniquePlayableTracks(from: visibleItems, tracksByID: tracksByID)
         let sections = makeSections(visibleItems, filteredTo: filterDate)
 
@@ -287,7 +289,7 @@ struct PlaybackHistoryView: View {
                 ? historyVM.visibleItems.filter { historyVM.selectedEventIDs.contains($0.id) }
                 : [item]
             return LibraryTrackDragPayload(
-                sessionID: libraryVM.trackDragSessionID,
+                sessionID: trackActions.dragSessionID,
                 sourceSelectionIdentity: "playback-history",
                 trackIDs: selectedItems.compactMap { tracksByID[$0.trackID]?.id }
             )

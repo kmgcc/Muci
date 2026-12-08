@@ -28,50 +28,11 @@ struct HomeFullWindowRoot: View {
     var body: some View {
         Group {
             if shouldRenderHome {
-                if let libraryVM = appSession.libraryVM,
-                   let playerVM = appSession.playerVM,
-                   let playbackCoordinator = appSession.playbackCoordinator,
-                   let lyricsVM = appSession.lyricsVM,
-                   let ledMeterProvider = appSession.ledMeterProvider,
-                   let importEnrichmentService = appSession.importEnrichmentService,
-                   let cacheServices = appSession.cacheServices,
-                   let skinManager = appSession.skinManager {
-                    let historyStore = appSession.playbackHistoryStore
-                    HomeView(
-                        playbackCoordinator: playbackCoordinator,
-                        listeningFootprintProvider: {
-                            historyStore.dailyPlayCounts()
-                        }
-                    )
+                if let environment = WindowLibraryEnvironment(appSession), let home = environment.session.home,
+                   let collections = environment.session.collections {
+                    StoreHomeView(home: home, browse: environment.browse, collections: collections)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .environment(AppSettings.shared)
-                        .environment(appSession.uiState)
-                        .environment(appSession.homeVM)
-                        .environment(appSession.playbackHistoryViewModel)
-                        .environment(libraryVM)
-                        .environment(playerVM)
-                        .environment(playbackCoordinator)
-                        .environment(lyricsVM)
-                        .environment(ledMeterProvider)
-                        .environment(importEnrichmentService)
-                        .environment(cacheServices)
-                        .environment(skinManager)
-                        .environment(cacheServices.coverDownloadService)
-                        .environment(cacheServices.netEaseCoverService)
-                        .environmentObject(ThemeStore.shared)
-                        .environment(\.libraryPresentedAccentColor, ThemeStore.shared.accentColor)
-                        .modelContainer(appSession.sharedModelContainer)
-                        .tint(ThemeStore.shared.accentColor)
-                        .accentColor(ThemeStore.shared.accentColor)
-                } else if let session = appSession.storeSession,
-                          let home = session.home,
-                          let browse = session.browse,
-                          let collections = session.collections {
-                    StoreHomeView(home: home, browse: browse, collections: collections)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .storeLibraryEnvironment(session)
-                        .tint(ThemeStore.shared.accentColor)
-                        .accentColor(ThemeStore.shared.accentColor)
+                        .windowLibraryEnvironment(environment)
                 }
             } else {
                 Color.clear
@@ -89,9 +50,6 @@ struct HomeFullWindowRoot: View {
 
     private var shouldRenderHome: Bool {
         guard layout.allowsHomeInteraction, appSession.uiState.contentMode == .library else { return false }
-        if let libraryVM = appSession.libraryVM {
-            return libraryVM.currentSelection == .home
-        }
         return appSession.storeSession?.browse?.selection == .home
     }
 }

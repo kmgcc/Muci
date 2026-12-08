@@ -20,7 +20,7 @@ struct SkinSceneControlHost<Content: View>: View {
     @ViewBuilder let content: () -> Content
 
     @Environment(PlaybackCoordinator.self) private var playback
-    @Environment(LibraryViewModel.self) private var library
+    @Environment(\.libraryTrackActions) private var trackActions
     @Environment(LibraryCacheServices.self) private var caches
     @Environment(AppSettings.self) private var settings
     @Environment(UIStateViewModel.self) private var uiState
@@ -92,7 +92,7 @@ struct SkinSceneControlHost<Content: View>: View {
             .environment(\.skinSceneActions, actions)
             .environment(\.skinSceneHostOverlays, SkinSceneHostOverlays(
                 quickPanelVisible: controls.isQuickAppearancePanelPresented, track: sceneDetail,
-                detail: sceneDetail.map { TrackDetailResolver.resolve(for: $0, libraryVM: library) }
+                detail: sceneDetail.map(trackActions.detail)
             ))
             .onPreferenceChange(SkinSceneControlsKey.self) { providedControls = $0 }
             .overlay {
@@ -138,7 +138,7 @@ struct SkinSceneControlHost<Content: View>: View {
                 // The track detail as the built-in fullscreen shows it: a glass card inside the window.
                 GeometryReader { proxy in
                     if trackDetailPresentation == .host, let track = detailTrack {
-                        let detail = TrackDetailResolver.resolve(for: track, libraryVM: library)
+                        let detail = trackActions.detail(track)
                         let scale = max(0.1, min(1, (proxy.size.width - 64) / 580, (proxy.size.height - 64) / 640))
                         Color.black.opacity(0.001)
                             .contentShape(Rectangle())
@@ -163,7 +163,9 @@ struct SkinSceneControlHost<Content: View>: View {
                         .allowsHitTesting(false)
                 }
             }
-            .sheet(item: $editingTrack) { TrackEditSheet(track: $0).environmentObject(theme) }
+            .sheet(item: $editingTrack) { track in
+                if let editor = trackActions.editor { editor(track).environmentObject(theme) }
+            }
             .sheet(isPresented: $showingMusicInfo) {
                 let presentation = playback.stablePresentation
                 if let snapshot = presentation.musicEnrichment {
@@ -172,7 +174,7 @@ struct SkinSceneControlHost<Content: View>: View {
                 }
             }
             .trackDeletionConfirmation(item: $deletionRequest) { tracks in
-                Task { await library.deleteTracks(tracks) }
+                Task { await trackActions.delete?(tracks) }
             }
             .sheet(isPresented: $editingExternalInfo) {
                 ExternalPlaybackInfoEditorView(
@@ -300,8 +302,9 @@ struct SkinSceneControlHost<Content: View>: View {
             setExternalPlaybackOrder: { playback.setAppleMusicPlaybackMode($0) },
             like: {
                 guard let track = playback.stablePresentation.localTrack else { return }
-                let liked = library.preferenceStats(for: track.id).manualLikeState == .liked
-                Task { await library.setManualLikeState(liked ? .none : .liked, for: track) }
+                guard let setLikeState = trackActions.setLikeState else { return }
+                let liked = trackActions.likeState(track.id) == .liked
+                Task { await setLikeState(liked ? .none : .liked, track) }
             },
             toggleQueue: { uiState.toggleWindowPlaybackQueue() }, toggleLyrics: onToggleLyrics,
             enterFullscreen: enterFullscreen, exit: onExit,
@@ -314,35 +317,37 @@ struct SkinSceneControlHost<Content: View>: View {
             },
             openTrackDetail: { detailTrack = playback.stablePresentation.localTrack },
             closeTrackDetail: { detailTrack = nil },
-            openTrackEdit: { editingTrack = playback.stablePresentation.localTrack },
+            openTrackEdit: { if trackActions.editor != nil { editingTrack = playback.stablePresentation.localTrack } },
             openExternalInfo: { if playback.stablePresentation.source != .local { editingExternalInfo = true } },
             play: { playback.resume() }, pause: { playback.pause() }, seekAndResume: { playback.seekAndResumeIfNeeded(to: $0) },
             setLikeState: { state in
                 guard let track = playback.stablePresentation.localTrack else { return }
-                Task { await library.setManualLikeState(state, for: track) }
+                Task { await trackActions.setLikeState?(state, track) }
             },
             toggleDislike: {
                 guard let track = playback.stablePresentation.localTrack else { return }
-                let disliked = library.preferenceStats(for: track.id).manualLikeState == .disliked
-                Task { await library.setManualLikeState(disliked ? .none : .disliked, for: track) }
+                guard let setLikeState = trackActions.setLikeState else { return }
+                let disliked = trackActions.likeState(track.id) == .disliked
+                Task { await setLikeState(disliked ? .none : .disliked, track) }
             },
             addToPlaylist: { id in
                 guard let track = playback.stablePresentation.localTrack else { return }
                 Task {
-                    let target: Playlist?
-                    if let id { target = library.playlists.first(where: { $0.id == id }) }
-                    else { target = await library.createNewPlaylist() }
-                    guard let target else { return }
-                    await library.addTracksToPlaylist([track], playlist: target)
+                    if let id {
+                        guard let target = trackActions.playlists().first(where: { $0.id == id.uuidString }) else { return }
+                        await trackActions.addToPlaylist?([track], target)
+                    } else {
+                        await trackActions.addToNewPlaylist?([track])
+                    }
                 }
             },
             deleteTrack: {
-                guard let track = playback.stablePresentation.localTrack else { return }
+                guard trackActions.delete != nil, let track = playback.stablePresentation.localTrack else { return }
                 deletionRequest = TrackDeletionConfirmationRequest(tracks: [track])
             },
             openMusicInfo: { if playback.stablePresentation.musicEnrichment != nil { showingMusicInfo = true } },
-            showArtist: { navigate { library.navigateToArtist(for: $0, uiState: uiState) } },
-            showAlbum: { navigate { library.navigateToAlbum(for: $0, uiState: uiState) } },
+            showArtist: { navigate { trackActions.showArtist?($0) } },
+            showAlbum: { navigate { trackActions.showAlbum?($0) } },
             selectOutput: { uid in
                 guard settings.audioOutputDeviceUID != uid else { return }
                 settings.audioOutputDeviceUID = uid

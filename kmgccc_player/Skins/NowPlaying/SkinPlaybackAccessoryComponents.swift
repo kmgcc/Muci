@@ -28,13 +28,12 @@ struct SkinLikeComponent: View {
     var configuration = SkinComponentConfiguration()
     var dislike = false
     @Environment(PlaybackCoordinator.self) private var playback
-    @Environment(LibraryViewModel.self) private var library
+    @Environment(\.libraryTrackActions) private var trackActions
     @Environment(\.skinSceneActions) private var actions
 
     var body: some View {
-        let _ = library.refreshTrigger
         let track = playback.stablePresentation.localTrack
-        let state = track.map { library.preferenceStats(for: $0.id).manualLikeState } ?? ManualLikeState.none
+        let state = track.map { trackActions.likeState($0.id) } ?? ManualLikeState.none
         let active = state == (dislike ? .disliked : .liked)
         let symbol = configuration.text("symbol", fallback: dislike ? "hand.thumbsdown" : "heart")
         // Without `color` the glyph keeps the surrounding foreground.

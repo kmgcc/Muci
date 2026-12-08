@@ -27,7 +27,7 @@ struct LyricsPanelView: View {
     }
 
     @Environment(PlaybackCoordinator.self) private var playbackCoordinator
-    @Environment(LibraryViewModel.self) private var libraryVM
+    @Environment(\.libraryTrackActions) private var trackActions
     @Environment(LyricsViewModel.self) private var lyricsVM
     @Environment(UIStateViewModel.self) private var uiState
     @Environment(AppSettings.self) private var settings
@@ -277,7 +277,7 @@ struct LyricsPanelView: View {
     private func handleTrackIdentityChange(_ oldId: String?, _ newId: String?) {
         guard oldId != newId else { return }
         LyricsRuntimeProfile.increment("LyricsPanelView.trackIDChange")
-        switch libraryVM.currentSelection {
+        switch trackActions.selection() ?? .home {
         case .home, .folders, .allPlaylists, .allAlbums, .allArtists:
             LyricsRuntimeProfile.setMetadata("lyrics.selectionKind", value: "home")
         case .allSongs:
@@ -363,7 +363,7 @@ struct LyricsPanelView: View {
 struct WindowPlaybackQueuePanelView: View {
     /// Set by a surface whose own background decides the text polarity, such as a skin scene.
     var foreground: FullscreenOverlayForegroundProfile?
-    @Environment(LibraryViewModel.self) private var libraryVM
+    @Environment(\.libraryTrackActions) private var trackActions
     @Environment(PlayerViewModel.self) private var playerVM
     @Environment(PlaybackCoordinator.self) private var playbackCoordinator
     @Environment(UIStateViewModel.self) private var uiState
@@ -466,7 +466,7 @@ struct WindowPlaybackQueuePanelView: View {
                             playbackCoordinator.playTrackFromQueue(track)
                         }
                         .libraryTrackDrag(title: track.title) {
-                            LibraryTrackDragPayload(sessionID: libraryVM.trackDragSessionID, trackIDs: [track.id])
+                            LibraryTrackDragPayload(sessionID: trackActions.dragSessionID, trackIDs: [track.id])
                         }
                     }
 
@@ -707,42 +707,6 @@ private struct WindowPlaybackQueueRow: View {
         return String(format: "%d:%02d", minutes, seconds)
     }
 }
-
-// MARK: - Preview
-
-#Preview("Lyrics Panel") { @MainActor in
-    let playbackService = StubAudioPlaybackService()
-    let levelMeter = StubAudioLevelMeter()
-    let playerVM = PlayerViewModel(playbackService: playbackService, levelMeter: levelMeter)
-    let libraryVM = LibraryViewModel.preview(repository: StubLibraryRepository())
-    let cacheServices = LibraryCacheServices.preview
-    let appleMusicAdapter = AppleMusicPlaybackAdapter(previewLibraryTracksProvider: { [weak libraryVM] in libraryVM?.allTracks ?? [] })
-    let playbackCoordinator = PlaybackCoordinator(
-        localPlayback: playerVM,
-        contentSource: TrackFileNowPlayingContent(),
-        appleMusicAdapter: appleMusicAdapter,
-        systemNowPlayingProvider: SystemNowPlayingProvider(previewLibraryTracksProvider: { [weak libraryVM] in libraryVM?.allTracks ?? [] }),
-        artworkCache: cacheServices.trackArtworkCache
-    )
-    let lyricsVM = LyricsViewModel()
-
-    HStack(spacing: 0) {
-        Color.gray.opacity(0.3)
-            .frame(width: 400)
-
-        LyricsPanelView()
-            .environment(playerVM)
-            .environment(playbackCoordinator)
-            .environment(libraryVM)
-            .environment(cacheServices)
-            .environment(lyricsVM)
-            .environmentObject(ThemeStore.shared)
-    }
-    .frame(width: 800, height: 600)
-    .preferredColorScheme(.dark)
-}
-
-
 // MARK: - Settings Observer Modifier
 
 struct LyricsSettingsObserver: ViewModifier {

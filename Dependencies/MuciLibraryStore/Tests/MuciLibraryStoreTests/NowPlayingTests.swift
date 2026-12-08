@@ -77,4 +77,26 @@ import Testing
         #expect(track.isAffected(by: removed))
         #expect(try f.store.nowPlayingTrack(id).value == nil)
     }
+
+    /// v1 rule: the track's own description, else its album's, else its
+    /// primary artist's; blank text counts as missing.
+    @Test func descriptionFallsBackToAlbumThenPrimaryArtist() async throws {
+        let f = try Fixture()
+        let id = try await f.track("T", artist: "A", album: "Al")
+        let first = try #require(try f.store.nowPlayingTrack(id).value)
+        let album = try #require(first.albumID)
+        let artist = try #require(first.credits.first?.artistID)
+        try await f.store.setTrackMetadata([id], [.description: .text("  Song text\n")], source: .user(at: 1))
+        try await f.store.setAlbumMetadata([album], [.description: .text("Album text")], source: .user(at: 1))
+        try await f.store.setArtistMetadata([artist], [.description: .text("Artist text")], source: .user(at: 1))
+        func detail() throws -> TrackDescription { try #require(try f.store.nowPlayingTrack(id).value).detail }
+
+        #expect(try detail() == TrackDescription(text: "Song text", origin: .track))
+        try await f.store.setTrackMetadata([id], [.description: .text(" \n ")], source: .user(at: 2))
+        #expect(try detail() == TrackDescription(text: "Album text", origin: .album(title: "Al")))
+        try await f.store.setAlbumMetadata([album], [.description: nil], source: .user(at: 2))
+        #expect(try detail() == TrackDescription(text: "Artist text", origin: .artist(name: "A")))
+        try await f.store.setArtistMetadata([artist], [.description: nil], source: .user(at: 2))
+        #expect(try detail() == TrackDescription())
+    }
 }

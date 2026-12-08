@@ -111,14 +111,11 @@ private struct SkinTrackInfoComponent: View {
 struct SkinTrackDescriptionComponent: View {
     let configuration: SkinComponentConfiguration
     @Environment(PlaybackCoordinator.self) private var playback
-    @Environment(LibraryViewModel.self) private var library
+    @Environment(\.libraryTrackActions) private var trackActions
 
     var body: some View {
-        let _ = library.refreshTrigger
         let presentation = playback.stablePresentation
-        let detail = presentation.source == .local ? presentation.localTrack.map {
-            TrackDetailResolver.resolve(for: $0, libraryVM: library)
-        } : nil
+        let detail = presentation.source == .local ? presentation.localTrack.map(trackActions.detail) : nil
         let centered = configuration.text("alignment", fallback: "leading") == "center"
         ScrollView {
             Text(detail?.text ?? "")

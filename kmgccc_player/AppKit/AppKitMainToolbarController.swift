@@ -8,6 +8,7 @@
 
 import AppKit
 import Combine
+import MuciLibraryStore
 import Observation
 import SwiftUI
 
@@ -74,12 +75,17 @@ final class AppKitMainToolbarController: NSObject,
     private let searchBridge = AppKitMainToolbarSearchBridge()
     private let sortMenuController = AppKitMainToolbarSortMenuController()
 
-    private var currentPageController: PlaylistPageController? {
-        splitViewController?.playlistPageController
+    private var currentSession: StoreLibrarySession? {
+        appSession?.storeSession
     }
 
-    private var currentLibraryVM: LibraryViewModel? {
-        appSession?.libraryVM
+    private var currentBrowse: LibraryBrowseModel? {
+        currentSession?.browse
+    }
+
+    /// The track list page on screen, if any.
+    private var currentTrackPage: StoreTrackListPage? {
+        currentBrowse?.activeTrackPage
     }
 
     private var currentPlaybackCoordinator: PlaybackCoordinator? {
@@ -112,8 +118,7 @@ final class AppKitMainToolbarController: NSObject,
     }
 
     private var isHomeLandingSelection: Bool {
-        currentLibraryVM?.currentSelection == .home
-            && currentPageController?.isSearchFilteringCurrentList != true
+        currentBrowse?.selection == .home
     }
 
     private var toolbar: NSToolbar?
@@ -216,52 +221,38 @@ final class AppKitMainToolbarController: NSObject,
 
         let isLibraryMode = (appSession.uiState.contentMode == .library)
         let isHistoryMode = (appSession.uiState.contentMode == .playbackHistory)
-        let hasLibrary = (appSession.libraryVM != nil)
+        let browse = currentBrowse
+        let hasLibrary = (browse != nil)
         let hasPlayback = (appSession.playbackCoordinator != nil)
         let isHomeSelection = isHomeLandingSelection
-
-        let queueTracks = currentPageController?.toolbarQueueTracks ?? []
-        let hasSelection = (currentPageController?.selectedTrackIDs.isEmpty == false)
-        let isCollectionSelection = currentLibraryVM.map {
-            $0.supportsCustomCollectionOrder(for: $0.currentSelection)
-        } ?? false
-        let canPlayHistory = currentHistoryVM?.visibleItems.contains { item in
-            currentLibraryVM?.allTracks.contains {
-                $0.id == item.trackID && $0.availability != .missing
-            } == true
-        } == true
+        let selection = browse?.selection
 
         switch item.itemIdentifier {
         case Identifier.sort:
-            return isLibraryMode && hasLibrary && !isHomeSelection
+            return isLibraryMode && hasLibrary && !isHomeSelection && selection != .folders
         case Identifier.search:
-            return (isLibraryMode || isHistoryMode) && hasLibrary
+            // Song search returns with the search store (4f); the folder
+            // page filters its sources.
+            return isHistoryMode || (isLibraryMode && selection == .folders)
         case Identifier.multiselect:
-            if isHistoryMode {
-                return hasLibrary && currentHistoryVM?.hasVisibleItems == true
-            }
-            return isLibraryMode
-                && hasLibrary
-                && !isHomeSelection
-                && currentPageController?.hasMultiselectRowsForCurrentSelection == true
+            // Multiselect returns with list writes (4b).
+            return isHistoryMode && currentHistoryVM?.hasVisibleItems == true
         case Identifier.play:
-            if isHistoryMode {
-                return hasLibrary && hasPlayback && canPlayHistory
+            if isHistoryMode { return false }
+            guard isLibraryMode, hasLibrary, hasPlayback else { return false }
+            if let page = currentTrackPage, selection?.trackScope != nil {
+                return (page.summary.value?.count ?? 0) > 0
             }
-            if !(isLibraryMode && hasLibrary && hasPlayback) { return false }
-            if isHomeSelection {
-                return !(currentLibraryVM?.allTracks.filter { $0.availability != .missing }.isEmpty ?? true)
-            }
-            return !queueTracks.isEmpty || (hasSelection && !isCollectionSelection)
+            return selection != .folders
         case Identifier.revealNowPlaying:
             if isHistoryMode {
-                return hasLibrary
-                    && currentHistoryVM?.isMultiselectMode == true
+                return currentHistoryVM?.isMultiselectMode == true
                     && currentHistoryVM?.hasSelectedEvents == true
             }
             return isLibraryMode && hasLibrary && currentPlayerVM?.currentTrack != nil
         case Identifier.import:
-            return (isLibraryMode || isHistoryMode) && hasLibrary
+            // Imports return with the store's import path (4c).
+            return false
         case Identifier.pillGroup:
             if isHistoryMode {
                 return hasLibrary
@@ -274,9 +265,9 @@ final class AppKitMainToolbarController: NSObject,
         case Identifier.homeNavPill:
             return shouldShowHomeNavPill()
         case Identifier.homeBack:
-            return isHistoryMode || (isLibraryMode && !appSession.uiState.homeBackStack.isEmpty)
+            return isHistoryMode || (isLibraryMode && browse?.backStack.isEmpty == false)
         case Identifier.homeForward:
-            return isLibraryMode && !appSession.uiState.homeForwardStack.isEmpty
+            return isLibraryMode && browse?.forwardStack.isEmpty == false
         default:
             return true
         }
@@ -288,8 +279,7 @@ final class AppKitMainToolbarController: NSObject,
             return true
         }
         guard appSession.uiState.contentMode == .library else { return false }
-        guard let libraryVM = appSession.libraryVM else { return false }
-        return appSession.uiState.shouldShowHomeNavigationPill(libraryVM: libraryVM)
+        return currentBrowse?.showsHomeNavigation == true
     }
 
     // MARK: - NSToolbarDelegate
@@ -404,9 +394,7 @@ final class AppKitMainToolbarController: NSObject,
             isLyricsVisible: appSession?.uiState.lyricsVisible == true,
             isPlaybackHistoryMode: isHistoryMode,
             isHomeLandingSelection: isHomeLandingSelection,
-            isMultiselectMode: (isHistoryMode
-                ? currentHistoryVM?.isMultiselectMode
-                : currentPageController?.isMultiselectMode) == true,
+            isMultiselectMode: isHistoryMode && currentHistoryVM?.isMultiselectMode == true,
             generation: attachmentGeneration,
             splitView: splitViewController?.splitView,
             historyViewModel: currentHistoryVM
@@ -439,77 +427,13 @@ final class AppKitMainToolbarController: NSObject,
 
     func toolbarSortMenuContext(
         _ controller: AppKitMainToolbarSortMenuController
-    ) -> (libraryVM: LibraryViewModel, generation: Int)? {
-        guard isCurrentToolbarAttached, let libraryVM = currentLibraryVM else { return nil }
-        return (libraryVM, attachmentGeneration)
+    ) -> (browse: LibraryBrowseModel, generation: Int)? {
+        guard isCurrentToolbarAttached, let browse = currentBrowse else { return nil }
+        return (browse, attachmentGeneration)
     }
 
-    func toolbarSortMenuController(
-        _ controller: AppKitMainToolbarSortMenuController,
-        didSelectKeyRawValue rawValue: String,
-        generation: Int
-    ) {
-        guard isCurrentAttachment(generation), let libraryVM = currentLibraryVM else { return }
-
-        switch libraryVM.currentSelection {
-        case .allPlaylists:
-            guard let key = PlaylistSortKey(rawValue: rawValue) else { return }
-            if key == .custom {
-                currentPageController?.activateCustomSortFromCurrentDisplay(reason: "toolbar.customPlaylistSort")
-                validateCurrentToolbarVisibleItems()
-                return
-            }
-            libraryVM.playlistSortKey = key
-        case .allAlbums:
-            guard let key = AlbumSortKey(rawValue: rawValue) else { return }
-            if key == .custom {
-                currentPageController?.activateCustomSortFromCurrentDisplay(reason: "toolbar.customAlbumSort")
-                validateCurrentToolbarVisibleItems()
-                return
-            }
-            libraryVM.albumSortKey = key
-        case .allArtists:
-            guard let key = ArtistSortKey(rawValue: rawValue) else { return }
-            if key == .custom {
-                currentPageController?.activateCustomSortFromCurrentDisplay(reason: "toolbar.customArtistSort")
-                validateCurrentToolbarVisibleItems()
-                return
-            }
-            libraryVM.artistSortKey = key
-        default:
-            guard let key = TrackSortKey(rawValue: rawValue) else { return }
-            if key == .custom {
-                currentPageController?.activateCustomSortFromCurrentDisplay(reason: "toolbar.customSort")
-                validateCurrentToolbarVisibleItems()
-                return
-            }
-            libraryVM.trackSortKey = key
-            currentPageController?.handleSortChange(reason: "toolbar.sortKey")
-        }
-        validateCurrentToolbarVisibleItems()
-    }
-
-    func toolbarSortMenuController(
-        _ controller: AppKitMainToolbarSortMenuController,
-        didSelectOrderRawValue rawValue: String,
-        generation: Int
-    ) {
-        guard
-            isCurrentAttachment(generation),
-            let order = TrackSortOrder(rawValue: rawValue),
-            let libraryVM = currentLibraryVM
-        else { return }
-        switch libraryVM.currentSelection {
-        case .allPlaylists:
-            libraryVM.playlistSortOrder = order
-        case .allAlbums:
-            libraryVM.albumSortOrder = order
-        case .allArtists:
-            libraryVM.artistSortOrder = order
-        default:
-            libraryVM.trackSortOrder = order
-        }
-        currentPageController?.handleSortChange(reason: "toolbar.sortOrder")
+    func toolbarSortMenuControllerDidChangeOrder(_ controller: AppKitMainToolbarSortMenuController, generation: Int) {
+        guard isCurrentAttachment(generation) else { return }
         validateCurrentToolbarVisibleItems()
     }
 
@@ -525,16 +449,9 @@ final class AppKitMainToolbarController: NSObject,
             validateCurrentToolbarVisibleItems()
             return
         }
-        if currentLibraryVM?.currentSelection == .folders, let libraryVM = currentLibraryVM {
-            libraryVM.referencedSourceSearchText = text
-            syncMultiselectItemPresentation()
-            validateCurrentToolbarVisibleItems()
-            return
+        if let browse = currentBrowse, browse.selection == .folders {
+            browse.folderSearchText = text
         }
-        currentPageController?.prepareForSearchInteraction()
-        currentPageController?.searchText = text
-        currentPageController?.handleSearchChange()
-        syncMultiselectItemPresentation()
         validateCurrentToolbarVisibleItems()
     }
 
@@ -543,16 +460,6 @@ final class AppKitMainToolbarController: NSObject,
         generation: Int
     ) {
         guard isCurrentAttachment(generation) else { return }
-        if isPlaybackHistoryMode {
-            validateCurrentToolbarVisibleItems()
-            return
-        }
-        if currentLibraryVM?.currentSelection == .folders {
-            validateCurrentToolbarVisibleItems()
-            return
-        }
-        currentPageController?.prepareForSearchInteraction()
-        syncMultiselectItemPresentation()
         validateCurrentToolbarVisibleItems()
     }
 
@@ -585,43 +492,17 @@ final class AppKitMainToolbarController: NSObject,
 
     @objc
     private func handleToggleMultiselect(_ sender: NSToolbarItem) {
-        if isPlaybackHistoryMode {
-            guard let historyVM = currentHistoryVM, historyVM.hasVisibleItems else { return }
-            historyVM.toggleMultiselectMode()
-            syncMultiselectItemPresentation()
-            syncHistoryDeleteItemPresentation()
-            validateCurrentToolbarVisibleItems()
-            return
-        }
-        guard let pageController = currentPageController else { return }
-        guard pageController.hasMultiselectRowsForCurrentSelection else { return }
-        let didEnable = pageController.toggleMultiselectModeIfAllowed()
-        if !didEnable {
-            closeFeatureTipPopover()
-        }
+        // Library multiselect returns with list writes (4b).
+        guard isPlaybackHistoryMode, let historyVM = currentHistoryVM, historyVM.hasVisibleItems else { return }
+        historyVM.toggleMultiselectMode()
         syncMultiselectItemPresentation()
+        syncHistoryDeleteItemPresentation()
         validateCurrentToolbarVisibleItems()
-        if didEnable {
-            let generation = attachmentGeneration
-            DispatchQueue.main.async { [weak self] in
-                guard let self, self.isCurrentAttachment(generation) else { return }
-                self.showShiftRangeSelectionTipIfNeeded()
-            }
-        }
     }
 
     private func updateSelectionModifiers(held: Bool) {
         guard isAttachedToWindow else { return }
-        if isPlaybackHistoryMode {
-            currentHistoryVM?.updateSelectionModifiers(held: held)
-        } else if appSession?.uiState.contentMode == .library,
-                  !isHomeLandingSelection,
-                  splitViewController != nil {
-            currentPageController?.updateSelectionModifiers(held: held)
-        } else {
-            currentPageController?.updateSelectionModifiers(held: false)
-            currentHistoryVM?.updateSelectionModifiers(held: false)
-        }
+        currentHistoryVM?.updateSelectionModifiers(held: isPlaybackHistoryMode && held)
         syncMultiselectItemPresentation()
         syncHistoryDeleteItemPresentation()
     }
@@ -756,80 +637,26 @@ final class AppKitMainToolbarController: NSObject,
 
     @objc
     private func handlePlayFromToolbar(_ sender: NSToolbarItem) {
-        if isPlaybackHistoryMode {
-            guard let historyVM = currentHistoryVM,
-                  let playbackCoordinator = currentPlaybackCoordinator,
-                  let libraryVM = currentLibraryVM
-            else { return }
-            historyVM.playRandom(
-                using: playbackCoordinator,
-                libraryVM: libraryVM
-            )
-            syncRevealNowPlayingItemPresentation()
-            validateCurrentToolbarVisibleItems()
-            return
-        }
-        guard
-            let pageController = currentPageController,
-            let playbackCoordinator = currentPlaybackCoordinator,
-            let libraryVM = currentLibraryVM
-        else { return }
-
-        let toolbarSelectionIdentity: String = {
-            if let identity = pageController.toolbarSelectionIdentity {
-                return identity
+        // History playback returns with the history store (4b).
+        guard !isPlaybackHistoryMode, let session = currentSession, let browse = currentBrowse,
+              let playback = session.playback else { return }
+        let selection = browse.selection
+        let page = currentTrackPage
+        Task { @MainActor in
+            do {
+                if selection.trackScope != nil, let page, page.selection == selection {
+                    try await page.playAll()
+                } else {
+                    // Home and the collection pages shuffle the whole library (v1).
+                    try await StoreTrackListPage.shuffle(
+                        .all, source: .librarySelection(selection.queueIdentity), session: session,
+                        playback: .session(session))
+                }
+            } catch {
+                Log.error("[Toolbar] play failed: \(error)", category: .audio)
             }
-            return libraryVM.currentSelection.selectionIdentity(in: libraryVM)
-        }()
-
-        if isHomeLandingSelection {
-            let tracks = libraryVM.allTracks.filter { $0.availability != .missing }
-            guard !tracks.isEmpty else { return }
-            playbackCoordinator.playRandomTracks(
-                tracks,
-                libraryQueueSource: .librarySelection(toolbarSelectionIdentity)
-            )
-            return
+            _ = playback
         }
-
-        let isCollectionSelection = libraryVM.supportsCustomCollectionOrder(
-            for: libraryVM.currentSelection
-        )
-
-        if !isCollectionSelection,
-           pageController.isMultiselectMode,
-           !pageController.selectedTrackIDs.isEmpty {
-            let selectedTracks = selectedTracksForToolbar(pageController: pageController)
-            guard !selectedTracks.isEmpty else { return }
-            if case .album = libraryVM.currentSelection {
-                playbackCoordinator.playTracks(
-                    selectedTracks,
-                    libraryQueueSource: .librarySelection(toolbarSelectionIdentity),
-                    startPolicy: .forceSequentialTemporary
-                )
-                return
-            }
-            playbackCoordinator.playRandomTracks(
-                selectedTracks,
-                libraryQueueSource: .librarySelection(toolbarSelectionIdentity)
-            )
-            return
-        }
-
-        let queueTracks = pageController.toolbarQueueTracks
-        guard !queueTracks.isEmpty else { return }
-        if case .album = libraryVM.currentSelection {
-            playbackCoordinator.playTracks(
-                queueTracks,
-                libraryQueueSource: .librarySelection(toolbarSelectionIdentity),
-                startPolicy: .forceSequentialTemporary
-            )
-            return
-        }
-        playbackCoordinator.playRandomTracks(
-            queueTracks,
-            libraryQueueSource: .librarySelection(toolbarSelectionIdentity)
-        )
     }
 
     @objc
@@ -848,43 +675,28 @@ final class AppKitMainToolbarController: NSObject,
 
     @objc
     private func handleRevealNowPlaying(_ sender: NSToolbarItem) {
-        guard
-            let libraryVM = currentLibraryVM,
-            let pageController = currentPageController,
-            let playerVM = currentPlayerVM,
-            let track = playerVM.currentTrack
-        else { return }
-
-        let targetSelection = librarySelectionForNowPlayingTrack(
-            track,
-            libraryVM: libraryVM,
-            playerVM: playerVM
-        )
-
-        // If the target lives in a different selection (e.g. the user is on
-        // Home, whose rows contain every track), defer the reveal until the
-        // selection switch triggers a rebuild for the target page. Otherwise
-        // the reveal would be consumed by the current page's rows and the
-        // target playlist would never scroll.
-        let needsSelectionSwitch = libraryVM.currentSelection != targetSelection
-        pageController.requestRevealTrack(
-            track.id,
-            animated: true,
-            deferUntilRebuild: needsSelectionSwitch
-        )
+        guard let browse = currentBrowse, let playerVM = currentPlayerVM,
+              let track = playerVM.currentTrack else { return }
+        browse.reveal(track.id.uuidString, in: Self.revealTarget(for: playerVM.activeLibraryQueueSource))
         appSession?.uiState.showLibrary()
-        libraryVM.selectOrResetCurrentSelection(targetSelection)
         syncSearchPlaceholder()
         validateCurrentToolbarVisibleItems()
     }
 
+    /// The page the playing queue came from when it is a track list,
+    /// else All Songs (v1).
+    static func revealTarget(for source: LibraryQueueSource?) -> BrowseSelection {
+        guard case .librarySelection(let identity)? = source else { return .allSongs }
+        for (prefix, make) in [("playlist-", BrowseSelection.playlist), ("album-", BrowseSelection.album),
+                               ("artist-", BrowseSelection.artist)] where identity.hasPrefix(prefix) {
+            return make(String(identity.dropFirst(prefix.count)))
+        }
+        return .allSongs
+    }
+
     @objc
     private func handleImportToPlaylist(_ sender: NSToolbarItem) {
-        guard let libraryVM = currentLibraryVM else { return }
-        let contentMode = appSession?.uiState.contentMode ?? .library
-        Task { @MainActor in
-            await libraryVM.importToCurrentContext(contentMode: contentMode)
-        }
+        // Imports return with the store's import path (4c).
     }
 
     @objc
@@ -926,7 +738,7 @@ final class AppKitMainToolbarController: NSObject,
         } else {
             selectedIndex = homeNavPillItem?.selectedIndex ?? -1
         }
-        guard let appSession, let libraryVM = appSession.libraryVM else { return }
+        guard let appSession else { return }
 
         if isPlaybackHistoryMode {
             switch selectedIndex {
@@ -946,9 +758,9 @@ final class AppKitMainToolbarController: NSObject,
 
         switch selectedIndex {
         case 0:
-            appSession.uiState.goBackInHomeContext(libraryVM: libraryVM)
+            currentBrowse?.goBack()
         case 1:
-            appSession.uiState.goForwardInHomeContext(libraryVM: libraryVM)
+            currentBrowse?.goForward()
         default:
             break
         }
@@ -964,8 +776,8 @@ final class AppKitMainToolbarController: NSObject,
             return
         }
         let isHistoryMode = appSession.uiState.contentMode == .playbackHistory
-        let canGoBack = !appSession.uiState.homeBackStack.isEmpty
-        let canGoForward = !appSession.uiState.homeForwardStack.isEmpty
+        let canGoBack = currentBrowse?.backStack.isEmpty == false
+        let canGoForward = currentBrowse?.forwardStack.isEmpty == false
         homeBackItem?.isEnabled = isHistoryMode || canGoBack
         homeForwardItem?.isEnabled = !isHistoryMode && canGoForward
         AppKitMainToolbarPresentation.syncHomeNavigation(
@@ -1034,154 +846,13 @@ final class AppKitMainToolbarController: NSObject,
         }
     }
 
-    private func selectedTracksForToolbar(pageController: PlaylistPageController) -> [Track] {
-        pageController.toolbarQueueTracks.compactMap { track in
-            guard pageController.selectedTrackIDs.contains(track.id) else { return nil }
-            return pageController.latestTrackFromLibrary(trackID: track.id)
-        }
-    }
-
-    private func librarySelectionForNowPlayingTrack(
-        _ track: Track,
-        libraryVM: LibraryViewModel,
-        playerVM: PlayerViewModel
-    ) -> LibrarySelection {
-        if case .librarySelection(let identity) = playerVM.activeLibraryQueueSource,
-           let sourceSelection = librarySelection(fromQueueIdentity: identity, libraryVM: libraryVM),
-           selection(sourceSelection, contains: track, libraryVM: libraryVM) {
-            return sourceSelection
-        }
-
-        if let playlist = libraryVM.playlists.first(where: { playlist in
-            playlist.tracks.contains { $0.id == track.id }
-        }) {
-            return .playlist(playlist.id)
-        }
-
-        return .allSongs
-    }
-
-    private func librarySelection(
-        fromQueueIdentity identity: String,
-        libraryVM: LibraryViewModel
-    ) -> LibrarySelection? {
-        if let playlistID = uuidSuffix(identity, prefixes: [
-            "playlist-",
-            "home-playlist-",
-            "all-playlists-"
-        ]) {
-            return .playlist(playlistID)
-        }
-
-        if identity == "allSongs" {
-            return .allSongs
-        }
-
-        if identity.hasPrefix("home-album-") {
-            return .album(String(identity.dropFirst("home-album-".count)))
-        }
-        if let albumSelection = librarySelection(
-            identity: identity,
-            prefix: "album-",
-            entries: libraryVM.albumEntries,
-            id: \.id,
-            key: \.canonicalKey,
-            makeSelection: { .album($0) }
-        ) {
-            return albumSelection
-        }
-
-        if identity.hasPrefix("home-artist-") {
-            return .artist(String(identity.dropFirst("home-artist-".count)))
-        }
-        if let artistSelection = librarySelection(
-            identity: identity,
-            prefix: "artist-",
-            entries: libraryVM.artistEntries,
-            id: \.id,
-            key: \.canonicalName,
-            makeSelection: { .artist($0) }
-        ) {
-            return artistSelection
-        }
-
-        return nil
-    }
-
-    private func uuidSuffix(_ identity: String, prefixes: [String]) -> UUID? {
-        for prefix in prefixes where identity.hasPrefix(prefix) {
-            let raw = String(identity.dropFirst(prefix.count))
-            if let uuid = UUID(uuidString: raw) {
-                return uuid
-            }
-        }
-        return nil
-    }
-
-    private func librarySelection<Entry>(
-        identity: String,
-        prefix: String,
-        entries: [Entry],
-        id: KeyPath<Entry, UUID>,
-        key: KeyPath<Entry, String>,
-        makeSelection: (String) -> LibrarySelection
-    ) -> LibrarySelection? {
-        guard identity.hasPrefix(prefix) else { return nil }
-        let raw = String(identity.dropFirst(prefix.count))
-        if let entry = entries.first(where: { $0[keyPath: id].uuidString == raw }) {
-            return makeSelection(entry[keyPath: key])
-        }
-        if entries.contains(where: { $0[keyPath: key] == raw }) {
-            return makeSelection(raw)
-        }
-        return nil
-    }
-
-    private func selection(
-        _ selection: LibrarySelection,
-        contains track: Track,
-        libraryVM: LibraryViewModel
-    ) -> Bool {
-        switch selection {
-        case .home, .allSongs, .folders:
-            return libraryVM.allTracks.contains { $0.id == track.id }
-        case .playlist(let id):
-            return libraryVM.playlists
-                .first(where: { $0.id == id })?
-                .tracks
-                .contains { $0.id == track.id } == true
-        case .artist(let key):
-            return LibraryNormalization.containsArtist(key, in: track)
-        case .album(let key):
-            return track.albumGroupKey == key
-        case .allPlaylists, .allAlbums, .allArtists:
-            return false
-        }
-    }
-
     private func syncMultiselectItemPresentation() {
-        if isPlaybackHistoryMode {
-            let isOn = currentHistoryVM?.isMultiselectMode == true
-            for item in multiselectItems {
-                AppKitMainToolbarPresentation.syncMultiselect(
-                    item: item,
-                    isOn: isOn,
-                    isEnabled: currentHistoryVM?.hasVisibleItems == true
-                )
-            }
-            syncMultiselectSegmentImage()
-            return
-        }
-        let pageController = currentPageController
-        let isOn = pageController?.isMultiselectMode == true
-        let isEnabled = !isHomeLandingSelection
-            && pageController?.hasMultiselectRowsForCurrentSelection == true
+        // Library multiselect returns with list writes (4b).
+        let isHistory = isPlaybackHistoryMode
+        let isOn = isHistory && currentHistoryVM?.isMultiselectMode == true
+        let isEnabled = isHistory && currentHistoryVM?.hasVisibleItems == true
         for item in multiselectItems {
-            AppKitMainToolbarPresentation.syncMultiselect(
-                item: item,
-                isOn: isOn,
-                isEnabled: isEnabled
-            )
+            AppKitMainToolbarPresentation.syncMultiselect(item: item, isOn: isOn, isEnabled: isEnabled)
         }
         syncMultiselectSegmentImage()
     }
@@ -1226,17 +897,8 @@ final class AppKitMainToolbarController: NSObject,
             )
             return
         }
-        if currentLibraryVM?.currentSelection == .folders {
-            searchBridge.sync(
-                text: currentLibraryVM?.referencedSourceSearchText ?? "",
-                placeholder: searchPlaceholder,
-                historyRange: nil
-            )
-            return
-        }
-        guard let pageController = currentPageController else { return }
         searchBridge.sync(
-            text: pageController.searchText,
+            text: currentBrowse?.selection == .folders ? currentBrowse?.folderSearchText ?? "" : "",
             placeholder: searchPlaceholder,
             historyRange: nil
         )
@@ -1250,11 +912,11 @@ final class AppKitMainToolbarController: NSObject,
         if isPlaybackHistoryMode {
             return "在最近播放记录中搜索"
         }
-        switch currentLibraryVM?.currentSelection {
+        switch currentBrowse?.selection {
         case .home, .allSongs:
             return "在所有歌曲中搜索"
         case .folders:
-            if let title = currentLibraryVM?.referencedSourceSearchScopeTitle,
+            if let title = currentBrowse?.folderSearchScope?.title,
                !title.isEmpty {
                 return "在\(title)中搜索"
             }
@@ -1304,46 +966,21 @@ final class AppKitMainToolbarController: NSObject,
 
     private func observeSearchText() {
         guard isCurrentToolbarAttached else { return }
-        if isPlaybackHistoryMode, let historyVM = currentHistoryVM {
-            let generation = attachmentGeneration
-            withObservationTracking {
-                _ = historyVM.searchText
-            } onChange: { [weak self] in
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.isCurrentAttachment(generation) else { return }
-                    self.syncSearchFieldFromModel()
-                    self.validateCurrentToolbarVisibleItems()
-                    self.observeSearchText()
-                }
-            }
-            return
-        }
-        if currentLibraryVM?.currentSelection == .folders, let libraryVM = currentLibraryVM {
-            let generation = attachmentGeneration
-            withObservationTracking {
-                _ = libraryVM.referencedSourceSearchText
-                _ = libraryVM.referencedSourceSearchScopeTitle
-            } onChange: { [weak self] in
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.isCurrentAttachment(generation) else { return }
-                    self.syncSearchFieldFromModel()
-                    self.validateCurrentToolbarVisibleItems()
-                    self.observeSearchText()
-                }
-            }
-            return
-        }
-        guard let pageController = currentPageController else { return }
         let generation = attachmentGeneration
+        let historyVM = isPlaybackHistoryMode ? currentHistoryVM : nil
+        let browse = currentBrowse
         withObservationTracking {
-            _ = pageController.searchText
+            if let historyVM {
+                _ = historyVM.searchText
+            } else if let browse, browse.selection == .folders {
+                _ = browse.folderSearchText
+                _ = browse.folderSearchScope
+            }
         } onChange: { [weak self] in
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.isCurrentAttachment(generation) else { return }
                 self.syncSearchFieldFromModel()
-                if self.currentLibraryVM?.currentSelection == .home {
-                    self.applyToolbarLayoutForCurrentState()
-                }
+                self.syncSearchPlaceholder()
                 self.validateCurrentToolbarVisibleItems()
                 self.observeSearchText()
             }
@@ -1351,35 +988,16 @@ final class AppKitMainToolbarController: NSObject,
     }
 
     private func observeMultiselectState() {
-        guard isCurrentToolbarAttached else { return }
-        if isPlaybackHistoryMode, let historyVM = currentHistoryVM {
-            let generation = attachmentGeneration
-            withObservationTracking {
-                _ = historyVM.isMultiselectMode
-                _ = historyVM.selectedEventIDs.count
-            } onChange: { [weak self] in
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, self.isCurrentAttachment(generation) else { return }
-                    self.syncMultiselectItemPresentation()
-                    self.syncHistoryDeleteItemPresentation()
-                    self.validateCurrentToolbarVisibleItems()
-                    self.observeMultiselectState()
-                }
-            }
-            return
-        }
-        guard let pageController = currentPageController else { return }
+        guard isCurrentToolbarAttached, isPlaybackHistoryMode, let historyVM = currentHistoryVM else { return }
         let generation = attachmentGeneration
         withObservationTracking {
-            _ = pageController.isMultiselectMode
-            _ = pageController.selectedTrackIDs.count
+            _ = historyVM.isMultiselectMode
+            _ = historyVM.selectedEventIDs.count
         } onChange: { [weak self] in
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.isCurrentAttachment(generation) else { return }
-                if self.currentPageController?.isMultiselectMode != true {
-                    self.closeFeatureTipPopover()
-                }
                 self.syncMultiselectItemPresentation()
+                self.syncHistoryDeleteItemPresentation()
                 self.validateCurrentToolbarVisibleItems()
                 self.observeMultiselectState()
             }
@@ -1681,39 +1299,17 @@ final class AppKitMainToolbarController: NSObject,
     }
 
     private func observeLibrarySearchResetTrigger() {
-        guard isCurrentToolbarAttached else { return }
-        guard let libraryVM = currentLibraryVM else { return }
+        guard isCurrentToolbarAttached, let browse = currentBrowse else { return }
         let generation = attachmentGeneration
         withObservationTracking {
-            _ = libraryVM.searchResetTrigger
+            _ = browse.searchResetToken
         } onChange: { [weak self] in
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.isCurrentAttachment(generation) else { return }
                 if self.isPlaybackHistoryMode {
                     self.currentHistoryVM?.searchText = ""
-                    self.resignSearchFocusIfNeeded()
-                    self.syncSearchFieldFromModel()
-                    self.syncSearchPlaceholder()
-                    self.observeLibrarySearchResetTrigger()
-                    return
                 }
-                if libraryVM.currentSelection == .folders {
-                    let hadSearch = !libraryVM.referencedSourceSearchText
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                        .isEmpty
-                    libraryVM.referencedSourceSearchText = ""
-                    if hadSearch { self.resignSearchFocusIfNeeded() }
-                    self.syncSearchFieldFromModel()
-                    self.syncSearchPlaceholder()
-                    self.observeLibrarySearchResetTrigger()
-                    return
-                }
-                let hadSearch = !(self.currentPageController?.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-                    || !(self.searchBridge.currentText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-                self.currentPageController?.clearSearchAndRebuildIfNeeded(reason: "search-reset")
-                if hadSearch {
-                    self.resignSearchFocusIfNeeded()
-                }
+                self.resignSearchFocusIfNeeded()
                 self.syncSearchFieldFromModel()
                 self.syncSearchPlaceholder()
                 self.observeLibrarySearchResetTrigger()
@@ -1722,16 +1318,14 @@ final class AppKitMainToolbarController: NSObject,
     }
 
     private func observeHomeNavigationState() {
-        guard isCurrentToolbarAttached else { return }
-        guard let appSession else { return }
+        guard isCurrentToolbarAttached, let browse = currentBrowse else { return }
         let generation = attachmentGeneration
         withObservationTracking {
-            _ = appSession.uiState.isHomeDrilldown
-            _ = appSession.uiState.homeBackStack.count
-            _ = appSession.uiState.homeForwardStack.count
-            _ = appSession.libraryVM?.currentSelection
-            _ = appSession.libraryVM?.referencedSourceSearchScopeID
-            _ = appSession.libraryVM?.referencedSourceSearchScopeTitle
+            _ = browse.isHomeDrilldown
+            _ = browse.backStack.count
+            _ = browse.forwardStack.count
+            _ = browse.selection
+            _ = browse.folderSearchScope
         } onChange: { [weak self] in
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.isCurrentAttachment(generation) else { return }
@@ -1767,20 +1361,14 @@ final class AppKitMainToolbarController: NSObject,
             }
             return
         }
-        guard let pageController = currentPageController else { return }
+        guard let browse = currentBrowse else { return }
         let generation = attachmentGeneration
         withObservationTracking {
-            _ = pageController.page?.rows.count
-            _ = pageController.toolbarQueueTracks.count
-            _ = pageController.toolbarSelectionIdentity
-            _ = pageController.phase
-            _ = pageController.hasMultiselectRowsForCurrentSelection
-            _ = pageController.isSearchFilteringCurrentList
+            _ = browse.selection
+            _ = browse.activeTrackPage?.summary.value
         } onChange: { [weak self] in
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.isCurrentAttachment(generation) else { return }
-                self.syncMultiselectItemPresentation()
-                self.syncHistoryDeleteItemPresentation()
                 self.validateCurrentToolbarVisibleItems()
                 self.observeToolbarState()
             }

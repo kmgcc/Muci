@@ -12,7 +12,7 @@ import SwiftUI
 
 struct PlaylistDetailSkeletonView: View {
     let showHeader: Bool
-    @Environment(LibraryViewModel.self) private var libraryVM
+    @Environment(LibraryBrowseModel.self) private var browse: LibraryBrowseModel?
     @EnvironmentObject private var themeStore: ThemeStore
 
     private enum Layout {
@@ -35,14 +35,14 @@ struct PlaylistDetailSkeletonView: View {
     }
 
     private var isCircularArtwork: Bool {
-        if case .artist = libraryVM.currentSelection { return true }
+        if case .artist = browse?.selection { return true }
         return false
     }
 
     /// Album rows identify tracks by catalog position instead of a repeated
     /// cover, so the loading skeleton reserves the number column only.
     private var showsArtwork: Bool {
-        if case .album = libraryVM.currentSelection { return false }
+        if case .album = browse?.selection { return false }
         return true
     }
 
@@ -70,17 +70,17 @@ struct PlaylistDetailSkeletonView: View {
 
     @ViewBuilder
     private func headerSkeleton(contentWidth: CGFloat) -> some View {
-        let textColumnWidth = max(0, contentWidth - LibraryDetailHeaderView.artworkSide - 20)
+        let textColumnWidth = max(0, contentWidth - LibraryDetailHeaderMetrics.artworkSide - 20)
 
         HStack(alignment: .bottom, spacing: 20) {
             ArtworkPlaceholderView.header(
-                size: LibraryDetailHeaderView.artworkSide,
+                size: LibraryDetailHeaderMetrics.artworkSide,
                 isCircle: isCircularArtwork,
                 themeColor: placeholderHighlightColor
             )
                 .frame(
-                    width: LibraryDetailHeaderView.artworkSide,
-                    height: LibraryDetailHeaderView.artworkSide
+                    width: LibraryDetailHeaderMetrics.artworkSide,
+                    height: LibraryDetailHeaderMetrics.artworkSide
                 )
 
             VStack(alignment: .leading, spacing: 8) {
@@ -110,9 +110,9 @@ struct PlaylistDetailSkeletonView: View {
                         .frame(width: 36, height: 36)
                 }
             }
-            .frame(maxWidth: .infinity, minHeight: LibraryDetailHeaderView.artworkSide, maxHeight: LibraryDetailHeaderView.artworkSide, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: LibraryDetailHeaderMetrics.artworkSide, maxHeight: LibraryDetailHeaderMetrics.artworkSide, alignment: .topLeading)
         }
-        .frame(height: LibraryDetailHeaderView.artworkSide, alignment: .bottom)
+        .frame(height: LibraryDetailHeaderMetrics.artworkSide, alignment: .bottom)
         .padding(.vertical, 20)
         .frame(maxWidth: .infinity, alignment: .leading)
     }

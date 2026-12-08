@@ -20,6 +20,8 @@ struct StoreTrackListView: View {
     @State private var page: StoreTrackListPage?
     @State private var header = LiveQueryModel<StoreDetailHeader?>()
     @State private var scrollFadeTopChromeInset: CGFloat = 0
+    @State private var scrollPosition = ScrollPosition()
+    @State private var rowsTop: CGFloat = 0
 
     private struct PageKey: Hashable {
         let generation: UInt64
@@ -39,6 +41,7 @@ struct StoreTrackListView: View {
                 let page = StoreTrackListPage(session: session, selection: selection, playback: .session(session))
                 self.page = page
                 page?.show(order: browse.trackOrder)
+                if let page { browse.setActiveTrackPage(page) }
                 if hasHeader {
                     header.start(session: session, selection: selection)
                 } else {
@@ -49,6 +52,7 @@ struct StoreTrackListView: View {
                 page?.show(order: order)
             }
             .onDisappear {
+                if let page { browse.clearActiveTrackPage(page) }
                 page?.stop()
                 page = nil
                 header.stop()
@@ -95,10 +99,18 @@ struct StoreTrackListView: View {
                     }
                     StoreTrackRows(page: page, ids: ids)
                         .padding(.horizontal, Constants.Layout.listHorizontalPadding)
+                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.contentSpace)).minY } action: {
+                            rowsTop = $0
+                        }
                 }
                 .padding(.top, contentTopPadding + scrollFadeTopChromeInset)
                 .padding(.bottom, listBottomPadding)
                 .transaction { $0.animation = nil }
+                .coordinateSpace(name: Self.contentSpace)
+            }
+            .scrollPosition($scrollPosition)
+            .onChange(of: browse.revealRequest, initial: true) { _, request in
+                reveal(request, ids: ids, viewport: proxy.size.height)
             }
             .frame(width: proxy.size.width, height: proxy.size.height + scrollFadeTopChromeInset, alignment: .topLeading)
             .modifier(
@@ -111,6 +123,18 @@ struct StoreTrackListView: View {
             .offset(y: -scrollFadeTopChromeInset)
         }
         .id(PageKey(generation: session.generation, selection: selection))
+    }
+
+    private static let contentSpace = "StoreTrackListContent"
+
+    /// Centres the requested song in the viewport.
+    private func reveal(_ request: LibraryBrowseModel.RevealRequest?, ids: [String], viewport: CGFloat) {
+        guard let request, request.selection == selection else { return }
+        browse.finishReveal(request)
+        guard let index = ids.firstIndex(of: request.trackID) else { return }
+        let rowHeight = Constants.Layout.TrackRow.height
+        let y = rowsTop + CGFloat(index) * rowHeight - (viewport - rowHeight) / 2
+        withAnimation(.smooth) { scrollPosition.scrollTo(y: max(0, y)) }
     }
 
     private func playAll(_ page: StoreTrackListPage) {
