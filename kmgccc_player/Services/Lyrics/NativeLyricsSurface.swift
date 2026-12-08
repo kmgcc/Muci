@@ -60,7 +60,9 @@ final class NativeLyricsSurface: NSObject {
         self.view = LyricsView(frame: .zero)
         super.init()
 
-        view.configuration = NativeLyricsConfigurationMapper.base(role: role)
+        view.configuration = NativeLyricsSurfaceManager.applyingLineVisibilityPreferences(
+            NativeLyricsConfigurationMapper.base(role: role)
+        )
         // A surface may be configured or receive a snapshot before a host is
         // visible. Activation is the only operation that starts frame delivery.
         view.automaticDisplayUpdates = false
@@ -457,7 +459,17 @@ final class NativeLyricsSurfaceManager {
     }
 
     func configurationForConsumers(role: LyricsSurfaceRole) -> LyricsConfiguration {
-        configurations[role] ?? NativeLyricsConfigurationMapper.base(role: role)
+        configurations[role] ?? Self.applyingLineVisibilityPreferences(
+            NativeLyricsConfigurationMapper.base(role: role)
+        )
+    }
+
+    static func applyingLineVisibilityPreferences(_ configuration: LyricsConfiguration) -> LyricsConfiguration {
+        var resolved = configuration
+        let settings = AppSettings.shared
+        resolved.showTranslation = resolved.showTranslation && settings.lyricsShowTranslation
+        resolved.showRomanization = resolved.showRomanization && settings.lyricsShowRomanization
+        return resolved
     }
 
     func timedGroupsForConsumers(role: LyricsSurfaceRole) -> [LyricGroup]? {
@@ -656,9 +668,7 @@ final class NativeLyricsSurfaceManager {
         }
         // The listener's choice applies on every surface; a skin may still
         // hide a line on its own.
-        let settings = AppSettings.shared
-        resolved.showTranslation = resolved.showTranslation && settings.lyricsShowTranslation
-        resolved.showRomanization = resolved.showRomanization && settings.lyricsShowRomanization
+        resolved = Self.applyingLineVisibilityPreferences(resolved)
         let configurationChanged = configurations[role] != resolved
         configurations[role] = resolved
         if activeRoles.contains(role) {

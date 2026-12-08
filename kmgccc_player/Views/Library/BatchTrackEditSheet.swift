@@ -1477,6 +1477,7 @@ private struct BatchNativeLyricsPreviewPanel: View, Equatable {
             "enableSpring": role.enableSpring && springSettings.enabled,
             "springDuration": springSettings.duration,
             "springBounce": springSettings.bounce,
+            "dynamicSpringDuration": springSettings.dynamicDuration,
             "fpsCap": role.fpsCap,
             "overscanPx": role.overscanPx,
             "wordFadeWidth": role.wordFadeWidth,

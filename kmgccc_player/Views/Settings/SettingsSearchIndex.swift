@@ -142,7 +142,7 @@ nonisolated enum SettingsSearchIndex {
                 ("歌词与皮肤渲染质量", "清晰度 性能 皮肤 特效"), ("减弱高亮", "逐字 扫光")
             ])
             add(category, 1, "歌词", "lyrics.spring", [
-                ("滚动弹性", "歌词 动画 持续时间 反弹")
+                ("滚动弹性", "歌词 动画 持续时间 反弹 动态切行时长")
             ])
             add(category, 1, "歌词", "lyrics.fonts", [
                 ("歌词字体", "字体 字体名称 中文 英文"),

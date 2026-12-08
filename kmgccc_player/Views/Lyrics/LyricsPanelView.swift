@@ -188,7 +188,7 @@ struct LyricsPanelView: View {
                         surface: NativeLyricsSurfaceManager.shared.surface(for: .main)
                     )
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .padding(.horizontal, 24)
+                        .padding(.horizontal, 16)
                 }
 
                 if playbackCoordinator.stablePresentation.hasTrack,

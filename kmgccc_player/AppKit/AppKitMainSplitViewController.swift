@@ -737,8 +737,9 @@ final class LyricsFlatAppKitHostViewController: NSViewController {
     private var nativeLyricsView: LyricsView!
     private var lastReportedMainSurfaceVisible: Bool?
 
-    // 24pt matches LyricsPanelView's horizontal inset.
-    private static let horizontalInset: CGFloat = 24
+    // 16pt matches LyricsPanelView's horizontal inset (combined with
+    // MelismaKit's 20pt internal horizontalPadding = 36pt symmetric margin).
+    private static let horizontalInset: CGFloat = 16
 
     private var nativeSurface: NativeLyricsSurface {
         NativeLyricsSurfaceManager.shared.surface(for: .main)

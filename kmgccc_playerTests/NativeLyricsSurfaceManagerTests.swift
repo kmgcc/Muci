@@ -730,7 +730,7 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
           "alignPosition": 0.72,
           "alignOffset": 18,
           "alignAnchor": "bottom",
-          "springDuration": 0.55,
+          "springDuration": 0.50,
           "springBounce": 0.75,
           "enableSpring": true
         }
@@ -753,9 +753,12 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
             AppSettings.shared.amllLyricsRenderQualityScale,
             accuracy: 0.0001
         )
-        let expectedSpring = SpringParameters.positionOverride(duration: 0.55, bounce: 0.75)
-        XCTAssertEqual(configuration.positionSpring, expectedSpring)
-        XCTAssertNotEqual(configuration.positionSpring, .position)
+        XCTAssertEqual(configuration.springDuration, 0.50, accuracy: 0.0001)
+        XCTAssertEqual(configuration.springBounce, 0.75, accuracy: 0.0001)
+        XCTAssertNil(configuration.positionSpring)
+        XCTAssertTrue(configuration.motion.dynamicSpringDuration)
+        XCTAssertTrue(configuration.motion.focusInterludeSlot)
+        XCTAssertEqual(configuration.lineWrapping, .balanced)
     }
 
     @MainActor
@@ -776,13 +779,19 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
                 )
             )
         )
-        let fromJSON = try XCTUnwrap(
+        let fromJSONConfig = try XCTUnwrap(
             NativeLyricsConfigurationMapper.fromJSON(
-                "{\"springDuration\":0.55,\"springBounce\":0.75,\"enableSpring\":true}",
+                "{\"springDuration\":0.50,\"springBounce\":0.75,\"enableSpring\":true,\"dynamicSpringDuration\":true}",
                 role: .fullscreen
-            )?.positionSpring
+            )
+        )
+        let fromJSON = SpringParameters.position(
+            duration: fromJSONConfig.springDuration,
+            bounce: fromJSONConfig.springBounce
         )
 
+        XCTAssertNil(fromJSONConfig.positionSpring)
+        XCTAssertTrue(fromJSONConfig.motion.dynamicSpringDuration)
         XCTAssertEqual(fromSettings, fromJSON)
         XCTAssertLessThan(
             fromSettings.damping,
@@ -799,7 +808,27 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
             )
         )
 
-        XCTAssertNotNil(configuration.positionSpring)
+        XCTAssertNil(configuration.positionSpring)
+        XCTAssertEqual(configuration.springDuration, 0.65, accuracy: 0.0001)
+        XCTAssertEqual(configuration.springBounce, 0.25, accuracy: 0.0001)
+    }
+
+    @MainActor
+    func testLineWrappingDefaultsByRoleAndAllowsJSONOverride() throws {
+        XCTAssertEqual(NativeLyricsConfigurationMapper.base(role: .main).lineWrapping, .automatic)
+        XCTAssertEqual(NativeLyricsConfigurationMapper.base(role: .fullscreen).lineWrapping, .balanced)
+        XCTAssertEqual(
+            NativeLyricsConfigurationMapper.base(role: .fullscreenCoverBlurHighlight).lineWrapping,
+            .balanced
+        )
+
+        let overridden = try XCTUnwrap(
+            NativeLyricsConfigurationMapper.fromJSON(
+                "{\"lineWrapping\":\"natural\"}",
+                role: .fullscreen
+            )
+        )
+        XCTAssertEqual(overridden.lineWrapping, .natural)
     }
 
     @MainActor
@@ -1118,6 +1147,45 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
             "reassertRendering must rebuild the released layer tree in place"
         )
         XCTAssertTrue(surface.isRenderingActive)
+    }
+
+    @MainActor
+    func testFullscreenTranslationRestoresAfterTogglingBackOn() throws {
+        let native = NativeLyricsSurfaceManager.shared
+        native.shutdownAll()
+        let settings = AppSettings.shared
+        let originalTranslation = settings.lyricsShowTranslation
+        let originalRomanization = settings.lyricsShowRomanization
+        defer {
+            settings.lyricsShowTranslation = originalTranslation
+            settings.lyricsShowRomanization = originalRomanization
+            native.shutdownAll()
+        }
+
+        // First fullscreen config arrives while translation & romanization are off
+        settings.lyricsShowTranslation = false
+        settings.lyricsShowRomanization = false
+        native.applyConfigurationJSON(#"{"fontSize": 52}"#, for: .fullscreen)
+        XCTAssertEqual(native.configuration(for: .fullscreen)?.showTranslation, false)
+        XCTAssertEqual(native.configuration(for: .fullscreen)?.showRomanization, false)
+
+        // Turning them back on must restore fullscreen visibility instead of staying stuck false
+        settings.lyricsShowTranslation = true
+        settings.lyricsShowRomanization = true
+        native.reapplyLineVisibility()
+        XCTAssertEqual(native.configuration(for: .fullscreen)?.showTranslation, true)
+        XCTAssertEqual(native.configuration(for: .fullscreen)?.showRomanization, true)
+
+        // Subsequent fullscreen JSON updates without explicit showTranslation must stay true
+        native.applyConfigurationJSON(#"{"fontSize": 56}"#, for: .fullscreen)
+        XCTAssertEqual(native.configuration(for: .fullscreen)?.showTranslation, true)
+
+        // A skin override can still explicitly hide translations on its own
+        let owner = UUID()
+        native.setSceneConfigurationOverride(#"{"showTranslation": false}"#, for: .fullscreen, owner: owner)
+        XCTAssertEqual(native.configuration(for: .fullscreen)?.showTranslation, false)
+        native.clearSceneConfigurationOverride(for: .fullscreen, owner: owner)
+        XCTAssertEqual(native.configuration(for: .fullscreen)?.showTranslation, true)
     }
 
     /// `LyricsView` adds one content layer to its own layer; lyric rows,

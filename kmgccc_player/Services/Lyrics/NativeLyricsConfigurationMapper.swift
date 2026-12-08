@@ -7,6 +7,7 @@
 //  fullscreen skin adapters, but the renderer never depends on that payload.
 //
 
+import AppKit
 import Foundation
 import MelismaKit
 import SwiftUI
@@ -52,11 +53,13 @@ enum NativeLyricsConfigurationMapper {
         config.timing.leadIn = max(0, settings.lyricsLeadInMs) / 1000
         config.timing.nearSwitchGap = max(0, min(500, settings.lyricsNearSwitchGapMs)) / 1000
         config.wordFadeWidth = role.wordFadeWidth
+        let springSettings = settings.lyricSpringUserSettings
         config.palette = palette.map(paletteForWindow) ?? config.palette
-        config.positionSpring = NativeLyricsSurfaceManager.springParameters(
-            from: settings.lyricSpringUserSettings
-        )
-        config.spring = role.enableSpring && settings.amllLyricsSpringEnabled
+        config.springDuration = springSettings.duration
+        config.springBounce = springSettings.bounce
+        config.positionSpring = nil
+        config.motion.dynamicSpringDuration = springSettings.dynamicDuration
+        config.spring = role.enableSpring && springSettings.enabled
         config.blur = role.enableBlur
         config.bakeSettledBlur = role.bakeSettledBlur
         // MelismaKit rasterizes glyph masks at the display backing scale.
@@ -77,6 +80,17 @@ enum NativeLyricsConfigurationMapper {
         configuration.blur = role.enableBlur
         configuration.bakeSettledBlur = role.bakeSettledBlur
         configuration.spring = role.enableSpring
+        configuration.springDuration = AppSettings.defaultLyricSpringDuration
+        configuration.springBounce = AppSettings.defaultLyricSpringBounce
+        configuration.positionSpring = nil
+        configuration.motion.dynamicSpringDuration = AppSettings.defaultLyricDynamicSpringDurationEnabled
+        configuration.motion.focusInterludeSlot = true
+        switch role {
+        case .fullscreen, .fullscreenCoverBlurHighlight:
+            configuration.lineWrapping = .balanced
+        case .main, .batchPreview, .standalone:
+            configuration.lineWrapping = .automatic
+        }
         configuration.renderScale = role.supportsAMLLRenderQuality
             ? AppSettings.shared.amllLyricsRenderQualityScale
             : role.renderScale
@@ -102,8 +116,11 @@ enum NativeLyricsConfigurationMapper {
         if role == .main { configuration.alignPosition = 0.27 }
         configuration.glow = true
         configuration.emphasis = true
-        configuration.showTranslation = AppSettings.shared.lyricsShowTranslation
-        configuration.showRomanization = AppSettings.shared.lyricsShowRomanization
+        // Surface baselines keep translation/romanization enabled by default;
+        // NativeLyricsSurfaceManager resolves live user toggles on every apply
+        // so turning a line off and back on never leaves a surface stuck false.
+        configuration.showTranslation = true
+        configuration.showRomanization = true
         configuration.showRuby = true
         return configuration
     }
@@ -153,6 +170,7 @@ enum NativeLyricsConfigurationMapper {
         if let value = int(values["fpsCap"]) { configuration.fpsCap = max(0, value) }
         if let value = int(values["cacheBudgetBytes"]) { configuration.cacheBudgetBytes = min(max(1024 * 1024, value), role.glyphCacheBudgetBytes) }
         if let value = double(values["overscanPx"]) { configuration.overscan = max(0, value) }
+        if let value = double(values["horizontalPadding"]) { configuration.horizontalPadding = max(0, value) }
         if let value = double(values["wordFadeWidth"]) { configuration.wordFadeWidth = max(0.05, value) }
         if let value = string(values["wordHighlightMode"]) { configuration.highlightMode = value == "discrete" ? .discrete : .smooth }
         if let value = string(values["highlight"]) {
@@ -182,18 +200,25 @@ enum NativeLyricsConfigurationMapper {
         if let value = bool(values["bakeSettledBlur"]) { configuration.bakeSettledBlur = value }
         if let value = bool(values["enableSpring"]) { configuration.spring = value }
         if double(values["springDuration"]) != nil || double(values["springBounce"]) != nil {
-            let springDuration = double(values["springDuration"])
-                ?? AppSettings.defaultLyricSpringDuration
-            let springBounce = double(values["springBounce"])
-                ?? AppSettings.defaultLyricSpringBounce
-            let springEnabled = bool(values["enableSpring"]) ?? configuration.spring
-            configuration.positionSpring = NativeLyricsSurfaceManager.springParameters(
-                from: LyricSpringUserSettings(
-                    enabled: springEnabled,
-                    duration: springDuration,
-                    bounce: springBounce
+            if let duration = double(values["springDuration"]) {
+                configuration.springDuration = max(
+                    AppSettings.lyricSpringDurationRange.lowerBound,
+                    min(AppSettings.lyricSpringDurationRange.upperBound, duration)
                 )
-            )
+            }
+            if let bounce = double(values["springBounce"]) {
+                configuration.springBounce = max(
+                    AppSettings.lyricSpringBounceRange.lowerBound,
+                    min(AppSettings.lyricSpringBounceRange.upperBound, bounce)
+                )
+            }
+            configuration.positionSpring = nil
+        }
+        if let value = bool(values["dynamicSpringDuration"]) {
+            configuration.motion.dynamicSpringDuration = value
+        }
+        if let value = string(values["lineWrapping"]), let wrapping = LyricsLineWrapping(rawValue: value) {
+            configuration.lineWrapping = wrapping
         }
         if let value = bool(values["fullscreenLyricDodgeMode"]) { configuration.fullscreenLyricDodgeMode = value }
         if let value = bool(values["fullscreenAppleStyleMode"]) { configuration.fullscreenAppleStyleMode = value }
@@ -301,10 +326,12 @@ enum NativeLyricsConfigurationMapper {
         if let motion = values["motion"] as? [String: Any] {
             let fields: [(String, WritableKeyPath<LyricsMotionConfiguration, Double>)] = [
                 ("blurRadius", \.blurRadius), ("maximumBlurRadius", \.maximumBlurRadius), ("blurTransition", \.blurTransition),
-                ("pointerExitDelay", \.pointerExitDelay), ("clickStagger", \.clickStagger), ("backgroundTransition", \.backgroundTransition),
+                ("pointerExitDelay", \.pointerExitDelay), ("browseResumeDelay", \.browseResumeDelay), ("clickStagger", \.clickStagger), ("backgroundTransition", \.backgroundTransition),
                 ("exitFade", \.exitFade), ("catchUpMinimum", \.catchUpMinimum), ("catchUpMaximum", \.catchUpMaximum), ("highlightAnticipation", \.highlightAnticipation)
             ]
             for (name, keyPath) in fields { if let value = double(motion[name]) { configuration.motion[keyPath: keyPath] = max(0, value) } }
+            if let value = bool(motion["dynamicSpringDuration"]) { configuration.motion.dynamicSpringDuration = value }
+            if let value = bool(motion["focusInterludeSlot"]) { configuration.motion.focusInterludeSlot = value }
         }
         applyHierarchy(values, to: &configuration)
         if let palette = values["palette"] as? [String: Any] {
@@ -348,10 +375,10 @@ enum NativeLyricsConfigurationMapper {
         if !allowed.contains("highlight") { configuration.highlightMode = .smooth }
         if !allowed.contains("spring") {
             configuration.spring = role.enableSpring
-            configuration.positionSpring = NativeLyricsSurfaceManager.springParameters(
-                from: LyricSpringUserSettings(enabled: true, duration: AppSettings.defaultLyricSpringDuration,
-                                              bounce: AppSettings.defaultLyricSpringBounce)
-            )
+            configuration.springDuration = AppSettings.defaultLyricSpringDuration
+            configuration.springBounce = AppSettings.defaultLyricSpringBounce
+            configuration.positionSpring = nil
+            configuration.motion.dynamicSpringDuration = AppSettings.defaultLyricDynamicSpringDurationEnabled
         }
     }
 
@@ -383,8 +410,63 @@ enum NativeLyricsConfigurationMapper {
         configuration.palette.lineTimingInactive = tone(level)
         configuration.palette.translation = tone(subLevel)
         configuration.palette.lineTimingSubInactive = tone(subLevel)
-        configuration.palette.backgroundActive = tone(subLevel)
-        configuration.palette.backgroundInactive = tone(level * subLevel)
+        if mode == "opacity" {
+            // Opacity-hierarchy skins dim background vocals through alpha so
+            // highlighted backing lines stay clearly softer than the main line.
+            configuration.palette.backgroundActive = tone(min(0.62, max(subLevel, 0.48)))
+            configuration.palette.backgroundInactive = tone(level * 0.85)
+            configuration.palette.backgroundKaraoke = active
+            if values["fullscreenBackgroundBaseOpacity"] == nil {
+                configuration.palette.backgroundBaseOpacity = 0.72
+            }
+            if values["fullscreenBackgroundKaraokeOpacity"] == nil {
+                configuration.palette.backgroundKaraokeOpacity = 0.52
+            }
+        } else {
+            // Brightness-hierarchy skins keep full opacity and step background
+            // vocal lightness down through the app's OKColor / OKLCH color science.
+            let mainInactive = configuration.palette.mainInactive
+            configuration.palette.backgroundKaraoke = perceptualBrightnessMix(from: mainInactive, to: active, t: 0.54)
+            configuration.palette.backgroundActive = perceptualBrightnessMix(from: mainInactive, to: active, t: 0.46)
+            configuration.palette.backgroundInactive = perceptualBrightnessMix(from: base, to: mainInactive, t: 0.85)
+            if values["fullscreenBackgroundBaseOpacity"] == nil {
+                configuration.palette.backgroundBaseOpacity = 1.0
+            }
+            if values["fullscreenBackgroundKaraokeOpacity"] == nil {
+                configuration.palette.backgroundKaraokeOpacity = 1.0
+            }
+        }
+    }
+
+    private static func perceptualBrightnessMix(
+        from start: LyricsColor,
+        to end: LyricsColor,
+        t: Double
+    ) -> LyricsColor {
+        func toOKLCH(_ color: LyricsColor) -> OKColor.OKLCH {
+            let lab = OKColor.linearSRGBToOKLab(
+                r: OKColor.sRGBToLinear(CGFloat(color.red)),
+                g: OKColor.sRGBToLinear(CGFloat(color.green)),
+                b: OKColor.sRGBToLinear(CGFloat(color.blue))
+            )
+            return OKColor.okLabToOKLCH(lab)
+        }
+        let mixed = OKColor.oklabLerp(
+            toOKLCH(start),
+            toOKLCH(end),
+            t: CGFloat(max(0, min(1, t)))
+        )
+        let nsColor = OKColor.okLCHToNSColor(mixed, alpha: CGFloat(end.alpha))
+        guard let rgb = nsColor.usingColorSpace(.sRGB) ?? nsColor.usingColorSpace(.deviceRGB) else {
+            return end
+        }
+        return LyricsColor(
+            Double(rgb.redComponent),
+            Double(rgb.greenComponent),
+            Double(rgb.blueComponent),
+            alpha: Double(rgb.alphaComponent),
+            displayP3: end.displayP3
+        )
     }
 
     static func paletteForWindow(_ palette: ThemePalette) -> LyricsPalette {
@@ -394,6 +476,7 @@ enum NativeLyricsConfigurationMapper {
         result.lineTimingInactive = result.mainInactive
         result.translation = result.mainInactive
         result.lineTimingSubInactive = result.translation
+        result.backgroundKaraoke = result.mainActive
         result.emphasisGlow = result.mainActive
         return result
     }

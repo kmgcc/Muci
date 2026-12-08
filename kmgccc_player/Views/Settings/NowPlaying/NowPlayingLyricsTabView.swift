@@ -26,6 +26,7 @@ struct NowPlayingLyricsTabView: View {
     @State private var lyricsTranslationFontWeightDark: Int = AppSettings.shared.lyricsTranslationFontWeightDark
     @State private var amllLyricsSpringDuration: Double = AppSettings.shared.amllLyricsSpringDuration
     @State private var amllLyricsSpringBounce: Double = AppSettings.shared.amllLyricsSpringBounce
+    @State private var amllLyricsDynamicSpringDurationEnabled: Bool = AppSettings.shared.amllLyricsDynamicSpringDurationEnabled
     @State private var amllDiscreteWordHighlightEnabled: Bool = AppSettings.shared.amllDiscreteWordHighlightEnabled
     @State private var amllLyricsRenderQuality: AppSettings.AMLLLyricsRenderQuality = AppSettings.shared.amllLyricsRenderQuality
     @State private var pendingSpringSettingsRefreshTask: Task<Void, Never>?
@@ -78,11 +79,16 @@ struct NowPlayingLyricsTabView: View {
         .onAppear {
             amllLyricsSpringDuration = settings.amllLyricsSpringDuration
             amllLyricsSpringBounce = settings.amllLyricsSpringBounce
+            amllLyricsDynamicSpringDurationEnabled = settings.amllLyricsDynamicSpringDurationEnabled
             amllDiscreteWordHighlightEnabled = settings.amllDiscreteWordHighlightEnabled
             amllLyricsRenderQuality = settings.amllLyricsRenderQuality
         }
         .onChange(of: amllLyricsSpringDuration) { _, _ in syncSpringSettingsDebounced() }
         .onChange(of: amllLyricsSpringBounce) { _, _ in syncSpringSettingsDebounced() }
+        .onChange(of: amllLyricsDynamicSpringDurationEnabled) { _, _ in
+            syncToSettings()
+            NotificationCenter.default.post(name: .lyricSpringSettingsDidSettle, object: nil)
+        }
         .onChange(of: amllDiscreteWordHighlightEnabled) { _, _ in
             syncToSettings()
             NotificationCenter.default.post(name: .lyricHighlightModeDidChange, object: nil)
@@ -105,7 +111,8 @@ struct NowPlayingLyricsTabView: View {
         SettingsSection("滚动弹性", info: skinOwnedNote("spring", "滚动弹性")) {
             AMLLLyricSpringSettingsControls(
                 duration: $amllLyricsSpringDuration,
-                bounce: $amllLyricsSpringBounce
+                bounce: $amllLyricsSpringBounce,
+                dynamicDuration: $amllLyricsDynamicSpringDurationEnabled
             )
         }
     }
@@ -260,6 +267,7 @@ struct NowPlayingLyricsTabView: View {
         lyricsTranslationFontWeightDark = settings.lyricsTranslationFontWeightDark
         amllLyricsSpringDuration = settings.amllLyricsSpringDuration
         amllLyricsSpringBounce = settings.amllLyricsSpringBounce
+        amllLyricsDynamicSpringDurationEnabled = settings.amllLyricsDynamicSpringDurationEnabled
         amllDiscreteWordHighlightEnabled = settings.amllDiscreteWordHighlightEnabled
     }
 
@@ -276,6 +284,7 @@ struct NowPlayingLyricsTabView: View {
         settings.amllLyricsSpringEnabled = true
         settings.amllLyricsSpringDuration = amllLyricsSpringDuration
         settings.amllLyricsSpringBounce = amllLyricsSpringBounce
+        settings.amllLyricsDynamicSpringDurationEnabled = amllLyricsDynamicSpringDurationEnabled
         settings.amllDiscreteWordHighlightEnabled = amllDiscreteWordHighlightEnabled
         if debounceLyrics {
             scheduleTypographyRefresh()
@@ -302,6 +311,7 @@ struct NowPlayingLyricsTabView: View {
         settings.amllLyricsSpringEnabled = true
         settings.amllLyricsSpringDuration = amllLyricsSpringDuration
         settings.amllLyricsSpringBounce = amllLyricsSpringBounce
+        settings.amllLyricsDynamicSpringDurationEnabled = amllLyricsDynamicSpringDurationEnabled
 
         pendingSpringSettingsRefreshTask?.cancel()
         pendingSpringSettingsRefreshTask = Task { @MainActor in

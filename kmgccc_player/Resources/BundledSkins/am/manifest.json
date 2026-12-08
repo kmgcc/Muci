@@ -92,9 +92,10 @@
             "bottomFadeRange": 0.15,
             "topEdgeOpacity": 0,
             "bottomEdgeOpacity": 0,
-            "fontSize": "=clamp(vh(6.4), 32, 72) * params.lyricScale",
+            "fontSize": "=clamp(vh(5.7), 30, 64) * params.lyricScale",
             "fontWeight": 700,
             "translationFontWeight": 600,
+            "horizontalPadding": 20,
             "enableBlur": "=params.lyricBlur",
             "enableScale": true,
             "enableGlow": false,
@@ -112,7 +113,7 @@
               { "color": "#00000000", "at": 1 }
             ]
           },
-          "frame": { "x": "=vw(71.25)", "y": "50%", "width": "=vw(45.5)", "height": "100%" }
+          "frame": { "x": "=vw(70.5)", "y": "50%", "width": "=vw(49.5)", "height": "100%" }
         },
         {
           "type": "layer",

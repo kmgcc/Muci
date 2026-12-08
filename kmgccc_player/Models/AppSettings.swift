@@ -49,6 +49,7 @@ struct LyricSpringUserSettings: Equatable {
     var enabled: Bool
     var duration: Double
     var bounce: Double
+    var dynamicDuration: Bool = AppSettings.defaultLyricDynamicSpringDurationEnabled
 }
 
 /// Typography used by fullscreen lyrics.
@@ -983,6 +984,7 @@ public final class AppSettings {
         static let showRomanization = "lyricsShowRomanization"
         static let springDuration = "amllLyricsSpringDuration"
         static let springBounce = "amllLyricsSpringBounce"
+        static let dynamicSpringDurationEnabled = "amllLyricsDynamicSpringDurationEnabled"
         // This migration is intentionally keyed separately from the earlier
         // NativeLyrics migration. Its only baseline is the public main-build
         // default, never a default introduced by a NativeLyrics build.
@@ -991,8 +993,9 @@ public final class AppSettings {
 
     static let lyricSpringDurationRange: ClosedRange<Double> = 0.30...1.20
     static let lyricSpringBounceRange: ClosedRange<Double> = -0.25...3.25
-    static let defaultLyricSpringDuration: Double = 0.55
+    static let defaultLyricSpringDuration: Double = 0.50
     static let defaultLyricSpringBounce: Double = 0.75
+    static let defaultLyricDynamicSpringDurationEnabled: Bool = true
     private static let publicReleaseLyricSpringDuration: Double = 0.4
     private static let publicReleaseLyricSpringBounce: Double = 0.75
     /// The settings UI shows two decimal places. Keep an old persisted slider
@@ -1151,11 +1154,28 @@ public final class AppSettings {
         }
     }
 
+    var amllLyricsDynamicSpringDurationEnabled: Bool {
+        get {
+            access(keyPath: \.amllLyricsDynamicSpringDurationEnabled)
+            let defaults = UserDefaults.standard
+            guard defaults.object(forKey: AMLLKeys.dynamicSpringDurationEnabled) != nil else {
+                return Self.defaultLyricDynamicSpringDurationEnabled
+            }
+            return defaults.bool(forKey: AMLLKeys.dynamicSpringDurationEnabled)
+        }
+        set {
+            withMutation(keyPath: \.amllLyricsDynamicSpringDurationEnabled) {
+                UserDefaults.standard.set(newValue, forKey: AMLLKeys.dynamicSpringDurationEnabled)
+            }
+        }
+    }
+
     var lyricSpringUserSettings: LyricSpringUserSettings {
         LyricSpringUserSettings(
             enabled: amllLyricsSpringEnabled,
             duration: amllLyricsSpringDuration,
-            bounce: amllLyricsSpringBounce
+            bounce: amllLyricsSpringBounce,
+            dynamicDuration: amllLyricsDynamicSpringDurationEnabled
         )
     }
 

@@ -177,10 +177,10 @@ nonisolated struct LyricAlphaPolicy: Equatable, Sendable {
         case .standard:
             return LyricAlphaPolicy(
                 foregroundAlpha: 1,
-                backgroundBaseOpacity: 0.46,
-                backgroundKaraokeOpacity: 0.86,
-                dedicatedCoverBlurBackgroundBaseOpacity: 0.38,
-                dedicatedCoverBlurBackgroundKaraokeOpacity: 0.84,
+                backgroundBaseOpacity: 0.38,
+                backgroundKaraokeOpacity: 0.58,
+                dedicatedCoverBlurBackgroundBaseOpacity: 0.34,
+                dedicatedCoverBlurBackgroundKaraokeOpacity: 0.56,
                 emphasisGlowAlpha: context.scheme == .light ? 0.36 : 0.50
             )
         case .artistic:
@@ -188,8 +188,8 @@ nonisolated struct LyricAlphaPolicy: Equatable, Sendable {
                 foregroundAlpha: 1,
                 backgroundBaseOpacity: 1.0,
                 backgroundKaraokeOpacity: 1.0,
-                dedicatedCoverBlurBackgroundBaseOpacity: 0.38,
-                dedicatedCoverBlurBackgroundKaraokeOpacity: 0.84,
+                dedicatedCoverBlurBackgroundBaseOpacity: 0.34,
+                dedicatedCoverBlurBackgroundKaraokeOpacity: 0.56,
                 emphasisGlowAlpha: context.scheme == .light ? 0.30 : 0.45
             )
         case .coverBlur:
@@ -197,29 +197,29 @@ nonisolated struct LyricAlphaPolicy: Equatable, Sendable {
             case .darker:
                 return LyricAlphaPolicy(
                     foregroundAlpha: 1,
-                    backgroundBaseOpacity: 0.48,
-                    backgroundKaraokeOpacity: 0.86,
-                    dedicatedCoverBlurBackgroundBaseOpacity: 0.44,
-                    dedicatedCoverBlurBackgroundKaraokeOpacity: 0.86,
+                    backgroundBaseOpacity: 0.40,
+                    backgroundKaraokeOpacity: 0.60,
+                    dedicatedCoverBlurBackgroundBaseOpacity: 0.36,
+                    dedicatedCoverBlurBackgroundKaraokeOpacity: 0.58,
                     emphasisGlowAlpha: 0.16
                 )
             case .lighter, .none:
                 return LyricAlphaPolicy(
                     foregroundAlpha: 1,
-                    backgroundBaseOpacity: 0.38,
-                    backgroundKaraokeOpacity: 0.82,
-                    dedicatedCoverBlurBackgroundBaseOpacity: 0.34,
-                    dedicatedCoverBlurBackgroundKaraokeOpacity: 0.80,
+                    backgroundBaseOpacity: 0.34,
+                    backgroundKaraokeOpacity: 0.58,
+                    dedicatedCoverBlurBackgroundBaseOpacity: 0.32,
+                    dedicatedCoverBlurBackgroundKaraokeOpacity: 0.56,
                     emphasisGlowAlpha: 0.12
                 )
             }
         case .appleStyle:
             return LyricAlphaPolicy(
                 foregroundAlpha: 1,
-                backgroundBaseOpacity: 0.36,
-                backgroundKaraokeOpacity: 0.80,
-                dedicatedCoverBlurBackgroundBaseOpacity: 0.34,
-                dedicatedCoverBlurBackgroundKaraokeOpacity: 0.80,
+                backgroundBaseOpacity: 0.34,
+                backgroundKaraokeOpacity: 0.56,
+                dedicatedCoverBlurBackgroundBaseOpacity: 0.32,
+                dedicatedCoverBlurBackgroundKaraokeOpacity: 0.56,
                 emphasisGlowAlpha: 0.14
             )
         }
@@ -584,26 +584,25 @@ nonisolated enum LyricPerceptualPolicy {
         let karaokeWeight: CGFloat = {
             switch context.mode {
             case .coverBlur:
-                return context.coverBlurProfile == .darker ? 0.80 : 0.84
+                return context.coverBlurProfile == .darker ? 0.56 : 0.60
             case .appleStyle:
-                return 0.82
+                return 0.58
             case .artistic:
-                return 0.76
+                return 0.46
             case .standard:
-                return 0.78
+                return 0.56
             }
         }()
         let karaoke = OKColor.oklabLerp(inactiveTone, activeTone, t: karaokeWeight)
         let darkPolarity = expectsLightText(context)
-        // Artistic background lyrics are fully opaque (see LyricAlphaPolicy)
-        // and the BG line is not run through the packed-word layering, so its
-        // whole-line colour is the single visible tier. Anchor it just below
-        // the main active line (a small lightness nudge from mainActive) so it
-        // reads as a fainter companion instead of dropping to the near-inactive
-        // tier. Other modes keep the original mainInactive-anchored offset and
-        // their renderer opacity dimming.
-        let inactiveL = (context.mode == .artistic ? activeTone.l : inactiveTone.l)
-            + (darkPolarity ? -0.070 : 0.070)
+        // Artistic background lyrics remain fully opaque (see LyricAlphaPolicy)
+        // and convey hierarchy purely through OKLCH lightness: anchor the unlit
+        // base slightly above `mainInactive` and let `karaokeActive` rise to a
+        // clearly softer lightness tier below `mainActive`. Other modes keep the
+        // `mainInactive`-anchored offset alongside renderer opacity dimming.
+        let inactiveL = context.mode == .artistic
+            ? inactiveTone.l + (darkPolarity ? 0.030 : -0.030)
+            : inactiveTone.l + (darkPolarity ? -0.070 : 0.070)
         let activeL = foreground.subActive.oklch.lightness + (darkPolarity ? -0.040 : 0.040)
         return BackgroundRoles(
             inactive: role(seed, l: CGFloat(inactiveL), cScale: 0.46, cFloor: 0.012, cCap: 0.052, context: context, hueShift: darkPolarity ? -0.010 : 0.010),

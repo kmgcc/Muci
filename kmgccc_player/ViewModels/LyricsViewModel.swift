@@ -557,6 +557,7 @@ final class LyricsViewModel {
             "enableSpring": surfaceRole.enableSpring,
             "springDuration": springSettings.duration,
             "springBounce": springSettings.bounce,
+            "dynamicSpringDuration": springSettings.dynamicDuration,
             "fpsCap": surfaceRole.fpsCap,
             "overscanPx": surfaceRole.overscanPx,
             "wordFadeWidth": surfaceRole.wordFadeWidth,

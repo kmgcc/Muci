@@ -10,6 +10,7 @@ import SwiftUI
 struct AMLLLyricSpringSettingsControls: View {
     @Binding var duration: Double
     @Binding var bounce: Double
+    @Binding var dynamicDuration: Bool
 
     @EnvironmentObject private var themeStore: ThemeStore
     @Environment(\.fullscreenSettingsPresentationStyle) private var presentationStyle
@@ -17,6 +18,14 @@ struct AMLLLyricSpringSettingsControls: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: presentationStyle.groupSpacing) {
+            SettingsSwitchRow(
+                title: "动态切行时长",
+                isOn: $dynamicDuration,
+                titleFont: presentationStyle.rowLabelFont,
+                titleColor: presentationStyle.settingsPrimaryTextColor(appColors: appColors),
+                info: "按行间停顿自动调整切行时长与回弹。"
+            )
+
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: presentationStyle.scaled(14)) {
                     sliderPane(
