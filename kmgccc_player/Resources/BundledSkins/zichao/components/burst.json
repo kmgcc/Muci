@@ -11,7 +11,7 @@
       "shape": "circle",
       "stroke": {
         "width": "=max(0, let.dDiskGrow * (1 - pow(let.dDiskT, 1.8)))",
-        "color": "=withLightness(saturate(theme.accent, 1.5), 0.64)"
+        "color": "=withLightness(saturate(theme.accent, 1.5), clamp(0.64 * let.dayK, 0, 0.92))"
       },
       "blendMode": "plusLighter",
       "visible": "=props.line.accent.kind == 4",

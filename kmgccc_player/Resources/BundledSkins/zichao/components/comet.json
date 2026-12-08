@@ -18,7 +18,7 @@
       "width": "=max(1.6, let.stageMin * 0.0013 * params.cometSize) * (params.brush > 0 ? params.brushWidth : 1)",
       "brush": { "amount": "=params.brush", "dry": "=params.brushDry" },
       "seed": "=props.line.index",
-      "color": "=withLightness(saturate(theme.accent, 1.5), 0.8)",
+      "color": "=withLightness(saturate(theme.accent, 1.5), clamp(0.8 * let.dayK, 0, 0.94))",
       "blendMode": "plusLighter",
       "frame": {
         "x": "=let.stageW / 2 + let.slotUnit * (props.line.cam.x + (props.line.heroItem.x ?? 0))",

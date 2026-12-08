@@ -269,7 +269,8 @@ var KineticLayout = (function () {
         else if (part.chars > 1 && archetype !== COLUMNS) part.rotated = true
       }
       const s = part.scale
-      if (part.vertical) { part.w = 100 * s; part.h = Math.max(1, part.chars) * advance * 100 * s }
+      // A column draws every glyph, punctuation included, one advance each.
+      if (part.vertical) { part.w = 100 * s; part.h = Math.max(1, part.glyphs) * advance * 100 * s }
       else if (part.rotated) { part.w = 102 * s; part.h = part.width * s }
       else { part.w = part.width * s; part.h = 102 * s }
     })
@@ -373,6 +374,7 @@ var KineticLayout = (function () {
       const cjk = hasCJK(ink)
       const punctuation = glyphs.length > 0 && glyphs.every((ch) => PUNCTUATION.test(ch) || SYMBOL.test(ch))
       const count = glyphs.filter((ch) => !WHITESPACE.test(ch) && !PUNCTUATION.test(ch)).length
+      const drawn = glyphs.filter((ch) => !WHITESPACE.test(ch)).length
       const last = result[result.length - 1]
       let begins = true
       if (last && index > 0) {
@@ -386,7 +388,7 @@ var KineticLayout = (function () {
       offset += source.length
       if (begins) {
         result.push({
-          first: index, last: index, text: ink, width: widths[index], chars: count,
+          first: index, last: index, text: ink, width: widths[index], chars: count, glyphs: drawn,
           start: starts[index], end: ends[index], cjk, wordLike: LETTER.test(ink),
           role: 0, scale: 1, vertical: false, rotated: false, x: 0, y: 0, w: 0, h: 0,
           ex: 0, ey: 1, mode: 0, tilt: 0,
@@ -397,6 +399,7 @@ var KineticLayout = (function () {
         last.text += ink
         last.width += widths[index]
         last.chars += count
+        last.glyphs += drawn
         // A space is never sung; its time is the pause after the word, not part of it.
         if (ink) last.end = Math.max(last.end, ends[index])
         last.wordLike = last.wordLike || LETTER.test(ink)
@@ -702,12 +705,15 @@ var KineticLayout = (function () {
    * the order the line is sung in. A later word that comes too close to an earlier one only moves
    * on: right along its row or down to the next row; in vertical columns, down its column or on
    * to the next column. Of the two, the shorter move is taken. The hero stays put and moves an
-   * earlier word back the same ways instead.
+   * earlier word back the same ways instead; a word it moved back is held too, and moves the
+   * words before it back in turn. Held words only ever move back and the rest only on, so the
+   * pushes never trade places and always settle.
    */
   function separate(parts, archetype, hero, gap) {
     // Columns read right to left, stepped columns left to right, everything else in rows.
     const side = archetype === COLUMNS ? -1 : 1
-    for (let pass = 0; pass < 40; pass++) {
+    const held = parts.map((_, i) => i === hero)
+    for (let pass = 0; pass < 400; pass++) {
       let moved = false
       for (let i = 0; i < parts.length; i++) {
         for (let j = i + 1; j < parts.length; j++) {
@@ -721,7 +727,7 @@ var KineticLayout = (function () {
           let dx = 0, dy = 0
           if (across > 0 && (across < down || down <= 0)) dx = side * (across + 0.5)
           else dy = Math.max(0, down) + 0.5
-          if (j === hero) { parts[i].x -= dx; parts[i].y -= dy }
+          if (held[j]) { parts[i].x -= dx; parts[i].y -= dy; held[i] = true }
           else { parts[j].x += dx; parts[j].y += dy }
           moved = true
         }
@@ -835,6 +841,14 @@ var KineticLayout = (function () {
         ? [2, 0.5 + 0.6 * c, 0.15 + 0.45 * c, 0.3 + 0.4 * c, 0.3 * c]
         : [1.6, 0.5 + 0.6 * c, 0.2 + 0.7 * c, 0.4 * c, 0.4 * c]
       p.mode = i === hero && draws.chance(0.35) ? 1 : draws.pick(manners)
+    })
+    // A zoom starts each glyph up to a fifth larger; where that would touch a neighbour, the
+    // word slides in instead.
+    parts.forEach((p, i) => {
+      if (p.mode !== 1) return
+      const grow = 24 * p.scale
+      const big = { x: p.x, y: p.y, w: p.w + grow, h: p.h + grow, tilt: p.tilt }
+      if (parts.some((q, j) => j !== i && overlaps(big, q, 0))) p.mode = 0
     })
   }
 

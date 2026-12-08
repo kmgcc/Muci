@@ -33,6 +33,71 @@ var Director = (function () {
     return Number(x % 1000000n) / 1000000
   }
 
+  // MARK: Flowers
+
+  /**
+   * A flower outline in the unit square, as an `M … L … Z` path for a `path` shape: 4–7 petals
+   * round a centre. Across its width each petal follows (1 − |u|^tip)^dip: a tip near 1 comes to
+   * a point, up to 3.5 rounds off broad; a dip under 1 cuts the gaps sharp and deep, over 1
+   * lets them curve softly into the centre. The centre takes 28–62% of the reach, and the
+   * petals differ a little in length and lean, so no two flowers match.
+   */
+  function bloom(seed) {
+    const h = (k) => hash01(seed * 7.31 + k * 1.913)
+    const n = [4, 5, 5, 5, 6, 6, 7][Math.floor(h(1) * 7)]
+    const tip = 0.9 + 2.6 * h(2), dip = 0.55 + h(3)
+    const rout = 0.46, rin = rout * (0.28 + 0.34 * h(4))
+    const turn = h(5) * 2 * Math.PI
+    const lengths = [], leans = []
+    for (let k = 0; k < n; k++) { lengths.push(1 - 0.14 * h(10 + k)); leans.push((h(20 + k) - 0.5) * 0.18) }
+    // Traced finely, then resampled evenly along the outline, 14 points a petal.
+    const dense = [], steps = 72 * n
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps * n, k = Math.floor(t) % n, w = 2 * (t - Math.floor(t)) - 1
+      const u = clamp(w - leans[k] * (1 - Math.abs(w)), -1, 1)
+      const g = Math.pow(Math.max(0, 1 - Math.pow(Math.abs(u), tip)), dip)
+      const r = rin + (rout - rin) * lengths[k] * g, a = turn + t / n * 2 * Math.PI
+      dense.push([0.5 + r * Math.cos(a), 0.5 + r * Math.sin(a)])
+    }
+    const acc = [0]
+    for (let i = 1; i < dense.length; i++) acc.push(acc[i - 1] + Math.hypot(dense[i][0] - dense[i - 1][0], dense[i][1] - dense[i - 1][1]))
+    const total = acc[acc.length - 1], count = 14 * n
+    let j = 0, d = ''
+    for (let i = 0; i < count; i++) {
+      const want = i / count * total
+      while (acc[j + 1] < want) j++
+      const f = (want - acc[j]) / Math.max(1e-9, acc[j + 1] - acc[j])
+      const x = dense[j][0] + (dense[j + 1][0] - dense[j][0]) * f, y = dense[j][1] + (dense[j + 1][1] - dense[j][1]) * f
+      d += (i === 0 ? 'M' : i === 1 ? ' L' : ' ') + x.toFixed(3) + ' ' + y.toFixed(3)
+    }
+    return d + ' Z'
+  }
+
+  /**
+   * A wave line across the unit square, as an `M … L …` path: 3–5 circular arcs of one radius,
+   * bulging up and down in turn. Arcs of one radius meet with the same slope, so the line runs
+   * smooth and each crest is a round arc rather than a point. The rise (sagitta) is 5.5–7% of
+   * the width whatever the count, so fewer arcs read as longer, gentler waves.
+   */
+  function ripple(seed) {
+    const h = (k) => hash01(seed * 5.77 + k * 2.371)
+    const n = [3, 4, 4, 5][Math.floor(h(1) * 4)]
+    const chord = 1 / n, rise = 0.055 + 0.015 * h(2)
+    const radius = (chord * chord / 4 + rise * rise) / (2 * rise)
+    const half = Math.asin(chord / 2 / radius), up = h(3) < 0.5 ? 1 : -1
+    let d = 'M0.000 0.500 L'
+    for (let k = 0; k < n; k++) {
+      // The arc over [k·chord, (k+1)·chord]; its centre sits on the far side of the baseline.
+      const side = (k % 2 === 0 ? 1 : -1) * up
+      const cx = (k + 0.5) * chord, cy = 0.5 + side * (radius - rise)
+      for (let s = 1; s <= 16; s++) {
+        const a = -half + 2 * half * s / 16
+        d += (k || s > 1 ? ' ' : '') + (cx + radius * Math.sin(a)).toFixed(3) + ' ' + (cy - side * radius * Math.cos(a)).toFixed(3)
+      }
+    }
+    return d
+  }
+
   // MARK: Voices
 
   // A line sung by every voice at once (the TTML convention for a group agent).
@@ -283,6 +348,9 @@ var Director = (function () {
 
   // MARK: Camera
 
+  /** The zoom after standing back for the edge blur (see edgeBox), never past EDGE_FLOOR of it. */
+  const standBack = (zoom, edgeZoom) => (num(edgeZoom, Infinity) < zoom ? Math.max(0.3, zoom * EDGE_FLOOR, edgeZoom) : zoom)
+
   /**
    * Where the camera stands for one line: zoom out when it does not fit, pick a heading away
    * from the last block, stand at least half a screen along it, and choose the spring that
@@ -313,6 +381,7 @@ var Director = (function () {
       const turned = Math.min(line.width * 0.8 / Math.max(1, scale * rw), line.height * 0.68 / Math.max(1, scale * rh))
       zoom = Math.max(0.3, Math.min(zoom, turned))
     }
+    zoom = standBack(zoom, line.edgeZoom)
 
     // Heading: 0 down, 1 right, 2 left, 3 up. The camera keeps going one way and turns on
     // accents or by chance, turning back before it strays too far.
@@ -365,23 +434,27 @@ var Director = (function () {
     const scroll = (prevValue, delta) => num(prevValue, 0) + (Math.abs(delta) < 100000 ? delta * line.k : 0)
     return {
       // A shot that pulls out goes no further than its own zoom, or the fit if that is less.
-      x, y, zoom: Math.max(0.3, Math.min(1, fit, shot.zoom)), roll: shot.roll,
+      x, y, zoom: standBack(Math.max(0.3, Math.min(1, fit, shot.zoom)), line.edgeZoom), roll: shot.roll,
       curve: prev.index < 0 || line.dur < 1.8 ? 'camLine' : 'camLineSlow',
       head: num(prev.cam.head, 0),
       scrollX: scroll(prev.cam.scrollX, x - px), scrollY: scroll(prev.cam.scrollY, y - py),
     }
   }
 
-  // Shots for two voices in one frame, picked per exchange and kept while it lasts:
-  //   0 two-shot: side by side, the answer a little lower;
-  //   1 diagonal: one high on one side, the other low on the other; the camera pulls out and
-  //     leans against the diagonal, then rights itself when the exchange ends;
-  //   2 dialogue: one under the other, staggered toward each singer's side, a slight lean.
-  // `push` is the way the answer moves on if a line still leaving is in its place.
+  // Shots for two voices in one frame, picked per exchange and kept while it lasts. The screen
+  // is wider than tall, so each one parts the two voices on a diagonal: the answer on its
+  // singer's side and lower, never straight under its partner nor level with it.
+  //   0 two-shot: close, the answer just past the partner's end and about half a block lower;
+  //   1 diagonal: corner to corner; the camera pulls out and leans against the diagonal, then
+  //     rights itself when the exchange ends;
+  //   2 step: wide apart and a shallow drop, a slight lean.
+  // The answer's centre moves `fx` of the two half-widths plus `gx` across and `fy` of the two
+  // half-heights plus `gy` down (`fy` grows by up to `fyRange` per exchange). `push` is the
+  // way it moves on if a line still leaving is in its place.
   const SHOTS = [
-    { weight: 0.35, zoom: 1, lean: 0, push: [0, 1] },
-    { weight: 0.4, zoom: 0.84, lean: 5.5, push: [0.6, 1] },
-    { weight: 0.25, zoom: 0.94, lean: 1.8, push: [0, 1] },
+    { weight: 0.35, zoom: 1, lean: 0, fx: 0.9, gx: 60, fy: 0.55, fyRange: 0.2, gy: 20, push: [0.8, 0.6] },
+    { weight: 0.4, zoom: 0.84, lean: 5.5, fx: 0.85, gx: 40, fy: 0.85, fyRange: 0.1, gy: 50, push: [0.7, 0.7] },
+    { weight: 0.25, zoom: 0.94, lean: 1.8, fx: 1, gx: 90, fy: 0.5, fyRange: 0.15, gy: 10, push: [0.9, 0.45] },
   ]
 
   /**
@@ -394,21 +467,14 @@ var Director = (function () {
     const pcx = (p[0] + p[2]) / 2, pcy = (p[1] + p[3]) / 2
     // The answer's box centre sits at (x, y); c need not be centred on 0.
     const ccx = (c[0] + c[2]) / 2, ccy = (c[1] + c[3]) / 2
-    let x, y
-    if (kind === 1) {
-      x = pcx + side * (0.6 * (pw + cw) / 2 + 40)
-      y = pcy + (ph + ch) / 2 + 70
-    } else if (kind === 2) {
-      x = pcx + side * 0.3 * (pw + cw) / 2
-      y = pcy + (ph + ch) / 2 + 56
-    } else {
-      x = pcx + side * ((pw + cw) / 2 + LANE_GAP)
-      y = pcy + (0.15 + 0.3 * u) * (ph + ch) / 2
-    }
-    const push = SHOTS[kind].push
-    const len = Math.hypot(push[0], push[1])
-    const dx = side * push[0] / len, dy = push[1] / len
+    const s = SHOTS[kind]
+    let x = pcx + side * (s.fx * (pw + cw) / 2 + s.gx)
+    let y = pcy + (s.fy + s.fyRange * u) * (ph + ch) / 2 + s.gy
     const at = (x0, y0) => [x0 - cw / 2, y0 - ch / 2, x0 + cw / 2, y0 + ch / 2]
+    // Blocks too big for the shot's overlap: part them across, where the screen has room.
+    if (boxesMeet(at(x, y), p, 30)) x = pcx + side * ((pw + cw) / 2 + 40)
+    const len = Math.hypot(s.push[0], s.push[1])
+    const dx = side * s.push[0] / len, dy = s.push[1] / len
     for (let k = 0; k < 120 && others.some((o) => boxesMeet(at(x, y), o, 50)); k++) { x += dx * 40; y += dy * 40 }
     return [x - ccx, y - ccy]
   }
@@ -430,6 +496,50 @@ var Director = (function () {
 
   // The gap between the lyric block and its translation, in layout units.
   const CAPTION_GAP = 56
+
+  // MARK: Edge blur
+
+  // The lens filter blurs by `blur` × smoothstep(start, 1, r)² points, r the distance from the
+  // centre as a fraction of the half-diagonal (0.71 at the middle of an edge, 1 at a corner).
+  // Translations and backing vocals keep within the radius where that stays under EDGE_SOFT:
+  // the heavier the blur, the further the camera stands back; a light blur changes nothing.
+  // While the camera follows a word they may drift out to EDGE_DRIFT, a light softening at the
+  // translation's ends, so a wide translation does not pin the camera in place.
+  const EDGE_SOFT = 3
+  const EDGE_DRIFT = 6
+  // Room for the camera's push-ins and per-line zoom on top of the framing.
+  const EDGE_ROOM = 0.9
+  // The camera stands back at most this far for them (a share of the zoom the line would get).
+  const EDGE_FLOOR = 0.7
+
+  function clearRadius(p, soft) {
+    const blur = num(p.edgeBlur, 0), start = clamp(num(p.edgeStart, 0.5), 0, 0.98)
+    if (!(blur > soft)) return 1
+    // Invert the smoothstep: t at which 3t² − 2t³ = √(soft / blur).
+    const y = Math.sqrt(soft / blur)
+    const t = 0.5 - Math.sin(Math.asin(1 - 2 * y) / 3)
+    return start + (1 - start) * t
+  }
+
+  /**
+   * The box the translation and (under a heavy blur) the backing vocals take around the
+   * camera's aim, layout units, [x0, y0, x1, y1]; null when there are none. Items are relative to
+   * the lyric origin, which sits `lift` above the aim.
+   */
+  function edgeBox(items, cap, lift, clear) {
+    let e = null
+    const add = (q) => { e = e ? [Math.min(e[0], q[0]), Math.min(e[1], q[1]), Math.max(e[2], q[2]), Math.max(e[3], q[3])] : q.slice() }
+    if (cap) add([-cap.w / 2, cap.y - cap.h / 2, cap.w / 2, cap.y + cap.h / 2])
+    if (clear < 1) for (const it of items) if (it.b === 1) for (const q of itemBoxes(it, false)) add(q)
+    return e ? [e[0], e[1] - lift, e[2], e[3] - lift] : null
+  }
+
+  /** The lens radius of the box's furthest corner at zoom 1. */
+  function edgeReach(e, scale, width, height) {
+    let m = 0
+    for (const x of [e[0], e[2]]) for (const y of [e[1], e[3]]) m = Math.max(m, Math.hypot(2 * x / width, 2 * y / height))
+    return m * scale / Math.SQRT2
+  }
 
   /**
    * The translation under a line: font size, wrap width and the box it fills, in layout
@@ -521,11 +631,16 @@ var Director = (function () {
       partner = index - 1
       let carried = prevItems ? prevItems.filter((it) => it.ln === partner).map((it) => Object.assign({}, it)) : []
       let origin = [num(prevCam.x, 0), num(prevCam.y, 0)]
+      // The partner's translation stays where it hangs (its slot stays put), so the answer
+      // keeps clear of it and the frame holds it.
+      let partCap = null
       if (carried.length) {
         // Lines on screen with the partner (the exchange before it) leave as this one comes.
         others = prevItems.filter((it) => it.ln !== partner)
           .flatMap((it) => itemBoxes(it, true))
           .map((q) => [q[0] + origin[0], q[1] + origin[1], q[2] + origin[0], q[3] + origin[1]])
+        const pc = prev.cap
+        if (pc && num(pc.w, 0) > 0) partCap = [-pc.w / 2, num(pc.y, 0) - num(pc.h, 0) / 2, pc.w / 2, num(pc.y, 0) + num(pc.h, 0) / 2]
       } else {
         // Seeked into the middle of an exchange: lay the partner out again where the camera is.
         carried = block(partnerLine, partner, ctx, { lane: share(line, partnerLine), avoid: [] }).items
@@ -540,14 +655,15 @@ var Director = (function () {
         for (let acc = 0; pick < SHOTS.length - 1 && u >= (acc += SHOTS[pick].weight); pick++);
         shot = chain ? num(prev.shot, 0) : pick
         const side = voice(line).side ? 1 : -1
-        const pb = bounds(carried, true)
+        const withCap = (b) => (partCap ? [Math.min(b[0], partCap[0]), Math.min(b[1], partCap[1]), Math.max(b[2], partCap[2]), Math.max(b[3], partCap[3])] : b)
+        const pb = withCap(bounds(carried, true))
         const p = [origin[0] + pb[0], origin[1] + pb[1], origin[0] + pb[2], origin[1] + pb[3]]
         const at = stage(shot, side, p, bounds(items, true), others, r(6.21, 0.4))
         // Against the diagonal (it reads flatter), now and then with it; an exchange going on
         // settles back halfway each line.
         const lean = SHOTS[shot].lean * (0.8 + 0.4 * r(7.13, 0.2)) * (r(7.61, 0.9) < 0.75 ? -side : side)
         roll = chain ? 0.5 * num(prevCam.roll, 0) : lean
-        const own0 = bounds(items), part0 = bounds(carried)
+        const own0 = bounds(items), part0 = withCap(bounds(carried))
         const ux0 = Math.min(origin[0] + part0[0], at[0] + own0[0]), ux1 = Math.max(origin[0] + part0[2], at[0] + own0[2])
         const uy0 = Math.min(origin[1] + part0[1], at[1] + own0[1]), uy1 = Math.max(origin[1] + part0[3], at[1] + own0[3])
         const ux = (ux0 + ux1) / 2, uy = (uy0 + uy1) / 2
@@ -625,6 +741,12 @@ var Director = (function () {
     const cap = caption(line, size, ctx)
     const box = cap ? [Math.max(size[0], cap.w), size[1] + CAPTION_GAP + cap.h] : size
     const lift = cap ? (CAPTION_GAP + cap.h) / 2 : 0
+    // The translation and backing vocals stay clear of the edge blur: the camera stands back
+    // until they fit inside its clear radius, and `edge` bounds how far it follows a word.
+    const clear = clearRadius(p, EDGE_SOFT)
+    const edge = edgeBox(items, cap, lift, clear)
+    const scale = min * UNIT * k
+    const edgeZoom = edge && clear < 1 ? clear * EDGE_ROOM / Math.max(1e-6, edgeReach(edge, scale, width, height)) : Infinity
     const camPrev = {
       index: prevIndex, size: prevBox,
       cam: { x: prevCam.x, y: num(prevCam.ay, num(prevCam.y, 0)), head: prevCam.head, scrollX: prevCam.scrollX, scrollY: prevCam.scrollY, spin: prevCam.spin },
@@ -633,8 +755,8 @@ var Director = (function () {
     // (right for the second voice, left for the first) instead of carrying on its way.
     const turn = !partnerLine && ctx.duet && prevIndex >= 0 && turns(before, line) ? (voice(line).side ? 1 : 2) : -1
     const placed = pairAim
-      ? placePair(camPrev, { size: box, dur, width, height, min, k }, pairAim[0], pairAim[1] + lift, { zoom: SHOTS[shot].zoom, roll })
-      : placeCamera(camPrev, { index, size: box, hit, dur, width, height, min, k, turn,
+      ? placePair(camPrev, { size: box, dur, width, height, min, k, edgeZoom }, pairAim[0], pairAim[1] + lift, { zoom: SHOTS[shot].zoom, roll })
+      : placeCamera(camPrev, { index, size: box, hit, dur, width, height, min, k, turn, edgeZoom,
         span: end - start, spinChance: num(p.spinChance, 0.08), spinAngle: num(p.spinAngle, 1) })
     // A line of its own steps at least half a screen away; if the line before still reaches
     // it (hanging punctuation, backing vocals and their parallax), it steps on further.
@@ -651,6 +773,22 @@ var Director = (function () {
       }
     }
     const cam = Object.assign({}, placed, { y: placed.y - lift, ay: placed.y, lift })
+    // How far, as a share of the view, the edge box may reach from the camera while it follows
+    // a word: each axis with the other at rest, inside the drift radius; 0.44 across and 0.42
+    // down at most, the room a translation always had.
+    let edgeRec = null
+    if (edge) {
+      const z = num(cam.zoom, 1)
+      const hx = Math.max(Math.abs(edge[0]), Math.abs(edge[2])) * 2 * scale * z / width
+      const hy = Math.max(Math.abs(edge[1]), Math.abs(edge[3])) * 2 * scale * z / height
+      const drift = clearRadius(p, EDGE_DRIFT)
+      const room = 2 * drift * drift
+      edgeRec = {
+        x0: edge[0], y0: edge[1], x1: edge[2], y1: edge[3],
+        fx: Math.min(0.44, Math.sqrt(Math.max(0, room - hy * hy)) / 2),
+        fy: Math.min(0.42, Math.sqrt(Math.max(0, room - hx * hx)) / 2),
+      }
+    }
     // Where the camera rests on each backing group's own line (`cx`, `cy`): the scene measures
     // their parallax from there, so a group carried into the next line's frame keeps its place.
     if (backs[0].z !== undefined) { backs[0].cx = cam.x; backs[0].cy = cam.ay }
@@ -717,9 +855,13 @@ var Director = (function () {
       heroBox: { x: heroBox[0], y: heroBox[1], w: heroBox[2], h: heroBox[3] },
       accent,
       entry: { bounce, time: num(p.entry, 0.9), min: num(p.entryMin, 0.45) },
-      cam, cap, comet, ornament,
+      cam, cap, edge: edgeRec, comet, ornament,
       run, handoff: passed, handoffAt: passed ? passed.at : lastAt,
       ghost: { x: ghost[0], y: ghost[1], scale: ghost[2], text: own.ghostText },
+      // Flower outlines for this line: one per floating shape (0–3), then the giant one (4).
+      blooms: [0, 1, 2, 3, 4].map((k) => bloom(index * 3.17 + k * 0.731 + 0.29)),
+      // Wave lines for the floating shapes (0–3).
+      ripples: [0, 1, 2, 3].map((k) => ripple(index * 2.41 + k * 0.613 + 0.47)),
       // How long the words take to leave when an interlude begins.
       fade: clamp((end - start) * 0.4, 0.2, 0.9),
     }
