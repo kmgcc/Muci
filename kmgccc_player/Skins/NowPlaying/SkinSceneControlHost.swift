@@ -310,7 +310,7 @@ struct SkinSceneControlHost<Content: View>: View {
             stop: { playback.stop() },
             playQueueIndex: { index in
                 guard player.currentQueueTracks.indices.contains(index) else { return }
-                playback.playTrackFromQueue(player.currentQueueTracks[index])
+                playback.playTrackFromQueue(at: index, expectedTrackID: player.currentQueueTracks[index].id)
             },
             openTrackDetail: { detailTrack = playback.stablePresentation.localTrack },
             closeTrackDetail: { detailTrack = nil },

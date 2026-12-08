@@ -52,6 +52,7 @@ protocol LocalPlaybackControlling: AnyObject {
     var currentPlaybackOrderMode: PlaybackOrderMode { get }
     var volume: Double { get }
     var currentQueueTracks: [Track] { get }
+    var nextQueuedTrack: Track? { get }
     var queueRevision: Int { get }
     var currentQueueDisplayIndex: Int? { get }
 
@@ -71,8 +72,7 @@ protocol LocalPlaybackControlling: AnyObject {
         startPolicy: PlaybackStartPolicy
     )
     func insertTracksAfterCurrent(_ tracks: [Track]) -> Int
-    func play(track: Track)
-    func playTrackFromQueue(_ track: Track)
+    func playTrackFromQueue(at index: Int, expectedTrackID: UUID)
 }
 
 extension PlayerViewModel: LocalPlaybackControlling {}
@@ -125,6 +125,7 @@ final class PlaybackCoordinator {
     private var sidecarHydrationKey: PlaybackSidecarHydrationKey?
     private var sidecarRetryState = PlaybackSidecarRetryState()
     private var deferredNowPlayingUpdateTask: Task<Void, Never>?
+    private var pendingLocalTrackSeek: Task<Void, Never>?
     private var trackMemoryTrimTask: Task<Void, Never>?
     private var routineTrackMemoryTrimTask: Task<Void, Never>?
     private var retiredTrackReleaseTask: Task<Void, Never>?
@@ -277,6 +278,7 @@ final class PlaybackCoordinator {
 
     func setActiveSource(_ source: PlaybackSource) {
         if source != .local {
+            pendingLocalTrackSeek?.cancel()
             cachedLocalArtworkSource = nil
             localArtworkFileProbe.reset()
             sidecarHydrationTask?.cancel()
@@ -396,6 +398,7 @@ final class PlaybackCoordinator {
     func close() {
         guard !isClosed else { return }
         isClosed = true
+        pendingLocalTrackSeek?.cancel()
         musicEnrichmentService?.onChange = nil
         cachedLocalArtworkSource = nil
         localArtworkFileProbe.reset()
@@ -443,6 +446,7 @@ final class PlaybackCoordinator {
     }
 
     func stop() {
+        pendingLocalTrackSeek?.cancel()
         recordCrashPlaybackCommand(.stop)
         switch activeSource {
         case .local:
@@ -455,6 +459,7 @@ final class PlaybackCoordinator {
     }
 
     func next() {
+        pendingLocalTrackSeek?.cancel()
         recordCrashPlaybackCommand(.next)
         switch activeSource {
         case .local:
@@ -467,6 +472,7 @@ final class PlaybackCoordinator {
     }
 
     func previous() {
+        pendingLocalTrackSeek?.cancel()
         recordCrashPlaybackCommand(.previous)
         switch activeSource {
         case .local:
@@ -656,7 +662,9 @@ final class PlaybackCoordinator {
         libraryQueueSource: LibraryQueueSource? = nil,
         startPolicy: PlaybackStartPolicy = .useSavedMode
     ) {
-        recordCrashPlaybackCommand(.playQueue)
+        guard tracks.indices.contains(index) else { return }
+        pendingLocalTrackSeek?.cancel()
+        recordCrashPlaybackCommand(tracks.count == 1 ? .playTrack : .playQueue)
         if activeSource != .local {
             setActiveSource(.local)
         }
@@ -670,23 +678,6 @@ final class PlaybackCoordinator {
         NowPlayingService.shared.updateNowPlaying(force: true)
     }
 
-    func playTracks(
-        _ tracks: [Track],
-        startingAt index: Int = 0,
-        seekTo seconds: Double,
-        libraryQueueSource: LibraryQueueSource? = nil,
-        startPolicy: PlaybackStartPolicy = .useSavedMode
-    ) {
-        guard index >= 0, index < tracks.count else { return }
-        playTracks(
-            tracks,
-            startingAt: index,
-            libraryQueueSource: libraryQueueSource,
-            startPolicy: startPolicy
-        )
-        scheduleSeekAfterLocalTrackLoad(trackID: tracks[index].id, seconds: seconds)
-    }
-
     @discardableResult
     func playDroppedTracks(_ tracks: [Track]) -> Int {
         guard localPlayback != nil else { return 0 }
@@ -695,9 +686,9 @@ final class PlaybackCoordinator {
             currentTrackID: activeSource == .local ? localPlayback?.currentTrack?.id : nil,
             existingQueue: activeSource == .local ? localPlayback?.currentQueueTracks ?? [] : []
         )
-        guard !plan.initialQueue.isEmpty else { return 0 }
-        playTracks(plan.initialQueue, startPolicy: .forceSequentialTemporary)
-        if !plan.playNext.isEmpty { insertTracksAfterCurrent(plan.playNext) }
+        guard let first = plan.initialQueue.first else { return 0 }
+        play(track: first)
+        insertTracksAfterCurrent(plan.playNext + plan.initialQueue.dropFirst())
         return 1 + plan.playNext.count
     }
 
@@ -712,9 +703,10 @@ final class PlaybackCoordinator {
         return insertedCount
     }
 
-    func playRandomTracks(_ tracks: [Track], libraryQueueSource: LibraryQueueSource? = nil) {
+    @discardableResult
+    func playRandomTracks(_ tracks: [Track], libraryQueueSource: LibraryQueueSource? = nil) -> Track? {
         let queue = WeightedPlaybackSampler.playableUniqueTracks(from: tracks)
-        guard !queue.isEmpty else { return }
+        guard !queue.isEmpty else { return nil }
         let startTrack = WeightedPlaybackSampler.pick(
             from: queue,
             preferenceStatsService: preferenceStatsService
@@ -726,46 +718,27 @@ final class PlaybackCoordinator {
             libraryQueueSource: libraryQueueSource,
             startPolicy: .forceShuffleTemporary
         )
+        return startTrack
     }
 
     func playTrack(
         _ track: Track,
         inQueueFrom tracks: [Track],
+        seekTo seconds: Double? = nil,
         libraryQueueSource: LibraryQueueSource? = nil
     ) {
         let queue = WeightedPlaybackSampler.playableUniqueTracks(from: tracks)
-        guard !queue.isEmpty else { return }
-        let startIndex = queue.firstIndex(where: { $0.id == track.id }) ?? 0
-        playTracks(
-            queue,
-            startingAt: startIndex,
-            libraryQueueSource: libraryQueueSource
-        )
-    }
-
-    func playTrack(
-        _ track: Track,
-        inQueueFrom tracks: [Track],
-        seekTo seconds: Double,
-        libraryQueueSource: LibraryQueueSource? = nil
-    ) {
-        let queue = WeightedPlaybackSampler.playableUniqueTracks(from: tracks)
-        guard !queue.isEmpty else { return }
-        let startIndex = queue.firstIndex(where: { $0.id == track.id }) ?? 0
-        playTracks(
-            queue,
-            startingAt: startIndex,
-            seekTo: seconds,
-            libraryQueueSource: libraryQueueSource
-        )
+        guard let startIndex = queue.firstIndex(where: { $0.id == track.id }) else { return }
+        playTracks(queue, startingAt: startIndex, libraryQueueSource: libraryQueueSource)
+        if let seconds { scheduleSeekAfterLocalTrackLoad(trackID: track.id, seconds: seconds) }
     }
 
     private func scheduleSeekAfterLocalTrackLoad(trackID: UUID, seconds: Double) {
         let targetTime = max(0, seconds - lyricSnippetSeekLeadInSeconds)
-        Task { @MainActor [weak self] in
+        pendingLocalTrackSeek = Task { @MainActor [weak self] in
             for _ in 0..<80 {
-                guard let self else { return }
-                guard self.activeSource == .local else { return }
+                guard let self, !Task.isCancelled,
+                      self.activeSource == .local else { return }
                 guard self.localPlayback?.currentTrack?.id == trackID else {
                     try? await Task.sleep(nanoseconds: 50_000_000)
                     continue
@@ -790,21 +763,16 @@ final class PlaybackCoordinator {
     }
 
     func play(track: Track) {
-        recordCrashPlaybackCommand(.playTrack)
-        if activeSource != .local {
-            setActiveSource(.local)
-        }
-        localPlayback?.play(track: track)
-        refreshPresentation()
-        NowPlayingService.shared.updateNowPlaying(force: true)
+        playTracks([track])
     }
 
-    func playTrackFromQueue(_ track: Track) {
+    func playTrackFromQueue(at index: Int, expectedTrackID: UUID) {
+        pendingLocalTrackSeek?.cancel()
         recordCrashPlaybackCommand(.playTrackFromQueue)
         if activeSource != .local {
             setActiveSource(.local)
         }
-        localPlayback?.playTrackFromQueue(track)
+        localPlayback?.playTrackFromQueue(at: index, expectedTrackID: expectedTrackID)
         refreshPresentation()
         NowPlayingService.shared.updateNowPlaying(force: true)
     }
@@ -869,7 +837,7 @@ final class PlaybackCoordinator {
         nextSongLyricsPreloader.update(
             activeSource: activeSource,
             currentTrack: newPresentation.localTrack,
-            queue: localPlayback?.currentQueueTracks ?? []
+            nextTrack: localPlayback?.nextQueuedTrack
         )
         let warmEnd = ProcessInfo.processInfo.systemUptime
 

@@ -2964,18 +2964,16 @@ final class AppSessionHost: ObservableObject {
 
         let currentTime = playerVM.currentTime.isFinite ? max(0, playerVM.currentTime) : 0
         let duration = playerVM.duration.isFinite ? max(0, playerVM.duration) : 0
-        let playbackOrderMode = AppSettings.shared.playbackOrderMode
-        let queueTrackIDs = playbackOrderMode == .shuffle
-            ? []
-            : playerVM.currentQueueTracks.map { $0.id }
+        let playbackOrderMode = playerVM.currentPlaybackOrderMode
+        let queueSnapshot = playerVM.playbackQueueSnapshot()
 
         let memory = PlaybackMemory(
             savedAt: Date(),
             trackID: currentTrack.id,
             currentTime: currentTime,
             duration: duration,
-            queueTrackIDs: queueTrackIDs.isEmpty ? nil : queueTrackIDs,
-            playbackOrderMode: playbackOrderMode.rawValue
+            playbackOrderMode: playbackOrderMode.rawValue,
+            queueSnapshot: queueSnapshot
         )
         // Keep long-paused sessions recoverable after an unexpected exit.
         // Explicit saves always renew the timestamp.
@@ -2984,7 +2982,7 @@ final class AppSessionHost: ObservableObject {
            last.trackID == memory.trackID,
            last.currentTime == memory.currentTime,
            last.duration == memory.duration,
-           last.queueTrackIDs == memory.queueTrackIDs,
+           last.queueSnapshot == memory.queueSnapshot,
            last.playbackOrderMode == memory.playbackOrderMode {
             return
         }
@@ -3031,7 +3029,7 @@ final class AppSessionHost: ObservableObject {
             || AppSettings.shared.playbackOrderMode == .shuffle
 
         let restoredQueue: [Track]
-        if shouldUseFullLibraryQueue {
+        if memory.queueSnapshot != nil || shouldUseFullLibraryQueue {
             restoredQueue = availableTracks
         } else if let savedQueueIDs = memory.queueTrackIDs, !savedQueueIDs.isEmpty {
             let rebuilt = savedQueueIDs.compactMap { tracksByID[$0] }
@@ -3058,7 +3056,8 @@ final class AppSessionHost: ObservableObject {
         playerVM.restorePausedPlayback(
             restoredQueue,
             startingAt: startIndex,
-            positionSeconds: restorableTime
+            positionSeconds: restorableTime,
+            queueSnapshot: memory.queueSnapshot
         )
         playbackCoordinator?.refreshPresentation()
         lyricsPlaybackPipeline?.refreshCurrent(

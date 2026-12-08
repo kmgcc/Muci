@@ -249,14 +249,21 @@ struct AutomationPlaybackHandler {
                 }
                 switch request.method {
                 case AutomationMethod.queueRemove, AutomationMethod.queueReorder:
-                    player.updateQueueTracks(nextIDs.compactMap { id in current.first { $0.id == id } })
+                    let tracksByID = Dictionary(current.map { ($0.id, $0) }) { first, _ in first }
+                    let excludedIDs = request.method == AutomationMethod.queueRemove
+                        ? Set(current.map(\.id)).subtracting(nextIDs)
+                        : []
+                    player.updateQueueTracks(
+                        nextIDs.compactMap { tracksByID[$0] },
+                        excludingFromRecommendations: excludedIDs
+                    )
                 case AutomationMethod.queueEnqueueNext:
                     let inserted = session.playbackCoordinator.insertTracksAfterCurrent(mutationTracks)
                     if inserted == 0 {
-                        player.updateQueueTracks(current + mutationTracks)
+                        player.appendTracksToQueue(mutationTracks)
                     }
                 case AutomationMethod.queueEnqueue:
-                    player.updateQueueTracks(current + mutationTracks)
+                    player.appendTracksToQueue(mutationTracks)
                 default:
                     player.updateQueueTracks(mutationTracks)
                 }

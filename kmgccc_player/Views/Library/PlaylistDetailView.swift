@@ -698,16 +698,6 @@ struct PlaylistDetailView: View {
                         pageController.beginMultiselectSelection(at: trackID)
                     },
                     onPlay: {
-                        if case .album = libraryVM.currentSelection {
-                            let startIndex = pageController.queueStartIndex(for: track.id)
-                            playbackCoordinator.playTracks(
-                                queueTracks,
-                                startingAt: startIndex,
-                                libraryQueueSource: .librarySelection(selectionIdentity),
-                                startPolicy: .forceSequentialTemporary
-                            )
-                            return
-                        }
                         playbackCoordinator.playTrack(
                             track,
                             inQueueFrom: queueTracks,

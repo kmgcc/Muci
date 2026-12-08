@@ -28,7 +28,7 @@ struct FullscreenNativeLyricsPresentationSnapshot {
 
 struct FullscreenNativeLyricsQueueSnapshot {
     let tracks: [Track]
-    let currentTrackID: UUID?
+    let currentQueueIndex: Int?
     let playbackMode: PlaybackOrderMode
     let glassStyle: FullscreenControlsGlassStyle
     let foregroundProfile: FullscreenOverlayForegroundProfile
@@ -36,7 +36,7 @@ struct FullscreenNativeLyricsQueueSnapshot {
 
 struct FullscreenNativeLyricsActions {
     let showLyrics: () -> Void
-    let queueTrackTap: (Track) -> Void
+    let queueTrackTap: (Int, UUID) -> Void
 }
 
 @MainActor
@@ -76,12 +76,12 @@ struct FullscreenNativeLyricsLayer: View {
     private var usesCoverBlurLyricsRenderingPath: Bool { presentation.usesCoverBlurLyricsRenderingPath }
     private var coverBlurBaseBlendMode: BlendMode { presentation.coverBlurBaseBlendMode }
     private var queueTracks: [Track] { queue.tracks }
-    private var currentQueueTrackID: UUID? { queue.currentTrackID }
+    private var currentQueueIndex: Int? { queue.currentQueueIndex }
     private var currentPlaybackMode: PlaybackOrderMode { queue.playbackMode }
     private var fullscreenQueueGlassStyle: FullscreenControlsGlassStyle { queue.glassStyle }
     private var fullscreenQueueForegroundProfile: FullscreenOverlayForegroundProfile { queue.foregroundProfile }
     private var onShowLyrics: () -> Void { actions.showLyrics }
-    private var onQueueTrackTap: (Track) -> Void { actions.queueTrackTap }
+    private var onQueueTrackTap: (Int, UUID) -> Void { actions.queueTrackTap }
 
     var body: some View {
         fullscreenLyricsLayer(scale: scale, screenWidth: screenWidth)
@@ -261,7 +261,7 @@ struct FullscreenNativeLyricsLayer: View {
     ) -> some View {
         FullscreenQueueView(
             tracks: queueTracks,
-            currentTrackID: currentQueueTrackID,
+            currentQueueIndex: currentQueueIndex,
             playbackMode: currentPlaybackMode,
             glassStyle: fullscreenQueueGlassStyle,
             foregroundProfile: fullscreenQueueForegroundProfile,

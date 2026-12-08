@@ -38,6 +38,7 @@ final class NextSongLyricsPreloader {
     private var owner: BackgroundWorkOwner = .app
     private var handle: BackgroundTaskHandle?
     private var lastCurrentTrackID: UUID?
+    private var lastNextTrackID: UUID?
     private var preloadedTrackID: UUID?
     private let trackLookup: @MainActor (UUID) -> Track?
 
@@ -51,19 +52,20 @@ final class NextSongLyricsPreloader {
         reset()
     }
 
-    /// Called with each presentation update; work happens only when the
-    /// current song changed.
+    /// Refresh the preload when playback advances or the queue selects a new successor.
     func update(
         activeSource: PlaybackSource,
         currentTrack: Track?,
-        queue: @autoclosure () -> [Track]
+        nextTrack: @autoclosure () -> Track?
     ) {
         guard activeSource == .local, let currentTrack, let scheduler else {
             reset()
             return
         }
-        guard currentTrack.id != lastCurrentTrackID else { return }
+        let next = nextTrack()
+        guard currentTrack.id != lastCurrentTrackID || next?.id != lastNextTrackID else { return }
         lastCurrentTrackID = currentTrack.id
+        lastNextTrackID = next?.id
         if let oldPreloadedID = preloadedTrackID, oldPreloadedID != currentTrack.id {
             trackLookup(oldPreloadedID)?.releaseFileBackedLyricsText()
         }
@@ -71,11 +73,7 @@ final class NextSongLyricsPreloader {
         handle?.cancel()
         handle = nil
 
-        let queue = queue()
-        guard let index = queue.firstIndex(where: { $0.id == currentTrack.id }),
-              queue.indices.contains(index + 1) else { return }
-        let next = queue[index + 1]
-        guard next.id != currentTrack.id, next.ttmlLyricText?.isEmpty != false else { return }
+        guard let next, next.id != currentTrack.id, next.ttmlLyricText?.isEmpty != false else { return }
         let ttmlURL = next.resolvedTTMLURL()
         let fallbackURL = next.resolvedLyricsURL()
         guard ttmlURL != nil || fallbackURL != nil else { return }
@@ -108,6 +106,7 @@ final class NextSongLyricsPreloader {
         handle?.cancel()
         handle = nil
         lastCurrentTrackID = nil
+        lastNextTrackID = nil
         if let preloadedID = preloadedTrackID {
             trackLookup(preloadedID)?.releaseFileBackedLyricsText()
         }

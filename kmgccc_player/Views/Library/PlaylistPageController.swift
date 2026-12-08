@@ -884,10 +884,6 @@ final class PlaylistPageController {
         return page?.queueTracks.first(where: { $0.id == trackID })
     }
 
-    func queueStartIndex(for trackID: UUID) -> Int {
-        page?.queueIndexMap[trackID] ?? 0
-    }
-
     var canManuallyReorderCurrentTracks: Bool {
         guard let libraryVM else { return false }
         return libraryVM.supportsCustomTrackOrder(for: libraryVM.currentSelection)
@@ -2248,7 +2244,7 @@ final class PlaylistPageController {
         let trackIDs = tracks.map(\.id)
         guard trackIDs != lastQueueTrackIDs else { return }
         lastQueueTrackIDs = trackIDs
-        playerVM.updateQueueTracks(tracks)
+        playerVM.refreshQueueContext(tracks)
     }
 
     private func currentDisplayedTracks(

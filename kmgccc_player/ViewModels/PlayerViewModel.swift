@@ -29,7 +29,8 @@ final class PlayerViewModel {
     private let settings: AppSettings
     private let nowPlayingService: NowPlayingService
     private var isLevelMeterRunning = false
-    private(set) var queueRevision = 0
+    private var queueMutationRevision = 0
+    var queueRevision: Int { queueMutationRevision &+ playbackService.queueContentRevision }
     private(set) var activeLibraryQueueSource: LibraryQueueSource?
 
     // MARK: - Computed Properties (from playbackService)
@@ -112,7 +113,7 @@ final class PlayerViewModel {
     ) {
         activeLibraryQueueSource = libraryQueueSource
         playbackService.playTracks(tracks, startingAt: index, startPolicy: startPolicy)
-        queueRevision += 1
+        queueMutationRevision &+= 1
         startLevelMeterIfNeeded()
         nowPlayingService.updateNowPlaying(force: true)
     }
@@ -123,22 +124,52 @@ final class PlayerViewModel {
     func restorePausedPlayback(
         _ tracks: [Track],
         startingAt index: Int,
-        positionSeconds: Double
+        positionSeconds: Double,
+        queueSnapshot: PlaybackQueueSnapshot? = nil
     ) {
         activeLibraryQueueSource = nil
         playbackService.restorePausedPlayback(
             tracks,
             startingAt: index,
-            positionSeconds: positionSeconds
+            positionSeconds: positionSeconds,
+            queueSnapshot: queueSnapshot
         )
-        queueRevision += 1
+        queueMutationRevision &+= 1
         nowPlayingService.updateNowPlaying(force: true)
     }
 
-    func updateQueueTracks(_ tracks: [Track]) {
-        playbackService.updateQueueTracks(tracks)
-        queueRevision += 1
+    func updateQueueTracks(_ tracks: [Track], excludingFromRecommendations excludedIDs: Set<UUID> = []) {
+        activeLibraryQueueSource = nil
+        playbackService.updateQueueTracks(tracks, excludingFromRecommendations: excludedIDs)
+        queueMutationRevision &+= 1
         nowPlayingService.updateNowPlaying(force: true)
+    }
+
+    func appendTracksToQueue(_ tracks: [Track]) {
+        activeLibraryQueueSource = nil
+        playbackService.appendTracksToQueue(tracks)
+        queueMutationRevision &+= 1
+        nowPlayingService.updateNowPlaying(force: true)
+    }
+
+    func refreshQueueContext(_ tracks: [Track]) {
+        playbackService.refreshQueueContext(tracks)
+        queueMutationRevision &+= 1
+        nowPlayingService.updateNowPlaying(force: true)
+    }
+
+    func removeTracksFromQueue(_ ids: Set<UUID>) {
+        if let currentTrack, ids.contains(currentTrack.id) {
+            stop()
+            return
+        }
+        playbackService.removeTracksFromQueue(ids)
+        queueMutationRevision &+= 1
+        nowPlayingService.updateNowPlaying(force: true)
+    }
+
+    func playbackQueueSnapshot() -> PlaybackQueueSnapshot? {
+        playbackService.playbackQueueSnapshot()
     }
 
     @discardableResult
@@ -147,7 +178,7 @@ final class PlayerViewModel {
         guard insertedCount > 0 else { return 0 }
 
         activeLibraryQueueSource = nil
-        queueRevision += 1
+        queueMutationRevision &+= 1
         nowPlayingService.updateNowPlaying(force: true)
         return insertedCount
     }
@@ -158,10 +189,10 @@ final class PlayerViewModel {
         guard affectsCurrent || playbackService.currentQueueTracks().contains(where: { ids.contains($0.id) }) else {
             return
         }
-        if affectsCurrent { playbackService.refreshTracks(tracks) }
+        playbackService.refreshTracks(tracks)
         // Newly attached motion assets must refresh the upcoming artwork work
         // even when the current song and queue order have not changed.
-        queueRevision += 1
+        queueMutationRevision &+= 1
         if affectsCurrent { nowPlayingService.updateNowPlaying(force: true) }
     }
 
@@ -178,11 +209,14 @@ final class PlayerViewModel {
     /// commands (for example next or a shuffle toggle).
     var automationQueueRevision: String {
         var hasher = Hasher()
+        hasher.combine(playbackService.currentQueueDisplayIndex())
         for track in playbackService.currentQueueTracks() {
             hasher.combine(track.id)
         }
         return "v2-\(queueRevision)-\(hasher.finalize())"
     }
+
+    var nextQueuedTrack: Track? { playbackService.nextQueuedTrack }
 
     var currentQueueDisplayIndex: Int? {
         _ = queueRevision
@@ -192,10 +226,7 @@ final class PlayerViewModel {
     // MARK: - Playback Control
 
     func play(track: Track) {
-        activeLibraryQueueSource = nil
-        playbackService.play(track: track)
-        startLevelMeterIfNeeded()
-        nowPlayingService.updateNowPlaying(force: true)
+        playTracks([track])
     }
 
     func pause() {
@@ -245,8 +276,8 @@ final class PlayerViewModel {
         volume = newVolume
     }
 
-    func playTrackFromQueue(_ track: Track) {
-        playbackService.playTrackFromQueue(track)
+    func playTrackFromQueue(at index: Int, expectedTrackID: UUID) {
+        playbackService.playTrackFromQueue(at: index, expectedTrackID: expectedTrackID)
         startLevelMeterIfNeeded()
         nowPlayingService.updateNowPlaying(force: true)
     }

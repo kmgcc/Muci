@@ -638,7 +638,7 @@ struct HomeHeroView: View {
                 .padding(.bottom, heroPadding)
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    playHeroTrackInHomeQueue()
+                    playHeroTrack()
                 }
                 .zIndex(1)
 
@@ -759,7 +759,7 @@ struct HomeHeroView: View {
 
     private var playButton: some View {
         Button {
-            playHeroTrackInHomeQueue()
+            playHeroTrack()
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "play.fill")
@@ -787,7 +787,7 @@ struct HomeHeroView: View {
                 track: track,
                 selectedPlaylistID: nil,
                 onPlay: {
-                    playHeroTrackInHomeQueue()
+                    playHeroTrack()
                 },
                 onPlayNext: playbackCoordinator.canInsertTracksAfterCurrent
                     ? { playbackCoordinator.insertTracksAfterCurrent([track]) }
@@ -867,16 +867,10 @@ struct HomeHeroView: View {
         return String(format: "%d:%02d", minutes, seconds)
     }
 
-    private var homePlayableTracks: [Track] {
-        libraryVM.allTracks.filter { $0.availability != .missing }
-    }
-
-    private func playHeroTrackInHomeQueue() {
-        let tracks = homePlayableTracks
-        guard !tracks.isEmpty else { return }
+    private func playHeroTrack() {
         playbackCoordinator.playTrack(
             track,
-            inQueueFrom: tracks,
+            inQueueFrom: libraryVM.allTracks,
             libraryQueueSource: .librarySelection("home")
         )
     }

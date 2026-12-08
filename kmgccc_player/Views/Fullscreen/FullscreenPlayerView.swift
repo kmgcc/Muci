@@ -968,7 +968,7 @@ struct FullscreenPlayerView: View {
                         ),
                         queue: FullscreenNativeLyricsQueueSnapshot(
                             tracks: playerVM.currentQueueTracks,
-                            currentTrackID: playerVM.currentTrack?.id,
+                            currentQueueIndex: playerVM.currentQueueDisplayIndex,
                             playbackMode: currentPlaybackMode,
                             glassStyle: fullscreenQueueGlassStyle,
                             foregroundProfile: fullscreenQueueForegroundProfile
@@ -2952,8 +2952,8 @@ struct FullscreenPlayerView: View {
         finishScrollWheelVolumeTipPresentation()
     }
 
-    private func handleQueueTrackTap(_ track: Track) {
-        playbackCoordinator.playTrackFromQueue(track)
+    private func handleQueueTrackTap(_ index: Int, _ trackID: UUID) {
+        playbackCoordinator.playTrackFromQueue(at: index, expectedTrackID: trackID)
     }
 
     private func handleCurrentTimeChange(_ oldTime: Double, _ newTime: Double) {

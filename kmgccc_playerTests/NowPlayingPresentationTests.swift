@@ -331,13 +331,151 @@ final class SmartPlaybackQueueLookupTests: XCTestCase {
         controller.stop()
     }
 
-    private func makeController() -> SmartPlaybackController {
+    func testSingleTrackContextContinuesWithTheSameCandidateForBothAdvancePaths() {
+        let selected = Track(title: "One search result")
+        let library = [selected, Track(title: "Recommendation")]
+        let controller = makeController(recommendations: { library })
+        controller.startPlayback(tracks: [selected], startingAt: 0, shuffle: true)
+
+        for index in 0..<8 {
+            controller.prepareUpcomingTracks()
+            let expectedID = library[(index + 1) % 2].id
+            XCTAssertEqual(controller.peekNextForGapless()?.id, expectedID)
+            let next = index.isMultiple(of: 2) ? controller.nextTrack() : controller.autoAdvance()
+            XCTAssertEqual(next?.id, expectedID)
+        }
+        controller.stop()
+    }
+
+    func testCollectionSeedCanBeHeardBeforeRecommendationsLeaveTheCollection() {
+        let seed = [Track(title: "Selected"), Track(title: "Same album")]
+        let rest = [Track(title: "Elsewhere A"), Track(title: "Elsewhere B")]
+        let controller = makeController(recommendations: { seed + rest })
+        controller.startPlayback(tracks: seed, startingAt: 0, shuffle: true)
+        controller.prepareUpcomingTracks()
+
+        XCTAssertEqual(controller.peekNextForGapless()?.id, seed[1].id)
+        XCTAssertEqual(controller.commitGaplessAdvance()?.id, seed[1].id)
+        let next = controller.autoAdvance()
+        XCTAssertTrue(rest.contains { $0.id == next?.id })
+        controller.stop()
+    }
+
+    func testReorderedAndPlayNextItemsKeepPriorityAcrossModeChanges() {
+        let selected = Track(title: "Selected")
+        let first = Track(title: "First")
+        let second = Track(title: "Second")
+        let third = Track(title: "Third")
+        let outside = Track(title: "Library recommendation")
+        let controller = makeController(recommendations: { [selected, first, second, third, outside] })
+        controller.startPlayback(tracks: [selected], startingAt: 0, shuffle: true)
+        controller.prepareUpcomingTracks()
+
+        controller.updateQueue(tracks: [selected, third, second])
+        controller.appendTracks([outside])
+        XCTAssertEqual(controller.insertTracksAfterCurrent([first]), 1)
+        controller.setShuffle(false)
+        controller.setShuffle(true)
+
+        for expected in [first, third, second, outside] {
+            XCTAssertEqual(controller.peekNextForGapless()?.id, expected.id)
+            XCTAssertEqual(controller.nextTrack()?.id, expected.id)
+        }
+        controller.stop()
+    }
+
+    func testDeletedAndUnpreparableCandidatesAreSkipped() {
+        let selected = Track(title: "Selected")
+        let deleted = Track(title: "Deleted")
+        let corrupt = Track(title: "Corrupt")
+        let available = Track(title: "Available")
+        let controller = makeController(recommendations: { [selected, deleted, corrupt, available] })
+        controller.startPlayback(tracks: [selected], startingAt: 0, shuffle: true)
+        controller.insertTracksAfterCurrent([deleted, corrupt, available])
+        XCTAssertEqual(controller.peekNextForGapless()?.id, deleted.id)
+
+        controller.removeTracks([deleted.id])
+        XCTAssertEqual(controller.peekNextForGapless()?.id, corrupt.id)
+        controller.markUnavailable(corrupt.id)
+        XCTAssertEqual(controller.peekNextForGapless()?.id, available.id)
+        XCTAssertEqual(controller.commitGaplessAdvance()?.id, available.id)
+        XCTAssertEqual(controller.getCurrentQueue().filter { $0.id == deleted.id }.count, 0)
+        controller.stop()
+    }
+
+    func testSnapshotRestoresTheSelectedOccurrenceAndManualPriority() throws {
+        let a = Track(title: "A")
+        let b = Track(title: "B")
+        let c = Track(title: "C")
+        let library = [a, b, c]
+        let original = makeController(recommendations: { library })
+        original.startPlayback(tracks: [a], startingAt: 0, shuffle: true)
+        original.updateQueue(tracks: [a, b, a, c])
+        original.jumpToTrackInQueue(at: 2, expectedTrackID: a.id)
+        let snapshot = try XCTUnwrap(original.queueSnapshot(temporaryMode: .shuffle))
+        let restoredSnapshot = try JSONDecoder().decode(
+            PlaybackQueueSnapshot.self, from: JSONEncoder().encode(snapshot)
+        )
+
+        let restored = makeController(recommendations: { library })
+        restored.startPlayback(tracks: [a, c], startingAt: 0, shuffle: true, restoring: restoredSnapshot)
+        XCTAssertEqual(restored.getCurrentQueueIndex(), 1)
+        XCTAssertEqual(restored.peekNextForGapless()?.id, c.id)
+        XCTAssertEqual(restoredSnapshot.temporaryMode, PlaybackOrderMode.shuffle.rawValue)
+        original.stop()
+        restored.stop()
+    }
+
+    func testSequenceFiltersMissingTracksAndPreservesItsEndBehavior() {
+        let first = Track(title: "First")
+        let missing = Track(title: "Missing")
+        missing.availability = .missing
+        let last = Track(title: "Last")
+        let libraryOnly = Track(title: "Library recommendation")
+        let controller = makeController(recommendations: { [libraryOnly] })
+        controller.startPlayback(tracks: [first, missing, last], startingAt: 0, shuffle: false)
+        XCTAssertEqual(controller.peekNextForGapless()?.id, last.id)
+        XCTAssertEqual(controller.autoAdvance()?.id, last.id)
+        XCTAssertNil(controller.autoAdvance())
+        XCTAssertEqual(controller.nextTrack()?.id, first.id)
+        controller.stop()
+    }
+
+    func testClearUpcomingKeepsCurrentAndSuspendsContinuationUntilAnEdit() {
+        let current = Track(title: "Current")
+        let next = Track(title: "Next")
+        let controller = makeController(recommendations: { [current, next] })
+        controller.startPlayback(tracks: [current], startingAt: 0, shuffle: true)
+        controller.prepareUpcomingTracks()
+        controller.clearUpcomingTracks()
+        XCTAssertEqual(controller.currentTrack?.id, current.id)
+        XCTAssertNil(controller.peekNextForGapless())
+        XCTAssertNil(controller.nextTrack())
+
+        controller.appendTracks([next])
+        XCTAssertEqual(controller.nextTrack()?.id, next.id)
+        controller.stop()
+    }
+
+    func testOnePlayableTrackDoesNotRecommendItself() {
+        let only = Track(title: "Only")
+        let controller = makeController(recommendations: { [only] })
+        controller.startPlayback(tracks: [only], startingAt: 0, shuffle: true)
+        XCTAssertNil(controller.nextTrack())
+        XCTAssertNil(controller.autoAdvance())
+        controller.stop()
+    }
+
+    private func makeController(recommendations: @escaping () -> [Track] = { [] }) -> SmartPlaybackController {
         let preferences = PreferenceStatsService()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let library = LocalLibraryService(paths: LibraryPaths(rootURL: root), preferenceStatsService: preferences)
         return SmartPlaybackController(
-            playbackHistoryStore: .inMemory(), preferenceStatsService: preferences, libraryService: library
+            playbackHistoryStore: .inMemory(),
+            preferenceStatsService: preferences,
+            libraryService: library,
+            recommendationTracks: recommendations
         )
     }
 }

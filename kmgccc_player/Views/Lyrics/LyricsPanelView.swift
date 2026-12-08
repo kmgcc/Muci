@@ -391,8 +391,8 @@ struct WindowPlaybackQueuePanelView: View {
         playerVM.currentQueueTracks
     }
 
-    private var currentTrackID: UUID? {
-        playerVM.currentTrack?.id
+    private var currentQueueIndex: Int? {
+        playerVM.currentQueueDisplayIndex
     }
 
     private var playbackMode: PlaybackOrderMode {
@@ -464,18 +464,19 @@ struct WindowPlaybackQueuePanelView: View {
                         .frame(height: 8)
                         .accessibilityHidden(true)
 
-                    ForEach(tracks) { track in
+                    ForEach(tracks.indices, id: \.self) { index in
+                        let track = tracks[index]
                         WindowPlaybackQueueRow(
                             track: track,
-                            isPlaying: track.id == currentTrackID,
+                            isPlaying: index == currentQueueIndex,
                             primaryColor: primaryForegroundColor,
                             secondaryColor: secondaryForegroundColor,
                             tertiaryColor: tertiaryForegroundColor,
                             hoverFillColor: hoverFillColor
                         )
-                        .id(track.id)
+                        .id(index)
                         .onTapGesture {
-                            playbackCoordinator.playTrackFromQueue(track)
+                            playbackCoordinator.playTrackFromQueue(at: index, expectedTrackID: track.id)
                         }
                         .libraryTrackDrag(title: track.title) {
                             LibraryTrackDragPayload(sessionID: libraryVM.trackDragSessionID, trackIDs: [track.id])
@@ -492,9 +493,9 @@ struct WindowPlaybackQueuePanelView: View {
                 revealCurrentTrack(using: proxy, animated: false)
                 hasPerformedInitialScroll = true
             }
-            .onChange(of: currentTrackID) { _, newTrackID in
-                guard hasPerformedInitialScroll, let newTrackID else { return }
-                scrollToTrack(newTrackID, using: proxy, animated: true)
+            .onChange(of: currentQueueIndex) { _, _ in
+                guard hasPerformedInitialScroll else { return }
+                revealCurrentTrack(using: proxy, animated: true)
             }
             .onChange(of: tracks.map(\.id)) { _, _ in
                 guard hasPerformedInitialScroll else { return }
@@ -577,19 +578,19 @@ struct WindowPlaybackQueuePanelView: View {
     }
 
     private func revealCurrentTrack(using proxy: ScrollViewProxy, animated: Bool) {
-        guard let currentTrackID, tracks.contains(where: { $0.id == currentTrackID }) else { return }
-        scrollToTrack(currentTrackID, using: proxy, animated: animated)
+        guard let currentQueueIndex else { return }
+        scrollToTrack(currentQueueIndex, using: proxy, animated: animated)
     }
 
-    private func scrollToTrack(_ trackID: UUID, using proxy: ScrollViewProxy, animated: Bool) {
+    private func scrollToTrack(_ index: Int, using proxy: ScrollViewProxy, animated: Bool) {
         DispatchQueue.main.async {
-            guard tracks.contains(where: { $0.id == trackID }) else { return }
+            guard tracks.indices.contains(index) else { return }
             if animated {
                 withAnimation(queueScrollAnimation) {
-                    proxy.scrollTo(trackID, anchor: UnitPoint(x: 0.5, y: 0.16))
+                    proxy.scrollTo(index, anchor: UnitPoint(x: 0.5, y: 0.16))
                 }
             } else {
-                proxy.scrollTo(trackID, anchor: UnitPoint(x: 0.5, y: 0.16))
+                proxy.scrollTo(index, anchor: UnitPoint(x: 0.5, y: 0.16))
             }
         }
     }

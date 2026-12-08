@@ -384,7 +384,8 @@ final class LibrarySessionFactory: LibrarySessionBuilding {
         let smartPlaybackController = SmartPlaybackController(
             playbackHistoryStore: playbackHistoryStore,
             preferenceStatsService: preferenceStatsService,
-            libraryService: libraryService
+            libraryService: libraryService,
+            recommendationTracks: { [weak libraryViewModel] in libraryViewModel?.allTracks ?? [] }
         )
         let playbackService = AVAudioPlaybackService(
             smartController: smartPlaybackController,
@@ -510,21 +511,7 @@ final class LibrarySessionFactory: LibrarySessionBuilding {
             playerViewModel?.currentTrack?.id
         }
         libraryViewModel.onTracksDeleted = { [weak playerViewModel] deletedTrackIDs in
-            guard let playerViewModel, !deletedTrackIDs.isEmpty else { return }
-            if let currentTrackID = playerViewModel.currentTrack?.id,
-               deletedTrackIDs.contains(currentTrackID) {
-                playerViewModel.stop()
-                return
-            }
-            let remainingQueue = playerViewModel.currentQueueTracks.filter {
-                !deletedTrackIDs.contains($0.id)
-            }
-            guard remainingQueue.count != playerViewModel.currentQueueTracks.count else { return }
-            if remainingQueue.isEmpty {
-                playerViewModel.stop()
-            } else {
-                playerViewModel.updateQueueTracks(remainingQueue)
-            }
+            playerViewModel?.removeTracksFromQueue(deletedTrackIDs)
         }
 
         let session = LibrarySession(
