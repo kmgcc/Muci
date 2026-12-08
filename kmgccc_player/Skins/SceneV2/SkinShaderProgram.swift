@@ -43,6 +43,8 @@ final class SkinShaderProgram {
     private var lastNow: Double?
     private var cost = 0.0
     private var overBudget = 0
+    /// Over budget, the shader rests until then and its last frame stays; it resumes on its own.
+    private var pausedUntil = 0.0
     private var artwork: MTLTexture?
     private var artworkKey = ""
     private var images: [MTLTexture?] = []
@@ -66,7 +68,7 @@ final class SkinShaderProgram {
     }
 
     /// Ready to encode a frame: compiled, not stopped, and the GPU holds fewer than two frames.
-    var canDraw: Bool { failure == nil && !pipelines.isEmpty && inFlight < 2 }
+    var canDraw: Bool { failure == nil && !pipelines.isEmpty && inFlight < 2 && CACurrentMediaTime() >= pausedUntil }
 
     // MARK: Update
 
@@ -77,7 +79,7 @@ final class SkinShaderProgram {
         let function = values["function"]?.textValue ?? "skinFragment"
         let nextKey = "\(url?.path ?? "")#\(function)#\(wantsFeedback)"
         if key != nextKey {
-            key = nextKey; feedback = wantsFeedback; pipelines = [:]; copyPipelines = [:]; failure = nil; cost = 0; overBudget = 0
+            key = nextKey; feedback = wantsFeedback; pipelines = [:]; copyPipelines = [:]; failure = nil; cost = 0; overBudget = 0; pausedUntil = 0
             targets = []; lastFrame = nil
             compile(url: url, function: function)
         }
@@ -227,7 +229,10 @@ final class SkinShaderProgram {
         cost = cost == 0 ? seconds : cost * 0.9 + seconds * 0.1
         overBudget = cost > Self.budget ? overBudget + 1 : 0
         if overBudget >= Self.budgetFrames {
-            fail("每帧耗时 \(Int((cost * 1000).rounded())) 毫秒，超过 \(Int(Self.budget * 1000)) 毫秒，已停用")
+            // 暂歇几秒后自动恢复，保留最后一帧；偶发的 GPU 争用不会让背景永久变黑。
+            pausedUntil = CACurrentMediaTime() + 3
+            cost = 0; overBudget = 0
+            Log.warning("Skin shader over budget, paused for 3s", category: .ui)
         }
     }
 
