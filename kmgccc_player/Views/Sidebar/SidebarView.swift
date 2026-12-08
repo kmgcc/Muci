@@ -972,8 +972,9 @@ struct SidebarView: View {
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
 
-            if let libraryCompletionService, libraryCompletionService.showsInSidebar {
-                SidebarLibraryCompletionRow(service: libraryCompletionService)
+            if let session = appSession.activeLibraryBinding.activeSession,
+               session.libraryCompletionService.showsInSidebar {
+                SidebarLibraryCompletionRow(session: session)
                     .transition(.opacity)
             }
         }
@@ -2377,11 +2378,14 @@ private struct SidebarArtworkRenovationRow: View {
 }
 
 private struct SidebarLibraryCompletionRow: View {
-    let service: LibraryCompletionService
+    let session: LibrarySession
+    @Environment(UIStateViewModel.self) private var uiState
+
+    private var service: LibraryCompletionService { session.libraryCompletionService }
 
     var body: some View {
         Button {
-            LibraryCompletionDialogPresenter.present(service: service)
+            LibraryCompletionDialogPresenter.present(session: session, uiState: uiState)
         } label: {
             SidebarTaskProgressView(progress: progress)
         }

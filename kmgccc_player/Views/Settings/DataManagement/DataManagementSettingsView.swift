@@ -53,8 +53,8 @@ struct LibraryEnrichmentSettingsSection: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var appSession: AppSessionHost
 
-    private var completionService: LibraryCompletionService? {
-        appSession.activeLibraryBinding.activeSession?.libraryCompletionService
+    private var librarySession: LibrarySession? {
+        appSession.activeLibraryBinding.activeSession
     }
 
     var body: some View {
@@ -82,15 +82,18 @@ struct LibraryEnrichmentSettingsSection: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     Button {
-                        guard let completionService else { return }
-                        LibraryCompletionDialogPresenter.present(service: completionService) { [dismiss] in
+                        guard let librarySession else { return }
+                        LibraryCompletionDialogPresenter.present(
+                            session: librarySession,
+                            uiState: appSession.uiState
+                        ) { [dismiss] in
                             dismiss()
                         }
                     } label: {
                         Text("补全所有歌曲信息")
                     }
                     .buttonStyle(AppPanelButtonStyle())
-                    .disabled(completionService?.isClosed != false)
+                    .disabled(librarySession?.libraryCompletionService.isClosed != false)
 
                     Text("在此处批量联网补全所有本地曲库中缺失的歌曲信息、封面和歌词。")
                         .settingsDescriptionStyle()

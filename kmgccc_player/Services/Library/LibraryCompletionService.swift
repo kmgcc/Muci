@@ -99,7 +99,7 @@ struct LibraryCompletionProgress: Sendable {
 
 struct LibraryCompletionFailure: Identifiable, Sendable {
     let id = UUID()
-    let trackID: UUID?
+    let trackIDs: [UUID]
     let title: String
     let reason: String
 }
@@ -611,7 +611,7 @@ final class LibraryCompletionService {
 
     /// One song, or one album for motion artwork.
     nonisolated private struct EnrichmentItem: Sendable {
-        var trackID: UUID
+        var trackIDs: [UUID]
         var queries: [MusicEnrichmentQuery]
         var title: String
         var artist: String
@@ -631,7 +631,7 @@ final class LibraryCompletionService {
         let motionBefore = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0.motionArtwork) })
         if options.fillMetadata {
             let items = tracks.map { track in
-                EnrichmentItem(trackID: track.id, queries: [MusicEnrichmentWorkSource.query(track)],
+                EnrichmentItem(trackIDs: [track.id], queries: [MusicEnrichmentWorkSource.query(track)],
                     title: track.title, artist: track.artist, album: track.album)
             }
             outcome.failures += await runParallel(items, phase: .metadata, label: "歌曲资料") { item in
@@ -648,7 +648,7 @@ final class LibraryCompletionService {
             }
             let items = order.compactMap { albums[$0] }.compactMap { songs -> EnrichmentItem? in
                 guard let first = songs.first else { return nil }
-                return EnrichmentItem(trackID: first.id, queries: songs.map(MusicEnrichmentWorkSource.query),
+                return EnrichmentItem(trackIDs: songs.map(\.id), queries: songs.map(MusicEnrichmentWorkSource.query),
                     title: first.album.isEmpty ? first.title : first.album, artist: first.albumArtist ?? first.artist, album: first.album)
             }
             outcome.failures += await runParallel(items, phase: .motionArtwork, label: "动态封面") { item in
@@ -681,7 +681,7 @@ final class LibraryCompletionService {
             for await (item, error) in group {
                 finished += 1
                 if let error {
-                    failures.append(LibraryCompletionFailure(trackID: item.trackID, title: item.title, reason: error))
+                    failures.append(LibraryCompletionFailure(trackIDs: item.trackIDs, title: item.title, reason: error))
                 }
                 report(LibraryCompletionProgress(
                     phase: phase, processedCount: finished, totalCount: items.count,
@@ -1217,7 +1217,7 @@ final class LibraryCompletionService {
     }
 
     private func failure(track: Track, reason: String) -> LibraryCompletionFailure {
-        LibraryCompletionFailure(trackID: track.id, title: track.title, reason: reason)
+        LibraryCompletionFailure(trackIDs: [track.id], title: track.title, reason: reason)
     }
 
     private func report(_ newProgress: LibraryCompletionProgress) {
