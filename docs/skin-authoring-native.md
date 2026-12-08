@@ -145,7 +145,7 @@
 
 `control.playPause`、`control.previous` 与 `control.next` 是迷你播放器中带动画的按钮，可分开摆放：`size` 为点击区域边长（默认 26），`symbolSize` 为图标大小，`color` 与 `disabledColor` 为可用与禁用时的颜色，`blendMode` 为混合方式。`control.transport` 把三者排成一行，另有 `spacing` 与 `navSymbolSize`。按钮动画读取 MotionKit token，所在节点写上 `motion` 即可调节。`control.playbackMode` 是播放顺序滑块胶囊，可调 `scale`、`iconSize`、`color` 与 `expanded`。
 
-`visualizer.led` 是迷你播放器的 LED 频谱：`count` 为灯数（1 至 64），`levels` 为亮度级数（2 至 16），`color` 为灯色，`tone` 为 `light`、`standard`、`bright` 或 `miniPlayer`，`scheme` 为 `dark` 或 `light`，`bright` 提亮灯色，`direction` 为 `leftToRight` 时从左侧点亮（默认自中间向两侧），另有 `dotSize`、`spacing`、`tint`、`pill`、`statusLight`、`paddingX` 与 `paddingY`。`visualizer.capsuleSpectrum` 的 `count` 为胶囊数，`color` 为主色，`artworkColors` 为 false 时不取封面色，`darkForeground` 改用深色，`scale` 缩放，`paused` 为 `dots` 时暂停后只留圆点。
+`visualizer.led` 是迷你播放器的 LED 频谱：`count` 为灯数（1 至 64），`levels` 为亮度级数（2 至 16），`color` 为灯色，`tone` 为 `light`、`standard`、`bright` 或 `miniPlayer`，`scheme` 为 `dark` 或 `light`，`bright` 提亮灯色，`direction` 为 `leftToRight` 时从左侧点亮（默认自中间向两侧），另有 `dotSize`、`spacing`、`tint`、`pill`、`statusLight`、`paddingX` 与 `paddingY`。`visualizer.capsuleSpectrum` 的 `count` 为胶囊数，`color` 为主色，`artworkColors` 为 false 时不取封面色，`darkForeground` 改用深色，`scale` 缩放，`brightness` 为亮度倍率（1 为原样，按 OKLCH 明度缩放并保留色相，用于在明亮背景上提亮），`paused` 为 `dots` 时暂停后只留圆点。
 
 `control.progressLine` 是一条细进度线：指针移上时轨道与已播部分一同加粗，下方左右两端以迷你播放器的数字过渡显示已播时间与总时长；拖动时预览，松手跳转。`height` 与 `hoverHeight` 为平时与悬停时的粗细（默认 2.5 与 6），`hitHeight` 为响应指针的高度，`color`、`trackOpacity`、`timeSize` 与 `timeGap` 调整颜色与时间。节点 `frame` 的顶部放进度线，下方留出时间的高度。
 
