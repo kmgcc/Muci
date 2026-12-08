@@ -279,6 +279,105 @@ final class LocalLyricsFormatTests: XCTestCase {
         XCTAssertEqual(normalizedLine.words.map(\.text).joined(), "Hello World End")
     }
 
+    func testLRCConverterFiltersIntroTitleAndExtendedCreditsWithoutFalseDuet() async throws {
+        let lrc = """
+        [00:00.00]Animal Soul - AURORA
+        [00:01.00]作词：Aurora Aksnes
+        [00:02.00]鼓：陈柏州
+        [00:03.00]Programmer：魏百谦
+        [00:04.00]Drums : Leon Ndugu Chancler
+        [00:05.00]Bass : Louis Johnson
+        [00:10.00]I can remember times when it used to be
+        [00:15.00]Everything was bright
+        """
+        let ttml = try await LRCConverterService.shared.convertToTTML(
+            lrcContent: lrc,
+            stripMetadata: true,
+            inferBackgroundVocals: true,
+            inferDuetVocals: true
+        )
+        XCTAssertFalse(ttml.contains("Animal Soul"))
+        XCTAssertFalse(ttml.contains("陈柏州"))
+        XCTAssertFalse(ttml.contains("魏百谦"))
+        XCTAssertFalse(ttml.contains("Leon Ndugu"))
+        XCTAssertTrue(ttml.contains("I can remember times when it used to be"))
+        XCTAssertFalse(ttml.contains(#"ttm:agent="v2""#))
+
+        // Even when stripMetadata is off, credit labels must never trigger duet role switching
+        let unstripped = try await LRCConverterService.shared.convertToTTML(
+            lrcContent: lrc,
+            stripMetadata: false,
+            inferBackgroundVocals: true,
+            inferDuetVocals: true
+        )
+        XCTAssertFalse(unstripped.contains(#"ttm:agent="v2""#))
+    }
+
+    func testLRCConverterInfersBackgroundAndDuetFromRoundBracketsWithGuards() async throws {
+        let orig = """
+        [00:10.00]When [00:10.50]I [00:11.00]feel [00:11.50]lost [00:12.00](taste) [00:12.80]I [00:13.20]feel [00:13.60]empty[00:14.20]
+        [00:15.00](Well, I run the office)[00:18.00]
+        [00:20.00]青色(涩)的誓言[00:23.00]
+        [00:24.00]「誰かを好きになることなんて」[00:27.00]
+        [00:28.00](间奏)[00:30.00]
+        """
+        let trans = """
+        [00:10.00]当我感到迷茫 (品味) 我感到空虚
+        [00:15.00](嗯，我打理着办公室)
+        """
+        let ttml = try await LRCConverterService.shared.convertToTTMLWithTranslation(
+            origContent: orig,
+            transContent: trans,
+            inferBackgroundVocals: true,
+            inferDuetVocals: true
+        )
+        XCTAssertTrue(ttml.contains(#"<ttm:agent type="other" xml:id="v2" />"#))
+        XCTAssertTrue(ttml.contains(#"<span ttm:role="x-bg"><span begin="00:12.000" end="00:12.800">taste</span></span>"#))
+        XCTAssertTrue(ttml.contains(#"ttm:agent="v2""#))
+        XCTAssertTrue(ttml.contains("Well, I run the office"))
+        // Single CJK character gloss stays in main line
+        XCTAssertTrue(ttml.contains("青色"))
+        XCTAssertTrue(ttml.contains("涩"))
+        // Japanese quotation brackets are not converted to duet
+        XCTAssertEqual(occurrences(of: #"ttm:agent="v2""#, in: ttml), 1)
+        // Disabled switches keep all lines as v1 with no x-bg
+        let plain = try await LRCConverterService.shared.convertToTTML(
+            lrcContent: orig,
+            inferBackgroundVocals: false,
+            inferDuetVocals: false
+        )
+        XCTAssertFalse(plain.contains(#"ttm:role="x-bg""#))
+        XCTAssertFalse(plain.contains(#"ttm:agent="v2""#))
+    }
+
+    func testLRCConverterInfersSpeakerRolesForStandaloneAndInlinePrefixes() async throws {
+        let lrc = """
+        [00:10.00]Jay：
+        [00:11.00]假装我们还在一块
+        [00:15.00]我真的演不出来
+        [00:20.00]aMEI：
+        [00:21.00]画面里不需要旁白
+        [00:25.00]合：
+        [00:26.00]但爱的状态
+        [00:30.00]GuestA：第三位歌手
+        [00:34.00]GuestB：第四位歌手
+        """
+        let ttml = try await LRCConverterService.shared.convertToTTML(
+            lrcContent: lrc,
+            inferBackgroundVocals: true,
+            inferDuetVocals: true
+        )
+        // Standalone headers removed, inline prefixes stripped
+        XCTAssertFalse(ttml.contains("Jay："))
+        XCTAssertFalse(ttml.contains("aMEI："))
+        XCTAssertFalse(ttml.contains("GuestA："))
+        XCTAssertFalse(ttml.contains("GuestB："))
+        // v1: Jay (2 lines) + 合 (1 line) + GuestA (1 line) = 4 lines
+        // v2: aMEI (1 line) + GuestB (1 line) = 2 lines
+        XCTAssertEqual(occurrences(of: #"ttm:agent="v1""#, in: ttml), 4)
+        XCTAssertEqual(occurrences(of: #"ttm:agent="v2""#, in: ttml), 2)
+    }
+
     // MARK: - Helpers
 
     private func assertConversionFails(

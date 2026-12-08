@@ -84,6 +84,8 @@ struct LDDCSearchSection: View {
     @State private var applyNotice: String?
     @AppStorage("lddc.stripExtraInfo") private var stripExtraInfo = true
     @AppStorage("lddc.fixTimingProblems") private var fixTimingProblems = true
+    @AppStorage("lddc.inferBackgroundVocals") private var inferBackgroundVocals = true
+    @AppStorage("lddc.inferDuetVocals") private var inferDuetVocals = true
 
     // Selection requests are modeled as state so SwiftUI owns cancellation.
     @State private var pendingCandidate: LDDCCandidate?
@@ -338,6 +340,19 @@ struct LDDCSearchSection: View {
                     title: "修复时间问题",
                     isOn: $fixTimingProblems,
                     info: "测试功能。转换时修正可能存在的时间错误。"
+                )
+            }
+            optionPair {
+                SettingsSwitchRow(
+                    title: "识别背景歌词",
+                    isOn: $inferBackgroundVocals,
+                    info: "转换时将行内圆括号内容转为背景歌词。"
+                )
+            } trailing: {
+                SettingsSwitchRow(
+                    title: "识别对唱歌词",
+                    isOn: $inferDuetVocals,
+                    info: "转换时将整行圆括号或歌手标注转为对唱歌词。"
                 )
             }
 
@@ -900,7 +915,9 @@ struct LDDCSearchSection: View {
                     origLyrics: origLyrics,
                     transLyrics: trans,
                     stripMetadata: stripExtraInfo,
-                    fixTimingIssues: fixTimingProblems
+                    fixTimingIssues: fixTimingProblems,
+                    inferBackgroundVocals: inferBackgroundVocals,
+                    inferDuetVocals: inferDuetVocals
                 )
                 guard let normalized = LyricsFormatSupport.normalizedTTMLText(converted) else {
                     throw TTMLConversionError.conversionFailed("LDDC 转换结果 TTML 结构无效")
@@ -911,7 +928,9 @@ struct LDDCSearchSection: View {
                 let converted = try await TTMLConverter.shared.convertToTTML(
                     rawLyrics: origLyrics,
                     stripMetadata: stripExtraInfo,
-                    fixTimingIssues: fixTimingProblems
+                    fixTimingIssues: fixTimingProblems,
+                    inferBackgroundVocals: inferBackgroundVocals,
+                    inferDuetVocals: inferDuetVocals
                 )
                 guard let normalized = LyricsFormatSupport.normalizedTTMLText(converted) else {
                     throw TTMLConversionError.conversionFailed("LDDC 转换结果 TTML 结构无效")

@@ -390,8 +390,10 @@ struct LyricsSearchHelper {
         candidate: LDDCCandidate,
         mode: LDDCMode = .verbatim,
         translation: Bool = true,
-        stripMetadata: Bool = true,
+        stripMetadata: Bool = UserDefaults.standard.object(forKey: "lddc.stripExtraInfo") as? Bool ?? true,
         fixTimingIssues: Bool = UserDefaults.standard.object(forKey: "lddc.fixTimingProblems") as? Bool ?? true,
+        inferBackgroundVocals: Bool = UserDefaults.standard.object(forKey: "lddc.inferBackgroundVocals") as? Bool ?? true,
+        inferDuetVocals: Bool = UserDefaults.standard.object(forKey: "lddc.inferDuetVocals") as? Bool ?? true,
         amllDBService: AMLLDBService
     ) async -> FetchLyricsContentResult {
         guard !Task.isCancelled else { return .failed }
@@ -440,7 +442,9 @@ struct LyricsSearchHelper {
                             origLyrics: origLyrics,
                             transLyrics: trans,
                             stripMetadata: stripMetadata,
-                            fixTimingIssues: fixTimingIssues
+                            fixTimingIssues: fixTimingIssues,
+                            inferBackgroundVocals: inferBackgroundVocals,
+                            inferDuetVocals: inferDuetVocals
                         )
                     } catch {
                         throw error
@@ -456,7 +460,9 @@ struct LyricsSearchHelper {
                         ttml = try await TTMLConverter.shared.convertToTTML(
                             rawLyrics: origLyrics,
                             stripMetadata: stripMetadata,
-                            fixTimingIssues: fixTimingIssues
+                            fixTimingIssues: fixTimingIssues,
+                            inferBackgroundVocals: inferBackgroundVocals,
+                            inferDuetVocals: inferDuetVocals
                         )
                     } catch {
                         throw error
@@ -487,7 +493,9 @@ struct LyricsSearchHelper {
                     ttml = try await TTMLConverter.shared.convertToTTML(
                         rawLyrics: lyrics,
                         stripMetadata: stripMetadata,
-                        fixTimingIssues: fixTimingIssues
+                        fixTimingIssues: fixTimingIssues,
+                        inferBackgroundVocals: inferBackgroundVocals,
+                        inferDuetVocals: inferDuetVocals
                     )
                 } catch {
                     throw error
