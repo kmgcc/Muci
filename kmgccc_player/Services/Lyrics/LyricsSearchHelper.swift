@@ -24,6 +24,7 @@ struct LyricsSearchHelper {
     /// Default sources for LDDC search (nonisolated because it's just a configuration constant)
     nonisolated static let defaultLDDCSources: Set<LDDCSource> = [.QM, .KG, .NE, .LRCLIB]
     nonisolated static let automaticMatchMinimumScore = 75.0
+    nonisolated static let highConfidenceTierThreshold = 80.0
 
     struct AutomaticFetchCandidateSummary: Sendable, Equatable {
         let title: String
@@ -263,22 +264,59 @@ struct LyricsSearchHelper {
 
     // MARK: - Result Merging & Sorting
 
-    /// Merge AMLLDB and LDDC results with proper ranking.
-    /// High-confidence AMLLDB results (>=80%) are promoted to the top.
-    /// All other results are sorted together by normalized score.
+    /// Source priority tier for tie-breaking (lower value = higher priority).
+    /// AMLLDB (0) > domestic QM/KG/NE (1) > LRCLIB (2) > unknown (3).
+    private nonisolated static func sourcePriority(for source: String) -> Int {
+        switch source {
+        case LDDCSource.AMLLDB.rawValue:
+            return 0
+        case LDDCSource.QM.rawValue, LDDCSource.KG.rawValue, LDDCSource.NE.rawValue:
+            return 1
+        case LDDCSource.LRCLIB.rawValue:
+            return 2
+        default:
+            return 3
+        }
+    }
+
+    /// Tier bucket for candidate ranking (lower value = higher priority).
+    /// 0: High-confidence AMLLDB (>=80%)
+    /// 1: High-confidence domestic sources (QM/KG/NE >=80%), preferred over LRCLIB
+    ///    for Chinese translations and verbatim lyrics
+    /// 2: LRCLIB and lower-confidence AMLLDB/domestic candidates, competing by score
+    ///    so a high-matching LRCLIB result still beats a weak domestic match
+    private nonisolated static func rankingBucket(for candidate: LDDCCandidate) -> Int {
+        if candidate.normalizedScore() >= highConfidenceTierThreshold {
+            switch sourcePriority(for: candidate.source) {
+            case 0: return 0
+            case 1: return 1
+            default: break
+            }
+        }
+        return 2
+    }
+
+    /// Merge AMLLDB and LDDC results with tiered source priority.
+    /// High-confidence AMLLDB (>=80%) ranks first, followed by high-confidence
+    /// domestic sources (QM/KG/NE >=80%). All remaining results (including LRCLIB
+    /// and lower-confidence AMLLDB/domestic matches) are sorted by score descending
+    /// with source priority as tie-breaker.
     static func mergeAndSortResults(amlldb: [LDDCCandidate], lddc: [LDDCCandidate]) -> [LDDCCandidate] {
-        // Separate AMLLDB results by confidence level
-        let highConfidenceAMLLDB = amlldb.filter { $0.normalizedScore() >= 80.0 }
-            .sorted { $0.normalizedScore() > $1.normalizedScore() }
+        (amlldb + lddc).sorted { lhs, rhs in
+            let leftBucket = rankingBucket(for: lhs)
+            let rightBucket = rankingBucket(for: rhs)
+            if leftBucket != rightBucket { return leftBucket < rightBucket }
 
-        let lowerConfidenceAMLLDB = amlldb.filter { $0.normalizedScore() < 80.0 }
+            let leftScore = lhs.normalizedScore()
+            let rightScore = rhs.normalizedScore()
+            if leftScore != rightScore { return leftScore > rightScore }
 
-        // Combine lower-confidence AMLLDB with all LDDC results
-        let remainingResults = (lowerConfidenceAMLLDB + lddc)
-            .sorted { $0.normalizedScore() > $1.normalizedScore() }
+            let leftPriority = sourcePriority(for: lhs.source)
+            let rightPriority = sourcePriority(for: rhs.source)
+            if leftPriority != rightPriority { return leftPriority < rightPriority }
 
-        // Final order: high-confidence AMLLDB first, then remaining sorted by score
-        return highConfidenceAMLLDB + remainingResults
+            return lhs.id < rhs.id
+        }
     }
 
     /// Rescore manual suggestions against the original query, not the relaxed
@@ -322,8 +360,19 @@ struct LyricsSearchHelper {
             let leftExact = ManualMusicSearch.exact(title, lhs.title)
             let rightExact = ManualMusicSearch.exact(title, rhs.title)
             if leftExact != rightExact { return leftExact }
-            if lhs.normalizedScore() != rhs.normalizedScore() { return lhs.normalizedScore() > rhs.normalizedScore() }
-            if (lhs.source == "AMLLDB") != (rhs.source == "AMLLDB") { return lhs.source == "AMLLDB" }
+
+            let leftBucket = rankingBucket(for: lhs)
+            let rightBucket = rankingBucket(for: rhs)
+            if leftBucket != rightBucket { return leftBucket < rightBucket }
+
+            let leftScore = lhs.normalizedScore()
+            let rightScore = rhs.normalizedScore()
+            if leftScore != rightScore { return leftScore > rightScore }
+
+            let leftPriority = sourcePriority(for: lhs.source)
+            let rightPriority = sourcePriority(for: rhs.source)
+            if leftPriority != rightPriority { return leftPriority < rightPriority }
+
             return lhs.id < rhs.id
         }
     }
