@@ -1,0 +1,23 @@
+{
+  "type": "gradient",
+  "id": "vignette",
+  "mode": "elliptical",
+  "hitTesting": false,
+  "radius": 0.71,
+  "opacity": "=let.vignette",
+  "frame": {
+    "x": "50%",
+    "y": "=let.backdropApertureY",
+    "width": "=let.stageW",
+    "height": "=let.backdropApertureH"
+  },
+  "stops": [
+    { "color": "#00000000", "at": 0 },
+    { "color": "=alpha(#000000, 0.02)", "at": 0.16 },
+    { "color": "=alpha(#000000, 0.09)", "at": 0.32 },
+    { "color": "=alpha(#000000, 0.23)", "at": 0.48 },
+    { "color": "=alpha(#000000, 0.44)", "at": 0.64 },
+    { "color": "=alpha(#000000, 0.69)", "at": 0.8 },
+    { "color": "=alpha(#000000, 0.86)", "at": 1 }
+  ]
+}

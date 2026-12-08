@@ -26,9 +26,11 @@
     "perspective": 0.55
   },
   "children": [
+    { "type": "use", "name": "cloud" },
     {
       "type": "shape",
       "id": "base",
+      "visible": "=params.bgStyle == 'smoke'",
       "color": "=withLightness(desaturate(theme.artBackgroundPrimary, 0.55), clamp(0.035 * let.bgK, 0, 0.35))",
       "frame": { "x": "50%", "y": "50%", "width": "110%", "height": "110%" },
       "depth": 40
@@ -36,6 +38,7 @@
     {
       "type": "fog",
       "id": "fluid",
+      "visible": "=params.bgStyle == 'smoke'",
       "colors": [
         "=withLightness(desaturate(theme.artBackgroundPrimary, 0.4), clamp(0.045 * let.bgK, 0, 0.4))",
         "=withLightness(saturate(theme.accent, 1.25), clamp(0.25 * let.bgK, 0, 0.8))"
@@ -59,6 +62,7 @@
     {
       "type": "fog",
       "id": "ribbons",
+      "visible": "=params.bgStyle == 'smoke'",
       "colors": ["=withLightness(saturate(theme.accent, 1.5), clamp(0.5 * let.bgK, 0, 0.95))"],
       "zones": {
         "colors": "=let.bgZoneColors",
@@ -77,18 +81,6 @@
       "scrollY": "=0.8 * let.bgScrollY",
       "frame": { "x": "50%", "y": "50%", "width": "130%", "height": "130%" },
       "depth": 0.7
-    },
-    {
-      "type": "gradient",
-      "id": "vignette",
-      "mode": "elliptical",
-      "radius": 0.565,
-      "stops": [
-        { "color": "#00000000", "at": 0.42 },
-        { "color": "=alpha(withLightness(theme.artBackgroundPrimary, 0.02), clamp(0.9 * let.vignette / max(0.5, let.bgK), 0, 1))", "at": 1 }
-      ],
-      "frame": { "x": "50%", "y": "50%", "width": "110%", "height": "110%" },
-      "depth": 40
     },
     {
       "type": "particles",
