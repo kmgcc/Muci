@@ -4,42 +4,36 @@
 //
 //  Home page root container.
 //
-//  Mounted by `HomeFullWindowRoot` inside the AppKit window's full-window
-//  Home host (a sibling layer between the art background and the split
-//  view). Reads `HomeWindowLayoutState.shared` to decide which sections
-//  align inside the center column (Hero / Playlists / Insights / footer)
-//  and which extend to full window width (album / artist carousels).
+//  `HomePage` lays out the sections; `HomeView` (v1) and `StoreHomeView`
+//  (v2) supply its content and actions. Mounted by `HomeFullWindowRoot`
+//  inside the AppKit window's full-window Home host (a sibling layer
+//  between the art background and the split view). Reads
+//  `HomeWindowLayoutState.shared` to decide which sections align inside
+//  the center column (Hero / Playlists / Insights / footer) and which
+//  extend to full window width (album / artist carousels).
 //
 
 import AppKit
 import MotionKit
 import SwiftUI
 
+/// Home on a v1 library: `HomeViewModel` snapshots the library when Home
+/// becomes visible and after library changes.
 struct HomeView: View {
     @Environment(LibraryViewModel.self) private var libraryVM
     @Environment(PlayerViewModel.self) private var playerVM
+    @Environment(UIStateViewModel.self) private var uiState
     /// Command owner only. Keep it as a plain dependency in Home: reading the
     /// observable coordinator from the Home root would subscribe the whole
     /// page to its 4 Hz live presentation samples.
     let playbackCoordinator: PlaybackCoordinator
     @Environment(LibraryCacheServices.self) private var cacheServices
-    @Environment(AppSettings.self) private var settings
-    @Environment(\.colorScheme) private var colorScheme
 
     @Environment(HomeViewModel.self) private var homeVM
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.motionPolicy) private var configuredMotionPolicy
-    @Environment(\.motionTokens) private var motionTokens
     @State private var didPassStartupGate = false
     @State private var startupFallbackExpired = false
     @State private var layout = HomeWindowLayoutState.shared
-    /// Stored as a plain `let` to a singleton — NEVER `@StateObject` or
-    /// `@ObservedObject`. The motion state's `scrollOffsetY` publishes on
-    /// every scroll frame, so observing it from this view's body would make
-    /// every scroll tick invalidate Hero / Playlists / Artists / Albums /
-    /// Insights and tank scroll smoothness. Only the AppKit ambient layer
-    /// reacts to scroll motion; SwiftUI bodies stay decoupled.
-    private let ambientMotion = HomeAmbientMotionState.shared
+    @State private var editing = HomeV1Editing()
     /// Sample playback history only when Home is activated. Keeping the store
     /// behind a plain provider prevents its per-play revision from becoming a
     /// Home body dependency.
@@ -59,29 +53,34 @@ struct HomeView: View {
         Log.debug("[HomeView/body] re-eval homeVM.total=\(homeVM.totalTrackCount) state=\(libraryVM.state)", category: .ui)
     }
 
-    private var motionPolicy: MotionPolicy {
-        configuredMotionPolicy.resolving(accessibilityReduceMotion: reduceMotion)
-    }
-
     var body: some View {
         let _ = traceBodyChanges()
-        HomeThemeSnapshotReader { homeTheme in
-            PagePresentation(
-                revision: contentTransitionKey,
-                isPresented: (layout.allowsHomeInteraction || (layout.isHomeMode && layout.isEmbeddedFullscreenActive && !layout.isHomeSearchActive)) && !shouldShowStartupLoading
-            ) {
-                if shouldShowStartupLoading {
-                    startupLoadingView
-                } else if homeVM.totalTrackCount == 0 {
-                    emptyLibraryView(theme: homeTheme)
-                } else {
-                    scrollContent(theme: homeTheme)
-                }
-            } placeholder: {
-                if shouldShowStartupLoading { startupLoadingView }
+        HomePage(
+            content: homeVM.content(libraryVM: libraryVM),
+            isPreparing: shouldShowStartupLoading,
+            warmArtwork: { mode, sectionOrder in
+                HomeArtworkPreheater.shared.schedule(
+                    heroTrack: homeVM.heroTrack,
+                    albums: homeVM.albums,
+                    artists: homeVM.artists,
+                    playlists: homeVM.playlists,
+                    preferenceRanking: homeVM.preferenceRanking,
+                    libraryVM: libraryVM,
+                    cacheServices: cacheServices,
+                    mode: mode,
+                    sectionOrder: sectionOrder
+                )
             }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        )
+        .environment(\.homeActions, .v1(
+            libraryVM: libraryVM,
+            homeVM: homeVM,
+            uiState: uiState,
+            coordinator: playbackCoordinator,
+            cacheServices: cacheServices,
+            editing: editing
+        ))
+        .modifier(HomeV1EditingHost(editing: editing, libraryVM: libraryVM))
         .onAppear {
             let token = FirstUseHitchDiagnostics.begin(
                 "HomeView.onAppear",
@@ -157,11 +156,6 @@ struct HomeView: View {
             return true
         }
         return libraryVM.state == .loaded && !homeVM.hasPreparedContent
-    }
-
-    private var contentTransitionKey: String {
-        if shouldShowStartupLoading { return "loading" }
-        return homeVM.totalTrackCount == 0 ? "empty" : "content"
     }
 
     private var startupPreparationToken: String {
@@ -244,6 +238,60 @@ struct HomeView: View {
 
     private func revealStartupContent() {
         didPassStartupGate = true
+    }
+}
+
+/// The Home page: the sections in the user's order over the ambient
+/// backdrop. Content and actions come from the library's root view.
+struct HomePage: View {
+    let content: HomeContent
+    /// The first content is still being built.
+    let isPreparing: Bool
+    /// Warms the covers the layout shows first (v1).
+    var warmArtwork: ((HomeLayoutMode, [HomeSection]) -> Void)?
+
+    @Environment(\.homeActions) private var actions
+    @Environment(AppSettings.self) private var settings
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.motionPolicy) private var configuredMotionPolicy
+    @Environment(\.motionTokens) private var motionTokens
+    @State private var layout = HomeWindowLayoutState.shared
+    /// Stored as a plain `let` to a singleton — NEVER `@StateObject` or
+    /// `@ObservedObject`. The motion state's `scrollOffsetY` publishes on
+    /// every scroll frame, so observing it from this view's body would make
+    /// every scroll tick invalidate Hero / Playlists / Artists / Albums /
+    /// Insights and tank scroll smoothness. Only the AppKit ambient layer
+    /// reacts to scroll motion; SwiftUI bodies stay decoupled.
+    private let ambientMotion = HomeAmbientMotionState.shared
+
+    private var motionPolicy: MotionPolicy {
+        configuredMotionPolicy.resolving(accessibilityReduceMotion: reduceMotion)
+    }
+
+    var body: some View {
+        HomeThemeSnapshotReader { homeTheme in
+            PagePresentation(
+                revision: contentTransitionKey,
+                isPresented: (layout.allowsHomeInteraction || (layout.isHomeMode && layout.isEmbeddedFullscreenActive && !layout.isHomeSearchActive)) && !isPreparing
+            ) {
+                if isPreparing {
+                    startupLoadingView
+                } else if content.stats.totalTrackCount == 0 {
+                    emptyLibraryView(theme: homeTheme)
+                } else {
+                    scrollContent(theme: homeTheme)
+                }
+            } placeholder: {
+                if isPreparing { startupLoadingView }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    private var contentTransitionKey: String {
+        if isPreparing { return "loading" }
+        return content.stats.totalTrackCount == 0 ? "empty" : "content"
     }
 
     private var startupLoadingView: some View {
@@ -383,17 +431,7 @@ struct HomeView: View {
             ambientMotion.setScrollOffset(newValue)
         }
         .task(id: homeArtworkPreheatToken(mode: mode, sectionOrder: settings.homeSectionOrder)) {
-            HomeArtworkPreheater.shared.schedule(
-                heroTrack: homeVM.heroTrack,
-                albums: homeVM.albums,
-                artists: homeVM.artists,
-                playlists: homeVM.playlists,
-                preferenceRanking: homeVM.preferenceRanking,
-                libraryVM: libraryVM,
-                cacheServices: cacheServices,
-                mode: mode,
-                sectionOrder: settings.homeSectionOrder
-            )
+            warmArtwork?(mode, settings.homeSectionOrder)
         }
         .transaction { transaction in
             transaction.animation = nil
@@ -406,12 +444,12 @@ struct HomeView: View {
     ) -> String {
         [
             "mode:\(mode)",
-            "tracks:\(homeVM.totalTrackCount)",
-            "hero:\(homeVM.heroTrack?.id.uuidString ?? "none")",
-            "albums:\(homeVM.albums.prefix(10).map { $0.id.uuidString }.joined(separator: ","))",
-            "artists:\(homeVM.artists.prefix(10).map { $0.id.uuidString }.joined(separator: ","))",
-            "playlists:\(homeVM.playlists.prefix(10).map { $0.id.uuidString }.joined(separator: ","))",
-            "rank:\(homeVM.preferenceRanking.prefix(10).map { $0.id.uuidString }.joined(separator: ","))",
+            "tracks:\(content.stats.totalTrackCount)",
+            "hero:\(content.hero?.id.uuidString ?? "none")",
+            "albums:\(content.albums.prefix(10).map(\.id).joined(separator: ","))",
+            "artists:\(content.artists.prefix(10).map(\.id).joined(separator: ","))",
+            "playlists:\(content.playlists.prefix(10).map { $0.id.uuidString }.joined(separator: ","))",
+            "rank:\(content.ranking.prefix(10).map { $0.id.uuidString }.joined(separator: ","))",
             "order:\(sectionOrder.map(\.rawValue).joined(separator: ","))",
         ].joined(separator: "|")
     }
@@ -430,7 +468,7 @@ struct HomeView: View {
     ) -> some View {
         switch section {
         case .featured:
-            if !HomeDebugFlags.disableHero, let heroTrack = homeVM.heroTrack {
+            if !HomeDebugFlags.disableHero, let heroTrack = content.hero {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(section.title)
                         .font(.system(size: mode.sectionTitleFontSize, weight: .semibold))
@@ -438,12 +476,9 @@ struct HomeView: View {
 
                     HomeHeroView(
                         track: heroTrack,
-                        playbackCoordinator: playbackCoordinator,
                         containerWidth: contentWidth,
                         mode: mode,
-                        onSwitchTrack: {
-                            homeVM.switchHeroTrack(from: libraryVM)
-                        }
+                        onSwitchTrack: actions.switchHero
                     )
                 }
                 .padding(.leading, centerLeftPad)
@@ -451,9 +486,9 @@ struct HomeView: View {
             }
 
         case .artists:
-            if !HomeDebugFlags.disableArtists, !homeVM.artists.isEmpty {
+            if !HomeDebugFlags.disableArtists, !content.artists.isEmpty {
                 HomeArtistsSection(
-                    artists: homeVM.artists,
+                    artists: content.artists,
                     mode: mode,
                     centerLeftPad: centerLeftPad,
                     centerRightPad: centerRightPad,
@@ -463,9 +498,9 @@ struct HomeView: View {
             }
 
         case .albums:
-            if !HomeDebugFlags.disableAlbums, !homeVM.albums.isEmpty {
+            if !HomeDebugFlags.disableAlbums, !content.albums.isEmpty {
                 HomeAlbumsSection(
-                    albums: homeVM.albums,
+                    albums: content.albums,
                     mode: mode,
                     centerLeftPad: centerLeftPad,
                     centerRightPad: centerRightPad,
@@ -475,10 +510,9 @@ struct HomeView: View {
             }
 
         case .playlists:
-            if !HomeDebugFlags.disablePlaylists, !homeVM.playlists.isEmpty {
+            if !HomeDebugFlags.disablePlaylists, !content.playlists.isEmpty {
                 HomePlaylistsSection(
-                    playlists: homeVM.playlists,
-                    playbackCoordinator: playbackCoordinator,
+                    playlists: content.playlists,
                     mode: mode,
                     titleColor: titleColor,
                     subtitleColor: subtitleColor
@@ -490,8 +524,9 @@ struct HomeView: View {
         case .listeningFootprint:
             if !HomeDebugFlags.disableInsights {
                 HomeInsightsSection(
-                    homeVM: homeVM,
-                    playbackCoordinator: playbackCoordinator,
+                    stats: content.stats,
+                    ranking: content.ranking,
+                    dailyListening: content.dailyListening,
                     mode: mode,
                     containerWidth: contentWidth,
                     centerLeftPad: centerLeftPad,

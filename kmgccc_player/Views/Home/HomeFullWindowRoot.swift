@@ -4,8 +4,9 @@
 //
 //  SwiftUI root mounted in the AppKit window's full-window Home host (a
 //  sibling layer between the art background and the split view). It only
-//  renders the real `HomeView` when the active library selection is
-//  `.home` and content mode is `.library`; otherwise it returns an empty
+//  renders Home (`HomeView` for a v1 library, `StoreHomeView` for v2) when
+//  the active library selection is `.home` and content mode is
+//  `.library`; otherwise it returns an empty
 //  `Color.clear` that yields hit-testing entirely so clicks/scrolls fall
 //  through to whatever lies beneath the host (the art background layer).
 //
@@ -62,6 +63,15 @@ struct HomeFullWindowRoot: View {
                         .modelContainer(appSession.sharedModelContainer)
                         .tint(ThemeStore.shared.accentColor)
                         .accentColor(ThemeStore.shared.accentColor)
+                } else if let session = appSession.storeSession,
+                          let home = session.home,
+                          let browse = session.browse,
+                          let collections = session.collections {
+                    StoreHomeView(home: home, browse: browse, collections: collections)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                        .storeLibraryEnvironment(session)
+                        .tint(ThemeStore.shared.accentColor)
+                        .accentColor(ThemeStore.shared.accentColor)
                 }
             } else {
                 Color.clear
@@ -78,9 +88,10 @@ struct HomeFullWindowRoot: View {
     }
 
     private var shouldRenderHome: Bool {
-        guard layout.allowsHomeInteraction else { return false }
-        guard let libraryVM = appSession.libraryVM else { return false }
-        return appSession.uiState.contentMode == .library
-            && libraryVM.currentSelection == .home
+        guard layout.allowsHomeInteraction, appSession.uiState.contentMode == .library else { return false }
+        if let libraryVM = appSession.libraryVM {
+            return libraryVM.currentSelection == .home
+        }
+        return appSession.storeSession?.browse?.selection == .home
     }
 }

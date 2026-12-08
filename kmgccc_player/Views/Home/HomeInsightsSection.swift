@@ -12,8 +12,11 @@ import MotionKit
 import SwiftUI
 
 struct HomeInsightsSection: View {
-    let homeVM: HomeViewModel
-    let playbackCoordinator: PlaybackCoordinator
+    let stats: HomeListeningStats
+    /// Played tracks by preference, highest first.
+    let ranking: [HomeTrackItem]
+    /// Plays per local day.
+    let dailyListening: [Date: Int]
     var mode: HomeLayoutMode = .wide
     /// Actual content width for the page. Used so we can stack vertically when
     /// the side-by-side ranking + calendar would otherwise crowd each other.
@@ -36,7 +39,7 @@ struct HomeInsightsSection: View {
     var tertiaryColor: Color = Color(nsColor: .tertiaryLabelColor)
 
     @Environment(\.colorScheme) private var colorScheme
-    @Environment(UIStateViewModel.self) private var uiState
+    @Environment(\.homeActions) private var actions
 
     /// Width threshold below which the side-by-side ranking + calendar would
     /// crowd each other and we switch to the horizontal-summary narrow layout.
@@ -65,10 +68,9 @@ struct HomeInsightsSection: View {
     }
 
     private var calendarDailyMap: [Date: Int] {
-        // The Home view model owns an activation-time snapshot. Do not read
-        // PlaybackHistoryStore here: its revision changes on every play and
-        // would invalidate the entire Home hierarchy while the user scrolls.
-        homeVM.dailyListeningMap
+        // A snapshot taken when Home was built, not the live history: a
+        // play must not invalidate the whole Home while the user scrolls.
+        dailyListening
     }
 
     // MARK: - Wide layout
@@ -77,7 +79,7 @@ struct HomeInsightsSection: View {
     private var wideLayout: some View {
         VStack(alignment: .leading, spacing: 14) {
             sectionHeader
-            ListeningStatsRow(homeVM: homeVM, subtitleColor: subtitleColor, tertiaryColor: tertiaryColor)
+            ListeningStatsRow(stats: stats, subtitleColor: subtitleColor, tertiaryColor: tertiaryColor)
             sideBySideInsights
                 .padding(.top, 4)
         }
@@ -95,9 +97,8 @@ struct HomeInsightsSection: View {
         )
         HStack(alignment: .top, spacing: 16) {
             HomePreferenceRankingView(
-                items: homeVM.preferenceRanking,
+                items: ranking,
                 fixedHeight: rowHeight,
-                playbackCoordinator: playbackCoordinator,
                 accentColor: accentColor,
                 primaryColor: titleColor,
                 subtitleColor: subtitleColor,
@@ -110,7 +111,7 @@ struct HomeInsightsSection: View {
                 renderWidth: heatmapWidth,
                 fixedHeight: rowHeight,
                 accentColor: accentColor,
-                onSelectDay: { uiState.showPlaybackHistory(for: $0) }
+                onSelectDay: { actions.showHistory?($0) }
             )
             .frame(width: heatmapWidth)
             .frame(height: rowHeight)
@@ -132,8 +133,7 @@ struct HomeInsightsSection: View {
                 .padding(.trailing, centerRightPad)
 
             HomePreferenceRankingView(
-                items: homeVM.preferenceRanking,
-                playbackCoordinator: playbackCoordinator,
+                items: ranking,
                 accentColor: accentColor,
                 primaryColor: titleColor,
                 subtitleColor: subtitleColor,
@@ -152,7 +152,7 @@ struct HomeInsightsSection: View {
 
         HStack(alignment: .top, spacing: compactLayoutSpacing) {
             ListeningStatsGridCompact(
-                homeVM: homeVM,
+                stats: stats,
                 cardSize: metrics.statCardSize,
                 subtitleColor: subtitleColor,
                 tertiaryColor: tertiaryColor
@@ -199,7 +199,7 @@ struct HomeInsightsSection: View {
             renderWidth: width,
             fixedHeight: CompactSummaryRowMetrics.rowHeight,
             accentColor: accentColor,
-            onSelectDay: { uiState.showPlaybackHistory(for: $0) }
+            onSelectDay: { actions.showHistory?($0) }
         )
         .frame(width: width, height: CompactSummaryRowMetrics.rowHeight)
     }
@@ -259,17 +259,17 @@ private enum ListeningCalendarLayoutMetrics {
 // MARK: - Listening Stats Layouts
 
 private struct ListeningStatsRow: View {
-    let homeVM: HomeViewModel
+    let stats: HomeListeningStats
     var subtitleColor: Color = Color.secondary
     var tertiaryColor: Color = Color(nsColor: .tertiaryLabelColor)
 
     var body: some View {
-        let weeklyDuration = formattedDurationParts(homeVM.weeklyListeningSeconds)
+        let weeklyDuration = formattedDurationParts(stats.weeklyListeningSeconds)
 
         HStack(alignment: .top, spacing: 14) {
             HomeStatCard(
                 label: "总歌曲",
-                value: "\(homeVM.totalTrackCount)",
+                value: "\(stats.totalTrackCount)",
                 unit: "首",
                 subtitle: "音乐库",
                 subtitleColor: subtitleColor,
@@ -277,7 +277,7 @@ private struct ListeningStatsRow: View {
             )
             HomeStatCard(
                 label: "本周播放",
-                value: formattedNumber(homeVM.weeklyPlayCount),
+                value: formattedNumber(stats.weeklyPlayCount),
                 unit: "次",
                 subtitle: "本周",
                 subtitleColor: subtitleColor,
@@ -291,26 +291,26 @@ private struct ListeningStatsRow: View {
                 subtitleColor: subtitleColor,
                 tertiaryColor: tertiaryColor
             )
-            FavoriteArtistCard(homeVM: homeVM, subtitleColor: subtitleColor, tertiaryColor: tertiaryColor)
+            FavoriteArtistCard(stats: stats, subtitleColor: subtitleColor, tertiaryColor: tertiaryColor)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
 private struct ListeningStatsGridCompact: View {
-    let homeVM: HomeViewModel
+    let stats: HomeListeningStats
     let cardSize: CGSize
     var subtitleColor: Color = Color.secondary
     var tertiaryColor: Color = Color(nsColor: .tertiaryLabelColor)
 
     var body: some View {
-        let weeklyDuration = formattedDurationParts(homeVM.weeklyListeningSeconds)
+        let weeklyDuration = formattedDurationParts(stats.weeklyListeningSeconds)
 
         VStack(alignment: .leading, spacing: CompactSummaryRowMetrics.gridSpacing) {
             HStack(spacing: CompactSummaryRowMetrics.gridSpacing) {
                 HomeStatCard(
                     label: "总歌曲",
-                    value: "\(homeVM.totalTrackCount)",
+                    value: "\(stats.totalTrackCount)",
                     unit: "首",
                     subtitle: "音乐库",
                     fixedSize: cardSize,
@@ -320,7 +320,7 @@ private struct ListeningStatsGridCompact: View {
                 )
                 HomeStatCard(
                     label: "本周播放",
-                    value: formattedNumber(homeVM.weeklyPlayCount),
+                    value: formattedNumber(stats.weeklyPlayCount),
                     unit: "次",
                     subtitle: "本周",
                     fixedSize: cardSize,
@@ -342,7 +342,7 @@ private struct ListeningStatsGridCompact: View {
                     tertiaryColor: tertiaryColor
                 )
                 FavoriteArtistCard(
-                    homeVM: homeVM,
+                    stats: stats,
                     fixedSize: cardSize,
                     compact: true,
                     subtitleColor: subtitleColor,
@@ -359,7 +359,7 @@ private struct ListeningStatsGridCompact: View {
 }
 
 private struct FavoriteArtistCard: View {
-    let homeVM: HomeViewModel
+    let stats: HomeListeningStats
     var fixedSize: CGSize? = nil
     var compact: Bool = false
     var subtitleColor: Color = Color.secondary
@@ -375,13 +375,13 @@ private struct FavoriteArtistCard: View {
 
                 Spacer(minLength: 0)
 
-                if let name = homeVM.weeklyFavoriteArtistName {
+                if let name = stats.weeklyFavoriteArtistName {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(name)
                             .font(.system(size: compact ? 15 : 17, weight: .semibold))
                             .lineLimit(1)
                             .minimumScaleFactor(0.78)
-                        Text("\(homeVM.weeklyFavoriteArtistPlayCount) 次播放")
+                        Text("\(stats.weeklyFavoriteArtistPlayCount) 次播放")
                             .font(.system(size: compact ? 10 : 11))
                             .foregroundStyle(tertiaryColor)
                             .lineLimit(1)
@@ -487,17 +487,13 @@ private struct HomeInsightsCardContainer<Content: View>: View {
 // MARK: - Preference Ranking
 
 private struct HomePreferenceRankingView: View {
-    let items: [HomeViewModel.PreferenceRankItem]
+    let items: [HomeTrackItem]
     var fixedHeight: CGFloat? = nil
-    let playbackCoordinator: PlaybackCoordinator
     let accentColor: Color
     var primaryColor: Color = Color.primary
     var subtitleColor: Color = Color.secondary
     var tertiaryColor: Color = Color(nsColor: .tertiaryLabelColor)
-    @Environment(LibraryViewModel.self) private var libraryVM
     @Environment(\.colorScheme) private var colorScheme
-    @State private var trackToEdit: Track?
-    @State private var trackDeletionRequest: TrackDeletionConfirmationRequest?
 
     var body: some View {
         let isHeightConstrained = fixedHeight != nil
@@ -510,7 +506,7 @@ private struct HomePreferenceRankingView: View {
         let artworkTitleSpacing: CGFloat = isHeightConstrained ? 8 : 10
         let scoreRange = HomePreferenceScoreRange(items: visibleItems)
         let cardHeight = fixedHeight ?? 360
-        let queueTracks = visibleItems.map(\.track)
+        let queue = HomeTrackQueue.ranking(visibleItems.map(\.id))
 
         HomeInsightsCardContainer(fixedHeight: cardHeight) {
             VStack(spacing: 0) {
@@ -549,15 +545,10 @@ private struct HomePreferenceRankingView: View {
                                     item: item,
                                     dense: isHeightConstrained,
                                     scoreRange: scoreRange,
-                                    queueTracks: queueTracks,
-                                    playbackCoordinator: playbackCoordinator,
+                                    queue: queue,
                                     accentColor: accentColor,
                                     primaryColor: primaryColor,
-                                    subtitleColor: subtitleColor,
-                                    onEditTrack: { trackToEdit = $0 },
-                                    onDeleteTrack: { track in
-                                        trackDeletionRequest = TrackDeletionConfirmationRequest(tracks: [track])
-                                    }
+                                    subtitleColor: subtitleColor
                                 )
                                 if index < visibleItems.count - 1 {
                                     Divider()
@@ -573,26 +564,17 @@ private struct HomePreferenceRankingView: View {
             }
             .padding(.vertical, isHeightConstrained ? 1 : 4)
         }
-        .sheet(item: $trackToEdit) { track in
-            TrackEditSheet(track: track)
-        }
-        .trackDeletionConfirmation(item: $trackDeletionRequest) { tracks in
-            Task {
-                await libraryVM.deleteTracks(tracks)
-            }
-        }
     }
 
 }
 
 private struct HomeRankRow: View {
-    @Environment(LibraryViewModel.self) private var libraryVM
+    @Environment(\.homeActions) private var actions
     let rank: Int
-    let item: HomeViewModel.PreferenceRankItem
+    let item: HomeTrackItem
     var dense: Bool = false
     let scoreRange: HomePreferenceScoreRange
-    let queueTracks: [Track]
-    let playbackCoordinator: PlaybackCoordinator
+    let queue: HomeTrackQueue
     /// Plain `let` instead of `@EnvironmentObject themeStore`. With up to
     /// 30 rows lazy-realized at once, one subscription each meant 30
     /// invalidations on every ThemeStore publish (track change, scheme
@@ -600,13 +582,11 @@ private struct HomeRankRow: View {
     let accentColor: Color
     var primaryColor: Color = Color.primary
     var subtitleColor: Color = Color.secondary
-    let onEditTrack: (Track) -> Void
-    let onDeleteTrack: (Track) -> Void
     @State private var isHovering = false
     @Environment(\.colorScheme) private var colorScheme
 
     private var scoreBarRatio: Double {
-        scoreRange.barRatio(for: item.score)
+        scoreRange.barRatio(for: item.preferenceScore)
     }
 
     var body: some View {
@@ -675,39 +655,24 @@ private struct HomeRankRow: View {
         .onTapGesture {
             play()
         }
-        .libraryTrackDrag(title: item.title) {
-            LibraryTrackDragPayload(sessionID: libraryVM.trackDragSessionID, trackIDs: [item.track.id])
-        }
+        .homeTrackDrag(id: item.id, title: item.title, actions: actions)
         .contextMenuWithVisibleIcons {
-            TrackActionMenuContent(
-                track: item.track,
-                selectedPlaylistID: nil,
-                onPlay: play,
-                onPlayNext: playbackCoordinator.canInsertTracksAfterCurrent
-                    ? { playbackCoordinator.insertTracksAfterCurrent([item.track]) }
-                    : nil,
-                onEditTrack: onEditTrack,
-                onDeleteFromLibraryRequest: onDeleteTrack
-            )
+            HomeTrackMenu(id: item.id, play: play)
         }
     }
 
     private func play() {
-        playbackCoordinator.playTrack(
-            item.track,
-            inQueueFrom: queueTracks,
-            libraryQueueSource: .librarySelection("home")
-        )
+        actions.playTrack(item.id, queue)
     }
 }
 
 private struct HomeRankArtworkView: View {
-    let item: HomeViewModel.PreferenceRankItem
+    let item: HomeTrackItem
     let side: CGFloat
     @State private var image: NSImage?
-    @Environment(LibraryCacheServices.self) private var cacheServices
+    @Environment(\.homeActions) private var actions
 
-    init(item: HomeViewModel.PreferenceRankItem, side: CGFloat) {
+    init(item: HomeTrackItem, side: CGFloat) {
         self.item = item
         self.side = side
         _image = State(
@@ -745,52 +710,9 @@ private struct HomeRankArtworkView: View {
 
     private func loadImage() async {
         let pixelSide = Self.pixelSide(for: side)
-        let targetSize = CGSize(width: pixelSide, height: pixelSide)
-        let rankKey = HomeArtworkMemoryStore.rankKey(trackID: item.id, pixelSide: pixelSide)
-
-        if let artworkURL = item.track.existingArtworkURL() {
-            let key = ArtworkLoader.fileCacheKey(
-                fileURL: artworkURL,
-                targetPixelSize: targetSize
-            )
-            let loaded = await ArtworkLoader.loadImage(
-                fileURL: artworkURL,
-                cacheKey: key,
-                targetPixelSize: targetSize,
-                derivativeStore: cacheServices.artworkDerivativeStore
-            )
-            if let loaded {
-                HomeArtworkMemoryStore.shared.store(loaded, for: rankKey)
-                image = loaded
-            }
-            return
-        }
-
-        var data = item.track.artworkData
-        if data == nil || data!.isEmpty {
-            data = await item.track.loadArtworkDataOffMainIfNeeded()
-        }
-        guard let data, !data.isEmpty else {
-            image = nil
-            return
-        }
-
-        let checksum = ArtworkLoader.checksum(for: data)
-        let key = ArtworkLoader.cacheKey(
-            trackID: item.id,
-            checksum: checksum,
-            targetPixelSize: targetSize
-        )
-        let loaded = await ArtworkLoader.loadImage(
-            artworkData: data,
-            cacheKey: key,
-            targetPixelSize: targetSize,
-            derivativeStore: cacheServices.artworkDerivativeStore
-        )
-        if let loaded {
-            HomeArtworkMemoryStore.shared.store(loaded, for: rankKey)
-            image = loaded
-        }
+        guard let loaded = await actions.artwork(.track(item.id), pixelSide) else { return }
+        HomeArtworkMemoryStore.shared.store(loaded, for: HomeArtworkMemoryStore.rankKey(trackID: item.id, pixelSide: pixelSide))
+        image = loaded
     }
 
     private static func pixelSide(for logicalSide: CGFloat) -> Int {
@@ -802,8 +724,8 @@ private struct HomePreferenceScoreRange {
     private let lowerBound: Double
     private let upperBound: Double
 
-    init(items: [HomeViewModel.PreferenceRankItem]) {
-        let scores = items.map(\.score)
+    init(items: [HomeTrackItem]) {
+        let scores = items.map(\.preferenceScore)
         lowerBound = scores.min() ?? 0
         upperBound = scores.max() ?? 0
     }

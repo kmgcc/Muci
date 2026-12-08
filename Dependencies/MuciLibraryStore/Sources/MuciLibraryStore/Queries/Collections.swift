@@ -372,7 +372,7 @@ extension LibraryStore {
     }
 
     /// Effective values of an album's or artist's own fields.
-    private static func entryFields(_ db: Database, type: String, id: String, fields: Set<String>) throws -> [String: DatabaseValue] {
+    static func entryFields(_ db: Database, type: String, id: String, fields: Set<String>) throws -> [String: DatabaseValue] {
         let candidates = try EffectiveMetadata.candidates(db, type: type, ids: [id], fields: fields)[id] ?? [:]
         return candidates.compactMapValues { EffectiveMetadata.choose($0) }
     }
@@ -391,7 +391,7 @@ extension LibraryStore {
             """, arguments: [ownerType, ownerID]).flatMap { try artworkFile(db, hash: $0) }
     }
 
-    private func artworkFile(_ db: Database, hash: String) throws -> ArtworkFile? {
+    func artworkFile(_ db: Database, hash: String) throws -> ArtworkFile? {
         try Row.fetchOne(db, sql: "SELECT hash, ext, byte_size FROM resource WHERE hash = ? AND storage = 'file'", arguments: [hash])
             .map { ArtworkFile(hash: $0["hash"], url: artwork.url(hash: $0["hash"], ext: $0["ext"]), byteSize: $0["byte_size"]) }
     }

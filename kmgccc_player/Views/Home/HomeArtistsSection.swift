@@ -14,18 +14,14 @@ import MotionKit
 import SwiftUI
 
 struct HomeArtistsSection: View {
-    let artists: [ArtistEntry]
+    let artists: [HomeArtistItem]
     var mode: HomeLayoutMode = .wide
     let centerLeftPad: CGFloat
     let centerRightPad: CGFloat
     var titleColor: Color = Color.primary
     var subtitleColor: Color = Color.secondary
 
-    @Environment(LibraryViewModel.self) private var libraryVM
-    @Environment(UIStateViewModel.self) private var uiState
-    @Environment(PlaybackCoordinator.self) private var playbackCoordinator
-    @State private var deletionRequest: HomeArtistDeletionRequest?
-    @State private var editingArtist: ArtistEntry?
+    @Environment(\.homeActions) private var actions
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -33,39 +29,6 @@ struct HomeArtistsSection: View {
                 .padding(.leading, centerLeftPad)
                 .padding(.trailing, centerRightPad)
             carousel
-        }
-        .alert(
-            NSLocalizedString("sidebar.delete_artist_confirm_title", comment: ""),
-            isPresented: Binding(
-                get: { deletionRequest != nil },
-                set: { if !$0 { deletionRequest = nil } }
-            ),
-            presenting: deletionRequest
-        ) { request in
-            Button(
-                NSLocalizedString("sidebar.delete_artist", comment: ""),
-                role: .destructive
-            ) {
-                let entry = request.entry
-                deletionRequest = nil
-                Task { await libraryVM.deleteArtist(entry) }
-            }
-            Button(
-                NSLocalizedString("edit.track.cancel", comment: ""),
-                role: .cancel
-            ) { deletionRequest = nil }
-        } message: { request in
-            Text(
-                String(
-                    format: NSLocalizedString("sidebar.delete_artist_confirm_message", comment: ""),
-                    request.entry.displayName,
-                    request.trackCount
-                )
-            )
-        }
-        .sheet(item: $editingArtist) { entry in
-            ArtistInfoEditSheet(entry: entry) {}
-                .presentationSizing(.page)
         }
     }
 
@@ -87,10 +50,10 @@ struct HomeArtistsSection: View {
                     artist: artist,
                     mode: mode,
                     titleColor: titleColor,
-                    onOpen: { open(artist) },
-                    onPlay: { play(artist) },
-                    onEdit: { editingArtist = artist },
-                    onDelete: { requestDelete(artist) }
+                    onOpen: { actions.open(.artist(artist.id)) },
+                    onPlay: { actions.playArtist(artist.id) },
+                    onEdit: actions.editArtist.map { edit in { edit(artist.id) } },
+                    onDelete: actions.deleteArtist.map { delete in { delete(artist.id) } }
                 )
             }
         }
@@ -126,10 +89,7 @@ struct HomeArtistsSection: View {
 
     private var viewAllButton: some View {
         Button {
-            uiState.pushSelectionInHomeContext(
-                .allArtists,
-                libraryVM: libraryVM
-            )
+            actions.open(.allArtists)
         } label: {
             HStack(spacing: 2) {
                 Text("查看全部")
@@ -141,62 +101,31 @@ struct HomeArtistsSection: View {
         }
         .buttonStyle(.plain)
     }
-
-    private func open(_ artist: ArtistEntry) {
-        uiState.navigateFromHome(
-            to: .artist(artist.canonicalName),
-            libraryVM: libraryVM
-        )
-    }
-
-    private func play(_ artist: ArtistEntry) {
-        let tracks = libraryVM.allTracks.filter {
-            LibraryNormalization.containsArtist(artist.canonicalName, in: $0)
-        }
-        playbackCoordinator.playRandomTracks(
-            tracks,
-            libraryQueueSource: .librarySelection("home-artist-\(artist.canonicalName)")
-        )
-    }
-
-    private func requestDelete(_ artist: ArtistEntry) {
-        deletionRequest = HomeArtistDeletionRequest(
-            entry: artist,
-            trackCount: artist.trackCount
-        )
-    }
-}
-
-private struct HomeArtistDeletionRequest: Identifiable {
-    let entry: ArtistEntry
-    let trackCount: Int
-    var id: UUID { entry.id }
 }
 
 // MARK: - Artist circle
 
 private struct HomeArtistCircle: View {
-    let artist: ArtistEntry
+    let artist: HomeArtistItem
     let mode: HomeLayoutMode
     var titleColor: Color = Color.primary
     let onOpen: () -> Void
     let onPlay: () -> Void
-    let onEdit: () -> Void
-    let onDelete: () -> Void
+    let onEdit: (() -> Void)?
+    let onDelete: (() -> Void)?
 
-    @Environment(LibraryViewModel.self) private var libraryVM
-    @Environment(LibraryCacheServices.self) private var cacheServices
+    @Environment(\.homeActions) private var actions
     @State private var image: NSImage?
     @Environment(\.colorScheme) private var colorScheme
 
     init(
-        artist: ArtistEntry,
+        artist: HomeArtistItem,
         mode: HomeLayoutMode,
         titleColor: Color = Color.primary,
         onOpen: @escaping () -> Void,
         onPlay: @escaping () -> Void,
-        onEdit: @escaping () -> Void,
-        onDelete: @escaping () -> Void
+        onEdit: (() -> Void)?,
+        onDelete: (() -> Void)?
     ) {
         self.artist = artist
         self.mode = mode
@@ -208,7 +137,7 @@ private struct HomeArtistCircle: View {
         _image = State(
             initialValue: HomeArtworkMemoryStore.shared.cachedImage(
                 for: HomeArtworkMemoryStore.artistKey(
-                    for: artist,
+                    identity: artist.artworkIdentity,
                     pixelSide: mode.homeArtistRailPixelSide
                 )
             )
@@ -254,7 +183,7 @@ private struct HomeArtistCircle: View {
             .clipShape(Circle())
 
             VStack(spacing: 3) {
-                Text(artist.displayName)
+                Text(artist.name)
                     .font(.system(size: titleFontSize, weight: .semibold))
                     .lineLimit(1)
                     .foregroundStyle(titleColor)
@@ -283,15 +212,19 @@ private struct HomeArtistCircle: View {
             Button(action: onOpen) {
                 Label("打开艺人", systemImage: "person.crop.circle")
             }
-            Button(action: onEdit) {
-                Label("编辑艺人", systemImage: "info.circle")
+            if let onEdit {
+                Button(action: onEdit) {
+                    Label("编辑艺人", systemImage: "info.circle")
+                }
             }
 
-            Divider()
+            if let onDelete {
+                Divider()
 
-            Button(role: .destructive, action: onDelete) {
-                Label("删除艺人", systemImage: "trash")
-                    .labelStyle(.titleOnly)
+                Button(role: .destructive, action: onDelete) {
+                    Label("删除艺人", systemImage: "trash")
+                        .labelStyle(.titleOnly)
+                }
             }
         }
         .task(id: artworkKey) {
@@ -306,71 +239,15 @@ private struct HomeArtistCircle: View {
     }
 
     private var artworkKey: String {
-        HomeArtworkMemoryStore.artistKey(for: artist, pixelSide: mode.homeArtistRailPixelSide)
+        HomeArtworkMemoryStore.artistKey(identity: artist.artworkIdentity, pixelSide: mode.homeArtistRailPixelSide)
     }
 
+    /// The artist's cover, or one generated from their tracks' covers.
     private func loadImage() async {
-        let pixelSide = mode.homeArtistRailPixelSide
-        let targetSize = CGSize(width: pixelSide, height: pixelSide)
-
-        if let data = artist.artworkData, !data.isEmpty {
-            let checksum = ArtworkLoader.checksum(for: data)
-            let key = ArtworkLoader.cacheKey(
-                trackID: artist.id,
-                checksum: checksum,
-                targetPixelSize: targetSize
-            )
-            let loaded = await ArtworkLoader.loadImage(
-                artworkData: data,
-                cacheKey: key,
-                targetPixelSize: targetSize,
-                derivativeStore: cacheServices.artworkDerivativeStore
-            )
-            if let loaded {
-                HomeArtworkMemoryStore.shared.store(
-                    loaded,
-                    for: HomeArtworkMemoryStore.artistKey(for: artist, pixelSide: pixelSide)
-                )
-            }
-            image = loaded
-            return
-        }
-
-        if let artworkFileURL = artist.artworkFileURL,
-           let loaded = await ArtworkLoader.loadImage(
-               fileURL: artworkFileURL,
-               cacheKey: ArtworkLoader.fileCacheKey(
-                   fileURL: artworkFileURL,
-                   targetPixelSize: targetSize
-               ),
-               targetPixelSize: targetSize,
-               derivativeStore: cacheServices.artworkDerivativeStore
-           )
-        {
-            HomeArtworkMemoryStore.shared.store(
-                loaded,
-                for: HomeArtworkMemoryStore.artistKey(for: artist, pixelSide: pixelSide)
-            )
-            image = loaded
-            return
-        }
-
-        let canonicalName = artist.canonicalName
-        let tracks = libraryVM.allTracks
-            .filter { LibraryNormalization.containsArtist(canonicalName, in: $0) }
-            .prefix(8)
-        let trackSources = tracks.map { $0.artistArtworkSource() }
-        let generated = await ArtistArtworkGenerator.shared.generateArtwork(
-            artistName: artist.displayName,
-            trackSources: trackSources,
-            pixelSide: pixelSide
-        )
-        if let generated {
-            HomeArtworkMemoryStore.shared.store(
-                generated,
-                for: HomeArtworkMemoryStore.artistKey(for: artist, pixelSide: pixelSide)
-            )
-        }
-        image = generated
+        let key = artworkKey
+        guard let loaded = await actions.artwork(.artist(artist.id), mode.homeArtistRailPixelSide) else { return }
+        HomeArtworkMemoryStore.shared.store(loaded, for: key)
+        guard key == artworkKey else { return }
+        image = loaded
     }
 }

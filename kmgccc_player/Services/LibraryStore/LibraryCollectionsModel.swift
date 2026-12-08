@@ -17,7 +17,7 @@ import Observation
 final class LibraryCollectionsModel {
     enum List: Hashable { case playlists, artists, albums }
     /// Who shows a list; it stops when none does.
-    enum Viewer: Hashable { case sidebar, page }
+    enum Viewer: Hashable { case sidebar, page, home }
 
     let playlists = LiveQueryModel<[PlaylistRow]>()
     let artists = LiveQueryModel<[ArtistRow]>()

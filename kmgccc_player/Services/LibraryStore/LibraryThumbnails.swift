@@ -22,6 +22,8 @@ final class LibraryThumbnails {
     }
 
     @ObservationIgnored private let service: ThumbnailService
+    /// The stored size; larger covers come from the original file.
+    @ObservationIgnored let storedPixelSize: Int
     /// One at a time: two requests never make the same thumbnail twice.
     @ObservationIgnored private let queue = DispatchQueue(label: "muci.library.thumbnails", qos: .userInitiated)
     @ObservationIgnored private var waiting: [Request: [CheckedContinuation<NSImage?, Never>]] = [:]
@@ -29,6 +31,7 @@ final class LibraryThumbnails {
 
     init(store: LibraryStore) {
         service = ThumbnailService(store: store)
+        storedPixelSize = service.maxPixel
     }
 
     /// One cover. Rows ask one by one as they appear; requests made in the

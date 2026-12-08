@@ -27,34 +27,20 @@ final class HomeArtworkMemoryStore {
 
     func clearMemory() {
         cache.removeAll()
-        lastHeroCoverKeyByTrackID.removeAll()
     }
 
-    /// The hero cover key needs a file-system probe. View initializers run on
-    /// every parent update, so they look up the last key computed for the
-    /// track instead; `HomeHeroView`'s load task still revalidates the file.
-    private var lastHeroCoverKeyByTrackID: [UUID: String] = [:]
-
-    func lastKnownHeroCover(for trackID: UUID) -> NSImage? {
-        guard let key = lastHeroCoverKeyByTrackID[trackID] else { return nil }
-        return cache.value(forKey: key)
+    /// Keys name the cover by the item's artwork identity, so a changed
+    /// cover is a new key and nothing needs invalidating.
+    static func heroCoverKey(identity: String) -> String {
+        "hero-cover|\(identity)|480"
     }
 
-    static func heroCoverKey(for track: Track) -> String {
-        let key = trackKey(prefix: "hero-cover", track: track, pixelSide: 480)
-        if shared.lastHeroCoverKeyByTrackID.count > 64 {
-            shared.lastHeroCoverKeyByTrackID.removeAll(keepingCapacity: true)
-        }
-        shared.lastHeroCoverKeyByTrackID[track.id] = key
-        return key
+    static func albumKey(identity: String, pixelSide: Int) -> String {
+        "album|\(identity)|\(pixelSide)"
     }
 
-    static func albumKey(for album: AlbumEntry, pixelSide: Int) -> String {
-        "album|\(album.id.uuidString)|\(album.updatedAt.timeIntervalSince1970)|\(album.artworkFileName ?? "fallback")|\(pixelSide)"
-    }
-
-    static func artistKey(for artist: ArtistEntry, pixelSide: Int) -> String {
-        "artist|\(artist.id.uuidString)|\(artist.updatedAt.timeIntervalSince1970)|\(artist.artworkFileName ?? "generated")|\(pixelSide)"
+    static func artistKey(identity: String, pixelSide: Int) -> String {
+        "artist|\(identity)|\(pixelSide)"
     }
 
     static func rankKey(trackID: UUID, pixelSide: Int) -> String {
@@ -71,22 +57,6 @@ final class HomeArtworkMemoryStore {
 
     static func playlistHeaderKey(identity: String) -> String {
         "playlist-header|\(identity)"
-    }
-
-    private static func trackKey(prefix: String, track: Track, pixelSide: Int) -> String {
-        let artworkIdentity: String
-        // The file snapshot already carries size and mtime; a second
-        // resource-values query doubled the file-system work for every key.
-        if let snapshot = track.existingArtworkFileSnapshot() {
-            artworkIdentity = [
-                snapshot.url.standardizedFileURL.path,
-                String(snapshot.fileSize),
-                String(snapshot.modificationTimeNanoseconds)
-            ].joined(separator: "|")
-        } else {
-            artworkIdentity = "\(track.artworkFileName ?? "embedded")|\(ArtworkDataFingerprint.sampledString(for: track.artworkData))"
-        }
-        return "\(prefix)|\(track.id.uuidString)|\(artworkIdentity)|\(pixelSide)"
     }
 
     private static func estimatedCost(for image: NSImage) -> Int {
@@ -188,7 +158,7 @@ final class HomeArtworkPreheater {
             let artworkURL = track.existingArtworkURL()
             return HomeTrackArtworkPreheatCandidate(
                 id: track.id,
-                displayKey: HomeArtworkMemoryStore.heroCoverKey(for: track),
+                displayKey: HomeArtworkMemoryStore.heroCoverKey(identity: HomeV1Artwork.trackIdentity(track)),
                 artworkData: artworkURL == nil ? track.artworkData : nil,
                 artworkURL: artworkURL,
                 pixelSide: 480
@@ -198,7 +168,7 @@ final class HomeArtworkPreheater {
         let albumCandidates = albums.prefix(albumLimit).map { album in
             HomeAlbumArtworkPreheatCandidate(
                 id: album.id,
-                displayKey: HomeArtworkMemoryStore.albumKey(for: album, pixelSide: albumPixelSide),
+                displayKey: HomeArtworkMemoryStore.albumKey(identity: HomeV1Artwork.albumIdentity(album), pixelSide: albumPixelSide),
                 artworkData: album.artworkData,
                 artworkFileURL: album.artworkFileURL,
                 fallbackTrack: libraryVM.firstTrack(forAlbumGroupKey: album.canonicalKey).map {
@@ -222,7 +192,7 @@ final class HomeArtworkPreheater {
             return HomeArtistArtworkPreheatCandidate(
                 id: artist.id,
                 displayName: artist.displayName,
-                displayKey: HomeArtworkMemoryStore.artistKey(for: artist, pixelSide: artistPixelSide),
+                displayKey: HomeArtworkMemoryStore.artistKey(identity: HomeV1Artwork.artistIdentity(artist), pixelSide: artistPixelSide),
                 artworkData: artist.artworkData,
                 artworkFileURL: artist.artworkFileURL,
                 trackSources: sources,

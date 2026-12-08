@@ -69,6 +69,7 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
     private(set) var browse: LibraryBrowseModel?
     private(set) var collections: LibraryCollectionsModel?
     private(set) var thumbnails: LibraryThumbnails?
+    private(set) var home: StoreHomeModel?
     private var isClosed = false
     private var tasks: [Task<Void, Never>] = []
     /// Stops for the live queries started in this session (§11.4 step 1).
@@ -126,6 +127,7 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
         self.browse = browse
         collections = LibraryCollectionsModel(session: self)
         thumbnails = LibraryThumbnails(store: opened.store)
+        home = StoreHomeModel(session: self)
         await browse.loadOrders()
         if !sourceAccess.unavailable.isEmpty {
             Log.warning("[StoreSession] \(sourceAccess.unavailable.count) source root(s) unavailable", category: .library)
@@ -178,6 +180,7 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
             self.playback = nil
             await playback.close()
         }
+        home = nil
         browse = nil
         collections = nil
         if let thumbnails {
