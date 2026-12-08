@@ -16,7 +16,8 @@
     "theme@1",
     "clock.playback@1",
     "host@1",
-    "host.pointer@1"
+    "host.pointer@1",
+    "playbackControls.autoHide@1"
   ],
   "scene": {
     "root": {
@@ -110,7 +111,7 @@
         },
         {
           "type": "layer",
-          "visible": "=!host.pointerIdle",
+          "visible": "=viewport.isFullscreen ? !host.playbackControlsIdle : !host.pointerIdle",
           "transition": "fade+fromBottom",
           "frame": {
             "x": "50%",

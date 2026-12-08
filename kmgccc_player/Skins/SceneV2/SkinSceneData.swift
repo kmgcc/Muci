@@ -52,16 +52,20 @@ final class SkinSceneData {
     @ObservationIgnored private var flow = SkinPlaybackFlow()
     @ObservationIgnored private var flowTimer: Timer?
     @ObservationIgnored private(set) var viewportSize = CGSize(width: 1, height: 1)
-    @ObservationIgnored private var hostFacts: [String: SkinValue] = ["host.pointerIdle": .boolean(false)]
+    @ObservationIgnored private var hostFacts: [String: SkinValue] = [
+        "host.pointerIdle": .boolean(false), "host.playbackControlsIdle": .boolean(false),
+    ]
     @ObservationIgnored private var viewportFacts: [String: SkinValue] = [:]
     @ObservationIgnored private var idleTimer: Timer?
+    @ObservationIgnored private var playbackControlsIdleDelay: Double?
+    @ObservationIgnored private var playbackControlsIdleTimer: Timer?
 
     init() { pointerMoved() }
 
     /// `host.pointerIdle` changes only when the pointer stops or starts again, so a layer that
     /// hides with it stays off the display timeline; on the timeline it would rebuild its whole
     /// subtree every frame.
-    func pointerMoved() {
+    func pointerMoved(restartsPlaybackControlsIdle: Bool = false) {
         pointerMovedAt = Date.timeIntervalSinceReferenceDate
         updateHostFacts(["host.pointerIdle": .boolean(false)])
         idleTimer?.invalidate()
@@ -70,6 +74,25 @@ final class SkinSceneData {
         }
         RunLoop.main.add(timer, forMode: .common)
         idleTimer = timer
+        if restartsPlaybackControlsIdle { schedulePlaybackControlsIdle() }
+    }
+
+    func setPlaybackControlsIdleDelay(_ delay: Double?) {
+        guard delay != playbackControlsIdleDelay else { return }
+        playbackControlsIdleDelay = delay
+        schedulePlaybackControlsIdle()
+    }
+
+    private func schedulePlaybackControlsIdle() {
+        playbackControlsIdleTimer?.invalidate()
+        playbackControlsIdleTimer = nil
+        updateHostFacts(["host.playbackControlsIdle": .boolean(false)])
+        guard let delay = playbackControlsIdleDelay, delay > 0 else { return }
+        let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
+            MainActor.assumeIsolated { self?.updateHostFacts(["host.playbackControlsIdle": .boolean(true)]) }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        playbackControlsIdleTimer = timer
     }
 
     // MARK: Writes from the feeds

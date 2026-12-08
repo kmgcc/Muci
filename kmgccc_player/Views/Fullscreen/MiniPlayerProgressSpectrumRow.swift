@@ -196,6 +196,13 @@ struct MiniPlayerProgressSpectrumRow: View {
                 onInteraction()
             }
         }
+        .onDisappear {
+            isRowHovered = false
+            if isProgressDragging {
+                isProgressDragging = false
+                onDragStateChanged(false)
+            }
+        }
     }
     
     // MARK: - Progress Bar Section

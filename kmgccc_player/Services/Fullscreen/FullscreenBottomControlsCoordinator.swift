@@ -64,6 +64,30 @@ final class FullscreenBottomControlsCoordinator {
         return isPointerInside
     }
 
+    @discardableResult
+    func clearHoverGate() -> Bool {
+        let wasHovered =
+            isHovered
+            || isHotZoneHovered
+            || isAppearancePanelHovered
+            || isLeadingHovered
+            || isCenterHovered
+            || isTrailingHovered
+        isHotZoneHovered = false
+        isAppearancePanelHovered = false
+        isLeadingHovered = false
+        isCenterHovered = false
+        isTrailingHovered = false
+        isHovered = false
+        return wasHovered
+    }
+
+    func resetTransientInteractionState() {
+        _ = clearHoverGate()
+        isProgressDragging = false
+        isVolumeAdjusting = false
+    }
+
     func scheduleAutoHide(
         after delay: TimeInterval,
         shouldBlock: @escaping () -> Bool,

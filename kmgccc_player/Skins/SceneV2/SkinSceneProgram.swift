@@ -62,6 +62,13 @@ indirect enum SkinCompiledProperty {
         case .object(let values): values.values.flatMap(\.sources)
         }
     }
+    func reads(_ capability: String) -> Bool {
+        switch self {
+        case .expression(let value): value.capabilities.contains(capability)
+        case .array(let values): values.contains { $0.reads(capability) }
+        case .object(let values): values.values.contains { $0.reads(capability) }
+        }
+    }
     var tier: SkinDataTier {
         switch self {
         case .expression(let value): value.tier
@@ -132,6 +139,8 @@ final class SkinCompiledSceneNode: Identifiable {
     let tier: SkinDataTier
     let ownDomains: Set<SkinDataDomain>
     let domains: Set<SkinDataDomain>
+    let readsPlaybackControlsAutoHide: Bool
+    let hasUnmanagedMiniPlayer: Bool
     /// Hover state is tracked only for nodes that read `self` or handle hover events.
     let tracksPointer: Bool
     /// True when `visible` alone decides whether the node draws: no transition keeps it mounted and
@@ -194,6 +203,17 @@ final class SkinCompiledSceneNode: Identifiable {
         for child in children { all.formUnion(child.domains) }
         if let mask { all.formUnion(mask.domains) }
         domains = all
+        let autoHide = "playbackControls.autoHide@1"
+        readsPlaybackControlsAutoHide = children.contains(where: \.readsPlaybackControlsAutoHide)
+            || mask?.readsPlaybackControlsAutoHide == true
+            || properties.values.contains { $0.reads(autoHide) }
+            || variants.contains { variant in
+                variant.condition.capabilities.contains(autoHide)
+                    || variant.properties.values.contains { $0.reads(autoHide) }
+            }
+            || watches.contains { $0.value.reads(autoHide) }
+        hasUnmanagedMiniPlayer = component == "control.miniPlayer"
+            || (component != "behavior.autoHide" && children.contains(where: \.hasUnmanagedMiniPlayer))
         let sources = properties.values.flatMap(\.sources) + variants.flatMap { [$0.condition.source] + $0.properties.values.flatMap(\.sources) }
         tracksPointer = actions["hoverStart"] != nil || actions["hoverEnd"] != nil || sources.contains { $0.contains("self.") }
         let setsAnyProperty = properties["effects"] != nil || properties["keyframes"] != nil

@@ -529,11 +529,16 @@ final class SkinSystemTests: XCTestCase {
         XCTAssertEqual(configuration.highlightMode, .smooth)
         XCTAssertEqual(configuration.palette.mainInactive.alpha, 0.4, accuracy: 0.001)
         XCTAssertEqual(configuration.palette.mainInactive.red, 1, accuracy: 0.001)
+        XCTAssertLessThan(configuration.palette.backgroundKaraokeOpacity, 0.65)
+        XCTAssertEqual(configuration.palette.backgroundKaraoke.red, 1, accuracy: 0.001)
 
         NativeLyricsConfigurationMapper.apply(["activeColor": "#FFFFFF", "hierarchy": "brightness", "inactiveLevel": 0.4],
                                               to: &configuration, role: .fullscreen)
         XCTAssertEqual(configuration.palette.mainInactive.alpha, 1, accuracy: 0.001)
         XCTAssertEqual(configuration.palette.mainInactive.red, 0.4, accuracy: 0.001)
+        XCTAssertEqual(configuration.palette.backgroundKaraokeOpacity, 1, accuracy: 0.001)
+        XCTAssertLessThan(configuration.palette.backgroundKaraoke.red, 0.85)
+        XCTAssertGreaterThan(configuration.palette.backgroundKaraoke.red, configuration.palette.mainInactive.red)
     }
 
     @MainActor
@@ -641,6 +646,37 @@ final class SkinSystemTests: XCTestCase {
         let lastChildIsFrameTier = program.root.children.last?.tier == .frame
         XCTAssertTrue(rootTierIsBeforeFrame)
         XCTAssertTrue(lastChildIsFrameTier)
+    }
+
+    @MainActor
+    func testFullscreenPlaybackControlsDetectNativeAndAuthoredAutoHide() throws {
+        func compile(_ json: String, lets: [String: String] = [:]) throws -> SkinCompiledSceneNode {
+            let document = try JSONDecoder().decode(SkinSceneV2Document.self, from: Data(json.utf8))
+            return try SkinSceneCompiler.compile(document, lets: lets).root
+        }
+
+        let native = try compile(#"{"root":{"type":"component","component":"control.miniPlayer"}}"#)
+        XCTAssertTrue(native.hasUnmanagedMiniPlayer)
+
+        let managed = try compile("""
+        {"root":{"type":"component","component":"behavior.autoHide",
+          "props":{"delay":3},"children":[{"type":"component","component":"control.miniPlayer"}]}}
+        """)
+        XCTAssertFalse(managed.hasUnmanagedMiniPlayer)
+        XCTAssertFalse(managed.readsPlaybackControlsAutoHide)
+
+        let legacy = try compile("""
+        {"root":{"type":"component","component":"behavior.autoHide",
+          "props":{"delay":"=prefs.miniPlayerAutoHide"},"children":[{"type":"component","component":"control.miniPlayer"}]}}
+        """)
+        XCTAssertTrue(legacy.readsPlaybackControlsAutoHide)
+
+        let authored = try compile(
+            #"{"root":{"type":"layer","visible":"=let.showControls"}}"#,
+            lets: ["showControls": "=!host.playbackControlsIdle"]
+        )
+        XCTAssertTrue(authored.readsPlaybackControlsAutoHide)
+        XCTAssertEqual(authored.tier, .change)
     }
 
     @MainActor

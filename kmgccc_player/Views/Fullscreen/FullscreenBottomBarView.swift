@@ -110,7 +110,6 @@ struct FullscreenBottomBarView: View {
                                 style: .continuous
                             )
                         )
-                        .position(x: scaledCanvasWidth * 0.5, y: controlsCenterY)
                         .onContinuousHover { phase in
                             switch phase {
                             case .active:
@@ -119,6 +118,7 @@ struct FullscreenBottomBarView: View {
                                 actions.hotZoneHoverChanged(false)
                             }
                         }
+                        .position(x: scaledCanvasWidth * 0.5, y: controlsCenterY)
 
                     GlassEffectContainer(spacing: 0) {
                         MiniPlayerCapsuleRowLayout(
@@ -209,7 +209,6 @@ struct FullscreenBottomBarView: View {
                 )
                 .frame(width: quickPanelFrame.width, height: quickPanelFrame.height)
                 .skinControlRegion()
-                .position(x: quickPanelFrame.midX, y: quickPanelFrame.midY)
                 .onContinuousHover { phase in
                     switch phase {
                     case .active:
@@ -218,6 +217,7 @@ struct FullscreenBottomBarView: View {
                         actions.appearancePanelHoverChanged(false)
                     }
                 }
+                .position(x: quickPanelFrame.midX, y: quickPanelFrame.midY)
                 // Offset keeps AppKit-backed panel controls at a stable size
                 // during insertion and removal.
                 .transition(.opacity.combined(with: .offset(x: -8, y: 8)))

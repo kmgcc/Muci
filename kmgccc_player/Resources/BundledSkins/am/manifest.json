@@ -17,12 +17,16 @@
     "scene@2",
     "theme@1",
     "host@1",
+    "playbackControls.autoHide@1",
     "clock.playback@1",
     "like@1",
     "output@1",
     "track.audio@1",
     "queue.items@1"
   ],
+  "let": {
+    "playbackControlsVisible": "=!host.playbackControlsIdle || !playback.isPlaying || host.queueVisible || state.scrubbing || state.adjustingVolume"
+  },
   "scene": {
     "state": {
       "scrubbing": false,
@@ -347,7 +351,8 @@
             {
               "type": "layer",
               "id": "progress",
-              "visible": "=viewport.isFullscreen",
+              "visible": "=viewport.isFullscreen && let.playbackControlsVisible",
+              "transition": "fade",
               "frame": { "x": "50%", "y": "=(vh(71.8) + parent.width) / 2 + vh(12.6)", "width": "100%", "height": 26 },
               "on": {
                 "dragStart": [{ "do": "state.set", "key": "scrubbing", "value": true }],
@@ -390,7 +395,8 @@
             },
             {
               "type": "text",
-              "visible": "=viewport.isFullscreen",
+              "visible": "=viewport.isFullscreen && let.playbackControlsVisible",
+              "transition": "fade",
               "text": "=formatTime(state.scrubbing ? state.scrub * playback.duration : clock.position)",
               "fontSize": "=clamp(vh(1.3), 10, 13)",
               "weight": "semibold",
@@ -400,7 +406,8 @@
             },
             {
               "type": "text",
-              "visible": "=viewport.isFullscreen && track.audio.isLossless",
+              "visible": "=viewport.isFullscreen && let.playbackControlsVisible && track.audio.isLossless",
+              "transition": "fade",
               "text": "=track.audio.isHiRes ? '高解析度无损' : '无损'",
               "fontSize": "=clamp(vh(1.1), 9, 11)",
               "weight": "bold",
@@ -410,7 +417,8 @@
             },
             {
               "type": "text",
-              "visible": "=viewport.isFullscreen",
+              "visible": "=viewport.isFullscreen && let.playbackControlsVisible",
+              "transition": "fade",
               "text": "=state.scrubbing ? concat('-', formatTime(playback.duration * (1 - state.scrub))) : concat('-', formatTime(max(0, playback.duration - clock.position)))",
               "fontSize": "=clamp(vh(1.3), 10, 13)",
               "weight": "semibold",
@@ -422,7 +430,8 @@
             {
               "type": "layer",
               "id": "transport",
-              "visible": "=viewport.isFullscreen",
+              "visible": "=viewport.isFullscreen && let.playbackControlsVisible",
+              "transition": "fade",
               "motion": { "microInteraction": { "duration": 0.22 }, "emphasis": { "bounce": 0.24 } },
               "frame": { "x": "50%", "y": "=(vh(71.8) + parent.width) / 2 + vh(21.6)", "width": "100%", "height": "=vh(9)" },
               "children": [
@@ -487,7 +496,8 @@
             {
               "type": "layer",
               "id": "volume",
-              "visible": "=viewport.isFullscreen",
+              "visible": "=viewport.isFullscreen && let.playbackControlsVisible",
+              "transition": "fade",
               "opacity": "=playback.canSetVolume ? 1 : 0.35",
               "frame": { "x": "50%", "y": "=(vh(71.8) + parent.width) / 2 + vh(29.8)", "width": "100%", "height": 26 },
               "children": [
@@ -552,7 +562,8 @@
             {
               "type": "component",
               "component": "control.outputDevice",
-              "visible": "=viewport.isFullscreen",
+              "visible": "=viewport.isFullscreen && let.playbackControlsVisible",
+              "transition": "fade",
               "props": { "color": "#FFFFFFBF", "fontSize": "=clamp(vh(1.4), 11, 14)", "spacing": 8 },
               "frame": { "x": 0, "y": "=(vh(71.8) + parent.width) / 2 + vh(34.6)", "width": "80%", "height": "=vh(3.4)", "anchor": "leading", "align": "leading" }
             }

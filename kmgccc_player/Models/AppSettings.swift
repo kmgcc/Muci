@@ -1712,10 +1712,6 @@ public final class AppSettings {
     @AppStorage("fullscreenMiniplayerHeight") var fullscreenMiniplayerHeight: Double =
         FullscreenDefaults.miniplayerHeight
 
-    /// Fullscreen mini player auto-hide delay in seconds. `0` disables auto-hide.
-    @ObservationIgnored
-    @AppStorage("fullscreenMiniPlayerAutoHideSeconds") var fullscreenMiniPlayerAutoHideSeconds: Double = 4
-
     @ObservationIgnored
     @AppStorage("fullscreenMiniPlayerGlassMaterial") private var fullscreenMiniPlayerGlassMaterialRaw: String =
         FullscreenMiniPlayerGlassMaterial.clear.rawValue

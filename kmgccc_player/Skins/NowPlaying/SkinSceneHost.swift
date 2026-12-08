@@ -74,6 +74,7 @@ struct SkinSceneHost: View {
     let onRestore: () -> Void
 
     @Environment(SkinManager.self) private var skinManager
+    @Environment(AppSettings.self) private var settings
     @Environment(UIStateViewModel.self) private var uiState
     @Environment(\.motionArtworkFullscreenCoordinator) private var motionFullscreen
     @AppStorage(AppSettings.motionArtworkEnabledDefaultsKey) private var motionArtworkEnabled = true
@@ -171,6 +172,8 @@ struct SkinSceneHost: View {
         .environment(\.skinSceneIsActive, sceneRuns)
         .environment(\.skinSceneSession, session)
         .environment(\.skinSceneHost, SkinSceneAppHost())
+        .environment(\.skinPlaybackControlsAutoHideSeconds, viewport.surface == .fullscreen
+            ? settings.fullscreen.playbackControlsAutoHideSeconds(for: skin.id) : nil)
         .environment(\.skinPackageResources, resourceDirectory)
         .environment(\.skinPackageFonts, (skin as? PackagedSkin)?.manifest.fonts ?? [])
         .onPreferenceChange(SkinLyricsSlotKey.self) { configuration in

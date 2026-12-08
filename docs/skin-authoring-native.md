@@ -133,6 +133,8 @@
 
 `control.miniPlayer` 默认与全屏播放条等长，并在节点 `frame` 内居中。`props` 可调：`width` 为 1 倍尺寸下的总长度，`align` 为 leading、center 或 trailing；`showsLeading`、`showsVolume`、`showsTrackInfo`、`showsTransport`、`showsPlaybackMode`、`showsProgress` 与 `showsLyricsButton` 控制各部分显隐。隐去进度后，播放条按内容收紧。
 
+全屏的 `control.miniPlayer` 使用当前皮肤的自动隐藏设置。若外层有 `behavior.autoHide`，由外层控制显隐。将该行为的 `delay` 绑定到 `=prefs.playbackControlsAutoHide`，即可沿用用户设置。
+
 `background.host` 绘制宿主在该皮肤后方的背景：用户开启艺术背景且皮肤不自带背景时显示艺术背景，否则显示 `preset` 指定内置皮肤的背景，并沿用全屏压暗。`background.art` 直接调用艺术背景。
 
 `control.leadingCapsule` 与 `control.volumeCapsule` 须在同一布局中成对出现。行为组件包住 `children`：`behavior.autoHide` 在指针静止 `delay` 秒（默认 3）后隐藏内容，`delay` 为 0 时常显；`behavior.scrollVolume` 让滚轮调节音量，`step` 为每点滚动的音量变化（默认 0.0025）；`behavior.windowDrag` 让拖动内容即可移动窗口；`behavior.lyricsEndAutoHide` 在播放中最后一行歌词结束 `delay` 秒（默认 3）后收起歌词。
@@ -203,7 +205,7 @@ manifest 顶层的 `let` 为反复出现的表达式命名，例如 `"let": {"he
 | `theme` | `theme@1`、`theme.foreground@1`、`theme.analysis@1` | ThemeStore 的语义角色；各控件前景策略下的颜色；封面分析结果 |
 | `audio` | `audio.raw@1`、`audio.bands@1`、`audio.led@1`、`audio.spectrum@1` | 共享 PCM、FFT、RMS、峰值与可用状态；分频能量与鼓点；LED；`spectrum()` |
 | `viewport`、`motion` | `viewport@1`、`motion@1` | 实际视口、显示比例、深浅外观、可访问性；按用户动画速度换算的 token 时长 |
-| `host`、`prefs` | `host@1`、`host.pointer@1`、`prefs@1` | 宿主状态与布局、指针；用户设置 |
+| `host`、`prefs` | `host@1`、`host.pointer@1`、`prefs@1`、`playbackControls.autoHide@1` | 宿主状态与布局、指针；用户设置与播放控件显隐 |
 | `like`、`library` | `like@1`、`like.state@1`、`library.playlists@1` | 喜欢状态（`like.state` 为 none、liked 或 disliked）、播放列表 |
 | `output` | `output@1` | 当前输出设备的名称与图标、是否跟随系统、可选设备列表 |
 | `queue` | `queue@1`、`queue.items@1` | 播放队列：数量、位置、接下来的曲目；完整队列 |
@@ -223,7 +225,11 @@ manifest 顶层的 `let` 为反复出现的表达式命名，例如 `"let": {"he
 
 `host.layout` 给出内置宿主为皮肤安排的位置，单位为视口点：`artwork`、`lyrics`、`miniPlayer`、`canvas` 与 `window` 各含 x、y、width、height、midX、midY，`scale` 为宿主缩放。歌词显隐时随之更新。
 
-窗口里的视口是 App 播放条上方的区域：`50%`、`vh` 与 `viewport.height` 都按这块区域计算，内容居中时便以播放条之上的高度为准，与内置皮肤一致。`host.layout.miniPlayer` 是播放条在视口下方的位置，`host.layout.window` 是从视口原点到窗口底边的整块区域；背景要铺到播放条下面时，把 `frame` 写成 `{"x": 0, "y": 0, "anchor": "topLeading", "width": "100%", "height": "=host.layout.window.height"}`。全屏时 `window` 与视口相同。把节点 `frame` 写成 `"x": "=host.layout.lyrics.x"` 并配 `"anchor": "topLeading"`，即可与内置皮肤对齐。`prefs.artBackgroundEnabled`、`prefs.artworkScale` 与 `prefs.miniPlayerAutoHide` 按当前界面读取用户设置。
+窗口里的视口是 App 播放条上方的区域：`50%`、`vh` 与 `viewport.height` 都按这块区域计算，内容居中时便以播放条之上的高度为准，与内置皮肤一致。`host.layout.miniPlayer` 是播放条在视口下方的位置，`host.layout.window` 是从视口原点到窗口底边的整块区域；背景要铺到播放条下面时，把 `frame` 写成 `{"x": 0, "y": 0, "anchor": "topLeading", "width": "100%", "height": "=host.layout.window.height"}`。全屏时 `window` 与视口相同。把节点 `frame` 写成 `"x": "=host.layout.lyrics.x"` 并配 `"anchor": "topLeading"`，即可与内置皮肤对齐。`prefs.artBackgroundEnabled` 与 `prefs.artworkScale` 按当前界面读取用户设置。
+
+全屏自绘播放控件可在 `requires` 声明 `playbackControls.autoHide@1`，并给控件组设置 `"visible": "=!host.playbackControlsIdle"`。指针静止达到当前皮肤设置的秒数时，`host.playbackControlsIdle` 变为真，移动时恢复为假。这个字段按状态变化更新，可以用于整组控件。若需要在暂停、拖动进度或打开队列时继续显示，可在显隐表达式中加入相应条件。
+
+`prefs.playbackControlsAutoHide` 返回当前皮肤设置的秒数。常显和窗口场景的值为 0，此时 `host.playbackControlsIdle` 恒为假。已有皮肤使用的 `prefs.miniPlayerAutoHide` 返回同一个值。
 
 播放队列可以完全由皮肤绘制。声明 `queue.items@1` 后，`queue.items` 是队列中每首曲目的记录（id、index、title、artist、album、duration、isCurrent），`queue.currentIndex` 为当前曲目的序号，`queue.title` 为队列名称，`queue.available` 表示当前来源有本地队列。用 `scroll` 包住 `repeat`，`scrollTo` 绑定 `queue.currentIndex`，只绘制可见的行；`artwork` 写上 `"track": "=item.id"` 即显示该曲目的缩略图；点击行时执行 `{"do": "queue.play", "value": "=item.index"}`。面板随 `host.queueVisible` 显隐，宽高、背景与排版都由皮肤决定。根节点的 `controls` 列出 `queue` 后，宿主不再叠加自己的队列面板。
 

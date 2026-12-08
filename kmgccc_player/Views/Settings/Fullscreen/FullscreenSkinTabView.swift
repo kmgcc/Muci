@@ -7,7 +7,7 @@
 
 import SwiftUI
 
-/// Skin settings tab for fullscreen playback: skin selection, MiniPlayer, and visual settings.
+/// Skin settings tab for fullscreen playback.
 struct FullscreenSkinTabView: View {
     @Environment(AppSettings.self) private var settings
     @EnvironmentObject private var themeStore: ThemeStore
@@ -16,11 +16,10 @@ struct FullscreenSkinTabView: View {
 
     @AppStorage("fullscreenArtBackgroundEnabled") private var fullscreenArtBackgroundEnabled: Bool = true
     @State private var fullscreenArtworkScale: Double = AppSettings.shared.fullscreenArtworkScale
-    @State private var fullscreenMiniPlayerAutoHideSeconds: Double = AppSettings.shared.fullscreenMiniPlayerAutoHideSeconds
     @State private var fullscreenMiniPlayerGlassMaterial: AppSettings.FullscreenMiniPlayerGlassMaterial = AppSettings.shared.fullscreenMiniPlayerGlassMaterial
 
-    private let fullscreenMiniPlayerAutoHideOptions: [(title: String, seconds: Double)] = [
-        ("关闭自动隐藏", 0),
+    private let playbackControlsAutoHideOptions: [(title: String, seconds: Double)] = [
+        ("常显", 0),
         ("2 秒", 2),
         ("4 秒", 4),
         ("6 秒", 6),
@@ -81,22 +80,29 @@ struct FullscreenSkinTabView: View {
                 .settingsSearchAnchor("skin.options")
             }
 
-            if selectedSkin.scene == nil || selectedSkin.sceneComponents.contains("control.miniPlayer") {
-                SettingsSection("Mini Player") {
+            let hasMiniPlayer = selectedSkin.scene == nil || selectedSkin.sceneComponents.contains("control.miniPlayer")
+            let supportsAutoHide = selectedSkin.supportsFullscreenPlaybackControlsAutoHide
+            if hasMiniPlayer || supportsAutoHide {
+                SettingsSection("播放控件") {
                     VStack(alignment: .leading, spacing: presentationStyle.groupSpacing) {
-                        AudioVisualizationSelectorRow(
-                            title: "音频可视化",
-                            selection: Binding(
-                                get: { settings.fullscreen.miniPlayerVisualization },
-                                set: { settings.fullscreen.setMiniPlayerVisualization($0) }
-                            ),
-                            showsLEDCount: false,
-                            showsSpectrumCount: false
-                        )
-
-                        miniPlayerAutoHidePicker
-
-                        miniPlayerMaterialPicker
+                        if hasMiniPlayer {
+                            AudioVisualizationSelectorRow(
+                                title: "音频可视化",
+                                selection: Binding(
+                                    get: { settings.fullscreen.miniPlayerVisualization },
+                                    set: { settings.fullscreen.setMiniPlayerVisualization($0) }
+                                ),
+                                showsLEDCount: false,
+                                showsSpectrumCount: false
+                            )
+                        }
+                        if supportsAutoHide {
+                            playbackControlsAutoHidePicker(skinID: selectedSkin.id)
+                                .settingsSearchAnchor("skin.playbackControls")
+                        }
+                        if hasMiniPlayer {
+                            miniPlayerMaterialPicker
+                        }
                     }
                 }
                 .settingsSearchAnchor("skin.miniplayer")
@@ -117,7 +123,6 @@ struct FullscreenSkinTabView: View {
             let range = artworkScaleRange(for: skinID)
             fullscreenArtworkScale = min(max(scale, range.lowerBound), range.upperBound)
 
-            fullscreenMiniPlayerAutoHideSeconds = settings.fullscreenMiniPlayerAutoHideSeconds
             fullscreenMiniPlayerGlassMaterial = settings.fullscreenMiniPlayerGlassMaterial
         }
         .onChange(of: settings.fullscreen.skinID) { _, newSkinID in
@@ -128,25 +133,25 @@ struct FullscreenSkinTabView: View {
         .onChange(of: fullscreenArtworkScale) { _, newValue in
             settings.fullscreenArtworkScale = newValue
         }
-        .onChange(of: fullscreenMiniPlayerAutoHideSeconds) { _, newValue in
-            settings.fullscreenMiniPlayerAutoHideSeconds = newValue
-        }
         .onChange(of: fullscreenMiniPlayerGlassMaterial) { _, newValue in
             settings.fullscreenMiniPlayerGlassMaterial = newValue
         }
     }
 
-    private var miniPlayerAutoHidePicker: some View {
+    private func playbackControlsAutoHidePicker(skinID: String) -> some View {
         HStack(spacing: presentationStyle.compactInlineSpacing) {
             Text("自动隐藏")
                 .font(presentationStyle.rowLabelFont)
                 .foregroundStyle(presentationStyle.settingsPrimaryTextColor(appColors: appColors))
             Spacer()
             SettingsCapsuleSelector(
-                options: fullscreenMiniPlayerAutoHideOptions.map(\.seconds),
-                selection: $fullscreenMiniPlayerAutoHideSeconds
+                options: playbackControlsAutoHideOptions.map(\.seconds),
+                selection: Binding(
+                    get: { settings.fullscreen.playbackControlsAutoHideSeconds(for: skinID) },
+                    set: { settings.fullscreen.setPlaybackControlsAutoHideSeconds($0, for: skinID) }
+                )
             ) { seconds in
-                fullscreenMiniPlayerAutoHideOptions.first(where: { $0.seconds == seconds })?.title ?? ""
+                playbackControlsAutoHideOptions.first(where: { $0.seconds == seconds })?.title ?? ""
             }
         }
     }

@@ -263,6 +263,15 @@ private struct SkinCapsuleTrack: View {
                 })
         }
         .skinControlRegion()
+        .onDisappear { endInterruptedDrag() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in endInterruptedDrag() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in endInterruptedDrag() }
+    }
+
+    private func endInterruptedDrag() {
+        guard dragging else { return }
+        dragging = false
+        onDragging(false)
     }
 }
 
@@ -282,6 +291,8 @@ struct SkinProgressLinePart: View {
     let configuration: SkinComponentConfiguration
     @Environment(PlaybackCoordinator.self) private var playback
     @Environment(\.skinSceneActions) private var actions
+    @Environment(\.skinSceneHostOverlays) private var overlays
+    @Environment(\.skinSceneIsActive) private var active
     @Environment(\.motionTokens) private var tokens
     @Environment(\.motionPolicy) private var policy
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -330,6 +341,9 @@ struct SkinProgressLinePart: View {
             }
             .frame(height: max(raised, CGFloat(configuration.number("hitHeight", fallback: 20))))
             .skinControlRegion()
+            .onDisappear { endInterruptedInteraction() }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in endInterruptedInteraction() }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in endInterruptedInteraction() }
 
             HStack(spacing: 0) {
                 NumericTimeText(time: time, fontSize: timeSize, fontWeight: .medium, color: color.opacity(0.62))
@@ -344,6 +358,14 @@ struct SkinProgressLinePart: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .animation(policy.resolvedAnimation(for: tokens.control, accessibilityReduceMotion: reduceMotion), value: active)
     }
+
+    private func endInterruptedInteraction() {
+        hovering = false
+        if dragging {
+            dragging = false
+            actions.seek(position)
+        }
+    }
 }
 
 // MARK: - control.actionStack
@@ -356,6 +378,8 @@ struct SkinActionStackPart: View {
     @Environment(\.skinSceneActions) private var actions
     @Environment(\.skinSceneSurface) private var surface
     @Environment(\.skinNativeControls) private var native
+    @Environment(\.skinSceneHostOverlays) private var overlays
+    @Environment(\.skinSceneIsActive) private var active
     @Environment(\.motionTokens) private var tokens
     @Environment(\.motionPolicy) private var policy
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -412,6 +436,10 @@ struct SkinActionStackPart: View {
                                          slack: open ? 10 : 0))
         .onHover { stack.hover($0, grace: grace) }
         .onChange(of: open) { _, isOpen in if !isOpen { volume.close() } }
+        .onChange(of: overlays.quickPanelVisible) { _, visible in if visible { stack.close() } }
+        .onChange(of: active) { _, isActive in if !isActive { stack.close() } }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in stack.close() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in stack.close() }
         .onDisappear { stack.close() }
         .skinProvidesControls([.fullscreen, .lyricsToggle, .quickPanel])
     }
@@ -470,6 +498,8 @@ struct SkinPlaybackModeStackPart: View {
     @Environment(PlaybackCoordinator.self) private var playback
     @Environment(AppSettings.self) private var settings
     @Environment(\.skinSceneActions) private var actions
+    @Environment(\.skinSceneHostOverlays) private var overlays
+    @Environment(\.skinSceneIsActive) private var active
     @Environment(\.motionTokens) private var tokens
     @Environment(\.motionPolicy) private var policy
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -554,6 +584,10 @@ struct SkinPlaybackModeStackPart: View {
                                          sideRow: nil, sideWidth: 0, slack: open ? 10 : 0))
         .onHover { stack.hover($0, grace: grace) }
         .onChange(of: open) { _, isOpen in if isOpen { settling = nil } }
+        .onChange(of: overlays.quickPanelVisible) { _, visible in if visible { stack.close() } }
+        .onChange(of: active) { _, isActive in if !isActive { stack.close() } }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in stack.close() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in stack.close() }
         .onDisappear { stack.close() }
     }
 

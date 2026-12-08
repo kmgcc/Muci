@@ -19,6 +19,8 @@ struct SkinMiniPlayerComponent: View {
     let configuration: SkinComponentConfiguration
     @Environment(\.skinNativeControls) private var native
     @Environment(\.skinSceneIsActive) private var isActive
+    @Environment(\.skinPlaybackControlsAutoHideSeconds) private var autoHideSeconds
+    @Environment(\.skinPlaybackControlsHasAutoHide) private var hasAutoHide
     @State private var capsuleControls = FullscreenBottomControlsCoordinator()
 
     private var sections: FullscreenMiniPlayerSections {
@@ -31,6 +33,16 @@ struct SkinMiniPlayerComponent: View {
     }
 
     var body: some View {
+        if let autoHideSeconds, !hasAutoHide {
+            SkinBehaviorComponent(kind: "autoHide",
+                                  configuration: .init(values: ["delay": .number(autoHideSeconds)]),
+                                  content: AnyView(capsules))
+        } else {
+            capsules
+        }
+    }
+
+    private var capsules: some View {
         GeometryReader { proxy in
             if let native {
                 let metrics = FullscreenBottomControlsGeometry.Configuration()

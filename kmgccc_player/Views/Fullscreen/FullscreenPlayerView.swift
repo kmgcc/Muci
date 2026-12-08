@@ -307,6 +307,7 @@ struct FullscreenPlayerView: View {
         }
         .onChange(of: settings.fullscreen.skinID) { oldValue, newValue in
             skinSession.activate(newValue, revision: SkinRegistry.catalog.revision(for: newValue))
+            resetFullscreenBottomControlsAutoHideState()
             FSDiagnostics.emit(
                 "onChange(skinID) old=\(oldValue) new=\(newValue) external=\(playbackCoordinator.presentation.source.isExternal) t=\(String(format: "%.4f", ProcessInfo.processInfo.systemUptime))",
                 category: .fullscreen
@@ -339,6 +340,7 @@ struct FullscreenPlayerView: View {
         }
         .onChange(of: SkinRegistry.catalog.revision(for: settings.fullscreen.skinID)) { _, revision in
             skinSession.activate(settings.fullscreen.skinID, revision: revision)
+            resetFullscreenBottomControlsAutoHideState()
             applyFullscreenLyricsTheme(force: true, reason: "skin package reloaded")
         }
         .onChange(of: fullscreenLedServiceSignature) { _, _ in
@@ -408,8 +410,23 @@ struct FullscreenPlayerView: View {
             // instead of waiting for a reopen or track change.
             applyFullscreenLyricsTheme(reason: "lyric highlight mode changed")
         }
-        .onChange(of: settings.fullscreenMiniPlayerAutoHideSeconds) { _, _ in
+        .onChange(of: fullscreenPlaybackControlsAutoHideSeconds) { _, _ in
             resetFullscreenBottomControlsAutoHideState()
+        }
+        .onChange(of: playbackCoordinator.presentation.isVolumeControlEnabled) { _, isEnabled in
+            guard !isEnabled else { return }
+            var changed = false
+            if bottomControls.isVolumeAdjusting {
+                bottomControls.isVolumeAdjusting = false
+                changed = true
+            }
+            if bottomControls.isVolumeExpanded {
+                setVolumeExpanded(false, reason: "volume-disabled")
+                changed = true
+            }
+            if changed {
+                scheduleFullscreenBottomControlsAutoHideIfNeeded()
+            }
         }
         .onChange(of: motionFullscreenCoordinator.phase) { oldPhase, newPhase in
             handleMotionArtworkFullscreenPhaseChange(from: oldPhase, to: newPhase)
@@ -498,9 +515,14 @@ struct FullscreenPlayerView: View {
             "FullscreenPlayerView appeared context=\(hostContext.rawValue)",
             category: .lyrics
         )
-        fullscreenPointerOcclusionMonitor.start { isOccluded in
-            setPointerOverMiniPlayerOcclusion(isOccluded, reason: "mouse-location")
-        }
+        fullscreenPointerOcclusionMonitor.start(
+            onOcclusionChanged: { isOccluded in
+                setPointerOverMiniPlayerOcclusion(isOccluded, reason: "mouse-location")
+            },
+            onPointerActivity: { snapshot in
+                reconcileBottomControlsPointerState(snapshot)
+            }
+        )
 
         FSDiagnostics.emit(
             "handleFullscreenAppear syncCoverBlurHighlight BEGIN t=\(String(format: "%.4f", ProcessInfo.processInfo.systemUptime))",
@@ -548,8 +570,8 @@ struct FullscreenPlayerView: View {
         bottomControls.isQuickAppearancePanelPresented = false
         isDetailReaderPanelPresented = false
         detailReaderTrack = nil
-        bottomControls.isAppearancePanelHovered = false
         bottomControls.cancelAllScheduledWork()
+        bottomControls.resetTransientInteractionState()
         setLeftActionsExpanded(false, reason: "fullscreen-disappear")
         setVolumeExpanded(false, reason: "fullscreen-disappear")
         clearFullscreenLyricsTheme()
@@ -649,6 +671,9 @@ struct FullscreenPlayerView: View {
         withAnimation(motionPolicy.animation(for: motionTokens[.navigation])) {
             isDetailReaderPanelPresented = presented
         }
+        if !presented {
+            scheduleFullscreenBottomControlsAutoHideIfNeeded()
+        }
     }
 
     private var videoFullscreenAction: (() -> Void)? {
@@ -733,7 +758,7 @@ struct FullscreenPlayerView: View {
         case .exiting:
             // The mini player is part of the exit affordance. Keep it and
             // the artwork's control-visible position stable until the
-            // video layer is gone, even if its two-second timer elapsed.
+            // video layer is gone, even if the auto-hide timer elapsed.
             cancelFullscreenBottomControlsAutoHide()
             setFullscreenBottomControlsVisible(true)
             if keepsSkinVisible {
@@ -1511,10 +1536,6 @@ struct FullscreenPlayerView: View {
         motionPolicy.animation(for: motionTokens[.control])
     }
 
-    private var isFullscreenBottomControlsAutoHideEnabled: Bool {
-        settings.fullscreenMiniPlayerAutoHideSeconds > 0
-    }
-
     private var shouldBlockFullscreenBottomControlsAutoHide: Bool {
         shouldKeepFullscreenBottomControlsVisible
             || bottomControls.isHovered
@@ -1549,6 +1570,90 @@ struct FullscreenPlayerView: View {
     private func applyFullscreenLyricsMouseGate(reason: String) {
         NativeLyricsSurfaceManager.shared.existingSurface(for: .fullscreen)?
             .setMouseInteractionSuppressed(SkinRegistry.fullscreenSkin(for: settings.fullscreen.skinID).scene == nil && isPointerOverMiniPlayerOcclusion)
+    }
+
+    private func reconcileBottomControlsPointerState(_ snapshot: FullscreenPointerActivitySnapshot) {
+        guard bottomControls.isHovered
+            || bottomControls.isLeftActionsExpanded
+            || bottomControls.isVolumeExpanded
+            || bottomControls.isProgressDragging
+            || bottomControls.isVolumeAdjusting else {
+            return
+        }
+
+        let selectedSkin = SkinRegistry.fullscreenSkin(for: settings.fullscreen.skinID)
+        guard selectedSkin.scene == nil || showsHostControlsOverMotionArtwork(for: selectedSkin) else {
+            return
+        }
+
+        var stateCleared = false
+
+        if !snapshot.hasPressedMouseButtons {
+            if bottomControls.isProgressDragging {
+                bottomControls.isProgressDragging = false
+                stateCleared = true
+            }
+            if bottomControls.isVolumeAdjusting {
+                bottomControls.isVolumeAdjusting = false
+                scheduleVolumeCollapseIfNeeded(reason: "pointer-reconcile")
+                stateCleared = true
+            }
+        }
+
+        if !bottomControls.isQuickAppearancePanelPresented {
+            let keepAliveRect = fullscreenBottomControlsKeepAliveRect(
+                scale: currentFullscreenScale,
+                screenSize: fullscreenViewportSize
+            )
+            let isInsideKeepAlive =
+                snapshot.isPointerInsideWindow
+                && snapshot.locationInWindow.map { keepAliveRect.contains($0) } == true
+
+            if !isInsideKeepAlive {
+                if bottomControls.clearHoverGate() {
+                    stateCleared = true
+                }
+                if bottomControls.isLeftActionsExpanded {
+                    scheduleLeftActionsCollapseIfNeeded(reason: "pointer-reconcile")
+                    stateCleared = true
+                }
+                if bottomControls.isVolumeExpanded, !bottomControls.isVolumeAdjusting {
+                    scheduleVolumeCollapseIfNeeded(reason: "pointer-reconcile")
+                    stateCleared = true
+                }
+            }
+        }
+
+        if stateCleared {
+            scheduleFullscreenBottomControlsAutoHideIfNeeded()
+        }
+    }
+
+    private func fullscreenBottomControlsKeepAliveRect(
+        scale: CGFloat,
+        screenSize: CGSize
+    ) -> CGRect {
+        guard bottomControls.isVisible,
+              scale.isFinite, scale > 0,
+              screenSize.width > 1, screenSize.height > 1 else {
+            return .zero
+        }
+        let geometry = fullscreenBottomControlsGeometry()
+        let buttonSize = fullscreenControlButtonSize * scale
+        let scaledCanvasWidth = Self.baseCanvasWidth * scale
+        let canvasBottomMargin = max(0, (screenSize.height - Self.baseCanvasHeight * scale) * 0.5)
+        let scaledBottomPadding = fullscreenControlsBottomPadding * scale + canvasBottomMargin
+        let scaledGroupWidth = geometry.fullGroupRect.width * scale
+        let hotZoneWidth = min(scaledCanvasWidth, scaledGroupWidth + 120 * scale)
+        let hotZoneHeight = buttonSize + 34 * scale
+        let adjustedBottomPadding = max(0, scaledBottomPadding - (hotZoneHeight - buttonSize) * 0.5)
+        let slack: CGFloat = 16 * scale
+        return CGRect(
+            x: screenSize.width * 0.5 - hotZoneWidth * 0.5 - slack,
+            y: adjustedBottomPadding - slack,
+            width: hotZoneWidth + slack * 2,
+            height: hotZoneHeight + slack * 2
+        )
     }
 
     private func handleFullscreenBottomControlsHover(_ hovering: Bool) {
@@ -1663,16 +1768,13 @@ struct FullscreenPlayerView: View {
         scheduleFullscreenBottomControlsAutoHideIfNeeded()
     }
 
-    private var fullscreenMiniPlayerEffectiveAutoHideSeconds: Double {
-        if motionFullscreenCoordinator.isActive {
-            return 2.0
-        }
-        return settings.fullscreenMiniPlayerAutoHideSeconds
+    private var fullscreenPlaybackControlsAutoHideSeconds: Double {
+        settings.fullscreen.playbackControlsAutoHideSeconds(for: settings.fullscreen.skinID)
     }
 
     private func scheduleFullscreenBottomControlsAutoHideIfNeeded() {
         bottomControls.scheduleAutoHide(
-            after: fullscreenMiniPlayerEffectiveAutoHideSeconds,
+            after: fullscreenPlaybackControlsAutoHideSeconds,
             shouldBlock: { shouldBlockFullscreenBottomControlsAutoHide },
             setVisible: { setFullscreenBottomControlsVisible($0) },
             setLeftActionsExpanded: { setLeftActionsExpanded($0, reason: $1) },

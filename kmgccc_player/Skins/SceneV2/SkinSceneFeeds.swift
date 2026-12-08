@@ -36,7 +36,7 @@ struct SkinSceneFeeds: View {
     @Environment(\.skinSceneLyricsVisible) private var lyricsVisible
     @Environment(\.skinScenePresentation) private var presentation
     @Environment(\.skinSceneHostOverlays) private var overlays
-    @Environment(\.motionArtworkFullscreenCoordinator) private var motionFullscreen
+    @Environment(\.skinPlaybackControlsAutoHideSeconds) private var playbackControlsAutoHide
     @State private var audioLease = SkinSceneAudioLease()
     @State private var lyricsLoad = SkinLyricsLoadMemo()
 
@@ -52,10 +52,21 @@ struct SkinSceneFeeds: View {
             .onChange(of: audioKey, initial: true) { _, _ in updateAudio() }
             .onChange(of: NativeLyricsSurfaceManager.shared.documentPublication.revision, initial: true) { _, _ in updateLyrics() }
             .onChange(of: "\(fontScales.main)|\(fontScales.translation)") { _, _ in updateLyrics() }
-            .onDisappear { audioLease.stop(data.audio) }
+            .onChange(of: playbackControlsIdleDelay, initial: true) { _, delay in
+                data.setPlaybackControlsIdleDelay(delay)
+            }
+            .onDisappear {
+                data.setPlaybackControlsIdleDelay(nil)
+                audioLease.stop(data.audio)
+            }
             .overlay { SkinSceneClockFeed(data: data, role: viewport.surface == .window ? .main : .fullscreen, lead: lyricsLead) }
             .background { SkinSceneHostProbe(data: data) }
             .allowsHitTesting(false)
+    }
+
+    private var playbackControlsIdleDelay: Double? {
+        guard active, program.root.readsPlaybackControlsAutoHide else { return nil }
+        return playbackControlsAutoHide
     }
 
     /// A skin may move its own lyric clock ahead of the audio. `lyricsLead` is seconds, so a
@@ -259,13 +270,11 @@ struct SkinSceneFeeds: View {
                          "host.detail": overlays.detailValue,
                          "host.layout": SkinHostLayout.value(layout)]
         let fullscreen = viewport.surface == .fullscreen
-        let effectiveAutoHide = fullscreen
-            ? (motionFullscreen?.isActive == true ? 2.0 : settings.fullscreenMiniPlayerAutoHideSeconds)
-            : 0
         result[.prefs] = ["prefs.fullscreenDimming": .number(settings.fullscreenDimmingIntensity),
                           "prefs.artBackgroundEnabled": .boolean(fullscreen ? settings.fullscreenArtBackgroundEnabled : settings.nowPlayingArtBackgroundEnabled),
                           "prefs.artworkScale": .number(fullscreen ? settings.fullscreenArtworkScale : 1),
-                          "prefs.miniPlayerAutoHide": .number(effectiveAutoHide),
+                          "prefs.playbackControlsAutoHide": .number(playbackControlsAutoHide ?? 0),
+                          "prefs.miniPlayerAutoHide": .number(playbackControlsAutoHide ?? 0),
                           "prefs.lyricsRenderQuality": .text(String(settings.amllLyricsRenderQualityScale)),
                           "prefs.miniPlayerGlass": .text(settings.fullscreenMiniPlayerGlassMaterial == .normal ? "normal" : "clear"),
                           "prefs.cassetteKmgLook": .boolean(UserDefaults.standard.bool(forKey: "skin.kmgcccCassette.showKmgLook"))]

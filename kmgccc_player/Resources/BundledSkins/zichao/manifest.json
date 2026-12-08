@@ -49,6 +49,7 @@
     "filters.heat@1",
     "playback@1",
     "host.pointer@1",
+    "playbackControls.autoHide@1",
     "artwork@1",
     "events@1",
     "actions@1",
@@ -295,7 +296,7 @@
     "uiFg": "=mix(theme.accent, #FFFFFF, 0.94)",
     "uiInfoWidth": "=max(120, let.uiRight - 280 * let.uiS - let.uiTextX)",
     "uiZoneTop": "=let.uiRowY - 110 * let.uiS",
-    "uiShown": "=!host.quickPanelVisible && (prefs.miniPlayerAutoHide == 0 || !playback.isPlaying || host.queueVisible || (host.pointerInside && ((host.pointerY ?? 0) >= let.uiZoneTop || host.popoutOpen == true)))",
+    "uiShown": "=!host.quickPanelVisible && (!host.playbackControlsIdle || !playback.isPlaying || host.queueVisible || host.popoutOpen || (host.pointerInside && (host.pointerY ?? 0) >= let.uiZoneTop))",
 
     "infoW": "=min(let.stageW * 0.62, max(320, let.stageMin * 0.92))",
     "infoTop": "=let.stageH * 0.26",

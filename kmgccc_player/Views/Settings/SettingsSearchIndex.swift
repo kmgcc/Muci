@@ -158,9 +158,11 @@ nonisolated enum SettingsSearchIndex {
         add(.fullscreen, 1, "歌词", "lyrics.fonts", [
             ("按皮肤单独设置字体", "全屏 字体 皮肤")
         ])
+        add(.fullscreen, 0, "皮肤", "skin.playbackControls", [
+            ("播放控件自动隐藏", "Mini Player 控制栏 常显 隐藏 秒")
+        ])
         add(.fullscreen, 0, "皮肤", "skin.miniplayer", [
-            ("Mini Player 自动隐藏", "控制栏 隐藏 秒"),
-            ("Mini Player 材质", "控制栏 透明 玻璃")
+            ("播放控件材质", "Mini Player 控制栏 透明 玻璃")
         ])
         add(.fullscreen, 0, "皮肤", "skin.visual", [("封面缩放", "封面大小 视觉效果")])
 

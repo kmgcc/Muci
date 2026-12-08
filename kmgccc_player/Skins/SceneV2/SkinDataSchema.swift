@@ -155,10 +155,14 @@ enum SkinDataSchema {
         add("host.pointer@1", .host, .change, [("host.popoutOpen", .boolean)])
         add("prefs@1", .prefs, .change, [
             ("prefs.fullscreenDimming", .number), ("prefs.artBackgroundEnabled", .boolean),
-            ("prefs.artworkScale", .number), ("prefs.miniPlayerAutoHide", .number),
+            ("prefs.artworkScale", .number),
             ("prefs.miniPlayerGlass", .text), ("prefs.lyricsRenderQuality", .text), ("prefs.visualizerMode", .text),
             ("prefs.cassetteKmgLook", .boolean),
         ])
+        add("playbackControls.autoHide@1", .prefs, .change, [
+            ("prefs.playbackControlsAutoHide", .number), ("prefs.miniPlayerAutoHide", .number),
+        ])
+        add("playbackControls.autoHide@1", .host, .change, [("host.playbackControlsIdle", .boolean)])
         add("like@1", .like, .change, [("like.isLiked", .boolean), ("like.available", .boolean)])
         add("like.state@1", .like, .change, [("like.state", .text), ("like.isDisliked", .boolean)])
         add("queue@1", .queue, .change, [

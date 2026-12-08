@@ -60,6 +60,14 @@ extension NowPlayingSkin {
     var isFullscreenCompatible: Bool { descriptor.surfaces.contains(.fullscreen) }
     var isNowPlayingCompatible: Bool { descriptor.surfaces.contains(.window) }
     var sceneComponents: Set<String> { (self as? PackagedSkin)?.sceneComponents ?? [] }
+    var supportsFullscreenPlaybackControlsAutoHide: Bool {
+        if scene == nil { return true }
+        guard let package = self as? PackagedSkin,
+              let program = package.programs[SkinSurface.fullscreen.rawValue] ?? package.programs["default"] else {
+            return false
+        }
+        return program.root.readsPlaybackControlsAutoHide || program.root.hasUnmanagedMiniPlayer
+    }
     /// Lyrics settings groups this skin keeps for itself (`font`, `highlight`, `spring`).
     var lyricsSkinOwnedSettings: Set<String> {
         guard let allowed = (self as? PackagedSkin)?.lyricsUserSettings else { return [] }

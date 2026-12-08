@@ -2,6 +2,11 @@ import AppKit
 import MotionKit
 import SwiftUI
 
+extension EnvironmentValues {
+    @Entry var skinPlaybackControlsAutoHideSeconds: Double?
+    @Entry var skinPlaybackControlsHasAutoHide = false
+}
+
 struct SkinBehaviorComponent: View {
     let kind: String
     let configuration: SkinComponentConfiguration
@@ -17,14 +22,56 @@ struct SkinBehaviorComponent: View {
     var body: some View {
         switch kind {
         case "autoHide":
-            content.opacity(coordinator.isVisible ? 1 : 0)
+            content.environment(\.skinPlaybackControlsHasAutoHide, true)
+                .opacity(coordinator.isVisible ? 1 : 0)
                 .allowsHitTesting(coordinator.isVisible)
-                .background { Color.clear.contentShape(Rectangle()).onHover { hovering in coordinator.isHovered = hovering; reveal() } }
-                .onContinuousHover { phase in if case .active = phase { reveal() } }
-                .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in coordinator.isProgressDragging = true; reveal() }.onEnded { _ in coordinator.isProgressDragging = false; schedule() })
+                .background {
+                    SkinAutoHidePointerProbe(
+                        isVisible: coordinator.isVisible,
+                        onHoverChanged: { hovering in
+                            guard coordinator.isHovered != hovering else { return }
+                            coordinator.isHovered = hovering
+                            if hovering {
+                                reveal()
+                            } else {
+                                schedule()
+                            }
+                        },
+                        onDragChanged: { dragging in
+                            guard coordinator.isProgressDragging != dragging else { return }
+                            coordinator.isProgressDragging = dragging
+                            if dragging {
+                                reveal()
+                            } else {
+                                schedule()
+                            }
+                        },
+                        onPointerActivity: {
+                            reveal()
+                        }
+                    )
+                }
                 .motionAnimation(tokens[.control], value: coordinator.isVisible)
                 .transformPreference(SkinSceneControlsKey.self) { if !coordinator.isVisible { $0 = [] } }
-                .onAppear { schedule() }.onDisappear { coordinator.cancelAllScheduledWork() }
+                .onChange(of: autoHideDelay, initial: true) { _, _ in
+                    coordinator.isVisible = true
+                    schedule()
+                }
+                .onChange(of: active) { _, isActive in
+                    if isActive {
+                        coordinator.isVisible = true
+                        schedule()
+                    } else {
+                        coordinator.cancelAllScheduledWork()
+                        coordinator.isHovered = false
+                        coordinator.isProgressDragging = false
+                    }
+                }
+                .onDisappear {
+                    coordinator.cancelAllScheduledWork()
+                    coordinator.isHovered = false
+                    coordinator.isProgressDragging = false
+                }
         case "scrollVolume":
             content.background { SkinSceneScrollRegion { _, y, _ in
                 guard data?.playback["playback.canSetVolume"]?.isTruthy == true else { return }
@@ -53,13 +100,207 @@ struct SkinBehaviorComponent: View {
     }
 
     private func reveal() { coordinator.isVisible = true; data?.pointerMoved(); schedule() }
+
+    private var autoHideDelay: Double { configuration.number("delay", fallback: 3) }
+
     private func schedule() {
-        // A zero delay matches the host's "never" auto-hide setting.
-        let delay = configuration.number("delay", fallback: 3)
-        guard delay > 0 else { coordinator.isVisible = true; return }
-        coordinator.scheduleAutoHide(after: delay,
+        coordinator.scheduleAutoHide(after: autoHideDelay,
             shouldBlock: { coordinator.isHovered || coordinator.isProgressDragging },
             setVisible: { coordinator.isVisible = $0 }, setLeftActionsExpanded: { _, _ in }, setVolumeExpanded: { _, _ in }, scheduleAgain: schedule)
+    }
+}
+
+/// AppKit pointer and drag probe for `behavior.autoHide` so nested `NSSlider` tracking
+/// loops and SwiftUI hover-exit drops cannot leave hover/drag latches stuck.
+private struct SkinAutoHidePointerProbe: NSViewRepresentable {
+    let isVisible: Bool
+    let onHoverChanged: (Bool) -> Void
+    let onDragChanged: (Bool) -> Void
+    let onPointerActivity: () -> Void
+
+    func makeNSView(context: Context) -> ProbeView { ProbeView() }
+
+    func updateNSView(_ view: ProbeView, context: Context) {
+        view.controlsVisible = isVisible
+        view.onHoverChanged = onHoverChanged
+        view.onDragChanged = onDragChanged
+        view.onPointerActivity = onPointerActivity
+        view.reconcilePointerState()
+    }
+
+    static func dismantleNSView(_ view: ProbeView, coordinator: ()) {
+        view.stop()
+    }
+
+    final class ProbeView: NSView {
+        var controlsVisible = true
+        var onHoverChanged: ((Bool) -> Void)?
+        var onDragChanged: ((Bool) -> Void)?
+        var onPointerActivity: (() -> Void)?
+
+        private var tracking: NSTrackingArea?
+        private var eventMonitor: Any?
+        private var observers: [NSObjectProtocol] = []
+        private var isHovering = false
+        private var isDragging = false
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            stop()
+            guard let window else { return }
+            let center = NotificationCenter.default
+            observers = [
+                center.addObserver(forName: NSWindow.didResignKeyNotification, object: window, queue: .main) { [weak self] _ in
+                    Task { @MainActor [weak self] in self?.reconcilePointerState() }
+                },
+                center.addObserver(forName: NSWindow.didBecomeKeyNotification, object: window, queue: .main) { [weak self] _ in
+                    Task { @MainActor [weak self] in self?.reconcilePointerState() }
+                },
+                center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
+                    Task { @MainActor [weak self] in self?.reconcilePointerState() }
+                },
+            ]
+            eventMonitor = NSEvent.addLocalMonitorForEvents(
+                matching: [
+                    .leftMouseDown, .leftMouseUp,
+                    .rightMouseDown, .rightMouseUp,
+                    .otherMouseDown, .otherMouseUp,
+                    .leftMouseDragged, .mouseMoved,
+                ]
+            ) { [weak self] event in
+                self?.handle(event)
+                return event
+            }
+            updateTrackingAreas()
+            reconcilePointerState()
+        }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            if let tracking { removeTrackingArea(tracking) }
+            let area = NSTrackingArea(
+                rect: .zero,
+                options: [.activeInActiveApp, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved],
+                owner: self
+            )
+            addTrackingArea(area)
+            tracking = area
+        }
+
+        override func mouseEntered(with event: NSEvent) {
+            setHover(true)
+            onPointerActivity?()
+        }
+
+        override func mouseMoved(with event: NSEvent) {
+            setHover(true)
+            onPointerActivity?()
+            if NSEvent.pressedMouseButtons == 0 {
+                setDragging(false)
+            }
+        }
+
+        override func mouseExited(with event: NSEvent) {
+            setHover(false)
+        }
+
+        func reconcilePointerState() {
+            guard let window, window.isKeyWindow, NSApp.isActive else {
+                setHover(false)
+                if NSEvent.pressedMouseButtons == 0 {
+                    setDragging(false)
+                }
+                return
+            }
+            let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+            if !bounds.contains(point) {
+                setHover(false)
+            }
+            if NSEvent.pressedMouseButtons == 0 {
+                setDragging(false)
+            }
+        }
+
+        private func handle(_ event: NSEvent) {
+            guard let window, event.window === window, window.isKeyWindow, NSApp.isActive else {
+                setHover(false)
+                if Self.remainingPressedButtons(after: event) == 0 {
+                    setDragging(false)
+                }
+                return
+            }
+            let point = convert(event.locationInWindow, from: nil)
+            let inside = bounds.contains(point)
+            switch event.type {
+            case .leftMouseDown:
+                if controlsVisible, inside {
+                    setHover(true)
+                    setDragging(true)
+                    // AppKit sliders run modal tracking in `.eventTracking`, bypassing `.leftMouseUp`
+                    // monitors; re-check once tracking returns to `.default`.
+                    RunLoop.main.perform(inModes: [.default]) { [weak self] in
+                        Task { @MainActor [weak self] in
+                            self?.reconcilePointerState()
+                        }
+                    }
+                }
+            case .leftMouseUp, .rightMouseUp, .otherMouseUp:
+                if Self.remainingPressedButtons(after: event) == 0 {
+                    setDragging(false)
+                }
+                if !inside {
+                    setHover(false)
+                }
+            case .mouseMoved:
+                if !inside {
+                    setHover(false)
+                }
+                if NSEvent.pressedMouseButtons == 0 {
+                    setDragging(false)
+                }
+            default:
+                break
+            }
+        }
+
+        private func setHover(_ next: Bool) {
+            guard isHovering != next else { return }
+            isHovering = next
+            onHoverChanged?(next)
+        }
+
+        private func setDragging(_ next: Bool) {
+            guard isDragging != next else { return }
+            isDragging = next
+            onDragChanged?(next)
+        }
+
+        private static func remainingPressedButtons(after event: NSEvent) -> Int {
+            let current = NSEvent.pressedMouseButtons
+            switch event.type {
+            case .leftMouseUp: return current & ~1
+            case .rightMouseUp: return current & ~2
+            case .otherMouseUp: return current & ~(1 << event.buttonNumber)
+            default: return current
+            }
+        }
+
+        func stop() {
+            if let eventMonitor {
+                NSEvent.removeMonitor(eventMonitor)
+                self.eventMonitor = nil
+            }
+            for observer in observers {
+                NotificationCenter.default.removeObserver(observer)
+            }
+            observers.removeAll()
+            if let tracking {
+                removeTrackingArea(tracking)
+                self.tracking = nil
+            }
+        }
     }
 }
 

@@ -299,6 +299,8 @@ struct SettingsView: View {
             switch entry.anchor {
             case "skin.miniplayer" where entry.category == .fullscreen:
                 return hasFullscreenMiniPlayer
+            case "skin.playbackControls":
+                return fullscreenSkin.supportsFullscreenPlaybackControlsAutoHide
             case "skin.visual":
                 return FullscreenSkinTabView.supportsArtworkScaleControl(for: settings.fullscreen.skinID)
             case "library.sources", "library.deletion", "library.missing":
@@ -357,7 +359,8 @@ struct SettingsView: View {
             ? skin.scene == nil
             : skin.scene == nil || skin.sceneComponents.contains("control.miniPlayer")
         if hasMiniPlayer {
-            result.append(entry("Mini Player 音频可视化", anchor: "skin.miniplayer", keywords: "频谱 LED 电平"))
+            let title = surface == .fullscreen ? "播放控件音频可视化" : "Mini Player 音频可视化"
+            result.append(entry(title, anchor: "skin.miniplayer", keywords: "频谱 LED 电平"))
         }
 
         if SkinRegistry.customizationEnabled {

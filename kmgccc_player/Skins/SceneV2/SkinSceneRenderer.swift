@@ -80,6 +80,7 @@ struct SkinSceneNodeV2View: View {
     @Environment(\.skinRenderScale) private var renderScale
     @State private var hovered = false
     @State private var dragging = false
+    @State private var lastDragGesture: SkinValue?
     @State private var animationStart = Date.timeIntervalSinceReferenceDate
     @State private var backdropReading: SkinBackdropReading?
     @State private var measuredFrame: CGRect?
@@ -251,11 +252,23 @@ struct SkinSceneNodeV2View: View {
             let animated = values.filter { $0.key != "resolution" && node.properties[$0.key]?.tier != .frame }
             result = AnyView(result.motionAnimation(spec, value: animated))
         }
+        let interactive = values["hitTesting"]?.isTruthy != false && !hidden
         if node.tracksPointer {
-            result = AnyView(result.onHover { inside in
-                hovered = inside; data.pointerMoved()
-                perform(inside ? "hoverStart" : "hoverEnd", now: now)
-            })
+            result = AnyView(result
+                .onHover { inside in
+                    hovered = inside; data.pointerMoved()
+                    perform(inside ? "hoverStart" : "hoverEnd", now: now)
+                }
+                .onChange(of: interactive) { _, isInteractive in
+                    guard !isInteractive, hovered else { return }
+                    hovered = false
+                    perform("hoverEnd", now: Date.timeIntervalSinceReferenceDate)
+                }
+                .onDisappear {
+                    guard hovered else { return }
+                    hovered = false
+                    perform("hoverEnd", now: Date.timeIntervalSinceReferenceDate)
+                })
         }
         func mayHave(_ name: String) -> Bool { node.styleKeys?.contains(name) ?? true }
         let keyframed = mayHave("keyframes")
@@ -315,17 +328,31 @@ struct SkinSceneNodeV2View: View {
         if ["drag", "dragStart", "dragEnd"].contains(where: { node.actions[$0] != nil }) {
             result = AnyView(result.gesture(DragGesture(minimumDistance: 0).onChanged { value in
                 let gesture = gestureValue(value, size: childSize)
+                lastDragGesture = gesture
                 if !dragging { dragging = true; perform("dragStart", now: Date.timeIntervalSinceReferenceDate, gesture: gesture) }
                 perform("drag", now: Date.timeIntervalSinceReferenceDate, gesture: gesture)
             }.onEnded { value in
-                dragging = false; perform("dragEnd", now: Date.timeIntervalSinceReferenceDate, gesture: gestureValue(value, size: childSize))
-            }).skinControlRegion())
+                let gesture = gestureValue(value, size: childSize)
+                dragging = false
+                lastDragGesture = nil
+                perform("dragEnd", now: Date.timeIntervalSinceReferenceDate, gesture: gesture)
+            })
+            .onChange(of: interactive) { _, isInteractive in
+                if !isInteractive { endInterruptedDragIfNeeded() }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { _ in
+                endInterruptedDragIfNeeded()
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+                endInterruptedDragIfNeeded()
+            }
+            .onDisappear { endInterruptedDragIfNeeded() }
+            .skinControlRegion())
         }
         // Applied after the gestures: a hidden node that keeps its transition stays mounted, and a
         // full-viewport tap layer would otherwise catch every click. The modifiers stay in place
         // either way, so toggling visibility keeps the subtree's identity.
         // A node that can never turn these off leaves the modifiers out.
-        let interactive = values["hitTesting"]?.isTruthy != false && !hidden
         let reportsControls = interactive && (values["opacity"]?.number(1) ?? 1) > 0
         if ["hitTesting", "visible", "opacity"].contains(where: mayHave) {
             result = AnyView(result
@@ -664,6 +691,14 @@ struct SkinSceneNodeV2View: View {
 
     private func perform(_ event: String, now: Double, gesture: SkinValue? = nil) {
         SkinSceneActionRunner.run(node.actions[event] ?? [], context: context(now: Date.timeIntervalSinceReferenceDate, gesture: gesture), actions: actions)
+    }
+
+    private func endInterruptedDragIfNeeded() {
+        guard dragging else { return }
+        dragging = false
+        let gesture = lastDragGesture
+        lastDragGesture = nil
+        perform("dragEnd", now: Date.timeIntervalSinceReferenceDate, gesture: gesture)
     }
 
     private func gestureValue(_ value: DragGesture.Value, size: CGSize) -> SkinValue {
