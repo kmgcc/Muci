@@ -562,7 +562,10 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
     }
 
     private func updateInputSampleRateLocked(_ rate: Float) {
-        guard sampleRate != rate else { return }
+        // Devices report an exact format rate; a capture source can drift by a
+        // fraction of a hertz. Drop the history only for a real format change,
+        // or the ring is cleared on every buffer and the window stays half empty.
+        guard abs(sampleRate - rate) > 0.5 else { return }
         sampleRate = rate
         clearRingLocked()
     }

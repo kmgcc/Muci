@@ -288,7 +288,9 @@ nonisolated final class TunedSpectrumEngine: @unchecked Sendable {
     /// oldest sample first.
     func ingest(pcm: [Float], sampleRate: Double) {
         guard !pcm.isEmpty, sampleRate > 0 else { return }
-        if sampleRate != sourceSampleRate {
+        // A fraction of a hertz is drift, not a format change; rebuilding the
+        // chains for it would reset their attack on every buffer.
+        if abs(sampleRate - sourceSampleRate) > 0.5 {
             let previousBinWidth = binWidth
             sourceSampleRate = sampleRate
             let decimation = TunedSpectrumInput.decimation(for: sampleRate)
