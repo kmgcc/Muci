@@ -12,6 +12,18 @@ enum SkinHostLayout {
     /// lays out in the area above it, so content centres on what the eye sees as the page.
     static let windowMiniPlayerReserve = Constants.Layout.miniPlayerHeight + 12
 
+    /// The capsule's measured height when the host has one, so a redesign or a
+    /// differently sized player never leaves the page centred on a stale number.
+    static func windowMiniPlayerReserve(measuredHeight: CGFloat?) -> CGFloat {
+        let height = (measuredHeight ?? 0) > 1 ? measuredHeight! : Constants.Layout.miniPlayerHeight
+        return min(max(height, 40), 96) + 12
+    }
+
+    /// The per-skin optical adjustment, scaled by the real content height.
+    static func windowContentBias(for descriptor: SkinDescriptor, contentHeight: CGFloat) -> CGFloat {
+        descriptor.windowContentBias * contentHeight / 1000
+    }
+
     struct Frames {
         var scale: CGFloat
         var canvas: CGRect

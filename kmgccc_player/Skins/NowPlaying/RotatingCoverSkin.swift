@@ -23,6 +23,7 @@ struct RotatingCoverSkin: NowPlayingSkin {
         audio: SkinAudioDefaults(window: .miniPlayerSpectrum, fullscreen: .miniPlayerSpectrum),
         artwork: SkinArtworkDefaults(scale: 1.1, maximumScale: 1.35),
         fullscreenTypography: SkinDescriptor.coverTypography,
+        windowContentBias: 22,
         legacy: SkinLegacySettings(
             visualizerNamespace: "skin.rotatingCover",
             visualizerActivationKind: .spectrum,
