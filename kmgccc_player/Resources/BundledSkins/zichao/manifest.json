@@ -264,7 +264,9 @@
     { "id": "brushDry", "title": "飞白", "defaultValue": 0.5, "control": { "type": "range", "min": 0, "max": 1, "step": 0.05 } },
     { "id": "brushWidth", "title": "笔宽", "defaultValue": 2.1, "control": { "type": "range", "min": 1, "max": 6, "step": 0.1 } },
     { "id": "brushWobble", "title": "手绘起伏", "defaultValue": 0.8, "control": { "type": "range", "min": 0, "max": 1, "step": 0.05 } },
-    { "id": "dynPace", "title": "动态换行时长", "defaultValue": true, "control": { "type": "toggle" }, "info": "歌词换行跟着这一行的呼吸走：舒缓的句子多留一会儿，紧凑的句子收得利落。", "isUserVisible": true },
+    { "id": "dynPace", "title": "动态换行时长", "defaultValue": true, "control": { "type": "toggle" }, "info": "歌词换行跟着这一行的呼吸走：舒缓的句子多留一会儿，紧凑的句子收得利落。", "isUserVisible": true,
+      "applies": "nextLine"
+    },
     { "id": "dynCamFastDur", "title": "快行镜头时长", "defaultValue": 1.1, "control": { "type": "range", "min": 0.4, "max": 2, "step": 0.05 }, "section": "动态节奏", "tier": "developer", "isUserVisible": false, "visibleWhen": "params.dynPace" },
     { "id": "dynCamSlowDur", "title": "慢行镜头时长", "defaultValue": 1.8, "control": { "type": "range", "min": 1, "max": 4.5, "step": 0.1 }, "section": "动态节奏", "tier": "developer", "isUserVisible": false, "visibleWhen": "params.dynPace" },
     { "id": "dynCamFastDist", "title": "快行镜头距离", "defaultValue": 1.55, "control": { "type": "range", "min": 1, "max": 2.5, "step": 0.05 }, "section": "动态节奏", "tier": "developer", "isUserVisible": false, "visibleWhen": "params.dynPace", "applies": "nextLine" },

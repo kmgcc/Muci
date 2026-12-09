@@ -875,6 +875,18 @@ final class SkinFullscreenCapabilityTests: XCTestCase {
         }
     }
 
+    func testDeclaredNoneOverridesAWindowOnlyMiniPlayer() throws {
+        let resolved = FullscreenGlassResolver.resolve(
+            isBuiltIn: false,
+            usesNativeMiniPlayer: true,
+            capabilities: try decode(#"{"miniPlayer":"none"}"#),
+            preference: .normal
+        )
+        XCTAssertEqual(resolved.controls, .regular)
+        XCTAssertEqual(resolved.overlays, .regular)
+        XCTAssertFalse(resolved.showsMaterialPicker)
+    }
+
     func testUndeclaredSceneWithMiniPlayerGetsFixedRegular() {
         let resolved = FullscreenGlassResolver.resolve(
             isBuiltIn: false,
@@ -972,6 +984,38 @@ final class SkinFullscreenCapabilityTests: XCTestCase {
         XCTAssertEqual(data.host["host.playbackControlsIdle"]?.isTruthy, false)
         try await Task.sleep(for: .milliseconds(150))
         XCTAssertEqual(data.host["host.playbackControlsIdle"]?.isTruthy, true)
+    }
+
+    @MainActor
+    func testParameterMigrationKeepsNonExperimentalZichaoSettings() throws {
+        let suiteName = "SkinParameterMigration.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let oldKey = "skin.authorParameters.user.zichao.fullscreen"
+        let old: [String: SkinParameterValue] = [
+            "font": .text("songti"),
+            "tempo": .number(0.8),
+            "dynPace": .boolean(false),
+            "dynCamFastDur": .number(2.2),
+        ]
+        defaults.set(try JSONEncoder().encode(old), forKey: oldKey)
+
+        let store = SkinParameterStore(defaults: defaults)
+        let definitions = [
+            SkinParameterDefinition(
+                id: "font", title: "字体", defaultValue: .text("yisong"),
+                control: .choice([.init(id: "songti", title: "宋体"), .init(id: "yisong", title: "意宋")])
+            ),
+            SkinParameterDefinition(id: "tempo", title: "节奏", defaultValue: .number(0.5), control: .range(min: 0, max: 1, step: 0.05)),
+            SkinParameterDefinition(id: "dynPace", title: "动态换行时长", defaultValue: .boolean(true), control: .toggle),
+            SkinParameterDefinition(id: "dynCamFastDur", title: "快行镜头时长", defaultValue: .number(1.1), control: .range(min: 0.4, max: 2, step: 0.05)),
+        ]
+        let values = store.values(skinID: "user.zichao", surface: .fullscreen, definitions: definitions)
+        XCTAssertEqual(values["font"], .text("songti"))
+        XCTAssertEqual(values["tempo"], .number(0.8))
+        XCTAssertEqual(values["dynPace"], .boolean(false))
+        XCTAssertEqual(values["dynCamFastDur"], .number(1.1), "experimental values retire with the migration")
+        XCTAssertNil(defaults.data(forKey: oldKey))
     }
 
     private func decode(_ json: String) throws -> SkinFullscreenCapabilities {

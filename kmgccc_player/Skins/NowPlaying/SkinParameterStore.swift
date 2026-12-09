@@ -12,9 +12,9 @@ final class SkinParameterStore {
         migrateIfNeeded()
     }
 
-    /// The v1 namespace held the experimental Zichao pacing parameters. Moving
-    /// the whole store to v2 keeps any saved experiment from overriding the
-    /// final defaults, while other skins' saved values are carried over.
+    /// The v1 namespace held the experimental Zichao pacing parameters. The
+    /// v2 move drops only those experimental ids; the skin's user-visible
+    /// font, tempo, background and grading choices survive.
     private static let schemaVersion = 2
     private static let migrationKey = "skin.authorParameters.migrated.v2"
 
@@ -25,8 +25,20 @@ final class SkinParameterStore {
         for key in defaults.dictionaryRepresentation().keys
         where key.hasPrefix(oldPrefix) && !key.hasPrefix(newPrefix) {
             let rest = String(key.dropFirst(oldPrefix.count))
-            if !rest.hasPrefix("user.zichao."), let data = defaults.data(forKey: key) {
-                defaults.set(data, forKey: newPrefix + rest)
+            if let data = defaults.data(forKey: key) {
+                let migrated: Data?
+                if rest.hasPrefix("user.zichao."),
+                   var saved = try? JSONDecoder().decode([String: SkinParameterValue].self, from: data) {
+                    // Drop the experimental pacing blob, but keep the user's
+                    // font, tempo, background, cinema, and LUT choices.
+                    for id in saved.keys where id.hasPrefix("dyn") && id != "dynPace" {
+                        saved.removeValue(forKey: id)
+                    }
+                    migrated = try? JSONEncoder().encode(saved)
+                } else {
+                    migrated = data
+                }
+                if let migrated { defaults.set(migrated, forKey: newPrefix + rest) }
             }
             defaults.removeObject(forKey: key)
         }

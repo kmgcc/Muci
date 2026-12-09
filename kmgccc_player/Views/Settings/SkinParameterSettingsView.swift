@@ -178,9 +178,9 @@ struct SkinParameterSettingsView: View {
     ) -> [SkinParameterDefinition] {
         definitions.filter { definition in
             guard definition.surfaces.contains(surface) else { return false }
-            if definition.tier == .developer {
-                guard showsDeveloperParameters else { return false }
-            } else if !definition.isUserVisible {
+            if showsDeveloperParameters {
+                guard definition.tier == .developer else { return false }
+            } else if definition.tier == .developer || !definition.isUserVisible {
                 return false
             }
             return isVisible(
