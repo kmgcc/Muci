@@ -288,8 +288,7 @@ struct SettingsView: View {
         guard !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
         let windowSkin = SkinRegistry.skin(for: settings.selectedNowPlayingSkinID)
         let fullscreenSkin = SkinRegistry.fullscreenSkin(for: settings.fullscreen.skinID)
-        let hasFullscreenMiniPlayer = fullscreenSkin.scene == nil
-            || fullscreenSkin.sceneComponents.contains("control.miniPlayer")
+        let hasFullscreenMiniPlayer = fullscreenSkin.usesBuiltInMiniPlayer
         let usesReferencedLibrary = hasActiveLibrarySession
             && appSession.activeLibraryBinding.context?.mode == .referenced
         let hasDuplicates = hasActiveLibrarySession

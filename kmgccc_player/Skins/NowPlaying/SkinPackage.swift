@@ -154,6 +154,13 @@ struct PackagedSkin: NowPlayingSkin {
     var sceneComponents: Set<String> {
         programs.values.reduce(into: Set<String>()) { $0.formUnion($1.root.componentNames) }
     }
+    /// Components of the fullscreen program only. `sceneComponents` unions
+    /// every surface, so a window-only Mini Player must not enable fullscreen
+    /// material or auto-hide options.
+    var fullscreenSceneComponents: Set<String> {
+        guard let program = programs[SkinSurface.fullscreen.rawValue] ?? programs["default"] else { return [] }
+        return program.root.componentNames
+    }
     var lyricsUserSettings: Set<String>? {
         programs.values.lazy.compactMap(\.root.lyricsUserSettings).first
     }

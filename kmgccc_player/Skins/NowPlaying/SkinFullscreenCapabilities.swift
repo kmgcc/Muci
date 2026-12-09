@@ -50,15 +50,12 @@ nonisolated struct SkinFullscreenCapabilities: Codable, Equatable, Sendable {
     var miniPlayerGlass: GlassMode?
     var pinnedGlass: PinnedGlass?
     var playbackControlsVisibility: PlaybackControlsVisibility?
-    /// Seconds the host should use when the author starts from a specific pace.
-    var pinnedAutoHideSeconds: Double?
 
     var isDeclared: Bool {
         miniPlayer != nil
             || miniPlayerGlass != nil
             || pinnedGlass != nil
             || playbackControlsVisibility != nil
-            || pinnedAutoHideSeconds != nil
     }
 }
 
@@ -76,9 +73,12 @@ extension NowPlayingSkin {
     /// Built-in renderers use the host Mini Player by definition; a scene skin
     /// uses it when its compiled scene mounts `control.miniPlayer`.
     var usesBuiltInMiniPlayer: Bool {
-        if descriptor.capabilities?.miniPlayer == .native { return true }
+        if let declared = descriptor.capabilities?.miniPlayer {
+            if declared == .none { return false }
+            if declared == .native { return true }
+        }
         if scene == nil { return true }
-        return sceneComponents.contains("control.miniPlayer")
+        return fullscreenSceneComponents.contains("control.miniPlayer")
     }
 
     var resolvedFullscreenGlass: ResolvedFullscreenGlass {
@@ -119,7 +119,7 @@ enum FullscreenGlassResolver {
     ) -> ResolvedFullscreenGlass {
         resolve(
             isBuiltIn: skin.scene == nil,
-            usesNativeMiniPlayer: skin.sceneComponents.contains("control.miniPlayer"),
+            usesNativeMiniPlayer: skin.fullscreenSceneComponents.contains("control.miniPlayer"),
             capabilities: skin.descriptor.capabilities,
             preference: preference
         )
@@ -143,6 +143,14 @@ enum FullscreenGlassResolver {
             )
         }
 
+        if let declared = capabilities?.miniPlayer, declared == .none {
+            return ResolvedFullscreenGlass(
+                controls: .regular,
+                overlays: .regular,
+                showsMaterialPicker: false,
+                usesNativeMiniPlayer: false
+            )
+        }
         let usesNative = usesNativeMiniPlayer || capabilities?.miniPlayer == .native
 
         guard usesNative else {

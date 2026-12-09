@@ -109,8 +109,7 @@
             "miniPlayer": {"enum": ["native", "none"]},
             "miniPlayerGlass": {"enum": ["userSelectable", "fixed"]},
             "pinnedGlass": {"enum": ["clear", "regular", "normal"]},
-            "playbackControlsVisibility": {"enum": ["userSetting", "alwaysVisible"]},
-            "pinnedAutoHideSeconds": {"type": "number", "minimum": 0}
+            "playbackControlsVisibility": {"enum": ["userSetting", "alwaysVisible"]}
           }
         }
       }

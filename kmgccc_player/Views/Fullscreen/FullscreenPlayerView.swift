@@ -1784,6 +1784,11 @@ struct FullscreenPlayerView: View {
     }
 
     private func scheduleFullscreenBottomControlsAutoHideIfNeeded() {
+        guard SkinRegistry.fullscreenSkin(for: settings.fullscreen.skinID)
+            .supportsFullscreenPlaybackControlsAutoHide else {
+            bottomControls.cancelAutoHide()
+            return
+        }
         bottomControls.scheduleAutoHide(
             after: fullscreenPlaybackControlsAutoHideSeconds,
             shouldBlock: { shouldBlockFullscreenBottomControlsAutoHide },

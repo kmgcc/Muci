@@ -34,6 +34,7 @@
 | `miniPlayer` | `native` / `none` | 场景是否挂载内置播放条。省略时按场景中的 `control.miniPlayer` 判断。 |
 | `miniPlayerGlass` | `userSelectable` / `fixed` | 是否允许用户调整播放条材质。省略时按 `fixed` 处理。 |
 | `pinnedGlass` | `clear` / `regular` / `normal` | `fixed` 时使用的材质，省略为 `regular`。 |
+| `playbackControlsVisibility` | `userSetting` / `alwaysVisible` | `alwaysVisible` 让底部播放控件常显，设置中不出现自动隐藏项。省略时按场景读取的控件与自动隐藏能力判断。 |
 
 没有挂载内置播放条的皮肤，快速面板与队列始终使用 `regular` 材质，不读取播放条材质设置。挂载内置播放条并声明 `userSelectable` 时，快速面板与播放条共用用户设置；声明 `fixed` 时设置项隐藏，材质由 `pinnedGlass` 决定。
 

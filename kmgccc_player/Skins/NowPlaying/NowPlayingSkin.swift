@@ -60,6 +60,9 @@ extension NowPlayingSkin {
     var isFullscreenCompatible: Bool { descriptor.surfaces.contains(.fullscreen) }
     var isNowPlayingCompatible: Bool { descriptor.surfaces.contains(.window) }
     var sceneComponents: Set<String> { (self as? PackagedSkin)?.sceneComponents ?? [] }
+    var fullscreenSceneComponents: Set<String> {
+        (self as? PackagedSkin)?.fullscreenSceneComponents ?? sceneComponents
+    }
     var supportsFullscreenPlaybackControlsAutoHide: Bool {
         if descriptor.capabilities?.playbackControlsVisibility == .alwaysVisible { return false }
         if scene == nil { return true }
