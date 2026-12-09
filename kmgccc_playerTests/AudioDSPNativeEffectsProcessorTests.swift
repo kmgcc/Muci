@@ -1132,7 +1132,7 @@ final class AudioDSPEffectsV2KernelTests: XCTestCase {
         XCTAssertGreaterThan(harmonicDB(intensity: 1) - harmonicDB(intensity: 0.1), 10)
     }
 
-    func testBassEffectsPreserveMidrangeLevelWithAutomaticHeadroom() {
+    func testBassEffectsReserveHeadroomAndPreserveRelativeLevels() {
         let frames = Int(sampleRate * 2)
         let analysis = Int(sampleRate)..<frames
         let input = bassTestSignal(frames: frames) { time in
@@ -1142,13 +1142,89 @@ final class AudioDSPEffectsV2KernelTests: XCTestCase {
             for intensity in [0.5, 1.0] {
                 for node in bassTestNodes(intensity: intensity, cutoff: cutoff, retainsRealBass: true) {
                     let runtime = bassTestProcessor(node, automaticHeadroom: true, limiterEnabled: true)
-                    XCTAssertEqual(runtime.headroomDB, 0, accuracy: 1e-9)
+                    XCTAssertLessThanOrEqual(runtime.headroomDB, 1e-6)
+                    XCTAssertGreaterThanOrEqual(runtime.headroomDB, -12.0)
                     let output = runtime.process(input).data.map(Double.init)
                     let mid = Self.magnitude(output, channels: 1, frequency: 1_000,
                                              sampleRate: sampleRate, frames: analysis)
-                    XCTAssertEqual(20 * log10(mid / 0.08), 0, accuracy: 0.05,
-                                   "enabling bass must preserve the rest of the music")
+                    // Automatic headroom attenuates the whole chain (the input
+                    // gain) instead of shaving the generated harmonics, so the
+                    // midrange keeps its level relative to the output.
+                    XCTAssertEqual(20 * log10(mid / 0.08), runtime.headroomDB, accuracy: 0.2,
+                                   "the reserved headroom must be one broadband gain")
                 }
+            }
+        }
+    }
+
+    /// The harmonic supplement must scale with the input over the program
+    /// range. A level-dependent gain law was the second source of distortion:
+    /// quiet music lost the effect and loud music changed timbre.
+    func testVirtualBassHarmonicLevelTracksInputLinearly() {
+        let frames = Int(sampleRate * 3)
+        let analysis = Int(sampleRate)..<frames
+        for node in bassTestNodes(intensity: 0.7, cutoff: 80) {
+            var ratios: [Double] = []
+            for levelDB in [-40.0, -20.0, -6.0] {
+                let amplitude = pow(10, levelDB / 20)
+                let input = CanonicalPCM(
+                    frames: frames, channelCount: 1, sampleRate: sampleRate,
+                    data: (0..<frames).map {
+                        Float(amplitude * sin(2 * Double.pi * 50 * Double($0) / sampleRate))
+                    }
+                )
+                let output = bassTestProcessor(node).process(input).data.map(Double.init)
+                let second = windowedBassMagnitude(output, frequency: 100, frames: analysis)
+                ratios.append(20 * log10(max(second, 1e-12) / amplitude))
+            }
+            let spread = (ratios.max() ?? 0) - (ratios.min() ?? 0)
+            XCTAssertLessThan(spread, 2.0, "harmonic level must not depend on input level: \(ratios)")
+        }
+    }
+
+    /// Writes reproducible comparison material for manual listening when the
+    /// test runner sets KMGCCC_BASS_SAMPLE_DIR. No assertion depends on it.
+    func testExportVirtualBassSamplesWhenRequested() throws {
+        guard let directory = ProcessInfo.processInfo.environment["KMGCCC_BASS_SAMPLE_DIR"],
+              !directory.isEmpty else { return }
+        let root = URL(fileURLWithPath: directory, isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let frames = Int(sampleRate * 4)
+        let analysisFormat = AVAudioFormat(standardFormatWithSampleRate: sampleRate, channels: 1)!
+        func write(_ samples: [Double], name: String) throws {
+            let buffer = AVAudioPCMBuffer(pcmFormat: analysisFormat, frameCapacity: AVAudioFrameCount(samples.count))!
+            buffer.frameLength = AVAudioFrameCount(samples.count)
+            let channel = buffer.floatChannelData![0]
+            for index in samples.indices { channel[index] = Float(samples[index]) }
+            let file = try AVAudioFile(
+                forWriting: root.appendingPathComponent(name + ".wav"),
+                settings: analysisFormat.settings,
+                commonFormat: .pcmFormatFloat32,
+                interleaved: false
+            )
+            try file.write(from: buffer)
+        }
+        func input(_ make: (Double) -> Double) -> CanonicalPCM {
+            CanonicalPCM(
+                frames: frames, channelCount: 1, sampleRate: sampleRate,
+                data: (0..<frames).map { Float(make(Double($0) / sampleRate)) }
+            )
+        }
+        let signals: [(String, CanonicalPCM)] = [
+            ("sine50_-6dBFS", input { 0.5 * sin(2 * Double.pi * 50 * $0) }),
+            ("sine50_-1dBFS", input { 0.89 * sin(2 * Double.pi * 50 * $0) }),
+            ("dyad45_60", input { 0.25 * sin(2 * Double.pi * 45 * $0) + 0.25 * sin(2 * Double.pi * 60 * $0) }),
+            ("kick40", input { time in
+                let gate = time.truncatingRemainder(dividingBy: 0.5)
+                return gate < 0.18 ? 0.8 * sin(2 * Double.pi * 40 * time) * exp(-gate * 18) : 0
+            }),
+        ]
+        for (label, signal) in signals {
+            try write(signal.data.map(Double.init), name: "dry_" + label)
+            for (index, node) in bassTestNodes(intensity: 0.7, cutoff: 80).enumerated() {
+                let output = bassTestProcessor(node, automaticHeadroom: true, limiterEnabled: true)
+                    .process(signal).data.map(Double.init)
+                try write(output, name: (index == 0 ? "classic_" : "hybrid_") + label)
             }
         }
     }
@@ -1190,7 +1266,7 @@ final class AudioDSPEffectsV2KernelTests: XCTestCase {
         }
     }
 
-    func testAddedBassPeakControlReducesBroadbandLimiterAttenuation() {
+    func testAddedBassReservesHeadroomAndStaysUnderTheCeiling() {
         let frames = Int(sampleRate * 2)
         let analysis = Int(sampleRate)..<frames
         let input = bassTestSignal(frames: frames) { time in
@@ -1205,8 +1281,9 @@ final class AudioDSPEffectsV2KernelTests: XCTestCase {
                                      sampleRate: sampleRate, frames: analysis)
             let bass = Self.magnitude(output, channels: 1, frequency: 40,
                                       sampleRate: sampleRate, frames: analysis)
-            XCTAssertGreaterThan(20 * log10(mid / 0.58), -1.5)
-            XCTAssertGreaterThan(20 * log10(bass / 0.28), -1.0)
+            XCTAssertGreaterThanOrEqual(runtime.headroomDB, -12.0)
+            XCTAssertEqual(20 * log10(mid / 0.58), runtime.headroomDB, accuracy: 0.5)
+            XCTAssertEqual(20 * log10(bass / 0.28), runtime.headroomDB, accuracy: 0.5)
         }
     }
 

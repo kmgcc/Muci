@@ -433,8 +433,12 @@ nonisolated struct DSPClassicBassKernel: DSPBlockKernel {
                 let offset = base + selectedChannels[i]
                 let original = samples[offset]
                 let dry = retainsRealBass ? original : dryHP[i].process(original)
-                let enhanced = dry + h
-                samples[offset] = DSPBassPeakControl.mix(original: original, enhanced: enhanced, ceiling: peakCeiling)
+                // The added harmonics are summed without a per-sample shaper.
+                // DSPBassPeakControl modulated the added bass at signal rate
+                // (15% of samples at -1 dBFS), which was the main distortion;
+                // program headroom is reserved through staticPeakResponseDB
+                // and the chain lookahead limiter handles the remaining peak.
+                samples[offset] = dry + h
             }
         }
     }
@@ -474,6 +478,12 @@ nonisolated struct DSPClassicBassKernel: DSPBlockKernel {
     }
 
     static func staticPeakResponseDB(parameters: DSPClassicBassParameters) -> Double {
-        0.0
+        let settings = parameters.resolved()
+        guard settings.intensity > 0.001 else { return 0.0 }
+        let amountGain = pow(10.0, (-12.0 + 24.0 * settings.intensity) / 20.0)
+        // A unit bass note produces about 0.55 of added harmonic peak at the
+        // default orders and amount. Reserving it up front keeps the generator
+        // in its linear region instead of shaving harmonics at the output.
+        return max(0.0, 20.0 * log10(1.0 + 0.55 * amountGain))
     }
 }

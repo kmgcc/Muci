@@ -268,16 +268,17 @@ nonisolated struct DSPHybridBassKernel: DSPBlockKernel {
               let dcb2 = DSPFilterDesign.section(.highPass, frequencyHz: 20.0, sampleRate: fs, q: 0.5) else { return nil }
         self.dcBlock = DSPBiquadCascade([dcb1, dcb2])
 
-        // Post-highpass: 6th-order (36 dB/oct, tight6) at 0.95 fc (LR4 + 1st section of BW4)
-        let hpFc = 0.95 * fc
-        guard let php1 = DSPFilterDesign.section(.highPass, frequencyHz: hpFc, sampleRate: fs, q: DSPFilterDesign.butterworthQ),
-              let php2 = DSPFilterDesign.section(.highPass, frequencyHz: hpFc, sampleRate: fs, q: DSPFilterDesign.butterworthQ),
-              let php3 = DSPFilterDesign.section(.highPass, frequencyHz: hpFc, sampleRate: fs, q: DSPFilterDesign.fourthOrderQs[0]) else { return nil }
-        let postHPCoeffs = [php1, php2, php3]
+        // Post-highpass: 4th-order Butterworth at 0.6 fc. The fundamental is
+        // removed from the NLD by the table; the previous 0.95 fc, sixth-order
+        // corner also removed 11 dB from the harmonics themselves.
+        let hpFc = 0.6 * fc
+        guard let php1 = DSPFilterDesign.section(.highPass, frequencyHz: hpFc, sampleRate: fs, q: DSPFilterDesign.fourthOrderQs[0]),
+              let php2 = DSPFilterDesign.section(.highPass, frequencyHz: hpFc, sampleRate: fs, q: DSPFilterDesign.fourthOrderQs[1]) else { return nil }
+        let postHPCoeffs = [php1, php2]
         self.postHP = DSPBiquadCascade(postHPCoeffs)
 
-        // Post-lowpass: 4th-order Butterworth tracking min(2 * fc, 300 Hz)
-        let lpFc = min(2.0 * fc, 300.0)
+        // Post-lowpass: 4th-order Butterworth tracking min(3 * fc, 480 Hz)
+        let lpFc = min(3.0 * fc, 480.0)
         guard let plp1 = DSPFilterDesign.section(.lowPass, frequencyHz: lpFc, sampleRate: fs, q: DSPFilterDesign.fourthOrderQs[0]),
               let plp2 = DSPFilterDesign.section(.lowPass, frequencyHz: lpFc, sampleRate: fs, q: DSPFilterDesign.fourthOrderQs[1]) else { return nil }
         let postLPCoeffs = [plp1, plp2]
@@ -349,7 +350,10 @@ nonisolated struct DSPHybridBassKernel: DSPBlockKernel {
             // 5. Secondary follower and dynamic gain recovery
             let g1d = g1Delay.process(g1)
             let g2 = f2.process(hb)
-            let gainRatio = min(4.0, g1d / max(1e-6, g2))
+            // The old 4x ceiling compressed the harmonics above about -20 dBFS.
+            // Keep a wide safety ceiling so the transfer stays linear over the
+            // program range; headroom is reserved by staticPeakResponseDB.
+            let gainRatio = min(16.0, g1d / max(1e-6, g2))
 
             // 6. Avoid another nonlinear mix of the generated harmonics;
             // output protection applies only to the added bass below.
@@ -360,8 +364,10 @@ nonisolated struct DSPHybridBassKernel: DSPBlockKernel {
                 let offset = base + selectedChannels[i]
                 let original = samples[offset]
                 let dry = retainsRealBass ? original : dryHP[i].process(original)
-                let enhanced = dry + h
-                samples[offset] = DSPBassPeakControl.mix(original: original, enhanced: enhanced, ceiling: peakCeiling)
+                // No per-sample added-bass shaper: it modulated the harmonics
+                // at signal rate. Headroom comes from staticPeakResponseDB and
+                // the chain's lookahead limiter.
+                samples[offset] = dry + h
             }
         }
     }
@@ -407,7 +413,12 @@ nonisolated struct DSPHybridBassKernel: DSPBlockKernel {
     }
 
     static func staticPeakResponseDB(parameters: DSPHybridBassParameters) -> Double {
-        0.0
+        let settings = parameters.resolved()
+        guard settings.intensity > 0.001 else { return 0.0 }
+        let amountGain = pow(10.0, (-12.0 + 24.0 * settings.intensity) / 20.0)
+        let lowCutoffBoost = max(0.0, min(3.0, (100.0 - max(40.0, min(160.0, settings.cutoffHz))) / 50.0 * 3.0))
+        let baseGain = pow(10.0, lowCutoffBoost / 20.0) * 1.15
+        return max(0.0, 20.0 * log10(1.0 + 0.70 * baseGain * amountGain))
     }
 
     /// First sine coefficient of tanh(tanh(drive * a * sin(phase))),
