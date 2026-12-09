@@ -24,6 +24,7 @@ enum DebugUIHooks {
         "fullscreen.embedded.enter", "fullscreen.embedded.exit",
         "fullscreen.system.enter", "fullscreen.system.exit",
         "fullscreen.lyrics.toggle",
+        "fullscreen.quickpanel.toggle",
         "nowplaying.enter", "nowplaying.exit",
         "lyrics.toggle",
         "skin.fullscreen.next", "skin.window.next",
@@ -39,6 +40,8 @@ enum DebugUIHooks {
     private static weak var appSession: AppSessionHost?
     private static var isInstalled = false
     static let fullscreenLyricsToggleNotification = Notification.Name("kmgccc.player.debug.fullscreen.lyrics.toggle")
+    static let fullscreenQuickPanelToggleNotification = Notification.Name("kmgccc.player.debug.fullscreen.quickpanel.toggle")
+    static let searchTextNotification = Notification.Name("kmgccc.player.debug.search.text")
     // The `ui` log category with public text: the measurement script reads
     // these lines from `log stream`, where `Log` interpolations are redacted.
     private nonisolated static let logger = Logger(subsystem: "kmg.myplayer2", category: LogCategory.ui.rawValue)
@@ -95,6 +98,8 @@ enum DebugUIHooks {
             FullscreenWindowManager.shared.closeFullscreenWindow()
         case "fullscreen.lyrics.toggle":
             NotificationCenter.default.post(name: fullscreenLyricsToggleNotification, object: nil)
+        case "fullscreen.quickpanel.toggle":
+            NotificationCenter.default.post(name: fullscreenQuickPanelToggleNotification, object: nil)
         case "nowplaying.enter":
             PlaybackCommandActions.openWindowNowPlaying(appSession: appSession)
         case "nowplaying.exit":

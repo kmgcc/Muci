@@ -256,6 +256,14 @@ final class AutomationIPCServer {
         _ request: AutomationRequest,
         cancellation: AutomationIPCCancellationToken? = nil
     ) async -> AutomationResponse {
+        #if DEBUG
+        // Local Agent test hooks. They share the Automation socket and secret,
+        // but exist only in Debug builds and require KMGCCC_DEBUG_UI_HOOKS=1.
+        if request.method.hasPrefix("debug.") {
+            return await DebugAutomationHandler(appSession: appSession).handle(request)
+        }
+        #endif
+
         if let failure = validateRequest(request) { return failure }
 
         if isBackgroundJobRequest(request) {

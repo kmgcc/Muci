@@ -1,0 +1,408 @@
+//
+//  DebugAutomationHandler.swift
+//  kmgccc_player
+//
+//  Debug-only UI control surface for local Agent test runs.
+//
+//  Requests arrive through the normal Automation IPC listener, so they use the
+//  same socket, installation secret and peer checks as every other automation
+//  call. The handler is compiled only into Debug builds and only answers while
+//  the App runs with `KMGCCC_DEBUG_UI_HOOKS=1`. It calls the same entry points
+//  as the sidebar, toolbar, menu commands and fullscreen manager; it never
+//  writes the resulting state directly.
+//
+
+#if DEBUG
+
+import AppKit
+import Foundation
+import PlayerAutomationProtocol
+
+@MainActor
+struct DebugAutomationHandler {
+    private weak var appSession: AppSessionHost?
+
+    init(appSession: AppSessionHost?) {
+        self.appSession = appSession
+    }
+
+    static var isEnabled: Bool { DebugUIHooks.diagnosticsEnabled }
+
+    func handle(_ request: AutomationRequest) async -> AutomationResponse {
+        guard Self.isEnabled else {
+            return .failure(for: request, error: AutomationError(
+                code: .methodNotFound,
+                message: "Debug UI automation is not enabled for this launch."
+            ))
+        }
+        guard let appSession else {
+            return .failure(for: request, error: AutomationError(
+                code: .serverUnavailable,
+                message: "The player App is no longer available.",
+                retryable: true
+            ))
+        }
+
+        let params = request.params?.objectValue ?? [:]
+        switch request.method {
+        case "debug.ui.state":
+            return .success(for: request, result: Self.state(appSession: appSession))
+        case "debug.ui.action":
+            guard let action = params["action"]?.stringValue else {
+                return .failure(for: request, error: AutomationError(
+                    code: .invalidRequest,
+                    message: "debug.ui.action needs an action string."
+                ))
+            }
+            var arguments = params["params"]?.objectValue ?? [:]
+            for (key, value) in params where key != "action" && key != "params" {
+                arguments[key] = value
+            }
+            do {
+                let result = try await Self.perform(action, params: arguments, appSession: appSession)
+                return .success(for: request, result: result)
+            } catch let error as DebugActionError {
+                return .failure(for: request, error: AutomationError(
+                    code: .invalidRequest,
+                    message: error.message
+                ))
+            } catch {
+                return .failure(for: request, error: AutomationError(
+                    code: .internalError,
+                    message: error.localizedDescription
+                ))
+            }
+        default:
+            return .failure(for: request, error: AutomationError(
+                code: .methodNotFound,
+                message: "Unknown debug method \(request.method)."
+            ))
+        }
+    }
+
+    // MARK: - State
+
+    static func state(appSession: AppSessionHost) -> AutomationJSONValue {
+        let uiState = appSession.uiState
+        let presentation = appSession.playbackCoordinator?.presentation
+        let library = appSession.libraryVM
+        let settings = AppSettings.shared
+        let fullscreen = FullscreenWindowManager.shared
+
+        let contentMode: String
+        switch uiState.contentMode {
+        case .library: contentMode = "library"
+        case .nowPlaying: contentMode = "nowPlaying"
+        case .playbackHistory: contentMode = "playbackHistory"
+        }
+
+        let fullscreenMode: String
+        switch fullscreen.presentationMode {
+        case .none: fullscreenMode = "none"
+        case .systemFullscreenSpace: fullscreenMode = "system"
+        case .embeddedInWindow: fullscreenMode = "embedded"
+        }
+
+        let selection = library.map { $0.currentSelection.selectionIdentity(in: $0) } ?? "nil"
+        let windows: [AutomationJSONValue] = NSApp.windows
+            .filter { $0.isVisible || $0 === fullscreenKeyWindow() }
+            .map { window in
+                .object([
+                    "title": .string(window.title),
+                    "width": .number(Double(window.frame.width)),
+                    "height": .number(Double(window.frame.height)),
+                    "x": .number(Double(window.frame.origin.x)),
+                    "y": .number(Double(window.frame.origin.y)),
+                    "isKey": .boolean(window.isKeyWindow),
+                    "isMain": .boolean(window === NSApp.mainWindow),
+                ])
+            }
+
+        var payload: [String: AutomationJSONValue] = [
+            "pid": .number(Double(ProcessInfo.processInfo.processIdentifier)),
+            "contentMode": .string(contentMode),
+            "selection": .string(selection),
+            "fullscreenMode": .string(fullscreenMode),
+            "usesFullscreenPlayerUI": .boolean(fullscreen.usesFullscreenPlayerUI),
+            "sidebarVisible": .boolean(uiState.sidebarVisible),
+            "lyricsVisible": .boolean(uiState.lyricsVisible),
+            "windowSkinID": .string(settings.selectedNowPlayingSkinID),
+            "fullscreenSkinID": .string(settings.fullscreen.skinID),
+            "miniPlayerGlassMaterial": .string(settings.fullscreenMiniPlayerGlassMaterial.rawValue),
+            "playbackControlsAutoHideSeconds": .number(
+                settings.fullscreen.playbackControlsAutoHideSeconds(for: settings.fullscreen.skinID)
+            ),
+            "windowSkins": .array(SkinRegistry.nowPlayingOptions.map(skinOption)),
+            "fullscreenSkins": .array(SkinRegistry.fullscreenOptions.map(skinOption)),
+            "windows": .array(windows),
+            "trackCount": .number(Double(library?.allTracks.count ?? 0)),
+            "playlistCount": .number(Double(library?.playlists.count ?? 0)),
+        ]
+        if let presentation {
+            payload["playback"] = .object([
+                "title": .string(presentation.title),
+                "artist": .string(presentation.artist),
+                "album": .string(presentation.album ?? ""),
+                "isPlaying": .boolean(presentation.isPlaying),
+                "currentTime": .number(presentation.currentTime),
+                "duration": .number(presentation.duration),
+                "source": .string(presentation.source == .local ? "local" : "external"),
+                "trackID": .string(presentation.localTrack?.id.uuidString ?? ""),
+                "hasArtwork": .boolean(presentation.artworkData != nil || presentation.localArtworkFileURL != nil),
+            ])
+        }
+        return .object(payload)
+    }
+
+    private static func skinOption(_ option: SkinOption) -> AutomationJSONValue {
+        .object([
+            "id": .string(option.id),
+            "name": .string(option.name),
+            "customPackage": .boolean(option.isCustomPackage),
+        ])
+    }
+
+    private static func fullscreenKeyWindow() -> NSWindow? {
+        NSApp.windows.first { $0.isVisible && $0.title.contains("Fullscreen") }
+    }
+
+    // MARK: - Actions
+
+    private static func perform(
+        _ action: String,
+        params: [String: AutomationJSONValue],
+        appSession: AppSessionHost
+    ) async throws -> AutomationJSONValue {
+        let uiState = appSession.uiState
+        switch action {
+        case "route":
+            let target = params["selection"]?.stringValue ?? "allSongs"
+            guard let libraryVM = appSession.libraryVM else {
+                throw DebugActionError("The active library is not ready.")
+            }
+            let selection: LibrarySelection
+            switch target {
+            case "home": selection = .home
+            case "allSongs": selection = .allSongs
+            case "folders": selection = .folders
+            case "allPlaylists": selection = .allPlaylists
+            case "allAlbums": selection = .allAlbums
+            case "allArtists": selection = .allArtists
+            case "playlist":
+                guard let raw = params["id"]?.stringValue,
+                      let id = UUID(uuidString: raw),
+                      libraryVM.playlists.contains(where: { $0.id == id }) else {
+                    throw DebugActionError("Unknown playlist id.")
+                }
+                selection = .playlist(id)
+            case "artist":
+                guard let key = params["key"]?.stringValue,
+                      libraryVM.artistEntries.contains(where: { $0.canonicalName == key }) else {
+                    throw DebugActionError("Unknown artist key.")
+                }
+                selection = .artist(key)
+            case "album":
+                guard let key = params["key"]?.stringValue,
+                      libraryVM.albumEntries.contains(where: { $0.canonicalKey == key }) else {
+                    throw DebugActionError("Unknown album key.")
+                }
+                selection = .album(key)
+            default:
+                throw DebugActionError("Unknown route selection \(target).")
+            }
+            uiState.clearHomeNavigationContext()
+            libraryVM.selectOrResetCurrentSelection(selection)
+            uiState.showLibrary()
+            return state(appSession: appSession)
+
+        case "nowplaying.enter":
+            uiState.showNowPlaying()
+            return state(appSession: appSession)
+
+        case "nowplaying.exit":
+            uiState.showLibrary()
+            return state(appSession: appSession)
+
+        case "skin.set":
+            let kind = params["kind"]?.stringValue ?? "window"
+            guard let id = params["id"]?.stringValue else {
+                throw DebugActionError("skin.set needs an id.")
+            }
+            if kind == "fullscreen" {
+                guard SkinRegistry.fullscreenOptions.contains(where: { $0.id == id }) else {
+                    throw DebugActionError("Unknown fullscreen skin id \(id).")
+                }
+                AppSettings.shared.fullscreen.setSkinID(id)
+            } else {
+                guard SkinRegistry.nowPlayingOptions.contains(where: { $0.id == id }) else {
+                    throw DebugActionError("Unknown window skin id \(id).")
+                }
+                AppSettings.shared.selectedNowPlayingSkinID = id
+            }
+            return state(appSession: appSession)
+
+        case "fullscreen.enter":
+            let mode = params["mode"]?.stringValue ?? "embedded"
+            if mode == "system" {
+                FullscreenWindowManager.shared.showFullscreenWindow()
+            } else {
+                FullscreenWindowManager.shared.showFullscreenPlayerInWindow()
+            }
+            return state(appSession: appSession)
+
+        case "fullscreen.exit":
+            let mode = params["mode"]?.stringValue
+            if mode == "system" || (mode == nil && FullscreenWindowManager.shared.presentationMode == .systemFullscreenSpace) {
+                FullscreenWindowManager.shared.closeFullscreenWindow()
+            } else {
+                FullscreenWindowManager.shared.closeFullscreenPlayerInWindow()
+            }
+            return state(appSession: appSession)
+
+        case "window.resize":
+            guard let width = params["width"]?.numberValue,
+                  let height = params["height"]?.numberValue,
+                  width >= 640, height >= 480 else {
+                throw DebugActionError("window.resize needs width >= 640 and height >= 480.")
+            }
+            guard let window = mainWindow() else {
+                throw DebugActionError("The main window is not available.")
+            }
+            var frame = window.frame
+            let contentFrame = window.contentRect(forFrameRect: frame)
+            let newContent = NSSize(width: width, height: height)
+            let newFrame = window.frameRect(forContentRect: NSRect(origin: contentFrame.origin, size: newContent))
+            frame = newFrame
+            if let screen = window.screen ?? NSScreen.main {
+                frame.origin.x = screen.visibleFrame.midX - frame.width / 2
+                frame.origin.y = screen.visibleFrame.midY - frame.height / 2
+            }
+            window.setFrame(frame, display: true, animate: false)
+            return state(appSession: appSession)
+
+        case "window.preset":
+            let preset = params["preset"]?.stringValue ?? "regular"
+            let size: NSSize
+            switch preset {
+            case "small": size = NSSize(width: 1000, height: 640)
+            case "wide": size = NSSize(width: 1680, height: 820)
+            default: size = NSSize(width: 1388, height: 741)
+            }
+            guard let window = mainWindow() else {
+                throw DebugActionError("The main window is not available.")
+            }
+            var frame = window.frameRect(forContentRect: NSRect(origin: .zero, size: size))
+            if let screen = window.screen ?? NSScreen.main {
+                frame.origin.x = screen.visibleFrame.midX - frame.width / 2
+                frame.origin.y = screen.visibleFrame.midY - frame.height / 2
+            }
+            window.setFrame(frame, display: true, animate: false)
+            return state(appSession: appSession)
+
+        case "window.move":
+            guard let x = params["x"]?.numberValue,
+                  let y = params["y"]?.numberValue else {
+                throw DebugActionError("window.move needs x and y.")
+            }
+            guard let window = mainWindow() else {
+                throw DebugActionError("The main window is not available.")
+            }
+            window.setFrameOrigin(NSPoint(x: x, y: y))
+            return state(appSession: appSession)
+
+        case "settings.material":
+            guard let raw = params["value"]?.stringValue,
+                  let material = AppSettings.FullscreenMiniPlayerGlassMaterial(rawValue: raw) else {
+                throw DebugActionError("settings.material needs clear or normal.")
+            }
+            AppSettings.shared.fullscreenMiniPlayerGlassMaterial = material
+            return state(appSession: appSession)
+
+        case "settings.autohide":
+            guard let seconds = params["seconds"]?.numberValue, seconds >= 0 else {
+                throw DebugActionError("settings.autohide needs a non-negative seconds value.")
+            }
+            let skinID = params["skinID"]?.stringValue ?? AppSettings.shared.fullscreen.skinID
+            AppSettings.shared.fullscreen.setPlaybackControlsAutoHideSeconds(seconds, for: skinID)
+            return state(appSession: appSession)
+
+        case "quickpanel.toggle":
+            NotificationCenter.default.post(name: DebugUIHooks.fullscreenQuickPanelToggleNotification, object: nil)
+            return state(appSession: appSession)
+
+        case "search.set":
+            guard let text = params["text"]?.stringValue else {
+                throw DebugActionError("search.set needs text.")
+            }
+            NotificationCenter.default.post(
+                name: DebugUIHooks.searchTextNotification,
+                object: nil,
+                userInfo: ["text": text]
+            )
+            return .object(["query": .string(text)])
+
+        case "playback.playTrack":
+            guard let raw = params["trackID"]?.stringValue,
+                  let id = UUID(uuidString: raw),
+                  let libraryVM = appSession.libraryVM,
+                  let track = libraryVM.allTracks.first(where: { $0.id == id }) else {
+                throw DebugActionError("Unknown track id.")
+            }
+            appSession.playbackCoordinator?.play(track: track)
+            uiState.showNowPlaying()
+            return state(appSession: appSession)
+
+        case "playback.seek":
+            guard let seconds = params["seconds"]?.numberValue else {
+                throw DebugActionError("playback.seek needs seconds.")
+            }
+            appSession.playbackCoordinator?.seek(to: seconds)
+            return state(appSession: appSession)
+
+        case "playback.toggle":
+            appSession.playbackCoordinator?.playPause()
+            return state(appSession: appSession)
+
+        case "wait":
+            let seconds = min(max(params["seconds"]?.numberValue ?? 0.3, 0), 10)
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            return state(appSession: appSession)
+
+        default:
+            throw DebugActionError("Unknown debug action \(action).")
+        }
+    }
+
+    private static func mainWindow() -> NSWindow? {
+        if let window = NSApp.mainWindow, !window.title.contains("Fullscreen") {
+            return window
+        }
+        return NSApp.windows.first {
+            $0.isVisible && !$0.title.contains("Fullscreen") && $0.contentView != nil
+        }
+    }
+}
+
+private struct DebugActionError: Error {
+    let message: String
+    init(_ message: String) { self.message = message }
+}
+
+private extension AutomationJSONValue {
+    var objectValue: [String: AutomationJSONValue]? {
+        if case .object(let value) = self { return value }
+        return nil
+    }
+
+    var stringValue: String? {
+        if case .string(let value) = self { return value }
+        return nil
+    }
+
+    var numberValue: Double? {
+        if case .number(let value) = self { return value }
+        return nil
+    }
+}
+
+#endif
