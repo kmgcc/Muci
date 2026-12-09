@@ -550,8 +550,13 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
         }
     }
 
-    private func resetBuffer() {
+    /// Clears the PCM history. `inputSampleRate` resets the rate in the same
+    /// critical section, because the sample tap sizes its read from that rate.
+    private func resetBuffer(inputSampleRate: Float? = nil) {
         ringLock.lock()
+        if let inputSampleRate {
+            sampleRate = inputSampleRate
+        }
         clearRingLocked()
         ringLock.unlock()
     }
@@ -724,12 +729,11 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
                 stateLock.unlock()
                 return
             }
-            resetBuffer()
+            resetBuffer(inputSampleRate: 44_100)
             fftInput = [Float](repeating: 0, count: fftSize)
             fftReal = [Float](repeating: 0, count: fftSize / 2)
             fftImag = [Float](repeating: 0, count: fftSize / 2)
             fftMagnitudes = [Float](repeating: 0, count: fftSize / 2)
-            sampleRate = 44_100
             latestDataLock.withLock { $0 = nil }
             stateLock.unlock()
         }
