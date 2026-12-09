@@ -418,7 +418,7 @@ nonisolated struct DSPHybridBassKernel: DSPBlockKernel {
         let amountGain = pow(10.0, (-12.0 + 24.0 * settings.intensity) / 20.0)
         let lowCutoffBoost = max(0.0, min(3.0, (100.0 - max(40.0, min(160.0, settings.cutoffHz))) / 50.0 * 3.0))
         let baseGain = pow(10.0, lowCutoffBoost / 20.0) * 1.15
-        return max(0.0, 20.0 * log10(1.0 + 0.70 * baseGain * amountGain))
+        return max(0.0, 20.0 * log10(1.0 + 0.55 * baseGain * amountGain))
     }
 
     /// First sine coefficient of tanh(tanh(drive * a * sin(phase))),

@@ -298,16 +298,17 @@ nonisolated struct DSPClassicBassKernel: DSPBlockKernel {
 
         self.quad = DSPQuadratureNetwork(sampleRate: fs)
 
-        // Post-highpass: 6th-order (36 dB/oct, tight6) at 0.95 fc (LR4 + 1st section of BW4)
-        let hpFc = 0.95 * fc
-        guard let php1 = DSPFilterDesign.section(.highPass, frequencyHz: hpFc, sampleRate: fs, q: DSPFilterDesign.butterworthQ),
-              let php2 = DSPFilterDesign.section(.highPass, frequencyHz: hpFc, sampleRate: fs, q: DSPFilterDesign.butterworthQ),
-              let php3 = DSPFilterDesign.section(.highPass, frequencyHz: hpFc, sampleRate: fs, q: DSPFilterDesign.fourthOrderQs[0]) else { return nil }
-        let postHPCoeffs = [php1, php2, php3]
+        // Post-highpass: 4th-order Butterworth at 0.6 fc. The fundamental is
+        // already absent from the polynomial; the old 0.95 fc sixth-order
+        // corner cut a note near fc/2's second harmonic by about 11 dB.
+        let hpFc = 0.6 * fc
+        guard let php1 = DSPFilterDesign.section(.highPass, frequencyHz: hpFc, sampleRate: fs, q: DSPFilterDesign.fourthOrderQs[0]),
+              let php2 = DSPFilterDesign.section(.highPass, frequencyHz: hpFc, sampleRate: fs, q: DSPFilterDesign.fourthOrderQs[1]) else { return nil }
+        let postHPCoeffs = [php1, php2]
         self.postHP = DSPBiquadCascade(postHPCoeffs)
 
-        // Post-lowpass: 4th-order Butterworth tracking min(2 * fc, 320 Hz)
-        let lpFc = min(2.0 * fc, 320.0)
+        // Post-lowpass: 4th-order Butterworth tracking min(3 * fc, 480 Hz)
+        let lpFc = min(3.0 * fc, 480.0)
         guard let plp1 = DSPFilterDesign.section(.lowPass, frequencyHz: lpFc, sampleRate: fs, q: DSPFilterDesign.fourthOrderQs[0]),
               let plp2 = DSPFilterDesign.section(.lowPass, frequencyHz: lpFc, sampleRate: fs, q: DSPFilterDesign.fourthOrderQs[1]) else { return nil }
         let postLPCoeffs = [plp1, plp2]
@@ -481,9 +482,9 @@ nonisolated struct DSPClassicBassKernel: DSPBlockKernel {
         let settings = parameters.resolved()
         guard settings.intensity > 0.001 else { return 0.0 }
         let amountGain = pow(10.0, (-12.0 + 24.0 * settings.intensity) / 20.0)
-        // A unit bass note produces about 0.55 of added harmonic peak at the
-        // default orders and amount. Reserving it up front keeps the generator
-        // in its linear region instead of shaving harmonics at the output.
-        return max(0.0, 20.0 * log10(1.0 + 0.55 * amountGain))
+        // Measured added-path peak is about 0.38 of the amount gain for this
+        // generator. Reserving it up front keeps the generator in its linear
+        // region instead of shaving harmonics at the output.
+        return max(0.0, 20.0 * log10(1.0 + 0.38 * amountGain))
     }
 }
