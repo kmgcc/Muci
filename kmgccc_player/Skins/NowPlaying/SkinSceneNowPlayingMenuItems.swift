@@ -25,17 +25,24 @@ struct SkinSceneNowPlayingMenuItems: View {
             externalStableKey: presentation.externalStableKey,
             hasMusicEnrichment: presentation.musicEnrichment != nil
         )
+        let hasTrackActions = presentation.localTrack != nil
         if capabilities.showsMusicEnrichment {
             Button {
                 actions.openMusicInfo()
             } label: {
                 Label("音乐资料", systemImage: "text.book.closed")
             }
-            Divider()
+            if hasTrackActions || capabilities.showsExternalOverride {
+                Divider()
+            }
         }
-        SkinSceneTrackMenuItems()
+        if hasTrackActions {
+            SkinSceneTrackMenuItems()
+            if capabilities.showsExternalOverride {
+                Divider()
+            }
+        }
         if capabilities.showsExternalOverride {
-            Divider()
             Button {
                 actions.openExternalInfo()
             } label: {
