@@ -37,6 +37,7 @@ struct SkinSceneFeeds: View {
     @Environment(\.skinScenePresentation) private var presentation
     @Environment(\.skinSceneHostOverlays) private var overlays
     @Environment(\.skinPlaybackControlsAutoHideSeconds) private var playbackControlsAutoHide
+    @Environment(\.skinResolvedFullscreenGlass) private var resolvedGlass
     @State private var audioLease = SkinSceneAudioLease()
     @State private var lyricsLoad = SkinLyricsLoadMemo()
 
@@ -56,7 +57,12 @@ struct SkinSceneFeeds: View {
                 data.setPlaybackControlsIdleDelay(delay)
             }
             .onDisappear {
-                data.setPlaybackControlsIdleDelay(nil)
+                // Do not clear the idle delay here. SwiftUI can replace this
+                // background during the first layout pass or a skin switch and
+                // run the outgoing feed's onDisappear after the new feed armed
+                // its timer; clearing then left the scene with no auto-hide
+                // until the user changed the setting. A surface that really
+                // loses auto-hide reports nil through `playbackControlsIdleDelay`.
                 audioLease.stop(data.audio)
             }
             .overlay { SkinSceneClockFeed(data: data, role: viewport.surface == .window ? .main : .fullscreen, lead: lyricsLead) }
@@ -276,7 +282,7 @@ struct SkinSceneFeeds: View {
                           "prefs.playbackControlsAutoHide": .number(playbackControlsAutoHide ?? 0),
                           "prefs.miniPlayerAutoHide": .number(playbackControlsAutoHide ?? 0),
                           "prefs.lyricsRenderQuality": .text(String(settings.amllLyricsRenderQualityScale)),
-                          "prefs.miniPlayerGlass": .text(settings.fullscreenMiniPlayerGlassMaterial == .normal ? "normal" : "clear"),
+                          "prefs.miniPlayerGlass": .text(resolvedGlass.controls == .clear ? "clear" : "normal"),
                           "prefs.cassetteKmgLook": .boolean(UserDefaults.standard.bool(forKey: "skin.kmgcccCassette.showKmgLook"))]
         // Preference writes surface through the library refresh trigger.
         let _ = library.refreshTrigger

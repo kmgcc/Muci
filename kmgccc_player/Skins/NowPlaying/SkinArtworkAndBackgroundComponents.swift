@@ -76,7 +76,7 @@ struct SkinBackgroundComponent: View {
                 .contentShape(Rectangle())
                 .contextMenuWithVisibleIcons {
                     SkinMotionArtworkMenuItem(action: actions.viewMotionArtwork)
-                    SkinSceneTrackMenuItems()
+                    SkinSceneNowPlayingMenuItems()
                     if SkinRegistry.customizationEnabled {
                         Divider()
                         Button("刷新皮肤", action: actions.reload)

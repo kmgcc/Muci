@@ -8,6 +8,9 @@ struct SkinParameterSettingsView: View {
     let store: SkinParameterStore
     /// A scene skin draws at the render quality the lyrics share, so it offers that with its own options.
     var showsRenderQuality = false
+    /// Only the development tools pass true; product settings never show the
+    /// author's tuning knobs.
+    var showsDeveloperParameters = false
 
     @Environment(\.fullscreenSettingsPresentationStyle) private var presentationStyle
     @Environment(AppSettings.self) private var settings
@@ -16,7 +19,10 @@ struct SkinParameterSettingsView: View {
     @State private var hintHideTask: Task<Void, Never>?
 
     private var visibleDefinitions: [SkinParameterDefinition] {
-        Self.visibleDefinitions(skinID: skinID, surface: surface, definitions: definitions, store: store)
+        Self.visibleDefinitions(
+            skinID: skinID, surface: surface, definitions: definitions,
+            store: store, showsDeveloperParameters: showsDeveloperParameters
+        )
     }
 
     var body: some View {
@@ -89,7 +95,8 @@ struct SkinParameterSettingsView: View {
                 isOn: Binding(
                     get: { booleanValue(store.value(skinID: skinID, surface: surface, definition: definition)) },
                     set: { set(definition, value: .boolean($0)) }
-                )
+                ),
+                info: definition.info
             )
         case .range(let minimum, let maximum, let step):
             rangeRow(definition, minimum: minimum, maximum: maximum, step: step)
@@ -166,11 +173,20 @@ struct SkinParameterSettingsView: View {
         skinID: String,
         surface: SkinSurface,
         definitions: [SkinParameterDefinition],
-        store: SkinParameterStore
+        store: SkinParameterStore,
+        showsDeveloperParameters: Bool = false
     ) -> [SkinParameterDefinition] {
-        definitions.filter {
-            $0.isUserVisible && $0.surfaces.contains(surface)
-                && isVisible($0, skinID: skinID, surface: surface, definitions: definitions, store: store)
+        definitions.filter { definition in
+            guard definition.surfaces.contains(surface) else { return false }
+            if definition.tier == .developer {
+                guard showsDeveloperParameters else { return false }
+            } else if !definition.isUserVisible {
+                return false
+            }
+            return isVisible(
+                definition, skinID: skinID, surface: surface,
+                definitions: definitions, store: store
+            )
         }
     }
 

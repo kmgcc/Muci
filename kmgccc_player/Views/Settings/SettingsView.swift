@@ -357,7 +357,7 @@ struct SettingsView: View {
 
         let hasMiniPlayer = surface == .window
             ? skin.scene == nil
-            : skin.scene == nil || skin.sceneComponents.contains("control.miniPlayer")
+            : skin.usesBuiltInMiniPlayer
         if hasMiniPlayer {
             let title = surface == .fullscreen ? "播放控件音频可视化" : "Mini Player 音频可视化"
             result.append(entry(title, anchor: "skin.miniplayer", keywords: "频谱 LED 电平"))

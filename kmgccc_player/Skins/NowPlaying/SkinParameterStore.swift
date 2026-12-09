@@ -9,6 +9,28 @@ final class SkinParameterStore {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        migrateIfNeeded()
+    }
+
+    /// The v1 namespace held the experimental Zichao pacing parameters. Moving
+    /// the whole store to v2 keeps any saved experiment from overriding the
+    /// final defaults, while other skins' saved values are carried over.
+    private static let schemaVersion = 2
+    private static let migrationKey = "skin.authorParameters.migrated.v2"
+
+    private func migrateIfNeeded() {
+        guard !defaults.bool(forKey: Self.migrationKey) else { return }
+        let oldPrefix = "skin.authorParameters."
+        let newPrefix = oldPrefix + "v\(Self.schemaVersion)."
+        for key in defaults.dictionaryRepresentation().keys
+        where key.hasPrefix(oldPrefix) && !key.hasPrefix(newPrefix) {
+            let rest = String(key.dropFirst(oldPrefix.count))
+            if !rest.hasPrefix("user.zichao."), let data = defaults.data(forKey: key) {
+                defaults.set(data, forKey: newPrefix + rest)
+            }
+            defaults.removeObject(forKey: key)
+        }
+        defaults.set(true, forKey: Self.migrationKey)
     }
 
     func values(
@@ -56,6 +78,6 @@ final class SkinParameterStore {
     }
 
     private func storageKey(skinID: String, surface: SkinSurface) -> String {
-        "skin.authorParameters.\(skinID).\(surface.rawValue)"
+        "skin.authorParameters.v\(Self.schemaVersion).\(skinID).\(surface.rawValue)"
     }
 }

@@ -49,7 +49,7 @@ extension SkinPackageManifest {
 extension SkinDescriptor {
     private enum CodingKeys: String, CodingKey {
         case id, name, detail, systemImage, surfaces, presentation, audio, artwork
-        case fullscreenTypography, fullscreenDimming, fullscreenOrder, legacy
+        case fullscreenTypography, fullscreenDimming, fullscreenOrder, windowContentBias, capabilities, legacy
     }
 
     init(from decoder: any Decoder) throws {
@@ -65,6 +65,8 @@ extension SkinDescriptor {
         fullscreenTypography = try keys.decodeIfPresent(FullscreenLyricsTypography.self, forKey: .fullscreenTypography) ?? .defaultValue
         fullscreenDimming = try keys.decodeIfPresent(Double.self, forKey: .fullscreenDimming) ?? AppSettings.FullscreenDefaults.dimmingIntensity
         fullscreenOrder = try keys.decodeIfPresent(Int.self, forKey: .fullscreenOrder) ?? 500
+        windowContentBias = try keys.decodeIfPresent(CGFloat.self, forKey: .windowContentBias) ?? 0
+        capabilities = try keys.decodeIfPresent(SkinFullscreenCapabilities.self, forKey: .capabilities)
         legacy = try keys.decodeIfPresent(SkinLegacySettings.self, forKey: .legacy)
     }
 
@@ -81,6 +83,8 @@ extension SkinDescriptor {
         try keys.encode(fullscreenTypography, forKey: .fullscreenTypography)
         try keys.encode(fullscreenDimming, forKey: .fullscreenDimming)
         try keys.encode(fullscreenOrder, forKey: .fullscreenOrder)
+        try keys.encode(windowContentBias, forKey: .windowContentBias)
+        try keys.encodeIfPresent(capabilities, forKey: .capabilities)
         try keys.encodeIfPresent(legacy, forKey: .legacy)
     }
 }

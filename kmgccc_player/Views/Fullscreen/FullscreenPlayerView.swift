@@ -200,6 +200,10 @@ struct FullscreenPlayerView: View {
         SkinRegistry.fullscreenSkin(for: settings.fullscreen.skinID).descriptor
     }
 
+    private var resolvedFullscreenGlass: ResolvedFullscreenGlass {
+        SkinRegistry.fullscreenSkin(for: settings.fullscreen.skinID).resolvedFullscreenGlass
+    }
+
     private var fullscreenLedServiceSignature: String {
         [
             settings.fullscreen.skinID,
@@ -383,6 +387,13 @@ struct FullscreenPlayerView: View {
                 || (hostContext == .systemFullscreenSpace && mode == .systemFullscreenSpace) else { return }
             handleLyricsButtonTap()
             DebugUIHooks.record("fullscreen-lyrics host=\(hostContext.rawValue) visible=\(isShowingLyricsPanel)")
+        }
+        .onReceive(NotificationCenter.default.publisher(for: DebugUIHooks.fullscreenQuickPanelToggleNotification)) { _ in
+            let mode = FullscreenWindowManager.shared.presentationMode
+            guard (hostContext == .embeddedWindow && mode == .embeddedInWindow)
+                || (hostContext == .systemFullscreenSpace && mode == .systemFullscreenSpace) else { return }
+            bottomControls.isQuickAppearancePanelPresented.toggle()
+            DebugUIHooks.record("fullscreen-quickpanel visible=\(bottomControls.isQuickAppearancePanelPresented)")
         }
         .onReceive(NotificationCenter.default.publisher(for: .toggleQueuePanel)) { _ in
             // The video keeps the right panel out of the composition; its
@@ -1860,6 +1871,11 @@ struct FullscreenPlayerView: View {
             ),
             presentation: FullscreenBottomBarPresentation(
                 glassStyle: glassStyle,
+                overlayGlassStyle: FullscreenControlsGlassStyle(
+                    colorScheme: glassStyle.colorScheme,
+                    accentColor: glassStyle.accentColor,
+                    materialStyle: resolvedFullscreenGlass.overlays
+                ),
                 miniPlayerForegroundProfile: foregroundProfile,
                 primaryColor: fullscreenMiniPlayerPrimaryColor,
                 iconBlendMode: fullscreenMiniPlayerIconBlendMode,
@@ -2095,8 +2111,7 @@ struct FullscreenPlayerView: View {
     }
 
     private var fullscreenMiniPlayerForegroundProfile: FullscreenMiniPlayerForegroundProfile {
-        let materialStyle: LiquidGlassPillMaterialStyle =
-            settings.fullscreenMiniPlayerGlassMaterial == .normal ? .normal : .clear
+        let materialStyle = resolvedFullscreenGlass.controls
         return FullscreenMiniPlayerForegroundStrategy.resolve(
             palette: themeStore.semanticPalette,
             localArtworkPolarity: fullscreenLocalArtworkPolarity,
@@ -2118,8 +2133,7 @@ struct FullscreenPlayerView: View {
             return fullscreenMiniPlayerForegroundProfile
         }
 
-        let materialStyle: LiquidGlassPillMaterialStyle =
-            settings.fullscreenMiniPlayerGlassMaterial == .normal ? .normal : .clear
+        let materialStyle = resolvedFullscreenGlass.controls
         return FullscreenMiniPlayerForegroundStrategy.resolve(
             palette: themeStore.semanticPalette,
             localArtworkPolarity: nil,
@@ -2435,8 +2449,7 @@ struct FullscreenPlayerView: View {
     }
 
     private var fullscreenControlsGlassStyle: FullscreenControlsGlassStyle {
-        let materialStyle: LiquidGlassPillMaterialStyle =
-            settings.fullscreenMiniPlayerGlassMaterial == .normal ? .normal : .clear
+        let materialStyle = resolvedFullscreenGlass.controls
 
         // The glass surface uses the polarity complementary to the resolved
         // foreground ink, for both Clear and Normal Glass. This value is also
@@ -2471,8 +2484,7 @@ struct FullscreenPlayerView: View {
     }
 
     private var fullscreenQueueGlassStyle: FullscreenControlsGlassStyle {
-        let materialStyle: LiquidGlassPillMaterialStyle =
-            settings.fullscreenMiniPlayerGlassMaterial == .normal ? .normal : .clear
+        let materialStyle = resolvedFullscreenGlass.overlays
         return FullscreenControlsGlassStyle(
             colorScheme: fullscreenQueueForegroundProfile.colorScheme,
             accentColor: themeStore.usesFallbackThemeColor ? nil : themeStore.accentColor,

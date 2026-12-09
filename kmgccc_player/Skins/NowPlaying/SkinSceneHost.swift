@@ -150,7 +150,7 @@ struct SkinSceneHost: View {
           .contentShape(Rectangle())
           .contextMenuWithVisibleIcons {
               SkinMotionArtworkMenuItem(action: videoFullscreenAction)
-              SkinSceneTrackMenuItems()
+              SkinSceneNowPlayingMenuItems()
               if viewport.surface == .fullscreen {
                   Divider()
                   SkinSceneQuickAppearanceMenuItem()
@@ -173,7 +173,9 @@ struct SkinSceneHost: View {
         .environment(\.skinSceneSession, session)
         .environment(\.skinSceneHost, SkinSceneAppHost())
         .environment(\.skinPlaybackControlsAutoHideSeconds, viewport.surface == .fullscreen
+            && skin.supportsFullscreenPlaybackControlsAutoHide
             ? settings.fullscreen.playbackControlsAutoHideSeconds(for: skin.id) : nil)
+        .environment(\.skinResolvedFullscreenGlass, skin.resolvedFullscreenGlass)
         .environment(\.skinPackageResources, resourceDirectory)
         .environment(\.skinPackageFonts, (skin as? PackagedSkin)?.manifest.fonts ?? [])
         .onPreferenceChange(SkinLyricsSlotKey.self) { configuration in

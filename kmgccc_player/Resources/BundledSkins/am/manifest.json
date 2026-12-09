@@ -11,13 +11,15 @@
     "systemImage": "ipad.landscape",
     "surfaces": [
       "fullscreen"
-    ]
+    ],
+    "capabilities": {
+      "playbackControlsVisibility": "alwaysVisible"
+    }
   },
   "requires": [
     "scene@2",
     "theme@1",
     "host@1",
-    "playbackControls.autoHide@1",
     "clock.playback@1",
     "like@1",
     "output@1",
@@ -25,7 +27,7 @@
     "queue.items@1"
   ],
   "let": {
-    "playbackControlsVisible": "=!host.playbackControlsIdle || !playback.isPlaying || host.queueVisible || state.scrubbing || state.adjustingVolume"
+    "playbackControlsVisible": "=true"
   },
   "scene": {
     "state": {

@@ -14,6 +14,9 @@ struct FullscreenBottomBarMetrics {
 
 struct FullscreenBottomBarPresentation {
     let glassStyle: FullscreenControlsGlassStyle
+    /// Transient overlays (Quick Panel) may use a different material than the
+    /// Mini Player when the skin declares one.
+    var overlayGlassStyle: FullscreenControlsGlassStyle? = nil
     let miniPlayerForegroundProfile: FullscreenMiniPlayerForegroundProfile
     let primaryColor: Color
     let iconBlendMode: BlendMode
@@ -27,6 +30,10 @@ struct FullscreenBottomBarPresentation {
 
     var quickPanelForegroundProfile: FullscreenOverlayForegroundProfile {
         miniPlayerForegroundProfile.quickPanelForegroundProfile
+    }
+
+    var resolvedOverlayGlassStyle: FullscreenControlsGlassStyle {
+        overlayGlassStyle ?? glassStyle
     }
 }
 
@@ -203,7 +210,7 @@ struct FullscreenBottomBarView: View {
             if controls.isQuickAppearancePanelPresented {
                 FullscreenQuickAppearancePanel(
                     scale: scale,
-                    glassStyle: presentation.glassStyle,
+                    glassStyle: presentation.resolvedOverlayGlassStyle,
                     foregroundProfile: presentation.quickPanelForegroundProfile,
                     onDismiss: { actions.setQuickAppearancePanelPresented(false) }
                 )

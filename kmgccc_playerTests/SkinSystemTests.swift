@@ -429,7 +429,15 @@ final class SkinSystemTests: XCTestCase {
         context.now += 0.1
         let midway = site.evaluate(context).number()
         XCTAssertTrue(midway > 1 && midway < 100)
+        // A long gap must not teleport the spring; it integrates a capped step
+        // and keeps moving smoothly.
         context.now += 3
+        let afterGap = site.evaluate(context).number()
+        XCTAssertLessThan(afterGap, 100)
+        for _ in 0..<24 {
+            context.now += 0.25
+            _ = site.evaluate(context)
+        }
         XCTAssertEqual(site.evaluate(context).number(), 100, accuracy: 0.001)
         XCTAssertEqual(site.tier, .frame)
         XCTAssertTrue(site.domains.contains(.follow))
@@ -492,6 +500,19 @@ final class SkinSystemTests: XCTestCase {
         XCTAssertEqual(window.miniPlayer.minY, content.height, accuracy: 0.001)
         XCTAssertEqual(window.window.height, content.height + SkinHostLayout.windowMiniPlayerReserve, accuracy: 0.001)
         XCTAssertLessThanOrEqual(window.miniPlayer.maxY, window.window.maxY)
+
+        // The reserve follows the measured capsule and falls back to the design
+        // height before the first measurement. The optical bias scales with the
+        // content height, so every window size keeps the same relative nudge.
+        XCTAssertEqual(SkinHostLayout.windowMiniPlayerReserve(measuredHeight: nil), 62, accuracy: 0.001)
+        XCTAssertEqual(SkinHostLayout.windowMiniPlayerReserve(measuredHeight: 50), 62, accuracy: 0.001)
+        XCTAssertEqual(SkinHostLayout.windowMiniPlayerReserve(measuredHeight: 60), 72, accuracy: 0.001)
+        let cassette = SkinRegistry.descriptor(for: "kmgccc.cassette")
+        XCTAssertEqual(
+            SkinHostLayout.windowContentBias(for: cassette, contentHeight: 800),
+            cassette.windowContentBias * 0.8,
+            accuracy: 0.001
+        )
 
         let metrics = FullscreenMiniPlayerLayoutMetrics(scale: 1)
         XCTAssertEqual(metrics.containerWidth(for: .all), metrics.minimumExpandedContainerWidth, accuracy: 0.001)
@@ -819,5 +840,141 @@ final class SkinColorLUTTests: XCTestCase {
         let short = try write("LUT_3D_SIZE 2\n0 0 0\n")
         defer { try? FileManager.default.removeItem(at: short) }
         XCTAssertThrowsError(try SkinCubeLUT(contentsOf: short))
+    }
+}
+
+@MainActor
+final class SkinFullscreenCapabilityTests: XCTestCase {
+    func testBuiltInFollowsPreferenceAndKeepsPicker() {
+        for preference in [AppSettings.FullscreenMiniPlayerGlassMaterial.clear, .normal] {
+            let resolved = FullscreenGlassResolver.resolve(
+                isBuiltIn: true,
+                usesNativeMiniPlayer: true,
+                capabilities: nil,
+                preference: preference
+            )
+            XCTAssertEqual(resolved.controls, preference == .normal ? .normal : .clear)
+            XCTAssertEqual(resolved.overlays, resolved.controls)
+            XCTAssertTrue(resolved.showsMaterialPicker)
+            XCTAssertTrue(resolved.usesNativeMiniPlayer)
+        }
+    }
+
+    func testSceneWithoutMiniPlayerIgnoresGlobalPreference() {
+        for preference in [AppSettings.FullscreenMiniPlayerGlassMaterial.clear, .normal] {
+            let resolved = FullscreenGlassResolver.resolve(
+                isBuiltIn: false,
+                usesNativeMiniPlayer: false,
+                capabilities: nil,
+                preference: preference
+            )
+            XCTAssertEqual(resolved.controls, .regular)
+            XCTAssertEqual(resolved.overlays, .regular)
+            XCTAssertFalse(resolved.showsMaterialPicker)
+            XCTAssertFalse(resolved.usesNativeMiniPlayer)
+        }
+    }
+
+    func testUndeclaredSceneWithMiniPlayerGetsFixedRegular() {
+        let resolved = FullscreenGlassResolver.resolve(
+            isBuiltIn: false,
+            usesNativeMiniPlayer: true,
+            capabilities: nil,
+            preference: .normal
+        )
+        XCTAssertEqual(resolved.controls, .regular)
+        XCTAssertEqual(resolved.overlays, .regular)
+        XCTAssertFalse(resolved.showsMaterialPicker)
+        XCTAssertTrue(resolved.usesNativeMiniPlayer)
+    }
+
+    func testDeclaredUserSelectableFollowsPreference() throws {
+        let capabilities = try decode(#"{"miniPlayer":"native","miniPlayerGlass":"userSelectable"}"#)
+        let resolved = FullscreenGlassResolver.resolve(
+            isBuiltIn: false,
+            usesNativeMiniPlayer: true,
+            capabilities: capabilities,
+            preference: .normal
+        )
+        XCTAssertEqual(resolved.controls, .normal)
+        XCTAssertEqual(resolved.overlays, .normal)
+        XCTAssertTrue(resolved.showsMaterialPicker)
+    }
+
+    func testDeclaredFixedPinsMaterialAndHidesPicker() throws {
+        let capabilities = try decode(#"{"miniPlayer":"native","miniPlayerGlass":"fixed","pinnedGlass":"clear"}"#)
+        let resolved = FullscreenGlassResolver.resolve(
+            isBuiltIn: false,
+            usesNativeMiniPlayer: true,
+            capabilities: capabilities,
+            preference: .normal
+        )
+        XCTAssertEqual(resolved.controls, .clear)
+        XCTAssertEqual(resolved.overlays, .clear)
+        XCTAssertFalse(resolved.showsMaterialPicker)
+    }
+
+    func testDeclaredMiniPlayerIsAuthoritativeWhenSceneDoesNotMountIt() throws {
+        let capabilities = try decode(#"{"miniPlayer":"native","miniPlayerGlass":"userSelectable"}"#)
+        let resolved = FullscreenGlassResolver.resolve(
+            isBuiltIn: false,
+            usesNativeMiniPlayer: false,
+            capabilities: capabilities,
+            preference: .clear
+        )
+        XCTAssertTrue(resolved.usesNativeMiniPlayer)
+        XCTAssertTrue(resolved.showsMaterialPicker)
+        XCTAssertEqual(resolved.controls, .clear)
+    }
+
+    func testPartialDeclarationDecodesWithoutLosingDefaults() throws {
+        let capabilities = try decode(#"{"miniPlayerGlass":"fixed"}"#)
+        XCTAssertNil(capabilities.miniPlayer)
+        XCTAssertEqual(capabilities.miniPlayerGlass, .fixed)
+        XCTAssertNil(capabilities.pinnedGlass)
+        XCTAssertTrue(capabilities.isDeclared)
+    }
+
+    func testDescriptorWithoutCapabilitiesStillDecodes() throws {
+        let json = """
+        {"id":"test.scene","name":"Test","detail":"","systemImage":"paintpalette","surfaces":["fullscreen"]}
+        """
+        let descriptor = try JSONDecoder().decode(SkinDescriptor.self, from: Data(json.utf8))
+        XCTAssertNil(descriptor.capabilities)
+    }
+
+    func testNowPlayingMenuCapabilitiesFollowSourceAndData() {
+        XCTAssertFalse(NowPlayingMenuCapabilities(
+            source: .local, externalStableKey: "external-key", hasMusicEnrichment: false
+        ).showsExternalOverride)
+        XCTAssertTrue(NowPlayingMenuCapabilities(
+            source: .appleMusic, externalStableKey: "external-key", hasMusicEnrichment: false
+        ).showsExternalOverride)
+        XCTAssertFalse(NowPlayingMenuCapabilities(
+            source: .appleMusic, externalStableKey: nil, hasMusicEnrichment: false
+        ).showsExternalOverride)
+        XCTAssertTrue(NowPlayingMenuCapabilities(
+            source: .local, externalStableKey: nil, hasMusicEnrichment: true
+        ).showsMusicEnrichment)
+    }
+
+    @MainActor
+    func testSceneIdleTimerRearmsWithAnUnchangedDelay() async throws {
+        let data = SkinSceneData()
+        data.setPlaybackControlsIdleDelay(0.05)
+        XCTAssertEqual(data.host["host.playbackControlsIdle"]?.isTruthy, false)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(data.host["host.playbackControlsIdle"]?.isTruthy, true)
+
+        // The first-entry bug: a rebuilt scene reported the same persisted delay
+        // again and the old change-only guard refused to arm a new timer.
+        data.setPlaybackControlsIdleDelay(0.05)
+        XCTAssertEqual(data.host["host.playbackControlsIdle"]?.isTruthy, false)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(data.host["host.playbackControlsIdle"]?.isTruthy, true)
+    }
+
+    private func decode(_ json: String) throws -> SkinFullscreenCapabilities {
+        try JSONDecoder().decode(SkinFullscreenCapabilities.self, from: Data(json.utf8))
     }
 }

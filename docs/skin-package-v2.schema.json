@@ -97,6 +97,22 @@
             ]
           }
         }
+,
+        "windowContentBias": {
+          "type": "number",
+          "description": "window Now Playing only: optical vertical adjustment in points at a 1000 pt content height; positive moves artwork down; fullscreen ignores it"
+        },
+        "capabilities": {
+          "type": "object",
+          "description": "fullscreen host integration declared by the skin; omitted fields keep conservative defaults",
+          "properties": {
+            "miniPlayer": {"enum": ["native", "none"]},
+            "miniPlayerGlass": {"enum": ["userSelectable", "fixed"]},
+            "pinnedGlass": {"enum": ["clear", "regular", "normal"]},
+            "playbackControlsVisibility": {"enum": ["userSetting", "alwaysVisible"]},
+            "pinnedAutoHideSeconds": {"type": "number", "minimum": 0}
+          }
+        }
       }
     },
     "scene": {
@@ -130,7 +146,12 @@
           "title",
           "defaultValue",
           "control"
-        ]
+        ],
+        "properties": {
+          "isUserVisible": {"type": "boolean", "default": false},
+          "tier": {"enum": ["user", "developer"], "default": "user"},
+          "info": {"type": "string", "description": "short note shown from the row's info mark"}
+        }
       }
     },
     "requires": {

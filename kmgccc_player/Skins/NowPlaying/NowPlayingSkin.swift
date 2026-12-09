@@ -61,6 +61,7 @@ extension NowPlayingSkin {
     var isNowPlayingCompatible: Bool { descriptor.surfaces.contains(.window) }
     var sceneComponents: Set<String> { (self as? PackagedSkin)?.sceneComponents ?? [] }
     var supportsFullscreenPlaybackControlsAutoHide: Bool {
+        if descriptor.capabilities?.playbackControlsVisibility == .alwaysVisible { return false }
         if scene == nil { return true }
         guard let package = self as? PackagedSkin,
               let program = package.programs[SkinSurface.fullscreen.rawValue] ?? package.programs["default"] else {

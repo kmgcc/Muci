@@ -29,6 +29,7 @@ struct SkinSceneControlHost<Content: View>: View {
     @Environment(\.motionArtworkFullscreenCoordinator) private var motionFullscreen
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.motionTokens) private var motionTokens
+    @Environment(\.skinResolvedFullscreenGlass) private var resolvedGlass
     @State private var controls = FullscreenBottomControlsCoordinator()
     @State private var providedControls: Set<SkinSceneControl> = []
     @State private var hitRegions = SkinSceneHitRegions()
@@ -44,7 +45,7 @@ struct SkinSceneControlHost<Content: View>: View {
     @State private var volumeHUDHideTask: Task<Void, Never>?
 
     private var nativeContext: SkinNativeControlsContext {
-        let material: LiquidGlassPillMaterialStyle = settings.fullscreenMiniPlayerGlassMaterial == .normal ? .normal : .clear
+        let material = resolvedGlass.controls
         let profile = FullscreenMiniPlayerForegroundStrategy.resolve(
             palette: theme.semanticPalette, localArtworkPolarity: nil,
             hasArtworkThemeColor: theme.palette != nil, controlForeground: controlForeground,
@@ -53,6 +54,11 @@ struct SkinSceneControlHost<Content: View>: View {
         return .init(
             presentation: .init(
                 glassStyle: .init(colorScheme: profile.complementaryGlassColorScheme, accentColor: theme.accentColor, materialStyle: material),
+                overlayGlassStyle: .init(
+                    colorScheme: profile.complementaryGlassColorScheme,
+                    accentColor: theme.accentColor,
+                    materialStyle: resolvedGlass.overlays
+                ),
                 miniPlayerForegroundProfile: profile,
                 primaryColor: Color(nsColor: profile.primary), iconBlendMode: profile.iconBlendMode,
                 playbackMode: playback.stablePresentation.localPlaybackOrderMode ?? settings.playbackOrderMode,
@@ -121,7 +127,7 @@ struct SkinSceneControlHost<Content: View>: View {
                             .onTapGesture { controls.isQuickAppearancePanelPresented = false }
                             .skinControlRegion()
                         FullscreenQuickAppearancePanel(
-                            scale: scale, glassStyle: native.presentation.glassStyle,
+                            scale: scale, glassStyle: native.presentation.resolvedOverlayGlassStyle,
                             foregroundProfile: native.presentation.quickPanelForegroundProfile,
                             onDismiss: { controls.isQuickAppearancePanelPresented = false }
                         )
@@ -162,6 +168,10 @@ struct SkinSceneControlHost<Content: View>: View {
                     SkinSceneHitRegionBridge(regions: hitRegions, rectangles: anchors.map { proxy[$0] })
                         .allowsHitTesting(false)
                 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: DebugUIHooks.fullscreenQuickPanelToggleNotification)) { _ in
+                guard surface == .fullscreen else { return }
+                controls.isQuickAppearancePanelPresented.toggle()
             }
             .sheet(item: $editingTrack) { TrackEditSheet(track: $0).environmentObject(theme) }
             .sheet(isPresented: $showingMusicInfo) {
@@ -228,8 +238,8 @@ struct SkinSceneControlHost<Content: View>: View {
                     VolumeScrollHUD(
                         volume: volumeHUDValue, scale: scale, foregroundProfile: profile,
                         glassStyle: .init(colorScheme: profile.complementaryGlassColorScheme,
-                                          accentColor: native.presentation.glassStyle.accentColor,
-                                          materialStyle: native.presentation.glassStyle.materialStyle)
+                                          accentColor: native.presentation.resolvedOverlayGlassStyle.accentColor,
+                                          materialStyle: native.presentation.resolvedOverlayGlassStyle.materialStyle)
                     )
                     .transition(motionPolicy != .full ? .opacity : .opacity.combined(with: .scale(scale: 0.92)))
                 }

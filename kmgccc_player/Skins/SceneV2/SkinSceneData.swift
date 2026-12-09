@@ -77,9 +77,11 @@ final class SkinSceneData {
         if restartsPlaybackControlsIdle { schedulePlaybackControlsIdle() }
     }
 
+    /// Re-arms on every call with a delay, not only when the stored value changes:
+    /// a scene rebuilt for another surface or after a reload must start its idle
+    /// timer even though the persisted setting never changed.
     func setPlaybackControlsIdleDelay(_ delay: Double?) {
-        guard delay != playbackControlsIdleDelay else { return }
-        playbackControlsIdleDelay = delay
+        if delay != playbackControlsIdleDelay { playbackControlsIdleDelay = delay }
         schedulePlaybackControlsIdle()
     }
 
@@ -87,9 +89,16 @@ final class SkinSceneData {
         playbackControlsIdleTimer?.invalidate()
         playbackControlsIdleTimer = nil
         updateHostFacts(["host.playbackControlsIdle": .boolean(false)])
-        guard let delay = playbackControlsIdleDelay, delay > 0 else { return }
+        guard let delay = playbackControlsIdleDelay, delay > 0 else {
+            DebugUIHooks.record("scene-idle cleared delay=nil-or-zero")
+            return
+        }
+        DebugUIHooks.record("scene-idle armed delay=\(delay)")
         let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
-            MainActor.assumeIsolated { self?.updateHostFacts(["host.playbackControlsIdle": .boolean(true)]) }
+            MainActor.assumeIsolated {
+                DebugUIHooks.record("scene-idle fired")
+                self?.updateHostFacts(["host.playbackControlsIdle": .boolean(true)])
+            }
         }
         RunLoop.main.add(timer, forMode: .common)
         playbackControlsIdleTimer = timer
@@ -137,6 +146,15 @@ final class SkinSceneData {
         guard values.contains(where: { host[$0.key] != $0.value }) else { return }
         revision &+= 1
         host.merge(values) { _, new in new }
+        if DebugUIHooks.diagnosticsEnabled {
+            let watched = values.keys.filter {
+                ["host.playbackControlsIdle", "host.pointerInside", "host.popoutOpen", "host.quickPanelVisible", "host.queueVisible"].contains($0)
+            }
+            if !watched.isEmpty {
+                let detail = watched.sorted().map { "\($0)=\(values[$0].map { String(describing: $0) } ?? "nil")" }.joined(separator: " ")
+                DebugUIHooks.record("scene-host \(detail)")
+            }
+        }
     }
     func updateViewportFacts(_ values: [String: SkinValue]) {
         viewportFacts.merge(values) { _, new in new }

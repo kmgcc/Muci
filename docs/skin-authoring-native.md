@@ -25,6 +25,29 @@
 
 包的根目录包含 `manifest.json`。场景可直接写在 manifest 的 `scene` 中，也可写成包内 JSON 相对路径；`scenes.window` 和 `scenes.fullscreen` 可以提供各自布局。两个模式的选择与参数独立保存。`descriptor.surfaces` 列出皮肤出现在哪些模式的列表中，取 `window` 与 `fullscreen`，默认两者都有。
 
+### 全屏能力声明
+
+`descriptor.capabilities` 声明皮肤与全屏宿主共用哪些部件。字段都可省略，旧包无需修改。
+
+| 字段 | 取值 | 作用 |
+| --- | --- | --- |
+| `miniPlayer` | `native` / `none` | 场景是否挂载内置播放条。省略时按场景中的 `control.miniPlayer` 判断。 |
+| `miniPlayerGlass` | `userSelectable` / `fixed` | 是否允许用户调整播放条材质。省略时按 `fixed` 处理。 |
+| `pinnedGlass` | `clear` / `regular` / `normal` | `fixed` 时使用的材质，省略为 `regular`。 |
+
+没有挂载内置播放条的皮肤，快速面板与队列始终使用 `regular` 材质，不读取播放条材质设置。挂载内置播放条并声明 `userSelectable` 时，快速面板与播放条共用用户设置；声明 `fixed` 时设置项隐藏，材质由 `pinnedGlass` 决定。
+
+```json
+"descriptor": {
+  "id": "example.reading",
+  "name": "示例",
+  "capabilities": {
+    "miniPlayer": "native",
+    "miniPlayerGlass": "userSelectable"
+  }
+}
+```
+
 | 路径 | 内容 |
 | --- | --- |
 | `manifest.json` | 清单与场景 |
@@ -225,7 +248,7 @@ manifest 顶层的 `let` 为反复出现的表达式命名，例如 `"let": {"he
 
 `host.layout` 给出内置宿主为皮肤安排的位置，单位为视口点：`artwork`、`lyrics`、`miniPlayer`、`canvas` 与 `window` 各含 x、y、width、height、midX、midY，`scale` 为宿主缩放。歌词显隐时随之更新。
 
-窗口里的视口是 App 播放条上方的区域：`50%`、`vh` 与 `viewport.height` 都按这块区域计算，内容居中时便以播放条之上的高度为准，与内置皮肤一致。`host.layout.miniPlayer` 是播放条在视口下方的位置，`host.layout.window` 是从视口原点到窗口底边的整块区域；背景要铺到播放条下面时，把 `frame` 写成 `{"x": 0, "y": 0, "anchor": "topLeading", "width": "100%", "height": "=host.layout.window.height"}`。全屏时 `window` 与视口相同。把节点 `frame` 写成 `"x": "=host.layout.lyrics.x"` 并配 `"anchor": "topLeading"`，即可与内置皮肤对齐。`prefs.artBackgroundEnabled` 与 `prefs.artworkScale` 按当前界面读取用户设置。
+窗口里的视口是 App 播放条上方的区域：`50%`、`vh` 与 `viewport.height` 都按这块区域计算，内容居中时便以播放条之上的高度为准，与内置皮肤一致。`descriptor.windowContentBias` 可以在这块可用区域里做一次视觉补偿，单位是内容高度 1000 点时的点值，正数向下；只影响普通窗口，全屏不受影响。`host.layout.miniPlayer` 是播放条在视口下方的位置，`host.layout.window` 是从视口原点到窗口底边的整块区域；背景要铺到播放条下面时，把 `frame` 写成 `{"x": 0, "y": 0, "anchor": "topLeading", "width": "100%", "height": "=host.layout.window.height"}`。全屏时 `window` 与视口相同。把节点 `frame` 写成 `"x": "=host.layout.lyrics.x"` 并配 `"anchor": "topLeading"`，即可与内置皮肤对齐。`prefs.artBackgroundEnabled` 与 `prefs.artworkScale` 按当前界面读取用户设置。
 
 全屏自绘播放控件可在 `requires` 声明 `playbackControls.autoHide@1`，并给控件组设置 `"visible": "=!host.playbackControlsIdle"`。指针静止达到当前皮肤设置的秒数时，`host.playbackControlsIdle` 变为真，移动时恢复为假。这个字段按状态变化更新，可以用于整组控件。若需要在暂停、拖动进度或打开队列时继续显示，可在显隐表达式中加入相应条件。
 
@@ -523,7 +546,7 @@ float4 skinFragment(float2 uv, constant SkinUniforms& u, texture2d<float> artwor
 ]
 ```
 
-`isUserVisible` 为 true 的参数出现在设置的皮肤选项与全屏快速面板中，只为少量重要选项开启。`visibleWhen` 可以引用其他 params，支持参数联动。相邻且 `section` 相同的参数归在同一小标题下。普通用户不编辑位置。场景用到 `control.miniPlayer` 时，快速面板同时列出播放条的可视化、自动隐藏与材质；用到 `background.host` 时，窗口设置列出艺术背景开关。每个参数占一行：名称在左，range 为定宽滑块，数值在滑块末尾。
+`tier` 为 `developer` 的参数只在开发构建的调试工具中显示。`info` 给出参数标题旁信息标记的短说明。`isUserVisible` 为 true 的参数出现在设置的皮肤选项与全屏快速面板中，只为少量重要选项开启。`visibleWhen` 可以引用其他 params，支持参数联动。相邻且 `section` 相同的参数归在同一小标题下。普通用户不编辑位置。场景用到 `control.miniPlayer` 时，快速面板同时列出播放条的可视化、自动隐藏与材质；用到 `background.host` 时，窗口设置列出艺术背景开关。每个参数占一行：名称在左，range 为定宽滑块，数值在滑块末尾。
 
 参数默认立即生效。皮肤只在换行时读取某个值（例如把字体或节奏写进整行的版面）时，给该参数加 `"applies": "nextLine"`；用户调整这些参数后，设置与快速面板的参数列表底部会临时出现一行小字，列出刚调整的参数，提示从下一行歌词起生效；几秒后淡出。立即生效的参数省略该字段。
 
