@@ -206,8 +206,10 @@ float4 zichaoCloud(float2 uv, constant SkinUniforms& u, SkinInputs in) {
     float angle = shape.w * M_PI_F / 180.0;
     float3 toLight = normalize(float3(cos(angle), -sin(angle), -0.55));
 
-    // 演化相位有界：噪声本身周期，时间再长也不会把 float 推到失去精度。
-    float flow = fmod(u.time * motion.x * 0.05, 256.0);
+    // 相位不截断：噪声虽周期，但坐标在查表前还要被缩放、旋转，
+    // 截断会在缩放后的格点上留下一次整片云的跳变。0.05 单位/秒的
+    // 速度在 float 精度内可以连续走数年。
+    float flow = u.time * motion.x * 0.05;
     float threshold = mix(0.72, 0.30, saturate(motion.y));
     float sigma = max(motion.z, 0.0);
     float shade = max(motion.w, 0.0);
@@ -216,9 +218,10 @@ float4 zichaoCloud(float2 uv, constant SkinUniforms& u, SkinInputs in) {
     // 明暗起伏另乘一次：夜间暗部里要更大的起伏才看得出同样多的细节。
     float relief = 0.3 * detailGain;
     float2 cam = camera.xy * max(zoneArgs.w, 0.05);
-    // 镜头先除以云团尺度再落回一个噪声周期。之后的 s·t 很小，float 始终够用。
+    // 镜头先除以云团尺度；s·t 很小，float 在整段播放里都够用。
+    // 与 flow 同理，不能按噪声周期截断坐标。
     float2 camUnits = cam / feature;
-    float2 camPhase = camUnits - 256.0 * floor(camUnits / 256.0);
+    float2 camPhase = camUnits;
     float silver = max(extra.x, 0.0);
     float sink = saturate(extra.y);
     float warp = max(extra.z, 0.0);
