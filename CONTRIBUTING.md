@@ -109,5 +109,6 @@ UI 改动附修改前后截图。动画、全屏或歌词改动最好附短视�
 - 只提交属于本仓库的代码、文档、配置和测试。
 - 不要提交 `.build/`、DerivedData、PyInstaller 中间目录、下载归档、App bundle、密钥、用户数据或本机绝对路径。
 - 不要做与改动无关的大规模格式化、改名或文件搬迁。
+- 发现与本次改动无关、但有实际工程影响的问题，在 PR 或 Issue 中说明位置、证据、影响和建议方向，不要顺手改写；是否处理由维护者安排。
 - 不要手工修改 `kmgccc_player/Resources/AMLL/` 下的生成 bundle——AMLL 源码改动应在 submodule fork 完成，再由同步脚本生成。
 - QQ Music API 只能经 bundled helper 使用，不要在 Swift 中直接调用第三方 API。
