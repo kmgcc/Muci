@@ -267,8 +267,12 @@ struct SkinSceneFeeds: View {
             "motion.speed": .number(MotionTokens.standard.emphasis.duration / max(0.001, motionTokens.emphasis.duration)),
         ]
         for token in MotionToken.allCases { result[.viewport]?["motion.\(token.rawValue)"] = .number(motionTokens[token].duration) }
+        let miniPlayerReserve = SkinHostLayout.windowMiniPlayerReserve(
+            measuredHeight: HomeWindowLayoutState.shared.miniPlayerFrameInWindow.height
+        )
         let layout = SkinHostLayout.frames(size: viewport.size, surface: viewport.surface,
-                                           lyricsVisible: lyricsVisible, presentation: presentation)
+                                           lyricsVisible: lyricsVisible, presentation: presentation,
+                                           miniPlayerReserve: miniPlayerReserve)
         result[.host] = ["host.isActive": .boolean(active), "host.lyricsVisible": .boolean(lyricsVisible),
                          "host.queueVisible": .boolean(ui.isWindowPlaybackQueueVisible),
                          "host.quickPanelVisible": .boolean(overlays.quickPanelVisible),
@@ -282,7 +286,7 @@ struct SkinSceneFeeds: View {
                           "prefs.playbackControlsAutoHide": .number(playbackControlsAutoHide ?? 0),
                           "prefs.miniPlayerAutoHide": .number(playbackControlsAutoHide ?? 0),
                           "prefs.lyricsRenderQuality": .text(String(settings.amllLyricsRenderQualityScale)),
-                          "prefs.miniPlayerGlass": .text(resolvedGlass.controls == .clear ? "clear" : "normal"),
+                          "prefs.miniPlayerGlass": .text(Self.glassName(resolvedGlass.controls)),
                           "prefs.cassetteKmgLook": .boolean(UserDefaults.standard.bool(forKey: "skin.kmgcccCassette.showKmgLook"))]
         // Preference writes surface through the library refresh trigger.
         let _ = library.refreshTrigger
@@ -352,6 +356,15 @@ struct SkinSceneFeeds: View {
         }
         return .record(result)
     }
+
+    private static func glassName(_ style: LiquidGlassPillMaterialStyle) -> String {
+        switch style {
+        case .clear: "clear"
+        case .regular: "regular"
+        case .normal: "normal"
+        }
+    }
+
 }
 
 /// Clock ticks only invalidate this invisible leaf, never the scene root or static siblings.

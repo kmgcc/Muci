@@ -40,10 +40,11 @@ enum SkinHostLayout {
     }
 
     static func frames(size: CGSize, surface: SkinSurface, lyricsVisible: Bool,
-                       presentation: SkinPresentationPolicy) -> Frames {
+                       presentation: SkinPresentationPolicy,
+                       miniPlayerReserve: CGFloat = windowMiniPlayerReserve) -> Frames {
         surface == .fullscreen
             ? fullscreen(size: size, lyricsVisible: lyricsVisible, presentation: presentation)
-            : window(size: size, lyricsVisible: lyricsVisible)
+            : window(size: size, lyricsVisible: lyricsVisible, miniPlayerReserve: miniPlayerReserve)
     }
 
     private static func fullscreen(size: CGSize, lyricsVisible: Bool, presentation: SkinPresentationPolicy) -> Frames {
@@ -87,13 +88,14 @@ enum SkinHostLayout {
     }
 
     /// `size` is the area above the App's mini player; the mini player itself lies just below it.
-    private static func window(size: CGSize, lyricsVisible: Bool) -> Frames {
+    private static func window(size: CGSize, lyricsVisible: Bool, miniPlayerReserve: CGFloat) -> Frames {
         let artworkWidth = lyricsVisible ? size.width * 0.56 : size.width
         let artwork = CGRect(x: 0, y: 0, width: artworkWidth, height: size.height)
         let lyrics = CGRect(x: artworkWidth, y: 24, width: max(0, size.width - artworkWidth - 32), height: max(0, size.height - 36))
         let inset = GlassStyleTokens.miniPlayerHorizontalPadding
-        let miniPlayer = CGRect(x: inset, y: size.height, width: max(0, size.width - inset * 2), height: Constants.Layout.miniPlayerHeight)
-        let window = CGRect(x: 0, y: 0, width: size.width, height: size.height + windowMiniPlayerReserve)
+        let miniPlayerHeight = max(1, miniPlayerReserve - 12)
+        let miniPlayer = CGRect(x: inset, y: size.height, width: max(0, size.width - inset * 2), height: miniPlayerHeight)
+        let window = CGRect(x: 0, y: 0, width: size.width, height: size.height + miniPlayerReserve)
         return Frames(scale: 1, canvas: CGRect(origin: .zero, size: size), artwork: artwork, lyrics: lyrics, miniPlayer: miniPlayer, window: window)
     }
 
