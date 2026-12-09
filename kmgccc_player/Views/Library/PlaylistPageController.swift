@@ -49,6 +49,8 @@ final class PlaylistPageController {
 
     private struct BuildResult: Sendable {
         let rowRecords: [PlaylistPageRowRecord]
+        let libraryRowRecords: [PlaylistPageRowRecord]
+        let libraryTrackIDs: [UUID]
         let queueTrackIDs: [UUID]
         let queueIndexMap: [UUID: Int]
         let displayedTrackCount: Int
@@ -1216,13 +1218,25 @@ final class PlaylistPageController {
                 playlistItemAddedAt: playlistItemAddedAtMap?[track.id]
             )
         }
-        let searchHits = isSearching
-            ? await searchHits(
-                for: trimmedSearch,
-                displayedTrackIDs: displayedTracks.map(\.id),
-                libraryVM: libraryVM
+        // One ranked pass yields both the page-scope hits and the remaining
+        // library matches. The second section is omitted when the page already
+        // covers the whole library, so 全部歌曲 never repeats itself.
+        let showsWholeLibrary = selection == .allSongs || selection == .home
+        let searchSections: LibrarySearchSections = isSearching
+            ? await libraryVM.searchTrackSections(
+                query: trimmedSearch,
+                scopedTo: Set(displayedTrackIDs),
+                scopeLimit: max(100, min(2_000, displayedTrackIDs.count)),
+                libraryLimit: showsWholeLibrary ? 0 : 120
             )
-            : [:]
+            : LibrarySearchSections(scoped: [], library: [])
+        let searchHits = searchSections.scoped.reduce(into: [UUID: LibrarySearchHit]()) {
+            $0[$1.trackID] = $1
+        }
+        let libraryHits = searchSections.library
+        let libraryTracks = libraryHits.compactMap { hit -> Track? in
+            libraryVM.visibleTrack(id: hit.trackID)
+        }
         let pageTrackSources = displayedTracks.map(PageTrackSource.init(track:))
 
         let buildResult = await Self.buildPageResult(
@@ -1230,6 +1244,8 @@ final class PlaylistPageController {
             entries: sortableEntries,
             searchText: trimmedSearch,
             searchHits: searchHits,
+            libraryHits: libraryHits,
+            libraryTracks: libraryTracks.map(PageTrackSource.init(track:)),
             sortKey: libraryVM.trackSortKey,
             sortOrder: libraryVM.trackSortOrder,
             customOrderIDs: customOrderIDs
@@ -1242,8 +1258,14 @@ final class PlaylistPageController {
             guard let track = displayedTrackByID[record.id] else { return nil }
             return PlaylistPageRowModel(record: record, artworkData: track.artworkData)
         }
+        let libraryTrackByID = Dictionary(uniqueKeysWithValues: libraryTracks.map { ($0.id, $0) })
+        let libraryRows: [PlaylistPageRowModel] = buildResult.libraryRowRecords.compactMap { record -> PlaylistPageRowModel? in
+            guard let track = libraryTrackByID[record.id] else { return nil }
+            return PlaylistPageRowModel(record: record, artworkData: track.artworkData)
+        }
         guard queueTracks.count == buildResult.queueTrackIDs.count,
-              rows.count == buildResult.rowRecords.count
+              rows.count == buildResult.rowRecords.count,
+              libraryRows.count == buildResult.libraryRowRecords.count
         else {
             return
         }
@@ -1256,6 +1278,8 @@ final class PlaylistPageController {
             filteredTrackCount: buildResult.filteredTrackCount,
             displayedTotalDuration: buildResult.displayedTotalDuration,
             rows: rows,
+            libraryRows: libraryRows,
+            libraryTracks: buildResult.libraryTrackIDs.compactMap { libraryTrackByID[$0] },
             queueTracks: queueTracks,
             queueIndexMap: buildResult.queueIndexMap,
             header: buildHeaderModel(
@@ -2334,6 +2358,8 @@ final class PlaylistPageController {
         entries: [SortableTrackEntry],
         searchText: String,
         searchHits: [UUID: LibrarySearchHit],
+        libraryHits: [LibrarySearchHit],
+        libraryTracks: [PageTrackSource],
         sortKey: TrackSortKey,
         sortOrder: TrackSortOrder,
         customOrderIDs: [UUID]?
@@ -2414,8 +2440,16 @@ final class PlaylistPageController {
             })
             let displayedTotalDuration = displayedTracks.reduce(0) { $0 + $1.duration }
 
+            let libraryHitByID = Dictionary(uniqueKeysWithValues: libraryHits.map { ($0.trackID, $0) })
+            let librarySourceByID = Dictionary(uniqueKeysWithValues: libraryTracks.map { ($0.id, $0) })
+            let libraryRowRecords = libraryHits.compactMap { hit -> PlaylistPageRowRecord? in
+                guard let source = librarySourceByID[hit.trackID] else { return nil }
+                return makeRowRecord(for: source, searchHit: libraryHitByID[hit.trackID])
+            }
             return BuildResult(
                 rowRecords: rowRecords,
+                libraryRowRecords: libraryRowRecords,
+                libraryTrackIDs: libraryRowRecords.map(\.id),
                 queueTrackIDs: queueTrackIDs,
                 queueIndexMap: queueIndexMap,
                 displayedTrackCount: displayedTracks.count,

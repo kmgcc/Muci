@@ -90,6 +90,11 @@ nonisolated struct SearchHighlightRange: Sendable, Hashable {
     }
 }
 
+nonisolated struct LibrarySearchSections: Sendable, Equatable {
+    var scoped: [LibrarySearchHit]
+    var library: [LibrarySearchHit]
+}
+
 nonisolated struct LibrarySearchHit: Sendable, Equatable {
     let trackID: UUID
     let score: Double

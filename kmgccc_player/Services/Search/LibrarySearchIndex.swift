@@ -256,9 +256,7 @@ actor LibrarySearchIndex {
     ) async -> [LibrarySearchHit] {
         let query = SearchQuery(rawValue: rawQuery)
         guard !query.normalized.isEmpty, limit > 0 else { return [] }
-        let fields = requestedFields.contains(.all) || requestedFields.isEmpty
-            ? Set(LibrarySearchField.allCases)
-            : requestedFields
+        let fields = normalize(requestedFields)
 
         do {
             // Library reload publishes tracks before its utility-priority
@@ -267,89 +265,158 @@ actor LibrarySearchIndex {
             // broken immediately after launch or a library refresh.
             await waitForPendingRebuild()
             try ensureSchema()
+            try Task.checkCancellation()
 
-            var candidateScores: [String: Double] = [:]
-            let retrievalLimit = max(300, min(4_000, limit * 12))
-            try retrieveFTSCandidates(
+            let ranked = try await rankedHits(
                 query: query,
                 fields: fields,
-                limit: retrievalLimit,
-                into: &candidateScores
+                sort: sort,
+                retrievalLimit: max(300, min(4_000, limit * 12)),
+                allowedTrackIDs: allowedTrackIDs
             )
-            try retrieveNgramCandidates(
-                query: query,
-                fields: fields,
-                limit: retrievalLimit,
-                into: &candidateScores
-            )
-
-            let allowedStrings = allowedTrackIDs.map { Set($0.map(\.uuidString)) }
-            let candidateIDs = candidateScores.keys.filter { id in
-                allowedStrings?.contains(id) ?? true
-            }
-            guard !candidateIDs.isEmpty else { return [] }
-
-            let documents = try fetchDocuments(trackIDs: Array(candidateIDs))
-            let ranked = documents.compactMap { document -> LibrarySearchHit? in
-                let baseScore = candidateScores[document.trackID.uuidString] ?? 0
-                let ranking = rank(
-                    document: document,
-                    query: query,
-                    fields: fields,
-                    baseScore: baseScore
-                )
-                guard ranking.score > minimumScore(for: query) else { return nil }
-                return LibrarySearchHit(
-                    trackID: document.trackID,
-                    score: ranking.score,
-                    titleSortKey: document.titleNormalized,
-                    artistSortKey: document.artistNormalized,
-                    albumSortKey: document.albumNormalized,
-                    newestSortValue: document.updatedAt.timeIntervalSince1970,
-                    lyricSnippetLine: ranking.lyricSnippet?.line,
-                    lyricSnippetStartTime: ranking.lyricSnippet?.startTime,
-                    lyricHighlightRanges: ranking.lyricSnippet?.highlightRanges ?? [],
-                    matchedLyrics: ranking.matchedLyrics
-                )
-            }
-            .sorted { lhs, rhs in
-                switch sort {
-                case .relevance:
-                    if abs(lhs.score - rhs.score) > 0.000_1 {
-                        return lhs.score > rhs.score
-                    }
-                case .title, .artist, .album, .newest:
-                    let left: String
-                    let right: String
-                    switch sort {
-                    case .title:
-                        left = lhs.titleSortKey
-                        right = rhs.titleSortKey
-                    case .artist:
-                        left = lhs.artistSortKey
-                        right = rhs.artistSortKey
-                    case .album:
-                        left = lhs.albumSortKey
-                        right = rhs.albumSortKey
-                    case .relevance, .newest:
-                        left = ""
-                        right = ""
-                    }
-                    if sort != .newest, left != right {
-                        return left.localizedStandardCompare(right) == .orderedAscending
-                    }
-                    if sort == .newest,
-                       abs(lhs.newestSortValue - rhs.newestSortValue) > 0.000_1 {
-                        return lhs.newestSortValue > rhs.newestSortValue
-                    }
-                }
-                return lhs.trackID.uuidString < rhs.trackID.uuidString
-            }
-
             return Array(ranked.prefix(limit))
+        } catch is CancellationError {
+            return []
         } catch {
             Log.error("[SearchIndex] search failed query='\(rawQuery)': \(error)", category: .library)
             return []
+        }
+    }
+
+    /// One ranked pass split into the page's own scope and the rest of the
+    /// library. A second query would serialize on the same connection and
+    /// double both the SQLite work and the document decode.
+    func searchSections(
+        query rawQuery: String,
+        scopedTo scope: Set<UUID>,
+        fields requestedFields: Set<LibrarySearchField> = [.all],
+        sort: LibrarySearchSort = .relevance,
+        scopeLimit: Int,
+        libraryLimit: Int
+    ) async -> LibrarySearchSections {
+        let query = SearchQuery(rawValue: rawQuery)
+        guard !query.normalized.isEmpty, scopeLimit > 0 || libraryLimit > 0 else {
+            return LibrarySearchSections(scoped: [], library: [])
+        }
+        let fields = normalize(requestedFields)
+
+        do {
+            await waitForPendingRebuild()
+            try ensureSchema()
+            try Task.checkCancellation()
+
+            let ranked = try await rankedHits(
+                query: query,
+                fields: fields,
+                sort: sort,
+                retrievalLimit: max(300, min(4_000, (scopeLimit + max(0, libraryLimit)) * 12)),
+                allowedTrackIDs: nil
+            )
+            let scoped = ranked.filter { scope.contains($0.trackID) }
+            let library = ranked.filter { !scope.contains($0.trackID) }
+            return LibrarySearchSections(
+                scoped: Array(scoped.prefix(max(0, scopeLimit))),
+                library: Array(library.prefix(max(0, libraryLimit)))
+            )
+        } catch is CancellationError {
+            return LibrarySearchSections(scoped: [], library: [])
+        } catch {
+            Log.error("[SearchIndex] section search failed query='\(rawQuery)': \(error)", category: .library)
+            return LibrarySearchSections(scoped: [], library: [])
+        }
+    }
+
+    private func normalize(_ requestedFields: Set<LibrarySearchField>) -> Set<LibrarySearchField> {
+        requestedFields.contains(.all) || requestedFields.isEmpty
+            ? Set(LibrarySearchField.allCases)
+            : requestedFields
+    }
+
+    /// Retrieval and ranking shared by both public queries. The caller decides
+    /// which candidates to keep and how many results each section may show.
+    private func rankedHits(
+        query: SearchQuery,
+        fields: Set<LibrarySearchField>,
+        sort: LibrarySearchSort,
+        retrievalLimit: Int,
+        allowedTrackIDs: Set<UUID>?
+    ) async throws -> [LibrarySearchHit] {
+        var candidateScores: [String: Double] = [:]
+        try retrieveFTSCandidates(
+            query: query,
+            fields: fields,
+            limit: retrievalLimit,
+            into: &candidateScores
+        )
+        try retrieveNgramCandidates(
+            query: query,
+            fields: fields,
+            limit: retrievalLimit,
+            into: &candidateScores
+        )
+        try Task.checkCancellation()
+
+        let allowedStrings = allowedTrackIDs.map { Set($0.map(\.uuidString)) }
+        let candidateIDs = candidateScores.keys.filter { id in
+            allowedStrings?.contains(id) ?? true
+        }
+        guard !candidateIDs.isEmpty else { return [] }
+
+        let documents = try fetchDocuments(trackIDs: Array(candidateIDs))
+        return documents.compactMap { document -> LibrarySearchHit? in
+            let baseScore = candidateScores[document.trackID.uuidString] ?? 0
+            let ranking = rank(
+                document: document,
+                query: query,
+                fields: fields,
+                baseScore: baseScore
+            )
+            guard ranking.score > minimumScore(for: query) else { return nil }
+            return LibrarySearchHit(
+                trackID: document.trackID,
+                score: ranking.score,
+                titleSortKey: document.titleNormalized,
+                artistSortKey: document.artistNormalized,
+                albumSortKey: document.albumNormalized,
+                newestSortValue: document.updatedAt.timeIntervalSince1970,
+                lyricSnippetLine: ranking.lyricSnippet?.line,
+                lyricSnippetStartTime: ranking.lyricSnippet?.startTime,
+                lyricHighlightRanges: ranking.lyricSnippet?.highlightRanges ?? [],
+                matchedLyrics: ranking.matchedLyrics
+            )
+        }
+        .sorted { lhs, rhs in
+            switch sort {
+            case .relevance:
+                if abs(lhs.score - rhs.score) > 0.000_1 {
+                    return lhs.score > rhs.score
+                }
+            case .title, .artist, .album, .newest:
+                let left: String
+                let right: String
+                switch sort {
+                case .title:
+                    left = lhs.titleSortKey
+                    right = rhs.titleSortKey
+                case .artist:
+                    left = lhs.artistSortKey
+                    right = rhs.artistSortKey
+                case .album:
+                    left = lhs.albumSortKey
+                    right = rhs.albumSortKey
+                case .relevance, .newest:
+                    left = ""
+                    right = ""
+                }
+                if sort != .newest, left != right {
+                    return left.localizedStandardCompare(right) == .orderedAscending
+                }
+                if sort == .newest,
+                   abs(lhs.newestSortValue - rhs.newestSortValue) > 0.000_1 {
+                    return lhs.newestSortValue > rhs.newestSortValue
+                }
+            }
+            return lhs.trackID.uuidString < rhs.trackID.uuidString
         }
     }
 

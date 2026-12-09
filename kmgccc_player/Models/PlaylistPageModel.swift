@@ -107,12 +107,17 @@ struct PlaylistPageModel {
     let filteredTrackCount: Int
     let displayedTotalDuration: Double
     var rows: [PlaylistPageRowModel]
+    /// Whole-library matches shown under 「更多结果」 while the page is
+    /// searching a narrower scope. Empty when the page already shows the whole
+    /// library or the query is cleared.
+    var libraryRows: [PlaylistPageRowModel] = []
+    var libraryTracks: [Track] = []
     var queueTracks: [Track]
     let queueIndexMap: [UUID: Int]
     var header: PlaylistPageHeaderModel?
 
     var isEmpty: Bool {
-        rows.isEmpty
+        rows.isEmpty && libraryRows.isEmpty
     }
 }
 

@@ -28,6 +28,7 @@ struct PlaylistDetailView: View {
     @Environment(LibraryCacheServices.self) private var cacheServices
     @Environment(UIStateViewModel.self) private var uiState
     @EnvironmentObject private var themeStore: ThemeStore
+    @Environment(AppSettings.self) private var settings
     @Environment(\.motionTokens) private var motionTokens
     @Environment(\.motionPolicy) private var motionPolicy
 
@@ -183,7 +184,7 @@ struct PlaylistDetailView: View {
                 PlaylistDetailSkeletonView(showHeader: false)
             } else if playableSourceTrackCount == 0 {
                 emptyStateView
-            } else if currentRows.isEmpty && isFiltering {
+            } else if currentRows.isEmpty && !hasLibraryResults && isFiltering {
                 noResultsView
             } else {
                 trackListView
@@ -234,6 +235,14 @@ struct PlaylistDetailView: View {
 
     private var currentRows: [PlaylistPageRowModel] {
         activePage?.rows ?? []
+    }
+
+    private var libraryRows: [PlaylistPageRowModel] {
+        activePage?.libraryRows ?? []
+    }
+
+    private var hasLibraryResults: Bool {
+        isFiltering && !libraryRows.isEmpty
     }
 
     private var queueTracks: [Track] {
@@ -308,15 +317,21 @@ struct PlaylistDetailView: View {
     private var trackListView: some View {
         GeometryReader { proxy in
             ScrollView(.vertical) {
-                trackRowsContent
+                Group {
+                    if isFiltering {
+                        searchResultRows
+                    } else {
+                        trackRowsContent
+                            .transaction { tx in
+                                if !pageController.isManualTrackReorderActive {
+                                    tx.animation = nil
+                                }
+                            }
+                    }
+                }
                 .padding(.top, scrollContentTopPadding)
                 .padding(.bottom, listBottomPadding)
                 .padding(.horizontal, Constants.Layout.listHorizontalPadding)
-                .transaction { tx in
-                    if !pageController.isManualTrackReorderActive {
-                        tx.animation = nil
-                    }
-                }
             }
             .frame(width: proxy.size.width, height: proxy.size.height + scrollFadeTopChromeInset, alignment: .topLeading)
             .background(PlaylistLayoutPassProbe(key: "PlaylistDetailView.trackList"))
@@ -469,7 +484,7 @@ struct PlaylistDetailView: View {
                     .controlSize(.large)
                     .padding(.vertical, 40)
                     .frame(maxWidth: .infinity)
-            } else if currentRows.isEmpty && isFiltering {
+            } else if currentRows.isEmpty && !hasLibraryResults && isFiltering {
                 VStack(spacing: 10) {
                     Image(systemName: "magnifyingglass")
                         .font(.system(size: 28))
@@ -481,10 +496,86 @@ struct PlaylistDetailView: View {
                 .padding(.vertical, 40)
                 .frame(maxWidth: .infinity)
             } else {
-                trackRowsContent
-                    .padding(.horizontal, Constants.Layout.listHorizontalPadding)
+                Group {
+                    if isFiltering {
+                        searchResultRows
+                    } else {
+                        trackRowsContent
+                    }
+                }
+                .padding(.horizontal, Constants.Layout.listHorizontalPadding)
             }
         }
+    }
+
+    /// Search results use one SwiftUI list for both sections. The page's
+    /// AppKit table fills the remaining height, which would leave a large gap
+    /// between the scope hits and 「更多结果」; searching also disables
+    /// reordering and multiselect, so the table's editing affordances are not
+    /// needed here.
+    @ViewBuilder
+    private var searchResultRows: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            if !currentRows.isEmpty {
+                LazyVStack(spacing: 0) {
+                    ForEach(currentRows) { row in
+                        searchRow(row, inScope: true)
+                    }
+                }
+            }
+            if hasLibraryResults {
+                Text("更多结果")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .padding(.top, 20)
+                    .padding(.bottom, 6)
+                LazyVStack(spacing: 0) {
+                    ForEach(libraryRows) { row in
+                        searchRow(row, inScope: false)
+                    }
+                }
+            }
+        }
+        .accessibilityIdentifier("library.searchResults")
+    }
+
+    private func searchRow(_ row: PlaylistPageRowModel, inScope: Bool) -> some View {
+        TrackRowView(
+            model: row.trackRowModel,
+            isPlaying: playerVM.currentTrack?.id == row.id,
+            isSelected: false,
+            enableSecondaryInteractions: true,
+            onTap: { _ in
+                if inScope {
+                    guard let track = pageController.latestTrackFromLibrary(trackID: row.id) else { return }
+                    playbackCoordinator.playTrack(
+                        track,
+                        inQueueFrom: queueTracks,
+                        libraryQueueSource: .librarySelection(selectionIdentity)
+                    )
+                } else {
+                    playLibraryRow(row)
+                }
+            },
+            rowPrimaryColor: themeStore.appForegroundPalette.primaryColor,
+            rowSecondaryColor: themeStore.appForegroundPalette.secondaryColor,
+            rowTertiaryColor: themeStore.appForegroundPalette.tertiaryColor,
+            artworkTintMode: settings.artworkTintMode
+        ) {
+            trackMenu(trackID: row.id)
+        }
+        .id(row.id)
+    }
+
+    private func playLibraryRow(_ row: PlaylistPageRowModel) {
+        guard let page = activePage,
+              let track = page.libraryTracks.first(where: { $0.id == row.id })
+        else { return }
+        playbackCoordinator.playTrack(
+            track,
+            inQueueFrom: page.libraryTracks,
+            libraryQueueSource: .librarySelection("allSongs")
+        )
     }
 
     private var loadingView: some View {

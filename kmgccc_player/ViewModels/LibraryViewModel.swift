@@ -4208,6 +4208,26 @@ final class LibraryViewModel {
         }
     }
 
+    /// One index pass split into the current page scope and the rest of the
+    /// library. The page keeps its own ordering; the second section is ranked
+    /// by the same relevance score and already excludes the scope's tracks.
+    func searchTrackSections(
+        query: String,
+        scopedTo trackIDs: Set<UUID>,
+        scopeLimit: Int,
+        libraryLimit: Int
+    ) async -> LibrarySearchSections {
+        guard !trackIDs.isEmpty || libraryLimit > 0 else {
+            return LibrarySearchSections(scoped: [], library: [])
+        }
+        return await searchIndex.searchSections(
+            query: query,
+            scopedTo: trackIDs,
+            scopeLimit: max(1, scopeLimit),
+            libraryLimit: max(0, libraryLimit)
+        )
+    }
+
     // MARK: - Display Helpers
 
     /// Title for the current view.

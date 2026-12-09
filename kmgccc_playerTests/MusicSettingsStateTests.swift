@@ -626,6 +626,79 @@ final class MusicSettingsStateTests: XCTestCase {
         await index.close()
     }
 
+    func testSearchSectionsSplitScopeAndLibraryWithStableDeduplication() async throws {
+        let root = temporaryLibraryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let paths = kmgccc_player.LibraryPaths(rootURL: root)
+        try paths.createRequiredDirectories()
+        let index = LibrarySearchIndex(paths: paths)
+        let inScopeA = UUID(), inScopeB = UUID(), elsewhere = UUID()
+
+        func source(_ id: UUID, _ title: String) -> SearchDocumentSource {
+            SearchDocumentSource(
+                trackID: id,
+                titleRaw: title,
+                artistRaw: "Night Artist",
+                albumRaw: "Night Album",
+                albumArtistRaw: nil,
+                ttmlLyricsFileURL: nil,
+                plainLyricsFileURL: nil,
+                inlineTTMLText: nil,
+                inlinePlainLyricsText: nil,
+                playCount: 0,
+                preferenceScore: 0,
+                lastPlayedAt: nil,
+                updatedAt: Date(timeIntervalSince1970: 100),
+                artistCreditsRaw: nil,
+                filePathRaw: "/Music/\(title).flac",
+                formatRaw: "flac"
+            )
+        }
+
+        await index.replaceAllDocuments(
+            [source(inScopeA, "Blue Moon"), source(inScopeB, "Blue Train"), source(elsewhere, "Blue Sky")],
+            reason: "search-sections-test"
+        )
+
+        let sections = await index.searchSections(
+            query: "blue",
+            scopedTo: [inScopeA, inScopeB],
+            scopeLimit: 10,
+            libraryLimit: 10
+        )
+        XCTAssertEqual(Set(sections.scoped.map(\.trackID)), Set([inScopeA, inScopeB]))
+        XCTAssertEqual(sections.library.map(\.trackID), [elsewhere])
+        XCTAssertTrue(Set(sections.scoped.map(\.trackID)).isDisjoint(with: sections.library.map(\.trackID)))
+
+        let emptyScope = await index.searchSections(
+            query: "blue",
+            scopedTo: [],
+            scopeLimit: 10,
+            libraryLimit: 10
+        )
+        XCTAssertTrue(emptyScope.scoped.isEmpty)
+        XCTAssertEqual(emptyScope.library.count, 3)
+
+        let wholeLibrary = await index.searchSections(
+            query: "blue",
+            scopedTo: [inScopeA, inScopeB],
+            scopeLimit: 10,
+            libraryLimit: 0
+        )
+        XCTAssertEqual(wholeLibrary.library.count, 0)
+        XCTAssertEqual(Set(wholeLibrary.scoped.map(\.trackID)), Set([inScopeA, inScopeB]))
+
+        let truncated = await index.searchSections(
+            query: "blue",
+            scopedTo: [inScopeA, inScopeB],
+            scopeLimit: 1,
+            libraryLimit: 1
+        )
+        XCTAssertEqual(truncated.scoped.count, 1)
+        XCTAssertEqual(truncated.library.count, 1)
+        await index.close()
+    }
+
     func testSearchIndexReturnsTimedLyricSnippetAfterAsyncRebuild() async throws {
         let root = temporaryLibraryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
