@@ -126,6 +126,50 @@ final class ExternalAudioCaptureTests: XCTestCase {
         XCTAssertEqual(second, reference)
     }
 
+    func testHighRateSpectrumPreservesTheFirstTwoBands() {
+        let engine = TunedSpectrumEngine()
+        let counts = [7, 11]
+        engine.setExtraBandCounts(Set(counts))
+
+        func bands(at sampleRate: Double) -> [[Float]] {
+            engine.reset()
+            let count = TunedSpectrumInput.sampleCount(at: sampleRate)
+            let samples = (0..<count).map { index -> Float in
+                let time = Double(index - count + 1) / sampleRate
+                return Float(0.06 * sin(2 * .pi * 70 * time) + 0.018 * sin(2 * .pi * 117 * time))
+            }
+            engine.ingest(pcm: samples, sampleRate: sampleRate)
+            engine.advance(dt: 1.0 / 60)
+            return counts.map { Array(engine.wave(bandCount: $0).prefix(2)) }
+        }
+
+        let reference = bands(at: 48_000)
+        for sampleRate in [96_000.0, 192_000.0, 384_000.0] {
+            let highRate = bands(at: sampleRate)
+            for (expected, actual) in zip(reference, highRate) {
+                XCTAssertEqual(expected.count, 2)
+                XCTAssertEqual(actual.count, 2)
+                for (goal, value) in zip(expected, actual) {
+                    XCTAssertGreaterThan(goal, 0.15)
+                    XCTAssertEqual(value, goal, accuracy: 0.01, "Sample rate: \(sampleRate)")
+                }
+            }
+        }
+    }
+
+    func testSpectrumDecimationRejectsUltrasoundThatWouldAliasToBass() {
+        let sampleRate = 192_000.0
+        let count = TunedSpectrumInput.sampleCount(at: sampleRate)
+        let samples = (0..<count).map { index in
+            Float(sin(2 * .pi * (48_000 - 70) * Double(index) / sampleRate))
+        }
+        var input = TunedSpectrumInput(decimation: TunedSpectrumInput.decimation(for: sampleRate))
+        let reduced = input.samples(from: samples)
+
+        XCTAssertEqual(reduced.count, TunedSpectrumInput.windowSize)
+        XCTAssertLessThan(reduced.map(abs).max() ?? 1, 0.001)
+    }
+
     func testSignalClassifierDistinguishesRealSilenceFromPermissionDenial() {
         var classifier = ExternalAudioSignalClassifier()
         classifier.reset(startedAt: 100)

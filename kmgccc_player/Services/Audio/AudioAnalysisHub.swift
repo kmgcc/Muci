@@ -111,12 +111,11 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
     /// Renderer-clock sample tap. The 30Hz `process()` publish is a *display*
     /// cadence inherited from the LED meter; a spectrum that wants to follow the
     /// music at the renderer's own 60Hz rate should not be throttled to half of
-    /// it. This delivers the newest `fftSize` samples on every renderer buffer,
-    /// straight from the ring buffer, without touching the FFT cadence above.
+    /// it. This snapshots the newest samples straight from the ring buffer,
+    /// without touching the FFT cadence above.
     private nonisolated(unsafe) var sampleTap: (@Sendable ([Float], Float) -> Void)?
     private nonisolated(unsafe) var timedSampleTap: (@Sendable ([Float], Float, AudioFrameTimingStamp) -> Void)?
     private let sampleTapLock = NSLock()
-    private nonisolated(unsafe) var sampleTapBuffer: [Float] = []
     private nonisolated(unsafe) var lastSampleTapUptime: TimeInterval = 0
     private nonisolated(unsafe) var skippedProcessReads: UInt64 = 0
     private nonisolated(unsafe) var processedFrames: UInt64 = 0
@@ -176,12 +175,11 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
 
     init() {
         self.window = [Float](repeating: 0, count: fftSize)
-        self.ringBuffer = [Float](repeating: 0, count: fftSize * 4)
+        self.ringBuffer = [Float](repeating: 0, count: TunedSpectrumInput.maximumSampleCount)
         self.fftInput = [Float](repeating: 0, count: fftSize)
         self.fftReal = [Float](repeating: 0, count: fftSize / 2)
         self.fftImag = [Float](repeating: 0, count: fftSize / 2)
         self.fftMagnitudes = [Float](repeating: 0, count: fftSize / 2)
-        self.sampleTapBuffer = [Float](repeating: 0, count: fftSize)
 
         processingQueue.setSpecific(key: processingQueueKey, value: ())
         rebuildFFT()
@@ -224,7 +222,7 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
         sampleTapLock.unlock()
     }
 
-    /// Registers a timing-instrumented sample tap for low-latency spectrum analysis.
+    /// Registers a spectrum tap with enough source-rate PCM for its analysis window.
     nonisolated func setTimedSampleTap(_ tap: (@Sendable ([Float], Float, AudioFrameTimingStamp) -> Void)?) {
         sampleTapLock.lock()
         timedSampleTap = tap
@@ -296,7 +294,7 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
             stateLock.unlock()
             return
         }
-        sampleRate = Float(pcm.sampleRate)
+        updateInputSampleRateLocked(Float(pcm.sampleRate))
 
         let capacity = ringBuffer.count
         ringBuffer.withUnsafeMutableBufferPointer { destination in
@@ -430,7 +428,7 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
             return
         }
 
-        sampleRate = incomingRate
+        updateInputSampleRateLocked(incomingRate)
         let capacity = ringBuffer.count
         ringBuffer.withUnsafeMutableBufferPointer { destination in
             guard let destinationBase = destination.baseAddress else { return }
@@ -482,8 +480,7 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
         scheduleEventDrivenProcessIfNeeded()
     }
 
-    /// Hands the newest `fftSize` samples to the renderer-clock / external-tap sample tap.
-    /// Cheap and non-blocking: a contended lock just drops this buffer.
+    /// Snapshots the newest samples for the tap. A contended lock drops this frame.
     private func deliverSampleTap(stamp: AudioFrameTimingStamp, throttleExternal: Bool) {
         sampleTapLock.lock()
         let tap = sampleTap
@@ -500,24 +497,26 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
         guard tap != nil || timedTap != nil else { return }
         guard ringLock.try() else { return }
 
+        let rate = sampleRate
+        let count = timedTap != nil ? TunedSpectrumInput.sampleCount(at: Double(rate)) : fftSize
         let capacity = ringBuffer.count
-        sampleTapBuffer.withUnsafeMutableBufferPointer { out in
-            guard let base = out.baseAddress else { return }
-            var readIndex = writeIndex - fftSize
-            if readIndex < 0 { readIndex += capacity }
-            let firstChunk = min(fftSize, capacity - readIndex)
-            ringBuffer.withUnsafeBufferPointer { ring in
-                guard let ringBase = ring.baseAddress else { return }
-                base.update(from: ringBase.advanced(by: readIndex), count: firstChunk)
-                if firstChunk < fftSize {
-                    base.advanced(by: firstChunk).update(from: ringBase, count: fftSize - firstChunk)
+        let readIndex = (writeIndex + capacity - count) % capacity
+        let firstChunk = min(count, capacity - readIndex)
+        // The mailbox can retain the previous window. Copy each new snapshot
+        // directly into its own storage, without copying the previous contents.
+        let samples = ringBuffer.withUnsafeBufferPointer { ring in
+            Array<Float>(unsafeUninitializedCapacity: count) { out, initializedCount in
+                let input = ring.baseAddress!
+                let output = out.baseAddress!
+                output.initialize(from: input.advanced(by: readIndex), count: firstChunk)
+                if firstChunk < count {
+                    output.advanced(by: firstChunk).initialize(from: input, count: count - firstChunk)
                 }
+                initializedCount = count
             }
         }
-        let rate = sampleRate
         ringLock.unlock()
 
-        let samples = sampleTapBuffer
         if let timedTap {
             timedTap(samples, rate, stamp)
         } else if let tap {
@@ -553,11 +552,21 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
 
     private func resetBuffer() {
         ringLock.lock()
+        clearRingLocked()
+        ringLock.unlock()
+    }
+
+    private func updateInputSampleRateLocked(_ rate: Float) {
+        guard sampleRate != rate else { return }
+        sampleRate = rate
+        clearRingLocked()
+    }
+
+    private func clearRingLocked() {
         writeIndex = 0
         ringBuffer.withUnsafeMutableBufferPointer { ptr in
-            ptr.initialize(repeating: 0)
+            ptr.baseAddress!.update(repeating: 0, count: ptr.count)
         }
-        ringLock.unlock()
     }
 
     // MARK: - Playback-state gating
