@@ -1,6 +1,7 @@
 {
   "type": "layer",
   "id": "backdrop",
+  "visible": "=!let.bgOff",
   "hitTesting": false,
   "frame": { "x": 0, "y": 0, "anchor": "topLeading", "width": "100%", "height": "=host.layout.window.height" },
   "aperture": {

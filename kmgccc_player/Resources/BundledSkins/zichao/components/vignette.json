@@ -1,6 +1,7 @@
 {
   "type": "gradient",
   "id": "vignette",
+  "visible": "=!let.bgOff",
   "mode": "elliptical",
   "hitTesting": false,
   "radius": 0.71,

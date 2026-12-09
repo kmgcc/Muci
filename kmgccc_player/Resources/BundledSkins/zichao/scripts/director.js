@@ -348,6 +348,42 @@ var Director = (function () {
 
   // MARK: Camera
 
+  const CURVE_DUR = { camSnap: 0.9, camLine: 1.3, camLineSlow: 1.8, camLineLong: 2.4 }
+
+  /**
+   * How unhurried this line feels, as two 0..1 numbers (0 fast/tight, 0.5 mid-tempo, 1 slow/spacious):
+   * `cam` blends inter-line pause (MelismaKit-style), line interval and singing speed; `word` leans
+   * on the line's own singing speed and interval so a fast burst after a long pause still lands crisply.
+   * For line-timed LRC where `prev.end === curr.start` artificially, the zero gap is ignored.
+   */
+  function linePace(line, before, dur, ownItems) {
+    const start = lineStart(line), end = lineEnd(line)
+    const span = Math.max(0.25, end - start)
+    let beats = 0
+    for (let i = 0; i < ownItems.length; i++) {
+      const it = ownItems[i]
+      if (it.b === 1) continue
+      beats += it.k === 1 ? Math.max(1, Array.from(String(it.t ?? '')).filter((ch) => !/\s/u.test(ch)).length) : 1
+    }
+    const beatDur = span / Math.max(1, beats)
+    const beforeHasWords = !!(before && Array.isArray(before.words) && before.words.length > 1)
+    const rawGap = before ? Math.max(0, start - lineEnd(before)) : -1
+    const hasGap = !!before && (beforeHasWords || rawGap >= 0.05)
+    // Balanced thresholds returning raw 0..1 slowness (curved in manifest via `params.dynCurve`).
+    // Drawn-out short phrases (high `beatT`, moderate `durT`) keep their slowness via `0.82 * beatT`,
+    // while brisk long lines (low `beatT`, high `durT`) are not falsely dragged into slow territory.
+    const gapT = hasGap ? clamp((rawGap - 0.25) / 1.0, 0, 1) : 0.40
+    const durT = clamp((dur - 1.8) / 3.0, 0, 1)
+    const beatT = clamp((beatDur - 0.22) / 0.43, 0, 1)
+    const lineSlow = Math.max(0.65 * beatT + 0.35 * durT, 0.82 * beatT)
+    const rawCam = hasGap ? Math.max(0.90 * lineSlow + 0.10 * gapT, 0.55 * lineSlow + 0.45 * gapT) : lineSlow
+    const rawWord = hasGap ? Math.max(0.72 * beatT + 0.20 * durT + 0.08 * gapT, 0.85 * beatT) : Math.max(0.78 * beatT + 0.22 * durT, 0.85 * beatT)
+    return {
+      cam: clamp(rawCam, 0, 1),
+      word: clamp(rawWord, 0, 1),
+    }
+  }
+
   /** The zoom after standing back for the edge blur (see edgeBox), never past EDGE_FLOOR of it. */
   const standBack = (zoom, edgeZoom) => (num(edgeZoom, Infinity) < zoom ? Math.max(0.3, zoom * EDGE_FLOOR, edgeZoom) : zoom)
 
@@ -399,9 +435,11 @@ var Director = (function () {
     } else head = prevHead
 
     // The new line stands at least half a screen away along the heading, so the old one leaves.
+    // Fast lines step farther (`stepScale > 1`) so the camera sweeps at higher speed with room to settle.
     const vertical = head === 0 || head === 3
-    const stepX = Math.max((prevSize[0] + size[0]) / 2 + 110, line.width * 0.5 / (scale * zoom))
-    const stepY = Math.max((prevSize[1] + size[1]) / 2 + 130, line.height * 0.5 / (scale * zoom))
+    const stepK = clamp(num(line.stepScale, 1), 1, 2.5)
+    const stepX = Math.max((prevSize[0] + size[0]) / 2 + 110, line.width * 0.5 / (scale * zoom)) * stepK
+    const stepY = Math.max((prevSize[1] + size[1]) / 2 + 130, line.height * 0.5 / (scale * zoom)) * stepK
     const x = prev.index < 0 ? px
       : (vertical ? px * 0.8 + (rand(2.9, 0.7) - 0.5) * Math.min(Math.max(prevSize[0], size[0]) * 0.3, 360)
         : px + (head === 1 ? 1 : -1) * stepX)
@@ -722,8 +760,9 @@ var Director = (function () {
     accent.sinceFocus = focus ? 0 : Math.min(sinceFocus, FOCUS_GAP)
     accent.focusAt = focus ? heroTime[0] : null
     accent.focusSeed = Math.round(hash01(index * 3.17 + ctx.titleLength * 0.13 + 0.59) * 1000)
-    // Springy lines bounce at the full setting; the rest barely. Each word keeps the bounce of
-    // its own line (`eb`), so a carried partner settles the way it began.
+    // Springy lines bounce at the full setting; the rest barely. Each word keeps the bounce and
+    // singing pace of its own line (`eb`, `wp`), so a carried partner settles the way it began.
+    const pace = linePace(line, before, dur, own.items)
     const springy = hit || r(4.37, 0.15) < 0.45 ? 1 : 0.2
     const bounce = num(p.bounce, 0.2) * springy
     // Each word also keeps its line's accent effect (`ak`) and timing (`as` start, `ad` length),
@@ -731,6 +770,7 @@ var Director = (function () {
     // being cut when the answering line takes over the slot.
     for (let i = 0; i < own.items.length; i++) {
       own.items[i].eb = bounce
+      own.items[i].wp = pace.word
       own.items[i].ak = accent.kind
       own.items[i].as = accent.start
       own.items[i].ad = accent.dur
@@ -754,9 +794,12 @@ var Director = (function () {
     // A longer exchange keeps a frame per singer: the camera crosses to the new singer's side
     // (right for the second voice, left for the first) instead of carrying on its way.
     const turn = !partnerLine && ctx.duet && prevIndex >= 0 && turns(before, line) ? (voice(line).side ? 1 : 2) : -1
+    const curveExp = clamp(num(p.dynCurve, 1.5), 0.5, 3)
+    const fastDist = p.dynPace ? clamp(num(p.dynCamFastDist, 1.55), 1, 2.5) : 1
+    const stepScale = fastDist + (1 - fastDist) * Math.pow(pace.cam, curveExp)
     const placed = pairAim
       ? placePair(camPrev, { size: box, dur, width, height, min, k, edgeZoom }, pairAim[0], pairAim[1] + lift, { zoom: SHOTS[shot].zoom, roll })
-      : placeCamera(camPrev, { index, size: box, hit, dur, width, height, min, k, turn, edgeZoom,
+      : placeCamera(camPrev, { index, size: box, hit, dur, width, height, min, k, turn, edgeZoom, stepScale,
         span: end - start, spinChance: num(p.spinChance, 0.08), spinAngle: num(p.spinAngle, 1) })
     // A line of its own steps at least half a screen away; if the line before still reaches
     // it (hanging punctuation, backing vocals and their parallax), it steps on further.
@@ -772,7 +815,11 @@ var Director = (function () {
         placed.scrollX += step[0] * 40 * k; placed.scrollY += step[1] * 40 * k
       }
     }
-    const cam = Object.assign({}, placed, { y: placed.y - lift, ay: placed.y, lift })
+    const cam = Object.assign({}, placed, {
+      y: placed.y - lift, ay: placed.y, lift,
+      baseDur: num(CURVE_DUR[placed.curve], 1.3),
+      pace: pace.cam,
+    })
     // How far, as a share of the view, the edge box may reach from the camera while it follows
     // a word: each axis with the other at rest, inside the drift radius; 0.44 across and 0.42
     // down at most, the room a translation always had.
@@ -855,6 +902,7 @@ var Director = (function () {
       heroBox: { x: heroBox[0], y: heroBox[1], w: heroBox[2], h: heroBox[3] },
       accent,
       entry: { bounce, time: num(p.entry, 0.9), min: num(p.entryMin, 0.45) },
+      wordPace: pace.word, camPace: pace.cam,
       cam, cap, edge: edgeRec, comet, ornament,
       run, handoff: passed, handoffAt: passed ? passed.at : lastAt,
       ghost: { x: ghost[0], y: ghost[1], scale: ghost[2], text: own.ghostText },
@@ -934,11 +982,20 @@ var Director = (function () {
     // When the line before leaves: on the time it was told, though after a pause the lyrics
     // switch up to a second ahead of that, so its exit runs on unbroken through the change.
     record.leaveAt = record.early ? num(prev.camNext.at, now) : now
-    // The camera set off toward this line on the upcoming record's curve; it keeps that curve,
-    // so the move runs on at one speed through the change.
+    // The camera set off toward this line on the upcoming record's curve and pace; it keeps them,
+    // so the move runs on at one speed through the change, and already-entering words stay locked.
     if (told) {
       record.out = up.out
-      record.cam = Object.assign({}, record.cam, { curve: up.cam.curve })
+      record.cam = Object.assign({}, record.cam, {
+        curve: up.cam.curve,
+        baseDur: num(up.cam.baseDur, record.cam.baseDur),
+        pace: num(up.cam.pace, record.cam.pace),
+      })
+      if (num(up.wordPace, -1) >= 0) {
+        record.wordPace = up.wordPace
+        record.camPace = num(up.camPace, record.camPace)
+        for (let i = 0; i < record.items.length; i++) if (record.items[i].ln === record.index) record.items[i].wp = up.wordPace
+      }
     }
 
     // The next line, composed while this one plays: the scene puts it in its own slot so its
@@ -949,10 +1006,18 @@ var Director = (function () {
     if (next) {
       const nextStart = num(next.start, 0), nextEnd = num(next.end, 0)
       if (nextStart > now && nextEnd - nextStart >= 0.25) {
-        upcoming = compose(record, index + 1, next, ctx, nextStart, clamp(nextEnd - nextStart + 1.2, 0.8, 14),
+        const afterStart = input.after ? num(input.after.start, 0) : 0
+        const upDur = afterStart > nextStart
+          ? clamp(afterStart - nextStart, 0.8, 14)
+          : clamp(nextEnd - nextStart + 1.2, 0.8, 14)
+        upcoming = compose(record, index + 1, next, ctx, nextStart, upDur,
           { before: line, after: input.after || null })
         const c = upcoming.cam
-        camNext = { x: c.x, y: c.ay, zoom: c.zoom, roll: c.roll, spin: num(c.spin, 0), curve: c.curve, k: ctx.k, at: nextStart, scrollX: c.scrollX, scrollY: c.scrollY }
+        camNext = {
+          x: c.x, y: c.ay, zoom: c.zoom, roll: c.roll, spin: num(c.spin, 0),
+          curve: c.curve, baseDur: c.baseDur, pace: c.pace,
+          k: ctx.k, at: nextStart, scrollX: c.scrollX, scrollY: c.scrollY,
+        }
       }
     }
     // Lyrics hidden: the title card stands alone and the backdrop holds still. The line is

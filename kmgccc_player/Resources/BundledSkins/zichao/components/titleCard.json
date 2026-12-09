@@ -76,7 +76,7 @@
       "component": "visualizer.capsuleSpectrum",
       "visible": "=let.titleInstr",
       "enter": { "type": "fade+scale", "token": "navigation", "scale": 0.6, "delay": "=motion.emphasis + motion.navigation" },
-      "props": { "count": "=let.titleBars", "scale": "=let.capsuleScale" },
+      "props": { "count": "=let.titleBars", "scale": "=let.capsuleScale", "brightness": "=let.specK" },
       "hitTesting": false,
       "frame": { "x": "50%", "y": "=let.titleSpecY", "width": "=let.capsuleRowW", "height": "=let.titleSpecH" },
       "depth": 0.6

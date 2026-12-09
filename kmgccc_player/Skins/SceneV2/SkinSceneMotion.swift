@@ -93,10 +93,12 @@ struct SkinFollowSpring {
     }
 
     mutating func advance(to now: Double, spec: MotionSpec, ease: Double) {
-        let elapsed = now - time
+        // Cap a long gap and keep integrating instead of snapping: a debugger
+        // pause, an occluded window or a sleeping display must not teleport a
+        // camera or the cloud scroll.
+        let elapsed = min(max(0, now - time), 0.25)
         guard moving, elapsed > 0 else { time = max(time, now); return }
         time = now
-        guard elapsed < 2 else { snap(); return }
         let spring = spec.spring
         let omega = (spring.stiffness / max(0.0001, spring.mass)).squareRoot()
         let zeta = spring.damping / (2 * (spring.stiffness * max(0.0001, spring.mass)).squareRoot())

@@ -73,7 +73,7 @@
       "id": "capsules",
       "component": "visualizer.capsuleSpectrum",
       "visible": "=state.gap.kind == 1",
-      "props": { "count": "=let.gapBars", "scale": "=let.capsuleScale" },
+      "props": { "count": "=let.gapBars", "scale": "=let.capsuleScale", "brightness": "=let.specK" },
       "frame": { "x": "50%", "y": "50%", "width": "=let.gapBarsRowW", "height": "=let.gapBarsH" }
     },
     {
@@ -81,7 +81,7 @@
       "id": "capsulesReflection",
       "component": "visualizer.capsuleSpectrum",
       "visible": "=state.gap.kind == 1",
-      "props": { "count": "=let.gapBars", "scale": "=let.capsuleScale" },
+      "props": { "count": "=let.gapBars", "scale": "=let.capsuleScale", "brightness": "=let.specK" },
       "scaleY": -1,
       "opacity": 0.16,
       "blur": "=let.stageMin * 0.0033",

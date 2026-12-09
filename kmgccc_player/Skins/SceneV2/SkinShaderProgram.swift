@@ -43,13 +43,16 @@ final class SkinShaderProgram {
     private var lastNow: Double?
     private var cost = 0.0
     private var overBudget = 0
-    /// Over budget, the shader rests until then and its last frame stays; it resumes on its own.
-    private var pausedUntil = 0.0
+    /// A shader that stays over budget draws at a lower resolution instead of
+    /// freezing: the scene keeps moving and only sharpness drops temporarily.
+    private var degradedScale = 1.0
+    private var recoverAt = 0.0
     private var artwork: MTLTexture?
     private var artworkKey = ""
     private var images: [MTLTexture?] = []
     private var imagesKey = ""
     private var targets: [MTLTexture] = []
+    private var targetScale = 1.0
     private var targetIndex = 0
     private var targetCleared = false
     /// The frame last drawn, placed again while the GPU still holds the next one's inputs.
@@ -68,7 +71,7 @@ final class SkinShaderProgram {
     }
 
     /// Ready to encode a frame: compiled, not stopped, and the GPU holds fewer than two frames.
-    var canDraw: Bool { failure == nil && !pipelines.isEmpty && inFlight < 2 && CACurrentMediaTime() >= pausedUntil }
+    var canDraw: Bool { failure == nil && !pipelines.isEmpty && inFlight < 2 }
 
     // MARK: Update
 
@@ -79,7 +82,7 @@ final class SkinShaderProgram {
         let function = values["function"]?.textValue ?? "skinFragment"
         let nextKey = "\(url?.path ?? "")#\(function)#\(wantsFeedback)"
         if key != nextKey {
-            key = nextKey; feedback = wantsFeedback; pipelines = [:]; copyPipelines = [:]; failure = nil; cost = 0; overBudget = 0; pausedUntil = 0
+            key = nextKey; feedback = wantsFeedback; pipelines = [:]; copyPipelines = [:]; failure = nil; cost = 0; overBudget = 0; degradedScale = 1; recoverAt = 0
             targets = []; lastFrame = nil
             compile(url: url, function: function)
         }
@@ -179,9 +182,12 @@ final class SkinShaderProgram {
 
     /// The frame to draw into and, with feedback, the one before it, cleared on first use.
     func frameTargets(_ size: CGSize, command: MTLCommandBuffer) -> (current: MTLTexture, previous: MTLTexture?)? {
-        let width = max(1, Int(size.width)), height = max(1, Int(size.height))
+        let scale = degradedScale
+        let width = max(1, Int(size.width * scale)), height = max(1, Int(size.height * scale))
         let count = feedback ? 2 : 1
-        if targets.count != count || targets.first.map({ $0.width != width || $0.height != height }) == true {
+        if targets.count != count || targetScale != scale
+            || targets.first.map({ $0.width != width || $0.height != height }) == true {
+            targetScale = scale
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: Self.frameFormat, width: width, height: height, mipmapped: false)
             descriptor.usage = [.renderTarget, .shaderRead]; descriptor.storageMode = .private
             targets = (0..<count).compactMap { _ in device.makeTexture(descriptor: descriptor) }
@@ -219,8 +225,9 @@ final class SkinShaderProgram {
     /// Counts a frame the host committed; `finished` with its GPU time once it ran.
     func began() { inFlight += 1 }
 
-    /// A shader that keeps a frame above the budget for a second is stopped, so the rest of the
-    /// scene keeps its frame rate.
+    /// A shader that keeps a frame above the budget for a second lowers its
+    /// own resolution for a while. Freezing the frame would read as the whole
+    /// background stopping, which is worse than a softer image.
     func finished(seconds: Double, error: String?) {
         inFlight = max(0, inFlight - 1)
         guard failure == nil else { return }
@@ -228,11 +235,15 @@ final class SkinShaderProgram {
         guard seconds.isFinite, seconds > 0 else { return }
         cost = cost == 0 ? seconds : cost * 0.9 + seconds * 0.1
         overBudget = cost > Self.budget ? overBudget + 1 : 0
+        let now = CACurrentMediaTime()
         if overBudget >= Self.budgetFrames {
-            // 暂歇几秒后自动恢复，保留最后一帧；偶发的 GPU 争用不会让背景永久变黑。
-            pausedUntil = CACurrentMediaTime() + 3
+            degradedScale = max(0.55, degradedScale - 0.15)
+            recoverAt = now + 3
             cost = 0; overBudget = 0
-            Log.warning("Skin shader over budget, paused for 3s", category: .ui)
+            Log.warning("Skin shader over budget, drawing at \(Int(degradedScale * 100))% resolution", category: .ui)
+        } else if degradedScale < 1, now >= recoverAt, cost < Self.budget * 0.7 {
+            degradedScale = min(1, degradedScale + 0.15)
+            recoverAt = now + 3
         }
     }
 

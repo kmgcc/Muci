@@ -16,8 +16,9 @@
 // 颜色：受光色是主色，其余颜色是三维空间里的一片缓慢变化的染色场，随卷曲一起扭动，
 // 用宽的过渡与连续的混合晕开，没有硬边。
 //
-// 起步偏移用每帧更换的白噪声，不排成网格；与上一帧（取周围四点的平均）混合，在时间与
-// 空间上一起平均掉。画在 backdrop 的 GPU 图层里，LUT、颗粒、热扰动与失焦都作用于它。
+// 起步偏移用像素与步号决定的确定性低差异值，没有跨帧状态：同一组输入永远得到同一张
+// 画面，尺寸变化、全屏切换和恢复都不会留下旧帧。画在 backdrop 的 GPU 图层里，LUT、
+// 颗粒、热扰动与失焦都作用于它。
 //
 // args（每项 float4，颜色为 sRGB）：
 //   0  镜头 x、镜头 y（点）、缩放、stageMin（点）
@@ -36,26 +37,29 @@
 //      封面塑形（封面亮处云更厚的程度）
 //  15  封面随卷曲流动
 
-static inline float zcHash(float3 p) {
-    p = fract(p * 0.3183099 + float3(0.71, 0.113, 0.419));
-    p *= 17.0;
-    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+// 噪声在整数格点上周期重复（256 格），哈希只做整数位运算。镜头走多远，采样
+// 坐标都会先落回同一个周期内，既不丢精度，也不会在远处出现格点边界。
+constant float zcPeriod = 256.0;
+
+static inline float zcHash(int3 cell) {
+    uint3 v = uint3(cell) & uint3(255u);
+    uint h = v.x * 0x8da6b343u ^ v.y * 0xd8163841u ^ v.z * 0xcb1ab31fu;
+    h ^= h >> 15; h *= 0x2c1b3c6du; h ^= h >> 12; h *= 0x297a2d39u; h ^= h >> 15;
+    return float(h & 0xffffffu) * (1.0 / 16777216.0);
 }
 
 static inline float zcNoise(float3 x) {
+    x -= zcPeriod * floor(x / zcPeriod);
     float3 i = floor(x);
     float3 f = x - i;
     float3 w = f * f * (3.0 - 2.0 * f);
-    float a = zcHash(i),                     b = zcHash(i + float3(1, 0, 0));
-    float c = zcHash(i + float3(0, 1, 0)),   d = zcHash(i + float3(1, 1, 0));
-    float e = zcHash(i + float3(0, 0, 1)),   g = zcHash(i + float3(1, 0, 1));
-    float h = zcHash(i + float3(0, 1, 1)),   k = zcHash(i + float3(1, 1, 1));
-    return mix(mix(mix(a, b, w.x), mix(c, d, w.x), w.y),
+    int3 c = int3(i);
+    float a = zcHash(c),                       b = zcHash(c + int3(1, 0, 0));
+    float c0 = zcHash(c + int3(0, 1, 0)),      d = zcHash(c + int3(1, 1, 0));
+    float e = zcHash(c + int3(0, 0, 1)),       g = zcHash(c + int3(1, 0, 1));
+    float h = zcHash(c + int3(0, 1, 1)),       k = zcHash(c + int3(1, 1, 1));
+    return mix(mix(mix(a, b, w.x), mix(c0, d, w.x), w.y),
                mix(mix(e, g, w.x), mix(h, k, w.x), w.y), w.z);
-}
-
-static inline float zcWhite(float2 p, float seed) {
-    return fract(sin(dot(p + seed * float2(97.31, 41.17), float2(12.9898, 78.233))) * 43758.5453);
 }
 
 // 每个 octave 转一下方向，免得噪声沿坐标轴排成格子。
@@ -202,7 +206,8 @@ float4 zichaoCloud(float2 uv, constant SkinUniforms& u, SkinInputs in) {
     float angle = shape.w * M_PI_F / 180.0;
     float3 toLight = normalize(float3(cos(angle), -sin(angle), -0.55));
 
-    float flow = u.time * motion.x * 0.05;
+    // 演化相位有界：噪声本身周期，时间再长也不会把 float 推到失去精度。
+    float flow = fmod(u.time * motion.x * 0.05, 256.0);
     float threshold = mix(0.72, 0.30, saturate(motion.y));
     float sigma = max(motion.z, 0.0);
     float shade = max(motion.w, 0.0);
@@ -211,6 +216,9 @@ float4 zichaoCloud(float2 uv, constant SkinUniforms& u, SkinInputs in) {
     // 明暗起伏另乘一次：夜间暗部里要更大的起伏才看得出同样多的细节。
     float relief = 0.3 * detailGain;
     float2 cam = camera.xy * max(zoneArgs.w, 0.05);
+    // 镜头先除以云团尺度再落回一个噪声周期。之后的 s·t 很小，float 始终够用。
+    float2 camUnits = cam / feature;
+    float2 camPhase = camUnits - 256.0 * floor(camUnits / 256.0);
     float silver = max(extra.x, 0.0);
     float sink = saturate(extra.y);
     float warp = max(extra.z, 0.0);
@@ -230,7 +238,7 @@ float4 zichaoCloud(float2 uv, constant SkinUniforms& u, SkinInputs in) {
 
     // 变化极慢的量（分区明暗、染色、边缘软硬、封面色）在中间深度取一次，不必每步都算。
     float tMid = tNear * sqrt(1.0 + depth);
-    float3 midPlain = float3((cam + s * tMid) / feature, tMid) + drift;
+    float3 midPlain = float3(camPhase + s * tMid / feature, tMid) + drift;
     float3 midPoint = zcWarp(midPlain, warp, flow);
 
     // 封面上色：封面铺成中间深度上的一张大画（镜像平铺，走到哪里都有画面），每个像素
@@ -262,9 +270,9 @@ float4 zichaoCloud(float2 uv, constant SkinUniforms& u, SkinInputs in) {
 
     // 底雾：同一片云在最远处的延续（同样的卷曲与大片形状，只取前两个 octave、门槛放低），
     // 远处的云沉下去时接着的是自己的形状，不是另一层图。最暗处是底色。
-    float3 farPoint = zcWarp(float3((cam + s * tFar) / feature, tFar) + drift, warp, flow);
+    float3 farPoint = zcWarp(float3(camPhase + s * tFar / feature, tFar) + drift, warp, flow);
     float fog = smoothstep(threshold - 0.3, threshold + 0.25, 0.62 * zcNoise(farPoint) + 0.38 * zcNoise(zcRot * farPoint * 2.03));
-    float3 farPlain = float3((cam + s * tFar) / feature, tFar) + drift;
+    float3 farPlain = float3(camPhase + s * tFar / feature, tFar) + drift;
     float3 floorTint = mix(zcTint(lead, zone0, zone1, zone2, farPlain, tintScale, zoneArgs.x), coverLit, coverMix);
     shadow = mix(shadow, coverShadow, 0.7 * coverMix);
     // 云的空隙里透出底雾，大多仍有一层暗暗的色；只有空隙与底雾的空处重合的一小片接近
@@ -292,8 +300,7 @@ float4 zichaoCloud(float2 uv, constant SkinUniforms& u, SkinInputs in) {
     // 噪点在空间上一并抹平。只靠时间平均时，放进按定格帧率绘制的 GPU 图层后帧数不够，
     // 成了一层颗粒，与图层自己的胶片颗粒混在一起；换成在画面上平滑起伏的偏移，步子的
     // 台阶又会连成一圈圈弯曲的纹路。
-    float seed = fmod(u.frame, 1024.0);
-    float jitter = zcWhite(in.position, fract(seed * 0.618034) * 37.0);
+    float pixelNoise = zcHash(int3(int2(in.position), 71));
     float logSpan = log(tFar / tNear);
 
     float transmittance = 1.0;
@@ -301,6 +308,8 @@ float4 zichaoCloud(float2 uv, constant SkinUniforms& u, SkinInputs in) {
     float tPrev = tNear;
     for (int i = 0; i < steps; i++) {
         // 指数分布的步子：t = 近层 × e^(u·ln(远/近))。
+        // 每步各自的低差异偏移，步与步之间不排成同心壳；像素哈希固定，画面不闪。
+        float jitter = fract(pixelNoise + float(i) * 0.7548776662);
         float t = tNear * exp((float(i) + jitter) / float(steps) * logSpan);
         float dt = t - tPrev; tPrev = t;
         float f = (t - tNear) / (tFar - tNear);
@@ -308,7 +317,7 @@ float4 zichaoCloud(float2 uv, constant SkinUniforms& u, SkinInputs in) {
         float envelope = smoothstep(0.0, 0.15, f) * (1.0 - smoothstep(0.7, 1.0, f));
         // 近处的云边利落些、远处晕开：近层掠过时看得出来，视差带出动感；远处仍是雾。
         float stepEdge = edge * mix(0.6, 1.2, f);
-        float3 p = float3((cam + s * t) / feature, t) + drift;
+        float3 p = float3(camPhase + s * t / feature, t) + drift;
         float3 w = zcWarp(p, warp, flow);
 
         // 噪声各向同性。曾沿视线方向拉长细节，想让前后各步的丝缕对齐，但透视下视线
@@ -358,32 +367,9 @@ float4 zichaoCloud(float2 uv, constant SkinUniforms& u, SkinInputs in) {
     float dark = 1.0 - smoothstep(0.04, brightL, zcToOKLab(color).x);
     color = zcDeepen(color, dark, max(regionArgs.z, 0.0));
 
+    // 每一帧都由（镜头相位、演化相位、像素）直接算出，不读上一帧：尺寸变化、
+    // 全屏切换和恢复都不会留下旧画面的残影，也没有需要平均的逐帧噪声。
     float3 encoded = pow(max(color, float3(0.0)), float3(1.0 / 2.2));
-    // 与上一帧混合，噪点在几帧里平均掉。上一帧先按镜头这一帧的位移挪回来（取中间深度的
-    // 视差与缩放）。位移由着色器自己记：左上角一个透明像素存这一帧的镜头位置（对 256 点
-    // 取余再除以 256，半精度下误差约 0.1 点）与缩放（除以 4，空帧为 0），下一帧读出相减。曾按歌词镜头的速度估算位移，但它
-    // 没算进开场平移、拖拽与呼吸，挪错的上一帧沿镜头方向拖成一道道竖条；挪不准时又只能
-    // 少混，镜头一动噪点就冒出来。
-    // 各深度视差不同，近远之差越大留得越少，但至少留一半：差出的只是沿运动方向的一点
-    // 拖影。刚重载或尺寸变化时上一帧是空的（透明），拖动进度条时镜头猛跳，这两种都不混。
-    // 上一帧若混进了 NaN 也不用（NaN × 0 仍是 NaN），否则画面从此定格。
-    float2 camWrap = cam - 256.0 * floor(cam / 256.0);
-    if (all(in.position < float2(1.0))) { return float4(camWrap / 256.0, zoom / 4.0, 0.0); }
-    float4 stored = in.previous.read(uint2(0, 0));
-    float2 delta = camWrap - stored.xy * 256.0;
-    delta -= 256.0 * round(delta / 256.0);
-    float zoomBefore = max(stored.z * 4.0, 0.05);
-    float2 back = (uv - 0.5) * zoomBefore / zoom + delta * zoomBefore / (tMid * max(sizePoints, float2(1.0))) + 0.5;
-    float residual = length(delta) * (1.0 / tNear - 1.0 / tFar) * zoom + abs(zoomBefore - zoom) * stageMin;
-    float2 texel = 0.75 / max(u.resolution, float2(1.0));
-    float4 previous = 0.25 * (skinPrevious(in, back + float2(texel.x, texel.y)) + skinPrevious(in, back + float2(-texel.x, texel.y))
-                            + skinPrevious(in, back + float2(texel.x, -texel.y)) + skinPrevious(in, back - texel));
-    bool usable = stored.z > 0.005 && all(isfinite(stored)) && previous.a > 0.5 && all(isfinite(previous))
-               && all(back > float2(0.0)) && all(back < float2(1.0)) && length(delta) < stageMin * 0.25;
-    // 留得太多，云自己的流动也被上一帧拖住，显得迟缓。
-    float keep = usable ? 0.78 * mix(0.6, 1.0, exp(-residual * 0.15)) : 0.0;
-    if (keep > 0.0) { encoded = mix(encoded, previous.rgb, keep); }
     if (!all(isfinite(encoded))) { encoded = pow(max(base, float3(0.0)), float3(1.0 / 2.2)); }
-    // 半精度画面不必抖动；图层的颗粒盖住了色带。
     return float4(encoded, 1.0);
 }

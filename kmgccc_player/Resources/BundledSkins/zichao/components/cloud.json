@@ -5,7 +5,7 @@
   "path": "shaders/cloud.metal",
   "function": "zichaoCloud",
   "resolution": "=params.cloudRes",
-  "feedback": true,
+  "feedback": false,
   "spectrum": 0,
   "waveform": 0,
   "depth": 1000,

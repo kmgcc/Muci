@@ -34,12 +34,12 @@
           "width": "=item.v == 1 ? 112 * let.slotUnit * item.s : null"
         },
         "glyphMotion": {
-          "opacity": "=smoothstep(0, 0.4 * let.gEntry, let.gSince + 0.25) * let.slotFade * (1 - let.gRest) * (1 - let.bkOut)",
+          "opacity": "=smoothstep(0, 0.4 * let.gEntry, let.gSince + let.gLead) * let.slotFade * (1 - let.gRest) * (1 - let.bkOut)",
           "scale": "=(1 + (1 - let.gIn) * (item.m == 1 ? (item.k == 1 ? 0.2 : 0.35) : (item.m == 2 ? -0.15 : (item.k == 1 ? 0 : -0.1)))) * (1 - 0.18 * let.bkOut)",
           "rotation": "=item.m == 2 || item.m == 4 ? (1 - let.gIn) * (item.ex >= 0 ? 1 : -1) * (item.m == 2 ? (item.k == 1 ? 14 : 28) : 6) : 0",
           "x": "=(1 - let.gIn) * let.gTravel * (item.m == 3 ? (item.r > 45 ? item.ex : -item.ey) * (mod(glyph.index, 2) == 0 ? 1 : -1) : (item.r > 45 ? item.ey : item.ex))",
           "y": "=(1 - let.gIn) * let.gTravel * (item.m == 3 ? (item.r > 45 ? item.ey : item.ex) * (mod(glyph.index, 2) == 0 ? 1 : -1) : (item.r > 45 ? -item.ex : item.ey)) + sin(time * motion.speed * 1.1 - glyph.index * 0.5 - (item.q ?? index) * 0.7) * glyph.fontSize * 0.01 - 0.14 * let.gRest * glyph.fontSize",
-          "blur": "=min(18, (1 - easeOut((let.gSince + 0.25) / (0.7 * let.gEntry))) * (item.m == 1 ? 0.16 : 0.1) * glyph.fontSize + (0.12 * let.gRest + 0.16 * let.bkOut + params.backBlur) * glyph.fontSize)"
+          "blur": "=min(18, (1 - easeOut((let.gSince + let.gLead) / (0.7 * let.gEntry))) * (item.m == 1 ? 0.16 : 0.1) * glyph.fontSize + (0.12 * let.gRest + 0.16 * let.bkOut + params.backBlur) * glyph.fontSize)"
         }
       }
     }
