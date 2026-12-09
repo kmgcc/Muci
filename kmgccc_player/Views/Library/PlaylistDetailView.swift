@@ -182,7 +182,7 @@ struct PlaylistDetailView: View {
                 errorView(message: libraryVM.lastLoadingError ?? "未知错误")
             } else if pageController.isSelectionTransitioning || activePage == nil {
                 PlaylistDetailSkeletonView(showHeader: false)
-            } else if playableSourceTrackCount == 0 {
+            } else if playableSourceTrackCount == 0 && !(isFiltering && hasLibraryResults) {
                 emptyStateView
             } else if currentRows.isEmpty && !hasLibraryResults && isFiltering {
                 noResultsView
@@ -562,9 +562,50 @@ struct PlaylistDetailView: View {
             rowTertiaryColor: themeStore.appForegroundPalette.tertiaryColor,
             artworkTintMode: settings.artworkTintMode
         ) {
-            trackMenu(trackID: row.id)
+            if inScope {
+                trackMenu(trackID: row.id)
+            } else {
+                libraryTrackMenu(trackID: row.id)
+            }
         }
         .id(row.id)
+    }
+
+    /// Library rows are not members of the page queue, so the page menu's
+    /// Play and 从当前播放列表移除 actions would silently do nothing. Build a
+    /// menu for a standalone library track instead.
+    private func libraryTrackMenu(trackID: UUID) -> AnyView {
+        guard let track = pageController.latestTrackFromLibrary(trackID: trackID) else {
+            return AnyView(Text("library.track_unavailable"))
+        }
+        let queue = activePage?.libraryTracks ?? [track]
+        return AnyView(TrackActionMenuContent(
+            track: track,
+            canSelectMultiple: false,
+            selectedPlaylistID: nil,
+            onSelectMultiple: {},
+            onPlay: {
+                playbackCoordinator.playTrack(
+                    track,
+                    inQueueFrom: queue,
+                    libraryQueueSource: .librarySelection("search")
+                )
+            },
+            onPlayNext: playbackCoordinator.canInsertTracksAfterCurrent
+                ? { playbackCoordinator.insertTracksAfterCurrent([track]) }
+                : nil,
+            onEditTrack: { trackToEdit = $0 },
+            onDeleteFromLibraryRequest: { track in
+                requestTrackDeletion([track])
+            },
+            onRemoveFromCurrentPlaylist: nil,
+            onRelinkLocation: { track in
+                relinkTrackLocation(track)
+            },
+            onShowDetails: { track in
+                trackForDetailReader = track
+            }
+        ))
     }
 
     private func playLibraryRow(_ row: PlaylistPageRowModel) {
@@ -574,7 +615,7 @@ struct PlaylistDetailView: View {
         playbackCoordinator.playTrack(
             track,
             inQueueFrom: page.libraryTracks,
-            libraryQueueSource: .librarySelection("allSongs")
+            libraryQueueSource: .librarySelection("search")
         )
     }
 

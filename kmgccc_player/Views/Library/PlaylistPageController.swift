@@ -1222,7 +1222,10 @@ final class PlaylistPageController {
         // library matches. The second section is omitted when the page already
         // covers the whole library, so 全部歌曲 never repeats itself.
         let showsWholeLibrary = selection == .allSongs || selection == .home
-        let searchSections: LibrarySearchSections = isSearching
+        let supportsTrackSearch = selection != .allAlbums
+            && selection != .allArtists
+            && selection != .allPlaylists
+        let searchSections: LibrarySearchSections = isSearching && supportsTrackSearch
             ? await libraryVM.searchTrackSections(
                 query: trimmedSearch,
                 scopedTo: Set(displayedTrackIDs),
