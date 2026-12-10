@@ -312,12 +312,13 @@ actor LibrarySearchIndex {
                 retrievalLimit: max(300, min(4_000, (scopeLimit + max(0, libraryLimit)) * 12)),
                 allowedTrackIDs: nil
             )
-            let scoped = ranked.filter { scope.contains($0.trackID) }
-            let library = ranked.filter { !scope.contains($0.trackID) }
-            return LibrarySearchSections(
-                scoped: Array(scoped.prefix(max(0, scopeLimit))),
-                library: Array(library.prefix(max(0, libraryLimit)))
-            )
+            // Partition by the scoped rows we can actually show, not by the
+            // whole scope. A page with more matches than scopeLimit would
+            // otherwise drop the overflow from both sections.
+            let scoped = Array(ranked.lazy.filter { scope.contains($0.trackID) }.prefix(max(0, scopeLimit)))
+            let shownScoped = Set(scoped.map(\.trackID))
+            let library = ranked.lazy.filter { !shownScoped.contains($0.trackID) }.prefix(max(0, libraryLimit))
+            return LibrarySearchSections(scoped: scoped, library: Array(library))
         } catch is CancellationError {
             return LibrarySearchSections(scoped: [], library: [])
         } catch {
@@ -363,7 +364,10 @@ actor LibrarySearchIndex {
         guard !candidateIDs.isEmpty else { return [] }
 
         let documents = try fetchDocuments(trackIDs: Array(candidateIDs))
-        return documents.compactMap { document -> LibrarySearchHit? in
+        var hits: [LibrarySearchHit] = []
+        hits.reserveCapacity(documents.count)
+        for (index, document) in documents.enumerated() {
+            if index.isMultiple(of: 64) { try Task.checkCancellation() }
             let baseScore = candidateScores[document.trackID.uuidString] ?? 0
             let ranking = rank(
                 document: document,
@@ -371,8 +375,8 @@ actor LibrarySearchIndex {
                 fields: fields,
                 baseScore: baseScore
             )
-            guard ranking.score > minimumScore(for: query) else { return nil }
-            return LibrarySearchHit(
+            guard ranking.score > minimumScore(for: query) else { continue }
+            hits.append(LibrarySearchHit(
                 trackID: document.trackID,
                 score: ranking.score,
                 titleSortKey: document.titleNormalized,
@@ -383,9 +387,9 @@ actor LibrarySearchIndex {
                 lyricSnippetStartTime: ranking.lyricSnippet?.startTime,
                 lyricHighlightRanges: ranking.lyricSnippet?.highlightRanges ?? [],
                 matchedLyrics: ranking.matchedLyrics
-            )
+            ))
         }
-        .sorted { lhs, rhs in
+        return hits.sorted { lhs, rhs in
             switch sort {
             case .relevance:
                 if abs(lhs.score - rhs.score) > 0.000_1 {

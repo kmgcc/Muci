@@ -696,6 +696,18 @@ final class MusicSettingsStateTests: XCTestCase {
         )
         XCTAssertEqual(truncated.scoped.count, 1)
         XCTAssertEqual(truncated.library.count, 1)
+
+        // A scoped match beyond the scope cap must fall through to 更多结果,
+        // not disappear from both sections.
+        let overflow = await index.searchSections(
+            query: "blue",
+            scopedTo: [inScopeA, inScopeB],
+            scopeLimit: 1,
+            libraryLimit: 10
+        )
+        XCTAssertEqual(overflow.scoped.count, 1)
+        XCTAssertEqual(Set(overflow.scoped.map(\.trackID) + overflow.library.map(\.trackID)),
+                       Set([inScopeA, inScopeB, elsewhere]))
         await index.close()
     }
 
