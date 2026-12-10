@@ -547,7 +547,7 @@ float4 skinFragment(float2 uv, constant SkinUniforms& u, texture2d<float> artwor
 ]
 ```
 
-`tier` 为 `developer` 的参数只在开发构建的调试工具中显示。`info` 给出参数标题旁信息标记的短说明。`isUserVisible` 为 true 的参数出现在设置的皮肤选项与全屏快速面板中，只为少量重要选项开启。`visibleWhen` 可以引用其他 params，支持参数联动。相邻且 `section` 相同的参数归在同一小标题下。普通用户不编辑位置。场景用到 `control.miniPlayer` 时，快速面板同时列出播放条的可视化、自动隐藏与材质；用到 `background.host` 时，窗口设置列出艺术背景开关。每个参数占一行：名称在左，range 为定宽滑块，数值在滑块末尾。
+`tier` 为 `developer` 的参数只在运行时提供默认值，不出现在设置的皮肤选项、快速面板或任何调试开关中；作者的调参过程记在这里，用户看到的只有产品化后的那一项。`info` 给出参数标题旁信息标记的短说明。`isUserVisible` 为 true 的参数出现在设置的皮肤选项与全屏快速面板中，只为少量重要选项开启。`visibleWhen` 可以引用其他 params，支持参数联动。相邻且 `section` 相同的参数归在同一小标题下。普通用户不编辑位置。场景用到 `control.miniPlayer` 时，快速面板同时列出播放条的可视化、自动隐藏与材质；用到 `background.host` 时，窗口设置列出艺术背景开关。每个参数占一行：名称在左，range 为定宽滑块，数值在滑块末尾。
 
 参数默认立即生效。皮肤只在换行时读取某个值（例如把字体或节奏写进整行的版面）时，给该参数加 `"applies": "nextLine"`；用户调整这些参数后，设置与快速面板的参数列表底部会临时出现一行小字，列出刚调整的参数，提示从下一行歌词起生效；几秒后淡出。立即生效的参数省略该字段。
 

@@ -8,9 +8,6 @@ struct SkinParameterSettingsView: View {
     let store: SkinParameterStore
     /// A scene skin draws at the render quality the lyrics share, so it offers that with its own options.
     var showsRenderQuality = false
-    /// Only the development tools pass true; product settings never show the
-    /// author's tuning knobs.
-    var showsDeveloperParameters = false
 
     @Environment(\.fullscreenSettingsPresentationStyle) private var presentationStyle
     @Environment(AppSettings.self) private var settings
@@ -20,8 +17,7 @@ struct SkinParameterSettingsView: View {
 
     private var visibleDefinitions: [SkinParameterDefinition] {
         Self.visibleDefinitions(
-            skinID: skinID, surface: surface, definitions: definitions,
-            store: store, showsDeveloperParameters: showsDeveloperParameters
+            skinID: skinID, surface: surface, definitions: definitions, store: store
         )
     }
 
@@ -173,16 +169,13 @@ struct SkinParameterSettingsView: View {
         skinID: String,
         surface: SkinSurface,
         definitions: [SkinParameterDefinition],
-        store: SkinParameterStore,
-        showsDeveloperParameters: Bool = false
+        store: SkinParameterStore
     ) -> [SkinParameterDefinition] {
         definitions.filter { definition in
             guard definition.surfaces.contains(surface) else { return false }
-            if showsDeveloperParameters {
-                guard definition.tier == .developer else { return false }
-            } else if definition.tier == .developer || !definition.isUserVisible {
-                return false
-            }
+            // Developer parameters are the author's tuning knobs; they never
+            // reach the product settings or the quick panel.
+            if definition.tier == .developer || !definition.isUserVisible { return false }
             return isVisible(
                 definition, skinID: skinID, surface: surface,
                 definitions: definitions, store: store

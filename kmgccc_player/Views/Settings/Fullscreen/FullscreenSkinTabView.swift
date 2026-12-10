@@ -17,9 +17,6 @@ struct FullscreenSkinTabView: View {
     @AppStorage("fullscreenArtBackgroundEnabled") private var fullscreenArtBackgroundEnabled: Bool = true
     @State private var fullscreenArtworkScale: Double = AppSettings.shared.fullscreenArtworkScale
     @State private var fullscreenMiniPlayerGlassMaterial: AppSettings.FullscreenMiniPlayerGlassMaterial = AppSettings.shared.fullscreenMiniPlayerGlassMaterial
-    #if DEBUG
-    @State private var showsDeveloperParameters = false
-    #endif
 
     private let playbackControlsAutoHideOptions: [(title: String, seconds: Double)] = [
         ("常显", 0),
@@ -82,30 +79,6 @@ struct FullscreenSkinTabView: View {
                 }
                 .settingsSearchAnchor("skin.options")
             }
-
-            #if DEBUG
-            if DebugUIHooks.diagnosticsEnabled,
-               selectedSkin.parameterDefinitions.contains(where: { $0.tier == .developer }) {
-                SettingsSection("开发者") {
-                    VStack(alignment: .leading, spacing: presentationStyle.groupSpacing) {
-                        SettingsSwitchRow(
-                            title: "显示实验参数",
-                            isOn: $showsDeveloperParameters,
-                            titleFont: presentationStyle.rowLabelFont,
-                            titleColor: presentationStyle.settingsPrimaryTextColor(appColors: appColors)
-                        )
-                        if showsDeveloperParameters {
-                            SkinParameterSettingsView(
-                                skinID: selectedSkin.id, surface: .fullscreen,
-                                definitions: selectedSkin.parameterDefinitions,
-                                store: SkinRegistry.catalog.parameters,
-                                showsDeveloperParameters: true
-                            )
-                        }
-                    }
-                }
-            }
-            #endif
 
             let hasMiniPlayer = selectedSkin.usesBuiltInMiniPlayer
             let showsMaterialPicker = selectedSkin.resolvedFullscreenGlass.showsMaterialPicker

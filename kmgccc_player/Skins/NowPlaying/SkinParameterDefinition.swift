@@ -58,8 +58,8 @@ struct SkinParameterDefinition: Identifiable, Codable {
     let control: Control
     var surfaces: Set<SkinSurface> = [.window, .fullscreen]
     var isUserVisible: Bool = false
-    /// Developer parameters stay out of the product settings and appear only in
-    /// the debug tools of a development build.
+    /// Developer parameters are the author's tuning knobs: they set defaults but
+    /// never appear in the product settings or the quick panel.
     var tier: Tier = .user
     var visibleWhen: String? = nil
     /// Rows that share a section are grouped under its title in settings and the quick panel.
