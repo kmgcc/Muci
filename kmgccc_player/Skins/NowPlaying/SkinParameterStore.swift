@@ -22,27 +22,34 @@ final class SkinParameterStore {
         guard !defaults.bool(forKey: Self.migrationKey) else { return }
         let oldPrefix = "skin.authorParameters."
         let newPrefix = oldPrefix + "v\(Self.schemaVersion)."
+        var allMigrated = true
         for key in defaults.dictionaryRepresentation().keys
         where key.hasPrefix(oldPrefix) && !key.hasPrefix(newPrefix) {
             let rest = String(key.dropFirst(oldPrefix.count))
-            if let data = defaults.data(forKey: key) {
-                let migrated: Data?
-                if rest.hasPrefix("user.zichao."),
-                   var saved = try? JSONDecoder().decode([String: SkinParameterValue].self, from: data) {
-                    // Drop the experimental pacing blob, but keep the user's
-                    // font, tempo, background, cinema, and LUT choices.
-                    for id in saved.keys where id.hasPrefix("dyn") && id != "dynPace" {
-                        saved.removeValue(forKey: id)
-                    }
-                    migrated = try? JSONEncoder().encode(saved)
-                } else {
-                    migrated = data
-                }
-                if let migrated { defaults.set(migrated, forKey: newPrefix + rest) }
+            guard let data = defaults.data(forKey: key) else {
+                allMigrated = false
+                continue
             }
-            defaults.removeObject(forKey: key)
+            let migrated: Data?
+            if rest.hasPrefix("user.zichao."),
+               var saved = try? JSONDecoder().decode([String: SkinParameterValue].self, from: data) {
+                // Drop the experimental pacing blob, but keep the user's
+                // font, tempo, background, cinema, and LUT choices.
+                for id in saved.keys where id.hasPrefix("dyn") && id != "dynPace" {
+                    saved.removeValue(forKey: id)
+                }
+                migrated = try? JSONEncoder().encode(saved)
+            } else {
+                migrated = data
+            }
+            if let migrated {
+                defaults.set(migrated, forKey: newPrefix + rest)
+                defaults.removeObject(forKey: key)
+            } else {
+                allMigrated = false
+            }
         }
-        defaults.set(true, forKey: Self.migrationKey)
+        if allMigrated { defaults.set(true, forKey: Self.migrationKey) }
     }
 
     func values(
