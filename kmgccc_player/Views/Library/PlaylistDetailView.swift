@@ -182,7 +182,7 @@ struct PlaylistDetailView: View {
                 errorView(message: libraryVM.lastLoadingError ?? "未知错误")
             } else if pageController.isSelectionTransitioning || activePage == nil {
                 PlaylistDetailSkeletonView(showHeader: false)
-            } else if playableSourceTrackCount == 0 && !(isFiltering && hasLibraryResults) {
+            } else if playableSourceTrackCount == 0 {
                 emptyStateView
             } else if currentRows.isEmpty && !hasLibraryResults && isFiltering {
                 noResultsView
