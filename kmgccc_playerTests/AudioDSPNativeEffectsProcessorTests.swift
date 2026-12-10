@@ -1229,6 +1229,27 @@ final class AudioDSPEffectsV2KernelTests: XCTestCase {
         }
     }
 
+    func testClassicBassHotSineStaysBelowFullScaleWithoutLimiter() {
+        let frames = Int(sampleRate * 2)
+        let amplitude = pow(10.0, -1.0 / 20.0)
+        let input = CanonicalPCM(
+            frames: frames, channelCount: 1, sampleRate: sampleRate,
+            data: (0..<frames).map {
+                Float(amplitude * sin(2 * Double.pi * 50 * Double($0) / sampleRate))
+            }
+        )
+        var parameters = DSPClassicBassParameters()
+        parameters.target = .speakers
+        parameters.intensity = 1
+        parameters.cutoffHz = 80
+        parameters.retainsRealBass = true
+        let runtime = bassTestProcessor(.classicBass(parameters: parameters),
+                                        automaticHeadroom: true, limiterEnabled: false)
+        let output = runtime.process(input).data.map(Double.init)
+        let peak = output.map { abs($0) }.max() ?? 0
+        XCTAssertLessThanOrEqual(peak, 0.999, "static reserve must cover the coherent harmonic sum")
+    }
+
     func testRetainingRealBassPreservesFundamental() {
         let frames = Int(sampleRate * 2)
         let analysis = Int(sampleRate)..<frames

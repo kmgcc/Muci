@@ -482,9 +482,9 @@ nonisolated struct DSPClassicBassKernel: DSPBlockKernel {
         let settings = parameters.resolved()
         guard settings.intensity > 0.001 else { return 0.0 }
         let amountGain = pow(10.0, (-12.0 + 24.0 * settings.intensity) / 20.0)
-        // Measured added-path peak is about 0.38 of the amount gain for this
-        // generator. Reserving it up front keeps the generator in its linear
-        // region instead of shaving harmonics at the output.
-        return max(0.0, 20.0 * log10(1.0 + 0.38 * amountGain))
+        // A 50 Hz full-scale cosine through the coherent harmonic sum needs
+        // about 0.57 of the amount gain reserved; 0.38 left the classic path
+        // at +0.55 dBFS before the limiter.
+        return max(0.0, 20.0 * log10(1.0 + 0.57 * amountGain))
     }
 }
