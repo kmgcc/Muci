@@ -15,8 +15,12 @@ enum SkinHostLayout {
     /// The capsule's measured height when the host has one, so a redesign or a
     /// differently sized player never leaves the page centred on a stale number.
     static func windowMiniPlayerReserve(measuredHeight: CGFloat?) -> CGFloat {
-        let height = (measuredHeight ?? 0) > 1 ? measuredHeight! : Constants.Layout.miniPlayerHeight
-        return min(max(height, 40), 96) + 12
+        guard let measuredHeight, measuredHeight > 1 else {
+            return Constants.Layout.miniPlayerHeight + 12
+        }
+        // Sanity-bound a bad measurement, but do not cap at the old design
+        // height: a taller capsule still needs its full reserve.
+        return min(max(measuredHeight, 24), 240) + 12
     }
 
     /// The per-skin optical adjustment, scaled by the real content height.

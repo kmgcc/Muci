@@ -507,6 +507,7 @@ final class SkinSystemTests: XCTestCase {
         XCTAssertEqual(SkinHostLayout.windowMiniPlayerReserve(measuredHeight: nil), 62, accuracy: 0.001)
         XCTAssertEqual(SkinHostLayout.windowMiniPlayerReserve(measuredHeight: 50), 62, accuracy: 0.001)
         XCTAssertEqual(SkinHostLayout.windowMiniPlayerReserve(measuredHeight: 60), 72, accuracy: 0.001)
+        XCTAssertEqual(SkinHostLayout.windowMiniPlayerReserve(measuredHeight: 140), 152, accuracy: 0.001)
         let cassette = SkinRegistry.descriptor(for: "kmgccc.cassette")
         XCTAssertEqual(
             SkinHostLayout.windowContentBias(for: cassette, contentHeight: 800),

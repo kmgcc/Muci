@@ -100,7 +100,7 @@
 ,
         "windowContentBias": {
           "type": "number",
-          "description": "window Now Playing only: optical vertical adjustment in points at a 1000 pt content height; positive moves artwork down; fullscreen ignores it"
+          "description": "built-in window Now Playing renderers only: optical vertical adjustment in points at a 1000 pt content height; positive moves artwork down; scene skins and fullscreen ignore it"
         },
         "capabilities": {
           "type": "object",

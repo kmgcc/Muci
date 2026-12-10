@@ -249,7 +249,7 @@ manifest 顶层的 `let` 为反复出现的表达式命名，例如 `"let": {"he
 
 `host.layout` 给出内置宿主为皮肤安排的位置，单位为视口点：`artwork`、`lyrics`、`miniPlayer`、`canvas` 与 `window` 各含 x、y、width、height、midX、midY，`scale` 为宿主缩放。歌词显隐时随之更新。
 
-窗口里的视口是 App 播放条上方的区域：`50%`、`vh` 与 `viewport.height` 都按这块区域计算，内容居中时便以播放条之上的高度为准，与内置皮肤一致。`descriptor.windowContentBias` 可以在这块可用区域里做一次视觉补偿，单位是内容高度 1000 点时的点值，正数向下；只影响普通窗口，全屏不受影响。`host.layout.miniPlayer` 是播放条在视口下方的位置，`host.layout.window` 是从视口原点到窗口底边的整块区域；背景要铺到播放条下面时，把 `frame` 写成 `{"x": 0, "y": 0, "anchor": "topLeading", "width": "100%", "height": "=host.layout.window.height"}`。全屏时 `window` 与视口相同。把节点 `frame` 写成 `"x": "=host.layout.lyrics.x"` 并配 `"anchor": "topLeading"`，即可与内置皮肤对齐。`prefs.artBackgroundEnabled` 与 `prefs.artworkScale` 按当前界面读取用户设置。
+窗口里的视口是 App 播放条上方的区域：`50%`、`vh` 与 `viewport.height` 都按这块区域计算，内容居中时便以播放条之上的高度为准，与内置皮肤一致。`descriptor.windowContentBias` 可以在这块可用区域里做一次视觉补偿，单位是内容高度 1000 点时的点值，正数向下；只影响内置预设的普通窗口，场景皮肤自行布局，全屏不受影响。`host.layout.miniPlayer` 是播放条在视口下方的位置，`host.layout.window` 是从视口原点到窗口底边的整块区域；背景要铺到播放条下面时，把 `frame` 写成 `{"x": 0, "y": 0, "anchor": "topLeading", "width": "100%", "height": "=host.layout.window.height"}`。全屏时 `window` 与视口相同。把节点 `frame` 写成 `"x": "=host.layout.lyrics.x"` 并配 `"anchor": "topLeading"`，即可与内置皮肤对齐。`prefs.artBackgroundEnabled` 与 `prefs.artworkScale` 按当前界面读取用户设置。
 
 全屏自绘播放控件可在 `requires` 声明 `playbackControls.autoHide@1`，并给控件组设置 `"visible": "=!host.playbackControlsIdle"`。指针静止达到当前皮肤设置的秒数时，`host.playbackControlsIdle` 变为真，移动时恢复为假。这个字段按状态变化更新，可以用于整组控件。若需要在暂停、拖动进度或打开队列时继续显示，可在显隐表达式中加入相应条件。
 
