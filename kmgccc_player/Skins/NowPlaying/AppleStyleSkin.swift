@@ -25,7 +25,6 @@ struct AppleStyleSkin: NowPlayingSkin {
         ),
         audio: SkinAudioDefaults(window: .miniPlayerLED, fullscreen: .skinLED),
         artwork: SkinArtworkDefaults(scale: 1.1, maximumScale: 1.45),
-        windowContentBias: 8,
         legacy: SkinLegacySettings(visualizerNamespace: "skin.appleStyle", defaultsMiniPlayerSpectrumOn: false)
     )
 

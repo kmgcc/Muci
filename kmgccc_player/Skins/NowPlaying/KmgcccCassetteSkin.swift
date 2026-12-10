@@ -23,7 +23,6 @@ struct KmgcccCassetteSkin: NowPlayingSkin {
         audio: SkinAudioDefaults(window: .miniPlayerLED, fullscreen: .off, supportsEmbeddedVisualizer: false),
         artwork: SkinArtworkDefaults(scale: 1.25),
         fullscreenTypography: SkinDescriptor.coverTypography,
-        windowContentBias: 14,
         legacy: SkinLegacySettings(
             visualizerNamespace: "skin.kmgcccCassette",
             previousFullscreenVisualization: .miniPlayerLED,

@@ -21,7 +21,6 @@ struct ClassicLEDSkin: NowPlayingSkin {
         audio: SkinAudioDefaults(window: .miniPlayerSpectrum, fullscreen: .miniPlayerLED),
         artwork: SkinArtworkDefaults(scale: 1.1, maximumScale: 1.35),
         fullscreenTypography: SkinDescriptor.coverTypography,
-        windowContentBias: 10,
         legacy: SkinLegacySettings(visualizerNamespace: "skin.classicLED")
     )
 
