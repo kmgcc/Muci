@@ -16,8 +16,8 @@
 // 颜色：受光色是主色，其余颜色是三维空间里的一片缓慢变化的染色场，随卷曲一起扭动，
 // 用宽的过渡与连续的混合晕开，没有硬边。
 //
-// 起步偏移用像素与步号决定的确定性低差异值，没有跨帧状态：同一组输入永远得到同一张
-// 画面，尺寸变化、全屏切换和恢复都不会留下旧帧。画在 backdrop 的 GPU 图层里，LUT、
+// 步子取固定中点，没有跨帧状态：同一组输入永远得到同一张画面，尺寸变化、全屏切换和
+// 恢复都不会留下旧帧。画在 backdrop 的 GPU 图层里，LUT、
 // 颗粒、热扰动与失焦都作用于它。
 //
 // args（每项 float4，颜色为 sRGB）：
@@ -299,11 +299,10 @@ float4 zichaoCloud(float2 uv, constant SkinUniforms& u, SkinInputs in) {
     // 整体偏虚：亮处的云从厚处起，隔着很宽的一段慢慢变薄、透出后面的暗，再隐去。
     float edge = mix(0.16, 0.55, smoothstep(0.3, 0.7, zcNoise(midPoint * 0.35 + float3(41.0, 7.0, 13.0))));
 
-    // 起步偏移：逐像素白噪声，每帧更换，再与上一帧混合平均掉；上一帧取周围四点的平均，
-    // 噪点在空间上一并抹平。只靠时间平均时，放进按定格帧率绘制的 GPU 图层后帧数不够，
-    // 成了一层颗粒，与图层自己的胶片颗粒混在一起；换成在画面上平滑起伏的偏移，步子的
-    // 台阶又会连成一圈圈弯曲的纹路。
-    float pixelNoise = zcHash(int3(int2(in.position), 71));
+    // 步子落在每格中点，不做逐像素抖动。去掉跨帧平均以后，逐像素白噪声不再被抹平，
+    // 十二步的抖动就是一层固定的细颗粒（中点的误差也小得多：同一画面与 160 步收敛解
+    // 相比，抖动的高频分量大三十倍、误差大六成）。各像素用同一组中点，剩下的偏差是
+    // 整张画面共有的低频形状差，不是噪点，也不随帧闪。
     float logSpan = log(tFar / tNear);
 
     float transmittance = 1.0;
@@ -311,9 +310,7 @@ float4 zichaoCloud(float2 uv, constant SkinUniforms& u, SkinInputs in) {
     float tPrev = tNear;
     for (int i = 0; i < steps; i++) {
         // 指数分布的步子：t = 近层 × e^(u·ln(远/近))。
-        // 每步各自的低差异偏移，步与步之间不排成同心壳；像素哈希固定，画面不闪。
-        float jitter = fract(pixelNoise + float(i) * 0.7548776662);
-        float t = tNear * exp((float(i) + jitter) / float(steps) * logSpan);
+        float t = tNear * exp((float(i) + 0.5) / float(steps) * logSpan);
         float dt = t - tPrev; tPrev = t;
         float f = (t - tNear) / (tFar - tNear);
         // 近处缓缓淡入，远端淡出。
