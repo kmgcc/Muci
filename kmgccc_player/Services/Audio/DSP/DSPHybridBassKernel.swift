@@ -172,10 +172,19 @@ nonisolated func dspBiquadResponse(sections: [DSPBiquadCoefficients], frequencyH
     return (re, im)
 }
 
-/// Virtual bass engine using Level-Normalized Nonlinear Distortion (NLD)
-/// with adaptive cutoff-drive dynamic linkage and smooth C-infinity saturation.
+/// Virtual bass engine using level-normalized nonlinear distortion with
+/// adaptive cutoff-drive linkage and smooth saturation.
+///
+/// The waveshaper is odd. `tanh` produces odd orders only, and the former
+/// even triode term (0.42·u²) was the source of the f1+f2 sum tone: for
+/// 45+60 Hz it put a loud 105 Hz note between the two second harmonics.
+/// Odd-only shaping keeps 3rd-order products next to real harmonics.
 nonisolated struct DSPHybridBassKernel: DSPBlockKernel {
-    var latencyFrames: Int { 0 }
+    /// Bulk delay the dry path adds to meet the harmonics. The renderer
+    /// compensates it from this declaration.
+    let latencyFrames: Int
+    /// Peak this configuration can add on top of a full-scale input, in dB.
+    let peakResponseDB: Double
     var keepsReferenceState: Bool { false }
 
     private let selectedChannels: [Int]
@@ -184,7 +193,6 @@ nonisolated struct DSPHybridBassKernel: DSPBlockKernel {
     private let amountGain: Double
     private let drive_eff: Double
     private let baseGain: Double
-    private let peakCeiling: Double?
 
     // Filters
     private var floorHP: DSPBiquadCascade
@@ -204,14 +212,15 @@ nonisolated struct DSPHybridBassKernel: DSPBlockKernel {
 
     // Delay line for g1
     private var g1Delay: DSPIntegerDelay
+    /// Dry-path delay, one line per selected channel.
+    private var dryDelay: [DSPIntegerDelay]
 
     let stateBytes: Int
 
     init?(
         format: DSPAudioFormat,
         selectedChannels mask: [Bool],
-        parameters: DSPHybridBassParameters,
-        outputCeiling: Double? = nil
+        parameters: DSPHybridBassParameters
     ) {
         let fs = format.sampleRate
         guard mask.count == format.channelCount, fs.isFinite, fs > 0 else { return nil }
@@ -300,8 +309,51 @@ nonisolated struct DSPHybridBassKernel: DSPBlockKernel {
         delayLine.setDelay(postDelaySamples)
         self.g1Delay = delayLine
 
-        self.peakCeiling = outputCeiling
+        // Dry/wet alignment, same contract as the classic kernel: the
+        // harmonics carry the analysis filters plus the post filter's phase
+        // delay at the dominant third order.
+        let referenceHz = max(40.0, min(90.0, 0.75 * fc))
+        let dominantOrder = 3
+        let preSections = floorHP.sections.map(\.coefficients) + srcLP.sections.map(\.coefficients)
+        let postSections = postHPCoeffs + postLPCoeffs
+        let dryPhase = retainsRealBass
+            ? 0
+            : dspBiquadPhaseDelaySamples(sections: dryHP.first?.sections.map(\.coefficients) ?? [],
+                                         frequencyHz: referenceHz, sampleRate: fs)
+        let rawDelay = dspBiquadPhaseDelaySamples(sections: preSections,
+                                                  frequencyHz: referenceHz, sampleRate: fs)
+            + dspBiquadPhaseDelaySamples(sections: dcBlock.sections.map(\.coefficients),
+                                         frequencyHz: Double(dominantOrder) * referenceHz,
+                                         sampleRate: fs)
+            + dspBiquadPhaseDelaySamples(sections: postSections,
+                                         frequencyHz: Double(dominantOrder) * referenceHz,
+                                         sampleRate: fs)
+            - dryPhase
+        let delaySamples = amountGain > 0
+            ? max(0, min(Int(0.2 * fs), Int(rawDelay.rounded())))
+            : 0
+        self.latencyFrames = delaySamples
+        self.dryDelay = selectedChannels.map { _ in
+            var line = DSPIntegerDelay(maxSamples: max(2, delaySamples + 1))
+            line.setDelay(delaySamples)
+            return line
+        }
+
+        // Static peak from the analysis response: the normalized shaper
+        // cannot exceed unity, so the added bass peaks at the held input
+        // envelope times the fixed gains.
+        var wetPeak = 0.0
+        let lowEdge = 30.0
+        let highEdge = max(lowEdge * 1.01, min(220.0, 2.0 * fc))
+        for index in 0...16 {
+            let f = lowEdge * pow(highEdge / lowEdge, Double(index) / 16)
+            wetPeak = max(wetPeak, dspBiquadMagnitude(sections: preSections,
+                                                      frequencyHz: f, sampleRate: fs)
+                * baseGain * amountGain)
+        }
+        self.peakResponseDB = max(0, 20 * log10(1 + wetPeak))
         self.stateBytes = MemoryLayout<Self>.stride + delayLine.storageBytes
+            + dryDelay.reduce(0) { $0 + $1.storageBytes }
             + fundamentalGains.count * MemoryLayout<Double>.stride
     }
 
@@ -341,7 +393,8 @@ nonisolated struct DSPHybridBassKernel: DSPBlockKernel {
             let index = min(255, Int(position))
             let fundamentalGain = fundamentalGains[index]
                 + (fundamentalGains[index + 1] - fundamentalGains[index]) * (position - Double(index))
-            let yRaw = tanh(u) + 0.42 * (u * u) - fundamentalGain * normalized
+            // Odd-only shaping: the even term made the f1+f2 sum tone.
+            let yRaw = tanh(u) - fundamentalGain * normalized
             let y = dcBlock.process(yRaw)
 
             // 4. Bandpass
@@ -350,10 +403,12 @@ nonisolated struct DSPHybridBassKernel: DSPBlockKernel {
             // 5. Secondary follower and dynamic gain recovery
             let g1d = g1Delay.process(g1)
             let g2 = f2.process(hb)
-            // The old 4x ceiling compressed the harmonics above about -20 dBFS.
-            // Keep a wide safety ceiling so the transfer stays linear over the
-            // program range; headroom is reserved by staticPeakResponseDB.
-            let gainRatio = min(16.0, g1d / max(1e-6, g2))
+            // Restore the harmonics to the bass level. The shaper works in a
+            // normalized domain, so its output is level-independent and the
+            // ratio carries the level. The former 16x cap bound above about
+            // -10 dBFS and compressed loud notes; only the follower floor
+            // guards the ratio now, and peakResponseDB reserves the headroom.
+            let gainRatio = g1d / max(1e-6, g2)
 
             // 6. Avoid another nonlinear mix of the generated harmonics;
             // output protection applies only to the added bass below.
@@ -365,9 +420,9 @@ nonisolated struct DSPHybridBassKernel: DSPBlockKernel {
                 let original = samples[offset]
                 let dry = retainsRealBass ? original : dryHP[i].process(original)
                 // No per-sample added-bass shaper: it modulated the harmonics
-                // at signal rate. Headroom comes from staticPeakResponseDB and
-                // the chain's lookahead limiter.
-                samples[offset] = dry + h
+                // at signal rate. Headroom comes from peakResponseDB and the
+                // chain's lookahead limiter.
+                samples[offset] = dryDelay[i].process(dry) + h
             }
         }
     }
@@ -392,6 +447,9 @@ nonisolated struct DSPHybridBassKernel: DSPBlockKernel {
         bassPower = source.bassPower
         smoothedBassPower = source.smoothedBassPower
         g1Delay.copyState(from: source.g1Delay)
+        if dryDelay.count == source.dryDelay.count {
+            for index in dryDelay.indices { dryDelay[index].copyState(from: source.dryDelay[index]) }
+        }
     }
 
     mutating func reset() {
@@ -406,23 +464,15 @@ nonisolated struct DSPHybridBassKernel: DSPBlockKernel {
         bassPower = 0
         smoothedBassPower = 0
         g1Delay.reset()
+        for index in dryDelay.indices { dryDelay[index].reset() }
     }
 
     mutating func setProgramLevelOffset(dB offsetDB: Double) {
         // Peak followers track audio level dynamically; offset not required
     }
 
-    static func staticPeakResponseDB(parameters: DSPHybridBassParameters) -> Double {
-        let settings = parameters.resolved()
-        guard settings.intensity > 0.001 else { return 0.0 }
-        let amountGain = pow(10.0, (-12.0 + 24.0 * settings.intensity) / 20.0)
-        let lowCutoffBoost = max(0.0, min(3.0, (100.0 - max(40.0, min(160.0, settings.cutoffHz))) / 50.0 * 3.0))
-        let baseGain = pow(10.0, lowCutoffBoost / 20.0) * 1.15
-        return max(0.0, 20.0 * log10(1.0 + 0.55 * baseGain * amountGain))
-    }
-
     /// First sine coefficient of tanh(tanh(drive * a * sin(phase))),
-    /// divided by a. The even triode term has no fundamental.
+    /// divided by a. Subtracting it removes the shaper's linear residue.
     private static func makeFundamentalGains(drive: Double) -> [Double] {
         (0...256).map { index in
             guard index > 0 else { return drive }
