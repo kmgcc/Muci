@@ -65,8 +65,7 @@ Alignment after compensation (positive = harmonics still late):
 Level tracking (output RMS minus input RMS, −30…−6 dBFS) is 0.00 dB/dB for
 both kernels before and after. The 40 Hz drum adds +1.2 dB (classic) and
 +2.0 dB (hybrid) of 8–16 kHz energy over the input's own band level; the
-15.5% alias figures reported for pure tones are 165–220 dB below the
-fundamental.
+pure-tone alias band sits 165–220 dB below the fundamental.
 
 ## Findings
 
