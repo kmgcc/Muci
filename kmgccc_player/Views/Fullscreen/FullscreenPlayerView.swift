@@ -1583,7 +1583,40 @@ struct FullscreenPlayerView: View {
             .setMouseInteractionSuppressed(SkinRegistry.fullscreenSkin(for: settings.fullscreen.skinID).scene == nil && isPointerOverMiniPlayerOcclusion)
     }
 
+    /// Brings the auto-hidden controls back when the pointer reaches the bottom
+    /// of the fullscreen window. The SwiftUI hover regions drive this in the
+    /// embedded host, but the system-fullscreen window hosts its own view
+    /// hierarchy where those regions do not receive pointer movement, so the
+    /// same geometry is evaluated from the pointer monitor instead.
+    private func revealBottomControlsIfPointerReachesTriggerZone(
+        _ snapshot: FullscreenPointerActivitySnapshot
+    ) -> Bool {
+        guard !bottomControls.isVisible,
+              snapshot.isPointerInsideWindow,
+              let location = snapshot.locationInWindow else {
+            return false
+        }
+        let rect = fullscreenBottomControlsTriggerRect(
+            scale: currentFullscreenScale,
+            screenSize: fullscreenViewportSize
+        )
+        guard rect.contains(location) else { return false }
+        setFullscreenBottomControlsVisible(true)
+        scheduleFullscreenBottomControlsAutoHideIfNeeded()
+        FSDiagnostics.emit(
+            "bottomControls reveal reason=pointer-trigger-zone "
+                + "point=\(String(format: "%.0f,%.0f", location.x, location.y)) "
+                + "rect=\(String(format: "%.0f,%.0f %.0fx%.0f", rect.minX, rect.minY, rect.width, rect.height)) "
+                + "host=\(hostContext.rawValue)",
+            category: .fullscreen
+        )
+        return true
+    }
+
     private func reconcileBottomControlsPointerState(_ snapshot: FullscreenPointerActivitySnapshot) {
+        if revealBottomControlsIfPointerReachesTriggerZone(snapshot) {
+            return
+        }
         guard bottomControls.isHovered
             || bottomControls.isLeftActionsExpanded
             || bottomControls.isVolumeExpanded
@@ -1644,8 +1677,17 @@ struct FullscreenPlayerView: View {
         scale: CGFloat,
         screenSize: CGSize
     ) -> CGRect {
-        guard bottomControls.isVisible,
-              scale.isFinite, scale > 0,
+        guard bottomControls.isVisible else { return .zero }
+        return fullscreenBottomControlsTriggerRect(scale: scale, screenSize: screenSize)
+    }
+
+    /// Geometry of the region that reveals the controls: the bottom centre of
+    /// the canvas, grown to cover the hot zone the visible controls occupy.
+    private func fullscreenBottomControlsTriggerRect(
+        scale: CGFloat,
+        screenSize: CGSize
+    ) -> CGRect {
+        guard scale.isFinite, scale > 0,
               screenSize.width > 1, screenSize.height > 1 else {
             return .zero
         }

@@ -47,8 +47,39 @@ final class FullscreenPointerOcclusionMonitor {
         guard self.window !== window else { return }
         self.window = window
         window.acceptsMouseMovedEvents = true
+        installTrackingOverlayIfNeeded(for: window)
         installWindowObservers(for: window)
         refreshFromCurrentMouseLocation()
+    }
+
+    private func installTrackingOverlayIfNeeded(for window: NSWindow) {
+        guard let contentView = window.contentView else { return }
+        let overlay: FullscreenPointerTrackingOverlay
+        if let existing = contentView.subviews.compactMap({ $0 as? FullscreenPointerTrackingOverlay }).first {
+            overlay = existing
+        } else {
+            overlay = FullscreenPointerTrackingOverlay(frame: contentView.bounds)
+            overlay.autoresizingMask = [.width, .height]
+            contentView.addSubview(overlay)
+        }
+        overlay.onPointerMove = { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refreshFromCurrentMouseLocation()
+            }
+        }
+        overlay.onPointerInsideChanged = { [weak self] inside in
+            Task { @MainActor [weak self] in
+                guard let self, !inside else { return }
+                self.updateOcclusion(false)
+                self.onPointerActivity?(
+                    FullscreenPointerActivitySnapshot(
+                        isPointerInsideWindow: false,
+                        locationInWindow: nil,
+                        hasPressedMouseButtons: NSEvent.pressedMouseButtons != 0
+                    )
+                )
+            }
+        }
     }
 
     func start(
@@ -213,5 +244,47 @@ final class FullscreenPointerOcclusionMonitor {
         guard nextValue != isOccluded else { return }
         isOccluded = nextValue
         onOcclusionChanged?(nextValue)
+    }
+}
+
+
+/// Transparent overlay that reports pointer movement from the window that
+/// actually hosts the fullscreen presentation. The system-fullscreen window is
+/// not the one the SwiftUI hover regions were built against, so hovering the
+/// bottom edge never reached them; this overlay feeds the same pointer state
+/// straight into the monitor. It returns `nil` from hit testing, so clicks and
+/// drags reach the content below it unchanged.
+final class FullscreenPointerTrackingOverlay: NSView {
+    var onPointerMove: ((NSPoint) -> Void)?
+    var onPointerInsideChanged: ((Bool) -> Void)?
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        for area in trackingAreas {
+            removeTrackingArea(area)
+        }
+        addTrackingArea(
+            NSTrackingArea(
+                rect: .zero,
+                options: [.mouseMoved, .mouseEnteredAndExited, .activeAlways, .inVisibleRect],
+                owner: self,
+                userInfo: nil
+            )
+        )
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        onPointerMove?(convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        onPointerInsideChanged?(true)
+        onPointerMove?(convert(event.locationInWindow, from: nil))
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        onPointerInsideChanged?(false)
     }
 }
