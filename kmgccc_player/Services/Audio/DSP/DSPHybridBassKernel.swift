@@ -357,7 +357,9 @@ nonisolated struct DSPHybridBassKernel: DSPBlockKernel {
                                                       frequencyHz: f, sampleRate: fs)
                 * baseGain * amountGain)
         }
-        self.peakResponseDB = max(0, 20 * log10(1 + wetPeak))
+        // A half-dB margin covers the filter transient on note starts; the
+        // steady-state bound alone sat 0.04 dB under a hot 50 Hz sine.
+        self.peakResponseDB = max(0, 20 * log10(1 + wetPeak) + 0.5)
         self.stateBytes = MemoryLayout<Self>.stride + delayLine.storageBytes
             + dryDelay.reduce(0) { $0 + $1.storageBytes }
             + dryChannelIndex.count * MemoryLayout<Int>.stride

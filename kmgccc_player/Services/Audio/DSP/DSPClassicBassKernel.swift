@@ -484,7 +484,9 @@ nonisolated struct DSPClassicBassKernel: DSPBlockKernel {
             }
             wetPeak = max(wetPeak, preGain * eqGain * harmonics * self.outGain * amountGain)
         }
-        self.peakResponseDB = max(0, 20 * log10(1 + wetPeak))
+        // A half-dB margin covers the filter transient on note starts; the
+        // steady-state bound alone sat 0.04 dB under a hot 50 Hz sine.
+        self.peakResponseDB = max(0, 20 * log10(1 + wetPeak) + 0.5)
     }
 
     mutating func process(_ samples: UnsafeMutablePointer<Double>, frames: Int, channels: Int) {
