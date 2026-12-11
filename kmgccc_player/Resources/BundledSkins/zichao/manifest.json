@@ -1,7 +1,7 @@
 {
   "formatVersion": 2,
   "hostAPIVersion": 2,
-  "version": "4.5.0",
+  "version": "4.5.1",
   "author": "kmg",
   "sidebar": {"label": "beta", "showsAuthor": true},
   "preview": {"image": "preview.png", "themed": true},
