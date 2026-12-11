@@ -16,6 +16,24 @@ final class AudioDSPVirtualBassKernelTests: XCTestCase {
                        channelLabels: nil, layoutIsKnown: false)
     }
 
+    /// The bass node renders the front stereo pair, so the processor only keeps
+    /// it when the format declares one.
+    private var stereoFormat: DSPAudioFormat {
+        DSPAudioFormat(sampleRate: sampleRate, channelCount: 2, rawLayoutData: nil,
+                       channelLabels: [UInt32(kAudioChannelLabel_Left), UInt32(kAudioChannelLabel_Right)],
+                       layoutIsKnown: true)
+    }
+
+    private func stereoInterleaved(frames: Int, offset: Int, source: [Float]) -> CanonicalPCM {
+        var data = [Float](repeating: 0, count: frames * 2)
+        for index in 0..<frames {
+            let value = source[offset + index]
+            data[index * 2] = value
+            data[index * 2 + 1] = value
+        }
+        return CanonicalPCM(frames: frames, channelCount: 2, sampleRate: sampleRate, data: data)
+    }
+
     private func classic(intensity: Double = 0.5, cutoff: Double = 80,
                          retainsRealBass: Bool = false, impactDB: Double = -12) -> DSPClassicBassKernel {
         var parameters = DSPClassicBassParameters()
@@ -349,6 +367,8 @@ final class AudioDSPVirtualBassKernelTests: XCTestCase {
         let node = DSPNodeConfiguration.classicBass(
             parameters: classicParametersWithRetainedBass()
         )
+        // The bass node renders the front stereo pair, so a mono format drops
+        // it during preparation and the chain declares no latency at all.
         let processor = AudioDSPProcessor(
             configuration: AudioDSPConfiguration(
                 enabled: true,
@@ -356,7 +376,7 @@ final class AudioDSPVirtualBassKernelTests: XCTestCase {
                 nodes: [node],
                 limiter: DSPLimiterConfiguration(enabled: false)
             ),
-            format: monoFormat
+            format: stereoFormat
         )
         let latency = processor.processingLatencyFrames
         XCTAssertGreaterThan(latency, 0)
@@ -371,16 +391,14 @@ final class AudioDSPVirtualBassKernelTests: XCTestCase {
         var offset = 0
         while offset < totalFrames {
             let end = min(totalFrames, offset + block)
-            let input = CanonicalPCM(frames: end - offset, channelCount: 1,
-                                     sampleRate: sampleRate,
-                                     data: Array(source[offset..<end]))
+            let input = stereoInterleaved(frames: end - offset, offset: offset, source: source)
             let futureStart = end
             let futureEnd = min(totalFrames, end + latency + block)
             let lookahead: CanonicalPCM? = futureEnd > futureStart
-                ? CanonicalPCM(frames: futureEnd - futureStart, channelCount: 1,
-                               sampleRate: sampleRate, data: Array(source[futureStart..<futureEnd]))
+                ? stereoInterleaved(frames: futureEnd - futureStart, offset: futureStart, source: source)
                 : nil
-            collected.append(contentsOf: processor.process(input, lookahead: lookahead).data)
+            let output = processor.process(input, lookahead: lookahead)
+            collected.append(contentsOf: stride(from: 0, to: output.data.count, by: 2).map { output.data[$0] })
             offset = end
         }
         let peakFrame = collected.indices.max { abs(collected[$0]) < abs(collected[$1]) } ?? -1
