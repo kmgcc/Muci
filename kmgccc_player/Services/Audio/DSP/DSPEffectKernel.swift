@@ -183,6 +183,46 @@ nonisolated enum DSPEffectKernel {
     }
 }
 
+/// Phase delay of a cascade at `frequencyHz`, in samples. Positive means the
+/// component lags the input.
+///
+/// The phase is integrated from zero rather than read from the wrapped
+/// argument: a fourth-order section can rotate past several turns, and
+/// `atan2` alone would report the delay modulo one period. Group delay is a
+/// derivative of the unwrapped phase, so it is unaffected by the wrapping.
+nonisolated func dspBiquadPhaseDelaySamples(
+    sections: [DSPBiquadCoefficients],
+    frequencyHz: Double,
+    sampleRate: Double
+) -> Double {
+    guard frequencyHz > 0, sampleRate > 0, !sections.isEmpty else { return 0 }
+    let low = min(1.0, frequencyHz)
+    let steps = 128
+    var integral = 0.0
+    var previous = low
+    for index in 1...steps {
+        let next = low * pow(frequencyHz / low, Double(index) / Double(steps))
+        let center = 0.5 * (previous + next)
+        integral += dspBiquadGroupDelay(sections: sections, frequencyHz: center,
+                                        sampleRate: sampleRate) * (next - previous)
+        previous = next
+    }
+    // Integrate group delay (seconds) over Hz to get cycles, then convert
+    // the phase delay back to samples.
+    return integral / frequencyHz * sampleRate
+}
+
+/// Magnitude of a cascade at `frequencyHz`.
+nonisolated func dspBiquadMagnitude(
+    sections: [DSPBiquadCoefficients],
+    frequencyHz: Double,
+    sampleRate: Double
+) -> Double {
+    guard frequencyHz > 0, sampleRate > 0, !sections.isEmpty else { return 1 }
+    let response = dspBiquadResponse(sections: sections, frequencyHz: frequencyHz, sampleRate: sampleRate)
+    return hypot(response.re, response.im)
+}
+
 /// Second-order sections designed once per kernel, shared by every channel.
 nonisolated enum DSPFilterDesign {
     static let butterworthQ = 0.7071067811865476

@@ -320,7 +320,6 @@ nonisolated final class AudioDSPProcessor: @unchecked Sendable {
             ? min(max(limiter.ceilingDB, DSPLimiterConfiguration.ceilingRange.lowerBound),
                   DSPLimiterConfiguration.ceilingRange.upperBound)
             : DSPLimiterConfiguration.defaultCeilingDB
-        let bassOutputCeiling: Double? = limiter.enabled ? pow(10, (ceilingDB - normalizedOutputTrimDB) / 20) : nil
         preparedNodes.reserveCapacity(configuration.nodes.count + 1)
         var scriptCount = 0
         var scriptOperationsPerSecond = 0.0
@@ -362,7 +361,6 @@ nonisolated final class AudioDSPProcessor: @unchecked Sendable {
                         node,
                         format: format,
                         context: context,
-                        bassOutputCeiling: bassOutputCeiling,
                         warnings: &warnings
                     ) {
                         preparedNode.typeID = node.typeID
@@ -1061,7 +1059,6 @@ nonisolated final class AudioDSPProcessor: @unchecked Sendable {
         _ node: DSPNodeConfiguration,
         format: DSPAudioFormat,
         context: DSPEqualLoudnessContext,
-        bassOutputCeiling: Double?,
         warnings: inout [DSPDiagnostic]
     ) -> RuntimeNode? {
         let basePath = "nodes[\(node.nodeID.uuidString)].parameters"
@@ -1220,9 +1217,9 @@ nonisolated final class AudioDSPProcessor: @unchecked Sendable {
             let resolved = parameters.resolved()
             if resolved.intensity == 0 && resolved.retainsRealBass { return nil }
             let kernel = DSPClassicBassKernel(format: format, selectedChannels: channelMask,
-                                              parameters: parameters, outputCeiling: bassOutputCeiling)
+                                              parameters: parameters)
             return blockNode(kernel.map(DSPEffectKernel.classicBass),
-                             peakDB: DSPClassicBassKernel.staticPeakResponseDB(parameters: parameters),
+                             peakDB: kernel?.peakResponseDB ?? 0,
                              trimDB: 0, nonlinear: true)
 
         case DSPNodeConfiguration.hybridBassTypeID:
@@ -1230,9 +1227,9 @@ nonisolated final class AudioDSPProcessor: @unchecked Sendable {
             let resolved = parameters.resolved()
             if resolved.intensity == 0 && resolved.retainsRealBass { return nil }
             let kernel = DSPHybridBassKernel(format: format, selectedChannels: channelMask,
-                                             parameters: parameters, outputCeiling: bassOutputCeiling)
+                                             parameters: parameters)
             return blockNode(kernel.map(DSPEffectKernel.hybridBass),
-                             peakDB: DSPHybridBassKernel.staticPeakResponseDB(parameters: parameters),
+                             peakDB: kernel?.peakResponseDB ?? 0,
                              trimDB: 0, nonlinear: true)
 
         case DSPNodeConfiguration.stereoWidthTypeID:
