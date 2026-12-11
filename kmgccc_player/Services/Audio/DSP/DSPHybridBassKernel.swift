@@ -188,6 +188,8 @@ nonisolated struct DSPHybridBassKernel: DSPBlockKernel {
     var keepsReferenceState: Bool { false }
 
     private let selectedChannels: [Int]
+    /// Index of each channel in `selectedChannels`, or -1 when unselected.
+    private let dryChannelIndex: [Int]
     private let sampleRate: Double
     private let retainsRealBass: Bool
     private let amountGain: Double
@@ -212,7 +214,7 @@ nonisolated struct DSPHybridBassKernel: DSPBlockKernel {
 
     // Delay line for g1
     private var g1Delay: DSPIntegerDelay
-    /// Dry-path delay, one line per selected channel.
+    /// Dry-path delay, one line per channel.
     private var dryDelay: [DSPIntegerDelay]
 
     let stateBytes: Int
@@ -224,9 +226,13 @@ nonisolated struct DSPHybridBassKernel: DSPBlockKernel {
     ) {
         let fs = format.sampleRate
         guard mask.count == format.channelCount, fs.isFinite, fs > 0 else { return nil }
-        selectedChannels = mask.indices.filter { mask[$0] }
-        guard !selectedChannels.isEmpty else { return nil }
+        let selected = mask.indices.filter { mask[$0] }
+        guard !selected.isEmpty else { return nil }
+        selectedChannels = selected
         self.sampleRate = fs
+        self.dryChannelIndex = (0..<format.channelCount).map { channel in
+            selected.firstIndex(of: channel) ?? -1
+        }
 
         let settings = parameters.resolved()
         let fc = max(40.0, min(160.0, settings.cutoffHz))
@@ -333,7 +339,7 @@ nonisolated struct DSPHybridBassKernel: DSPBlockKernel {
             ? max(0, min(Int(0.2 * fs), Int(rawDelay.rounded())))
             : 0
         self.latencyFrames = delaySamples
-        self.dryDelay = selectedChannels.map { _ in
+        self.dryDelay = (0..<format.channelCount).map { _ in
             var line = DSPIntegerDelay(maxSamples: max(2, delaySamples + 1))
             line.setDelay(delaySamples)
             return line
@@ -354,6 +360,7 @@ nonisolated struct DSPHybridBassKernel: DSPBlockKernel {
         self.peakResponseDB = max(0, 20 * log10(1 + wetPeak))
         self.stateBytes = MemoryLayout<Self>.stride + delayLine.storageBytes
             + dryDelay.reduce(0) { $0 + $1.storageBytes }
+            + dryChannelIndex.count * MemoryLayout<Int>.stride
             + fundamentalGains.count * MemoryLayout<Double>.stride
     }
 
@@ -414,15 +421,23 @@ nonisolated struct DSPHybridBassKernel: DSPBlockKernel {
             // output protection applies only to the added bass below.
             let h = hb * gainRatio * baseGain * amountGain
 
-            // 7. Channel mixing with peak control
-            for i in 0..<count {
-                let offset = base + selectedChannels[i]
-                let original = samples[offset]
-                let dry = retainsRealBass ? original : dryHP[i].process(original)
-                // No per-sample added-bass shaper: it modulated the harmonics
-                // at signal rate. Headroom comes from peakResponseDB and the
-                // chain's lookahead limiter.
-                samples[offset] = dryDelay[i].process(dry) + h
+            // 7. Channel mixing. Every channel takes the node delay; the
+            // selected ones also receive the harmonics. Without delaying the
+            // untouched channels, the renderer's whole-block lookahead would
+            // pull them ahead of the source by one latency.
+            for channel in 0..<channels {
+                let offset = base + channel
+                let index = dryChannelIndex[channel]
+                if index >= 0 {
+                    let original = samples[offset]
+                    let dry = retainsRealBass ? original : dryHP[index].process(original)
+                    // No per-sample added-bass shaper: it modulated the
+                    // harmonics at signal rate. Headroom comes from
+                    // peakResponseDB and the chain's lookahead limiter.
+                    samples[offset] = dryDelay[channel].process(dry) + h
+                } else {
+                    samples[offset] = dryDelay[channel].process(samples[offset])
+                }
             }
         }
     }
