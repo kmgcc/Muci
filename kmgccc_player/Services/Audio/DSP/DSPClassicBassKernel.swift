@@ -264,9 +264,12 @@ nonisolated struct DSPClassicBassKernel: DSPBlockKernel {
     let peakResponseDB: Double
     var stateBytes: Int {
         MemoryLayout<Self>.stride + dryDelay.reduce(0) { $0 + $1.storageBytes }
+            + dryChannelIndex.count * MemoryLayout<Int>.stride
     }
 
     private let selectedChannels: [Int]
+    /// Index of each channel in `selectedChannels`, or -1 when unselected.
+    private let dryChannelIndex: [Int]
     private let sampleRate: Double
     private let retainsRealBass: Bool
     private let amountGain: Double
@@ -280,7 +283,7 @@ nonisolated struct DSPClassicBassKernel: DSPBlockKernel {
     private var eq: DSPBiquadCascade
     private var postHP: DSPBiquadCascade
     private var postLP: DSPBiquadCascade
-    /// Dry-path delay, one line per selected channel.
+    /// Dry-path delay, one line per channel.
     private var dryDelay: [DSPIntegerDelay]
 
     // Analytic generator weights and follower
@@ -295,9 +298,13 @@ nonisolated struct DSPClassicBassKernel: DSPBlockKernel {
     ) {
         let fs = format.sampleRate
         guard mask.count == format.channelCount, fs.isFinite, fs > 0 else { return nil }
-        selectedChannels = mask.indices.filter { mask[$0] }
-        guard !selectedChannels.isEmpty else { return nil }
+        let selected = mask.indices.filter { mask[$0] }
+        guard !selected.isEmpty else { return nil }
+        selectedChannels = selected
         self.sampleRate = fs
+        self.dryChannelIndex = (0..<format.channelCount).map { channel in
+            selected.firstIndex(of: channel) ?? -1
+        }
 
         let settings = parameters.resolved()
         let fc = max(40.0, min(160.0, settings.cutoffHz))
@@ -448,7 +455,7 @@ nonisolated struct DSPClassicBassKernel: DSPBlockKernel {
             ? max(0, min(Int(0.2 * fs), Int(rawDelay.rounded())))
             : 0
         self.latencyFrames = delaySamples
-        self.dryDelay = selectedChannels.map { _ in
+        self.dryDelay = (0..<format.channelCount).map { _ in
             var line = DSPIntegerDelay(maxSamples: max(2, delaySamples + 1))
             line.setDelay(delaySamples)
             return line
@@ -525,16 +532,24 @@ nonisolated struct DSPClassicBassKernel: DSPBlockKernel {
             // peak control below supplies the output ceiling.
             let h = postLP.process(postHP.process(g * acc)) * outGain * amountGain
 
-            // 5. Channel mixing with peak control
-            for i in 0..<count {
-                let offset = base + selectedChannels[i]
-                let original = samples[offset]
-                let dry = retainsRealBass ? original : dryHP[i].process(original)
-                // The harmonics arrive after the analysis filters; the dry
-                // path is delayed by the same amount so the transient keeps
-                // its shape. latencyFrames reports the delay and the renderer
-                // reads that far ahead, so the chain stays time-aligned.
-                samples[offset] = dryDelay[i].process(dry) + h
+            // 5. Channel mixing. Every channel takes the node delay; the
+            // selected ones also receive the harmonics. Without delaying the
+            // untouched channels, the renderer's whole-block lookahead would
+            // pull them ahead of the source by one latency.
+            for channel in 0..<channels {
+                let offset = base + channel
+                let index = dryChannelIndex[channel]
+                if index >= 0 {
+                    let original = samples[offset]
+                    let dry = retainsRealBass ? original : dryHP[index].process(original)
+                    // The harmonics arrive after the analysis filters; the dry
+                    // path is delayed by the same amount so the transient keeps
+                    // its shape. latencyFrames reports the delay and the
+                    // renderer reads that far ahead, so the chain stays aligned.
+                    samples[offset] = dryDelay[channel].process(dry) + h
+                } else {
+                    samples[offset] = dryDelay[channel].process(samples[offset])
+                }
             }
         }
     }
