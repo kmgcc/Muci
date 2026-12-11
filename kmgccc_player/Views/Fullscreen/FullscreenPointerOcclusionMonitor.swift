@@ -143,6 +143,23 @@ final class FullscreenPointerOcclusionMonitor {
         removeNotificationObservers()
         let center = NotificationCenter.default
         notificationObservers = [
+            // Entering system full screen again can reuse the SwiftUI view while
+            // the presentation moves to a newly created window. Follow the key
+            // window there, or the overlay stays on the previous window and the
+            // pointer never reaches the monitor.
+            center.addObserver(
+                forName: NSWindow.didBecomeKeyNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] note in
+                guard let keyWindow = note.object as? NSWindow,
+                      keyWindow.contentView is FullscreenPlayerHostingView else { return }
+                Task { @MainActor [weak self] in
+                    guard let self, self.window !== keyWindow else { return }
+                    self.setWindow(keyWindow)
+                    self.refreshFromCurrentMouseLocation()
+                }
+            },
             center.addObserver(
                 forName: NSWindow.didResignKeyNotification,
                 object: window,
