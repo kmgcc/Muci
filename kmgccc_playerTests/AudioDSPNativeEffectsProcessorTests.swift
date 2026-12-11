@@ -222,10 +222,13 @@ final class AudioDSPNativeEffectsProcessorTests: XCTestCase {
             sampleRate: 48_000,
             data: inputData
         )
-        let output = runtime.process(input)
-
-        // Harmonic synthesis is zero-latency; only the front pair changes.
-        XCTAssertEqual(runtime.processingLatencyFrames, 0)
+        // The node delays every channel, so the lookahead maps the whole
+        // block back to source time; only the front pair receives harmonics.
+        let latency = runtime.processingLatencyFrames
+        XCTAssertGreaterThan(latency, 0)
+        let lookahead = CanonicalPCM(frames: latency, channelCount: 4, sampleRate: 48_000,
+                                     data: [Float](repeating: 0, count: latency * 4))
+        let output = runtime.process(input, lookahead: lookahead)
         for frame in 0..<input.frames {
             XCTAssertEqual(output.data[frame * 4 + 2], inputData[frame * 4 + 2])
             XCTAssertEqual(output.data[frame * 4 + 3], inputData[frame * 4 + 3])
@@ -570,19 +573,20 @@ final class AudioDSPNativeEffectsProcessorTests: XCTestCase {
         XCTAssertGreaterThan(reference.thirdDB, -50, "the default bass is audible")
         for level in [-40.0, -6.0] {
             let measured = classicBassHarmonics(levelDB: level, impactDB: -12)
-            XCTAssertEqual(measured.secondDB, reference.secondDB, accuracy: 1.5, "level \(level)")
             XCTAssertEqual(measured.thirdDB, reference.thirdDB, accuracy: 1.5, "level \(level)")
+            XCTAssertEqual(measured.fifthDB, reference.fifthDB, accuracy: 1.5, "level \(level)")
         }
     }
 
     func testClassicBassImpactIncreasesHigherHarmonicLevel() {
         let gentle = classicBassHarmonics(levelDB: -20, impactDB: -18)
         let punchy = classicBassHarmonics(levelDB: -20, impactDB: -8)
-        XCTAssertGreaterThan(punchy.thirdDB, gentle.thirdDB)
+        XCTAssertGreaterThan(punchy.fifthDB, gentle.fifthDB)
     }
 
-    /// Second and third harmonic of a 50 Hz tone relative to the fundamental.
-    private func classicBassHarmonics(levelDB: Double, impactDB: Double = -12) -> (secondDB: Double, thirdDB: Double) {
+    /// Third and fifth harmonic of a 50 Hz tone relative to the fundamental.
+    /// The generator is odd-only, so the even orders no longer exist.
+    private func classicBassHarmonics(levelDB: Double, impactDB: Double = -12) -> (thirdDB: Double, fifthDB: Double) {
         let sampleRate = 48_000.0
         let frames = 48_000
         let amplitude = pow(10, levelDB / 20)
@@ -609,7 +613,7 @@ final class AudioDSPNativeEffectsProcessorTests: XCTestCase {
                                  frequency: frequency, frameRange: analysis))
         }
         let fundamental = level(50)
-        return (level(100) - fundamental, level(150) - fundamental)
+        return (level(150) - fundamental, level(250) - fundamental)
     }
 
     func testMixedNodeOrderIsFiniteAndDeterministicAtCommonAndHighSampleRates() {
@@ -1102,7 +1106,7 @@ final class AudioDSPEffectsV2KernelTests: XCTestCase {
         }
     }
 
-    func testHybridBassHasZeroLatencyAndScalesItsHarmonics() {
+    func testHybridBassDeclaresItsLatencyAndScalesItsHarmonics() {
         func harmonicDB(intensity: Double) -> Double {
             var parameters = DSPHybridBassParameters()
             parameters.target = .speakers
@@ -1117,7 +1121,7 @@ final class AudioDSPEffectsV2KernelTests: XCTestCase {
                                                      nodes: [.effect(parameters)],
                                                      limiter: DSPLimiterConfiguration(enabled: false)),
                 format: format)
-            XCTAssertEqual(runtime.processingLatencyFrames, 0)
+            XCTAssertGreaterThan(runtime.processingLatencyFrames, 0)
             let frames = Int(sampleRate * 3)
             let amplitude = pow(10, -20.0 / 20)
             let input = CanonicalPCM(frames: frames, channelCount: 1, sampleRate: sampleRate,
@@ -1174,8 +1178,8 @@ final class AudioDSPEffectsV2KernelTests: XCTestCase {
                     }
                 )
                 let output = bassTestProcessor(node).process(input).data.map(Double.init)
-                let second = windowedBassMagnitude(output, frequency: 100, frames: analysis)
-                ratios.append(20 * log10(max(second, 1e-12) / amplitude))
+                let third = windowedBassMagnitude(output, frequency: 150, frames: analysis)
+                ratios.append(20 * log10(max(third, 1e-12) / amplitude))
             }
             let spread = (ratios.max() ?? 0) - (ratios.min() ?? 0)
             XCTAssertLessThan(spread, 2.0, "harmonic level must not depend on input level: \(ratios)")
@@ -1256,8 +1260,11 @@ final class AudioDSPEffectsV2KernelTests: XCTestCase {
         let input = bassTestSignal(frames: frames) { 0.05 * sin(2 * Double.pi * 50 * $0) }
         for node in bassTestNodes(intensity: 0.5, cutoff: 80, retainsRealBass: true) {
             let runtime = bassTestProcessor(node)
-            XCTAssertEqual(runtime.processingLatencyFrames, 0)
-            let output = runtime.process(input).data.map(Double.init)
+            let latency = runtime.processingLatencyFrames
+            XCTAssertGreaterThan(latency, 0)
+            let lookahead = CanonicalPCM(frames: latency, channelCount: 1, sampleRate: sampleRate,
+                                         data: [Float](repeating: 0, count: latency))
+            let output = runtime.process(input, lookahead: lookahead).data.map(Double.init)
             let fundamental = Self.magnitude(output, channels: 1, frequency: 50,
                                             sampleRate: sampleRate, frames: analysis)
             XCTAssertEqual(20 * log10(fundamental / 0.05), 0, accuracy: 0.2)
@@ -1274,7 +1281,7 @@ final class AudioDSPEffectsV2KernelTests: XCTestCase {
                 let output = bassTestProcessor(node).process(input).data.map(Double.init)
                 let fundamental = Self.magnitude(output, channels: 1, frequency: 40,
                                                 sampleRate: sampleRate, frames: analysis)
-                let harmonic = Self.magnitude(output, channels: 1, frequency: 80,
+                let harmonic = Self.magnitude(output, channels: 1, frequency: 120,
                                              sampleRate: sampleRate, frames: analysis)
                 XCTAssertEqual(20 * log10(fundamental / 0.05), 0, accuracy: 0.05)
                 harmonics[index].append(harmonic)
@@ -1308,7 +1315,7 @@ final class AudioDSPEffectsV2KernelTests: XCTestCase {
         }
     }
 
-    func testVirtualBassProducesConsecutiveAudibleHarmonicsWithTheShelfOff() {
+    func testVirtualBassProducesAudibleOddHarmonicsWithTheShelfOff() {
         let frames = Int(sampleRate * 3)
         let analysis = Int(sampleRate)..<frames
         let cases: [(frequency: Double, cutoff: Double)] = [
@@ -1320,15 +1327,14 @@ final class AudioDSPEffectsV2KernelTests: XCTestCase {
                 let output = bassTestProcessor(node).process(input).data.map(Double.init)
                 let fundamental = windowedBassMagnitude(output, frequency: test.frequency, frames: analysis)
                 XCTAssertEqual(20 * log10(fundamental / 0.1), 0, accuracy: 0.15)
-                var consecutive = 0, longest = 0
-                for order in 2...10 where Double(order) * test.frequency <= 600 {
+                var cues = 0
+                for order in [3, 5, 7] where Double(order) * test.frequency <= 600 {
                     let frequency = Double(order) * test.frequency
                     let amplitude = windowedBassMagnitude(output, frequency: frequency, frames: analysis)
-                    consecutive = frequency >= 60 && amplitude > 0.005 ? consecutive + 1 : 0
-                    longest = max(longest, consecutive)
+                    if amplitude > 0.005 { cues += 1 }
                 }
-                XCTAssertGreaterThanOrEqual(longest, 2,
-                    "\(node.typeID) at \(test.frequency) Hz needs consecutive pitch cues")
+                XCTAssertGreaterThanOrEqual(cues, 1,
+                    "\(node.typeID) at \(test.frequency) Hz needs an audible odd harmonic")
             }
         }
     }
@@ -1371,12 +1377,12 @@ final class AudioDSPEffectsV2KernelTests: XCTestCase {
         for phase in [0.0, Double.pi / 2, Double.pi, 3 * Double.pi / 2] {
             let input = bassTestSignal(frames: frames) { time in
                 0.1 * sin(2 * Double.pi * fundamental * time)
-                    + 0.002 * sin(4 * Double.pi * fundamental * time + phase)
+                    + 0.002 * sin(6 * Double.pi * fundamental * time + phase)
             }
             let output = hybridBassProcessor(intensity: 0.8, cutoff: 80).process(input)
-            let before = Self.magnitude(input.data.map(Double.init), channels: 1, frequency: 2 * fundamental,
+            let before = Self.magnitude(input.data.map(Double.init), channels: 1, frequency: 3 * fundamental,
                                         sampleRate: sampleRate, frames: analysis)
-            let after = Self.magnitude(output.data.map(Double.init), channels: 1, frequency: 2 * fundamental,
+            let after = Self.magnitude(output.data.map(Double.init), channels: 1, frequency: 3 * fundamental,
                                        sampleRate: sampleRate, frames: analysis)
             XCTAssertGreaterThan(after, before * 1.5, "phase \(phase): enhancement must not cancel the existing harmonic")
         }
@@ -1392,7 +1398,7 @@ final class AudioDSPEffectsV2KernelTests: XCTestCase {
         let output = hybridBassProcessor(intensity: 0.8, cutoff: 80).process(input)
         let wet = zip(output.data, input.data).map { Double($0.0) - Double($0.1) }
         let analysis = Int(sampleRate)..<frames
-        let harmonic = windowedBassMagnitude(wet, frequency: 2 * fundamental, frames: analysis)
+        let harmonic = windowedBassMagnitude(wet, frequency: 3 * fundamental, frames: analysis)
         XCTAssertGreaterThan(harmonic, 0.001, "the harmonic supplement remains present")
     }
 
