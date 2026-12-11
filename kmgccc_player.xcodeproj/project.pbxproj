@@ -86,6 +86,7 @@
 		C3F000000000000000000003 /* AudioLoudnessTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3F000000000000000000103 /* AudioLoudnessTests.swift */; };
 		C3F000000000000000000004 /* AudioDSPNativeEffectsConfigurationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3F000000000000000000104 /* AudioDSPNativeEffectsConfigurationTests.swift */; };
 		C3F000000000000000000005 /* AudioDSPNativeEffectsProcessorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3F000000000000000000105 /* AudioDSPNativeEffectsProcessorTests.swift */; };
+		C3F0000000000000000A0005 /* AudioDSPVirtualBassKernelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3F0000000000000000A0105 /* AudioDSPVirtualBassKernelTests.swift */; };
 		C3F000000000000000000006 /* RendererDSPLookaheadTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3F000000000000000000106 /* RendererDSPLookaheadTests.swift */; };
 		C3F000000000000000000007 /* AudioDSPScriptTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3F000000000000000000107 /* AudioDSPScriptTests.swift */; };
 		C3F000000000000000000008 /* AudioDSPScriptControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3F000000000000000000108 /* AudioDSPScriptControllerTests.swift */; };
@@ -226,6 +227,7 @@
 		C3F000000000000000000103 /* AudioLoudnessTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AudioLoudnessTests.swift; path = kmgccc_playerTests/AudioLoudnessTests.swift; sourceTree = "<group>"; };
 		C3F000000000000000000104 /* AudioDSPNativeEffectsConfigurationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AudioDSPNativeEffectsConfigurationTests.swift; path = kmgccc_playerTests/AudioDSPNativeEffectsConfigurationTests.swift; sourceTree = "<group>"; };
 		C3F000000000000000000105 /* AudioDSPNativeEffectsProcessorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AudioDSPNativeEffectsProcessorTests.swift; path = kmgccc_playerTests/AudioDSPNativeEffectsProcessorTests.swift; sourceTree = "<group>"; };
+		C3F0000000000000000A0105 /* AudioDSPVirtualBassKernelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AudioDSPVirtualBassKernelTests.swift; path = kmgccc_playerTests/AudioDSPVirtualBassKernelTests.swift; sourceTree = "<group>"; };
 		C3F000000000000000000106 /* RendererDSPLookaheadTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RendererDSPLookaheadTests.swift; path = kmgccc_playerTests/RendererDSPLookaheadTests.swift; sourceTree = "<group>"; };
 		C3F000000000000000000107 /* AudioDSPScriptTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AudioDSPScriptTests.swift; path = kmgccc_playerTests/AudioDSPScriptTests.swift; sourceTree = "<group>"; };
 		C3F000000000000000000108 /* AudioDSPScriptControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AudioDSPScriptControllerTests.swift; path = kmgccc_playerTests/AudioDSPScriptControllerTests.swift; sourceTree = "<group>"; };
@@ -472,6 +474,7 @@
 				C3F000000000000000000103 /* AudioLoudnessTests.swift */,
 				C3F000000000000000000104 /* AudioDSPNativeEffectsConfigurationTests.swift */,
 				C3F000000000000000000105 /* AudioDSPNativeEffectsProcessorTests.swift */,
+				C3F0000000000000000A0105 /* AudioDSPVirtualBassKernelTests.swift */,
 				C3F000000000000000000106 /* RendererDSPLookaheadTests.swift */,
 				C3F000000000000000000107 /* AudioDSPScriptTests.swift */,
 				C3F000000000000000000108 /* AudioDSPScriptControllerTests.swift */,
@@ -910,6 +913,7 @@
 				C3F000000000000000000003 /* AudioLoudnessTests.swift in Sources */,
 				C3F000000000000000000004 /* AudioDSPNativeEffectsConfigurationTests.swift in Sources */,
 				C3F000000000000000000005 /* AudioDSPNativeEffectsProcessorTests.swift in Sources */,
+				C3F0000000000000000A0005 /* AudioDSPVirtualBassKernelTests.swift in Sources */,
 				C3F000000000000000000006 /* RendererDSPLookaheadTests.swift in Sources */,
 				C3F000000000000000000007 /* AudioDSPScriptTests.swift in Sources */,
 				C3F000000000000000000008 /* AudioDSPScriptControllerTests.swift in Sources */,
