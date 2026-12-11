@@ -138,6 +138,32 @@ struct DebugAutomationHandler {
             "trackCount": .number(Double(library?.allTracks.count ?? 0)),
             "playlistCount": .number(Double(library?.playlists.count ?? 0)),
         ]
+        // Layout facts a visual reviewer needs: the usable page above the mini
+        // player, the reserve the Now Playing host subtracts, and the optical
+        // bias it adds. Without these, "is the cover centred" can only be
+        // guessed from pixels.
+        let layoutState = HomeWindowLayoutState.shared
+        let geometry = layoutState.geometry
+        let miniPlayer = layoutState.miniPlayerFrameInWindow
+        let reserve = SkinHostLayout.windowMiniPlayerReserve(measuredHeight: miniPlayer.height)
+        let centerPaneHeight = max(0, geometry.centerMaxYInWindow - geometry.centerMinYInWindow)
+        let contentHeight = max(0, centerPaneHeight - reserve)
+        let bias = SkinHostLayout.windowContentBias(
+            for: SkinRegistry.descriptor(for: settings.selectedNowPlayingSkinID),
+            contentHeight: contentHeight
+        )
+        let mainWindow = NSApp.windows.first { $0.isVisible && $0.title.hasPrefix("Muci") }
+        payload["layout"] = .object([
+            "windowHeight": .number(Double(mainWindow?.frame.height ?? 0)),
+            "contentLayoutHeight": .number(Double(mainWindow?.contentLayoutRect.height ?? 0)),
+            "centerPaneHeight": .number(Double(centerPaneHeight)),
+            "miniPlayerTop": .number(Double(miniPlayer.minY)),
+            "miniPlayerHeight": .number(Double(miniPlayer.height)),
+            "reserve": .number(Double(reserve)),
+            "contentHeight": .number(Double(contentHeight)),
+            "contentCenterY": .number(Double(geometry.centerMinYInWindow + contentHeight / 2)),
+            "opticalBias": .number(Double(bias)),
+        ])
         if let presentation {
             payload["playback"] = .object([
                 "title": .string(presentation.title),
