@@ -33,6 +33,10 @@ final class PlaylistPageController {
         let libraryRootSnapshot: String
         let artworkFileName: String?
         let isMissing: Bool
+        /// Sort keys travel with the page source: the sortable entries are now
+        /// built off the main actor, where the `Track` model cannot go.
+        let addedAt: Date
+        let importedAt: Date?
 
         init(track: Track) {
             id = track.id
@@ -44,6 +48,8 @@ final class PlaylistPageController {
             artworkFileName = track.artworkFileName
             // Every non-playable state gets the same unavailable row style.
             isMissing = !track.availability.isPlayable
+            addedAt = track.addedAt
+            importedAt = track.importedAt
         }
     }
 
@@ -56,6 +62,13 @@ final class PlaylistPageController {
         let displayedTrackCount: Int
         let filteredTrackCount: Int
         let displayedTotalDuration: Double
+
+        /// Cancelled builds must return something; the caller drops it because
+        /// the load token no longer matches.
+        nonisolated static let empty = BuildResult(
+            rowRecords: [], libraryRowRecords: [], libraryTrackIDs: [], queueTrackIDs: [],
+            queueIndexMap: [:], displayedTrackCount: 0, filteredTrackCount: 0, displayedTotalDuration: 0
+        )
     }
 
     private struct HeaderArtworkPayload: Sendable {
@@ -1202,22 +1215,12 @@ final class PlaylistPageController {
             return libraryVM.playlistItemAddedAtMap[playlistID]
         }()
 
-        let sortableEntries = displayedTracks.map { track in
-            let stats = libraryVM.preferenceStats(for: track.id)
-            return SortableTrackEntry(
-                id: track.id,
-                title: track.title,
-                artist: track.artist,
-                duration: track.duration,
-                playCount: max(stats.playCount, 0),
-                preferenceScore: stats.preferenceScoreCache.isFinite
-                    ? stats.preferenceScoreCache
-                    : 0,
-                addedAt: track.addedAt,
-                importedAt: track.importedAt,
-                playlistItemAddedAt: playlistItemAddedAtMap?[track.id]
-            )
-        }
+        // One pass of dictionary lookups on the main actor; the entries
+        // themselves are built in the detached page build. Building 100k
+        // entries here made every search keystroke walk the whole library on
+        // the main thread, even though a search shows at most a few thousand
+        // rows.
+        let preferenceStats = libraryVM.preferenceStats(for: displayedTrackIDs)
         // One ranked pass yields both the page-scope hits and the remaining
         // library matches. The second section is omitted when the page already
         // covers the whole library, so 全部歌曲 never repeats itself.
@@ -1244,7 +1247,8 @@ final class PlaylistPageController {
 
         let buildResult = await Self.buildPageResult(
             displayedTracks: pageTrackSources,
-            entries: sortableEntries,
+            preferenceStats: preferenceStats,
+            playlistItemAddedAt: playlistItemAddedAtMap,
             searchText: trimmedSearch,
             searchHits: searchHits,
             libraryHits: libraryHits,
@@ -2358,7 +2362,8 @@ final class PlaylistPageController {
 
     private static func buildPageResult(
         displayedTracks: [PageTrackSource],
-        entries: [SortableTrackEntry],
+        preferenceStats: [UUID: TrackPreferenceStats],
+        playlistItemAddedAt: [UUID: Date]?,
         searchText: String,
         searchHits: [UUID: LibrarySearchHit],
         libraryHits: [LibrarySearchHit],
@@ -2368,6 +2373,25 @@ final class PlaylistPageController {
         customOrderIDs: [UUID]?
     ) async -> BuildResult {
         await Task.detached(priority: .userInitiated) {
+            var entries: [SortableTrackEntry] = []
+            entries.reserveCapacity(displayedTracks.count)
+            for (index, track) in displayedTracks.enumerated() {
+                if index % 512 == 0, Task.isCancelled { return BuildResult.empty }
+                let stats = preferenceStats[track.id] ?? TrackPreferenceStats()
+                entries.append(SortableTrackEntry(
+                    id: track.id,
+                    title: track.title,
+                    artist: track.artist,
+                    duration: track.duration,
+                    playCount: max(stats.playCount, 0),
+                    preferenceScore: stats.preferenceScoreCache.isFinite
+                        ? stats.preferenceScoreCache
+                        : 0,
+                    addedAt: track.addedAt,
+                    importedAt: track.importedAt,
+                    playlistItemAddedAt: playlistItemAddedAt?[track.id]
+                ))
+            }
             let filteredEntries: [SortableTrackEntry]
             if searchText.isEmpty {
                 filteredEntries = entries
