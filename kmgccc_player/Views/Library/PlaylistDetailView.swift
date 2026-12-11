@@ -57,12 +57,6 @@ struct PlaylistDetailView: View {
                 "PlaylistDetailView.onAppear",
                 detail: "selection=\(fallbackSelectionIdentity), tracks=\(libraryVM.allTracks.count)"
             )
-            print(
-                "[PlaylistDetailView] appear pageController=\(ObjectIdentifier(pageController).hashValue) "
-                    + "libraryVM=\(ObjectIdentifier(libraryVM).hashValue) "
-                    + "playbackCoord=\(ObjectIdentifier(playbackCoordinator).hashValue) "
-                    + "uiState=\(ObjectIdentifier(uiState).hashValue)"
-            )
             pageController.motionTokens = motionTokens
             pageController.motionPolicyOverride = motionPolicy
             pageController.bind(

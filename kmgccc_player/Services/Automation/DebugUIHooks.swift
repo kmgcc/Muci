@@ -35,7 +35,17 @@ enum DebugUIHooks {
         "playback.play", "playback.pause", "playback.toggle",
         "memory.relief",
     ]
-    private nonisolated static let isEnabled = ProcessInfo.processInfo.environment["KMGCCC_DEBUG_UI_HOOKS"] == "1"
+    /// Release has no hook path at all: the compiler folds this to `false`, so
+    /// `record` and `installIfEnabled` cost nothing and no notification is
+    /// registered. The call sites stay readable instead of being wrapped in
+    /// `#if DEBUG` one by one.
+    private nonisolated static let isEnabled: Bool = {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["KMGCCC_DEBUG_UI_HOOKS"] == "1"
+        #else
+        false
+        #endif
+    }()
     nonisolated static var diagnosticsEnabled: Bool { isEnabled }
     private static weak var appSession: AppSessionHost?
     private static var isInstalled = false
