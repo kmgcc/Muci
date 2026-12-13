@@ -80,7 +80,11 @@ extension LibraryTrackActions {
             if let current = playback.currentTrack.track, current.id == id.uuidString {
                 return ManualLikeState(rawValue: current.stats.like.rawValue) ?? .none
             }
-            return .none
+            // Any other row: menus are built synchronously, and one stats
+            // row is a sub-millisecond read.
+            let key = id.uuidString
+            guard let stored = try? session?.store?.trackStats([key])[key] else { return .none }
+            return ManualLikeState(rawValue: stored.like.rawValue) ?? .none
         }
         actions.setLikeState = { [weak session] state, id in
             session?.playback?.preferenceStatsService.setManualLikeState(trackID: id, state: state)

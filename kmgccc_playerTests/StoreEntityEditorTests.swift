@@ -9,7 +9,7 @@ import XCTest
 @MainActor
 final class StoreEntityEditorTests: XCTestCase {
     private func albumOriginal(_ draft: AlbumEditDraft, members: [LoudnessAlbumMember] = []) -> AlbumEditOriginal {
-        AlbumEditOriginal(id: "B1", draft: draft, artist: "Amy", trackIDs: [], storedLoudnessUnified: nil,
+        AlbumEditOriginal(id: "B1", draft: draft, artist: "Amy", trackIDs: [], fallbackArtworkURL: nil, storedLoudnessUnified: nil,
                           loudnessMembers: members)
     }
 

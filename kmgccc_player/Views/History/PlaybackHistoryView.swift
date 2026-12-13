@@ -245,6 +245,7 @@ struct PlaybackHistoryView: View {
         return PlaybackHistoryTrackRow(
             item: item,
             track: tracksByID[item.trackID],
+            isTrackChecked: historyVM.checkedTrackIDs.contains(item.trackID),
             isPlaying: historyVM.activeEventID == item.id
                 && playerVM.currentTrack?.id == item.trackID,
             isSelected: historyVM.selectedEventIDs.contains(item.id),
@@ -429,6 +430,8 @@ struct PlaybackHistoryView: View {
 private struct PlaybackHistoryTrackRow: View {
     let item: PlaybackHistoryItem
     let track: Track?
+    /// The song was looked up; without it a nil `track` means removed.
+    let isTrackChecked: Bool
     let isPlaying: Bool
     let isSelected: Bool
     let isMultiselectMode: Bool
@@ -464,7 +467,7 @@ private struct PlaybackHistoryTrackRow: View {
                 artworkData: artworkData,
                 artworkFileURL: artworkFileURL
             ),
-            isMissing: track == nil || track?.availability == .missing,
+            isMissing: track.map { $0.availability == .missing } ?? isTrackChecked,
             artworkTrackID: item.trackID
         )
     }

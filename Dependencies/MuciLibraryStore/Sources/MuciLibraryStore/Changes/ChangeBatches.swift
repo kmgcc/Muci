@@ -237,10 +237,12 @@ public struct ChangeDependency: Sendable {
     }
 
     /// What a batch means for a page with this dependency: requery, drop
-    /// some cached rows, or nothing.
+    /// some cached rows, both, or nothing.
     public func invalidation(by batch: LibraryChangeBatch) -> Invalidation {
-        if listAffected(by: batch) || collectionsAffected(by: batch) || !tracksAffected(by: batch).isEmpty { return .all }
         let rows = changedRows(in: batch)
+        if listAffected(by: batch) || collectionsAffected(by: batch) || !tracksAffected(by: batch).isEmpty {
+            return rows.isEmpty ? .all : .allAndRows(rows)
+        }
         return rows.isEmpty ? .none : .rows(rows)
     }
 

@@ -97,7 +97,7 @@ struct StoreTrackListView: View {
         GeometryReader { proxy in
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
-                    if let value = header.value ?? nil {
+                    if hasHeader, let value = header.value ?? nil {
                         StoreDetailHeaderView(
                             header: value,
                             canPlay: (page.summary.value?.count ?? 0) > 0,

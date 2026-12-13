@@ -7,6 +7,10 @@ public enum Invalidation: Sendable, Equatable {
     case rows(Set<String>)
     /// The query result must be fetched again.
     case all
+    /// The query result must be fetched again, and these rows' shown
+    /// content changed too: a row cache drops them (a retitled song moves
+    /// in a list sorted by title, and its row must not keep the old title).
+    case allAndRows(Set<String>)
 }
 
 /// One thing a live query hands to its owner, stamped with the snapshot
@@ -136,6 +140,11 @@ public actor LiveQuery<Value: Sendable> {
                 rowInvalidations += 1
                 await deliver(LiveQueryUpdate(content: .rows(ids), seq: batch.seq, generation: generation))
             case .all:
+                guard batch.seq > appliedSeq else { return }
+                await requestQuery(batch.seq)
+            case .allAndRows(let ids):
+                rowInvalidations += 1
+                await deliver(LiveQueryUpdate(content: .rows(ids), seq: batch.seq, generation: generation))
                 guard batch.seq > appliedSeq else { return }
                 await requestQuery(batch.seq)
             }

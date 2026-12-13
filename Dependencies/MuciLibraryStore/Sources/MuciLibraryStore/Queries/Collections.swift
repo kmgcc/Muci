@@ -414,7 +414,7 @@ extension LibraryStore {
     }
 
     /// v1 shows an album without its own artwork with a track's.
-    private static func trackArtwork(_ db: Database, albumIDs: [String]) throws -> [String: String] {
+    static func trackArtwork(_ db: Database, albumIDs: [String]) throws -> [String: String] {
         guard !albumIDs.isEmpty else { return [:] }
         var result: [String: String] = [:]
         for row in try Row.fetchAll(db, sql: """

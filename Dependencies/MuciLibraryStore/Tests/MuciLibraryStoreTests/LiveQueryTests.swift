@@ -47,6 +47,27 @@ actor UpdateLog<Value: Sendable> {
         await query.stop()
     }
 
+    /// A retitled song moves in a title list: the list is fetched again
+    /// and its cached row is dropped, so it does not keep the old title.
+    @Test func retitleRequeriesAndInvalidatesTheRow() async throws {
+        let f = try Fixture()
+        let a = try await f.track("Alpha")
+        try await f.track("Beta")
+        let log = UpdateLog<[String]>()
+        let query = LiveQuery<[String]>(store: f.store,
+                                        dependency: ChangeDependency(membership: .all, orderedBy: .title, rows: true),
+                                        query: { try $0.trackIDs(scope: .all, sort: .title) },
+                                        deliver: { await log.append($0) })
+        await query.start()
+        var edit = TrackEdit()
+        edit.values[.title] = .text("Zulu")
+        try await f.store.applyTrackEdit([a], edit)
+        try await settle { await log.values.last?.last == a }
+        #expect(await log.rowSets == [[a]])
+        #expect(await query.listQueries == 2)
+        await query.stop()
+    }
+
     @Test func membershipChangeRequeriesOnceAndStopEndsDelivery() async throws {
         let f = try Fixture()
         try await f.track("Alpha")

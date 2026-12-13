@@ -267,11 +267,15 @@ final class PlaybackHistoryViewModel {
     /// Tracks of the loaded items still in the library, read fresh on each
     /// load; the previous ones stay shown until the new ones arrive.
     private(set) var tracksByID: [UUID: Track] = [:]
+    /// Songs looked up so far. A record that just arrived is not yet among
+    /// them: it shows as a normal row, not as missing, until its song is read.
+    private(set) var checkedTrackIDs: Set<UUID> = []
 
     func resolveTracks(_ resolve: ([UUID]) async -> [Track]) async {
         let ids = Array(Set(items.map(\.trackID)))
         let found = await resolve(ids)
         tracksByID = Dictionary(found.map { ($0.id, $0) }) { first, _ in first }
+        checkedTrackIDs = Set(ids)
     }
 
     /// A shown record's song can still play.

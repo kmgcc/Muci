@@ -51,7 +51,10 @@ final class LiveQueryModel<Value: Sendable> {
         Task { await live.start() }
     }
 
+    /// Ends the query and forgets its value: a page that stops showing it
+    /// must not see the last one again.
     func stop() {
+        value = nil
         guard let query else { return }
         self.query = nil
         session?.unregister(query)

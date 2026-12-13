@@ -51,6 +51,8 @@ nonisolated struct AlbumEditOriginal: Sendable {
     var draft: AlbumEditDraft
     let artist: String
     let trackIDs: [UUID]
+    /// Shown, not saved, while the album has no artwork of its own (v1).
+    let fallbackArtworkURL: URL?
     /// The stored switch; nil follows `automaticallyUnified`.
     let storedLoudnessUnified: Bool?
     let loudnessMembers: [LoudnessAlbumMember]
@@ -129,6 +131,7 @@ final class StoreEntityEditor {
                 ?? (LoudnessAlbumPolicy.automaticExclusion(albumType: fields.albumType, members: members) == nil)
             return AlbumEditOriginal(id: id, draft: draft, artist: fields.artist,
                                      trackIDs: fields.trackIDs.compactMap(UUID.init(uuidString:)),
+                                     fallbackArtworkURL: fields.fallbackArtwork?.url,
                                      storedLoudnessUnified: fields.loudnessUnified, loudnessMembers: members)
         }
     }

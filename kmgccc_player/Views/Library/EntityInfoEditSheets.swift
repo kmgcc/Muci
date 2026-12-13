@@ -291,6 +291,7 @@ struct AlbumInfoEditSheet: View {
             case .artworkAndBasics:
                 artworkEditor(
                     data: draft.artworkData,
+                    fallbackURL: original.fallbackArtworkURL,
                     isLoading: coverCoordinator?.isLoading == true,
                     error: coverCoordinator?.error,
                     candidates: coverCoordinator?.candidates ?? [],
@@ -713,6 +714,7 @@ private func metadataEntitySheet<Tab: InfoEditorTab, Page: View>(
 
 private func artworkEditor(
     data: Data?,
+    fallbackURL: URL? = nil,
     isLoading: Bool,
     error: String?,
     candidates: [CoverCandidate],
@@ -729,6 +731,10 @@ private func artworkEditor(
             ZStack {
                 Group {
                     if let data, let image = NSImage(data: data) {
+                        Image(nsImage: image)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                    } else if data == nil, let fallbackURL, let image = NSImage(contentsOf: fallbackURL) {
                         Image(nsImage: image)
                             .resizable()
                             .aspectRatio(contentMode: .fill)

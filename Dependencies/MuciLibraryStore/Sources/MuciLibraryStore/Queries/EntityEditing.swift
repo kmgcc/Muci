@@ -34,6 +34,9 @@ public struct AlbumEditFields: Sendable, Equatable, Identifiable {
     public var metadataFetchedAt: String?
     public var metadataConfidence: Double?
     public var artwork: ArtworkFile?
+    /// What the album shows without its own artwork (a track's, as the
+    /// album list and header pick it); nil when `artwork` is set.
+    public var fallbackArtwork: ArtworkFile?
     /// The user's "专辑内响度统一" choice; nil follows the automatic judgement.
     public var loudnessUnified: Bool?
     public var trackIDs: [String]
@@ -99,6 +102,7 @@ extension LibraryStore {
                 "metadataSource", "metadataFetchedAt", "metadataConfidence"])
             func text(_ field: String) -> String { EffectiveMetadata.text(fields[field]) ?? "" }
             let releaseDate = EffectiveMetadata.text(fields["releaseDate"]).flatMap { $0.isEmpty ? nil : $0 }
+            let artwork = try self.linkedArtwork(db, type: "album", id: id)
             return AlbumEditFields(
                 id: id, title: row["display_title"], artist: row["artist_display"], description: text("description"),
                 releaseYear: EffectiveMetadata.integer(fields["releaseYear"]).map(Int.init) ?? row["year"],
@@ -108,7 +112,9 @@ extension LibraryStore {
                 metadataSource: EffectiveMetadata.text(fields["metadataSource"]),
                 metadataFetchedAt: EffectiveMetadata.text(fields["metadataFetchedAt"]),
                 metadataConfidence: fields["metadataConfidence"].flatMap { Double.fromDatabaseValue($0) },
-                artwork: try self.linkedArtwork(db, type: "album", id: id),
+                artwork: artwork,
+                fallbackArtwork: artwork != nil ? nil
+                    : try Self.trackArtwork(db, albumIDs: [id])[id].flatMap { try self.artworkFile(db, hash: $0) },
                 loudnessUnified: row["loudness_unified"],
                 trackIDs: try String.fetchAll(db, sql: "SELECT id FROM track WHERE album_id = ? ORDER BY disc_number, track_number, title_sort",
                                               arguments: [id]))
