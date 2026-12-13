@@ -107,22 +107,40 @@ extension LibraryStore {
     }
 
     /// Replaces the custom order. Duplicates keep their first place.
+    /// `activate` also makes custom the scope's sort choice, in the same
+    /// transaction (a drag in a sorted list, v1 `commitManualTrackOrder`).
     /// Playlists order their members with `reorderPlaylist` instead.
     @discardableResult
-    public func setCustomOrder(_ scope: OrderScope, itemIDs: [String]) async throws -> LibraryChangeBatch? {
+    public func setCustomOrder(_ scope: OrderScope, itemIDs: [String], activate: Bool = false) async throws -> LibraryChangeBatch? {
         var seen = Set<String>()
         let items = itemIDs.filter { seen.insert($0).inserted }
         return try await perform { db, context in
-            let current = try String.fetchAll(db, sql: "SELECT item_id FROM collection_custom_position WHERE scope_type = ? AND scope_id = ? ORDER BY position",
-                                              arguments: [scope.type, scope.id])
-            guard current != items else { return }
-            try db.execute(sql: "DELETE FROM collection_custom_position WHERE scope_type = ? AND scope_id = ?", arguments: [scope.type, scope.id])
-            let statement = try db.makeStatement(sql: "INSERT INTO collection_custom_position (scope_type, scope_id, item_id, position) VALUES (?, ?, ?, ?)")
-            for (position, item) in items.enumerated() {
-                try statement.execute(arguments: [scope.type, scope.id, item, position])
-            }
-            context.batch.orders.insert(scope.key)
+            try self.putCustomOrder(db, scope, items: items, context: &context)
+            if activate { try self.activateCustomOrder(db, scope, context: &context) }
         }
+    }
+
+    /// Replaces the scope's saved positions with `items`, already free of duplicates.
+    func putCustomOrder(_ db: Database, _ scope: OrderScope, items: [String], context: inout CommandContext) throws {
+        let current = try String.fetchAll(db, sql: "SELECT item_id FROM collection_custom_position WHERE scope_type = ? AND scope_id = ? ORDER BY position",
+                                          arguments: [scope.type, scope.id])
+        guard current != items else { return }
+        try db.execute(sql: "DELETE FROM collection_custom_position WHERE scope_type = ? AND scope_id = ?", arguments: [scope.type, scope.id])
+        let statement = try db.makeStatement(sql: "INSERT INTO collection_custom_position (scope_type, scope_id, item_id, position) VALUES (?, ?, ?, ?)")
+        for (position, item) in items.enumerated() {
+            try statement.execute(arguments: [scope.type, scope.id, item, position])
+        }
+        context.batch.orders.insert(scope.key)
+    }
+
+    /// Makes custom, ascending, the scope's sort choice.
+    func activateCustomOrder(_ db: Database, _ scope: OrderScope, context: inout CommandContext) throws {
+        let current = try Row.fetchOne(db, sql: "SELECT sort_key, sort_order FROM collection_order WHERE scope_type = ? AND scope_id = ?",
+                                       arguments: [scope.type, scope.id])
+        if let current, current["sort_key"] as String == "custom", current["sort_order"] as String == "ascending" { return }
+        try db.execute(sql: "INSERT OR REPLACE INTO collection_order (scope_type, scope_id, sort_key, sort_order) VALUES (?, ?, 'custom', 'ascending')",
+                       arguments: [scope.type, scope.id])
+        context.batch.orders.insert(scope.key)
     }
 
     /// A top-level list's saved choice; `nil` when none or not a key of `Sort`.

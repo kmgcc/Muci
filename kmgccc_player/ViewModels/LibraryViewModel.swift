@@ -2062,7 +2062,7 @@ final class LibraryViewModel {
             guard !tracks.isEmpty else { return nil }
             var outcome = LibraryTrackDropOutcome(failedCount: payload.trackIDs.count - tracks.count)
             if case let .playlist(id) = target {
-                guard let playlist = self.playlists.first(where: { $0.id == id }) else { return nil }
+                guard let playlist = self.playlists.first(where: { $0.id.uuidString == id }) else { return nil }
                 let existing = Set(playlist.tracks.map(\.id))
                 let additions = tracks.filter { !existing.contains($0.id) }
                 if !additions.isEmpty {

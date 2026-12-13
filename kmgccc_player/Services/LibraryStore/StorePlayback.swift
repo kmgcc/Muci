@@ -233,6 +233,12 @@ final class StoreLoudnessPlanner {
         }
     }
 
+    /// Loaded tracks that belong to `albumIDs`, as stored IDs.
+    func knownTracks(inAlbums albumIDs: Set<String>) -> Set<String> {
+        guard !albumIDs.isEmpty else { return [] }
+        return Set(albumOfTrack.compactMap { albumIDs.contains($0.value) ? $0.key.uuidString : nil })
+    }
+
     func forget(_ ids: Set<UUID>) {
         for id in ids {
             records[id] = nil

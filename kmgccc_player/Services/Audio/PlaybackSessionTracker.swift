@@ -11,7 +11,7 @@ import SwiftData
 
 /// Why a playback session ended.
 /// This is intentionally more specific than "user initiated" because stats semantics differ.
-enum PlaybackSessionEndReason: Equatable {
+nonisolated enum PlaybackSessionEndReason: Equatable, Sendable {
     case naturalCompletion
     case userNext
     case userPrevious
@@ -42,7 +42,7 @@ enum PlaybackSessionEndReason: Equatable {
 }
 
 /// Represents the outcome of a playback session.
-enum PlaybackSessionOutcome: Equatable {
+nonisolated enum PlaybackSessionOutcome: Equatable, Sendable {
     /// Playback completed naturally (reached end).
     case completed(reason: PlaybackSessionEndReason, progress: Double, playedSeconds: Double)
 
@@ -73,18 +73,18 @@ final class PlaybackSessionTracker {
     static let completePlayRemainingSeconds: Double = 12.0
 
     /// Threshold for quick skip: < 12 seconds played.
-    static let quickSkipDuration: Double = 12.0
+    nonisolated static let quickSkipDuration: Double = 12.0
 
     /// Threshold for quick skip: < 8% played.
-    static let quickSkipPercentage: Double = 0.08
+    nonisolated static let quickSkipPercentage: Double = 0.08
 
     /// Quick skip via the duration rule also requires low proportion, so short
     /// songs are judged by how much of the song played, not a fixed second count.
-    static let quickSkipMaxProgress: Double = 0.30
+    nonisolated static let quickSkipMaxProgress: Double = 0.30
 
     /// Skips after this much of the track has played are treated as engaged
     /// listening: they count as a play but carry no skip / quick-skip penalty.
-    static let substantialPlayPercentage: Double = 0.50
+    nonisolated static let substantialPlayPercentage: Double = 0.50
 
     /// Progress jumps above this are treated as seeks/position changes, not listening time.
     private static let maxContinuousProgressDelta: Double = 2.0

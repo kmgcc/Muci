@@ -9,8 +9,9 @@
 import MuciLibraryStore
 import SwiftUI
 
-/// Reads are always present. Writes stay nil until the store's write path
-/// reaches them (phase 4b, 4c), and their menu items hide while nil.
+/// Reads are always present. A write stays nil until the store's write
+/// path reaches it (4c: delete, relocate), and its menu item hides. Writes
+/// name tracks by ID: a list row has no `Track` to hand.
 @MainActor
 struct LibraryTrackActions {
     struct PlaylistEntry: Identifiable, Hashable {
@@ -24,23 +25,27 @@ struct LibraryTrackActions {
     var likeState: (UUID) -> ManualLikeState = { _ in .none }
     var detail: (Track) -> TrackDetailContent = { TrackDetailResolver.resolve(for: $0, description: TrackDescription()) }
     var playlists: () -> [PlaylistEntry] = { [] }
-    var showArtist: ((Track) -> Void)?
-    var showAlbum: ((Track) -> Void)?
+    /// Playable tracks for these IDs, in order; missing ones are left out.
+    var tracks: ([UUID]) async -> [Track] = { _ in [] }
+    var showArtist: ((UUID) -> Void)?
+    var showAlbum: ((UUID) -> Void)?
     /// Stamped on dragged tracks so drops from another session are refused.
     var dragSessionID = UUID()
-    /// The tracks a drag carries; nil turns track dragging off.
-    var dragTracks: ((LibraryTrackDragPayload) -> [Track])?
+    /// Tracks can be dragged to drop targets.
+    var canDragTracks = false
     /// Applies a track drop; nil leaves drop targets inert.
     var drop: ((LibraryTrackDragPayload, LibraryTrackDropTarget) async -> Bool)?
 
-    var setLikeState: ((ManualLikeState, Track) async -> Void)?
-    var addToPlaylist: (([Track], PlaylistEntry) async -> Void)?
-    var addToNewPlaylist: (([Track]) async -> Void)?
-    var removeFromPlaylist: (([Track], String) async -> Void)?
-    var delete: (([Track]) async -> Void)?
-    var relocate: ((Track) -> Void)?
-    /// The metadata editor sheet for a track.
-    var editor: ((Track) -> AnyView)?
+    var setLikeState: ((ManualLikeState, UUID) async -> Void)?
+    var addToPlaylist: (([UUID], PlaylistEntry) async -> Void)?
+    var addToNewPlaylist: (([UUID]) async -> Void)?
+    var removeFromPlaylist: (([UUID], String) async -> Void)?
+    var delete: (([UUID]) async -> Void)?
+    var relocate: ((UUID) -> Void)?
+    /// The metadata editor sheet for one track.
+    var editor: ((UUID) -> AnyView)?
+    /// The batch editor sheet for several tracks.
+    var batchEditor: (([UUID]) -> AnyView)?
 
     static let inert = LibraryTrackActions()
 
@@ -64,17 +69,25 @@ extension EnvironmentValues {
 // MARK: - v2 session
 
 extension LibraryTrackActions {
-    /// Reads and navigation over a v2 session. Like, playlist, delete and
-    /// relocate writes return with 4b and 4c.
+    /// The session's reads, navigation and writes.
     static func store(_ session: StoreLibrarySession, uiState: UIStateViewModel) -> LibraryTrackActions {
         var actions = LibraryTrackActions()
         actions.selection = { [weak session] in session?.browse?.selection }
         actions.likeState = { [weak session] id in
             guard let playback = session?.playback else { return .none }
+            // The cache holds a change before the store confirms it.
+            if let cached = playback.preferenceStatsService.cachedStats(for: id) { return cached.manualLikeState }
             if let current = playback.currentTrack.track, current.id == id.uuidString {
                 return ManualLikeState(rawValue: current.stats.like.rawValue) ?? .none
             }
-            return playback.preferenceStatsService.getStats(for: id).manualLikeState
+            return .none
+        }
+        actions.setLikeState = { [weak session] state, id in
+            session?.playback?.preferenceStatsService.setManualLikeState(trackID: id, state: state)
+        }
+        actions.tracks = { [weak session] ids in
+            guard let session, let playback = session.playback else { return [] }
+            return (try? await playback.tracks(ids.map(\.uuidString), session: session)) ?? []
         }
         actions.detail = { [weak session] track in
             let current = session?.playback?.currentTrack.track
@@ -84,24 +97,35 @@ extension LibraryTrackActions {
         actions.playlists = { [weak session] in
             (session?.collections?.playlists.value ?? []).map { PlaylistEntry(id: $0.id, name: $0.name) }
         }
-        actions.showAlbum = { [weak session, weak uiState] track in
+        actions.showAlbum = { [weak session, weak uiState] id in
             guard let session, let uiState else { return }
-            Self.show(track, in: session, uiState: uiState) { owners in owners.albumID.map(BrowseSelection.album) }
+            Self.show(id, in: session, uiState: uiState) { owners in owners.albumID.map(BrowseSelection.album) }
         }
-        actions.showArtist = { [weak session, weak uiState] track in
+        actions.showArtist = { [weak session, weak uiState] id in
             guard let session, let uiState else { return }
-            Self.show(track, in: session, uiState: uiState) { owners in owners.artistID.map(BrowseSelection.artist) }
+            Self.show(id, in: session, uiState: uiState) { owners in owners.artistID.map(BrowseSelection.artist) }
         }
+
+        let writes = StoreLibraryWrites(session: session, uiState: uiState)
+        actions.canDragTracks = true
+        let sessionID = actions.dragSessionID
+        actions.drop = { payload, target in await writes.drop(payload, on: target, sessionID: sessionID) }
+        actions.addToPlaylist = { ids, playlist in await writes.add(ids, to: playlist) }
+        actions.addToNewPlaylist = { ids in await writes.addToNewPlaylist(ids) }
+        actions.removeFromPlaylist = { ids, playlistID in await writes.remove(ids, from: playlistID) }
+        let editor = StoreTrackEditor(session: session)
+        actions.editor = { id in AnyView(TrackEditSheet(editor: editor, trackID: id)) }
+        actions.batchEditor = { ids in AnyView(BatchTrackEditSheet(editor: editor, trackIDs: ids)) }
         return actions
     }
 
     private static func show(
-        _ track: Track,
+        _ id: UUID,
         in session: StoreLibrarySession,
         uiState: UIStateViewModel,
         target: @escaping @Sendable ((albumID: String?, artistID: String?)) -> BrowseSelection?
     ) {
-        let id = track.id.uuidString
+        let id = id.uuidString
         Task { @MainActor in
             guard let owners = try? await session.read({ try $0.trackOwners(id) }),
                   let destination = target(owners), let browse = session.browse else { return }

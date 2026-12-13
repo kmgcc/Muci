@@ -363,7 +363,7 @@ final class PreferenceResetService {
             // The timeline is the event-level counterpart of per-track
             // preferenceStats. Reset both in one user-visible operation so a
             // reset cannot leave old history contradicting zeroed counters.
-            didClearPlaybackHistory = playbackHistoryStore.clearAll()
+            didClearPlaybackHistory = await playbackHistoryStore.clearAll()
         } else {
             didClearPlaybackHistory = false
         }

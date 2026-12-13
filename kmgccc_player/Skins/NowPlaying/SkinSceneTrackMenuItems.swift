@@ -19,7 +19,7 @@ struct SkinSceneTrackMenuItems: View {
                 track: track, onPlay: {}, onEditTrack: { _ in actions.openTrackEdit() },
                 onDeleteFromLibraryRequest: { _ in actions.deleteTrack() },
                 onRemoveFromCurrentPlaylist: playlist.flatMap { playlist in
-                    trackActions.removeFromPlaylist.map { remove in { (track: Track) in _ = Task { await remove([track], playlist.id) } } }
+                    trackActions.removeFromPlaylist.map { remove in { (track: Track) in _ = Task { await remove([track.id], playlist.id) } } }
                 },
                 onShowDetails: { _ in actions.openTrackDetail() },
                 showsPlay: false, showsNavigation: surface == .window,

@@ -465,7 +465,7 @@ struct WindowPlaybackQueuePanelView: View {
                         .onTapGesture {
                             playbackCoordinator.playTrackFromQueue(track)
                         }
-                        .libraryTrackDrag(title: track.title) {
+                        .libraryTrackDrag(title: track.title, cards: { _ in [TrackRowModel(dragCard: track)] }) {
                             LibraryTrackDragPayload(sessionID: trackActions.dragSessionID, trackIDs: [track.id])
                         }
                     }

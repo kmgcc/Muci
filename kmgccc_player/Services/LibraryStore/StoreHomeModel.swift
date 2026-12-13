@@ -303,7 +303,7 @@ final class StoreHomeModel {
         let playback = StoreTrackListPage.Playback.session(session)
         Task {
             do {
-                playback.playNext(try await playback.tracks([id.uuidString]))
+                _ = playback.playNext(try await playback.tracks([id.uuidString]))
             } catch {
                 Log.error("[StoreHome] play next failed: \(error)", category: .library)
             }

@@ -26,7 +26,6 @@ struct TrackInfoEditorCore: View {
     }
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(LibraryViewModel.self) private var libraryVM
     @Environment(LibraryCacheServices.self) private var cacheServices
     @Environment(CoverDownloadService.self) private var coverDownloadService
     @Environment(NetEaseCoverService.self) private var netEaseCoverService
@@ -45,7 +44,7 @@ struct TrackInfoEditorCore: View {
     let showsDetailedMetadata: Bool
     var enrichmentKey: String? = nil
     var enrichmentAlbumArtist: String? = nil
-    let onSave: () -> Bool
+    let onSave: () async -> Bool
     let onCancel: () -> Void
     let onClearOverride: (() -> Void)?
     let onRestoreAutomatic: (() -> Void)?
@@ -464,7 +463,7 @@ struct TrackInfoEditorCore: View {
         Task { @MainActor in
             defer { isSaving = false }
             do {
-                guard onSave() else {
+                guard await onSave() else {
                     saveFailureMessage = "无法保存，请重试。"
                     return
                 }
@@ -539,7 +538,7 @@ struct TrackInfoEditorCore: View {
         metadataCandidates = []
 
         metadataFetchTask = Task {
-            let candidates = await libraryVM.searchTrackMetadataCandidates(
+            let candidates = await TrackMetadataLookup.candidates(
                 title: title,
                 artist: artist,
                 album: album,

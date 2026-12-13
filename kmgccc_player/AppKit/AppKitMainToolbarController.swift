@@ -88,6 +88,15 @@ final class AppKitMainToolbarController: NSObject,
         currentBrowse?.activeTrackPage
     }
 
+    /// The selection mode of the list on screen: a track list, or All
+    /// Playlists, All Albums or All Artists.
+    private var currentListMultiselect: TrackListMultiselect? {
+        guard let browse = currentBrowse else { return nil }
+        if let page = browse.activeTrackPage, page.selection == browse.selection { return page.multiselect }
+        if let page = browse.activeCollectionPage, page.selection == browse.selection { return page.multiselect }
+        return nil
+    }
+
     private var currentPlaybackCoordinator: PlaybackCoordinator? {
         appSession?.playbackCoordinator
     }
@@ -235,10 +244,10 @@ final class AppKitMainToolbarController: NSObject,
             // page filters its sources.
             return isHistoryMode || (isLibraryMode && selection == .folders)
         case Identifier.multiselect:
-            // Multiselect returns with list writes (4b).
-            return isHistoryMode && currentHistoryVM?.hasVisibleItems == true
+            if isHistoryMode { return currentHistoryVM?.hasVisibleItems == true }
+            return isLibraryMode && canSelectInCurrentTrackPage
         case Identifier.play:
-            if isHistoryMode { return false }
+            if isHistoryMode { return hasPlayback && currentHistoryVM?.canPlayVisibleItems == true }
             guard isLibraryMode, hasLibrary, hasPlayback else { return false }
             if let page = currentTrackPage, selection?.trackScope != nil {
                 return (page.summary.value?.count ?? 0) > 0
@@ -394,7 +403,9 @@ final class AppKitMainToolbarController: NSObject,
             isLyricsVisible: appSession?.uiState.lyricsVisible == true,
             isPlaybackHistoryMode: isHistoryMode,
             isHomeLandingSelection: isHomeLandingSelection,
-            isMultiselectMode: isHistoryMode && currentHistoryVM?.isMultiselectMode == true,
+            isMultiselectMode: isHistoryMode
+                ? currentHistoryVM?.isMultiselectMode == true
+                : currentListMultiselect?.isActive == true,
             generation: attachmentGeneration,
             splitView: splitViewController?.splitView,
             historyViewModel: currentHistoryVM
@@ -492,17 +503,35 @@ final class AppKitMainToolbarController: NSObject,
 
     @objc
     private func handleToggleMultiselect(_ sender: NSToolbarItem) {
-        // Library multiselect returns with list writes (4b).
-        guard isPlaybackHistoryMode, let historyVM = currentHistoryVM, historyVM.hasVisibleItems else { return }
-        historyVM.toggleMultiselectMode()
+        if isPlaybackHistoryMode {
+            guard let historyVM = currentHistoryVM, historyVM.hasVisibleItems else { return }
+            historyVM.toggleMultiselectMode()
+        } else {
+            guard let multiselect = currentListMultiselect else { return }
+            multiselect.toggle(isAllowed: canSelectInCurrentTrackPage)
+        }
         syncMultiselectItemPresentation()
         syncHistoryDeleteItemPresentation()
         validateCurrentToolbarVisibleItems()
     }
 
+    /// The page on screen is a track list with songs, or a collection
+    /// list with rows.
+    private var canSelectInCurrentTrackPage: Bool {
+        guard let browse = currentBrowse else { return false }
+        if let page = browse.activeTrackPage, page.selection == browse.selection { return page.ids?.isEmpty == false }
+        if let page = browse.activeCollectionPage, page.selection == browse.selection { return page.itemCount > 0 }
+        return false
+    }
+
     private func updateSelectionModifiers(held: Bool) {
         guard isAttachedToWindow else { return }
         currentHistoryVM?.updateSelectionModifiers(held: isPlaybackHistoryMode && held)
+        if appSession?.uiState.contentMode == .library {
+            currentListMultiselect?.updateModifiers(held: held, isAllowed: canSelectInCurrentTrackPage)
+        } else {
+            currentListMultiselect?.updateModifiers(held: false, isAllowed: false)
+        }
         syncMultiselectItemPresentation()
         syncHistoryDeleteItemPresentation()
     }
@@ -637,14 +666,24 @@ final class AppKitMainToolbarController: NSObject,
 
     @objc
     private func handlePlayFromToolbar(_ sender: NSToolbarItem) {
-        // History playback returns with the history store (4b).
-        guard !isPlaybackHistoryMode, let session = currentSession, let browse = currentBrowse,
+        if isPlaybackHistoryMode {
+            guard let historyVM = currentHistoryVM, let coordinator = currentPlaybackCoordinator,
+                  let stats = currentSession?.playback?.preferenceStatsService else { return }
+            historyVM.playRandom(using: coordinator, stats: stats)
+            syncRevealNowPlayingItemPresentation()
+            validateCurrentToolbarVisibleItems()
+            return
+        }
+        guard let session = currentSession, let browse = currentBrowse,
               let playback = session.playback else { return }
         let selection = browse.selection
         let page = currentTrackPage
         Task { @MainActor in
             do {
-                if selection.trackScope != nil, let page, page.selection == selection {
+                if let page, page.selection == selection, page.multiselect.isActive, !page.multiselect.selectedIDs.isEmpty {
+                    // v1: the selection plays in list order.
+                    try await page.playSelection()
+                } else if selection.trackScope != nil, let page, page.selection == selection {
                     try await page.playAll()
                 } else {
                     // Home and the collection pages shuffle the whole library (v1).
@@ -667,10 +706,12 @@ final class AppKitMainToolbarController: NSObject,
               let historyStore = appSession?.playbackHistoryStore
         else { return }
 
-        historyVM.deleteSelected(using: historyStore)
-        syncMultiselectItemPresentation()
-        syncHistoryDeleteItemPresentation()
-        validateCurrentToolbarVisibleItems()
+        Task { [weak self] in
+            await historyVM.deleteSelected(using: historyStore)
+            self?.syncMultiselectItemPresentation()
+            self?.syncHistoryDeleteItemPresentation()
+            self?.validateCurrentToolbarVisibleItems()
+        }
     }
 
     @objc
@@ -847,10 +888,13 @@ final class AppKitMainToolbarController: NSObject,
     }
 
     private func syncMultiselectItemPresentation() {
-        // Library multiselect returns with list writes (4b).
         let isHistory = isPlaybackHistoryMode
-        let isOn = isHistory && currentHistoryVM?.isMultiselectMode == true
-        let isEnabled = isHistory && currentHistoryVM?.hasVisibleItems == true
+        let isOn = isHistory
+            ? currentHistoryVM?.isMultiselectMode == true
+            : currentListMultiselect?.isActive == true
+        let isEnabled = isHistory
+            ? currentHistoryVM?.hasVisibleItems == true
+            : appSession?.uiState.contentMode == .library && canSelectInCurrentTrackPage
         for item in multiselectItems {
             AppKitMainToolbarPresentation.syncMultiselect(item: item, isOn: isOn, isEnabled: isEnabled)
         }
@@ -988,11 +1032,24 @@ final class AppKitMainToolbarController: NSObject,
     }
 
     private func observeMultiselectState() {
-        guard isCurrentToolbarAttached, isPlaybackHistoryMode, let historyVM = currentHistoryVM else { return }
+        guard isCurrentToolbarAttached else { return }
+        let historyVM = isPlaybackHistoryMode ? currentHistoryVM : nil
+        let browse = isPlaybackHistoryMode ? nil : currentBrowse
+        let uiState = appSession?.uiState
         let generation = attachmentGeneration
         withObservationTracking {
-            _ = historyVM.isMultiselectMode
-            _ = historyVM.selectedEventIDs.count
+            // History and library pages each have their own selection.
+            _ = uiState?.contentMode
+            _ = historyVM?.isMultiselectMode
+            _ = historyVM?.selectedEventIDs.count
+            _ = browse?.selection
+            let page = browse?.activeTrackPage
+            _ = page?.multiselect.isActive
+            _ = page?.multiselect.selectedIDs.count
+            _ = page?.ids?.isEmpty
+            let collection = browse?.activeCollectionPage
+            _ = collection?.multiselect.isActive
+            _ = collection?.itemCount
         } onChange: { [weak self] in
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.isCurrentAttachment(generation) else { return }

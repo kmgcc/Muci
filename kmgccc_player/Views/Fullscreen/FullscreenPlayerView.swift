@@ -799,7 +799,7 @@ struct FullscreenPlayerView: View {
     @ViewBuilder
     private func trackEditSheet(for track: Track) -> some View {
         if let editor = trackActions.editor {
-            editor(track).environmentObject(themeStore)
+            editor(track.id).environmentObject(themeStore)
         }
     }
 

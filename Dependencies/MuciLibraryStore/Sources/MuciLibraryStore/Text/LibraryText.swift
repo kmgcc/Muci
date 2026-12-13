@@ -110,7 +110,7 @@ enum LibraryText {
     /// splits them without the user confirming. The word boundary comes
     /// before the optional dot: v1 put it after (`feat\.?\b`), which
     /// backtracked past the dot and split "A feat. B" into "A" and ". B".
-    private static let artistSplitPattern = try! NSRegularExpression(
+    static let artistSplitPattern = try! NSRegularExpression(
         pattern: #"\s*(?:[,;、，；×]|\\|\b(?:(?:feat|ft|vs)\b\.?|(?:featuring|with)\b))\s*"#,
         options: [.caseInsensitive])
 
@@ -130,7 +130,7 @@ enum LibraryText {
         return names.filter { !$0.isEmpty }
     }
 
-    private static func collapsedArtistComponent(_ value: String) -> String {
+    static func collapsedArtistComponent(_ value: String) -> String {
         collapsedWhitespace(value).trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: "（）()[]【】")))
     }
 

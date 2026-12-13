@@ -36,7 +36,6 @@ struct BatchTrackEditSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(AppSettings.self) private var settings
-    @Environment(LibraryViewModel.self) private var libraryVM
     @Environment(PlayerViewModel.self) private var playerVM
     @Environment(PlaybackCoordinator.self) private var playbackCoordinator
     @Environment(LyricsViewModel.self) private var lyricsVM
@@ -46,7 +45,13 @@ struct BatchTrackEditSheet: View {
     @Environment(UIStateViewModel.self) private var uiState
     @EnvironmentObject private var themeStore: ThemeStore
 
-    let tracks: [Track]
+    let editor: StoreTrackEditor
+    let trackIDs: [UUID]
+
+    @State private var originals: [TrackEditOriginal] = []
+    /// What playback and lyrics search use; a song that cannot play has none.
+    @State private var tracksByID: [UUID: Track] = [:]
+    @State private var didLoad = false
 
     @State private var trackSnapshots: [BatchEditTrackSnapshot] = []
 
@@ -105,45 +110,10 @@ struct BatchTrackEditSheet: View {
     private var appFgSecondary: Color { themeStore.appForegroundPalette.secondaryColor }
     private var appFgTertiary: Color { themeStore.appForegroundPalette.tertiaryColor }
 
-    init(tracks: [Track]) {
-        self.tracks = tracks
-        
-        var snapshots: [BatchEditTrackSnapshot] = []
-        var seenIDs = Set<UUID>()
-        var duplicateCount = 0
-        
-        print("[BatchTrackEditSheet] Initializing with \(tracks.count) tracks.")
-        for (index, track) in tracks.enumerated() {
-            let trackID = track.id
-            let isDuplicate = seenIDs.contains(trackID)
-            if isDuplicate {
-                duplicateCount += 1
-                print("[BatchTrackEditSheet] WARNING: Duplicate track ID detected: \(trackID) for track '\(track.title)'.")
-            } else {
-                seenIDs.insert(trackID)
-            }
-            
-            let listRowID = isDuplicate ? "\(trackID.uuidString)-fallback-\(index)" : trackID.uuidString
-            let title = track.title
-            let artist = track.artist
-            let album = track.album
-            let artwork = track.loadArtworkDataIfNeeded()
-            
-            print("[BatchTrackEditSheet] Track [\(index)]: ID=\(trackID), Title='\(title)' (empty: \(title.isEmpty)), Artist='\(artist)' (empty: \(artist.isEmpty)), Album='\(album)' (empty: \(album.isEmpty))")
-            
-            snapshots.append(
-                BatchEditTrackSnapshot(
-                    id: trackID,
-                    title: title,
-                    artist: artist,
-                    album: album,
-                    artworkData: artwork,
-                    listRowID: listRowID
-                )
-            )
-        }
-        
-        self._trackSnapshots = State(initialValue: snapshots)
+    init(editor: StoreTrackEditor, trackIDs: [UUID]) {
+        self.editor = editor
+        var seen = Set<UUID>()
+        self.trackIDs = trackIDs.filter { seen.insert($0).inserted }
     }
 
     var body: some View {
@@ -151,8 +121,12 @@ struct BatchTrackEditSheet: View {
             headerView
 
 
-            if tracks.isEmpty {
-                emptyView
+            if originals.isEmpty {
+                if didLoad {
+                    emptyView
+                } else {
+                    Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
             } else {
                 HSplitView {
                     queuePanel
@@ -185,10 +159,8 @@ struct BatchTrackEditSheet: View {
                 netEaseCoverService: netEaseCoverService,
                 qqMusicCoverService: cacheServices.qqMusicCoverService
             )
-            guard !tracks.isEmpty else { return }
-            prepareTrack(at: 0, triggerAutoSearch: true)
-            scheduleBatchPreviewRefresh(reason: "sheet appeared", debounceMilliseconds: 0)
         }
+        .task { await loadQueue() }
         .onDisappear {
             currentSaveTask?.cancel()
             currentSaveTask = nil
@@ -207,13 +179,6 @@ struct BatchTrackEditSheet: View {
             // needed while this batch sheet is visible.
             coverCoordinator?.clear()
             metadataCandidates.removeAll(keepingCapacity: false)
-            
-            // Print final summary
-            let totalCount = tracks.count
-            let savedCount = processStateByTrackID.values.filter { $0.saved }.count
-            let skippedCount = processStateByTrackID.values.filter { $0.skipped }.count
-            let failedCount = processStateByTrackID.values.filter { $0.saveError != nil }.count
-            print("[BatchTrackEditSheet] Batch Edit Session finished. Total tracks: \(totalCount), Saved successfully: \(savedCount), Skipped: \(skippedCount), Failed: \(failedCount)")
         }
         .onChange(of: title) { _, _ in draftDidChange() }
         .onChange(of: artist) { _, _ in draftDidChange() }
@@ -269,9 +234,12 @@ struct BatchTrackEditSheet: View {
         }
     }
 
+    private var currentOriginal: TrackEditOriginal? {
+        originals.indices.contains(currentIndex) ? originals[currentIndex] : nil
+    }
+
     private var currentTrack: Track? {
-        guard tracks.indices.contains(currentIndex) else { return nil }
-        return tracks[currentIndex]
+        currentOriginal.flatMap { tracksByID[$0.id] }
     }
 
     private var batchPreviewSurface: NativeLyricsSurface {
@@ -279,7 +247,7 @@ struct BatchTrackEditSheet: View {
     }
 
     private var currentPreviewSnapshot: BatchEditTrackSnapshot? {
-        guard let track = currentTrack else { return nil }
+        guard let track = currentOriginal else { return nil }
         return BatchEditTrackSnapshot(
             id: track.id,
             title: title,
@@ -293,8 +261,8 @@ struct BatchTrackEditSheet: View {
     private var headerView: some View {
         AppDialogHeader(
             title: "批量编辑歌曲信息",
-            subtitle: currentTrack.map {
-                "当前第 \(currentIndex + 1)/\(tracks.count) 首：\($0.title)"
+            subtitle: currentOriginal.map {
+                "当前第 \(currentIndex + 1)/\(originals.count) 首：\($0.draft.title)"
             }, systemImage: "music.note.list", iconColor: themeStore.accentColor
         ) {
             HStack(spacing: AppPopupStyle().buttonSpacing) {
@@ -448,7 +416,7 @@ struct BatchTrackEditSheet: View {
                 title: $title,
                 artist: $artist,
                 album: $album,
-                duration: currentTrack?.duration
+                duration: currentOriginal?.durationSeconds
             )
         case .details:
             detailsPage
@@ -528,12 +496,11 @@ struct BatchTrackEditSheet: View {
             )
         }
 
-        TrackLoudnessMetadataSection(trackIDs: tracks.map(\.id))
+        TrackLoudnessMetadataSection(trackIDs: originals.map(\.id))
     }
 
     private var albumDescriptionFallback: String? {
-        guard let track = currentTrack else { return nil }
-        return libraryVM.albumEntries.first(where: { $0.canonicalKey == track.albumGroupKey })?.description
+        currentOriginal?.albumDescription
     }
 
     private var lyricsSection: some View {
@@ -608,19 +575,19 @@ struct BatchTrackEditSheet: View {
                 skipCurrentTrack()
             }
             .buttonStyle(AppDialogGlassButtonStyle())
-            .disabled(tracks.isEmpty || isBusy)
+            .disabled(originals.isEmpty || isBusy)
 
             Button("保存当前") {
                 commitCurrentTrack(reason: "手动保存") {}
             }
             .buttonStyle(AppDialogGlassButtonStyle())
-            .disabled(tracks.isEmpty || isBusy)
+            .disabled(originals.isEmpty || isBusy)
 
-            Button(currentIndex >= tracks.count - 1 ? "完成" : "下一首") {
+            Button(currentIndex >= originals.count - 1 ? "完成" : "下一首") {
                 switchTrack(to: currentIndex + 1)
             }
             .buttonStyle(AppDialogGlassButtonStyle(kind: .primary))
-            .disabled(tracks.isEmpty || isBusy)
+            .disabled(originals.isEmpty || isBusy)
         }
     }
 
@@ -636,8 +603,24 @@ struct BatchTrackEditSheet: View {
 
     // MARK: - Actions
 
+    private func loadQueue() async {
+        guard !didLoad else { return }
+        let loaded = (try? await editor.load(trackIDs)) ?? []
+        originals = loaded
+        trackSnapshots = loaded.map {
+            BatchEditTrackSnapshot(id: $0.id, title: $0.draft.title, artist: $0.draft.artist, album: $0.draft.album,
+                                   artworkData: $0.draft.artworkData, listRowID: $0.id.uuidString)
+        }
+        let tracks = await editor.playbackTracks(loaded.map(\.id))
+        tracksByID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        didLoad = true
+        guard !loaded.isEmpty else { return }
+        prepareTrack(at: 0, triggerAutoSearch: true)
+        scheduleBatchPreviewRefresh(reason: "sheet appeared", debounceMilliseconds: 0)
+    }
+
     private func prepareTrack(at index: Int, triggerAutoSearch: Bool) {
-        guard tracks.indices.contains(index) else { return }
+        guard originals.indices.contains(index) else { return }
 
         coverFetchTask?.cancel()
         coverFetchTask = nil
@@ -653,8 +636,10 @@ struct BatchTrackEditSheet: View {
         metadataFetchTask = nil
         isMetadataLookupInFlight = false
 
-        loadTrackDraft(from: tracks[index])
-        playCurrentTrackForEditing(tracks[index])
+        loadTrackDraft(originals[index].draft)
+        if let track = tracksByID[originals[index].id] {
+            playbackCoordinator.play(track: track)
+        }
         scheduleBatchPreviewRefresh(reason: "track prepared", debounceMilliseconds: 0)
 
         if triggerAutoSearch {
@@ -662,43 +647,55 @@ struct BatchTrackEditSheet: View {
         }
     }
 
-    private func loadTrackDraft(from track: Track) {
+    private func loadTrackDraft(_ draft: TrackEditDraft) {
         isLoadingDraft = true
-        title = track.title
-        artist = track.artist
-        album = track.album
-        trackDescription = track.userDescription
-        genreTagsText = track.genreTags.joined(separator: ", ")
-        language = track.language
-        labelOrCompany = track.labelOrCompany
-        releaseDateText = formatDateForEditing(track.releaseDate)
-        qqMusicSongMid = track.qqMusicSongMid ?? ""
-        metadataSource = track.metadataSource ?? ""
-        metadataFetchedAt = track.metadataFetchedAt
-        metadataConfidence = track.metadataConfidence
-        lyricsText = LyricsFormatSupport.normalizedTTMLText(track.readTTMLLyricsText()) ?? ""
-        artworkData = track.loadArtworkDataIfNeeded()
+        applyDraft(draft)
         artworkWasEdited = false
-        lyricsTimeOffsetMs = track.lyricsTimeOffsetMs
         statusMessage = nil
         isLoadingDraft = false
     }
 
-    private func draftDidChange() {
-        guard !isLoadingDraft else { return }
-        guard let track = currentTrack else { return }
-        guard hasDraftChangesComparedToCurrentTrack() else { return }
+    private var currentDraft: TrackEditDraft {
+        TrackEditDraft(
+            title: title, artist: artist, album: album, description: trackDescription, genreTagsText: genreTagsText,
+            language: language, labelOrCompany: labelOrCompany, releaseDateText: releaseDateText,
+            qqMusicSongMid: qqMusicSongMid, metadataSource: metadataSource, metadataFetchedAt: metadataFetchedAt,
+            metadataConfidence: metadataConfidence, lyricsText: lyricsText, artworkData: artworkData,
+            lyricsOffsetMs: lyricsTimeOffsetMs)
+    }
 
-        var state = processStateByTrackID[track.id] ?? ProcessState()
+    private func applyDraft(_ draft: TrackEditDraft) {
+        title = draft.title
+        artist = draft.artist
+        album = draft.album
+        trackDescription = draft.description
+        genreTagsText = draft.genreTagsText
+        language = draft.language
+        labelOrCompany = draft.labelOrCompany
+        releaseDateText = draft.releaseDateText
+        qqMusicSongMid = draft.qqMusicSongMid
+        metadataSource = draft.metadataSource
+        metadataFetchedAt = draft.metadataFetchedAt
+        metadataConfidence = draft.metadataConfidence
+        lyricsText = draft.lyricsText
+        artworkData = draft.artworkData
+        lyricsTimeOffsetMs = draft.lyricsOffsetMs
+    }
+
+    private func draftDidChange() {
+        guard !isLoadingDraft, let original = currentOriginal,
+              StoreTrackEditor.hasChanges(currentDraft, from: original, artworkEdited: artworkWasEdited) else { return }
+
+        var state = processStateByTrackID[original.id] ?? ProcessState()
         state.edited = true
         state.saved = false
         state.skipped = false
         state.saveError = nil
-        processStateByTrackID[track.id] = state
+        processStateByTrackID[original.id] = state
     }
 
     private func selectTrack(_ index: Int) {
-        guard tracks.indices.contains(index), index != currentIndex else { return }
+        guard originals.indices.contains(index), index != currentIndex else { return }
         switchTrack(to: index)
     }
 
@@ -711,7 +708,7 @@ struct BatchTrackEditSheet: View {
             return
         }
         commitCurrentTrack(reason: "切换歌曲前自动保存") {
-            if tracks.indices.contains(index) {
+            if originals.indices.contains(index) {
                 prepareTrack(at: index, triggerAutoSearch: true)
             } else {
                 dismiss()
@@ -766,28 +763,23 @@ struct BatchTrackEditSheet: View {
     }
 
     private func skipCurrentTrack() {
-        guard let track = currentTrack else { return }
+        guard let original = currentOriginal else { return }
 
-        var state = processStateByTrackID[track.id] ?? ProcessState()
+        var state = processStateByTrackID[original.id] ?? ProcessState()
         state.skipped = true
         state.saved = false
         state.saveError = nil
-        processStateByTrackID[track.id] = state
-        statusMessage = "已跳过：\(track.title)"
+        processStateByTrackID[original.id] = state
+        statusMessage = "已跳过：\(original.draft.title)"
 
-        // Print diagnostics
-        print("[BatchTrackEditSheet] Skipped track '\(track.title)'.")
-        let totalCount = tracks.count
-        let savedCount = processStateByTrackID.values.filter { $0.saved }.count
-        let skippedCount = processStateByTrackID.values.filter { $0.skipped }.count
-        let failedCount = processStateByTrackID.values.filter { $0.saveError != nil }.count
-        print("[BatchTrackEditSheet] Session Stats -> Total: \(totalCount), Saved: \(savedCount), Skipped: \(skippedCount), Failed: \(failedCount)")
-
-        if currentIndex < tracks.count - 1 {
+        if currentIndex < originals.count - 1 {
             prepareTrack(at: currentIndex + 1, triggerAutoSearch: true)
         }
     }
 
+    /// Writes the current draft. A changed song counts as processed only
+    /// once the database confirms the write; callers continue through
+    /// `onSaved`, so a second edit never races the first write.
     @discardableResult
     private func saveCurrentTrack(
         showFailureMessage: Bool,
@@ -795,194 +787,88 @@ struct BatchTrackEditSheet: View {
         reason: String,
         then onSaved: (() -> Void)? = nil
     ) -> Bool {
-        guard let track = currentTrack else {
-            print("[BatchTrackEditSheet] Save current track failed: No current track.")
-            return false
-        }
-        guard !isSavingCurrent else {
-            print("[BatchTrackEditSheet] Save current track skipped: Already saving.")
-            return false
-        }
+        guard let original = currentOriginal, !isSavingCurrent else { return false }
+        let trackID = original.id
 
         if let message = LyricsEditorInput.saveIssue(in: lyricsText) {
             if showFailureMessage {
                 statusMessage = message
             }
-            var state = processStateByTrackID[track.id] ?? ProcessState()
+            var state = processStateByTrackID[trackID] ?? ProcessState()
             state.saveError = message
-            processStateByTrackID[track.id] = state
-            
-            print("[BatchTrackEditSheet] Failed to save track '\(track.title)': \(message)")
-            let totalCount = tracks.count
-            let savedCount = processStateByTrackID.values.filter { $0.saved }.count
-            let skippedCount = processStateByTrackID.values.filter { $0.skipped }.count
-            let failedCount = processStateByTrackID.values.filter { $0.saveError != nil }.count
-            print("[BatchTrackEditSheet] Session Stats -> Total: \(totalCount), Saved: \(savedCount), Skipped: \(skippedCount), Failed: \(failedCount)")
-            
+            processStateByTrackID[trackID] = state
             return false
         }
 
-        let changeSet = draftChangeSet(for: track)
-        if !changeSet.hasChanges {
+        let draft = currentDraft
+        let artworkEdited = artworkWasEdited
+        guard StoreTrackEditor.hasChanges(draft, from: original, artworkEdited: artworkEdited) else {
             if markProcessedIfUnchanged {
-                markTrackCompleted(track: track, edited: false)
-                statusMessage = "已完成：\(track.title)"
-                
-                print("[BatchTrackEditSheet] Track '\(track.title)' has no changes, marked completed.")
-                let totalCount = tracks.count
-                let savedCount = processStateByTrackID.values.filter { $0.saved }.count
-                let skippedCount = processStateByTrackID.values.filter { $0.skipped }.count
-                let failedCount = processStateByTrackID.values.filter { $0.saveError != nil }.count
-                print("[BatchTrackEditSheet] Session Stats -> Total: \(totalCount), Saved: \(savedCount), Skipped: \(skippedCount), Failed: \(failedCount)")
+                markTrackCompleted(trackID, edited: false)
+                statusMessage = "已完成：\(original.draft.title)"
             }
             onSaved?()
             return true
         }
 
         isSavingCurrent = true
-        let originalMetadata = LibraryMetadataEditSnapshot(track)
-        let previousArtist = track.artist
-
-        track.title = title.isEmpty ? NSLocalizedString("library.unknown_title", comment: "") : title
-        track.artist = artist.isEmpty ? NSLocalizedString("library.unknown_artist", comment: "") : artist
-        if track.artist != previousArtist {
-            track.artistCredits = TrackCredit.fallback(for: track.artist)
-                + track.artistCredits.filter { !$0.role.isArtistContributor }
-        }
-        track.album = album.trimmingCharacters(in: .whitespacesAndNewlines)
-        track.userDescription = trackDescription
-        track.genreTags = parsedGenreTags(from: genreTagsText)
-        track.language = language.trimmingCharacters(in: .whitespacesAndNewlines)
-        track.labelOrCompany = labelOrCompany.trimmingCharacters(in: .whitespacesAndNewlines)
-        track.releaseDate = parseEditingDate(releaseDateText)
-        track.artworkData = artworkData
-        if artworkWasEdited {
-            track.artworkIsUserSelected = true
-            track.artworkNeedsUpgrade = false
-        }
-        track.lyricsTimeOffsetMs = lyricsTimeOffsetMs
-
-        if changeSet.persistenceMode == .metaAndLyrics || changeSet.persistenceMode == .metaLyricsAndArtwork {
-            TrackLyricsDraft.assign(editorText: lyricsText, to: track)
-        }
-        track.recordManualMetadataEdits(since: originalMetadata)
-        refreshLiveLyricsIfEditingCurrentTrack(track, reason: "\(reason) draft")
-
-        let trackID = track.id
-        let persistenceMode = changeSet.persistenceMode
-        let persistenceReason = persistenceReason(
-            for: persistenceMode,
-            preferredReason: reason
-        )
         currentSaveTask = Task { @MainActor in
-            let result = await libraryVM.saveTrackEdits(
-                track,
-                mode: persistenceMode,
-                reason: persistenceReason
-            )
-
+            let result: Result<TrackEditOriginal, Error>
+            do {
+                result = .success(try await editor.save(draft, over: original, artworkEdited: artworkEdited))
+            } catch {
+                result = .failure(error)
+            }
             guard !Task.isCancelled else { return }
             isSavingCurrent = false
             currentSaveTask = nil
             let queuedIndex = queuedSwitchIndex
             queuedSwitchIndex = nil
 
-            guard result.persistedTrackIDs.contains(trackID),
-                  !result.failedTrackIDs.contains(trackID) else {
+            let saved: TrackEditOriginal
+            switch result {
+            case .success(let value):
+                saved = value
+            case .failure(let error):
+                Log.warning("[TrackEdit] batch save failed track=\(trackID) reason=\(error) (\(reason))", category: .library)
                 var state = processStateByTrackID[trackID] ?? ProcessState()
                 state.saved = false
                 state.saveError = "资料库写入失败"
                 processStateByTrackID[trackID] = state
-                statusMessage = "保存失败：\(track.title)，请重试"
+                statusMessage = "保存失败：\(draft.title)，请重试"
                 return
             }
 
-            refreshLiveLyricsIfEditingCurrentTrack(track, reason: reason)
-            markTrackCompleted(track: track, edited: true)
-
-            if let index = trackSnapshots.firstIndex(where: { $0.id == trackID }) {
-                trackSnapshots[index].title = track.title
-                trackSnapshots[index].artist = track.artist
-                trackSnapshots[index].album = track.album
-                trackSnapshots[index].artworkData = artworkData
+            if let index = originals.firstIndex(where: { $0.id == trackID }) {
+                originals[index] = saved
             }
-            statusMessage = "已保存：\(track.title)"
+            if currentOriginal?.id == trackID {
+                artworkWasEdited = false
+            }
+            markTrackCompleted(trackID, edited: true)
+            if let index = trackSnapshots.firstIndex(where: { $0.id == trackID }) {
+                trackSnapshots[index].title = saved.draft.title
+                trackSnapshots[index].artist = saved.draft.artist
+                trackSnapshots[index].album = saved.draft.album
+                trackSnapshots[index].artworkData = saved.draft.artworkData
+            }
+            statusMessage = "已保存：\(saved.draft.title)"
             if let onSaved {
                 onSaved()
             } else if let queuedIndex {
                 switchTrack(to: queuedIndex)
             }
         }
-
-        // A changed track is not considered processed until the repository
-        // confirms the write; callers continue through `onSaved` once it does,
-        // so a second edit never races the first write.
         return false
     }
 
-    private func markTrackCompleted(track: Track, edited: Bool) {
-        var state = processStateByTrackID[track.id] ?? ProcessState()
+    private func markTrackCompleted(_ trackID: UUID, edited: Bool) {
+        var state = processStateByTrackID[trackID] ?? ProcessState()
         state.edited = state.edited || edited
         state.saved = true
         state.skipped = false
         state.saveError = nil
-        processStateByTrackID[track.id] = state
-    }
-
-    private func hasDraftChangesComparedToCurrentTrack() -> Bool {
-        guard let track = currentTrack else { return false }
-        return draftChangeSet(for: track).hasChanges
-    }
-
-    private func draftChangeSet(for track: Track) -> TrackDraftChangeSet {
-        let savedTitle =
-            title.isEmpty ? NSLocalizedString("library.unknown_title", comment: "") : title
-        let savedArtist =
-            artist.isEmpty ? NSLocalizedString("library.unknown_artist", comment: "") : artist
-        let savedAlbum = album.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        let metadataChanged =
-            savedTitle != track.title
-            || savedArtist != track.artist
-            || savedAlbum != track.album
-            || trackDescription != track.userDescription
-            || parsedGenreTags(from: genreTagsText) != track.genreTags
-            || language.trimmingCharacters(in: .whitespacesAndNewlines) != track.language
-            || labelOrCompany.trimmingCharacters(in: .whitespacesAndNewlines) != track.labelOrCompany
-            || parseEditingDate(releaseDateText) != track.releaseDate
-            || abs(lyricsTimeOffsetMs - track.lyricsTimeOffsetMs) > 0.000_1
-
-        let lyricsChanged = TrackLyricsDraft.differs(from: track, editorText: lyricsText)
-        let artworkChanged = artworkData != track.artworkData
-        let hasChanges = metadataChanged || lyricsChanged || artworkChanged
-            || (artworkWasEdited && track.artworkIsUserSelected != true)
-
-        let persistenceMode: TrackEditPersistenceMode
-        if artworkChanged && lyricsChanged {
-            persistenceMode = .metaLyricsAndArtwork
-        } else if artworkChanged {
-            persistenceMode = .metaAndArtwork
-        } else if lyricsChanged {
-            persistenceMode = .metaAndLyrics
-        } else {
-            persistenceMode = .metaOnly
-        }
-
-        return TrackDraftChangeSet(hasChanges: hasChanges, persistenceMode: persistenceMode)
-    }
-
-    private func persistenceReason(
-        for mode: TrackEditPersistenceMode,
-        preferredReason _: String
-    ) -> String {
-        switch mode {
-        case .metaOnly:
-            return "trackEditMetaOnly"
-        case .metaAndLyrics:
-            return "trackEditLyrics"
-        case .metaAndArtwork, .metaLyricsAndArtwork:
-            return "trackEditArtwork"
-        }
+        processStateByTrackID[trackID] = state
     }
 
     private func handleArtworkImport(_ result: Result<[URL], Error>) {
@@ -1014,151 +900,68 @@ struct BatchTrackEditSheet: View {
 
         coverFetchTask = Task {
             guard let coordinator = coverCoordinator else { return }
-            let currentArtist = artist
-            let currentAlbum = album
-            let currentTitle = title
-            let currentDuration = tracks.indices.contains(currentIndex) ? tracks[currentIndex].duration : nil
             await coordinator.search(
-                artist: currentArtist,
-                album: currentAlbum,
-                title: currentTitle,
-                duration: currentDuration
+                artist: artist,
+                album: album,
+                title: title,
+                duration: currentOriginal?.durationSeconds
             )
             // Note: artworkData is updated reactively via onChange
         }
     }
 
     private func fetchMetadata() {
-        guard let track = currentTrack else { return }
+        guard let original = currentOriginal else { return }
         metadataFetchTask?.cancel()
         isMetadataLookupInFlight = true
         metadataLookupMessage = nil
         metadataCandidates = []
+        let draft = currentDraft
+        let mid = TrackEditValues.trimmed(draft.qqMusicSongMid)
 
         metadataFetchTask = Task {
-            let durationVal = track.duration.isFinite && track.duration > 0 ? track.duration : nil
-            let candidates = await libraryVM.searchTrackMetadataCandidates(
-                title: title,
-                artist: artist,
-                album: album,
-                duration: durationVal
-            )
+            let candidates = await TrackMetadataLookup.candidates(
+                title: draft.title, artist: draft.artist, album: draft.album, duration: original.durationSeconds)
             guard !Task.isCancelled else { return }
+            metadataCandidates = candidates
 
-            await MainActor.run {
-                self.metadataCandidates = candidates
-            }
-
-            if let detail = await libraryVM.fetchTrackMetadataDetail(track) {
-                guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    let didApply = applyMetadataDetailIntoDraft(detail)
-                    isMetadataLookupInFlight = false
-                    metadataLookupMessage = didApply ? "已自动应用最佳匹配" : "未发现新匹配字段，请手动选择"
-                }
+            let detail = await TrackMetadataLookup.detail(
+                songMid: mid.isEmpty ? nil : mid, title: draft.title, artist: draft.artist, album: draft.album,
+                duration: original.durationSeconds)
+            guard !Task.isCancelled else { return }
+            isMetadataLookupInFlight = false
+            guard let detail else {
+                metadataLookupMessage = "未发现匹配，请手动选择"
                 return
             }
-
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                isMetadataLookupInFlight = false
-                metadataLookupMessage = "未发现匹配，请手动选择"
-            }
+            var filled = currentDraft
+            let changed = filled.fillEmpty(from: detail)
+            applyDraft(filled)
+            metadataLookupMessage = changed ? "已自动应用最佳匹配" : "未发现新匹配字段，请手动选择"
         }
-    }
-
-    @MainActor
-    private func applyMetadataDetailIntoDraft(_ detail: TrackMetadataDetail) -> Bool {
-        var changed = false
-        if LibraryNormalization.isUnknownAlbum(album) {
-            updateString(&album, with: detail.album, changed: &changed)
-        }
-        updateString(&trackDescription, with: detail.description, changed: &changed)
-
-        let newGenreTags = detail.genreTags.joined(separator: ", ")
-        if genreTagsText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !newGenreTags.isEmpty {
-            genreTagsText = newGenreTags
-            changed = true
-        }
-        updateString(&language, with: detail.language, changed: &changed)
-        updateString(&labelOrCompany, with: detail.labelOrCompany, changed: &changed)
-
-        let newReleaseDate = detail.releaseDate.map(formatDateForEditing) ?? ""
-        if releaseDateText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !newReleaseDate.isEmpty {
-            releaseDateText = newReleaseDate
-            changed = true
-        }
-
-        updateString(&qqMusicSongMid, with: detail.qqMusicSongMid, changed: &changed)
-        updateString(&metadataSource, with: detail.source.rawValue, changed: &changed)
-
-        metadataFetchedAt = detail.fetchedAt ?? Date()
-        metadataConfidence = detail.confidence
-        changed = true
-
-        return changed
     }
 
     private func selectMetadataCandidate(_ candidate: QQMusicArtworkCandidate) {
-        guard let songMid = candidate.songMid else { return }
-        guard let track = currentTrack else { return }
+        guard let songMid = candidate.songMid, let original = currentOriginal else { return }
         metadataLookupMessage = nil
         isMetadataLookupInFlight = true
+        let draft = currentDraft
 
         metadataFetchTask?.cancel()
         metadataFetchTask = Task {
-            let durationVal = track.duration.isFinite && track.duration > 0 ? track.duration : nil
-            if let detail = await libraryVM.fetchTrackMetadataDetailForMid(
-                songMid,
-                title: title,
-                artist: artist,
-                album: album,
-                duration: durationVal
-            ) {
-                guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    var changed = false
-                    updateString(&album, with: detail.album, changed: &changed)
-                    updateString(&trackDescription, with: detail.description, changed: &changed)
-
-                    let newGenreTags = detail.genreTags.joined(separator: ", ")
-                    if genreTagsText != newGenreTags {
-                        genreTagsText = newGenreTags
-                        changed = true
-                    }
-                    updateString(&language, with: detail.language, changed: &changed)
-                    updateString(&labelOrCompany, with: detail.labelOrCompany, changed: &changed)
-
-                    let newReleaseDate = detail.releaseDate.map(formatDateForEditing) ?? ""
-                    if releaseDateText != newReleaseDate {
-                        releaseDateText = newReleaseDate
-                        changed = true
-                    }
-
-                    updateString(&qqMusicSongMid, with: detail.qqMusicSongMid, changed: &changed)
-                    updateString(&metadataSource, with: detail.source.rawValue, changed: &changed)
-
-                    metadataFetchedAt = detail.fetchedAt ?? Date()
-                    metadataConfidence = detail.confidence
-
-                    isMetadataLookupInFlight = false
-                    metadataLookupMessage = "已应用所选元数据"
-                }
-            } else {
-                guard !Task.isCancelled else { return }
-                await MainActor.run {
-                    isMetadataLookupInFlight = false
-                    metadataLookupMessage = "元数据获取失败"
-                }
+            let detail = await TrackMetadataLookup.detail(
+                songMid: songMid, title: draft.title, artist: draft.artist, album: draft.album,
+                duration: original.durationSeconds)
+            guard !Task.isCancelled else { return }
+            isMetadataLookupInFlight = false
+            guard let detail else {
+                metadataLookupMessage = "元数据获取失败"
+                return
             }
-        }
-    }
-
-    private func updateString(_ target: inout String, with candidate: String?, changed: inout Bool) {
-        let candidateVal = candidate?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if target != candidateVal {
-            target = candidateVal
-            changed = true
+            var replaced = currentDraft
+            replaced.replaceDetails(with: detail)
+            applyDraft(replaced)
+            metadataLookupMessage = "已应用所选元数据"
         }
     }
 
@@ -1282,11 +1085,11 @@ struct BatchTrackEditSheet: View {
 
     private func handleLyricsImport(_ result: Result<[URL], Error>) {
         guard case .success(let urls) = result, let url = urls.first else { return }
-        let trackID = currentTrack?.id
+        let trackID = currentOriginal?.id
 
         Task { @MainActor in
             let outcome = await LocalLyricsImporter.loadTTML(fromFileAt: url)
-            guard currentTrack?.id == trackID else { return }
+            guard currentOriginal?.id == trackID else { return }
             switch outcome {
             case .success(let ttml):
                 lyricsText = ttml
@@ -1325,21 +1128,6 @@ struct BatchTrackEditSheet: View {
         }
     }
 
-    private func playCurrentTrackForEditing(_ track: Track) {
-        playbackCoordinator.play(track: track)
-    }
-
-    private func refreshLiveLyricsIfEditingCurrentTrack(_ track: Track, reason: String) {
-        guard playerVM.currentTrack?.id == track.id else { return }
-        // The content source reads the edited track into the presentation.
-        playbackCoordinator.refreshPresentation()
-        lyricsVM.ensureLyricsLoaded(
-            presentation: playbackCoordinator.presentation,
-            reason: reason,
-            forceLyricsReload: true
-        )
-    }
-
     private func queueStatus(for state: ProcessState?, isCurrent: Bool) -> (text: String, color: Color) {
         if isCurrent {
             return ("处理中", themeStore.accentColor)
@@ -1360,36 +1148,6 @@ struct BatchTrackEditSheet: View {
 
     private func displayAlbum(_ raw: String) -> String {
         LibraryNormalization.displayAlbum(raw)
-    }
-
-    private func parsedGenreTags(from text: String) -> [String] {
-        var seen = Set<String>()
-        return text
-            .split { $0 == "," || $0 == "，" || $0 == ";" || $0 == "；" }
-            .compactMap { part in
-                let tag = String(part).trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !tag.isEmpty, seen.insert(tag).inserted else { return nil }
-                return tag
-            }
-    }
-
-    private func formatDateForEditing(_ date: Date?) -> String {
-        guard let date else { return "" }
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.string(from: date)
-    }
-
-    private func parseEditingDate(_ text: String) -> Date? {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return nil }
-        let formatter = DateFormatter()
-        formatter.calendar = Calendar(identifier: .gregorian)
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.date(from: trimmed)
     }
 
 }

@@ -279,7 +279,7 @@ struct FullscreenMiniPlayerView: View {
         }
         .trackDeletionConfirmation(item: $trackDeletionRequest) { tracks in
             Task {
-                await trackActions.delete?(tracks)
+                await trackActions.delete?(tracks.map(\.id))
             }
         }
         .task(id: artworkTaskKey) {
@@ -839,7 +839,7 @@ private struct FullscreenMiniPlayerLeftSection: View, Equatable {
                 },
                 onDeleteFromLibraryRequest: onDeleteTrack,
                 onRemoveFromCurrentPlaylist: sourcePlaylist.flatMap { playlist in
-                    trackActions.removeFromPlaylist.map { remove in { (track: Track) in _ = Task { await remove([track], playlist.id) } } }
+                    trackActions.removeFromPlaylist.map { remove in { (track: Track) in _ = Task { await remove([track.id], playlist.id) } } }
                 },
                 onShowDetails: onShowDetails,
                 showsPlay: false,

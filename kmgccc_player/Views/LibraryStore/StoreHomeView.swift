@@ -15,15 +15,117 @@ struct StoreHomeView: View {
     let browse: LibraryBrowseModel
     let collections: LibraryCollectionsModel
 
+    @Environment(\.storeLibrarySession) private var session
+    @Environment(\.libraryTrackActions) private var trackActions
+    @Environment(UIStateViewModel.self) private var uiState
+    @Environment(PlaybackCoordinator.self) private var playbackCoordinator
+    @State private var editing = StoreHomeEditing()
+
     var body: some View {
         let content = home.content(collections: collections)
         HomePage(content: content, isPreparing: home.isPreparing)
-            .environment(\.homeActions, .store(home, browse: browse))
+            .environment(\.homeActions, actions)
             .onAppear { home.show() }
             .onDisappear { home.hide() }
             .onChange(of: browse.collectionOrders) { home.ordersChanged() }
             .onChange(of: content.playlists.map(\.id), initial: true) { _, ids in
                 home.showPreviews(for: ids.map(\.uuidString))
+            }
+            .modifier(StoreHomeEditingHost(editing: editing, session: session, uiState: uiState,
+                                           trackEditor: trackActions.editor))
+    }
+
+    /// v1 Home's menus: track menus, drags, and the album, artist and
+    /// playlist edits. Deleting an album or artist deletes its songs (4c).
+    private var actions: HomeActions {
+        var actions = HomeActions.store(home, browse: browse)
+        let editing = editing
+        let coordinator = playbackCoordinator
+        if trackActions.editor != nil {
+            let playNext = actions.playNext
+            actions.trackMenu = { id, play in
+                AnyView(TrackActionMenuContent(
+                    subject: TrackMenuSubject(id: id, isPlayable: true),
+                    onPlay: play,
+                    onPlayNext: coordinator.canInsertTracksAfterCurrent ? { playNext(id); return 0 } : nil,
+                    onEditTrack: { editing.sheet = .track($0) },
+                    onDeleteFromLibraryRequest: { _ in },
+                    showsDeleteFromLibrary: false
+                ))
+            }
+        }
+        if trackActions.canDragTracks {
+            let sessionID = trackActions.dragSessionID
+            actions.trackDragPayload = { LibraryTrackDragPayload(sessionID: sessionID, trackIDs: [$0]) }
+        }
+        actions.editAlbum = { editing.sheet = .album($0) }
+        actions.editArtist = { editing.sheet = .artist($0) }
+        actions.deletePlaylist = { editing.playlistDeletion = $0 }
+        return actions
+    }
+}
+
+@MainActor @Observable
+final class StoreHomeEditing {
+    enum Sheet: Identifiable {
+        case track(UUID)
+        case artist(String)
+        case album(String)
+
+        var id: String {
+            switch self {
+            case .track(let id): "track-" + id.uuidString
+            case .artist(let id): "artist-" + id
+            case .album(let id): "album-" + id
+            }
+        }
+    }
+
+    var sheet: Sheet?
+    var playlistDeletion: UUID?
+}
+
+private struct StoreHomeEditingHost: ViewModifier {
+    @Bindable var editing: StoreHomeEditing
+    let session: StoreLibrarySession?
+    let uiState: UIStateViewModel
+    let trackEditor: ((UUID) -> AnyView)?
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $editing.sheet) { sheet in
+                if let session {
+                    switch sheet {
+                    case .track(let id):
+                        trackEditor?(id)
+                    case .artist(let id):
+                        ArtistInfoEditSheet(editor: StoreEntityEditor(session: session), artistID: id)
+                            .presentationSizing(.page)
+                    case .album(let id):
+                        AlbumInfoEditSheet(editor: StoreEntityEditor(session: session), albumID: id)
+                            .presentationSizing(.page)
+                    }
+                }
+            }
+            .alert(
+                NSLocalizedString("edit.playlist.delete_confirm_title", comment: ""),
+                isPresented: Binding(
+                    get: { editing.playlistDeletion != nil },
+                    set: { if !$0 { editing.playlistDeletion = nil } }
+                ),
+                presenting: editing.playlistDeletion
+            ) { id in
+                Button(NSLocalizedString("edit.playlist.delete_confirm", comment: ""), role: .destructive) {
+                    editing.playlistDeletion = nil
+                    guard let session else { return }
+                    let writes = StoreLibraryWrites(session: session, uiState: uiState)
+                    Task { await writes.deletePlaylist(id.uuidString) }
+                }
+                Button(NSLocalizedString("edit.track.cancel", comment: ""), role: .cancel) {
+                    editing.playlistDeletion = nil
+                }
+            } message: { _ in
+                Text(NSLocalizedString("edit.playlist.delete_desc", comment: ""))
             }
     }
 }

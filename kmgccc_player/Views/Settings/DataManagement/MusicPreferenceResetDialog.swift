@@ -13,13 +13,13 @@ import SwiftUI
 enum MusicPreferenceResetDialogPresenter {
     private static var activeController: MusicPreferenceResetDialogController?
 
-    static func present(libraryVM: LibraryViewModel, playerVM: PlayerViewModel) {
+    static func present(playback: StorePlaybackStack, playerVM: PlayerViewModel) {
         if let activeController {
             activeController.bringToFront()
             return
         }
 
-        let controller = MusicPreferenceResetDialogController(libraryVM: libraryVM, playerVM: playerVM)
+        let controller = MusicPreferenceResetDialogController(playback: playback, playerVM: playerVM)
         activeController = controller
         controller.onClose = {
             activeController = nil
@@ -50,11 +50,11 @@ private final class MusicPreferenceResetDialogViewModel {
     var result: MusicPreferenceResetResult?
     var isRunning = false
 
-    @ObservationIgnored private let libraryVM: LibraryViewModel
+    @ObservationIgnored private let playback: StorePlaybackStack
     @ObservationIgnored private let playerVM: PlayerViewModel
 
-    init(libraryVM: LibraryViewModel, playerVM: PlayerViewModel) {
-        self.libraryVM = libraryVM
+    init(playback: StorePlaybackStack, playerVM: PlayerViewModel) {
+        self.playback = playback
         self.playerVM = playerVM
     }
 
@@ -89,27 +89,32 @@ private final class MusicPreferenceResetDialogViewModel {
         stage = .running
         progress = MusicPreferenceResetProgress(
             processedCount: 0,
-            totalCount: libraryVM.allTracks.count,
+            totalCount: 0,
             currentTrackTitle: nil,
-            detail: "准备修改整个音乐资料库中的 meta.json"
+            detail: "正在重置整个音乐资料库的播放统计"
         )
 
-        let tracks = libraryVM.allTracks
-        let selectedOptions = options
+        let playback = playback
         playerVM.discardCurrentPlaybackSessionStatsOnce()
 
         Task {
-            let result = await libraryVM.resetMusicPreferences(
-                tracks: tracks,
-                options: selectedOptions
-            ) { progress in
-                self.progress = progress
-            }
-
+            // Counts and preference go back to zero in one transaction; likes
+            // stay. The history timeline goes with them so no old play
+            // contradicts the zeroed counts (v1).
+            let count = await playback.statsWriter.resetAll()
+            let cleared = count != nil ? await playback.playbackHistoryStore.clearAll() : false
             guard !Task.isCancelled else { return }
 
-            libraryVM.notifyTrackAuxiliaryDataChanged(trackIDs: result.updatedTrackIDs)
-            self.result = result
+            self.result = MusicPreferenceResetResult(
+                totalCount: count ?? 0,
+                successCount: count ?? 0,
+                failureCount: count == nil ? 1 : 0,
+                failures: count == nil
+                    ? [MusicPreferenceResetFailure(trackID: UUID(), title: "整个音乐资料库", reason: "播放统计未能写入资料库，请重试。")]
+                    : [],
+                updatedTrackIDs: [],
+                didClearPlaybackHistory: cleared
+            )
             self.isRunning = false
             self.stage = .result
         }
@@ -122,8 +127,8 @@ private final class MusicPreferenceResetDialogController: NSObject, NSWindowDele
     private let viewModel: MusicPreferenceResetDialogViewModel
     var onClose: (() -> Void)?
 
-    init(libraryVM: LibraryViewModel, playerVM: PlayerViewModel) {
-        self.viewModel = MusicPreferenceResetDialogViewModel(libraryVM: libraryVM, playerVM: playerVM)
+    init(playback: StorePlaybackStack, playerVM: PlayerViewModel) {
+        self.viewModel = MusicPreferenceResetDialogViewModel(playback: playback, playerVM: playerVM)
         super.init()
     }
 
@@ -257,7 +262,7 @@ private struct MusicPreferenceResetDialogView: View {
     private var headerSubtitle: String {
         switch viewModel.stage {
         case .selection:
-            return "全库批量操作，会修改所有歌曲的 meta.json。"
+            return "全库批量操作，会重置所有歌曲的播放统计。"
         case .review:
             return "整个音乐资料库中的所选播放统计数据将被重置，此操作不可恢复。"
         case .finalConfirmation:
@@ -319,12 +324,6 @@ private struct MusicPreferenceResetDialogView: View {
                     detail: "包括播放次数、播放时长、完整播放计数、跳过计数、快速跳过计数、偏好分数与权重缓存",
                     isOn: $viewModel.options.resetPlaybackStatsAndPreference
                 )
-
-                SettingsTaskOptionToggle(
-                    title: "清理旧版残留与废弃缓存",
-                    detail: "清理统计相关的旧顶层残留与废弃缓存。",
-                    isOn: $viewModel.options.cleanupLegacyResiduals
-                )
             }
 
             Text("至少勾选一项后才能继续。操作范围是整个音乐资料库，且不可恢复。")
@@ -336,7 +335,7 @@ private struct MusicPreferenceResetDialogView: View {
 
     private var reviewContent: some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("这将重置整个音乐资料库中所选的播放统计数据，并修改对应 meta.json。此操作不可恢复。")
+            Text("这将重置整个音乐资料库中所选的播放统计数据。此操作不可恢复。")
                 .font(.system(size: 14))
                 .foregroundStyle(themeStore.appForegroundPalette.primaryColor)
                 .fixedSize(horizontal: false, vertical: true)
@@ -365,7 +364,7 @@ private struct MusicPreferenceResetDialogView: View {
                 items: viewModel.selectedItemTitles
             )
 
-            Text("确认重置后将立即在后台逐首写回 meta.json。")
+            Text("确认重置后会立即写入资料库，喜欢与不喜欢标记保持不变。")
                 .font(.system(size: 12))
                 .foregroundStyle(themeStore.appForegroundPalette.secondaryColor)
         }
@@ -426,10 +425,6 @@ private struct MusicPreferenceResetDialogView: View {
                             .foregroundStyle(themeStore.appForegroundPalette.primaryColor)
                     }
 
-                    Text("本次未触发额外整库重复扫描，仅对对应歌曲的 meta.json 做了定点写回。")
-                        .font(.system(size: 12))
-                        .foregroundStyle(themeStore.appForegroundPalette.secondaryColor)
-                        .fixedSize(horizontal: false, vertical: true)
                     }
                 }
 

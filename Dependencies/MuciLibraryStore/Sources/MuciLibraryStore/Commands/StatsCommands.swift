@@ -69,6 +69,8 @@ public struct PlaybackEvent: Sendable, Equatable {
     public var artist: String?
     public var album: String?
     public var outcome: String?
+    /// Stable identity across retries and migration (v1 record UUID).
+    public var eventUUID: String?
 }
 
 extension LibraryStore {
@@ -177,13 +179,26 @@ extension LibraryStore {
 
     /// Newest first.
     public func playbackHistory(limit: Int = 200, before: Int64? = nil) throws -> [PlaybackEvent] {
+        try playbackHistory(from: nil, to: before, limit: limit)
+    }
+
+    /// Events played in `[from, to)` (milliseconds since 1970), newest first.
+    public func playbackHistory(from: Int64?, to: Int64?, limit: Int?) throws -> [PlaybackEvent] {
         try pool.read { db in
             try Row.fetchAll(db, sql: """
-                SELECT * FROM playback_event WHERE played_at < ? ORDER BY played_at DESC, id DESC LIMIT ?
-                """, arguments: [before ?? Int64.max, limit]).map {
+                SELECT * FROM playback_event WHERE played_at >= ? AND played_at < ?
+                ORDER BY played_at DESC, id DESC LIMIT ?
+                """, arguments: [from ?? Int64.min, to ?? Int64.max, limit ?? -1]).map {
                 PlaybackEvent(id: $0["id"], trackID: $0["track_id"], playedAt: $0["played_at"], playedMs: $0["played_ms"],
-                              durationMs: $0["duration_ms"], title: $0["title"], artist: $0["artist"], album: $0["album"], outcome: $0["outcome"])
+                              durationMs: $0["duration_ms"], title: $0["title"], artist: $0["artist"], album: $0["album"],
+                              outcome: $0["outcome"], eventUUID: $0["event_uuid"])
             }
+        }
+    }
+
+    public func playbackHistoryCount(before: Int64) throws -> Int {
+        try pool.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM playback_event WHERE played_at < ?", arguments: [before]) ?? 0
         }
     }
 }

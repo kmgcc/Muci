@@ -18,12 +18,13 @@ extension View {
         onSinkDropCompleted: (() -> Void)? = nil,
         previewContent: AnyView? = nil,
         previewHeight: CGFloat? = nil,
+        cards: (([UUID]) -> [TrackRowModel])? = nil,
         payload: @escaping () -> LibraryTrackDragPayload
     ) -> some View {
         modifier(LibraryTrackDragModifier(
-            isEnabled: isEnabled, onSessionChanged: onSessionChanged,
+            isEnabled: isEnabled, title: title, onSessionChanged: onSessionChanged,
             onSinkDropCompleted: onSinkDropCompleted,
-            previewContent: previewContent, previewHeight: previewHeight, payload: payload
+            previewContent: previewContent, previewHeight: previewHeight, cards: cards, payload: payload
         ))
     }
 
@@ -48,10 +49,14 @@ extension View {
 /// gesture here only claims the drag so the row's tap does not fire on release.
 private struct LibraryTrackDragModifier: ViewModifier {
     let isEnabled: Bool
+    let title: String
     let onSessionChanged: ((Bool) -> Void)?
     let onSinkDropCompleted: (() -> Void)?
     let previewContent: AnyView?
     let previewHeight: CGFloat?
+    /// The dragged tracks' rows, in order; without them the cards show the
+    /// title alone.
+    let cards: (([UUID]) -> [TrackRowModel])?
     let payload: () -> LibraryTrackDragPayload
     @Environment(\.libraryTrackActions) private var trackActions
     @Environment(LibraryCacheServices.self) private var cacheServices
@@ -64,7 +69,7 @@ private struct LibraryTrackDragModifier: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if isEnabled, trackActions.dragTracks != nil {
+        if isEnabled, trackActions.canDragTracks {
             content
                 .background(LibraryTrackDragSourceAnchor(makeStart: makeStart))
                 .highPriorityGesture(DragGesture(minimumDistance: 4))
@@ -75,22 +80,24 @@ private struct LibraryTrackDragModifier: ViewModifier {
 
     private func makeStart() -> LibraryTrackDragStart? {
         let payload = payload()
-        let tracks = trackActions.dragTracks?(payload) ?? []
-        guard !tracks.isEmpty else { return nil }
+        let ids = payload.trackIDs
+        guard let first = ids.first else { return nil }
+        var rows = cards?(ids) ?? []
+        if rows.isEmpty { rows = [TrackRowModel(titleOnly: title, id: first)] }
         let cardHeight = previewHeight ?? Constants.Layout.TrackRow.height
         // The row's own card describes a single-track drag exactly; a
         // selection is drawn from the dragged tracks in list order.
         let cards: [AnyView]
-        if let previewContent, tracks.count == 1 {
+        if let previewContent, ids.count == 1 {
             cards = [themed(previewContent)]
         } else {
-            cards = tracks.prefix(LibraryTrackDragPileView.maxVisibleCards).map { themed(AnyView(rowCard($0))) }
+            cards = rows.prefix(LibraryTrackDragPileView.maxVisibleCards).map { themed(AnyView(rowCard($0))) }
         }
         let policy = configuredMotionPolicy.resolving(accessibilityReduceMotion: reduceMotion)
         return LibraryTrackDragStart(
             payload: payload,
             cards: cards,
-            count: tracks.count,
+            count: ids.count,
             cardHeight: cardHeight,
             accentColor: themeStore.accentColor,
             backgroundColor: themeStore.backgroundColor,
@@ -105,9 +112,9 @@ private struct LibraryTrackDragModifier: ViewModifier {
         )
     }
 
-    private func rowCard(_ track: Track) -> some View {
+    private func rowCard(_ model: TrackRowModel) -> some View {
         TrackRowView(
-            model: Self.rowModel(track), isPlaying: false, isSelected: true,
+            model: model, isPlaying: false, isSelected: true,
             enableSecondaryInteractions: false, onTap: { _ in },
             rowPrimaryColor: themeStore.appForegroundPalette.primaryColor,
             rowSecondaryColor: themeStore.appForegroundPalette.secondaryColor,
@@ -129,12 +136,15 @@ private struct LibraryTrackDragModifier: ViewModifier {
             .environment(\.motionTokens, motionTokens)
             .environment(\.motionPolicy, configuredMotionPolicy))
     }
+}
 
-    private static func rowModel(_ track: Track) -> TrackRowModel {
+extension TrackRowModel {
+    /// A drag card for a track the caller holds.
+    init(dragCard track: Track) {
         let artworkURL = track.existingArtworkURL()
         let artworkData = artworkURL == nil ? track.artworkData : nil
         let seconds = track.duration.isFinite ? Int(max(0, track.duration)) : 0
-        return TrackRowModel(
+        self.init(
             id: track.id, title: track.title, artist: track.artist,
             lyricSnippetLine: nil, lyricSnippetStartTime: nil, lyricHighlightRanges: [],
             durationText: String(format: "%d:%02d", seconds / 60, seconds % 60),
@@ -142,6 +152,15 @@ private struct LibraryTrackDragModifier: ViewModifier {
             artworkIdentity: PlaylistArtworkPipeline.rowSourceIdentity(
                 trackID: track.id, artworkData: artworkData, artworkFileURL: artworkURL
             ), isMissing: track.availability == .missing
+        )
+    }
+
+    /// A card that knows only the title.
+    init(titleOnly title: String, id: UUID) {
+        self.init(
+            id: id, title: title, artist: "", lyricSnippetLine: nil, lyricSnippetStartTime: nil,
+            lyricHighlightRanges: [], durationText: "", artworkData: nil, artworkFileURL: nil,
+            artworkIdentity: "none:\(id.uuidString)", isMissing: false
         )
     }
 }

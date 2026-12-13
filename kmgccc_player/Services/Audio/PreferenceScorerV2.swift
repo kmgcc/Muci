@@ -18,7 +18,7 @@ import SwiftData
 
 // MARK: - Algorithm Constants
 
-enum PreferenceAlgorithmV2 {
+nonisolated enum PreferenceAlgorithmV2 {
     /// 基础权重范围：0.65 ~ 1.35（温和区间）
     static let minBaseWeight: Double = 0.65
     static let maxBaseWeight: Double = 1.35
@@ -111,7 +111,7 @@ enum PreferenceAlgorithmV2 {
 // MARK: - Preference Features
 
 /// 从原始统计计算出的比例特征
-struct PreferenceFeatures {
+nonisolated struct PreferenceFeatures {
     let plays: Double                    // max(playCount, 1.0)
     let completionRate: Double           // completePlayCount / plays
     let skipRate: Double                 // skipCount / plays
@@ -149,7 +149,7 @@ struct PreferenceFeatures {
 // MARK: - Scoring Result
 
 /// 完整的评分结果，用于调试和缓存
-struct PreferenceScoreResult {
+nonisolated struct PreferenceScoreResult {
     // 输入特征
     let features: PreferenceFeatures
 
@@ -181,8 +181,8 @@ struct PreferenceScoreResult {
 // MARK: - Preference Scorer V2
 
 /// 温和、可恢复、抗误判的偏好评分器
-@MainActor
-final class PreferenceScorerV2 {
+/// Pure arithmetic: a v2 library also runs it inside the store transaction.
+nonisolated final class PreferenceScorerV2 {
 
     // MARK: - Core Scoring
 
@@ -403,7 +403,7 @@ final class PreferenceScorerV2 {
 
 // MARK: - Sample Calculation Helpers
 
-extension PreferenceScorerV2 {
+nonisolated extension PreferenceScorerV2 {
     /// 计算并打印典型样本（用于调试和验证）
     static func calculateAndPrintSample(
         playCount: Int,

@@ -7,7 +7,9 @@
 //  play button.
 //
 
+import ImageIO
 import SwiftUI
+import UniformTypeIdentifiers
 
 private struct LibraryPresentedAccentColorKey: EnvironmentKey {
     static let defaultValue: Color = ThemeStore.shared.accentColor
@@ -87,4 +89,168 @@ struct HeaderPlayButton: View {
 enum LibraryDetailHeaderMetrics {
     /// Side of the square artwork in a detail-page header.
     static let artworkSide: CGFloat = 220
+}
+
+struct HeaderArtworkProgressOverlay: View {
+    @Environment(\.libraryPresentedAccentColor) private var presentedAccentColor
+
+    var body: some View {
+        let _ = LyricsRuntimeProfile.markBody("HeaderArtworkProgressOverlay.body")
+        let _ = TintTimelineProbe.noteHeaderConsumer("HeaderArtworkProgressOverlay")
+        ProgressView()
+            .progressViewStyle(.circular)
+            .scaleEffect(1.2)
+            .tint(presentedAccentColor)
+            .transaction { transaction in
+                transaction.animation = nil
+            }
+    }
+}
+
+struct HeaderArtworkActionButton: View {
+    @Environment(\.libraryPresentedAccentColor) private var presentedAccentColor
+
+    let icon: String
+    let colorScheme: ColorScheme
+    let help: String
+    let action: () -> Void
+
+    var body: some View {
+        let _ = LyricsRuntimeProfile.markBody("HeaderArtworkActionButton.body")
+        let _ = TintTimelineProbe.noteHeaderConsumer("HeaderArtworkActionButton")
+        Button(action: action) {
+            Image(systemName: icon)
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(presentedAccentColor)
+                .frame(width: 32, height: 32)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .background {
+            Circle()
+                .fill(.thinMaterial)
+        }
+        .background {
+            Circle()
+                .fill(Color.black.opacity(colorScheme == .dark ? 0.25 : 0.08))
+        }
+        .glassEffect(.clear, in: Circle())
+        .overlay {
+            Circle()
+                .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5)
+        }
+        .clipShape(Circle())
+        .shadow(color: .black.opacity(0.2), radius: 3, x: 0, y: 1)
+        .help(help)
+        .transaction { transaction in
+            transaction.animation = nil
+        }
+    }
+}
+
+struct HeaderEditButton: View {
+    @Environment(\.libraryPresentedAccentColor) private var presentedAccentColor
+
+    let isEditing: Bool
+    let colorScheme: ColorScheme
+    let buttonHeight: CGFloat
+    let symbolName: String
+    let action: () -> Void
+
+    var body: some View {
+        let _ = LyricsRuntimeProfile.markBody("HeaderEditButton.body")
+        let _ = TintTimelineProbe.noteHeaderConsumer("HeaderEditButton")
+        Button(action: action) {
+            Image(systemName: isEditing ? "checkmark" : symbolName)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(
+                    isEditing
+                        ? .white
+                        : presentedAccentColor.opacity(colorScheme == .dark ? 0.96 : 0.88)
+                )
+                .frame(width: buttonHeight, height: buttonHeight)
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .background {
+            if isEditing {
+                Circle()
+                    .fill(presentedAccentColor)
+            }
+        }
+        .background {
+            Circle()
+                .fill(Color.black.opacity(colorScheme == .dark ? 0.22 : 0.08))
+        }
+        .glassEffect(.clear, in: Circle())
+        .overlay {
+            Circle()
+                .strokeBorder(Color.white.opacity(0.15), lineWidth: 0.5)
+        }
+        .clipShape(Circle())
+        .transaction { transaction in
+            transaction.animation = nil
+        }
+    }
+}
+
+/// A picked header cover: a centered square, 512 pixels, PNG (v1).
+nonisolated enum HeaderArtworkImport {
+    nonisolated static func normalizedPNGData(from url: URL) -> Data? {
+        autoreleasepool {
+            guard
+                let source = CGImageSourceCreateWithURL(
+                    url as CFURL,
+                    [kCGImageSourceShouldCache: false] as CFDictionary
+                )
+            else { return nil }
+
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: 1024,
+            ]
+            guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(
+                source,
+                0,
+                options as CFDictionary
+            ) else { return nil }
+
+            let side = min(thumbnail.width, thumbnail.height)
+            guard side > 0,
+                  let cropped = thumbnail.cropping(to: CGRect(
+                    x: (thumbnail.width - side) / 2,
+                    y: (thumbnail.height - side) / 2,
+                    width: side,
+                    height: side
+                  ))
+            else { return nil }
+
+            let outputSide = 512
+            guard let context = CGContext(
+                data: nil,
+                width: outputSide,
+                height: outputSide,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return nil }
+            context.interpolationQuality = .high
+            context.draw(cropped, in: CGRect(x: 0, y: 0, width: outputSide, height: outputSide))
+            guard let normalized = context.makeImage() else { return nil }
+
+            let output = NSMutableData()
+            guard let destination = CGImageDestinationCreateWithData(
+                output,
+                UTType.png.identifier as CFString,
+                1,
+                nil
+            ) else { return nil }
+            CGImageDestinationAddImage(destination, normalized, nil)
+            guard CGImageDestinationFinalize(destination) else { return nil }
+            return output as Data
+        }
+    }
 }

@@ -208,9 +208,7 @@ final class LibrarySessionFactory: LibrarySessionBuilding {
             }
         }
         let playbackHistoryStore = try PlaybackHistoryStore(context: context)
-        let playbackHistoryViewModel = PlaybackHistoryViewModel(
-            preferenceStatsService: preferenceStatsService
-        )
+        let playbackHistoryViewModel = PlaybackHistoryViewModel()
         let preferenceResetService = PreferenceResetService(
             preferenceStatsService: preferenceStatsService,
             playbackHistoryStore: playbackHistoryStore,

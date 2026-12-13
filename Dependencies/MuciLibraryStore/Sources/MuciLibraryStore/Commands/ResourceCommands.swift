@@ -178,17 +178,22 @@ extension LibraryStore {
     public func setArtwork(_ owner: ResourceOwner, hash: String?, source: ValueSource) async throws -> LibraryChangeBatch? {
         try source.validate()
         return try await perform { db, context in
-            try self.requireOwner(db, owner)
-            if let hash, try Bool.fetchOne(db, sql: "SELECT 1 FROM resource WHERE hash = ? AND kind = 'image'", arguments: [hash]) != true {
-                throw CommandError.notFound(hash)
-            }
-            let role: String
-            if case .playlist = owner { role = source.origin == .generated ? "playlist.generated" : "playlist.custom" } else { role = "artwork" }
-            guard try self.putResourceLink(db, owner, role: role, hash: hash, format: nil, source: source,
-                                           keepEmbedded: role == "artwork", now: context.now) else { return }
-            try self.ownerChanged(db, owner, context: &context)
-            try Self.entryArtworkChanged(db, owner, context: context)
+            try self.putArtwork(db, owner, hash: hash, source: source, context: &context)
         }
+    }
+
+    /// `setArtwork`'s body, for commands that change artwork with other things.
+    func putArtwork(_ db: Database, _ owner: ResourceOwner, hash: String?, source: ValueSource, context: inout CommandContext) throws {
+        try requireOwner(db, owner)
+        if let hash, try Bool.fetchOne(db, sql: "SELECT 1 FROM resource WHERE hash = ? AND kind = 'image'", arguments: [hash]) != true {
+            throw CommandError.notFound(hash)
+        }
+        let role: String
+        if case .playlist = owner { role = source.origin == .generated ? "playlist.generated" : "playlist.custom" } else { role = "artwork" }
+        guard try putResourceLink(db, owner, role: role, hash: hash, format: nil, source: source,
+                                  keepEmbedded: role == "artwork", now: context.now) else { return }
+        try ownerChanged(db, owner, context: &context)
+        try Self.entryArtworkChanged(db, owner, context: context)
     }
 
     /// Drops the current artwork choice; an embedded cover kept aside
@@ -217,35 +222,41 @@ extension LibraryStore {
     public func setLyrics(_ trackID: String, format: LyricsFormat, text: String?, source: ValueSource) async throws -> LibraryChangeBatch? {
         try source.validate()
         return try await perform { db, context in
-            let owner = ResourceOwner.track(trackID)
-            try self.requireOwner(db, owner)
-            let clearedByUser = try Bool.fetchOne(db, sql: """
-                SELECT 1 FROM resource_link WHERE owner_type = 'track' AND owner_id = ? AND role LIKE 'lyrics.%'
-                  AND resource_hash IS NULL AND selected_by = 'user'
-                """, arguments: [trackID]) == true
-            if clearedByUser, !source.userSelected { return }
-            var hash: String?
-            if let text {
-                let data = Data(text.utf8)
-                let digest = HashFileArea.sha256(data)
-                try db.execute(sql: "INSERT OR IGNORE INTO resource (hash, kind, storage, ext, byte_size) VALUES (?, 'lyrics', 'inline', ?, ?)",
-                               arguments: [digest, format.ext, data.count])
-                try db.execute(sql: "INSERT OR IGNORE INTO resource_data (hash, data) VALUES (?, ?)", arguments: [digest, data])
-                hash = digest
-            }
-            var changed = try self.putResourceLink(db, owner, role: format.role, hash: hash, format: format.rawValue, source: source,
-                                                   keepEmbedded: false, now: context.now)
-            if hash != nil, source.userSelected, clearedByUser {
-                try db.execute(sql: """
-                    DELETE FROM resource_link WHERE owner_type = 'track' AND owner_id = ? AND role LIKE 'lyrics.%' AND role != ?
-                      AND resource_hash IS NULL AND selected_by = 'user'
-                    """, arguments: [trackID, format.role])
-                changed = changed || db.changesCount > 0
-            }
-            // Nothing changed: the transaction rolls back, new rows included.
-            guard changed else { return }
-            try self.ownerChanged(db, owner, context: &context)
+            try self.putLyrics(db, trackID, format: format, text: text, source: source, context: &context)
         }
+    }
+
+    /// `setLyrics`'s body. Nothing changed: the caller's transaction rolls
+    /// back, new rows included.
+    func putLyrics(_ db: Database, _ trackID: String, format: LyricsFormat, text: String?, source: ValueSource,
+                   context: inout CommandContext) throws {
+        let owner = ResourceOwner.track(trackID)
+        try requireOwner(db, owner)
+        let clearedByUser = try Bool.fetchOne(db, sql: """
+            SELECT 1 FROM resource_link WHERE owner_type = 'track' AND owner_id = ? AND role LIKE 'lyrics.%'
+              AND resource_hash IS NULL AND selected_by = 'user'
+            """, arguments: [trackID]) == true
+        if clearedByUser, !source.userSelected { return }
+        var hash: String?
+        if let text {
+            let data = Data(text.utf8)
+            let digest = HashFileArea.sha256(data)
+            try db.execute(sql: "INSERT OR IGNORE INTO resource (hash, kind, storage, ext, byte_size) VALUES (?, 'lyrics', 'inline', ?, ?)",
+                           arguments: [digest, format.ext, data.count])
+            try db.execute(sql: "INSERT OR IGNORE INTO resource_data (hash, data) VALUES (?, ?)", arguments: [digest, data])
+            hash = digest
+        }
+        var changed = try putResourceLink(db, owner, role: format.role, hash: hash, format: format.rawValue, source: source,
+                                          keepEmbedded: false, now: context.now)
+        if hash != nil, source.userSelected, clearedByUser {
+            try db.execute(sql: """
+                DELETE FROM resource_link WHERE owner_type = 'track' AND owner_id = ? AND role LIKE 'lyrics.%' AND role != ?
+                  AND resource_hash IS NULL AND selected_by = 'user'
+                """, arguments: [trackID, format.role])
+            changed = changed || db.changesCount > 0
+        }
+        guard changed else { return }
+        try ownerChanged(db, owner, context: &context)
     }
 
     /// Removes the user's lyrics choices (texts and "no lyrics").
@@ -371,7 +382,7 @@ extension LibraryStore {
     }
 
     /// Flags and batch entries after an owner's links changed.
-    private func ownerChanged(_ db: Database, _ owner: ResourceOwner, context: inout CommandContext) throws {
+    func ownerChanged(_ db: Database, _ owner: ResourceOwner, context: inout CommandContext) throws {
         context.batch.resources.insert(owner.id)
         switch owner {
         case .track(let id):

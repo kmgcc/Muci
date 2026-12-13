@@ -9,6 +9,7 @@
 //
 
 import Foundation
+import MuciLibraryStore
 
 /// One album whose catalog order could not be resolved. The import finishes
 /// normally; these are collected and surfaced together after the task.
@@ -436,60 +437,133 @@ nonisolated enum AlbumCatalogMatcher {
     }
 }
 
-@MainActor
-final class AlbumTrackOrderingService {
-    private struct AlbumCandidate {
-        let sidecar: AlbumSidecar
-        let tracks: [Track]
+/// One album as the catalog lookup reads it: from v1 sidecars during an
+/// import, or from the library database in the album editor.
+nonisolated struct AlbumOrderingSubject: Sendable {
+    nonisolated struct Member: Sendable {
+        let id: UUID
+        let title: String
+        let duration: Double
+        let songMid: String?
+        let albumArtist: String?
+        /// Original embedded title, or the listener's edit, when it differs.
+        let alternativeTitles: [String]
+    }
 
-        var key: String { sidecar.canonicalKey }
-        var title: String { sidecar.displayTitle }
-        var artist: String {
-            trimmed(sidecar.primaryArtistDisplayName)
-                ?? trimmed(tracks.first?.albumArtist)
-                ?? trimmed(tracks.first?.artist)
-                ?? ""
+    let key: String
+    let title: String
+    let artist: String
+    let isCompilation: Bool
+    let localAlbumTitles: [String]
+    let localAlbumArtists: [String]
+    /// The album's saved custom order, when present.
+    let customOrder: [UUID]?
+    let sortKey: String?
+    let catalogNumbers: [UUID: Int]
+    let qqMusicAlbumMid: String?
+    let members: [Member]
+
+    /// Artists a catalog album has to agree with. Empty for compilations.
+    var matchableArtists: [String] {
+        guard !isCompilation else { return [] }
+        return localAlbumArtists.filter {
+            !LibraryNormalization.isCompilationAlbumType(nil, primaryArtist: $0)
         }
+    }
 
-        var isCompilation: Bool {
-            tracks.contains { $0.embeddedCompilation == true }
-                || LibraryNormalization.isCompilationAlbumType(
-                    sidecar.albumType,
-                    primaryArtist: artist
-                )
-        }
-
-        var localAlbumTitles: [String] {
-            uniqueNonEmpty(
-                [sidecar.displayTitle, tracks.first?.album]
-                    + tracks.compactMap { $0.embeddedMetadataSnapshot?.album }
-            )
-        }
-
-        var localAlbumArtists: [String] {
-            uniqueNonEmpty(
+    /// v1 import input: an album sidecar and its tracks.
+    @MainActor
+    init(sidecar: AlbumSidecar, tracks: [Track]) {
+        let artist = trimmed(sidecar.primaryArtistDisplayName)
+            ?? trimmed(tracks.first?.albumArtist)
+            ?? trimmed(tracks.first?.artist)
+            ?? ""
+        self.init(
+            key: sidecar.canonicalKey,
+            title: sidecar.displayTitle,
+            artist: artist,
+            isCompilation: tracks.contains { $0.embeddedCompilation == true }
+                || LibraryNormalization.isCompilationAlbumType(sidecar.albumType, primaryArtist: artist),
+            localAlbumTitles: uniqueNonEmpty(
+                [sidecar.displayTitle, tracks.first?.album] + tracks.compactMap { $0.embeddedMetadataSnapshot?.album }),
+            localAlbumArtists: uniqueNonEmpty(
                 [artist]
                     + tracks.compactMap { $0.albumArtist }
                     + tracks.compactMap { $0.embeddedMetadataSnapshot?.albumArtist }
-                    + tracks.compactMap { $0.embeddedMetadataSnapshot?.artistDisplay }
-            )
-        }
-
-        /// Artists a catalog album has to agree with. Empty for compilations.
-        var matchableArtists: [String] {
-            guard !isCompilation else { return [] }
-            return localAlbumArtists.filter {
-                !LibraryNormalization.isCompilationAlbumType(nil, primaryArtist: $0)
-            }
-        }
+                    + tracks.compactMap { $0.embeddedMetadataSnapshot?.artistDisplay }),
+            customOrder: sidecar.customTrackOrder,
+            sortKey: sidecar.trackSortKey,
+            catalogNumbers: sidecar.catalogTrackNumbers ?? [:],
+            qqMusicAlbumMid: trimmed(sidecar.qqMusicAlbumMid),
+            members: tracks.map { track in
+                Member(
+                    id: track.id, title: track.title, duration: track.duration, songMid: track.qqMusicSongMid,
+                    albumArtist: track.albumArtist,
+                    alternativeTitles: uniqueNonEmpty([
+                        track.embeddedMetadataSnapshot?.title,
+                        track.userMetadataOverride?.title,
+                    ].filter { trimmed($0) != trimmed(track.title) }))
+            })
     }
 
-    private enum AlbumResolution {
-        case ordered(order: [UUID], positions: [UUID: Int])
-        case ignored
-        case failed(AlbumOrderingFailure)
+    /// The album editor's input, read from the library database.
+    init(_ input: AlbumOrderingInput) {
+        let tracks = input.tracks
+        let artist = trimmed(input.artist)
+            ?? trimmed(tracks.first?.albumArtist)
+            ?? trimmed(tracks.first?.artist)
+            ?? ""
+        func uuids(_ ids: [String]) -> [UUID] { ids.compactMap(UUID.init(uuidString:)) }
+        self.init(
+            key: input.key,
+            title: input.title,
+            artist: artist,
+            isCompilation: tracks.contains(where: \.compilation)
+                || LibraryNormalization.isCompilationAlbumType(input.albumType, primaryArtist: artist),
+            localAlbumTitles: uniqueNonEmpty([input.title] + tracks.map(\.embeddedAlbum)),
+            localAlbumArtists: uniqueNonEmpty(
+                [artist] + tracks.map(\.albumArtist) + tracks.map(\.embeddedAlbumArtist) + tracks.map(\.embeddedArtist)),
+            customOrder: input.customOrder.map(uuids),
+            sortKey: input.sortKey,
+            catalogNumbers: Dictionary(
+                input.catalogNumbers.compactMap { key, value in UUID(uuidString: key).map { ($0, value) } },
+                uniquingKeysWith: { first, _ in first }),
+            qqMusicAlbumMid: trimmed(input.qqMusicAlbumMid),
+            members: tracks.compactMap { track in
+                guard let id = UUID(uuidString: track.id) else { return nil }
+                return Member(
+                    id: id, title: track.title, duration: Double(track.durationMs) / 1000, songMid: track.qqMusicSongMid,
+                    albumArtist: track.albumArtist,
+                    alternativeTitles: uniqueNonEmpty([track.embeddedTitle, track.userTitle].filter { trimmed($0) != trimmed(track.title) }))
+            })
     }
 
+    init(key: String, title: String, artist: String, isCompilation: Bool, localAlbumTitles: [String],
+         localAlbumArtists: [String], customOrder: [UUID]?, sortKey: String?, catalogNumbers: [UUID: Int],
+         qqMusicAlbumMid: String?, members: [Member]) {
+        self.key = key
+        self.title = title
+        self.artist = artist
+        self.isCompilation = isCompilation
+        self.localAlbumTitles = localAlbumTitles
+        self.localAlbumArtists = localAlbumArtists
+        self.customOrder = customOrder
+        self.sortKey = sortKey
+        self.catalogNumbers = catalogNumbers
+        self.qqMusicAlbumMid = qqMusicAlbumMid
+        self.members = members
+    }
+}
+
+nonisolated enum AlbumOrderingResolution: Sendable {
+    case ordered(order: [UUID], positions: [UUID: Int])
+    case ignored
+    case failed(AlbumOrderingFailure)
+}
+
+/// The catalog lookup itself: search, fetch and match one album against the
+/// online catalog. Reads and writes nothing in the library.
+final class AlbumCatalogOrderResolver {
     private struct CatalogMatch {
         let order: [UUID]
         let positions: [UUID: Int]
@@ -506,17 +580,16 @@ final class AlbumTrackOrderingService {
         let artist: String
     }
 
-    private let libraryService: LocalLibraryService
-    private let repository: LibraryRepositoryProtocol
     private let helper: QQMusicHelperProcess
     /// Short searches return incomplete results, so ask for a full page.
     private let searchLimit = 10
     private let maxCandidatesPerQuery = 3
 
-    /// The import dialog waits for this pass; the budget grows with the number
-    /// of albums so ones late in the list are reached.
-    private static func maxDuration(albumCount: Int) -> TimeInterval {
-        min(120, max(15, TimeInterval(albumCount) * 3))
+    static let notFoundDetail = "未在网络上找到这张专辑"
+    static let requestFailedDetail = "网络连接失败，请稍后重试"
+
+    init(helper: QQMusicHelperProcess = .shared) {
+        self.helper = helper
     }
 
     /// An album the listener explicitly sorted by something other than custom
@@ -525,31 +598,6 @@ final class AlbumTrackOrderingService {
         let trimmed = sortKey?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !trimmed.isEmpty, let knownSort = TrackSortKey(rawValue: trimmed) else { return true }
         return knownSort == .custom
-    }
-
-    init(
-        libraryService: LocalLibraryService,
-        repository: LibraryRepositoryProtocol,
-        helper: QQMusicHelperProcess = .shared
-    ) {
-        self.libraryService = libraryService
-        self.repository = repository
-        self.helper = helper
-    }
-
-    func applyCatalogOrder(
-        toImportedTracks importedTracks: [Track],
-        force: Bool = false,
-        isCancelled: (() -> Bool)? = nil,
-        progress: ((_ completed: Int, _ total: Int, _ albumTitle: String) -> Void)? = nil
-    ) async -> AlbumOrderingOutcome {
-        let importedAlbumKeys = Set(importedTracks.map(\.albumGroupKey).filter { !$0.isEmpty })
-        return await applyCatalogOrder(
-            toAlbumKeys: importedAlbumKeys,
-            force: force,
-            isCancelled: isCancelled,
-            progress: progress
-        )
     }
 
     func searchCatalogAlbums(title: String, artist: String) async throws -> [CatalogAlbumCandidate] {
@@ -566,163 +614,12 @@ final class AlbumTrackOrderingService {
             }
     }
 
-    /// Resolves catalog order for the given album keys. Used by the import
-    /// pipeline and by the album editor's manual action. `catalogAlbumID` is
-    /// the album the listener chose; it replaces the search.
-    func applyCatalogOrder(
-        toAlbumKeys albumKeys: Set<String>,
-        force: Bool = false,
-        catalogAlbumID: String? = nil,
-        isCancelled: (() -> Bool)? = nil,
-        progress: ((_ completed: Int, _ total: Int, _ albumTitle: String) -> Void)? = nil
-    ) async -> AlbumOrderingOutcome {
-        // XCTest imports use synthetic libraries; never reach QQ Music from them.
-        guard !KmgcccPlayerApp.isRunningTests else { return .empty }
-        guard !albumKeys.isEmpty else { return .empty }
-
-        let allTracks = await repository.fetchTracks(in: nil)
-        let tracksByAlbum = Dictionary(grouping: allTracks, by: \.albumGroupKey)
-        let sidecars = libraryService.loadAlbumSidecarsFromDisk().map(\.sidecar)
-        var candidates: [AlbumCandidate] = []
-        var outcome = AlbumOrderingOutcome()
-
-        for key in albumKeys.sorted() {
-            guard let tracks = tracksByAlbum[key], !tracks.isEmpty else { continue }
-            guard let first = tracks.first else { continue }
-            let title = trimmed(first.album) ?? key
-            let artist = trimmed(first.albumArtist) ?? trimmed(first.artist) ?? ""
-            guard !LibraryNormalization.isUnknownAlbum(first.album) else { continue }
-            guard tracks.count >= 2 else {
-                if force {
-                    outcome.failures.append(
-                        failure(
-                            key: key,
-                            title: title,
-                            artist: artist,
-                            reason: .albumNotFound,
-                            detail: "专辑内不足两首歌曲，未整理曲序"
-                        )
-                    )
-                }
-                continue
-            }
-            let matchingSidecars = sidecars.filter { $0.canonicalKey == key }
-            let sidecar = matchingSidecars.first {
-                sidecarArtistMatches($0, tracks: tracks)
-            } ?? matchingSidecars.first
-            guard let sidecar else {
-                outcome.failures.append(
-                    failure(
-                        key: key,
-                        title: title,
-                        artist: artist,
-                        reason: .albumNotFound,
-                        detail: "没有找到这张专辑的本地记录"
-                    )
-                )
-                continue
-            }
-            candidates.append(AlbumCandidate(sidecar: sidecar, tracks: tracks))
-        }
-
-        candidates.sort {
-            $0.title.localizedStandardCompare($1.title) == .orderedAscending
-        }
-        guard !candidates.isEmpty else { return outcome }
-
-        var consecutiveRequestFailures = 0
-        let deadline = Date().addingTimeInterval(Self.maxDuration(albumCount: candidates.count))
-
-        albums: for (index, candidate) in candidates.enumerated() {
-            if Task.isCancelled || isCancelled?() == true { break }
-            if Date() >= deadline {
-                outcome.failures += candidates[index...].map {
-                    failure(
-                        candidate: $0,
-                        reason: .timedOut,
-                        detail: "查询超时，曲序待整理"
-                    )
-                }
-                break
-            }
-            progress?(index, candidates.count, candidate.title)
-            let resolution = await resolveOrder(
-                for: candidate,
-                force: force,
-                catalogAlbumID: catalogAlbumID
-            )
-            switch resolution {
-            case .ignored:
-                continue
-            case .failed(let failure):
-                outcome.failures.append(failure)
-                if failure.reason == .requestFailed {
-                    consecutiveRequestFailures += 1
-                } else {
-                    consecutiveRequestFailures = 0
-                }
-                if consecutiveRequestFailures >= 2 {
-                    // The network is down; the rest would fail the same way.
-                    outcome.failures += candidates[(index + 1)...].map {
-                        self.failure(
-                            candidate: $0,
-                            reason: .requestFailed,
-                            detail: Self.requestFailedDetail
-                        )
-                    }
-                    break albums
-                }
-            case .ordered(let order, let positions):
-                consecutiveRequestFailures = 0
-                if Task.isCancelled || isCancelled?() == true { break albums }
-                if candidate.sidecar.customTrackOrder == order,
-                   candidate.sidecar.trackSortKey == TrackSortKey.custom.rawValue,
-                   (candidate.sidecar.catalogTrackNumbers ?? [:]) == positions {
-                    // A retry that finds the album already correct still
-                    // resolves any older failure for it.
-                    outcome.updatedAlbumKeys.append(candidate.key)
-                    continue
-                }
-                let availableTrackIDs = candidate.tracks.map(\.id)
-                guard libraryService.updateAlbumTrackOrdering(
-                    albumID: candidate.sidecar.id,
-                    orderedTrackIDs: order,
-                    sortOrder: TrackSortOrder.ascending.rawValue,
-                    availableTrackIDs: availableTrackIDs,
-                    catalogTrackNumbers: positions
-                ) else {
-                    outcome.failures.append(
-                        failure(
-                            candidate: candidate,
-                            reason: .writeFailed,
-                            detail: "专辑曲序写入失败"
-                        )
-                    )
-                    continue
-                }
-                outcome.updatedAlbumCount += 1
-                outcome.orderedTrackCount += order.count
-                outcome.updatedAlbumKeys.append(candidate.key)
-                await repository.updateAlbumCatalogTrackNumbers(
-                    albumKey: candidate.key,
-                    numbers: positions
-                )
-                Log.info(
-                    "[AlbumTrackOrdering] event=album-order-applied album=\(candidate.title) tracks=\(order.count) positions=\(positions.count)",
-                    category: .import
-                )
-            }
-        }
-
-        return outcome
-    }
-
-    private func resolveOrder(
-        for candidate: AlbumCandidate,
+    func resolve(
+        _ candidate: AlbumOrderingSubject,
         force: Bool,
         catalogAlbumID: String?
-    ) async -> AlbumResolution {
-        let sortKey = candidate.sidecar.trackSortKey?
+    ) async -> AlbumOrderingResolution {
+        let sortKey = candidate.sortKey?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         if !force, !Self.allowsCatalogOrder(sortKey: sortKey) {
             // The listener chose this album's sort explicitly; leave it alone.
@@ -740,7 +637,7 @@ final class AlbumTrackOrderingService {
         }
 
         let queries = isChosen ? [] : catalogQueries(for: candidate)
-        let knownMid = catalogAlbumID ?? trimmed(candidate.sidecar.qqMusicAlbumMid)
+        let knownMid = catalogAlbumID ?? candidate.qqMusicAlbumMid
         guard !queries.isEmpty || knownMid != nil else {
             return .failed(
                 failure(
@@ -797,7 +694,7 @@ final class AlbumTrackOrderingService {
                     guard triedMids.insert(result.mid).inserted else { continue }
                     let songs = try await helper.fetchAlbumSongs(albumMid: result.mid)
                     record(await evaluate(songs, for: candidate))
-                    if best?.matchedCount == candidate.tracks.count { break }
+                    if best?.matchedCount == candidate.members.count { break }
                 }
             }
         } catch is CancellationError {
@@ -820,7 +717,7 @@ final class AlbumTrackOrderingService {
 
         if let best {
             Log.info(
-                "[AlbumTrackOrdering] event=album-order-resolved album=\(candidate.title) matched=\(best.matchedCount) local=\(candidate.tracks.count)",
+                "[AlbumTrackOrdering] event=album-order-resolved album=\(candidate.title) matched=\(best.matchedCount) local=\(candidate.members.count)",
                 category: .import
             )
             return .ordered(order: best.order, positions: best.positions)
@@ -834,12 +731,9 @@ final class AlbumTrackOrderingService {
         )
     }
 
-    private static let notFoundDetail = "未在网络上找到这张专辑"
-    private static let requestFailedDetail = "网络连接失败，请稍后重试"
-
     private func evaluate(
         _ songs: [QQMusicAlbumSong],
-        for candidate: AlbumCandidate,
+        for candidate: AlbumOrderingSubject,
         isChosen: Bool = false
     ) async -> CatalogEvaluation {
         if isChosen, songs.count < 2 {
@@ -893,24 +787,19 @@ final class AlbumTrackOrderingService {
                 songMid: $0.songMid
             )
         }
-        let local = candidate.tracks.map { track in
+        let local = candidate.members.map { member in
             AlbumTrackOrderResolver.LocalTrack(
-                id: track.id,
-                title: track.title,
-                duration: track.duration,
-                songMid: track.qqMusicSongMid,
-                alternativeTitles: uniqueNonEmpty([
-                    track.embeddedMetadataSnapshot?.title,
-                    track.userMetadataOverride?.title
-                ].filter { title in
-                    trimmed(title) != trimmed(track.title)
-                })
+                id: member.id,
+                title: member.title,
+                duration: member.duration,
+                songMid: member.songMid,
+                alternativeTitles: member.alternativeTitles
             )
         }
         // Large compilations make the pairwise title comparison expensive;
         // keep it off the main actor during the import dialog.
         // A chosen album replaces the stored order instead of merging into it.
-        let existingOrder = isChosen ? nil : candidate.sidecar.customTrackOrder
+        let existingOrder = isChosen ? nil : candidate.customOrder
         let resolution = await Task.detached(priority: .utility) {
             AlbumTrackOrderResolver.resolve(
                 localTracks: local,
@@ -953,11 +842,11 @@ final class AlbumTrackOrderingService {
     /// lookup. The album group itself is already artist-aware when tags allow;
     /// this guard also catches partially tagged merges.
     private func artistConflictFailure(
-        for candidate: AlbumCandidate
+        for candidate: AlbumOrderingSubject
     ) -> AlbumOrderingFailure? {
         guard !candidate.isCompilation else { return nil }
         let values = uniqueNonEmpty(
-            [candidate.artist] + candidate.tracks.compactMap { $0.albumArtist }
+            [candidate.artist] + candidate.members.compactMap { $0.albumArtist }
         )
         guard values.count > 1 else { return nil }
         let normalized = values.map { AlbumCatalogMatcher.normalizedArtist($0) }
@@ -978,7 +867,7 @@ final class AlbumTrackOrderingService {
         return nil
     }
 
-    private func catalogQueries(for candidate: AlbumCandidate) -> [CatalogQuery] {
+    private func catalogQueries(for candidate: AlbumOrderingSubject) -> [CatalogQuery] {
         let albumValues = candidate.localAlbumTitles
         let artistValues = candidate.localAlbumArtists
         guard !albumValues.isEmpty else { return [] }
@@ -1044,23 +933,8 @@ final class AlbumTrackOrderingService {
         return true
     }
 
-    private func sidecarArtistMatches(
-        _ sidecar: AlbumSidecar,
-        tracks: [Track]
-    ) -> Bool {
-        let sidecarArtist = trimmed(sidecar.primaryArtistDisplayName)
-            ?? trimmed(sidecar.primaryArtistCanonicalName)
-        guard let sidecarArtist else { return true }
-        let trackArtists = uniqueNonEmpty(
-            tracks.compactMap { $0.albumArtist }
-        )
-        guard !trackArtists.isEmpty else { return true }
-        return AlbumCatalogMatcher.artistSimilarity(sidecarArtist, to: trackArtists)
-            >= AlbumCatalogMatcher.artistThreshold
-    }
-
     private func failure(
-        candidate: AlbumCandidate,
+        candidate: AlbumOrderingSubject,
         reason: AlbumOrderingFailure.Reason,
         detail: String
     ) -> AlbumOrderingFailure {
@@ -1090,12 +964,255 @@ final class AlbumTrackOrderingService {
     }
 }
 
-private func trimmed(_ value: String?) -> String? {
+/// The import pass over v1 album sidecars: resolves each imported album
+/// with `AlbumCatalogOrderResolver` and writes the order to its sidecar.
+final class AlbumTrackOrderingService {
+    private let libraryService: LocalLibraryService
+    private let repository: LibraryRepositoryProtocol
+    private let resolver: AlbumCatalogOrderResolver
+
+    /// The import dialog waits for this pass; the budget grows with the number
+    /// of albums so ones late in the list are reached.
+    private static func maxDuration(albumCount: Int) -> TimeInterval {
+        min(120, max(15, TimeInterval(albumCount) * 3))
+    }
+
+    static func allowsCatalogOrder(sortKey: String?) -> Bool {
+        AlbumCatalogOrderResolver.allowsCatalogOrder(sortKey: sortKey)
+    }
+
+    init(
+        libraryService: LocalLibraryService,
+        repository: LibraryRepositoryProtocol,
+        helper: QQMusicHelperProcess = .shared
+    ) {
+        self.libraryService = libraryService
+        self.repository = repository
+        self.resolver = AlbumCatalogOrderResolver(helper: helper)
+    }
+
+    func applyCatalogOrder(
+        toImportedTracks importedTracks: [Track],
+        force: Bool = false,
+        isCancelled: (() -> Bool)? = nil,
+        progress: ((_ completed: Int, _ total: Int, _ albumTitle: String) -> Void)? = nil
+    ) async -> AlbumOrderingOutcome {
+        let importedAlbumKeys = Set(importedTracks.map(\.albumGroupKey).filter { !$0.isEmpty })
+        return await applyCatalogOrder(
+            toAlbumKeys: importedAlbumKeys,
+            force: force,
+            isCancelled: isCancelled,
+            progress: progress
+        )
+    }
+
+    func searchCatalogAlbums(title: String, artist: String) async throws -> [CatalogAlbumCandidate] {
+        try await resolver.searchCatalogAlbums(title: title, artist: artist)
+    }
+
+    /// Resolves catalog order for the given album keys. Used by the import
+    /// pipeline and by the album editor's manual action. `catalogAlbumID` is
+    /// the album the listener chose; it replaces the search.
+    func applyCatalogOrder(
+        toAlbumKeys albumKeys: Set<String>,
+        force: Bool = false,
+        catalogAlbumID: String? = nil,
+        isCancelled: (() -> Bool)? = nil,
+        progress: ((_ completed: Int, _ total: Int, _ albumTitle: String) -> Void)? = nil
+    ) async -> AlbumOrderingOutcome {
+        // XCTest imports use synthetic libraries; never reach QQ Music from them.
+        guard !KmgcccPlayerApp.isRunningTests else { return .empty }
+        guard !albumKeys.isEmpty else { return .empty }
+
+        let allTracks = await repository.fetchTracks(in: nil)
+        let tracksByAlbum = Dictionary(grouping: allTracks, by: \.albumGroupKey)
+        let sidecars = libraryService.loadAlbumSidecarsFromDisk().map(\.sidecar)
+        var candidates: [(sidecar: AlbumSidecar, subject: AlbumOrderingSubject)] = []
+        var outcome = AlbumOrderingOutcome()
+
+        for key in albumKeys.sorted() {
+            guard let tracks = tracksByAlbum[key], !tracks.isEmpty else { continue }
+            guard let first = tracks.first else { continue }
+            let title = trimmed(first.album) ?? key
+            let artist = trimmed(first.albumArtist) ?? trimmed(first.artist) ?? ""
+            guard !LibraryNormalization.isUnknownAlbum(first.album) else { continue }
+            guard tracks.count >= 2 else {
+                if force {
+                    outcome.failures.append(
+                        failure(
+                            key: key,
+                            title: title,
+                            artist: artist,
+                            reason: .albumNotFound,
+                            detail: "专辑内不足两首歌曲，未整理曲序"
+                        )
+                    )
+                }
+                continue
+            }
+            let matchingSidecars = sidecars.filter { $0.canonicalKey == key }
+            let sidecar = matchingSidecars.first {
+                sidecarArtistMatches($0, tracks: tracks)
+            } ?? matchingSidecars.first
+            guard let sidecar else {
+                outcome.failures.append(
+                    failure(
+                        key: key,
+                        title: title,
+                        artist: artist,
+                        reason: .albumNotFound,
+                        detail: "没有找到这张专辑的本地记录"
+                    )
+                )
+                continue
+            }
+            candidates.append((sidecar, AlbumOrderingSubject(sidecar: sidecar, tracks: tracks)))
+        }
+
+        candidates.sort {
+            $0.subject.title.localizedStandardCompare($1.subject.title) == .orderedAscending
+        }
+        guard !candidates.isEmpty else { return outcome }
+
+        var consecutiveRequestFailures = 0
+        let deadline = Date().addingTimeInterval(Self.maxDuration(albumCount: candidates.count))
+
+        albums: for (index, (sidecar, candidate)) in candidates.enumerated() {
+            if Task.isCancelled || isCancelled?() == true { break }
+            if Date() >= deadline {
+                outcome.failures += candidates[index...].map {
+                    failure(
+                        candidate: $0.subject,
+                        reason: .timedOut,
+                        detail: "查询超时，曲序待整理"
+                    )
+                }
+                break
+            }
+            progress?(index, candidates.count, candidate.title)
+            let resolution = await resolver.resolve(
+                candidate,
+                force: force,
+                catalogAlbumID: catalogAlbumID
+            )
+            switch resolution {
+            case .ignored:
+                continue
+            case .failed(let failure):
+                outcome.failures.append(failure)
+                if failure.reason == .requestFailed {
+                    consecutiveRequestFailures += 1
+                } else {
+                    consecutiveRequestFailures = 0
+                }
+                if consecutiveRequestFailures >= 2 {
+                    // The network is down; the rest would fail the same way.
+                    outcome.failures += candidates[(index + 1)...].map {
+                        self.failure(
+                            candidate: $0.subject,
+                            reason: .requestFailed,
+                            detail: AlbumCatalogOrderResolver.requestFailedDetail
+                        )
+                    }
+                    break albums
+                }
+            case .ordered(let order, let positions):
+                consecutiveRequestFailures = 0
+                if Task.isCancelled || isCancelled?() == true { break albums }
+                if candidate.customOrder == order,
+                   candidate.sortKey == TrackSortKey.custom.rawValue,
+                   candidate.catalogNumbers == positions {
+                    // A retry that finds the album already correct still
+                    // resolves any older failure for it.
+                    outcome.updatedAlbumKeys.append(candidate.key)
+                    continue
+                }
+                let availableTrackIDs = candidate.members.map(\.id)
+                guard libraryService.updateAlbumTrackOrdering(
+                    albumID: sidecar.id,
+                    orderedTrackIDs: order,
+                    sortOrder: TrackSortOrder.ascending.rawValue,
+                    availableTrackIDs: availableTrackIDs,
+                    catalogTrackNumbers: positions
+                ) else {
+                    outcome.failures.append(
+                        failure(
+                            candidate: candidate,
+                            reason: .writeFailed,
+                            detail: "专辑曲序写入失败"
+                        )
+                    )
+                    continue
+                }
+                outcome.updatedAlbumCount += 1
+                outcome.orderedTrackCount += order.count
+                outcome.updatedAlbumKeys.append(candidate.key)
+                await repository.updateAlbumCatalogTrackNumbers(
+                    albumKey: candidate.key,
+                    numbers: positions
+                )
+                Log.info(
+                    "[AlbumTrackOrdering] event=album-order-applied album=\(candidate.title) tracks=\(order.count) positions=\(positions.count)",
+                    category: .import
+                )
+            }
+        }
+
+        return outcome
+    }
+
+    private func sidecarArtistMatches(
+        _ sidecar: AlbumSidecar,
+        tracks: [Track]
+    ) -> Bool {
+        let sidecarArtist = trimmed(sidecar.primaryArtistDisplayName)
+            ?? trimmed(sidecar.primaryArtistCanonicalName)
+        guard let sidecarArtist else { return true }
+        let trackArtists = uniqueNonEmpty(
+            tracks.compactMap { $0.albumArtist }
+        )
+        guard !trackArtists.isEmpty else { return true }
+        return AlbumCatalogMatcher.artistSimilarity(sidecarArtist, to: trackArtists)
+            >= AlbumCatalogMatcher.artistThreshold
+    }
+
+    private func failure(
+        candidate: AlbumOrderingSubject,
+        reason: AlbumOrderingFailure.Reason,
+        detail: String
+    ) -> AlbumOrderingFailure {
+        failure(
+            key: candidate.key,
+            title: candidate.title,
+            artist: candidate.artist,
+            reason: reason,
+            detail: detail
+        )
+    }
+
+    private func failure(
+        key: String,
+        title: String,
+        artist: String,
+        reason: AlbumOrderingFailure.Reason,
+        detail: String
+    ) -> AlbumOrderingFailure {
+        AlbumOrderingFailure(
+            albumKey: key,
+            albumTitle: title,
+            artist: artist,
+            reason: reason,
+            detail: detail
+        )
+    }
+}
+
+nonisolated private func trimmed(_ value: String?) -> String? {
     let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
     return (trimmed?.isEmpty ?? true) ? nil : trimmed
 }
 
-private func uniqueNonEmpty(_ values: [String?]) -> [String] {
+nonisolated private func uniqueNonEmpty(_ values: [String?]) -> [String] {
     var seen = Set<String>()
     var result: [String] = []
     for value in values {

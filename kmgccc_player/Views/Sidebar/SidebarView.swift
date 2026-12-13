@@ -52,6 +52,10 @@ struct SidebarView: View {
     @State private var crashReportTipTask: Task<Void, Never>?
     @State private var showFolderSyncTip = false
     @State private var failedEnrichmentEditRequest: FailedEnrichmentEditRequest?
+    @State private var showingPlaylistSheet = false
+    @State private var isHoveringPlaylists = false
+    @State private var playlistDeletion: SidebarPlaylistDeletion?
+    @State private var entityEditRequest: SidebarEntityEditRequest?
     @State private var isHoveringPlaylistHeader = false
     @State private var isPlaylistsExpanded = true
     @State private var isArtistsExpanded = false
@@ -116,6 +120,7 @@ struct SidebarView: View {
                             }
                         }
                         .buttonStyle(.plain)
+                        .libraryTrackDropTarget(.playlist(playlist.id))
                         .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
                         .listRowBackground(Color.clear)
                         .contextMenuWithVisibleIcons {
@@ -123,6 +128,18 @@ struct SidebarView: View {
                                 play(playlist)
                             } label: {
                                 Label("播放该播放列表", systemImage: "play.fill")
+                            }
+
+                            Divider()
+
+                            Button(role: .destructive) {
+                                playlistDeletion = SidebarPlaylistDeletion(id: playlist.id, name: playlist.name)
+                            } label: {
+                                Label(
+                                    NSLocalizedString("edit.playlist.delete", comment: ""),
+                                    systemImage: "trash"
+                                )
+                                .labelStyle(.titleOnly)
                             }
                         }
                         }
@@ -149,11 +166,26 @@ struct SidebarView: View {
                         }
                         .buttonStyle(.plain)
                         Spacer()
+
+                        Button {
+                            showingPlaylistSheet = true
+                        } label: {
+                            Image(systemName: "plus")
+                                .font(.system(size: 11, weight: .bold))
+                                .foregroundStyle(themeStore.appForegroundPalette.secondaryColor)
+                                .frame(width: 18, height: 18)
+                                .background(.secondary.opacity(0.1))
+                                .clipShape(Circle())
+                        }
+                        .buttonStyle(.plain)
+                        .opacity(isHoveringPlaylists ? 1 : 0)
+                        .allowsHitTesting(isHoveringPlaylists)
                     }
                     .padding(.horizontal, 4)
                     .padding(.bottom, 4)
                     .contentShape(Rectangle())
                     .onHover { isHoveringPlaylistHeader = $0 }
+                    .libraryTrackDropGroup(isExpanded: $isPlaylistsExpanded, notice: "请将歌曲拖到具体的播放列表")
                     .popover(isPresented: $showFolderSyncTip, arrowEdge: .trailing) {
                         FeatureTipTextView(
                             title: "播放列表与文件夹同步",
@@ -215,8 +247,16 @@ struct SidebarView: View {
                                 }
                             }
                             .buttonStyle(.plain)
+                            .libraryTrackDropTarget(.artist(artist.id))
                             .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
                             .listRowBackground(Color.clear)
+                            .contextMenuWithVisibleIcons {
+                                Button {
+                                    entityEditRequest = .artist(artist.id)
+                                } label: {
+                                    Label("编辑艺人", systemImage: "info.circle")
+                                }
+                            }
                         }
 
                         if artists.isEmpty, !normalizedArtistSearchText.isEmpty {
@@ -248,6 +288,7 @@ struct SidebarView: View {
                     }
                     .buttonStyle(.plain)
                     .onHover { isHoveringArtists = $0 }
+                    .libraryTrackDropGroup(isExpanded: $isArtistsExpanded, notice: "请将歌曲拖到具体的艺人")
                 }
 
                 // Albums Section
@@ -297,8 +338,16 @@ struct SidebarView: View {
                                 }
                             }
                             .buttonStyle(.plain)
+                            .libraryTrackDropTarget(.album(album.id))
                             .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
                             .listRowBackground(Color.clear)
+                            .contextMenuWithVisibleIcons {
+                                Button {
+                                    entityEditRequest = .album(album.id)
+                                } label: {
+                                    Label("编辑专辑", systemImage: "info.circle")
+                                }
+                            }
                         }
 
                         if albums.isEmpty, !normalizedAlbumSearchText.isEmpty {
@@ -330,6 +379,7 @@ struct SidebarView: View {
                     }
                     .buttonStyle(.plain)
                     .onHover { isHoveringAlbums = $0 }
+                    .libraryTrackDropGroup(isExpanded: $isAlbumsExpanded, notice: "请将歌曲拖到具体的专辑")
                 }
             }
             .listStyle(.sidebar)
@@ -339,6 +389,9 @@ struct SidebarView: View {
                 scrollFadeState = newState
             }
             .scrollEdgeFadeMask(scrollFadeState, fadeHeight: scrollFadeHeight)
+            .onHover { hovering in
+                isHoveringPlaylists = hovering
+            }
 
             sidebarTaskProgressStack
             .padding(.horizontal, 14)
@@ -499,10 +552,47 @@ struct SidebarView: View {
         .motionAnimation(.microInteraction, value: libraryCompletionService?.showsInSidebar)
         .motionAnimation(.microInteraction, value: uiState.sidebarNotice?.id)
         .motionAnimation(.microInteraction, value: hasSidebarTaskProgress)
+        .sheet(isPresented: $showingPlaylistSheet) {
+            if let storeSession {
+                PlaylistEditSheet(writes: StoreLibraryWrites(session: storeSession, uiState: uiState))
+            }
+        }
+        .sheet(item: $entityEditRequest) { request in
+            if let storeSession {
+                switch request {
+                case .artist(let id):
+                    ArtistInfoEditSheet(editor: StoreEntityEditor(session: storeSession), artistID: id)
+                        .presentationSizing(.page)
+                case .album(let id):
+                    AlbumInfoEditSheet(editor: StoreEntityEditor(session: storeSession), albumID: id)
+                        .presentationSizing(.page)
+                }
+            }
+        }
+        .alert(
+            NSLocalizedString("edit.playlist.delete_confirm_title", comment: ""),
+            isPresented: Binding(
+                get: { playlistDeletion != nil },
+                set: { if !$0 { playlistDeletion = nil } }
+            ),
+            presenting: playlistDeletion
+        ) { request in
+            Button(NSLocalizedString("edit.playlist.delete_confirm", comment: ""), role: .destructive) {
+                playlistDeletion = nil
+                guard let storeSession else { return }
+                let writes = StoreLibraryWrites(session: storeSession, uiState: uiState)
+                Task { await writes.deletePlaylist(request.id) }
+            }
+            Button(NSLocalizedString("edit.track.cancel", comment: ""), role: .cancel) {
+                playlistDeletion = nil
+            }
+        } message: { _ in
+            Text(NSLocalizedString("edit.playlist.delete_desc", comment: ""))
+        }
         .sheet(item: $failedEnrichmentEditRequest) { request in
             // Reuses the exact multi-track metadata editor from the library
             // list so failed enrichment items can be fixed by hand.
-            BatchTrackEditSheet(tracks: request.tracks)
+            BatchTrackEditSheet(editor: request.editor, trackIDs: request.trackIDs)
         }
         .dismissTextEditingOnOutsideClick()
         .task(id: sidebarThumbnailPrefetchRevision) {
@@ -1074,7 +1164,7 @@ struct SidebarView: View {
               sources.contains(where: { $0.mode == .directory && !$0.playlistBindings.isEmpty })
         else { return }
         AppPromptCoordinator.shared.requestTip(tip) { [self] in
-            guard folderSyncTipTaskID != "inactive", !showSettings,
+            guard folderSyncTipTaskID != "inactive", !showSettings, !showingPlaylistSheet,
                   !FullscreenWindowManager.shared.usesFullscreenPlayerUI else { return false }
             showFolderSyncTip = true
             return true
@@ -1365,19 +1455,38 @@ struct SidebarView: View {
     }
 
     private func showFailedEnrichmentEditor(failedTrackIDs: [UUID]) {
-        let failedSet = Set(failedTrackIDs)
-        let tracks = (libraryVM?.allTracks ?? []).filter { failedSet.contains($0.id) }
-        guard !tracks.isEmpty else { return }
-        failedEnrichmentEditRequest = FailedEnrichmentEditRequest(tracks: tracks)
+        guard !failedTrackIDs.isEmpty, let storeSession else { return }
+        failedEnrichmentEditRequest = FailedEnrichmentEditRequest(
+            editor: StoreTrackEditor(session: storeSession), trackIDs: failedTrackIDs)
     }
 
 }
 
 // MARK: - Sidebar Selection
 
+private struct SidebarPlaylistDeletion: Identifiable {
+    let id: String
+    let name: String
+}
+
+/// Deleting an artist or album deletes its songs, which returns with the
+/// file operations (4c); the sidebar edits them here.
+private enum SidebarEntityEditRequest: Identifiable {
+    case artist(String)
+    case album(String)
+
+    var id: String {
+        switch self {
+        case .artist(let id): "artist-" + id
+        case .album(let id): "album-" + id
+        }
+    }
+}
+
 private struct FailedEnrichmentEditRequest: Identifiable {
     let id = UUID()
-    let tracks: [Track]
+    let editor: StoreTrackEditor
+    let trackIDs: [UUID]
 }
 
 /// Notice shown after all background enrichment finishes.

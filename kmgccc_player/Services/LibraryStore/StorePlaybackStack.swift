@@ -6,8 +6,8 @@
 //  coordinator, meter and lyrics model a v1 session builds, fed by playback
 //  snapshots instead of the library's full track list (design §8.5).
 //
-//  Phase 4a writes nothing: play counts, likes and history stay in memory
-//  until 4b, and refreshed bookmarks are not saved until 4d.
+//  Play counts, likes and history go to the library (`StorePlaybackRecords`);
+//  refreshed bookmarks are not saved until 4d.
 //
 
 import Foundation
@@ -18,6 +18,7 @@ final class StorePlaybackStack {
     let cacheServices: LibraryCacheServices
     let preferenceStatsService: PreferenceStatsService
     let playbackHistoryStore: PlaybackHistoryStore
+    let statsWriter: StoreStatsWriter
     let sourceRoots: AuthorizedSourceRootsProvider
     let playbackService: AVAudioPlaybackService
     let ledMeterProvider: LEDMeterServiceProvider
@@ -35,11 +36,16 @@ final class StorePlaybackStack {
             .appendingPathComponent(instanceID, isDirectory: true)
     }
 
-    init(libraryRoot: URL, instanceID: String, sourceAccess: StoreSourceAccess, readCurrentTrack: @escaping CurrentTrackModel.Read) {
+    init(store: LibraryStore, libraryRoot: URL, instanceID: String, sourceAccess: StoreSourceAccess,
+         readCurrentTrack: @escaping CurrentTrackModel.Read) {
         self.libraryRoot = libraryRoot
         let cacheServices = LibraryCacheServices(paths: LibraryPaths(rootURL: Self.cacheRoot(instanceID: instanceID)))
-        let preferenceStatsService = PreferenceStatsService(persistsToLibrary: false)
-        let playbackHistoryStore = PlaybackHistoryStore.inMemory()
+        let statsWriter = StoreStatsWriter(store: store)
+        let preferenceStatsService = PreferenceStatsService(persistence: .store { [weak statsWriter] id, duration, update in
+            statsWriter?.write(id, duration: duration, update: update)
+        })
+        statsWriter.cache = preferenceStatsService
+        let playbackHistoryStore = PlaybackHistoryStore(backend: StorePlaybackHistory(store: store))
         let sourceRoots = AuthorizedSourceRootsProvider()
         for (id, root) in sourceAccess.roots { sourceRoots.set(root, for: id) }
 
@@ -98,6 +104,7 @@ final class StorePlaybackStack {
         self.cacheServices = cacheServices
         self.preferenceStatsService = preferenceStatsService
         self.playbackHistoryStore = playbackHistoryStore
+        self.statsWriter = statsWriter
         self.sourceRoots = sourceRoots
         self.playbackService = playbackService
         self.ledMeterProvider = ledMeterProvider
@@ -157,15 +164,25 @@ final class StorePlaybackStack {
                 while let event = await subscription.next() {
                     guard let self, let session else { break }
                     self.currentTrack.apply(event)
+                    if case .batch(let batch) = event, batch.history { self.playbackHistoryStore.noteChanged() }
+                    if case .overflow = event { self.playbackHistoryStore.noteChanged() }
                     let queued = Set(self.queuedIDs())
                     guard !queued.isEmpty else { continue }
-                    let touched: StoreQueueChange
+                    var touched: StoreQueueChange
+                    // An album's loudness switch or type changes no track
+                    // row; its queued members are read again for the plan.
+                    var albumMembers: Set<String> = []
                     switch event {
-                    case .batch(let batch): touched = StoreQueueChange(batch: batch, queued: queued)
+                    case .batch(let batch):
+                        touched = StoreQueueChange(batch: batch, queued: queued)
+                        albumMembers = self.loudness.knownTracks(inAlbums: batch.albums)
+                            .intersection(queued).subtracting(touched.deleted)
+                        touched.reread.formUnion(albumMembers)
                     case .overflow: touched = StoreQueueChange(reread: queued)
                     }
                     guard !touched.isEmpty else { continue }
                     await self.apply(touched, session: session)
+                    if !albumMembers.isEmpty { self.playbackService.reapplyLoudnessPlans(glideSeconds: 0.25) }
                 }
             } onCancel: {
                 subscription.cancel()
@@ -218,6 +235,8 @@ final class StorePlaybackStack {
     func close() async {
         playerViewModel.stop()
         playerViewModel.stopLevelMeter()
+        // Stopping settles the playing song's statistics; they land first.
+        await statsWriter.drain()
         playbackCoordinator.close()
         await cacheServices.detachBackgroundSources()
         sourceRoots.removeAll()

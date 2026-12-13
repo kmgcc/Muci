@@ -195,7 +195,7 @@ struct AutomationHistoryHandler {
                 ) else {
                     return AutomationResponseSupport.interactionCancelled(for: request)
                 }
-                guard session.playbackHistoryStore.clearAll() else {
+                guard await session.playbackHistoryStore.clearAll() else {
                     throw AutomationParameterError.invalidValue("history")
                 }
                 return AutomationResponseSupport.encodeResult(

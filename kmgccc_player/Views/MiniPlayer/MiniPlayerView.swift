@@ -201,7 +201,7 @@ struct MiniPlayerView: View {
         }
         .sheet(item: $trackToEdit) { track in
             if let editor = trackActions.editor {
-                editor(track).environmentObject(themeStore)
+                editor(track.id).environmentObject(themeStore)
             }
         }
         .sheet(item: $trackForDetailReader) { track in
@@ -210,7 +210,7 @@ struct MiniPlayerView: View {
         }
         .trackDeletionConfirmation(item: $trackDeletionRequest) { tracks in
             Task {
-                await trackActions.delete?(tracks)
+                await trackActions.delete?(tracks.map(\.id))
             }
         }
         .onDisappear {

@@ -21,8 +21,6 @@ private struct PlaybackHistoryDeletionRequest: Identifiable {
 }
 
 struct PlaybackHistoryView: View {
-    /// v1 library only; the history page reads the store in 4b.
-    @Environment(LibraryViewModel.self) private var libraryVM: LibraryViewModel?
     @Environment(\.libraryTrackActions) private var trackActions
     @Environment(AppSettings.self) private var settings
     @Environment(PlayerViewModel.self) private var playerVM
@@ -40,7 +38,7 @@ struct PlaybackHistoryView: View {
     var body: some View {
         let filterDate = uiState.playbackHistoryDate
         let visibleItems = historyVM.visibleItems
-        let tracksByID = Dictionary(uniqueKeysWithValues: (libraryVM?.allTracks ?? []).map { ($0.id, $0) })
+        let tracksByID = historyVM.tracksByID
         let queueTracks = uniquePlayableTracks(from: visibleItems, tracksByID: tracksByID)
         let sections = makeSections(visibleItems, filteredTo: filterDate)
 
@@ -70,7 +68,7 @@ struct PlaybackHistoryView: View {
                 .allowsHitTesting(false)
         )
         .sheet(item: $trackToEdit) { track in
-            TrackEditSheet(track: track)
+            if let editor = trackActions.editor { editor(track.id) }
         }
         .alert(
             NSLocalizedString("context.delete_history_confirm_title", comment: ""),
@@ -86,7 +84,7 @@ struct PlaybackHistoryView: View {
             ) {
                 let eventIDs = request.eventIDs
                 deletionRequest = nil
-                historyVM.delete(eventIDs: eventIDs, using: historyStore)
+                Task { await historyVM.delete(eventIDs: eventIDs, using: historyStore) }
             }
             Button(
                 NSLocalizedString("edit.track.cancel", comment: ""),
@@ -99,6 +97,7 @@ struct PlaybackHistoryView: View {
         }
         .task(id: loadToken(filterDate: filterDate)) {
             historyVM.load(using: historyStore, filterDate: filterDate)
+            await historyVM.resolveTracks(trackActions.tracks)
         }
         .onReceive(NotificationCenter.default.publisher(for: .playbackTrackDidChange)) { _ in
             historyVM.notePlaybackTrackChanged(to: playerVM.currentTrack?.id)
@@ -283,7 +282,8 @@ struct PlaybackHistoryView: View {
             onSessionChanged: { active in
                 if isNativeTrackDragActive != active { isNativeTrackDragActive = active }
             },
-            onSinkDropCompleted: { historyVM.clearMultiselectState() }
+            onSinkDropCompleted: { historyVM.clearMultiselectState() },
+            cards: { ids in ids.compactMap { tracksByID[$0].map(TrackRowModel.init(dragCard:)) } }
         ) {
             let selectedItems = historyVM.selectedEventIDs.contains(item.id)
                 ? historyVM.visibleItems.filter { historyVM.selectedEventIDs.contains($0.id) }

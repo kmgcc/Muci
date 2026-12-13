@@ -132,7 +132,8 @@ struct TrackColumns: Equatable {
         artist = EffectiveMetadata.text(pick("artist")) ?? ""
         album = EffectiveMetadata.text(pick("album")) ?? ""
         albumArtist = EffectiveMetadata.text(pick("albumArtist"))
-        releaseDate = EffectiveMetadata.text(pick("releaseDate"))
+        // A user value of "" is the user clearing the date.
+        releaseDate = EffectiveMetadata.text(pick("releaseDate")).flatMap { $0.isEmpty ? nil : $0 }
         // As the migration fills `year`: from the release date, else the release year.
         year = releaseDate.flatMap { Int64($0.prefix(4)) } ?? EffectiveMetadata.integer(pick("releaseYear"))
         genre = EffectiveMetadata.firstGenre(pick("genreTags"))

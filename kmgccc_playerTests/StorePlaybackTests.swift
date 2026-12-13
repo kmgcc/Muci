@@ -65,6 +65,35 @@ final class StorePlaybackTests: XCTestCase {
         XCTAssertEqual(alone.decision.source, LoudnessGainDecision.Source.track)
     }
 
+    func testAlbumSwitchOffReturnsToTrackGainAfterReread() {
+        let planner = StoreLoudnessPlanner()
+        let first = Track(title: "One", artist: "Band", album: "Real Album")
+        let second = Track(title: "Two", artist: "Band", album: "Real Album")
+        let enabled = AudioLoudnessConfiguration(enabled: true)
+        var loaded = StoreLoudnessPlanner.Loaded()
+        for track in [first, second] {
+            loaded.members[track.id] = LoudnessAlbumMember(
+                trackID: track.id, album: "Real Album", albumArtist: "Band", artist: "Band",
+                codec: "flac", sampleRateHz: 48_000)
+            loaded.albumOfTrack[track.id] = "album-1"
+        }
+        loaded.albums["album-1"] = (type: nil, unified: nil, memberIDs: [first.id, second.id])
+        loaded.records[first.id] = record(first.id, lufs: -10)
+        loaded.records[second.id] = record(second.id, lufs: -16)
+        planner.absorb(loaded)
+        XCTAssertEqual(planner.plan(track: first, configuration: enabled).decision.source, LoudnessGainDecision.Source.album)
+
+        XCTAssertEqual(planner.knownTracks(inAlbums: ["album-1"]), [first.id.uuidString, second.id.uuidString])
+        XCTAssertEqual(planner.knownTracks(inAlbums: ["other"]), [])
+
+        var switched = StoreLoudnessPlanner.Loaded()
+        switched.albums["album-1"] = (type: nil, unified: false, memberIDs: [first.id, second.id])
+        planner.absorb(switched)
+        let alone = planner.plan(track: first, configuration: enabled)
+        XCTAssertNil(alone.albumKey)
+        XCTAssertEqual(alone.decision.source, LoudnessGainDecision.Source.track)
+    }
+
     func testLoudnessRecordForAnotherTrimSettingIsNotUsed() {
         let planner = StoreLoudnessPlanner()
         let track = Track(title: "One", artist: "Band", album: "Real Album")

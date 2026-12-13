@@ -93,6 +93,8 @@ final class LibraryBrowseModel {
 
     /// The track list page on screen, for the toolbar's play item.
     private(set) var activeTrackPage: StoreTrackListPage?
+    /// The collection list on screen, for the toolbar's selection button.
+    private(set) var activeCollectionPage: StoreCollectionPage?
     /// "Locate the playing song": the page scrolls to it once its list is
     /// read, then clears the request.
     private(set) var revealRequest: RevealRequest?
@@ -144,6 +146,17 @@ final class LibraryBrowseModel {
         readTrackOrder()
     }
 
+    /// An artist or album merged into another: wherever the old one is
+    /// shown or remembered, the one it became takes its place.
+    func replace(_ old: BrowseSelection, with new: BrowseSelection) {
+        guard old != new else { return }
+        backStack = backStack.map { $0 == old ? new : $0 }
+        forwardStack = forwardStack.map { $0 == old ? new : $0 }
+        guard selection == old else { return }
+        selection = new
+        readTrackOrder()
+    }
+
     /// Drills down within the Home context; Back returns to the page left.
     func push(_ target: BrowseSelection) {
         if selection != target {
@@ -183,6 +196,14 @@ final class LibraryBrowseModel {
 
     func clearActiveTrackPage(_ page: StoreTrackListPage) {
         if activeTrackPage === page { activeTrackPage = nil }
+    }
+
+    func setActiveCollectionPage(_ page: StoreCollectionPage) {
+        activeCollectionPage = page
+    }
+
+    func clearActiveCollectionPage(_ page: StoreCollectionPage) {
+        if activeCollectionPage === page { activeCollectionPage = nil }
     }
 
     /// Shows `target` and scrolls it to `trackID`.
@@ -242,6 +263,24 @@ final class LibraryBrowseModel {
         trackOrderRead?.cancel()
         trackOrder = order
         save(scope, order.sort.rawValue, order.ascending)
+    }
+
+    /// A collection drag saved the list's custom order and made it the
+    /// sort choice in the same command; only the shown choice follows.
+    func adoptCustomCollectionOrder(_ selection: BrowseSelection) {
+        switch selection {
+        case .allPlaylists: collectionOrders.playlists = CollectionOrder(sort: .custom, ascending: true)
+        case .allAlbums: collectionOrders.albums = CollectionOrder(sort: .custom, ascending: true)
+        case .allArtists: collectionOrders.artists = CollectionOrder(sort: .custom, ascending: true)
+        default: break
+        }
+    }
+
+    /// A drag saved the list's custom order and made it the sort choice in
+    /// the same command; only the shown choice follows.
+    func adoptCustomTrackOrder() {
+        trackOrderRead?.cancel()
+        trackOrder = TrackOrder(sort: .custom, ascending: true)
     }
 
     private func readTrackOrder() {

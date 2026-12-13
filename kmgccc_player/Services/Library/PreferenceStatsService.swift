@@ -52,15 +52,33 @@ final class PreferenceStatsService {
         return recentSkipTimestamps.count >= Self.browsingBurstThreshold
     }
 
-    /// False for a v2 library session during phase 4a: its stats are kept
-    /// in memory for shuffle weights, but nothing is written until the
-    /// database writes arrive in 4b. The journal key is shared with v1
-    /// libraries, so this session must neither read nor replace it.
-    private let persistsToLibrary: Bool
+    /// Where changed statistics go.
+    enum Persistence {
+        /// v1: dirty tracks are written to their sidecars later, with a
+        /// crash journal in between.
+        case sidecars
+        /// v2: each change is applied again by `write` inside the store's
+        /// transaction, to the stored value (design §9.4). The cache here
+        /// only serves shuffle weights and reads in the meantime.
+        case store(_ write: @MainActor (_ trackID: UUID, _ duration: Double,
+                                        _ update: @escaping @Sendable (inout TrackPreferenceStats) -> Void) -> Void)
+    }
 
-    init(persistsToLibrary: Bool = true) {
-        self.persistsToLibrary = persistsToLibrary
-        pendingRecoveryStats = persistsToLibrary ? Self.loadPendingJournal() : [:]
+    private let persistence: Persistence
+    /// The crash journal's key is shared by all v1 libraries, so a v2
+    /// session must neither read nor replace it.
+    private var persistsToLibrary: Bool {
+        if case .sidecars = persistence { return true }
+        return false
+    }
+
+    init(persistence: Persistence = .sidecars) {
+        self.persistence = persistence
+        if case .sidecars = persistence {
+            pendingRecoveryStats = Self.loadPendingJournal()
+        } else {
+            pendingRecoveryStats = [:]
+        }
     }
 
     func bindPersistence(to libraryService: LocalLibraryService) {
@@ -78,6 +96,11 @@ final class PreferenceStatsService {
 
         // Return default stats for new tracks.
         return TrackPreferenceStats()
+    }
+
+    /// The stats this session holds for a track, if any.
+    func cachedStats(for trackID: UUID) -> TrackPreferenceStats? {
+        statsCache[trackID]
     }
 
     /// Get stats for multiple tracks.
@@ -107,7 +130,8 @@ final class PreferenceStatsService {
     /// Update stats for a track.
     /// 使用 V2 评分器计算基础权重。
     @discardableResult
-    func updateStats(for trackID: UUID, duration: Double, update: (inout TrackPreferenceStats) -> Void) -> Bool {
+    func updateStats(for trackID: UUID, duration: Double,
+                     update: @escaping @Sendable (inout TrackPreferenceStats) -> Void) -> Bool {
         let originalStats = statsCache[trackID] ?? TrackPreferenceStats()
         var stats = originalStats
         update(&stats)
@@ -120,13 +144,18 @@ final class PreferenceStatsService {
         }
 
         statsCache[trackID] = stats
-        dirtyTrackIDs.insert(trackID)
+        switch persistence {
+        case .sidecars:
+            dirtyTrackIDs.insert(trackID)
+        case .store(let write):
+            write(trackID, duration, update)
+        }
         return true
     }
 
     /// Legacy wrapper for backward compatibility (uses default duration)
     @discardableResult
-    func updateStats(for trackID: UUID, update: (inout TrackPreferenceStats) -> Void) -> Bool {
+    func updateStats(for trackID: UUID, update: @escaping @Sendable (inout TrackPreferenceStats) -> Void) -> Bool {
         updateStats(for: trackID, duration: 0, update: update)
     }
 
@@ -156,54 +185,7 @@ final class PreferenceStatsService {
         }
 
         return updateStats(for: trackID, duration: trackDuration) { stats in
-            switch outcome {
-            case .completed(_, _, let playedSeconds):
-                stats.playCount += 1
-                stats.completePlayCount += 1
-                stats.totalPlayedSeconds += playedSeconds
-                stats.lastPlayedAt = finalizedAt
-                stats.lastCompletedAt = finalizedAt
-
-            case .skipped(_, let progress, let playedSeconds, let allowsQuickSkip):
-                // Every settled skip is at least a play.
-                stats.playCount += 1
-                stats.totalPlayedSeconds += playedSeconds
-                stats.lastPlayedAt = finalizedAt
-
-                if progress >= PlaybackSessionTracker.substantialPlayPercentage {
-                    // Listened to most of the track before moving on — treat as a
-                    // normal play, no skip / quick-skip penalty.
-                    break
-                }
-
-                stats.skipCount += 1
-                stats.lastSkippedAt = finalizedAt
-
-                // Proportion-aware quick-skip detection (short songs are judged by
-                // how much played, not a fixed second count).
-                let isQuick = allowsQuickSkip && (
-                    progress < PlaybackSessionTracker.quickSkipPercentage ||
-                    (playedSeconds < PlaybackSessionTracker.quickSkipDuration &&
-                     progress < PlaybackSessionTracker.quickSkipMaxProgress)
-                )
-
-                // Quick skips are downgraded to a plain skip when browsing rapidly
-                // (likely finding a song) or when the user has manually liked the
-                // track — in those cases a quick skip is only a mild signal.
-                let suppressQuickSkip = isBrowsingBurst || stats.manualLikeState == .liked
-                if isQuick && !suppressQuickSkip {
-                    stats.quickSkipCount += 1
-                }
-
-            case .interrupted(_, _, let playedSeconds):
-                // Interrupted plays count as plays but not skips.
-                stats.playCount += 1
-                stats.totalPlayedSeconds += playedSeconds
-                stats.lastPlayedAt = finalizedAt
-
-            case .tooShort:
-                break
-            }
+            stats.apply(outcome, at: finalizedAt, browsingBurst: isBrowsingBurst)
         }
     }
 
@@ -488,4 +470,57 @@ final class PreferenceStatsService {
 extension Notification.Name {
     /// Posted when preference stats should be saved to disk.
     static let preferenceStatsShouldSave = Notification.Name("preferenceStatsShouldSave")
+}
+
+extension TrackPreferenceStats {
+    /// The single mapping from a settled playback outcome to statistics:
+    /// play counts, complete / skip / quick-skip counts, played seconds and
+    /// timestamps. Pure, so a v2 library can run it again on the stored
+    /// value inside its transaction.
+    nonisolated mutating func apply(_ outcome: PlaybackSessionOutcome, at finalizedAt: Date, browsingBurst: Bool) {
+        switch outcome {
+        case .completed(_, _, let playedSeconds):
+            playCount += 1
+            completePlayCount += 1
+            totalPlayedSeconds += playedSeconds
+            lastPlayedAt = finalizedAt
+            lastCompletedAt = finalizedAt
+
+        case .skipped(_, let progress, let playedSeconds, let allowsQuickSkip):
+            // Every settled skip is at least a play.
+            playCount += 1
+            totalPlayedSeconds += playedSeconds
+            lastPlayedAt = finalizedAt
+
+            // Listened to most of the track before moving on: a normal play,
+            // no skip / quick-skip penalty.
+            guard progress < PlaybackSessionTracker.substantialPlayPercentage else { return }
+
+            skipCount += 1
+            lastSkippedAt = finalizedAt
+
+            // Proportion-aware quick-skip detection (short songs are judged by
+            // how much played, not a fixed second count).
+            let isQuick = allowsQuickSkip && (
+                progress < PlaybackSessionTracker.quickSkipPercentage ||
+                (playedSeconds < PlaybackSessionTracker.quickSkipDuration &&
+                 progress < PlaybackSessionTracker.quickSkipMaxProgress)
+            )
+
+            // Quick skips count as plain skips when browsing rapidly (likely
+            // finding a song) or when the user liked the track.
+            if isQuick && !browsingBurst && manualLikeState != .liked {
+                quickSkipCount += 1
+            }
+
+        case .interrupted(_, _, let playedSeconds):
+            // Interrupted plays count as plays but not skips.
+            playCount += 1
+            totalPlayedSeconds += playedSeconds
+            lastPlayedAt = finalizedAt
+
+        case .tooShort:
+            break
+        }
+    }
 }

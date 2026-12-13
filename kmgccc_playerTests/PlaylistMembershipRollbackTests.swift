@@ -193,11 +193,11 @@ final class LibraryTrackDragTests: XCTestCase {
         let payload = LibraryTrackDragPayload(
             sessionID: viewModel.trackDragSessionID, trackIDs: [tracks[2].id, tracks[0].id, tracks[1].id]
         )
-        let first = await viewModel.applyTrackDrop(payload, to: .playlist(playlist.id))
+        let first = await viewModel.applyTrackDrop(payload, to: .playlist(playlist.id.uuidString))
         XCTAssertEqual(first?.changedCount, 2)
         XCTAssertEqual(first?.unchangedCount, 1)
         XCTAssertEqual(playlist.tracks.map(\.id), [tracks[0].id, tracks[2].id, tracks[1].id])
-        let repeated = await viewModel.applyTrackDrop(payload, to: .playlist(playlist.id))
+        let repeated = await viewModel.applyTrackDrop(payload, to: .playlist(playlist.id.uuidString))
         XCTAssertEqual(repeated?.changedCount, 0)
         XCTAssertEqual(repeated?.unchangedCount, 3)
     }
@@ -211,7 +211,7 @@ final class LibraryTrackDragTests: XCTestCase {
         let track = try XCTUnwrap(tracks.first)
         viewModel.onManualPlaylistAddition = { _, _ in throw TestFailure.expected }
         let payload = LibraryTrackDragPayload(sessionID: viewModel.trackDragSessionID, trackIDs: [track.id])
-        let result = await viewModel.applyTrackDrop(payload, to: .playlist(playlist.id))
+        let result = await viewModel.applyTrackDrop(payload, to: .playlist(playlist.id.uuidString))
         XCTAssertNil(result)
         XCTAssertTrue(playlist.tracks.isEmpty)
     }
@@ -251,7 +251,7 @@ final class LibraryTrackDragTests: XCTestCase {
         group.performDrop = { _ in false }
         container.addSubview(group)
         let playlist = LibraryTrackDropAnchorView(frame: NSRect(x: 8, y: 100, width: 200, height: 38))
-        playlist.target = .playlist(UUID())
+        playlist.target = .playlist(UUID().uuidString)
         playlist.performDrop = { _ in true }
         container.addSubview(playlist)
         let session = window.libraryTrackDragSession
@@ -286,7 +286,7 @@ final class LibraryTrackDragTests: XCTestCase {
         let document = NSView(frame: NSRect(x: 0, y: 0, width: 200, height: 400))
         clip.documentView = document
         let playlist = LibraryTrackDropAnchorView(frame: NSRect(x: 0, y: 80, width: 200, height: 40))
-        playlist.target = .playlist(UUID())
+        playlist.target = .playlist(UUID().uuidString)
         playlist.performDrop = { _ in true }
         document.addSubview(playlist)
         let session = window.libraryTrackDragSession

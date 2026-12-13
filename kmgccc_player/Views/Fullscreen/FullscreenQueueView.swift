@@ -164,7 +164,7 @@ struct FullscreenQueueView: View {
                         .onTapGesture {
                             onTrackTap(track)
                         }
-                        .libraryTrackDrag(title: track.title) {
+                        .libraryTrackDrag(title: track.title, cards: { _ in [TrackRowModel(dragCard: track)] }) {
                             LibraryTrackDragPayload(sessionID: trackActions.dragSessionID, trackIDs: [track.id])
                         }
                     }

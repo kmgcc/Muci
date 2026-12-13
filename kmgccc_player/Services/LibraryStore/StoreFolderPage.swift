@@ -105,7 +105,7 @@ final class StoreFolderPage {
     /// Queues `id` right after the current song.
     func playNext(_ id: String) async throws {
         let tracks = try await playback.tracks([id])
-        playback.playNext(tracks)
+        _ = playback.playNext(tracks)
     }
 
     /// v1: keep the chosen source while it exists, else take the first.

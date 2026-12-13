@@ -164,7 +164,7 @@ struct SkinSceneControlHost<Content: View>: View {
                 }
             }
             .sheet(item: $editingTrack) { track in
-                if let editor = trackActions.editor { editor(track).environmentObject(theme) }
+                if let editor = trackActions.editor { editor(track.id).environmentObject(theme) }
             }
             .sheet(isPresented: $showingMusicInfo) {
                 let presentation = playback.stablePresentation
@@ -174,7 +174,7 @@ struct SkinSceneControlHost<Content: View>: View {
                 }
             }
             .trackDeletionConfirmation(item: $deletionRequest) { tracks in
-                Task { await trackActions.delete?(tracks) }
+                Task { await trackActions.delete?(tracks.map(\.id)) }
             }
             .sheet(isPresented: $editingExternalInfo) {
                 ExternalPlaybackInfoEditorView(
@@ -304,7 +304,7 @@ struct SkinSceneControlHost<Content: View>: View {
                 guard let track = playback.stablePresentation.localTrack else { return }
                 guard let setLikeState = trackActions.setLikeState else { return }
                 let liked = trackActions.likeState(track.id) == .liked
-                Task { await setLikeState(liked ? .none : .liked, track) }
+                Task { await setLikeState(liked ? .none : .liked, track.id) }
             },
             toggleQueue: { uiState.toggleWindowPlaybackQueue() }, toggleLyrics: onToggleLyrics,
             enterFullscreen: enterFullscreen, exit: onExit,
@@ -322,22 +322,22 @@ struct SkinSceneControlHost<Content: View>: View {
             play: { playback.resume() }, pause: { playback.pause() }, seekAndResume: { playback.seekAndResumeIfNeeded(to: $0) },
             setLikeState: { state in
                 guard let track = playback.stablePresentation.localTrack else { return }
-                Task { await trackActions.setLikeState?(state, track) }
+                Task { await trackActions.setLikeState?(state, track.id) }
             },
             toggleDislike: {
                 guard let track = playback.stablePresentation.localTrack else { return }
                 guard let setLikeState = trackActions.setLikeState else { return }
                 let disliked = trackActions.likeState(track.id) == .disliked
-                Task { await setLikeState(disliked ? .none : .disliked, track) }
+                Task { await setLikeState(disliked ? .none : .disliked, track.id) }
             },
             addToPlaylist: { id in
                 guard let track = playback.stablePresentation.localTrack else { return }
                 Task {
                     if let id {
                         guard let target = trackActions.playlists().first(where: { $0.id == id.uuidString }) else { return }
-                        await trackActions.addToPlaylist?([track], target)
+                        await trackActions.addToPlaylist?([track.id], target)
                     } else {
-                        await trackActions.addToNewPlaylist?([track])
+                        await trackActions.addToNewPlaylist?([track.id])
                     }
                 }
             },
@@ -346,8 +346,8 @@ struct SkinSceneControlHost<Content: View>: View {
                 deletionRequest = TrackDeletionConfirmationRequest(tracks: [track])
             },
             openMusicInfo: { if playback.stablePresentation.musicEnrichment != nil { showingMusicInfo = true } },
-            showArtist: { navigate { trackActions.showArtist?($0) } },
-            showAlbum: { navigate { trackActions.showAlbum?($0) } },
+            showArtist: { navigate { trackActions.showArtist?($0.id) } },
+            showAlbum: { navigate { trackActions.showAlbum?($0.id) } },
             selectOutput: { uid in
                 guard settings.audioOutputDeviceUID != uid else { return }
                 settings.audioOutputDeviceUID = uid

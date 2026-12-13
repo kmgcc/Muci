@@ -3,9 +3,9 @@
 //  kmgccc_player
 //
 //  The folders page of a v2 library: v1's source tree and detail pane
-//  over `StoreFolderPage`. Read and play only for now; rescans,
-//  exclusions and playlist bindings return with the source commands
-//  (4c), multiselect and drag with 4b.
+//  over `StoreFolderPage`. Songs play, drag to playlists, albums and
+//  artists, and pick in selection mode; rescans, exclusions and playlist
+//  bindings return with the source commands (4c).
 //
 
 import AppKit
@@ -22,7 +22,7 @@ struct StoreFolderView: View {
     var body: some View {
         Group {
             if let page {
-                StoreFolderContent(page: page)
+                StoreFolderContent(page: page, browse: browse)
             } else {
                 Color.clear
             }
@@ -42,8 +42,12 @@ struct StoreFolderView: View {
 
 private struct StoreFolderContent: View {
     let page: StoreFolderPage
+    let browse: LibraryBrowseModel
 
     @Environment(PlaybackCoordinator.self) private var playbackCoordinator: PlaybackCoordinator?
+    @Environment(\.libraryTrackActions) private var trackActions
+    /// The song list's selection mode, for the toolbar button.
+    @State private var selectable = StoreCollectionPage(selection: .folders)
     @EnvironmentObject private var themeStore: ThemeStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.motionTokens) private var motionTokens
@@ -78,6 +82,25 @@ private struct StoreFolderContent: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .onAppear {
+            selectable.itemCount = page.visibleTracks.count
+            browse.setActiveCollectionPage(selectable)
+        }
+        .onDisappear {
+            selectable.multiselect.clear()
+            browse.clearActiveCollectionPage(selectable)
+        }
+        .onChange(of: page.visibleTracks.count) { _, count in
+            selectable.itemCount = count
+            if count == 0 { selectable.multiselect.clear() }
+        }
+        .onChange(of: page.selection) { selectable.multiselect.clear() }
+        .onChange(of: page.sourceID) { selectable.multiselect.clear() }
+        .background(MultiselectExitKeyMonitor(
+            isEnabled: selectable.multiselect.isActive && !selectable.multiselect.isDragActive,
+            onEscape: { selectable.multiselect.clear() },
+            onReturn: { selectable.multiselect.clear() }
+        ))
     }
 
     // MARK: Source tree
@@ -566,13 +589,27 @@ private struct StoreFolderContent: View {
         .padding(.vertical, 2)
         .frame(minHeight: 44)
         .background(
-            themeStore.appForegroundPalette.primaryColor.opacity(0.035),
+            isSelected(track)
+                ? themeStore.selectionFill
+                : themeStore.appForegroundPalette.primaryColor.opacity(0.035),
             in: RoundedRectangle(cornerRadius: 11, style: .continuous)
         )
         .contentShape(Rectangle())
-        .onTapGesture {
-            guard track.available else { return }
-            play(from: track.id)
+        .onTapGesture { tap(track) }
+        .libraryTrackDrag(
+            isEnabled: trackActions.canDragTracks,
+            title: track.title,
+            onSessionChanged: { selectable.multiselect.isDragActive = $0 },
+            onSinkDropCompleted: { selectable.multiselect.clear() }
+        ) {
+            LibraryTrackDragPayload(
+                sessionID: trackActions.dragSessionID,
+                sourceSelectionIdentity: page.queueIdentity,
+                trackIDs: UUID(uuidString: track.id).map {
+                    LibraryTrackDragPayload.draggedIDs(startingAt: $0, selectedIDs: selectable.multiselect.selectedIDs,
+                                                       orderedIDs: orderedTrackIDs)
+                } ?? []
+            )
         }
         .contextMenuWithVisibleIcons { trackMenu(track, source: source) }
     }
@@ -601,6 +638,28 @@ private struct StoreFolderContent: View {
     }
 
     // MARK: Actions
+
+    private var orderedTrackIDs: [UUID] {
+        page.visibleTracks.compactMap { UUID(uuidString: $0.id) }
+    }
+
+    private func isSelected(_ track: FolderTrackRow) -> Bool {
+        guard selectable.multiselect.isActive, let id = UUID(uuidString: track.id) else { return false }
+        return selectable.multiselect.selectedIDs.contains(id)
+    }
+
+    /// v1: a click plays from the song, or picks it in selection mode.
+    private func tap(_ track: FolderTrackRow) {
+        let multiselect = selectable.multiselect
+        if LibraryRowInput.selectionModifiersHeld {
+            multiselect.updateModifiers(held: true, isAllowed: !page.visibleTracks.isEmpty)
+        }
+        if multiselect.isActive, let id = UUID(uuidString: track.id) {
+            multiselect.tap(id, extendingRange: LibraryRowInput.isShiftPressed, orderedIDs: orderedTrackIDs)
+        } else if track.available {
+            play(from: track.id)
+        }
+    }
 
     private func play(from id: String) {
         Task {

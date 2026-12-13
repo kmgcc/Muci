@@ -29,6 +29,9 @@ final class StoreTrackListPage {
     let trackNumbers: LiveQueryModel<[String: Int]>?
     /// The order shown; `nil` until the page's sort choice is read.
     private(set) var order: TrackOrder?
+    let multiselect = TrackListMultiselect()
+
+    @ObservationIgnored private var uuidIDs: (seq: Int64, count: Int, ids: [UUID]) = (-1, 0, [])
 
     @ObservationIgnored private weak var session: StoreLibrarySession?
     @ObservationIgnored private let playback: Playback
@@ -37,7 +40,7 @@ final class StoreTrackListPage {
     struct Playback {
         var tracks: @MainActor ([String]) async throws -> [Track]
         var play: @MainActor (_ tracks: [Track], _ start: Start, _ source: LibraryQueueSource) -> Void
-        var playNext: @MainActor (_ tracks: [Track]) -> Void = { _ in }
+        var playNext: @MainActor (_ tracks: [Track]) -> Int = { _ in 0 }
     }
 
     /// Where a queue starts and how it continues.
@@ -72,6 +75,29 @@ final class StoreTrackListPage {
     var showsArtwork: Bool { trackNumbers == nil }
 
     var ids: [String]? { list.ids.value }
+
+    /// The list as UUIDs, for selection and reordering; parsed once per list.
+    var orderedUUIDs: [UUID] {
+        guard let ids else { return [] }
+        let seq = list.ids.seq
+        if uuidIDs.seq != seq || uuidIDs.count != ids.count {
+            uuidIDs = (seq, ids.count, ids.compactMap(UUID.init(uuidString:)))
+        }
+        return uuidIDs.ids
+    }
+
+    /// Playlists, albums and artists keep a custom order; All Songs does not (v1).
+    var canReorder: Bool {
+        switch selection {
+        case .playlist, .album, .artist: true
+        default: false
+        }
+    }
+
+    /// The playlist this page shows.
+    var playlistID: String? {
+        if case .playlist(let id) = selection { id } else { nil }
+    }
     var failure: String? { list.ids.failure ?? summary.failure }
 
     /// Shows the list in `order`; a changed order restarts the ID list only.
@@ -96,6 +122,7 @@ final class StoreTrackListPage {
     }
 
     func stop() {
+        multiselect.clear()
         list.stop()
         summary.stop()
         trackNumbers?.stop()
@@ -140,6 +167,21 @@ final class StoreTrackListPage {
               let target = UUID(uuidString: id),
               let index = tracks.firstIndex(where: { $0.id == target }) else { return }
         playback.play(tracks, playsInOrder ? .inOrder(index) : .track(index), queueSource)
+    }
+
+    /// Queues these songs after the current one; returns how many joined.
+    func playNext(_ ids: [UUID]) async throws -> Int {
+        let tracks = try await playback.tracks(ids.map(\.uuidString))
+        return playback.playNext(tracks)
+    }
+
+    /// The toolbar's play item in selection mode (v1): an album's selected
+    /// songs in order, other pages' shuffled.
+    func playSelection() async throws {
+        let ids = multiselect.selected(in: orderedUUIDs).map(\.uuidString)
+        let tracks = try await playback.tracks(ids)
+        guard !tracks.isEmpty else { return }
+        playback.play(tracks, playsInOrder ? .inOrder(0) : .shuffled, queueSource)
     }
 
     /// The header's play button: an album from its first song in order,
@@ -219,7 +261,7 @@ extension StoreTrackListPage.Playback {
                 }
             },
             playNext: { [weak session] tracks in
-                _ = session?.playback?.playbackCoordinator.insertTracksAfterCurrent(tracks)
+                session?.playback?.playbackCoordinator.insertTracksAfterCurrent(tracks) ?? 0
             })
     }
 }

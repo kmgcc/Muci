@@ -8,18 +8,30 @@
 
 import SwiftUI
 
+/// The measurements the section shows and the "measure again" action; the
+/// section is hidden where the library has none.
+struct TrackLoudnessAccess {
+    let service: LibraryLoudnessService
+    let remeasure: @MainActor ([UUID]) -> Void
+}
+
+extension EnvironmentValues {
+    @Entry var trackLoudness: TrackLoudnessAccess?
+}
+
 struct TrackLoudnessMetadataSection: View {
     let trackIDs: [UUID]
 
-    @Environment(LibraryViewModel.self) private var libraryVM
+    @Environment(\.trackLoudness) private var loudness
     @EnvironmentObject private var themeStore: ThemeStore
     @State private var records: [UUID: LoudnessTrackRecord] = [:]
 
     var body: some View {
-        if let service = libraryVM.loudnessService, !trackIDs.isEmpty {
+        if let loudness, !trackIDs.isEmpty {
+            let service = loudness.service
             SettingsSection("响度", headerTrailing: {
                 Button {
-                    libraryVM.onRemeasureLoudness?(trackIDs)
+                    loudness.remeasure(trackIDs)
                 } label: {
                     Label("重新测量", systemImage: "waveform")
                 }

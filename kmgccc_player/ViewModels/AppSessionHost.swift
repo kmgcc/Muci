@@ -2848,9 +2848,13 @@ final class AppSessionHost: ObservableObject {
         let libraryVM = self.libraryVM
         let preferenceStatsService = activeLibraryBinding.activeSession?.preferenceStatsService
         let audioDSPController = self.audioDSPController
+        let storeStatsWriter = storeSession?.playback?.statsWriter
         Task { @MainActor [weak self, weak libraryVM] in
             async let helperTermination: Void = QQMusicHelperProcess.shared.terminate()
             async let dspPersistence: Void = audioDSPController.flushPendingPersistence()
+            // The playing song's statistics were settled above; a v2 library
+            // writes them through its store.
+            await storeStatsWriter?.drain()
             if let libraryVM, let preferenceStatsService {
                 let tracksByID = Dictionary(
                     uniqueKeysWithValues: libraryVM.allTracks.map { ($0.id, $0) }

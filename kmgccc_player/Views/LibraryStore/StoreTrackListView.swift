@@ -22,6 +22,8 @@ struct StoreTrackListView: View {
     @State private var scrollFadeTopChromeInset: CGFloat = 0
     @State private var scrollPosition = ScrollPosition()
     @State private var rowsTop: CGFloat = 0
+    @State private var editRequest: TrackEditRequest?
+    @Environment(\.libraryTrackActions) private var trackActions
 
     private struct PageKey: Hashable {
         let generation: UInt64
@@ -50,6 +52,13 @@ struct StoreTrackListView: View {
             }
             .onChange(of: browse.trackOrder) { _, order in
                 page?.show(order: order)
+            }
+            .sheet(item: $editRequest, onDismiss: { page?.multiselect.clear() }) { request in
+                if request.ids.count == 1, let editor = trackActions.editor {
+                    editor(request.ids[0])
+                } else if let editor = trackActions.batchEditor {
+                    editor(request.ids)
+                }
             }
             .onDisappear {
                 if let page { browse.clearActiveTrackPage(page) }
@@ -93,11 +102,12 @@ struct StoreTrackListView: View {
                             header: value,
                             canPlay: (page.summary.value?.count ?? 0) > 0,
                             onPlay: { playAll(page) },
-                            onOpenArtist: { browse.push(.artist($0)) }
+                            onOpenArtist: { browse.push(.artist($0)) },
+                            selection: selection
                         )
                         Spacer().frame(height: 12)
                     }
-                    StoreTrackRows(page: page, ids: ids)
+                    StoreTrackRows(page: page, ids: ids, onEdit: { editRequest = TrackEditRequest(ids: $0) })
                         .padding(.horizontal, Constants.Layout.listHorizontalPadding)
                         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.contentSpace)).minY } action: {
                             rowsTop = $0
@@ -152,6 +162,12 @@ struct StoreTrackListView: View {
     private var fadeHeight: CGFloat { 32 }
 }
 
+/// The editor sheet's tracks: one from a row's menu, several from a selection.
+struct TrackEditRequest: Identifiable {
+    let id = UUID()
+    let ids: [UUID]
+}
+
 /// What makes the table reload: another list or a new ID list.
 private struct StoreTrackRowsData: Equatable {
     let selection: BrowseSelection
@@ -166,6 +182,7 @@ private struct StoreTrackRowsPresentation: Equatable {
     /// Album pages: the catalog numbers arrived or changed.
     let trackNumbersSeq: Int64
     let currentTrackID: UUID?
+    let trackDragActive: Bool
     let colorScheme: ColorScheme
     let accentColor: Color
     let primaryColor: Color
@@ -174,12 +191,24 @@ private struct StoreTrackRowsPresentation: Equatable {
     let artworkTintMode: AppSettings.ArtworkTintMode
 }
 
+/// A row of the selection list, named by its track.
+private struct StoreTrackRowItem: Identifiable {
+    let id: UUID
+}
+
+/// The rows: the shared AppKit table, or in selection mode the shared
+/// multiselect list, which also reorders lists that keep a custom order
+/// (v1 `PlaylistTrackRowsSection`).
 private struct StoreTrackRows: View {
     let page: StoreTrackListPage
     let ids: [String]
+    let onEdit: ([UUID]) -> Void
 
     @Environment(\.storeLibrarySession) private var session
+    @Environment(\.libraryTrackActions) private var trackActions
+    @Environment(UIStateViewModel.self) private var uiState
     @Environment(PlayerViewModel.self) private var playerVM
+    @Environment(PlaybackCoordinator.self) private var playbackCoordinator
     @Environment(AppSettings.self) private var settings
     @EnvironmentObject private var themeStore: ThemeStore
     @Environment(\.motionTokens) private var motionTokens
@@ -194,6 +223,7 @@ private struct StoreTrackRows: View {
             rowsRevision: page.list.rowsRevision,
             trackNumbersSeq: page.trackNumbers?.seq ?? -1,
             currentTrackID: playerVM.currentTrack?.id,
+            trackDragActive: page.multiselect.isDragActive,
             colorScheme: themeStore.colorScheme,
             accentColor: themeStore.accentColor,
             primaryColor: palette.primaryColor,
@@ -201,16 +231,29 @@ private struct StoreTrackRows: View {
             tertiaryColor: palette.tertiaryColor,
             artworkTintMode: settings.artworkTintMode
         )
+        Group {
+            if page.multiselect.isActive {
+                selectionRows(presentation: presentation)
+                    .transition(.identity)
+            } else {
+                tableRows(presentation: presentation)
+                    .transition(.identity)
+            }
+        }
+        .animation(nil, value: page.multiselect.isActive)
+    }
+
+    private func tableRows(presentation: StoreTrackRowsPresentation) -> some View {
         TrackRowsTable(
             rowCount: ids.count,
             dataRevision: StoreTrackRowsData(selection: page.selection, order: page.order,
                                              seq: page.list.ids.seq, count: ids.count),
             presentation: presentation,
-            holdsUpdates: false,
+            holdsUpdates: presentation.trackDragActive,
             rowID: { AnyHashable(ids[$0]) },
             rowHeight: { _ in rowHeight },
             rowContent: { index in
-                row(ids[index], at: index, presentation: presentation)
+                row(ids[index], at: index, isSelected: false, continuity: .isolated, presentation: presentation)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .frame(height: rowHeight, alignment: .leading)
             },
@@ -220,16 +263,102 @@ private struct StoreTrackRows: View {
         .frame(height: CGFloat(ids.count) * rowHeight + bottomSpacerHeight, alignment: .top)
     }
 
+    private func selectionRows(presentation: StoreTrackRowsPresentation) -> some View {
+        let ordered = page.orderedUUIDs
+        let indices = Dictionary(ordered.enumerated().map { ($0.element, $0.offset) }) { first, _ in first }
+        return ReorderableMultiselectRowsSection(
+            rows: ordered.map(StoreTrackRowItem.init),
+            isMultiselectMode: true,
+            selectedIDs: page.multiselect.selectedIDs,
+            canReorder: page.canReorder,
+            trackDragPayload: { dragged in
+                LibraryTrackDragPayload(sessionID: trackActions.dragSessionID,
+                                        sourceSelectionIdentity: page.selection.queueIdentity, trackIDs: dragged)
+            },
+            isSearchFiltering: false,
+            coordinateSpaceName: "storeTrackReorderSpace",
+            rowCornerRadius: Constants.Layout.TrackRow.cornerRadius,
+            bottomSpacerHeight: bottomSpacerHeight,
+            badgeText: { "\($0)" },
+            rowHeight: { _ in rowHeight },
+            onClearSelection: { page.multiselect.clear() },
+            onBeginReorder: { page.multiselect.isDragActive = true },
+            onEndReorder: { page.multiselect.isDragActive = false },
+            onCommitOrder: { orderedIDs in
+                let selection = page.selection
+                let writes = session.map { StoreLibraryWrites(session: $0, uiState: uiState) }
+                Task { await writes?.saveCustomOrder(orderedIDs.map(\.uuidString), for: selection) }
+            },
+            rowContent: { item, isSelected, continuity in
+                let index = indices[item.id] ?? 0
+                row(item.id.uuidString, at: index, isSelected: isSelected, continuity: continuity, presentation: presentation)
+                    .onAppear { page.prepareRows(around: index) }
+            },
+            floatingContent: { item in
+                floatingCard(item.id.uuidString, at: indices[item.id] ?? 0, presentation: presentation)
+            }
+        )
+    }
+
     @ViewBuilder
-    private func row(_ id: String, at index: Int, presentation: StoreTrackRowsPresentation) -> some View {
+    private func row(_ id: String, at index: Int, isSelected: Bool, continuity: TrackRowSelectionContinuity,
+                     presentation: StoreTrackRowsPresentation) -> some View {
         Group {
             if let model = page.row(id) {
                 TrackRowView(
                     model: model,
                     isPlaying: presentation.currentTrackID == model.id,
+                    isSelected: isSelected,
+                    selectionContinuity: continuity,
+                    showsSelectionBackground: false,
                     leadingIndexText: page.leadingIndexText(for: id, at: index),
                     showsArtwork: page.showsArtwork,
-                    onTap: { _ in play(from: id) },
+                    onTap: { extending in tap(model.id, extending: extending) },
+                    rowPrimaryColor: presentation.primaryColor,
+                    rowSecondaryColor: presentation.secondaryColor,
+                    rowTertiaryColor: presentation.tertiaryColor,
+                    artworkTintMode: presentation.artworkTintMode,
+                    rowColorScheme: presentation.colorScheme
+                ) {
+                    menu(for: model)
+                }
+                .equatable()
+                .libraryTrackDrag(
+                    isEnabled: !page.multiselect.isActive,
+                    title: model.title,
+                    onSessionChanged: { page.multiselect.isDragActive = $0 },
+                    onSinkDropCompleted: { page.multiselect.clear() },
+                    previewContent: AnyView(floatingCard(id, at: index, presentation: presentation)),
+                    previewHeight: rowHeight,
+                    cards: { dragged in dragged.compactMap { page.row($0.uuidString) } }
+                ) {
+                    LibraryTrackDragPayload(
+                        sessionID: trackActions.dragSessionID,
+                        sourceSelectionIdentity: page.selection.queueIdentity,
+                        trackIDs: LibraryTrackDragPayload.draggedIDs(
+                            startingAt: model.id, selectedIDs: page.multiselect.selectedIDs, orderedIDs: page.orderedUUIDs)
+                    )
+                }
+            } else {
+                Color.clear
+            }
+        }
+        // Each cell is its own hosting root.
+        .modifier(StoreHostedRowEnvironment(session: session, actions: trackActions, uiState: uiState,
+                                            presentation: presentation, motionTokens: motionTokens, motionPolicy: motionPolicy))
+    }
+
+    private func floatingCard(_ id: String, at index: Int, presentation: StoreTrackRowsPresentation) -> some View {
+        Group {
+            if let model = page.row(id) {
+                TrackRowView(
+                    model: model,
+                    isPlaying: presentation.currentTrackID == model.id,
+                    isSelected: true,
+                    enableSecondaryInteractions: false,
+                    leadingIndexText: page.leadingIndexText(for: id, at: index),
+                    showsArtwork: page.showsArtwork,
+                    onTap: { _ in },
                     rowPrimaryColor: presentation.primaryColor,
                     rowSecondaryColor: presentation.secondaryColor,
                     rowTertiaryColor: presentation.tertiaryColor,
@@ -243,9 +372,122 @@ private struct StoreTrackRows: View {
                 Color.clear
             }
         }
-        // Each cell is its own hosting root.
-        .modifier(StoreHostedRowEnvironment(session: session, presentation: presentation,
-                                            motionTokens: motionTokens, motionPolicy: motionPolicy))
+        .modifier(StoreHostedRowEnvironment(session: session, actions: trackActions, uiState: uiState,
+                                            presentation: presentation, motionTokens: motionTokens, motionPolicy: motionPolicy))
+    }
+
+    // MARK: Menus (v1 `PlaylistDetailView.trackMenu`)
+
+    private var removeFromCurrentPlaylist: ((UUID) -> Void)? {
+        guard let playlistID = page.playlistID, let remove = trackActions.removeFromPlaylist else { return nil }
+        return { id in
+            Task<Void, Never> { await remove([id], playlistID) }
+        }
+    }
+
+    @ViewBuilder
+    private func menu(for model: TrackRowModel) -> some View {
+        if page.multiselect.isActive, page.multiselect.selectedIDs.contains(model.id) {
+            selectionMenu
+        } else {
+            TrackActionMenuContent(
+                subject: TrackMenuSubject(id: model.id, isPlayable: !model.isMissing),
+                canSelectMultiple: true,
+                selectedPlaylistID: page.playlistID,
+                onSelectMultiple: { page.multiselect.begin(at: model.id) },
+                onPlay: { play(from: model.id.uuidString) },
+                onPlayNext: playbackCoordinator.canInsertTracksAfterCurrent ? { playNext([model.id]); return 0 } : nil,
+                onEditTrack: { onEdit([$0]) },
+                onDeleteFromLibraryRequest: { _ in },
+                onRemoveFromCurrentPlaylist: removeFromCurrentPlaylist,
+                showsDeleteFromLibrary: false
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var selectionMenu: some View {
+        let selected = page.multiselect.selected(in: page.orderedUUIDs)
+        Text("已选择 \(selected.count) 首歌曲")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 4)
+
+        Divider()
+
+        if playbackCoordinator.canInsertTracksAfterCurrent {
+            Button {
+                playNext(selected)
+                page.multiselect.clear()
+            } label: {
+                Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+            }
+
+            Divider()
+        }
+
+        if trackActions.batchEditor != nil {
+            Button {
+                onEdit(selected)
+            } label: {
+                Label("批量编辑歌曲信息…", systemImage: "square.stack.3d.forward.dottedline")
+            }
+
+            Divider()
+        }
+
+        if let addToPlaylist = trackActions.addToPlaylist {
+            Menu {
+                ForEach(trackActions.playlists()) { playlist in
+                    if playlist.id != page.playlistID {
+                        Button {
+                            finish { await addToPlaylist(selected, playlist) }
+                        } label: {
+                            Label(playlist.name, systemImage: "music.note.list")
+                        }
+                    }
+                }
+                if let addToNewPlaylist = trackActions.addToNewPlaylist {
+                    Divider()
+                    Button {
+                        finish { await addToNewPlaylist(selected) }
+                    } label: {
+                        Label("新建播放列表", systemImage: "plus")
+                    }
+                }
+            } label: {
+                Label("添加到播放列表...", systemImage: "plus.circle")
+            }
+        }
+
+        if let playlistID = page.playlistID, let remove = trackActions.removeFromPlaylist {
+            Button {
+                finish { await remove(selected, playlistID) }
+            } label: {
+                Label("从当前播放列表移除", systemImage: "minus.circle")
+            }
+        }
+    }
+
+    // MARK: Actions
+
+    private func tap(_ id: UUID, extending: Bool) {
+        if LibraryRowInput.selectionModifiersHeld {
+            page.multiselect.updateModifiers(held: true, isAllowed: !ids.isEmpty)
+        }
+        if page.multiselect.isActive {
+            page.multiselect.tap(id, extendingRange: extending, orderedIDs: page.orderedUUIDs)
+        } else {
+            play(from: id.uuidString)
+        }
+    }
+
+    /// Runs a selection action, then leaves selection mode (v1).
+    private func finish(_ action: @escaping () async -> Void) {
+        Task {
+            await action()
+            page.multiselect.clear()
+        }
     }
 
     private func play(from id: String) {
@@ -257,10 +499,22 @@ private struct StoreTrackRows: View {
             }
         }
     }
+
+    private func playNext(_ ids: [UUID]) {
+        Task {
+            do {
+                if try await page.playNext(ids) > 0 { uiState.showSidebarNotice("已加入下一首") }
+            } catch {
+                Log.error("[StoreTrackList] play next failed: \(error)", category: .audio)
+            }
+        }
+    }
 }
 
 private struct StoreHostedRowEnvironment: ViewModifier {
     let session: StoreLibrarySession?
+    let actions: LibraryTrackActions
+    let uiState: UIStateViewModel
     let presentation: StoreTrackRowsPresentation
     let motionTokens: MotionTokens
     let motionPolicy: MotionPolicy
@@ -273,6 +527,8 @@ private struct StoreHostedRowEnvironment: ViewModifier {
                 content
             }
         }
+        .environment(\.libraryTrackActions, actions)
+        .environment(uiState)
         .environment(\.libraryPresentedAccentColor, presentation.accentColor)
         .tint(presentation.accentColor)
         .accentColor(presentation.accentColor)

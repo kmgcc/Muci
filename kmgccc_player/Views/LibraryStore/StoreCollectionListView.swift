@@ -5,8 +5,9 @@
 //  The All Playlists, All Albums and All Artists pages of a v2 library
 //  (design §8.1 F, G): the shared collection lists in the sort the toolbar
 //  chose, v1's rows, covers from the thumbnail store. A row opens its
-//  page; a playlist's menu also shuffles it. Reorder, multiselect, editing
-//  and deleting return with the v2 edit commands.
+//  page; a drag reorders the list into its custom order, selection mode
+//  moves several rows at once. Playlists shuffle and delete from their
+//  menu; albums and artists open their information editor.
 //
 
 import MuciLibraryStore
@@ -20,14 +21,51 @@ struct StoreCollectionListView: View {
     let collections: LibraryCollectionsModel
     let kind: Kind
 
+    @Environment(UIStateViewModel.self) private var uiState
     @EnvironmentObject private var themeStore: ThemeStore
     @State private var toolbarTopInset: CGFloat = 0
+    @State private var page: StoreCollectionPage?
+    @State private var playlistDeletion: PlaylistRow?
+    @State private var infoEditor: InfoEditor?
+
+    private enum InfoEditor: Identifiable {
+        case artist(String), album(String)
+        var id: String {
+            switch self {
+            case .artist(let id): "artist-" + id
+            case .album(let id): "album-" + id
+            }
+        }
+    }
+
+    /// A row keyed by its UUID for the reorderable list, with the stored ID.
+    private struct Item<Row>: Identifiable {
+        let id: UUID
+        let key: String
+        let row: Row
+    }
 
     private var list: LibraryCollectionsModel.List {
         switch kind {
         case .playlists: .playlists
         case .albums: .albums
         case .artists: .artists
+        }
+    }
+
+    private var selection: BrowseSelection {
+        switch kind {
+        case .playlists: .allPlaylists
+        case .albums: .allAlbums
+        case .artists: .allArtists
+        }
+    }
+
+    private var itemCount: Int {
+        switch kind {
+        case .playlists: collections.playlists.value?.count ?? 0
+        case .albums: collections.albums.value?.count ?? 0
+        case .artists: collections.artists.value?.count ?? 0
         }
     }
 
@@ -38,11 +76,56 @@ struct StoreCollectionListView: View {
                 PlaylistTopChromeInsetReader(topInset: $toolbarTopInset)
                     .allowsHitTesting(false)
             )
-            .onAppear { collections.show(list, for: .page, orders: browse.collectionOrders) }
+            .onAppear {
+                collections.show(list, for: .page, orders: browse.collectionOrders)
+                let page = StoreCollectionPage(selection: selection)
+                page.itemCount = itemCount
+                self.page = page
+                browse.setActiveCollectionPage(page)
+            }
             .onChange(of: browse.collectionOrders) { _, orders in
                 collections.show(list, for: .page, orders: orders)
             }
-            .onDisappear { collections.hide(list, for: .page) }
+            .onChange(of: itemCount) { _, count in
+                page?.itemCount = count
+                if count == 0 { page?.multiselect.clear() }
+            }
+            .onDisappear {
+                collections.hide(list, for: .page)
+                if let page {
+                    page.multiselect.clear()
+                    browse.clearActiveCollectionPage(page)
+                }
+            }
+            .sheet(item: $infoEditor) { editor in
+                switch editor {
+                case .artist(let id):
+                    ArtistInfoEditSheet(editor: StoreEntityEditor(session: session), artistID: id)
+                        .presentationSizing(.page)
+                case .album(let id):
+                    AlbumInfoEditSheet(editor: StoreEntityEditor(session: session), albumID: id)
+                        .presentationSizing(.page)
+                }
+            }
+            .alert(
+                NSLocalizedString("edit.playlist.delete_confirm_title", comment: ""),
+                isPresented: Binding(
+                    get: { playlistDeletion != nil },
+                    set: { if !$0 { playlistDeletion = nil } }
+                ),
+                presenting: playlistDeletion
+            ) { playlist in
+                Button(NSLocalizedString("edit.playlist.delete_confirm", comment: ""), role: .destructive) {
+                    playlistDeletion = nil
+                    let writes = StoreLibraryWrites(session: session, uiState: uiState)
+                    Task { await writes.deletePlaylist(playlist.id) }
+                }
+                Button(NSLocalizedString("edit.track.cancel", comment: ""), role: .cancel) {
+                    playlistDeletion = nil
+                }
+            } message: { _ in
+                Text(NSLocalizedString("edit.playlist.delete_desc", comment: ""))
+            }
     }
 
     @ViewBuilder
@@ -52,38 +135,64 @@ struct StoreCollectionListView: View {
             if let failure = collections.playlists.failure {
                 LibraryLoadFailedView(message: failure) { collections.playlists.refresh() }
             } else {
-                scrollList(collections.playlists.value ?? [], row: playlistRow)
+                scrollList(collections.playlists.value ?? [], key: \.id, row: playlistRow)
             }
         case .albums:
             if let failure = collections.albums.failure {
                 LibraryLoadFailedView(message: failure) { collections.albums.refresh() }
             } else {
-                scrollList(collections.albums.value ?? [], row: albumRow)
+                scrollList(collections.albums.value ?? [], key: \.id, row: albumRow)
             }
         case .artists:
             if let failure = collections.artists.failure {
                 LibraryLoadFailedView(message: failure) { collections.artists.refresh() }
             } else {
-                scrollList(collections.artists.value ?? [], row: artistRow)
+                scrollList(collections.artists.value ?? [], key: \.id, row: artistRow)
             }
         }
     }
 
-    private func scrollList<Row: Identifiable, RowView: View>(
+    /// v1's collection lists: a drag reorders and saves the list's custom
+    /// order; in selection mode the selected rows move together.
+    private func scrollList<Row, RowView: View>(
         _ rows: [Row],
-        @ViewBuilder row: @escaping (Row) -> RowView
+        key: KeyPath<Row, String>,
+        @ViewBuilder row: @escaping (Row, _ isFloating: Bool) -> RowView
     ) -> some View {
-        GeometryReader { proxy in
+        let items = rows.compactMap { row in
+            UUID(uuidString: row[keyPath: key]).map { Item(id: $0, key: row[keyPath: key], row: row) }
+        }
+        let keys = Dictionary(items.map { ($0.id, $0.key) }) { first, _ in first }
+        let multiselect = page?.multiselect
+        let selection = selection
+        return GeometryReader { proxy in
             ScrollView(.vertical) {
-                LazyVStack(spacing: 0) {
-                    ForEach(rows) { item in
-                        row(item)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .frame(height: Self.rowHeight, alignment: .leading)
-                            .contentShape(Rectangle())
+                ReorderableMultiselectRowsSection(
+                    rows: items,
+                    isMultiselectMode: multiselect?.isActive == true,
+                    selectedIDs: multiselect?.selectedIDs ?? [],
+                    canReorder: true,
+                    isSearchFiltering: false,
+                    coordinateSpaceName: "storeCollectionReorderSpace",
+                    rowCornerRadius: 12,
+                    bottomSpacerHeight: Self.bottomSpacerHeight,
+                    badgeText: { "\($0)" },
+                    rowHeight: { _ in Self.rowHeight },
+                    onClearSelection: { multiselect?.clear() },
+                    onBeginReorder: { multiselect?.isDragActive = true },
+                    onEndReorder: { multiselect?.isDragActive = false },
+                    onCommitOrder: { orderedIDs in
+                        let ids = orderedIDs.compactMap { keys[$0] }
+                        let writes = StoreLibraryWrites(session: session, uiState: uiState)
+                        Task { await writes.saveCollectionOrder(ids, for: selection) }
+                    },
+                    rowContent: { item, _, _ in
+                        row(item.row, false)
+                    },
+                    floatingContent: { item in
+                        row(item.row, true)
                     }
-                    Color.clear.frame(height: Self.bottomSpacerHeight)
-                }
+                )
                 .padding(.horizontal, Constants.Layout.listHorizontalPadding)
                 .padding(.top, 16 + toolbarTopInset)
             }
@@ -102,16 +211,42 @@ struct StoreCollectionListView: View {
     private static let rowHeight: CGFloat = 76
     private static let bottomSpacerHeight: CGFloat = 120
 
-    private func playlistRow(_ playlist: PlaylistRow) -> some View {
+    /// A click opens the row's page, or picks it in selection mode (v1
+    /// `handleRowTap`).
+    private func tap(_ key: String, open: () -> Void) {
+        guard let page, let id = UUID(uuidString: key) else { return open() }
+        if LibraryRowInput.selectionModifiersHeld {
+            page.multiselect.updateModifiers(held: true, isAllowed: page.itemCount > 0)
+        }
+        if page.multiselect.isActive {
+            page.multiselect.tap(id, extendingRange: LibraryRowInput.isShiftPressed, orderedIDs: orderedIDs)
+        } else {
+            open()
+        }
+    }
+
+    private var orderedIDs: [UUID] {
+        let keys: [String] = switch kind {
+        case .playlists: (collections.playlists.value ?? []).map(\.id)
+        case .albums: (collections.albums.value ?? []).map(\.id)
+        case .artists: (collections.artists.value ?? []).map(\.id)
+        }
+        return keys.compactMap(UUID.init(uuidString:))
+    }
+
+    private func playlistRow(_ playlist: PlaylistRow, isFloating: Bool) -> some View {
         let palette = themeStore.appForegroundPalette
         return StorePlaylistListRow(
             playlist: playlist,
             titleColor: palette.primaryColor,
             subtitleColor: palette.secondaryColor,
             metaColor: palette.tertiaryColor,
-            onOpen: { browse.push(.playlist(playlist.id)) },
-            onPlay: { shuffle(playlist) }
+            enableSecondaryInteractions: !isFloating,
+            onOpen: { tap(playlist.id) { browse.push(.playlist(playlist.id)) } },
+            onPlay: { shuffle(playlist) },
+            onDelete: { playlistDeletion = playlist }
         )
+        .libraryTrackDropTarget(.playlist(playlist.id), cornerRadius: 12, sinkAnchor: .center)
     }
 
     /// v1 names this queue after the All Playlists page.
@@ -127,25 +262,33 @@ struct StoreCollectionListView: View {
         }
     }
 
-    private func albumRow(_ album: AlbumRow) -> some View {
+    /// Deleting an album or artist deletes its songs, which returns with
+    /// the file operations (4c).
+    private func albumRow(_ album: AlbumRow, isFloating: Bool) -> some View {
         let palette = themeStore.appForegroundPalette
         return StoreAlbumListRow(
             album: album,
             titleColor: palette.primaryColor,
             subtitleColor: palette.secondaryColor,
             metaColor: palette.tertiaryColor,
-            onOpen: { browse.push(.album(album.id)) }
+            enableSecondaryInteractions: !isFloating,
+            onOpen: { tap(album.id) { browse.push(.album(album.id)) } },
+            onEdit: { infoEditor = .album(album.id) }
         )
+        .libraryTrackDropTarget(.album(album.id), cornerRadius: 12)
     }
 
-    private func artistRow(_ artist: ArtistRow) -> some View {
+    private func artistRow(_ artist: ArtistRow, isFloating: Bool) -> some View {
         let palette = themeStore.appForegroundPalette
         return StoreArtistListRow(
             artist: artist,
             titleColor: palette.primaryColor,
             subtitleColor: palette.secondaryColor,
-            onOpen: { browse.push(.artist(artist.id)) }
+            enableSecondaryInteractions: !isFloating,
+            onOpen: { tap(artist.id) { browse.push(.artist(artist.id)) } },
+            onEdit: { infoEditor = .artist(artist.id) }
         )
+        .libraryTrackDropTarget(.artist(artist.id), cornerRadius: 12)
     }
 }
 
@@ -156,8 +299,10 @@ private struct StorePlaylistListRow: View {
     let titleColor: Color
     let subtitleColor: Color
     let metaColor: Color
+    let enableSecondaryInteractions: Bool
     let onOpen: () -> Void
     let onPlay: () -> Void
+    let onDelete: () -> Void
 
     @Environment(LibraryThumbnails.self) private var thumbnails: LibraryThumbnails?
 
@@ -175,8 +320,10 @@ private struct StorePlaylistListRow: View {
             titleColor: titleColor,
             subtitleColor: subtitleColor,
             metaColor: metaColor,
+            enableSecondaryInteractions: enableSecondaryInteractions,
             onOpen: onOpen,
-            onPlay: onPlay
+            onPlay: onPlay,
+            onDelete: onDelete
         )
     }
 }
@@ -187,7 +334,9 @@ private struct StoreAlbumListRow: View {
     let titleColor: Color
     let subtitleColor: Color
     let metaColor: Color
+    let enableSecondaryInteractions: Bool
     let onOpen: () -> Void
+    let onEdit: () -> Void
 
     @Environment(LibraryThumbnails.self) private var thumbnails: LibraryThumbnails?
 
@@ -205,7 +354,9 @@ private struct StoreAlbumListRow: View {
             titleColor: titleColor,
             subtitleColor: subtitleColor,
             metaColor: metaColor,
-            onOpen: onOpen
+            enableSecondaryInteractions: enableSecondaryInteractions,
+            onOpen: onOpen,
+            onEdit: onEdit
         )
     }
 }
@@ -215,7 +366,9 @@ private struct StoreArtistListRow: View {
     let artist: ArtistRow
     let titleColor: Color
     let subtitleColor: Color
+    let enableSecondaryInteractions: Bool
     let onOpen: () -> Void
+    let onEdit: () -> Void
 
     @Environment(LibraryThumbnails.self) private var thumbnails: LibraryThumbnails?
 
@@ -235,7 +388,9 @@ private struct StoreArtistListRow: View {
             },
             titleColor: titleColor,
             subtitleColor: subtitleColor,
-            onOpen: onOpen
+            enableSecondaryInteractions: enableSecondaryInteractions,
+            onOpen: onOpen,
+            onEdit: onEdit
         )
     }
 
