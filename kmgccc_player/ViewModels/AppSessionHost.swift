@@ -24,6 +24,12 @@ final class AppSessionHost: ObservableObject {
     /// The active v2 library session, when the active library is a v2
     /// database (phase 4a). Exclusive with `libraryVM`.
     @Published private(set) var storeSession: StoreLibrarySession?
+    /// What the open library does with music files. A v2 library keeps it
+    /// in its database, so its context cannot say.
+    var activeLibraryMode: MusicLibraryMode? {
+        if let storeSession { return storeSession.isManaged ? .managed : .referenced }
+        return activeLibraryBinding.context?.mode
+    }
     /// What the window's playing-track surfaces can do with the active
     /// library's tracks.
     @Published private(set) var trackActions = LibraryTrackActions.inert
@@ -255,9 +261,11 @@ final class AppSessionHost: ObservableObject {
         }
         sessionController.didActivateSession = { [weak self] session in
             if let self, let storeSession = session as? StoreLibrarySession {
+                storeSession.attach(uiState: self.uiState)
                 self.trackActions = .store(storeSession, uiState: self.uiState)
                 if let playback = storeSession.playback { self.publishStorePlayback(playback) }
                 self.storeSession = storeSession
+                self.bindLibraryTaskStatePush(for: storeSession)
                 self.attachStoreWindow()
                 await self.restoreStorePlaybackMemory(storeSession)
                 self.concludeFirstRunLibrarySetup()
@@ -659,11 +667,18 @@ final class AppSessionHost: ObservableObject {
     /// session owns cancellation and lifetime; this host only exposes the
     /// active session's view to other control planes.
     func libraryJobDescriptors() -> [LibraryOperationTaskDescriptor] {
-        activeLibraryBinding.activeSession?.libraryJobDescriptorsSnapshot() ?? []
+        if let storeSession {
+            return storeSession.operations.taskDescriptors + storeSession.operations.recentTaskDescriptors
+        }
+        return activeLibraryBinding.activeSession?.libraryJobDescriptorsSnapshot() ?? []
     }
 
     @discardableResult
     func cancelLibraryJob(id: UUID, libraryID: UUID? = nil) -> Bool {
+        if let storeSession {
+            guard libraryID == nil || storeSession.context.id == libraryID else { return false }
+            return storeSession.operations.cancel(operationID: id)
+        }
         guard let session = activeLibraryBinding.activeSession,
               libraryID == nil || session.context.id == libraryID else { return false }
         return session.cancelLibraryJob(id: id)
@@ -834,19 +849,7 @@ final class AppSessionHost: ObservableObject {
             self.refreshSidebarTaskVisibility()
         }
         session.bindSlowQuiescenceObserver(tasks: { [weak self] kinds in
-            let labels = Set(kinds.map { kind in
-                switch kind {
-                case .importFiles, .ncmConversion: return "导入"
-                case .sourceScan: return "来源扫描"
-                case .enrichment: return "信息补全"
-                case .indexUpdate: return "索引更新"
-                case .libraryBundleExport: return "资料库导出"
-                case .embeddedTagWrite: return "标签写入"
-                case .loudnessAnalysis: return "响度分析"
-                case .automation, .other: return "资料库任务"
-                }
-            }).sorted().joined(separator: "、")
-            self?.uiState.showSidebarNotice("正在等待\(labels)结束", style: .warning)
+            self?.noteSlowQuiescence(kinds)
         }, commits: { [weak self] _ in
             self?.uiState.showSidebarNotice("正在等待资料库写入结束", style: .warning)
         }, stage: { [weak self] label in
@@ -854,6 +857,34 @@ final class AppSessionHost: ObservableObject {
         })
         updateLibraryWriteHold()
         refreshSidebarTaskVisibility()
+    }
+
+    /// The sidebar's task cards and the hold on idle work follow a v2
+    /// library's operations.
+    private func bindLibraryTaskStatePush(for session: StoreLibrarySession) {
+        session.operations.onTasksDidChange = { [weak self, weak session] in
+            guard let self, let session, self.storeSession === session else { return }
+            self.activeLibraryTasks = session.operations.taskDescriptors
+            self.updateLibraryWriteHold()
+            self.refreshSidebarTaskVisibility()
+        }
+        session.operations.onSlowQuiescence = { [weak self] kinds in self?.noteSlowQuiescence(kinds) }
+    }
+
+    private func noteSlowQuiescence(_ kinds: [LibraryTaskKind]) {
+        let labels = Set(kinds.map { kind in
+            switch kind {
+            case .importFiles, .ncmConversion: return "导入"
+            case .sourceScan: return "来源扫描"
+            case .enrichment: return "信息补全"
+            case .indexUpdate: return "索引更新"
+            case .libraryBundleExport: return "资料库导出"
+            case .embeddedTagWrite: return "标签写入"
+            case .loudnessAnalysis: return "响度分析"
+            case .automation, .other: return "资料库任务"
+            }
+        }).sorted().joined(separator: "、")
+        uiState.showSidebarNotice("正在等待\(labels)结束", style: .warning)
     }
 
     private func unbindLibraryTaskStatePush(of session: LibrarySession?) {
@@ -874,7 +905,9 @@ final class AppSessionHost: ObservableObject {
             activeLibraryTasks
                 .filter { task in
                     guard !task.state.isTerminal else { return false }
-                    if task.kind == .sourceScan { return userSourceScanCount > 0 }
+                    if task.kind == .sourceScan {
+                        return userSourceScanCount > 0 || storeSession?.importer?.runningRescans.isEmpty == false
+                    }
                     return task.kind.sidebarVisibility.shows(itemCount: task.totalCount)
                 }
                 .map(\.id)
@@ -1612,6 +1645,10 @@ final class AppSessionHost: ObservableObject {
     private var isPreviewingAudioPrograms = false
 
     func previewAudioPrograms(_ proposals: [AudioProgramExpansionProposal]) async {
+        if let storeSession {
+            await storeSession.importer?.reviewSplits(proposals)
+            return
+        }
         guard !isPreviewingAudioPrograms, let session = activeLibraryBinding.activeSession else { return }
         isPreviewingAudioPrograms = true
         defer { isPreviewingAudioPrograms = false }
@@ -2528,7 +2565,11 @@ final class AppSessionHost: ObservableObject {
     }
 
     private func releaseActiveSessionBindings() async {
-        if storeSession != nil { savePlaybackMemory() }
+        if let storeSession {
+            savePlaybackMemory()
+            storeSession.operations.onTasksDidChange = nil
+            storeSession.operations.onSlowQuiescence = nil
+        }
         storeSession = nil
         trackActions = .inert
         audioDSPController.detachPlayback()

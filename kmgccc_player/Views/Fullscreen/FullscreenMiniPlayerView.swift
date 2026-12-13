@@ -277,9 +277,9 @@ struct FullscreenMiniPlayerView: View {
                 onInteraction()
             }
         }
-        .trackDeletionConfirmation(item: $trackDeletionRequest) { tracks in
+        .trackDeletionConfirmation(item: $trackDeletionRequest) { ids in
             Task {
-                await trackActions.delete?(tracks.map(\.id))
+                await trackActions.delete?(ids)
             }
         }
         .task(id: artworkTaskKey) {

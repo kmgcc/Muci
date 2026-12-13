@@ -7,7 +7,8 @@
 //  chose, v1's rows, covers from the thumbnail store. A row opens its
 //  page; a drag reorders the list into its custom order, selection mode
 //  moves several rows at once. Playlists shuffle and delete from their
-//  menu; albums and artists open their information editor.
+//  menu; albums and artists open their information editor or delete with
+//  their songs.
 //
 
 import MuciLibraryStore
@@ -27,6 +28,7 @@ struct StoreCollectionListView: View {
     @State private var page: StoreCollectionPage?
     @State private var playlistDeletion: PlaylistRow?
     @State private var infoEditor: InfoEditor?
+    @State private var collectionDeletion: StoreCollectionDeletion?
 
     private enum InfoEditor: Identifiable {
         case artist(String), album(String)
@@ -107,6 +109,7 @@ struct StoreCollectionListView: View {
                         .presentationSizing(.page)
                 }
             }
+            .collectionDeletionConfirmation($collectionDeletion, session: session, uiState: uiState)
             .alert(
                 NSLocalizedString("edit.playlist.delete_confirm_title", comment: ""),
                 isPresented: Binding(
@@ -262,8 +265,6 @@ struct StoreCollectionListView: View {
         }
     }
 
-    /// Deleting an album or artist deletes its songs, which returns with
-    /// the file operations (4c).
     private func albumRow(_ album: AlbumRow, isFloating: Bool) -> some View {
         let palette = themeStore.appForegroundPalette
         return StoreAlbumListRow(
@@ -273,7 +274,8 @@ struct StoreCollectionListView: View {
             metaColor: palette.tertiaryColor,
             enableSecondaryInteractions: !isFloating,
             onOpen: { tap(album.id) { browse.push(.album(album.id)) } },
-            onEdit: { infoEditor = .album(album.id) }
+            onEdit: { infoEditor = .album(album.id) },
+            onDelete: { collectionDeletion = .init(kind: .album, id: album.id, name: album.title, trackCount: album.trackCount) }
         )
         .libraryTrackDropTarget(.album(album.id), cornerRadius: 12)
     }
@@ -286,7 +288,8 @@ struct StoreCollectionListView: View {
             subtitleColor: palette.secondaryColor,
             enableSecondaryInteractions: !isFloating,
             onOpen: { tap(artist.id) { browse.push(.artist(artist.id)) } },
-            onEdit: { infoEditor = .artist(artist.id) }
+            onEdit: { infoEditor = .artist(artist.id) },
+            onDelete: { collectionDeletion = .init(kind: .artist, id: artist.id, name: artist.name, trackCount: artist.trackCount) }
         )
         .libraryTrackDropTarget(.artist(artist.id), cornerRadius: 12)
     }
@@ -337,6 +340,7 @@ private struct StoreAlbumListRow: View {
     let enableSecondaryInteractions: Bool
     let onOpen: () -> Void
     let onEdit: () -> Void
+    let onDelete: () -> Void
 
     @Environment(LibraryThumbnails.self) private var thumbnails: LibraryThumbnails?
 
@@ -356,7 +360,8 @@ private struct StoreAlbumListRow: View {
             metaColor: metaColor,
             enableSecondaryInteractions: enableSecondaryInteractions,
             onOpen: onOpen,
-            onEdit: onEdit
+            onEdit: onEdit,
+            onDelete: onDelete
         )
     }
 }
@@ -369,6 +374,7 @@ private struct StoreArtistListRow: View {
     let enableSecondaryInteractions: Bool
     let onOpen: () -> Void
     let onEdit: () -> Void
+    let onDelete: () -> Void
 
     @Environment(LibraryThumbnails.self) private var thumbnails: LibraryThumbnails?
 
@@ -390,7 +396,8 @@ private struct StoreArtistListRow: View {
             subtitleColor: subtitleColor,
             enableSecondaryInteractions: enableSecondaryInteractions,
             onOpen: onOpen,
-            onEdit: onEdit
+            onEdit: onEdit,
+            onDelete: onDelete
         )
     }
 

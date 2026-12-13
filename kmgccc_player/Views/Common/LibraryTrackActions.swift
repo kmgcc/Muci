@@ -10,8 +10,8 @@ import MuciLibraryStore
 import SwiftUI
 
 /// Reads are always present. A write stays nil until the store's write
-/// path reaches it (4c: delete, relocate), and its menu item hides. Writes
-/// name tracks by ID: a list row has no `Track` to hand.
+/// path reaches it (4d: relocate), and its menu item hides. Writes name
+/// tracks by ID: a list row has no `Track` to hand.
 @MainActor
 struct LibraryTrackActions {
     struct PlaylistEntry: Identifiable, Hashable {
@@ -117,6 +117,7 @@ extension LibraryTrackActions {
         actions.addToPlaylist = { ids, playlist in await writes.add(ids, to: playlist) }
         actions.addToNewPlaylist = { ids in await writes.addToNewPlaylist(ids) }
         actions.removeFromPlaylist = { ids, playlistID in await writes.remove(ids, from: playlistID) }
+        actions.delete = { ids in await writes.deleteTracks(ids) }
         let editor = StoreTrackEditor(session: session)
         actions.editor = { id in AnyView(TrackEditSheet(editor: editor, trackID: id)) }
         actions.batchEditor = { ids in AnyView(BatchTrackEditSheet(editor: editor, trackIDs: ids)) }

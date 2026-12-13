@@ -39,6 +39,7 @@
 		C0B2A0000000000000000003 /* kmgccc_playerTests/LibraryBrowseModelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0B2A0000000000000000013 /* kmgccc_playerTests/LibraryBrowseModelTests.swift */; };
 		C0B2A0000000000000000004 /* kmgccc_playerTests/StoreTrackListPageTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0B2A0000000000000000014 /* kmgccc_playerTests/StoreTrackListPageTests.swift */; };
 		C0B2A0000000000000000005 /* kmgccc_playerTests/StoreDetailHeaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0B2A0000000000000000015 /* kmgccc_playerTests/StoreDetailHeaderTests.swift */; };
+		C0B2A00000000000000000A5 /* kmgccc_playerTests/StoreImportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0B2A00000000000000000B5 /* kmgccc_playerTests/StoreImportTests.swift */; };
 		C0B2A0000000000000000006 /* kmgccc_playerTests/StoreHomeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0B2A0000000000000000016 /* kmgccc_playerTests/StoreHomeTests.swift */; };
 		C0B2A0000000000000000007 /* kmgccc_playerTests/StoreEntityEditorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0B2A0000000000000000017 /* kmgccc_playerTests/StoreEntityEditorTests.swift */; };
 		C02000000000000000000005 /* kmgccc_playerTests/CrashReportingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C02000000000000000000016 /* kmgccc_playerTests/CrashReportingTests.swift */; };
@@ -156,6 +157,7 @@
 		C0B2A0000000000000000013 /* kmgccc_playerTests/LibraryBrowseModelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/LibraryBrowseModelTests.swift; sourceTree = "<group>"; };
 		C0B2A0000000000000000014 /* kmgccc_playerTests/StoreTrackListPageTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/StoreTrackListPageTests.swift; sourceTree = "<group>"; };
 		C0B2A0000000000000000015 /* kmgccc_playerTests/StoreDetailHeaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/StoreDetailHeaderTests.swift; sourceTree = "<group>"; };
+		C0B2A00000000000000000B5 /* kmgccc_playerTests/StoreImportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/StoreImportTests.swift; sourceTree = "<group>"; };
 		C0B2A0000000000000000016 /* kmgccc_playerTests/StoreHomeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/StoreHomeTests.swift; sourceTree = "<group>"; };
 		C0B2A0000000000000000017 /* kmgccc_playerTests/StoreEntityEditorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/StoreEntityEditorTests.swift; sourceTree = "<group>"; };
 		C02000000000000000000013 /* ExternalPlaybackTextNormalizer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ExternalPlaybackTextNormalizer.swift; path = kmgccc_player/Services/ExternalPlayback/ExternalPlaybackTextNormalizer.swift; sourceTree = "<group>"; };
@@ -438,6 +440,7 @@
 				C0B2A0000000000000000013 /* kmgccc_playerTests/LibraryBrowseModelTests.swift */,
 				C0B2A0000000000000000014 /* kmgccc_playerTests/StoreTrackListPageTests.swift */,
 				C0B2A0000000000000000015 /* kmgccc_playerTests/StoreDetailHeaderTests.swift */,
+				C0B2A00000000000000000B5 /* kmgccc_playerTests/StoreImportTests.swift */,
 				C0B2A0000000000000000016 /* kmgccc_playerTests/StoreHomeTests.swift */,
 				C0B2A0000000000000000017 /* kmgccc_playerTests/StoreEntityEditorTests.swift */,
 				C02000000000000000000013 /* ExternalPlaybackTextNormalizer.swift */,
@@ -907,6 +910,7 @@
 				C0B2A0000000000000000003 /* kmgccc_playerTests/LibraryBrowseModelTests.swift in Sources */,
 				C0B2A0000000000000000004 /* kmgccc_playerTests/StoreTrackListPageTests.swift in Sources */,
 				C0B2A0000000000000000005 /* kmgccc_playerTests/StoreDetailHeaderTests.swift in Sources */,
+				C0B2A00000000000000000A5 /* kmgccc_playerTests/StoreImportTests.swift in Sources */,
 				C0B2A0000000000000000006 /* kmgccc_playerTests/StoreHomeTests.swift in Sources */,
 				C0B2A0000000000000000007 /* kmgccc_playerTests/StoreEntityEditorTests.swift in Sources */,
 				C02000000000000000000005 /* kmgccc_playerTests/CrashReportingTests.swift in Sources */,

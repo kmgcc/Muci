@@ -550,9 +550,7 @@ extension LegacyMigrator {
     /// copy: full-file hash), segments and shared programs.
     private func verifyMedia(id: String, meta: LJ, problems: inout [String]) throws {
         let locator = meta["mediaLocator"]
-        let ref = locator["referenced"]
-        let selection = locator["kind"].string == "referenced" && ref["primaryAudioProperties"]["mediaSelection"].exists
-            ? ref["primaryAudioProperties"]["mediaSelection"] : meta["audioProperties"]["mediaSelection"]
+        let selection = Self.selection(meta)
         let segment = selection.exists ? LegacySegment(selection) : nil
         guard let row = try store.pool.read({ db in try Row.fetchOne(db, sql: """
             SELECT t.media_asset_id, t.segment_index, t.segment_start, t.segment_length, t.segment_timescale, a.kind AS asset_kind,
@@ -563,7 +561,7 @@ extension LegacyMigrator {
             """, arguments: [id]) }) else { problems.append("\(id): no track or asset"); return }
         if let segment {
             let actual = [row["segment_index"], row["segment_start"], row["segment_length"], row["segment_timescale"]] as [Int64?]
-            if row["media_asset_id"] != segment.groupID || row["asset_kind"] != "program"
+            if row["media_asset_id"] != programAsset(segment, meta: meta) || row["asset_kind"] != "program"
                 || actual != [Int64(segment.trackNumber), segment.start, segment.length, segment.timeScale] {
                 problems.append("\(id): segment differs")
             }

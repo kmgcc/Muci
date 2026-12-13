@@ -35,16 +35,16 @@ private func temporaryLibrary() throws -> URL {
         let root = try temporaryLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try LibraryStore.create(at: root, name: "T")
+        let source = try await store.addSource(SourceInput(kind: .directory, displayName: "S", bookmark: nil, path: "/virtual"))
         let counter = Counter()
         let summary = try await store.importFiles(
-            from: VirtualBatchSequence(count: 1_000, batchSize: 100),
-            sourceID: "virtual", reader: SyntheticMetadataReader()
-        ) { _ in counter.increment() }
+            from: VirtualBatchSequence(count: 1_000, batchSize: 100, sourceID: source), to: ImportDestination(isManual: true),
+            preparer: ReaderImportPreparer(SyntheticMetadataReader()), onBatchCommitted: { _ in counter.increment() })
         #expect(summary.imported == 1_000)
         #expect(summary.batches == 10)
         #expect(counter.value == 10)
         #expect(try store.trackCount() == 1_000)
-        #expect(try store.changeSeq() == 10)
+        #expect(try store.changeSeq() == 11)
         // 100 albums share artwork: 100 files on disk, 1,000 links.
         let artworkFiles = FileManager.default.enumerator(at: root.appendingPathComponent("Artwork"), includingPropertiesForKeys: nil)?
             .compactMap { $0 as? URL }.filter { $0.pathExtension == "jpg" }.count
@@ -62,13 +62,12 @@ private func temporaryLibrary() throws -> URL {
 
         // Importing the same files again only records duplicates.
         let again = try await store.importFiles(
-            from: VirtualBatchSequence(count: 1_000, batchSize: 100),
-            sourceID: "virtual", reader: SyntheticMetadataReader()
-        )
+            from: VirtualBatchSequence(count: 1_000, batchSize: 100, sourceID: source), to: ImportDestination(isManual: true),
+            preparer: ReaderImportPreparer(SyntheticMetadataReader()))
         #expect(again.imported == 0)
         #expect(again.duplicates == 1_000)
         #expect(try store.trackCount() == 1_000)
-        #expect(try store.changeSeq() == 10, "a re-import without changes must not advance change_seq")
+        #expect(try store.changeSeq() == 11, "a re-import without changes must not advance change_seq")
     }
 
     /// design §9.5 acceptance: memory growth during import does not depend on
@@ -78,13 +77,13 @@ private func temporaryLibrary() throws -> URL {
         let root = try temporaryLibrary()
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try LibraryStore.create(at: root, name: "T")
+        let source = try await store.addSource(SourceInput(kind: .directory, displayName: "S", bookmark: nil, path: "/virtual"))
         let samples = Samples()
         let summary = try await store.importFiles(
-            from: VirtualBatchSequence(count: 20_000, batchSize: 100),
-            sourceID: "virtual", reader: SyntheticMetadataReader()
-        ) { batch in
+            from: VirtualBatchSequence(count: 20_000, batchSize: 100, sourceID: source), to: ImportDestination(isManual: true),
+            preparer: ReaderImportPreparer(SyntheticMetadataReader()), onBatchCommitted: { batch in
             samples.record(batch: batch.summary.batches, footprint: Footprint.current(), at: Date())
-        }
+        })
         #expect(summary.imported == 20_000)
         let values = samples.values
         let base = values.first { $0.batch >= 20 }!.footprint

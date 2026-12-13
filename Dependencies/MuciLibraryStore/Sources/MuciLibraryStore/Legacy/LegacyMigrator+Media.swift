@@ -39,6 +39,46 @@ extension LegacyMigrator {
         return path.hasPrefix(root + "/") ? String(path.dropFirst(root.count + 1)) : nil
     }
 
+    /// v1 `Track.mediaSelection`: the referenced locator's properties first.
+    static func selection(_ meta: LJ) -> LJ {
+        let primary = meta["mediaLocator"]["referenced"]["primaryAudioProperties"]["mediaSelection"]
+        return meta["mediaLocator"]["kind"].string == "referenced" && primary.exists ? primary : meta["audioProperties"]["mediaSelection"]
+    }
+
+    /// The physical file a v1 track plays, as text.
+    private static func fileKey(_ meta: LJ) -> String {
+        let locator = meta["mediaLocator"]
+        if locator["kind"].string == "managed" { return locator["managed"]["libraryRelativePath"].string ?? "" }
+        let identity = LegacyFileIdentity(locator["referenced"]["fingerprint"]["identity"])
+        return ImportOrigins.key(identity.volumeUUID, identity.fileID) ?? locator["referenced"]["lastKnownPath"].string ?? ""
+    }
+
+    func noteProgramFile(_ meta: LJ) {
+        guard let segment = LegacySegment(Self.selection(meta)) else { return }
+        let key = LegacyGroupingTrack.own(Self.fileKey(meta)), group = LegacyGroupingTrack.own(segment.groupID)
+        programFiles[group, default: [:]][key] = min(programFiles[group]?[key] ?? .max, segment.trackNumber)
+    }
+
+    /// The asset of a CUE or SACD segment. v1's group is the program, and
+    /// its ID hashes the first file: a CUE sheet over several files puts
+    /// them all in one group. Each file is an asset of its own here; the
+    /// one with the first segment takes the group's ID.
+    func programAsset(_ segment: LegacySegment, meta: LJ) -> String {
+        _ = legacyAlbumGroups()
+        let files = programFiles[segment.groupID] ?? [:], key = Self.fileKey(meta)
+        guard files.count > 1, files.min(by: { ($0.value, $0.key) < ($1.value, $1.key) })?.key != key else { return segment.groupID }
+        return Self.programAsset(group: segment.groupID, file: key)
+    }
+
+    static func programAsset(group: String, file: String) -> String { derivedID("v1-program-file:\(group):\(file)") }
+
+    /// Every asset a v1 group became.
+    private func programAssets(_ group: String, in assets: Set<String>) -> [String] {
+        _ = legacyAlbumGroups()
+        let files = (programFiles[group] ?? [:]).keys.map { Self.programAsset(group: group, file: $0) }
+        return ([group] + files.sorted()).filter(assets.contains)
+    }
+
     /// Places the managed file of one asset into `Media/` (clone, or copy
     /// checked by hash) and writes the asset, its location and companions.
     /// Returns the availability. Space and copy errors stop the migration:
@@ -116,9 +156,13 @@ extension LegacyMigrator {
                 // logicalKey = "<groupID>:<area or -1>:<trackNumber>"
                 let parts = key.split(separator: ":")
                 guard parts.count == 3, let number = Int(parts[2]) else { report.anomaly("segment.badRemovalKey", key); continue }
-                let asset = String(parts[0]).uppercased()
-                guard assets.contains(asset) else { dropped("segment.removal.programGone"); continue }
-                ops.add("INSERT OR IGNORE INTO track_segment_state (media_asset_id, segment_index, state) VALUES (?, ?, 'removed')", [asset, number])
+                // v1 does not say which file of a group the segment was in;
+                // numbers run through the whole sheet, so each may keep it.
+                let targets = programAssets(String(parts[0]).uppercased(), in: assets)
+                guard !targets.isEmpty else { dropped("segment.removal.programGone"); continue }
+                for asset in targets {
+                    ops.add("INSERT OR IGNORE INTO track_segment_state (media_asset_id, segment_index, state) VALUES (?, ?, 'removed')", [asset, number])
+                }
                 count("segments.removed")
             }
         }
@@ -127,13 +171,13 @@ extension LegacyMigrator {
             let areas = options["areas"].exists ? options["areas"] : (options["cues"].exists ? LJ([String: Any]()) : options)
             let cues = options["cues"]
             for group in Set(areas.keys + cues.keys) {
-                let asset = group.uppercased()
-                guard assets.contains(asset) else { dropped("segment.preference.programGone"); continue }
+                let targets = programAssets(group.uppercased(), in: assets)
+                guard !targets.isEmpty else { dropped("segment.preference.programGone"); continue }
                 var preference: [String: Any] = [:]
                 if let area = areas[group].int { preference["area"] = area }
                 if let cue = cues[group].string { preference["cue"] = cue }
                 let text = String(decoding: try JSONSerialization.data(withJSONObject: preference, options: [.sortedKeys]), as: UTF8.self)
-                ops.add("UPDATE media_asset SET segment_preferences = ? WHERE id = ?", [text, asset])
+                for asset in targets { ops.add("UPDATE media_asset SET segment_preferences = ? WHERE id = ?", [text, asset]) }
                 count("segments.preferences")
             }
         }

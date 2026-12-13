@@ -70,6 +70,12 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
     private(set) var collections: LibraryCollectionsModel?
     private(set) var thumbnails: LibraryThumbnails?
     private(set) var home: StoreHomeModel?
+    /// Imports, rescans and source removals: one at a time, cancelled when
+    /// the session ends.
+    let operations: LibraryOperationCoordinator
+    /// Set once the window's state is there to show questions and results.
+    private(set) var importer: StoreImportService?
+    private var fileOperationRetry: Task<Void, Never>?
     private var isClosed = false
     private var tasks: [Task<Void, Never>] = []
     /// Stops for the live queries started in this session (§11.4 step 1).
@@ -77,6 +83,14 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
 
     init(context: LibraryContext) {
         self.context = context
+        operations = LibraryOperationCoordinator(libraryID: context.id, sessionGeneration: context.generation)
+    }
+
+    /// The library keeps its own copies; otherwise songs play in place.
+    var isManaged: Bool { info?.mode == "managed" }
+
+    func attach(uiState: UIStateViewModel) {
+        importer = StoreImportService(session: self, uiState: uiState)
     }
 
     var generation: UInt64 { context.generation }
@@ -129,6 +143,7 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
         thumbnails = LibraryThumbnails(store: opened.store)
         home = StoreHomeModel(session: self)
         await browse.loadOrders()
+        track(Task { [weak self] in _ = await self?.carryOutFileOperations(includingTrash: false) })
         if !sourceAccess.unavailable.isEmpty {
             Log.warning("[StoreSession] \(sourceAccess.unavailable.count) source root(s) unavailable", category: .library)
         }
@@ -156,12 +171,77 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
         return try await playback.tracks(ids, session: self)
     }
 
+    // MARK: Sources
+
+    /// Makes new sources playable at once, and drops removed ones.
+    func openSources(_ added: [(id: String, url: URL)], closing removed: [String]) {
+        guard let roots = playback?.sourceRoots else { return }
+        for (id, url) in added {
+            guard let id = UUID(uuidString: id) else { continue }
+            roots.set(AuthorizedSourceRoot(url: url, scopeOwner: .none), for: id)
+        }
+        for id in removed.compactMap(UUID.init(uuidString:)) { roots.remove(sourceID: id) }
+    }
+
+    /// Where a source is now; nil while it cannot be reached.
+    func sourceURL(_ id: String) -> URL? {
+        UUID(uuidString: id).flatMap { playback?.sourceRoots.snapshot()[$0]?.url }
+    }
+
+    // MARK: Settings
+
+    /// What deleting a song does with its in-place file (v1's default:
+    /// nothing).
+    func deletePolicy() async throws -> ReferencedTrackDeletePolicy {
+        guard case .text(let value)? = try await read({ try $0.setting("referencedTrackDeletePolicy") }) else { return .onlyLibrary }
+        return ReferencedTrackDeletePolicy(rawValue: value) ?? .onlyLibrary
+    }
+
+    func setDeletePolicy(_ policy: ReferencedTrackDeletePolicy) async throws {
+        _ = try await write { try await $0.setSetting("referencedTrackDeletePolicy", .text(policy.rawValue)) }
+    }
+
+    // MARK: File operations (design §10.2)
+
+    /// Deletes the managed files and trashes the in-place ones that
+    /// commands queued. The playing song's file waits and is tried again.
+    @discardableResult
+    func carryOutFileOperations(includingTrash: Bool = true) async -> FileOperationRecovery? {
+        fileOperationRetry?.cancel()
+        fileOperationRetry = nil
+        let inUse = InUseRegistry()
+        if let playing = playback?.playerViewModel.currentTrack, case .managed(let path) = playing.mediaLocator, path.hasPrefix("Media/") {
+            inUse.acquire(String(path.dropFirst("Media/".count)))
+        }
+        do {
+            let result = try await read { try $0.runFileOperations(inUse: inUse, includingTrash: includingTrash) }
+            if !result.conflicts.isEmpty || !result.failed.isEmpty {
+                Log.warning("[StoreSession] file operations: \(result.conflicts.count) changed, \(result.failed.count) failed", category: .library)
+            }
+            if !result.waiting.isEmpty, !isClosed {
+                fileOperationRetry = Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(65))
+                    guard !Task.isCancelled, let self else { return }
+                    self.fileOperationRetry = nil
+                    await self.carryOutFileOperations(includingTrash: false)
+                }
+            }
+            return result
+        } catch {
+            Log.error("[StoreSession] file operations not carried out: \(error)", category: .library)
+            return nil
+        }
+    }
+
     /// Session-scoped work; cancelled on quiesce (§11.4 step 1).
     func track(_ task: Task<Void, Never>) { tasks.append(task) }
 
     func flush() async throws {}
 
     func quiesce() async {
+        await operations.quiesceAndWait()
+        fileOperationRetry?.cancel()
+        fileOperationRetry = nil
         let stops = liveQueryStops.values
         liveQueryStops.removeAll()
         for stop in stops { await stop() }
@@ -180,6 +260,7 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
             self.playback = nil
             await playback.close()
         }
+        importer = nil
         home = nil
         browse = nil
         collections = nil

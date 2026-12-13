@@ -116,17 +116,20 @@ public struct VirtualBatchSequence: AsyncSequence, Sendable {
     public typealias Element = [ScannedFile]
     let count: Int
     let batchSize: Int
+    let sourceID: String?
 
-    public init(count: Int, batchSize: Int) {
+    public init(count: Int, batchSize: Int, sourceID: String? = nil) {
+        self.sourceID = sourceID
         self.count = count
         self.batchSize = batchSize
     }
 
-    public func makeAsyncIterator() -> Iterator { Iterator(count: count, batchSize: batchSize) }
+    public func makeAsyncIterator() -> Iterator { Iterator(count: count, batchSize: batchSize, sourceID: sourceID) }
 
     public struct Iterator: AsyncIteratorProtocol {
         let count: Int
         let batchSize: Int
+        let sourceID: String?
         var next = 0
 
         public mutating func next() async throws -> [ScannedFile]? {
@@ -136,6 +139,7 @@ public struct VirtualBatchSequence: AsyncSequence, Sendable {
             return (next..<end).map { index in
                 ScannedFile(
                     url: URL(fileURLWithPath: "/virtual/\(index / 10)/\(index).mp3"),
+                    sourceID: sourceID,
                     relativePath: "\(index / 10)/\(index).mp3",
                     volumeUUID: "VIRTUAL",
                     fileID: UInt64(index),
@@ -144,5 +148,35 @@ public struct VirtualBatchSequence: AsyncSequence, Sendable {
                 )
             }
         }
+    }
+}
+
+/// In-place import through a `MetadataReader` (tests and the development
+/// command; the app has its own preparer).
+public struct ReaderImportPreparer<Reader: MetadataReader>: ImportPreparer {
+    let reader: Reader
+
+    public init(_ reader: Reader) { self.reader = reader }
+
+    public func prepare(_ request: ImportRequest, in store: LibraryStore) async throws -> PreparedImport {
+        let file = request.file
+        let location = ImportedLocation(sourceID: file.sourceID, relativePath: file.sourceID == nil ? nil : file.relativePath, bookmark: nil,
+                                        path: file.url.path, stat: file.stat)
+        if let match = request.match { return .reuse(ImportReuse(assetID: match.assetID, trackIDs: match.trackIDs, location: location)) }
+        let metadata = try await reader.read(file)
+        let embedded = ValueSource.embedded(at: request.startedAt)
+        var values: [ImportedValue] = []
+        for (field, text) in [(MetadataField.title, metadata.title), (.artist, metadata.artist), (.album, metadata.album)] {
+            if let text { values.append(ImportedValue(field, .text(text), embedded)) }
+        }
+        if let genre = metadata.genre { values.append(ImportedValue(.genreTags, .textList([genre]), embedded)) }
+        if let number = metadata.trackNumber { values.append(ImportedValue(.trackNumber, .integer(Int64(number)), embedded)) }
+        if let year = metadata.year { values.append(ImportedValue(.releaseYear, .integer(Int64(year)), embedded)) }
+        var track = ImportedTrack(durationMs: metadata.durationMs, values: values)
+        track.artwork = try metadata.artwork.map { try store.stageArtwork($0, ext: metadata.artworkExt) }
+        track.lyrics = metadata.lyrics
+        track.lyricsFormat = .text
+        return .media(ImportedMedia(placement: .referenced(location, companions: []), originalFileName: file.url.lastPathComponent,
+                                    audio: ImportedAudio(format: file.url.pathExtension.lowercased()), tracks: [track]))
     }
 }

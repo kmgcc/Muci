@@ -20,15 +20,16 @@ public final class LibraryStore: Sendable {
     public let changes: ChangeHub
 
     /// Creates a library and holds its writer lease (design §16.4).
-    public static func create(at rootURL: URL, name: String) throws -> LibraryStore {
+    /// `mode`: "referenced" (files stay where they are) or "managed".
+    public static func create(at rootURL: URL, name: String, mode: String = "referenced") throws -> LibraryStore {
         try FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
         let lease = try LibraryLease.acquire(libraryRoot: rootURL)
         let store = try LibraryStore(rootURL: rootURL, schemaSteps: Schema.steps, lease: lease)
         try store.pool.write { db in
             if try Int.fetchOne(db, sql: "SELECT count(*) FROM library") == 0 {
                 try db.execute(
-                    sql: "INSERT INTO library (id, instance_id, display_name, mode, generation) VALUES (?, ?, ?, 'referenced', ?)",
-                    arguments: [UUID().uuidString, UUID().uuidString, name, UUID().uuidString]
+                    sql: "INSERT INTO library (id, instance_id, display_name, mode, generation) VALUES (?, ?, ?, ?, ?)",
+                    arguments: [UUID().uuidString, UUID().uuidString, name, mode, UUID().uuidString]
                 )
             }
         }

@@ -1,0 +1,324 @@
+//
+//  StoreImportService.swift
+//  kmgccc_player
+//
+//  Importing into a v2 library from the window: the chosen files and
+//  folders, where the songs go, progress in the sidebar, and what could not
+//  come in. One import at a time, owned by the session (design §9.5).
+//
+
+import AppKit
+import Foundation
+import MuciLibraryStore
+import Observation
+import Synchronization
+
+@MainActor
+@Observable
+final class StoreImportService {
+    /// Where an import's songs go, fixed before the listener picks files.
+    struct Target: Sendable, Equatable {
+        var playlistID: String?
+        var override = StoreImportPreparer.Override()
+    }
+
+    @ObservationIgnored private weak var session: StoreLibrarySession?
+    @ObservationIgnored private weak var uiState: UIStateViewModel?
+    /// Songs waiting for approval to be split, by proposal.
+    @ObservationIgnored private var splits: [UUID: PendingProgramSplit] = [:]
+    /// Sources being rescanned.
+    private(set) var runningRescans: Set<String> = []
+    @ObservationIgnored private var isReviewingSplits = false
+
+    init(session: StoreLibrarySession, uiState: UIStateViewModel) {
+        self.session = session
+        self.uiState = uiState
+    }
+
+    // MARK: Choosing
+
+    /// v1: a playlist page takes the songs, an artist's or album's page
+    /// names them, every other page only adds to the library.
+    func currentTarget() async -> Target {
+        guard let session, uiState?.contentMode == .library, let selection = session.browse?.selection else { return Target() }
+        switch selection {
+        case .playlist(let id):
+            return Target(playlistID: id)
+        case .artist(let id):
+            let name = try? await session.read { try $0.artistDetail(id).value?.name }
+            return Target(override: .init(artist: name))
+        case .album(let id):
+            let title = try? await session.read { try $0.albumDetail(id).value?.title }
+            return Target(override: .init(album: title))
+        default:
+            return Target()
+        }
+    }
+
+    /// The toolbar, the menu and the empty library's button.
+    func importFromPicker() async {
+        let target = await currentTarget()
+        guard let urls = await Self.pickFiles() else { return }
+        await importFiles(urls, to: target, origin: .toolbar)
+    }
+
+    func importDropped(_ urls: [URL]) async {
+        await importFiles(urls, to: await currentTarget(), origin: .windowDrop)
+    }
+
+    static func pickFiles() async -> [URL]? {
+        guard let window = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: \.isVisible) else { return nil }
+        let panel = NSOpenPanel()
+        panel.title = "选择要导入的音乐文件"
+        panel.message = "可选择音乐文件，或包含音乐文件的文件夹。"
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = true
+        panel.allowedContentTypes = FileImportService.importSelectionContentTypes
+        panel.resolvesAliases = true
+        panel.treatsFilePackagesAsDirectories = false
+        return await panel.beginSheetModal(for: window) == .OK ? panel.urls : nil
+    }
+
+    // MARK: Importing
+
+    @discardableResult
+    func importFiles(_ urls: [URL], to target: Target, origin: LibraryImportOrigin) async -> ImportSummary? {
+        guard let session, let store = session.store, !urls.isEmpty else { return nil }
+        let isManaged = session.isManaged
+        return await run(.importFiles, notice: "未能完成导入", origin: origin) { operations in
+            operations.recordCheckpoint("正在扫描所选文件和文件夹中的音频文件")
+            let plan = try await StoreImportPlan.make(urls, in: store, isManaged: isManaged)
+            session.openSources(plan.newSources.map { ($0.id, $0.url) }, closing: plan.mergedSources)
+
+            let questions = StoreImportQuestions(uiState: self.uiState, isInteractive: true)
+            var preparer = StoreImportPreparer(isManaged: isManaged, questions: questions)
+            preparer.override = target.override
+            preparer.chosenSheets = plan.sheets
+            let destination = ImportDestination(playlistID: target.playlistID, boundFolders: target.playlistID == nil ? [] : plan.folders, isManual: true)
+            let summary: ImportSummary
+            do {
+                summary = try await self.read(plan.roots, to: destination, with: preparer, store: store, operations: operations)
+            } catch {
+                await self.dropUnused(plan, summary: nil, in: store, session: session)
+                throw error
+            }
+            await self.dropUnused(plan, summary: summary, in: store, session: session)
+            self.report(summary, failures: plan.failures, splits: preparer.splits.all, target: target, origin: origin)
+            return summary
+        }
+    }
+
+    /// Looks for new files in a source, or one folder of it. Files that
+    /// changed or went missing are the file sync's work (4d).
+    func rescan(source id: String) async {
+        guard let session, let store = session.store, !runningRescans.contains(id),
+              let source = try? store.sources().value.first(where: { $0.id == id }) else { return }
+        let url = session.sourceURL(id) ?? URL(fileURLWithPath: source.lastKnownPath, isDirectory: true)
+        guard (try? url.checkResourceIsReachable()) == true else {
+            uiState?.showSidebarNotice("找不到“\(source.displayName)”，请确认磁盘已连接", style: .warning)
+            return
+        }
+        runningRescans.insert(id)
+        await run(.sourceScan, notice: "未能扫描“\(source.displayName)”", origin: .sourceMonitor) { operations in
+            operations.recordCheckpoint("正在查找“\(source.displayName)”中的新歌曲")
+            let questions = StoreImportQuestions(uiState: self.uiState, isInteractive: false)
+            let preparer = StoreImportPreparer(isManaged: false, questions: questions)
+            let summary = try await self.read(
+                [ImportRoot(url: url, sourceID: id, excludedPaths: Set(source.excludedPaths))],
+                to: ImportDestination(isManual: false), with: preparer, store: store, operations: operations)
+            self.record(summary, failures: [], splits: preparer.splits.all, origin: .sourceMonitor)
+            if !summary.wasCancelled {
+                self.uiState?.showSidebarNotice(summary.newTracks > 0 ? "新增 \(summary.newTracks) 首歌曲" : "没有新歌曲")
+            }
+            return summary
+        }
+        runningRescans.remove(id)
+    }
+
+    /// Takes a source out; its songs leave the library and the files stay.
+    func removeSource(_ id: String) async {
+        guard let session, let store = session.store else { return }
+        do {
+            try await session.operations.run(as: .other) { _ = try await store.removeSource(id) }
+            session.openSources([], closing: [id])
+        } catch {
+            Log.error("[StoreImport] source not removed: \(error)", category: .library)
+            uiState?.showSidebarNotice("未能移除来源", style: .warning)
+        }
+    }
+
+    /// Leaves a folder of a source out, or takes it back in and looks for
+    /// its songs.
+    func setExcluded(_ isExcluded: Bool, folder: String, of source: SourceRow) async {
+        guard let session else { return }
+        var paths = Set(source.excludedPaths)
+        if isExcluded { paths.insert(folder) } else { paths.remove(folder) }
+        do {
+            _ = try await session.write { [paths] in try await $0.setExcludedPaths(source.id, paths) }
+        } catch {
+            Log.error("[StoreImport] exclusion not saved: \(error)", category: .library)
+            uiState?.showSidebarNotice(isExcluded ? "未能排除这个文件夹" : "未能取消排除这个文件夹", style: .warning)
+            return
+        }
+        if !isExcluded { await rescan(source: source.id) }
+    }
+
+    private func read(_ roots: [ImportRoot], to destination: ImportDestination, with preparer: StoreImportPreparer, store: LibraryStore,
+                      operations: LibraryOperationCoordinator) async throws -> ImportSummary {
+        func files() -> DirectoryBatchSequence {
+            let generated = GeneratedAudioFilter()
+            return DirectoryBatchSequence(roots: roots, extensions: AudioFormatSupport.importableExtensions.subtracting(["cue"]),
+                                          skips: { generated.isGenerated($0) })
+        }
+        let progress = ImportProgress()
+        let counting = files()
+        let reporter = Task {
+            let count = Task.detached(priority: .utility) { try? await counting.count() }
+            let total = Task { progress.setTotal(await count.value) }
+            defer { count.cancel(); total.cancel() }
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard let (done, total) = progress.change() else { continue }
+                operations.recordProgress(completedCount: done, totalCount: total)
+                operations.recordCheckpoint(total.map { "已处理 \(done) / \($0) 个文件" } ?? "已处理 \(done) 个文件")
+            }
+        }
+        defer {
+            reporter.cancel()
+            preparer.questions.finish()
+        }
+        // Dismissing a question ends this import, not the caller.
+        let importing = Task {
+            try await store.importFiles(from: files(), to: destination, preparer: preparer, onFileFinished: { _ in progress.advance() })
+        }
+        preparer.questions.onDismiss = { importing.cancel() }
+        return try await withTaskCancellationHandler { try await importing.value } onCancel: { importing.cancel() }
+    }
+
+    /// One library operation, with its failure shown.
+    @discardableResult
+    private func run(_ kind: LibraryTaskKind, notice: String, origin: LibraryImportOrigin,
+                     _ body: @escaping @MainActor (LibraryOperationCoordinator) async throws -> ImportSummary) async -> ImportSummary? {
+        guard let session else { return nil }
+        let operations = session.operations
+        do {
+            return try await operations.run(as: kind) { try await body(operations) }
+        } catch is CancellationError {
+            return nil
+        } catch is LibraryOperationError {
+            uiState?.showSidebarNotice("资料库已切换或已关闭，本次导入已取消", style: .warning)
+        } catch CommandError.notFound {
+            uiState?.showSidebarNotice("目标播放列表已不存在，导入已取消", style: .warning)
+        } catch {
+            Log.error("[StoreImport] \(notice): \(error)", category: .import)
+            uiState?.showSidebarNotice(notice, style: .warning)
+        }
+        return nil
+    }
+
+    /// Sources recorded for files that did not come in.
+    private func dropUnused(_ plan: StoreImportPlan, summary: ImportSummary?, in store: LibraryStore, session: StoreLibrarySession) async {
+        let files = plan.newSources.filter { !$0.isFolder }.map(\.id)
+        // Out of a cancelled import, whose writes would not run.
+        await Task {
+            do {
+                try await store.removeEmptyFileSources(files)
+                let stopped = summary.map { $0.wasCancelled && $0.imported + $0.duplicates == 0 } ?? true
+                if stopped, plan.mergedSources.isEmpty {
+                    for source in plan.newSources where source.isFolder { try await store.removeSource(source.id) }
+                }
+                let left = Set(try store.sources().value.map(\.id))
+                session.openSources([], closing: plan.newSources.map(\.id).filter { !left.contains($0) })
+            } catch {
+                Log.warning("[StoreImport] unused sources kept: \(error)", category: .import)
+            }
+        }.value
+    }
+
+    // MARK: Results
+
+    private func report(_ summary: ImportSummary, failures: [ImportInputFailure], splits: [PendingProgramSplit], target: Target, origin: LibraryImportOrigin) {
+        record(summary, failures: failures, splits: splits, origin: origin)
+        guard !summary.wasCancelled, let uiState else { return }
+        if summary.newTracks > 0 {
+            uiState.showSidebarNotice("已导入 \(summary.newTracks) 首歌曲")
+        } else if summary.playlistAdditions > 0 {
+            uiState.showSidebarNotice("已添加 \(summary.playlistAdditions) 首歌曲")
+        } else if summary.failed + failures.count > 0 || !splits.isEmpty {
+            return
+        } else if summary.duplicates > 0 {
+            uiState.showSidebarNotice(target.playlistID == nil ? "所选歌曲已在资料库中" : "歌曲已在播放列表中")
+        } else {
+            uiState.showSidebarNotice("所选内容中没有可导入的音乐", style: .warning)
+        }
+    }
+
+    private func record(_ summary: ImportSummary, failures: [ImportInputFailure], splits: [PendingProgramSplit], origin: LibraryImportOrigin) {
+        Log.info("[StoreImport] job=\(summary.jobID) scanned=\(summary.scanned) new=\(summary.newTracks) known=\(summary.duplicates) "
+                 + "skipped=\(summary.skipped) failed=\(summary.failed) cancelled=\(summary.wasCancelled)", category: .import)
+        uiState?.recordLibraryImportFailures(failures + summary.failures.map { ImportInputFailure(url: $0.url, message: $0.message) }, origin: origin)
+        for split in splits { self.splits[split.proposal.id] = split }
+        uiState?.recordAudioProgramProposals(splits.map(\.proposal))
+    }
+
+    // MARK: Splitting known songs
+
+    /// The sidebar's "查看分轨": shows the tracks and applies them when the
+    /// listener agrees.
+    func reviewSplits(_ proposals: [AudioProgramExpansionProposal]) async {
+        guard let uiState, !isReviewingSplits else { return }
+        isReviewingSplits = true
+        defer { isReviewingSplits = false }
+        let pending = proposals.compactMap { splits[$0.id] }
+        guard !pending.isEmpty else { return }
+        var lines: [String] = []
+        for split in pending {
+            lines.append(split.proposal.sourceURL.lastPathComponent)
+            for track in split.tracks {
+                let seconds = Int(track.selection.duration)
+                let duration = String(format: "%d:%02d", seconds / 60, seconds % 60)
+                lines.append("\(track.selection.trackNumber). \(track.title) — \(track.artist)（\(duration)）")
+            }
+        }
+        guard await uiState.chooseAudioProgram(title: "分轨预览", fileName: "喜欢状态和播放次数随原来的歌曲保留在相同的分轨上",
+                                               labels: [], selected: 0, trackTitles: lines, actionTitle: "应用分轨") != nil else { return }
+        await applySplits(pending)
+    }
+
+    private func applySplits(_ pending: [PendingProgramSplit]) async {
+        guard let session, let store = session.store else { return }
+        let isManaged = session.isManaged
+        let summary = await run(.importFiles, notice: "未能应用分轨", origin: .toolbar) { operations in
+            var preparer = StoreImportPreparer(isManaged: isManaged, questions: StoreImportQuestions(uiState: self.uiState, isInteractive: true))
+            preparer.approvedSplits = pending.reduce(into: []) { $0.formUnion($1.assetIDs) }
+            preparer.chosenSheets = pending.reduce(into: [:]) { $0.merge($1.sheets) { first, _ in first } }
+            let roots = pending.flatMap(\.files).map { ImportRoot(url: $0.url, sourceID: $0.sourceID, basePath: $0.relativePath) }
+            return try await self.read(roots, to: ImportDestination(isManual: true), with: preparer, store: store, operations: operations)
+        }
+        guard let summary, !summary.wasCancelled, let uiState else { return }
+        uiState.recordLibraryImportFailures(summary.failures.map { ImportInputFailure(url: $0.url, message: $0.message) }, origin: .toolbar)
+        guard summary.failed == 0 else { return }
+        let done = Set(pending.map(\.proposal.id))
+        for id in done { splits[id] = nil }
+        uiState.pendingAudioExpansions.removeAll { done.contains($0.id) }
+        if uiState.pendingAudioExpansions.isEmpty { uiState.dismissSidebarNotice(tag: .audioPrograms) }
+        uiState.showSidebarNotice("已整理 \(summary.newTracks) 首歌曲")
+    }
+}
+
+/// Files done, from any thread; read a few times a second for the sidebar.
+private nonisolated final class ImportProgress: Sendable {
+    private let state = Mutex((done: 0, total: Int?.none, shown: -1))
+
+    func advance() { state.withLock { $0.done += 1 } }
+    func setTotal(_ total: Int?) { state.withLock { $0.total = total; $0.shown = -1 } }
+
+    func change() -> (Int, Int?)? {
+        state.withLock { state in
+            guard state.done != state.shown else { return nil }
+            state.shown = state.done
+            return (state.done, state.total.map { max($0, state.done) })
+        }
+    }
+}

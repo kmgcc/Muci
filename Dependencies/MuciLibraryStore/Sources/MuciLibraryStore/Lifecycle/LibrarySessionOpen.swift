@@ -56,6 +56,7 @@ extension LibraryStore {
             }
             let compensation = try store.compensateFileOperations()
             _ = try store.recoverFileOperations()
+            try store.closeInterruptedImports()
             return OpenedLibrary(store: store, info: try store.libraryInfo(), identity: identity, compensation: compensation)
         } catch {
             try? store.close()

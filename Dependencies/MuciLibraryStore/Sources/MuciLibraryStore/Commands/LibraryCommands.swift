@@ -217,17 +217,42 @@ extension LibraryStore {
 
     /// Records a new source; scanning it is the sync engine's work.
     public func addSource(_ input: SourceInput, id: String = UUID().uuidString) async throws -> String {
-        let name = input.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else { throw CommandError.invalid("source name is empty") }
+        try await addSources([(id, input)])
+        return id
+    }
+
+    /// Many at once, for files chosen one by one.
+    public func addSources(_ inputs: [(id: String, input: SourceInput)]) async throws {
+        guard !inputs.isEmpty else { return }
         _ = try await perform { db, context in
-            try db.execute(sql: """
+            let insert = try db.cachedStatement(sql: """
                 INSERT INTO source (id, kind, display_name, root_bookmark, last_known_path, volume_uuid, monitor_policy, status, updated_seq, created_at)
                 VALUES (?, ?, ?, ?, ?, ?, ?, 'available', ?, ?)
-                """, arguments: [id, input.kind.rawValue, name, input.bookmark, input.path, input.volumeUUID, input.monitorPolicy,
-                                 context.seq, context.now])
-            context.batch.sources.insert(id)
+                """)
+            for (id, input) in inputs {
+                let name = input.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !name.isEmpty else { throw CommandError.invalid("source name is empty") }
+                try insert.execute(arguments: [id, input.kind.rawValue, name, input.bookmark, input.path, input.volumeUUID, input.monitorPolicy,
+                                               context.seq, context.now])
+                context.batch.sources.insert(id)
+            }
         }
-        return id
+    }
+
+    /// After an import: single-file sources whose file did not come in.
+    public func removeEmptyFileSources(_ ids: [String]) async throws {
+        guard !ids.isEmpty else { return }
+        _ = try await perform { db, context in
+            let empty = try String.fetchAll(db, sql: """
+                SELECT id FROM source s WHERE kind = 'file' AND id IN (SELECT value FROM json_each(?))
+                  AND NOT EXISTS (SELECT 1 FROM media_location ml WHERE ml.source_id = s.id)
+                """, arguments: [EffectiveMetadata.jsonArray(ids)])
+            for id in empty {
+                try db.execute(sql: "DELETE FROM source WHERE id = ?", arguments: [id])
+                try context.tombstone(db, "source", id)
+                context.batch.sources.insert(id)
+            }
+        }
     }
 
     /// Changes the given fields; `nil` leaves a field as it is.
@@ -252,8 +277,10 @@ extension LibraryStore {
         }
     }
 
-    /// Replaces the source's excluded folders. Removing the tracks under a
-    /// newly excluded folder is the sync engine's next pass.
+    /// Replaces the source's excluded folders. Songs below a newly excluded
+    /// folder, and nowhere else, stay in the library as missing (v1): their
+    /// likes and statistics are there when the folder is taken back in and
+    /// scanned.
     @discardableResult
     public func setExcludedPaths(_ id: String, _ paths: Set<String>) async throws -> LibraryChangeBatch? {
         try await perform { db, context in
@@ -265,6 +292,20 @@ extension LibraryStore {
             }
             for path in paths.subtracting(current) {
                 try db.execute(sql: "INSERT INTO source_excluded_path (source_id, relative_path) VALUES (?, ?)", arguments: [id, path])
+                let assets = try String.fetchAll(db, sql: """
+                    UPDATE media_location SET availability = 'missing'
+                    WHERE source_id = ?1 AND substr(relative_path, 1, length(?2) + 1) = ?2 || '/' AND availability != 'missing'
+                    RETURNING media_asset_id
+                    """, arguments: [id, path])
+                for track in try String.fetchAll(db, sql: """
+                    UPDATE track SET availability = 'missing', updated_seq = ?1
+                    WHERE media_asset_id IN (SELECT value FROM json_each(?2)) AND availability != 'missing'
+                      AND NOT EXISTS (SELECT 1 FROM media_location ml WHERE ml.media_asset_id = track.media_asset_id AND ml.availability != 'missing')
+                    RETURNING id
+                    """, arguments: [context.seq, EffectiveMetadata.jsonArray(assets)]) {
+                    context.trackUpdated(track, [.display])
+                    context.batch.media.insert(track)
+                }
             }
             try db.execute(sql: "UPDATE source SET updated_seq = ? WHERE id = ?", arguments: [context.seq, id])
             context.batch.sources.insert(id)

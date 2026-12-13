@@ -148,4 +148,34 @@ import Testing
             #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM track WHERE media_asset_id = ?", arguments: [group]) == 2)
         }
     }
+
+    /// One CUE sheet over two files: v1 gives both one group, and each
+    /// segment still has to play from its own file.
+    @Test func programOverSeveralFilesKeepsEachFile() throws {
+        let root = temp("mf-old")
+        try write(root, "library.json", ["schemaVersion": 1, "libraryID": "LIB-F", "mode": "referenced", "displayName": "Ref"])
+        try write(root, "Sources/S1/source.json", ["id": "S1", "mode": "directory", "displayName": "Music", "lastKnownPath": "/music"])
+        for (id, number, file) in [("Z1", 1, "a.flac"), ("Z2", 2, "a.flac"), ("A3", 3, "b.flac")] {
+            let locator: [String: Any] = ["kind": "referenced", "referenced": [
+                "lastKnownPath": "/music/disc/\(file)", "primarySourceID": "S1", "primaryLocationID": "LOC-\(id)",
+                "fingerprint": ["fileSize": 99, "modifiedAt": 1.0],
+                "sourceMemberships": [["sourceID": "S1", "relativePath": "disc/\(file)"]],
+                "primaryAudioProperties": ["mediaSelection": selection(number, start: 0, descriptor: "/music/disc/disc.cue")],
+            ]]
+            try write(root, "Tracks/\(id)/meta.json", meta(id, title: "Part \(number)", locator: locator))
+        }
+        try write(root, "Sources/logical-track-removals.json", ["\(group.lowercased()):-1:4"])
+        let target = temp("mf-new").appendingPathComponent("Ref.muci-migrating")
+        let report = try LegacyMigrator(legacyRoot: root, targetRoot: target).run()
+        #expect(report.failures.isEmpty, "\(report.checks.filter { $0.value != "ok" })")
+        let store = try LibraryStore(rootURL: target)
+        try store.pool.read { db in
+            let files = try Row.fetchAll(db, sql: """
+                SELECT t.id, t.media_asset_id, l.relative_path FROM track t JOIN media_location l ON l.media_asset_id = t.media_asset_id ORDER BY t.segment_index
+                """)
+            #expect(files.map { $0["relative_path"] as String } == ["disc/a.flac", "disc/a.flac", "disc/b.flac"])
+            #expect(files[0]["media_asset_id"] == group && files[2]["media_asset_id"] != group)
+            #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM track_segment_state WHERE segment_index = 4") == 2)
+        }
+    }
 }

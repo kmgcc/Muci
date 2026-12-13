@@ -51,6 +51,8 @@ extension LibraryStore {
         var assetID: String
         var managedPath: String
         var staging: String
+        /// Companions placed with the file (a WavPack correction, a CUE sheet).
+        var companions: [String]?
     }
 
     struct DeletePayload: Codable {
@@ -72,7 +74,7 @@ extension LibraryStore {
         let stagingURL: URL
     }
 
-    private func insertOperation(_ db: Database, id: String, kind: String, state: String = "prepared", payload: some Encodable, notBefore: Int64? = nil) throws {
+    func insertOperation(_ db: Database, id: String, kind: String, state: String = "prepared", payload: some Encodable, notBefore: Int64? = nil) throws {
         let text = String(decoding: try JSONEncoder().encode(payload), as: UTF8.self)
         try db.execute(sql: "INSERT INTO pending_file_operation (id, kind, state, payload, not_before, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
                        arguments: [id, kind, state, text, notBefore, Self.nowMs(), Self.nowMs()])
@@ -111,6 +113,56 @@ extension LibraryStore {
         }
     }
 
+    /// A managed copy of `source` and its companions, in `Media/` and
+    /// waiting for its rows: intent, then file work. The confirming
+    /// transaction is `commitImport`'s; `abandonImport` undoes it.
+    public func placeManagedMedia(_ source: URL, companions: [(role: String, url: URL)] = [], assetID: String = UUID().uuidString) throws -> PlacedMedia {
+        let id = UUID().uuidString, staging = "import-\(id)"
+        let path = ManagedMediaArea.relativePath(assetID: assetID, ext: source.pathExtension)
+        let extras = companions.map { (role: $0.role, url: $0.url, path: ManagedMediaArea.relativePath(assetID: assetID, role: $0.role, ext: $0.url.pathExtension)) }
+        try pool.write { db in
+            try insertOperation(db, id: id, kind: "import_media", payload: ImportMediaPayload(
+                assetID: assetID, managedPath: path, staging: staging, companions: extras.isEmpty ? nil : extras.map(\.path)))
+        }
+        let stagingURL = rootURL.appendingPathComponent("Staging").appendingPathComponent(staging)
+        let area = ManagedMediaArea(root: rootURL.appendingPathComponent("Media"), staging: stagingURL)
+        defer { try? FileManager.default.removeItem(at: stagingURL) }
+        func place(_ url: URL, at path: String) throws -> PlacedMedia.File {
+            let placed = try area.place(from: url, at: path)
+            return PlacedMedia.File(managedPath: path, stat: ImportFileStat(volumeUUID: placed.volumeUUID, fileID: placed.fileID,
+                                                                            size: placed.bytes, mtimeNs: placed.mtimeNs), digest: placed.digest)
+        }
+        do {
+            let main = try place(source, at: path)
+            var files: [String: PlacedMedia.File] = [:]
+            for extra in extras { files[extra.role] = try place(extra.url, at: extra.path) }
+            return PlacedMedia(operationID: id, assetID: assetID, main: main, companions: files)
+        } catch {
+            for path in [path] + extras.map(\.path) { try? FileManager.default.removeItem(at: area.url(path)) }
+            try? finishOperation(id)
+            throw error
+        }
+    }
+
+    /// Undoes file work whose rows will not be written: the managed copies
+    /// and the decrypted NCM output this import made.
+    public func abandonImport(_ item: ImportedMedia) {
+        if case .managed(let placed) = item.placement {
+            for file in [placed.main] + placed.companions.values { try? FileManager.default.removeItem(at: media.url(file.managedPath)) }
+            try? finishOperation(placed.operationID)
+        }
+        if let operation = item.conversion?.operationID { abandonNCMOutput(operation) }
+    }
+
+    /// Removes an output this import wrote and nothing uses.
+    public func abandonNCMOutput(_ operation: String) {
+        guard let text = try? pool.read({ db in
+            try String.fetchOne(db, sql: "SELECT payload FROM pending_file_operation WHERE id = ? AND kind = 'ncm_output'", arguments: [operation])
+        }), let payload = try? JSONDecoder().decode(NCMPayload.self, from: Data(text.utf8)) else { return }
+        try? FileManager.default.removeItem(atPath: payload.output)
+        try? finishOperation(operation)
+    }
+
     // MARK: delete_media
 
     /// Call inside the transaction that removes the asset's last track; the
@@ -125,11 +177,14 @@ extension LibraryStore {
 
     /// Intent after the user confirmed moving an in-place file to the Trash.
     public func queueTrash(locationID: String, path: URL) throws {
+        _ = try durableWrite { db in try queueTrash(db, path: path, locationID: locationID) }
+    }
+
+    /// The same inside the transaction that removes the file's tracks.
+    func queueTrash(_ db: Database, path: URL, locationID: String? = nil) throws {
         guard let identity = FileIdentity.of(path) else { throw FileOperationError.sourceChanged }
-        _ = try durableWrite { db in
-            try insertOperation(db, id: UUID().uuidString, kind: "trash_user_file",
-                                payload: DeletePayload(path: path.path, identity: identity, locationID: locationID))
-        }
+        try insertOperation(db, id: UUID().uuidString, kind: "trash_user_file",
+                            payload: DeletePayload(path: path.path, identity: identity, locationID: locationID))
     }
 
     // MARK: ncm_output
@@ -141,6 +196,12 @@ extension LibraryStore {
         let id = UUID().uuidString
         try pool.write { db in try insertOperation(db, id: id, kind: "ncm_output", payload: NCMPayload(output: output.path)) }
         return id
+    }
+
+    /// The output at `file` is complete: records its size and digest.
+    public func markNCMOutputWritten(_ id: String, at file: URL) throws {
+        guard let size = ImportFileStat.of(file)?.size, let digest = HashFileArea.hashFile(file) else { throw CocoaError(.fileReadNoSuchFile) }
+        try markNCMOutputWritten(id, size: size, digest: digest)
     }
 
     /// The output is written and checked: records what a complete file is.
@@ -169,23 +230,32 @@ extension LibraryStore {
 
     /// Carries out due destructive operations (delete_media, trash_user_file):
     /// identity first, in-use files wait (§10.4; managed files register
-    /// their `Media/`-relative path in `inUse`).
-    public func runFileOperations(now: Int64 = LibraryStore.nowMs(), inUse: InUseRegistry = InUseRegistry()) throws -> FileOperationRecovery {
+    /// their `Media/`-relative path in `inUse`). One that cannot be carried
+    /// out is reported and tried again next time. `includingTrash: false` at
+    /// opening: moving the user's files is not repeated without them (§10.2).
+    @discardableResult
+    public func runFileOperations(now: Int64 = LibraryStore.nowMs(), inUse: InUseRegistry = InUseRegistry(),
+                                  includingTrash: Bool = true) throws -> FileOperationRecovery {
         var result = FileOperationRecovery()
         let rows = try pool.read { db in
             try Row.fetchAll(db, sql: """
                 SELECT id, kind, payload FROM pending_file_operation
-                WHERE kind IN ('delete_media','trash_user_file') AND state = 'prepared' AND (not_before IS NULL OR not_before <= ?)
+                WHERE (kind = 'delete_media' OR (kind = 'trash_user_file' AND ?)) AND state = 'prepared' AND (not_before IS NULL OR not_before <= ?)
                 ORDER BY created_at
-                """, arguments: [now])
+                """, arguments: [includingTrash, now])
         }
         for row in rows {
             let id: String = row["id"]
             let payload = try JSONDecoder().decode(DeletePayload.self, from: Data((row["payload"] as String).utf8))
-            if row["kind"] == "delete_media" {
-                try executeDelete(id: id, payload: payload, now: now, inUse: inUse, into: &result)
-            } else {
-                try executeTrash(id: id, payload: payload, into: &result)
+            do {
+                if row["kind"] == "delete_media" {
+                    try executeDelete(id: id, payload: payload, now: now, inUse: inUse, into: &result)
+                } else {
+                    try executeTrash(id: id, payload: payload, into: &result)
+                }
+            } catch {
+                try setState(id, "prepared", error: String(describing: error))
+                result.failed.append(id)
             }
         }
         return result
@@ -264,7 +334,7 @@ extension LibraryStore {
                     try finishOperation(id); result.completed.append(id)
                 } else {
                     // The original is still at its source; this copy has no rows.
-                    try? fm.removeItem(at: final)
+                    for url in [final] + (payload.companions ?? []).map(media.url) { try? fm.removeItem(at: url) }
                     try setState(id, "failed", error: "interrupted before confirmation")
                     result.failed.append(id)
                 }

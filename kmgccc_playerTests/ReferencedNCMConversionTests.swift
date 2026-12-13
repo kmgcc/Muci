@@ -746,7 +746,8 @@ final class ReferencedNCMConversionTests: XCTestCase {
         try encoder.encode(journal).write(to: paths.ncmConversionsURL, options: .atomic)
     }
 
-    private static func makeSyntheticNCM(metadata: NCMMetadata) throws -> Data {
+    /// With `audio`, a whole file the converter can decrypt.
+    static func makeSyntheticNCM(metadata: NCMMetadata, audio: Data? = nil) throws -> Data {
         let coreKey = Data([
             0x68, 0x7A, 0x48, 0x52, 0x41, 0x6D, 0x73, 0x6F,
             0x35, 0x6B, 0x49, 0x6E, 0x62, 0x61, 0x78, 0x57
@@ -774,6 +775,23 @@ final class ReferencedNCMConversionTests: XCTestCase {
         result.append(contentsOf: encryptedKey)
         appendUInt32LE(metadataBody.count, to: &result)
         result.append(contentsOf: metadataBody)
+        guard let audio else { return result }
+        // No embedded cover: a gap and two zero lengths.
+        result.append(contentsOf: [UInt8](repeating: 0, count: 13))
+        let key = Array("synthetic-ncm-key-data".utf8.dropFirst(17))
+        var box = (0...255).map { UInt8($0) }
+        var last: UInt8 = 0
+        for i in 0..<256 {
+            let swap = box[i]
+            last = swap &+ last &+ key[i % key.count]
+            box[i] = box[Int(last)]
+            box[Int(last)] = swap
+        }
+        result.append(contentsOf: audio.enumerated().map { offset, byte in
+            let j = ((offset % 0x8000) + 1) & 0xFF
+            let first = Int(box[j])
+            return byte ^ box[(first + Int(box[(first + j) & 0xFF])) & 0xFF]
+        })
         return result
     }
 

@@ -318,7 +318,9 @@ def cmd_external_add(a):
 
 
 APP = ROOT / "build/DerivedData-dev/Build/Products" / os.environ.get("CONFIGURATION", "Release") / "Muci Dev.app"
-LAUNCH_ENV = {"KMGCCC_LOG_LEVEL": "info", "KMGCCC_AUTOMATION_UNATTENDED": "1", "KMGCCC_DEBUG_UI_HOOKS": "1", "KMGCCC_LOG_PUBLIC": "1"}
+LAUNCH_ENV = {"KMGCCC_LOG_LEVEL": "info", "KMGCCC_AUTOMATION_UNATTENDED": "1", "KMGCCC_DEBUG_UI_HOOKS": "1", "KMGCCC_LOG_PUBLIC": "1",
+              # Paths the `library.import` UI hook imports, one a line.
+              "KMGCCC_DEBUG_IMPORT_LIST": "/tmp/muci-dev-import.txt"}
 
 
 def dev_pids() -> list[int]:

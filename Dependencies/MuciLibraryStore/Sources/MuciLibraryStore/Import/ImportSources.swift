@@ -1,16 +1,20 @@
 import Foundation
 
 /// One file seen by the enumerator. Only identity and size; no metadata yet.
-public struct ScannedFile: Sendable {
+public struct ScannedFile: Sendable, Equatable {
     public var url: URL
+    /// The source it was found in; `nil`: chosen on its own.
+    public var sourceID: String?
+    /// Below the source's root.
     public var relativePath: String
     public var volumeUUID: String?
     public var fileID: UInt64?
     public var size: Int64
     public var mtimeNs: Int64
 
-    public init(url: URL, relativePath: String, volumeUUID: String?, fileID: UInt64?, size: Int64, mtimeNs: Int64) {
+    public init(url: URL, sourceID: String? = nil, relativePath: String, volumeUUID: String?, fileID: UInt64?, size: Int64, mtimeNs: Int64) {
         self.url = url
+        self.sourceID = sourceID
         self.relativePath = relativePath
         self.volumeUUID = volumeUUID
         self.fileID = fileID
@@ -18,15 +22,44 @@ public struct ScannedFile: Sendable {
         self.mtimeNs = mtimeNs
     }
 
+    /// A file on disk; `nil` when it is not a readable regular file.
+    public init?(url: URL, sourceID: String? = nil, relativePath: String = "") {
+        guard let stat = ImportFileStat.of(url) else { return nil }
+        self.init(url: url, sourceID: sourceID, relativePath: relativePath, volumeUUID: stat.volumeUUID,
+                  fileID: UInt64(bitPattern: stat.fileID), size: stat.size, mtimeNs: stat.mtimeNs)
+    }
+
+    public var stat: ImportFileStat {
+        ImportFileStat(volumeUUID: volumeUUID, fileID: fileID.map { Int64(bitPattern: $0) } ?? 0, size: size, mtimeNs: mtimeNs)
+    }
+
     /// Dedupe key (design §9.5): physical identity when available, else the path.
     var dedupeKey: String {
         if let volumeUUID, let fileID { return "\(volumeUUID):\(fileID)" }
-        return "path:\(relativePath)"
+        return "path:\(url.path)"
     }
 }
 
-/// Lazily walks a directory tree and yields batches of audio files. Nothing
-/// is listed ahead of the consumer: each `next()` lists only as many
+/// One place an import reads: a folder with everything below it, or a file.
+public struct ImportRoot: Sendable {
+    public var url: URL
+    public var sourceID: String?
+    /// Where `url` lies below the source's root: a folder inside a source,
+    /// or the file's path in its source. Empty for the root itself.
+    public var basePath: String
+    /// Folders of the source the user left out.
+    public var excludedPaths: Set<String>
+
+    public init(url: URL, sourceID: String? = nil, basePath: String = "", excludedPaths: Set<String> = []) {
+        self.url = url
+        self.sourceID = sourceID
+        self.basePath = basePath
+        self.excludedPaths = excludedPaths
+    }
+}
+
+/// Lazily walks folders and yields batches of audio files. Nothing is
+/// listed ahead of the consumer: each `next()` lists only as many
 /// directories as it needs to fill one batch, so a 20k-file tree never sits
 /// in memory as a URL array (design §9.5 「枚举是流」).
 public struct DirectoryBatchSequence: AsyncSequence, Sendable {
@@ -37,88 +70,112 @@ public struct DirectoryBatchSequence: AsyncSequence, Sendable {
         "wv", "ape", "dsf", "dff", "caf",
     ]
 
-    let root: URL
+    let roots: [ImportRoot]
     let batchSize: Int
+    let extensions: Set<String>
+    let skips: @Sendable (URL) -> Bool
 
-    public init(root: URL, batchSize: Int) {
-        self.root = root.standardizedFileURL
+    /// `skips`: files to pass over, such as audio the app made itself from
+    /// an NCM file or a movie.
+    public init(roots: [ImportRoot], batchSize: Int = 100, extensions: Set<String> = audioExtensions,
+                skips: @escaping @Sendable (URL) -> Bool = { _ in false }) {
+        self.roots = roots.map { ImportRoot(url: $0.url.standardizedFileURL, sourceID: $0.sourceID, basePath: $0.basePath, excludedPaths: $0.excludedPaths) }
         self.batchSize = batchSize
+        self.extensions = extensions
+        self.skips = skips
     }
 
-    public func makeAsyncIterator() -> Iterator {
-        Iterator(root: root, batchSize: batchSize)
+    public init(root: URL, batchSize: Int) {
+        self.init(roots: [ImportRoot(url: root)], batchSize: batchSize)
+    }
+
+    public func makeAsyncIterator() -> Iterator { Iterator(self) }
+
+    /// How many files there are, for a progress bar; holds none of them.
+    public func count() async throws -> Int {
+        var total = 0
+        for try await batch in self { total += batch.count }
+        return total
     }
 
     public struct Iterator: AsyncIteratorProtocol {
-        private let root: URL
-        private let rootPathLength: Int
-        private let batchSize: Int
-        private let volumeUUID: String?
-        private var pendingDirectories: [URL]
+        private let sequence: DirectoryBatchSequence
+        private var pendingRoots: [ImportRoot]
+        private var root: ImportRoot?
+        private var volumeUUID: String?
+        /// With their path below the root: the system may spell a child's
+        /// full path otherwise (`/private/var`).
+        private var pendingDirectories: [(url: URL, path: String)] = []
         private var pendingFiles: [ScannedFile] = []
 
-        private static let keys: [URLResourceKey] = [
-            .isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey,
-            .fileSizeKey, .contentModificationDateKey, .fileIdentifierKey,
+        private static let keys: Set<URLResourceKey> = [
+            .isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .isAliasFileKey, .isPackageKey,
         ]
 
-        init(root: URL, batchSize: Int) {
-            self.root = root
-            rootPathLength = root.path.count + 1
-            self.batchSize = batchSize
-            volumeUUID = try? root.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString
-            pendingDirectories = [root]
+        init(_ sequence: DirectoryBatchSequence) {
+            self.sequence = sequence
+            pendingRoots = sequence.roots.reversed()
         }
 
         public mutating func next() async throws -> [ScannedFile]? {
-            while pendingFiles.count < batchSize, let directory = pendingDirectories.popLast() {
+            while pendingFiles.count < sequence.batchSize {
                 try Task.checkCancellation()
-                list(directory)
+                if let directory = pendingDirectories.popLast() {
+                    list(directory)
+                } else if let next = pendingRoots.popLast() {
+                    open(next)
+                } else {
+                    break
+                }
             }
             guard !pendingFiles.isEmpty else { return nil }
-            let take = Swift.min(batchSize, pendingFiles.count)
+            let take = Swift.min(sequence.batchSize, pendingFiles.count)
             let batch = Array(pendingFiles.prefix(take))
             pendingFiles.removeFirst(take)
             return batch
         }
 
-        private mutating func list(_ directory: URL) {
-            autoreleasepool {
-                guard let children = try? FileManager.default.contentsOfDirectory(
-                    at: directory,
-                    includingPropertiesForKeys: Self.keys,
-                    options: [.skipsHiddenFiles, .skipsPackageDescendants]
-                ) else { return }
-                var subdirectories: [URL] = []
-                for child in children {
-                    guard let values = try? child.resourceValues(forKeys: Set(Self.keys)) else { continue }
-                    // Symbolic links inside a source are not followed (design §12.3).
-                    if values.isSymbolicLink == true { continue }
-                    if values.isDirectory == true {
-                        subdirectories.append(child)
-                        continue
-                    }
-                    guard values.isRegularFile == true,
-                          Self.audioExtensionsContains(child.pathExtension) else { continue }
-                    let path = child.path
-                    let relative = path.count > rootPathLength ? String(path.dropFirst(rootPathLength)) : child.lastPathComponent
-                    let mtime = values.contentModificationDate.map { Int64($0.timeIntervalSince1970 * 1_000_000_000) } ?? 0
-                    pendingFiles.append(ScannedFile(
-                        url: child,
-                        relativePath: relative,
-                        volumeUUID: volumeUUID,
-                        fileID: values.fileIdentifier,
-                        size: Int64(values.fileSize ?? 0),
-                        mtimeNs: mtime
-                    ))
-                }
-                // Reverse so popLast visits directories in listing order.
-                pendingDirectories.append(contentsOf: subdirectories.sorted { $0.path > $1.path })
+        private mutating func open(_ root: ImportRoot) {
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: root.url.path, isDirectory: &isDirectory) else { return }
+            self.root = root
+            volumeUUID = try? root.url.resourceValues(forKeys: [.volumeUUIDStringKey]).volumeUUIDString
+            if isDirectory.boolValue {
+                pendingDirectories = [(root.url, root.basePath)]
+            } else {
+                // A file chosen on its own is taken as it is: the user saw it.
+                add(root.url, relativePath: root.basePath)
             }
         }
 
-        private static func audioExtensionsContains(_ ext: String) -> Bool {
-            DirectoryBatchSequence.audioExtensions.contains(ext.lowercased())
+        private mutating func add(_ url: URL, relativePath: String) {
+            var info = stat()
+            guard stat(url.path, &info) == 0, info.st_mode & S_IFMT == S_IFREG else { return }
+            pendingFiles.append(ScannedFile(
+                url: url, sourceID: root?.sourceID, relativePath: relativePath, volumeUUID: volumeUUID, fileID: UInt64(info.st_ino),
+                size: Int64(info.st_size), mtimeNs: Int64(info.st_mtimespec.tv_sec) * 1_000_000_000 + Int64(info.st_mtimespec.tv_nsec)))
+        }
+
+        private mutating func list(_ directory: (url: URL, path: String)) {
+            guard let root else { return }
+            autoreleasepool {
+                guard let children = try? FileManager.default.contentsOfDirectory(
+                    at: directory.url, includingPropertiesForKeys: Array(Self.keys), options: [.skipsHiddenFiles]
+                ) else { return }
+                var subdirectories: [(url: URL, path: String)] = []
+                for child in children.sorted(by: { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }) {
+                    // Links and aliases inside a source are not followed (design §12.3).
+                    guard let values = try? child.resourceValues(forKeys: Self.keys), values.isSymbolicLink != true, values.isAliasFile != true else { continue }
+                    let path = directory.path.isEmpty ? child.lastPathComponent : directory.path + "/" + child.lastPathComponent
+                    if values.isDirectory == true {
+                        if values.isPackage != true, !root.excludedPaths.contains(path) { subdirectories.append((child, path)) }
+                    } else if values.isRegularFile == true, sequence.extensions.contains(child.pathExtension.lowercased()), !sequence.skips(child) {
+                        add(child, relativePath: path)
+                    }
+                }
+                // Reversed, so popLast visits folders in listing order.
+                pendingDirectories.append(contentsOf: subdirectories.reversed())
+            }
         }
     }
 }

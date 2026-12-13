@@ -11,21 +11,31 @@ public struct ImportOptions: Sendable {
     public init() {}
 }
 
-public struct ImportSummary: Sendable {
-    public var jobID: String = ""
-    public var scanned = 0
-    public var imported = 0
-    public var duplicates = 0
-    public var failed = 0
-    public var batches = 0
+/// One committed batch.
+public struct CommittedBatch: Sendable {
+    /// `nil`: nothing in the library changed.
+    public var seq: Int64?
+    public var insertedTrackIDs: [String]
+    /// The whole import so far.
+    public var summary: ImportSummary
 }
 
-/// Per-batch callback payload, the prototype's stand-in for a
-/// `LibraryChangeBatch` (design §8.2).
-public struct CommittedBatch: Sendable {
-    public var seq: Int64
-    public var insertedTrackIDs: Int
-    public var summary: ImportSummary
+/// What the pipeline asks for one file.
+public struct ImportRequest: Sendable {
+    public var file: ScannedFile
+    /// The file's media, when the library knows this very file.
+    public var match: ImportMatch?
+    public var isManual: Bool
+    /// Content and name matches look only at songs older than the import,
+    /// so its result does not depend on how files fall into batches.
+    public var startedAt: Int64
+}
+
+/// Turns a file into what the library stores. Runs off the main actor, a
+/// few at a time; it may place managed copies and stage artwork, which the
+/// pipeline undoes when the file is not committed.
+public protocol ImportPreparer: Sendable {
+    func prepare(_ request: ImportRequest, in store: LibraryStore) async throws -> PreparedImport
 }
 
 /// Limits the bytes held by in-flight file work. Waiters are served in order.
@@ -59,294 +69,163 @@ actor ByteBudget {
     }
 }
 
-/// A file ready to commit: metadata plus the artwork hash, no artwork bytes.
-struct PreparedTrack: Sendable {
-    var file: ScannedFile
-    var metadata: ExtractedMetadata
-    var artworkHash: String?
-    var artworkSize: Int
-    var lyricsHash: String?
-}
-
-enum PreparedResult: Sendable {
-    case ready(PreparedTrack)
-    case failed(ScannedFile, String)
-}
-
 extension LibraryStore {
-    /// Streaming import (design §9.5): pull a batch, drop duplicates, read
-    /// metadata with bounded concurrency and bytes, write artwork files,
-    /// commit the batch in one transaction while the next batch is read.
+    /// Streaming import (design §9.5): pull a batch, drop repeats, look the
+    /// files up by index, prepare them with bounded concurrency and bytes,
+    /// commit the batch in one transaction while the next one is prepared.
     /// Memory depends on batch size, not on the number of files.
+    ///
+    /// Cancelling stops between files: committed batches stay, prepared but
+    /// uncommitted files are undone, and the summary says so.
     public func importFiles<Batches: AsyncSequence & Sendable>(
         from batches: Batches,
-        sourceID: String,
-        reader: some MetadataReader,
+        to destination: ImportDestination,
+        preparer: some ImportPreparer,
         options: ImportOptions = ImportOptions(),
+        onFileFinished: @escaping @Sendable (ScannedFile) -> Void = { _ in },
         onBatchCommitted: @escaping @Sendable (CommittedBatch) -> Void = { _ in }
     ) async throws -> ImportSummary where Batches.Element == [ScannedFile] {
-        let jobID = UUID().uuidString
-        try await pool.write { db in
-            try db.execute(
-                sql: "INSERT INTO background_job (id, kind, state, created_at) VALUES (?, 'import', 'running', ?)",
-                arguments: [jobID, Self.nowMs()]
-            )
-            try db.execute(
-                sql: """
-                INSERT OR IGNORE INTO source (id, kind, display_name, monitor_policy, status, created_at)
-                VALUES (?, 'directory', ?, 'on', 'available', ?)
-                """,
-                arguments: [sourceID, sourceID, Self.nowMs()]
-            )
-        }
-        var summary = ImportSummary(jobID: jobID)
-        var seenKeys = Set<String>()
-        var itemSeq = 0
+        let startedAt = Self.nowMs()
+        var summary = ImportSummary()
+        summary.jobID = try await beginImport(destination, at: startedAt)
+        let jobID = summary.jobID
+        let origins = try importOrigins()
         let budget = ByteBudget(capacity: options.byteBudget)
-        var pendingCommit: Task<CommittedBatch, Error>?
+        var seen = Set<String>()
+        var itemSeq = 0
+        var committing: Task<ImportCommitOutcome, Never>?
 
-        for try await batch in batches {
-            try Task.checkCancellation()
-            summary.scanned += batch.count
-
-            // 1. Dedupe within this import (Set of keys) and against the database (index lookup).
-            var fresh: [ScannedFile] = []
-            var duplicates: [ScannedFile] = []
-            fresh.reserveCapacity(batch.count)
-            for file in batch {
-                if seenKeys.insert(file.dedupeKey).inserted { fresh.append(file) } else { duplicates.append(file) }
-            }
-            let existing = try await existingKeys(for: fresh, sourceID: sourceID)
-            let isKnown: (ScannedFile) -> Bool = { existing.contains($0.dedupeKey) || existing.contains("path:\($0.relativePath)") }
-            duplicates += fresh.filter(isKnown)
-            fresh.removeAll(where: isKnown)
-            summary.duplicates += duplicates.count
-
-            // 2. Read metadata and write artwork files, bounded by count and bytes.
-            let prepared = try await prepare(fresh, reader: reader, budget: budget, options: options)
-
-            // 3. Commit. At most one commit is in flight while the next batch is read.
-            if let pendingCommit {
-                let committed = try await pendingCommit.value
-                onBatchCommitted(committed)
-            }
-            let firstSeq = itemSeq
-            itemSeq += prepared.count + duplicates.count
-            for result in prepared {
-                switch result {
-                case .ready: summary.imported += 1
-                case .failed: summary.failed += 1
-                }
-            }
+        func settle(_ task: Task<ImportCommitOutcome, Never>) async {
+            let outcome = await task.value
+            summary.imported += outcome.newFiles
+            summary.duplicates += outcome.reusedFiles
+            summary.skipped += outcome.skipped
+            summary.failed += outcome.failures.count
+            summary.failures += outcome.failures.prefix(max(0, 200 - summary.failures.count))
+            summary.newTracks += outcome.newTracks.count
+            summary.reusedTracks += outcome.reusedTracks.count
+            summary.playlistAdditions += outcome.playlistAdditions
+            summary.playlistMembers += outcome.playlistMembers
             summary.batches += 1
-            let snapshot = summary
-            pendingCommit = Task {
-                let (seq, inserted) = try await self.commit(prepared, duplicates: duplicates, sourceID: sourceID,
-                                                            jobID: jobID, firstItemSeq: firstSeq)
-                return CommittedBatch(seq: seq, insertedTrackIDs: inserted, summary: snapshot)
+            onBatchCommitted(CommittedBatch(seq: outcome.seq, insertedTrackIDs: outcome.newTracks, summary: summary))
+        }
+
+        do {
+            for try await batch in batches {
+                try Task.checkCancellation()
+                summary.scanned += batch.count
+                // A file reached twice (hard links, overlapping choices) counts once.
+                let files = batch.filter { seen.insert($0.dedupeKey).inserted }
+                summary.duplicates += batch.count - files.count
+                let lookup = try importLookup(files, origins: origins)
+                let requests = files.indices.map { index in
+                    (ImportRequest(file: files[index], match: lookup.matches[index], isManual: destination.isManual, startedAt: startedAt),
+                     !destination.isManual && lookup.ignored.contains(index))
+                }
+                let prepared = await prepare(requests, preparer: preparer, budget: budget, options: options, onFileFinished: onFileFinished)
+                // At most one commit is in flight while the next batch is prepared.
+                if let running = committing { await settle(running); committing = nil }
+                if Task.isCancelled {
+                    prepared.forEach(abandon)
+                    throw CancellationError()
+                }
+                let first = itemSeq
+                itemSeq += prepared.count
+                // Its own task: a cancelled import still finishes the batch it is writing.
+                committing = Task { await self.commitImport(prepared, to: destination, jobID: jobID, firstSeq: first) }
             }
+        } catch is CancellationError {
+            summary.wasCancelled = true
+        } catch {
+            if let running = committing { await settle(running) }
+            await finishImport(summary, state: "failed", error: String(describing: error))
+            throw error
         }
-        if let pendingCommit {
-            onBatchCommitted(try await pendingCommit.value)
-        }
-        let result = "{\"scanned\":\(summary.scanned),\"imported\":\(summary.imported),\"duplicates\":\(summary.duplicates),\"failed\":\(summary.failed)}"
-        try await pool.write { db in
-            try db.execute(sql: "UPDATE background_job SET state = 'succeeded', result = ? WHERE id = ?",
-                           arguments: [result, jobID])
-        }
+        if let running = committing { await settle(running) }
+        await finishImport(summary, state: summary.wasCancelled ? "cancelled" : "succeeded", error: nil)
         return summary
     }
 
-    private func existingKeys(for files: [ScannedFile], sourceID: String) async throws -> Set<String> {
-        guard !files.isEmpty else { return [] }
-        // Group by volume so the lookup is an index SEARCH on
-        // (volume_uuid, file_id), not a scan of every location per batch.
-        var idsByVolume: [String: [Int64]] = [:]
-        for file in files {
-            if let volume = file.volumeUUID, let id = file.fileID {
-                idsByVolume[volume, default: []].append(Int64(bitPattern: id))
-            }
+    /// The job row, and the playlist bindings the user asked for. Fails
+    /// before any file is touched when the playlist is gone.
+    private func beginImport(_ destination: ImportDestination, at now: Int64) async throws -> String {
+        let id = UUID().uuidString
+        if let playlist = destination.playlistID {
+            let exists = try await pool.read { db in try Bool.fetchOne(db, sql: "SELECT 1 FROM playlist WHERE id = ?", arguments: [playlist]) == true }
+            guard exists else { throw CommandError.notFound(playlist) }
+            for folder in destination.boundFolders { try await bindPlaylist(playlist, toSource: folder.sourceID, folder: folder.path) }
         }
-        let paths = files.map(\.relativePath)
-        let lookups = idsByVolume
-        return try await pool.read { db in
-            var keys = Set<String>()
-            for (volume, ids) in lookups {
-                let rows = try Int64.fetchCursor(
-                    db,
-                    sql: "SELECT file_id FROM media_location WHERE volume_uuid = ? AND file_id IN (\(databaseQuestionMarks(count: ids.count)))",
-                    arguments: StatementArguments([volume] + ids.map { $0 as (any DatabaseValueConvertible)? })
-                )
-                while let id = try rows.next() { keys.insert("\(volume):\(UInt64(bitPattern: id))") }
+        try await pool.write { db in
+            try db.execute(sql: "INSERT INTO background_job (id, kind, state, created_at, updated_at) VALUES (?, 'import', 'running', ?, ?)",
+                           arguments: [id, now, now])
+        }
+        return id
+    }
+
+    private func finishImport(_ summary: ImportSummary, state: String, error: String?) async {
+        let counts = ["scanned": summary.scanned, "imported": summary.imported, "duplicates": summary.duplicates,
+                      "skipped": summary.skipped, "failed": summary.failed]
+        let result = (try? JSONEncoder().encode(counts)).map { String(decoding: $0, as: UTF8.self) }
+        // Out of the cancelled task, whose database calls throw.
+        await Task {
+            try? await self.pool.write { db in
+                try db.execute(sql: "UPDATE background_job SET state = ?, result = ?, last_error = ?, updated_at = ? WHERE id = ?",
+                               arguments: [state, result, error, Self.nowMs(), summary.jobID])
             }
-            let pathRows = try String.fetchCursor(
-                db,
-                sql: "SELECT relative_path FROM media_location WHERE source_id = ? AND relative_path IN (\(databaseQuestionMarks(count: paths.count)))",
-                arguments: StatementArguments([sourceID] + paths)
-            )
-            while let path = try pathRows.next() { keys.insert("path:\(path)") }
-            return keys
+        }.value
+    }
+
+    /// At opening: an import the last session did not finish is over.
+    /// Imports read folders again instead of resuming.
+    func closeInterruptedImports() throws {
+        try pool.write { db in
+            try db.execute(sql: """
+                UPDATE background_job SET state = 'failed', last_error = 'interrupted', updated_at = ? WHERE kind = 'import' AND state = 'running'
+                """, arguments: [Self.nowMs()])
         }
     }
 
-    private func prepare(
-        _ files: [ScannedFile],
-        reader: some MetadataReader,
-        budget: ByteBudget,
-        options: ImportOptions
-    ) async throws -> [PreparedResult] {
-        let artwork = self.artwork
-        return try await withThrowingTaskGroup(of: (Int, PreparedResult).self) { group in
-            var results = [PreparedResult?](repeating: nil, count: files.count)
-            var nextIndex = 0
+    private func abandon(_ item: ImportCommitItem) {
+        switch item.result {
+        case .media(let media), .extend(let media, _): abandonImport(media)
+        case .reuse, .skipped, .failed: break
+        }
+    }
+
+    private func prepare(_ requests: [(ImportRequest, ignored: Bool)], preparer: some ImportPreparer, budget: ByteBudget, options: ImportOptions,
+                         onFileFinished: @escaping @Sendable (ScannedFile) -> Void) async -> [ImportCommitItem] {
+        await withTaskGroup(of: (Int, ImportCommitItem?).self) { group in
+            var results = [ImportCommitItem?](repeating: nil, count: requests.count)
+            var next = 0
             func addNext() {
-                guard nextIndex < files.count else { return }
-                let index = nextIndex
-                let file = files[index]
-                nextIndex += 1
+                guard next < requests.count, !Task.isCancelled else { return }
+                let index = next
+                let (request, ignored) = requests[index]
+                next += 1
                 group.addTask {
-                    let reservation = max(1, min(file.size, options.perFileReservationCap))
+                    if ignored { return (index, ImportCommitItem(file: request.file, result: .skipped("ignored"))) }
+                    let reservation = max(1, min(request.file.size, options.perFileReservationCap))
                     await budget.acquire(reservation)
-                    let result = await Self.prepareOne(file, reader: reader, artwork: artwork)
+                    let item: ImportCommitItem?
+                    do {
+                        item = ImportCommitItem(file: request.file, result: try await preparer.prepare(request, in: self))
+                    } catch is CancellationError {
+                        item = nil
+                    } catch {
+                        item = ImportCommitItem(file: request.file, result: .failed((error as? any LocalizedError)?.errorDescription ?? String(describing: error)))
+                    }
                     await budget.release(reservation)
-                    return (index, result)
+                    onFileFinished(request.file)
+                    return (index, item)
                 }
             }
-            for _ in 0..<min(options.maxConcurrentReads, files.count) { addNext() }
-            while let (index, result) = try await group.next() {
-                results[index] = result
+            for _ in 0..<min(options.maxConcurrentReads, requests.count) { addNext() }
+            while let (index, item) = await group.next() {
+                results[index] = item
                 addNext()
             }
             return results.compactMap { $0 }
         }
-    }
-
-    private static func prepareOne(_ file: ScannedFile, reader: some MetadataReader, artwork: HashFileArea) async -> PreparedResult {
-                    do {
-                        var metadata = try await reader.read(file)
-                        let prepared: PreparedTrack = try autoreleasepool {
-                            var hash: String?
-                            var size = 0
-                            if let data = metadata.artwork {
-                                hash = try artwork.store(data, ext: metadata.artworkExt)
-                                size = data.count
-                            }
-                            metadata.artwork = nil
-                            let lyricsHash = metadata.lyrics.map { HashFileArea.sha256(Data($0.utf8)) }
-                            return PreparedTrack(file: file, metadata: metadata, artworkHash: hash,
-                                                 artworkSize: size, lyricsHash: lyricsHash)
-                        }
-                        return .ready(prepared)
-                    } catch {
-                        return .failed(file, String(describing: error))
-                    }
-    }
-
-    /// One write transaction per batch. Returns the new change_seq.
-    private func commit(
-        _ prepared: [PreparedResult],
-        duplicates: [ScannedFile],
-        sourceID: String,
-        jobID: String,
-        firstItemSeq: Int
-    ) async throws -> (Int64, Int) {
-        let (seq, inserted) = try await pool.write { db -> (Int64, [String]) in
-            // design §9.3: only a batch that changes library data advances
-            // change_seq. Job items are run state and do not count.
-            let changesData = prepared.contains { if case .ready = $0 { true } else { false } }
-            let seq = try Int64.fetchOne(
-                db,
-                sql: changesData
-                    ? "UPDATE library SET change_seq = change_seq + 1 RETURNING change_seq"
-                    : "SELECT change_seq FROM library"
-            ) ?? 0
-            let now = Self.nowMs()
-            let insertAsset = try db.cachedStatement(sql: """
-                INSERT INTO media_asset (id, kind, original_file_name, format, byte_size) VALUES (?, 'file', ?, ?, ?)
-                """)
-            let insertLocation = try db.cachedStatement(sql: """
-                INSERT INTO media_location (id, media_asset_id, kind, source_id, relative_path, is_primary, availability,
-                  volume_uuid, file_id, size, mtime_ns) VALUES (?, ?, 'referenced', ?, ?, 1, 'available', ?, ?, ?, ?)
-                """)
-            let insertTrack = try db.cachedStatement(sql: """
-                INSERT INTO track (id, media_asset_id, title, artist_display, album_title, title_sort, track_number, year, genre,
-                  duration_ms, availability, has_artwork, has_lyrics, added_at, updated_seq, search_seq)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'available', ?, ?, ?, ?, ?)
-                """)
-            let insertValue = try db.cachedStatement(sql: """
-                INSERT INTO metadata_value (entity_type, entity_id, field, selected_by, origin, provider, value, recorded_at)
-                VALUES ('track', ?, ?, 'auto', 'embedded', '', ?, ?)
-                """)
-            let insertResource = try db.cachedStatement(sql: """
-                INSERT OR IGNORE INTO resource (hash, kind, storage, ext, byte_size) VALUES (?, ?, ?, ?, ?)
-                """)
-            let insertResourceData = try db.cachedStatement(sql: """
-                INSERT OR IGNORE INTO resource_data (hash, data) VALUES (?, ?)
-                """)
-            let insertLink = try db.cachedStatement(sql: """
-                INSERT INTO resource_link (owner_type, owner_id, role, resource_hash, origin, selected_by, recorded_at)
-                VALUES ('track', ?, ?, ?, 'embedded', 'auto', ?)
-                """)
-            let insertItem = try db.cachedStatement(sql: """
-                INSERT INTO background_job_item (job_id, seq, input, state, track_id, error) VALUES (?, ?, ?, ?, ?, ?)
-                """)
-
-            var itemSeq = firstItemSeq
-            var inserted: [String] = []
-            for result in prepared {
-                switch result {
-                case .failed(let file, let error):
-                    try insertItem.execute(arguments: [jobID, itemSeq, file.relativePath, "failed", nil, error])
-                case .ready(let track):
-                    let assetID = UUID().uuidString
-                    let trackID = UUID().uuidString
-                    let file = track.file
-                    let meta = track.metadata
-                    try insertAsset.execute(arguments: [assetID, file.url.lastPathComponent, file.url.pathExtension.lowercased(), file.size])
-                    try insertLocation.execute(arguments: [UUID().uuidString, assetID, sourceID, file.relativePath,
-                                                           file.volumeUUID, file.fileID.map { Int64(bitPattern: $0) },
-                                                           file.size, file.mtimeNs])
-                    let title = meta.title ?? file.url.deletingPathExtension().lastPathComponent
-                    try insertTrack.execute(arguments: [
-                        trackID, assetID, title, meta.artist ?? "", meta.album ?? "", collation.key(title),
-                        meta.trackNumber, meta.year, meta.genre, meta.durationMs,
-                        track.artworkHash != nil, meta.lyrics != nil, now, seq, seq,
-                    ])
-                    for (field, value) in [("title", meta.title), ("artist", meta.artist), ("album", meta.album)] as [(String, String?)] {
-                        if let value { try insertValue.execute(arguments: [trackID, field, value, now]) }
-                    }
-                    // Field names and value shapes of `MetadataField` (genres are a JSON list).
-                    if let genre = meta.genre { try insertValue.execute(arguments: [trackID, "genreTags", EffectiveMetadata.jsonArray([genre]), now]) }
-                    if let trackNumber = meta.trackNumber { try insertValue.execute(arguments: [trackID, "trackNumber", trackNumber, now]) }
-                    if let year = meta.year { try insertValue.execute(arguments: [trackID, "releaseYear", year, now]) }
-                    if let hash = track.artworkHash {
-                        try insertResource.execute(arguments: [hash, "image", "file", meta.artworkExt, track.artworkSize])
-                        try insertLink.execute(arguments: [trackID, "artwork", hash, now])
-                    }
-                    if let hash = track.lyricsHash, let lyrics = meta.lyrics {
-                        let data = Data(lyrics.utf8)
-                        try insertResource.execute(arguments: [hash, "lyrics", "inline", "txt", data.count])
-                        try insertResourceData.execute(arguments: [hash, data])
-                        try insertLink.execute(arguments: [trackID, "lyrics.text", hash, now])
-                    }
-                    try insertItem.execute(arguments: [jobID, itemSeq, file.relativePath, "succeeded", trackID, nil])
-                    inserted.append(trackID)
-                }
-                itemSeq += 1
-            }
-            for file in duplicates {
-                try insertItem.execute(arguments: [jobID, itemSeq, file.relativePath, "skipped", nil, "duplicate"])
-                itemSeq += 1
-            }
-            return (seq, inserted)
-        }
-        // Every advanced change_seq is published, or the hub would wait on the gap.
-        if !inserted.isEmpty {
-            var batch = LibraryChangeBatch(seq: seq)
-            batch.tracksInserted = Set(inserted)
-            changes.publish(batch)
-        }
-        return (seq, inserted.count)
     }
 
     public static func nowMs() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }

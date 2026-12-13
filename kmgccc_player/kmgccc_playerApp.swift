@@ -219,8 +219,7 @@ struct KmgcccPlayerApp: App {
                 Button(NSLocalizedString("menu.import_music", comment: "Import Music")) {
                     Task { @MainActor in
                         await appSession.setupIfNeeded()
-                        let contentMode = appSession.uiState.contentMode
-                        await appSession.libraryVM?.importToCurrentContext(contentMode: contentMode)
+                        await appSession.storeSession?.importer?.importFromPicker()
                     }
                 }
                 .keyboardShortcut("o", modifiers: .command)
@@ -228,7 +227,8 @@ struct KmgcccPlayerApp: App {
                 Button(NSLocalizedString("menu.new_playlist", comment: "New Playlist")) {
                     Task { @MainActor in
                         await appSession.setupIfNeeded()
-                        _ = await appSession.libraryVM?.createNewPlaylist()
+                        guard let session = appSession.storeSession else { return }
+                        await StoreLibraryWrites(session: session, uiState: appSession.uiState).createPlaylist()
                     }
                 }
                 .keyboardShortcut("n", modifiers: [.command, .shift])

@@ -38,6 +38,7 @@ enum DebugUIHooks {
         // the lyrics clock is running.
         "playback.play", "playback.pause", "playback.toggle",
         "memory.relief",
+        "library.import",
     ]
     private nonisolated static let isEnabled = ProcessInfo.processInfo.environment["KMGCCC_DEBUG_UI_HOOKS"] == "1"
     nonisolated static var diagnosticsEnabled: Bool { isEnabled }
@@ -149,6 +150,20 @@ enum DebugUIHooks {
         case "memory.relief":
             // Measures how much the routine malloc relief returns at this moment.
             measure("relief") { CacheManager.trimProcessMemory() }
+        case "library.import":
+            // The picker's way in, for the paths listed in a file, one a line.
+            guard let list = ProcessInfo.processInfo.environment["KMGCCC_DEBUG_IMPORT_LIST"],
+                  let paths = try? String(contentsOfFile: list, encoding: .utf8).split(separator: "\n"),
+                  let importer = appSession.storeSession?.importer else { break }
+            let urls = paths.map { URL(fileURLWithPath: String($0)) }
+            let start = ContinuousClock.now
+            Task {
+                let summary = await importer.importFiles(urls, to: importer.currentTarget(), origin: .menu)
+                let failures = summary?.failures.map { "\($0.url.lastPathComponent): \($0.message)" } ?? []
+                let line = "debug-ui import \(String(describing: start.duration(to: .now))) new=\(summary?.newTracks ?? -1) "
+                    + "duplicates=\(summary?.duplicates ?? -1) failed=\(summary?.failed ?? -1) \(failures)"
+                logger.notice("\(line, privacy: .public)")
+            }
         default:
             break
         }

@@ -32,15 +32,16 @@ struct StoreHomeView: View {
                 home.showPreviews(for: ids.map(\.uuidString))
             }
             .modifier(StoreHomeEditingHost(editing: editing, session: session, uiState: uiState,
-                                           trackEditor: trackActions.editor))
+                                           trackActions: trackActions))
     }
 
     /// v1 Home's menus: track menus, drags, and the album, artist and
-    /// playlist edits. Deleting an album or artist deletes its songs (4c).
+    /// playlist edits. Deleting an album or artist deletes its songs.
     private var actions: HomeActions {
         var actions = HomeActions.store(home, browse: browse)
         let editing = editing
         let coordinator = playbackCoordinator
+        let trackActions = trackActions
         if trackActions.editor != nil {
             let playNext = actions.playNext
             actions.trackMenu = { id, play in
@@ -49,8 +50,13 @@ struct StoreHomeView: View {
                     onPlay: play,
                     onPlayNext: coordinator.canInsertTracksAfterCurrent ? { playNext(id); return 0 } : nil,
                     onEditTrack: { editing.sheet = .track($0) },
-                    onDeleteFromLibraryRequest: { _ in },
-                    showsDeleteFromLibrary: false
+                    onDeleteFromLibraryRequest: { id in
+                        Task {
+                            let title = await trackActions.tracks([id]).first?.title ?? ""
+                            editing.trackDeletion = TrackDeletionConfirmationRequest(trackIDs: [id], title: title)
+                        }
+                    },
+                    showsDeleteFromLibrary: trackActions.delete != nil
                 ))
             }
         }
@@ -58,8 +64,17 @@ struct StoreHomeView: View {
             let sessionID = trackActions.dragSessionID
             actions.trackDragPayload = { LibraryTrackDragPayload(sessionID: sessionID, trackIDs: [$0]) }
         }
+        let collections = collections
         actions.editAlbum = { editing.sheet = .album($0) }
+        actions.deleteAlbum = { id in
+            guard let album = collections.albums.value?.first(where: { $0.id == id }) else { return }
+            editing.collectionDeletion = .init(kind: .album, id: id, name: album.title, trackCount: album.trackCount)
+        }
         actions.editArtist = { editing.sheet = .artist($0) }
+        actions.deleteArtist = { id in
+            guard let artist = collections.artists.value?.first(where: { $0.id == id }) else { return }
+            editing.collectionDeletion = .init(kind: .artist, id: id, name: artist.name, trackCount: artist.trackCount)
+        }
         actions.deletePlaylist = { editing.playlistDeletion = $0 }
         return actions
     }
@@ -83,13 +98,15 @@ final class StoreHomeEditing {
 
     var sheet: Sheet?
     var playlistDeletion: UUID?
+    var trackDeletion: TrackDeletionConfirmationRequest?
+    var collectionDeletion: StoreCollectionDeletion?
 }
 
 private struct StoreHomeEditingHost: ViewModifier {
     @Bindable var editing: StoreHomeEditing
     let session: StoreLibrarySession?
     let uiState: UIStateViewModel
-    let trackEditor: ((UUID) -> AnyView)?
+    let trackActions: LibraryTrackActions
 
     func body(content: Content) -> some View {
         content
@@ -97,7 +114,7 @@ private struct StoreHomeEditingHost: ViewModifier {
                 if let session {
                     switch sheet {
                     case .track(let id):
-                        trackEditor?(id)
+                        trackActions.editor?(id)
                     case .artist(let id):
                         ArtistInfoEditSheet(editor: StoreEntityEditor(session: session), artistID: id)
                             .presentationSizing(.page)
@@ -107,6 +124,10 @@ private struct StoreHomeEditingHost: ViewModifier {
                     }
                 }
             }
+            .trackDeletionConfirmation(item: $editing.trackDeletion) { ids in
+                Task { await trackActions.delete?(ids) }
+            }
+            .collectionDeletionConfirmation($editing.collectionDeletion, session: session, uiState: uiState)
             .alert(
                 NSLocalizedString("edit.playlist.delete_confirm_title", comment: ""),
                 isPresented: Binding(

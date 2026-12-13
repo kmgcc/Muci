@@ -56,6 +56,7 @@ struct SidebarView: View {
     @State private var isHoveringPlaylists = false
     @State private var playlistDeletion: SidebarPlaylistDeletion?
     @State private var entityEditRequest: SidebarEntityEditRequest?
+    @State private var collectionDeletion: StoreCollectionDeletion?
     @State private var isHoveringPlaylistHeader = false
     @State private var isPlaylistsExpanded = true
     @State private var isArtistsExpanded = false
@@ -256,6 +257,13 @@ struct SidebarView: View {
                                 } label: {
                                     Label("编辑艺人", systemImage: "info.circle")
                                 }
+                                Divider()
+                                Button(role: .destructive) {
+                                    collectionDeletion = .init(kind: .artist, id: artist.id, name: artist.name, trackCount: artist.trackCount)
+                                } label: {
+                                    Label("sidebar.delete_artist", systemImage: "trash")
+                                        .labelStyle(.titleOnly)
+                                }
                             }
                         }
 
@@ -346,6 +354,13 @@ struct SidebarView: View {
                                     entityEditRequest = .album(album.id)
                                 } label: {
                                     Label("编辑专辑", systemImage: "info.circle")
+                                }
+                                Divider()
+                                Button(role: .destructive) {
+                                    collectionDeletion = .init(kind: .album, id: album.id, name: album.title, trackCount: album.trackCount)
+                                } label: {
+                                    Label("sidebar.delete_album", systemImage: "trash")
+                                        .labelStyle(.titleOnly)
                                 }
                             }
                         }
@@ -569,6 +584,7 @@ struct SidebarView: View {
                 }
             }
         }
+        .collectionDeletionConfirmation($collectionDeletion, session: storeSession, uiState: uiState)
         .alert(
             NSLocalizedString("edit.playlist.delete_confirm_title", comment: ""),
             isPresented: Binding(
@@ -638,7 +654,7 @@ struct SidebarView: View {
                 handleSelection(.allSongs)
             }
 
-            if storeSession?.context.mode == .referenced {
+            if let storeSession, !storeSession.isManaged {
                 sidebarNavigationRow(
                     title: "文件夹",
                     systemImage: "folder",
@@ -1147,8 +1163,8 @@ struct SidebarView: View {
 
     private var folderSyncTipTaskID: String {
         let count = collections.playlists.value?.count ?? 0
-        guard let context = storeSession?.context, context.mode == .referenced, count > 0 else { return "inactive" }
-        return "\(context.id)-\(count)"
+        guard let storeSession, !storeSession.isManaged, count > 0 else { return "inactive" }
+        return "\(storeSession.context.id)-\(count)"
     }
 
     /// Shown once a folder keeps a playlist in step.
@@ -1469,8 +1485,6 @@ private struct SidebarPlaylistDeletion: Identifiable {
     let name: String
 }
 
-/// Deleting an artist or album deletes its songs, which returns with the
-/// file operations (4c); the sidebar edits them here.
 private enum SidebarEntityEditRequest: Identifiable {
     case artist(String)
     case album(String)

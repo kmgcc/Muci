@@ -79,7 +79,11 @@ nonisolated enum ImportMetadataExtractor {
             if let mdItem = MDItemCreateWithURL(kCFAllocatorDefault, url as CFURL) {
                 // Title
                 if fields.title == nil {
-                    if let mdTitle = MDItemCopyAttribute(mdItem, kMDItemTitle) as? String {
+                    // Spotlight names an untagged file after itself; that is
+                    // no tag, and would hide an "artist - title" file name.
+                    if let mdTitle = MDItemCopyAttribute(mdItem, kMDItemTitle) as? String,
+                       mdTitle != url.lastPathComponent
+                    {
                         fields.title = mdTitle
                     }
                 }

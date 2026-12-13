@@ -24,6 +24,9 @@ public final class LegacyMigrator {
     private var usedPaths: Set<String> = []
     /// Program assets (CUE / SACD) already written: later segments only add their track.
     var sharedAssets: Set<String> = []
+    /// By v1 program group: its files and each file's lowest segment
+    /// number, collected with `albumGroups`.
+    var programFiles: [String: [String: Int]] = [:]
     /// v1 album grouping of the old library (D9), computed once per run.
     var albumGroups: [LegacyGrouping.Group]?
 
@@ -593,15 +596,12 @@ public final class LegacyMigrator {
         let identity = LegacyFileIdentity(fingerprint["identity"])
         let lastPath = ref["lastKnownPath"].string ?? meta["originalFilePath"].string
         let audio = meta["audioProperties"].exists ? meta["audioProperties"] : ref["primaryAudioProperties"]
-        // v1 `Track.mediaSelection`: the referenced locator's properties first.
-        let selectionJSON = kind == "referenced" && ref["primaryAudioProperties"]["mediaSelection"].exists
-            ? ref["primaryAudioProperties"]["mediaSelection"] : meta["audioProperties"]["mediaSelection"]
+        let selectionJSON = Self.selection(meta)
         let segment = selectionJSON.exists ? LegacySegment(selectionJSON) : nil
         if selectionJSON.exists && segment == nil { report.anomaly("track.badSegment", id) }
         // One asset per physical file. A CUE / SACD program is shared by its
-        // segment tracks: v1's groupID already hashes the physical file and
-        // becomes the asset ID (design §6 shared media, audit E5).
-        let assetID = segment?.groupID ?? id
+        // segment tracks (design §6 shared media, audit E5).
+        let assetID = segment.map { programAsset($0, meta: meta) } ?? id
         let firstUse = segment == nil || sharedAssets.insert(assetID).inserted
         let fileName = kind == "managed"
             ? URL(fileURLWithPath: locator["managed"]["libraryRelativePath"].string ?? "").lastPathComponent

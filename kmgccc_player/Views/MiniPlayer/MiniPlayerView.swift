@@ -208,9 +208,9 @@ struct MiniPlayerView: View {
             TrackDetailDescriptionSheet(track: track)
                 .environmentObject(themeStore)
         }
-        .trackDeletionConfirmation(item: $trackDeletionRequest) { tracks in
+        .trackDeletionConfirmation(item: $trackDeletionRequest) { ids in
             Task {
-                await trackActions.delete?(tracks.map(\.id))
+                await trackActions.delete?(ids)
             }
         }
         .onDisappear {

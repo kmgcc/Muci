@@ -6,7 +6,7 @@ struct MusicSettingsView: View {
     @EnvironmentObject private var appSession: AppSessionHost
     @EnvironmentObject private var themeStore: ThemeStore
     /// v1 library only; nil on a v2 library until these sections move to
-    /// the store (4b, 4c).
+    /// the store (4d).
     @Environment(LibraryViewModel.self) private var libraryVM: LibraryViewModel?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.motionTokens) private var motionTokens
@@ -52,7 +52,7 @@ struct MusicSettingsView: View {
 
     private var flow: LibrarySetupViewModel { appSession.librarySetupFlow }
     private var activeContext: LibraryContext? { appSession.activeLibraryBinding.context }
-    private var activeMode: MusicLibraryMode? { activeContext?.mode }
+    private var activeMode: MusicLibraryMode? { appSession.activeLibraryMode }
     private var isWorking: Bool { flow.operation == .working }
 
     var body: some View {
@@ -79,7 +79,9 @@ struct MusicSettingsView: View {
                     .settingsSearchAnchor("library.overview")
             }
 
-            if activeMode == .referenced {
+            if let session = appSession.storeSession {
+                if !session.isManaged { StoreSourceSettings(session: session) }
+            } else if activeMode == .referenced {
                 sourceSection
                     .settingsSearchAnchor("library.sources")
                 deletePolicySection
@@ -95,7 +97,8 @@ struct MusicSettingsView: View {
                     ),
                     info: "音乐文件变化或磁盘重新连接时更新资料库。也可手动扫描。"
                 )
-                .disabled(activeContext == nil || isUpdatingScanPreference)
+                // A v2 library follows its folders from 4d on.
+                .disabled(appSession.activeLibraryBinding.activeSession == nil || isUpdatingScanPreference)
             }
             .settingsSearchAnchor("library.scan")
 
@@ -172,8 +175,8 @@ struct MusicSettingsView: View {
         } message: {
             Text(errorMessage ?? "")
         }
-        .trackDeletionConfirmation(item: $trackDeletionRequest) { tracks in
-            deleteUnavailableTracks(tracks)
+        .trackDeletionConfirmation(item: $trackDeletionRequest) { ids in
+            deleteUnavailableTracks(unavailableTracks.filter { ids.contains($0.id) })
         }
     }
 

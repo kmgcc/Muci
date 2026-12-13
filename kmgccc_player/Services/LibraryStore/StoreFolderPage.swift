@@ -4,8 +4,7 @@
 //
 //  The folders page of a v2 library (design §8.1 J): the sources, the
 //  chosen source's folder tree and the songs of the chosen folder, each a
-//  live query. Rescans, exclusions and playlist bindings are writes and
-//  return with the source commands (4c).
+//  live query.
 //
 
 import Foundation

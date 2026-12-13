@@ -74,7 +74,7 @@ extension LibraryStore {
         return outcome.withLock { $0 }
     }
 
-    private func insertEntries(_ db: Database, playlist id: String, trackIDs: [String], at index: Int?,
+    func insertEntries(_ db: Database, playlist id: String, trackIDs: [String], at index: Int?,
                                context: inout CommandContext) throws -> AssignmentOutcome {
         guard try Bool.fetchOne(db, sql: "SELECT 1 FROM playlist WHERE id = ?", arguments: [id]) == true else { throw CommandError.notFound(id) }
         guard !trackIDs.isEmpty else { return AssignmentOutcome() }
@@ -83,11 +83,8 @@ extension LibraryStore {
         var seen: Set<String> = []
         let fresh = trackIDs.filter { known.contains($0) && !members.contains($0) && seen.insert($0).inserted }
         var changed = false
+        try forgetExclusions(db, playlist: id, tracks: trackIDs.filter(known.contains))
         for track in trackIDs where known.contains(track) {
-            try db.execute(sql: "DELETE FROM playlist_exclusion WHERE playlist_id = ? AND track_id = ?", arguments: [id, track])
-            try db.execute(sql: """
-                DELETE FROM binding_exclusion WHERE track_id = ? AND binding_id IN (SELECT id FROM playlist_source_binding WHERE playlist_id = ?)
-                """, arguments: [track, id])
             if members.contains(track) {
                 try db.execute(sql: "UPDATE playlist_entry SET manual = 1 WHERE playlist_id = ? AND track_id = ? AND manual = 0", arguments: [id, track])
                 changed = changed || db.changesCount > 0
@@ -109,6 +106,17 @@ extension LibraryStore {
         let requested = Set(trackIDs)
         return AssignmentOutcome(changed: fresh.count, unchanged: requested.intersection(known).count - fresh.count,
                                  missing: requested.subtracting(known).count)
+    }
+
+    /// The user wants these tracks here: their earlier removals from the
+    /// playlist no longer count.
+    func forgetExclusions(_ db: Database, playlist: String, tracks: [String]) throws {
+        let json = EffectiveMetadata.jsonArray(tracks)
+        try db.execute(sql: "DELETE FROM playlist_exclusion WHERE playlist_id = ? AND track_id IN (SELECT value FROM json_each(?))", arguments: [playlist, json])
+        try db.execute(sql: """
+            DELETE FROM binding_exclusion WHERE track_id IN (SELECT value FROM json_each(?))
+              AND binding_id IN (SELECT id FROM playlist_source_binding WHERE playlist_id = ?)
+            """, arguments: [json, playlist])
     }
 
     /// Removes tracks by hand. Bindings that brought a track in record an

@@ -34,25 +34,25 @@ func runImport(_ arguments: [String]) async throws {
     let lap = Lap()
     var firstVisible: TimeInterval?
     let summary: ImportSummary
+    let source = try await store.addSource(SourceInput(kind: .directory, displayName: sourceURL.lastPathComponent, bookmark: nil, path: sourceURL.path))
+    let destination = ImportDestination(isManual: true)
     if let virtualCount {
         summary = try await store.importFiles(
-            from: VirtualBatchSequence(count: virtualCount, batchSize: batchSize),
-            sourceID: "virtual", reader: SyntheticMetadataReader(), options: options
-        ) { batch in
+            from: VirtualBatchSequence(count: virtualCount, batchSize: batchSize, sourceID: source),
+            to: destination, preparer: ReaderImportPreparer(SyntheticMetadataReader()), options: options, onBatchCommitted: { batch in
             if batch.summary.batches == 1 { print(String(format: "first batch visible at %.2f s", Date().timeIntervalSince(start))) }
             // Seconds per 5,000 files: flat = linear total time.
             if batch.summary.imported % 5_000 == 0 {
                 print(String(format: "  %6d files  %.2f s for the last 5,000", batch.summary.imported, Date().timeIntervalSince(lap.value)))
                 lap.value = Date()
             }
-        }
+        })
     } else {
         summary = try await store.importFiles(
-            from: DirectoryBatchSequence(root: sourceURL, batchSize: batchSize),
-            sourceID: "source-1", reader: AVFoundationMetadataReader(), options: options
-        ) { batch in
+            from: DirectoryBatchSequence(roots: [ImportRoot(url: sourceURL, sourceID: source)], batchSize: batchSize),
+            to: destination, preparer: ReaderImportPreparer(AVFoundationMetadataReader()), options: options, onBatchCommitted: { batch in
             if batch.summary.batches == 1 { print(String(format: "first batch visible at %.2f s", Date().timeIntervalSince(start))) }
-        }
+        })
     }
     let elapsed = Date().timeIntervalSince(start)
     sampling.cancel()

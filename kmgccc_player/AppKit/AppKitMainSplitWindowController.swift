@@ -641,7 +641,13 @@ private final class AppKitMainRootViewController: NSViewController {
             routingRoot.splitViewRef = splitView
             routingRoot.homeHostRef = homeFullWindowHost
             routingRoot.modalHostRef = modalHost
-            // Dropping files to import returns with the store's import path (4c).
+            routingRoot.onImportFileDragStateChange = { [weak self] isActive in
+                self?.setFileDropOverlayVisible(isActive)
+            }
+            routingRoot.onImportFileDrop = { [weak self] urls in
+                guard !urls.isEmpty, let importer = self?.appSession.storeSession?.importer else { return }
+                Task { await importer.importDropped(urls) }
+            }
         }
 
         backgroundView.frame = view.bounds

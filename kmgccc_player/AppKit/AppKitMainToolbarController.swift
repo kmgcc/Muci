@@ -260,8 +260,7 @@ final class AppKitMainToolbarController: NSObject,
             }
             return isLibraryMode && hasLibrary && currentPlayerVM?.currentTrack != nil
         case Identifier.import:
-            // Imports return with the store's import path (4c).
-            return false
+            return (isLibraryMode || isHistoryMode) && hasLibrary
         case Identifier.pillGroup:
             if isHistoryMode {
                 return hasLibrary
@@ -737,7 +736,8 @@ final class AppKitMainToolbarController: NSObject,
 
     @objc
     private func handleImportToPlaylist(_ sender: NSToolbarItem) {
-        // Imports return with the store's import path (4c).
+        guard let importer = appSession?.storeSession?.importer else { return }
+        Task { await importer.importFromPicker() }
     }
 
     @objc

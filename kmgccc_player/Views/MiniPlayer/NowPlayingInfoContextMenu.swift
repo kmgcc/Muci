@@ -9,20 +9,31 @@ import AppKit
 import SwiftUI
 
 struct TrackDeletionConfirmationRequest: Identifiable {
-    let tracks: [Track]
+    let trackIDs: [UUID]
+    /// The only track's title.
+    let title: String
     let id = UUID()
 
+    init(trackIDs: [UUID], title: String = "") {
+        self.trackIDs = trackIDs
+        self.title = title
+    }
+
+    init(tracks: [Track]) {
+        self.init(trackIDs: tracks.map(\.id), title: tracks.first?.title ?? "")
+    }
+
     var message: String {
-        if tracks.count == 1, let track = tracks.first {
+        if trackIDs.count == 1 {
             return String(
                 format: NSLocalizedString("context.delete_track_confirm_message", comment: ""),
-                track.title
+                title
             )
         }
 
         return String(
             format: NSLocalizedString("context.delete_tracks_confirm_message", comment: ""),
-            tracks.count
+            trackIDs.count
         )
     }
 }
@@ -40,7 +51,7 @@ extension View {
 
     func trackDeletionConfirmation(
         item: Binding<TrackDeletionConfirmationRequest?>,
-        onConfirm: @escaping ([Track]) -> Void
+        onConfirm: @escaping ([UUID]) -> Void
     ) -> some View {
         alert(
             NSLocalizedString("context.delete_track_confirm_title", comment: ""),
@@ -55,7 +66,7 @@ extension View {
                 role: .destructive
             ) {
                 item.wrappedValue = nil
-                onConfirm(request.tracks)
+                onConfirm(request.trackIDs)
             }
             Button(
                 NSLocalizedString("edit.track.cancel", comment: ""),

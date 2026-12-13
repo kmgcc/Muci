@@ -12,7 +12,7 @@ struct StorageSettingsView: View {
     @EnvironmentObject private var appSession: AppSessionHost
     @EnvironmentObject private var themeStore: ThemeStore
     /// v1 library only; nil on a v2 library until these sections move to
-    /// the store (4b, 4c).
+    /// the store (4e).
     @Environment(LibraryViewModel.self) private var libraryVM: LibraryViewModel?
     @Environment(LibraryCacheServices.self) private var cacheServices
     @Environment(PlaybackCoordinator.self) private var playbackCoordinator
@@ -182,7 +182,7 @@ struct StorageSettingsView: View {
     }
 
     private var musicCategory: StorageCategory {
-        appSession.activeLibraryBinding.context?.mode == .referenced ? .externalMusic : .music
+        appSession.activeLibraryMode == .referenced ? .externalMusic : .music
     }
 
     private var categoryColors: [StorageCategory: Color] {

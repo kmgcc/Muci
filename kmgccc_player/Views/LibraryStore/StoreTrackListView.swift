@@ -23,6 +23,7 @@ struct StoreTrackListView: View {
     @State private var scrollPosition = ScrollPosition()
     @State private var rowsTop: CGFloat = 0
     @State private var editRequest: TrackEditRequest?
+    @State private var deletionRequest: TrackDeletionConfirmationRequest?
     @Environment(\.libraryTrackActions) private var trackActions
 
     private struct PageKey: Hashable {
@@ -60,6 +61,10 @@ struct StoreTrackListView: View {
                     editor(request.ids)
                 }
             }
+            .trackDeletionConfirmation(item: $deletionRequest) { ids in
+                page?.multiselect.clear()
+                Task { await trackActions.delete?(ids) }
+            }
             .onDisappear {
                 if let page { browse.clearActiveTrackPage(page) }
                 page?.stop()
@@ -84,7 +89,9 @@ struct StoreTrackListView: View {
             }
         } else if let page, let ids = page.ids {
             if ids.isEmpty, !hasHeader {
-                LibraryNoSongsView()
+                LibraryNoSongsView(onImport: session.importer.map { importer in
+                    { Task { await importer.importFromPicker() } }
+                })
             } else {
                 trackList(page: page, ids: ids)
             }
@@ -107,7 +114,8 @@ struct StoreTrackListView: View {
                         )
                         Spacer().frame(height: 12)
                     }
-                    StoreTrackRows(page: page, ids: ids, onEdit: { editRequest = TrackEditRequest(ids: $0) })
+                    StoreTrackRows(page: page, ids: ids, onEdit: { editRequest = TrackEditRequest(ids: $0) },
+                                   onDelete: { deletionRequest = $0 })
                         .padding(.horizontal, Constants.Layout.listHorizontalPadding)
                         .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.contentSpace)).minY } action: {
                             rowsTop = $0
@@ -203,6 +211,7 @@ private struct StoreTrackRows: View {
     let page: StoreTrackListPage
     let ids: [String]
     let onEdit: ([UUID]) -> Void
+    let onDelete: (TrackDeletionConfirmationRequest) -> Void
 
     @Environment(\.storeLibrarySession) private var session
     @Environment(\.libraryTrackActions) private var trackActions
@@ -398,9 +407,9 @@ private struct StoreTrackRows: View {
                 onPlay: { play(from: model.id.uuidString) },
                 onPlayNext: playbackCoordinator.canInsertTracksAfterCurrent ? { playNext([model.id]); return 0 } : nil,
                 onEditTrack: { onEdit([$0]) },
-                onDeleteFromLibraryRequest: { _ in },
+                onDeleteFromLibraryRequest: { onDelete(TrackDeletionConfirmationRequest(trackIDs: [$0], title: model.title)) },
                 onRemoveFromCurrentPlaylist: removeFromCurrentPlaylist,
-                showsDeleteFromLibrary: false
+                showsDeleteFromLibrary: trackActions.delete != nil
             )
         }
     }
@@ -465,6 +474,17 @@ private struct StoreTrackRows: View {
                 finish { await remove(selected, playlistID) }
             } label: {
                 Label("从当前播放列表移除", systemImage: "minus.circle")
+            }
+        }
+
+        if trackActions.delete != nil {
+            Divider()
+
+            Button(role: .destructive) {
+                onDelete(TrackDeletionConfirmationRequest(
+                    trackIDs: selected, title: selected.first.flatMap { page.row($0.uuidString)?.title } ?? ""))
+            } label: {
+                Label("从资料库删除", systemImage: "trash")
             }
         }
     }

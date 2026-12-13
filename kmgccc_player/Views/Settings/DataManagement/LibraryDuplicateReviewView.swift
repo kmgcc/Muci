@@ -37,8 +37,8 @@ struct LibraryDuplicateReviewView: View {
                 .keyboardShortcut(.cancelAction)
         }
         .frame(width: 680, height: 660)
-        .trackDeletionConfirmation(item: $trackDeletionRequest) { tracks in
-            deleteTracks(tracks)
+        .trackDeletionConfirmation(item: $trackDeletionRequest) { ids in
+            deleteTracks(libraryVM.allTracks.filter { ids.contains($0.id) })
         }
     }
 

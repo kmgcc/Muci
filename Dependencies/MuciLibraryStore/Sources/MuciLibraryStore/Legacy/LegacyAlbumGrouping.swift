@@ -315,6 +315,7 @@ extension LegacyMigrator {
                 guard let meta = try? LJ.load(dir.appendingPathComponent("meta.json")),
                       ["referenced", "managed"].contains(meta["mediaLocator"]["kind"].string ?? "") else { return }
                 tracks.append(LegacyGroupingTrack(id: dir.lastPathComponent, meta: meta))
+                noteProgramFile(meta)
             }
         }
         let groups = LegacyGrouping.build(tracks)

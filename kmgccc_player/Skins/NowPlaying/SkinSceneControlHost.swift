@@ -173,8 +173,8 @@ struct SkinSceneControlHost<Content: View>: View {
                         .environmentObject(theme)
                 }
             }
-            .trackDeletionConfirmation(item: $deletionRequest) { tracks in
-                Task { await trackActions.delete?(tracks.map(\.id)) }
+            .trackDeletionConfirmation(item: $deletionRequest) { ids in
+                Task { await trackActions.delete?(ids) }
             }
             .sheet(isPresented: $editingExternalInfo) {
                 ExternalPlaybackInfoEditorView(

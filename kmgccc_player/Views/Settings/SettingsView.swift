@@ -291,7 +291,7 @@ struct SettingsView: View {
         let hasFullscreenMiniPlayer = fullscreenSkin.scene == nil
             || fullscreenSkin.sceneComponents.contains("control.miniPlayer")
         let usesReferencedLibrary = hasActiveLibrarySession
-            && appSession.activeLibraryBinding.context?.mode == .referenced
+            && appSession.activeLibraryMode == .referenced
         let hasDuplicates = hasActiveLibrarySession
             && !(appSession.libraryVM?.diagnostics.duplicateGroups.isEmpty ?? true)
 

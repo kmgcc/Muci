@@ -4,8 +4,8 @@
 //
 //  The folders page of a v2 library: v1's source tree and detail pane
 //  over `StoreFolderPage`. Songs play, drag to playlists, albums and
-//  artists, and pick in selection mode; rescans, exclusions and playlist
-//  bindings return with the source commands (4c).
+//  artists, and pick in selection mode. Sources rescan, leave folders out
+//  and feed playlists.
 //
 
 import AppKit
@@ -22,7 +22,7 @@ struct StoreFolderView: View {
     var body: some View {
         Group {
             if let page {
-                StoreFolderContent(page: page, browse: browse)
+                StoreFolderContent(session: session, page: page, browse: browse)
             } else {
                 Color.clear
             }
@@ -41,11 +41,13 @@ struct StoreFolderView: View {
 }
 
 private struct StoreFolderContent: View {
+    let session: StoreLibrarySession
     let page: StoreFolderPage
     let browse: LibraryBrowseModel
 
     @Environment(PlaybackCoordinator.self) private var playbackCoordinator: PlaybackCoordinator?
     @Environment(\.libraryTrackActions) private var trackActions
+    @Environment(UIStateViewModel.self) private var uiState
     /// The song list's selection mode, for the toolbar button.
     @State private var selectable = StoreCollectionPage(selection: .folders)
     @EnvironmentObject private var themeStore: ThemeStore
@@ -299,6 +301,16 @@ private struct StoreFolderContent: View {
         .buttonStyle(.plain)
         .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8))
         .listRowBackground(Color.clear)
+        .contextMenuWithVisibleIcons {
+            if case .folder(let path) = selection, !path.isEmpty, let source = page.selectedSource {
+                let excluded = source.excludedPaths
+                    .filter { path == $0 || path.hasPrefix($0 + "/") }
+                    .min { $0.count < $1.count }
+                Button(excluded == nil ? "排除此文件夹" : "取消排除文件夹") {
+                    Task { await session.importer?.setExcluded(excluded == nil, folder: excluded ?? path, of: source) }
+                }
+            }
+        }
     }
 
     // MARK: Folder expansion
@@ -417,13 +429,13 @@ private struct StoreFolderContent: View {
             HStack(alignment: .top, spacing: 12) {
                 sourceHeaderInfo(source)
                 Spacer(minLength: 8)
-                revealButton(source)
+                sourceHeaderActions(source)
             }
             VStack(alignment: .leading, spacing: 12) {
                 sourceHeaderInfo(source)
                 HStack {
                     Spacer(minLength: 0)
-                    revealButton(source)
+                    sourceHeaderActions(source)
                 }
             }
         }
@@ -448,6 +460,35 @@ private struct StoreFolderContent: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    private func sourceHeaderActions(_ source: SourceRow) -> some View {
+        HStack(spacing: 8) {
+            revealButton(source)
+            rescanButton(source)
+        }
+    }
+
+    private func rescanButton(_ source: SourceRow) -> some View {
+        let isScanning = session.importer?.runningRescans.contains(source.id) == true
+        return Button {
+            Task { await session.importer?.rescan(source: source.id) }
+        } label: {
+            if isScanning {
+                ProgressView()
+                    .controlSize(.small)
+            } else {
+                Image(systemName: "arrow.clockwise")
+            }
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(themeStore.accentColor)
+        .frame(width: Self.sourceActionControlSize, height: Self.sourceActionControlSize, alignment: .center)
+        .background(themeStore.accentColor.opacity(0.12), in: Circle())
+        .contentShape(Circle())
+        .help("重新扫描来源")
+        .accessibilityLabel("重新扫描来源")
+        .disabled(isScanning)
     }
 
     private func revealButton(_ source: SourceRow) -> some View {
@@ -498,8 +539,28 @@ private struct StoreFolderContent: View {
 
     private func playlistRelations(_ source: SourceRow) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("播放列表关系")
-                .font(.headline)
+            HStack {
+                Text("播放列表关系")
+                    .font(.headline)
+                Spacer()
+                Menu {
+                    let bound = Set(source.bindings.map(\.playlistID))
+                    let candidates = trackActions.playlists().filter { !bound.contains($0.id) }
+                    if candidates.isEmpty {
+                        Text("没有可绑定的播放列表")
+                    } else {
+                        ForEach(candidates) { playlist in
+                            Button(playlist.name) {
+                                let writes = StoreLibraryWrites(session: session, uiState: uiState)
+                                Task { await writes.bind(source.id, to: playlist.id) }
+                            }
+                        }
+                    }
+                } label: {
+                    Label("绑定播放列表", systemImage: "plus")
+                }
+                .menuStyle(.borderlessButton)
+            }
             if source.bindings.isEmpty {
                 Text("这个来源只会出现在“所有歌曲”中，尚未绑定播放列表。")
                     .font(.callout)
@@ -518,6 +579,12 @@ private struct StoreFolderContent: View {
                             }
                         }
                         Spacer(minLength: 8)
+                        Button("解除关系", role: .destructive) {
+                            let writes = StoreLibraryWrites(session: session, uiState: uiState)
+                            Task { await writes.unbind(binding.id) }
+                        }
+                        .buttonStyle(.borderless)
+                        .foregroundStyle(.red)
                     }
                     .padding(.vertical, 6)
                 }
