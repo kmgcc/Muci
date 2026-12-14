@@ -1003,7 +1003,7 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
         surfaces.applyTheme(palette)
         let configuration = try XCTUnwrap(native.configuration(for: .fullscreen))
         XCTAssertEqual(configuration.appearance.palette, NativeLyricsConfigurationMapper.paletteForWindow(palette))
-        XCTAssertEqual(configuration.fontSize, 42)
+        XCTAssertEqual(try XCTUnwrap(configuration.typography.fontSize), 42)
     }
 
     @MainActor
