@@ -28,6 +28,9 @@ nonisolated struct SkinGPUPost {
     var pointScale: Float = 1
     /// The `lut` filter's strength in the last pass, 0 to 1.
     var lut: Float = 0
+    /// Encoded display headroom (1.0 in SDR, >1.0 in extended Display P3 HDR).
+    var headroom: Float = 1
+    var postPad: Float = 0
 }
 
 /// The `fov` filter of a GPU layer, in points.

@@ -155,7 +155,7 @@ enum SkinDataSchema {
         add("host.pointer@1", .host, .change, [("host.popoutOpen", .boolean)])
         add("prefs@1", .prefs, .change, [
             ("prefs.fullscreenDimming", .number), ("prefs.artBackgroundEnabled", .boolean),
-            ("prefs.artworkScale", .number),
+            ("prefs.artworkScale", .number), ("prefs.hdrEnabled", .boolean),
             ("prefs.miniPlayerGlass", .text), ("prefs.lyricsRenderQuality", .text), ("prefs.visualizerMode", .text),
             ("prefs.cassetteKmgLook", .boolean),
         ])

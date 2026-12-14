@@ -231,6 +231,8 @@ struct SkinGPULayerInputs {
     var resolution: Double
     /// Optional step-print frame rate in fps (0 uses the display's native refresh rate).
     var frameRate: Double
+    /// Enables extended dynamic range (HDR) output when the display supports EDR.
+    var hdr: Bool = false
     var grain: Double
     /// `grain`'s tick rate; the pattern holds between ticks.
     var grainRate: Double
@@ -1641,9 +1643,12 @@ final class SkinGPURenderer {
 
     private let standardSurface: SurfacePipelines
     private let gradedSurface: SurfacePipelines
+    private let hdrSurface: SurfacePipelines
     private let present: MTLRenderPipelineState
     /// The last pass with a `lut` filter's colour lookup before the grain.
     private let presentGraded: MTLRenderPipelineState
+    private let presentHDR: MTLRenderPipelineState
+    private let presentGradedHDR: MTLRenderPipelineState
     private let emit: MTLRenderPipelineState
     private let bloomDown: MTLRenderPipelineState
     private let bloomUp: MTLRenderPipelineState
@@ -1669,6 +1674,16 @@ final class SkinGPURenderer {
     static let gradedSurfaceFormat = MTLPixelFormat.rgba16Unorm
     /// The bloom's surfaces hold light brighter than white.
     static let bloomFormat = MTLPixelFormat.rgba16Float
+    /// Extended dynamic range surface and drawable format when HDR is active.
+    static let hdrFormat = MTLPixelFormat.rgba16Float
+    /// Conservative linear headroom cap so fullscreen lyric bloom glows cleanly without glare.
+    static let maxHDRLinearHeadroom: Double = 2.5
+
+    /// Converts a linear EDR headroom multiplier into extended Display P3 encoded space.
+    static func encodedHeadroom(linear: Double) -> Float {
+        guard linear > 1.001 else { return 1 }
+        return Float(1.055 * pow(linear, 1.0 / 2.4) - 0.055)
+    }
 
     private init?() {
         guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue(), let library = device.makeDefaultLibrary() else {
@@ -1695,7 +1710,8 @@ final class SkinGPURenderer {
                 attachment.sourceRGBBlendFactor = .one
                 attachment.sourceAlphaBlendFactor = .one
                 attachment.destinationRGBBlendFactor = additive ? .one : .oneMinusSourceAlpha
-                attachment.destinationAlphaBlendFactor = additive ? .one : .oneMinusSourceAlpha
+                // Keep coverage alpha bounded in [0, 1] on float surfaces while RGB adds freely.
+                attachment.destinationAlphaBlendFactor = .oneMinusSourceAlpha
             }
             do { return try device.makeRenderPipelineState(descriptor: descriptor) }
             catch { Log.error("render: gpu pipeline \(fragment) failed: \(error.localizedDescription)", category: .background); return nil }
@@ -1720,9 +1736,11 @@ final class SkinGPURenderer {
         }
         guard let standardSurface = surfacePipelines(Self.drawableFormat),
               let gradedSurface = surfacePipelines(Self.gradedSurfaceFormat),
+              let hdrSurface = surfacePipelines(Self.hdrFormat),
               let fogPass = pipeline("skinGPUQuadVertex", "skinGPUQuadFragment", additive: nil, format: Self.bloomFormat) else { return nil }
         self.standardSurface = standardSurface
         self.gradedSurface = gradedSurface
+        self.hdrSurface = hdrSurface
         self.fogPass = fogPass
         let descriptor = MTLSamplerDescriptor()
         descriptor.minFilter = .linear; descriptor.magFilter = .linear
@@ -1749,6 +1767,8 @@ final class SkinGPURenderer {
         runtimeBokeh = Self.runtimeBokeh(device: device, vertex: library.makeFunction(name: "skinGPUPresentVertex"))
         guard let present = pipeline("skinGPUPresentVertex", "skinGPUPresentFragment", additive: nil),
               let presentGraded = pipeline("skinGPUPresentVertex", "skinGPUPresentGradedFragment", additive: nil),
+              let presentHDR = pipeline("skinGPUPresentVertex", "skinGPUPresentFragment", additive: nil, format: Self.hdrFormat),
+              let presentGradedHDR = pipeline("skinGPUPresentVertex", "skinGPUPresentGradedFragment", additive: nil, format: Self.hdrFormat),
               let emit = pipeline("skinGPUGlyphVertex", "skinGPUGlyphFragment", additive: true, format: Self.bloomFormat),
               let bloomDown = pipeline("skinGPUPresentVertex", "skinGPUBloomDownFragment", additive: nil, format: Self.bloomFormat),
               let bloomUp = pipeline("skinGPUPresentVertex", "skinGPUBloomUpFragment", additive: nil, format: Self.bloomFormat, keep: true),
@@ -1756,6 +1776,7 @@ final class SkinGPURenderer {
               let bloomSampler = device.makeSamplerState(descriptor: light) else { return nil }
         self.device = device; self.queue = queue; self.atlas = SkinGPUGlyphAtlas(device: device)
         self.present = present; self.presentGraded = presentGraded
+        self.presentHDR = presentHDR; self.presentGradedHDR = presentGradedHDR
         self.emit = emit; self.bloomDown = bloomDown; self.bloomUp = bloomUp
         self.sampler = sampler; self.glyphSampler = glyphSampler; self.bloomSampler = bloomSampler
     }
@@ -1989,7 +2010,7 @@ final class SkinGPURenderer {
     /// octave (the widest two lifted by `haze`), then the light onto the surface. Each colour
     /// group runs in turn through the same textures.
     private func bloom(_ scene: SkinGPUScene, _ group: SkinGPUScene.Bloom, frame: SkinGPUFrame, levels pyramid: [MTLTexture],
-                       surface: MTLTexture, composite: MTLRenderPipelineState, buffer: MTLCommandBuffer) {
+                       surface: MTLTexture, composite: MTLRenderPipelineState, encodedHeadroom: Float, buffer: MTLCommandBuffer) {
         guard pyramid.count >= 2 else { return }
         var frame = frame
         func pass(_ target: MTLTexture, load: Bool) -> MTLRenderCommandEncoder? {
@@ -2000,8 +2021,8 @@ final class SkinGPURenderer {
             descriptor.colorAttachments[0].storeAction = .store
             return buffer.makeRenderCommandEncoder(descriptor: descriptor)
         }
-        func filter(_ encoder: MTLRenderCommandEncoder, _ state: MTLRenderPipelineState, source: MTLTexture, tint: SIMD3<Float>) {
-            var uniforms = SkinGPUBloomPass(texel: SIMD2(1 / Float(source.width), 1 / Float(source.height)), tint: SIMD4(tint, 1))
+        func filter(_ encoder: MTLRenderCommandEncoder, _ state: MTLRenderPipelineState, source: MTLTexture, tint: SIMD3<Float>, ceiling: Float = 1) {
+            var uniforms = SkinGPUBloomPass(texel: SIMD2(1 / Float(source.width), 1 / Float(source.height)), pad: SIMD2(ceiling, 0), tint: SIMD4(tint, 1))
             encoder.setRenderPipelineState(state)
             encoder.setFragmentBytes(&uniforms, length: MemoryLayout<SkinGPUBloomPass>.stride, index: 0)
             encoder.setFragmentTexture(source, index: 0)
@@ -2035,7 +2056,7 @@ final class SkinGPURenderer {
             filter(encoder, bloomUp, source: pyramid[level + 1], tint: level + 1 == top ? tints.weights[top] : SIMD3(repeating: 1))
         }
         guard let encoder = pass(surface, load: true) else { return }
-        filter(encoder, composite, source: pyramid[0], tint: SIMD3(repeating: 1 / tints.total))
+        filter(encoder, composite, source: pyramid[0], tint: SIMD3(repeating: 1 / tints.total), ceiling: encodedHeadroom)
     }
 
     /// Each octave's weight and colour. Equal weight per octave is the inverse-square law; the
@@ -2087,7 +2108,8 @@ final class SkinGPURenderer {
     /// A presenter for one layer, on this renderer's command queue so its passes run after the
     /// frame they finish.
     func makePresenter() -> SkinGPUPresenter {
-        SkinGPUPresenter(queue: queue, pipeline: present, graded: presentGraded, sampler: sampler)
+        SkinGPUPresenter(queue: queue, pipeline: present, graded: presentGraded,
+                         hdrPipeline: presentHDR, hdrGraded: presentGradedHDR, sampler: sampler)
     }
 
     /// The scene into `targets.surface`; the heat, the defocus, the lens and its edge blur at that
@@ -2096,6 +2118,7 @@ final class SkinGPURenderer {
     func draw(_ scene: SkinGPUScene, frame: SkinGPUFrame, lens: SkinGPULens?, targets: Targets,
               bokeh: (frame: SkinGPUBokehFrame, targets: SkinGPUBokehTargets)? = nil,
               heat: (frame: SkinGPUHeatPass, targets: SkinGPUHeatTargets)? = nil,
+              encodedHeadroom: Float = 1,
               completed: (@Sendable (Double) -> Void)? = nil) -> MTLTexture? {
         guard let buffer = queue.makeCommandBuffer() else { return nil }
         let fresh = atlas.takePending()
@@ -2103,7 +2126,11 @@ final class SkinGPURenderer {
             for texture in fresh { blit.generateMipmaps(for: texture) }
             blit.endEncoding()
         }
-        let pipelines = targets.surface.pixelFormat == Self.gradedSurfaceFormat ? gradedSurface : standardSurface
+        let pipelines: SurfacePipelines = switch targets.surface.pixelFormat {
+        case Self.hdrFormat: hdrSurface
+        case Self.gradedSurfaceFormat: gradedSurface
+        default: standardSurface
+        }
         let shaderFrames = shaders(scene)
         var frame = frame
         // Each fog into its half-resolution surface first; the clip space is the same at any size.
@@ -2194,7 +2221,7 @@ final class SkinGPURenderer {
         }
         for group in scene.blooms {
             bloom(scene, group, frame: frame, levels: targets.bloom, surface: targets.surface,
-                  composite: pipelines.bloomComposite, buffer: buffer)
+                  composite: pipelines.bloomComposite, encodedHeadroom: encodedHeadroom, buffer: buffer)
         }
         atlas.endFrame()
         var source = targets.surface
@@ -2252,14 +2279,18 @@ nonisolated final class SkinGPUPresenter: @unchecked Sendable {
     private let queue: MTLCommandQueue
     private let pipeline: MTLRenderPipelineState
     private let graded: MTLRenderPipelineState
+    private let hdrPipeline: MTLRenderPipelineState
+    private let hdrGraded: MTLRenderPipelineState
     private let sampler: MTLSamplerState
     private let work = DispatchQueue(label: "kmgccc.skin.gpu.present", qos: .userInteractive)
     private let lock = NSLock()
     private var pending = false
     private var waits: [Double] = []
 
-    init(queue: MTLCommandQueue, pipeline: MTLRenderPipelineState, graded: MTLRenderPipelineState, sampler: MTLSamplerState) {
-        self.queue = queue; self.pipeline = pipeline; self.graded = graded; self.sampler = sampler
+    init(queue: MTLCommandQueue, pipeline: MTLRenderPipelineState, graded: MTLRenderPipelineState,
+         hdrPipeline: MTLRenderPipelineState, hdrGraded: MTLRenderPipelineState, sampler: MTLSamplerState) {
+        self.queue = queue; self.pipeline = pipeline; self.graded = graded
+        self.hdrPipeline = hdrPipeline; self.hdrGraded = hdrGraded; self.sampler = sampler
     }
 
     /// Whether the previous frame is still waiting for its drawable.
@@ -2273,7 +2304,7 @@ nonisolated final class SkinGPUPresenter: @unchecked Sendable {
     /// Scale the scene into the drawable (or into `viewport`, a normalized `[0, 1]` sub-rect whose
     /// exterior is cleared transparent without shading), then apply its grade and grain.
     func present(_ surface: MTLTexture, to layer: CAMetalLayer, grain: Float, time: Float, pointScale: Float,
-                 lut: MTLTexture? = nil, lutAmount: Float = 0, viewport: CGRect? = nil) {
+                 lut: MTLTexture? = nil, lutAmount: Float = 0, viewport: CGRect? = nil, encodedHeadroom: Float = 1) {
         lock.withLock { pending = true }
         nonisolated(unsafe) let layer = layer
         nonisolated(unsafe) let surface = surface
@@ -2310,8 +2341,11 @@ nonisolated final class SkinGPUPresenter: @unchecked Sendable {
                     encoder.setScissorRect(MTLScissorRect(x: x0, y: y0, width: viewW, height: viewH))
                 }
                 var uniforms = SkinGPUPost(size: SIMD2(Float(viewW), Float(viewH)),
-                                           grain: grain, time: time, pointScale: pointScale, lut: min(1, lutAmount))
-                encoder.setRenderPipelineState(lut == nil ? pipeline : graded)
+                                           grain: grain, time: time, pointScale: pointScale, lut: min(1, lutAmount),
+                                           headroom: encodedHeadroom)
+                let isHDR = drawable.texture.pixelFormat == SkinGPURenderer.hdrFormat
+                let activePipeline = isHDR ? (lut == nil ? hdrPipeline : hdrGraded) : (lut == nil ? pipeline : graded)
+                encoder.setRenderPipelineState(activePipeline)
                 encoder.setFragmentBytes(&uniforms, length: MemoryLayout<SkinGPUPost>.stride, index: 0)
                 encoder.setFragmentTexture(surface, index: 0)
                 if let lut { encoder.setFragmentTexture(lut, index: 1) }
@@ -2353,6 +2387,8 @@ final class SkinGPULayerNSView: NSView {
     private var lastSeekRevision: UInt64 = 0
     private var lastFrameRate = 0.0
     private var lastPlaying: Bool?
+    private var lastHDR = false
+    private var hdrActive = false
     /// Last active aperture rect drawn, so aperture transitions glide smoothly even during step-printing.
     private var lastDrawnAperture: CGRect?
     /// Whether the `lut` filter's lookup is still loading, so the surface draws until it is ready.
@@ -2425,12 +2461,14 @@ final class SkinGPULayerNSView: NSView {
 
     func update(inputs: SkinGPULayerInputs) {
         let seek = inputs.data.seekRevision
-        if !inputs.playing || inputs.frameRate != lastFrameRate || seek != lastSeekRevision || inputs.playing != lastPlaying {
+        if !inputs.playing || inputs.frameRate != lastFrameRate || seek != lastSeekRevision
+            || inputs.playing != lastPlaying || inputs.hdr != lastHDR {
             immediateDraw = true
             if inputs.frameRate != lastFrameRate { lastStepBucket = nil }
             lastFrameRate = inputs.frameRate
             lastSeekRevision = seek
             lastPlaying = inputs.playing
+            lastHDR = inputs.hdr
         }
         model.inputs = inputs
         wake()
@@ -2543,7 +2581,20 @@ final class SkinGPULayerNSView: NSView {
         let share = SkinRenderScale.factor(inputs.resolution * SkinRenderScale.factor(inputs.renderScale))
         // Offscreen targets size strictly to the active aperture so cropped areas are never rendered.
         let width = max(1, Int((activeSize.width * scale * share).rounded())), height = max(1, Int((activeSize.height * scale * share).rounded()))
-        let surfaceFormat = inputs.lut == nil ? SkinGPURenderer.drawableFormat : SkinGPURenderer.gradedSurfaceFormat
+        let linearHeadroom: Double = inputs.hdr
+            ? min(Double(ColorRenderingAdapter.visualizationHeadroom(for: window?.screen)), SkinGPURenderer.maxHDRLinearHeadroom)
+            : 1.0
+        let useHDR = linearHeadroom > 1.001
+        let encodedHeadroom = SkinGPURenderer.encodedHeadroom(linear: linearHeadroom)
+        if useHDR != hdrActive {
+            hdrActive = useHDR
+            metal.pixelFormat = useHDR ? SkinGPURenderer.hdrFormat : SkinGPURenderer.drawableFormat
+            metal.colorspace = CGColorSpace(name: useHDR ? CGColorSpace.extendedDisplayP3 : CGColorSpace.displayP3)
+            metal.wantsExtendedDynamicRangeContent = useHDR
+        }
+        let surfaceFormat = useHDR
+            ? SkinGPURenderer.hdrFormat
+            : (inputs.lut == nil ? SkinGPURenderer.drawableFormat : SkinGPURenderer.gradedSurfaceFormat)
         let heat = inputs.moves && inputs.active ? inputs.heat : nil
         func target() -> MTLTexture? {
             let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: surfaceFormat, width: width, height: height, mipmapped: false)
@@ -2616,7 +2667,7 @@ final class SkinGPULayerNSView: NSView {
         }
         guard let finished = renderer.draw(scene, frame: frame, lens: inputs.lens,
                                            targets: .init(surface: surface, scratch: scratch, bloom: bloom, fog: fogTextures),
-                                           bokeh: bokeh, heat: air, completed: completed) else { return true }
+                                           bokeh: bokeh, heat: air, encodedHeadroom: encodedHeadroom, completed: completed) else { return true }
         // A lookup still loading draws the frame ungraded and keeps the surface awake until it lands.
         let lutResource = inputs.lut?.resource
         let lut = lutResource.flatMap { SkinColorLUTLibrary.shared.lut(for: $0) }
@@ -2628,7 +2679,8 @@ final class SkinGPULayerNSView: NSView {
             height: aperture.height / bounds.height
         )
         presenter?.present(finished, to: metal, grain: frame.grain, time: frame.time, pointScale: frame.pointScale,
-                           lut: lut?.texture, lutAmount: Float(inputs.lut?.amount ?? 0), viewport: presentViewport)
+                           lut: lut?.texture, lutAmount: Float(inputs.lut?.amount ?? 0), viewport: presentViewport,
+                           encodedHeadroom: encodedHeadroom)
         lastDrawnAperture = aperture
         SkinSceneRuntimeMetrics.shared.frame(inputs.metricsID, audioReaders: inputs.data.audioReaders.count)
         return true

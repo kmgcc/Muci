@@ -283,6 +283,7 @@ struct SkinSceneFeeds: View {
         result[.prefs] = ["prefs.fullscreenDimming": .number(settings.fullscreenDimmingIntensity),
                           "prefs.artBackgroundEnabled": .boolean(fullscreen ? settings.fullscreenArtBackgroundEnabled : settings.nowPlayingArtBackgroundEnabled),
                           "prefs.artworkScale": .number(fullscreen ? settings.fullscreenArtworkScale : 1),
+                          "prefs.hdrEnabled": .boolean(settings.audioVisualizationHDREnabled),
                           "prefs.playbackControlsAutoHide": .number(playbackControlsAutoHide ?? 0),
                           "prefs.miniPlayerAutoHide": .number(playbackControlsAutoHide ?? 0),
                           "prefs.lyricsRenderQuality": .text(String(settings.amllLyricsRenderQualityScale)),

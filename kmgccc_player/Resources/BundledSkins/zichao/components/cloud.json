@@ -27,5 +27,10 @@
     "=[params.bgStyle == 'cover' ? params.coverColor : 0, params.coverScale, params.coverDetail, params.coverShape]",
     "=[params.coverFlow, 0, 0]"
   ],
-  "frame": { "x": "50%", "y": "50%", "width": "100%", "height": "100%" }
+  "frame": {
+    "x": "50%",
+    "y": "50%",
+    "width": "100%",
+    "height": "100%"
+  }
 }

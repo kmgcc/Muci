@@ -85,21 +85,21 @@ constant float3x3 zcRot = float3x3(float3( 0.00,  0.80,  0.60),
                                    float3(-0.80,  0.36, -0.48),
                                    float3(-0.60, -0.48,  0.64));
 
-// 卷曲：两个低频噪声推开采样点，大团因此打旋、拉丝。
+// 卷曲：两个低频噪声推开采样点，大团因此舒展流动。
 static inline float3 zcWarp(float3 p, float amount, float flow) {
-    float3 q = p * 0.45 + float3(0.0, 0.0, flow * 0.15);
-    float2 push = float2(zcNoise(q), zcNoise(q + float3(5.2, 1.3, 2.8))) * 0.5;
+    float3 q = p * 0.35 + float3(0.0, 0.0, flow * 0.12);
+    float2 push = float2(zcNoise(q), zcNoise(q + float3(5.2, 1.3, 2.8))) * 0.42;
     return p + float3(push * amount, 0.0);
 }
 
-// 大片的形状：三个 octave，均值为 0.5。
+// 大片的形状：以低频为主，三个 octave，整体成团、圆润舒展，不碎成杂乱小块。
 static inline float zcBase(float3 p) {
-    float n = 0.52 * zcNoise(p);
+    float n = 0.72 * zcNoise(p);
     p = zcRot * p * 2.02;
-    n += 0.31 * zcNoise(p);
+    n += 0.21 * zcNoise(p);
     p = zcRot * p * 2.05;
-    n += 0.17 * zcNoise(p);
-    return saturate(0.5 + 1.054 * n);
+    n += 0.07 * zcNoise(p);
+    return saturate(0.5 + 1.02 * n);
 }
 
 // 内部的雾纹：两个高频 octave。
@@ -123,9 +123,9 @@ static inline float zcShade(float3 p) {
     return saturate(0.5 + 0.62 * n);
 }
 
-// 光路上的云：用同一套形状与门槛，只取前两个 octave（步进时光程够用，也便宜一半）。
+// 光路上的云：用同一套形状与更宽的过渡，避免自遮挡切出硬边折痕。
 static inline float zcDensityLight(float3 p, float threshold, float soft) {
-    return smoothstep(threshold - soft * 0.55, threshold + soft, zcShade(p));
+    return smoothstep(threshold - soft * 0.85, threshold + soft * 1.35, zcShade(p));
 }
 
 // 分区：世界空间里极低频的明暗场，0 是暗区，1 是亮区。镜头走到哪里，就进到哪一片。
@@ -231,7 +231,7 @@ float4 zichaoCloud(float2 uv, constant SkinUniforms& u, SkinInputs in) {
     float flow = u.time * motion.x * 0.05;
     // 云量决定从场的哪个高度切出云体。切得低（靠近噪声的平均值以下）才有成块的体积；
     // 切在中位数上，等值面会连成一条条细丝，看上去就是破碎的硬边。
-    float threshold = mix(0.74, 0.36, saturate(motion.y));
+    float threshold = mix(0.68, 0.32, saturate(motion.y));
     float sigma = max(motion.z, 0.0);
     float shade = max(motion.w, 0.0);
     float detailGain = clamp(skinArg(in, 12).x, 0.2, 2.5);
@@ -261,7 +261,7 @@ float4 zichaoCloud(float2 uv, constant SkinUniforms& u, SkinInputs in) {
 
     // 变化极慢的量（分区明暗、染色、边缘软硬、封面色）在中间深度取一次，不必每步都算。
     float tMid = tNear * sqrt(1.0 + depth);
-    float3 midPlain = float3(camPhase + s * tMid / feature, tMid) + drift;
+    float3 midPlain = float3(camPhase + s * tMid / feature, tMid * 0.28) + drift;
     float3 midPoint = zcWarp(midPlain, warp, flow);
 
     // 封面上色：封面铺成中间深度上的一张大画（镜像平铺，走到哪里都有画面），每个像素
@@ -293,9 +293,9 @@ float4 zichaoCloud(float2 uv, constant SkinUniforms& u, SkinInputs in) {
 
     // 底雾：同一片云在最远处的延续（同样的卷曲与大片形状，只取前两个 octave、门槛放低），
     // 远处的云沉下去时接着的是自己的形状，不是另一层图。最暗处是底色。
-    float3 farPoint = zcWarp(float3(camPhase + s * tFar / feature, tFar) + drift, warp, flow);
+    float3 farPoint = zcWarp(float3(camPhase + s * tFar / feature, tFar * 0.28) + drift, warp, flow);
     float fog = smoothstep(threshold - 0.3, threshold + 0.25, zcShade(farPoint));
-    float3 farPlain = float3(camPhase + s * tFar / feature, tFar) + drift;
+    float3 farPlain = float3(camPhase + s * tFar / feature, tFar * 0.28) + drift;
     float3 floorTint = mix(zcTint(lead, zone0, zone1, zone2, farPlain, tintScale, zoneArgs.x), coverLit, coverMix);
     shadow = mix(shadow, coverShadow, 0.7 * coverMix);
     // 云的空隙里透出底雾，大多仍有一层暗暗的色；只有空隙与底雾的空处重合的一小片接近
@@ -314,12 +314,10 @@ float4 zichaoCloud(float2 uv, constant SkinUniforms& u, SkinInputs in) {
     float glow = mix(1.0 - (0.4 + 0.25 * night) * contrast, 1.0 + 0.2 * contrast, region) * brightness;
     float localThreshold = threshold + (1.0 - region) * contrast * (0.04 + 0.06 * night) - 0.12 * coverRelief;
     float3 lit = mix(zcTint(lead, zone0, zone1, zone2, midPlain, tintScale * 0.5, zoneArgs.x), coverLit, coverMix);
-    // 边缘虚实：一片低频场决定这一带的云边是利落还是晕开。整体偏虚：亮处的云从厚处起，
-    // 隔着很宽的一段慢慢变薄、透出后面的暗，再隐去。
-    float edge = mix(0.16, 0.55, smoothstep(0.3, 0.7, saturate(0.5 + 0.62 * zcNoise(midPoint * 0.35 + float3(41.0, 7.0, 13.0)))));
-    // 过渡宽度：以云的尺度为单位，近处略窄、远处更宽。宽过渡是体积感的主要来源，
-    // 窄过渡会把等值面切成纸片一样的硬边。
-    float soft = mix(0.16, 0.32, edge);
+    // 边缘虚实：一片低频场决定这一带的云边是柔和收敛还是大面积晕开。
+    float edge = mix(0.24, 0.72, smoothstep(0.25, 0.75, saturate(0.5 + 0.62 * zcNoise(midPoint * 0.32 + float3(41.0, 7.0, 13.0)))));
+    // 过渡宽度：宽而柔的过渡让星云像发光的星际尘雾，而不是硬边实心云块。
+    float soft = mix(0.28, 0.58, edge);
 
     // 步子落在每格中点，不做逐像素抖动。梯度噪声的等值面是连续的，中点采样的误差是一整片
     // 平滑的低频偏差，不是噪点，也不随帧闪。
@@ -336,64 +334,64 @@ float4 zichaoCloud(float2 uv, constant SkinUniforms& u, SkinInputs in) {
         float f = (t - tNear) / (tFar - tNear);
         // 近处缓缓淡入，远端淡出。
         float envelope = smoothstep(0.0, 0.15, f) * (1.0 - smoothstep(0.7, 1.0, f));
-        // 近处的云边利落些、远处晕开：近层掠过时看得出来，视差带出动感；远处仍是雾。
-        float stepEdge = soft * mix(0.72, 1.30, f);
-        float3 p = float3(camPhase + s * t / feature, t) + drift;
-        float3 w = zcWarp(p, warp * 0.7, flow);
+        // 近处略收、远处更散，形成前后虚实层次。噪声 z 轴按 0.28 压缩，避免 12 步采样在纵深上欠采样出切片硬边。
+        float stepEdge = soft * mix(0.80, 1.38, f);
+        float3 p = float3(camPhase + s * t / feature, t * 0.28) + drift;
+        float3 w = zcWarp(p, warp * 0.42, flow);
 
-        float d = smoothstep(localThreshold - stepEdge * 0.55, localThreshold + stepEdge, zcBase(w));
-        if (d <= 0.001) { continue; }
-        float3 q = w * detailScale;
-        // 雾纹：浓淡缓缓过渡，厚处更厚、薄处散开。细节同时侵蚀云的边：细处薄、粗处厚。
-        float fine = zcSwirl(q + float3(0.0, flow * 0.4, flow * 0.1), flow);
-        d = saturate(d * mix(1.0, 0.3 + 1.45 * fine, strands));
-        d *= mix(1.0, 0.55 + 0.9 * fine, 0.35);
-        // 密度沿过渡缓缓爬升：薄处长长一段只是一层透光的纱。
-        d *= d;
-        // 暗尘：只吸光、不发光。顺着雾纹走，压出一缕缕暗带；单独一片低频噪声会挖出
-        // 圆润的暗洞，四周被受光的云一圈，像器官，很诡异。
-        float grit = saturate(0.5 + 0.62 * zcNoise(q * 0.6 + float3(17.3, 4.1, 9.7)));
-        // 门槛偏高：暗尘只占零星几缕。细节调粗后雾纹变大，门槛低时暗尘会连成一大团近黑。
-        float dust = smoothstep(0.62, 0.9, 0.45 * grit + 0.55 * (1.0 - fine)) * dustAmount * envelope;
+        float baseD = smoothstep(localThreshold - stepEdge * 0.85, localThreshold + stepEdge * 1.15, zcBase(w));
+        if (baseD <= 0.001) { continue; }
+        // 核与边分离：星云中心保持舒展少细节，外缘变薄并让丝缕蚀出细碎半透明的羽化感。
+        float core = smoothstep(0.22, 0.78, baseD);
+        float rimBand = (1.0 - core) * smoothstep(0.0, 0.28, baseD);
+        float3 q = float3(w.xy * detailScale, w.z * detailScale * 0.35);
+        float fine = smoothstep(0.18, 0.84, zcSwirl(q + float3(0.0, flow * 0.4, flow * 0.1), flow));
+        float edgeErode = mix(1.0, 0.20 + 1.25 * fine, strands * (1.0 - 0.75 * core));
+        float d = saturate(baseD * edgeErode);
+        // 边缘薄如轻纱、核心温润饱满，整体保持半透明层次而非不透明实体。
+        d = mix(d * d * 0.72, d * (0.55 + 0.45 * d), core);
+        // 暗尘：只吸光、不发光，顺着外缘与丝缕轻轻压出层次；必须随 baseD 平滑淡入，
+        // 否则在 baseD == 0.001 的截断处会突然吸光，在云团外围切出一圈硬黑边。
+        float grit = saturate(0.5 + 0.62 * zcNoise(q * 0.55 + float3(17.3, 4.1, 9.7)));
+        float dustFade = smoothstep(0.0, 0.28, baseD);
+        float dust = smoothstep(0.66, 0.94, 0.45 * grit + 0.55 * (1.0 - fine)) * dustAmount * envelope * dustFade * (1.0 - 0.55 * core);
         d *= envelope;
         if (d < 0.002 && dust < 0.002) { continue; }
 
-        // 自遮挡：朝光源走三步取光程，用与主密度相同的形状与门槛，光程才是这朵云真实的
-        // 厚度。厚处暗、薄处亮，形状因此是光打出来的，不是密度本身画出来的。
-        float3 lp = w + lightDirFar * 0.25;
-        float od = zcDensityLight(lp, localThreshold, stepEdge) * 0.5;
-        lp = w + lightDirFar * 0.75;
-        od += zcDensityLight(lp, localThreshold, stepEdge) * 0.9;
-        lp = w + lightDirFar * 1.7;
-        od += zcDensityLight(lp, localThreshold, stepEdge) * 1.6;
-        float tau = shade * od * sigma * 0.55;
+        // 星云散射与柔光自遮挡：用更宽的采样步与温和的衰减，让中心保留星云内在微光，
+        // 避免厚处被压出硬边黑折痕。
+        float3 lp = w + lightDirFar * 0.35;
+        float od = zcDensityLight(lp, localThreshold, stepEdge * 1.35) * 0.45;
+        lp = w + lightDirFar * 1.0;
+        od += zcDensityLight(lp, localThreshold, stepEdge * 1.45) * 0.75;
+        lp = w + lightDirFar * 2.0;
+        od += zcDensityLight(lp, localThreshold, stepEdge * 1.60) * 1.10;
+        float tau = shade * od * sigma * 0.24;
         float light = exp(-tau);
-        // 多次散射的粗近似：厚云里仍有光渗出来，不会是一团死黑的剪影。
-        float multi = 0.40 * exp(-tau * 0.45) + 0.16 * exp(-tau * 0.18);
-        // 正对光的薄边最亮；掠射的薄边只沾一点光，不会整圈发白。
+        // 多次散射与星云内发光：中心温润透亮，薄边顺着光向散开。
+        float multi = 0.52 * exp(-tau * 0.40) + 0.24 * exp(-tau * 0.15);
         float facing = saturate(dot(normalize(float3(cos(angle), -sin(angle), 0.35)), toLight) * 0.5 + 0.5);
-        float lit01 = saturate(0.04 + 0.86 * light + 0.30 * multi);
-        float translucent = exp(-3.2 * d * sigma);
-        lit01 = saturate(lit01 + 0.26 * translucent * facing);
-        // 背光面留一层底光：厚云不会成为整团漆黑的剪影，近黑只留给空隙与暗尘。
-        float3 c = mix(shadow * 0.55, lit, lit01);
-        // 厚处也随雾纹起伏明暗，表面不会光滑得像皮肤。
-        c *= 1.0 + relief * (fine - 0.5) * strands;
-        // 银边：只在迎光的薄边上出现，厚处被自己挡住。
-        float rim = pow(1.0 - d, 2.0) * light * facing;
-        c += lit * silver * rim * 0.8;
+        float lit01 = saturate(0.10 + 0.68 * light + 0.34 * multi + 0.16 * core);
+        float translucent = exp(-2.4 * d * sigma);
+        lit01 = saturate(lit01 + 0.28 * translucent * facing);
+        float3 c = mix(shadow * 0.62, lit, lit01);
+        // 中心减少明暗碎纹，细节主要落在外缘丝缕上，实现虚实结合。
+        c *= 1.0 + relief * (fine - 0.5) * strands * (0.28 + 0.72 * rimBand);
+        // 银边：只落在迎光的薄边丝缕上，柔和提亮而不生硬。
+        float rim = pow(1.0 - baseD, 2.2) * light * facing * (0.45 + 0.55 * fine);
+        c += lit * silver * rim * 0.75;
         // 近处的云亮一些，远处的早早沉进底雾：远近的明暗差就是纵深。
         c *= glow * mix(1.22, 1.0, f);
         // 越远越暗：原地压暗，再靠向底雾，形状不断。中段起就开始沉。
         float far = sink * smoothstep(0.0, 0.78, f);
         c = mix(c, c * 0.3 + backdrop * 0.7, far);
 
-        float alpha = 1.0 - exp(-d * sigma * dt);
+        float alpha = 1.0 - exp(-d * sigma * 0.58 * dt);
         color += transmittance * alpha * c;
-        // 暗尘至多吸去七成，自己泛一层暗的背光色：近处一团暗尘不会把后面整片挡成黑洞。
-        float dustAlpha = 1.0 - exp(-dust * sigma * 2.0 * dt);
-        color += transmittance * (1.0 - alpha) * dustAlpha * shadow * 0.3 * glow;
-        transmittance *= (1.0 - alpha) * (1.0 - 0.7 * dustAlpha);
+        // 暗尘柔和吸光，保留后方星云的半透明纵深。
+        float dustAlpha = 1.0 - exp(-dust * sigma * 1.35 * dt);
+        color += transmittance * (1.0 - alpha) * dustAlpha * shadow * 0.32 * glow;
+        transmittance *= (1.0 - alpha) * (1.0 - 0.62 * dustAlpha);
         if (transmittance < 0.02) { break; }
     }
     color += transmittance * backdrop;

@@ -679,10 +679,15 @@ struct SkinSceneNodeV2View: View {
             camera = { now in SkinSceneCamera(property.evaluate(view.context(now: now))) }
         }
         let frameRate = max(0, values["frameRate"]?.number() ?? 0)
+        let hdrEnabled: Bool = {
+            guard let value = values["hdr"] else { return false }
+            if value.type == .number { return value.number() > 0.001 }
+            return value.isTruthy
+        }()
         return SkinGPULayerInputs(
             node: node, data: data, size: size, locals: locals, live: live, motionTokens: motionTokens, moves: moves,
             playing: components.snapshot.playback.isPlaying, active: active, renderScale: renderScale,
-            resolution: values["resolution"]?.numberValue ?? 1, frameRate: frameRate, grain: grain, grainRate: grainRate, lens: lens, bokeh: bokeh, heat: heat, lut: lut, camera: camera,
+            resolution: values["resolution"]?.numberValue ?? 1, frameRate: frameRate, hdr: hdrEnabled, grain: grain, grainRate: grainRate, lens: lens, bokeh: bokeh, heat: heat, lut: lut, camera: camera,
             cameraStill: { playing, timeMoves in
                 node.camera == nil || node.cameraInputs.isStill(playing: playing, timeMoves: timeMoves, following: followers.isMoving || data.sharedFollowers.isMoving)
             },
