@@ -1,10 +1,12 @@
 import Foundation
 import MelismaFormats
+import MelismaModel
+import MelismaTTML
 @testable import kmgccc_player
 import XCTest
 
-/// Local lyric import: format detection, the parsers ported from AMLL
-/// packages/lyric, TTML output and the import-time lookup order.
+/// Local lyric import: MelismaFormats detection and parsing, Muci TTML
+/// output and the import-time lookup order.
 @MainActor
 final class LocalLyricsFormatTests: XCTestCase {
     // MARK: - Detection
@@ -198,6 +200,32 @@ final class LocalLyricsFormatTests: XCTestCase {
         XCTAssertNil(coordinator.normalizedLyricsText(trackID: nil, rawText: nil))
         coordinator.resetForDisappear()
         XCTAssertEqual(coordinator.normalizedLyricsText(trackID: trackID, rawText: first), first)
+    }
+
+    func testFullscreenDoesNotHideOverAnOpenTailOrAnExtendedBackingVoice() {
+        let id = UUID()
+        let coordinator = FullscreenLyricsCoordinator()
+        func sample(_ body: String, at time: Double) -> FullscreenLyricsAutoHideEvent? {
+            let text = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+              <body><div>\(body)</div></body>
+            </tt>
+            """
+            let snapshot = FullscreenLyricsAutoHideSnapshot(
+                trackID: id, displayTrackID: id, hasDisplayableLyrics: true,
+                ttml: text, currentTime: time, duration: 60, isPlaying: true,
+                isLyricsPanelVisible: true, isRightPanelHidden: false, displayHasTrack: true,
+                visualOffsetSeconds: 0.5
+            )
+            return coordinator.updateAutoHide(snapshot, trailingGapThreshold: 15, delayAfterFinalLine: 2).autoHide
+        }
+        XCTAssertNil(sample(#"<p begin="1s" end="2s">intro</p><p begin="4s">open</p>"#, at: 25))
+        let extended = #"<p begin="1s" end="4s">one<span ttm:role="x-bg" begin="2s" end="9s">(echo)</span></p>"#
+        XCTAssertNil(sample(extended, at: 8))
+        XCTAssertEqual(coordinator.lastEndTime, 9)
+        XCTAssertNil(sample(extended, at: 11.4))
+        XCTAssertEqual(sample(extended, at: 11.5)?.visualLastEnd, 9.5)
+        XCTAssertNil(sample(extended, at: 12), "Once per ending")
     }
 
     func testLRCWithSameTimestampTranslationProducesTranslationSpans() async throws {

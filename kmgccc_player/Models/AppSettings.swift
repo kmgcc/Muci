@@ -865,15 +865,11 @@ public final class AppSettings {
     @ObservationIgnored
     @AppStorage("liquidGlassIntensity") var liquidGlassIntensity: Double = 1.0
 
-    // MARK: - AMLL Settings
+    // MARK: - Native lyrics settings
 
-    /// AMLL configuration as JSON string
-    @ObservationIgnored
-    @AppStorage("amllConfigJSON") var amllConfigJSON: String = "{}"
-
-    /// Lyrics font name
-    @ObservationIgnored
-    @AppStorage("lyricsFontName") var lyricsFontName: String = LyricsFontDefaults.english
+    // Keep the persisted AMLL-prefixed keys used by live settings. The old
+    // amllConfigJSON blob and unsplit lyricsFontName are no longer live inputs;
+    // leave their stored values and the existing typography migration intact.
 
     /// Lyrics font name (Chinese/CJK)
     @ObservationIgnored
@@ -1033,7 +1029,7 @@ public final class AppSettings {
         defaults.set(true, forKey: AMLLKeys.springDefaultsMigration)
     }
 
-    /// Shared render quality for user-facing AMLL lyric surfaces and skin scenes.
+    /// Shared render quality for user-facing native lyric surfaces and skin scenes.
     var amllLyricsRenderQuality: AMLLLyricsRenderQuality {
         get {
             access(keyPath: \.amllLyricsRenderQuality)

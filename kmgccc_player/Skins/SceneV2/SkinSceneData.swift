@@ -1,5 +1,6 @@
 import AppKit
 import MelismaKit
+import MelismaModel
 import MotionKit
 import Observation
 import SwiftUI
@@ -31,6 +32,9 @@ final class SkinSceneData {
     var audioReaders: Set<String> = []
     var audioAvailability = "inactive"
     var seekRevision: UInt64 = 0
+    // The sampled clock itself is deliberately not observable. Only transitions
+    // arm/cancel a pending end-of-lyrics task, not every playback tick.
+    var lyricsRunning = false
 
     /// The package's own scripts, read by `script()`.
     @ObservationIgnored var scripts: SkinScripts?
@@ -271,7 +275,6 @@ struct SkinPlaybackClock {
     var rate: Double = 1
     /// Seconds to subtract from the playback position to reach lyric document time.
     var lyricsOffset: Double = 0
-    var seekOffset: Double = 0
     private var documentShift = 0.0
     private var playback = SkinSmoothedTime()
     private var lyrics: LyricsClock?
@@ -350,7 +353,6 @@ final class SkinLyricsTimeline {
     private var cacheTime: Double = .nan
     private var cacheIndex = -1
 
-    private var sourceStarts: [Double] = []
     private var interludes: [LyricInterlude] = []
     private var probeOffset = 0.0
     private var hasEarlyBacking = false
@@ -361,18 +363,24 @@ final class SkinLyricsTimeline {
     /// consumer. Keep authored starts separately for seekToLyric.
     func load(_ sheet: SkinLyricsCueSheet?, document: LyricsDocument?, timing: LyricsConfiguration.TimingBehavior) {
         let offset = timing.skinTrackOffset
-        let mode = document?.effectiveTimingMode ?? .line
         let groups = (sheet?.groups ?? []).map { group in
             var group = group
-            group.main = Self.timingSpaces(Self.spreadingSingleSpan(group.main, mode: mode))
-            group.background = group.background.map { Self.timingSpaces(Self.spreadingSingleSpan($0, mode: mode)) }
+            group.main = Self.timingSpaces(group.main)
+            group.background = group.background.map { Self.timingSpaces($0) }
             return group
         }
-        sourceStarts = sheet?.sourceGroups.map { $0.main.range.start } ?? []
         reliableEnd = document?.reliableLyricEndTime
         interludes = sheet?.interludes ?? []
         probeOffset = offset + (timing.advanceStrategy == .adaptive ? 0.02 : 0)
-        lines = groups.enumerated().map { Self.record(for: $0.element, index: $0.offset, offset: offset) }
+        // Publish the authored seek time with the same revision as the line.
+        // Otherwise a change-only lyricTime() expression can retain an old
+        // offset from the previous clock feed or accidentally seek to lead-in.
+        let seekOffset = timing.skinSeekOffset
+        lines = groups.enumerated().map { index, group in
+            let start = sheet?.sourceGroups[index].main.range.start
+            return Self.record(for: group, index: index, offset: offset,
+                               seekTime: start.flatMap { $0.isFinite ? max(0, $0 + seekOffset) : nil })
+        }
         ranges = groups.map { ($0.main.range.start - offset, ($0.main.range.end ?? $0.main.range.start) - offset) }
         starts = ranges.map(\.start)
         // A later cue can begin first via a backing vocal. A suffix minimum
@@ -391,50 +399,9 @@ final class SkinLyricsTimeline {
         cacheIndex = -1
     }
 
-    func seekTime(index: Int, offset: Double) -> Double? {
-        guard sourceStarts.indices.contains(index), sourceStarts[index].isFinite, offset.isFinite else { return nil }
-        return max(0, sourceStarts[index] + offset)
-    }
-
-    /// Some exports declare word timing but wrap a whole line in one timed span. Native lyrics
-    /// spread that span over the visible tokens for presentation, so a scene does the same:
-    /// CJK splits per character, other text per word with its trailing space, and each token
-    /// takes a share of the span by its character count. Source ranges stay untouched.
-    static func spreadingSingleSpan(_ line: LyricLine, mode: LyricsTimingMode) -> LyricLine {
-        guard mode == .word, line.isWordTimed, line.words.count == 1, let word = line.words.first,
-              word.ruby.isEmpty, word.romanization.isEmpty,
-              let duration = word.range.duration, duration > 0 else { return line }
-        var tokens: [String] = [], current = "", inWord = false
-        for character in word.text {
-            if character.isWhitespace {
-                if !current.isEmpty { current.append(character) }
-                inWord = false
-            } else if character.isPunctuation, !current.isEmpty {
-                current.append(character)
-            } else if inWord, !isCJK(character) {
-                current.append(character)
-            } else {
-                if !current.isEmpty { tokens.append(current) }
-                current = String(character)
-                inWord = !isCJK(character)
-            }
-        }
-        if !current.isEmpty { tokens.append(current) }
-        guard tokens.count > 1 else { return line }
-        let weights = tokens.map { Double(max(1, $0.filter { !$0.isWhitespace }.utf16.count)) }
-        let total = weights.reduce(0, +)
-        var spread = line, offset = 0.0
-        let baseID = word.sourceID ?? ""
-        spread.words = tokens.enumerated().map { index, text in
-            var token = word
-            token.sourceID = "\(baseID)-\(index)"
-            token.text = text
-            token.range = LyricRange(word.range.start + duration * offset / total,
-                                     word.range.start + duration * (offset + weights[index]) / total)
-            offset += weights[index]
-            return token
-        }
-        return spread
+    func seekTime(index: Int) -> Double? {
+        guard lines.indices.contains(index) else { return nil }
+        return lines[index][member: "seekTime"].numberValue
     }
 
     /// Text between two timed spans (often a single space) arrives as a word carrying the whole
@@ -456,13 +423,10 @@ final class SkinLyricsTimeline {
 
     static func isBlank(_ text: String) -> Bool { text.allSatisfy(\.isWhitespace) }
 
-    private static func isCJK(_ character: Character) -> Bool {
-        character.unicodeScalars.contains { (0x2E80...0x9FFF).contains($0.value) || (0xAC00...0xD7AF).contains($0.value) || (0xF900...0xFAFF).contains($0.value) }
-    }
-
-    static func record(for group: LyricGroup, index: Int, offset: Double = 0) -> SkinValue {
+    private static func record(for group: LyricGroup, index: Int, offset: Double, seekTime: Double?) -> SkinValue {
         var fields = lineFields(group.main, offset: offset)
         fields["index"] = .number(Double(index))
+        fields["seekTime"] = seekTime.map(SkinValue.number) ?? .null
         fields["background"] = group.background.map { .record(lineFields($0, offset: offset)) } ?? .null
         return .record(fields)
     }
@@ -545,7 +509,11 @@ final class SkinLyricsTimeline {
 
     /// Each word of a word-timed line with how far it has been sung; nil for line-timed lines.
     func wordProgress(index: Int, time: Double) -> [(text: String, progress: Double)]? {
-        guard lines.indices.contains(index), words.indices.contains(index) else { return nil }
+        // A source may wrap a whole sentence in one span in a word-timed
+        // document. Preserve that span in the public record. Character-level
+        // effects can still interpolate via glyphTimes, but these are not words.
+        guard lines.indices.contains(index), words.indices.contains(index),
+              lines[index][member: "isWordTimed"].isTruthy else { return nil }
         let texts = lines[index][member: "words"].listValue
         guard !texts.isEmpty, texts.count == words[index].count else { return nil }
         return zip(words[index], texts).map { word, text in

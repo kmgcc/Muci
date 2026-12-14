@@ -1,4 +1,5 @@
 import MelismaKit
+import MelismaModel
 import SwiftUI
 
 /// Read the same playback state used by the App, inside a custom control leaf.
@@ -36,7 +37,12 @@ struct SkinLyricsReader<Content: View>: View {
         let duration: Double
     }
 
-    @State private var loaded: (key: ReadKey, cues: SkinLyricsCueSheet)?
+    private struct ReadResult {
+        let key: ReadKey
+        let document: LyricsDocument?
+        let cues: SkinLyricsCueSheet?
+    }
+    @State private var loaded: ReadResult?
     var body: some View {
         let manager = NativeLyricsSurfaceManager.shared
         let role: LyricsSurfaceRole = surface == .window ? .main : .fullscreen
@@ -45,14 +51,14 @@ struct SkinLyricsReader<Content: View>: View {
         let duration = manager.currentMediaDuration ?? playback.stablePresentation.duration
         let key = ReadKey(ttml: manager.currentTTML, timing: config.behavior.timing, role: role,
                           duration: duration.isFinite && duration > 0 ? duration : 0)
-        let document = manager.documentForConsumers()
         // Publish the document and its cues atomically. A slow decode from the
         // previous track must never impersonate the current track.
         Group {
-            if document == nil || loaded?.key == key {
+            if key.ttml.isEmpty || loaded?.key == key {
                 content(.init(
                     revision: revision,
-                    document: document, cues: document == nil ? nil : loaded?.cues,
+                    document: key.ttml.isEmpty ? nil : loaded?.document,
+                    cues: key.ttml.isEmpty ? nil : loaded?.cues,
                     currentTime: playback.liveLyricsTime,
                     isPlaying: playback.presentation.effectiveLyricsIsPlaying,
                     configuration: config, originalTTML: manager.currentTTML
@@ -62,11 +68,16 @@ struct SkinLyricsReader<Content: View>: View {
             }
         }
         .task(id: key) {
-            guard let document else { loaded = nil; return }
-            guard loaded?.key != key else { return }
+            guard !key.ttml.isEmpty else { loaded = nil; return }
+            guard loaded?.key != key, key.ttml == manager.currentTTML else { return }
+            guard let document = await manager.documentForConsumers() else {
+                guard !Task.isCancelled, key.ttml == manager.currentTTML else { return }
+                loaded = ReadResult(key: key, document: nil, cues: nil)
+                return
+            }
             let cues = await SkinLyricsCueSheet.make(document: document, configuration: config, mediaDuration: key.duration)
             guard !Task.isCancelled, key.ttml == manager.currentTTML else { return }
-            loaded = (key, cues)
+            loaded = ReadResult(key: key, document: document, cues: cues)
         }
     }
 }

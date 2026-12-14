@@ -1,6 +1,7 @@
 import AppKit
 import CoreAudio
 import MelismaKit
+import MelismaModel
 import MotionKit
 import SwiftUI
 
@@ -135,9 +136,10 @@ struct SkinSceneFeeds: View {
     private func updateLyrics() async {
         guard program.domains.contains(.lyrics) || program.domains.contains(.lyricsTimeline) else { return }
         let manager = NativeLyricsSurfaceManager.shared
-        let document = manager.documentForConsumers()
-        let config = manager.configurationForConsumers(role: viewport.surface == .window ? .main : .fullscreen)
         let inputs = lyricInputs
+        let document = await manager.documentForConsumers()
+        guard !Task.isCancelled, inputs == lyricInputs else { return }
+        let config = manager.configurationForConsumers(role: viewport.surface == .window ? .main : .fullscreen)
         var cueConfig = config
         // Setting leadIn to zero alone still leaves the adaptive *one second*
         // entrance for isolated lines. A scene like 字潮 owns its entire lead.
@@ -439,10 +441,11 @@ private struct SkinSceneClockFeed: View {
             state.sourceDelay = sourceDelay
             let lyricPosition = lyricsTime + lyricOffset
             data.clock.lyricsOffset = progress.currentTime - lyricPosition
-            data.clock.seekOffset = config.behavior.timing.skinSeekOffset
             data.clock.updateLyrics(position: lyricsTime, isPlaying: lyricsPlaying, now: now,
                                     jump: jumpLyrics, documentShift: lyricOffset)
             data.clock.update(position: progress.currentTime, isPlaying: playing, duration: progress.duration, now: now, jump: jump)
+            let running = playing && lyricsPlaying
+            if data.lyricsRunning != running { data.lyricsRunning = running }
             data.updateFlow(playing: playing)
         }
     }

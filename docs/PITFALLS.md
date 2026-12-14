@@ -2,12 +2,12 @@
 
 只收录**当前仍然生效**的实现约束与已知坑。改对应功能代码前先读本页；条目失效时直接改写或删除，不保留历史版本。
 
-## 歌词渲染（MelismaKit 与 AMLL 背景）
+## 歌词渲染（MelismaKit 与原生背景）
 
-- 生产环境歌词只采用原生 `MelismaKit` 引擎（Core Text + Core Animation）；不要在歌词渲染层中引入 DOM、JavaScript bridge 或歌词 WebView fallback。
-- `kmgccc_player/Resources/AMLL/` 只保留网格背景所需的 `background.html`、生成的 `amll-background.js` 和字体资源；生成 JavaScript 不可手改，用 `scripts/sync-amll-from-fork.sh` 从 fork 同步。
-- `AMLLMeshGradientBackgroundView` 的 WebView 只服务背景动画，不得复用于歌词，也不要在歌词 View 中创建第二套渲染状态。
-- TTML 在 Swift 侧有五处独立实现：生成在 `Services/LDDC/LRCConverterService.swift`（手写官方 AMLL 命名空间）与 `Services/Lyrics/Formats/TTMLLyricsWriter.swift`（本地逐字格式，外壳与前者一致），解析有 `Services/Search/TTMLPlainTextExtractor.swift`（搜索索引）与 `Services/Fullscreen/FullscreenTTMLTimingExtractor.swift`（全屏 timing），渲染主路径走 MelismaKit 的 `TTMLDecoder`。Swift 侧无法复用官方 JS 包，改 TTML 结构、命名空间或时间语义时五处必须一起改，并各自补样本验证。
+- 生产环境歌词只采用原生 `MelismaKit` 引擎（Core Text + Metal）；不要在歌词渲染层中引入 DOM、JavaScript bridge 或歌词 WebView fallback。
+- `Resources/AMLL/Fonts` 仍用于注册 Inter，不能随退役的网页背景一起清理。旧 AMLL 子模块不参与构建。
+- `AMLLMeshGradientBackgroundView` 承载的是 `FluidBackdropView`。隐藏和完全遮挡时仅设暂停不够，要停止采样、移出宿主并释放渲染资源。
+- 通用解析交给 `MelismaFormats`；修改 TTML 写出时同时检查 `LRCConverterService`、`TTMLLyricsWriter`、搜索索引、全屏时序提取和 `TTMLDecoder`。皮肤点击应按源时间跳转，不能直接使用提前后的行起点。
 
 ## 全屏
 
@@ -43,5 +43,5 @@
 
 ## 提交与验证
 
-- 常规改动不编译。只有跨核心子系统并改动共享接口/owner、资料库迁移或实质改变组件依赖边界等重大工程变更，才可在全部实现完成后做一次最终 Debug build-only 编译；文件数和 diff 大小不算，判断不确定时不编译。失败时只修编译错误并再次 build 确认。该例外不包括测试、启动 App、`build_and_run.sh`、`verify.sh` 或 Release 构建；这些仍需用户本轮明确要求。仓库不设 GitHub macOS CI；发布审计与私有资源验证**不进** verify.sh，合并门禁由维护者在本机执行。
+- 常规改动不编译。只有跨核心子系统并改动共享接口/owner、资料库迁移或实质改变组件依赖边界等重大工程变更，才可在全部实现完成后做一次最终 Debug build-only 编译；文件数和 diff 大小不算，判断不确定时不编译。失败时只修编译错误并再次 build 确认。该例外不包括测试、启动 App、`build_and_run.sh`、`verify.sh` 或 Release 构建；这些仍需用户本轮明确要求。只有推送至 `integration/melismakit-1.0.0` 会触发专用的 macOS 集成检查，其他分支不依赖此工作流；发布审计与私有资源验证**不进** verify.sh，合并门禁由维护者在本机执行。
 - 本仓库常有并行会话同时工作：动 git 分支、删产物、跑大规模清理前，先 `git status` + `git log` 确认没人在干活；squash 合并的分支不是 main 的祖先，删分支前先打 tag。

@@ -431,7 +431,7 @@ enum SkinFunctions {
         ) { arguments, context in
             // Start of a line in playback seconds, for seek actions.
             let line = context.data.value(forKey: "lyrics.lines", domain: .lyrics, now: context.now)[index: SkinValue.number(arguments[0].number().rounded()).integer()]
-            return .number(line[member: "start"].number() + context.data.clock.seekOffset)
+            return .number(line[member: "seekTime"].number())
         }
         return table
     }()

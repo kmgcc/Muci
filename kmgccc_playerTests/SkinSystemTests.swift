@@ -1,4 +1,5 @@
 import MelismaKit
+import MelismaModel
 import Foundation
 import SwiftUI
 import XCTest
@@ -174,15 +175,40 @@ final class SkinSystemTests: XCTestCase {
     }
 
     @MainActor
-    func testV2LyricClockAndSeekOffsetHaveDifferentSemantics() {
+    func testV2LyricClockAndSeekOffsetHaveDifferentSemantics() throws {
         let data = SkinSceneData()
-        data.clock.seekOffset = 0.4
         data.clock.lyricsOffset = 0.15
         data.clock.update(position: 10, isPlaying: true, duration: 100, now: 20)
         data.clock.updateLyrics(position: 9.85, isPlaying: false, now: 20)
         XCTAssertEqual(data.clock.position(at: 21), 11, accuracy: 0.0001)
         XCTAssertEqual(data.clock.lyricsTime(at: 21), 9.85, accuracy: 0.0001)
-        XCTAssertEqual(data.clock.seekOffset, 0.4)
+        let doc = LyricsDocument(groups: [.init(main: .init(range: .init(4, 6), text: "原始起点"))])
+        let expression = try SkinExpressionCompiler.compile(
+            source: "lyricTime(0)", expected: .number, environment: SkinCompileEnvironment()
+        )
+        for offset in [0.4, -0.2] {
+            var config = LyricsConfiguration()
+            config.behavior.timing = .init(trackOffset: 0.15, seekOffset: offset)
+            let cues = SkinLyricsCueSheet(document: doc, configuration: config)
+            data.lyricsTimeline.load(cues, document: doc, timing: config.behavior.timing)
+            data.set(.lyrics, ["lyrics.lines": .list(data.lyricsTimeline.lines)])
+            let target = expression.evaluate(SkinEvaluationContext(data: data)).number()
+            XCTAssertEqual(target, 4 + offset, accuracy: 0.0001)
+            XCTAssertEqual(data.lyricsTimeline.seekTime(index: 0), target)
+        }
+    }
+
+    @MainActor
+    func testV2ConstantSeekActionsRequestLyricsWithoutMountingARenderer() throws {
+        for json in [
+            #"{"root":{"type":"layer","on":{"tap":{"do":"seekToLyric","value":1}}}}"#,
+            #"{"root":{"type":"layer"},"events":{"playbackStart":{"do":"seekToLyric","value":1}}}"#
+        ] {
+            let document = try JSONDecoder().decode(SkinSceneV2Document.self, from: Data(json.utf8))
+            let program = try SkinSceneCompiler.compile(document)
+            XCTAssertTrue(program.domains.contains(.lyricsTimeline))
+            XCTAssertTrue(program.domains.contains(.lyrics))
+        }
     }
 
     @MainActor

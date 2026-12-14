@@ -19,7 +19,7 @@
 
 | 文档 | 核心关注点 |
 | --- | --- |
-| [原生 Swift 歌词系统](native-lyrics.md) | 原生 Swift（`MelismaKit`）渲染哲学、Core Text 字体排版与注音（Ruby）、Core Animation 动效与硬件音频时钟同步 |
+| [原生 Swift 歌词系统](native-lyrics.md) | MelismaKit 产品分工、八组配置、格式导入与原生背景生命周期 |
 | [歌词渲染系统](lyric-rendering.md) | TTML 结构解析、多 Surface 统一调度生命周期、视觉提前量与 Seek 不变量、临近切行算法 |
 | [色彩系统](color-system.md) | 封面统计分析模型、OKLCH 感知色彩空间、Display P3 映射、局部区域稳健分位数对比度评分与 Plus 混合文字 |
 | [虚拟低音算法笔记与文献参考](virtual-bass-algorithm-notes.md) | 缺失基频（Missing Fundamental）心理声学原理、差频互调失真（IMD）消除、后级 4 阶高通滤波与工业级设计法则 |
@@ -79,7 +79,7 @@
 - **命令流向**：所有播放控制指令（播放、暂停、跳转、下一首、切换模式）必须统一调用 `PlaybackCoordinator`，由协调器决定本地引擎与外部来源的流转。
 
 ### 2. 原生歌词与时钟同步
-- **纯原生渲染**：生产环境歌词完全由 Swift 原生组件（`MelismaKit`）渲染，基于 Core Text 矢量排版与 Core Animation 图层管线驱动，完美适配 ProMotion 120Hz；AMLL 仅用于背景网格渐变（`amll-background.js`），不得在歌词层引入 DOM 或 WebView fallback。
+- **纯原生渲染**：歌词由 `MelismaKit` 以 Core Text 排版、Metal 绘制；网格背景使用 `MelismaBackground`。自绘皮肤消费宿主发布的文档与时间表，不再挂载第二个渲染器。
 - **时间不变量**：视觉提前量（`timeOffsetMs`）仅用于补偿听者的视觉感知延迟，**绝对不得**污染点击歌词跳转时的真实音频寻道位置（`seekTimeOffsetMs`）。
 
 ### 3. 本地资料库与代际防线

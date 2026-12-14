@@ -1,6 +1,8 @@
 import AppKit
 import XCTest
 import MelismaKit
+import MelismaModel
+import MelismaTTML
 import SwiftUI
 import QuartzCore
 @testable import kmgccc_player
@@ -1340,6 +1342,33 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
         manager.clearSceneConfigurationOverride(for: .fullscreen, owner: id)
         XCTAssertTrue(view.configuration.content.showsTranslation)
         XCTAssertEqual(menu(LyricsMenuContext()).count, 2)
+    }
+
+    @MainActor
+    func testSelfDrawnSkinDecodesEditsWithoutCreatingOrReusingAStaleRenderer() async throws {
+        let manager = NativeLyricsSurfaceManager.shared
+        manager.shutdownAll()
+        defer { manager.shutdownAll() }
+        let id = UUID()
+        func install(_ text: String) {
+            manager.updatePlaybackSnapshot(trackID: id, lyricsTTML: text, currentTime: 1, isPlaying: false)
+        }
+        install(mainTTML)
+        let first = await manager.documentForConsumers()
+        XCTAssertEqual(first?.groups.first?.main.text, "Main")
+        XCTAssertEqual(manager.cachedDocument(matching: mainTTML), first)
+        install("<tt><body>")
+        let rejected = await manager.documentForConsumers()
+        XCTAssertNil(rejected)
+        install(previewTTML)
+        let cancelled = Task { @MainActor in await manager.documentForConsumers() }
+        cancelled.cancel()
+        let ignored = await cancelled.value
+        XCTAssertNil(ignored, "A cancelled SwiftUI task cannot poison the cache")
+        let edited = await manager.documentForConsumers()
+        XCTAssertEqual(edited?.groups.first?.main.text, "Preview")
+        XCTAssertNil(manager.existingSurface(for: .main))
+        XCTAssertNil(manager.existingSurface(for: .fullscreen))
     }
 
     @MainActor

@@ -2,7 +2,7 @@
 //  AppleStyleSkin.swift
 //  myPlayer2
 //
-//  Apple Music-style AMLL mesh background with classic foreground content.
+//  Apple Music-style native mesh background with classic foreground content.
 //
 
 import MotionKit

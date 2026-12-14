@@ -1,4 +1,5 @@
 import MelismaKit
+import MelismaModel
 import XCTest
 @testable import kmgccc_player
 
@@ -32,9 +33,10 @@ final class SkinLyricsTimelineTests: XCTestCase {
         XCTAssertEqual(timeline.currentIndex(at: 3.1), 0)
         XCTAssertEqual(timeline.currentIndex(at: 8.2), 1)
         XCTAssertEqual(timeline.currentIndex(at: 3.5), 0, "backwards seek must invalidate the cached lookup")
-        XCTAssertEqual(try XCTUnwrap(timeline.seekTime(index: 0, offset: 0.7)), 4.7, accuracy: 0.0001)
-        XCTAssertEqual(timeline.seekTime(index: 1, offset: -20), 0)
-        XCTAssertNil(timeline.seekTime(index: 2, offset: 0))
+        XCTAssertEqual(try XCTUnwrap(timeline.seekTime(index: 0)), 4.7, accuracy: 0.0001)
+        let (early, _) = present(document, timing: .init(seekOffset: -20))
+        XCTAssertEqual(early.seekTime(index: 1), 0)
+        XCTAssertNil(timeline.seekTime(index: 2))
         XCTAssertNil(timeline.reliableEnd, "open tails must not trigger lyricsEndAutoHide")
     }
 
@@ -60,6 +62,30 @@ final class SkinLyricsTimelineTests: XCTestCase {
         XCTAssertEqual(timeline.glyphTimes(index: 0, text: "字潮").map(\.end), [5, 7])
     }
 
+    func testSingleSpanInMixedDocumentKeepsRealBoundariesOnly() {
+        let doc = LyricsDocument(groups: [
+            .init(main: .init(range: .init(0, 2), words: [
+                .init(text: "one ", range: .init(0, 1)), .init(text: "two", range: .init(1, 2))
+            ], isWordTimed: true)),
+            .init(main: .init(range: .init(3, 5), words: [
+                .init(text: "good night", range: .init(3, 5))
+            ], isWordTimed: true),
+            background: .init(range: .init(3, 5), words: [
+                .init(text: "晚安世界", range: .init(3, 5))
+            ], isWordTimed: true, isBackground: true))
+        ])
+        let (timeline, _) = present(doc, timing: .init(isLeadInEnabled: false))
+        XCTAssertNotNil(timeline.wordProgress(index: 0, time: 1))
+        let line = timeline.lines[1]
+        for voice in [line, line[member: "background"]] {
+            XCTAssertFalse(voice[member: "isWordTimed"].isTruthy)
+            XCTAssertEqual(voice[member: "words"].listValue.count, 1)
+        }
+        XCTAssertNil(timeline.wordProgress(index: 1, time: 4))
+        XCTAssertEqual(timeline.glyphTimes(index: 1, text: "good night").count, 10)
+        XCTAssertEqual(timeline.sungFraction(index: 1, time: 4), 0.5, accuracy: 0.001)
+    }
+
     func testParallelVoiceUnionAndInterludeDoNotMistakeOutroForGap() {
         let document = LyricsDocument(groups: [
             .init(main: .init(range: .init(1, 8), text: "lead")),
@@ -74,6 +100,16 @@ final class SkinLyricsTimelineTests: XCTestCase {
         XCTAssertFalse(timeline.value("lyrics.isInterlude", time: 30).isTruthy)
         XCTAssertEqual(timeline.reliableEnd, 19)
         XCTAssertEqual(timeline.lines[2][member: "background"][member: "text"].textValue, "backing")
+    }
+
+    func testV2LongIntroKeepsTheInstrumentalMarkerWithoutInventingALine() {
+        let document = LyricsDocument(groups: [.init(main: .init(range: .init(10, 12), text: "first"))])
+        let (timeline, _) = present(document, timing: .init(isLeadInEnabled: false))
+        XCTAssertEqual(timeline.currentIndex(at: 5), -1)
+        XCTAssertTrue(timeline.value("lyrics.isInterlude", time: 5).isTruthy)
+        XCTAssertEqual(timeline.value("lyrics.interludeProgress", time: 5).number(), 5.02 / 9.75, accuracy: 0.0001)
+        XCTAssertFalse(timeline.value("lyrics.isInterlude", time: 9.8).isTruthy)
+        XCTAssertFalse(timeline.value("lyrics.isInterlude", time: 15).isTruthy)
     }
 
     func testBackgroundTailYieldsToPreparedNextCueAndShortGapBridges() throws {
@@ -107,12 +143,13 @@ final class SkinLyricsTimelineTests: XCTestCase {
         let (timeline, _) = present(doc)
         XCTAssertNotNil(timeline.lines[0][member: "start"].numberValue)
         XCTAssertNotNil(timeline.lines[0][member: "end"].numberValue)
+        XCTAssertNil(timeline.seekTime(index: 0))
         XCTAssertEqual(timeline.currentIndex(at: .nan), -1)
         XCTAssertEqual(timeline.currentIndex(at: 1), 0)
         timeline.load(nil, document: nil, timing: .init())
         XCTAssertEqual(timeline.currentIndex(at: 1), -1)
         XCTAssertTrue(timeline.lines.isEmpty)
-        XCTAssertNil(timeline.seekTime(index: 0, offset: 0))
+        XCTAssertNil(timeline.seekTime(index: 0))
     }
 
     func testClockKeepsNegativePrerollAndLandsOnSmallSeek() {

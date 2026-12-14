@@ -1,5 +1,7 @@
 import Foundation
 import MelismaKit
+import MelismaModel
+import MelismaTTML
 import SQLite3
 
 /// Reads lyrics already downloaded by Music.app for the current Apple Music track.

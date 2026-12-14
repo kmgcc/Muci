@@ -13,6 +13,8 @@
 import AppKit
 import Foundation
 import MelismaKit
+import MelismaModel
+import MelismaTTML
 import SwiftUI
 
 @MainActor
@@ -461,17 +463,37 @@ final class NativeLyricsSurfaceManager {
     var currentTTML: String { snapshot.ttml }
     var currentMediaDuration: Double? { snapshot.mediaDuration }
 
-    /// Custom renderers can read lyrics while all native surfaces are inactive.
-    /// Reuse an installed document where possible, otherwise decode once per input.
-    func documentForConsumers() -> LyricsDocument? {
-        if let surface = surfaces.values.first(where: {
-            $0.lastTTML == snapshot.ttml && $0.lastTrackID == snapshot.trackID && $0.lastError == nil
-        }), let document = surface.view.document { return document }
-        if consumerDocumentTTML != snapshot.ttml {
-            consumerDocumentTTML = snapshot.ttml
-            consumerDocument = snapshot.ttml.isEmpty ? nil : try? TTMLDecoder().decode(Data(snapshot.ttml.utf8))
+    /// Reuse the renderer's original source, not the presentation timeline.
+    /// A rejected edit must not expose a valid but stale surface document.
+    func cachedDocument(matching ttml: String) -> LyricsDocument? {
+        if consumerDocumentTTML == ttml { return consumerDocument }
+        guard ttml == snapshot.ttml else { return nil }
+        return surfaces.values.first(where: {
+            $0.lastTTML == ttml && $0.lastTrackID == snapshot.trackID && $0.lastError == nil
+        })?.view.document
+    }
+
+    /// A fully self-drawn skin may be the only reader. Do not parse XML from
+    /// SwiftUI body or create a second LyricsView to obtain a document.
+    func documentForConsumers() async -> LyricsDocument? {
+        let ttml = snapshot.ttml
+        guard !ttml.isEmpty, !Task.isCancelled else { return nil }
+        if let document = cachedDocument(matching: ttml) { return document }
+        if consumerDocumentTTML == ttml { return nil } // Already rejected.
+        let document: LyricsDocument?
+        do {
+            document = try await TTMLDecoder().decodeAsync(Data(ttml.utf8))
+        } catch is CancellationError {
+            return nil
+        } catch {
+            guard snapshot.ttml == ttml, !Task.isCancelled else { return nil }
+            Log.error("Skin TTML rejected: \(error.localizedDescription)", category: .lyrics)
+            document = nil
         }
-        return consumerDocument
+        guard snapshot.ttml == ttml, !Task.isCancelled else { return nil }
+        consumerDocumentTTML = ttml
+        consumerDocument = document
+        return document
     }
 
     func configurationForConsumers(role: LyricsSurfaceRole) -> LyricsConfiguration {

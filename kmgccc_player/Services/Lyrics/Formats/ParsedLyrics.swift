@@ -3,6 +3,7 @@
 // This is not a second playback model; the renderer uses LyricsDocument.
 import Foundation
 import MelismaFormats
+import MelismaModel
 
 nonisolated struct ParsedLyrics: Equatable, Sendable {
     nonisolated struct Word: Equatable, Sendable {

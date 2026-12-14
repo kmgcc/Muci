@@ -6,6 +6,7 @@
 // Replace the adapter with LyricsCueSheet once the public API is released.
 import Foundation
 import MelismaKit
+import MelismaModel
 
 nonisolated struct SkinLyricsCueSheet: Sendable {
     let groups: [LyricGroup]

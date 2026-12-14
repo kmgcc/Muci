@@ -1,5 +1,8 @@
 import AppKit
 import Foundation
+import MelismaKit
+import MelismaModel
+import MelismaTTML
 import Observation
 import SwiftUI
 
@@ -269,7 +272,12 @@ final class FullscreenLyricsCoordinator {
         if let resolvedEndTime, resolvedEndTime.ttml == ttml {
             rawLastEndTime = resolvedEndTime.end
         } else {
-            let end = FullscreenTTMLTimingExtractor.lastMainLineEndTime(in: ttml)
+            // Match the actual renderer and custom skins. Reading only <p end>
+            // can hide an extended backing voice or treat the penultimate line
+            // as the end of the song when the final line is open.
+            let manager = NativeLyricsSurfaceManager.shared
+            let document = manager.cachedDocument(matching: ttml) ?? (try? TTMLDecoder().decode(ttml))
+            let end = document?.reliableLyricEndTime
             resolvedEndTime = (ttml, end)
             rawLastEndTime = end
         }

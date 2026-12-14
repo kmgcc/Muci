@@ -84,7 +84,30 @@ jobs:
         run: swift test --package-path Dependencies/MotionKit --scratch-path "$RUNNER_TEMP/MotionTests"
       - name: Player automation
         if: ${{ !cancelled() && steps.inputs.outcome == 'success' }}
-        run: swift test --package-path Dependencies/PlayerAutomation --scratch-path "$RUNNER_TEMP/AutomationTests"
+        run: |
+          # The IPC tests require a short AF_UNIX socket path and the real
+          # CLI from this checkout rather than the default Xcode output path.
+          tmp="$(mktemp -d /tmp/muci-pa.XXXXXXXX)"
+          export TMPDIR="$tmp"
+          package=(--package-path Dependencies/PlayerAutomation --scratch-path "$RUNNER_TEMP/AutomationTests")
+          swift build "${package[@]}" --product player-automation
+          bin="$(swift build "${package[@]}" --show-bin-path)/player-automation"
+          test -x "$bin"
+          export PLAYER_AUTOMATION_TEST_BIN="$bin"
+          # This legacy fixture removes its temporary parent. Run it last,
+          # alone, with a verified throwaway directory. Both groups must pass.
+          fixture=secretStoreCreatesPrivateStableCredential
+          status=0
+          swift test "${package[@]}" --no-parallel --skip "$fixture" || status=$?
+          private="$(mktemp -d "$tmp/fixture.XXXXXXXX")"
+          export TMPDIR="$private"
+          swift -e 'import Foundation
+            let actual = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
+            let expected = URL(fileURLWithPath: CommandLine.arguments[1]).resolvingSymlinksInPath()
+            precondition(actual.path == expected.path)' "$private"
+          swift test "${package[@]}" --no-parallel --filter "$fixture" 2>&1 | tee "$RUNNER_TEMP/private-fixture.log"
+          grep -Fq "$fixture" "$RUNNER_TEMP/private-fixture.log"
+          exit "$status"
       - name: Skin examples, motion and UI checks
         if: ${{ !cancelled() && steps.inputs.outcome == 'success' }}
         run: |

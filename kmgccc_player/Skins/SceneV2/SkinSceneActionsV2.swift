@@ -28,7 +28,7 @@ enum SkinSceneActionRunner {
             case "seekBy": if p["playback.canSeek"]?.isTruthy == true { actions.seek(max(0, context.data.clock.position(at: context.now) + value.number())) }
             case "seekToLyric":
                 if p["playback.canSeek"]?.isTruthy == true,
-                   let target = context.data.lyricsTimeline.seekTime(index: value.integer(), offset: context.data.clock.seekOffset) {
+                   let target = context.data.lyricsTimeline.seekTime(index: value.integer()) {
                     actions.seek(target)
                 }
             case "setVolume": if p["playback.canSetVolume"]?.isTruthy == true { actions.setVolume(value.number().clamped01) }
@@ -77,7 +77,7 @@ struct SkinSceneEventModifier: ViewModifier {
     let data: SkinSceneData
     @Environment(\.skinSceneActions) private var actions
     @Environment(\.skinSceneIsActive) private var active
-    func body(content: Content) -> some View {
+    private func observingPlayer(_ content: Content) -> some View {
         content
             .onChange(of: data.track["track.id"], initial: false) { _, _ in emit("trackChange") }
             .onChange(of: data.artwork["artwork.identity"]) { _, _ in emit("artworkChange") }
@@ -87,25 +87,31 @@ struct SkinSceneEventModifier: ViewModifier {
             .onChange(of: data.playback["playback.orderMode"]) { _, _ in emit("orderChange") }
             .onChange(of: data.seekRevision) { _, _ in emit("seek") }
             .onChange(of: data.lyrics["lyrics.revision"]) { _, _ in emit("lyricsChange") }
+    }
+    func body(content: Content) -> some View {
+        observingPlayer(content)
             .onChange(of: data.host["host.lyricsVisible"]) { _, _ in emit("lyricsVisibilityChange") }
             .onChange(of: data.viewport["viewport.fullscreenHost"]) { _, _ in emit("fullscreenHostChange") }
             .onChange(of: data.audioAvailability) { _, _ in emit("audioAvailabilityChange") }
             .onChange(of: data.theme) { _, _ in emit("themeChange") }
             .onChange(of: data.viewport) { _, _ in emit("viewportChange") }
             .onChange(of: active) { _, _ in emit("visibilityChange") }
-            .background {
-                if ["lyricLineChange", "interludeStart", "interludeEnd"].contains(where: { program.events[$0] != nil }) {
-                    // Lyric position stands still while paused; seeks re-render this view anyway.
-                    TimelineView(.animation(minimumInterval: nil, paused: !active || !data.clock.isPlaying)) { timeline in
-                        let now = timeline.date.timeIntervalSinceReferenceDate
-                        let time = data.clock.lyricsTime(at: now)
-                        Color.clear
-                            .onChange(of: data.lyricsTimeline.currentIndex(at: time)) { _, _ in emit("lyricLineChange") }
-                            .onChange(of: data.lyricsTimeline.value("lyrics.isInterlude", time: time).isTruthy) { _, value in emit(value ? "interludeStart" : "interludeEnd") }
-                    }.allowsHitTesting(false)
-                }
-            }
+            .background { lyricEvents }
     }
+
+    @ViewBuilder private var lyricEvents: some View {
+        if ["lyricLineChange", "interludeStart", "interludeEnd"].contains(where: { program.events[$0] != nil }) {
+            // Lyric position stands still while paused; seeks re-render this view anyway.
+            TimelineView(.animation(minimumInterval: nil, paused: !active || !data.clock.isPlaying)) { timeline in
+                let now = timeline.date.timeIntervalSinceReferenceDate
+                let time = data.clock.lyricsTime(at: now)
+                Color.clear
+                    .onChange(of: data.lyricsTimeline.currentIndex(at: time)) { _, _ in emit("lyricLineChange") }
+                    .onChange(of: data.lyricsTimeline.value("lyrics.isInterlude", time: time).isTruthy) { _, value in emit(value ? "interludeStart" : "interludeEnd") }
+            }.allowsHitTesting(false)
+        }
+    }
+
     private func emit(_ name: String) {
         guard active || name == "visibilityChange" else { return }
         SkinSceneActionRunner.run(program.events[name] ?? [], context: SkinEvaluationContext(data: data), actions: actions)

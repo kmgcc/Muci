@@ -271,7 +271,7 @@ struct FullscreenPlayerView: View {
         colorScheme == .light ? 0 : effectiveDimmingIntensity
     }
 
-    private var fullscreenScene: some View {
+    private var fullscreenHostScene: some View {
         GeometryReader { proxy in
             fullscreenContent(for: proxy)
         }
@@ -354,6 +354,10 @@ struct FullscreenPlayerView: View {
             )
             syncFullscreenLedService()
         }
+    }
+
+    private var fullscreenPlaybackScene: some View {
+        fullscreenHostScene
         // The committed presentation owns track changes. Reloading here from
         // `playerVM.currentTrack` would install an empty (or disk-read) lyric
         // document before the switch preparation finishes, then install the
@@ -411,6 +415,10 @@ struct FullscreenPlayerView: View {
             }
             setRightPanelDisplayState(nextState)
         }
+    }
+
+    private var fullscreenScene: some View {
+        fullscreenPlaybackScene
         .onReceive(NotificationCenter.default.publisher(for: .lyricSpringSettingsDidSettle)) { _ in
             applyFullscreenLyricsTheme(reason: "lyric spring settings settled")
         }
@@ -3170,7 +3178,8 @@ struct FullscreenPlayerView: View {
             trackID: presentation.hasTrack ? trackID : nil,
             ttml: ttml,
             currentTime: playbackCoordinator.liveLyricsTime,
-            isPlaying: presentation.effectiveLyricsIsPlaying
+            isPlaying: presentation.effectiveLyricsIsPlaying,
+            mediaDuration: presentation.duration
         )
         syncFullscreenLyricsAvailability(with: payload)
         syncFullscreenLyricsAutoHideTiming(with: payload)
@@ -3253,14 +3262,16 @@ struct FullscreenPlayerView: View {
                 trackID: playbackPayload.trackID,
                 ttml: playbackPayload.ttml,
                 currentTime: max(0, forcedCurrentTime),
-                isPlaying: playbackPayload.isPlaying
+                isPlaying: playbackPayload.isPlaying,
+                mediaDuration: playbackPayload.mediaDuration
             )
         } else if shouldStartFullscreenLyricsAtZero(for: playbackPayload) {
             playbackPayload = FullscreenPlaybackPayload(
                 trackID: playbackPayload.trackID,
                 ttml: playbackPayload.ttml,
                 currentTime: 0,
-                isPlaying: playbackPayload.isPlaying
+                isPlaying: playbackPayload.isPlaying,
+                mediaDuration: playbackPayload.mediaDuration
             )
         }
         if shouldDeferFullscreenLyricsAutoRestoreApply(for: playbackPayload, reason: reason) {
