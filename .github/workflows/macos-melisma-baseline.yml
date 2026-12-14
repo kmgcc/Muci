@@ -1,4 +1,4 @@
-name: Muci original hosted test baseline (61d6f75)
+name: Muci transport notification diagnostic (61d6f75)
 
 on:
   push:
@@ -9,7 +9,7 @@ permissions:
 
 jobs:
   baseline:
-    name: Unmodified 61d6f75 / Xcode 27.1
+    name: Original then isolated fixture / Xcode 27.1
     runs-on: xcode-27
     timeout-minutes: 100
     env:
@@ -60,9 +60,6 @@ jobs:
           if json.loads(pathlib.Path(lock).read_text())['pins'] != json.loads(subprocess.check_output(['git','show','HEAD:'+lock]))['pins']:
               raise SystemExit('Lock pins changed')
           PY
-      - name: Original standalone MusicEnrichment diagnostic (independent of hosted tests)
-        continue-on-error: true
-        run: ./Tests/run_music_enrichment_core_tests.sh
       - name: Prepare native helpers and use only the committed AMLL resource
         run: |
           if ! xcrun -sdk macosx metal --version; then
@@ -78,17 +75,62 @@ jobs:
           done
           git diff --exit-code HEAD -- kmgccc_playerTests kmgccc_player kmgccc_player.xcodeproj/project.pbxproj
       - name: Build original app and hosted bundle
+        id: build
         run: |
           source "$RUNNER_TEMP/args.sh"
           xcodebuild "${common[@]}" -scheme kmgccc_player -configuration Debug -quiet build
           xcodebuild "${common[@]}" "${tests[@]}" -quiet build-for-testing
-      - name: All original hosted tests (serial)
-        timeout-minutes: 30
-        run: |
+          cat >"$RUNNER_TEMP/probe.sh" <<'PROBE'
+          set -euo pipefail
           source "$RUNNER_TEMP/args.sh"
-          git diff --exit-code HEAD -- kmgccc_playerTests kmgccc_player kmgccc_player.xcodeproj/project.pbxproj
-          result="$RUNNER_TEMP/all.xcresult"
+          suite=kmgccc_playerTests/RendererTimelineTests
+          pair=(
+            "-only-testing:$suite/testNewTransportCommandInvalidatesAlreadyPublishedStateOnSameTimeline"
+            "-only-testing:$suite/testResumeAfterPauseFadeCompletesRestartsClock"
+          )
+          result="$RUNNER_TEMP/$1.xcresult"
           status=0
-          xcodebuild "${common[@]}" "${tests[@]}" -resultBundlePath "$result" test-without-building || status=$?
-          xcrun xcresulttool get test-results summary --path "$result" | tee "$RUNNER_TEMP/all.json"
+          xcodebuild "${common[@]}" "${tests[@]}" "${pair[@]}" -test-iterations 20 \
+            -run-tests-until-failure -resultBundlePath "$result" test-without-building || status=$?
+          xcrun xcresulttool get test-results summary --path "$result" | tee "$RUNNER_TEMP/$1.json"
           exit "$status"
+          PROBE
+      - name: Repeat the two original tests without edits (up to 20, stop on failure)
+        timeout-minutes: 10
+        run: |
+          git diff --exit-code HEAD -- kmgccc_playerTests kmgccc_player kmgccc_player.xcodeproj/project.pbxproj
+          bash "$RUNNER_TEMP/probe.sh" original
+      - name: Observe all phases and await only the terminal publication in a disposable test copy
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        timeout-minutes: 15
+        run: |
+          # Change only the test fixture on this runner, after the original
+          # comparison. Keep every assertion and require a unique completion.
+          python3 - <<'PY'
+          import pathlib, subprocess
+          path = pathlib.Path("kmgccc_playerTests/RendererPipelineTests.swift")
+          text = path.read_text()
+          assert text == subprocess.check_output(["git", "show", "HEAD:" + str(path)], text=True)
+          i = text.index("    func testNewTransportCommandInvalidatesAlreadyPublishedStateOnSameTimeline()")
+          j = text.index("\n    func ", i + 5)
+          body = text[i:j]
+          assert body.count('resumed.fulfill()') == 1 and body.count('defer { pipeline.stop() }') == 1
+          body = body.replace('        defer { pipeline.stop() }\n', '')
+          body = body.replace('        let gate = OneShotGate()', '''        resumed.assertForOverFulfill = true
+                  let gate = OneShotGate()''')
+          body = body.replace('                resumed.fulfill()', r'''                print("transport-stage", command, state.phase, state.actualPlaying)
+                          if state.phase == "idle" { resumed.fulfill() }''')
+          body = body.replace('        wait(for: [resumed], timeout: 2)', '''        wait(for: [resumed], timeout: 2)
+                  let drained = expectation(description: "transport queue drained")
+                  pipeline.stop { drained.fulfill() }
+                  wait(for: [drained], timeout: 2)
+                  pipeline.onTransportStateChange = nil''')
+          assert 'resumed.assertForOverFulfill = true' in body and 'pipeline.stop { drained.fulfill() }' in body
+          assert [x for x in text[i:j].splitlines() if 'XCTAssert' in x] == [x for x in body.splitlines() if 'XCTAssert' in x]
+          path.write_text(text[:i] + body + text[j:])
+          PY
+          git diff --exit-code HEAD -- kmgccc_player kmgccc_player.xcodeproj/project.pbxproj
+          git diff HEAD -- kmgccc_playerTests
+          source "$RUNNER_TEMP/args.sh"
+          xcodebuild "${common[@]}" "${tests[@]}" -quiet build-for-testing
+          bash "$RUNNER_TEMP/probe.sh" observed
