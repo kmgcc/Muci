@@ -114,6 +114,8 @@ final class MelismaBackdropAndControlTests: XCTestCase {
             color: .white, disabledColor: .gray, blendMode: .plusLighter, tokens: tokens, policy: .full
         )
         XCTAssertEqual(config.metrics, .compact)
+        XCTAssertEqual(config.accessibilityLabels.play, NSLocalizedString("menu.play", value: "Play", comment: "Play"))
+        XCTAssertEqual(config.accessibilityLabels.next, NSLocalizedString("menu.next_track", value: "Next Track", comment: "Next track"))
         XCTAssertEqual(config.style.blendMode, .plusLighter)
         XCTAssertEqual(config.style.disabledColor, ControlColor(Color.gray))
         XCTAssertEqual(config.motion.playPausePressScale, 0.48)

@@ -102,7 +102,7 @@ struct SkinSceneEventModifier: ViewModifier {
     @ViewBuilder private var lyricEvents: some View {
         if ["lyricLineChange", "interludeStart", "interludeEnd"].contains(where: { program.events[$0] != nil }) {
             // Lyric position stands still while paused; seeks re-render this view anyway.
-            TimelineView(.animation(minimumInterval: nil, paused: !active || !data.clock.isPlaying)) { timeline in
+            TimelineView(.animation(minimumInterval: nil, paused: !active || !data.lyricsRunning)) { timeline in
                 let now = timeline.date.timeIntervalSinceReferenceDate
                 let time = data.clock.lyricsTime(at: now)
                 Color.clear

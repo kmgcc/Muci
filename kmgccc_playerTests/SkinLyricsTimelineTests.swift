@@ -86,6 +86,45 @@ final class SkinLyricsTimelineTests: XCTestCase {
         XCTAssertEqual(timeline.sungFraction(index: 1, time: 4), 0.5, accuracy: 0.001)
     }
 
+    /// Exercise the shipped JavaScriptCore consumer, not a copy of its layout math.
+    /// The skin owns the spread of a whole-line span; the shared model does not.
+    func testShippedZichaoConsumesPreparedCuesAndBackwardsSeek() throws {
+        let root = try XCTUnwrap(Bundle.main.resourceURL).appendingPathComponent("BundledSkins/zichao")
+        let scripts = try XCTUnwrap(SkinScripts.load(from: root))
+        let doc = LyricsDocument(groups: [
+            .init(main: .init(range: .init(4, 6), words: [
+                .init(text: "字", range: .init(4, 5)), .init(text: "潮", range: .init(5, 6))
+            ], translations: [.init(language: "en", text: "wave")], isWordTimed: true)),
+            .init(main: .init(range: .init(7, 11), words: [
+                .init(text: "晚安世界", range: .init(7, 11))
+            ], isWordTimed: true),
+            background: .init(range: .init(7.5, 10), text: "啊", isBackground: true))
+        ])
+        let (timeline, _) = present(doc, timing: .init(isLeadInEnabled: false, trackOffset: 0.15, seekOffset: 0.4))
+        func advance(_ time: Double, from previous: SkinValue) -> SkinValue {
+            scripts.call("nextLine", [previous, .record([
+                "track": .text("zichao"), "index": .number(Double(timeline.currentIndex(at: time))),
+                "now": .number(time), "width": .number(1280), "height": .number(720), "min": .number(720),
+                "line": timeline.value("lyrics.current", time: time),
+                "before": timeline.value("lyrics.previous", time: time),
+                "next": timeline.value("lyrics.next", time: time)
+            ])])
+        }
+        let first = advance(4.1, from: .null)
+        XCTAssertEqual(first[member: "translation"].textValue, "wave")
+        XCTAssertEqual(first[member: "n"].integer(), 2)
+        XCTAssertEqual(first[member: "items"][index: 1][member: "start"].number(), 5, accuracy: 0.0001)
+        let next = advance(7.2, from: first)
+        XCTAssertEqual(next[member: "spread"].integer(), 1)
+        XCTAssertEqual(next[member: "n"].integer(), 4)
+        XCTAssertEqual(next[member: "nb"].integer(), 1)
+        XCTAssertEqual(next[member: "items"][index: 4][member: "start"].number(), 7.5, accuracy: 0.0001)
+        let seek = advance(5, from: next)
+        XCTAssertEqual(seek[member: "text"].textValue, "字潮")
+        XCTAssertEqual(seek[member: "hero"], first[member: "hero"])
+        XCTAssertFalse(scripts.isStopped)
+    }
+
     func testParallelVoiceUnionAndInterludeDoNotMistakeOutroForGap() {
         let document = LyricsDocument(groups: [
             .init(main: .init(range: .init(1, 8), text: "lead")),

@@ -6,6 +6,7 @@
 //  interaction, the play/pause handoff and the three-arrow skip relay.
 //
 
+import Foundation
 import MelismaControls
 import MotionKit
 import SwiftUI
@@ -26,6 +27,13 @@ struct AnimatedMediaControlMetrics: Equatable, Sendable {
             navSymbolSize: 35 * scale
         )
     }
+
+    private static let labels = ControlAccessibilityLabels(
+        play: NSLocalizedString("menu.play", value: "Play", comment: "Play"),
+        pause: NSLocalizedString("menu.pause", value: "Pause", comment: "Pause"),
+        previous: NSLocalizedString("menu.previous_track", value: "Previous Track", comment: "Previous track"),
+        next: NSLocalizedString("menu.next_track", value: "Next Track", comment: "Next track")
+    )
 
     func configuration(
         color: Color,
@@ -65,7 +73,8 @@ struct AnimatedMediaControlMetrics: Equatable, Sendable {
                 // .system observes both SwiftUI and NSWorkspace, including
                 // changes while the control is already on screen.
                 reduceMotionBehavior: policy == .full ? .system : .forceReduced
-            )
+            ),
+            accessibilityLabels: Self.labels
         )
     }
 
