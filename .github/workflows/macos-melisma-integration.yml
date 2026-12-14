@@ -13,10 +13,21 @@ concurrency:
 
 jobs:
   macos:
-    runs-on: macos-26
+    name: Apple silicon / Xcode ${{ matrix.xcode }}
+    strategy:
+      # A shortage of hosted Macs or an SDK regression on one image must
+      # not cancel evidence from the other. Keep the production toolchain.
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-26
+            xcode: '26.6'
+          - runner: xcode-27
+            xcode: '27.1'
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 100
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+      DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
     defaults:
       run:
         shell: bash
