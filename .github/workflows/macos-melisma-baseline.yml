@@ -1,0 +1,94 @@
+name: Muci original hosted test baseline (61d6f75)
+
+on:
+  push:
+    branches: [diagnostic/melisma-baseline-61d6f75]
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    name: Unmodified 61d6f75 / Xcode 27.1
+    runs-on: xcode-27
+    timeout-minutes: 100
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: 61d6f75a9bdbff33ff7e47abea179a2c0d9abd72
+          persist-credentials: false
+          fetch-depth: 0
+          lfs: true
+          submodules: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          architecture: arm64
+      - name: Confirm exact base, unmodified tests and original lock
+        run: |
+          test "$(git rev-parse HEAD)" = 61d6f75a9bdbff33ff7e47abea179a2c0d9abd72
+          git log -1 --oneline
+          git diff --exit-code HEAD -- kmgccc_playerTests kmgccc_player kmgccc_player.xcodeproj
+          git lfs fsck
+          test "$(uname -m)" = arm64
+          sw_vers
+          xcodebuild -version
+          swift --version
+          cmake --version
+          command -v rg || brew install ripgrep
+          cat >"$RUNNER_TEMP/args.sh" <<'ARGS'
+          common=(
+            -project kmgccc_player.xcodeproj -destination 'platform=macOS,arch=arm64'
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages"
+            -onlyUsePackageVersionsFromResolvedFile
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO
+          )
+          tests=(-scheme kmgccc_playerTests -configuration Debug -parallel-testing-enabled NO)
+          ARGS
+          source "$RUNNER_TEMP/args.sh"
+          xcodebuild "${common[@]}" -scheme kmgccc_player -resolvePackageDependencies
+          git -C "$RUNNER_TEMP/SourcePackages/checkouts/melismakit" rev-parse HEAD
+          test "$(git -C "$RUNNER_TEMP/SourcePackages/checkouts/melismakit" rev-parse HEAD)" = ccd136204ea04009aa4af764ccfd84e267aa670d
+          python3 - <<'PY'
+          import json, pathlib, subprocess
+          lock = 'kmgccc_player.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved'
+          if json.loads(pathlib.Path(lock).read_text())['pins'] != json.loads(subprocess.check_output(['git','show','HEAD:'+lock]))['pins']:
+              raise SystemExit('Lock pins changed')
+          PY
+      - name: Original standalone MusicEnrichment diagnostic (independent of hosted tests)
+        continue-on-error: true
+        run: ./Tests/run_music_enrichment_core_tests.sh
+      - name: Prepare native helpers and use only the committed AMLL resource
+        run: |
+          if ! xcrun -sdk macosx metal --version; then
+            xcodebuild -downloadComponent MetalToolchain
+            xcrun -sdk macosx metal --version
+          fi
+          # The app consumes the committed JS, not its source gitlink. Avoid
+          # regenerating that tracked asset or editing any original source file.
+          test "$(git hash-object kmgccc_player/Resources/AMLL/amll-background.js)" = 140edff87c02590531845810154b2c1c8c0dfc47
+          for target in lddc qqmusic-helper mediaremote sacad; do
+            ./scripts/bootstrap.sh --component "$target" || { cat .build/logs/*.log; exit 1; }
+            ./scripts/bootstrap.sh --check --component "$target"
+          done
+          git diff --exit-code HEAD -- kmgccc_playerTests kmgccc_player kmgccc_player.xcodeproj/project.pbxproj
+      - name: Build original app and hosted bundle
+        run: |
+          source "$RUNNER_TEMP/args.sh"
+          xcodebuild "${common[@]}" -scheme kmgccc_player -configuration Debug -quiet build
+          xcodebuild "${common[@]}" "${tests[@]}" -quiet build-for-testing
+      - name: All original hosted tests (serial)
+        timeout-minutes: 30
+        run: |
+          source "$RUNNER_TEMP/args.sh"
+          git diff --exit-code HEAD -- kmgccc_playerTests kmgccc_player kmgccc_player.xcodeproj/project.pbxproj
+          result="$RUNNER_TEMP/all.xcresult"
+          status=0
+          xcodebuild "${common[@]}" "${tests[@]}" -resultBundlePath "$result" test-without-building || status=$?
+          xcrun xcresulttool get test-results summary --path "$result" | tee "$RUNNER_TEMP/all.json"
+          exit "$status"
