@@ -85,11 +85,15 @@ struct SkinBehaviorComponent: View {
             // play state changes reschedule the wait.
             content.task(id: lyricsEndKey) {
                 guard active, lyricsVisible, let data, data.clock.isPlaying,
-                      let last = data.lyricsTimeline.lines.last?[member: "end"].numberValue else { return }
+                      let last = data.lyricsTimeline.reliableEnd else { return }
                 let remaining = last + configuration.number("delay", fallback: 3) - data.clock.lyricsTime(at: Date.timeIntervalSinceReferenceDate)
-                guard remaining > 0 else { return }
-                do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
-                if lyricsVisible, data.clock.isPlaying { actions.toggleLyrics() }
+                guard remaining.isFinite else { return }
+                if remaining > 0 {
+                    do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
+                }
+                guard !Task.isCancelled, active, lyricsVisible, data.clock.isPlaying else { return }
+                let currentTime = data.clock.lyricsTime(at: Date.timeIntervalSinceReferenceDate)
+                if currentTime >= last + configuration.number("delay", fallback: 3) { actions.toggleLyrics() }
             }
         default: content
         }

@@ -13,12 +13,13 @@ struct SkinLyricsData {
     let revision: UInt64
     let document: LyricsDocument?
     /// Processed line/word ranges include the App's timing adjustments.
-    let timedGroups: [LyricGroup]?
+    let cues: SkinLyricsCueSheet?
+    var timedGroups: [LyricGroup]? { cues?.groups }
     let currentTime: Double
     let isPlaying: Bool
     let configuration: LyricsConfiguration
     let originalTTML: String
-    var rawDocumentTime: Double { currentTime - configuration.timing.trackOffset + configuration.timing.globalAdvance }
+    var rawDocumentTime: Double { currentTime - configuration.behavior.timing.skinTrackOffset }
 }
 
 /// Read the lyric owner's shared document, even without a native lyrics component.
@@ -28,16 +29,45 @@ struct SkinLyricsReader<Content: View>: View {
     @Environment(\.skinSceneSurface) private var surface
     let content: (SkinLyricsData) -> Content
     init(@ViewBuilder content: @escaping (SkinLyricsData) -> Content) { self.content = content }
+    private struct ReadKey: Equatable {
+        let ttml: String
+        let timing: LyricsConfiguration.TimingBehavior
+        let role: LyricsSurfaceRole
+        let duration: Double
+    }
+
+    @State private var loaded: (key: ReadKey, cues: SkinLyricsCueSheet)?
     var body: some View {
         let manager = NativeLyricsSurfaceManager.shared
         let role: LyricsSurfaceRole = surface == .window ? .main : .fullscreen
-        content(.init(
-            revision: manager.documentPublication.revision,
-            document: manager.documentForConsumers(), timedGroups: manager.timedGroupsForConsumers(role: role),
-            currentTime: playback.liveLyricsTime,
-            isPlaying: playback.presentation.effectiveLyricsIsPlaying,
-            configuration: manager.configurationForConsumers(role: role), originalTTML: manager.currentTTML
-        ))
+        let revision = manager.documentPublication.revision
+        let config = manager.configurationForConsumers(role: role)
+        let duration = manager.currentMediaDuration ?? playback.stablePresentation.duration
+        let key = ReadKey(ttml: manager.currentTTML, timing: config.behavior.timing, role: role,
+                          duration: duration.isFinite && duration > 0 ? duration : 0)
+        let document = manager.documentForConsumers()
+        // Publish the document and its cues atomically. A slow decode from the
+        // previous track must never impersonate the current track.
+        Group {
+            if document == nil || loaded?.key == key {
+                content(.init(
+                    revision: revision,
+                    document: document, cues: document == nil ? nil : loaded?.cues,
+                    currentTime: playback.liveLyricsTime,
+                    isPlaying: playback.presentation.effectiveLyricsIsPlaying,
+                    configuration: config, originalTTML: manager.currentTTML
+                ))
+            } else {
+                Color.clear
+            }
+        }
+        .task(id: key) {
+            guard let document else { loaded = nil; return }
+            guard loaded?.key != key else { return }
+            let cues = await SkinLyricsCueSheet.make(document: document, configuration: config, mediaDuration: key.duration)
+            guard !Task.isCancelled, key.ttml == manager.currentTTML else { return }
+            loaded = (key, cues)
+        }
     }
 }
 

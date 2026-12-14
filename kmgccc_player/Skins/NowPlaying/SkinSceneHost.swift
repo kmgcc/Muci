@@ -1,3 +1,4 @@
+import MelismaKit
 import MotionKit
 import SwiftUI
 
@@ -14,13 +15,25 @@ struct SkinLyricsSlot: View {
     @Environment(\.skinSceneLyricsRenderingEnabled) private var isVisible
     @Environment(\.skinSceneIsActive) private var isActive
 
+    private var role: LyricsSurfaceRole { surface == .window ? .main : .fullscreen }
+
+    private var lyricBlend: BlendMode {
+        // The scene backdrop lives outside the Metal lyrics view. Observe the
+        // resolved config only, never the display clock or the transport ticks.
+        let manager = NativeLyricsSurfaceManager.shared
+        _ = manager.documentPublication.revision
+        let blend = manager.configurationForConsumers(role: role).appearance.compositing.surfaceBlendMode
+        return SkinNodeStyle.blendMode(blend.rawValue)
+    }
+
     var body: some View {
         Group {
-            if isActive { SkinNativeLyricsMount(role: surface == .window ? .main : .fullscreen) }
+            if isActive { SkinNativeLyricsMount(role: role) }
             else { Color.clear }
         }
             .clipped()
             .modifier(SkinLyricsEdgeFade(configuration: configuration))
+            .blendMode(lyricBlend)
             .opacity(isVisible ? 1 : 0)
             .allowsHitTesting(isVisible)
             .preference(key: SkinLyricsSlotKey.self, value: configuration)

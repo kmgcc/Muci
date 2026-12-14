@@ -27,10 +27,9 @@ enum SkinSceneActionRunner {
                 }
             case "seekBy": if p["playback.canSeek"]?.isTruthy == true { actions.seek(max(0, context.data.clock.position(at: context.now) + value.number())) }
             case "seekToLyric":
-                let line = context.data.lyricsTimeline.lines
-                let index = value.integer()
-                if line.indices.contains(index), p["playback.canSeek"]?.isTruthy == true {
-                    actions.seek(line[index][member: "start"].number() + context.data.clock.seekOffset)
+                if p["playback.canSeek"]?.isTruthy == true,
+                   let target = context.data.lyricsTimeline.seekTime(index: value.integer(), offset: context.data.clock.seekOffset) {
+                    actions.seek(target)
                 }
             case "setVolume": if p["playback.canSetVolume"]?.isTruthy == true { actions.setVolume(value.number().clamped01) }
             case "setOrderMode": if p["playback.canSetOrderMode"]?.isTruthy == true, let mode = PlaybackOrderMode(rawValue: value.textValue) { actions.setPlaybackOrder(mode) }

@@ -1,0 +1,128 @@
+import MelismaKit
+import XCTest
+@testable import kmgccc_player
+
+@MainActor
+final class SkinLyricsTimelineTests: XCTestCase {
+    private func present(_ document: LyricsDocument, timing: LyricsConfiguration.TimingBehavior = .init(),
+                         duration: Double? = nil) -> (SkinLyricsTimeline, SkinLyricsData) {
+        var config = LyricsConfiguration()
+        config.behavior.timing = timing
+        let cues = SkinLyricsCueSheet(document: document, configuration: config, mediaDuration: duration)
+        let timeline = SkinLyricsTimeline()
+        timeline.load(cues, document: document, timing: timing)
+        let data = SkinLyricsData(revision: 5, document: document, cues: cues,
+                                  currentTime: 7, isPlaying: true, configuration: config, originalTTML: "")
+        return (timeline, data)
+    }
+
+    func testNativeReaderAndV2ShareAdvanceWithoutMovingSeekTarget() throws {
+        let document = LyricsDocument(groups: [
+            .init(main: .init(sourceID: "last", range: .init(9), text: "next")),
+            .init(main: .init(sourceID: "first", range: .init(4, 6), text: "intro"))
+        ])
+        let (timeline, reader) = present(document, timing: .init(trackOffset: 0.4, seekOffset: 0.7), duration: 18)
+        let groups = try XCTUnwrap(reader.timedGroups)
+        XCTAssertEqual(groups.map(\.sourceID), ["first", "last"])
+        XCTAssertEqual(groups[0].main.range.start, 3.4, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(groups[1].main.range.end), 18, accuracy: 0.0001)
+        XCTAssertNil(reader.document?.groups.first?.main.range.end)
+        XCTAssertEqual(reader.rawDocumentTime, 6.6, accuracy: 0.0001)
+        XCTAssertEqual(timeline.currentIndex(at: 2.9), -1)
+        XCTAssertEqual(timeline.currentIndex(at: 3.1), 0)
+        XCTAssertEqual(timeline.currentIndex(at: 8.2), 1)
+        XCTAssertEqual(timeline.currentIndex(at: 3.5), 0, "backwards seek must invalidate the cached lookup")
+        XCTAssertEqual(try XCTUnwrap(timeline.seekTime(index: 0, offset: 0.7)), 4.7, accuracy: 0.0001)
+        XCTAssertEqual(timeline.seekTime(index: 1, offset: -20), 0)
+        XCTAssertNil(timeline.seekTime(index: 2, offset: 0))
+        XCTAssertNil(timeline.reliableEnd, "open tails must not trigger lyricsEndAutoHide")
+    }
+
+    func testV2WordsCloseAtNextWordOrNextCueAndSceneOwnsLead() throws {
+        let document = LyricsDocument(groups: [
+            .init(main: .init(range: .init(4), words: [
+                .init(text: "字", range: .init(4)), .init(text: "潮", range: .init(5))
+            ], translations: [.init(language: "en", text: "wave")],
+               romanizations: [.init(text: "zi chao")], isWordTimed: true)),
+            .init(main: .init(range: .init(7, 9), text: "next"))
+        ])
+        let (timeline, reader) = present(document, timing: .init(isLeadInEnabled: false, trackOffset: -0.25))
+        XCTAssertEqual(timeline.currentIndex(at: 3.9), -1)
+        XCTAssertEqual(timeline.currentIndex(at: 4.1), 0)
+        let line = timeline.value("lyrics.current", time: 4.1)
+        XCTAssertEqual(line[member: "translation"].textValue, "wave")
+        XCTAssertEqual(line[member: "romanization"].textValue, "zi chao")
+        XCTAssertEqual(line[member: "words"][index: 1][member: "end"].number(), 7)
+        XCTAssertEqual(timeline.value("lyrics.wordIndex", time: 6).number(), 1)
+        XCTAssertEqual(timeline.value("lyrics.wordProgress", time: 6).number(), 0.5, accuracy: 0.0001)
+        XCTAssertEqual(timeline.value("lyrics.wordIndex", time: 4.5).number(), 0)
+        XCTAssertEqual(try XCTUnwrap(reader.timedGroups?.first?.main.words.first?.range.end), 4.75)
+        XCTAssertEqual(timeline.glyphTimes(index: 0, text: "字潮").map(\.end), [5, 7])
+    }
+
+    func testParallelVoiceUnionAndInterludeDoNotMistakeOutroForGap() {
+        let document = LyricsDocument(groups: [
+            .init(main: .init(range: .init(1, 8), text: "lead")),
+            .init(main: .init(range: .init(2, 3), text: "reply", isDuet: true)),
+            .init(main: .init(range: .init(15, 17), text: "final"),
+                  background: .init(range: .init(15, 19), text: "backing", isBackground: true))
+        ])
+        let (timeline, _) = present(document, timing: .init(isLeadInEnabled: false))
+        XCTAssertFalse(timeline.value("lyrics.isInterlude", time: 6).isTruthy)
+        XCTAssertTrue(timeline.value("lyrics.isInterlude", time: 11).isTruthy)
+        XCTAssertFalse(timeline.value("lyrics.isInterlude", time: 14.8).isTruthy)
+        XCTAssertFalse(timeline.value("lyrics.isInterlude", time: 30).isTruthy)
+        XCTAssertEqual(timeline.reliableEnd, 19)
+        XCTAssertEqual(timeline.lines[2][member: "background"][member: "text"].textValue, "backing")
+    }
+
+    func testBackgroundTailYieldsToPreparedNextCueAndShortGapBridges() throws {
+        let document = LyricsDocument(groups: [
+            .init(main: .init(range: .init(1, 3), text: "lead"),
+                  background: .init(range: .init(1.2, 6), text: "late", isBackground: true)),
+            .init(main: .init(range: .init(3.3, 5), text: "next"))
+        ])
+        let (timeline, reader) = present(document)
+        let groups = try XCTUnwrap(reader.timedGroups)
+        XCTAssertEqual(try XCTUnwrap(groups[0].background?.range.end), groups[1].main.range.start, accuracy: 0.0001)
+        XCTAssertEqual(timeline.currentIndex(at: 2.8), 1)
+        XCTAssertFalse(timeline.value("lyrics.isInterlude", time: 2.9).isTruthy)
+    }
+
+    func testEarlyBackingDoesNotDisappearInsideAnApparentInterlude() {
+        let document = LyricsDocument(groups: [
+            .init(main: .init(range: .init(0, 1), text: "A")),
+            .init(main: .init(range: .init(8, 10), text: "B")),
+            .init(main: .init(range: .init(14, 20), text: "C"),
+                  background: .init(range: .init(2, 17), text: "counterpoint", isBackground: true))
+        ])
+        let (timeline, _) = present(document)
+        XCTAssertEqual(timeline.currentIndex(at: 3), 2)
+        XCTAssertFalse(timeline.value("lyrics.isInterlude", time: 3).isTruthy)
+        XCTAssertEqual(timeline.currentIndex(at: 0.8), 0)
+    }
+
+    func testMalformedTimesProduceFiniteDataAndClearResetsCursor() {
+        let doc = LyricsDocument(groups: [.init(main: .init(range: .init(.nan, .infinity), text: "bad"))])
+        let (timeline, _) = present(doc)
+        XCTAssertNotNil(timeline.lines[0][member: "start"].numberValue)
+        XCTAssertNotNil(timeline.lines[0][member: "end"].numberValue)
+        XCTAssertEqual(timeline.currentIndex(at: .nan), -1)
+        XCTAssertEqual(timeline.currentIndex(at: 1), 0)
+        timeline.load(nil, document: nil, timing: .init())
+        XCTAssertEqual(timeline.currentIndex(at: 1), -1)
+        XCTAssertTrue(timeline.lines.isEmpty)
+        XCTAssertNil(timeline.seekTime(index: 0, offset: 0))
+    }
+
+    func testClockKeepsNegativePrerollAndLandsOnSmallSeek() {
+        var clock = SkinPlaybackClock()
+        clock.updateLyrics(position: 0, isPlaying: true, now: 100, documentShift: -0.5)
+        XCTAssertEqual(clock.lyricsTime(at: 100), -0.5)
+        XCTAssertEqual(clock.lyricsTime(at: 101), 0.5)
+        clock.updateLyrics(position: 0.9, isPlaying: true, now: 101, jump: true, documentShift: -0.5)
+        XCTAssertEqual(clock.lyricsTime(at: 101), 0.4, accuracy: 0.0001)
+        clock.updateLyrics(position: 0.9, isPlaying: false, now: 101, jump: true, documentShift: 0.2)
+        XCTAssertEqual(clock.lyricsTime(at: 112), 1.1, accuracy: 0.0001)
+    }
+}

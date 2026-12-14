@@ -164,13 +164,3 @@ download_checked() {
   [[ "$(sha256_file "$archive")" == "$expected_sha" ]] \
     || bootstrap_fail "$component" "Downloaded archive checksum mismatch." "Remove $archive and rerun ./scripts/bootstrap.sh"
 }
-
-install_if_changed() {
-  local source="$1"
-  local destination="$2"
-  if [[ -f "$destination" ]] && /usr/bin/cmp -s "$source" "$destination"; then
-    return 0
-  fi
-  mkdir -p "$(dirname "$destination")"
-  COPYFILE_DISABLE=1 /bin/cp -f "$source" "$destination"
-}

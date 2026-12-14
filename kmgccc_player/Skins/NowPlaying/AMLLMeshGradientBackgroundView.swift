@@ -2,13 +2,14 @@
 //  AMLLMeshGradientBackgroundView.swift
 //  myPlayer2
 //
-//  Hosts AMLL's official MeshGradientRenderer in an isolated background WKWebView.
+//  The AppleStyle mesh slot keeps its existing skin settings. MelismaBackground
+//  owns the Metal render loop, transition clock and audio envelope.
 //
 
 import AppKit
-import QuartzCore
+import ImageIO
+import MelismaBackground
 import SwiftUI
-import WebKit
 
 enum AppleMeshBackgroundSpeed: String, CaseIterable, Identifiable {
     case gentle
@@ -25,23 +26,121 @@ enum AppleMeshBackgroundSpeed: String, CaseIterable, Identifiable {
         }
     }
 
-    var flowSpeed: Double {
+    // Scale the old relative speeds around the native renderer's standard 1×.
+    var flowSpeed: Float {
         switch self {
-        case .gentle: return 0.32
-        case .standard: return 0.58
-        case .active: return 0.92
+        case .gentle: return 0.55
+        case .standard: return 1
+        case .active: return 1.55
         }
     }
 
-    var fps: Int {
-        switch self {
-        case .gentle, .standard: return 30
-        case .active: return 60
+    var fps: Int { self == .active ? 60 : 30 }
+}
+
+// Data snapshots can lead the fullscreen checksum during a track switch. Compare
+// the bytes, not just the size / JPEG header and footer. File changes are keyed
+// by the host revision until the file's actual content is read off the UI thread.
+nonisolated enum AppleMeshArtworkSource: Equatable, Sendable {
+    case data(Data)
+    case file(URL, revision: UInt64)
+}
+
+// Only an immutable, eagerly decoded CGImage crosses the actor boundary.
+nonisolated final class AppleMeshThumbnail: @unchecked Sendable {
+    let image: CGImage
+    init(_ image: CGImage) { self.image = image }
+}
+
+/// Serialize file reads and ImageIO work across window/fullscreen instances.
+/// The renderer uploads 256×256 textures; never fall back to decoding an
+/// unrestricted full-resolution image when thumbnailing fails.
+actor AppleMeshArtworkCache {
+    static let shared = AppleMeshArtworkCache()
+    private let cache = NSCache<NSNumber, AppleMeshThumbnail>()
+
+    init() {
+        cache.countLimit = 8
+        cache.totalCostLimit = 4 * 1024 * 1024
+    }
+
+    func thumbnail(for source: AppleMeshArtworkSource) -> AppleMeshThumbnail? {
+        guard !Task.isCancelled else { return nil }
+        return autoreleasepool {
+            let bytes: Data
+            switch source {
+            case let .data(data):
+                bytes = data
+            case let .file(url, _):
+                guard url.isFileURL, let data = try? Data(contentsOf: url) else { return nil }
+                bytes = data
+            }
+            guard !bytes.isEmpty, !Task.isCancelled else { return nil }
+            let key = NSNumber(value: ArtworkAssetStore.checksum(for: bytes))
+            if let cached = cache.object(forKey: key) { return cached }
+            guard !Task.isCancelled,
+                  let imageSource = CGImageSourceCreateWithData(bytes as CFData, nil)
+            else { return nil }
+            let options: [CFString: Any] = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceShouldCacheImmediately: true,
+                kCGImageSourceThumbnailMaxPixelSize: 256,
+            ]
+            guard let image = CGImageSourceCreateThumbnailAtIndex(imageSource, 0, options as CFDictionary),
+                  !Task.isCancelled
+            else { return nil }
+
+            let thumbnail = AppleMeshThumbnail(image)
+            cache.setObject(thumbnail, forKey: key, cost: image.bytesPerRow * image.height)
+            return thumbnail
         }
     }
 }
 
+@MainActor
+final class AppleMeshArtworkLoader {
+    private var applied: AppleMeshArtworkSource?
+    private var requested: AppleMeshArtworkSource?
+    private var pending: Task<Void, Never>?
+
+    @discardableResult
+    func update(
+        _ source: AppleMeshArtworkSource?,
+        apply: @escaping @MainActor (CGImage?) -> Void
+    ) -> Task<Void, Never>? {
+        guard requested != source else { return pending }
+        // Cancel B even when A is already on screen (A → B → A).
+        cancel()
+        requested = source
+        guard source != applied else { return nil }
+        guard let source else {
+            applied = nil
+            apply(nil)
+            return nil
+        }
+        pending = Task(priority: .utility) { [weak self] in
+            let thumbnail = await AppleMeshArtworkCache.shared.thumbnail(for: source)
+            // ImageIO cannot be interrupted mid-decode. The main actor has no
+            // suspension point between this cancellation check and applying.
+            guard !Task.isCancelled, let self else { return }
+            self.pending = nil
+            self.applied = source
+            apply(thumbnail?.image)
+        }
+        return pending
+    }
+
+    func cancel() {
+        pending?.cancel()
+        pending = nil
+        requested = applied
+    }
+}
+
 struct AMLLMeshGradientBackgroundView: NSViewRepresentable {
+    enum Activity { case suspended, still, animated }
+
     struct Configuration: Equatable {
         let artworkData: Data?
         let artworkFileURL: URL?
@@ -50,548 +149,204 @@ struct AMLLMeshGradientBackgroundView: NSViewRepresentable {
         let dynamicBackgroundEnabled: Bool
         let speed: AppleMeshBackgroundSpeed
 
-        var renderScale: Double { 0.6 }
-        var flowSpeed: Double { speed.flowSpeed }
-        var fps: Int { speed.fps }
+        var artworkSource: AppleMeshArtworkSource? {
+            if let artworkData, !artworkData.isEmpty { return .data(artworkData) }
+            guard let url = artworkFileURL, url.isFileURL else { return nil }
+            return .file(url, revision: artworkChecksum)
+        }
+
+        var backdrop: BackdropConfiguration {
+            var value = BackdropConfiguration.standard
+            value.preferredFramesPerSecond = speed.fps
+            value.flowSpeed = dynamicBackgroundEnabled ? speed.flowSpeed : 0
+            // 1.0 defaults lowMidMix to zero, which would discard band 2.
+            value.audioResponse.lowMidMix = 0.12
+            value.pauseWhenIdle = true
+            if !dynamicBackgroundEnabled {
+                value.audioReactivity = 0
+                value.crossfadeDuration = 0
+            }
+            return value
+        }
+
+        func activity(visible: Bool, focused: Bool, sceneIsActive: Bool = true) -> Activity {
+            guard visible, sceneIsActive else { return .suspended }
+            return focused && isPlaying && dynamicBackgroundEnabled ? .animated : .still
+        }
     }
 
     let configuration: Configuration
 
     func makeNSView(context: Context) -> NSView {
-        let container = AMLLMeshGradientHostView()
-        container.wantsLayer = true
-        container.layer?.backgroundColor = NSColor.clear.cgColor
-        context.coordinator.attach(to: container)
-        context.coordinator.update(configuration)
-        return container
+        let host = AppleMeshHostView()
+        host.wantsLayer = true
+        host.layer?.backgroundColor = NSColor.clear.cgColor
+        context.coordinator.attach(to: host)
+        context.coordinator.update(configuration, sceneIsActive: context.environment.skinSceneIsActive)
+        return host
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
-        context.coordinator.attach(to: nsView)
-        context.coordinator.update(configuration)
+        context.coordinator.update(configuration, sceneIsActive: context.environment.skinSceneIsActive)
     }
 
-    func makeCoordinator() -> Coordinator {
-        Coordinator()
-    }
+    func makeCoordinator() -> Coordinator { Coordinator() }
 
     static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
         coordinator.dispose()
     }
 
+    // AudioVisualizationService publishes six normalized bands. Melisma 1.0
+    // carries presence in its uniforms but the saturation shader reads only z,
+    // so blend some presence into midHigh as well as passing its own channel.
+    static func audioEnergy(from wave: [Float]) -> BackdropAudioEnergy {
+        func band(_ index: Int, fallback: Float = 0) -> Float {
+            guard wave.indices.contains(index) else { return fallback }
+            return wave[index].isFinite ? min(max(wave[index], 0), 1) : 0
+        }
+        let sub = band(0)
+        let bass = band(1, fallback: sub)
+        let lowMid = band(2, fallback: bass)
+        let mid = band(3, fallback: lowMid)
+        let high = band(4, fallback: mid)
+        let presence = band(5, fallback: (mid + high) * 0.5)
+        return BackdropAudioEnergy(
+            bass: min(1, sub * 0.72 + bass * 0.28),
+            lowMid: lowMid,
+            midHigh: (mid + high) * 0.4 + presence * 0.2,
+            presence: presence
+        )
+    }
+
     @MainActor
-    final class Coordinator: NSObject {
-        private struct RuntimeConfig: Equatable {
-            let dynamic: Bool
-            let fps: Int
-            let flowSpeed: Double
-            let renderScale: Double
+    final class Coordinator {
+        private weak var host: AppleMeshHostView?
+        private var backdrop: FluidBackdropView?
+        private var configuration: Configuration?
+        private var sceneIsActive = false
+        private let artwork = AppleMeshArtworkLoader()
+        private var consumer: UUID?
+        private var energy = BackdropAudioEnergy.zero
+
+        fileprivate func attach(to host: AppleMeshHostView) {
+            self.host = host
+            host.onVisibilityChanged = { [weak self] in self?.reconcile() }
         }
 
-        private weak var hostView: NSView?
-        private var webView: WKWebView?
-        private var isReady = false
-        private var isWebViewCreationScheduled = false
-        private var lastConfiguration: Configuration?
-        private var lastAppliedRuntimeConfig: RuntimeConfig?
-        private var lastAppliedPlaying: Bool?
-        // Gate the album push on a fingerprint of the actual artwork bytes we
-        // send, not the host-supplied `artworkChecksum`. In fullscreen that
-        // checksum is snapshot-synced and can lag `artworkData`, which used to
-        // strand the background on the previous cover after a track switch.
-        private var lastAppliedArtworkFingerprint: UInt64?
-        private var lastAppliedArtworkSourceKey: String?
-        private var pendingArtworkSourceKey: String?
-        private var artworkFileLoadToken: UUID?
-        private var artworkFileLoadTask: Task<Void, Never>?
-        private var lowFreqConsumerID: UUID?
-        // Eased low-frequency volume. The AMLL mesh shader reacts to the raw
-        // pushed value (its internal smoothedVolume is computed but unused), so
-        // we smooth here to keep the background breathing instead of twitching.
-        private var smoothedLowFreq: Float = 0
-        private var lastPushedLowFreq: Float = -1
-        private var lastLowFreqPushTime: CFTimeInterval = 0
-        private let spectrumService = AudioVisualizationService.shared
-
-        func attach(to hostView: NSView) {
-            self.hostView = hostView
-            if let visibilityHost = hostView as? AMLLMeshGradientHostView {
-                visibilityHost.onVisibilityChanged = { [weak self] in
-                    self?.hostVisibilityDidChange()
-                }
-            }
-            guard let webView = webView ?? adoptSpareWebView() else {
-                scheduleWebViewCreation()
-                return
-            }
-            install(webView, in: hostView)
-        }
-
-        /// A paused WebView left by an earlier mesh background is adopted at once;
-        /// it already has the renderer loaded.
-        private func adoptSpareWebView() -> WKWebView? {
-            guard let spare = AMLLMeshWebViewPool.shared.takeSpare(for: self) else { return nil }
-            webView = spare.webView
-            if spare.isReady { markReady() }
-            return spare.webView
-        }
-
-        /// Creating a WebView blocks the main thread for a noticeable moment. The
-        /// fallback gradient covers the host until the renderer reports ready anyway,
-        /// so the creation waits one run-loop turn and the skin's first frame shows
-        /// without it.
-        private func scheduleWebViewCreation() {
-            guard !isWebViewCreationScheduled else { return }
-            isWebViewCreationScheduled = true
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.isWebViewCreationScheduled = false
-                guard self.webView == nil, let hostView = self.hostView else { return }
-                // The outgoing view may be dismantled after this one mounts; its
-                // WebView becomes the spare in the meantime.
-                let webView = self.adoptSpareWebView() ?? AMLLMeshWebViewPool.shared.makeWebView(for: self)
-                self.webView = webView
-                self.install(webView, in: hostView)
-            }
-        }
-
-        private func install(_ webView: WKWebView, in hostView: NSView) {
-            guard webView.superview !== hostView else {
-                webView.frame = hostView.bounds
-                hostVisibilityDidChange()
-                return
-            }
-            webView.removeFromSuperview()
-            webView.frame = hostView.bounds
-            webView.autoresizingMask = [.width, .height]
-            hostView.addSubview(webView)
-            hostVisibilityDidChange()
-            Log.debug("AMLL background attached host=\(hostView.bounds) web=\(webView.frame)", category: .webview)
-        }
-
-        func update(_ configuration: Configuration) {
-            lastConfiguration = configuration
-            syncSampling(for: configuration)
-            guard isReady else { return }
-            applyConfig(configuration)
-            applyArtworkIfNeeded(configuration)
-            setPlaying(
-                configuration.isPlaying
-                    && configuration.dynamicBackgroundEnabled
-                    && isHostActuallyVisible
-            )
+        func update(_ configuration: Configuration, sceneIsActive: Bool) {
+            self.configuration = configuration
+            self.sceneIsActive = sceneIsActive
+            reconcile()
         }
 
         func dispose() {
-            stopSampling()
-            (hostView as? AMLLMeshGradientHostView)?.onVisibilityChanged = nil
-            if let webView {
-                AMLLMeshWebViewPool.shared.recycle(webView)
-            }
-            webView = nil
-            hostView = nil
-            isReady = false
-            lastConfiguration = nil
-            lastAppliedRuntimeConfig = nil
-            lastAppliedPlaying = nil
-            lastAppliedArtworkFingerprint = nil
-            lastAppliedArtworkSourceKey = nil
-            pendingArtworkSourceKey = nil
-            artworkFileLoadToken = nil
-            artworkFileLoadTask?.cancel()
-            artworkFileLoadTask = nil
-            lastPushedLowFreq = -1
-            lastLowFreqPushTime = 0
+            host?.onVisibilityChanged = nil
+            suspend()
+            backdrop?.audioEnergyProvider = nil
+            backdrop = nil
+            configuration = nil
+            host = nil
         }
 
-        /// Called by the pool once this coordinator's WebView reports its renderer ready.
-        func backgroundDidBecomeReady() {
-            markReady()
-        }
-
-        private func markReady() {
-            guard !isReady else { return }
-            isReady = true
-            if let configuration = lastConfiguration {
-                applyConfig(configuration)
-                applyArtworkIfNeeded(configuration, force: true)
-                setPlaying(
-                    configuration.isPlaying
-                        && configuration.dynamicBackgroundEnabled
-                        && isHostActuallyVisible
-                )
-            }
-            collectDiagnostics(label: "ready")
-        }
-
-        private func applyConfig(_ configuration: Configuration) {
-            let runtimeConfig = RuntimeConfig(
-                dynamic: configuration.dynamicBackgroundEnabled,
-                fps: configuration.fps,
-                flowSpeed: configuration.flowSpeed,
-                renderScale: configuration.renderScale
+        private func reconcile() {
+            guard let host, let configuration else { return }
+            // A v2 scene under fullscreen motion artwork remains mounted even
+            // though the host window can still be fully visible and focused.
+            let activity = configuration.activity(
+                visible: host.isDisplayable, focused: host.isFocused, sceneIsActive: sceneIsActive
             )
-            guard runtimeConfig != lastAppliedRuntimeConfig else { return }
-            lastAppliedRuntimeConfig = runtimeConfig
-
-            let payload: [String: Any] = [
-                "dynamic": runtimeConfig.dynamic,
-                "fps": runtimeConfig.fps,
-                "flowSpeed": runtimeConfig.flowSpeed,
-                "renderScale": runtimeConfig.renderScale,
-            ]
-            callFunction(
-                "window.AMLLBackground?.setConfig",
-                arguments: [payload],
-                label: "setConfig"
-            )
-        }
-
-        private func applyArtworkIfNeeded(_ configuration: Configuration, force: Bool = false) {
-            if let data = configuration.artworkData, !data.isEmpty {
-                artworkFileLoadTask?.cancel()
-                artworkFileLoadTask = nil
-                artworkFileLoadToken = nil
-                pendingArtworkSourceKey = nil
-                applyArtwork(data, sourceKey: "data:\(ArtworkDataFingerprint.sampledString(for: data))", force: force)
+            guard activity != .suspended else {
+                suspend()
                 return
             }
 
-            guard let artworkFileURL = configuration.artworkFileURL else { return }
-            let sourceKey = "file:\(artworkFileURL.standardizedFileURL.path)|\(configuration.artworkChecksum)"
-            guard force || (sourceKey != lastAppliedArtworkSourceKey && sourceKey != pendingArtworkSourceKey) else {
-                return
+            let view: FluidBackdropView
+            if let backdrop {
+                view = backdrop
+            } else {
+                view = FluidBackdropView(frame: host.bounds)
+                view.autoresizingMask = [.width, .height]
+                view.audioEnergyProvider = { [weak self] in self?.energy ?? .zero }
+                backdrop = view
             }
 
-            artworkFileLoadTask?.cancel()
-            let token = UUID()
-            artworkFileLoadToken = token
-            pendingArtworkSourceKey = sourceKey
-            let loadTask = Task.detached(priority: .utility) { () -> Data? in
-                guard !Task.isCancelled else { return nil }
-                return autoreleasepool {
-                    try? Data(contentsOf: artworkFileURL)
-                }
+            let settings = configuration.backdrop
+            if view.configuration != settings { view.configuration = settings }
+            let animated = activity == .animated
+            if view.isPlaying != animated { view.isPlaying = animated }
+            if view.superview !== host {
+                view.frame = host.bounds
+                host.addSubview(view)
             }
-            artworkFileLoadTask = Task { [weak self] in
-                let data = await withTaskCancellationHandler {
-                    await loadTask.value
-                } onCancel: {
-                    loadTask.cancel()
-                }
-                guard let self,
-                      !Task.isCancelled,
-                      self.artworkFileLoadToken == token
-                else { return }
-                self.artworkFileLoadTask = nil
-                self.artworkFileLoadToken = nil
-                self.pendingArtworkSourceKey = nil
-                guard let data, !data.isEmpty else { return }
-                self.applyArtwork(data, sourceKey: sourceKey, force: force)
-            }
-        }
 
-        private func applyArtwork(_ data: Data, sourceKey: String, force: Bool) {
-            let fingerprint = ArtworkDataFingerprint.sampledHash(for: data)
-            let alreadyApplied = fingerprint == lastAppliedArtworkFingerprint
-            lastAppliedArtworkSourceKey = sourceKey
-            guard force || !alreadyApplied else { return }
-            lastAppliedArtworkFingerprint = fingerprint
-            let mime = imageMIMEType(for: data)
-            let dataURL = "data:\(mime);base64,\(data.base64EncodedString())"
-            callFunction(
-                "window.AMLLBackground?.setAlbum",
-                arguments: [dataURL],
-                label: "setAlbum"
-            )
-            collectDiagnostics(label: "setAlbum")
-        }
-
-        private func setPlaying(_ isPlaying: Bool) {
-            if lastAppliedPlaying != isPlaying {
-                lastAppliedPlaying = isPlaying
-                callFunction(
-                    "window.AMLLBackground?.setPlaying",
-                    arguments: [isPlaying],
-                    label: "setPlaying"
-                )
-            }
-            spectrumService.updatePlaybackState(isPlaying: isPlaying)
-        }
-
-        private func syncSampling(for configuration: Configuration) {
-            if configuration.dynamicBackgroundEnabled && isHostActuallyVisible {
-                startSampling(isPlaying: configuration.isPlaying)
+            if animated {
+                startSampling()
             } else {
                 stopSampling()
-                callFunction(
-                    "window.AMLLBackground?.setLowFreqVolume",
-                    arguments: [0.0],
-                    label: "setLowFreqVolumeZero"
-                )
+            }
+            artwork.update(configuration.artworkSource) { [weak view, weak host] image in
+                guard let view, view.artwork !== image else { return }
+                let animate = view.artwork != nil && host?.isFocused == true && view.configuration.crossfadeDuration > 0
+                view.setArtwork(image, animated: animate)
             }
         }
 
-        private var isHostActuallyVisible: Bool {
-            (hostView as? AMLLMeshGradientHostView)?.isActuallyVisible ?? false
+        private func suspend() {
+            artwork.cancel()
+            stopSampling()
+            guard let backdrop, backdrop.superview != nil else { return }
+            // isPlaying = false alone still schedules MTKView frames until its
+            // envelope settles. With no drawable (occlusion/minimize) the Kit
+            // cannot advance that envelope. Detach first to stop the loop, then
+            // release textures; reattaching restores the last artwork and phase.
+            backdrop.removeFromSuperview()
+            backdrop.isPlaying = false
+            backdrop.releaseRenderingResources()
         }
 
-        private func hostVisibilityDidChange() {
-            guard let configuration = lastConfiguration else { return }
-            syncSampling(for: configuration)
-            guard isReady else { return }
-            setPlaying(
-                configuration.isPlaying
-                    && configuration.dynamicBackgroundEnabled
-                    && isHostActuallyVisible
-            )
-        }
-
-        private func startSampling(isPlaying: Bool) {
-            if lowFreqConsumerID == nil {
-                lowFreqConsumerID = spectrumService.addConsumer { [weak self] wave in
-                    self?.publishLowFrequencyVolume(from: wave)
-                }
+        private func startSampling() {
+            guard consumer == nil else { return }
+            let service = AudioVisualizationService.shared
+            consumer = service.addConsumer { [weak self] wave in
+                guard let self, self.consumer != nil else { return }
+                self.energy = AMLLMeshGradientBackgroundView.audioEnergy(from: wave)
             }
-            spectrumService.updatePlaybackState(isPlaying: isPlaying)
+            // This state belongs to the whole player. A hidden or static skin
+            // must never broadcast "paused" to other windows, LED or FFT users.
+            service.updatePlaybackState(isPlaying: true)
         }
 
         private func stopSampling() {
-            if let id = lowFreqConsumerID {
-                spectrumService.removeConsumer(id)
-                lowFreqConsumerID = nil
-            }
-            smoothedLowFreq = 0
-            lastPushedLowFreq = -1
-            lastLowFreqPushTime = 0
-        }
-
-        private func publishLowFrequencyVolume(from wave: [Float]) {
-            guard lowFreqConsumerID != nil else { return }
-            let sub = wave.indices.contains(0) ? wave[0] : 0
-            let bass = wave.indices.contains(1) ? wave[1] : sub
-            let raw = max(0, min(1, sub * 0.72 + bass * 0.28))
-            // Slightly less sensitive: compress quiet passages (exponent ≥ 1)
-            // and trim gain/cap so steady music no longer pumps the background.
-            let target = min(0.50, pow(raw, 0.92) * 0.60)
-
-            // Ease toward the target. The consumer fires at ~30Hz
-            // (AudioVisualizationService uiUpdateHz); a faster attack keeps kicks
-            // legible while a slow release lets the background settle, lowering
-            // the visible pulse frequency.
-            let attack: Float = 0.30
-            let release: Float = 0.11
-            let alpha = target > smoothedLowFreq ? attack : release
-            smoothedLowFreq += (target - smoothedLowFreq) * alpha
-
-            let now = CACurrentMediaTime()
-            let bridgeHz: Double = lastConfiguration?.speed == .active ? 24 : 15
-            let minInterval = 1.0 / bridgeHz
-            let delta = abs(smoothedLowFreq - lastPushedLowFreq)
-            let elapsed = now - lastLowFreqPushTime
-            let shouldPublish = lastPushedLowFreq < 0
-                || (delta >= 0.006 && elapsed >= minInterval)
-                || elapsed >= 0.25
-            guard shouldPublish else { return }
-            lastPushedLowFreq = smoothedLowFreq
-            lastLowFreqPushTime = now
-
-            callFunction(
-                "window.AMLLBackground?.setLowFreqVolume",
-                arguments: [Double(smoothedLowFreq)],
-                label: "setLowFreqVolume"
-            )
-        }
-
-        private func callFunction(_ functionName: String, arguments: [Any], label: String) {
-            guard let data = try? JSONSerialization.data(withJSONObject: arguments),
-                  let json = String(data: data, encoding: .utf8)
-            else { return }
-            call("\(functionName)(...\(json))", label: label)
-        }
-
-        private func call(_ script: String, label: String) {
-            guard let webView else { return }
-            webView.evaluateJavaScript(script) { _, error in
-                if let error {
-                    Log.debug("AMLL background JS \(label) failed: \(error.localizedDescription)", category: .webview)
-                }
-            }
-        }
-
-        private func collectDiagnostics(label: String) {
-            call("window.AMLLBackground?.diagnostics?.('\(label)')", label: "diagnostics.\(label)")
-        }
-
-        private func imageMIMEType(for data: Data) -> String {
-            if data.starts(with: [0xFF, 0xD8, 0xFF]) {
-                return "image/jpeg"
-            }
-            if data.starts(with: [0x89, 0x50, 0x4E, 0x47]) {
-                return "image/png"
-            }
-            if data.starts(with: [0x52, 0x49, 0x46, 0x46]) {
-                return "image/webp"
-            }
-            return "image/jpeg"
+            guard let consumer else { return }
+            self.consumer = nil
+            AudioVisualizationService.shared.removeConsumer(consumer)
+            energy = .zero
         }
     }
 }
 
-/// Owns the mesh background WebViews. Each one is created here and handed to one
-/// coordinator at a time. When its skin goes away the WebView is paused and kept
-/// for a short while, so returning to the skin or re-entering fullscreen adopts a
-/// loaded renderer instead of building a new one on the main thread.
 @MainActor
-private final class AMLLMeshWebViewPool: NSObject, WKScriptMessageHandler, WKNavigationDelegate {
-    static let shared = AMLLMeshWebViewPool()
-
-    private static let spareLifetime: Duration = .seconds(60)
-
-    private final class WeakOwner {
-        weak var coordinator: AMLLMeshGradientBackgroundView.Coordinator?
-        init(_ coordinator: AMLLMeshGradientBackgroundView.Coordinator) { self.coordinator = coordinator }
-    }
-
-    private var owners: [ObjectIdentifier: WeakOwner] = [:]
-    private var readyWebViews: Set<ObjectIdentifier> = []
-    private var spare: WKWebView?
-    private var spareEvictionTask: Task<Void, Never>?
-
-    func takeSpare(
-        for owner: AMLLMeshGradientBackgroundView.Coordinator
-    ) -> (webView: WKWebView, isReady: Bool)? {
-        guard let webView = spare else { return nil }
-        spare = nil
-        spareEvictionTask?.cancel()
-        spareEvictionTask = nil
-        owners[ObjectIdentifier(webView)] = WeakOwner(owner)
-        return (webView, readyWebViews.contains(ObjectIdentifier(webView)))
-    }
-
-    func makeWebView(for owner: AMLLMeshGradientBackgroundView.Coordinator) -> WKWebView {
-        let contentController = WKUserContentController()
-        contentController.add(self, name: "backgroundReady")
-        contentController.add(self, name: "backgroundDebug")
-
-        let config = WKWebViewConfiguration()
-        config.userContentController = contentController
-        config.suppressesIncrementalRendering = false
-        config.preferences.setValue(true, forKey: "developerExtrasEnabled")
-        config.preferences.setValue(true, forKey: "allowFileAccessFromFileURLs")
-
-        let webView = WKWebView(frame: .zero, configuration: config)
-        webView.navigationDelegate = self
-        webView.setValue(false, forKey: "drawsBackground")
-        webView.allowsMagnification = false
-        webView.allowsBackForwardNavigationGestures = false
-        webView.isHidden = false
-        owners[ObjectIdentifier(webView)] = WeakOwner(owner)
-
-        if let htmlURL = Bundle.main.url(forResource: "background", withExtension: "html", subdirectory: "AMLL"),
-           let readAccessURL = Bundle.main.resourceURL?.appendingPathComponent("AMLL", isDirectory: true) {
-            Log.info("Loading AMLL background from: \(htmlURL.absoluteString)", category: .webview)
-            webView.loadFileURL(htmlURL, allowingReadAccessTo: readAccessURL)
-        } else {
-            Log.error("AMLL background.html missing from app bundle", category: .webview)
-        }
-        return webView
-    }
-
-    /// Pauses a WebView whose skin went away and keeps it as the spare; a second
-    /// one is torn down, since only one mesh background is on screen at a time.
-    func recycle(_ webView: WKWebView) {
-        owners[ObjectIdentifier(webView)] = nil
-        webView.removeFromSuperview()
-        guard spare == nil else {
-            destroy(webView)
-            return
-        }
-        webView.evaluateJavaScript("window.AMLLBackground?.setPlaying?.(false)", completionHandler: nil)
-        webView.evaluateJavaScript("window.AMLLBackground?.setLowFreqVolume?.(0)", completionHandler: nil)
-        spare = webView
-        spareEvictionTask = Task { [weak self] in
-            try? await Task.sleep(for: Self.spareLifetime)
-            guard !Task.isCancelled, let self, let spare = self.spare, spare === webView else { return }
-            self.spare = nil
-            self.spareEvictionTask = nil
-            self.destroy(spare)
-        }
-    }
-
-    private func destroy(_ webView: WKWebView) {
-        webView.evaluateJavaScript("window.AMLLBackground?.dispose?.()", completionHandler: nil)
-        let contentController = webView.configuration.userContentController
-        contentController.removeScriptMessageHandler(forName: "backgroundReady")
-        contentController.removeScriptMessageHandler(forName: "backgroundDebug")
-        webView.navigationDelegate = nil
-        readyWebViews.remove(ObjectIdentifier(webView))
-        owners[ObjectIdentifier(webView)] = nil
-    }
-
-    func userContentController(
-        _ userContentController: WKUserContentController,
-        didReceive message: WKScriptMessage
-    ) {
-        switch message.name {
-        case "backgroundReady":
-            Log.info("AMLL background ready message: \(String(describing: message.body))", category: .webview)
-            guard let webView = message.webView else { return }
-            readyWebViews.insert(ObjectIdentifier(webView))
-            owners[ObjectIdentifier(webView)]?.coordinator?.backgroundDidBecomeReady()
-        case "backgroundDebug":
-            let text = String(describing: message.body)
-            if text.contains("error") || text.contains("rejection") || text.contains("bootstrap-failed") {
-                Log.error("[AMLLBackground] \(text)", category: .webview)
-            } else {
-                Log.info("[AMLLBackground] \(text)", category: .webview)
-            }
-        default:
-            break
-        }
-    }
-
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        Log.info("AMLL background navigation finished frame=\(webView.frame)", category: .webview)
-    }
-
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
-        Log.error("AMLL background navigation failed: \(error.localizedDescription)", category: .webview)
-    }
-
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-        Log.error("AMLL background provisional navigation failed: \(error.localizedDescription)", category: .webview)
-    }
-}
-
-@MainActor
-private final class AMLLMeshGradientHostView: NSView {
+private final class AppleMeshHostView: NSView {
     var onVisibilityChanged: (() -> Void)?
-
     private weak var observedWindow: NSWindow?
     private var lastLayoutSize: CGSize = .zero
 
-    var isActuallyVisible: Bool {
+    var isDisplayable: Bool {
         guard let window else { return false }
-        return NSApp.isActive
-            && window.isVisible
-            && window.isKeyWindow
-            && !window.isMiniaturized
+        return !NSApp.isHidden && window.isVisible && !window.isMiniaturized
             && window.occlusionState.contains(.visible)
-            && !isHiddenOrHasHiddenAncestor
-            && bounds.width > 0
-            && bounds.height > 0
+            && !isHiddenOrHasHiddenAncestor && bounds.width > 0 && bounds.height > 0
     }
 
-    deinit {
-        MainActor.assumeIsolated {
-            uninstallVisibilityObservers()
-        }
-    }
+    var isFocused: Bool { NSApp.isActive && window?.isKeyWindow == true }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        installVisibilityObserversIfNeeded()
+        if observedWindow !== window {
+            observeVisibility(install: false)
+            observedWindow = window
+            observeVisibility(install: true)
+        }
         onVisibilityChanged?()
     }
 
@@ -616,13 +371,16 @@ private final class AMLLMeshGradientHostView: NSView {
         onVisibilityChanged?()
     }
 
-    private func installVisibilityObserversIfNeeded() {
-        guard observedWindow !== window else { return }
-        uninstallVisibilityObservers()
-        guard let window else { return }
-        observedWindow = window
-
+    private func observeVisibility(install: Bool) {
+        guard let observedWindow else { return }
         let center = NotificationCenter.default
+        func observe(_ name: Notification.Name, object: AnyObject) {
+            if install {
+                center.addObserver(self, selector: #selector(visibilityDidChange(_:)), name: name, object: object)
+            } else {
+                center.removeObserver(self, name: name, object: object)
+            }
+        }
         for name in [
             NSWindow.didBecomeKeyNotification,
             NSWindow.didResignKeyNotification,
@@ -630,29 +388,15 @@ private final class AMLLMeshGradientHostView: NSView {
             NSWindow.didDeminiaturizeNotification,
             NSWindow.didChangeOcclusionStateNotification,
         ] {
-            center.addObserver(
-                self,
-                selector: #selector(visibilityDidChange(_:)),
-                name: name,
-                object: window
-            )
+            observe(name, object: observedWindow)
         }
-        center.addObserver(
-            self,
-            selector: #selector(visibilityDidChange(_:)),
-            name: NSApplication.didBecomeActiveNotification,
-            object: NSApp
-        )
-        center.addObserver(
-            self,
-            selector: #selector(visibilityDidChange(_:)),
-            name: NSApplication.didResignActiveNotification,
-            object: NSApp
-        )
-    }
-
-    private func uninstallVisibilityObservers() {
-        NotificationCenter.default.removeObserver(self)
-        observedWindow = nil
+        for name in [
+            NSApplication.didBecomeActiveNotification,
+            NSApplication.didResignActiveNotification,
+            NSApplication.didHideNotification,
+            NSApplication.didUnhideNotification,
+        ] {
+            observe(name, object: NSApp)
+        }
     }
 }

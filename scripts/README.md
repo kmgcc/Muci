@@ -8,12 +8,12 @@
 
 ### `bootstrap.sh`
 
-准备 App 需要的五个外部运行组件，产物写入 `.build/products/`，由 Xcode Build Phase 复制进 App bundle。
+准备 App 需要的四个外部运行组件，产物写入 `.build/products/`，由 Xcode Build Phase 复制进 App bundle。
 
 ```sh
 ./scripts/bootstrap.sh
 ./scripts/bootstrap.sh --check
-./scripts/bootstrap.sh --check --component amll
+./scripts/bootstrap.sh --check --component mediaremote
 ./scripts/bootstrap.sh --force --component lddc
 ```
 
@@ -72,7 +72,7 @@ OUTPUT_DIR=/tmp/kmgccc-player-release \
 
 ### `verify.sh`
 
-手动运行的完整门禁包括 bootstrap、动效与 UI 静态检查、ARM64 无签名 Debug 构建、独立回归、串行 XCTest 和 App bundle 检查。独立回归覆盖 LRC、CostBoundedCache、封面缓存 generation、设备遥测和资料库规范化。构建与测试阶段显式禁用本机构建扩展。仓库不设 GitHub macOS CI，push 与 PR 不触发远端编译；该门禁由维护者在本机运行。
+手动运行的完整门禁包括 bootstrap、动效与 UI 静态检查、ARM64 无签名 Debug 构建、独立回归、串行 XCTest 和 App bundle 检查。独立回归覆盖 LRC、CostBoundedCache、封面缓存 generation、设备遥测和资料库规范化。构建与测试阶段显式禁用本机构建扩展。本机完整门禁由维护者显式运行。仅需独立回归时使用 `./scripts/verify.sh --standalone`。
 它按 Xcode 工程配置检查 MelismaKit 来源，默认接受本地和远程依赖。
 
 ```sh
@@ -81,9 +81,13 @@ OUTPUT_DIR=/tmp/kmgccc-player-release \
 
 失败日志写入临时目录；设置 `KMGCCC_KEEP_VERIFY_OUTPUT=1` 可保留成功产物。
 
+### MelismaKit 集成验证
+
+推送到 `integration/melismakit-1.0.0` 分支时，专用的 macOS 工作流检查远程锁定版本、第三方皮肤示例、组件与时间轴差分测试、完整 App 的无签名 Debug / Release 构建、测试目标编译和串行 XCTest。有图形会话时还会启动 Debug App，验证窗口、全屏和第三方皮肤的挂载与切换。它不负责发布或部署，也不替代真机视觉与交互验收。`scripts/test-melisma-cues.sh` 接收已解析的 MelismaKit 源码目录；它只在临时副本中对照上游内部算法。
+
 ### `check-app-bundle.sh`
 
-检查 App 可执行文件、AMLL、外部 helper、MediaRemoteAdapter、本地化和许可证，并拒绝常见开发文件进入 bundle。
+检查 App 可执行文件、Inter 字体、歌词与背景的 SwiftPM 着色器、外部 helper、MediaRemoteAdapter、本地化和许可证，并拒绝常见开发文件进入 bundle。
 
 ```sh
 ./scripts/check-app-bundle.sh /path/to/kmgccc_player.app
@@ -138,10 +142,6 @@ Xcode 的 `Run Optional Build Hook` Build Phase 调用此适配器。默认设�
 本机需要扩展时，将 `Config/LocalOverrides.xcconfig.example` 复制为 `Config/LocalOverrides.xcconfig` 并设置 hook。Xcode 调用 hook 时传入 `--output <临时目录>`；hook 只应在该目录生成顶层输出。适配器成功后再更新 App resources，失败时保留上一轮完整输出；禁用或移除 hook 时会清除上一轮记录的扩展输出。
 
 ## 依赖维护
-
-### `sync-amll-from-fork.sh`
-
-从 `Dependencies/Submodules/AMLLIntegration/` 只构建网格背景 bundle，并同步 `amll-background.js` 到 `kmgccc_player/Resources/AMLL/`。修改 fork 后运行此脚本，再检查网格背景资源和匹配的 Debug Build。
 
 `components/` 包含各组件 bootstrap 子脚本，`lib/common.sh` 提供共享函数；它们由 `bootstrap.sh` 调用，不应作为独立入口。
 

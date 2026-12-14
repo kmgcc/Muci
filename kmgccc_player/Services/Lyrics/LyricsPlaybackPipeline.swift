@@ -185,6 +185,12 @@ final class LyricsPlaybackPipeline {
         presentation: NowPlayingPresentation,
         contentState: ContentState
     ) {
+        // The duration may be corrected independently of a document change.
+        // Never update the previous song while the new sidecar is still loading.
+        let native = NativeLyricsSurfaceManager.shared
+        if presentation.duration > 0, native.currentMediaDuration != presentation.duration {
+            native.updateMediaDuration(presentation.duration, for: presentation.displayTrackID)
+        }
         lastContentState = contentState
         lastHadTrack = presentation.hasTrack
         lastIsPlaying = presentation.effectiveLyricsIsPlaying

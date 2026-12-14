@@ -93,7 +93,12 @@
 		C3F000000000000000000009 /* AudioDSPScriptIntegrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3F000000000000000000109 /* AudioDSPScriptIntegrationTests.swift */; };
 		C3F000000000000000000A01 /* BackgroundWorkSchedulerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3F000000000000000000A11 /* BackgroundWorkSchedulerTests.swift */; };
 		D20000000000000000000001 /* MelismaKit in Frameworks */ = {isa = PBXBuildFile; productRef = D20000000000000000000003 /* MelismaKit */; };
+		D20000000000000000000004 /* MelismaBackground in Frameworks */ = {isa = PBXBuildFile; productRef = D20000000000000000000005 /* MelismaBackground */; };
+		D20000000000000000000006 /* MelismaControls in Frameworks */ = {isa = PBXBuildFile; productRef = D20000000000000000000007 /* MelismaControls */; };
+		D20000000000000000000008 /* MelismaFormats in Frameworks */ = {isa = PBXBuildFile; productRef = D20000000000000000000009 /* MelismaFormats */; };
 		D30000000000000000000001 /* kmgccc_playerTests/NativeLyricsSurfaceManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30000000000000000000011 /* kmgccc_playerTests/NativeLyricsSurfaceManagerTests.swift */; };
+		D31000000000000000000001 /* kmgccc_playerTests/SkinLyricsTimelineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D31000000000000000000011 /* kmgccc_playerTests/SkinLyricsTimelineTests.swift */; };
+		D32000000000000000000001 /* kmgccc_playerTests/MelismaBackdropAndControlTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D32000000000000000000011 /* kmgccc_playerTests/MelismaBackdropAndControlTests.swift */; };
 		D40000000000000000000001 /* kmgccc_playerTests/DisplayHDRCapabilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40000000000000000000011 /* kmgccc_playerTests/DisplayHDRCapabilityTests.swift */; };
 		D50000000000000000000001 /* MotionKit in Frameworks */ = {isa = PBXBuildFile; productRef = D50000000000000000000002 /* MotionKit */; };
 		D60000000000000000000001 /* PopupKit in Frameworks */ = {isa = PBXBuildFile; productRef = D60000000000000000000002 /* PopupKit */; };
@@ -101,6 +106,10 @@
 		DA0000000000000000000001 /* kmgccc_playerTests/PromptSystemTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0000000000000000000011 /* kmgccc_playerTests/PromptSystemTests.swift */; };
 		DA0000000000000000000021 /* kmgccc_playerTests/LibraryAutomationPatchRefreshTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0000000000000000000022 /* kmgccc_playerTests/LibraryAutomationPatchRefreshTests.swift */; };
 		E10000000000000000000001 /* MotionKit in Frameworks */ = {isa = PBXBuildFile; productRef = E10000000000000000000002 /* MotionKit */; };
+		E20000000000000000000001 /* MelismaKit in Frameworks */ = {isa = PBXBuildFile; productRef = E20000000000000000000002 /* MelismaKit */; };
+		E20000000000000000000003 /* MelismaBackground in Frameworks */ = {isa = PBXBuildFile; productRef = E20000000000000000000004 /* MelismaBackground */; };
+		E20000000000000000000005 /* MelismaControls in Frameworks */ = {isa = PBXBuildFile; productRef = E20000000000000000000006 /* MelismaControls */; };
+		E20000000000000000000007 /* MelismaFormats in Frameworks */ = {isa = PBXBuildFile; productRef = E20000000000000000000008 /* MelismaFormats */; };
 		F01000000000000000000001 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = E01000000000000000000001 /* AppDelegate.swift */; };
 		F01000000000000000000002 /* DockController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E01000000000000000000002 /* DockController.swift */; };
 		F01000000000000000000003 /* PlaybackCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = E01000000000000000000003 /* PlaybackCommands.swift */; };
@@ -234,6 +243,8 @@
 		C3F000000000000000000109 /* AudioDSPScriptIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AudioDSPScriptIntegrationTests.swift; path = kmgccc_playerTests/AudioDSPScriptIntegrationTests.swift; sourceTree = "<group>"; };
 		C3F000000000000000000A11 /* BackgroundWorkSchedulerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BackgroundWorkSchedulerTests.swift; path = kmgccc_playerTests/BackgroundWorkSchedulerTests.swift; sourceTree = "<group>"; };
 		D30000000000000000000011 /* kmgccc_playerTests/NativeLyricsSurfaceManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/NativeLyricsSurfaceManagerTests.swift; sourceTree = "<group>"; };
+		D31000000000000000000011 /* kmgccc_playerTests/SkinLyricsTimelineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/SkinLyricsTimelineTests.swift; sourceTree = "<group>"; };
+		D32000000000000000000011 /* kmgccc_playerTests/MelismaBackdropAndControlTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/MelismaBackdropAndControlTests.swift; sourceTree = "<group>"; };
 		D40000000000000000000011 /* kmgccc_playerTests/DisplayHDRCapabilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/DisplayHDRCapabilityTests.swift; sourceTree = "<group>"; };
 		D80000000000000000000011 /* kmgccc_playerTests/MotionArtworkFrameRenderingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/MotionArtworkFrameRenderingTests.swift; sourceTree = "<group>"; };
 		DA0000000000000000000011 /* kmgccc_playerTests/PromptSystemTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/PromptSystemTests.swift; sourceTree = SOURCE_ROOT; };
@@ -309,6 +320,9 @@
 				D60000000000000000000001 /* PopupKit in Frameworks */,
 				D50000000000000000000001 /* MotionKit in Frameworks */,
 				D20000000000000000000001 /* MelismaKit in Frameworks */,
+				D20000000000000000000004 /* MelismaBackground in Frameworks */,
+				D20000000000000000000006 /* MelismaControls in Frameworks */,
+				D20000000000000000000008 /* MelismaFormats in Frameworks */,
 				93A3C95B304949AC00BFA17B /* PlayerAutomationIPC in Frameworks */,
 				93A3C95A304949AC00BFA17B /* PlayerAutomationProtocol in Frameworks */,
 				938818D42F7925E800880C24 /* CrashReporter in Frameworks */,
@@ -322,6 +336,10 @@
 			buildActionMask = 2147483647;
 			files = (
 				E10000000000000000000001 /* MotionKit in Frameworks */,
+				E20000000000000000000001 /* MelismaKit in Frameworks */,
+				E20000000000000000000003 /* MelismaBackground in Frameworks */,
+				E20000000000000000000005 /* MelismaControls in Frameworks */,
+				E20000000000000000000007 /* MelismaFormats in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -497,6 +515,8 @@
 				DA0000000000000000000011 /* kmgccc_playerTests/PromptSystemTests.swift */,
 				DA0000000000000000000022 /* kmgccc_playerTests/LibraryAutomationPatchRefreshTests.swift */,
 				D30000000000000000000011 /* kmgccc_playerTests/NativeLyricsSurfaceManagerTests.swift */,
+				D31000000000000000000011 /* kmgccc_playerTests/SkinLyricsTimelineTests.swift */,
+				D32000000000000000000011 /* kmgccc_playerTests/MelismaBackdropAndControlTests.swift */,
 				D40000000000000000000011 /* kmgccc_playerTests/DisplayHDRCapabilityTests.swift */,
 				C31000000000000000000002 /* kmgccc_playerTests/SeamlessMarqueeTimingTests.swift */,
 				C3A000000000000000000202 /* LocalLyricsFormatTests.swift */,
@@ -555,6 +575,9 @@
 				D60000000000000000000002 /* PopupKit */,
 				D50000000000000000000002 /* MotionKit */,
 				D20000000000000000000003 /* MelismaKit */,
+				D20000000000000000000005 /* MelismaBackground */,
+				D20000000000000000000007 /* MelismaControls */,
+				D20000000000000000000009 /* MelismaFormats */,
 				AA0000000000000000000004 /* CrashReporter */,
 				AA0000000000000000000006 /* Sparkle */,
 				AA0000000000000000000002 /* WhatsNewKit */,
@@ -581,6 +604,10 @@
 			name = kmgccc_playerTests;
 			packageProductDependencies = (
 				E10000000000000000000002 /* MotionKit */,
+				E20000000000000000000002 /* MelismaKit */,
+				E20000000000000000000004 /* MelismaBackground */,
+				E20000000000000000000006 /* MelismaControls */,
+				E20000000000000000000008 /* MelismaFormats */,
 			);
 			productName = kmgccc_playerTests;
 			productReference = C02000000000000000000010 /* kmgccc_playerTests.xctest */;
@@ -930,6 +957,8 @@
 				DA0000000000000000000001 /* kmgccc_playerTests/PromptSystemTests.swift in Sources */,
 				DA0000000000000000000021 /* kmgccc_playerTests/LibraryAutomationPatchRefreshTests.swift in Sources */,
 				D30000000000000000000001 /* kmgccc_playerTests/NativeLyricsSurfaceManagerTests.swift in Sources */,
+				D31000000000000000000001 /* kmgccc_playerTests/SkinLyricsTimelineTests.swift in Sources */,
+				D32000000000000000000001 /* kmgccc_playerTests/MelismaBackdropAndControlTests.swift in Sources */,
 				D40000000000000000000001 /* kmgccc_playerTests/DisplayHDRCapabilityTests.swift in Sources */,
 				C31000000000000000000001 /* kmgccc_playerTests/SeamlessMarqueeTimingTests.swift in Sources */,
 				C3A000000000000000000201 /* LocalLyricsFormatTests.swift in Sources */,
@@ -1316,8 +1345,8 @@
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/kmgcc/melismakit.git";
 			requirement = {
-				kind = revision;
-				revision = ccd136204ea04009aa4af764ccfd84e267aa670d;
+				kind = exactVersion;
+				version = 1.0.0;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
@@ -1352,6 +1381,41 @@
 			isa = XCSwiftPackageProductDependency;
 			package = D20000000000000000000002 /* XCRemoteSwiftPackageReference "melismakit" */;
 			productName = MelismaKit;
+		};
+		D20000000000000000000005 /* MelismaBackground */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D20000000000000000000002 /* XCRemoteSwiftPackageReference "melismakit" */;
+			productName = MelismaBackground;
+		};
+		D20000000000000000000007 /* MelismaControls */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D20000000000000000000002 /* XCRemoteSwiftPackageReference "melismakit" */;
+			productName = MelismaControls;
+		};
+		D20000000000000000000009 /* MelismaFormats */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D20000000000000000000002 /* XCRemoteSwiftPackageReference "melismakit" */;
+			productName = MelismaFormats;
+		};
+		E20000000000000000000002 /* MelismaKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D20000000000000000000002 /* XCRemoteSwiftPackageReference "melismakit" */;
+			productName = MelismaKit;
+		};
+		E20000000000000000000004 /* MelismaBackground */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D20000000000000000000002 /* XCRemoteSwiftPackageReference "melismakit" */;
+			productName = MelismaBackground;
+		};
+		E20000000000000000000006 /* MelismaControls */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D20000000000000000000002 /* XCRemoteSwiftPackageReference "melismakit" */;
+			productName = MelismaControls;
+		};
+		E20000000000000000000008 /* MelismaFormats */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D20000000000000000000002 /* XCRemoteSwiftPackageReference "melismakit" */;
+			productName = MelismaFormats;
 		};
 		D50000000000000000000002 /* MotionKit */ = {
 			isa = XCSwiftPackageProductDependency;

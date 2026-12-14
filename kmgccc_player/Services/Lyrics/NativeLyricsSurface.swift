@@ -60,6 +60,9 @@ final class NativeLyricsSurface: NSObject {
         self.view = LyricsView(frame: .zero)
         super.init()
 
+        // All of Muci's hosts draw the artwork outside the lyric Metal canvas.
+        // Surface blending belongs to that outer host, not a transparent texture.
+        view.defersSurfaceBlendToHost = true
         view.configuration = NativeLyricsSurfaceManager.applyingLineVisibilityPreferences(
             NativeLyricsConfigurationMapper.base(role: role)
         )
@@ -71,54 +74,60 @@ final class NativeLyricsSurface: NSObject {
             view.onFrame = { [weak self] frame in self?.recordEntryFrame(frame) }
         }
 
-        view.onSeek = { [weak self] seconds in
+        view.onLineTap = { [weak self] event in
             guard let self, let onSeek = self.onSeek else { return }
             self.pendingClickSeek = true
-            onSeek(seconds)
+            onSeek(event.seekTime)
         }
 
         view.copyLyricsMenuTitle = NSLocalizedString("lyrics.menu.copy", comment: "Copy the clicked lyric line")
-        view.contextMenuItems = { [weak self] in self?.lineVisibilityMenuItems() ?? [] }
+        // Kit's built-in toggles return both *effective* values after mutating
+        // the view. One may be false only because of the skin. Keep the native
+        // copy command, but send one preference change to the App at a time.
+        view.showsRowVisibilityMenuItems = false
+        view.contextMenuProvider = { [weak self] _ in self?.lineVisibilityMenuItems() ?? [] }
     }
 
-    /// Context-menu switches for the translation and pronunciation lines.
-    /// Each appears only when the current lyrics carry that line.
     private func lineVisibilityMenuItems() -> [NSMenuItem] {
         guard let groups = view.document?.groups else { return [] }
-        let lines = groups.flatMap { group in [group.main] + (group.background.map { [$0] } ?? []) }
-        let settings = AppSettings.shared
+        let allowed = NativeLyricsSurfaceManager.shared.contentBeforeUserVisibility(for: role)
+        var translation = false
+        var romanization = false
+        for group in groups {
+            for line in [group.main, group.background].compactMap({ $0 }) {
+                translation = translation || line.translations.contains {
+                    !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                }
+                romanization = romanization || line.romanizations.contains {
+                    !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                } || line.words.contains { !$0.romanization.isEmpty }
+            }
+            if translation && romanization { break }
+        }
         var items: [NSMenuItem] = []
-        if lines.contains(where: { !$0.translations.isEmpty }) {
-            let item = NSMenuItem(
-                title: NSLocalizedString("lyrics.menu.show_translation", comment: "Toggle the translation line"),
-                action: #selector(toggleTranslationLine),
-                keyEquivalent: ""
-            )
+        func add(_ title: String, _ selector: Selector, isOn: Bool) {
+            let item = NSMenuItem(title: title, action: selector, keyEquivalent: "")
             item.target = self
-            item.state = settings.lyricsShowTranslation ? .on : .off
+            item.state = isOn ? .on : .off
             items.append(item)
         }
-        if lines.contains(where: { !$0.romanizations.isEmpty }) {
-            let item = NSMenuItem(
-                title: NSLocalizedString("lyrics.menu.show_romanization", comment: "Toggle the pronunciation line"),
-                action: #selector(toggleRomanizationLine),
-                keyEquivalent: ""
-            )
-            item.target = self
-            item.state = settings.lyricsShowRomanization ? .on : .off
-            items.append(item)
+        if translation && allowed.showsTranslation {
+            add(NSLocalizedString("lyrics.menu.show_translation", comment: "Toggle the translation line"),
+                #selector(toggleTranslationLine), isOn: AppSettings.shared.lyricsShowTranslation)
+        }
+        if romanization && allowed.showsRomanization {
+            add(NSLocalizedString("lyrics.menu.show_romanization", comment: "Toggle the pronunciation line"),
+                #selector(toggleRomanizationLine), isOn: AppSettings.shared.lyricsShowRomanization)
         }
         return items
     }
 
     @objc private func toggleTranslationLine() {
         AppSettings.shared.lyricsShowTranslation.toggle()
-        NativeLyricsSurfaceManager.shared.reapplyLineVisibility()
     }
 
     @objc private func toggleRomanizationLine() {
         AppSettings.shared.lyricsShowRomanization.toggle()
-        NativeLyricsSurfaceManager.shared.reapplyLineVisibility()
     }
 
     var isReady: Bool { lastError == nil }
@@ -140,10 +149,10 @@ final class NativeLyricsSurface: NSObject {
 
     func apply(configuration: LyricsConfiguration) {
         var resolved = configuration
-        if resolved.cacheBudgetBytes > role.glyphCacheBudgetBytes {
-            resolved.cacheBudgetBytes = role.glyphCacheBudgetBytes
+        if resolved.performance.cacheBudgetBytes > role.glyphCacheBudgetBytes {
+            resolved.performance.cacheBudgetBytes = role.glyphCacheBudgetBytes
         }
-        view.configuration = resolved
+        if view.configuration != resolved { view.configuration = resolved }
     }
 
     func applyTrack(
@@ -151,6 +160,7 @@ final class NativeLyricsSurface: NSObject {
         ttml: String?,
         currentTime: Double,
         isPlaying: Bool,
+        mediaDuration: Double? = nil,
         forceLyricsReload: Bool = false
     ) {
         let rawText = ttml ?? ""
@@ -165,9 +175,13 @@ final class NativeLyricsSurface: NSObject {
             && sameValidDocument
             && self.currentTime > 1.0
             && nextTime < 0.2
-        let forcedSeek = forceLyricsReload && abs(nextTime - self.currentTime) > 0.05
+        // A repeated playing snapshot is not a user seek. Marking it as one
+        // resets Kit's progress through the current interlude. A paused reveal
+        // still has to reconcile even sub-50ms seeks missed while inactive.
+        let forcedSeek = forceLyricsReload && !isPlaying && nextTime != self.currentTime
         let shouldReload = rawChanged || isSameTrackReplay || (forceLyricsReload && !sameValidDocument)
         guard shouldReload else {
+            if sameValidDocument { view.setMediaDuration(mediaDuration) }
             // Repeated force-refresh callbacks are common during a track/mode
             // transition. Keep the existing document (and its interlude
             // entrance state) and only rebase the clock when the requested
@@ -217,26 +231,25 @@ final class NativeLyricsSurface: NSObject {
             // layer tree twice and then rebuilt it. The document is swapped
             // atomically by `install`, so the old surface also stays intact if
             // the new document is rejected later.
-            let releaseEnd = decodeEnd
             if DebugUIHooks.diagnosticsEnabled {
                 entryDiagnostics = EntryDiagnostics(
-                    started: releaseEnd,
+                    started: decodeEnd,
                     initialLayouts: previousFrame?.layoutCount ?? 0,
                     initialGlyphMisses: previousFrame?.glyphCacheMisses ?? 0
                 )
             }
             view.install(
                 document: decoded,
+                mediaDuration: mediaDuration,
                 time: self.currentTime,
                 playing: isPlaying
             )
             let installEnd = CACurrentMediaTime()
             DebugUIHooks.record(String(
-                format: "lyrics-install role=%@ decode=%.1fms release=%.1fms install=%.1fms cache=%@",
+                format: "lyrics-install role=%@ decode=%.1fms install=%.1fms cache=%@",
                 role.rawValue,
                 (decodeEnd - installStart) * 1000,
-                (releaseEnd - decodeEnd) * 1000,
-                (installEnd - releaseEnd) * 1000,
+                (installEnd - decodeEnd) * 1000,
                 cacheHit ? "hit" : "miss"
             ))
             lastError = nil
@@ -367,8 +380,8 @@ final class NativeLyricsSurface: NSObject {
         view.pruneTransientCaches()
     }
 
-    /// Rebuild the rendered layer tree and re-arm frame delivery in place.
-    /// `releaseRenderingResources()` drops every layer and invalidates the
+    /// Rebuild the Metal scene and re-arm frame delivery in place.
+    /// `releaseRenderingResources()` drops drawing resources and invalidates the
     /// display link; while playback is idle nothing ticks afterwards, so a
     /// surface that lost its layers stays blank until the next transport
     /// update. Host-level changes (skin switch, host remount, memory reclaim)
@@ -396,6 +409,7 @@ final class NativeLyricsSurfaceManager {
         var ttml = ""
         var time = 0.0
         var playing = false
+        var mediaDuration: Double?
     }
 
     private var surfaces: [LyricsSurfaceRole: NativeLyricsSurface] = [:]
@@ -429,6 +443,7 @@ final class NativeLyricsSurfaceManager {
                 ttml: snapshot.ttml,
                 currentTime: snapshot.time,
                 isPlaying: snapshot.playing,
+                mediaDuration: snapshot.mediaDuration,
                 forceLyricsReload: true
             )
         }
@@ -444,6 +459,7 @@ final class NativeLyricsSurfaceManager {
 
     var currentPlaybackTime: Double { snapshot.time }
     var currentTTML: String { snapshot.ttml }
+    var currentMediaDuration: Double? { snapshot.mediaDuration }
 
     /// Custom renderers can read lyrics while all native surfaces are inactive.
     /// Reuse an installed document where possible, otherwise decode once per input.
@@ -467,16 +483,9 @@ final class NativeLyricsSurfaceManager {
     static func applyingLineVisibilityPreferences(_ configuration: LyricsConfiguration) -> LyricsConfiguration {
         var resolved = configuration
         let settings = AppSettings.shared
-        resolved.showTranslation = resolved.showTranslation && settings.lyricsShowTranslation
-        resolved.showRomanization = resolved.showRomanization && settings.lyricsShowRomanization
+        resolved.content.showsTranslation = resolved.content.showsTranslation && settings.lyricsShowTranslation
+        resolved.content.showsRomanization = resolved.content.showsRomanization && settings.lyricsShowRomanization
         return resolved
-    }
-
-    func timedGroupsForConsumers(role: LyricsSurfaceRole) -> [LyricGroup]? {
-        guard let surface = surfaces[role], surface.lastTTML == snapshot.ttml,
-              surface.lastTrackID == snapshot.trackID, surface.lastError == nil,
-              surface.view.configuration == configurationForConsumers(role: role) else { return nil }
-        return surface.view.diagnosticTimings
     }
 
     func activate(role: LyricsSurfaceRole) {
@@ -491,6 +500,7 @@ final class NativeLyricsSurfaceManager {
                     ttml: snapshot.ttml,
                     currentTime: snapshot.time,
                     isPlaying: snapshot.playing,
+                    mediaDuration: snapshot.mediaDuration,
                     // Reactivation must replay a paused seek too. Ordinary
                     // paused transport samples are intentionally ignored by
                     // NativeLyricsSurface, so mark this snapshot as an explicit
@@ -533,7 +543,7 @@ final class NativeLyricsSurfaceManager {
     func purgeInactiveRenderingResources() {
         for (role, surface) in surfaces {
             guard !activeRoles.contains(role) else { continue }
-            // A surface whose view is still on screen keeps its layer tree.
+            // A surface whose view is still on screen keeps its rendering resources.
             // Releasing it paints the visible host blank, and while playback is
             // idle nothing re-renders it afterwards.
             guard surface.view.window == nil || surface.view.isHiddenOrHasHiddenAncestor else { continue }
@@ -580,14 +590,18 @@ final class NativeLyricsSurfaceManager {
         lyricsTTML: String,
         currentTime: Double,
         isPlaying: Bool,
+        mediaDuration: Double? = nil,
         forceLyricsReload: Bool = false
     ) {
+        let duration = Self.normalizedDuration(mediaDuration)
         let documentChanged = snapshot.trackID != trackID || snapshot.ttml != lyricsTTML
+            || snapshot.mediaDuration != duration
         snapshot = PlaybackSnapshot(
             trackID: trackID,
             ttml: lyricsTTML,
             time: currentTime.isFinite ? max(0, currentTime) : 0,
-            playing: isPlaying
+            playing: isPlaying,
+            mediaDuration: duration
         )
         for (role, surface) in surfaces where activeRoles.contains(role) && role.receivesSharedPlaybackSnapshot {
             surface.applyTrack(
@@ -595,6 +609,7 @@ final class NativeLyricsSurfaceManager {
                 ttml: lyricsTTML,
                 currentTime: snapshot.time,
                 isPlaying: isPlaying,
+                mediaDuration: duration,
                 forceLyricsReload: forceLyricsReload
             )
         }
@@ -602,31 +617,42 @@ final class NativeLyricsSurfaceManager {
         if documentChanged { documentPublication.changed() }
     }
 
+    private static func normalizedDuration(_ value: Double?) -> Double? {
+        guard let value, value.isFinite, value > 0 else { return nil }
+        return value
+    }
+
+    /// Media metadata can arrive after an open-ended lyric has been installed.
+    /// Correct only its timeline, never restart the entrance animation or seek.
+    func updateMediaDuration(_ duration: Double?, for trackID: UUID?) {
+        guard snapshot.trackID == trackID,
+              let duration = Self.normalizedDuration(duration),
+              duration != snapshot.mediaDuration else { return }
+        snapshot.mediaDuration = duration
+        for (role, surface) in surfaces where activeRoles.contains(role) && role.receivesSharedPlaybackSnapshot {
+            if surface.lastError == nil, surface.view.document != nil {
+                surface.view.setMediaDuration(duration)
+            }
+        }
+        documentPublication.changed()
+    }
+
     func applyTrack(
         trackID: UUID?,
         ttml: String?,
         currentTime: Double,
         isPlaying: Bool,
+        mediaDuration: Double? = nil,
         forceLyricsReload: Bool = false
     ) {
-        let documentChanged = snapshot.trackID != trackID || snapshot.ttml != (ttml ?? "")
-        snapshot = PlaybackSnapshot(
+        updatePlaybackSnapshot(
             trackID: trackID,
-            ttml: ttml ?? "",
-            time: currentTime.isFinite ? max(0, currentTime) : 0,
-            playing: isPlaying
+            lyricsTTML: ttml ?? "",
+            currentTime: currentTime,
+            isPlaying: isPlaying,
+            mediaDuration: mediaDuration,
+            forceLyricsReload: forceLyricsReload
         )
-        for (role, surface) in surfaces where activeRoles.contains(role) && role.receivesSharedPlaybackSnapshot {
-            surface.applyTrack(
-                trackID: trackID,
-                ttml: ttml,
-                currentTime: snapshot.time,
-                isPlaying: isPlaying,
-                forceLyricsReload: forceLyricsReload
-            )
-        }
-        snapshot.time = activePlaybackSurface?.currentTime ?? snapshot.time
-        if documentChanged { documentPublication.changed() }
     }
 
     func updatePlaybackTime(
@@ -638,6 +664,7 @@ final class NativeLyricsSurfaceManager {
         guard time.isFinite else { return }
         let normalized = max(0, time)
         let resolvedPlaying = playing ?? snapshot.playing
+        snapshot.playing = resolvedPlaying
         snapshot.time = normalized
         for (role, surface) in surfaces where activeRoles.contains(role) && role.receivesSharedPlaybackSnapshot {
             surface.setCurrentTime(normalized, force: force, playing: resolvedPlaying, motion: motion)
@@ -660,28 +687,37 @@ final class NativeLyricsSurfaceManager {
 
     func applyConfiguration(_ configuration: LyricsConfiguration, for role: LyricsSurfaceRole) {
         baseConfigurations[role] = configuration
-        var resolved = sceneConfigurationOverrides[role].flatMap {
-            NativeLyricsConfigurationMapper.fromJSON($0, role: role, fallback: configuration)
-        } ?? configuration
-        if resolved.cacheBudgetBytes > role.glyphCacheBudgetBytes {
-            resolved.cacheBudgetBytes = role.glyphCacheBudgetBytes
-        }
-        // The listener's choice applies on every surface; a skin may still
-        // hide a line on its own.
-        resolved = Self.applyingLineVisibilityPreferences(resolved)
-        let configurationChanged = configurations[role] != resolved
-        configurations[role] = resolved
-        if activeRoles.contains(role) {
-            surfaces[role]?.apply(configuration: resolved)
-        }
-        if configurationChanged { documentPublication.changed() }
+        if resolveConfiguration(for: role) { documentPublication.changed() }
     }
 
-    /// Re-resolve every surface after a lyric line visibility preference changes.
+    private func configurationWithSceneOverride(for role: LyricsSurfaceRole) -> LyricsConfiguration {
+        let base = baseConfigurations[role] ?? NativeLyricsConfigurationMapper.base(role: role)
+        guard let json = sceneConfigurationOverrides[role] else { return base }
+        return NativeLyricsConfigurationMapper.fromJSON(json, role: role, fallback: base) ?? base
+    }
+
+    /// A skin may suppress a row regardless of the user's global preference.
+    /// Don't offer a switch that cannot take effect on the current surface.
+    fileprivate func contentBeforeUserVisibility(for role: LyricsSurfaceRole) -> LyricsConfiguration.Content {
+        configurationWithSceneOverride(for: role).content
+    }
+
+    private func resolveConfiguration(for role: LyricsSurfaceRole) -> Bool {
+        var resolved = Self.applyingLineVisibilityPreferences(configurationWithSceneOverride(for: role))
+        resolved.performance.cacheBudgetBytes = min(resolved.performance.cacheBudgetBytes, role.glyphCacheBudgetBytes)
+        guard configurations[role] != resolved else { return false }
+        configurations[role] = resolved
+        if activeRoles.contains(role) { surfaces[role]?.apply(configuration: resolved) }
+        return true
+    }
+
+    /// One setting change may affect several roles; publish only the final set.
     func reapplyLineVisibility() {
-        for role in Set(baseConfigurations.keys).union(surfaces.keys) {
-            applyConfiguration(baseConfigurations[role] ?? NativeLyricsConfigurationMapper.base(role: role), for: role)
+        var changed = false
+        for role in Set(baseConfigurations.keys).union(surfaces.keys).union(configurations.keys) {
+            if resolveConfiguration(for: role) { changed = true }
         }
+        if changed { documentPublication.changed() }
     }
 
     func applyConfigurationJSON(_ json: String, for role: LyricsSurfaceRole) {
@@ -711,13 +747,13 @@ final class NativeLyricsSurfaceManager {
 
     func applyPalette(_ palette: ThemePalette, for role: LyricsSurfaceRole) {
         var configuration = baseConfigurations[role] ?? NativeLyricsConfigurationMapper.base(role: role)
-        configuration.palette = NativeLyricsConfigurationMapper.paletteForWindow(palette)
+        configuration.appearance.palette = NativeLyricsConfigurationMapper.paletteForWindow(palette)
         applyConfiguration(configuration, for: role)
     }
 
     func setRenderScale(_ scale: Double, for role: LyricsSurfaceRole) {
         var configuration = baseConfigurations[role] ?? NativeLyricsConfigurationMapper.base(role: role)
-        configuration.renderScale = max(0.35, min(1, scale))
+        configuration.performance.renderScale = max(0.35, min(1, scale))
         applyConfiguration(configuration, for: role)
     }
 
@@ -735,7 +771,7 @@ final class NativeLyricsSurfaceManager {
         for role in roles {
             var configuration = baseConfigurations[role] ?? NativeLyricsConfigurationMapper.base(role: role)
             let override = roleOverrides[role]
-            configuration.palette = NativeLyricsConfigurationMapper.paletteForWindow(override?.palette ?? palette)
+            configuration.appearance.palette = NativeLyricsConfigurationMapper.paletteForWindow(override?.palette ?? palette)
             if let json = override?.configJSON {
                 configuration = NativeLyricsConfigurationMapper.fromJSON(
                     json,
@@ -745,11 +781,17 @@ final class NativeLyricsSurfaceManager {
                 // Main-panel snapshots may still contain the previous theme's
                 // textColor; the latest global palette owns these colors.
                 if role == .main {
-                    configuration.palette = NativeLyricsConfigurationMapper.paletteForWindow(palette)
+                    configuration.appearance.palette = NativeLyricsConfigurationMapper.paletteForWindow(palette)
                 }
             }
             applyConfiguration(configuration, for: role)
         }
+    }
+
+    // Pending artwork refreshes must not promote a scene's temporary
+    // color override into the permanent App-owned base configuration.
+    func basePalette(for role: LyricsSurfaceRole) -> LyricsPalette? {
+        baseConfigurations[role]?.appearance.palette
     }
 
     func configuration(for role: LyricsSurfaceRole) -> LyricsConfiguration? {
@@ -887,7 +929,7 @@ extension NativeLyricsSurfaceManager {
             AppSettings.lyricSpringBounceRange.lowerBound,
             min(AppSettings.lyricSpringBounceRange.upperBound, settings.bounce)
         )
-        return .positionOverride(
+        return .position(
             duration: duration,
             bounce: bounce
         )

@@ -1,3 +1,4 @@
+import MelismaKit
 import Foundation
 import SwiftUI
 import XCTest
@@ -541,26 +542,28 @@ final class SkinSystemTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(SkinBuiltinSceneTemplates.program("coverGradientBlur")).root.readsBackdrop)
 
         var configuration = NativeLyricsConfigurationMapper.base(role: .fullscreen)
-        configuration.fontSize = 50
-        configuration.highlightMode = .discrete
+        configuration.typography.fontSize = 50
+        configuration.effects.highlightMode = .discrete
         NativeLyricsConfigurationMapper.apply(
             ["userSettings": "none", "activeColor": "#FFFFFF", "hierarchy": "opacity", "inactiveLevel": 0.4],
             to: &configuration, role: .fullscreen
         )
-        XCTAssertEqual(configuration.fontSize, 32)
-        XCTAssertEqual(configuration.highlightMode, .smooth)
-        XCTAssertEqual(configuration.palette.mainInactive.alpha, 0.4, accuracy: 0.001)
-        XCTAssertEqual(configuration.palette.mainInactive.red, 1, accuracy: 0.001)
-        XCTAssertLessThan(configuration.palette.backgroundKaraokeOpacity, 0.65)
-        XCTAssertEqual(configuration.palette.backgroundKaraoke.red, 1, accuracy: 0.001)
+        XCTAssertEqual(configuration.typography.fontSize, 32)
+        XCTAssertEqual(configuration.effects.highlightMode, .smooth)
+        let opacity = try XCTUnwrap(configuration.appearance.palette)
+        XCTAssertEqual(opacity.mainInactive.alpha, 0.4, accuracy: 0.001)
+        XCTAssertEqual(opacity.mainInactive.red, 1, accuracy: 0.001)
+        XCTAssertLessThan(opacity.backgroundKaraokeOpacity, 0.65)
+        XCTAssertEqual(opacity.backgroundKaraoke.red, 1, accuracy: 0.001)
 
         NativeLyricsConfigurationMapper.apply(["activeColor": "#FFFFFF", "hierarchy": "brightness", "inactiveLevel": 0.4],
                                               to: &configuration, role: .fullscreen)
-        XCTAssertEqual(configuration.palette.mainInactive.alpha, 1, accuracy: 0.001)
-        XCTAssertEqual(configuration.palette.mainInactive.red, 0.4, accuracy: 0.001)
-        XCTAssertEqual(configuration.palette.backgroundKaraokeOpacity, 1, accuracy: 0.001)
-        XCTAssertLessThan(configuration.palette.backgroundKaraoke.red, 0.85)
-        XCTAssertGreaterThan(configuration.palette.backgroundKaraoke.red, configuration.palette.mainInactive.red)
+        let brightness = try XCTUnwrap(configuration.appearance.palette)
+        XCTAssertEqual(brightness.mainInactive.alpha, 1, accuracy: 0.001)
+        XCTAssertEqual(brightness.mainInactive.red, 0.4, accuracy: 0.001)
+        XCTAssertEqual(brightness.backgroundKaraokeOpacity, 1, accuracy: 0.001)
+        XCTAssertLessThan(brightness.backgroundKaraoke.red, 0.85)
+        XCTAssertGreaterThan(brightness.backgroundKaraoke.red, brightness.mainInactive.red)
     }
 
     @MainActor
@@ -761,9 +764,9 @@ final class SkinSystemTests: XCTestCase {
         manager.setSceneConfigurationOverride("{\"fontSize\":44}", for: role, owner: old)
         manager.setSceneConfigurationOverride("{\"fontSize\":70}", for: role, owner: current)
         manager.clearSceneConfigurationOverride(for: role, owner: old)
-        XCTAssertEqual(manager.configurationForConsumers(role: role).fontSize, 70)
+        XCTAssertEqual(manager.configurationForConsumers(role: role).typography.fontSize, 70)
         manager.clearSceneConfigurationOverride(for: role, owner: current)
-        XCTAssertEqual(manager.configurationForConsumers(role: role).fontSize, baseline.fontSize)
+        XCTAssertEqual(manager.configurationForConsumers(role: role).typography.fontSize, baseline.typography.fontSize)
     }
 
     func testCoverVideoControlsDefaultToHostAndCanBeHidden() throws {

@@ -18,11 +18,11 @@ struct SkinAnimatedButtonPart: View {
         let previous = previous ?? (configuration.text("direction") == "previous")
         Group {
             if skip {
-                AnimatedSkipButton(direction: previous ? .previous : .next, enabled: p.isControlEnabled && p.hasTrack,
+                AnimatedMediaControlButton(kind: .skip(previous ? .previous : .next), enabled: p.isControlEnabled && p.hasTrack,
                     metrics: configuration.mediaControlMetrics(navigation: true), color: color, disabledColor: disabled,
                     blendMode: blend, action: previous ? actions.previous : actions.next)
             } else {
-                AnimatedPlayPauseButton(isPlaying: p.isPlaying, enabled: p.isControlEnabled, metrics: configuration.mediaControlMetrics(navigation: false),
+                AnimatedMediaControlButton(kind: .playPause(isPlaying: p.isPlaying), enabled: p.isControlEnabled, metrics: configuration.mediaControlMetrics(navigation: false),
                                         color: color, disabledColor: disabled, blendMode: blend, action: actions.playPause)
             }
         }

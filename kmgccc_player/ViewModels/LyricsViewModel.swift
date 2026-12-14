@@ -139,6 +139,7 @@ final class LyricsViewModel {
             lyricsTTML: snapshotTTML,
             currentTime: currentTime,
             isPlaying: isPlaying,
+            mediaDuration: track?.duration,
             forceLyricsReload: forceLyricsReload
         )
         Log.debug(
@@ -225,7 +226,7 @@ final class LyricsViewModel {
         let identity = presentation.lyricsIdentity ?? "external.empty"
         let lyricsText = LyricsFormatSupport.normalizedTTMLText(presentation.lyricsText) ?? ""
         let lyricsSignature = "\(identity):\(lyricsText.count):\(lyricsText.hashValue)"
-        let trackID = presentation.localTrack?.id
+        let trackID = presentation.displayTrackID
         _ = updateLyricsContentIdentity(
             .external(trackID: trackID, identity: identity, signature: lyricsSignature),
             force: forceLyricsReload
@@ -253,6 +254,7 @@ final class LyricsViewModel {
             lyricsTTML: lyricsText,
             currentTime: lyricsCurrentTime,
             isPlaying: lyricsIsPlaying,
+            mediaDuration: presentation.duration,
             forceLyricsReload: forceLyricsReload
         )
         Log.debug(
@@ -490,10 +492,7 @@ final class LyricsViewModel {
 
     /// Update lyric-renderer configuration based on AppSettings.
     func refreshConfigFromSettings() {
-        let surfaceRole = LyricsSurfaceRole.main
         let resolvedScheme = ThemeStore.shared.colorScheme
-        let resolvedTheme = resolvedScheme == .dark ? "dark" : "light"
-        let isDarkMode = resolvedScheme == .dark
 
         let palette = ThemeStore.shared.palette
         let paletteMatchesScheme = palette?.scheme == resolvedScheme
@@ -501,11 +500,6 @@ final class LyricsViewModel {
             && palette.map(paletteIsReadyForCurrentDocument) == true
 
         let playbackSource = playbackSourceProvider?() ?? .local
-        let overlay = LyricsRuntimeOverlayResolver.overlay(
-            context: .mainPanel,
-            playbackSource: playbackSource
-        )
-
         // External playback carries its own effective offset on the presentation
         // (override ?? matched-track offset); local playback reads the track's
         // stored offset. Reading the local track's offset for external playback
@@ -513,67 +507,8 @@ final class LyricsViewModel {
         let rawTrackOffsetMs = playbackSource.isExternal
             ? externalLyricsTimeOffsetMs
             : (currentTrack?.lyricsTimeOffsetMs ?? 0)
-        let trackOffsetMs = max(-15000, min(15000, rawTrackOffsetMs))
-        let effectiveGlobalAdvanceMs = max(
-            -5000,
-            min(5000, settings.lyricsGlobalAdvanceMs + overlay.globalAdvanceDeltaMs)
-        )
-        let combinedOffsetMs = max(-20000, min(20000, trackOffsetMs - effectiveGlobalAdvanceMs))
-        let mainFontFamily = LyricsFontResolver.cssMainFontFamily(
-            english: settings.lyricsFontNameEn,
-            chinese: settings.lyricsFontNameZh
-        )
-        let translationFontFamily = LyricsFontResolver.cssFontFamily([
-            settings.lyricsTranslationFontName
-        ])
-        let modeWeight = isDarkMode ? settings.lyricsFontWeightDark : settings.lyricsFontWeightLight
-        let clampedWeight = max(100, min(900, modeWeight))
-        let translationWeight =
-            isDarkMode
-            ? settings.lyricsTranslationFontWeightDark : settings.lyricsTranslationFontWeightLight
-        let clampedTranslationWeight = max(100, min(900, translationWeight))
-        let leadInMs = max(0, settings.lyricsLeadInMs)
-        let nearSwitchGapMs = max(0, min(500, settings.lyricsNearSwitchGapMs))
-        let springSettings = settings.lyricSpringUserSettings
-
-        let config: [String: Any] = [
-            "fontSize": settings.lyricsFontSize,
-            "fontWeight": clampedWeight,
-            "fontFamilyMain": mainFontFamily,
-            // Expose script-specific families to MelismaKit. A single family
-            // list cannot preserve independent CJK/Latin settings.
-            "fontFamilyLatin": settings.lyricsFontNameEn,
-            "fontFamilyCJK": settings.lyricsFontNameZh,
-            "fontFamilyTranslation": translationFontFamily,
-            "translationFontSize": settings.lyricsTranslationFontSize,
-            "translationFontWeight": clampedTranslationWeight,
-            "leadInMs": leadInMs,
-            "nearSwitchGapMs": nearSwitchGapMs,
-            "timeOffsetMs": combinedOffsetMs,
-            "seekTimeOffsetMs": trackOffsetMs,
-            "theme": resolvedTheme,
-            "renderScale": settings.amllLyricsRenderQualityScale,
-            "enableBlur": surfaceRole.enableBlur,
-            "enableSpring": surfaceRole.enableSpring,
-            "springDuration": springSettings.duration,
-            "springBounce": springSettings.bounce,
-            "dynamicSpringDuration": springSettings.dynamicDuration,
-            "fpsCap": surfaceRole.fpsCap,
-            "overscanPx": surfaceRole.overscanPx,
-            "wordFadeWidth": surfaceRole.wordFadeWidth,
-            "wordHighlightMode": settings.amllDiscreteWordHighlightEnabled ? "discrete" : "smooth",
-            "lineHeight": 1.5,
-            "activeScale": surfaceRole.activeScale,
-            "textColor": (paletteIsReady ? palette?.text : nil)
-                ?? (isDarkMode ? "rgba(255,255,255,0.98)" : "rgba(0,0,0,0.9)"),
-        ]
-
-        if let data = try? JSONSerialization.data(withJSONObject: config),
-            let json = String(data: data, encoding: .utf8)
-        {
-            LyricsSurfaceManager.shared.updateSurfaceConfigSnapshot(json, for: surfaceRole)
-        }
-
+        // The window has a typed base configuration. A second JSON snapshot
+        // would replay stale settings whenever a palette change arrives.
         let nativeConfiguration = NativeLyricsConfigurationMapper.makeWindowConfiguration(
             settings: settings,
             palette: paletteIsReady ? palette : nil,
@@ -585,11 +520,11 @@ final class LyricsViewModel {
         var resolvedNativeConfiguration = nativeConfiguration
         if !paletteIsReady,
            paletteMatchesScheme,
-           let existing = NativeLyricsSurfaceManager.shared.configuration(for: .main) {
+           let existing = NativeLyricsSurfaceManager.shared.basePalette(for: .main) {
             // Preserve the last confirmed palette while artwork extraction is
             // pending. A scheme change intentionally uses fresh mapper
             // defaults until ThemeStore publishes the new scheme palette.
-            resolvedNativeConfiguration.palette = existing.palette
+            resolvedNativeConfiguration.appearance.palette = existing
         }
         NativeLyricsSurfaceManager.shared.applyConfiguration(resolvedNativeConfiguration, for: .main)
     }

@@ -115,10 +115,8 @@ final class LyricsSurfaceManager {
         case .main:
             activeRoles.insert(.main)
             activeRoles.remove(.fullscreen)
-            activeRoles.remove(.fullscreenCoverBlurHighlight)
             NativeLyricsSurfaceManager.shared.activate(role: .main)
             NativeLyricsSurfaceManager.shared.deactivate(role: .fullscreen)
-            NativeLyricsSurfaceManager.shared.deactivate(role: .fullscreenCoverBlurHighlight)
         case .fullscreen:
             activeRoles.insert(.fullscreen)
             activeRoles.remove(.main)
@@ -138,10 +136,8 @@ final class LyricsSurfaceManager {
             switchState = .idle
             activeRoles.insert(.main)
             activeRoles.remove(.fullscreen)
-            activeRoles.remove(.fullscreenCoverBlurHighlight)
             NativeLyricsSurfaceManager.shared.activate(role: .main)
             NativeLyricsSurfaceManager.shared.deactivate(role: .fullscreen)
-            NativeLyricsSurfaceManager.shared.deactivate(role: .fullscreenCoverBlurHighlight)
         } else {
             activeRoles.remove(.main)
             NativeLyricsSurfaceManager.shared.deactivate(role: .main)
@@ -190,7 +186,6 @@ final class LyricsSurfaceManager {
 
     func teardownFullscreenStores() {
         deactivate(role: .fullscreen)
-        deactivate(role: .fullscreenCoverBlurHighlight)
     }
 
     // MARK: - Playback and configuration
@@ -200,6 +195,7 @@ final class LyricsSurfaceManager {
         ttml: String?,
         currentTime: Double,
         isPlaying: Bool,
+        mediaDuration: Double? = nil,
         forceLyricsReload: Bool = false
     ) {
         updatePlaybackSnapshot(
@@ -207,6 +203,7 @@ final class LyricsSurfaceManager {
             lyricsTTML: ttml ?? "",
             currentTime: currentTime,
             isPlaying: isPlaying,
+            mediaDuration: mediaDuration,
             forceLyricsReload: forceLyricsReload
         )
     }
@@ -237,6 +234,7 @@ final class LyricsSurfaceManager {
         lyricsTTML: String,
         currentTime: Double,
         isPlaying: Bool,
+        mediaDuration: Double? = nil,
         forceLyricsReload: Bool = false
     ) {
         let normalizedTime = currentTime.isFinite ? max(0, currentTime) : currentPlaybackSnapshot.currentTime
@@ -254,6 +252,7 @@ final class LyricsSurfaceManager {
             lyricsTTML: lyricsTTML,
             currentTime: normalizedTime,
             isPlaying: isPlaying,
+            mediaDuration: mediaDuration,
             forceLyricsReload: forceLyricsReload
         )
         currentPlaybackSnapshot.currentTime = NativeLyricsSurfaceManager.shared.currentPlaybackTime

@@ -1101,9 +1101,11 @@ public final class AppSettings {
             return defaults.bool(forKey: AMLLKeys.showTranslation)
         }
         set {
+            guard newValue != self.lyricsShowTranslation else { return }
             withMutation(keyPath: \.lyricsShowTranslation) {
                 UserDefaults.standard.set(newValue, forKey: AMLLKeys.showTranslation)
             }
+            NativeLyricsSurfaceManager.shared.reapplyLineVisibility()
         }
     }
 
@@ -1116,9 +1118,11 @@ public final class AppSettings {
             return defaults.bool(forKey: AMLLKeys.showRomanization)
         }
         set {
+            guard newValue != self.lyricsShowRomanization else { return }
             withMutation(keyPath: \.lyricsShowRomanization) {
                 UserDefaults.standard.set(newValue, forKey: AMLLKeys.showRomanization)
             }
+            NativeLyricsSurfaceManager.shared.reapplyLineVisibility()
         }
     }
 

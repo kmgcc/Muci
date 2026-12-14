@@ -1,0 +1,155 @@
+name: Muci × MelismaKit 1.0.0
+
+on:
+  push:
+    branches: [integration/melismakit-1.0.0]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: melisma-integration-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 100
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          lfs: true
+          # The only gitlink is the retired AMLL WebView source, not an app input.
+          submodules: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          architecture: arm64
+      - name: Check toolchain and inputs
+        id: inputs
+        run: |
+          test "$(uname -m)" = arm64
+          sw_vers
+          xcodebuild -version
+          swift --version
+          python3.12 --version
+          cmake --version
+          command -v rg || brew install ripgrep
+          plutil -lint kmgccc_player.xcodeproj/project.pbxproj
+          git lfs fsck
+          git submodule status
+          if launchctl print "gui/$(id -u)" >/dev/null 2>&1; then
+            echo "gui=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::No GUI session; interactive skin host checks will be skipped."
+          fi
+      - name: Resolve pinned packages and check MelismaKit revision
+        id: resolve
+        run: bash scripts/ci-melisma.sh resolve
+      - name: Differential timing tests against the pinned renderer
+        if: ${{ !cancelled() && steps.resolve.outcome == 'success' }}
+        run: bash scripts/test-melisma-cues.sh "$RUNNER_TEMP/SourcePackages/checkouts/melismakit"
+      - name: Upstream model, formats, rendering and controls tests
+        if: ${{ !cancelled() && steps.resolve.outcome == 'success' }}
+        run: swift test --package-path "$RUNNER_TEMP/SourcePackages/checkouts/melismakit" --scratch-path "$RUNNER_TEMP/MelismaTests"
+      - name: Swift standalone regressions including LRC
+        if: ${{ !cancelled() && steps.inputs.outcome == 'success' }}
+        run: ./scripts/verify.sh --standalone
+      # Outside verify.sh: the historical standalone compiler invocation omits
+      # app types including MotionAudioAligner, ManualMusicSearch and AppSettings.
+      - name: Music enrichment standalone diagnostic (legacy, advisory)
+        id: enrichment
+        continue-on-error: true
+        if: ${{ !cancelled() && steps.inputs.outcome == 'success' }}
+        run: ./Tests/run_music_enrichment_core_tests.sh
+      - name: Flag pre-existing standalone harness failure in summary
+        if: ${{ !cancelled() && steps.enrichment.outcome == 'failure' }}
+        run: |
+          echo "::warning::Standalone enrichment diagnostic failed. Inspect its compiler log; this is not a passing test."
+          echo "Standalone MusicEnrichment: **failed** (legacy diagnostic). See the full standalone compiler log." >> "$GITHUB_STEP_SUMMARY"
+      - name: Install migration regression
+        if: ${{ !cancelled() && steps.inputs.outcome == 'success' }}
+        run: |
+          xcrun clang Tests/MuciInstallMigration/BundleRenameTests.c -o "$RUNNER_TEMP/rename-tests"
+          "$RUNNER_TEMP/rename-tests" "$(mktemp -d)"
+      - name: Motion policy
+        if: ${{ !cancelled() && steps.inputs.outcome == 'success' }}
+        run: swift test --package-path Dependencies/MotionKit --scratch-path "$RUNNER_TEMP/MotionTests"
+      - name: Player automation
+        if: ${{ !cancelled() && steps.inputs.outcome == 'success' }}
+        run: swift test --package-path Dependencies/PlayerAutomation --scratch-path "$RUNNER_TEMP/AutomationTests"
+      - name: Skin examples, motion and UI checks
+        if: ${{ !cancelled() && steps.inputs.outcome == 'success' }}
+        run: |
+          python3 scripts/check-skin-package.py --all-examples kmgccc_player/Resources/BundledSkins/*/
+          ./scripts/check-motion-consistency.sh --all --strict
+          ./scripts/check-ui-consistency.sh --base "$(git merge-base origin/main HEAD)" --strict-copy
+      - name: Prepare Metal and all native helpers
+        id: bootstrap
+        if: ${{ !cancelled() && steps.inputs.outcome == 'success' }}
+        run: |
+          if ! xcrun -sdk macosx metal --version; then
+            xcodebuild -downloadComponent MetalToolchain
+            xcrun -sdk macosx metal --version
+          fi
+          ./scripts/bootstrap.sh || { cat .build/logs/*.log; exit 1; }
+          ./scripts/bootstrap.sh --check
+      - name: Unsigned Muci Debug build and bundle check
+        id: debug
+        if: ${{ !cancelled() && steps.resolve.outcome == 'success' && steps.bootstrap.outcome == 'success' }}
+        run: bash scripts/ci-melisma.sh Debug
+      - name: Compile the hosted test target
+        id: compiled
+        if: ${{ !cancelled() && steps.resolve.outcome == 'success' && steps.bootstrap.outcome == 'success' }}
+        run: bash scripts/ci-melisma.sh build-for-testing
+      - name: Lyrics, configuration, timing, background, controls and v2 skins
+        if: ${{ !cancelled() && steps.compiled.outcome == 'success' }}
+        timeout-minutes: 10
+        run: bash scripts/ci-melisma.sh focused
+      - name: All hosted tests (serial)
+        if: ${{ !cancelled() && steps.compiled.outcome == 'success' }}
+        timeout-minutes: 30
+        run: bash scripts/ci-melisma.sh all
+      - name: Unsigned Muci Release build and bundle check
+        if: ${{ !cancelled() && steps.resolve.outcome == 'success' && steps.bootstrap.outcome == 'success' }}
+        run: bash scripts/ci-melisma.sh Release
+      - name: Launch Debug Muci and exercise real skin hosts
+        if: ${{ !cancelled() && steps.debug.outcome == 'success' && steps.inputs.outputs.gui == 'true' }}
+        timeout-minutes: 5
+        run: |
+          app="$RUNNER_TEMP/DerivedData/Build/Products/Debug/Muci.app"
+          report="$RUNNER_TEMP/skin-acceptance.json"
+          build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")"
+          # This ephemeral machine starts without a music library. Use Muci's
+          # existing Debug prompt sandbox to keep onboarding off the test surface.
+          open -n --env KMGCCC_DEBUG_PROMPTS_SANDBOX=melismaCI \
+            --env "KMGCCC_DEBUG_INSTALL_HISTORY=upgrade:$build" "$app" \
+            --args --skin-runtime-acceptance --skin-acceptance-initialize-library \
+            "--skin-acceptance-output=$report"
+          for i in {1..220}; do
+            [[ -s "$report" ]] && break
+            if ((i > 10)) && ! pgrep -x kmgccc_player >/dev/null; then
+              echo "Muci exited before reporting skin acceptance"; exit 1
+            fi
+            sleep 1
+          done
+          python3 - "$report" <<'PY'
+          import json, sys
+          with open(sys.argv[1]) as report:
+              result = json.load(report)
+          steps = [sample["step"] for sample in result["samples"]]
+          print("Host samples:", ", ".join(steps))
+          if result["failures"] or not result["completed"]:
+              sys.exit(result["failures"])
+          if not result["playbackPreserved"] or not result["libraryPreserved"]:
+              sys.exit("Skin switching changed the playback or library session")
+          if not {"baseline.library", "package.reloaded.window", "system.exited", "final.library"} <= set(steps):
+              sys.exit("Incomplete skin host run")
+          PY

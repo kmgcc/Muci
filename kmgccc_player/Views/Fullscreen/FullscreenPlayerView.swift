@@ -3315,6 +3315,7 @@ struct FullscreenPlayerView: View {
             lyricsTTML: playbackPayload.ttml ?? "",
             currentTime: playbackPayload.currentTime,
             isPlaying: playbackPayload.isPlaying,
+            mediaDuration: playbackPayload.mediaDuration,
             forceLyricsReload: forceLyricsReload
         )
         setupSeekCallback()
@@ -3328,6 +3329,7 @@ struct FullscreenPlayerView: View {
         let ttml: String?
         let currentTime: Double
         let isPlaying: Bool
+        let mediaDuration: Double?
 
         var hasDisplayableLyrics: Bool {
             ttml?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
@@ -3371,7 +3373,9 @@ struct FullscreenPlayerView: View {
                     playerVM.lyricsCurrentTime,
                     trackID: track?.id
                 ),
-                isPlaying: playerVM.isLyricsClockPlaying
+                isPlaying: playerVM.isLyricsClockPlaying,
+                mediaDuration: presentation.displayTrackID == track?.id && presentation.duration > 0
+                    ? presentation.duration : track?.duration
             )
         case .appleMusic, .systemNowPlaying:
             let lyricsText = lyricsCoordinator.normalizedLyricsText(
@@ -3385,7 +3389,8 @@ struct FullscreenPlayerView: View {
                     playbackCoordinator.liveLyricsTime,
                     trackID: presentation.displayTrackID
                 ),
-                isPlaying: presentation.effectiveLyricsIsPlaying
+                isPlaying: presentation.effectiveLyricsIsPlaying,
+                mediaDuration: presentation.duration
             )
         }
     }
@@ -3395,7 +3400,8 @@ struct FullscreenPlayerView: View {
             trackID: payload.trackID,
             lyricsTTML: payload.ttml ?? "",
             currentTime: payload.currentTime,
-            isPlaying: payload.isPlaying
+            isPlaying: payload.isPlaying,
+            mediaDuration: payload.mediaDuration
         )
     }
 
@@ -3742,7 +3748,7 @@ struct FullscreenPlayerView: View {
             ),
             "renderScale": settings.amllLyricsRenderQualityScale,
             "enableBlur": surfaceRole.enableBlur,
-            "enableSpring": surfaceRole.enableSpring,
+            "enableSpring": surfaceRole.enableSpring && springSettings.enabled,
             "springDuration": springSettings.duration,
             "springBounce": springSettings.bounce,
             "dynamicSpringDuration": springSettings.dynamicDuration,
@@ -3768,17 +3774,12 @@ struct FullscreenPlayerView: View {
             "alignAnchor": "top",
             "alignPosition": 0.18,
             "alignOffset": 0,
-            "lineHeight": 1.8,
-            "activeScale": 1.2,
             "leadInMs": max(0, settings.lyricsLeadInMs),
             "nearSwitchGapMs": max(0, min(500, settings.lyricsNearSwitchGapMs)),
             "timeOffsetMs": combinedOffsetMs,
             "seekTimeOffsetMs": trackOffsetMs,
         ]
 
-        config["fullscreenLyricDodgeMode"] = true
-        config["fullscreenAppleStyleMode"] = false
-        config["fullscreenCoverBlurMode"] = false
         config["coverBlurFullscreenGenericMode"] = usesCoverBlurLyricsRenderingPath && activeCoverBlurTheme != nil
         config["coverBlurFullscreenGenericProfile"] = activeCoverBlurTheme?.profile.rawValue ?? NSNull()
         config["coverBlurFullscreenThemeColor"] = coverBlurThemeColor ?? NSNull()

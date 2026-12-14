@@ -16,8 +16,8 @@ struct PlaybackTransportControls: View {
 
     var body: some View {
         HStack(spacing: spacing) {
-            AnimatedSkipButton(
-                direction: .previous,
+            AnimatedMediaControlButton(
+                kind: .skip(.previous),
                 enabled: isEnabled && hasTrack,
                 metrics: metrics,
                 color: color,
@@ -25,8 +25,8 @@ struct PlaybackTransportControls: View {
                 blendMode: blendMode,
                 action: previous
             )
-            AnimatedPlayPauseButton(
-                isPlaying: isPlaying,
+            AnimatedMediaControlButton(
+                kind: .playPause(isPlaying: isPlaying),
                 enabled: isEnabled,
                 metrics: metrics,
                 color: color,
@@ -34,8 +34,8 @@ struct PlaybackTransportControls: View {
                 blendMode: blendMode,
                 action: playPause
             )
-            AnimatedSkipButton(
-                direction: .next,
+            AnimatedMediaControlButton(
+                kind: .skip(.next),
                 enabled: isEnabled && hasTrack,
                 metrics: metrics,
                 color: color,
