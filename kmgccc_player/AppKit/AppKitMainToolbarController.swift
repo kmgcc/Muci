@@ -240,9 +240,7 @@ final class AppKitMainToolbarController: NSObject,
         case Identifier.sort:
             return isLibraryMode && hasLibrary && !isHomeSelection && selection != .folders
         case Identifier.search:
-            // Song search returns with the search store (4f); the folder
-            // page filters its sources.
-            return isHistoryMode || (isLibraryMode && selection == .folders)
+            return (isLibraryMode || isHistoryMode) && hasLibrary
         case Identifier.multiselect:
             if isHistoryMode { return currentHistoryVM?.hasVisibleItems == true }
             return isLibraryMode && canSelectInCurrentTrackPage
@@ -459,9 +457,14 @@ final class AppKitMainToolbarController: NSObject,
             validateCurrentToolbarVisibleItems()
             return
         }
-        if let browse = currentBrowse, browse.selection == .folders {
-            browse.folderSearchText = text
+        if let browse = currentBrowse {
+            if browse.selection == .folders {
+                browse.folderSearchText = text
+            } else {
+                browse.searchText = text
+            }
         }
+        syncMultiselectItemPresentation()
         validateCurrentToolbarVisibleItems()
     }
 
@@ -942,7 +945,7 @@ final class AppKitMainToolbarController: NSObject,
             return
         }
         searchBridge.sync(
-            text: currentBrowse?.selection == .folders ? currentBrowse?.folderSearchText ?? "" : "",
+            text: (currentBrowse?.selection == .folders ? currentBrowse?.folderSearchText : currentBrowse?.searchText) ?? "",
             placeholder: searchPlaceholder,
             historyRange: nil
         )
@@ -1016,7 +1019,9 @@ final class AppKitMainToolbarController: NSObject,
         withObservationTracking {
             if let historyVM {
                 _ = historyVM.searchText
-            } else if let browse, browse.selection == .folders {
+            } else if let browse {
+                _ = browse.selection
+                _ = browse.searchText
                 _ = browse.folderSearchText
                 _ = browse.folderSearchScope
             }

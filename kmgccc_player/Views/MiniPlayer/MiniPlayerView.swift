@@ -21,7 +21,7 @@ struct MiniPlayerView: View {
     @Environment(PlaybackCoordinator.self) private var playbackCoordinator
     @Environment(\.libraryTrackActions) private var trackActions
     @Environment(LibraryCacheServices.self) private var cacheServices
-    @Environment(ImportEnrichmentService.self) private var importEnrichmentService: ImportEnrichmentService?
+    @EnvironmentObject private var appSession: AppSessionHost
     @Environment(UIStateViewModel.self) private var uiState
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -392,9 +392,7 @@ struct MiniPlayerView: View {
                 return
             }
             guard let track = trackWithMissingInfo else { return }
-            let isPending = importEnrichmentService?.hasOutstandingWork(
-                for: track.id, includingLyrics: true, includingMetadata: true
-            ) == true
+            let isPending = appSession.storeSession?.work?.enrichment.isWorking(on: track.id) == true
             if !isPending { break }
         } while !Task.isCancelled
 

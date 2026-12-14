@@ -65,10 +65,21 @@ struct StoreCollectionListView: View {
 
     private var itemCount: Int {
         switch kind {
-        case .playlists: collections.playlists.value?.count ?? 0
-        case .albums: collections.albums.value?.count ?? 0
-        case .artists: collections.artists.value?.count ?? 0
+        case .playlists: playlists.count
+        case .albums: albums.count
+        case .artists: artists.count
         }
+    }
+
+    // The toolbar's field filters the list by name (v1).
+    private var searchText: String { browse.searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+    private var playlists: [PlaylistRow] { matching(collections.playlists.value) { [$0.name, $0.description] } }
+    private var albums: [AlbumRow] { matching(collections.albums.value) { [$0.title, $0.artist] } }
+    private var artists: [ArtistRow] { matching(collections.artists.value) { [$0.name] } }
+
+    private func matching<Row>(_ rows: [Row]?, _ texts: (Row) -> [String]) -> [Row] {
+        let rows = rows ?? [], search = searchText
+        return search.isEmpty ? rows : rows.filter { texts($0).contains { $0.lowercased().contains(search) } }
     }
 
     var body: some View {
@@ -92,6 +103,7 @@ struct StoreCollectionListView: View {
                 page?.itemCount = count
                 if count == 0 { page?.multiselect.clear() }
             }
+            .onChange(of: searchText.isEmpty) { page?.multiselect.clear() }
             .onDisappear {
                 collections.hide(list, for: .page)
                 if let page {
@@ -138,19 +150,19 @@ struct StoreCollectionListView: View {
             if let failure = collections.playlists.failure {
                 LibraryLoadFailedView(message: failure) { collections.playlists.refresh() }
             } else {
-                scrollList(collections.playlists.value ?? [], key: \.id, row: playlistRow)
+                scrollList(playlists, key: \.id, row: playlistRow)
             }
         case .albums:
             if let failure = collections.albums.failure {
                 LibraryLoadFailedView(message: failure) { collections.albums.refresh() }
             } else {
-                scrollList(collections.albums.value ?? [], key: \.id, row: albumRow)
+                scrollList(albums, key: \.id, row: albumRow)
             }
         case .artists:
             if let failure = collections.artists.failure {
                 LibraryLoadFailedView(message: failure) { collections.artists.refresh() }
             } else {
-                scrollList(collections.artists.value ?? [], key: \.id, row: artistRow)
+                scrollList(artists, key: \.id, row: artistRow)
             }
         }
     }
@@ -175,7 +187,7 @@ struct StoreCollectionListView: View {
                     isMultiselectMode: multiselect?.isActive == true,
                     selectedIDs: multiselect?.selectedIDs ?? [],
                     canReorder: true,
-                    isSearchFiltering: false,
+                    isSearchFiltering: browse.isSearching,
                     coordinateSpaceName: "storeCollectionReorderSpace",
                     rowCornerRadius: 12,
                     bottomSpacerHeight: Self.bottomSpacerHeight,
@@ -230,9 +242,9 @@ struct StoreCollectionListView: View {
 
     private var orderedIDs: [UUID] {
         let keys: [String] = switch kind {
-        case .playlists: (collections.playlists.value ?? []).map(\.id)
-        case .albums: (collections.albums.value ?? []).map(\.id)
-        case .artists: (collections.artists.value ?? []).map(\.id)
+        case .playlists: playlists.map(\.id)
+        case .albums: albums.map(\.id)
+        case .artists: artists.map(\.id)
         }
         return keys.compactMap(UUID.init(uuidString:))
     }
@@ -296,7 +308,7 @@ struct StoreCollectionListView: View {
 }
 
 /// A playlist row; the cover comes from the thumbnail store. A playlist
-/// without one keeps the placeholder until its cover is generated (4e).
+/// without one keeps the placeholder until its cover is drawn.
 private struct StorePlaylistListRow: View {
     let playlist: PlaylistRow
     let titleColor: Color
@@ -308,6 +320,7 @@ private struct StorePlaylistListRow: View {
     let onDelete: () -> Void
 
     @Environment(LibraryThumbnails.self) private var thumbnails: LibraryThumbnails?
+    @Environment(\.storeLibrarySession) private var session
 
     var body: some View {
         PlaylistListRow(
@@ -328,6 +341,9 @@ private struct StorePlaylistListRow: View {
             onPlay: onPlay,
             onDelete: onDelete
         )
+        .onChange(of: playlist.artworkHash == nil && playlist.trackCount > 0, initial: true) { _, lacksCover in
+            if lacksCover { session?.work?.artwork.covers.request([playlist.id], priority: .userRequested) }
+        }
     }
 }
 

@@ -139,7 +139,6 @@ private struct AlbumOrderingFailureDialogView: View {
                     openAlbum(failure.albumKey)
                 }
                 .buttonStyle(AppDialogGlassButtonStyle())
-                .disabled(albumExists(failure.albumKey) == false)
 
                 Button(retryingAlbumKeys.contains(failure.albumKey) ? "重试中" : "重试") {
                     Task { await retry(failure.albumKey) }
@@ -153,15 +152,8 @@ private struct AlbumOrderingFailureDialogView: View {
         .appPopupContentBackground(cornerRadius: 10)
     }
 
-    private func albumExists(_ albumKey: String) -> Bool {
-        appSession.libraryVM?.runtimeAlbums.contains { $0.key == albumKey } == true
-    }
-
-    private func openAlbum(_ albumKey: String) {
-        guard let libraryVM = appSession.libraryVM,
-              let album = libraryVM.runtimeAlbums.first(where: { $0.key == albumKey })
-        else { return }
-        libraryVM.selectAlbum(album)
+    private func openAlbum(_ albumID: String) {
+        appSession.storeSession?.browse?.select(.album(albumID))
         onClose()
     }
 
@@ -178,10 +170,7 @@ private struct AlbumOrderingFailureDialogView: View {
         guard !retryingAlbumKeys.contains(albumKey) else { return }
         retryingAlbumKeys.insert(albumKey)
         defer { retryingAlbumKeys.remove(albumKey) }
-        guard let libraryVM = appSession.libraryVM else { return }
-        let outcome = await libraryVM.organizeAlbumTrackOrder(albumKey: albumKey)
-        if outcome.updatedAlbumCount > 0 {
-            await libraryVM.syncVisibleStateFromRepositoryAfterImport()
-        }
+        guard let session = appSession.storeSession else { return }
+        uiState.applyAlbumOrderingOutcome(await StoreAlbumOrdering(session: session).organize(albumKey))
     }
 }

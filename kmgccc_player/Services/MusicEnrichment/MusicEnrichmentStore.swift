@@ -1,9 +1,8 @@
 import CryptoKit
 import Foundation
 
-/// Original enrichment data belongs to the library, outside Cache. Clearing
-/// render caches never discards catalog snapshots, lyrics or downloaded video.
-actor MusicEnrichmentStore {
+/// Catalog records and motion artwork as files.
+actor MusicEnrichmentStore: MusicEnrichmentStoring {
     nonisolated let rootURL: URL
     private var isClosed = false
     private let encoder: JSONEncoder
@@ -41,7 +40,7 @@ actor MusicEnrichmentStore {
     func updateRecord(
         key: String,
         fallbackQuery: MusicEnrichmentQuery,
-        alignQuery: Bool = false,
+        alignQuery: Bool,
         mutation: @Sendable (inout MusicEnrichmentRecord) throws -> Void
     ) throws -> MusicEnrichmentRecord {
         guard !isClosed else { throw CancellationError() }
@@ -107,9 +106,9 @@ actor MusicEnrichmentStore {
         descriptor: MotionArtworkDescriptor,
         startTime: Double,
         duration: Double,
-        queryKey: String? = nil,
-        fileExtension: String = "mp4",
-        albumIdentity: String? = nil
+        queryKey: String?,
+        fileExtension: String,
+        albumIdentity: String?
     ) throws -> StoredMotionArtwork? {
         guard !isClosed else { return nil }
         let suppliedExtension = fileExtension.lowercased()
@@ -150,13 +149,6 @@ actor MusicEnrichmentStore {
         var updatedAt: Date? = nil
         /// An explicit choice (including "none") that the automatic pass never replaces.
         var isUserSelected: Bool? = nil
-    }
-
-    /// What every song of an album shows unless it has its own choice.
-    nonisolated struct AlbumMotionState: Sendable, Equatable {
-        var key: String
-        var assets: [StoredMotionArtwork]
-        var isUserSelected: Bool
     }
 
     private func albumURL(_ key: String) -> URL {
@@ -244,7 +236,7 @@ actor MusicEnrichmentStore {
                 guard let url = assetURL(asset), FileManager.default.fileExists(atPath: url.path) else { continue }
                 let descriptor = MotionArtworkDescriptor(kind: asset.kind, url: asset.sourceURL, width: asset.width, height: asset.height)
                 if let migrated = try importMotion(from: url, descriptor: descriptor, startTime: asset.startTime, duration: asset.duration,
-                    fileExtension: url.pathExtension, albumIdentity: resolvedKey) { assets.append(migrated) }
+                    queryKey: nil, fileExtension: url.pathExtension, albumIdentity: resolvedKey) { assets.append(migrated) }
             }
         }
         let hasTrackMV = record.query.duration > 0 && record.assets.contains {
@@ -324,6 +316,8 @@ actor MusicEnrichmentStore {
         }
     }
 
+    func artwork(key: String) -> Data? { try? Data(contentsOf: artworkURL(key: key)) }
+
     func snapshot(_ input: MusicEnrichmentRecord) -> MusicEnrichmentSnapshot {
         let record = (try? resolveMotion(in: input)) ?? input
         func resource(_ kind: String) -> MotionArtworkResource? {
@@ -337,7 +331,7 @@ actor MusicEnrichmentStore {
         let lyrics = record.lyricsTTML
         return MusicEnrichmentSnapshot(
             record: record, squareArtwork: resource("square"), tallArtwork: resource("tall"),
-            artworkData: try? Data(contentsOf: artworkURL(key: record.query.key)),
+            artworkData: artwork(key: record.query.key),
             lyricsTTML: lyrics, lyricsIdentity: lyrics.map(Self.digest)
         )
     }

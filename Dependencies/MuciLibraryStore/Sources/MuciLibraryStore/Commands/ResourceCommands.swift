@@ -78,6 +78,24 @@ public struct MotionLink: Sendable, Equatable {
     public var provenance: RecordedSource
 }
 
+/// One variant as a command writes it.
+public struct MotionLinkWrite: Sendable, Equatable {
+    public var variant: String
+    public var hash: String?
+    public var loopStartMs: Int64?
+    public var loopDurationMs: Int64?
+    /// Where this variant came from; nil: as the command's source says.
+    public var sourceURL: String?
+
+    public init(variant: String, hash: String?, loopStartMs: Int64? = nil, loopDurationMs: Int64? = nil, sourceURL: String? = nil) {
+        self.variant = variant
+        self.hash = hash
+        self.loopStartMs = loopStartMs
+        self.loopDurationMs = loopDurationMs
+        self.sourceURL = sourceURL
+    }
+}
+
 public struct Lyrics: Sendable, Equatable {
     public var format: LyricsFormat
     public var text: String
@@ -257,6 +275,7 @@ extension LibraryStore {
         }
         guard changed else { return }
         try ownerChanged(db, owner, context: &context)
+        try context.searchTextChanged(db, tracks: [trackID])
     }
 
     /// Removes the user's lyrics choices (texts and "no lyrics").
@@ -270,6 +289,7 @@ extension LibraryStore {
             guard !old.isEmpty else { return }
             for hash in old where !hash.isEmpty { try Self.releaseResource(db, hash, now: context.now) }
             try self.ownerChanged(db, .track(trackID), context: &context)
+            try context.searchTextChanged(db, tracks: [trackID])
         }
     }
 
@@ -284,33 +304,75 @@ extension LibraryStore {
         guard owner.type == "track" || owner.type == "album" else { throw CommandError.invalid("motion artwork belongs to a track or an album") }
         return try await perform { db, context in
             try self.requireOwner(db, owner)
-            if let hash, try Bool.fetchOne(db, sql: "SELECT 1 FROM motion_artwork WHERE hash = ?", arguments: [hash]) != true {
-                throw CommandError.notFound(hash)
+            let link = MotionLinkWrite(variant: variant, hash: hash, loopStartMs: loopStartMs, loopDurationMs: loopDurationMs)
+            if try self.putMotion(db, owner, link, source: source, context: context) { try self.ownerChanged(db, owner, context: &context) }
+        }
+    }
+
+    /// The user's choice for an owner, every variant at once: a variant not
+    /// in `links` is turned off, so a track's own video never mixes with
+    /// the album's. Empty: no motion artwork here.
+    @discardableResult
+    public func chooseMotionArtwork(_ owner: ResourceOwner, _ links: [MotionLinkWrite], source: ValueSource) async throws -> LibraryChangeBatch? {
+        try source.validate()
+        guard source.userSelected else { throw CommandError.invalid("a motion artwork choice is the user's") }
+        guard owner.type == "track" || owner.type == "album" else { throw CommandError.invalid("motion artwork belongs to a track or an album") }
+        return try await perform { db, context in
+            try self.requireOwner(db, owner)
+            var changed = false
+            for variant in Self.motionVariants {
+                let link = links.first { $0.variant == variant } ?? MotionLinkWrite(variant: variant, hash: nil)
+                changed = try self.putMotion(db, owner, link, source: source, context: context) || changed
             }
-            let current = try Row.fetchOne(db, sql: "SELECT * FROM motion_link WHERE owner_type = ? AND owner_id = ? AND variant = ?",
-                                           arguments: [owner.type, owner.id, variant])
-            if let current, !source.userSelected, (current["selected_by"] as String) == "user" { return }
-            let oldHash: String? = current?["motion_hash"]
-            if hash == nil, !source.userSelected {
-                guard current != nil else { return }
-                try db.execute(sql: "DELETE FROM motion_link WHERE owner_type = ? AND owner_id = ? AND variant = ?", arguments: [owner.type, owner.id, variant])
-            } else {
-                if let current, oldHash == hash, current["loop_start_ms"] as Int64? == loopStartMs,
-                   current["loop_duration_ms"] as Int64? == loopDurationMs, Self.sameSource(current, source) { return }
-                try db.execute(sql: """
-                    INSERT OR REPLACE INTO motion_link (owner_type, owner_id, variant, motion_hash, loop_start_ms, loop_duration_ms, \(ValueSource.columns))
-                    VALUES (?, ?, ?, ?, ?, ?, \(ValueSource.placeholders))
-                    """, arguments: StatementArguments([owner.type, owner.id, variant, hash, loopStartMs, loopDurationMs] + source.arguments))
-                if let hash { try Self.cancelCandidate(db, hash) }
-            }
-            if let oldHash, oldHash != hash { try Self.releaseIfUnreferenced(db, area: .motion, hash: oldHash, now: context.now) }
+            if changed { try self.ownerChanged(db, owner, context: &context) }
+        }
+    }
+
+    /// Hands the owner back to automatic artwork: its links go.
+    @discardableResult
+    public func resetMotionArtwork(_ owner: ResourceOwner) async throws -> LibraryChangeBatch? {
+        try await perform { db, context in
+            let old = try Row.fetchAll(db, sql: "DELETE FROM motion_link WHERE owner_type = ? AND owner_id = ? RETURNING motion_hash",
+                                       arguments: [owner.type, owner.id])
+            guard !old.isEmpty else { return }
+            for hash in Set(old.compactMap { $0["motion_hash"] as String? }) { try Self.releaseIfUnreferenced(db, area: .motion, hash: hash, now: context.now) }
             try self.ownerChanged(db, owner, context: &context)
         }
     }
 
+    static let motionVariants = ["square", "tall"]
+
+    /// Returns whether the link changed.
+    private func putMotion(_ db: Database, _ owner: ResourceOwner, _ link: MotionLinkWrite, source: ValueSource, context: CommandContext) throws -> Bool {
+        let (variant, hash) = (link.variant, link.hash)
+        var source = source
+        if let url = link.sourceURL { source.sourceURL = url }
+        if let hash, try Bool.fetchOne(db, sql: "SELECT 1 FROM motion_artwork WHERE hash = ?", arguments: [hash]) != true {
+            throw CommandError.notFound(hash)
+        }
+        let current = try Row.fetchOne(db, sql: "SELECT * FROM motion_link WHERE owner_type = ? AND owner_id = ? AND variant = ?",
+                                       arguments: [owner.type, owner.id, variant])
+        if let current, !source.userSelected, (current["selected_by"] as String) == "user" { return false }
+        let oldHash: String? = current?["motion_hash"]
+        if hash == nil, !source.userSelected {
+            guard current != nil else { return false }
+            try db.execute(sql: "DELETE FROM motion_link WHERE owner_type = ? AND owner_id = ? AND variant = ?", arguments: [owner.type, owner.id, variant])
+        } else {
+            if let current, oldHash == hash, current["loop_start_ms"] as Int64? == link.loopStartMs,
+               current["loop_duration_ms"] as Int64? == link.loopDurationMs, Self.sameSource(current, source) { return false }
+            try db.execute(sql: """
+                INSERT OR REPLACE INTO motion_link (owner_type, owner_id, variant, motion_hash, loop_start_ms, loop_duration_ms, \(ValueSource.columns))
+                VALUES (?, ?, ?, ?, ?, ?, \(ValueSource.placeholders))
+                """, arguments: StatementArguments([owner.type, owner.id, variant, hash, link.loopStartMs, link.loopDurationMs] + source.arguments))
+            if let hash { try Self.cancelCandidate(db, hash) }
+        }
+        if let oldHash, oldHash != hash { try Self.releaseIfUnreferenced(db, area: .motion, hash: oldHash, now: context.now) }
+        return true
+    }
+
     // MARK: Shared rules
 
-    private func requireOwner(_ db: Database, _ owner: ResourceOwner) throws {
+    func requireOwner(_ db: Database, _ owner: ResourceOwner) throws {
         guard try Bool.fetchOne(db, sql: "SELECT 1 FROM \(owner.type) WHERE id = ?", arguments: [owner.id]) == true else {
             throw CommandError.notFound(owner.id)
         }

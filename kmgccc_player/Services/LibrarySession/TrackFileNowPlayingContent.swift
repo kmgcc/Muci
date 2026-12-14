@@ -307,3 +307,21 @@ final class TrackFileNowPlayingContent: NowPlayingContentSource {
     }
 
 }
+
+/// Reads lyric sidecar files without touching the main actor.
+nonisolated enum LyricsSidecarReader {
+    nonisolated static func loadTTML(ttmlURL: URL?, fallbackURL: URL?) -> String? {
+        if let ttmlURL,
+           let text = try? String(contentsOf: ttmlURL, encoding: .utf8),
+           let ttml = LyricsFormatSupport.normalizedTTMLText(text) {
+            return ttml
+        }
+        if let fallbackURL,
+           fallbackURL.lastPathComponent.lowercased().hasSuffix(".ttml"),
+           let text = try? String(contentsOf: fallbackURL, encoding: .utf8),
+           let ttml = LyricsFormatSupport.normalizedTTMLText(text) {
+            return ttml
+        }
+        return nil
+    }
+}

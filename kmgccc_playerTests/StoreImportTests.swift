@@ -12,15 +12,21 @@ final class StoreImportTests: XCTestCase {
     private var music: URL!
     private var session: StoreLibrarySession!
     private let uiState = UIStateViewModel()
+    private let scheduler = BackgroundWorkScheduler(conditions: SystemConditionMonitor())
 
     override func setUp() async throws {
         root = FileManager.default.temporaryDirectory.appendingPathComponent("store-import-\(UUID().uuidString)").resolvingSymlinksInPath()
         music = root.appendingPathComponent("Music", isDirectory: true)
         try FileManager.default.createDirectory(at: music, withIntermediateDirectories: true)
+        scheduler.start()
     }
 
     override func tearDown() async throws {
-        await session?.close()
+        if let session, let store = session.store, let info = try? store.libraryInfo() {
+            await session.close()
+            // The index of this library lives outside it.
+            try? FileManager.default.removeItem(at: LibraryDerivedData.root(libraryID: info.id, instanceID: info.instanceID).deletingLastPathComponent())
+        }
         session = nil
         try? FileManager.default.removeItem(at: root)
     }
@@ -33,7 +39,7 @@ final class StoreImportTests: XCTestCase {
         session = StoreLibrarySession(context: LibraryContext(
             id: id, mode: .referenced, rootURL: library, rootBookmarkData: Data(), generation: 1, format: .v2))
         try await session.load()
-        session.attach(uiState: uiState)
+        session.attach(uiState: uiState, scheduler: scheduler, habits: ListeningHabitForecast(), loudnessEnabled: false, looksUpOnline: false)
         return try XCTUnwrap(session.store)
     }
 
@@ -139,7 +145,7 @@ final class StoreImportTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
         let source = try XCTUnwrap(store.sources().value.first)
         try audio("b.wav", tone: 0.3)
-        await session.importer?.rescan(source: source.id)
+        await session.sync?.scan(source.id)
         XCTAssertEqual(try strings("SELECT title FROM track"), ["b"])
         // Choosing it again is a wish to have it.
         _ = try await importFiles([file])
@@ -152,10 +158,14 @@ final class StoreImportTests: XCTestCase {
         _ = try await importFiles([music])
         let whole = try XCTUnwrap(strings("SELECT id FROM track").first)
         _ = try await store.setLike([whole], .liked)
-        _ = try sheet("disc.cue", for: "disc.wav")
+        let cue = try sheet("disc.cue", for: "disc.wav")
         let source = try XCTUnwrap(store.sources().value.first)
-        await session.importer?.rescan(source: source.id)
+        // A scan reads what changed; a file that stays whole is split when
+        // it is chosen again.
+        await session.sync?.scan(source.id)
         XCTAssertEqual(try strings("SELECT title FROM track"), ["disc"])
+        XCTAssertTrue(uiState.pendingAudioExpansions.isEmpty)
+        _ = try await importFiles([cue])
         let proposal = try XCTUnwrap(uiState.pendingAudioExpansions.first)
         XCTAssertEqual(proposal.trackCount, 2)
         XCTAssertEqual(proposal.oldTrackIDs.map(\.uuidString), [whole])
@@ -172,7 +182,7 @@ final class StoreImportTests: XCTestCase {
         // One track removed stays out of scans, and comes back by hand.
         let two = try XCTUnwrap(strings("SELECT id FROM track WHERE title = 'Two'").first.flatMap(UUID.init(uuidString:)))
         await StoreLibraryWrites(session: session, uiState: uiState).deleteTracks([two])
-        await session.importer?.rescan(source: source.id)
+        await session.sync?.scan(source.id)
         XCTAssertEqual(try strings("SELECT title FROM track"), ["One"])
         _ = try await importFiles([music.appendingPathComponent("disc.cue")])
         XCTAssertEqual(try strings("SELECT title FROM track ORDER BY segment_index"), ["One", "Two"])
@@ -200,7 +210,7 @@ final class StoreImportTests: XCTestCase {
 
         // The scan neither converts again nor takes the output for a song.
         let source = try XCTUnwrap(store.sources().value.first)
-        await session.importer?.rescan(source: source.id)
+        await session.sync?.scan(source.id)
         XCTAssertEqual(try strings("SELECT count(*) FROM track"), ["1"])
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: output.deletingLastPathComponent().path)
             .filter { $0.hasSuffix(".flac") }, ["Night.flac"])

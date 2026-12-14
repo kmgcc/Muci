@@ -176,7 +176,7 @@ func scale(_ destination: URL, factor: Int) throws {
     print("scaled ×\(factor): \(try queue.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM track") ?? 0 }) tracks")
 }
 
-func runQuery(_ arguments: [String]) throws {
+func runQuery(_ arguments: [String]) async throws {
 guard arguments.count >= 3 else { print("usage: muci-library sortcheck|bench|thumbs|areas|backup|check|scale <library dir> …"); exit(2) }
 root = URL(fileURLWithPath: arguments[2])
 switch arguments[1] {
@@ -189,6 +189,7 @@ case "restore-child": try restoreChild(root, URL(fileURLWithPath: arguments[3]))
 case "check": try checkLibrary(root)
 case "mkbackup": try makeBackup(root, arguments[3])
 case "bump": try bump(root, Int(arguments[3]) ?? 1)
+case "search": try await searchBench(root, queries: arguments.count > 3 ? URL(fileURLWithPath: arguments[3]) : nil)
 case "scale": try scale(URL(fileURLWithPath: arguments[3]), factor: Int(arguments[4]) ?? 4)
 default: print("unknown command"); exit(2)
 }

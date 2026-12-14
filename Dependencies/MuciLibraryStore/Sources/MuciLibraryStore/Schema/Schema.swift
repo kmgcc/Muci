@@ -21,7 +21,20 @@ enum Schema {
 
     /// Schema steps in order. Each step's number is the `user_version` it
     /// leaves behind; the stamp is written in the step's own transaction.
-    static let steps: [SchemaStep] = [SchemaStep(version: 1, apply: createV1)]
+    static let steps: [SchemaStep] = [SchemaStep(version: 1, apply: createV1), SchemaStep(version: 2, apply: addEnrichmentScans)]
+
+    /// v2 (2026-12-13): which song a completed catalog lookup was for, so the
+    /// backlog is a query; records and queued work leave with their track.
+    private static func addEnrichmentScans(_ db: Database) throws {
+        try db.execute(sql: """
+            ALTER TABLE enrichment_record ADD COLUMN scan_key TEXT;
+            CREATE INDEX background_job_target ON background_job(kind, target_id);
+            CREATE TRIGGER track_delete_enrichment AFTER DELETE ON track BEGIN
+              DELETE FROM enrichment_record WHERE query_key = 'track:' || OLD.id;
+              DELETE FROM background_job WHERE target_type = 'track' AND target_id = OLD.id AND state IN ('queued', 'failed');
+            END;
+            """)
+    }
 
     private static func createV1(_ db: Database) throws {
         try db.execute(sql: """

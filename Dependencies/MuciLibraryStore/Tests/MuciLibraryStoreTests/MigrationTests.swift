@@ -100,6 +100,13 @@ import Testing
                                                                "video": ["size": 5, "modified": 1.0], "offset": 1.25,
                                                                "song": ["size": 10, "modified": 1.0 - Date.timeIntervalBetween1970AndReferenceDate]])
         // D10: an unfinished job continues, a finished one is history; a stray user file is listed.
+        // Import look-ups: T1 is half done, T2 finished, one song is gone.
+        try write(root, "Enrichment/ImportTasks.json", [
+            "T1", ["query": "q", "parts": ["lyrics": "completed", "cover": "queued"]],
+            "T2", ["query": "q", "parts": ["lyrics": "completed", "cover": "skipped"]],
+            "GONE", ["query": "q", "parts": ["cover": "queued"]],
+        ] as [Any])
+        try write(root, "Enrichment/completion-v1.json", ["scanned": ["T2": "key"]])
         try write(root, "Settings/automation-jobs.json", ["jobs": [["id": "J1", "kind": "lyricsFetch", "state": "running", "createdAt": "2026-04-03T00:00:00Z"],
                                                                    ["id": "J2", "kind": "sourceScan", "state": "completed", "createdAt": "2026-04-03T00:00:00Z"]]])
         try bytes(root, "Albums/AL1/old-cover.jpg", "orphan")
@@ -204,8 +211,9 @@ import Testing
             #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM audio_analysis WHERE media_asset_id = 'T2'") == 0)
             let alignment = try Row.fetchOne(db, sql: "SELECT * FROM motion_alignment WHERE media_asset_id = 'T1'")
             #expect(alignment?["offset_ms"] == 1250 && (alignment?["motion_hash"] as String?) == (video?["motion_hash"] as String?))
-            // D10: the unfinished job continues.
-            #expect(try String.fetchAll(db, sql: "SELECT kind FROM background_job") == ["legacy.lyricsFetch"])
+            // D10: unfinished import look-ups continue; unfinished automation jobs do not.
+            #expect(try String.fetchAll(db, sql: "SELECT kind || ':' || target_id FROM background_job") == ["enrich.track:T1"])
+            #expect(try String.fetchAll(db, sql: "SELECT query_key FROM enrichment_record WHERE scan_key IS NOT NULL") == ["track:T2"])
 
             // Migration is recorded on the library, never as an origin.
             #expect(try String.fetchOne(db, sql: "SELECT migrated_from FROM library") == "v1:LIB-1")

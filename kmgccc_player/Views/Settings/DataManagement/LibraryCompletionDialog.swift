@@ -13,7 +13,7 @@ enum LibraryCompletionDialogPresenter {
     private static var activeController: LibraryCompletionDialogController?
 
     static func present(
-        service: LibraryCompletionService,
+        service: StoreLibraryCompletion,
         onBackgrounded: (() -> Void)? = nil
     ) {
         guard !service.isClosed else { return }
@@ -38,11 +38,11 @@ enum LibraryCompletionDialogPresenter {
 private final class LibraryCompletionDialogController: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
     private var dismissalID: UUID?
-    let service: LibraryCompletionService
+    let service: StoreLibraryCompletion
     var onBackgrounded: (() -> Void)?
     var onClose: (() -> Void)?
 
-    init(service: LibraryCompletionService) {
+    init(service: StoreLibraryCompletion) {
         self.service = service
         super.init()
     }
@@ -159,7 +159,7 @@ private final class LibraryCompletionDialogController: NSObject, NSWindowDelegat
 }
 
 private struct LibraryCompletionDialogView: View {
-    let service: LibraryCompletionService
+    let service: StoreLibraryCompletion
     let onClose: () -> Void
     let onContinueInBackground: () -> Void
     let onSessionClosed: () -> Void

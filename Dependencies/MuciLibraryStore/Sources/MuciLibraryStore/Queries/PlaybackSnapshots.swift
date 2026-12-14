@@ -96,15 +96,6 @@ public struct PlaybackSnapshot: Sendable, Equatable, Identifiable {
     public var stats: PlaybackStats
 }
 
-/// A source root as stored; the app resolves the bookmark and holds its scope.
-public struct PlaybackSourceRoot: Sendable, Equatable {
-    public var id: String
-    public var kind: String
-    public var bookmark: Data?
-    public var lastKnownPath: String?
-    public var status: String
-}
-
 extension LibraryStore {
     /// Absolute URL of a managed media or companion path.
     public func managedMediaURL(_ relativePath: String) -> URL {
@@ -185,16 +176,6 @@ extension LibraryStore {
                 item.locations = locations[item.assetID] ?? []
                 item.companions = companions[item.assetID] ?? []
                 return item
-            }
-        }
-    }
-
-    /// Every source root, for the session to resolve and hold open.
-    public func playbackSourceRoots() throws -> [PlaybackSourceRoot] {
-        try pool.read { db in
-            try Row.fetchAll(db, sql: "SELECT id, kind, root_bookmark, last_known_path, status FROM source ORDER BY id").map {
-                PlaybackSourceRoot(id: $0["id"], kind: $0["kind"], bookmark: $0["root_bookmark"],
-                                   lastKnownPath: $0["last_known_path"], status: $0["status"])
             }
         }
     }

@@ -268,28 +268,35 @@ extension LegacyMigrator {
         }
         dropped("log.completedTransactions", files("Transactions/Completed").count)
 
-        // Automation jobs: unfinished ones continue in v2, finished ones are history.
+        // Automation jobs: a client asks again for what it still wants; the
+        // unfinished ones are named in the report.
         if let jobs = load(url("Settings/automation-jobs.json"), kind: "automationJobs") {
             for job in jobs["jobs"].array {
                 let state = job["state"].string ?? ""
-                if ["completed", "cancelled", "failed"].contains(state) {
-                    dropped("log.automationJob.\(state)")
-                    continue
+                dropped("log.automationJob.\(state.isEmpty ? "unknown" : state)")
+                if !["completed", "cancelled", "failed"].contains(state) {
+                    report.anomaly("jobs.unfinishedAutomation", "\(job["kind"].string ?? "unknown") \(job["id"].string ?? "")")
                 }
-                ops.add("""
-                    INSERT OR IGNORE INTO background_job (id, kind, state, payload, created_at, updated_at)
-                    VALUES (?, ?, 'queued', ?, ?, ?)
-                    """, [job["id"].string ?? UUID().uuidString, "legacy.\(job["kind"].string ?? "unknown")", job.jsonText,
-                          job["createdAt"].isoMs ?? 0, job["startedAt"].isoMs])
-                count("jobs.unfinishedAutomation")
+            }
+        }
+        // Imported songs whose details were still being looked up.
+        let tracks = try store.pool.read { db in Set(try String.fetchAll(db, sql: "SELECT id FROM track")) }
+        func queue(_ kind: JobKind, _ ids: [String], priority: Int) {
+            for id in ids {
+                ops.add("INSERT OR IGNORE INTO background_job (id, kind, target_type, target_id, state, priority, created_at) VALUES (?, ?, 'track', ?, 'queued', ?, ?)",
+                        [derivedID("v1-job:\(kind.rawValue):\(id)"), kind.rawValue, id, priority, Int64(Date().timeIntervalSince1970 * 1000)])
             }
         }
         if let tasks = load(url("Enrichment/ImportTasks.json"), kind: "importTasks") {
-            for task in tasks.array {
-                ops.add("INSERT OR IGNORE INTO background_job (id, kind, state, payload, created_at) VALUES (?, 'legacy.import', 'queued', ?, ?)",
-                        [task["id"].string ?? UUID().uuidString, task.jsonText, task["createdAt"].isoMs ?? 0])
-                count("jobs.unfinishedImport")
-            }
+            // A dictionary keyed by UUID is written as [id, item, id, item, …].
+            let items = tasks.array
+            let open = stride(from: 0, to: items.count - 1, by: 2).compactMap { index -> String? in
+                guard let id = items[index].string, tracks.contains(id) else { return nil }
+                let parts = items[index + 1]["parts"]
+                return parts.keys.contains { !["completed", "skipped"].contains(parts[$0].string ?? "") } ? id : nil
+            }.sorted()
+            queue(.enrichTrack, open, priority: JobRequest.importPriority)
+            count("jobs.unfinishedImport", open.count)
         }
         // Artwork renovation: items still due for a retry continue; the rest is a log.
         if let renovation = load(url("Enrichment/artwork-renovation-v1.json"), kind: "artworkRenovation") {
@@ -303,20 +310,25 @@ extension LegacyMigrator {
             for index in stride(from: 0, to: raw.count - 1, by: 2) {
                 if let id = raw[index].string { attempts[id] = raw[index + 1].int ?? 0 }
             }
-            let tracks = try store.pool.read { db in Set(try String.fetchAll(db, sql: "SELECT id FROM track")) }
             // v1 gives up after 3 attempts.
             let due = renovation["trackIDs"].strings.filter { tracks.contains($0) && (last[$0] == nil || (last[$0] == "failed" && attempts[$0, default: 0] < 3)) }
             if !due.isEmpty, renovation["declined"].bool != true {
-                ops.add("INSERT OR REPLACE INTO background_job (id, kind, state, payload, created_at) VALUES (?, 'legacy.artworkRenovation', 'queued', ?, ?)",
-                        [derivedID("v1-job:artworkRenovation"), LJ(due).jsonText, Int64(Date().timeIntervalSince1970 * 1000)])
+                queue(.renovateArtwork, due, priority: 0)
                 count("jobs.artworkRenovationDue", due.count)
             }
             dropped("log.artworkRenovationResults", last.count)
         }
-        // Completion scan ledger: finished scans; the snapshots themselves are
-        // in enrichment_record, so nothing is fetched twice.
+        // Finished catalog scans stay finished for the song as it is now.
         if let completion = load(url("Enrichment/completion-v1.json"), kind: "completion") {
-            dropped("log.completionScanned", completion["scanned"].keys.count)
+            let scanned = completion["scanned"].keys.filter { tracks.contains($0) }
+            for id in scanned {
+                ops.add("""
+                    INSERT INTO enrichment_record (query_key, entity_type, payload, scan_key)
+                    SELECT 'track:' || t.id, 'track', '{}', \(LibraryStore.scanKeySQL) FROM track t WHERE t.id = ?
+                    ON CONFLICT(query_key) DO UPDATE SET scan_key = excluded.scan_key
+                    """, [id])
+            }
+            count("enrichment.scanned", scanned.count)
             let open = completion["failures"].keys.count + completion["retries"].keys.count
             if open > 0 { report.anomaly("completion.openRetries", "\(open) retry entries; v2 completion rescans") }
         }

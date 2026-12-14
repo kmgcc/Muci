@@ -261,10 +261,11 @@ final class AppSessionHost: ObservableObject {
         }
         sessionController.didActivateSession = { [weak self] session in
             if let self, let storeSession = session as? StoreLibrarySession {
-                storeSession.attach(uiState: self.uiState)
+                storeSession.attach(uiState: self.uiState, scheduler: self.backgroundWorkScheduler, habits: self.listeningHabitForecast,
+                                    loudnessEnabled: self.audioProcessingGlobalsController.configuration.loudness.enabled)
                 self.trackActions = .store(storeSession, uiState: self.uiState)
-                if let playback = storeSession.playback { self.publishStorePlayback(playback) }
                 self.storeSession = storeSession
+                if let playback = storeSession.playback { self.publishStorePlayback(playback) }
                 self.bindLibraryTaskStatePush(for: storeSession)
                 self.attachStoreWindow()
                 await self.restoreStorePlaybackMemory(storeSession)
@@ -906,7 +907,7 @@ final class AppSessionHost: ObservableObject {
                 .filter { task in
                     guard !task.state.isTerminal else { return false }
                     if task.kind == .sourceScan {
-                        return userSourceScanCount > 0 || storeSession?.importer?.runningRescans.isEmpty == false
+                        return userSourceScanCount > 0 || storeSession?.sync?.scanning.isEmpty == false
                     }
                     return task.kind.sidebarVisibility.shows(itemCount: task.totalCount)
                 }
@@ -1265,6 +1266,10 @@ final class AppSessionHost: ObservableObject {
     }
 
     func setAutomaticLibraryScanEnabled(_ enabled: Bool, libraryID: UUID) async throws {
+        if let storeSession, storeSession.context.id == libraryID {
+            try await storeSession.sync?.setAutomatic(enabled)
+            return
+        }
         guard let session = activeLibraryBinding.activeSession,
               session.context.id == libraryID else {
             throw LibraryOperationError.sessionQuiescing
@@ -2373,6 +2378,7 @@ final class AppSessionHost: ObservableObject {
                 lyricsVM: playback.lyricsViewModel,
                 ledMeterProvider: playback.ledMeterProvider,
                 cacheServices: playback.cacheServices,
+                thumbnails: storeSession?.thumbnails,
                 skinManager: skinManager,
                 uiState: uiState
             )
@@ -2534,6 +2540,7 @@ final class AppSessionHost: ObservableObject {
             lyricsVM: lyricsVM,
             ledMeterProvider: ledMeterProvider,
             cacheServices: session.cacheServices,
+            thumbnails: nil,
             skinManager: skinManager,
             uiState: uiState
         )

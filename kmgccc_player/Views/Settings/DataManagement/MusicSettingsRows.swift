@@ -97,8 +97,7 @@ struct MusicSourceSettingsRow: View {
     let isScanning: Bool
     let scanFailed: Bool
     let onRescan: () -> Void
-    /// Nil hides the button.
-    var onReconnect: (() -> Void)?
+    let onReconnect: () -> Void
     let onRemove: () -> Void
 
     @EnvironmentObject private var themeStore: ThemeStore
@@ -134,7 +133,7 @@ struct MusicSourceSettingsRow: View {
                     .background(statusColor.opacity(0.11), in: Capsule(style: .continuous))
             }
 
-            if let onReconnect, status != .available || scanFailed {
+            if status != .available || scanFailed {
                 Button("重新连接", action: onReconnect)
                     .audioDSPCapsuleButtonStyle()
             }

@@ -57,8 +57,8 @@ import Testing
         #expect(item.locations.map(\.id) == ["Z-primary", "A-alt"])
         #expect(item.locations[0].sourceID == "S" && item.locations[0].relativePath == "a/ref.flac" && item.locations[0].bookmark == Data([3]))
         #expect(!item.locations[1].isPrimary && item.locations[1].lastKnownPath == "/Other/ref.flac")
-        let roots = try f.store.playbackSourceRoots()
-        #expect(roots == [PlaybackSourceRoot(id: "S", kind: "directory", bookmark: Data([1]), lastKnownPath: "/Music", status: "online")])
+        let source = try #require(try f.store.syncSources().first)
+        #expect(source.id == "S" && source.isFolder && source.bookmark == Data([1]) && source.path == "/Music")
     }
 
     @Test func segmentsTellCueFromSACDByTheFile() async throws {

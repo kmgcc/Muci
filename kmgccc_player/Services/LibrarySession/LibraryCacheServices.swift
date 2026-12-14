@@ -44,7 +44,12 @@ final class LibraryCacheServices {
     private(set) var motionAlignmentSource: MotionAlignmentWorkSource?
     private(set) var artworkRenovationSource: ArtworkRenovationWorkSource?
 
-    init(paths: LibraryPaths) {
+    /// v1 libraries keep the ledgers of their completion passes here.
+    @ObservationIgnored private let enrichmentRootURL: URL
+
+    /// `enrichmentStore` takes the place of plain files for a v2 library's
+    /// songs; it gets the file store for everything else.
+    init(paths: LibraryPaths, enrichmentStore: (MusicEnrichmentStore) -> any MusicEnrichmentStoring = { $0 }) {
         let storage = StorageLocations.scoped(to: paths)
         self.storageLocations = storage
         self.trackArtworkCache = TrackArtworkCache(storage: storage)
@@ -60,8 +65,9 @@ final class LibraryCacheServices {
         self.lyricsSearchCoordinator = LyricsSearchCoordinator(amlldbService: amllDBService)
         self.externalPlaybackMetadataStore = ExternalPlaybackMetadataStore(storage: storage)
         self.musicEnrichmentService = MusicEnrichmentService(
-            store: MusicEnrichmentStore(rootURL: paths.musicEnrichmentRootURL)
+            store: enrichmentStore(MusicEnrichmentStore(rootURL: paths.musicEnrichmentRootURL))
         )
+        self.enrichmentRootURL = paths.musicEnrichmentRootURL
         self.artworkDerivativeStore = ArtworkDerivativeCacheStore(diskRootURL: storage.playlistArtworkDerivativesURL)
         self.playlistArtworkPipeline = PlaylistArtworkPipeline(derivativeStore: artworkDerivativeStore)
     }
@@ -195,7 +201,7 @@ final class LibraryCacheServices {
             scheduler.unregister(sourceID: existing.sourceID)
         }
         let source = MusicEnrichmentWorkSource(
-            libraryID: libraryID, owner: owner, rootURL: musicEnrichmentService.store.rootURL,
+            libraryID: libraryID, owner: owner, rootURL: enrichmentRootURL,
             service: musicEnrichmentService, tracks: tracks, revision: revision, score: score,
             wake: { [weak scheduler] in scheduler?.noteWorkAvailable() }
         )
@@ -213,7 +219,7 @@ final class LibraryCacheServices {
             await existing.close()
         }
         let source = MotionAlignmentWorkSource(
-            libraryID: libraryID, owner: owner, rootURL: musicEnrichmentService.store.rootURL,
+            libraryID: libraryID, owner: owner, rootURL: enrichmentRootURL,
             alignment: motionAudioAlignment, tracks: tracks, revision: revision,
             wake: { [weak scheduler] in scheduler?.noteWorkAvailable() }
         )
@@ -265,7 +271,7 @@ final class LibraryCacheServices {
         let qqMusic = qqMusicCoverService
         let source = ArtworkRenovationWorkSource(
             libraryID: libraryID, owner: owner,
-            ledgerURL: musicEnrichmentService.store.rootURL.appendingPathComponent("artwork-renovation-v1.json"),
+            ledgerURL: enrichmentRootURL.appendingPathComponent("artwork-renovation-v1.json"),
             tracks: { [weak libraryVM] in libraryVM?.allTracks ?? [] },
             lookup: { query in
                 try await AutomaticCoverLookup.search(title: query.title, artist: query.artist, album: query.album,

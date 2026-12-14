@@ -41,6 +41,13 @@ protocol NowPlayingContentSource: AnyObject {
     /// cancelled.
     func prepare(_ track: Track) async -> Bool
 
+    /// Reads the next song's content, lyrics included, so it is there when
+    /// the song starts.
+    func preload(_ track: Track) async
+
+    /// Covers and motion artwork of songs around the playing one.
+    func artwork(of tracks: [Track]) async -> [UUID: QueuedTrackArtwork]
+
     /// The track left playback and the screen: release what was loaded for
     /// it once `isInUse` says nobody took it back.
     func retire(_ track: Track, isInUse: @escaping @MainActor (UUID) -> Bool)
@@ -54,4 +61,14 @@ protocol NowPlayingContentSource: AnyObject {
 
     /// Ends all work; the source is not used again.
     func close()
+}
+
+struct QueuedTrackArtwork {
+    var cover: TrackArtworkSource?
+    var motion: [MotionArtworkResource]
+}
+
+extension NowPlayingContentSource {
+    func preload(_ track: Track) async {}
+    func artwork(of tracks: [Track]) async -> [UUID: QueuedTrackArtwork] { [:] }
 }

@@ -21,8 +21,9 @@ final class PlaybackArtworkWarmer {
     private weak var scheduler: BackgroundWorkScheduler?
     private var owner: BackgroundWorkOwner = .app
     private var handle: BackgroundTaskHandle?
-    private var signature: String?
     private var presentationSignature: String?
+    /// Reads what the queued songs show.
+    weak var contentSource: (any NowPlayingContentSource)?
 
     init(artworkCache: TrackArtworkCache, motionArtworkCache: MotionArtworkFirstFrameCache? = nil) {
         self.artworkCache = artworkCache
@@ -87,117 +88,57 @@ final class PlaybackArtworkWarmer {
             }
         }
 
-        // Capture only plain inputs here. Probing artwork files and hashing
-        // inline artwork for the source keys happens in the scheduled work,
-        // off the main actor, so a track switch never waits on them.
         var seen = Set<UUID>()
-        let sourceInputs = targets.compactMap { track -> PlaybackArtworkWarmSourceInput? in
-            guard seen.insert(track.id).inserted else { return nil }
-            let fallbackData = track.id == currentTrack.id
-                ? presentation.artworkData
-                : nil
-            return PlaybackArtworkWarmSourceInput(
-                trackID: track.id,
-                artworkFileName: track.artworkFileName,
-                candidateURLs: track.artworkFileCandidateURLs,
-                fallbackData: fallbackData,
-                storedArtworkData: track.artworkData
-            )
-        }
-
+        targets.removeAll { !seen.insert($0.id).inserted }
         // The display queue is already in the shuffle session's actual order.
         // Decode only the immediate successor, and deduplicate shared square /
         // tall assets. No player or skin renderer is created by this work.
-        var motionResources: [MotionArtworkResource] = []
-        if preparesMotion, motionArtworkCache != nil, let currentIndex,
-           queue.indices.contains(currentIndex + 1) {
-            let next = queue[currentIndex + 1]
-            for resource in [next.storedMotionArtworkResource, next.tallStoredMotionArtworkResource].compactMap({ $0 }) {
-                if !motionResources.contains(resource) { motionResources.append(resource) }
-            }
-        }
+        let next = preparesMotion ? currentIndex.flatMap { queue.indices.contains($0 + 1) ? queue[$0 + 1].id : nil } : nil
 
-        guard !sourceInputs.isEmpty || !motionResources.isEmpty else {
-            handle?.cancel()
-            handle = nil
-            signature = nil
-            return
-        }
-
-        let motionSignature = motionResources.map { "\($0.url.absoluteString):\($0.startTime):\($0.duration)" }
-        let nextSignature = (sourceInputs.map(\.signature) + motionSignature).joined(separator: "||")
-        guard nextSignature != signature else { return }
-
-        signature = nextSignature
         handle?.cancel()
+        let currentID = currentTrack.id
+        // The playing song may show a cover the library does not have.
+        let fallback = presentation.artworkData.flatMap { data in
+            data.isEmpty ? nil : TrackArtworkSource(trackID: currentID, artworkFileName: nil, artworkFileURL: nil, inlineArtworkData: data)
+        }
         let artworkCache = artworkCache
         let motionArtworkCache = motionArtworkCache
-        let preparedMotionResources = motionResources
+        let warmed = targets
         handle = scheduler.submitWork(
             owner: owner,
             domain: .playbackArtwork,
             priority: .upcoming,
             resources: [.compute, .disk]
-        ) { context in
-            let sources = await Task.detached(priority: .utility) {
-                sourceInputs.compactMap { $0.makeSource() }
-            }.value
+        ) { [weak self] context in
+            guard let artwork = await self?.artwork(of: warmed) else { return }
+            let covers = warmed.compactMap { track in
+                track.id == currentID ? fallback ?? artwork[track.id]?.cover : artwork[track.id]?.cover
+            }
             await artworkCache.warmPlaybackArtwork(
-                for: Array(sources.prefix(1)),
+                for: Array(covers.prefix(1)),
                 reason: "playback-current-window",
                 context: context
             )
-            if let motionArtworkCache {
-                for resource in preparedMotionResources {
+            if let motionArtworkCache, let next {
+                var prepared: Set<MotionArtworkResource> = []
+                for resource in artwork[next]?.motion ?? [] where prepared.insert(resource).inserted {
                     guard (try? await context.checkpoint()) != nil else { return }
                     await motionArtworkCache.prepare(resource, context: context)
                 }
             }
             await artworkCache.warmPlaybackArtwork(
-                for: Array(sources.dropFirst()), reason: "playback-current-window", context: context
+                for: Array(covers.dropFirst()), reason: "playback-current-window", context: context
             )
         }
+    }
+
+    private func artwork(of tracks: [Track]) async -> [UUID: QueuedTrackArtwork]? {
+        await contentSource?.artwork(of: tracks)
     }
 
     func reset() {
         handle?.cancel()
         handle = nil
-        signature = nil
         presentationSignature = nil
-    }
-}
-
-/// Main-actor snapshot of what `Track.trackArtworkSource(fallbackData:)`
-/// reads, so the file probe and inline-artwork hash can run elsewhere.
-private nonisolated struct PlaybackArtworkWarmSourceInput: Sendable {
-    let trackID: UUID
-    let artworkFileName: String?
-    let candidateURLs: [URL]
-    let fallbackData: Data?
-    let storedArtworkData: Data?
-
-    /// Cheap dedupe key; the full source key needs the file probe.
-    var signature: String {
-        [
-            trackID.uuidString,
-            artworkFileName ?? "-",
-            candidateURLs.first?.path ?? "-",
-            ArtworkDataFingerprint.sampledString(for: fallbackData),
-            ArtworkDataFingerprint.sampledString(for: storedArtworkData),
-        ].joined(separator: "|")
-    }
-
-    func makeSource() -> TrackArtworkSource? {
-        let snapshot = TrackArtworkFileSnapshot.read(from: candidateURLs)
-        let artworkFileURL = snapshot?.url
-        let inlineArtworkData = fallbackData.flatMap { $0.isEmpty ? nil : $0 }
-            ?? (artworkFileURL == nil ? storedArtworkData : nil)
-        return TrackArtworkSource(
-            trackID: trackID,
-            artworkFileName: artworkFileName,
-            artworkFileURL: artworkFileURL,
-            inlineArtworkData: inlineArtworkData,
-            artworkFileSnapshot: snapshot
-        )
     }
 }

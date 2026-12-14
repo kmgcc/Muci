@@ -139,31 +139,26 @@ struct SkinBokehPart: View {
     }
 }
 
-/// `artwork` with `track`: a queue row's thumbnail, from the window queue panel's cache.
+/// `artwork` with `track`: a queue row's thumbnail.
 struct SkinQueueTrackArtwork: View {
     let trackID: UUID
     var fills = true
-    @Environment(PlayerViewModel.self) private var player
-    @Environment(LibraryCacheServices.self) private var caches
-    @State private var image: NSImage?
 
     var body: some View {
-        let source = player.currentQueueTracks.first { $0.id == trackID }?.trackArtworkSource()
         GeometryReader { proxy in
-            if let image {
-                Image(nsImage: image).resizable().interpolation(.high)
-                    .aspectRatio(contentMode: fills ? .fill : .fit)
-                    .frame(width: proxy.size.width, height: proxy.size.height)
-                    .clipped()
-            } else {
-                ArtworkPlaceholderView.queueRow(artworkSize: min(proxy.size.width, proxy.size.height))
-                    .frame(width: proxy.size.width, height: proxy.size.height)
+            QueueTrackArtworkContent(
+                trackID: trackID, side: max(proxy.size.width, proxy.size.height), tintMode: .simple
+            ) { image, _ in
+                if let image {
+                    Image(nsImage: image).resizable().interpolation(.high)
+                        .aspectRatio(contentMode: fills ? .fill : .fit)
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .clipped()
+                } else {
+                    ArtworkPlaceholderView.queueRow(artworkSize: min(proxy.size.width, proxy.size.height))
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                }
             }
-        }
-        .task(id: source?.sourceKey ?? trackID.uuidString) {
-            guard let source else { image = nil; return }
-            let loaded = await caches.trackArtworkCache.thumbnail(for: source)
-            if !Task.isCancelled { image = loaded }
         }
     }
 }

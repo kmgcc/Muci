@@ -208,11 +208,8 @@ final class PlaybackCoordinator {
         self.artworkWarmer = artworkWarmer ?? PlaybackArtworkWarmer(
             artworkCache: artworkCache
         )
-        self.nextSongLyricsPreloader = NextSongLyricsPreloader(
-            trackLookup: { [weak localPlayback] id in
-                localPlayback?.currentQueueTracks.first { $0.id == id }
-            }
-        )
+        self.artworkWarmer.contentSource = contentSource
+        self.nextSongLyricsPreloader = NextSongLyricsPreloader(contentSource: contentSource)
         self.activeSource = PlaybackSource(
             rawValue: UserDefaults.standard.string(forKey: Keys.activeSource) ?? ""
         ) ?? .local
@@ -812,6 +809,7 @@ final class PlaybackCoordinator {
         nextSongLyricsPreloader.update(
             activeSource: activeSource,
             currentTrack: newPresentation.localTrack,
+            queueRevision: localPlayback?.queueRevision ?? 0,
             queue: localPlayback?.currentQueueTracks ?? []
         )
         let warmEnd = ProcessInfo.processInfo.systemUptime

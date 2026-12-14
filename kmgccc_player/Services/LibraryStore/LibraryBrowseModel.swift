@@ -88,6 +88,11 @@ final class LibraryBrowseModel {
     private(set) var forwardStack: [BrowseSelection] = []
     private(set) var isHomeDrilldown = false
 
+    /// What the toolbar's field searches the shown page for; the folder
+    /// page has its own text.
+    var searchText = ""
+    var isSearching: Bool { !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
     var folderSearchText = ""
     private(set) var folderSearchScope: FolderSearchScope?
 
@@ -104,6 +109,10 @@ final class LibraryBrowseModel {
         let trackID: String
         let token: Int
     }
+
+    /// The shown detail page's cover, halo and colours; the page fills it
+    /// and the window draws the halo.
+    let header = DetailHeaderAppearance()
 
     private(set) var collectionOrders = CollectionOrders()
     /// The selected page's track order; `nil` while it is read and on
@@ -135,6 +144,7 @@ final class LibraryBrowseModel {
     /// Shows `target`; picking the page already shown resets its search.
     func select(_ target: BrowseSelection) {
         searchResetToken += 1
+        searchText = ""
         guard target != selection else { return }
         let previous = selection
         selection = target

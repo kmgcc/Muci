@@ -24,12 +24,17 @@ struct StoreDetailHeader: Sendable, Equatable {
     var artwork: ArtworkFile?
     /// Artists without a cover: the track cover their drawn one takes its colours from.
     var placeholderArtwork: ArtworkFile?
+    /// Albums with motion artwork loop it over the cover.
+    var motion: MotionFile?
+    /// Playlists: there are songs to draw a cover from.
+    var hasTracks = false
 
     nonisolated static func playlist(_ detail: PlaylistDetail) -> Self {
         let duration = durationText(Double(detail.durationMs) / 1000)
         return Self(kind: .playlist, title: detail.name, subtitle: "\(detail.trackCount) 首歌曲",
                     subtitleArtistID: nil, metadata: duration.isEmpty ? [] : [duration],
-                    description: trimmed(detail.description), artwork: detail.artwork, placeholderArtwork: nil)
+                    description: trimmed(detail.description), artwork: detail.artwork, placeholderArtwork: nil,
+                    hasTracks: detail.trackCount > 0)
     }
 
     nonisolated static func album(_ detail: AlbumDetail) -> Self {
@@ -43,7 +48,7 @@ struct StoreDetailHeader: Sendable, Equatable {
         return Self(kind: .album, title: detail.title, subtitle: detail.artist,
                     subtitleArtistID: detail.artist.isEmpty ? nil : detail.artistID,
                     metadata: metadata, description: trimmed(detail.description),
-                    artwork: detail.artwork, placeholderArtwork: nil)
+                    artwork: detail.artwork, placeholderArtwork: nil, motion: detail.motion)
     }
 
     nonisolated static func artist(_ detail: ArtistDetail) -> Self {

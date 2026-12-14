@@ -144,44 +144,9 @@ nonisolated enum StorePlaybackTracks {
     }
 }
 
-/// Source roots of a referenced v2 library, resolved and held open for the
-/// session so playback can read files below them.
-nonisolated struct StoreSourceAccess: Sendable {
-    let roots: [UUID: AuthorizedSourceRoot]
-    let unavailable: [String]
-
-    /// Resolves bookmarks; blocking on a slow volume is why this runs off
-    /// the main thread with the rest of opening.
-    static func resolve(_ sources: [PlaybackSourceRoot],
-                        resolver: any BookmarkResolving = SystemBookmarkResolver(),
-                        requiresSecurityScope: Bool = false) -> StoreSourceAccess {
-        var roots: [UUID: AuthorizedSourceRoot] = [:]
-        var unavailable: [String] = []
-        for source in sources {
-            guard let id = UUID(uuidString: source.id) else { unavailable.append(source.id); continue }
-            var url: URL?
-            if let bookmark = source.bookmark, let resolved = try? resolver.resolve(bookmark) {
-                url = resolved.url
-            } else if !requiresSecurityScope, let path = source.lastKnownPath, FileManager.default.isReadableFile(atPath: path) {
-                url = URL(fileURLWithPath: path, isDirectory: source.kind == "directory")
-            }
-            guard let url, !url.pathComponents.contains(".Trash") else { unavailable.append(source.id); continue }
-            let didStart = resolver.startAccessing(url)
-            guard didStart || (!requiresSecurityScope && FileManager.default.isReadableFile(atPath: url.path)) else {
-                unavailable.append(source.id)
-                continue
-            }
-            let lease = didStart ? SecurityScopedResourceLease { resolver.stopAccessing(url) } : .none
-            roots[id] = AuthorizedSourceRoot(url: url, scopeOwner: lease)
-        }
-        return StoreSourceAccess(roots: roots, unavailable: unavailable)
-    }
-}
-
-/// Loudness for a v2 library in phase 4a: playback reads the measurements
-/// the migration carried over (`audio_analysis`, D11) and judges albums by
-/// the v1 rules. Nothing is measured yet; a song without a current result
-/// plays at unity until the analysis jobs arrive (4g).
+/// Loudness playback uses for a v2 library: the stored measurements
+/// (`audio_analysis`, D11) of the queued songs and their albums, judged by
+/// the v1 rules. Songs without a current one are measured soon.
 @MainActor
 final class StoreLoudnessPlanner {
     private struct Album {
@@ -194,6 +159,8 @@ final class StoreLoudnessPlanner {
     private var members: [UUID: LoudnessAlbumMember] = [:]
     private var albumOfTrack: [UUID: String] = [:]
     private var albums: [String: Album] = [:]
+    /// Songs playback misses a measurement of.
+    var onMissing: (([UUID]) -> Void)?
 
     /// Decoded off the main thread together with the snapshots.
     nonisolated struct Loaded: Sendable {
@@ -239,6 +206,9 @@ final class StoreLoudnessPlanner {
         return Set(albumOfTrack.compactMap { albumIDs.contains($0.value) ? $0.key.uuidString : nil })
     }
 
+    func knows(_ id: UUID) -> Bool { members[id] != nil }
+    func album(of id: UUID) -> String? { albumOfTrack[id] }
+
     func forget(_ ids: Set<UUID>) {
         for id in ids {
             records[id] = nil
@@ -253,6 +223,9 @@ final class StoreLoudnessPlanner {
         let record = currentRecord(track.id, trimEnabled: trimEnabled)
         let trackDecision = LoudnessGainSelector.trackGain(configuration: configuration, measurement: record?.measurement)
         let trackMeasured = record?.measurement?.isUsable == true
+        var missing: [UUID] = []
+        if record == nil, !isUndecodable(track.id) { missing.append(track.id) }
+        defer { if !missing.isEmpty { onMissing?(missing) } }
         let trackOnly = LoudnessPlaybackPlan(decision: trackDecision, albumKey: nil, awaitingAlbum: false, trackMeasured: trackMeasured)
 
         guard let albumID = albumOfTrack[track.id], let album = albums[albumID] else { return trackOnly }
@@ -262,22 +235,27 @@ final class StoreLoudnessPlanner {
         guard judgement.unifies, judgement.memberIDs.count > 1 else { return trackOnly }
 
         var measurements: [LoudnessMeasurement] = []
-        var missing = false
+        var isComplete = true
         for id in judgement.memberIDs {
             if let memberRecord = currentRecord(id, trimEnabled: trimEnabled) {
                 if let measurement = memberRecord.measurement, measurement.isUsable { measurements.append(measurement) }
-            } else if let stored = records[id], stored.measurement == nil,
-                      stored.cacheRecordVersion == LoudnessTrackRecord.currentCacheRecordVersion {
+            } else if isUndecodable(id) {
                 // Measured, but the file could not be decoded: left out, as in v1.
                 continue
             } else {
-                missing = true
+                isComplete = false
+                if id != track.id { missing.append(id) }
             }
         }
-        if !missing, let albumDecision = LoudnessGainSelector.albumGain(configuration: configuration, measurements: measurements) {
+        if isComplete, let albumDecision = LoudnessGainSelector.albumGain(configuration: configuration, measurements: measurements) {
             return LoudnessPlaybackPlan(decision: albumDecision, albumKey: albumID, awaitingAlbum: false, trackMeasured: trackMeasured)
         }
         return LoudnessPlaybackPlan(decision: trackDecision, albumKey: albumID, awaitingAlbum: true, trackMeasured: trackMeasured)
+    }
+
+    private func isUndecodable(_ id: UUID) -> Bool {
+        guard let stored = records[id] else { return false }
+        return stored.measurement == nil && stored.cacheRecordVersion == LoudnessTrackRecord.currentCacheRecordVersion
     }
 
     /// v1's `isCurrentVersion`: same record format, analyzer, trim policy

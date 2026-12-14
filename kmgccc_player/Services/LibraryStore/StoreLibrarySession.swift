@@ -70,12 +70,23 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
     private(set) var collections: LibraryCollectionsModel?
     private(set) var thumbnails: LibraryThumbnails?
     private(set) var home: StoreHomeModel?
+    /// The song index; it follows the library by itself.
+    private(set) var search: LibrarySearch?
     /// Imports, rescans and source removals: one at a time, cancelled when
     /// the session ends.
     let operations: LibraryOperationCoordinator
     /// Set once the window's state is there to show questions and results.
     private(set) var importer: StoreImportService?
+    /// Follows the library's files (design §12).
+    private(set) var sync: StoreSyncService?
+    /// Everything this library does when there is time for it.
+    private(set) var work: StoreBackgroundWork?
+    /// Owner of this library's deferrable work in the app's scheduler.
+    private(set) var backgroundOwner: BackgroundWorkOwner?
+    private weak var scheduler: BackgroundWorkScheduler?
+    private var sourceAccess = StoreSourceAccess()
     private var fileOperationRetry: Task<Void, Never>?
+    private var isClosing = false
     private var isClosed = false
     private var tasks: [Task<Void, Never>] = []
     /// Stops for the live queries started in this session (§11.4 step 1).
@@ -89,11 +100,33 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
     /// The library keeps its own copies; otherwise songs play in place.
     var isManaged: Bool { info?.mode == "managed" }
 
-    func attach(uiState: UIStateViewModel) {
+    /// The window is there to show questions and results, and the app's
+    /// scheduler to admit background work.
+    func attach(uiState: UIStateViewModel, scheduler: BackgroundWorkScheduler, habits: ListeningHabitForecast, loudnessEnabled: Bool,
+                looksUpOnline: Bool = true) {
+        uiState.clearLibraryImportFailureReports()
+        uiState.clearAlbumOrderingFailures()
         importer = StoreImportService(session: self, uiState: uiState)
+        let owner = scheduler.makeLibraryOwner(libraryID: context.id)
+        backgroundOwner = owner
+        self.scheduler = scheduler
+        scheduler.activateLibrary(owner)
+        let sync = StoreSyncService(session: self, uiState: uiState, lender: scheduler.lender(owner: owner))
+        self.sync = sync
+        let access = sourceAccess
+        sourceAccess = StoreSourceAccess()
+        track(Task { await sync.start(access) })
+        guard let playback else { return }
+        let work = StoreBackgroundWork(session: self, playback: playback, owner: owner, scheduler: scheduler, habits: habits,
+                                       looksUpOnline: looksUpOnline)
+        work.enrichment.onAlbumOrdering = { [weak uiState] in uiState?.applyAlbumOrderingOutcome($0) }
+        self.work = work
+        track(Task { await work.start(loudnessEnabled: loudnessEnabled) })
     }
 
     var generation: UInt64 { context.generation }
+    /// Names this session as the holder of the jobs it runs.
+    let jobGeneration = UUID().uuidString
     var isOpen: Bool { store != nil && !isClosed }
 
     /// Ends with the session: a page that forgets to stop its query does
@@ -112,8 +145,7 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
         let (opened, sourceAccess) = try await Self.offMain { () throws -> (OpenedLibrary, StoreSourceAccess) in
             let opened = try LibraryStore.openSession(at: root, registry: (try? LibraryRegistryV2File.load()) ?? LibraryRegistryV2())
             // Bookmarks of source roots may wait on a slow volume.
-            let roots = (try? opened.store.playbackSourceRoots()) ?? []
-            return (opened, StoreSourceAccess.resolve(roots))
+            return (opened, StoreSourceAccess.resolve((try? opened.store.syncSources()) ?? []))
         }
         if case .copyOf(let original) = opened.identity {
             await Self.close(opened.store)
@@ -123,7 +155,7 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
             await Self.close(opened.store)
             throw StoreLibrarySessionError.identityMismatch
         }
-        guard !isClosed else {
+        guard !isClosing else {
             await Self.close(opened.store)
             throw StoreLibrarySessionError.closed
         }
@@ -142,13 +174,35 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
         collections = LibraryCollectionsModel(session: self)
         thumbnails = LibraryThumbnails(store: opened.store)
         home = StoreHomeModel(session: self)
+        openSearch(opened)
         await browse.loadOrders()
         track(Task { [weak self] in _ = await self?.carryOutFileOperations(includingTrash: false) })
-        if !sourceAccess.unavailable.isEmpty {
-            Log.warning("[StoreSession] \(sourceAccess.unavailable.count) source root(s) unavailable", category: .library)
-        }
+        self.sourceAccess = sourceAccess
         Log.info("[StoreSession] opened \(opened.info.displayName) (\(opened.info.mode)) identity=\(opened.identity) "
                  + "compensated=\(opened.compensation.completed.count + opened.compensation.failed.count)", category: .library)
+    }
+
+    /// What this library occupies and where.
+    func fileAreas() async -> LibraryFileAreas? {
+        guard let info, let playback else { return nil }
+        let isManaged = isManaged
+        let bytes = isManaged ? 0 : (try? await read { try $0.librarySummary().value.bytes }) ?? 0
+        return LibraryFileAreas(library: context.rootURL,
+                                derived: LibraryDerivedData.root(libraryID: info.id, instanceID: info.instanceID),
+                                caches: playback.cacheServices.storageLocations, externalAudioBytes: bytes)
+    }
+
+    /// Without its index search still finds titles, artists and albums.
+    private func openSearch(_ opened: OpenedLibrary) {
+        let root = LibraryDerivedData.root(libraryID: opened.info.id, instanceID: opened.info.instanceID)
+        do {
+            try LibraryDerivedData.prepare(root)
+        } catch {
+            Log.error("[StoreSession] no place for the search index: \(error)", category: .library)
+        }
+        let search = LibrarySearch(store: opened.store, url: LibraryDerivedData.searchIndexURL(in: root))
+        self.search = search
+        search.start()
     }
 
     /// Runs a query off the main thread. Throws `.closed` once the session
@@ -182,6 +236,9 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
         }
         for id in removed.compactMap(UUID.init(uuidString:)) { roots.remove(sourceID: id) }
     }
+
+    /// One found again, with its access held open.
+    func openSource(_ id: UUID, _ root: AuthorizedSourceRoot) { playback?.sourceRoots.set(root, for: id) }
 
     /// Where a source is now; nil while it cannot be reached.
     func sourceURL(_ id: String) -> URL? {
@@ -239,6 +296,9 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
     func flush() async throws {}
 
     func quiesce() async {
+        if let sync { await sync.stop() }
+        if let work { await work.stop() }
+        if let backgroundOwner { scheduler?.revoke(owner: backgroundOwner) }
         await operations.quiesceAndWait()
         fileOperationRetry?.cancel()
         fileOperationRetry = nil
@@ -253,17 +313,25 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
 
     /// §11.4 steps 1, 3, 4: stop work, checkpoint, close, drop the lease.
     func close() async {
-        guard !isClosed else { return }
-        isClosed = true
+        guard !isClosing else { return }
+        isClosing = true
+        // Work that stops still puts its jobs back.
         await quiesce()
+        isClosed = true
         if let playback {
             self.playback = nil
             await playback.close()
         }
         importer = nil
+        sync = nil
+        work = nil
         home = nil
         browse = nil
         collections = nil
+        if let search {
+            self.search = nil
+            await search.close()
+        }
         if let thumbnails {
             self.thumbnails = nil
             await thumbnails.flush()

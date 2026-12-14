@@ -8,6 +8,9 @@ public struct ImportOptions: Sendable {
     /// exceed the file itself.
     public var byteBudget: Int64 = 64 * 1024 * 1024
     public var perFileReservationCap: Int64 = 32 * 1024 * 1024
+    /// New songs queue for their lyrics, cover and details in the commit that
+    /// adds them, so a crash right after loses none (design §18).
+    public var queuesEnrichment = false
     public init() {}
 }
 
@@ -29,6 +32,13 @@ public struct ImportRequest: Sendable {
     /// Content and name matches look only at songs older than the import,
     /// so its result does not depend on how files fall into batches.
     public var startedAt: Int64
+
+    public init(file: ScannedFile, match: ImportMatch?, isManual: Bool, startedAt: Int64) {
+        self.file = file
+        self.match = match
+        self.isManual = isManual
+        self.startedAt = startedAt
+    }
 }
 
 /// Turns a file into what the library stores. Runs off the main actor, a
@@ -132,7 +142,7 @@ extension LibraryStore {
                 let first = itemSeq
                 itemSeq += prepared.count
                 // Its own task: a cancelled import still finishes the batch it is writing.
-                committing = Task { await self.commitImport(prepared, to: destination, jobID: jobID, firstSeq: first) }
+                committing = Task { await self.commitImport(prepared, to: destination, jobID: jobID, firstSeq: first, queuesEnrichment: options.queuesEnrichment) }
             }
         } catch is CancellationError {
             summary.wasCancelled = true

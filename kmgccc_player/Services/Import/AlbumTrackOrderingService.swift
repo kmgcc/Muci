@@ -515,7 +515,7 @@ nonisolated struct AlbumOrderingSubject: Sendable {
             ?? ""
         func uuids(_ ids: [String]) -> [UUID] { ids.compactMap(UUID.init(uuidString:)) }
         self.init(
-            key: input.key,
+            key: input.albumID,
             title: input.title,
             artist: artist,
             isCompilation: tracks.contains(where: \.compilation)

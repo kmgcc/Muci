@@ -161,6 +161,14 @@ struct CommandContext {
         try db.execute(sql: "INSERT INTO change_tombstone (seq, entity_type, entity_id) VALUES (?, ?, ?)", arguments: [seq, type, id])
     }
 
+    /// What search reads of these tracks changed outside the track row:
+    /// lyrics, or where the file is (§13.2).
+    func searchTextChanged(_ db: Database, tracks ids: some Collection<String>) throws {
+        guard !ids.isEmpty else { return }
+        try db.execute(sql: "UPDATE track SET search_seq = ? WHERE id IN (SELECT value FROM json_each(?))",
+                       arguments: [seq, EffectiveMetadata.jsonArray(Array(ids))])
+    }
+
     mutating func trackUpdated(_ id: String, _ groups: Set<LibraryChangeBatch.FieldGroup>) {
         batch.tracksUpdated[id, default: []].formUnion(groups)
     }

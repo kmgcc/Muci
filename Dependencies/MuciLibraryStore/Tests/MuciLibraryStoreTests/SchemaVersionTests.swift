@@ -13,7 +13,7 @@ import Testing
     }
 
     /// A pretend next version: one new table.
-    static let v2 = SchemaStep(version: 2) { db in
+    static let next = SchemaStep(version: Schema.currentVersion + 1) { db in
         try db.execute(sql: "CREATE TABLE future_thing (id INTEGER PRIMARY KEY) STRICT")
     }
 
@@ -53,7 +53,7 @@ import Testing
         let store = try LibraryStore.create(at: root, name: "Old")
         try store.pool.write { db in try db.execute(sql: "INSERT INTO grdb_migrations (identifier) VALUES ('v1-hotfix')") }
         try store.pool.close()
-        #expect(throws: LibraryStoreError.newerSchema(found: 1, supported: 1)) { _ = try LibraryStore(rootURL: root) }
+        #expect(throws: LibraryStoreError.newerSchema(found: Schema.currentVersion, supported: Schema.currentVersion)) { _ = try LibraryStore(rootURL: root) }
     }
 
     @Test func refusesForeignFiles() throws {
@@ -77,7 +77,7 @@ import Testing
         try store.pool.close()
         let reopened = try LibraryStore(rootURL: root)
         #expect(!reopened.schemaState.needsUpgrade)
-        #expect(try pragma(reopened, "user_version") == 1)
+        #expect(try pragma(reopened, "user_version") == Schema.currentVersion)
         #expect(backups(root).isEmpty)
     }
 
@@ -88,29 +88,29 @@ import Testing
         let id = try store.pool.read { db in try String.fetchOne(db, sql: "SELECT id FROM library")! }
         try store.pool.close()
 
-        let upgraded = try LibraryStore(rootURL: root, schemaSteps: Schema.steps + [Self.v2])
-        #expect(upgraded.schemaState.needsUpgrade && upgraded.schemaState.version == 1)
-        #expect(try pragma(upgraded, "user_version") == 2)
+        let upgraded = try LibraryStore(rootURL: root, schemaSteps: Schema.steps + [Self.next])
+        #expect(upgraded.schemaState.needsUpgrade && upgraded.schemaState.version == Schema.currentVersion)
+        #expect(try pragma(upgraded, "user_version") == Schema.currentVersion + 1)
         #expect(try upgraded.pool.read { db in try db.tableExists("future_thing") })
         let names = backups(root)
-        #expect(names.count == 1 && names[0].hasPrefix("pre-upgrade-v1-") && names[0].hasSuffix(".sqlite"))
+        #expect(names.count == 1 && names[0].hasPrefix("pre-upgrade-v\(Schema.currentVersion)-") && names[0].hasSuffix(".sqlite"))
         let info = try LibraryStore.inspectBackup(root.appendingPathComponent("Backups").appendingPathComponent(names[0]))
-        #expect(info.libraryID == id && info.changeSeq == 7 && info.schemaVersion == 1)
+        #expect(info.libraryID == id && info.changeSeq == 7 && info.schemaVersion == Schema.currentVersion)
 
         // An older build now refuses the upgraded file.
         try upgraded.pool.close()
-        #expect(throws: LibraryStoreError.newerSchema(found: 2, supported: 1)) { _ = try LibraryStore(rootURL: root) }
+        #expect(throws: LibraryStoreError.newerSchema(found: Schema.currentVersion + 1, supported: Schema.currentVersion)) { _ = try LibraryStore(rootURL: root) }
     }
 
     @Test func restoringOlderBackupUpgradesInPlace() throws {
         let root = try temp()
         let old = try LibraryStore.create(at: root, name: "Restore")
         try old.pool.close()
-        let store = try LibraryStore(rootURL: root, schemaSteps: Schema.steps + [Self.v2])
+        let store = try LibraryStore(rootURL: root, schemaSteps: Schema.steps + [Self.next])
         let v1Backup = try #require(backups(root).first).description
         let url = root.appendingPathComponent("Backups").appendingPathComponent(v1Backup)
         _ = try store.restore(from: url)
-        #expect(try pragma(store, "user_version") == 2)
+        #expect(try pragma(store, "user_version") == Schema.currentVersion + 1)
         #expect(try store.pool.read { db in try db.tableExists("future_thing") })
     }
 

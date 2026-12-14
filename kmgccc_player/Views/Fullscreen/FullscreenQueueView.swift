@@ -336,8 +336,6 @@ private struct FullscreenQueueTextPalette {
 
 private struct QueueRow: View {
     @Environment(AppSettings.self) private var settings
-    @Environment(LibraryCacheServices.self) private var cacheServices
-    @Environment(\.colorScheme) private var colorScheme
     let track: Track
     let isPlaying: Bool
     let textPalette: FullscreenQueueTextPalette
@@ -346,18 +344,14 @@ private struct QueueRow: View {
     let rowHeight: CGFloat
 
     @State private var isHovering = false
-    @State private var artworkImage: NSImage?
 
     var body: some View {
-        TrackArtworkTintContent(
-            track: track,
-            tintMode: settings.artworkTintMode,
-            cacheServices: cacheServices,
-            colorScheme: colorScheme
-        ) { artworkTintColor in
+        QueueTrackArtworkContent(
+            trackID: track.id, side: artworkSize, tintMode: settings.artworkTintMode
+        ) { artworkImage, artworkTintColor in
             HStack(spacing: 12 * scale) {
                 // Artwork
-                artworkView(tintColor: artworkTintColor)
+                artworkView(artworkImage, tintColor: artworkTintColor)
                     .frame(width: artworkSize, height: artworkSize)
 
                 // Track info
@@ -401,16 +395,13 @@ private struct QueueRow: View {
             .onHover { hovering in
                 isHovering = hovering
             }
-            .task(id: currentArtworkTaskKey) {
-                await loadArtwork()
-            }
         }
     }
 
     // MARK: - Artwork View
 
     @ViewBuilder
-    private func artworkView(tintColor: Color?) -> some View {
+    private func artworkView(_ artworkImage: NSImage?, tintColor: Color?) -> some View {
         if let artworkImage {
             Image(nsImage: artworkImage)
                 .resizable()
@@ -452,31 +443,6 @@ private struct QueueRow: View {
         let minutes = totalSeconds / 60
         let seconds = totalSeconds % 60
         return String(format: "%d:%02d", minutes, seconds)
-    }
-
-    // MARK: - Load Artwork
-
-    private var currentArtworkTaskKey: String {
-        track.trackArtworkSource()?.sourceKey ?? "none-\(track.id.uuidString)"
-    }
-
-    private func loadArtwork() async {
-        guard let source = track.trackArtworkSource() else {
-            await MainActor.run {
-                artworkImage = nil
-            }
-            return
-        }
-
-        let image = await cacheServices.trackArtworkCache.thumbnail(for: source)
-        guard !Task.isCancelled else { return }
-        await MainActor.run {
-            if let image {
-                artworkImage = image
-            } else {
-                artworkImage = nil
-            }
-        }
     }
 }
 

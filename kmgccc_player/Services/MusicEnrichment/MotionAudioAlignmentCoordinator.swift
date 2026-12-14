@@ -4,7 +4,7 @@ import AVFoundation
 /// Each result belongs to one local song and one imported video, even when the
 /// artwork itself is shared by an album.
 @MainActor
-final class MotionAudioAlignmentCoordinator {
+final class MotionAudioAlignmentCoordinator: MotionOffsetProviding {
     nonisolated private struct FileStamp: Codable, Equatable, Sendable {
         let size: UInt64
         let modified: Date

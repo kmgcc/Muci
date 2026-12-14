@@ -217,45 +217,9 @@ final class StoreEntityEditor {
         try await resolver.searchCatalogAlbums(title: title, artist: artist)
     }
 
-    /// v1 `organizeAlbumTrackOrder` from the album editor: the catalog's
-    /// order replaces the album's, whatever its sort was.
     func organizeTrackOrder(_ albumID: String, catalogAlbumID: String?) async -> AlbumOrderingOutcome {
-        guard let session,
-              let input = try? await session.read({ try $0.albumOrderingInput(albumID) }) else { return .empty }
-        var outcome = AlbumOrderingOutcome()
-        let subject = AlbumOrderingSubject(input)
-        guard !LibraryNormalization.isUnknownAlbum(input.title) else { return outcome }
-        guard subject.members.count >= 2 else {
-            outcome.failures.append(AlbumOrderingFailure(albumKey: input.key, albumTitle: input.title, artist: subject.artist,
-                                                         reason: .albumNotFound, detail: "专辑内不足两首歌曲，未整理曲序"))
-            return outcome
-        }
-        switch await resolver.resolve(subject, force: true, catalogAlbumID: catalogAlbumID) {
-        case .ignored:
-            return outcome
-        case .failed(let failure):
-            outcome.failures.append(failure)
-            return outcome
-        case .ordered(let order, let positions):
-            outcome.updatedAlbumKeys.append(input.key)
-            if subject.customOrder == order, subject.sortKey == TrackSortKey.custom.rawValue, subject.catalogNumbers == positions {
-                return outcome
-            }
-            do {
-                _ = try await session.write {
-                    try await $0.setAlbumCatalogOrder(albumID, order: order.map(\.uuidString),
-                                                      numbers: Dictionary(uniqueKeysWithValues: positions.map { ($0.key.uuidString, $0.value) }))
-                }
-                outcome.updatedAlbumCount = 1
-                outcome.orderedTrackCount = order.count
-            } catch {
-                Log.error("[AlbumTrackOrdering] album order not written: \(error)", category: .library)
-                outcome.updatedAlbumKeys.removeAll()
-                outcome.failures.append(AlbumOrderingFailure(albumKey: input.key, albumTitle: input.title, artist: subject.artist,
-                                                             reason: .writeFailed, detail: "专辑曲序写入失败"))
-            }
-            return outcome
-        }
+        guard let session else { return .empty }
+        return await StoreAlbumOrdering(session: session, resolver: resolver).organize(albumID, catalogAlbumID: catalogAlbumID)
     }
 
     // MARK: Helpers

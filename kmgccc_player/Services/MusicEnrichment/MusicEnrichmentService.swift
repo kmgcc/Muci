@@ -37,7 +37,7 @@ final class MusicEnrichmentService {
     var onImportedMotion: ((MusicEnrichmentQuery, MotionArtworkResource) -> Void)?
 
     private var currentSnapshot: MusicEnrichmentSnapshot?
-    @ObservationIgnored let store: MusicEnrichmentStore
+    @ObservationIgnored let store: any MusicEnrichmentStoring
     @ObservationIgnored let client: any MusicEnrichmentFetching
     @ObservationIgnored var currentRecord: MusicEnrichmentRecord?
     @ObservationIgnored var currentKey: String?
@@ -57,7 +57,7 @@ final class MusicEnrichmentService {
     @ObservationIgnored private var selectionIDs: [String: UUID] = [:]
     @ObservationIgnored private var selectionTasks: [String: Task<MusicEnrichmentSnapshot, Error>] = [:]
 
-    init(store: MusicEnrichmentStore, client: any MusicEnrichmentFetching = MusicEnrichmentHelperClient()) {
+    init(store: any MusicEnrichmentStoring, client: any MusicEnrichmentFetching = MusicEnrichmentHelperClient()) {
         self.store = store
         self.client = client
     }

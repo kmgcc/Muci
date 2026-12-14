@@ -108,10 +108,6 @@ public struct DirectoryBatchSequence: AsyncSequence, Sendable {
         private var pendingDirectories: [(url: URL, path: String)] = []
         private var pendingFiles: [ScannedFile] = []
 
-        private static let keys: Set<URLResourceKey> = [
-            .isDirectoryKey, .isRegularFileKey, .isSymbolicLinkKey, .isAliasFileKey, .isPackageKey,
-        ]
-
         init(_ sequence: DirectoryBatchSequence) {
             self.sequence = sequence
             pendingRoots = sequence.roots.reversed()
@@ -158,24 +154,41 @@ public struct DirectoryBatchSequence: AsyncSequence, Sendable {
 
         private mutating func list(_ directory: (url: URL, path: String)) {
             guard let root else { return }
-            autoreleasepool {
-                guard let children = try? FileManager.default.contentsOfDirectory(
-                    at: directory.url, includingPropertiesForKeys: Array(Self.keys), options: [.skipsHiddenFiles]
-                ) else { return }
-                var subdirectories: [(url: URL, path: String)] = []
-                for child in children.sorted(by: { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }) {
-                    // Links and aliases inside a source are not followed (design §12.3).
-                    guard let values = try? child.resourceValues(forKeys: Self.keys), values.isSymbolicLink != true, values.isAliasFile != true else { continue }
-                    let path = directory.path.isEmpty ? child.lastPathComponent : directory.path + "/" + child.lastPathComponent
-                    if values.isDirectory == true {
-                        if values.isPackage != true, !root.excludedPaths.contains(path) { subdirectories.append((child, path)) }
-                    } else if values.isRegularFile == true, sequence.extensions.contains(child.pathExtension.lowercased()), !sequence.skips(child) {
-                        add(child, relativePath: path)
-                    }
-                }
-                // Reversed, so popLast visits folders in listing order.
-                pendingDirectories.append(contentsOf: subdirectories.reversed())
+            guard let listing = try? FolderReader.list(directory.url) else { return }
+            func inOrder(_ urls: [URL]) -> [(url: URL, path: String)] {
+                urls.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+                    .map { ($0, directory.path.isEmpty ? $0.lastPathComponent : directory.path + "/" + $0.lastPathComponent) }
             }
+            for (file, path) in inOrder(listing.files) where sequence.extensions.contains(file.pathExtension.lowercased()) && !sequence.skips(file) {
+                add(file, relativePath: path)
+            }
+            // Reversed, so popLast visits folders in listing order.
+            pendingDirectories.append(contentsOf: inOrder(listing.folders).filter { !root.excludedPaths.contains($0.path) }.reversed())
         }
     }
+}
+
+/// Files already found, in batches: what the file sync hands to the import.
+public struct ListedFiles: AsyncSequence, Sendable {
+    public typealias Element = [ScannedFile]
+    let files: [ScannedFile]
+    let batchSize: Int
+
+    public init(_ files: [ScannedFile], batchSize: Int = 100) {
+        self.files = files
+        self.batchSize = batchSize
+    }
+
+    public struct Iterator: AsyncIteratorProtocol {
+        var rest: ArraySlice<ScannedFile>
+        let batchSize: Int
+
+        public mutating func next() async -> [ScannedFile]? {
+            guard !rest.isEmpty else { return nil }
+            defer { rest = rest.dropFirst(batchSize) }
+            return Array(rest.prefix(batchSize))
+        }
+    }
+
+    public func makeAsyncIterator() -> Iterator { Iterator(rest: files[...], batchSize: batchSize) }
 }

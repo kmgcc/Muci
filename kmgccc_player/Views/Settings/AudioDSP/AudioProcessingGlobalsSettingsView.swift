@@ -1,5 +1,6 @@
 import AppKit
 import MotionKit
+import MuciLibraryStore
 import SwiftUI
 
 @MainActor
@@ -9,6 +10,8 @@ struct AudioProcessingGlobalsSettingsView: View {
 
     @EnvironmentObject private var themeStore: ThemeStore
     @State private var showsFailures = false
+    /// Songs of the playing song's album.
+    @State private var albumTrackIDs: [UUID] = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 16) {
@@ -67,46 +70,48 @@ struct AudioProcessingGlobalsSettingsView: View {
                 analyzeButtons(context)
             }
 
-            if let session = appSession.activeLibraryBinding.activeSession {
-                libraryContent(session)
+            if let loudness = appSession.storeSession?.work?.loudness {
+                libraryContent(loudness)
             }
         }
     }
 
-    private func analyzeButtons(_ context: (session: LibrarySession, track: Track)) -> some View {
-        let state = context.session.loudnessService.measurementState(for: context.track.id)
-        return HStack(spacing: 8) {
+    private func analyzeButtons(_ context: (loudness: StoreLoudnessService, track: Track)) -> some View {
+        HStack(spacing: 8) {
             Button("分析当前歌曲") {
-                context.session.startAutomationLoudnessAnalyze(trackIDs: [context.track.id])
+                context.loudness.startMeasuring([context.track.id])
             }
-            .disabled(isBusy(state))
+            .disabled(isBusy(context.loudness.state(of: context.track.id)))
             .audioDSPCapsuleButtonStyle()
 
             Button("分析当前专辑") {
-                context.session.startAutomationLoudnessAnalyze(trackIDs: albumTrackIDs(context))
+                context.loudness.startMeasuring(albumTrackIDs)
             }
-            .disabled(albumTrackIDs(context).count < 2)
+            .disabled(albumTrackIDs.count < 2)
             .audioDSPCapsuleButtonStyle()
+        }
+        .task(id: context.track.id) {
+            albumTrackIDs = []
+            let ids = await context.loudness.albumTrackIDs(of: context.track.id)
+            if !Task.isCancelled { albumTrackIDs = ids }
         }
     }
 
     @ViewBuilder
-    private func libraryContent(_ session: LibrarySession) -> some View {
-        let service = session.loudnessService
-        let tracks = session.libraryViewModel.allTracks
-        let failedIDs = service.failedTrackIDs(in: tracks.map(\.id))
-        let progress = service.libraryProgress(trackIDs: tracks.map(\.id))
-        let total = max(1, tracks.count)
+    private func libraryContent(_ loudness: StoreLoudnessService) -> some View {
+        let progress = loudness.progress
+        let count = progress.measured + progress.failed + progress.remaining
+        let total = max(1, count)
         // The scan progress is only shown while songs are still pending.
         if progress.remaining > 0 {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text("\(progress.measured.formatted()) / \(tracks.count.formatted()) 首")
+                    Text("\(progress.measured.formatted()) / \(count.formatted()) 首")
                         .settingsDescriptionStyle()
                         .monospacedDigit()
                     Spacer(minLength: 8)
-                    if service.isIdleScanPausedByListener {
-                        Button("继续分析") { session.resumeIdleLoudnessScan() }
+                    if loudness.isPausedByListener {
+                        Button("继续分析") { loudness.setPausedByListener(false) }
                             .audioDSPCapsuleButtonStyle()
                     }
                 }
@@ -119,32 +124,31 @@ struct AudioProcessingGlobalsSettingsView: View {
                     trackColor: themeStore.appForegroundPalette.primaryColor.opacity(0.14)
                 )
 
-                if let status = libraryStatusText(session, progress: progress) {
+                if let status = libraryStatusText(loudness) {
                     Text(status)
                         .settingsDescriptionStyle()
                 }
             }
         }
 
-        if !failedIDs.isEmpty {
+        if !loudness.failures.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 8) {
                     CollapsibleSectionHeader(
-                        "无法测量的歌曲 \(failedIDs.count.formatted())",
+                        "无法测量的歌曲 \(progress.failed.formatted())",
                         systemImage: "exclamationmark.circle",
                         isExpanded: $showsFailures
                     )
                     Button("全部重试") {
-                        session.startAutomationLoudnessAnalyze(trackIDs: failedIDs, force: true)
+                        loudness.startMeasuring(loudness.failures.compactMap { UUID(uuidString: $0.trackID) }, force: true)
                     }
                     .audioDSPCapsuleButtonStyle()
                 }
                 if showsFailures {
-                    let byID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 8) {
-                            ForEach(failedIDs, id: \.self) { id in
-                                failureRow(session: session, trackID: id, track: byID[id])
+                            ForEach(loudness.failures) { failure in
+                                failureRow(loudness, failure)
                             }
                         }
                         .padding(.vertical, 4)
@@ -156,20 +160,21 @@ struct AudioProcessingGlobalsSettingsView: View {
         }
     }
 
-    private func failureRow(session: LibrarySession, trackID: UUID, track: Track?) -> some View {
+    private func failureRow(_ loudness: StoreLoudnessService, _ failure: AnalysisFailure) -> some View {
         HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
-                Text(track?.title ?? "未知歌曲")
+                Text(failure.title)
                     .settingsRowLabelStyle()
                     .lineLimit(1)
-                Text([track?.artist, session.loudnessService.failureMessage(for: trackID)]
-                    .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "："))
+                Text([failure.artist, loudness.failureMessage(failure)]
+                    .filter { !$0.isEmpty }.joined(separator: "："))
                     .settingsDescriptionStyle()
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
             Button("重试") {
-                session.startAutomationLoudnessAnalyze(trackIDs: [trackID], force: true)
+                guard let id = UUID(uuidString: failure.trackID) else { return }
+                loudness.startMeasuring([id], force: true)
             }
             .audioDSPCapsuleButtonStyle()
         }
@@ -197,8 +202,7 @@ struct AudioProcessingGlobalsSettingsView: View {
         guard let context = activeLocalTrack else {
             return (nil, "未在播放")
         }
-        let service = context.session.loudnessService
-        let state = service.measurementState(for: context.track.id)
+        let state = context.loudness.state(of: context.track.id)
 
         switch state {
         case .unmeasured:
@@ -218,21 +222,8 @@ struct AudioProcessingGlobalsSettingsView: View {
         case .failed(let message):
             return (nil, message)
         case .measured:
-            let plan = context.session.audioNormalizationPlan
-            let gain: Double
-            if let audible = context.session.audioNormalizationAudibleGainDB {
-                gain = audible
-            } else if let planGain = plan?.decision.gainDB {
-                gain = planGain
-            } else if let record = service.record(for: context.track.id),
-                      let measurement = record.measurement,
-                      measurement.isUsable {
-                let decision = LoudnessGainSelector.trackGain(
-                    configuration: controller.configuration.loudness,
-                    measurement: measurement
-                )
-                gain = decision.gainDB
-            } else {
+            let player = appSession.storeSession?.playback?.playbackService
+            guard let gain = player?.audibleLoudnessGainDB ?? player?.currentLoudnessPlan?.decision.gainDB else {
                 return (0, "0.0 dB")
             }
 
@@ -249,11 +240,8 @@ struct AudioProcessingGlobalsSettingsView: View {
     }
 
     /// Only states that the bar cannot show; nil when the scan is finished.
-    private func libraryStatusText(_ session: LibrarySession, progress: LoudnessLibraryProgress) -> String? {
-        guard progress.remaining > 0 else { return nil }
-        if session.loudnessService.isIdleScanPausedByListener {
-            return "已暂停"
-        }
+    private func libraryStatusText(_ loudness: StoreLoudnessService) -> String? {
+        if loudness.isPausedByListener { return "已暂停" }
         return appSession.backgroundWorkScheduler.idleWaitReason?.message
     }
 
@@ -286,20 +274,14 @@ struct AudioProcessingGlobalsSettingsView: View {
         )
     }
 
-    private var activeLocalTrack: (session: LibrarySession, track: Track)? {
+    private var activeLocalTrack: (loudness: StoreLoudnessService, track: Track)? {
         guard appSession.playbackCoordinator?.activeSource == .local,
-              let session = appSession.activeLibraryBinding.activeSession,
-              let track = session.playerViewModel.currentTrack else {
+              let session = appSession.storeSession,
+              let loudness = session.work?.loudness,
+              let track = session.playback?.playerViewModel.currentTrack else {
             return nil
         }
-        return (session, track)
-    }
-
-    private func albumTrackIDs(_ context: (session: LibrarySession, track: Track)) -> [UUID] {
-        guard !context.track.albumGroupKey.isEmpty else { return [] }
-        return context.session.libraryViewModel.allTracks
-            .filter { $0.albumGroupKey == context.track.albumGroupKey }
-            .map(\.id)
+        return (loudness, track)
     }
 }
 

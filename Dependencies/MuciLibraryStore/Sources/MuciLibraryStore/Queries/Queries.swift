@@ -69,6 +69,9 @@ public struct TrackRow: Sendable, Equatable, Identifiable {
     public var playCount: Int
     public var likeState: String
     public var artworkHash: String?
+    /// The file is gone and no source watches it: the listener can point at
+    /// its new place.
+    public var canRelocate = false
 }
 
 public enum HomeSection: String, Sendable, CaseIterable {
@@ -254,7 +257,11 @@ extension LibraryStore {
                          SELECT 1 FROM motion_link am WHERE am.owner_type = 'album' AND am.owner_id = t.album_id AND am.motion_hash IS NOT NULL
                            AND NOT EXISTS (SELECT 1 FROM motion_link tm WHERE tm.owner_type = 'track' AND tm.owner_id = t.id AND tm.variant = am.variant)
                        ) AS has_motion,
-                       coalesce(s.play_count, 0) AS play_count, coalesce(s.like_state, 'none') AS like_state, rl.resource_hash
+                       coalesce(s.play_count, 0) AS play_count, coalesce(s.like_state, 'none') AS like_state, rl.resource_hash,
+                       CASE WHEN t.availability = 'available' THEN 0 ELSE
+                         EXISTS (SELECT 1 FROM media_location l WHERE l.media_asset_id = t.media_asset_id AND l.kind = 'referenced')
+                         AND NOT EXISTS (SELECT 1 FROM media_location l WHERE l.media_asset_id = t.media_asset_id AND l.source_id IS NOT NULL)
+                       END AS can_relocate
                 FROM track t
                 LEFT JOIN track_stats s ON s.track_id = t.id
                 LEFT JOIN resource_link rl ON rl.owner_type = 'track' AND rl.owner_id = t.id AND rl.role = 'artwork'
@@ -264,7 +271,8 @@ extension LibraryStore {
                 byID[id] = TrackRow(id: id, title: row["title"], artist: row["artist_display"], album: row["album_title"],
                                     durationMs: row["duration_ms"], available: (row["availability"] as String) == "available",
                                     hasArtwork: row["has_artwork"], hasLyrics: row["has_lyrics"], hasMotion: row["has_motion"],
-                                    playCount: row["play_count"], likeState: row["like_state"], artworkHash: row["resource_hash"])
+                                    playCount: row["play_count"], likeState: row["like_state"], artworkHash: row["resource_hash"],
+                                    canRelocate: row["can_relocate"])
             }
             return ids.compactMap { byID[$0] }
         }

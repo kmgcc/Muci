@@ -128,6 +128,8 @@ public struct AlbumDetail: Sendable, Equatable {
     public var durationMs: Int64
     /// As `AlbumRow.artworkHash`, as the original file.
     public var artwork: ArtworkFile?
+    /// The album's own square loop; nil when none or turned off.
+    public var motion: MotionFile?
 }
 
 /// An artist page's header.
@@ -314,7 +316,19 @@ extension LibraryStore {
                 albumType: EffectiveMetadata.text(fields["albumType"]) ?? "",
                 genres: Self.genres(fields["genreTags"]),
                 description: EffectiveMetadata.text(fields["description"]) ?? "",
-                trackCount: row["n"], durationMs: row["d"], artwork: artwork)
+                trackCount: row["n"], durationMs: row["d"], artwork: artwork,
+                motion: try self.albumMotion(db, id))
+        }
+    }
+
+    private func albumMotion(_ db: Database, _ id: String) throws -> MotionFile? {
+        try Row.fetchOne(db, sql: """
+            SELECT ml.variant, ml.motion_hash, ml.loop_start_ms, ml.loop_duration_ms, ma.ext
+            FROM motion_link ml JOIN motion_artwork ma ON ma.hash = ml.motion_hash
+            WHERE ml.owner_type = 'album' AND ml.owner_id = ? AND ml.variant = 'square'
+            """, arguments: [id]).map { row in
+            MotionFile(variant: row["variant"], hash: row["motion_hash"], url: motion.url(hash: row["motion_hash"], ext: row["ext"]),
+                       loopStartMs: row["loop_start_ms"], loopDurationMs: row["loop_duration_ms"], fromAlbum: true)
         }
     }
 

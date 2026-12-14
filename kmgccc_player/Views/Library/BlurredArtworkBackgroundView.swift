@@ -133,44 +133,12 @@ final class HeaderHaloState {
     }
 }
 
-struct HeaderHaloBackgroundView: View {
-    let state: HeaderHaloState
-    let currentSource: NSImage?
-    let incomingSource: NSImage?
-    let sourceBlendOpacity: Double
-    let presentationOpacity: Double
-    var bloomSize: CGFloat = HeaderHaloState.bloomSize
-
-    var body: some View {
-        let _ = LyricsRuntimeProfile.markBody("HeaderHaloBackgroundView.body")
-        Group {
-            let hasSource = currentSource != nil || incomingSource != nil
-            if let anchor = state.anchor, hasSource {
-                let haloY = anchor.y + state.contentSpaceOffset
-                LowCostHaloLayerView(
-                    currentSource: currentSource,
-                    incomingSource: incomingSource,
-                    sourceBlendOpacity: sourceBlendOpacity,
-                    bloomSize: bloomSize
-                )
-                .opacity(presentationOpacity)
-                .scaleEffect(state.scale)
-                .position(x: anchor.x, y: haloY)
-            }
-        }
-        .frame(height: 0)
-        .allowsHitTesting(false)
-    }
-}
-
 struct HeaderFullWindowBackgroundView: View {
     @Environment(\.accessibilityReduceMotion) private var accessibilityReduceMotion
     @Environment(\.motionPolicy) private var configuredMotionPolicy
 
     let state: HeaderHaloState
-    let currentSource: NSImage?
-    let incomingSource: NSImage?
-    let sourceBlendOpacity: Double
+    let source: NSImage?
     let presentationOpacity: Double
     var xOffset: CGFloat = 0
     var yOffset: CGFloat = 0
@@ -178,13 +146,10 @@ struct HeaderFullWindowBackgroundView: View {
 
     var body: some View {
         Group {
-            let hasSource = currentSource != nil || incomingSource != nil
-            if let anchor = state.anchor, hasSource {
+            if let anchor = state.anchor, let source {
                 let haloY = anchor.y + state.contentSpaceOffset + yOffset
                 LowCostHaloLayerView(
-                    currentSource: currentSource,
-                    incomingSource: incomingSource,
-                    sourceBlendOpacity: sourceBlendOpacity,
+                    source: source,
                     bloomSize: bloomSize
                 )
                 .opacity(presentationOpacity)
@@ -209,9 +174,7 @@ struct HeaderFullWindowBackgroundView: View {
 }
 
 private struct LowCostHaloLayerView: View {
-    let currentSource: NSImage?
-    let incomingSource: NSImage?
-    let sourceBlendOpacity: Double
+    let source: NSImage
     let bloomSize: CGFloat
 
     @Environment(\.colorScheme) private var colorScheme
@@ -227,19 +190,10 @@ private struct LowCostHaloLayerView: View {
 
         ZStack {
             ZStack {
-                if let currentSource {
-                    Image(nsImage: currentSource)
-                        .resizable()
-                        .interpolation(.medium)
-                        .aspectRatio(contentMode: .fill)
-                }
-                if let incomingSource {
-                    Image(nsImage: incomingSource)
-                        .resizable()
-                        .interpolation(.medium)
-                        .aspectRatio(contentMode: .fill)
-                        .opacity(sourceBlendOpacity)
-                }
+                Image(nsImage: source)
+                    .resizable()
+                    .interpolation(.medium)
+                    .aspectRatio(contentMode: .fill)
             }
             .frame(width: scaledBloom, height: scaledExtent)
             .blur(radius: blurRadius, opaque: false)

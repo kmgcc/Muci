@@ -3,8 +3,7 @@
 //  kmgccc_player
 //
 //  The music sources of a v2 library that plays songs in place, and what
-//  deleting a song does with its file. Reconnecting a source returns with
-//  the file sync (4d).
+//  deleting a song does with its file.
 //
 
 import MotionKit
@@ -28,7 +27,7 @@ struct StoreSourceSettings: View {
     private static let collapsedCount = 6
 
     private var rows: [SourceRow] { sources.value ?? [] }
-    private var scanning: Set<String> { session.importer?.runningRescans ?? [] }
+    private var scanning: Set<String> { session.sync?.scanning ?? [] }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
@@ -61,7 +60,7 @@ struct StoreSourceSettings: View {
         SettingsSection("音乐来源", headerTrailing: {
             HStack(spacing: 4) {
                 Button {
-                    Task { for source in rows { await session.importer?.rescan(source: source.id) } }
+                    Task { for source in rows { await session.sync?.scan(source.id) } }
                 } label: {
                     Image(systemName: "arrow.triangle.2.circlepath")
                         .font(.system(size: 13, weight: .medium))
@@ -105,8 +104,9 @@ struct StoreSourceSettings: View {
                             mode: source.kind == .directory ? .directory : .file,
                             status: ReferencedSourceStatus(rawValue: source.status) ?? .available,
                             isScanning: scanning.contains(source.id),
-                            scanFailed: false,
-                            onRescan: { Task { await session.importer?.rescan(source: source.id) } },
+                            scanFailed: session.sync?.failed.contains(source.id) == true,
+                            onRescan: { Task { await session.sync?.scan(source.id) } },
+                            onReconnect: { Task { await session.sync?.reconnect(source.id) } },
                             onRemove: { pendingRemoval = source }
                         )
                         .settingsSearchAnchor("library.source.\(source.id)")

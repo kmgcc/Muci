@@ -31,7 +31,23 @@ final class StoreTrackListPage {
     private(set) var order: TrackOrder?
     let multiselect = TrackListMultiselect()
 
-    @ObservationIgnored private var uuidIDs: (seq: Int64, count: Int, ids: [UUID]) = (-1, 0, [])
+    /// What the page is searched for; empty shows the whole list.
+    private(set) var searchText = ""
+    /// The matches; `nil` until the first search of a text returns.
+    private(set) var matches: Matches?
+    /// Bumped whenever the matches change.
+    private(set) var matchesRevision = 0
+
+    nonisolated struct Matches: Sendable {
+        var ids: [String]
+        var lyrics: [String: LyricMatch]
+        /// Found by title, artist and album: the index is being built.
+        var isPartial: Bool
+    }
+
+    @ObservationIgnored private var searchTask: Task<Void, Never>?
+    @ObservationIgnored private var indexTask: Task<Void, Never>?
+    @ObservationIgnored private var uuidIDs: (seq: Int64, revision: Int, count: Int, ids: [UUID]) = (-1, -1, 0, [])
 
     @ObservationIgnored private weak var session: StoreLibrarySession?
     @ObservationIgnored private let playback: Playback
@@ -46,15 +62,16 @@ final class StoreTrackListPage {
     /// Where a queue starts and how it continues.
     enum Start: Equatable {
         /// At this song, in the listener's play mode.
-        case track(Int)
+        case track(Int, at: Double? = nil)
         /// At this song, in list order whatever the play mode.
-        case inOrder(Int)
+        case inOrder(Int, at: Double? = nil)
         /// At a song the shuffle picks.
         case shuffled
     }
 
     init?(session: StoreLibrarySession, selection: BrowseSelection, playback: Playback) {
-        guard let scope = selection.trackScope else { return nil }
+        // Home shows its search among all songs.
+        guard let scope = selection == .home ? .all : selection.trackScope else { return nil }
         self.session = session
         self.selection = selection
         self.scope = scope
@@ -74,14 +91,16 @@ final class StoreTrackListPage {
     /// Album rows carry their number where other lists show the cover.
     var showsArtwork: Bool { trackNumbers == nil }
 
-    var ids: [String]? { list.ids.value }
+    /// The songs shown: the list, or its matches while searching.
+    var ids: [String]? { isSearching ? matches?.ids ?? list.ids.value : list.ids.value }
+    var isSearching: Bool { !searchText.isEmpty }
 
     /// The list as UUIDs, for selection and reordering; parsed once per list.
     var orderedUUIDs: [UUID] {
         guard let ids else { return [] }
         let seq = list.ids.seq
-        if uuidIDs.seq != seq || uuidIDs.count != ids.count {
-            uuidIDs = (seq, ids.count, ids.compactMap(UUID.init(uuidString:)))
+        if uuidIDs.seq != seq || uuidIDs.revision != matchesRevision || uuidIDs.count != ids.count {
+            uuidIDs = (seq, matchesRevision, ids.count, ids.compactMap(UUID.init(uuidString:)))
         }
         return uuidIDs.ids
     }
@@ -118,11 +137,13 @@ final class StoreTrackListPage {
             }
         }
         self.order = order
+        list.ids.onValueChanged = { [weak self] in self?.searchAgain() }
         list.start(session: session, scope: scope, order: order)
     }
 
     func stop() {
         multiselect.clear()
+        search("")
         list.stop()
         summary.stop()
         trackNumbers?.stop()
@@ -131,7 +152,7 @@ final class StoreTrackListPage {
 
     /// The row for `id` once read.
     func row(_ id: String) -> TrackRowModel? {
-        list.row(id).flatMap(Self.rowModel)
+        list.row(id).flatMap { Self.rowModel($0, lyric: lyric(id)) }
     }
 
     /// Row `index` is being shown: read it and the rows a scroll reaches
@@ -140,6 +161,85 @@ final class StoreTrackListPage {
         guard let ids, ids.indices.contains(index) else { return }
         let window = max(0, index - Self.prefetchBehind)..<min(ids.count, index + Self.prefetchAhead)
         list.ensureRows(ids[window])
+    }
+
+    private func lyric(_ id: String) -> LyricMatch? { isSearching ? matches?.lyrics[id] : nil }
+
+    /// A song found by its lyrics is taller: the line is shown under it.
+    func rowHeight(_ id: String) -> CGFloat {
+        lyric(id) == nil ? Constants.Layout.TrackRow.height : Constants.Layout.TrackRow.lyricSnippetHeight
+    }
+
+    var rowsHeight: CGFloat {
+        let count = CGFloat(ids?.count ?? 0)
+        let sung = isSearching ? CGFloat(matches?.lyrics.count ?? 0) : 0
+        return count * Constants.Layout.TrackRow.height
+            + sung * (Constants.Layout.TrackRow.lyricSnippetHeight - Constants.Layout.TrackRow.height)
+    }
+
+    // MARK: Search (design §13)
+
+    /// Keeps the songs of this list that match, best first. The rows shown
+    /// stay until the new matches arrive.
+    func search(_ text: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text != searchText else { return }
+        searchText = text
+        searchTask?.cancel()
+        if text.isEmpty {
+            indexTask?.cancel()
+            indexTask = nil
+            matches = nil
+            matchesRevision += 1
+            return
+        }
+        multiselect.clear()
+        runSearch(after: .milliseconds(150))
+        guard indexTask == nil, let updates = session?.search?.updates() else { return }
+        indexTask = Task { [weak self] in
+            // The first one is the state as it is.
+            for await _ in updates.dropFirst() {
+                guard !Task.isCancelled else { return }
+                self?.searchAgain()
+            }
+        }
+    }
+
+    private func searchAgain() {
+        if isSearching { runSearch(after: .zero) }
+    }
+
+    private func runSearch(after delay: Duration) {
+        guard let session else { return }
+        let (text, scope) = (searchText, scope)
+        searchTask?.cancel()
+        searchTask = Task { [weak self] in
+            if delay > .zero { try? await Task.sleep(for: delay) }
+            guard !Task.isCancelled, let self, let ids = self.list.ids.value, let search = session.search else { return }
+            do {
+                let matches = try await session.read { _ in
+                    let found = try search.search(text, within: scope == .all ? nil : ids,
+                                                  limit: max(100, min(2_000, ids.count)))
+                    return Self.matches(found, in: ids)
+                }
+                guard !Task.isCancelled, self.searchText == text else { return }
+                self.matches = matches
+                self.matchesRevision += 1
+            } catch {
+                guard !Task.isCancelled else { return }
+                Log.error("[StoreTrackList] search failed: \(error)", category: .library)
+            }
+        }
+    }
+
+    /// Equal scores keep the list's order (v1).
+    nonisolated static func matches(_ found: SearchResults, in ids: [String]) -> Matches {
+        let positions = Dictionary(ids.enumerated().map { ($0.element, $0.offset) }) { first, _ in first }
+        let hits = found.hits.compactMap { hit in positions[hit.id].map { (hit: hit, position: $0) } }
+            .sorted { ($1.hit.score, $0.position) < ($0.hit.score, $1.position) }
+        return Matches(ids: hits.map(\.hit.id),
+                       lyrics: Dictionary(hits.compactMap { item in item.hit.lyric.map { (item.hit.id, $0) } }) { first, _ in first },
+                       isPartial: found.isPartial)
     }
 
     private static let prefetchBehind = 20
@@ -161,12 +261,14 @@ final class StoreTrackListPage {
         return String(index + 1)
     }
 
-    /// Plays the list's playable songs in the order shown, from `id`.
-    func play(from id: String) async throws {
+    /// Plays the list's playable songs in its order, from `id`; while
+    /// searching the whole list still follows (v1). `time`: from the line
+    /// that matched.
+    func play(from id: String, at time: Double? = nil) async throws {
         guard let tracks = try await playableTracks(),
               let target = UUID(uuidString: id),
               let index = tracks.firstIndex(where: { $0.id == target }) else { return }
-        playback.play(tracks, playsInOrder ? .inOrder(index) : .track(index), queueSource)
+        playback.play(tracks, playsInOrder ? .inOrder(index, at: time) : .track(index, at: time), queueSource)
     }
 
     /// Queues these songs after the current one; returns how many joined.
@@ -212,15 +314,15 @@ final class StoreTrackListPage {
         return try await playback.tracks(ids)
     }
 
-    static func rowModel(_ row: TrackRow) -> TrackRowModel? {
+    static func rowModel(_ row: TrackRow, lyric: LyricMatch? = nil) -> TrackRowModel? {
         guard let id = UUID(uuidString: row.id) else { return nil }
         return TrackRowModel(
             id: id,
             title: row.title,
             artist: row.artist,
-            lyricSnippetLine: nil,
-            lyricSnippetStartTime: nil,
-            lyricHighlightRanges: [],
+            lyricSnippetLine: lyric?.line,
+            lyricSnippetStartTime: lyric?.time,
+            lyricHighlightRanges: lyric?.highlights.map { SearchHighlightRange(location: $0.location, length: $0.length) } ?? [],
             durationText: durationText(row.durationMs),
             artworkData: nil,
             artworkFileURL: nil,
@@ -249,13 +351,22 @@ extension StoreTrackListPage.Playback {
             play: { [weak session] tracks, start, source in
                 guard let coordinator = session?.playback?.playbackCoordinator else { return }
                 switch start {
-                case .track(let index):
+                case .track(let index, let time):
                     guard tracks.indices.contains(index) else { return }
-                    coordinator.playTrack(tracks[index], inQueueFrom: tracks, libraryQueueSource: source)
-                case .inOrder(let index):
+                    if let time {
+                        coordinator.playTrack(tracks[index], inQueueFrom: tracks, seekTo: time, libraryQueueSource: source)
+                    } else {
+                        coordinator.playTrack(tracks[index], inQueueFrom: tracks, libraryQueueSource: source)
+                    }
+                case .inOrder(let index, let time):
                     guard tracks.indices.contains(index) else { return }
-                    coordinator.playTracks(tracks, startingAt: index, libraryQueueSource: source,
-                                           startPolicy: .forceSequentialTemporary)
+                    if let time {
+                        coordinator.playTracks(tracks, startingAt: index, seekTo: time, libraryQueueSource: source,
+                                               startPolicy: .forceSequentialTemporary)
+                    } else {
+                        coordinator.playTracks(tracks, startingAt: index, libraryQueueSource: source,
+                                               startPolicy: .forceSequentialTemporary)
+                    }
                 case .shuffled:
                     coordinator.playRandomTracks(tracks, libraryQueueSource: source)
                 }

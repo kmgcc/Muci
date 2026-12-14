@@ -56,6 +56,8 @@ final class FullscreenWindowManager: NSObject, NSWindowDelegate, ObservableObjec
     weak var lyricsVM: LyricsViewModel?
     weak var ledMeterProvider: LEDMeterServiceProvider?
     weak var cacheServices: LibraryCacheServices?
+    /// The queue's covers.
+    private weak var thumbnails: LibraryThumbnails?
     weak var skinManager: SkinManager?
     weak var uiState: UIStateViewModel?
     weak var coverDownloadService: CoverDownloadService?
@@ -100,6 +102,7 @@ final class FullscreenWindowManager: NSObject, NSWindowDelegate, ObservableObjec
         lyricsVM: LyricsViewModel,
         ledMeterProvider: LEDMeterServiceProvider,
         cacheServices: LibraryCacheServices,
+        thumbnails: LibraryThumbnails?,
         skinManager: SkinManager,
         uiState: UIStateViewModel
     ) {
@@ -109,6 +112,7 @@ final class FullscreenWindowManager: NSObject, NSWindowDelegate, ObservableObjec
         self.lyricsVM = lyricsVM
         self.ledMeterProvider = ledMeterProvider
         self.cacheServices = cacheServices
+        self.thumbnails = thumbnails
         self.skinManager = skinManager
         self.uiState = uiState
     }
@@ -142,6 +146,7 @@ final class FullscreenWindowManager: NSObject, NSWindowDelegate, ObservableObjec
         lyricsVM = nil
         ledMeterProvider = nil
         cacheServices = nil
+        thumbnails = nil
         coverDownloadService = nil
         netEaseCoverService = nil
     }
@@ -260,6 +265,7 @@ final class FullscreenWindowManager: NSObject, NSWindowDelegate, ObservableObjec
             contentView = AnyView(
                 baseContentView
                     .environment(cacheServices)
+                    .environment(thumbnails)
                     .environment(uiState)
                     .environment(coverDownloadService)
                     .environment(netEaseCoverService)

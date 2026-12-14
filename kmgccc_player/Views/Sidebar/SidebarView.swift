@@ -22,15 +22,10 @@ import SwiftUI
 /// The NavigationSplitView sidebar column automatically gets system Liquid Glass.
 struct SidebarView: View {
 
-    /// v1 library only: the settings sheet and the failed-enrichment editor
-    /// still read it until those move to the store (4b, 4e).
-    @Environment(LibraryViewModel.self) private var libraryVM: LibraryViewModel?
     @Environment(LibraryBrowseModel.self) private var browse
     @Environment(LibraryCollectionsModel.self) private var collections
     @Environment(\.storeLibrarySession) private var storeSession
     @Environment(LibraryThumbnails.self) private var thumbnails: LibraryThumbnails?
-    /// v1 import enrichment; v2 imports return in 4c.
-    @Environment(ImportEnrichmentService.self) private var importEnrichmentService: ImportEnrichmentService?
     @Environment(PlayerViewModel.self) private var playerVM
     @Environment(PlaybackCoordinator.self) private var playbackCoordinator
     @Environment(LyricsViewModel.self) private var lyricsVM
@@ -532,7 +527,9 @@ struct SidebarView: View {
             )
                 .environment(settings)
                 .environment(uiState)
-                .environment(libraryVM)
+                .environment(\.storeLibrarySession, storeSession)
+                .environment(\.libraryTrackActions, appSession.trackActions)
+                .environment(storeSession?.thumbnails)
                 .environment(playerVM)
                 .environment(playbackCoordinator)
                 .environment(lyricsVM)
@@ -806,29 +803,23 @@ struct SidebarView: View {
             || hasArtworkRenovationForSidebar
     }
 
-    private var activeSessionForLoudness: LibrarySession? {
-        appSession.activeLibraryBinding.activeSession
-    }
-
-    private var libraryCompletionService: LibraryCompletionService? {
-        appSession.activeLibraryBinding.activeSession?.libraryCompletionService
-    }
+    private var work: StoreBackgroundWork? { storeSession?.work }
+    private var importEnrichmentService: StoreImportEnrichment? { work?.enrichment }
+    private var libraryCompletionService: StoreLibraryCompletion? { work?.completion }
 
     /// Library-wide loudness measurement running in idle time. A Job the
     /// listener started has its own card above.
     private var backgroundLoudnessSidebarProgress: SidebarTaskProgress? {
-        guard let session = activeSessionForLoudness,
-              session.loudnessService.isBackgroundAnalysisVisible,
+        guard let loudness = work?.loudness, loudness.isBackgroundAnalysisVisible,
               !appSession.activeLibraryTasks.contains(where: {
                   !$0.state.isTerminal && $0.kind == .loudnessAnalysis
               }) else { return nil }
-        let ids = session.libraryViewModel.allTracks.map(\.id)
-        let progress = session.loudnessService.libraryProgress(trackIDs: ids)
+        let progress = loudness.progress
         // Only a large library pass interrupts; a short one stays on the
         // Background Tasks page.
         guard progress.remaining >= SidebarTaskVisibility.largeBatchCount else { return nil }
         let done = progress.measured + progress.failed
-        let total = max(ids.count, 1)
+        let total = max(done + progress.remaining, 1)
         return SidebarTaskProgress(
             title: "正在分析",
             detail: "分析歌曲音量以提供音量均衡",
@@ -865,7 +856,7 @@ struct SidebarView: View {
             if let progress = backgroundLoudnessSidebarProgress {
                 SidebarTaskProgressView(
                     progress: progress,
-                    onPause: { activeSessionForLoudness?.pauseIdleLoudnessScan() }
+                    onPause: { work?.loudness.setPausedByListener(true) }
                 )
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
@@ -939,8 +930,7 @@ struct SidebarView: View {
     /// re-evaluate the whole sidebar. The progress row itself observes the
     /// revision (see `SidebarArtworkRenovationRow`).
     private var hasArtworkRenovationForSidebar: Bool {
-        guard let source = appSession.activeLibraryBinding.activeSession?.cacheServices.artworkRenovationSource,
-              source.isVisible, !source.isPaused, source.lastError == nil else { return false }
+        guard let source = work?.renovation, source.isVisible, !source.isPaused else { return false }
         return appSession.backgroundWorkScheduler.activity(of: .artworkRenovation).running > 0
     }
 
@@ -1457,10 +1447,10 @@ struct SidebarView: View {
         }
     }
 
-    private static func enrichmentProgress(_ service: ImportEnrichmentService) -> SidebarTaskProgress {
+    private static func enrichmentProgress(_ service: StoreImportEnrichment) -> SidebarTaskProgress {
         let progress = service.progress
-        let fraction = progress.totalEnqueued > 0
-            ? Double(progress.completedCount) / Double(progress.totalEnqueued)
+        let fraction = progress.total > 0
+            ? Double(progress.completed) / Double(progress.total)
             : nil
         return SidebarTaskProgress(
             title: "正在补全导入内容",
@@ -1949,20 +1939,20 @@ private struct SidebarArtworkRenovationRow: View {
         }
     }
 
-    private var source: ArtworkRenovationWorkSource? {
+    private var source: StoreArtworkRenovation? {
         let scheduler = appSession.backgroundWorkScheduler
         // Activity is stored outside Observation; its revision publishes
         // starts, scheduler pauses, resumes and completions without polling.
         _ = scheduler.activityRevision
-        guard let source = appSession.activeLibraryBinding.activeSession?.cacheServices.artworkRenovationSource,
-              source.isVisible, !source.isPaused, source.lastError == nil,
+        guard let source = appSession.storeSession?.work?.renovation,
+              source.isVisible, !source.isPaused,
               scheduler.activity(of: .artworkRenovation).running > 0 else { return nil }
         return source
     }
 }
 
 private struct SidebarLibraryCompletionRow: View {
-    let service: LibraryCompletionService
+    let service: StoreLibraryCompletion
 
     var body: some View {
         Button {

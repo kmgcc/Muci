@@ -21,12 +21,14 @@ nonisolated struct StorageUsageReport: Sendable, Equatable {
     }
 }
 
-/// One audio file of a referenced library. `knownSize` comes from the
-/// fingerprint stored with the track; the file is read only when it is
-/// missing.
-nonisolated struct ExternalAudioFile: Sendable, Hashable {
-    let path: String
-    let knownSize: Int64?
+/// Where the open library keeps its files.
+nonisolated struct LibraryFileAreas: Sendable {
+    let library: URL
+    /// Search index and other data made from the library.
+    let derived: URL
+    let caches: LibraryStorageLocations
+    /// Size of the audio a library plays from its source folders.
+    let externalAudioBytes: Int64
 }
 
 /// Size of a library that is not open, measured from its folder alone.
@@ -40,16 +42,17 @@ nonisolated struct InactiveLibraryUsage: Sendable, Equatable, Identifiable {
 
 nonisolated enum StorageUsageScanner {
     /// Measures the open library, its external audio and the App's own data.
-    static func measure(
-        storage: LibraryStorageLocations,
-        externalAudio: [ExternalAudioFile]
-    ) -> StorageUsageReport {
+    static func measure(_ areas: LibraryFileAreas) -> StorageUsageReport {
         var report = StorageUsageReport()
-        report.bytes = measureLibraryFolder(storage: storage)
-        report.bytes[.externalMusic] = measureExternalAudio(externalAudio)
+        report.bytes = measureLibraryFolder(storage: areas.caches)
+        let music = allocatedSize(of: areas.library.appendingPathComponent("Media", isDirectory: true))
+        report.bytes[.music, default: 0] += music
+        report.bytes[.libraryContent, default: 0] += max(0, allocatedSize(of: areas.library) - music)
+        report.bytes[.indexes, default: 0] += allocatedSize(of: areas.derived)
+        report.bytes[.externalMusic] = areas.externalAudioBytes
         report.bytes[.onlineCache, default: 0] += allocatedSize(of: AppStorageLocations.networkCacheURL)
         report.bytes[.appData] = AppStorageLocations.appDataURLs.reduce(0) { $0 + allocatedSize(of: $1) }
-        report.volumeAvailableBytes = volumeAvailableBytes(at: storage.libraryRootURL)
+        report.volumeAvailableBytes = volumeAvailableBytes(at: areas.library)
         return report
     }
 
@@ -103,19 +106,6 @@ nonisolated enum StorageUsageScanner {
         var total: Int64 = 0
         for case let child as URL in enumerator {
             total += regularFileSize(child) ?? 0
-        }
-        return total
-    }
-
-    private static func measureExternalAudio(_ files: [ExternalAudioFile]) -> Int64 {
-        var seen = Set<String>()
-        var total: Int64 = 0
-        for file in files where seen.insert(file.path).inserted {
-            if let known = file.knownSize, known > 0 {
-                total += known
-            } else {
-                total += regularFileSize(URL(fileURLWithPath: file.path)) ?? 0
-            }
         }
         return total
     }

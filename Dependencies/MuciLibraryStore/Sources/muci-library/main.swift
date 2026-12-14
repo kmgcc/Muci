@@ -19,5 +19,5 @@ case "import": try await runImport(Array(arguments.dropFirst()))
 case "migrate": runMigrate(Array(arguments.dropFirst()))
 case "assess": runAssess(Array(arguments.dropFirst()))
 case "": print("usage: muci-library create|import|migrate|sortcheck|bench|thumbs|areas|backup|check|mkbackup|bump|restore-child|scale …"); exit(2)
-default: try runQuery(arguments)
+default: try await runQuery(arguments)
 }

@@ -6,12 +6,18 @@
 //  coordinator, meter and lyrics model a v1 session builds, fed by playback
 //  snapshots instead of the library's full track list (design §8.5).
 //
-//  Play counts, likes and history go to the library (`StorePlaybackRecords`);
-//  refreshed bookmarks are not saved until 4d.
+//  Play counts, likes and history go to the library (`StorePlaybackRecords`).
 //
 
 import Foundation
 import MuciLibraryStore
+
+nonisolated struct OpenedAudio: Sendable {
+    let url: URL
+    let lease: SecurityScopedResourceLease
+    let duration: Double
+    let selection: AudioMediaSelection?
+}
 
 @MainActor
 final class StorePlaybackStack {
@@ -39,7 +45,9 @@ final class StorePlaybackStack {
     init(store: LibraryStore, libraryRoot: URL, instanceID: String, sourceAccess: StoreSourceAccess,
          readCurrentTrack: @escaping CurrentTrackModel.Read) {
         self.libraryRoot = libraryRoot
-        let cacheServices = LibraryCacheServices(paths: LibraryPaths(rootURL: Self.cacheRoot(instanceID: instanceID)))
+        let cacheServices = LibraryCacheServices(paths: LibraryPaths(rootURL: Self.cacheRoot(instanceID: instanceID))) {
+            LibraryMusicEnrichmentStore(library: store, cache: $0)
+        }
         let statsWriter = StoreStatsWriter(store: store)
         let preferenceStatsService = PreferenceStatsService(persistence: .store { [weak statsWriter] id, duration, update in
             statsWriter?.write(id, duration: duration, update: update)
@@ -116,10 +124,30 @@ final class StorePlaybackStack {
         playbackService.loudnessPlanProvider = { [weak loudness] track, _, configuration in
             loudness?.plan(track: track, configuration: configuration) ?? .disabled
         }
-        // Switching normalization applies to the playing song at once.
-        playbackService.onLoudnessEnabledChanged = { [weak playbackService] _ in
-            playbackService?.reapplyLoudnessPlans(glideSeconds: 0.25)
+        MotionArtworkSongClock.shared.source = { [weak playbackCoordinator] in
+            playbackCoordinator.map { (time: $0.audiblePlaybackTime, duration: $0.presentation.duration) }
         }
+        MotionArtworkSongClock.shared.localTrack = { [weak playbackCoordinator, weak playerViewModel] in
+            playbackCoordinator?.activeSource == .local ? playerViewModel?.currentTrack : nil
+        }
+    }
+
+    /// The next songs in play order after the current one.
+    func upcomingTrackIDs(limit: Int) -> [String] {
+        let queue = playbackService.currentQueueTracks()
+        let start = (playbackService.currentQueueDisplayIndex() ?? -1) + 1
+        guard start < queue.count else { return [] }
+        return queue[start..<min(queue.count, start + limit)].map(\.id.uuidString)
+    }
+
+    /// The file a song plays from, held open by its lease.
+    func openAudio(_ id: String, session: StoreLibrarySession) async throws -> OpenedAudio? {
+        guard let item = try await session.read({ try $0.playbackSnapshots([id]).value.first }),
+              let locator = StorePlaybackTracks.locator(item) else { return nil }
+        let resolver = LocalAudioResourceResolver(paths: LibraryPaths(rootURL: libraryRoot), authorizedSourceRoots: sourceRoots.snapshot())
+        guard let file = await Task.detached(operation: { try? resolver.resolve(locator) }).value else { return nil }
+        return OpenedAudio(url: file.url, lease: file.lease, duration: Double(item.durationMs) / 1000,
+                           selection: item.segment.map { StorePlaybackTracks.selection($0, assetID: item.assetID) })
     }
 
     /// Every track of the library, by title: the queue a shuffle restore

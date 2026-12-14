@@ -30,8 +30,58 @@ public struct AnalysisTarget: Sendable, Hashable {
     public var segmentKey: String
     public var input: InputIdentity
 
+    /// As `background_job.target_id` names it.
+    public var id: String { "\(assetID)|\(segmentKey)" }
+    public var job: JobTarget { JobTarget(type: "media_asset", id: id) }
+    /// A failed job's payload: another try only once the file changed.
+    public var inputKey: String { "\(input.size):\(input.mtimeNs)" }
+
     public static func == (a: AnalysisTarget, b: AnalysisTarget) -> Bool { a.assetID == b.assetID && a.segmentKey == b.segmentKey }
     public func hash(into hasher: inout Hasher) { hasher.combine(assetID); hasher.combine(segmentKey) }
+}
+
+/// One piece of audio to analyse, named by a track that plays it.
+public struct AnalysisWork: Sendable, Equatable {
+    public var trackID: String
+    public var target: AnalysisTarget
+}
+
+/// What makes a stored analysis current and useful. The paths are JSON paths
+/// into its values.
+public struct AnalysisStandard: Sendable {
+    public var kind: String
+    public var version: Int
+    /// Values a current result has; one without the value, such as a result
+    /// that says the file cannot be decoded, is current.
+    public var expecting: [String: Int]
+    /// Values a result with something in it has, none of them zero.
+    public var requiring: [String]
+
+    public init(kind: String, version: Int, expecting: [String: Int] = [:], requiring: [String] = []) {
+        self.kind = kind
+        self.version = version
+        self.expecting = expecting
+        self.requiring = requiring
+    }
+}
+
+public struct AnalysisFailure: Sendable, Equatable, Identifiable {
+    public var trackID: String
+    public var title: String
+    public var artist: String
+    /// Why the last try failed; nil when the audio itself holds nothing.
+    public var message: String?
+
+    public var id: String { trackID }
+}
+
+public struct AlignmentWork: Sendable, Equatable {
+    public var trackID: String
+    public var target: AnalysisTarget
+    public var motionHash: String
+    public var motionURL: URL
+
+    public var job: JobTarget { JobTarget(type: "media_asset", id: "\(target.id)|\(motionHash)") }
 }
 
 public enum StaleReason: String, Sendable { case algorithm, input }
@@ -142,24 +192,102 @@ extension LibraryStore {
         return InputIdentity(size: row["size"], mtimeNs: row["mtime_ns"], digest: row["content_digest"]).matches(target.input)
     }
 
-    /// Playable audio with no `kind` result, or a stale one.
-    public func staleAnalyses(kind: String, currentVersion: Int, limit: Int = 500) throws -> [AnalysisTarget] {
+    /// The segment of `t` as `audio_analysis` and `motion_alignment` key it.
+    private static let segmentSQL = """
+        CASE WHEN t.segment_start IS NULL THEN ''
+             ELSE t.segment_start || '+' || coalesce(t.segment_length, 0) || '@' || coalesce(t.segment_timescale, 0) END
+        """
+
+    /// Job `j` keeps its target out of a backlog: running, waiting for its
+    /// next try, or failed for the file as it still is.
+    private static let heldBack = """
+        (j.state = 'running' OR (j.state = 'queued' AND coalesce(j.next_attempt_at, 0) > :now)
+         OR (j.state = 'failed' AND j.payload IS ml.size || ':' || ml.mtime_ns))
+        """
+
+    private static func staleAnalysis(_ standard: AnalysisStandard) -> String {
+        let mismatched = standard.expecting.sorted { $0.key < $1.key }
+            .map { " OR coalesce(json_extract(CAST(a.\"values\" AS TEXT), '\($0.key)'), \($0.value)) != \($0.value)" }.joined()
+        return """
+            (a.media_asset_id IS NULL OR a.algorithm_version < :version
+              OR (a.input_digest IS NOT NULL AND ml.content_digest IS NOT NULL AND a.input_digest != ml.content_digest)
+              OR ((a.input_digest IS NULL OR ml.content_digest IS NULL)
+                  AND (a.input_size IS NOT ml.size OR a.input_mtime_ns IS NOT ml.mtime_ns))\(mismatched))
+            """
+    }
+
+    /// The result says there was nothing to measure.
+    private static func emptyAnalysis(_ standard: AnalysisStandard) -> String {
+        guard !standard.requiring.isEmpty else { return "0" }
+        return "(a.media_asset_id IS NOT NULL AND ("
+            + standard.requiring.map { "coalesce(json_extract(CAST(a.\"values\" AS TEXT), '\($0)'), 0) = 0" }.joined(separator: " OR ") + "))"
+    }
+
+    private static let analysisSourceSQL = """
+        FROM track t JOIN media_location ml ON ml.media_asset_id = t.media_asset_id AND ml.is_primary = 1
+        LEFT JOIN audio_analysis a ON a.media_asset_id = t.media_asset_id AND a.kind = :kind AND a.segment_key = \(segmentSQL)
+        LEFT JOIN background_job j ON j.kind = :job AND j.target_type = 'media_asset' AND j.state IN ('queued', 'running', 'failed')
+          AND j.target_id = t.media_asset_id || '|' || \(segmentSQL)
+        WHERE t.availability = 'available'
+        """
+
+    /// Playable audio with no result, or a stale one, each shared file once:
+    /// `first` (track IDs), then the songs the user plays most.
+    public func analysisBacklog(_ standard: AnalysisStandard, job: JobKind, first: [String] = [], limit: Int,
+                                now: Int64 = LibraryStore.nowMs()) throws -> Backlog<AnalysisWork> {
         try pool.read { db in
-            var seen = Set<AnalysisTarget>()
-            var result: [AnalysisTarget] = []
-            let rows = try Row.fetchCursor(db, sql: Self.targetSQL + """
-                 LEFT JOIN audio_analysis a ON a.media_asset_id = t.media_asset_id AND a.kind = ?
-                   AND a.segment_key = CASE WHEN t.segment_start IS NULL THEN ''
-                       ELSE t.segment_start || '+' || coalesce(t.segment_length, 0) || '@' || coalesce(t.segment_timescale, 0) END
-                WHERE t.availability = 'available' AND (a.media_asset_id IS NULL OR a.algorithm_version < ?
-                  OR (a.input_digest IS NOT NULL AND ml.content_digest IS NOT NULL AND a.input_digest != ml.content_digest)
-                  OR ((a.input_digest IS NULL OR ml.content_digest IS NULL)
-                      AND (a.input_size IS NOT ml.size OR a.input_mtime_ns IS NOT ml.mtime_ns)))
-                ORDER BY t.id
-                """, arguments: [kind, currentVersion])
-            while result.count < limit, let row = try rows.next() {
-                let target = Self.target(row)
-                if seen.insert(target).inserted { result.append(target) }
+            let stale = Self.staleAnalysis(standard)
+            let source = Self.analysisSourceSQL
+            let common: [String: (any DatabaseValueConvertible)?] = ["kind": standard.kind, "version": standard.version, "now": now, "job": job.rawValue]
+            let counts = try Row.fetchOne(db, sql: """
+                SELECT count(*) AS total, coalesce(sum(stale), 0) AS stale, coalesce(sum(stale AND held), 0) AS held,
+                       coalesce(sum(empty AND NOT stale), 0) AS empty FROM (
+                  SELECT \(stale) AS stale, \(Self.emptyAnalysis(standard)) AS empty, coalesce(\(Self.heldBack), 0) AS held
+                  \(source) GROUP BY t.media_asset_id, \(Self.segmentSQL))
+                """, arguments: StatementArguments(common))!
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT t.id, t.media_asset_id, t.segment_start, t.segment_length, t.segment_timescale, ml.size, ml.mtime_ns, ml.content_digest,
+                       max(coalesce(s.preference_score, 0)) AS score
+                \(source.replacingOccurrences(of: "WHERE t.availability", with: "LEFT JOIN track_stats s ON s.track_id = t.id WHERE t.availability"))
+                  AND \(stale) AND NOT coalesce(\(Self.heldBack), 0)
+                GROUP BY t.media_asset_id, \(Self.segmentSQL)
+                ORDER BY max(t.id IN (SELECT value FROM json_each(:first))) DESC, score DESC, t.id LIMIT :limit
+                """, arguments: StatementArguments(common.merging(["limit": limit, "first": EffectiveMetadata.jsonArray(first)]) { $1 }))
+            let total: Int = counts["total"], waiting: Int = counts["stale"], held: Int = counts["held"], empty: Int = counts["empty"]
+            return Backlog(items: rows.map { AnalysisWork(trackID: $0["id"], target: Self.target($0)) },
+                           completed: total - waiting - empty, remaining: waiting - held, failed: held + empty)
+        }
+    }
+
+    /// Songs whose audio could not be analysed, by title: their last try
+    /// failed, or the result holds nothing.
+    public func analysisFailures(_ standard: AnalysisStandard, job: JobKind, limit: Int = 500, now: Int64 = LibraryStore.nowMs()) throws -> [AnalysisFailure] {
+        try pool.read { db in
+            let stale = Self.staleAnalysis(standard)
+            return try Row.fetchAll(db, sql: """
+                SELECT t.id, t.title, t.artist_display, CASE WHEN \(stale) THEN j.last_error END AS message
+                \(Self.analysisSourceSQL)
+                  AND ((\(stale) AND coalesce(\(Self.heldBack), 0) AND j.state != 'running') OR (NOT \(stale) AND \(Self.emptyAnalysis(standard))))
+                ORDER BY t.title_sort, t.id LIMIT :limit
+                """, arguments: ["kind": standard.kind, "version": standard.version, "now": now, "job": job.rawValue, "limit": limit])
+                .map { AnalysisFailure(trackID: $0["id"], title: $0["title"], artist: $0["artist_display"] ?? "", message: $0["message"]) }
+        }
+    }
+
+    /// Stored `kind` results of these tracks, current or not.
+    public func analyses(_ trackIDs: [String], kind: String, currentVersion: Int) throws -> [String: Analyzed<AnalysisRecord>] {
+        try pool.read { db in
+            var result: [String: Analyzed<AnalysisRecord>] = [:]
+            for row in try Row.fetchAll(db, sql: """
+                SELECT t.id, t.media_asset_id, t.segment_start, t.segment_length, t.segment_timescale, ml.size, ml.mtime_ns, ml.content_digest,
+                       a.algorithm_version, a."values", a.analyzed_at, a.input_size, a.input_mtime_ns, a.input_digest
+                FROM track t JOIN media_location ml ON ml.media_asset_id = t.media_asset_id AND ml.is_primary = 1
+                JOIN audio_analysis a ON a.media_asset_id = t.media_asset_id AND a.kind = ? AND a.segment_key = \(Self.segmentSQL)
+                WHERE t.id IN (SELECT value FROM json_each(?))
+                """, arguments: [kind, EffectiveMetadata.jsonArray(trackIDs)]) {
+                let record = AnalysisRecord(kind: kind, algorithmVersion: row["algorithm_version"], values: row["values"] ?? Data(), analyzedAt: row["analyzed_at"])
+                result[row["id"]] = Self.judge(record, version: record.algorithmVersion, currentVersion: currentVersion,
+                                               stored: Self.storedInput(row), now: Self.target(row).input)
             }
             return result
         }
@@ -198,62 +326,50 @@ extension LibraryStore {
         }
     }
 
-    /// Pairs of audio and the motion videos its track shows (its own, else
-    /// its album's) that have no alignment or a stale one.
-    public func staleAlignments(currentVersion: Int, limit: Int = 500) throws -> [(target: AnalysisTarget, motionHash: String)] {
+    /// Audio and the music video its track shows (its own, else its
+    /// album's) with no alignment or a stale one. A short loop has nothing
+    /// to align with: only a video about as long as the song counts (v1).
+    public func alignmentBacklog(currentVersion: Int, limit: Int, now: Int64 = LibraryStore.nowMs()) throws -> Backlog<AlignmentWork> {
         try pool.read { db in
-            var seen = Set<String>()
-            var result: [(AnalysisTarget, String)] = []
-            let rows = try Row.fetchCursor(db, sql: """
+            let length = "coalesce(m.duration_ms, shown.loop_ms, 0)"
+            let rows = try Row.fetchAll(db, sql: """
                 WITH shown AS (
-                  SELECT t.id AS track_id, ml.motion_hash FROM track t JOIN motion_link ml ON ml.owner_type = 'track' AND ml.owner_id = t.id
-                  WHERE ml.motion_hash IS NOT NULL
+                  SELECT t.id AS track_id, l.motion_hash, l.loop_duration_ms AS loop_ms FROM track t
+                  JOIN motion_link l ON l.owner_type = 'track' AND l.owner_id = t.id WHERE l.motion_hash IS NOT NULL
                   UNION
-                  SELECT t.id, ml.motion_hash FROM track t JOIN motion_link ml ON ml.owner_type = 'album' AND ml.owner_id = t.album_id
-                  WHERE ml.motion_hash IS NOT NULL
+                  SELECT t.id, l.motion_hash, l.loop_duration_ms FROM track t JOIN motion_link l ON l.owner_type = 'album' AND l.owner_id = t.album_id
+                  WHERE l.motion_hash IS NOT NULL
                     AND NOT EXISTS (SELECT 1 FROM motion_link own WHERE own.owner_type = 'track' AND own.owner_id = t.id)
                 )
-                SELECT t.id, t.media_asset_id, t.segment_start, t.segment_length, t.segment_timescale, loc.size, loc.mtime_ns, loc.content_digest,
-                       shown.motion_hash, a.algorithm_version, a.input_size, a.input_mtime_ns, a.input_digest, a.media_asset_id AS aligned
-                FROM shown JOIN track t ON t.id = shown.track_id
-                JOIN media_location loc ON loc.media_asset_id = t.media_asset_id AND loc.is_primary = 1
-                LEFT JOIN motion_alignment a ON a.media_asset_id = t.media_asset_id AND a.motion_hash = shown.motion_hash
-                  AND a.segment_key = CASE WHEN t.segment_start IS NULL THEN ''
-                      ELSE t.segment_start || '+' || coalesce(t.segment_length, 0) || '@' || coalesce(t.segment_timescale, 0) END
-                WHERE t.availability = 'available'
+                SELECT t.id, t.media_asset_id, t.segment_start, t.segment_length, t.segment_timescale, ml.size, ml.mtime_ns, ml.content_digest,
+                       shown.motion_hash, m.ext, a.algorithm_version, a.input_size, a.input_mtime_ns, a.input_digest, a.media_asset_id AS aligned,
+                       coalesce(\(Self.heldBack), 0) AS held
+                FROM shown JOIN track t ON t.id = shown.track_id JOIN motion_artwork m ON m.hash = shown.motion_hash
+                JOIN media_location ml ON ml.media_asset_id = t.media_asset_id AND ml.is_primary = 1
+                LEFT JOIN motion_alignment a ON a.media_asset_id = t.media_asset_id AND a.motion_hash = shown.motion_hash AND a.segment_key = \(Self.segmentSQL)
+                LEFT JOIN background_job j ON j.kind = 'motion.align' AND j.target_type = 'media_asset' AND j.state IN ('queued', 'running', 'failed')
+                  AND j.target_id = t.media_asset_id || '|' || \(Self.segmentSQL) || '|' || shown.motion_hash
+                WHERE t.availability = 'available' AND t.duration_ms >= 30000 AND \(length) >= 60000
+                  AND abs(\(length) - t.duration_ms) <= max(20000, t.duration_ms / 5)
                 ORDER BY t.id, shown.motion_hash
-                """)
-            while result.count < limit, let row = try rows.next() {
+                """, arguments: ["now": now])
+            var seen = Set<String>()
+            var backlog = Backlog<AlignmentWork>()
+            for row in rows {
                 let target = Self.target(row)
                 let hash: String = row["motion_hash"]
-                let stale = (row["aligned"] as String?) == nil
-                    || (row["algorithm_version"] as Int) < currentVersion
-                    || !Self.storedInput(row).matches(target.input)
-                guard stale, seen.insert("\(target.assetID)|\(target.segmentKey)|\(hash)").inserted else { continue }
-                result.append((target, hash))
+                guard seen.insert("\(target.id)|\(hash)").inserted else { continue }
+                let current = (row["aligned"] as String?) != nil && (row["algorithm_version"] as Int) >= currentVersion
+                    && Self.storedInput(row).matches(target.input)
+                if current { backlog.completed += 1; continue }
+                if row["held"] as Bool { backlog.failed += 1; continue }
+                backlog.remaining += 1
+                if backlog.items.count < limit {
+                    backlog.items.append(AlignmentWork(trackID: row["id"], target: target, motionHash: hash,
+                                                       motionURL: self.motion.url(hash: hash, ext: row["ext"])))
+                }
             }
-            return result
-        }
-    }
-
-    // MARK: Jobs (design §18)
-
-    /// Queues one job per stale target; a target already queued or running
-    /// keeps its job (partial unique index). Returns how many were added.
-    @discardableResult
-    public func queueAnalysisJobs(kind: String, targets: [AnalysisTarget], now: Int64 = LibraryStore.nowMs()) throws -> Int {
-        guard !targets.isEmpty else { return 0 }
-        return try pool.write { db in
-            var added = 0
-            for target in targets {
-                let payload = String(decoding: try JSONEncoder().encode(["assetID": target.assetID, "segmentKey": target.segmentKey]), as: UTF8.self)
-                try db.execute(sql: """
-                    INSERT OR IGNORE INTO background_job (id, kind, target_type, target_id, state, payload, created_at)
-                    VALUES (?, ?, 'media_asset', ?, 'queued', ?, ?)
-                    """, arguments: [UUID().uuidString, kind, "\(target.assetID)|\(target.segmentKey)", payload, now])
-                added += db.changesCount
-            }
-            return added
+            return backlog
         }
     }
 }

@@ -68,6 +68,8 @@ public struct AlbumOrderingInput: Sendable, Equatable {
     public var artist: String
     public var albumType: String
     public var qqMusicAlbumMid: String?
+    /// Its songs are parts of one disc image, which has the order already.
+    public var isDiscImage = false
     /// The album's saved custom order, when it has one.
     public var customOrder: [String]?
     public var sortKey: String?
@@ -167,11 +169,12 @@ extension LibraryStore {
                 numbers[row["track_id"]] = row["number"]
             }
             let fields = try Self.entryFields(db, type: "album", id: albumID, fields: ["albumType"])
+            let wholeFiles = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM track WHERE album_id = ? AND segment_start IS NULL", arguments: [albumID]) ?? 0
             return AlbumOrderingInput(
                 albumID: albumID, key: album["canonical_key"], title: album["display_title"], artist: album["artist_display"],
                 albumType: EffectiveMetadata.text(fields["albumType"]) ?? "",
                 qqMusicAlbumMid: try Self.externalID(db, type: "album", id: albumID),
-                customOrder: positions.isEmpty ? nil : positions,
+                isDiscImage: wholeFiles == 0, customOrder: positions.isEmpty ? nil : positions,
                 sortKey: try String.fetchOne(db, sql: "SELECT sort_key FROM collection_order WHERE scope_type = ? AND scope_id = ?",
                                              arguments: [scope.type, scope.id]),
                 catalogNumbers: numbers, tracks: tracks)

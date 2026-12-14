@@ -24,10 +24,10 @@ final class StoreImportService {
 
     @ObservationIgnored private weak var session: StoreLibrarySession?
     @ObservationIgnored private weak var uiState: UIStateViewModel?
+    /// The new songs of the running import, as they are handed on.
+    private var enriching: Task<[String], Never>?
     /// Songs waiting for approval to be split, by proposal.
     @ObservationIgnored private var splits: [UUID: PendingProgramSplit] = [:]
-    /// Sources being rescanned.
-    private(set) var runningRescans: Set<String> = []
     @ObservationIgnored private var isReviewingSplits = false
 
     init(session: StoreLibrarySession, uiState: UIStateViewModel) {
@@ -105,35 +105,23 @@ final class StoreImportService {
             }
             await self.dropUnused(plan, summary: summary, in: store, session: session)
             self.report(summary, failures: plan.failures, splits: preparer.splits.all, target: target, origin: origin)
+            await self.waitForEnrichment(operations)
             return summary
         }
     }
 
-    /// Looks for new files in a source, or one folder of it. Files that
-    /// changed or went missing are the file sync's work (4d).
-    func rescan(source id: String) async {
-        guard let session, let store = session.store, !runningRescans.contains(id),
-              let source = try? store.sources().value.first(where: { $0.id == id }) else { return }
-        let url = session.sourceURL(id) ?? URL(fileURLWithPath: source.lastKnownPath, isDirectory: true)
-        guard (try? url.checkResourceIsReachable()) == true else {
-            uiState?.showSidebarNotice("找不到“\(source.displayName)”，请确认磁盘已连接", style: .warning)
-            return
-        }
-        runningRescans.insert(id)
-        await run(.sourceScan, notice: "未能扫描“\(source.displayName)”", origin: .sourceMonitor) { operations in
-            operations.recordCheckpoint("正在查找“\(source.displayName)”中的新歌曲")
-            let questions = StoreImportQuestions(uiState: self.uiState, isInteractive: false)
-            let preparer = StoreImportPreparer(isManaged: false, questions: questions)
-            let summary = try await self.read(
-                [ImportRoot(url: url, sourceID: id, excludedPaths: Set(source.excludedPaths))],
-                to: ImportDestination(isManual: false), with: preparer, store: store, operations: operations)
+    /// New files the file sync found. Nothing is asked; what could not come
+    /// in shows in the import report.
+    func importFound(_ files: [ScannedFile], operations: LibraryOperationCoordinator) async throws -> ImportSummary {
+        guard let session, let store = session.store else { throw StoreLibrarySessionError.closed }
+        return try await operations.run(as: .sourceScan) {
+            operations.recordCheckpoint("正在导入来源中的新歌曲")
+            let preparer = StoreImportPreparer(isManaged: false, questions: StoreImportQuestions(uiState: self.uiState, isInteractive: false))
+            let summary = try await self.read(ListedFiles(files), count: files.count, to: ImportDestination(isManual: false), with: preparer,
+                                              store: store, operations: operations)
             self.record(summary, failures: [], splits: preparer.splits.all, origin: .sourceMonitor)
-            if !summary.wasCancelled {
-                self.uiState?.showSidebarNotice(summary.newTracks > 0 ? "新增 \(summary.newTracks) 首歌曲" : "没有新歌曲")
-            }
             return summary
         }
-        runningRescans.remove(id)
     }
 
     /// Takes a source out; its songs leave the library and the files stay.
@@ -161,7 +149,7 @@ final class StoreImportService {
             uiState?.showSidebarNotice(isExcluded ? "未能排除这个文件夹" : "未能取消排除这个文件夹", style: .warning)
             return
         }
-        if !isExcluded { await rescan(source: source.id) }
+        if !isExcluded { await session.sync?.scan(source.id, folder: folder) }
     }
 
     private func read(_ roots: [ImportRoot], to destination: ImportDestination, with preparer: StoreImportPreparer, store: LibraryStore,
@@ -171,12 +159,22 @@ final class StoreImportService {
             return DirectoryBatchSequence(roots: roots, extensions: AudioFormatSupport.importableExtensions.subtracting(["cue"]),
                                           skips: { generated.isGenerated($0) })
         }
-        let progress = ImportProgress()
         let counting = files()
+        return try await read(files(), count: nil, counting: { try? await counting.count() }, to: destination, with: preparer, store: store, operations: operations)
+    }
+
+    /// `count`: known ahead; otherwise `counting` walks the folders beside
+    /// the import for the progress bar.
+    private func read<Files: AsyncSequence & Sendable>(
+        _ files: Files, count: Int?, counting: @escaping @Sendable () async -> Int? = { nil }, to destination: ImportDestination,
+        with preparer: StoreImportPreparer, store: LibraryStore, operations: LibraryOperationCoordinator
+    ) async throws -> ImportSummary where Files.Element == [ScannedFile] {
+        let progress = ImportProgress()
+        progress.setTotal(count)
         let reporter = Task {
-            let count = Task.detached(priority: .utility) { try? await counting.count() }
-            let total = Task { progress.setTotal(await count.value) }
-            defer { count.cancel(); total.cancel() }
+            let counted = Task.detached(priority: .utility) { count == nil ? await counting() : count }
+            let total = Task { progress.setTotal(await counted.value) }
+            defer { counted.cancel(); total.cancel() }
             while !Task.isCancelled {
                 try? await Task.sleep(for: .milliseconds(250))
                 guard let (done, total) = progress.change() else { continue }
@@ -188,12 +186,36 @@ final class StoreImportService {
             reporter.cancel()
             preparer.questions.finish()
         }
+        var options = ImportOptions()
+        options.queuesEnrichment = true
+        let (batches, added) = AsyncStream<[String]>.makeStream()
+        let enrichment = session?.work?.enrichment
+        enriching = Task {
+            var all: [String] = []
+            for await ids in batches where !ids.isEmpty {
+                await enrichment?.imported(ids)
+                all += ids
+            }
+            return all
+        }
         // Dismissing a question ends this import, not the caller.
-        let importing = Task {
-            try await store.importFiles(from: files(), to: destination, preparer: preparer, onFileFinished: { _ in progress.advance() })
+        let importing = Task { [options] in
+            defer { added.finish() }
+            return try await store.importFiles(from: files, to: destination, preparer: preparer, options: options,
+                                               onFileFinished: { _ in progress.advance() }, onBatchCommitted: { added.yield($0.insertedTrackIDs) })
         }
         preparer.questions.onDismiss = { importing.cancel() }
         return try await withTaskCancellationHandler { try await importing.value } onCancel: { importing.cancel() }
+    }
+
+    /// Unless it may go on in the background, the import ends when its new
+    /// songs have their lyrics, covers and details.
+    private func waitForEnrichment(_ operations: LibraryOperationCoordinator) async {
+        guard !AppSettings.shared.deferImportEnrichment, let enriching, let enrichment = session?.work?.enrichment else { return }
+        let ids = await enriching.value
+        guard !ids.isEmpty else { return }
+        operations.recordCheckpoint("正在补全信息")
+        _ = await enrichment.wait(for: ids)
     }
 
     /// One library operation, with its failure shown.

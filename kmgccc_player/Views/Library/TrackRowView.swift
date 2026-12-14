@@ -490,12 +490,16 @@ struct TrackRowView<MenuContent: View>: View {
             rowArtworkAccentColor = cached.color
             return
         }
-        // Wait for the cover; this task runs again once it is on the row.
-        guard let artworkImage else { return }
-
-        let accentColor = await Task.detached(priority: .utility) {
-            ArtworkAssetStore.rowAccentColor(fromThumbnail: artworkImage)
-        }.value
+        let accentColor: NSColor?
+        if let hash = model.artworkHash, let libraryThumbnails {
+            accentColor = await libraryThumbnails.accent(for: hash)
+        } else {
+            // Wait for the cover; this task runs again once it is on the row.
+            guard let artworkImage else { return }
+            accentColor = await Task.detached(priority: .utility) {
+                ArtworkAssetStore.rowAccentColor(fromThumbnail: artworkImage)
+            }.value
+        }
         FastArtworkMemoryCache.shared.storeAccent(accentColor, forKey: cacheKey)
         guard !Task.isCancelled, artworkTintMode == .rich else { return }
         rowArtworkAccentColor = accentColor
@@ -887,69 +891,47 @@ extension TrackRowView: Equatable where MenuContent: View {
     }
 }
 
-/// Supplies a lazily resolved per-track tint to row views that do not use
-/// `TrackRowView` directly. The shared artwork store coalesces extraction and
-/// keeps the resolved color available to other list surfaces.
-struct TrackArtworkTintContent<Content: View>: View {
-    let track: Track
+/// The cover of a queued song and the tint the rich row colour takes from it.
+struct QueueTrackArtworkContent<Content: View>: View {
+    let trackID: UUID
+    let side: CGFloat
     let tintMode: AppSettings.ArtworkTintMode
-    let cacheServices: LibraryCacheServices
-    let colorScheme: ColorScheme
-    private let content: (Color?) -> Content
+    @ViewBuilder let content: (NSImage?, Color?) -> Content
 
-    @State private var extractedAccentColor: NSColor?
+    @Environment(LibraryThumbnails.self) private var thumbnails: LibraryThumbnails?
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.displayScale) private var displayScale
+    @State private var image: NSImage?
+    @State private var accent: NSColor?
 
-    init(
-        track: Track,
-        tintMode: AppSettings.ArtworkTintMode,
-        cacheServices: LibraryCacheServices,
-        colorScheme: ColorScheme,
-        @ViewBuilder content: @escaping (Color?) -> Content
-    ) {
-        self.track = track
-        self.tintMode = tintMode
-        self.cacheServices = cacheServices
-        self.colorScheme = colorScheme
-        self.content = content
+    private struct Key: Hashable {
+        let trackID: UUID
+        let revision: Int?
+        let pixelSize: Int
+        let tintMode: AppSettings.ArtworkTintMode
     }
 
     var body: some View {
-        content(artworkTintColor)
-            .task(id: taskIdentity) {
-                await loadArtworkTint()
+        content(image, tint)
+            .task(id: Key(trackID: trackID, revision: thumbnails?.revision, pixelSize: pixelSize, tintMode: tintMode)) {
+                let cover = await thumbnails?.cover(ofTrack: trackID, pixelSize: pixelSize)
+                guard !Task.isCancelled else { return }
+                image = cover?.image
+                guard tintMode == .rich, let hash = cover?.hash else {
+                    accent = nil
+                    return
+                }
+                let color = await thumbnails?.accent(for: hash)
+                if !Task.isCancelled { accent = color }
             }
     }
 
-    private var artworkTintColor: Color? {
-        guard tintMode == .rich, let extractedAccentColor else { return nil }
-        let adjusted = ArtworkColorExtractor.adjustedAccent(
-            from: extractedAccentColor,
-            isDarkMode: colorScheme == .dark
-        )
-        return ColorRenderingAdapter.makeSwiftUIColor(adjusted)
-    }
+    private var pixelSize: Int { max(1, Int((side * displayScale).rounded(.up))) }
 
-    private var taskIdentity: String {
-        guard tintMode == .rich,
-              let source = track.trackArtworkSource()
-        else { return "\(tintMode.rawValue)|none|\(track.id.uuidString)" }
-        return "\(tintMode.rawValue)|\(source.colorCacheIdentity)"
-    }
-
-    @MainActor
-    private func loadArtworkTint() async {
-        extractedAccentColor = nil
-        guard tintMode == .rich,
-              let source = track.trackArtworkSource()
-        else { return }
-
-        let accentColor = await cacheServices.trackArtworkCache.artworkAccentColor(
-            for: source,
-            purpose: "song-row-color",
-            priority: .userInitiated
-        )
-        guard !Task.isCancelled, tintMode == .rich else { return }
-        extractedAccentColor = accentColor
+    private var tint: Color? {
+        guard tintMode == .rich, let accent else { return nil }
+        return ColorRenderingAdapter.makeSwiftUIColor(
+            ArtworkColorExtractor.adjustedAccent(from: accent, isDarkMode: colorScheme == .dark))
     }
 }
 

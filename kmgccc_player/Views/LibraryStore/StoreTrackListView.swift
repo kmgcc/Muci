@@ -43,16 +43,21 @@ struct StoreTrackListView: View {
                 page?.stop()
                 let page = StoreTrackListPage(session: session, selection: selection, playback: .session(session))
                 self.page = page
-                page?.show(order: browse.trackOrder)
+                page?.show(order: order)
+                page?.search(browse.searchText)
                 if let page { browse.setActiveTrackPage(page) }
                 if hasHeader {
+                    browse.header.begin(selection)
                     header.start(session: session, selection: selection)
                 } else {
                     header.stop()
                 }
             }
-            .onChange(of: browse.trackOrder) { _, order in
+            .onChange(of: browse.trackOrder) {
                 page?.show(order: order)
+            }
+            .onChange(of: browse.searchText) { _, text in
+                page?.search(text)
             }
             .sheet(item: $editRequest, onDismiss: { page?.multiselect.clear() }) { request in
                 if request.ids.count == 1, let editor = trackActions.editor {
@@ -70,7 +75,15 @@ struct StoreTrackListView: View {
                 page?.stop()
                 page = nil
                 header.stop()
+                browse.header.end(selection)
             }
+            .onChange(of: selection) { previous, _ in browse.header.end(previous) }
+    }
+
+    /// Home has no sort choice of its own: its search starts from the
+    /// newest songs.
+    private var order: TrackOrder? {
+        selection == .home ? TrackOrder(sort: .importedAt, ascending: false) : browse.trackOrder
     }
 
     private var hasHeader: Bool {
@@ -88,7 +101,9 @@ struct StoreTrackListView: View {
                 page.summary.refresh()
             }
         } else if let page, let ids = page.ids {
-            if ids.isEmpty, !hasHeader {
+            if ids.isEmpty, page.isSearching, !hasHeader {
+                noResultsView(page.searchText)
+            } else if ids.isEmpty, !hasHeader {
                 LibraryNoSongsView(onImport: session.importer.map { importer in
                     { Task { await importer.importFromPicker() } }
                 })
@@ -100,13 +115,56 @@ struct StoreTrackListView: View {
         }
     }
 
+    private func noResultsView(_ text: String) -> some View {
+        VStack(spacing: 12) {
+            Spacer()
+
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 36))
+                .foregroundStyle(.tertiary)
+
+            Text("library.no_results")
+                .font(.title3)
+                .foregroundStyle(.secondary)
+
+            Text(String(format: NSLocalizedString("library.no_matches", comment: ""), text))
+                .font(.subheadline)
+                .foregroundStyle(.tertiary)
+
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var noResultsSection: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 28))
+                .foregroundStyle(.tertiary)
+            Text("library.no_results")
+                .font(.body)
+                .foregroundStyle(.secondary)
+        }
+        .padding(.vertical, 40)
+        .frame(maxWidth: .infinity)
+    }
+
     private func trackList(page: StoreTrackListPage, ids: [String]) -> some View {
         GeometryReader { proxy in
             ScrollView(.vertical) {
                 VStack(spacing: 0) {
+                    if hasHeader {
+                        Color.clear
+                            .frame(height: 0)
+                            .background(DetailScrollOffsetSensor { offset in
+                                browse.header.halo.updateScroll(offset: offset, viewportHeight: proxy.size.height)
+                            })
+                            .allowsHitTesting(false)
+                    }
                     if hasHeader, let value = header.value ?? nil {
                         StoreDetailHeaderView(
                             header: value,
+                            appearance: browse.header,
                             canPlay: (page.summary.value?.count ?? 0) > 0,
                             onPlay: { playAll(page) },
                             onOpenArtist: { browse.push(.artist($0)) },
@@ -114,16 +172,30 @@ struct StoreTrackListView: View {
                         )
                         Spacer().frame(height: 12)
                     }
-                    StoreTrackRows(page: page, ids: ids, onEdit: { editRequest = TrackEditRequest(ids: $0) },
-                                   onDelete: { deletionRequest = $0 })
-                        .padding(.horizontal, Constants.Layout.listHorizontalPadding)
-                        .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.contentSpace)).minY } action: {
-                            rowsTop = $0
-                        }
+                    if page.isSearching, page.matches?.isPartial == true {
+                        Text("正在建立搜索索引，暂时只按歌名、歌手和专辑查找")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, Constants.Layout.listHorizontalPadding)
+                            .padding(.bottom, 8)
+                            .transaction { $0.animation = nil }
+                    }
+                    if ids.isEmpty, page.isSearching {
+                        noResultsSection
+                            .transaction { $0.animation = nil }
+                    } else {
+                        StoreTrackRows(page: page, ids: ids, onEdit: { editRequest = TrackEditRequest(ids: $0) },
+                                       onDelete: { deletionRequest = $0 })
+                            .padding(.horizontal, Constants.Layout.listHorizontalPadding)
+                            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.contentSpace)).minY } action: {
+                                rowsTop = $0
+                            }
+                            .transaction { $0.animation = nil }
+                    }
                 }
                 .padding(.top, contentTopPadding + scrollFadeTopChromeInset)
                 .padding(.bottom, listBottomPadding)
-                .transaction { $0.animation = nil }
                 .coordinateSpace(name: Self.contentSpace)
             }
             .scrollPosition($scrollPosition)
@@ -138,6 +210,7 @@ struct StoreTrackListView: View {
                     topChromeInset: scrollFadeTopChromeInset
                 )
             )
+            .coordinateSpace(name: DetailScrollSpace.name)
             .offset(y: -scrollFadeTopChromeInset)
         }
         .id(PageKey(generation: session.generation, selection: selection))
@@ -149,9 +222,9 @@ struct StoreTrackListView: View {
     private func reveal(_ request: LibraryBrowseModel.RevealRequest?, ids: [String], viewport: CGFloat) {
         guard let request, request.selection == selection else { return }
         browse.finishReveal(request)
-        guard let index = ids.firstIndex(of: request.trackID) else { return }
-        let rowHeight = Constants.Layout.TrackRow.height
-        let y = rowsTop + CGFloat(index) * rowHeight - (viewport - rowHeight) / 2
+        guard let page, let index = ids.firstIndex(of: request.trackID) else { return }
+        let above = ids[..<index].reduce(0) { $0 + page.rowHeight($1) }
+        let y = rowsTop + above - (viewport - page.rowHeight(request.trackID)) / 2
         withAnimation(.smooth) { scrollPosition.scrollTo(y: max(0, y)) }
     }
 
@@ -182,6 +255,7 @@ private struct StoreTrackRowsData: Equatable {
     let order: TrackOrder?
     let seq: Int64
     let count: Int
+    let matchesRevision: Int
 }
 
 /// What makes visible rows rebuild in place.
@@ -223,7 +297,6 @@ private struct StoreTrackRows: View {
     @Environment(\.motionTokens) private var motionTokens
     @Environment(\.motionPolicy) private var motionPolicy
 
-    private let rowHeight = Constants.Layout.TrackRow.height
     private let bottomSpacerHeight: CGFloat = 160
 
     var body: some View {
@@ -256,20 +329,21 @@ private struct StoreTrackRows: View {
         TrackRowsTable(
             rowCount: ids.count,
             dataRevision: StoreTrackRowsData(selection: page.selection, order: page.order,
-                                             seq: page.list.ids.seq, count: ids.count),
+                                             seq: page.list.ids.seq, count: ids.count,
+                                             matchesRevision: page.matchesRevision),
             presentation: presentation,
             holdsUpdates: presentation.trackDragActive,
             rowID: { AnyHashable(ids[$0]) },
-            rowHeight: { _ in rowHeight },
+            rowHeight: { page.rowHeight(ids[$0]) },
             rowContent: { index in
                 row(ids[index], at: index, isSelected: false, continuity: .isolated, presentation: presentation)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .frame(height: rowHeight, alignment: .leading)
+                    .frame(height: page.rowHeight(ids[index]), alignment: .leading)
             },
             onRowPrepared: { page.prepareRows(around: $0) }
         )
         .frame(maxWidth: .infinity)
-        .frame(height: CGFloat(ids.count) * rowHeight + bottomSpacerHeight, alignment: .top)
+        .frame(height: page.rowsHeight + bottomSpacerHeight, alignment: .top)
     }
 
     private func selectionRows(presentation: StoreTrackRowsPresentation) -> some View {
@@ -284,12 +358,12 @@ private struct StoreTrackRows: View {
                 LibraryTrackDragPayload(sessionID: trackActions.dragSessionID,
                                         sourceSelectionIdentity: page.selection.queueIdentity, trackIDs: dragged)
             },
-            isSearchFiltering: false,
+            isSearchFiltering: page.isSearching,
             coordinateSpaceName: "storeTrackReorderSpace",
             rowCornerRadius: Constants.Layout.TrackRow.cornerRadius,
             bottomSpacerHeight: bottomSpacerHeight,
             badgeText: { "\($0)" },
-            rowHeight: { _ in rowHeight },
+            rowHeight: { page.rowHeight($0.id.uuidString) },
             onClearSelection: { page.multiselect.clear() },
             onBeginReorder: { page.multiselect.isDragActive = true },
             onEndReorder: { page.multiselect.isDragActive = false },
@@ -323,6 +397,7 @@ private struct StoreTrackRows: View {
                     leadingIndexText: page.leadingIndexText(for: id, at: index),
                     showsArtwork: page.showsArtwork,
                     onTap: { extending in tap(model.id, extending: extending) },
+                    onLyricSnippetTap: model.lyricSnippetStartTime.map { time in { play(from: id, at: time) } },
                     rowPrimaryColor: presentation.primaryColor,
                     rowSecondaryColor: presentation.secondaryColor,
                     rowTertiaryColor: presentation.tertiaryColor,
@@ -338,7 +413,7 @@ private struct StoreTrackRows: View {
                     onSessionChanged: { page.multiselect.isDragActive = $0 },
                     onSinkDropCompleted: { page.multiselect.clear() },
                     previewContent: AnyView(floatingCard(id, at: index, presentation: presentation)),
-                    previewHeight: rowHeight,
+                    previewHeight: page.rowHeight(id),
                     cards: { dragged in dragged.compactMap { page.row($0.uuidString) } }
                 ) {
                     LibraryTrackDragPayload(
@@ -400,8 +475,9 @@ private struct StoreTrackRows: View {
             selectionMenu
         } else {
             TrackActionMenuContent(
-                subject: TrackMenuSubject(id: model.id, isPlayable: !model.isMissing),
-                canSelectMultiple: true,
+                subject: TrackMenuSubject(id: model.id, isPlayable: !model.isMissing,
+                                          canRelocate: page.list.row(model.id.uuidString)?.canRelocate == true),
+                canSelectMultiple: !page.isSearching,
                 selectedPlaylistID: page.playlistID,
                 onSelectMultiple: { page.multiselect.begin(at: model.id) },
                 onPlay: { play(from: model.id.uuidString) },
@@ -510,10 +586,10 @@ private struct StoreTrackRows: View {
         }
     }
 
-    private func play(from id: String) {
+    private func play(from id: String, at time: Double? = nil) {
         Task {
             do {
-                try await page.play(from: id)
+                try await page.play(from: id, at: time)
             } catch {
                 Log.error("[StoreTrackList] play failed: \(error)", category: .audio)
             }

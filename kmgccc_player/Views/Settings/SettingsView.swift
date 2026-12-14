@@ -8,6 +8,7 @@
 
 import AppKit
 import MotionKit
+import MuciLibraryStore
 import PopupKit
 import SwiftUI
 
@@ -35,6 +36,7 @@ struct SettingsView: View {
     @State private var searchText = ""
     @State private var selectedSearchResultID: String?
     @State private var searchRequest: SettingsSearchRequest?
+    @State private var hasDuplicates = false
     /// Applied only after the sheet closes: switching the app appearance while
     /// SwiftUI is still drawing this sheet leaves it in a mixed state.
     @State private var pendingAppearanceMode: AppSettings.AppearanceMode?
@@ -191,6 +193,10 @@ struct SettingsView: View {
                 )
             }
         }
+        .task {
+            let summary = try? await appSession.storeSession?.read { try $0.librarySummary() }
+            hasDuplicates = (summary?.value.duplicateGroups ?? 0) > 0
+        }
         .onDisappear {
             guard let mode = pendingAppearanceMode else { return }
             pendingAppearanceMode = nil
@@ -292,8 +298,6 @@ struct SettingsView: View {
             || fullscreenSkin.sceneComponents.contains("control.miniPlayer")
         let usesReferencedLibrary = hasActiveLibrarySession
             && appSession.activeLibraryMode == .referenced
-        let hasDuplicates = hasActiveLibrarySession
-            && !(appSession.libraryVM?.diagnostics.duplicateGroups.isEmpty ?? true)
 
         let availableEntries = SettingsSearchIndex.entries.filter { entry in
             switch entry.anchor {

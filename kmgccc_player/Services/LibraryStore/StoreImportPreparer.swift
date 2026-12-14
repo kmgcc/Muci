@@ -165,6 +165,38 @@ nonisolated struct StoreImportPreparer: ImportPreparer {
         return result
     }
 
+    // MARK: Files that changed
+
+    /// What tags can say; one that is gone from the file goes from the song.
+    private static let tagFields: Set<MetadataField> = [.title, .artist, .album, .albumArtist, .musicBrainzReleaseID, .releaseYear, .compilation]
+
+    /// The songs of a file that changed outside the app. A program's tracks
+    /// keep their bounds: new ones wait for an import, which asks (v1).
+    func read(_ request: SyncReadRequest, in store: LibraryStore) async throws -> SyncReading? {
+        guard let file = ScannedFile(url: request.url) else { throw CocoaError(.fileReadNoSuchFile) }
+        let segments = request.tracks.compactMap { track in track.segment.map { (id: track.id, segment: $0) } }
+        guard !segments.isEmpty else {
+            guard let id = request.tracks.first?.id else { return nil }
+            let tags = await ImportMetadataExtractor.extractMetadata(from: file.url)
+            try await checkDecodable(file.url, seconds: tags.duration)
+            var track = try await wholeTrack(values: Self.values(tags.tagFields, fileName: file.url), seconds: tags.duration, lyricsBeside: file.url,
+                                             embeddedLyrics: tags.lyrics, artwork: ImportMetadataExtractor.extractArtwork(from: file.url), in: store)
+            track.id = id
+            return SyncReading(audio: audio(of: file.url, seconds: tags.duration), tracks: [track], fields: Self.tagFields)
+        }
+        let match = ImportMatch(assetID: request.assetID, trackIDs: request.tracks.map(\.id), preferredArea: request.preferredArea, preferredCue: request.preferredCue)
+        guard let program = try await program(ImportRequest(file: file, match: match, isManual: false, startedAt: 0)) else { return nil }
+        let named = program.tracks.compactMap { track -> (id: String, track: AudioProgramTrack)? in
+            let now = track.selection
+            return segments.first {
+                $0.segment.index == now.trackNumber && $0.segment.start == now.start && $0.segment.length == now.length && $0.segment.timescale == now.timeScale
+            }.map { ($0.id, track) }
+        }
+        var tracks = try await segmentTracks(named.map(\.track), of: file.url, in: store)
+        for index in tracks.indices { tracks[index].id = named[index].id }
+        return SyncReading(audio: audio(of: file.url, seconds: 0), tracks: tracks, fields: [.title, .artist, .album, .albumArtist])
+    }
+
     // MARK: NCM
 
     private func prepareNCM(_ request: ImportRequest, in store: LibraryStore) async throws -> PreparedImport {

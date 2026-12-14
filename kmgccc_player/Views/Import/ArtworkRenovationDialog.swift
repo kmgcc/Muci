@@ -5,9 +5,9 @@ import SwiftUI
 final class ArtworkRenovationDialogPresenter: NSObject, NSWindowDelegate {
     private static var activePresenter: ArtworkRenovationDialogPresenter?
     private var panel: NSPanel?
-    private weak var source: ArtworkRenovationWorkSource?
+    private weak var source: StoreArtworkRenovation?
 
-    static func present(source: ArtworkRenovationWorkSource) {
+    static func present(source: StoreArtworkRenovation) {
         if let activePresenter, activePresenter.source === source, let panel = activePresenter.panel {
             panel.makeKeyAndOrderFront(nil)
             return
@@ -40,7 +40,7 @@ final class ArtworkRenovationDialogPresenter: NSObject, NSWindowDelegate {
 }
 
 private struct ArtworkRenovationDialog: View {
-    let source: ArtworkRenovationWorkSource
+    let source: StoreArtworkRenovation
     let onClose: () -> Void
     @EnvironmentObject private var themeStore: ThemeStore
 
@@ -66,7 +66,7 @@ private struct ArtworkRenovationDialog: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         } footer: {
-            SettingsTaskDialogButton(String(localized: "artwork.renovation.decline", defaultValue: "我不需要"), kind: .secondary, disabled: source.isDeclined && source.lastError == nil) {
+            SettingsTaskDialogButton(String(localized: "artwork.renovation.decline", defaultValue: "我不需要"), kind: .secondary, disabled: source.isDeclined) {
                 source.decline()
                 onClose()
             }
@@ -80,7 +80,6 @@ private struct ArtworkRenovationDialog: View {
     }
 
     private var status: String {
-        if let error = source.lastError { return error }
         if source.isDeclined { return "已结束翻新" }
         let counts = "已检查 \(source.completed)/\(source.total) 首，已翻新 \(source.updated) 首"
         if source.isPaused { return "已暂停，下次启动继续" }

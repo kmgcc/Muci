@@ -53,8 +53,8 @@ struct LibraryEnrichmentSettingsSection: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var appSession: AppSessionHost
 
-    private var completionService: LibraryCompletionService? {
-        appSession.activeLibraryBinding.activeSession?.libraryCompletionService
+    private var completionService: StoreLibraryCompletion? {
+        appSession.storeSession?.work?.completion
     }
 
     var body: some View {

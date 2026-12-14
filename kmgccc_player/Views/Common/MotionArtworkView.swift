@@ -302,6 +302,13 @@ struct MotionArtworkFrameFlightGate {
     }
 }
 
+/// How far a song and a music video of it are apart.
+@MainActor
+protocol MotionOffsetProviding: AnyObject {
+    /// nil while unknown, or when they do not match.
+    func offset(track: Track, video: URL) -> Double?
+}
+
 /// The playing song's audible position and length, installed by the playback
 /// session. A video about as long as the song is a music video: it follows
 /// the song's timeline instead of looping.
@@ -311,7 +318,7 @@ final class MotionArtworkSongClock {
 
     var source: (() -> (time: Double, duration: Double)?)?
     var localTrack: (() -> Track?)?
-    var alignment: MotionAudioAlignmentCoordinator?
+    var alignment: (any MotionOffsetProviding)?
 
     private init() {}
 

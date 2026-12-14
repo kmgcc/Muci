@@ -54,14 +54,14 @@ extension LibraryStore {
     /// One batch, one transaction, one change batch (design §9.5). When the
     /// batch is refused, its files are committed one by one, so one bad
     /// file costs only itself.
-    func commitImport(_ items: [ImportCommitItem], to destination: ImportDestination, jobID: String, firstSeq: Int) async -> ImportCommitOutcome {
+    func commitImport(_ items: [ImportCommitItem], to destination: ImportDestination, jobID: String, firstSeq: Int, queuesEnrichment: Bool = false) async -> ImportCommitOutcome {
         do {
-            return try await commitBatch(items, to: destination, jobID: jobID, firstSeq: firstSeq)
+            return try await commitBatch(items, to: destination, jobID: jobID, firstSeq: firstSeq, queuesEnrichment: queuesEnrichment)
         } catch {
             guard items.count == 1 else {
                 var outcome = ImportCommitOutcome()
                 for (offset, item) in items.enumerated() {
-                    outcome.add(await commitImport([item], to: destination, jobID: jobID, firstSeq: firstSeq + offset))
+                    outcome.add(await commitImport([item], to: destination, jobID: jobID, firstSeq: firstSeq + offset, queuesEnrichment: queuesEnrichment))
                 }
                 return outcome
             }
@@ -78,7 +78,7 @@ extension LibraryStore {
         }
     }
 
-    private func commitBatch(_ items: [ImportCommitItem], to destination: ImportDestination, jobID: String, firstSeq: Int) async throws -> ImportCommitOutcome {
+    private func commitBatch(_ items: [ImportCommitItem], to destination: ImportDestination, jobID: String, firstSeq: Int, queuesEnrichment: Bool = false) async throws -> ImportCommitOutcome {
         let result = Mutex(ImportCommitOutcome())
         let batch = try await perform { db, context in
             var outcome = ImportCommitOutcome()
@@ -117,6 +117,14 @@ extension LibraryStore {
                 try self.insertItem(db, jobID: jobID, seq: firstSeq + offset, item: item, track: track, asset: asset)
             }
             try self.join(db, members, destination: destination, outcome: &outcome, context: &context)
+            if queuesEnrichment {
+                let job = try db.cachedStatement(sql: """
+                    INSERT OR IGNORE INTO background_job (id, kind, target_type, target_id, state, priority, created_at) VALUES (?, ?, 'track', ?, 'queued', ?, ?)
+                    """)
+                for id in outcome.newTracks {
+                    try job.execute(arguments: [UUID().uuidString, JobKind.enrichTrack.rawValue, id, JobRequest.importPriority, context.now])
+                }
+            }
             result.withLock { $0 = outcome }
         }
         // Nothing in the library changed (known files, failures): the
@@ -289,7 +297,7 @@ extension LibraryStore {
         return ids
     }
 
-    private func putValues(_ db: Database, _ track: ImportedTrack) throws {
+    func putValues(_ db: Database, _ track: ImportedTrack) throws {
         let statement = try db.cachedStatement(sql: """
             INSERT OR REPLACE INTO metadata_value (entity_type, entity_id, field, value, \(ValueSource.columns))
             VALUES ('track', ?, ?, ?, \(ValueSource.placeholders))
@@ -300,6 +308,12 @@ extension LibraryStore {
         }
     }
 
+    static func putImageRow(_ db: Database, _ image: StagedArtwork) throws {
+        try db.cachedStatement(sql: """
+            INSERT OR IGNORE INTO resource (hash, kind, storage, ext, mime, byte_size, width, height) VALUES (?, 'image', 'file', ?, ?, ?, ?, ?)
+            """).execute(arguments: [image.hash, image.ext, ImageProbe.mime(ext: image.ext), image.byteSize, image.width, image.height])
+    }
+
     private func putLinks(_ db: Database, _ track: ImportedTrack, now: Int64) throws {
         let link = try db.cachedStatement(sql: """
             INSERT INTO resource_link (owner_type, owner_id, role, resource_hash, format, \(ValueSource.columns))
@@ -308,9 +322,7 @@ extension LibraryStore {
         if let artwork = track.artwork {
             let source = track.artworkSource ?? .embedded(at: now)
             try source.validate()
-            try db.cachedStatement(sql: """
-                INSERT OR IGNORE INTO resource (hash, kind, storage, ext, mime, byte_size, width, height) VALUES (?, 'image', 'file', ?, ?, ?, ?, ?)
-                """).execute(arguments: [artwork.hash, artwork.ext, ImageProbe.mime(ext: artwork.ext), artwork.byteSize, artwork.width, artwork.height])
+            try Self.putImageRow(db, artwork)
             try link.execute(arguments: StatementArguments([track.id, "artwork", artwork.hash, nil] + source.arguments))
             try Self.cancelCandidate(db, artwork.hash)
         }
@@ -457,6 +469,7 @@ extension LibraryStore {
                 """, arguments: [source, relative, place.path, place.stat.volumeUUID, place.stat.fileID, place.stat.size, place.stat.mtimeNs,
                                  place.stat.size, place.stat.mtimeNs, place.bookmark, row["id"] as String])
             context.batch.media.formUnion(reuse.trackIDs)
+            if place.path != row["last_known_path"] as String? { try context.searchTextChanged(db, tracks: reuse.trackIDs) }
         }
         if (row["availability"] as String) != "available" {
             try db.execute(sql: "UPDATE media_location SET availability = 'available' WHERE id = ?", arguments: [row["id"] as String])

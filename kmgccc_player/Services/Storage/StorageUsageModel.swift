@@ -21,19 +21,17 @@ final class StorageUsageModel {
     /// Measures the open library, its external audio, the App's own data and
     /// every other registered library whose folder is reachable.
     func refresh(
-        storage: LibraryStorageLocations,
+        areas: LibraryFileAreas,
         activeLibraryID: UUID,
-        tracks: [Track],
         registry: MusicLibraryRegistry
     ) async {
         guard !isMeasuring else { return }
         isMeasuring = true
         defer { isMeasuring = false }
         activeLibraryName = registry.libraries.first { $0.id == activeLibraryID }?.displayName
-        let externalAudio = Self.externalAudioFiles(in: tracks)
         let others = registry.libraries.filter { $0.id != activeLibraryID }
         let result = await Task.detached(priority: .utility) {
-            let report = StorageUsageScanner.measure(storage: storage, externalAudio: externalAudio)
+            let report = StorageUsageScanner.measure(areas)
             let fileManager = FileManager.default
             let usages = others.compactMap { library -> InactiveLibraryUsage? in
                 let rootURL = URL(fileURLWithPath: library.lastKnownPath, isDirectory: true)
@@ -64,16 +62,5 @@ final class StorageUsageModel {
         guard busyLibraryIDs.insert(library.id).inserted else { return }
         defer { busyLibraryIDs.remove(library.id) }
         await CacheManager.clearInactiveLibraryCaches(rootURL: library.rootURL)
-    }
-
-    /// Every location of each referenced track, with the size its
-    /// fingerprint recorded.
-    private static func externalAudioFiles(in tracks: [Track]) -> [ExternalAudioFile] {
-        tracks.flatMap { track -> [ExternalAudioFile] in
-            guard case let .referenced(locator) = track.mediaLocator else { return [] }
-            return locator.locations.map {
-                ExternalAudioFile(path: $0.lastKnownPath, knownSize: $0.fingerprint?.fileSize)
-            }
-        }
     }
 }

@@ -21,17 +21,27 @@ final class LibraryThumbnails {
         let pixelSize: Int?
     }
 
+    /// Bumped when covers change, for views that name a song, not its cover.
+    private(set) var revision = 0
+
+    @ObservationIgnored private let store: LibraryStore
     @ObservationIgnored private let service: ThumbnailService
+    /// Colours taken from covers, by hash; `nil` for a cover without one.
+    @ObservationIgnored private var accents: [String: NSColor?] = [:]
     /// The stored size; larger covers come from the original file.
     @ObservationIgnored let storedPixelSize: Int
+    /// The name the stored size has in the database.
+    @ObservationIgnored let variant: String
     /// One at a time: two requests never make the same thumbnail twice.
     @ObservationIgnored private let queue = DispatchQueue(label: "muci.library.thumbnails", qos: .userInitiated)
     @ObservationIgnored private var waiting: [Request: [CheckedContinuation<NSImage?, Never>]] = [:]
     @ObservationIgnored private var batchScheduled = false
 
     init(store: LibraryStore) {
+        self.store = store
         service = ThumbnailService(store: store)
         storedPixelSize = service.maxPixel
+        variant = service.variant
     }
 
     /// One cover. Rows ask one by one as they appear; requests made in the
@@ -48,6 +58,32 @@ final class LibraryThumbnails {
             }
         }
     }
+
+    /// A song's cover and its colour, for queues, which hold songs only.
+    func cover(ofTrack id: UUID, pixelSize: Int) async -> (image: NSImage, hash: String)? {
+        let hash = try? await store.reading { try $0.trackRows([id.uuidString]).first?.artworkHash }
+        guard !Task.isCancelled, let hash, let image = await image(for: hash, pixelSize: pixelSize) else { return nil }
+        return (image, hash)
+    }
+
+    /// The colour a row takes from its cover: the stored one, or read from
+    /// the cover while the background pass has not reached it.
+    func accent(for hash: String) async -> NSColor? {
+        if let known = accents[hash] { return known }
+        let stored = try? await store.reading { try $0.artworkColors([hash])[hash].flatMap(StoredArtworkColors.decode) }
+        let color: NSColor?
+        if let stored {
+            color = stored.color
+        } else {
+            guard let cover = await image(for: hash) else { return nil }
+            color = await Task.detached(priority: .utility) { ArtworkAssetStore.rowAccentColor(fromThumbnail: cover) }.value
+        }
+        if accents.count > 4_000 { accents.removeAll() }
+        accents[hash] = .some(color)
+        return color
+    }
+
+    func coversChanged() { revision &+= 1 }
 
     /// A screenful at the stored size; also warms the service cache for
     /// rows that ask next.

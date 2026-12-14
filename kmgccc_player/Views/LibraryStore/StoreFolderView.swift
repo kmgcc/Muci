@@ -31,8 +31,10 @@ struct StoreFolderView: View {
             page?.stop()
             let page = StoreFolderPage(session: session, browse: browse, playback: .session(session))
             self.page = page
+            page.search(browse.folderSearchText)
             page.start()
         }
+        .onChange(of: browse.folderSearchText) { _, text in page?.search(text) }
         .onDisappear {
             page?.stop()
             page = nil
@@ -112,7 +114,7 @@ private struct StoreFolderContent: View {
             Section("资料库来源") {
                 sourceRows
             }
-            if !page.standaloneTracks.isEmpty {
+            if hasStandaloneTracks {
                 Section("单独添加") {
                     standaloneRow
                 }
@@ -142,11 +144,14 @@ private struct StoreFolderContent: View {
         }
     }
 
+    private var hasStandaloneTracks: Bool { page.standalone.value?.isEmpty == false }
+
+    /// A search shows every folder it found, whatever is folded.
     @ViewBuilder
     private var folderTreeRows: some View {
         let entries = page.tree.value ?? []
         let childCounts = Self.directChildCounts(entries)
-        ForEach(entries.filter(ancestorsExpanded)) { entry in
+        ForEach(page.isSearching ? page.foundFolders : entries.filter(ancestorsExpanded)) { entry in
             folderRow(
                 title: entry.path.isEmpty ? "根目录" : entry.path,
                 systemImage: "folder",
@@ -223,7 +228,7 @@ private struct StoreFolderContent: View {
                                 .padding(.horizontal, 4)
                         }
                     }
-                    if !page.standaloneTracks.isEmpty {
+                    if hasStandaloneTracks {
                         standaloneRow
                             .padding(.horizontal, 4)
                             .padding(.top, 4)
@@ -470,9 +475,9 @@ private struct StoreFolderContent: View {
     }
 
     private func rescanButton(_ source: SourceRow) -> some View {
-        let isScanning = session.importer?.runningRescans.contains(source.id) == true
+        let isScanning = session.sync?.scanning.contains(source.id) == true
         return Button {
-            Task { await session.importer?.rescan(source: source.id) }
+            Task { await session.sync?.scan(source.id) }
         } label: {
             if isScanning {
                 ProgressView()

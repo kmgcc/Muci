@@ -38,8 +38,14 @@ public struct FolderEntry: Sendable, Equatable, Identifiable {
     /// The folder or one of its ancestors is excluded.
     public var isExcluded: Bool
 
+    public init(path: String, trackCount: Int, isExcluded: Bool) {
+        self.path = path
+        self.trackCount = trackCount
+        self.isExcluded = isExcluded
+    }
+
     public var id: String { path }
-    public var depth: Int { path.split(separator: "/").count - 1 }
+    public var depth: Int { max(0, path.split(separator: "/").count - 1) }
 }
 
 /// A song row of the folders page.
@@ -54,7 +60,8 @@ public struct FolderTrackRow: Sendable, Equatable, Identifiable {
 
 /// Which songs the folders page lists.
 public enum FolderScope: Sendable, Hashable {
-    /// A source's songs, or only those under `folder`.
+    /// A source's songs, or only those under `folder`; "" is the songs in
+    /// the root itself.
     case source(String, folder: String?)
     /// Songs added one by one, outside any folder source.
     case standalone
@@ -121,12 +128,13 @@ extension LibraryStore {
             let rows: [Row]
             switch scope {
             case .source(let source, let folder):
-                let prefix = folder.map { $0.isEmpty ? "" : $0 + "/" }
+                let prefix = folder.flatMap { $0.isEmpty ? nil : $0 + "/" }
+                let inRoot = folder?.isEmpty == true ? "AND instr(ml.relative_path, '/') = 0" : ""
                 rows = try Row.fetchAll(db, sql: """
                     SELECT t.id, t.title, t.artist_display, t.availability, min(ml.relative_path) AS path
                     FROM media_location ml JOIN track t ON t.media_asset_id = ml.media_asset_id
                     WHERE ml.source_id = ? AND ml.relative_path IS NOT NULL
-                      AND (? IS NULL OR substr(ml.relative_path, 1, length(?)) = ?)
+                      AND (? IS NULL OR substr(ml.relative_path, 1, length(?)) = ?) \(inRoot)
                     GROUP BY t.id
                     """, arguments: [source, prefix, prefix, prefix])
             case .standalone:

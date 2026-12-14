@@ -25,6 +25,18 @@ public struct ImportMatch: Sendable, Equatable {
     /// SACD area and CUE sheet chosen before.
     public var preferredArea: Int?
     public var preferredCue: String?
+
+    public init(assetID: String, isProgram: Bool = false, trackIDs: [String], segments: [Segment] = [], removedSegments: Set<Int> = [],
+                reason: Reason = .location, preferredArea: Int? = nil, preferredCue: String? = nil) {
+        self.assetID = assetID
+        self.isProgram = isProgram
+        self.trackIDs = trackIDs
+        self.segments = segments
+        self.removedSegments = removedSegments
+        self.reason = reason
+        self.preferredArea = preferredArea
+        self.preferredCue = preferredCue
+    }
 }
 
 public struct ImportLookup: Sendable {

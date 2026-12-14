@@ -263,7 +263,7 @@ struct AppKitMainContentPaneRoot: View {
         switch uiState.contentMode {
         case .playbackHistory: "playback-history"
         case .nowPlaying: "now-playing"
-        case .library: "library-\(browse.selection.queueIdentity)"
+        case .library: "library-\(browse.selection.queueIdentity)\(browse.selection == .home && browse.isSearching ? "-search" : "")"
         }
     }
 
@@ -283,10 +283,15 @@ struct AppKitMainContentPaneRoot: View {
             case .folders:
                 StoreFolderView(session: session, browse: browse)
             case .home:
-                // The real Home is rendered by HomeFullWindowRoot in the
-                // window's full-window host; hits and scrolls fall through.
-                Color.clear
-                    .allowsHitTesting(false)
+                if browse.isSearching {
+                    // Home's search shows matches among all songs.
+                    StoreTrackListView(session: session, browse: browse, selection: .home)
+                } else {
+                    // The real Home is rendered by HomeFullWindowRoot in the
+                    // window's full-window host; hits and scrolls fall through.
+                    Color.clear
+                        .allowsHitTesting(false)
+                }
             }
         }
     }
@@ -297,6 +302,7 @@ struct AppKitMainContentPaneRoot: View {
         let playerVM = environment.playback.playerViewModel
         let playbackCoordinator = environment.playback.playbackCoordinator
         let homeMode = isHomeMode(uiState: uiState, browse: browse)
+        let homeSearchActive = homeMode && browse.isSearching
         let destinationIdentity = pageDestinationIdentity(uiState: uiState, browse: browse)
         let readiness = uiState.contentMode != .playbackHistory || !appSession.playbackHistoryViewModel.isLoading
 
@@ -311,7 +317,7 @@ struct AppKitMainContentPaneRoot: View {
 
             PagePresentation(
                 revision: destinationIdentity,
-                isPresented: !homeMode && readiness
+                isPresented: (!homeMode || homeSearchActive) && readiness
             ) {
               Group {
                 switch uiState.contentMode {
@@ -388,13 +394,16 @@ struct AppKitMainContentPaneRoot: View {
                     fullscreenWindowManager.isWindowedFullscreenActive
                 )
                 HomeWindowLayoutState.shared.setHomeMode(homeMode)
-                HomeWindowLayoutState.shared.setHomeSearchActive(false)
+                HomeWindowLayoutState.shared.setHomeSearchActive(homeSearchActive)
                 if shouldTriggerArtBackgroundTransition(playbackCoordinator: playbackCoordinator, uiState: uiState) {
                     _ = markNowPlayingArtBackgroundPresentationIfNeeded()
                 }
             }
             .onChange(of: homeMode) { _, newValue in
                 HomeWindowLayoutState.shared.setHomeMode(newValue)
+            }
+            .onChange(of: homeSearchActive) { _, newValue in
+                HomeWindowLayoutState.shared.setHomeSearchActive(newValue)
             }
 
         let withSettingsChanges: some View = withAppear
@@ -631,6 +640,18 @@ struct AppKitMainWindowArtBackgroundLayer: View {
             ZStack {
                 ThemedBaseBackgroundColorView()
 
+                if let header = shownDetailHeader {
+                    HeaderFullWindowBackgroundView(
+                        state: header.halo,
+                        source: header.haloImage,
+                        presentationOpacity: header.haloOpacity,
+                        xOffset: detailHeaderBackgroundXOffset,
+                        yOffset: 32
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .ignoresSafeArea(.container, edges: .all)
+                }
+
                 if let playbackCoordinator = appSession.playbackCoordinator,
                    isRenderableWindowBackgroundSize(proxy.size),
                    shouldShowSkinWindowBackground(playbackCoordinator: playbackCoordinator) {
@@ -672,6 +693,17 @@ struct AppKitMainWindowArtBackgroundLayer: View {
         .ignoresSafeArea(.container, edges: .all)
         .preferredColorScheme(settings.colorScheme)
         .motionEnvironment()
+    }
+
+    private var shownDetailHeader: DetailHeaderAppearance? {
+        guard appSession.uiState.contentMode == .library, !fullscreenWindowManager.usesFullscreenPlayerUI,
+              let header = appSession.storeSession?.browse?.header, header.haloImage != nil else { return nil }
+        return header
+    }
+
+    private var detailHeaderBackgroundXOffset: CGFloat {
+        guard appSession.uiState.sidebarVisible else { return 0 }
+        return max(appSession.uiState.sidebarLastWidth, Constants.Layout.sidebarMinWidth)
     }
 
     private func shouldShowArtBackground(playbackCoordinator: PlaybackCoordinator) -> Bool {

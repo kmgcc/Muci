@@ -28,6 +28,11 @@ final class StoreFolderPage {
     /// Kept running: the tree shows its row only when it has songs.
     let standalone = LiveQueryModel<[FolderTrackRow]>()
 
+    /// Every song of the source, read while the page is searched: the tree
+    /// then shows the folders that hold a match.
+    private let searched = LiveQueryModel<[FolderTrackRow]>()
+    private(set) var searchText = ""
+
     private(set) var sourceID: String?
     private(set) var selection: Selection = .all
 
@@ -43,9 +48,56 @@ final class StoreFolderPage {
 
     var directorySources: [SourceRow] { (sources.value ?? []).filter { $0.kind == .directory } }
     var selectedSource: SourceRow? { directorySources.first { $0.id == sourceID } }
-    var standaloneTracks: [FolderTrackRow] { standalone.value ?? [] }
+    var isSearching: Bool { !searchText.isEmpty }
+    var standaloneTracks: [FolderTrackRow] { matching(standalone.value ?? []) { [$0.title, $0.artist, $0.path].joined(separator: " ") } }
     var visibleTracks: [FolderTrackRow] {
-        (selection == .standalone ? standalone.value : tracks.value) ?? []
+        guard selection != .standalone else { return standaloneTracks }
+        let shown = tracks.value ?? []
+        return sourceMatches ? shown : matching(shown, by: \.path)
+    }
+
+    /// The folders the tree shows while searching: those named by the text
+    /// or holding a song whose path has it, with the folders above them.
+    var foundFolders: [FolderEntry] {
+        let entries = tree.value ?? []
+        guard !sourceMatches else { return entries }
+        var found = Set(entries.map(\.path).filter { $0.localizedCaseInsensitiveContains(searchText) })
+        var inRoot = 0
+        for track in matching(searched.value ?? [], by: \.path) {
+            var folders = track.path.split(separator: "/").dropLast()
+            if folders.isEmpty { inRoot += 1 }
+            while !folders.isEmpty {
+                found.insert(folders.joined(separator: "/"))
+                folders.removeLast()
+            }
+        }
+        var result = entries.filter { found.contains($0.path) }
+        if inRoot > 0, !result.contains(where: \.path.isEmpty) {
+            result.insert(FolderEntry(path: "", trackCount: inRoot, isExcluded: false), at: 0)
+        }
+        return result
+    }
+
+    /// A pasted source path: all of its songs stay.
+    private var sourceMatches: Bool {
+        isSearching && selectedSource?.lastKnownPath.localizedCaseInsensitiveContains(searchText) == true
+    }
+
+    private func matching(_ rows: [FolderTrackRow], by text: (FolderTrackRow) -> String) -> [FolderTrackRow] {
+        isSearching ? rows.filter { text($0).localizedCaseInsensitiveContains(searchText) } : rows
+    }
+
+    func search(_ text: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text != searchText else { return }
+        let wasSearching = isSearching
+        searchText = text
+        if isSearching != wasSearching { followSearched() }
+    }
+
+    private func followSearched() {
+        guard isSearching, let session, let sourceID else { return searched.stop() }
+        searched.start(session: session, classify: Self.classify) { try $0.folderTracks(.source(sourceID, folder: nil)) }
     }
 
     /// Names the queue a row starts (v1's format).
@@ -67,6 +119,7 @@ final class StoreFolderPage {
         tree.stop()
         tracks.stop()
         standalone.stop()
+        searched.stop()
     }
 
     func select(source id: String) {
@@ -76,6 +129,7 @@ final class StoreFolderPage {
         selection = .all
         if changedSource {
             tree.start(session: session, classify: Self.classify) { try $0.folderTree(source: id) }
+            followSearched()
         }
         startTracks()
         if let source = selectedSource { browse?.setFolderSearchScope(sourceID: source.id, title: source.displayName) }

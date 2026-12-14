@@ -9,12 +9,14 @@
 //  or artist opens its information editor.
 //
 
+import MotionKit
 import MuciLibraryStore
 import SwiftUI
 import UniformTypeIdentifiers
 
 struct StoreDetailHeaderView: View {
     let header: StoreDetailHeader
+    let appearance: DetailHeaderAppearance
     let canPlay: Bool
     let onPlay: () -> Void
     let onOpenArtist: (String) -> Void
@@ -26,9 +28,11 @@ struct StoreDetailHeaderView: View {
     @Environment(LibraryCacheServices.self) private var cacheServices: LibraryCacheServices?
     @Environment(\.storeLibrarySession) private var session
     @Environment(UIStateViewModel.self) private var uiState: UIStateViewModel?
+    @Environment(\.motionTokens) private var motionTokens
+    @Environment(\.motionPolicy) private var motionPolicy
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @EnvironmentObject private var themeStore: ThemeStore
 
-    @State private var artwork: NSImage?
     @State private var isShowingDescriptionReader = false
     @State private var isEditing = false
     @State private var editTitle = ""
@@ -51,32 +55,44 @@ struct StoreDetailHeaderView: View {
     private static let visibleDescriptionLineCount = 6
     private var buttonHeight: CGFloat { GlassStyleTokens.headerControlHeight }
 
-    /// Reloads the cover when it, or the name drawn on a placeholder, changes.
-    private struct ArtworkKey: Hashable {
-        let artwork: String?
-        let placeholder: String?
-        let title: String
+    private struct CoverKey: Hashable {
+        let identity: String?
         let pixelSide: Int
+    }
+
+    private struct ColorKey: Hashable {
+        let identity: String?
+        let isDark: Bool
     }
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 20) {
             artworkView
                 .frame(width: Self.artworkSide, height: Self.artworkSide)
+                .background(HeaderArtworkBoundsReporter { appearance.halo.updateAnchor(bounds: $0) })
             textColumn
                 .transaction { $0.animation = nil }
         }
         .padding(.horizontal, Constants.Layout.listHorizontalPadding + Constants.Layout.TrackRow.horizontalPadding)
         .padding(.vertical, 20)
-        .task(id: artworkKey) { await loadArtwork() }
+        .task(id: CoverKey(identity: artworkSource.identity, pixelSide: pixelSide)) { await loadArtwork() }
+        .task(id: ColorKey(identity: artworkSource.identity, isDark: colorScheme == .dark)) { await loadColors() }
+        .onChange(of: header.artwork == nil && header.hasTracks, initial: true) { requestMissingArtwork() }
+        .environment(\.libraryPresentedAccentColor, appearance.accent ?? themeStore.accentColor)
+        .environment(\.libraryHeaderSemanticPalette, appearance.palette)
+        .environment(\.libraryHeaderForegroundPalette, appearance.foreground)
         .sheet(isPresented: $isShowingDescriptionReader) {
             DetailDescriptionReaderSheet(
                 title: header.readerTitle,
                 systemImage: header.readerSystemImage,
                 subtitle: header.readerSubtitle,
                 text: header.description,
-                artworkImage: artwork,
-                isCircleArtwork: header.kind == .artist
+                artworkImage: appearance.incomingCover ?? appearance.cover,
+                isCircleArtwork: header.kind == .artist,
+                paletteOverride: appearance.foreground,
+                accentColorOverride: appearance.palette.map {
+                    colorScheme == .dark ? $0.uiAccentOnDarkColor : $0.uiAccentOnLightColor
+                }
             )
             .environmentObject(themeStore)
         }
@@ -107,14 +123,11 @@ struct StoreDetailHeaderView: View {
     private var artworkView: some View {
         ZStack(alignment: .bottomTrailing) {
             ZStack {
-                Group {
-                    if let artwork {
-                        Image(nsImage: artwork)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                    } else {
-                        ArtworkPlaceholderView.header(size: Self.artworkSide, isCircle: header.kind == .artist)
-                    }
+                // An album with motion artwork loops it over the cover.
+                MotionArtworkView(
+                    resource: header.motion.map { MotionArtworkResource($0) }, isPlaying: true, followsSong: false
+                ) {
+                    coverImage
                 }
                 .clipShape(artworkClipShape)
 
@@ -128,6 +141,14 @@ struct StoreDetailHeaderView: View {
 
             if isEditing {
                 HStack(spacing: 8) {
+                    if header.hasTracks {
+                        HeaderArtworkActionButton(
+                            icon: "wand.and.stars",
+                            colorScheme: colorScheme,
+                            help: NSLocalizedString("header.generate_artwork", comment: ""),
+                            action: drawArtwork
+                        )
+                    }
                     HeaderArtworkActionButton(
                         icon: "photo.badge.plus",
                         colorScheme: colorScheme,
@@ -140,6 +161,24 @@ struct StoreDetailHeaderView: View {
         }
     }
 
+    private var coverImage: some View {
+        ZStack {
+            if let cover = appearance.cover {
+                Image(nsImage: cover)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                ArtworkPlaceholderView.header(size: Self.artworkSide, isCircle: header.kind == .artist)
+            }
+            if let incoming = appearance.incomingCover {
+                Image(nsImage: incoming)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+                    .opacity(appearance.incomingOpacity)
+            }
+        }
+    }
+
     private var artworkClipShape: AnyShape {
         header.kind == .artist
             ? AnyShape(Circle())
@@ -148,35 +187,38 @@ struct StoreDetailHeaderView: View {
 
     private var pixelSide: Int { Int((Self.artworkSide * displayScale).rounded(.up)) }
 
-    private var artworkKey: ArtworkKey {
-        ArtworkKey(artwork: header.artwork?.hash, placeholder: header.placeholderArtwork?.hash,
-                   title: header.title, pixelSide: pixelSide)
+    private var artworkSource: DetailHeaderAppearance.Source {
+        let drawsName = header.kind == .artist && header.artwork == nil
+        let file = drawsName ? header.placeholderArtwork : header.artwork
+        return .init(file: file.map { .init(hash: $0.hash, url: $0.url) }, drawnName: drawsName ? header.title : nil)
     }
 
-    /// The original file at the header's size; an artist without a cover
-    /// gets one drawn.
     private func loadArtwork() async {
-        let side = pixelSide
-        var loaded: NSImage?
-        if let file = header.artwork, let cacheServices {
-            let size = CGSize(width: side, height: side)
-            loaded = await ArtworkLoader.loadImage(
-                fileURL: file.url,
-                cacheKey: ArtworkLoader.fileCacheKey(fileURL: file.url, targetPixelSize: size),
-                targetPixelSize: size,
-                derivativeStore: cacheServices.artworkDerivativeStore
-            )
-        } else if header.artwork == nil, header.kind == .artist {
-            loaded = await ArtistArtworkGenerator.shared.placeholder(
-                artistName: header.title, cover: header.placeholderArtwork, pixelSide: side)
+        guard let cacheServices else { return }
+        await appearance.loadCover(
+            artworkSource, pixelSide: pixelSide, derivatives: cacheServices.artworkDerivativeStore,
+            motion: .init(tokens: motionTokens, policy: motionPolicy.resolving(accessibilityReduceMotion: reduceMotion)))
+    }
+
+    private func loadColors() async {
+        guard let cacheServices else { return }
+        await appearance.loadColors(artworkSource, isDark: colorScheme == .dark, extractor: cacheServices.headerColorExtractor)
+    }
+
+    /// The library has no cover yet: artists are looked up once, a
+    /// playlist has one drawn from its songs.
+    private func requestMissingArtwork() {
+        guard header.artwork == nil, let work = session?.work else { return }
+        switch selection {
+        case .artist(let id): Task { await work.enrichment.lookUpArtist(id) }
+        case .playlist(let id) where header.hasTracks: work.artwork.covers.request([id], priority: .userRequested)
+        default: break
         }
-        guard !Task.isCancelled else { return }
-        artwork = loaded
     }
 
     // MARK: Text
 
-    private var palette: AppForegroundPalette { themeStore.appForegroundPalette }
+    private var palette: AppForegroundPalette { appearance.foreground ?? themeStore.appForegroundPalette }
 
     private var textColumn: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -302,6 +344,19 @@ struct StoreDetailHeaderView: View {
         Task { _ = await writes.updatePlaylist(id, name: title, description: description) }
     }
 
+    private func drawArtwork() {
+        guard case .playlist(let id) = selection, let session, !isArtworkActionInFlight else { return }
+        isArtworkActionInFlight = true
+        Task {
+            defer { isArtworkActionInFlight = false }
+            do {
+                try await StoreDerivedArtwork.drawCover(of: id, in: session, variation: Int.random(in: 0...Int.max))
+            } catch {
+                Log.error("[StoreDetailHeader] cover not drawn: \(error)", category: .library)
+            }
+        }
+    }
+
     private func importArtwork(_ result: Result<[URL], Error>) {
         guard case .playlist(let id) = selection, let session,
               case .success(let urls) = result, let url = urls.first else { return }
@@ -317,5 +372,53 @@ struct StoreDetailHeaderView: View {
             guard let pngData else { return }
             await writes.setPlaylistArtwork(id, pngData: pngData)
         }
+    }
+}
+
+/// Where the cover is on the page: the halo follows it sideways; its
+/// vertical place comes from the scroll offset.
+private struct HeaderArtworkBoundsReporter: View {
+    let onChange: (CGRect) -> Void
+
+    var body: some View {
+        GeometryReader { geo in
+            let frame = geo.frame(in: .named(DetailScrollSpace.name))
+            Color.clear
+                .onAppear { onChange(frame) }
+                .onChange(of: frame.midX) { onChange(frame) }
+        }
+    }
+}
+
+/// The scroll viewport of a detail page.
+enum DetailScrollSpace {
+    static let name = "detailScroll"
+}
+
+/// Reports a detail page's scroll offset at most 20 times a second.
+struct DetailScrollOffsetSensor: View {
+    let onChange: (CGFloat) -> Void
+    @State private var lastReportedOffset: CGFloat?
+    @State private var lastReportUptime: TimeInterval = 0
+
+    private let reportEpsilon: CGFloat = 18.0
+    private let minReportInterval: TimeInterval = 1.0 / 20.0
+
+    var body: some View {
+        GeometryReader { geo in
+            let offset = geo.frame(in: .named(DetailScrollSpace.name)).minY
+            Color.clear
+                .onAppear { report(offset) }
+                .onChange(of: offset) { _, newOffset in report(newOffset) }
+        }
+    }
+
+    private func report(_ offset: CGFloat) {
+        if let lastReportedOffset, abs(offset - lastReportedOffset) < reportEpsilon { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - lastReportUptime >= minReportInterval else { return }
+        lastReportedOffset = offset
+        lastReportUptime = now
+        onChange(offset)
     }
 }

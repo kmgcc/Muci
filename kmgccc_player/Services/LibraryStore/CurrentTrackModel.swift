@@ -36,6 +36,16 @@ final class CurrentTrackModel: NowPlayingContentSource {
     @ObservationIgnored private var staleSince: Int64?
     @ObservationIgnored private var readTask: Task<Void, Never>?
 
+    /// The next song, read before it starts.
+    private struct Upcoming {
+        var id: String
+        /// nil while it is read.
+        var snapshot: Snapshot<NowPlayingTrack?>?
+        var document: String?
+        var staleSince: Int64 = -1
+    }
+    @ObservationIgnored private var upcoming: Upcoming?
+
     init(read: @escaping Read, convertLRC: @escaping ConvertLRC = CurrentTrackModel.convertWithTTMLConverter) {
         self.read = read
         self.convertLRC = convertLRC
@@ -53,11 +63,47 @@ final class CurrentTrackModel: NowPlayingContentSource {
         lyricsDocument = nil
         loadedSeq = -1
         staleSince = nil
-        if id != nil { startRead() }
+        guard id != nil else { return }
+        if let upcoming, upcoming.id == id, let snapshot = upcoming.snapshot {
+            self.upcoming = nil
+            track = snapshot.value
+            lyricsDocument = upcoming.document
+            loadedSeq = snapshot.seq
+        } else {
+            if upcoming?.id == id { upcoming = nil }
+            startRead()
+        }
+    }
+
+    func preload(_ track: Track) async {
+        let id = track.id.uuidString
+        guard id != followedID, upcoming?.id != id else { return }
+        upcoming = Upcoming(id: id)
+        let snapshot = try? await read(id)
+        let document = await lyricsDocument(for: snapshot?.value)
+        guard upcoming?.id == id, let stale = upcoming?.staleSince else { return }
+        guard let snapshot, stale <= snapshot.seq else { return upcoming = nil }
+        upcoming?.snapshot = snapshot
+        upcoming?.document = document
+    }
+
+    func artwork(of tracks: [Track]) async -> [UUID: QueuedTrackArtwork] {
+        var found: [UUID: QueuedTrackArtwork] = [:]
+        for track in tracks {
+            let id = track.id.uuidString
+            let known = followedID == id ? self.track : upcoming.flatMap { $0.id == id ? $0.snapshot?.value : nil }
+            var loaded = known
+            if loaded == nil { loaded = (try? await read(id))?.value }
+            guard let loaded else { continue }
+            found[track.id] = QueuedTrackArtwork(cover: Self.artworkSource(loaded, trackID: track.id),
+                                                 motion: ["square", "tall"].compactMap { Self.motion(loaded, $0) })
+        }
+        return found
     }
 
     /// One change event from the session (design §8.2 rules 2–5).
     func apply(_ event: ChangeEvent) {
+        noteUpcomingChange(event)
         guard let followedID else { return }
         switch event {
         case .overflow(let seq):
@@ -66,6 +112,22 @@ final class CurrentTrackModel: NowPlayingContentSource {
             guard batch.seq > loadedSeq else { return }
             let touches = track.map { $0.isAffected(by: batch) } ?? Self.touches(batch, id: followedID)
             if touches { invalidate(at: batch.seq) }
+        }
+    }
+
+    private func noteUpcomingChange(_ event: ChangeEvent) {
+        guard let next = upcoming else { return }
+        let seq: Int64
+        switch event {
+        case .overflow(let latest): seq = latest
+        case .batch(let batch):
+            guard next.snapshot?.value.map({ $0.isAffected(by: batch) }) ?? Self.touches(batch, id: next.id) else { return }
+            seq = batch.seq
+        }
+        if let snapshot = next.snapshot {
+            if seq > snapshot.seq { upcoming = nil }
+        } else {
+            upcoming?.staleSince = max(next.staleSince, seq)
         }
     }
 
@@ -105,6 +167,7 @@ final class CurrentTrackModel: NowPlayingContentSource {
     func trim(_ queue: [Track], isInUse: @escaping @MainActor (UUID) -> Bool) async {}
 
     func reset() {
+        upcoming = nil
         follow(nil)
     }
 
@@ -190,7 +253,24 @@ final class CurrentTrackModel: NowPlayingContentSource {
     static func content(
         _ track: NowPlayingTrack, lyricsDocument: String?, trackID: UUID, audioProperties: TrackAudioProperties?
     ) -> NowPlayingTrackContent {
-        let artworkSource = track.artwork.flatMap { artwork in
+        NowPlayingTrackContent(
+            title: track.title,
+            artist: track.artist,
+            album: track.album.isEmpty ? nil : track.album,
+            artworkData: nil,
+            artworkSource: artworkSource(track, trackID: trackID),
+            artworkIdentity: "\(track.id):\(track.artwork?.hash ?? "no-artwork")",
+            isArtworkLoading: false,
+            lyricsText: lyricsDocument,
+            lyricsTimeOffsetMs: Double(track.lyricsOffsetMs),
+            motionArtwork: motion(track, "square"),
+            tallMotionArtwork: motion(track, "tall"),
+            audioProperties: audioProperties
+        )
+    }
+
+    private static func artworkSource(_ track: NowPlayingTrack, trackID: UUID) -> TrackArtworkSource? {
+        track.artwork.flatMap { artwork in
             TrackArtworkSource(
                 trackID: trackID,
                 artworkFileName: nil,
@@ -201,27 +281,15 @@ final class CurrentTrackModel: NowPlayingContentSource {
                     url: artwork.url, fileSize: artwork.byteSize, modificationTimeNanoseconds: 0)
             )
         }
-        func motion(_ variant: String) -> MotionArtworkResource? {
-            track.motion.first { $0.variant == variant }.map {
-                MotionArtworkResource(
-                    url: $0.url,
-                    startTime: Double($0.loopStartMs ?? 0) / 1000,
-                    duration: Double($0.loopDurationMs ?? 0) / 1000)
-            }
-        }
-        return NowPlayingTrackContent(
-            title: track.title,
-            artist: track.artist,
-            album: track.album.isEmpty ? nil : track.album,
-            artworkData: nil,
-            artworkSource: artworkSource,
-            artworkIdentity: "\(track.id):\(track.artwork?.hash ?? "no-artwork")",
-            isArtworkLoading: false,
-            lyricsText: lyricsDocument,
-            lyricsTimeOffsetMs: Double(track.lyricsOffsetMs),
-            motionArtwork: motion("square"),
-            tallMotionArtwork: motion("tall"),
-            audioProperties: audioProperties
-        )
+    }
+
+    private static func motion(_ track: NowPlayingTrack, _ variant: String) -> MotionArtworkResource? {
+        track.motion.first { $0.variant == variant }.map(MotionArtworkResource.init)
+    }
+}
+
+extension MotionArtworkResource {
+    init(_ file: MotionFile) {
+        self.init(url: file.url, startTime: Double(file.loopStartMs ?? 0) / 1000, duration: Double(file.loopDurationMs ?? 0) / 1000)
     }
 }
