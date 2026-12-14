@@ -10,6 +10,7 @@ import SwiftUI
 /// General settings: system integration, updates and data sharing.
 struct GeneralSettingsView: View {
     @EnvironmentObject private var appSession: AppSessionHost
+    @ObservedObject private var seasonalEffects = SeasonalEffects.shared
     @AppStorage(UpdatePreferences.automaticUpdatesEnabledKey) private var automaticUpdatesEnabled = true
     @AppStorage("telemetry.anonymousUsageEnabled") private var telemetryEnabled: Bool = true
     @AppStorage(CrashReportPreferences.automaticUploadKey) private var automaticCrashReportUploadEnabled = true
@@ -24,12 +25,15 @@ struct GeneralSettingsView: View {
                     isOn: $automaticUpdatesEnabled,
                     info: "自动检查并在后台下载更新；退出 App 或点击侧边栏“重启更新”时安装。"
                 )
-                HStack {
-                    Text("新手引导").settingsRowLabelStyle()
-                    Spacer(minLength: 16)
-                    Button("重新进入") { appSession.onboarding.requestRevisit() }
-                        .audioDSPCapsuleButtonStyle()
-                        .disabled(FullscreenWindowManager.shared.usesFullscreenPlayerUI)
+                VStack(alignment: .leading, spacing: 16) {
+                    SettingsSwitchRow(title: "季节装饰", isOn: $seasonalEffects.isEnabled)
+                    HStack {
+                        Text("新手引导").settingsRowLabelStyle()
+                        Spacer(minLength: 16)
+                        Button("重新进入") { appSession.onboarding.requestRevisit() }
+                            .audioDSPCapsuleButtonStyle()
+                            .disabled(FullscreenWindowManager.shared.usesFullscreenPlayerUI)
+                    }
                 }
             }
             .settingsSearchAnchor("general.main")

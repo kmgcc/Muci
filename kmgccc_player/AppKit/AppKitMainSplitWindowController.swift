@@ -1035,22 +1035,27 @@ final class HomeRoutingRootView: NSView {
     /// `.global` coordinates (top-left origin), so we y-flip into the
     /// root view's bounds before comparing.
     private func isPointInsideMiniPlayer(_ point: NSPoint, layoutState: HomeWindowLayoutState) -> Bool {
-        let swiftUIRect = layoutState.miniPlayerFrameInWindow
-        guard swiftUIRect.width > 0.5, swiftUIRect.height > 0.5 else { return false }
-
-        let appkitRect: CGRect
-        if isFlipped {
-            appkitRect = swiftUIRect
-        } else {
-            appkitRect = CGRect(
-                x: swiftUIRect.minX,
-                y: bounds.height - swiftUIRect.maxY,
-                width: swiftUIRect.width,
-                height: swiftUIRect.height
-            )
+        for swiftUIRect in [layoutState.miniPlayerFrameInWindow, layoutState.miniPlayerAccessoryFrameInWindow] {
+            guard swiftUIRect.width > 0.5, swiftUIRect.height > 0.5 else { continue }
+            let appkitRect: CGRect
+            if isFlipped {
+                appkitRect = swiftUIRect
+            } else {
+                appkitRect = CGRect(
+                    x: swiftUIRect.minX,
+                    y: bounds.height - swiftUIRect.maxY,
+                    width: swiftUIRect.width,
+                    height: swiftUIRect.height
+                )
+            }
+            if appkitRect.insetBy(dx: -miniPlayerHitMargin, dy: -miniPlayerHitMargin).contains(point) {
+                return true
+            }
         }
-
-        return appkitRect.insetBy(dx: -miniPlayerHitMargin, dy: -miniPlayerHitMargin).contains(point)
+        if layoutState.miniPlayerSeasonalHitTest?(point) == true {
+            return true
+        }
+        return false
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {

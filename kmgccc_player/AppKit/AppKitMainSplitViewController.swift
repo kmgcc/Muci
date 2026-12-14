@@ -662,27 +662,32 @@ final class CenterPanePassthroughHostingView: NSHostingView<AppKitMainContentPan
     /// route the hit-test point through `convert(_:to:)` so the
     /// comparison is independent of which superview is asking.
     private func isPointInsideMiniPlayer(_ point: NSPoint, layoutState: HomeWindowLayoutState) -> Bool {
-        let swiftUIRect = layoutState.miniPlayerFrameInWindow
-        guard swiftUIRect.width > 0.5, swiftUIRect.height > 0.5 else { return false }
         guard let window = self.window else { return false }
         let contentBoundsHeight = window.contentView?.bounds.height ?? bounds.height
-
-        let appkitWindowRect = CGRect(
-            x: swiftUIRect.minX,
-            y: contentBoundsHeight - swiftUIRect.maxY,
-            width: swiftUIRect.width,
-            height: swiftUIRect.height
-        )
-
         // `point` is in our superview's coords; convert it into window
-        // content coords so the comparison rect (also in window content
-        // coords) matches.
+        // content coords so the comparison rects (also in window content
+        // coords) match.
         let parent = self.superview ?? self
         let pointInWindow = parent.convert(point, to: nil)
 
-        return appkitWindowRect
-            .insetBy(dx: -miniPlayerHitMargin, dy: -miniPlayerHitMargin)
-            .contains(pointInWindow)
+        for swiftUIRect in [layoutState.miniPlayerFrameInWindow, layoutState.miniPlayerAccessoryFrameInWindow] {
+            guard swiftUIRect.width > 0.5, swiftUIRect.height > 0.5 else { continue }
+            let appkitWindowRect = CGRect(
+                x: swiftUIRect.minX,
+                y: contentBoundsHeight - swiftUIRect.maxY,
+                width: swiftUIRect.width,
+                height: swiftUIRect.height
+            )
+            if appkitWindowRect
+                .insetBy(dx: -miniPlayerHitMargin, dy: -miniPlayerHitMargin)
+                .contains(pointInWindow) {
+                return true
+            }
+        }
+        if layoutState.miniPlayerSeasonalHitTest?(pointInWindow) == true {
+            return true
+        }
+        return false
     }
 
     override var mouseDownCanMoveWindow: Bool { false }

@@ -299,6 +299,15 @@ final class HomeWindowLayoutState {
     /// `appkit_y = boundsHeight - swiftUI_maxY`).
     var miniPlayerFrameInWindow: CGRect = .zero
 
+    /// Seasonal close button above the Mini Player, same coordinate space as
+    /// `miniPlayerFrameInWindow`. Routed like the Mini Player in hit testing.
+    var miniPlayerAccessoryFrameInWindow: CGRect = .zero
+
+    /// Precise hit test for interactive seasonal decoration (tree, gifts, snow)
+    /// in window-content coordinates (bottom-left origin). Returns true only on artwork.
+    @ObservationIgnored
+    var miniPlayerSeasonalHitTest: ((CGPoint) -> Bool)?
+
     private let layoutEpsilon: CGFloat = 1.5
     private let miniPlayerFrameEpsilon: CGFloat = 1
 
@@ -397,6 +406,11 @@ final class HomeWindowLayoutState {
     func setHomeSearchActive(_ active: Bool) {
         guard isHomeSearchActive != active else { return }
         isHomeSearchActive = active
+    }
+
+    func setMiniPlayerAccessoryFrame(_ rect: CGRect) {
+        guard miniPlayerAccessoryFrameInWindow != rect else { return }
+        miniPlayerAccessoryFrameInWindow = rect
     }
 
     func setMiniPlayerFrame(_ rect: CGRect) {

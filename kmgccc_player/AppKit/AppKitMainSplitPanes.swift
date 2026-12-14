@@ -256,6 +256,7 @@ struct AppKitMainContentPaneRoot: View {
     @ObservedObject var appSession: AppSessionHost
     @ObservedObject private var fullscreenWindowManager = FullscreenWindowManager.shared
     @ObservedObject private var crashReportService = CrashReportService.shared
+    @ObservedObject private var seasonalEffects = SeasonalEffects.shared
     @StateObject private var themeStore = ThemeStore.shared
     @ObservedObject var artBackgroundController: BKArtBackgroundController
     @State private var settings = AppSettings.shared
@@ -452,6 +453,26 @@ struct AppKitMainContentPaneRoot: View {
                             geometry.frame(in: .global)
                         } action: { newRect in
                             HomeWindowLayoutState.shared.setMiniPlayerFrame(newRect)
+                        }
+                        .overlay(alignment: .topTrailing) {
+                            ChristmasMiniPlayerOverlay(
+                                availableBarWidth: proxy.size.width - 2 * GlassStyleTokens.miniPlayerHorizontalPadding
+                            )
+                        }
+                        .overlay(alignment: .topTrailing) {
+                            if seasonalEffects.showsCloseButton {
+                                SeasonalCloseButton { seasonalEffects.dismissByUser() }
+                                    .onGeometryChange(for: CGRect.self) { geometry in
+                                        geometry.frame(in: .global)
+                                    } action: { newRect in
+                                        HomeWindowLayoutState.shared.setMiniPlayerAccessoryFrame(newRect)
+                                    }
+                                    .onDisappear {
+                                        HomeWindowLayoutState.shared.setMiniPlayerAccessoryFrame(.zero)
+                                    }
+                                    .offset(y: -(SeasonalCloseButton.diameter + 6))
+                                    .transition(.opacity)
+                            }
                         }
                         .frame(maxWidth: proxy.size.width, alignment: .leading)
                         .padding(.leading, GlassStyleTokens.miniPlayerHorizontalPadding)
