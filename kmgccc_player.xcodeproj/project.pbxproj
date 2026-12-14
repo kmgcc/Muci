@@ -107,11 +107,6 @@
 		DA0000000000000000000001 /* kmgccc_playerTests/PromptSystemTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0000000000000000000011 /* kmgccc_playerTests/PromptSystemTests.swift */; };
 		DA0000000000000000000021 /* kmgccc_playerTests/LibraryAutomationPatchRefreshTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = DA0000000000000000000022 /* kmgccc_playerTests/LibraryAutomationPatchRefreshTests.swift */; };
 		E10000000000000000000001 /* MotionKit in Frameworks */ = {isa = PBXBuildFile; productRef = E10000000000000000000002 /* MotionKit */; };
-		E20000000000000000000001 /* MelismaKit in Frameworks */ = {isa = PBXBuildFile; productRef = E20000000000000000000002 /* MelismaKit */; };
-		E20000000000000000000003 /* MelismaBackground in Frameworks */ = {isa = PBXBuildFile; productRef = E20000000000000000000004 /* MelismaBackground */; };
-		E20000000000000000000005 /* MelismaControls in Frameworks */ = {isa = PBXBuildFile; productRef = E20000000000000000000006 /* MelismaControls */; };
-		E20000000000000000000007 /* MelismaFormats in Frameworks */ = {isa = PBXBuildFile; productRef = E20000000000000000000008 /* MelismaFormats */; };
-		E20000000000000000000009 /* MelismaModel in Frameworks */ = {isa = PBXBuildFile; productRef = E2000000000000000000000A /* MelismaModel */; };
 		F01000000000000000000001 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = E01000000000000000000001 /* AppDelegate.swift */; };
 		F01000000000000000000002 /* DockController.swift in Sources */ = {isa = PBXBuildFile; fileRef = E01000000000000000000002 /* DockController.swift */; };
 		F01000000000000000000003 /* PlaybackCommands.swift in Sources */ = {isa = PBXBuildFile; fileRef = E01000000000000000000003 /* PlaybackCommands.swift */; };
@@ -339,11 +334,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				E10000000000000000000001 /* MotionKit in Frameworks */,
-				E20000000000000000000001 /* MelismaKit in Frameworks */,
-				E20000000000000000000003 /* MelismaBackground in Frameworks */,
-				E20000000000000000000005 /* MelismaControls in Frameworks */,
-				E20000000000000000000007 /* MelismaFormats in Frameworks */,
-				E20000000000000000000009 /* MelismaModel in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -609,11 +599,6 @@
 			name = kmgccc_playerTests;
 			packageProductDependencies = (
 				E10000000000000000000002 /* MotionKit */,
-				E20000000000000000000002 /* MelismaKit */,
-				E20000000000000000000004 /* MelismaBackground */,
-				E20000000000000000000006 /* MelismaControls */,
-				E20000000000000000000008 /* MelismaFormats */,
-				E2000000000000000000000A /* MelismaModel */,
 			);
 			productName = kmgccc_playerTests;
 			productReference = C02000000000000000000010 /* kmgccc_playerTests.xctest */;
@@ -1404,31 +1389,6 @@
 			productName = MelismaFormats;
 		};
 		D2000000000000000000000B /* MelismaModel */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = D20000000000000000000002 /* XCRemoteSwiftPackageReference "melismakit" */;
-			productName = MelismaModel;
-		};
-		E20000000000000000000002 /* MelismaKit */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = D20000000000000000000002 /* XCRemoteSwiftPackageReference "melismakit" */;
-			productName = MelismaKit;
-		};
-		E20000000000000000000004 /* MelismaBackground */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = D20000000000000000000002 /* XCRemoteSwiftPackageReference "melismakit" */;
-			productName = MelismaBackground;
-		};
-		E20000000000000000000006 /* MelismaControls */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = D20000000000000000000002 /* XCRemoteSwiftPackageReference "melismakit" */;
-			productName = MelismaControls;
-		};
-		E20000000000000000000008 /* MelismaFormats */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = D20000000000000000000002 /* XCRemoteSwiftPackageReference "melismakit" */;
-			productName = MelismaFormats;
-		};
-		E2000000000000000000000A /* MelismaModel */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = D20000000000000000000002 /* XCRemoteSwiftPackageReference "melismakit" */;
 			productName = MelismaModel;

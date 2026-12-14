@@ -25,7 +25,7 @@ jobs:
           - runner: xcode-27
             xcode: '27.1'
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 100
+    timeout-minutes: 150
     env:
       DEVELOPER_DIR: /Applications/Xcode_${{ matrix.xcode }}.app/Contents/Developer
     defaults:
@@ -125,7 +125,12 @@ jobs:
       - name: Unsigned Muci Debug build and bundle check
         id: debug
         if: ${{ !cancelled() && steps.resolve.outcome == 'success' && steps.bootstrap.outcome == 'success' }}
-        run: bash scripts/ci-melisma.sh Debug
+        run: |
+          bash scripts/ci-melisma.sh Debug
+          # build-for-testing relinks its host in place. Preserve the validated
+          # app so its runtime check remains independent of the test bundle.
+          mkdir -p "$RUNNER_TEMP/Runtime"
+          ditto "$RUNNER_TEMP/DerivedData/Build/Products/Debug/Muci.app" "$RUNNER_TEMP/Runtime/Muci.app"
       - name: Compile the hosted test target
         id: compiled
         if: ${{ !cancelled() && steps.resolve.outcome == 'success' && steps.bootstrap.outcome == 'success' }}
@@ -145,22 +150,29 @@ jobs:
         if: ${{ !cancelled() && steps.debug.outcome == 'success' && steps.inputs.outputs.gui == 'true' }}
         timeout-minutes: 5
         run: |
-          app="$RUNNER_TEMP/DerivedData/Build/Products/Debug/Muci.app"
+          app="$RUNNER_TEMP/Runtime/Muci.app"
+          executable="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")"
+          [[ -x "$app/Contents/MacOS/$executable" ]] || { echo "Missing runtime snapshot executable"; exit 1; }
+          stderr="$RUNNER_TEMP/muci-launch.stderr"
+          touch "$stderr"
           report="$RUNNER_TEMP/skin-acceptance.json"
           build="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$app/Contents/Info.plist")"
           # This ephemeral machine starts without a music library. Use Muci's
           # existing Debug prompt sandbox to keep onboarding off the test surface.
-          open -n --env KMGCCC_DEBUG_PROMPTS_SANDBOX=melismaCI \
+          open -n --stderr "$stderr" --env KMGCCC_DEBUG_PROMPTS_SANDBOX=melismaCI \
             --env "KMGCCC_DEBUG_INSTALL_HISTORY=upgrade:$build" "$app" \
             --args --skin-runtime-acceptance --skin-acceptance-initialize-library \
             "--skin-acceptance-output=$report"
           for i in {1..220}; do
             [[ -s "$report" ]] && break
-            if ((i > 10)) && ! pgrep -x kmgccc_player >/dev/null; then
-              echo "Muci exited before reporting skin acceptance"; exit 1
-            fi
+            if ((i > 10)) && ! pgrep -x "$executable" >/dev/null; then break; fi
             sleep 1
           done
+          if [[ ! -s "$report" ]]; then
+            echo "Muci did not produce the skin acceptance report."
+            grep -E '\[SkinAcceptance\]|^dyld\[' "$stderr" | tail -n 12 || true
+            exit 1
+          fi
           python3 - "$report" <<'PY'
           import json, sys
           with open(sys.argv[1]) as report:
