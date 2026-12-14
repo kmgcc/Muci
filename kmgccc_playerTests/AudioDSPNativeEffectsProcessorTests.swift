@@ -215,7 +215,11 @@ final class AudioDSPNativeEffectsProcessorTests: XCTestCase {
             channelPolicy: "frontPair"
         )
         let runtime = processor(nodes: [node], format: format)
-        let inputData = (0..<256 * 4).map { Float(($0 % 31 - 15) / 32) }
+        // Keep the fixture's integer division explicit for Swift 6.3.
+        let inputData: [Float] = (0..<(256 * 4)).map { (index: Int) in
+            let sample: Int = (index % 31 - 15) / 32
+            return Float(sample)
+        }
         let input = CanonicalPCM(
             frames: 256,
             channelCount: 4,
