@@ -38,6 +38,7 @@ struct TrackEditSheet: View {
             duration: original.durationSeconds,
             rawReference: nil,
             lyricsSearchTrack: lyricsTrack,
+            hasOwnMotionChoice: original.motionIsUserSelected,
             allowsArtworkImport: true,
             allowsLyricsOffset: true,
             allowsDescriptionEditing: true,

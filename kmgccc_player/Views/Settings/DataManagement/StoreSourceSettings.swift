@@ -52,7 +52,7 @@ struct StoreSourceSettings: View {
             }
             Button("取消", role: .cancel) { pendingRemoval = nil }
         } message: { _ in
-            Text("其中的歌曲将从资料库移除，原文件不会删除。")
+            Text("其中的歌曲将从资料库移除，原文件保留在原处。")
         }
     }
 
@@ -60,7 +60,7 @@ struct StoreSourceSettings: View {
         SettingsSection("音乐来源", headerTrailing: {
             HStack(spacing: 4) {
                 Button {
-                    Task { for source in rows { await session.sync?.scan(source.id) } }
+                    Task { await session.sync?.scanAll() }
                 } label: {
                     Image(systemName: "arrow.triangle.2.circlepath")
                         .font(.system(size: 13, weight: .medium))

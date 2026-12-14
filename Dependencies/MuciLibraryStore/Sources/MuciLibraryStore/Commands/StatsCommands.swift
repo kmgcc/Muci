@@ -196,6 +196,14 @@ extension LibraryStore {
         }
     }
 
+    /// Changes whenever the history does: plays are only added or removed.
+    public func playbackHistoryRevision() throws -> String {
+        try pool.read { db in
+            let row = try Row.fetchOne(db, sql: "SELECT count(*) AS n, coalesce(max(id), 0) AS last, coalesce(max(played_at), 0) AS at FROM playback_event")!
+            return "history-v2-\(row["n"] as Int)-\(row["last"] as Int64)-\(row["at"] as Int64)"
+        }
+    }
+
     public func playbackHistoryCount(before: Int64) throws -> Int {
         try pool.read { db in
             try Int.fetchOne(db, sql: "SELECT count(*) FROM playback_event WHERE played_at < ?", arguments: [before]) ?? 0

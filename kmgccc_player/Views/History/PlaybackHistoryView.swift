@@ -450,8 +450,6 @@ private struct PlaybackHistoryTrackRow: View {
         let title = track?.title ?? item.title
         let artist = track?.artist ?? item.artist
         let duration = track?.duration ?? item.duration
-        let artworkFileURL = track?.existingArtworkURL()
-        let artworkData = artworkFileURL == nil ? track?.artworkData : nil
         return TrackRowModel(
             id: item.id,
             title: title,
@@ -460,13 +458,10 @@ private struct PlaybackHistoryTrackRow: View {
             lyricSnippetStartTime: nil,
             lyricHighlightRanges: [],
             durationText: Self.formatDuration(duration),
-            artworkData: artworkData,
-            artworkFileURL: artworkFileURL,
-            artworkIdentity: PlaylistArtworkPipeline.rowSourceIdentity(
-                trackID: item.trackID,
-                artworkData: artworkData,
-                artworkFileURL: artworkFileURL
-            ),
+            artworkData: nil,
+            artworkFileURL: nil,
+            artworkIdentity: track?.artworkHash ?? "none:\(item.trackID.uuidString)",
+            artworkHash: track?.artworkHash,
             isMissing: track.map { $0.availability == .missing } ?? isTrackChecked,
             artworkTrackID: item.trackID
         )

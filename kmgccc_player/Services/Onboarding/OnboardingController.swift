@@ -30,6 +30,7 @@ final class OnboardingController {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var model: OnboardingModel?
     @ObservationIgnored private var invitationTask: Task<Void, Never>?
+    @ObservationIgnored private var firstReadyTrack: Track?
 
     init(
         appSession: AppSessionHost,
@@ -117,18 +118,16 @@ final class OnboardingController {
                 guard !Task.isCancelled, let self else { return }
                 // The user got there alone.
                 guard !FullscreenWindowManager.shared.usesFullscreenPlayerUI else { return }
-                guard self.firstReadyTrack != nil else { continue }
+                guard let session = self.appSession.storeSession,
+                      let track = await OnboardingModel.readyTracks(in: session, includesTracksWithoutLyrics: false).first else { continue }
+                guard !Task.isCancelled else { return }
+                self.firstReadyTrack = track
                 if self.coordinator.isActive(.onboardingFirstTrack) { return }
                 self.coordinator.submit(AppPromptRequest(id: .onboardingFirstTrack, tier: .discovery) { [weak self] in
                     self?.presentInvitation() ?? false
                 })
             }
         }
-    }
-
-    private var firstReadyTrack: Track? {
-        guard let libraryVM = appSession.libraryVM else { return nil }
-        return OnboardingModel.readyTracks(in: libraryVM.allTracks, includesTracksWithoutLyrics: false).first
     }
 
     private func presentInvitation() -> Bool {

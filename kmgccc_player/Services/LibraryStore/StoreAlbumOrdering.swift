@@ -34,7 +34,7 @@ struct StoreAlbumOrdering {
         guard !LibraryNormalization.isUnknownAlbum(input.title) else { return outcome }
         let subject = AlbumOrderingSubject(input)
         func fail(_ reason: AlbumOrderingFailure.Reason, _ detail: String) {
-            outcome.failures.append(AlbumOrderingFailure(albumKey: subject.key, albumTitle: input.title, artist: subject.artist,
+            outcome.failures.append(AlbumOrderingFailure(albumID: subject.key, albumTitle: input.title, artist: subject.artist,
                                                          reason: reason, detail: detail))
         }
         guard subject.members.count >= 2 else {
@@ -47,8 +47,8 @@ struct StoreAlbumOrdering {
         case .failed(let failure):
             outcome.failures.append(failure)
         case .ordered(let order, let positions):
-            outcome.updatedAlbumKeys.append(subject.key)
-            if subject.customOrder == order, subject.sortKey == TrackSortKey.custom.rawValue, subject.catalogNumbers == positions { break }
+            outcome.updatedAlbumIDs.append(subject.key)
+            if subject.customOrder == order, subject.sortKey == "custom", subject.catalogNumbers == positions { break }
             do {
                 _ = try await session.write {
                     try await $0.setAlbumCatalogOrder(input.albumID, order: order.map(\.uuidString),
@@ -58,7 +58,7 @@ struct StoreAlbumOrdering {
                 outcome.orderedTrackCount = order.count
             } catch {
                 Log.error("[AlbumTrackOrdering] album order not written: \(error)", category: .library)
-                outcome.updatedAlbumKeys.removeAll()
+                outcome.updatedAlbumIDs.removeAll()
                 fail(.writeFailed, "专辑曲序写入失败")
             }
         }

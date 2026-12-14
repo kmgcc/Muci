@@ -486,3 +486,64 @@ private struct MusicPreferenceResetDialogView: View {
         }
     }
 }
+
+struct MusicPreferenceResetProgress: Sendable {
+    let processedCount: Int
+    let totalCount: Int
+    let currentTrackTitle: String?
+    let detail: String
+
+    var fractionCompleted: Double {
+        guard totalCount > 0 else { return 0 }
+        return Double(processedCount) / Double(totalCount)
+    }
+}
+
+struct MusicPreferenceResetFailure: Identifiable, Sendable {
+    let id = UUID()
+    let trackID: UUID
+    let title: String
+    let reason: String
+}
+
+struct MusicPreferenceResetResult: Sendable {
+    let totalCount: Int
+    let successCount: Int
+    let failureCount: Int
+    let failures: [MusicPreferenceResetFailure]
+    let updatedTrackIDs: [UUID]
+    let didClearPlaybackHistory: Bool
+
+    static func empty(totalCount: Int) -> Self {
+        Self(
+            totalCount: totalCount,
+            successCount: 0,
+            failureCount: 0,
+            failures: [],
+            updatedTrackIDs: [],
+            didClearPlaybackHistory: false
+        )
+    }
+}
+
+struct ResetMusicPreferenceOptions: Equatable, Sendable {
+    /// 重置自动记录的播放统计与歌曲偏好（合并选项）
+    var resetPlaybackStatsAndPreference: Bool = false
+    /// 清理旧版残留与废弃缓存
+    var cleanupLegacyResiduals: Bool = false
+
+    var hasSelection: Bool {
+        resetPlaybackStatsAndPreference || cleanupLegacyResiduals
+    }
+
+    var selectedItemTitles: [String] {
+        var titles: [String] = []
+        if resetPlaybackStatsAndPreference {
+            titles.append("重置自动记录的播放统计与歌曲偏好")
+        }
+        if cleanupLegacyResiduals {
+            titles.append("清理旧版残留与废弃缓存")
+        }
+        return titles
+    }
+}

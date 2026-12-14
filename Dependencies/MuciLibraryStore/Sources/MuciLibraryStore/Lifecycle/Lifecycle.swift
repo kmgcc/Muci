@@ -4,12 +4,30 @@ import GRDB
 /// design §16.1 registry (`LibraryRegistry-v2.json`), written atomically
 /// (temp + F_FULLFSYNC + rename + directory fsync, §9.6).
 public struct LibraryRegistryV2: Codable, Equatable, Sendable {
-    public struct Entry: Codable, Equatable, Sendable {
+    public struct Entry: Codable, Equatable, Sendable, Identifiable {
         public var id: String
         public var instanceID: String
         public var displayName: String
+        /// Where it was last; `bookmark` finds it again after a move.
         public var path: String
         public var format: String
+        /// "managed" or "referenced"; missing in lists written before 2.5.
+        public var mode: String?
+        public var bookmark: Data?
+        /// Unix milliseconds; the next library after a removal is the most recent one.
+        public var lastOpenedAt: Int64?
+
+        public init(id: String, instanceID: String, displayName: String, path: String, format: String = "v2",
+                    mode: String? = nil, bookmark: Data? = nil, lastOpenedAt: Int64? = nil) {
+            self.id = id
+            self.instanceID = instanceID
+            self.displayName = displayName
+            self.path = path
+            self.format = format
+            self.mode = mode
+            self.bookmark = bookmark
+            self.lastOpenedAt = lastOpenedAt
+        }
     }
 
     public struct PendingMigration: Codable, Equatable, Sendable {
@@ -71,15 +89,16 @@ public enum MigrationCommit {
 
     /// Test hook: stop after step 1 or 2 to simulate a crash.
     public static func commit(registryURL: URL, legacyID: String, migrating: URL, final: URL, crashAfterStep: Int? = nil) throws {
-        let (id, instance, name, phase) = try libraryIdentity(at: migrating)
-        guard phase == "verified" else { throw MigrationCommitError.notVerified }
+        let identity = try libraryIdentity(at: migrating)
+        let id = identity.id
+        guard identity.phase == "verified" else { throw MigrationCommitError.notVerified }
         var registry = try LibraryRegistryV2.load(registryURL)
         registry.pendingMigration = .init(legacyID: legacyID, migratingPath: migrating.path, finalPath: final.path, newLibraryID: id, state: "renaming")
         try registry.save(registryURL)
         if crashAfterStep == 1 { return }
         try renameExclusive(migrating, final)
         if crashAfterStep == 2 { return }
-        try finishRegistry(registryURL, final: final, id: id, instance: instance, name: name)
+        try finishRegistry(registryURL, final: final, identity)
     }
 
     /// Startup: resolve a pending migration per the §14.6 table.
@@ -91,7 +110,7 @@ public enum MigrationCommit {
         let migratingExists = fm.fileExists(atPath: migrating.path), finalExists = fm.fileExists(atPath: final.path)
         if finalExists {
             if let identity = try? libraryIdentity(at: final), identity.id == pending.newLibraryID, identity.phase == "verified" || identity.phase == "committed" {
-                try finishRegistry(registryURL, final: final, id: identity.id, instance: identity.instance, name: identity.name)
+                try finishRegistry(registryURL, final: final, identity)
                 return .finishedRegistry
             }
             if migratingExists { return .nameTaken }
@@ -99,7 +118,7 @@ public enum MigrationCommit {
         if migratingExists {
             let identity = try libraryIdentity(at: migrating)
             try renameExclusive(migrating, final)
-            try finishRegistry(registryURL, final: final, id: identity.id, instance: identity.instance, name: identity.name)
+            try finishRegistry(registryURL, final: final, identity)
             return .redidRenameAndRegistry
         }
         if !finalExists {
@@ -118,11 +137,11 @@ public enum MigrationCommit {
     }
 
     /// Step 3, the commit point, then `migration_state.phase = committed`.
-    static func finishRegistry(_ registryURL: URL, final: URL, id: String, instance: String, name: String) throws {
+    static func finishRegistry(_ registryURL: URL, final: URL, _ identity: Identity) throws {
         var registry = try LibraryRegistryV2.load(registryURL)
-        registry.entries.removeAll { $0.id == id }
-        registry.entries.append(.init(id: id, instanceID: instance, displayName: name, path: final.path, format: "v2"))
-        registry.activeLibraryID = id
+        registry.upsert(.init(id: identity.id, instanceID: identity.instance, displayName: identity.name, path: final.path,
+                              mode: identity.mode))
+        registry.activeLibraryID = identity.id
         registry.pendingMigration = nil
         try registry.save(registryURL)
         let store = try LibraryStore(rootURL: final)
@@ -132,15 +151,17 @@ public enum MigrationCommit {
         try store.recordFileIdentity()
     }
 
-    static func libraryIdentity(at root: URL) throws -> (id: String, instance: String, name: String, phase: String?) {
+    typealias Identity = (id: String, instance: String, name: String, mode: String, phase: String?)
+
+    static func libraryIdentity(at root: URL) throws -> Identity {
         var config = Configuration()
         config.readonly = true
         let queue = try DatabaseQueue(path: root.appendingPathComponent("Library.sqlite").path, configuration: config)
         defer { try? queue.close() }
         return try queue.read { db in
-            let row = try Row.fetchOne(db, sql: "SELECT id, instance_id, display_name FROM library")!
+            let row = try Row.fetchOne(db, sql: "SELECT id, instance_id, display_name, mode FROM library")!
             let phase = try String.fetchOne(db, sql: "SELECT value FROM migration_state WHERE key = 'phase'")
-            return (row["id"], row["instance_id"], row["display_name"], phase)
+            return (row["id"], row["instance_id"], row["display_name"], row["mode"], phase)
         }
     }
 }

@@ -126,25 +126,29 @@ extension LibraryStore {
     public func removeFromPlaylist(_ id: String, trackIDs: [String]) async throws -> LibraryChangeBatch? {
         guard !trackIDs.isEmpty else { return nil }
         return try await perform { db, context in
-            var removed = false
-            for track in Set(trackIDs) {
-                guard try Bool.fetchOne(db, sql: "SELECT 1 FROM playlist_entry WHERE playlist_id = ? AND track_id = ?", arguments: [id, track]) == true
-                else { continue }
-                let bindings = try String.fetchAll(db, sql: "SELECT binding_id FROM playlist_entry_source WHERE playlist_id = ? AND track_id = ?",
-                                                   arguments: [id, track])
-                for binding in bindings {
-                    try db.execute(sql: "INSERT OR IGNORE INTO binding_exclusion (binding_id, track_id) VALUES (?, ?)", arguments: [binding, track])
-                }
-                if bindings.isEmpty {
-                    try db.execute(sql: "INSERT OR IGNORE INTO playlist_exclusion (playlist_id, track_id) VALUES (?, ?)", arguments: [id, track])
-                }
-                try db.execute(sql: "DELETE FROM playlist_entry WHERE playlist_id = ? AND track_id = ?", arguments: [id, track])
-                removed = true
-            }
-            guard removed else { return }
-            try self.compactPositions(db, playlist: id)
-            context.batch.playlistEntries.insert(id)
+            try self.removeEntries(db, playlist: id, trackIDs: trackIDs, context: &context)
         }
+    }
+
+    func removeEntries(_ db: Database, playlist id: String, trackIDs: [String], context: inout CommandContext) throws {
+        var removed = false
+        for track in Set(trackIDs) {
+            guard try Bool.fetchOne(db, sql: "SELECT 1 FROM playlist_entry WHERE playlist_id = ? AND track_id = ?", arguments: [id, track]) == true
+            else { continue }
+            let bindings = try String.fetchAll(db, sql: "SELECT binding_id FROM playlist_entry_source WHERE playlist_id = ? AND track_id = ?",
+                                               arguments: [id, track])
+            for binding in bindings {
+                try db.execute(sql: "INSERT OR IGNORE INTO binding_exclusion (binding_id, track_id) VALUES (?, ?)", arguments: [binding, track])
+            }
+            if bindings.isEmpty {
+                try db.execute(sql: "INSERT OR IGNORE INTO playlist_exclusion (playlist_id, track_id) VALUES (?, ?)", arguments: [id, track])
+            }
+            try db.execute(sql: "DELETE FROM playlist_entry WHERE playlist_id = ? AND track_id = ?", arguments: [id, track])
+            removed = true
+        }
+        guard removed else { return }
+        try compactPositions(db, playlist: id)
+        context.batch.playlistEntries.insert(id)
     }
 
     /// Puts the members in this order. `trackIDs` must list every member

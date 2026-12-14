@@ -608,13 +608,6 @@ final class SidebarTaskVisibilityTests: XCTestCase {
         XCTAssertTrue(result.revealed.isEmpty)
     }
 
-    func testThumbnailSizeHintsRoundTrip() {
-        let defaults = UserDefaults(suiteName: "SidebarTaskVisibilityTests-\(UUID().uuidString)")!
-        XCTAssertNil(PageThumbnailSizeHints.albumRail(defaults: defaults))
-        PageThumbnailSizeHints.record(albumRail: 304, artistRail: 256, defaults: defaults)
-        XCTAssertEqual(PageThumbnailSizeHints.albumRail(defaults: defaults), 304)
-        XCTAssertEqual(PageThumbnailSizeHints.artistRail(defaults: defaults), 256)
-    }
 }
 
 final class BackgroundTaskSamplingTests: XCTestCase {

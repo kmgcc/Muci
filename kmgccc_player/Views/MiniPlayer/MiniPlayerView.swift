@@ -97,7 +97,7 @@ struct MiniPlayerView: View {
                     onFullscreen: { fullscreenWindowManager.showFullscreenPlayerInWindow() },
                     onToggleNowPlaying: {
                         if uiState.contentMode == .nowPlaying {
-                            uiState.returnToLibraryFromNowPlaying()
+                            uiState.showLibrary()
                         } else {
                             uiState.showNowPlaying()
                         }
@@ -377,7 +377,7 @@ struct MiniPlayerView: View {
     private var trackWithMissingInfo: Track? {
         guard playbackModeRetapTipTaskID(for: playbackCoordinator.presentation) != "inactive",
               let track = playbackCoordinator.presentation.localTrack,
-              !track.hasStoredLyrics || !track.hasArtwork else { return nil }
+              !track.hasLyrics || !track.hasArtwork else { return nil }
         return track
     }
 
@@ -522,7 +522,7 @@ struct MiniPlayerView: View {
 
     private func loadArtworkThumbnail(for presentation: NowPlayingPresentation) async {
         if presentation.source == .local,
-           let source = presentation.localTrack?.trackArtworkSource(fallbackData: presentation.artworkData) {
+           let source = presentation.localDisplayArtworkSource {
             let image = await cacheServices.trackArtworkCache.thumbnail(for: source)
             guard !Task.isCancelled else { return }
             if let image {

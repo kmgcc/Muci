@@ -2,43 +2,6 @@ import Foundation
 import PlayerAutomationProtocol
 import SwiftData
 
-struct LibraryAutomationLyricsApplyOutcome: Sendable {
-    let applied: Bool
-    let conflicted: Bool
-    let currentQuality: Int
-    let candidateQuality: Int
-    let message: String
-}
-
-@MainActor
-struct LibraryAutomationJobReporter {
-    private let operationCoordinator: LibraryOperationCoordinator
-
-    init(operationCoordinator: LibraryOperationCoordinator) {
-        self.operationCoordinator = operationCoordinator
-    }
-
-    func recordProgress(completedCount: Int, totalCount: Int, phase: String) {
-        operationCoordinator.recordProgress(
-            completedCount: completedCount,
-            totalCount: totalCount,
-            phase: phase
-        )
-    }
-
-    func recordCheckpoint(_ label: String) {
-        operationCoordinator.recordCheckpoint(label)
-    }
-
-    func recordFailure(_ summary: String, itemID: UUID? = nil) {
-        operationCoordinator.recordPartialFailure(summary, itemID: itemID)
-    }
-
-    func recordResult(_ result: AutomationJSONValue) {
-        operationCoordinator.recordResult(result)
-    }
-}
-
 @MainActor
 final class LibrarySession: LibrarySessionLifecycle {
     let context: LibraryContext

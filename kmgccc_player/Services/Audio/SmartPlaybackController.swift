@@ -30,9 +30,6 @@ final class SmartPlaybackController {
 
     private let playbackHistoryStore: PlaybackHistoryStore
     private let preferenceStatsService: PreferenceStatsService
-    /// nil for a v2 library session in phase 4a: stats stay in memory until
-    /// the database writes arrive in 4b.
-    private let libraryService: LocalLibraryService?
 
     /// The active shuffle session.
     private var shuffleSession: ShuffleSession?
@@ -62,7 +59,7 @@ final class SmartPlaybackController {
     /// Current track index in source array (for non-shuffle mode).
     private var currentSourceIndex: Int = -1
 
-    /// History uses a main-actor SwiftData context. Keep its durable write out
+    /// The durable history write stays out
     /// of the track-switch frame while retaining every event in order.
     private var pendingHistoryRecords: [PendingHistoryRecord] = []
     private var historyWriteTask: Task<Void, Never>?
@@ -72,12 +69,10 @@ final class SmartPlaybackController {
 
     init(
         playbackHistoryStore: PlaybackHistoryStore,
-        preferenceStatsService: PreferenceStatsService = .shared,
-        libraryService: LocalLibraryService?
+        preferenceStatsService: PreferenceStatsService
     ) {
         self.playbackHistoryStore = playbackHistoryStore
         self.preferenceStatsService = preferenceStatsService
-        self.libraryService = libraryService
         setupNotifications()
     }
 
@@ -93,14 +88,6 @@ final class SmartPlaybackController {
             self,
             selector: #selector(handleAppWillTerminate),
             name: NSApplication.willTerminateNotification,
-            object: nil
-        )
-
-        // Listen for save requests.
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleSaveRequest),
-            name: .preferenceStatsShouldSave,
             object: nil
         )
     }
@@ -530,11 +517,6 @@ final class SmartPlaybackController {
         let updatedStats = preferenceStatsService.getStats(for: trackID)
 
         if didChangeStats {
-            // Write to disk
-            preferenceStatsService.saveStats(for: track)
-        }
-
-        if didChangeStats {
             shuffleSession?.updateWeight(for: trackID, weight: updatedStats.effectiveWeightCache)
         }
 
@@ -591,13 +573,6 @@ final class SmartPlaybackController {
             }
 
             print("   Stats Changed: \(didChangeStats)")
-
-            if didChangeStats {
-                print("   💾 Queueing meta-only sidecar write on background writer...")
-                print("   ✅ Meta write delegated to LocalLibraryService background pipeline")
-            } else {
-                print("   ⏭️ No stats delta, skipping disk write")
-            }
 
             print(String(repeating: "=", count: 60))
         }
@@ -689,21 +664,6 @@ final class SmartPlaybackController {
     func prepareForTermination() {
         finalizeCurrentPlaybackSession(reason: .appTermination)
         flushPendingPlaybackHistory()
-        // Capture the latest in-memory values before the process termination
-        // deadline. The bound library session will retry the sidecar writes on
-        // its next lifecycle opportunity.
-        preferenceStatsService.checkpointPendingStats()
-    }
-
-    @objc private func handleSaveRequest(_ notification: Notification) {
-        // Handle save request from stats service.
-        if let trackIDs = notification.userInfo?["trackIDs"] as? [UUID] {
-            for trackID in trackIDs {
-                if let track = sourceTracksByID[trackID] {
-                    libraryService?.writeMetaOnlyInBackground(for: track, reason: "playbackStats")
-                }
-            }
-        }
     }
 
     // MARK: - Queue Information

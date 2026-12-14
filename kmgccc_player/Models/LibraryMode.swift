@@ -1,0 +1,37 @@
+//
+//  LibraryMode.swift
+//  kmgccc_player
+//
+//  How a library keeps its music, and what it does with the listener's files.
+//
+
+import Foundation
+
+nonisolated enum MusicLibraryMode: String, Codable, Sendable, CaseIterable {
+    case managed
+    case referenced
+}
+
+nonisolated enum ReferencedTrackDeletePolicy: String, Codable, Sendable, CaseIterable {
+    case onlyLibrary
+    case recycleSource
+}
+
+nonisolated enum ReferencedSourceMode: String, Codable, Sendable {
+    case directory
+    /// A single audio file added as its own source (not a folder).
+    case file
+}
+
+nonisolated enum ReferencedSourceStatus: String, Codable, Sendable {
+    case available
+    case stale
+    case permissionDenied
+    case offline
+}
+
+nonisolated enum ReferencedSourceMonitorPolicy: String, Codable, Sendable, CaseIterable {
+    case inherit
+    case on
+    case off
+}

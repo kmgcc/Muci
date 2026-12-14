@@ -28,7 +28,7 @@ PlaybackCoordinator、Repository、Source reconciler 和 Job coordinator 仍然�
 | Domain | Methods | Notes |
 | --- | --- | --- |
 | System | `system.ping`, `system.info` | 不切换 active Library |
-| Library / Lifecycle / Query | `library.list/get`, `library.create/open/switch/rename/relocate/remove`, `library.tracks/stats/report/import`, `library.bundle.export`, `library.selection.list/create/get/delete` | 资料库可由 App-owned 生命周期事务创建、打开、切换、重命名、迁移和移入废纸篓；Track 查询支持结构化过滤、排序、分页和 revision；`library.report` 提供版本化分页 machine JSON；`library.bundle.export` 以 Job 打包 path-free metadata、Playlist membership、可用媒体、封面和歌词；有序 selection snapshot 可持久保存并复用 |
+| Library / Lifecycle / Query | `library.list/get`, `library.create/open/switch/rename/relocate/remove`, `library.tracks/stats/report/import`, `library.bundle.export`, `library.selection.list/create/get/delete` | 资料库可由 App-owned 生命周期事务创建、打开、切换、重命名、迁移和移入废纸篓；Track 查询支持结构化过滤、排序、分页和 revision；`library.report` 提供版本化分页 machine JSON；`library.bundle.export` 以 Job 把完整资料库写成开放文件：JSON 格式的曲目、专辑、艺人、Playlist 与播放记录，加上封面、歌词、动态封面，音频由 `includeAudio` 决定（默认包含）；有序 selection snapshot 可持久保存并复用 |
 | Playlist | `playlist.list/get/create/rename/delete/addTracks/addSelection/removeTracks/replaceTracks/reorder/diff/import/export` | Track identity 先解析；membership mutation 不删文件；`addSelection` 复用持久快照；`diff` 支持保序 union/intersection/difference 与分页；M3U8 exchange 保留顺序并报告未匹配项 |
 | Source | `source.list/get/config.export/config.import/create/rename/bindPlaylist/setExcludedPath/setMonitorPolicy/remove/refresh` | 新 Source 由 App picker 创建 security-scoped bookmark；授权后的 create/import 与 refresh 返回 Job；配置交换只迁移已存在 Source 的显示名、监听策略和排除路径，不携带路径、bookmark、扫描状态或 Playlist 绑定；导入支持 dry-run、revision 和 App 前台确认 |
 | Playback | `playback.state/play/playPlaylist/toggle/pause/next/previous/seek/setVolume/setMode` | 统一进入 PlaybackCoordinator；Playlist 播放保留当前排序 |
@@ -38,14 +38,14 @@ PlaybackCoordinator、Repository、Source reconciler 和 Job coordinator 仍然�
 | Artwork | `artwork.search/get/apply/applyCandidate` | Track、Artist、Album 可搜索候选并以绑定 Library/目标/revision 的候选 ID 直接预览或应用；候选提供跨 provider `matchQuality`、provider 原始 `confidence`、图片分辨率和匹配字段；Track、Artist、Album、Playlist 都可读写 App-owned artwork。支持 App 选图、路径提示、base64 或 `clear`；Track 批量 10 首及以上需 `confirm` 与 App 前台确认 |
 | Extended music data | `metadata.enrichment.list/get/refresh/patch`、`artwork.motion.get/search/applyCandidate/import/clear`、`metadata.completion.status/control` | 资料库拥有扩展字段、完整来源记录、歌词与动态文件；自动封面按专辑复用，单曲可覆盖或导入20分钟以内视频；本地歌曲和外部身份均可操作；后台补齐复用空闲调度；查询和写入与编辑器共用服务 |
 | Lyrics | `lyrics.get/search/candidates/compare/apply/refresh` | 候选可比较和明确应用；`lyrics.apply` 也可直接写入校验过的 `ttmlText`；refresh 返回 App-owned Job，逐字优先 |
-| Jobs | `jobs.list/get/wait/cancel/retry`；MCP `tasks/get/update/cancel`；Resource `kmgccc://jobs` | 每个资料库保留有界历史；支持可重建的 Lyrics/Source Job 重试；`jobs.wait` 单次最多等待 25 秒；现代 stdio MCP 可订阅 Jobs 资源变化，也可逐请求声明 Tasks 后接收 Task 状态通知、轮询与取消 |
+| Jobs | `jobs.list/get/items/wait/cancel/retry`；MCP `tasks/get/update/cancel`；Resource `kmgccc://jobs` | 每个资料库保留有界历史；`jobs.items` 分页列出一次导入中每个文件的结果；支持可重建的 Lyrics/Source Job 重试；`jobs.wait` 单次最多等待 25 秒；现代 stdio MCP 可订阅 Jobs 资源变化，也可逐请求声明 Tasks 后接收 Task 状态通知、轮询与取消 |
 | Batch | `operations.batch` | 最多 100 项 Metadata/Artwork/Lyrics mutation 依序经现有 App owner 执行；逐项保存完整响应与冲突；dry-run、scope、revision、confirm 和 idempotency 沿用原 handler |
 | Diagnostics | `diagnostics.health` | 返回机器可读的 Library/Source/missing/Job/storage/Playlist-reference 健康报告，并统计缺歌词、缺封面和关键 Metadata 字段覆盖率；一致性 issues 与媒体路径 mediaIssues 分页分开 |
 | DSP | `dsp.schema/state/load/validate/patch/wait`, `dsp.presets.*`, `dsp.impulseResponses.list/import`, `dsp.errors.*`, `dsp.scripts.*`, `dsp.nodes.retry` | App-wide 有序效果链、完整预设与实时切换；处理负载与过载读数；空间音频脉冲响应导入；脚本草稿/编译/fixture Jobs；audio.read/write，测试另需 library.read；状态资源支持变化订阅 |
 | Settings / Audio | `settings.schema/get/patch/validate/reset`, `audio.get/patch` | Settings 覆盖导入补全时序、外观、封面着色、可视化 HDR、Dock 进度及 referenced 删除策略；支持 schema、无副作用校验、revision 和默认值 reset；Audio 读取 gapless scheduling/AAC trim、可用输出设备及系统／App 路由状态，并控制 gapless scheduling/AAC trim 和 App 输出设备选择 |
 | Skin | `skin.capabilities/check/reload/runtime` | 面向皮肤作者：capabilities 列出场景 v2 已实现的节点、组件、操作、数据字段与函数；check 编译本地作者目录，不安装、不选用、不编译 Metal；reload 重新编译已安装或关联的皮肤，失败时保留上一版；runtime 返回活动场景的节点数、逐帧求值次数与音频读取者，只是运行计数，不代替性能工具 |
-| Storage | `storage.inspect/validate/orphans/backup/diff/reload/repair` | inspect/validate/orphans/diff 只读；backup 只复制 JSON/sidecar/enrichment 文件；reload 重新载入当前存储；repair 仅补齐 App-owned scaffolding，不改 domain data |
-| Files | `files.inspect/reveal/export/rename/move/delete` | reveal 使用已授权路径；export 经 App folder picker 把音频拷贝到用户选择的目录并保留原件；rename/move 遵守 Source 授权和路径 containment，批量需 preview/App confirmation；delete 默认 scope 拒绝且始终前台确认 |
+| Storage | `storage.inspect/validate/orphans/repair/backup/restore`、`storage.backups.list/delete` | inspect/validate/orphans/backups.list 只读；backup 复制数据库并校验；restore 与 backups.delete 需 App 前台确认；repair 重建搜索索引与缩略图、清理中断导入的残留，歌曲、歌单、封面和音频保持原样 |
+| Files | `files.inspect/reveal/export/rename/move/delete` | reveal 使用已授权路径；export 经 App folder picker 把文件拷贝到用户选择的目录并保留原件，`include` 可选 `audio`（默认）、`lyrics`、`artwork`、`motion`；rename/move 遵守 Source 授权和路径 containment，批量需 preview/App confirmation；delete 默认 scope 拒绝且始终前台确认 |
 | Policy | `automation.capabilities/scopes/grantScope/revokeScope` | scope 状态由 App 持久化并执行 |
 
 `library.tracks` 仍返回 Track 的 `artworkAvailable` 和 `artworkFileName`，而 `artwork.get`
@@ -182,7 +182,8 @@ App 前台确认。以下动作不能用 Agent 自己的一句“确定”替代
 
 Library query、Playlist、Queue、Metadata patch 和 Artwork apply 支持 opaque
 `expectedRevision`（Track 批量还可按 Track ID 提供 `expectedRevisions`）。`metadata.get` 与
-`artwork.get` 返回的实体 revision 可直接用于对应实体的下一次写入；查询后若 UI 先修改，
+`artwork.get` 查询单个对象时返回的 revision 可直接用于该对象的下一次写入，多首曲目各自的 revision
+由 `metadata.export` 给出；查询后若 UI 先修改，
 返回 conflict 或 mutation result 中的 conflicted IDs，调用方必须重新查询。重复 membership
 加入是集合语义；需要跨进程重试的 mutation 可在 request context 里提供 `idempotencyKey`。
 相同 key 配不同参数会被拒绝；MCP 若未显式提供 key，会使用同一个 JSON-RPC request id 生成
@@ -229,14 +230,15 @@ timestamps、failure entries、`failedItemIDs` 和 `retryable`。
 包括 `partialFailure`、`failed` 和 `cancelled`；是否成功以 `job.state` 为准。等待超时、被取消或资料库切换
 只结束等待，不会取消仍在运行的 Job。`jobs.get` 可继续读取终态及持久化结果。
 
-每个资料库的有界 Job 历史写在其 `Settings/automation-jobs.json`。App 重启时，未到达终态
+每个资料库的有界 Job 历史保存在其数据库中，最多 30 天。App 重启时，未到达终态
 的旧 Job 会恢复为带 recovery failure 的 `failed` 记录；已经到达终态的记录可以继续由
 `jobs.list/get` 观察。`jobs.cancel` 是协作式取消，已提交的 domain data 不会回滚；对带有
 安全 retry spec 的失败、部分失败或取消 Job，`jobs.retry` 会创建新的 Job。歌词批处理优先
 使用原 Job 的 `failedItemIDs`；Source refresh 使用原 Source ID。导入重试保留目标 Playlist ID，
 但 retry spec 不保存输入路径或 security-scoped bookmark。跨重启后，调用方必须用
 `jobs.retry` 重新提供 `filePaths`，由 App 重新取得必要的系统授权；导入身份去重避免重复建 Track。
-Job 的逐文件失败结果仍可能包含失败文件路径，供调用方诊断。
+导入结束后，`jobs.items(jobID, state?, offset?, limit?)` 逐个列出读取的文件：`succeeded`、`skipped`
+或 `failed`，对应的 Track ID，以及失败原因。文件路径只在这里和 Job 的失败结果中出现，供调用方诊断。
 Source 授权 UI 本身仍属于前台交互，只有用户完成授权后才会返回 `completed:false` 的
 import Job。
 
@@ -253,20 +255,23 @@ MCP 2026-07-28 clients 可在每个 `tools/call` 的 `_meta.io.modelcontextproto
 Settings，以及远程 HTTP/XPC transport。远程 transport 按真实需求评估，不属于当前 stdio 阶段承诺。
 这里保留的是明确的计划边界，不能据此推断当前能力不可用。Artist/Album 可逐实体处理；Playlist
 联网 artwork search 暂无 provider。
-Storage backup 是 metadata-only：它不复制
-音频、缓存、索引或 live SQLite；`storage.diff` 只接受本 App 为当前资料库创建的 backup 路径。
-高级 Agent 可按 [Agent Behavior Guide](agent-behavior-guide.md) 使用诊断、backup/diff 和
-validate/reload 进行受控 fallback；普通操作不需要本地源码 checkout。
+高级 Agent 可按 [Agent Behavior Guide](agent-behavior-guide.md) 使用诊断、备份和校验处理故障；
+普通操作不需要本地源码 checkout。
 
 ## Storage fallback surface
 
-`storage.orphans` 会列出 Playlist sidecar 中指向不存在 Track sidecar 的 membership，且不会
-自动删除历史关系。`storage.backup` 将当前资料库的 JSON、歌词/封面等 App-owned sidecar 复制到
-本机 App Support 的资料库专属备份目录，并返回绝对路径及 SHA-256 manifest；真实音频文件和
-运行时 SQLite 不在备份范围内。每个资料库只保留最近一次 backup；再次执行后，旧 backup
-目录会被回收，因此需要在同一次调用结果中保存新的 `backupPath`。`storage.diff` 比较当前可观测文件与该 manifest，`storage.reload`
-在受控底层修改后重新载入 App-owned Library。底层 JSON write 仍不是普通 Tool；只有正式接口无法解决
-具体故障时才查阅官方源码中必要的当前版本细节，修改前备份，修改后 validate/reload，并立即清理临时 checkout。
+资料库的信息保存在 `Library.sqlite`，音频、封面和动态封面是旁边的独立文件。
+
+- `storage.validate` 检查数据库完整性、记录之间的引用、缺失的封面与动态封面文件、搜索索引状态。
+- `storage.orphans` 列出资料库文件夹里没有记录的文件，例如恢复备份后多出来的音频，只报告，不删除。
+- `storage.backup` 把数据库复制到资料库的 `Backups` 文件夹并校验副本，保留最近 5 份。音频、封面和动态封面
+  是独立文件，不在备份内；需要完整副本时使用 `library.bundle.export`。
+- `storage.backups.list` 按时间列出备份，`storage.backups.delete` 按名称删除一份。
+- `storage.restore` 按名称恢复一份备份：先为当前状态留一份备份，停止播放，恢复后重新打开资料库。
+- `storage.repair` 重建搜索索引与列表缩略图，并清理中断导入留下的临时文件。
+
+`storage.restore` 与 `storage.backups.delete` 需要 `confirm=true` 和 App 前台确认。数据库由 App 独占写入，
+外部工具不应直接修改；正式接口无法解决具体故障时，先备份并报告依据。
 
 ## Audio import
 

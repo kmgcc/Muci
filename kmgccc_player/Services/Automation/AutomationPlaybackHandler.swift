@@ -1,333 +1,159 @@
 import Foundation
+import MuciLibraryStore
 import PlayerAutomationProtocol
 
+/// Playback and the queue, through the same coordinator the window uses.
 @MainActor
 struct AutomationPlaybackHandler {
-    private weak var appSession: AppSessionHost?
-    private var sessionAccess: AutomationSessionAccess { AutomationSessionAccess(appSession: appSession) }
+    private let sessionAccess: AutomationSessionAccess
 
     init(appSession: AppSessionHost?) {
-        self.appSession = appSession
+        sessionAccess = AutomationSessionAccess(appSession: appSession)
     }
 
-    func handle(
-        _ request: AutomationRequest
-    ) async -> AutomationResponse {
-        switch request.method {
-        case AutomationMethod.playbackState:
-            guard let session = sessionAccess.activeSession(for: request) else {
-                return sessionAccess.noActiveLibraryResponse(for: request)
+    func handle(_ request: AutomationRequest) async -> AutomationResponse {
+        await sessionAccess.respond(request) { call in
+            switch request.method {
+            case AutomationMethod.playbackState: return state(try call.playback.playbackCoordinator)
+            case AutomationMethod.playbackPlay, AutomationMethod.playbackPlayPlaylist, AutomationMethod.playbackToggle, AutomationMethod.playbackPause,
+                 AutomationMethod.playbackNext, AutomationMethod.playbackPrevious, AutomationMethod.playbackSeek, AutomationMethod.playbackSetVolume,
+                 AutomationMethod.playbackSetMode:
+                try await control(call)
+                return state(try call.playback.playbackCoordinator)
+            case AutomationMethod.queueGet: return queue(try call.playback)
+            case AutomationMethod.queueUpcoming: return try upcoming(call)
+            case AutomationMethod.queueReplace, AutomationMethod.queueEnqueue, AutomationMethod.queueEnqueueNext, AutomationMethod.queueRemove,
+                 AutomationMethod.queueReorder, AutomationMethod.queueClear:
+                return try await changeQueue(call)
+            default: throw AutomationFailure(.methodNotFound, "Unsupported automation method: \(request.method).")
             }
-            guard request.params == nil || request.params == .null || AutomationResponseSupport.isObject(request.params) else {
-                return AutomationResponseSupport.invalidParameters(for: request)
-            }
-            return AutomationResponseSupport.encodeResult(
-                makePlaybackState(session.playbackCoordinator),
-                for: request
-            )
+        }
+    }
 
-        case AutomationMethod.playbackPlay,
-             AutomationMethod.playbackPlayPlaylist,
-             AutomationMethod.playbackToggle,
-             AutomationMethod.playbackPause,
-             AutomationMethod.playbackNext,
-             AutomationMethod.playbackPrevious,
-             AutomationMethod.playbackSeek,
-             AutomationMethod.playbackSetVolume,
-             AutomationMethod.playbackSetMode:
-            guard let session = sessionAccess.activeSession(for: request) else {
-                return sessionAccess.noActiveLibraryResponse(for: request)
-            }
-            do {
-                let parameters = try AutomationParameters(request)
-                switch request.method {
-                case AutomationMethod.playbackPlay:
-                    let singleTrackID = try parameters.uuid("trackID")
-                    let trackIDs = try parameters.uuidArray("trackIDs", allowEmpty: true)
-                    let startIndex = try parameters.integer("startIndex", default: 0)
-                    if let singleTrackID {
-                        guard let track = session.libraryViewModel.allTracks.first(where: { $0.id == singleTrackID }) else {
-                            throw AutomationParameterError.missingResource("trackID")
-                        }
-                        session.playbackCoordinator.play(track: track)
-                    } else if !trackIDs.isEmpty {
-                        let tracks = try AutomationFileAccess.automationTracks(
-                            ids: trackIDs,
-                            in: session.libraryViewModel.allTracks
-                        )
-                        guard (0..<tracks.count).contains(startIndex) else {
-                            throw AutomationParameterError.outOfRange("startIndex")
-                        }
-                        session.playbackCoordinator.playTracks(
-                            tracks,
-                            startingAt: startIndex
-                        )
-                    } else {
-                        session.playbackCoordinator.resume()
-                    }
-                case AutomationMethod.playbackPlayPlaylist:
-                    let playlistID = try parameters.uuid("playlistID", required: true)!
-                    guard let playlist = session.libraryViewModel.playlists.first(where: { $0.id == playlistID }) else {
-                        throw AutomationParameterError.missingResource("playlistID")
-                    }
-                    let tracks = playlist.tracks
-                    let startIndex = try parameters.integer("startIndex", default: 0)
-                    guard !tracks.isEmpty, (0..<tracks.count).contains(startIndex) else {
-                        throw AutomationParameterError.outOfRange("startIndex")
-                    }
-                    session.playbackCoordinator.playTracks(tracks, startingAt: startIndex)
-                case AutomationMethod.playbackToggle:
-                    session.playbackCoordinator.playPause()
-                case AutomationMethod.playbackPause:
-                    guard request.params == nil || request.params == .null || AutomationResponseSupport.isObject(request.params) else {
-                        throw AutomationParameterError.invalidShape
-                    }
-                    session.playbackCoordinator.pause()
-                case AutomationMethod.playbackNext:
-                    session.playbackCoordinator.next()
-                case AutomationMethod.playbackPrevious:
-                    session.playbackCoordinator.previous()
-                case AutomationMethod.playbackSeek:
-                    guard let seconds = try parameters.double("seconds") else {
-                        throw AutomationParameterError.missing("seconds")
-                    }
-                    guard seconds >= 0 else { throw AutomationParameterError.outOfRange("seconds") }
-                    session.playbackCoordinator.seek(to: seconds)
-                case AutomationMethod.playbackSetVolume:
-                    guard let volume = try parameters.double("volume") else {
-                        throw AutomationParameterError.missing("volume")
-                    }
-                    guard (0...1).contains(volume) else {
-                        throw AutomationParameterError.outOfRange("volume")
-                    }
-                    session.playbackCoordinator.setVolume(volume)
-                case AutomationMethod.playbackSetMode:
-                    let rawMode = try parameters.string("mode", required: true)!
-                    guard let mode = PlaybackOrderMode(rawValue: rawMode) else {
-                        throw AutomationParameterError.invalidValue("mode")
-                    }
-                    session.playbackCoordinator.setPlaybackOrderMode(mode, announceChange: false)
-                default:
-                    break
-                }
-                return AutomationResponseSupport.encodeResult(
-                    makePlaybackState(session.playbackCoordinator),
-                    for: request
-                )
-            } catch {
-                return AutomationResponseSupport.invalidParameters(for: request, error: error)
-            }
+    /// The songs as the player takes them, in this order, repeats included.
+    private func tracks(_ ids: [UUID], _ call: AutomationCall) async throws -> [Track] {
+        var seen: Set<UUID> = []
+        let found = try await call.playback.tracks(ids.filter { seen.insert($0).inserted }.map(\.uuidString), session: call.session)
+        let byID = Dictionary(found.map { ($0.id, $0) }) { first, _ in first }
+        guard byID.count == seen.count else { throw AutomationParameterError.invalidValue("trackIDs") }
+        return ids.compactMap { byID[$0] }
+    }
 
-        case AutomationMethod.queueGet:
-            guard let session = sessionAccess.activeSession(for: request) else {
-                return sessionAccess.noActiveLibraryResponse(for: request)
-            }
-            guard request.params == nil || request.params == .null || AutomationResponseSupport.isObject(request.params) else {
-                return AutomationResponseSupport.invalidParameters(for: request)
-            }
-            return AutomationResponseSupport.encodeResult(makeQueueResult(session), for: request)
+    // MARK: Control
 
-        case AutomationMethod.queueUpcoming:
-            guard let session = sessionAccess.activeSession(for: request) else {
-                return sessionAccess.noActiveLibraryResponse(for: request)
+    private func control(_ call: AutomationCall) async throws {
+        let parameters = call.parameters, coordinator = try call.playback.playbackCoordinator
+        func number(_ key: String, in range: ClosedRange<Double>) throws -> Double {
+            guard let value = try parameters.double(key) else { throw AutomationParameterError.missing(key) }
+            guard range.contains(value) else { throw AutomationParameterError.outOfRange(key) }
+            return value
+        }
+        switch call.request.method {
+        case AutomationMethod.playbackPlay:
+            let one = try parameters.uuid("trackID"), ids = try parameters.uuidArray("trackIDs", allowEmpty: true), start = try parameters.integer("startIndex", default: 0)
+            if let one {
+                guard let track = try await tracks([one], call).first else { throw AutomationParameterError.missingResource("trackID") }
+                coordinator.play(track: track)
+            } else if !ids.isEmpty {
+                guard ids.indices.contains(start) else { throw AutomationParameterError.outOfRange("startIndex") }
+                coordinator.playTracks(try await tracks(ids, call), startingAt: start)
+            } else {
+                coordinator.resume()
             }
-            do {
-                let parameters = try AutomationParameters(request)
-                let limit = try parameters.integer("limit", default: 100)
-                let offset = try parameters.integer("offset", default: 0)
-                guard (1...500).contains(limit), offset >= 0 else {
-                    throw AutomationParameterError.outOfRange("limit/offset")
-                }
-                let revision = session.playerViewModel.automationQueueRevision
-                if let expected = try parameters.string("expectedRevision"), expected != revision {
-                    return .failure(for: request, error: AutomationError(
-                        code: .conflict,
-                        message: "The queue changed since it was queried.",
-                        retryable: true,
-                        details: .object(["expectedRevision": .string(expected), "actualRevision": .string(revision)])
-                    ))
-                }
-                let ids = session.playerViewModel.currentQueueTracks.map(\.id)
-                let start = min(offset, ids.count)
-                let page = Array(ids[start..<min(start + limit, ids.count)])
-                return AutomationResponseSupport.encodeResult(AutomationQueueUpcomingResult(
-                    currentTrackID: session.playbackCoordinator.presentation.localTrack?.id,
-                    trackIDs: page, offset: offset, total: ids.count, revision: revision
-                ), for: request)
-            } catch {
-                return AutomationResponseSupport.invalidParameters(for: request, error: error)
-            }
-
-        case AutomationMethod.queueReplace,
-             AutomationMethod.queueEnqueue,
-             AutomationMethod.queueEnqueueNext,
-             AutomationMethod.queueRemove,
-             AutomationMethod.queueReorder,
-             AutomationMethod.queueClear:
-            guard let session = sessionAccess.activeSession(for: request) else {
-                return sessionAccess.noActiveLibraryResponse(for: request)
-            }
-            do {
-                let parameters = try AutomationParameters(request)
-                let player = session.playerViewModel
-                let current = player.currentQueueTracks
-                let currentRevision = player.automationQueueRevision
-                let expectedRevision = try parameters.string("expectedRevision")
-                if let expectedRevision, expectedRevision != currentRevision {
-                    return .failure(
-                        for: request,
-                        error: AutomationError(
-                            code: .conflict,
-                            message: "The queue changed since it was queried.",
-                            retryable: true,
-                            details: .object([
-                                "expectedRevision": .string(expectedRevision),
-                                "actualRevision": .string(currentRevision)
-                            ])
-                        )
-                    )
-                }
-                let dryRun = try parameters.boolean("dryRun", default: false)
-                let nextIDs: [UUID]
-                let mutationTracks: [Track]
-                switch request.method {
-                case AutomationMethod.queueClear:
-                    nextIDs = []
-                    mutationTracks = []
-                case AutomationMethod.queueReplace:
-                    nextIDs = try parameters.uuidArray("trackIDs", required: true, allowEmpty: true)
-                    mutationTracks = try AutomationFileAccess.automationTracks(ids: nextIDs, in: session.libraryViewModel.allTracks)
-                case AutomationMethod.queueEnqueue:
-                    let appended = try parameters.uuidArray("trackIDs", required: true)
-                    nextIDs = current.map(\.id) + appended
-                    mutationTracks = try AutomationFileAccess.automationTracks(ids: appended, in: session.libraryViewModel.allTracks)
-                case AutomationMethod.queueEnqueueNext:
-                    let appended = try parameters.uuidArray("trackIDs", required: true)
-                    mutationTracks = try AutomationFileAccess.automationTracks(ids: appended, in: session.libraryViewModel.allTracks)
-                    let currentTrackID = session.playbackCoordinator.presentation.localTrack?.id
-                    nextIDs = predictedQueueAfterEnqueueNext(
-                        currentIDs: current.map(\.id),
-                        currentTrackID: currentTrackID,
-                        insertedIDs: mutationTracks.map(\.id)
-                    )
-                case AutomationMethod.queueRemove:
-                    let requestedIDs = try parameters.uuidArray("trackIDs", required: true)
-                    var removalCounts = Dictionary(grouping: requestedIDs, by: { $0 }).mapValues(\.count)
-                    var remaining: [Track] = []
-                    for track in current {
-                        if let count = removalCounts[track.id], count > 0 {
-                            removalCounts[track.id] = count - 1
-                        } else {
-                            remaining.append(track)
-                        }
-                    }
-                    guard removalCounts.values.allSatisfy({ $0 == 0 }) else {
-                        throw AutomationParameterError.missingResource("trackIDs")
-                    }
-                    nextIDs = remaining.map(\.id)
-                    mutationTracks = []
-                case AutomationMethod.queueReorder:
-                    let requestedIDs = try parameters.uuidArray("trackIDs", required: true, allowEmpty: true)
-                    guard Dictionary(grouping: requestedIDs, by: { $0 }).mapValues(\.count)
-                        == Dictionary(grouping: current.map(\.id), by: { $0 }).mapValues(\.count) else {
-                        throw AutomationParameterError.invalidValue("trackIDs")
-                    }
-                    nextIDs = requestedIDs
-                    mutationTracks = []
-                default:
-                    throw AutomationParameterError.invalidValue("method")
-                }
-                if dryRun {
-                    return AutomationResponseSupport.encodeResult(
-                        makeQueueResult(
-                            session,
-                            trackIDs: nextIDs,
-                            revision: currentRevision
-                        ),
-                        for: request
-                    )
-                }
-                switch request.method {
-                case AutomationMethod.queueRemove, AutomationMethod.queueReorder:
-                    player.updateQueueTracks(nextIDs.compactMap { id in current.first { $0.id == id } })
-                case AutomationMethod.queueEnqueueNext:
-                    let inserted = session.playbackCoordinator.insertTracksAfterCurrent(mutationTracks)
-                    if inserted == 0 {
-                        player.updateQueueTracks(current + mutationTracks)
-                    }
-                case AutomationMethod.queueEnqueue:
-                    player.updateQueueTracks(current + mutationTracks)
-                default:
-                    player.updateQueueTracks(mutationTracks)
-                }
-                return AutomationResponseSupport.encodeResult(makeQueueResult(session), for: request)
-            } catch {
-                return AutomationResponseSupport.invalidParameters(for: request, error: error)
-            }
-
+        case AutomationMethod.playbackPlayPlaylist:
+            let playlist = try await call.playlist(try parameters.uuid("playlistID", required: true)!), start = try parameters.integer("startIndex", default: 0)
+            let ids = try await call.session.read { try $0.playlistTrackIDs(playlist.id) }
+            guard ids.indices.contains(start) else { throw AutomationParameterError.outOfRange("startIndex") }
+            coordinator.playTracks(try await tracks(ids.map(AutomationLibraryQueries.uuid), call), startingAt: start)
+        case AutomationMethod.playbackToggle: coordinator.playPause()
+        case AutomationMethod.playbackPause: coordinator.pause()
+        case AutomationMethod.playbackNext: coordinator.next()
+        case AutomationMethod.playbackPrevious: coordinator.previous()
+        case AutomationMethod.playbackSeek: coordinator.seek(to: try number("seconds", in: 0...Double.greatestFiniteMagnitude))
+        case AutomationMethod.playbackSetVolume: coordinator.setVolume(try number("volume", in: 0...1))
         default:
-            return AutomationResponseSupport.unsupportedMethod(for: request)
+            guard let mode = PlaybackOrderMode(rawValue: try parameters.string("mode", required: true)!) else { throw AutomationParameterError.invalidValue("mode") }
+            coordinator.setPlaybackOrderMode(mode, announceChange: false)
         }
     }
 
-    private func makePlaybackState(
-        _ coordinator: PlaybackCoordinator
-    ) -> AutomationPlaybackState {
+    private func state(_ coordinator: PlaybackCoordinator) -> AutomationPlaybackState {
         let presentation = coordinator.presentation
-        let currentTrack = presentation.localTrack
-        let playbackMode = presentation.localPlaybackOrderMode?.rawValue
-            ?? AppSettings.shared.playbackOrderMode.rawValue
         return AutomationPlaybackState(
-            source: coordinator.activeSource.rawValue,
-            isPlaying: presentation.isPlaying,
-            currentTrackID: currentTrack?.id,
-            currentTitle: presentation.title.isEmpty ? nil : presentation.title,
-            currentArtist: presentation.artist.isEmpty ? nil : presentation.artist,
-            position: max(0, coordinator.playbackProgress.currentTime),
-            duration: max(0, presentation.duration),
-            volume: min(max(presentation.volume, 0), 1),
-            playbackMode: playbackMode,
-            externalStableKey: presentation.externalStableKey,
-            enrichmentKey: presentation.musicEnrichment?.record.query.key,
-            metadataSources: presentation.metadataSources
-        )
+            source: coordinator.activeSource.rawValue, isPlaying: presentation.isPlaying, currentTrackID: presentation.localTrack?.id,
+            currentTitle: presentation.title.isEmpty ? nil : presentation.title, currentArtist: presentation.artist.isEmpty ? nil : presentation.artist,
+            position: max(0, coordinator.playbackProgress.currentTime), duration: max(0, presentation.duration), volume: min(max(presentation.volume, 0), 1),
+            playbackMode: (presentation.localPlaybackOrderMode ?? AppSettings.shared.playbackOrderMode).rawValue, externalStableKey: presentation.externalStableKey,
+            enrichmentKey: presentation.musicEnrichment?.record.query.key, metadataSources: presentation.metadataSources)
     }
 
-    private func makeQueueResult(
-        _ session: LibrarySession,
-        trackIDs: [UUID]? = nil,
-        revision: String? = nil
-    ) -> AutomationQueueResult {
-        AutomationQueueResult(
-            trackIDs: trackIDs ?? session.playerViewModel.currentQueueTracks.map(\.id),
-            currentTrackID: session.playbackCoordinator.presentation.localTrack?.id,
-            revision: revision ?? session.playerViewModel.automationQueueRevision
-        )
+    // MARK: Queue
+
+    private func queue(_ playback: StorePlaybackStack, _ ids: [UUID]? = nil) -> AutomationQueueResult {
+        AutomationQueueResult(trackIDs: ids ?? playback.playerViewModel.currentQueueTracks.map(\.id), currentTrackID: playback.playbackCoordinator.presentation.localTrack?.id,
+                              revision: playback.playerViewModel.automationQueueRevision)
     }
 
-    /// Mirrors the ordinary (non-shuffle) queue insertion contract for a
-    /// dry-run result. The playback owner remains authoritative for the real
-    /// mutation; this helper only makes sure a preview never treats the whole
-    /// existing queue as newly inserted tracks.
-    private func predictedQueueAfterEnqueueNext(
-        currentIDs: [UUID],
-        currentTrackID: UUID?,
-        insertedIDs: [UUID]
-    ) -> [UUID] {
-        var seen = Set<UUID>()
-        let uniqueInserted = insertedIDs.filter { seen.insert($0).inserted }
-        guard let currentTrackID,
-              currentIDs.contains(currentTrackID) else {
-            return currentIDs + uniqueInserted
-        }
+    private func expectQueue(_ call: AutomationCall) throws {
+        try call.expect(try call.parameters.string("expectedRevision"), is: try call.playback.playerViewModel.automationQueueRevision,
+                        message: "The queue changed since it was queried.")
+    }
 
-        let eligibleInserted = uniqueInserted.filter { $0 != currentTrackID }
-        let insertionSet = Set(eligibleInserted)
-        var queue = currentIDs.filter { !insertionSet.contains($0) }
-        guard let updatedCurrentIndex = queue.firstIndex(of: currentTrackID) else {
-            return currentIDs + uniqueInserted
+    private func upcoming(_ call: AutomationCall) throws -> AutomationQueueUpcomingResult {
+        let playback = try call.playback
+        let limit = try call.parameters.integer("limit", default: 100), offset = try call.parameters.integer("offset", default: 0)
+        guard (1...500).contains(limit), offset >= 0 else { throw AutomationParameterError.outOfRange("limit/offset") }
+        try expectQueue(call)
+        let ids = playback.playerViewModel.currentQueueTracks.map(\.id)
+        return AutomationQueueUpcomingResult(currentTrackID: playback.playbackCoordinator.presentation.localTrack?.id, trackIDs: Array(ids.dropFirst(offset).prefix(limit)),
+                                             offset: offset, total: ids.count, revision: playback.playerViewModel.automationQueueRevision)
+    }
+
+    private func changeQueue(_ call: AutomationCall) async throws -> AutomationQueueResult {
+        let method = call.request.method, playback = try call.playback, player = playback.playerViewModel, dryRun = try call.dryRun()
+        try expectQueue(call)
+        let ids = method == AutomationMethod.queueClear ? []
+            : try call.parameters.uuidArray("trackIDs", required: true, allowEmpty: method == AutomationMethod.queueReplace || method == AutomationMethod.queueReorder)
+        let added = [AutomationMethod.queueReplace, AutomationMethod.queueEnqueue, AutomationMethod.queueEnqueueNext].contains(method) ? try await tracks(ids, call) : []
+        // Reading the songs took a moment; the queue may be another one now.
+        try expectQueue(call)
+        let current = player.currentQueueTracks, next: [Track]
+        func counts(_ ids: [UUID]) -> [UUID: Int] { ids.reduce(into: [:]) { $0[$1, default: 0] += 1 } }
+        switch method {
+        case AutomationMethod.queueClear: next = []
+        case AutomationMethod.queueReplace: next = added
+        case AutomationMethod.queueEnqueue: next = current + added
+        case AutomationMethod.queueEnqueueNext:
+            if dryRun { return queue(playback, Self.afterEnqueueNext(current.map(\.id), current: playback.playbackCoordinator.presentation.localTrack?.id, ids)) }
+            if playback.playbackCoordinator.insertTracksAfterCurrent(added) == 0 { player.updateQueueTracks(current + added) }
+            return queue(playback)
+        case AutomationMethod.queueRemove:
+            var left = counts(ids)
+            next = current.filter { track in
+                guard let count = left[track.id], count > 0 else { return true }
+                left[track.id] = count - 1
+                return false
+            }
+            guard left.values.allSatisfy({ $0 == 0 }) else { throw AutomationParameterError.missingResource("trackIDs") }
+        default:
+            guard counts(ids) == counts(current.map(\.id)) else { throw AutomationParameterError.invalidValue("trackIDs") }
+            let byID = Dictionary(current.map { ($0.id, $0) }) { first, _ in first }
+            next = ids.compactMap { byID[$0] }
         }
-        queue.insert(contentsOf: eligibleInserted, at: updatedCurrentIndex + 1)
+        if dryRun { return queue(playback, next.map(\.id)) }
+        player.updateQueueTracks(next)
+        return queue(playback)
+    }
+
+    /// What inserting after the current song leaves, without shuffle: songs
+    /// already queued move. The player decides for the real change.
+    private static func afterEnqueueNext(_ queue: [UUID], current: UUID?, _ inserted: [UUID]) -> [UUID] {
+        var seen: Set<UUID> = []
+        let inserted = inserted.filter { seen.insert($0).inserted }
+        guard let current, queue.contains(current) else { return queue + inserted }
+        let moved = inserted.filter { $0 != current }, isMoved = Set(moved)
+        var queue = queue.filter { !isMoved.contains($0) }
+        queue.insert(contentsOf: moved, at: queue.firstIndex(of: current)! + 1)
         return queue
     }
 }

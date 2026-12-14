@@ -3,8 +3,7 @@
 //  kmgccc_player
 //
 //  What the Home sections show and what they do, apart from where the
-//  library lives. A v1 session builds both from `HomeViewModel` and
-//  `LibraryViewModel`; a v2 session from `StoreHomeModel`.
+//  library lives. `StoreHomeModel` builds both.
 //
 
 import AppKit

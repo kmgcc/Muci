@@ -314,10 +314,15 @@ private struct AutomationCLI {
                     return .usage
                 }
                 method = AutomationMethod.libraryBundleExport
-                params = .object([
-                    "dryRun": .boolean(options.dryRun),
-                    "confirm": .boolean(options.confirm)
-                ])
+                var values: [String: AutomationJSONValue] = ["dryRun": .boolean(options.dryRun), "confirm": .boolean(options.confirm)]
+                if let paramsJSON = options.paramsJSON {
+                    guard case .object(let extra) = paramsJSON else {
+                        writeDiagnostic("usage error: library bundle-export --params-json must be an object")
+                        return .usage
+                    }
+                    values.merge(extra) { existing, _ in existing }
+                }
+                params = .object(values)
             case "selection-list":
                 guard args.isEmpty else { writeDiagnostic("usage error: library selection-list does not accept positional arguments"); return .usage }
                 method = AutomationMethod.librarySelectionList
@@ -763,6 +768,13 @@ private struct AutomationCLI {
                 "trackIDs": .array(args.map(AutomationJSONValue.string))
             ]
             if action == "reveal" { values["dryRun"] = .boolean(options.dryRun) }
+            if let paramsJSON = options.paramsJSON {
+                guard action == "export", case .object(let extra) = paramsJSON else {
+                    writeDiagnostic("usage error: files export --params-json must be an object")
+                    return .usage
+                }
+                values.merge(extra) { existing, _ in existing }
+            }
             params = .object(values)
         case "playback":
             guard let action = args.first else {
@@ -1169,10 +1181,24 @@ private struct AutomationCLI {
             default: writeDiagnostic("usage error: unknown lyrics action \(action)"); return .usage
             }
         case "jobs":
-            guard let action = args.first else { writeDiagnostic("usage error: jobs requires list, get, wait, cancel or retry"); return .usage }
+            guard let action = args.first else { writeDiagnostic("usage error: jobs requires list, get, items, wait, cancel or retry"); return .usage }
             args.removeFirst()
             switch action {
             case "list": method = AutomationMethod.jobsList; params = nil
+            case "items":
+                guard args.count == 1 else { writeDiagnostic("usage error: jobs items requires a job ID"); return .usage }
+                method = AutomationMethod.jobsItems
+                var values: [String: AutomationJSONValue] = ["jobID": .string(args[0])]
+                if let offset = options.offset { values["offset"] = .number(Double(offset)) }
+                if let limit = options.limit { values["limit"] = .number(Double(limit)) }
+                if let paramsJSON = options.paramsJSON {
+                    guard case .object(let extra) = paramsJSON else {
+                        writeDiagnostic("usage error: jobs items --params-json must be an object")
+                        return .usage
+                    }
+                    values.merge(extra) { existing, _ in existing }
+                }
+                params = .object(values)
             case "get", "wait", "cancel", "retry":
                 guard args.count == 1 else { writeDiagnostic("usage error: jobs \(action) requires a job ID"); return .usage }
                 method = action == "get"
@@ -1323,7 +1349,7 @@ private struct AutomationCLI {
             }
         case "storage":
             guard let action = args.first else {
-                writeDiagnostic("usage error: storage requires inspect, validate, orphans, backup, diff, reload or repair")
+                writeDiagnostic("usage error: storage requires inspect, validate, orphans, backup, backups, backup-delete, restore or repair")
                 return .usage
             }
             args.removeFirst()
@@ -1364,20 +1390,20 @@ private struct AutomationCLI {
                 }
                 method = AutomationMethod.storageBackup
                 params = nil
-            case "diff":
-                guard args.count == 1 else {
-                    writeDiagnostic("usage error: storage diff requires exactly one backup path")
-                    return .usage
-                }
-                method = AutomationMethod.storageDiff
-                params = .object(["backupPath": .string(args[0])])
-            case "reload":
+            case "backups":
                 guard args.isEmpty else {
-                    writeDiagnostic("usage error: storage reload does not accept positional arguments")
+                    writeDiagnostic("usage error: storage backups does not accept positional arguments")
                     return .usage
                 }
-                method = AutomationMethod.storageReload
+                method = AutomationMethod.storageBackupsList
                 params = nil
+            case "backup-delete", "restore":
+                guard args.count == 1 else {
+                    writeDiagnostic("usage error: storage \(action) requires exactly one backup name")
+                    return .usage
+                }
+                method = action == "restore" ? AutomationMethod.storageRestore : AutomationMethod.storageBackupsDelete
+                params = .object(["name": .string(args[0]), "dryRun": .boolean(options.dryRun), "confirm": .boolean(options.confirm)])
             case "repair":
                 guard args.isEmpty else {
                     writeDiagnostic("usage error: storage repair does not accept positional arguments")
@@ -2019,6 +2045,7 @@ private struct AutomationCLI {
           lyrics refresh <track-id>... [--force] (returns a Job)
           jobs list               Inspect recent library jobs
           jobs get|wait|cancel|retry <job-id>
+          jobs items <job-id>     Read what an import did with each file
                                    Inspect, wait for, cancel or retry a library job
           jobs wait <job-id> [--params-json '{"timeoutMs":20000}']
                                    Wait up to 20 seconds by default; use jobs get for a snapshot
@@ -2033,14 +2060,17 @@ private struct AutomationCLI {
           dsp presets|impulseResponses|scripts|nodes|errors <operation>
                                    Manage presets, impulse responses, scripts and diagnostics
           audio get|patch          Read audio state or update scheduling and App output routing
-          storage inspect         Inspect Library storage layout and schema
+          storage inspect         Read what the Library takes on disk
           storage validate [--params-json <object>]
-                                   Validate storage invariants or start a background Job
-          storage orphans         Report Playlist references to missing Tracks
-          storage backup          Back up JSON/sidecar metadata without audio
-          storage diff <path>     Compare current metadata with a backup
-          storage reload          Reload the active Library from its storage
-          storage repair          Repair missing App-owned scaffolding
+                                   Check the Library or start a background Job
+          storage orphans         List files no record names
+          storage backup          Copy the Library database into Backups
+          storage backups         List backups
+          storage backup-delete <name> --confirm
+                                   Delete one backup
+          storage restore <name> [--dry-run] --confirm
+                                   Put the Library back to a backup
+          storage repair          Rebuild the search index and thumbnails
 
         Options:
           --json                  Emit one versioned JSON response on stdout

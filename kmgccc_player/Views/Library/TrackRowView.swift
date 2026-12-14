@@ -984,3 +984,13 @@ struct QueueTrackArtworkContent<Content: View>: View {
     }
     .padding()
 }
+
+nonisolated struct SearchHighlightRange: Sendable, Hashable {
+    let location: Int
+    let length: Int
+
+    init(location: Int, length: Int) {
+        self.location = max(0, location)
+        self.length = max(0, length)
+    }
+}

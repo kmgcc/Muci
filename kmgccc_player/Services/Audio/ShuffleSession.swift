@@ -77,7 +77,7 @@ final class ShuffleSession {
 
     init(
         sourceTrackIDs: [UUID],
-        preferenceStatsService: PreferenceStatsService = .shared
+        preferenceStatsService: PreferenceStatsService
     ) {
         self.sourceSnapshotTrackIDs = sourceTrackIDs
         self.preferenceStatsService = preferenceStatsService

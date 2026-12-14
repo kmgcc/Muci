@@ -121,6 +121,9 @@ final class StoreBackgroundWork {
             if let hash = session.playback?.currentTrack.track?.artwork?.hash { inUse.acquire(hash) }
             let report = try await session.read { try $0.runMaintenance(inUse: inUse, searchSyncedSeq: synced) }
             await session.search?.verify()
+            // What an interrupted import left behind.
+            try await session.read { _ = try $0.clearStaging(before: Date().addingTimeInterval(-24 * 3600)) }
+            if let caches = session.playback?.cacheServices.storageLocations { await CacheManager.trimAllDiskCaches(storage: caches) }
             Log.info("[StoreWork] maintenance done: \(report)", category: .library)
             return .completed
         } catch {

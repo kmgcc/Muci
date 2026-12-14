@@ -26,9 +26,3 @@ nonisolated enum LibraryTrackDropTarget: Equatable, Sendable {
     case album(String)
     case playNow
 }
-
-nonisolated struct LibraryTrackDropOutcome {
-    var changedCount = 0
-    var unchangedCount = 0
-    var failedCount = 0
-}

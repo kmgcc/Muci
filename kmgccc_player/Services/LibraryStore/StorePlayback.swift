@@ -33,14 +33,17 @@ nonisolated enum StorePlaybackTracks {
             genreTags: item.genre.map { [$0] } ?? [],
             releaseDate: item.releaseDate.flatMap(releaseDate),
             albumGroupKey: item.albumID ?? "",
+            programScope: item.segment == nil ? nil : "program:\(item.assetID)",
             duration: Double(item.durationMs) / 1000,
             addedAt: Date(timeIntervalSince1970: Double(item.addedAt) / 1000),
             importedAt: item.importedAt.map { Date(timeIntervalSince1970: Double($0) / 1000) },
             lyricsTimeOffsetMs: Double(item.lyricsOffsetMs),
+            artworkHash: item.artworkHash,
+            hasLyrics: item.hasLyrics,
             mediaLocator: locator,
             availability: TrackAvailability(rawValue: item.availability) ?? .missing,
-            libraryRootSnapshot: libraryRoot.path,
-            audioProperties: properties
+            audioProperties: properties,
+            libraryRootSnapshot: libraryRoot.path
         )
     }
 
@@ -64,6 +67,9 @@ nonisolated enum StorePlaybackTracks {
         track.mediaLocator = new.mediaLocator
         track.availability = new.availability
         track.audioProperties = new.audioProperties
+        track.artworkHash = new.artworkHash
+        track.hasLyrics = new.hasLyrics
+        track.programScope = new.programScope
     }
 
     static func locator(_ item: PlaybackSnapshot) -> TrackMediaLocator? {
@@ -189,6 +195,16 @@ final class StoreLoudnessPlanner {
             loaded.albums[key] = (album.albumType, album.unified, album.memberIDs.compactMap(UUID.init(uuidString:)))
         }
         return loaded
+    }
+
+    /// Whether each album plays with one gain, for pages that only show it.
+    nonisolated static func judgements(_ inputs: LoudnessInputs) -> [String: LoudnessAlbumJudgement] {
+        let loaded = decode(inputs)
+        return loaded.albums.reduce(into: [:]) { result, entry in
+            let (key, album) = entry
+            result[key] = LoudnessAlbumPolicy.judge(albumKey: key, albumType: album.type, members: album.memberIDs.compactMap { loaded.members[$0] },
+                                                    override: album.unified)
+        }
     }
 
     func absorb(_ loaded: Loaded) {

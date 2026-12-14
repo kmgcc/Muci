@@ -14,25 +14,6 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 nonisolated enum ImportEnrichmentWorker {
-    private actor ContinuationState {
-        private var continuation: CheckedContinuation<Void, Error>?
-
-        init(_ continuation: CheckedContinuation<Void, Error>) {
-            self.continuation = continuation
-        }
-
-        func resume(_ result: Result<Void, Error>) {
-            guard let continuation else { return }
-            self.continuation = nil
-            switch result {
-            case .success:
-                continuation.resume()
-            case .failure(let error):
-                continuation.resume(throwing: error)
-            }
-        }
-    }
-
     /// Fetch lyrics using the shared search pipeline that matches manual "Find Lyrics" behavior.
     /// Uses both AMLLDB and LDDC sources with proper ranking/merging logic.
     /// Automatically selects the top-ranked candidate from the merged result list.
@@ -76,16 +57,8 @@ nonisolated enum ImportEnrichmentWorker {
         artist: String,
         album: String,
         duration: Double? = nil,
-        qqMusicCoverService: QQMusicCoverService,
-        albumPool: AlbumContentLookupPool? = nil,
-        albumScope: String? = nil
+        qqMusicCoverService: QQMusicCoverService
     ) async -> ImportCoverLookupOutcome {
-        if let albumPool, let albumScope {
-            return await albumPool.covers.value(for: albumScope) {
-                await Self.fetchCover(title: nil, artist: artist, album: album, duration: nil, qqMusicCoverService: qqMusicCoverService)
-            }
-        }
-
         guard !Task.isCancelled else { return .failed("已取消") }
         let normalizedTitle = title?.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedArtist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -152,13 +125,6 @@ nonisolated enum ImportArtistMetadataOutcome: Sendable {
     case failed(String)
 }
 
-/// One lookup per credited artist: a joined credit such as "A, B" owns one
-/// artist entry per name, so each name is searched and stored on its own.
-nonisolated struct ImportArtistMetadataResult: Sendable {
-    let name: String
-    let outcome: ImportArtistMetadataOutcome
-}
-
 nonisolated enum ImportAlbumMetadataOutcome: Sendable {
     case completed(AlbumMetadataDetail)
     case noResults
@@ -169,13 +135,6 @@ nonisolated enum ImportArtistArtworkOutcome: Sendable {
     case completed(Data)
     case noResults
     case failed(String)
-}
-
-/// One lookup per credited artist: a joined credit such as "A, B" owns one
-/// artist entry per name, so each name is searched and stored on its own.
-nonisolated struct ImportArtistArtworkResult: Sendable {
-    let name: String
-    let outcome: ImportArtistArtworkOutcome
 }
 
 nonisolated enum ImportAlbumArtworkOutcome: Sendable {
@@ -266,16 +225,8 @@ nonisolated enum MetadataEnrichmentWorker {
 
     static func fetchAlbumMetadata(
         album: String,
-        artist: String,
-        albumPool: AlbumContentLookupPool? = nil,
-        albumScope: String? = nil
+        artist: String
     ) async -> ImportAlbumMetadataOutcome {
-        if let albumPool, let albumScope {
-            return await albumPool.metadata.value(for: albumScope) {
-                await Self.fetchAlbumMetadata(album: album, artist: artist)
-            }
-        }
-
         guard !Task.isCancelled else { return .failed("已取消") }
         guard !album.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             return .noResults
@@ -352,16 +303,8 @@ nonisolated enum MetadataEnrichmentWorker {
     static func fetchAlbumArtwork(
         album: String,
         artist: String,
-        qqMusicCoverService: QQMusicCoverService,
-        albumPool: AlbumContentLookupPool? = nil,
-        albumScope: String? = nil
+        qqMusicCoverService: QQMusicCoverService
     ) async -> ImportAlbumArtworkOutcome {
-        if let albumPool, let albumScope {
-            return await albumPool.artwork.value(for: albumScope) {
-                await Self.fetchAlbumArtwork(album: album, artist: artist, qqMusicCoverService: qqMusicCoverService)
-            }
-        }
-
         guard !Task.isCancelled else { return .failed("已取消") }
         let cleanAlbum = album.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanAlbum.isEmpty, !LibraryNormalization.isUnknownAlbum(cleanAlbum) else {
@@ -394,4 +337,16 @@ nonisolated enum MetadataEnrichmentWorker {
             return .failed(message)
         }
     }
+}
+
+nonisolated enum ImportCoverLookupOutcome: Sendable {
+    case completed(Data)
+    case noResults
+    case failed(String)
+}
+
+nonisolated enum ImportLyricsLookupOutcome: Sendable {
+    case completed(String)
+    case noResults
+    case failed(String)
 }

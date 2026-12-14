@@ -58,7 +58,7 @@ nonisolated final class GeneratedAudioFilter: Sendable {
         guard !records.isEmpty, let fingerprint = try? ReferencedFileIdentityProvider().fingerprint(for: url) else { return false }
         return records.contains { record in
             URL(fileURLWithPath: record.outputPath).lastPathComponent == url.lastPathComponent
-                && NCMGeneratedOutputMarkerStore.sameExactFingerprint(record.outputFingerprint, fingerprint)
+                && record.outputFingerprint.isUnchanged(from: fingerprint)
         }
     }
 }
@@ -142,9 +142,9 @@ final class StoreImportQuestions {
     func writableFolder(of file: URL) async throws -> URL {
         let folder = file.deletingLastPathComponent()
         if FileManager.default.isWritableFile(atPath: folder.path) { return folder }
-        guard isInteractive else { throw ReferencedNCMConversionError.parentAuthorizationDenied }
+        guard isInteractive else { throw NCMConversionError.parentAuthorizationDenied }
         if let known = folders[folder.path] {
-            guard let known else { throw ReferencedNCMConversionError.parentAuthorizationDenied }
+            guard let known else { throw NCMConversionError.parentAuthorizationDenied }
             return known.directoryURL
         }
         do {
@@ -219,7 +219,7 @@ nonisolated enum StoreNCMConversion {
         return try publishing.withLock { _ in
             var isDirectory: ObjCBool = false
             if FileManager.default.fileExists(atPath: outputFolder.path, isDirectory: &isDirectory) {
-                guard isDirectory.boolValue else { throw ReferencedNCMConversionError.outputConflict(folderName) }
+                guard isDirectory.boolValue else { throw NCMConversionError.outputConflict(folderName) }
             } else {
                 try FileManager.default.createDirectory(at: outputFolder, withIntermediateDirectories: true)
             }
@@ -230,7 +230,7 @@ nonisolated enum StoreNCMConversion {
                 let taken = errno == EEXIST
                 // The file there is not ours: only the intent goes.
                 try? store.finishOperation(operation)
-                throw taken ? ReferencedNCMConversionError.outputConflict(target.lastPathComponent) : .atomicPublishFailed
+                throw taken ? NCMConversionError.outputConflict(target.lastPathComponent) : .atomicPublishFailed
             }
             let output = Output(url: target, format: converted.format, metadata: converted.metadata, cover: converted.coverData, operationID: operation)
             do {
@@ -265,7 +265,7 @@ nonisolated enum StoreNCMConversion {
             let candidate = folder.appendingPathComponent(fileName(source: source, metadata: header.metadata, format: format))
             guard FileManager.default.fileExists(atPath: candidate.path) else { continue }
             if let record = NCMGeneratedOutputMarkerStore.record(forOutputPath: candidate),
-               !NCMGeneratedOutputMarkerStore.sameExactFingerprint(record.sourceFingerprint, fingerprint) { continue }
+               !record.sourceFingerprint.isUnchanged(from: fingerprint) { continue }
             guard (try? validate(candidate)) != nil else { continue }
             return Output(url: candidate, format: format, metadata: header.metadata)
         }
@@ -286,7 +286,7 @@ nonisolated enum StoreNCMConversion {
         let wanted = folder.appendingPathComponent(name)
         guard FileManager.default.fileExists(atPath: wanted.path) else { return wanted }
         if let record = NCMGeneratedOutputMarkerStore.record(forOutputPath: wanted),
-           NCMGeneratedOutputMarkerStore.sameExactFingerprint(record.sourceFingerprint, fingerprint) {
+           record.sourceFingerprint.isUnchanged(from: fingerprint) {
             try FileManager.default.removeItem(at: wanted)
             return wanted
         }
@@ -295,7 +295,7 @@ nonisolated enum StoreNCMConversion {
             let candidate = folder.appendingPathComponent("\(stem) (\(suffix)).\(wanted.pathExtension)")
             if !FileManager.default.fileExists(atPath: candidate.path) { return candidate }
         }
-        throw ReferencedNCMConversionError.outputConflict(name)
+        throw NCMConversionError.outputConflict(name)
     }
 
     private static func fileName(source: URL, metadata: NCMMetadata, format: NCMFormat) -> String {
@@ -308,6 +308,25 @@ nonisolated enum StoreNCMConversion {
     }
 
     static func validate(_ url: URL) throws {
-        do { _ = try AudioDecoderFactory.probe(url) } catch { throw ReferencedNCMConversionError.invalidOutput }
+        do { _ = try AudioDecoderFactory.probe(url) } catch { throw NCMConversionError.invalidOutput }
+    }
+}
+
+nonisolated struct LibraryMetadataReadError: Error, LocalizedError, Sendable {
+    let fileURL: URL
+    let reason: String
+    let additionalFiles: [URL]
+
+    init(fileURL: URL, reason: String, additionalFiles: [URL] = []) {
+        self.fileURL = fileURL
+        self.reason = reason
+        self.additionalFiles = additionalFiles
+    }
+
+    var errorDescription: String? {
+        let allFiles = [fileURL] + additionalFiles
+        let files = allFiles.prefix(5).map(\.path).joined(separator: "\n")
+        let remainder = allFiles.count > 5 ? "\n另有 \(allFiles.count - 5) 个文件" : ""
+        return "资料库文件无法读取或格式不兼容：\n\(files)\(remainder)\n请检查访问权限或从备份恢复。"
     }
 }

@@ -20,7 +20,7 @@ struct AppKitMainSidebarPaneRoot: View {
                 .motionEnvironment()
                 .windowLibraryEnvironment(environment)
                 .preferredColorScheme(AppSettings.shared.colorScheme)
-        } else if appSession.isLibraryTransitioning {
+        } else if appSession.libraries.isTransitioning {
             LibraryLoadingIndicator()
         } else if appSession.isAwaitingFirstRunLibrarySetup {
             Color.clear
@@ -55,7 +55,7 @@ private struct NoLibraryContentPane: View {
     var body: some View {
         ZStack {
             ThemedBaseBackgroundColorView()
-            if appSession.isLibraryTransitioning {
+            if appSession.libraries.isTransitioning {
                 LibraryLoadingIndicator()
             } else if appSession.hasCompletedInitialSetup, appSession.isAwaitingFirstRunLibrarySetup {
                 firstRunState
@@ -132,8 +132,9 @@ private struct NoLibraryContentPane: View {
                     .buttonStyle(.borderedProminent)
                     .buttonBorderShape(.capsule)
 
-                    Button("检查资料库") {
-                        appSession.presentLibraryRepair()
+                    Button("新建资料库…") {
+                        appSession.librarySetupFlow.present(.setup(.referenced))
+                        LibrarySetupPanelPresenter.present(appSession: appSession)
                     }
                     .audioDSPCapsuleButtonStyle()
 
@@ -156,15 +157,9 @@ private struct NoLibraryContentPane: View {
         panel.begin { result in
             guard result == .OK, let url = panel.url else { return }
             openFailureMessage = nil
-            let access = LibraryInitialImportSelection(urls: [url])
-            Task { @MainActor in
-                defer { access.release() }
-                do {
-                    _ = try await appSession.openMusicLibrary(at: url)
-                } catch is CancellationError {
-                    return
-                } catch {
-                    openFailureMessage = LibraryOpenFailure.message(for: error)
+            Task {
+                do { try await appSession.libraries.openChosen(at: url) } catch {
+                    openFailureMessage = LibraryManagerError.message(for: error)
                 }
             }
         }
@@ -190,7 +185,7 @@ private struct LibraryStartupRecoverySidebarPane: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
-                Text("在右侧重试，或检查资料库。")
+                Text("在右侧重试，或打开其他资料库。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -244,10 +239,6 @@ struct AppKitMainContentPaneRoot: View {
             } else {
                 NoLibraryContentPane(appSession: appSession)
             }
-        }
-        .sheet(isPresented: $appSession.isLibraryRepairPresented) {
-            LibraryRepairSheet(appSession: appSession)
-                .environmentObject(themeStore)
         }
     }
 

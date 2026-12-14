@@ -164,12 +164,7 @@ struct StorageSettingsView: View {
 
     private func refresh() async {
         guard let session = appSession.storeSession, let areas = await session.fileAreas() else { return }
-        let registry = await appSession.musicLibraryRegistrySnapshot()
-        await model.refresh(
-            areas: areas,
-            activeLibraryID: session.context.id,
-            registry: registry
-        )
+        await model.refresh(areas: areas, libraries: appSession.libraries.libraries, openLibraryID: session.context.id)
     }
 
     // MARK: - Presentation

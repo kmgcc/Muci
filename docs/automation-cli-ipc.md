@@ -62,7 +62,7 @@ App 会按生命周期事务切换，并要求调用方确认和前台交互。
 | metadata | metadata.get/patch、metadata.embedded.get/patch | 读写 App-owned metadata 与文件内标签；embedded 写入限 MP3 ID3v2.3/v2.4，使用逐首 revision、暂存校验、原子替换、App 前台确认和 Job 结果 |
 | artwork | artwork.search/get/apply | 搜索并返回带 `imageBase64` 的候选，读取封面摘要，或通过 App picker、路径提示、base64、clear 写入 App-owned artwork；10 首及以上需要确认 |
 | lyrics | lyrics.get/search/candidates/compare/apply/refresh | 查询候选、比较/应用；批量刷新返回 Job，逐字优先且只应用质量更高结果 |
-| jobs / diagnostics | jobs.list/get/cancel/retry / diagnostics.health | 查看进度、重试/取消 Job 和收集 Source/Library evidence |
+| jobs / diagnostics | jobs.list/get/items/cancel/retry / diagnostics.health | 查看进度、重试/取消 Job 和收集 Source/Library evidence |
 | policy | automation.capabilities/scopes/grantScope/revokeScope | 查看或经 App 确认管理统一 scope |
 
 每次请求使用 length-prefixed JSON frame。--json 时 stdout 只输出一个版本化

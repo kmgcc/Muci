@@ -166,18 +166,9 @@ final class StorePlaybackHistory: PlaybackHistoryBackend {
         do {
             let events = try store.playbackHistory(from: start.map(Self.ms), to: end.map(Self.ms), limit: limit)
             return events.map { event in
-                let id = event.eventUUID.flatMap(UUID.init(uuidString:)) ?? Self.rowUUID(event.id)
-                rowIDs[id] = event.id
-                return PlaybackHistoryItem(
-                    id: id,
-                    trackID: event.trackID.flatMap(UUID.init(uuidString:)) ?? Self.removedTrack,
-                    playedAt: Date(timeIntervalSince1970: Double(event.playedAt) / 1000),
-                    title: event.title ?? "",
-                    artist: event.artist ?? "",
-                    album: event.album ?? "",
-                    duration: Double(event.durationMs ?? 0) / 1000,
-                    playedSeconds: Double(event.playedMs ?? 0) / 1000
-                )
+                let item = Self.item(event)
+                rowIDs[item.id] = event.id
+                return item
             }
         } catch {
             Log.warning("[StoreHistory] fetch failed: \(error)", category: .library)
@@ -213,15 +204,22 @@ final class StorePlaybackHistory: PlaybackHistoryBackend {
         }
     }
 
+    nonisolated static func item(_ event: PlaybackEvent) -> PlaybackHistoryItem {
+        PlaybackHistoryItem(
+            id: event.eventUUID.flatMap(UUID.init(uuidString:)) ?? rowUUID(event.id), trackID: event.trackID.flatMap(UUID.init(uuidString:)) ?? removedTrack,
+            playedAt: Date(timeIntervalSince1970: Double(event.playedAt) / 1000), title: event.title ?? "", artist: event.artist ?? "", album: event.album ?? "",
+            duration: Double(event.durationMs ?? 0) / 1000, playedSeconds: Double(event.playedMs ?? 0) / 1000)
+    }
+
     /// Rows of removed tracks point nowhere.
-    private static let removedTrack = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+    private nonisolated static let removedTrack = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
 
     /// Only rows written without an event UUID (none so far) need this.
-    private static func rowUUID(_ id: Int64) -> UUID {
+    private nonisolated static func rowUUID(_ id: Int64) -> UUID {
         UUID(uuidString: String(format: "00000000-0000-4000-8000-%012llx", id)) ?? removedTrack
     }
 
-    private static func ms(_ date: Date) -> Int64 {
+    nonisolated static func ms(_ date: Date) -> Int64 {
         Int64((date.timeIntervalSince1970 * 1000).rounded())
     }
 

@@ -11,6 +11,7 @@
 
 import Foundation
 import MuciLibraryStore
+import PlayerAutomationProtocol
 
 nonisolated struct OpenedAudio: Sendable {
     let url: URL
@@ -34,9 +35,11 @@ final class StorePlaybackStack {
     let currentTrack: CurrentTrackModel
     let loudness = StoreLoudnessPlanner()
     let libraryRoot: URL
+    /// Whether the library has any song to play.
+    private var hasTracks = false
 
     /// Discardable per-library caches (design §2.2): never inside the library.
-    static func cacheRoot(instanceID: String) -> URL {
+    nonisolated static func cacheRoot(instanceID: String) -> URL {
         StorageLocations.bundleCachesURL
             .appendingPathComponent("Libraries", isDirectory: true)
             .appendingPathComponent(instanceID, isDirectory: true)
@@ -49,9 +52,9 @@ final class StorePlaybackStack {
             LibraryMusicEnrichmentStore(library: store, cache: $0)
         }
         let statsWriter = StoreStatsWriter(store: store)
-        let preferenceStatsService = PreferenceStatsService(persistence: .store { [weak statsWriter] id, duration, update in
+        let preferenceStatsService = PreferenceStatsService { [weak statsWriter] id, duration, update in
             statsWriter?.write(id, duration: duration, update: update)
-        })
+        }
         statsWriter.cache = preferenceStatsService
         let playbackHistoryStore = PlaybackHistoryStore(backend: StorePlaybackHistory(store: store))
         let sourceRoots = AuthorizedSourceRootsProvider()
@@ -59,8 +62,7 @@ final class StorePlaybackStack {
 
         let smartPlaybackController = SmartPlaybackController(
             playbackHistoryStore: playbackHistoryStore,
-            preferenceStatsService: preferenceStatsService,
-            libraryService: nil
+            preferenceStatsService: preferenceStatsService
         )
         let playbackService = AVAudioPlaybackService(
             smartController: smartPlaybackController,
@@ -79,17 +81,18 @@ final class StorePlaybackStack {
         )
         let playerViewModel = PlayerViewModel(playbackService: playbackService, levelMeter: ledMeterProvider)
         let currentTrack = CurrentTrackModel(read: readCurrentTrack)
+        let matching = StoreExternalMatching(store: store, libraryRoot: libraryRoot)
         let playbackCoordinator = PlaybackCoordinator(
             localPlayback: playerViewModel,
             contentSource: currentTrack,
             appleMusicAdapter: AppleMusicPlaybackAdapter(
-                libraryTracksProvider: { [] },
+                library: matching,
                 metadataStore: cacheServices.externalPlaybackMetadataStore,
                 lyricsSearchCoordinator: cacheServices.lyricsSearchCoordinator,
                 amllDBService: cacheServices.amllDBService
             ),
             systemNowPlayingProvider: SystemNowPlayingProvider(
-                libraryTracksProvider: { [] },
+                library: matching,
                 metadataStore: cacheServices.externalPlaybackMetadataStore,
                 lyricsSearchCoordinator: cacheServices.lyricsSearchCoordinator,
                 amllDBService: cacheServices.amllDBService
@@ -130,6 +133,22 @@ final class StorePlaybackStack {
         MotionArtworkSongClock.shared.localTrack = { [weak playbackCoordinator, weak playerViewModel] in
             playbackCoordinator?.activeSource == .local ? playerViewModel?.currentTrack : nil
         }
+    }
+
+    /// What normalization does to the song that plays, for clients.
+    var audioNormalizationState: [String: AutomationJSONValue] {
+        let plan = playbackService.currentLoudnessPlan
+        var state: [String: AutomationJSONValue] = [
+            "gainDB": .number(playbackService.currentLoudnessGainDB),
+            "source": .string(playbackService.currentLoudnessSource),
+            "peakBasis": .string(playbackService.currentLoudnessPeakBasis),
+            "awaitingAlbum": .boolean(plan?.awaitingAlbum ?? false),
+            "albumKey": plan?.albumKey.map(AutomationJSONValue.string) ?? .null,
+            "audibleGainDB": playbackService.audibleLoudnessGainDB.map(AutomationJSONValue.number) ?? .null,
+            "diagnostics": AutomationResponseSupport.jsonValue(for: playbackService.currentLoudnessDiagnostics) ?? .array([]),
+        ]
+        if let measured = plan?.decision.measuredLUFS { state["measuredLUFS"] = .number(measured) }
+        return state
     }
 
     /// The next songs in play order after the current one.
@@ -187,13 +206,22 @@ final class StorePlaybackStack {
     /// values, playability or stats changed are re-read in place.
     func followChanges(of store: LibraryStore, session: StoreLibrarySession) -> Task<Void, Never> {
         let subscription = store.changes.subscribe()
+        playbackCoordinator.libraryPlayback = .init(hasTracks: { [weak self] in self?.hasTracks ?? false }, tracks: { [weak self, weak session] in
+            guard let self, let session else { return [] }
+            return (try? await self.allTracks(session: session)) ?? []
+        })
         return Task { [weak self, weak session] in
+            await self?.lookForTracks(in: session)
             await withTaskCancellationHandler {
                 while let event = await subscription.next() {
                     guard let self, let session else { break }
                     self.currentTrack.apply(event)
                     if case .batch(let batch) = event, batch.history { self.playbackHistoryStore.noteChanged() }
                     if case .overflow = event { self.playbackHistoryStore.noteChanged() }
+                    switch event {
+                    case .batch(let batch) where batch.tracksInserted.isEmpty && batch.tracksDeleted.isEmpty: break
+                    default: await self.lookForTracks(in: session)
+                    }
                     let queued = Set(self.queuedIDs())
                     guard !queued.isEmpty else { continue }
                     var touched: StoreQueueChange
@@ -217,6 +245,12 @@ final class StorePlaybackStack {
             }
             store.changes.unsubscribe(subscription)
         }
+    }
+
+    private func lookForTracks(in session: StoreLibrarySession?) async {
+        guard let found = try? await session?.read({ try $0.hasTracks() }), found != hasTracks else { return }
+        hasTracks = found
+        playbackCoordinator.refreshPresentation()
     }
 
     private func queuedIDs() -> [String] {
@@ -266,7 +300,6 @@ final class StorePlaybackStack {
         // Stopping settles the playing song's statistics; they land first.
         await statsWriter.drain()
         playbackCoordinator.close()
-        await cacheServices.detachBackgroundSources()
         sourceRoots.removeAll()
     }
 }

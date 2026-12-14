@@ -452,8 +452,10 @@ extension LibraryStore {
             try db.execute(sql: "UPDATE track SET updated_seq = ? WHERE id = ?", arguments: [context.seq, id])
             context.trackUpdated(id, [.display])
         case .album(let id):
+            try db.execute(sql: "UPDATE album SET updated_seq = ? WHERE id = ?", arguments: [context.seq, id])
             context.batch.albums.insert(id)
         case .artist(let id):
+            try db.execute(sql: "UPDATE artist SET updated_seq = ? WHERE id = ?", arguments: [context.seq, id])
             context.batch.artists.insert(id)
         case .playlist(let id):
             try db.execute(sql: """

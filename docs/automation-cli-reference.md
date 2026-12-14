@@ -44,12 +44,12 @@ lyrics get|search|candidates|compare|apply|refresh
 playback state|play|play-playlist|toggle|pause|next|previous|seek|volume|mode
 queue get|upcoming|replace|enqueue|enqueue-next|remove|reorder|clear
 history list|stats|clear
-jobs list|get|wait|cancel|retry
+jobs list|get|items|wait|cancel|retry
 diagnostics health
 settings schema|get|patch|validate|reset
 audio get|patch
 audio loudness get|analyze --params-json <object>
-storage inspect|validate|orphans|backup|diff|reload|repair
+storage inspect|validate|orphans|backup|backups|backup-delete|restore|repair
 ```
 
 方法超过 150 个，按需取用：`automation tools` 每行输出 `method<TAB>标题`（约 5 KB），
@@ -61,11 +61,14 @@ descriptor 时加 `--json`。方法名写错时错误信息会给出最接近的
 方法接受的参数。
 
 文件操作与 Playlist 分开。`files reveal` 只定位活动 Library 中已授权的音频；
-`files export` 通过 App 文件夹选择器复制音频，保留资料库原件，并避免覆盖同名文件：
+`files export` 通过 App 文件夹选择器复制文件，保留资料库原件，并避免覆盖同名文件。默认只复制音频，
+`include` 可加上 `lyrics`、`artwork`、`motion`：
 
 ```sh
 muci-automation files reveal TRACK-ID --json
 muci-automation files export TRACK-ID OTHER-TRACK-ID --json
+muci-automation automation call files.export \
+  --params-json '{"trackIDs":["TRACK-ID"],"include":["audio","lyrics","artwork"]}' --json
 muci-automation automation call files.rename \
   --params-json '{"operations":[{"trackID":"TRACK-ID","name":"new-name"}]}' --json
 muci-automation automation call files.move \
@@ -134,7 +137,8 @@ muci-automation artwork apply TRACK-ID \
 ```
 
 `jobs.wait` 最多等待 25 秒；返回的 `completed:true` 表示 Job 已进入任意终态，包含
-`partialFailure`、`failed` 和 `cancelled`，要看 `job.state` 判断成功。Batch 的逐项结果路径是
+`partialFailure`、`failed` 和 `cancelled`，要看 `job.state` 判断成功。`jobs items <job-id>` 列出一次导入中
+每个文件的结果，可用 `--params-json '{"state":"failed"}'` 只看失败项。Batch 的逐项结果路径是
 `job.result.items[i].response.result`；`background:true` 搜索的原 Automation response 保存在
 `job.result`，候选数据位于 `job.result.result`。等待超时不会取消 Job。
 
@@ -233,10 +237,10 @@ muci-automation library remove <library-id> --dry-run --json
 `deferImportEnrichment`、`globalArtworkTintEnabled`、`audioVisualizationHDREnabled`、
 `dockProgressVisible` 和 `appearanceMode`；`settings schema` 返回适用范围与默认值，
 `settings validate` 无副作用，`settings reset` 恢复支持项默认值。启用 `recycleSource` 仍需
-调用方 acknowledgement 和 App 前台确认。`storage repair` 只补齐
-App-owned scaffolding。`storage backup` 创建 metadata-only backup，`storage diff <backup-path>`
-比较当前 JSON/sidecar，`storage orphans` 报告 Playlist 孤儿引用，`storage reload` 在受控
-底层变更后重新载入资料库。
+调用方 acknowledgement 和 App 前台确认。`storage backup` 备份资料库数据库，
+`storage backups` 列出备份，`storage restore <name> --confirm` 恢复其中一份，恢复前的状态会另存一份备份；
+`storage backup-delete <name> --confirm` 删除一份。`storage orphans` 列出没有记录的文件，
+`storage repair` 重建搜索索引与缩略图。
 
 `source get <id>` 读取来源策略、排除项、歌单绑定与扫描状态；`source rename <id> <name>`
 只更改显示名。`source refresh <id>` 在授权 Source 上立即返回 `sourceScan` Job；`source create [path]`

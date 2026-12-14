@@ -28,6 +28,8 @@ public struct TrackEditFields: Sendable, Equatable, Identifiable {
     public var artwork: ArtworkFile?
     /// The user chose the artwork: automatic covers leave it alone.
     public var artworkIsUserSelected: Bool
+    /// The user chose motion artwork, or none, for this song itself.
+    public var motionIsUserSelected: Bool
     /// TTML first (v1 preference).
     public var lyrics: [Lyrics]
     public var albumDescription: String?
@@ -81,6 +83,9 @@ extension LibraryStore {
                     metadataConfidence: value("metadataConfidence").flatMap { Double.fromDatabaseValue($0) },
                     artwork: artworkLink.map { ArtworkFile(hash: $0["hash"], url: self.artwork.url(hash: $0["hash"], ext: $0["ext"]), byteSize: $0["byte_size"]) },
                     artworkIsUserSelected: (artworkLink?["selected_by"] as String?) == "user",
+                    motionIsUserSelected: try Bool.fetchOne(db, sql: """
+                        SELECT EXISTS (SELECT 1 FROM motion_link WHERE owner_type = 'track' AND owner_id = ? AND selected_by = 'user')
+                        """, arguments: [id]) ?? false,
                     lyrics: try Self.lyrics(db, trackID: id),
                     albumDescription: albumDescription?.isEmpty == false ? albumDescription : nil)
             }

@@ -24,7 +24,7 @@ nonisolated struct StoreSyncReader: SyncReader {
     func probe(_ url: URL) async -> (format: String?, durationMs: Int64)? {
         let seconds = await ImportMetadataExtractor.extractMetadata(from: url).duration
         guard seconds > 0, seconds.isFinite else { return nil }
-        return (PerAudioFileImportTask.readAudioProperties(for: url, durationSeconds: seconds)?.format, Int64((seconds * 1000).rounded()))
+        return (ImportAudioFile.readAudioProperties(for: url, durationSeconds: seconds)?.format, Int64((seconds * 1000).rounded()))
     }
 
     @concurrent

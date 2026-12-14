@@ -61,6 +61,7 @@ struct LibraryNoSongsView: View {
                         systemImage: "plus.circle.fill")
                 }
                 .buttonStyle(.borderedProminent)
+                .buttonBorderShape(.capsule)
                 .controlSize(.large)
             }
 

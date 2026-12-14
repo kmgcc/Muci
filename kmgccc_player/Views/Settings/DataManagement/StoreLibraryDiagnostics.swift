@@ -251,8 +251,7 @@ struct StoreLibraryProblemSections: View {
                     deletionRequest = TrackDeletionConfirmationRequest(
                         trackIDs: tracks.compactMap { UUID(uuidString: $0.id) }, title: tracks[0].title)
                 }
-                .buttonStyle(.bordered)
-                .clipShape(Capsule())
+                .audioDSPCapsuleButtonStyle()
                 .controlSize(.small)
                 .disabled(!deletingIDs.isEmpty)
             }

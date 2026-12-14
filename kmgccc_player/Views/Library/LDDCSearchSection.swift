@@ -1022,8 +1022,7 @@ struct LDDCSearchSection: View {
         title: "守望者",
         artist: "司南",
         album: "Unknown",
-        duration: 240,
-        fileBookmarkData: Data()
+        duration: 240
     )
     
     ScrollView {

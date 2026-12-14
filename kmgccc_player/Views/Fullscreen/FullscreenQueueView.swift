@@ -463,13 +463,13 @@ extension FullscreenQueueView: Equatable {
 
 #Preview("Fullscreen Queue View - Fixed Dark") {
     let tracks = [
-        Track(title: "Blinding Lights", artist: "The Weeknd", album: "After Hours", duration: 200, fileBookmarkData: Data()),
-        Track(title: "Save Your Tears", artist: "The Weeknd", album: "After Hours", duration: 215, fileBookmarkData: Data()),
-        Track(title: "Levitating", artist: "Dua Lipa", album: "Future Nostalgia", duration: 203, fileBookmarkData: Data()),
-        Track(title: "Peaches", artist: "Justin Bieber", album: "Justice", duration: 198, fileBookmarkData: Data()),
-        Track(title: "Good 4 U", artist: "Olivia Rodrigo", album: "SOUR", duration: 178, fileBookmarkData: Data()),
-        Track(title: "Montero", artist: "Lil Nas X", album: "Montero", duration: 137, fileBookmarkData: Data()),
-        Track(title: "Kiss Me More", artist: "Doja Cat", album: "Planet Her", duration: 208, fileBookmarkData: Data()),
+        Track(title: "Blinding Lights", artist: "The Weeknd", album: "After Hours", duration: 200),
+        Track(title: "Save Your Tears", artist: "The Weeknd", album: "After Hours", duration: 215),
+        Track(title: "Levitating", artist: "Dua Lipa", album: "Future Nostalgia", duration: 203),
+        Track(title: "Peaches", artist: "Justin Bieber", album: "Justice", duration: 198),
+        Track(title: "Good 4 U", artist: "Olivia Rodrigo", album: "SOUR", duration: 178),
+        Track(title: "Montero", artist: "Lil Nas X", album: "Montero", duration: 137),
+        Track(title: "Kiss Me More", artist: "Doja Cat", album: "Planet Her", duration: 208),
     ]
 
     FullscreenQueueView(

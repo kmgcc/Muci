@@ -137,6 +137,8 @@ public struct ArtistCredit: Sendable, Equatable {
     public var artistID: String
     public var name: String
     public var role: String
+    /// Read only where a client asks for it.
+    public var canonicalName: String? = nil
 }
 
 /// Query A (§8.1): everything the detail panel and the editor show.
@@ -161,11 +163,13 @@ public struct TrackDetail: Sendable {
     public var stats: TrackStats
 }
 
-/// A library track that may be the one an external player is playing.
-public struct TrackMatch: Sendable, Equatable {
+/// A library song that another player's song may be.
+public struct MatchCandidate: Sendable, Equatable {
     public var id: String
-    /// 0…1: title equal, plus artist, album and duration agreement.
-    public var score: Double
+    public var title: String
+    public var artist: String
+    public var album: String
+    public var durationMs: Int64
 }
 
 extension LibraryStore {
@@ -436,28 +440,23 @@ extension LibraryStore {
 
     // MARK: External playback matching (K)
 
-    /// Candidates by equal title (the case-insensitive collation key, one
-    /// index seek), scored by artist, album and duration. Best first.
-    public func matchTracks(title: String, artist: String?, album: String?, durationMs: Int64?, limit: Int = 5) throws -> [TrackMatch] {
+    /// Songs with this title, then the other songs of its artists: titles
+    /// are written differently between services, so the caller compares them.
+    public func matchCandidates(title: String, artist: String?, limit: Int = 1000) throws -> [MatchCandidate] {
         let key = collation.key(title.trimmingCharacters(in: .whitespacesAndNewlines))
-        let rows = try pool.read { db in
-            try Row.fetchAll(db, sql: "SELECT id, artist_display, album_title, duration_ms FROM track WHERE title_sort = ? LIMIT 200", arguments: [key])
-        }
-        let wantedArtists = Set(LibraryText.artistComponents(artist).map(\.canonicalName))
-        let wantedAlbum = album.map { LibraryText.comparisonKey(LibraryText.collapsedWhitespace($0)) }
-        return rows.map { row -> TrackMatch in
-            var score = 0.4
-            let artists = Set(LibraryText.artistComponents(row["artist_display"]).map(\.canonicalName))
-            if !wantedArtists.isEmpty, !artists.isDisjoint(with: wantedArtists) { score += 0.3 }
-            if let wantedAlbum, !wantedAlbum.isEmpty, LibraryText.comparisonKey(LibraryText.collapsedWhitespace(row["album_title"] as String)) == wantedAlbum { score += 0.15 }
-            if let durationMs, durationMs > 0 {
-                let difference = abs((row["duration_ms"] as Int64) - durationMs)
-                if difference <= 2000 { score += 0.15 } else if difference <= 5000 { score += 0.07 }
+        let artists = LibraryText.artistComponents(artist).map(\.canonicalName)
+        return try pool.read { db in
+            let rows = try Row.fetchAll(db, sql: """
+                SELECT id, title, artist_display, album_title, duration_ms FROM track WHERE id IN (
+                  SELECT id FROM track WHERE title_sort = ?
+                  UNION SELECT track_id FROM track_artist WHERE artist_id IN (
+                    SELECT id FROM artist WHERE canonical_name IN (\(artists.isEmpty ? "NULL" : databaseQuestionMarks(count: artists.count)))))
+                ORDER BY title_sort = ? DESC, id LIMIT ?
+                """, arguments: [key] + StatementArguments(artists) + [key, limit])
+            return rows.map {
+                MatchCandidate(id: $0["id"], title: $0["title"], artist: $0["artist_display"], album: $0["album_title"], durationMs: $0["duration_ms"])
             }
-            return TrackMatch(id: row["id"], score: min(score, 1))
         }
-        .sorted { ($0.score, $1.id) > ($1.score, $0.id) }
-        .prefix(limit).map { $0 }
     }
 
     // MARK: Background walks (C, L)

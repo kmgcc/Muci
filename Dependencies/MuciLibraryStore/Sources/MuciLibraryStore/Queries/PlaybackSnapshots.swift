@@ -73,7 +73,8 @@ public struct PlaybackSnapshot: Sendable, Equatable, Identifiable {
     public var importedAt: Int64?
     public var lyricsOffsetMs: Int64
     public var availability: String
-    public var hasArtwork: Bool
+    /// The song's own cover; nil when it has none.
+    public var artworkHash: String?
     public var hasLyrics: Bool
     public var hasMotion: Bool
 
@@ -113,6 +114,7 @@ extension LibraryStore {
                 SELECT t.*, a.original_file_name, a.format, a.codec, a.bitrate, a.sample_rate, a.bit_depth, a.channels,
                        a.decoded_sample_rate, a.is_lossless, a.byte_size,
                        t.has_motion OR EXISTS (SELECT 1 FROM motion_link WHERE owner_type = 'album' AND owner_id = t.album_id AND motion_hash IS NOT NULL) AS any_motion,
+                       (SELECT resource_hash FROM resource_link WHERE owner_type = 'track' AND owner_id = t.id AND role = 'artwork') AS artwork_hash,
                        s.track_id AS stats_id, s.play_count, s.complete_play_count, s.skip_count, s.quick_skip_count, s.total_played_ms,
                        s.last_played_at, s.last_completed_at, s.last_skipped_at, s.like_state, s.preference_score, s.effective_weight
                 FROM track t
@@ -145,7 +147,7 @@ extension LibraryStore {
                     discNumber: row["disc_number"], year: row["year"], genre: row["genre"], releaseDate: row["release_date"],
                     durationMs: row["duration_ms"], addedAt: row["added_at"], importedAt: row["imported_at"],
                     lyricsOffsetMs: row["lyrics_offset_ms"], availability: row["availability"],
-                    hasArtwork: row["has_artwork"], hasLyrics: row["has_lyrics"], hasMotion: row["any_motion"],
+                    artworkHash: row["artwork_hash"], hasLyrics: row["has_lyrics"], hasMotion: row["any_motion"],
                     assetID: assetID, originalFileName: fileName, format: row["format"], codec: row["codec"],
                     bitrate: row["bitrate"], sampleRate: row["sample_rate"], bitDepth: row["bit_depth"], channels: row["channels"],
                     decodedSampleRate: row["decoded_sample_rate"], isLossless: row["is_lossless"], byteSize: row["byte_size"],
@@ -261,5 +263,22 @@ extension LibraryStore {
             }
             return LoudnessInputs(tracks: tracks, albums: albums)
         }
+    }
+}
+
+extension LibraryStore {
+    /// The newest songs that can be played now, those with lyrics first
+    /// (the onboarding's first song).
+    public func newestPlayableTracks(limit: Int, includesTracksWithoutLyrics: Bool) throws -> [String] {
+        try pool.read { db in
+            try String.fetchAll(db, sql: """
+                SELECT id FROM track WHERE availability = 'available' AND (?1 OR has_lyrics)
+                ORDER BY has_lyrics DESC, added_at DESC, id LIMIT ?2
+                """, arguments: [includesTracksWithoutLyrics, limit])
+        }
+    }
+
+    public func hasTracks() throws -> Bool {
+        try pool.read { try Bool.fetchOne($0, sql: "SELECT EXISTS (SELECT 1 FROM track)") ?? false }
     }
 }

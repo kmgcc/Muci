@@ -37,8 +37,9 @@ final class StoreImportTests: XCTestCase {
         let id = try XCTUnwrap(UUID(uuidString: try created.libraryInfo().id))
         try created.close()
         session = StoreLibrarySession(context: LibraryContext(
-            id: id, mode: .referenced, rootURL: library, rootBookmarkData: Data(), generation: 1, format: .v2))
-        try await session.load()
+            id: id, mode: .referenced, rootURL: library, generation: 1))
+        try await session.open(registry: LibraryRegistryV2())
+        await session.load()
         session.attach(uiState: uiState, scheduler: scheduler, habits: ListeningHabitForecast(), loudnessEnabled: false, looksUpOnline: false)
         return try XCTUnwrap(session.store)
     }
@@ -196,7 +197,7 @@ final class StoreImportTests: XCTestCase {
         let metadata = NCMMetadata(musicName: "Night", artist: [["Ann"], ["Bo"]], album: "Disc", albumPic: "", format: "flac",
                                    bitrate: 900_000, duration: 2_000)
         let ncm = music.appendingPathComponent("night.ncm")
-        try ReferencedNCMConversionTests.makeSyntheticNCM(metadata: metadata, audio: Data(contentsOf: flac)).write(to: ncm)
+        try SyntheticNCM.make(metadata: metadata, audio: Data(contentsOf: flac)).write(to: ncm)
         try FileManager.default.removeItem(at: flac)
 
         let summary = try await importFiles([music])
@@ -214,6 +215,47 @@ final class StoreImportTests: XCTestCase {
         XCTAssertEqual(try strings("SELECT count(*) FROM track"), ["1"])
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: output.deletingLastPathComponent().path)
             .filter { $0.hasSuffix(".flac") }, ["Night.flac"])
+    }
+
+    func testScanningTheLibraryLooksAtEverySourceAndSaysWhatItFound() async throws {
+        _ = try await open(mode: "referenced")
+        try audio("One/a.wav")
+        try audio("Two/b.wav", tone: 0.2)
+        _ = try await importFiles([music.appendingPathComponent("One"), music.appendingPathComponent("Two")])
+        await session.sync?.scanAll()
+        XCTAssertEqual(uiState.sidebarNotice?.message, "没有新歌曲")
+        // Otherwise the folder watch may be first.
+        try await session.sync?.setAutomatic(false)
+        try audio("One/c.wav", tone: 0.3)
+        try audio("Two/d.wav", tone: 0.4)
+        await session.sync?.scanAll()
+        XCTAssertEqual(uiState.sidebarNotice?.message, "新增 2 首歌曲")
+        XCTAssertEqual(try strings("SELECT title FROM track ORDER BY title"), ["a", "b", "c", "d"])
+    }
+
+    func testOtherPlayersFindTheirSongInTheLibrary() async throws {
+        let store = try await open(mode: "managed")
+        _ = try await importFiles([try audio("Amy - Dawn.wav"), try audio("Ben - Dusk.wav", tone: 0.2)])
+        let id = try XCTUnwrap(strings("SELECT id FROM track WHERE title = 'Dawn'").first.flatMap(UUID.init(uuidString:)))
+        let ttml = "<tt xmlns=\"http://www.w3.org/ns/ttml\"><body><div><p begin=\"00:00.000\" end=\"00:01.000\">Hello</p></div></body></tt>"
+        try await store.setLyrics(id.uuidString, format: .ttml, text: ttml, source: .user(at: 1))
+        let matching = StoreExternalMatching(store: store, libraryRoot: session.context.rootURL)
+        let found = await matching.candidates(title: "Dawn", artist: "Amy")
+        XCTAssertEqual(found.map(\.id), [id])
+        let none = await matching.candidates(title: "Elsewhere", artist: "Amy")
+        XCTAssertFalse(none.contains { $0.title == "Dawn" && $0.artist != "Amy" })
+        let track = await matching.track(id), lyrics = await matching.lyricsTTML(of: id), artwork = await matching.artwork(of: id)
+        XCTAssertEqual(track?.title, "Dawn")
+        XCTAssertEqual(lyrics?.contains("Hello"), true)
+        XCTAssertNil(artwork)
+        // A cached match holds until the library changes; listening is no change.
+        let before = await matching.revision()
+        try await store.updateStats([id.uuidString]) { _, stats in stats.playCount += 1 }
+        let played = await matching.revision()
+        XCTAssertEqual(played, before)
+        try await store.setTrackMetadata([id.uuidString], ["title": .text("Morning")], source: .user(at: 2))
+        let renamed = await matching.revision()
+        XCTAssertNotEqual(renamed, before)
     }
 
     func testBrokenFileFailsAloneAndLeavesNoSource() async throws {

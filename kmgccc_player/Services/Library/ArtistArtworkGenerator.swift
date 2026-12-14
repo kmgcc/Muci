@@ -17,17 +17,6 @@ nonisolated struct ArtistArtworkTrackSource: Sendable {
     let artworkURL: URL?
 }
 
-extension Track {
-    func artistArtworkSource() -> ArtistArtworkTrackSource {
-        let artworkURL = existingArtworkURL()
-        return ArtistArtworkTrackSource(
-            orderKey: id.uuidString,
-            artworkData: artworkURL == nil ? artworkData : nil,
-            artworkURL: artworkURL
-        )
-    }
-}
-
 actor ArtistArtworkGenerator {
     static let shared = ArtistArtworkGenerator()
 

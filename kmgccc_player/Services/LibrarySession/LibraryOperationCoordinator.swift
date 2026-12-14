@@ -1,4 +1,5 @@
 import Foundation
+import MuciLibraryStore
 import PlayerAutomationProtocol
 
 nonisolated enum LibraryOperationError: Error, Equatable {
@@ -309,57 +310,61 @@ nonisolated struct LibraryOperationTaskDescriptor: Codable, Equatable, Sendable,
         }
         currentPhase = currentPhase ?? "recovery"
     }
-
-    fileprivate var wasInterruptedAfterRestart: Bool {
-        partialFailureSummaries.contains("The App restarted before this Job reached a terminal state.")
-    }
 }
 
-private struct PersistedLibraryJobs: Codable {
-    let schemaVersion: Int
-    let jobs: [LibraryOperationTaskDescriptor]
+/// Keeps jobs in the library database, so a job can be looked up and retried
+/// after the App restarts. Changes are written in order, off the main actor.
+private nonisolated struct LibraryJobRecords: Sendable {
+    let store: LibraryStore
 
-    init(jobs: [LibraryOperationTaskDescriptor]) {
-        schemaVersion = 1
-        self.jobs = jobs
-    }
-}
-
-/// Small, atomic JSON persistence for the App-owned Job observation surface.
-/// The actual library mutations remain owned by their existing stores; this
-/// file only makes Job state and retry metadata durable across App launches.
-private struct LibraryOperationJobStore: Sendable {
-    let fileURL: URL
-
-    func load() -> [LibraryOperationTaskDescriptor] {
-        guard let data = try? Data(contentsOf: fileURL) else { return [] }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        guard let payload = try? decoder.decode(PersistedLibraryJobs.self, from: data),
-              payload.schemaVersion == 1 else {
+    /// Newest first. A job the last session never finished is over.
+    func load(limit: Int) -> [LibraryOperationTaskDescriptor] {
+        do {
+            let decoder = JSONDecoder()
+            decoder.dateDecodingStrategy = .iso8601
+            var jobs = try store.operations(limit: limit).compactMap {
+                try? decoder.decode(LibraryOperationTaskDescriptor.self, from: Data($0.document.utf8))
+            }
+            let now = Date()
+            var interrupted: [LibraryOperationTaskDescriptor] = []
+            for index in jobs.indices where !jobs[index].state.isTerminal {
+                jobs[index].markInterruptedAfterRestart(at: now)
+                interrupted.append(jobs[index])
+            }
+            save(interrupted)
+            return jobs
+        } catch {
+            Log.warning("[LibraryJobs] earlier jobs could not be read: \(error)", category: .library)
             return []
         }
-        return payload.jobs
     }
 
     func save(_ jobs: [LibraryOperationTaskDescriptor]) {
         do {
-            try FileManager.default.createDirectory(
-                at: fileURL.deletingLastPathComponent(),
-                withIntermediateDirectories: true
-            )
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             encoder.outputFormatting = [.sortedKeys]
-            try encoder.encode(PersistedLibraryJobs(jobs: jobs)).write(
-                to: fileURL,
-                options: .atomic
-            )
+            try store.saveOperations(jobs.map { job in
+                OperationRecord(
+                    id: job.id.uuidString, kind: job.kind.rawValue, state: job.state.recorded,
+                    createdAt: Int64(job.createdAt.timeIntervalSince1970 * 1000),
+                    document: String(decoding: try encoder.encode(job), as: UTF8.self))
+            })
         } catch {
-            Log.debug(
-                "[LibraryJobs] failed to persist Job state: \(error)",
-                category: .library
-            )
+            Log.warning("[LibraryJobs] job state was not saved: \(error)", category: .library)
+        }
+    }
+}
+
+private nonisolated extension LibraryTaskState {
+    var recorded: OperationRecord.State {
+        switch self {
+        case .queued: .queued
+        case .running, .checkpointed: .running
+        case .completed: .succeeded
+        case .partialFailure: .partial
+        case .failed: .failed
+        case .cancelled: .cancelled
         }
     }
 }
@@ -390,10 +395,12 @@ final class LibraryOperationCoordinator {
 
     private let libraryID: UUID?
     private let sessionGeneration: UInt64?
-    private let jobStore: LibraryOperationJobStore?
+    private var records: LibraryJobRecords?
     private let slowQuiescenceDelay: Duration
     private let jobPersistenceQueue = DispatchQueue(label: "player.library.jobs.persistence", qos: .utility)
     private var pendingProgressPersistence: Task<Void, Never>?
+    /// Jobs that changed since they were last written.
+    private var unsavedJobIDs: Set<UUID> = []
 
     /// Live task snapshots ordered by creation time. A terminal descriptor is
     /// published through `onTasksDidChange` first and removed from this list
@@ -402,9 +409,7 @@ final class LibraryOperationCoordinator {
     private(set) var taskDescriptors: [LibraryOperationTaskDescriptor] = []
 
     /// A bounded history makes a completed Job observable after its operation
-    /// has retired. When a persistence URL is supplied, the same snapshots
-    /// survive App restart as diagnostic state; the underlying library
-    /// operation still persists its own domain data separately.
+    /// has retired; with `keepRecords(in:)` it survives an App restart.
     private(set) var recentTaskDescriptors: [LibraryOperationTaskDescriptor] = []
     private let recentTaskLimit = 100
 
@@ -416,25 +421,26 @@ final class LibraryOperationCoordinator {
     init(
         libraryID: UUID? = nil,
         sessionGeneration: UInt64? = nil,
-        persistenceURL: URL? = nil,
         slowQuiescenceDelay: Duration = .seconds(15)
     ) {
         self.libraryID = libraryID
         self.sessionGeneration = sessionGeneration
         self.slowQuiescenceDelay = slowQuiescenceDelay
-        self.jobStore = persistenceURL.map(LibraryOperationJobStore.init(fileURL:))
+    }
 
-        guard let jobStore = self.jobStore else { return }
-        var restored = jobStore.load()
-        let interruptedIDs = Set(restored.filter { !$0.state.isTerminal }.map(\.id))
-        let recoveryDate = Date()
-        for index in restored.indices where !restored[index].state.isTerminal {
-            restored[index].markInterruptedAfterRestart(at: recoveryDate)
+    /// Writes jobs to the opened library from now on, and brings back those
+    /// it already has.
+    func keepRecords(in store: LibraryStore) async {
+        let records = LibraryJobRecords(store: store), limit = recentTaskLimit
+        let earlier = await withCheckedContinuation { continuation in
+            jobPersistenceQueue.async { continuation.resume(returning: records.load(limit: limit)) }
         }
-        let interrupted = restored.filter { interruptedIDs.contains($0.id) || $0.wasInterruptedAfterRestart }
-        let previousHistory = restored.filter { !interruptedIDs.contains($0.id) && !$0.wasInterruptedAfterRestart }
-        self.recentTaskDescriptors = interrupted + Array(previousHistory.prefix(recentTaskLimit))
-        jobStore.save(self.recentTaskDescriptors)
+        self.records = records
+        let known = Set((taskDescriptors + recentTaskDescriptors).map(\.id))
+        recentTaskDescriptors += earlier.filter { !known.contains($0.id) }
+        unsavedJobIDs = known
+        persistJobs()
+        notifyTasksDidChange()
     }
 
     // MARK: - Enqueueing
@@ -663,6 +669,11 @@ final class LibraryOperationCoordinator {
             ?? recentTaskDescriptors.first { $0.id == operationID }
     }
 
+    /// Tasks started in `body` are not part of the operation that runs it.
+    static func outsideOperation<Value>(_ body: () -> Value) -> Value {
+        LibraryOperationContext.$current.withValue(nil, operation: body)
+    }
+
     // MARK: - Quiesce
 
     func quiesceAndWait() async {
@@ -729,6 +740,7 @@ final class LibraryOperationCoordinator {
             createdAt: Date(),
             retrySpec: retrySpec
         ))
+        unsavedJobIDs.insert(operationID)
         persistJobs()
         notifyTasksDidChange()
     }
@@ -769,9 +781,7 @@ final class LibraryOperationCoordinator {
         }
         if let finalDescriptor = descriptor(id: operationID) {
             recentTaskDescriptors.insert(finalDescriptor, at: 0)
-            let interrupted = recentTaskDescriptors.filter(\.wasInterruptedAfterRestart)
-            let history = recentTaskDescriptors.filter { !$0.wasInterruptedAfterRestart }
-            recentTaskDescriptors = interrupted + Array(history.prefix(recentTaskLimit))
+            recentTaskDescriptors = Array(recentTaskDescriptors.prefix(recentTaskLimit))
         }
         retire(operationID: operationID)
         // The first notification exposes the terminal live snapshot for UI
@@ -791,6 +801,7 @@ final class LibraryOperationCoordinator {
     ) {
         guard let index = taskDescriptors.firstIndex(where: { $0.id == id }) else { return }
         transform(&taskDescriptors[index])
+        unsavedJobIDs.insert(id)
         if debouncePersistence {
             scheduleProgressPersistence()
         } else {
@@ -809,32 +820,20 @@ final class LibraryOperationCoordinator {
         if operations.isEmpty {
             tail = nil
         }
-        persistJobs()
     }
 
     private func persistJobs() {
-        guard let jobStore else { return }
-        let liveAndRecent = (taskDescriptors + recentTaskDescriptors)
-            .reduce(into: [UUID: LibraryOperationTaskDescriptor]()) { result, descriptor in
-                result[descriptor.id] = descriptor
-            }
-            .values
-            .sorted {
-                if $0.createdAt != $1.createdAt { return $0.createdAt > $1.createdAt }
-                return $0.id.uuidString < $1.id.uuidString
-            }
-        let activeIDs = Set(taskDescriptors.map(\.id))
-        let active = liveAndRecent.filter { activeIDs.contains($0.id) }
-        let interrupted = liveAndRecent.filter { !activeIDs.contains($0.id) && $0.wasInterruptedAfterRestart }
-        let recent = liveAndRecent.filter { !activeIDs.contains($0.id) && !$0.wasInterruptedAfterRestart }
-        let snapshot = active + interrupted + Array(recent.prefix(recentTaskLimit))
-        jobPersistenceQueue.async { jobStore.save(snapshot) }
+        guard let records else { return }
+        let changed = (taskDescriptors + recentTaskDescriptors).filter { unsavedJobIDs.contains($0.id) }
+        unsavedJobIDs = []
+        guard !changed.isEmpty else { return }
+        jobPersistenceQueue.async { records.save(changed) }
     }
 
     private func scheduleProgressPersistence() {
-        guard jobStore != nil, pendingProgressPersistence == nil else { return }
+        guard records != nil, pendingProgressPersistence == nil else { return }
         pendingProgressPersistence = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: .milliseconds(250)) }
+            do { try await Task.sleep(for: .seconds(1)) }
             catch { return }
             guard let self else { return }
             self.pendingProgressPersistence = nil

@@ -4,6 +4,8 @@ import PlayerAutomationProtocol
 struct AutomationParameters {
     let values: [String: AutomationJSONValue]
 
+    init(values: [String: AutomationJSONValue]) { self.values = values }
+
     init(_ request: AutomationRequest) throws {
         switch request.params {
         case nil, .some(.null):

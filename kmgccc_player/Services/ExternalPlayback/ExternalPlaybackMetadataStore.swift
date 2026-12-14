@@ -94,20 +94,18 @@ final class ExternalPlaybackMetadataStore {
 
     func resolve(
         raw: ExternalPlaybackRawMetadata,
-        libraryTracks: [Track]
+        library: (any ExternalLibraryMatching)?
     ) async -> ExternalPlaybackResolution {
         let stableKey = raw.stableKey
         let effective = effectiveMetadata(for: raw)
         let overrideFingerprint = overrides[stableKey]?.fingerprint
-        let libraryFingerprint = Self.libraryFingerprint(for: libraryTracks)
+        let libraryFingerprint = await library?.revision() ?? ""
 
         if let cached = records[stableKey],
            cached.isCurrentVersion,
            cached.overrideFingerprint == overrideFingerprint,
            cached.libraryFingerprint == libraryFingerprint {
-            let track = cached.matchResult.trackID.flatMap { id in
-                libraryTracks.first { $0.id == id }
-            }
+            let track = if let id = cached.matchResult.trackID { await library?.track(id) } else { Track?.none }
             logCacheEventOnce("hit:\(stableKey)", message: "[ExternalPlayback] cache hit \(stableKey) status=\(cached.matchResult.status.rawValue) score=\(String(format: "%.2f", cached.matchResult.confidence))")
             return ExternalPlaybackResolution(
                 raw: raw,
@@ -120,23 +118,13 @@ final class ExternalPlaybackMetadataStore {
             )
         }
 
-        let candidates = libraryTracks.map {
-            ExternalPlaybackTrackCandidate(
-                id: $0.id,
-                title: $0.title,
-                artist: $0.artist,
-                album: $0.album,
-                duration: $0.duration
-            )
-        }
+        let candidates = await library?.candidates(title: effective.title, artist: effective.artist) ?? []
         let result = await matchResolver.bestLocalMatch(
             raw: raw,
             effective: effective,
             candidates: candidates
         )
-        let matchedTrack = result.trackID.flatMap { id in
-            libraryTracks.first { $0.id == id }
-        }
+        let matchedTrack = if let id = result.trackID { await library?.track(id) } else { Track?.none }
         let now = Date()
         let record = ExternalPlaybackCacheRecord(
             version: ExternalPlaybackCacheRecord.currentVersion,
@@ -482,23 +470,6 @@ final class ExternalPlaybackMetadataStore {
     ) -> T? {
         guard let data = try? Data(contentsOf: url) else { return nil }
         return try? decoder.decode(type, from: data)
-    }
-
-    private static func libraryFingerprint(for tracks: [Track]) -> String {
-        let count = tracks.count
-        var hasher = Hasher()
-        hasher.combine(count)
-        for track in tracks.prefix(64) {
-            hasher.combine(track.id)
-            hasher.combine(track.title)
-            hasher.combine(track.artist)
-            hasher.combine(track.album)
-            hasher.combine(track.duration.bitPattern)
-            hasher.combine(track.artworkFileName)
-            hasher.combine(track.lyricsFileName)
-            hasher.combine(track.ttmlLyricsFileName)
-        }
-        return "\(count)-\(hasher.finalize())"
     }
 
     private func artworkCacheDirectory() -> URL {

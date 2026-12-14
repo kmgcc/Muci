@@ -142,6 +142,44 @@ public struct MetadataField: RawRepresentable, Hashable, Sendable, ExpressibleBy
 public enum CommandError: Error, Equatable {
     case notFound(String)
     case invalid(String)
+    /// Something else changed the entity since it was read.
+    case changed(LibraryRevision, actual: Int64)
+}
+
+/// What a caller last saw of an entity. A write inside `expecting` checks it
+/// in its own transaction, so a change in between is never overwritten.
+public struct LibraryRevision: Sendable, Hashable {
+    public enum Kind: String, Sendable { case track, album, artist, playlist, source }
+
+    public var kind: Kind
+    public var id: String
+    public var revision: Int64
+
+    public init(_ kind: Kind, _ id: String, _ revision: Int64) {
+        self.kind = kind
+        self.id = id
+        self.revision = revision
+    }
+
+    @TaskLocal static var expected: [LibraryRevision] = []
+
+    static func check(_ db: Database, _ expected: [LibraryRevision]) throws {
+        for item in expected {
+            guard let actual = try Int64.fetchOne(db, sql: "SELECT updated_seq FROM \(item.kind.rawValue) WHERE id = ?", arguments: [item.id]) else {
+                throw CommandError.notFound(item.id)
+            }
+            guard actual == item.revision else { throw CommandError.changed(item, actual: actual) }
+        }
+    }
+}
+
+extension LibraryStore {
+    /// Runs one command that only applies while these entities are as the
+    /// caller saw them.
+    public func expecting<Value>(_ revisions: [LibraryRevision], isolation: isolated (any Actor)? = #isolation,
+                                 _ command: () async throws -> Value) async throws -> Value {
+        try await LibraryRevision.$expected.withValue(revisions, operation: command)
+    }
 }
 
 /// What a command body has while its transaction is open.
@@ -183,6 +221,7 @@ extension LibraryStore {
     /// for commands that queue destructive file work.
     func perform(now: Int64 = LibraryStore.nowMs(), durable: Bool = false,
                  _ body: @escaping @Sendable (Database, inout CommandContext) throws -> Void) async throws -> LibraryChangeBatch? {
+        let expected = LibraryRevision.expected
         let batch = try await pool.writeWithoutTransaction { db -> LibraryChangeBatch? in
             if durable { try db.execute(sql: "PRAGMA synchronous = FULL; PRAGMA fullfsync = ON") }
             defer { if durable { try? db.execute(sql: "PRAGMA synchronous = NORMAL; PRAGMA fullfsync = OFF") } }
@@ -190,8 +229,14 @@ extension LibraryStore {
             try db.inTransaction(.immediate) {
                 let seq = (try Int64.fetchOne(db, sql: "SELECT change_seq FROM library") ?? 0) + 1
                 var context = CommandContext(seq: seq, now: now)
+                try LibraryRevision.check(db, expected)
                 try body(db, &context)
                 guard !context.batch.isEmpty else { return .rollback }
+                // Membership counts as a change of the playlist.
+                if !context.batch.playlistEntries.isEmpty {
+                    try db.execute(sql: "UPDATE playlist SET updated_seq = ? WHERE id IN (SELECT value FROM json_each(?))",
+                                   arguments: [seq, EffectiveMetadata.jsonArray(Array(context.batch.playlistEntries))])
+                }
                 try db.execute(sql: "UPDATE library SET change_seq = ?", arguments: [seq])
                 result = context.batch
                 return .commit

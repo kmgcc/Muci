@@ -35,6 +35,7 @@ struct TrackInfoEditorCore: View {
     let duration: Double
     let rawReference: TrackInfoEditorRawReference?
     let lyricsSearchTrack: Track?
+    var hasOwnMotionChoice = false
     let allowsArtworkImport: Bool
     let allowsLyricsOffset: Bool
     let allowsDescriptionEditing: Bool
@@ -213,7 +214,7 @@ struct TrackInfoEditorCore: View {
                         importedVideo: $pendingMotionVideo,
                         isValidatingImport: $isMotionImportValidating,
                         scope: $motionScope,
-                        hasOwnChoice: lyricsSearchTrack?.motionArtwork?.isUserSelected == true,
+                        hasOwnChoice: hasOwnMotionChoice,
                         followAlbum: $followAlbumMotion
                     )
                 }
@@ -443,7 +444,7 @@ struct TrackInfoEditorCore: View {
         return MusicEnrichmentQuery(
             key: key, title: title, artist: artist, album: album, duration: duration,
             albumArtist: lyricsSearchTrack?.albumArtist ?? enrichmentAlbumArtist,
-            sourceAlbumIdentity: lyricsSearchTrack?.audioProgramLookupScope
+            sourceAlbumIdentity: lyricsSearchTrack?.programScope
         )
     }
 

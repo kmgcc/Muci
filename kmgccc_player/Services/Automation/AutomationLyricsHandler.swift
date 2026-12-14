@@ -1,614 +1,216 @@
 import Foundation
+import MuciLibraryStore
 import PlayerAutomationProtocol
 
+/// A song's lyrics: reading them, finding better ones, and writing the
+/// listener's choice.
 @MainActor
 final class AutomationLyricsHandler {
-    private weak var appSession: AppSessionHost?
-    private var sessionAccess: AutomationSessionAccess { AutomationSessionAccess(appSession: appSession) }
-    private var queries: AutomationLibraryQueries { AutomationLibraryQueries(appSession: appSession) }
+    private let sessionAccess: AutomationSessionAccess
 
     init(appSession: AppSessionHost?) {
-        self.appSession = appSession
+        sessionAccess = AutomationSessionAccess(appSession: appSession)
     }
 
-    func handle(
-        _ request: AutomationRequest
-    ) async -> AutomationResponse {
-        switch request.method {
-        case AutomationMethod.lyricsGet:
-            guard let session = sessionAccess.activeSession(for: request) else {
-                return sessionAccess.noActiveLibraryResponse(for: request)
+    func handle(_ request: AutomationRequest) async -> AutomationResponse {
+        await sessionAccess.respond(request) { call in
+            switch request.method {
+            case AutomationMethod.lyricsGet: try await self.get(call)
+            case AutomationMethod.lyricsSearch, AutomationMethod.lyricsCandidates: try await self.search(call)
+            case AutomationMethod.lyricsCompare: try await self.compare(call)
+            case AutomationMethod.lyricsApply: try await self.apply(call)
+            case AutomationMethod.lyricsClean: try await self.clean(call)
+            case AutomationMethod.lyricsRefresh: try await self.refresh(call)
+            default: throw AutomationFailure(.methodNotFound, "Unsupported automation method: \(request.method).")
             }
-            do {
-                let parameters = try AutomationParameters(request)
-                let trackID = try parameters.uuid("trackID", required: true)!
-                guard let track = session.libraryViewModel.allTracks.first(where: { $0.id == trackID }) else {
-                    throw AutomationParameterError.missingResource("trackID")
-                }
-                return AutomationResponseSupport.encodeResult(
-                    AutomationLyricsDetail(
-                        trackID: trackID,
-                        status: queries.trackLyricsStatus(track),
-                        ttml: track.ttmlLyricText,
-                        plainText: track.lyricsText
-                    ),
-                    for: request
-                )
-            } catch {
-                return AutomationResponseSupport.invalidParameters(for: request, error: error)
-            }
-
-        case AutomationMethod.lyricsSearch, AutomationMethod.lyricsCandidates:
-            guard let session = sessionAccess.activeSession(for: request) else {
-                return sessionAccess.noActiveLibraryResponse(for: request)
-            }
-            do {
-                let parameters = try AutomationParameters(request)
-                let trackID = try parameters.uuid("trackID", required: true)!
-                guard let track = session.libraryViewModel.allTracks.first(where: { $0.id == trackID }) else {
-                    throw AutomationParameterError.missingResource("trackID")
-                }
-                let requestedMode = try parameters.string("mode") ?? LDDCMode.verbatim.rawValue
-                guard let mode = LDDCMode(rawValue: requestedMode) else {
-                    throw AutomationParameterError.invalidValue("mode")
-                }
-                let translation = try parameters.boolean("translation", default: true)
-                var sources = LyricsSearchHelper.defaultLDDCSources.union([.AMLLDB])
-                if let value = parameters.values["sources"] {
-                    guard case .array(let values) = value, !values.isEmpty, values.count <= LDDCSource.allCases.count else {
-                        throw AutomationParameterError.invalidValue("sources")
-                    }
-                    sources.removeAll()
-                    for value in values {
-                        guard case .string(let name) = value, let source = LDDCSource(rawValue: name) else {
-                            throw AutomationParameterError.invalidValue("sources")
-                        }
-                        sources.insert(source)
-                    }
-                }
-                let requestedRefresh = try parameters.boolean("refresh", default: false)
-                let shouldRefresh = request.method == AutomationMethod.lyricsSearch
-                    || requestedRefresh
-                let cache = lyricsCandidateCache[trackID]
-                let usedCache = !shouldRefresh
-                    && cache?.mode == mode
-                    && cache?.translation == translation
-                    && cache?.sources == sources
-                let result: LyricsSearchHelper.SearchResult
-                if usedCache, let cache {
-                    result = cache.result
-                } else {
-                    result = await LyricsSearchHelper.performFullSearch(
-                        title: track.title,
-                        artist: track.artist.isEmpty ? nil : track.artist,
-                        album: track.album.isEmpty ? nil : track.album,
-                        duration: track.duration > 0 ? track.duration : nil,
-                        lddcSources: sources.subtracting([.AMLLDB]),
-                        enableAMLLDB: sources.contains(.AMLLDB),
-                        mode: mode,
-                        translation: translation,
-                        searchCoordinator: session.cacheServices.lyricsSearchCoordinator
-                    )
-                    lyricsCandidateCache[trackID] = CachedLyricsCandidates(
-                        mode: mode,
-                        translation: translation,
-                        sources: sources,
-                        result: result
-                    )
-                    trimLyricsCandidateCacheIfNeeded()
-                }
-                return AutomationResponseSupport.encodeResult(
-                    makeLyricsSearchResult(
-                        trackID: trackID,
-                        track: track,
-                        mode: mode,
-                        result: result,
-                        fromCache: usedCache
-                    ),
-                    for: request
-                )
-            } catch {
-                return AutomationResponseSupport.invalidParameters(for: request, error: error)
-            }
-
-        case AutomationMethod.lyricsCompare:
-            guard let session = sessionAccess.activeSession(for: request) else {
-                return sessionAccess.noActiveLibraryResponse(for: request)
-            }
-            do {
-                let parameters = try AutomationParameters(request)
-                let trackID = try parameters.uuid("trackID", required: true)!
-                guard let track = session.libraryViewModel.allTracks.first(where: { $0.id == trackID }) else {
-                    throw AutomationParameterError.missingResource("trackID")
-                }
-                guard let candidateValues = try parameters.object("candidate") else {
-                    throw AutomationParameterError.missing("candidate")
-                }
-                let candidate = try makeAutomationLyricsCandidate(from: candidateValues)
-                let currentQuality = queries.currentLyricsQuality(track)
-                let candidateQuality = lyricsQuality(for: candidate)
-                return AutomationResponseSupport.encodeResult(
-                    AutomationLyricsComparisonResult(
-                        trackID: trackID,
-                        currentStatus: queries.trackLyricsStatus(track),
-                        currentQuality: currentQuality,
-                        candidate: candidate,
-                        candidateQuality: candidateQuality,
-                        shouldReplace: candidateQuality > currentQuality,
-                        message: candidateQuality > currentQuality
-                            ? "The candidate is a higher synchronization quality than the current lyrics."
-                            : "The current lyrics are equal or higher quality; no replacement is recommended."
-                    ),
-                    for: request
-                )
-            } catch {
-                return AutomationResponseSupport.invalidParameters(for: request, error: error)
-            }
-
-        case AutomationMethod.lyricsApply:
-            guard let session = sessionAccess.activeSession(for: request) else {
-                return sessionAccess.noActiveLibraryResponse(for: request)
-            }
-            do {
-                let parameters = try AutomationParameters(request)
-                let trackID = try parameters.uuid("trackID", required: true)!
-                guard let track = session.libraryViewModel.allTracks.first(where: { $0.id == trackID }) else {
-                    throw AutomationParameterError.missingResource("trackID")
-                }
-                let candidateValues = try parameters.object("candidate")
-                let customTTML = try parameters.string("ttmlText")?
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                let hasCandidate = candidateValues != nil
-                let hasCustomTTML = customTTML?.isEmpty == false
-                guard hasCandidate != hasCustomTTML else {
-                    throw AutomationParameterError.invalidValue("candidate/ttmlText")
-                }
-                let force = try parameters.boolean("force", default: false)
-                let translation = try parameters.boolean("translation", default: true)
-                let dryRun = try parameters.boolean("dryRun", default: false)
-                let cleanMetadata = try parameters.boolean("cleanMetadata", default: true)
-                let expectedRevision = try parameters.string("expectedRevision")
-                let currentQuality = queries.currentLyricsQuality(track)
-                let candidate: AutomationLyricsCandidate?
-                let estimatedQuality: Int
-                let effectiveCustomTTML: String?
-                if let candidateValues {
-                    let parsedCandidate = try makeAutomationLyricsCandidate(from: candidateValues)
-                    candidate = parsedCandidate
-                    estimatedQuality = lyricsQuality(for: parsedCandidate)
-                    effectiveCustomTTML = nil
-                } else {
-                    guard let rawCustom = customTTML,
-                          LyricsFormatSupport.validateTTML(rawCustom).isValid else {
-                        throw AutomationParameterError.invalidValue("ttmlText")
-                    }
-                    candidate = nil
-                    let sanitized = cleanMetadata
-                        ? LyricsFormatSupport.sanitizeTTML(rawCustom, trackTitle: track.title, artist: track.artist).sanitized
-                        : rawCustom
-                    effectiveCustomTTML = sanitized
-                    estimatedQuality = LyricsFormatSupport.isWordSyncedTTML(sanitized) ? 2 : 1
-                }
-                if let expectedRevision,
-                   expectedRevision != session.libraryViewModel.automationTrackRevision(for: track) {
-                    return AutomationResponseSupport.trackRevisionConflict(
-                        for: request,
-                        expected: expectedRevision,
-                        actual: session.libraryViewModel.automationTrackRevision(for: track)
-                    )
-                }
-                if dryRun {
-                    return AutomationResponseSupport.encodeResult(
-                        AutomationLyricsApplyResult(
-                            trackID: trackID,
-                            applied: false,
-                            dryRun: true,
-                            force: force,
-                            input: candidate == nil ? "ttmlText" : "candidate",
-                            candidate: candidate,
-                            ttmlByteCount: effectiveCustomTTML?.utf8.count,
-                            currentQuality: currentQuality,
-                            candidateQuality: estimatedQuality,
-                            message: candidate == nil
-                                ? "Preview only. The supplied TTML text will replace the current lyrics directly."
-                                : force
-                                ? "Preview only. The selected candidate will replace the current lyrics."
-                                : "Preview only. The candidate will replace the current lyrics only when its fetched quality is higher."
-                        ),
-                        for: request
-                    )
-                }
-                if let effectiveCustomTTML {
-                    let outcome = await session.applyCustomTTMLForAutomation(
-                        trackID: trackID,
-                        ttml: effectiveCustomTTML,
-                        expectedRevision: expectedRevision
-                    )
-                    if outcome.conflicted {
-                        return AutomationResponseSupport.trackRevisionConflict(
-                            for: request,
-                            expected: expectedRevision ?? "unknown",
-                            actual: session.libraryViewModel.allTracks
-                                .first(where: { $0.id == trackID })
-                                .map { session.libraryViewModel.automationTrackRevision(for: $0) }
-                                ?? "unknown"
-                        )
-                    }
-                    return AutomationResponseSupport.encodeResult(
-                        AutomationLyricsApplyResult(
-                            trackID: trackID,
-                            applied: outcome.applied,
-                            dryRun: false,
-                            force: force,
-                            input: "ttmlText",
-                            candidate: nil,
-                            ttmlByteCount: effectiveCustomTTML.utf8.count,
-                            currentQuality: outcome.currentQuality,
-                            candidateQuality: outcome.candidateQuality,
-                            message: outcome.message
-                        ),
-                        for: request
-                    )
-                }
-                guard let candidate else {
-                    throw AutomationParameterError.invalidValue("candidate/ttmlText")
-                }
-                let lddcCandidate = try makeLDDCCandidate(from: candidate)
-                guard let ttml = await LyricsSearchHelper.fetchTTMLForAutomation(
-                    candidate: lddcCandidate,
-                    mode: try lddcMode(for: candidate),
-                    translation: translation,
-                    amllDBService: session.cacheServices.amllDBService
-                ) else {
-                    return .failure(
-                        for: request,
-                        error: AutomationError(
-                            code: .internalError,
-                            message: "The selected lyrics candidate could not be fetched or converted.",
-                            retryable: true,
-                            details: .object([
-                                "trackID": .string(trackID.uuidString),
-                                "candidateID": .string(candidate.id)
-                            ])
-                        )
-                    )
-                }
-                let effectiveCandidateTTML = cleanMetadata
-                    ? LyricsFormatSupport.sanitizeTTML(ttml, trackTitle: track.title, artist: track.artist).sanitized
-                    : ttml
-                let fetchedQuality = LyricsFormatSupport.isWordSyncedTTML(effectiveCandidateTTML) ? 2 : 1
-                let outcome = await session.applyAutomationLyrics(
-                    trackID: trackID,
-                    ttml: effectiveCandidateTTML,
-                    candidateQuality: fetchedQuality,
-                    force: force,
-                    expectedRevision: expectedRevision
-                )
-                if outcome.conflicted {
-                    return AutomationResponseSupport.trackRevisionConflict(
-                        for: request,
-                        expected: expectedRevision ?? "unknown",
-                        actual: session.libraryViewModel.allTracks
-                            .first(where: { $0.id == trackID })
-                            .map { session.libraryViewModel.automationTrackRevision(for: $0) }
-                            ?? "unknown"
-                    )
-                }
-                return AutomationResponseSupport.encodeResult(
-                    AutomationLyricsApplyResult(
-                        trackID: trackID,
-                        applied: outcome.applied,
-                        dryRun: false,
-                        force: force,
-                        input: "candidate",
-                        candidate: candidate,
-                        currentQuality: outcome.currentQuality,
-                        candidateQuality: outcome.candidateQuality,
-                        message: outcome.message
-                    ),
-                    for: request
-                )
-            } catch {
-                return AutomationResponseSupport.invalidParameters(for: request, error: error)
-            }
-
-        case AutomationMethod.lyricsClean:
-            guard let session = sessionAccess.activeSession(for: request) else {
-                return sessionAccess.noActiveLibraryResponse(for: request)
-            }
-            do {
-                let parameters = try AutomationParameters(request)
-                let trackID = try parameters.uuid("trackID", required: true)!
-                let dryRun = try parameters.boolean("dryRun", default: false)
-                guard let track = session.libraryViewModel.allTracks.first(where: { $0.id == trackID }) else {
-                    throw AutomationParameterError.missingResource("trackID")
-                }
-                guard let ttml = queries.resolveTTMLText(for: track),
-                      !ttml.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-                    return .failure(
-                        for: request,
-                        error: AutomationError(
-                            code: .invalidRequest,
-                            message: "Track does not have TTML lyrics to clean.",
-                            details: .object(["trackID": .string(trackID.uuidString)])
-                        )
-                    )
-                }
-                let (sanitized, removedCount) = LyricsFormatSupport.sanitizeTTML(
-                    ttml,
-                    trackTitle: track.title,
-                    artist: track.artist
-                )
-                if dryRun {
-                    return AutomationResponseSupport.encodeResult(
-                        AutomationLyricsCleanResult(
-                            trackID: trackID,
-                            cleaned: removedCount > 0,
-                            dryRun: true,
-                            removedLines: removedCount,
-                            message: removedCount > 0
-                                ? "Preview only. \(removedCount) preamble/trailing metadata line(s) will be stripped."
-                                : "Lyrics are already clean. No metadata noise lines found.",
-                            preview: removedCount > 0 ? sanitized : nil
-                        ),
-                        for: request
-                    )
-                }
-                if removedCount > 0 {
-                    let outcome = await session.applyCustomTTMLForAutomation(
-                        trackID: trackID,
-                        ttml: sanitized,
-                        expectedRevision: nil
-                    )
-                    return AutomationResponseSupport.encodeResult(
-                        AutomationLyricsCleanResult(
-                            trackID: trackID,
-                            cleaned: outcome.applied,
-                            dryRun: false,
-                            removedLines: removedCount,
-                            message: outcome.applied
-                                ? "Successfully stripped \(removedCount) metadata line(s) and synchronized lyrics start."
-                                : outcome.message,
-                            preview: nil
-                        ),
-                        for: request
-                    )
-                } else {
-                    return AutomationResponseSupport.encodeResult(
-                        AutomationLyricsCleanResult(
-                            trackID: trackID,
-                            cleaned: false,
-                            dryRun: false,
-                            removedLines: 0,
-                            message: "Lyrics are already clean. No metadata noise lines found.",
-                            preview: nil
-                        ),
-                        for: request
-                    )
-                }
-            } catch {
-                return AutomationResponseSupport.invalidParameters(for: request, error: error)
-            }
-
-        case AutomationMethod.lyricsRefresh:
-            guard let session = sessionAccess.activeSession(for: request), let appSession else {
-                return sessionAccess.noActiveLibraryResponse(for: request)
-            }
-            do {
-                let parameters = try AutomationParameters(request)
-                let trackIDs = try parameters.uuidArray("trackIDs", required: true)
-                let force = try parameters.boolean("force", default: false)
-                let dryRun = try parameters.boolean("dryRun", default: false)
-                let existingIDs = Set(session.libraryViewModel.allTracks.map(\.id))
-                guard trackIDs.allSatisfy(existingIDs.contains) else {
-                    throw AutomationParameterError.invalidValue("trackIDs")
-                }
-                if dryRun {
-                    return AutomationResponseSupport.encodeResult(
-                        AutomationLyricsRefreshResult(
-                            applied: false,
-                            dryRun: true,
-                            selectedTrackIDs: trackIDs,
-                            message: "Preview only. The selected Tracks will be processed by the existing provider pipeline."
-                        ),
-                        for: request
-                    )
-                }
-                guard let descriptor = appSession.startLyricsRefreshJob(
-                    trackIDs: trackIDs,
-                    force: force,
-                    libraryID: session.context.id
-                ) else {
-                    return .failure(
-                        for: request,
-                        error: AutomationError(
-                            code: .serverUnavailable,
-                            message: "The lyrics Job could not be started.",
-                            retryable: true
-                        )
-                    )
-                }
-                return AutomationResponseSupport.encodeResult(
-                    AutomationLyricsRefreshResult(
-                        applied: true,
-                        dryRun: false,
-                        selectedTrackIDs: trackIDs,
-                        job: AutomationJobProjection.makeJobSummary(descriptor),
-                        message: "Lyrics refresh Job accepted; query jobs.get for progress and failures."
-                    ),
-                    for: request
-                )
-            } catch {
-                return AutomationResponseSupport.invalidParameters(for: request, error: error)
-            }
-
-        default:
-            return AutomationResponseSupport.unsupportedMethod(for: request)
         }
     }
 
-    private struct CachedLyricsCandidates {
-        let mode: LDDCMode
-        let translation: Bool
-        let sources: Set<LDDCSource>
+    private func track(_ call: AutomationCall) async throws -> TrackRecord {
+        try await call.record(try call.parameters.uuid("trackID", required: true)!)
+    }
+
+    private func get(_ call: AutomationCall) async throws -> AutomationLyricsDetail {
+        let track = try await track(call), lyrics = try await call.session.read { try $0.lyrics(track.id) }
+        func text(_ format: LyricsFormat) -> String? { lyrics.first { $0.format == format }?.text }
+        return AutomationLyricsDetail(trackID: AutomationLibraryQueries.uuid(track.id), status: AutomationLibraryQueries.status(track.lyrics), ttml: text(.ttml),
+                                      plainText: text(.lrc) ?? text(.text))
+    }
+
+    // MARK: Candidates
+
+    private struct Search: Equatable {
+        var track: String
+        var mode: LDDCMode
+        var translation: Bool
+        var sources: Set<LDDCSource>
+    }
+
+    /// The last search of each song, for `lyrics.candidates`.
+    private var searches: [UUID: (search: Search, result: LyricsSearchHelper.SearchResult)] = [:]
+
+    private func search(_ call: AutomationCall) async throws -> AutomationLyricsSearchResult {
+        let parameters = call.parameters, track = try await track(call), id = AutomationLibraryQueries.uuid(track.id)
+        guard let mode = LDDCMode(rawValue: try parameters.string("mode") ?? LDDCMode.verbatim.rawValue) else { throw AutomationParameterError.invalidValue("mode") }
+        var sources = LyricsSearchHelper.defaultLDDCSources.union([.AMLLDB])
+        if let value = parameters.values["sources"] {
+            guard case .array(let names) = value, !names.isEmpty, names.count <= LDDCSource.allCases.count else { throw AutomationParameterError.invalidValue("sources") }
+            sources = Set(try names.map { name in
+                guard case .string(let name) = name, let source = LDDCSource(rawValue: name) else { throw AutomationParameterError.invalidValue("sources") }
+                return source
+            })
+        }
+        let query = Search(track: track.id, mode: mode, translation: try parameters.boolean("translation", default: true), sources: sources)
+        let looksAgain = try parameters.boolean("refresh", default: false) || call.request.method == AutomationMethod.lyricsSearch
+        let cached = looksAgain ? nil : searches[id].flatMap { $0.search == query ? $0.result : nil }
         let result: LyricsSearchHelper.SearchResult
-    }
-
-    private var lyricsCandidateCache: [UUID: CachedLyricsCandidates] = [:]
-
-    private let lyricsCandidateCacheLimit = 256
-
-    private func makeLyricsSearchResult(
-        trackID: UUID,
-        track: Track,
-        mode: LDDCMode,
-        result: LyricsSearchHelper.SearchResult,
-        fromCache: Bool
-    ) -> AutomationLyricsSearchResult {
-        AutomationLyricsSearchResult(
-            trackID: trackID,
-            queryTitle: result.queryTitle,
-            queryArtist: result.queryArtist,
-            queryAlbum: result.queryAlbum,
-            mode: mode.rawValue,
-            candidates: result.candidates.map {
-                makeAutomationLyricsCandidate($0, mode: mode)
+        if let cached {
+            result = cached
+        } else {
+            result = await LyricsSearchHelper.performFullSearch(
+                title: track.title, artist: track.artist.isEmpty ? nil : track.artist, album: track.album.isEmpty ? nil : track.album,
+                duration: track.durationMs > 0 ? Double(track.durationMs) / 1000 : nil, lddcSources: sources.subtracting([.AMLLDB]),
+                enableAMLLDB: sources.contains(.AMLLDB), mode: mode, translation: query.translation,
+                searchCoordinator: try call.playback.cacheServices.lyricsSearchCoordinator)
+            if searches.count >= 256, searches[id] == nil, let any = searches.keys.first { searches[any] = nil }
+            searches[id] = (query, result)
+        }
+        let message = if cached != nil { "Returned the last cached provider search for this Track." } else if result.candidates.isEmpty {
+            "No lyrics candidates were returned by the configured providers."
+        } else {
+            "Lyrics candidates were searched and ranked by the existing App provider pipeline."
+        }
+        return AutomationLyricsSearchResult(
+            trackID: id, queryTitle: result.queryTitle, queryArtist: result.queryArtist, queryAlbum: result.queryAlbum, mode: mode.rawValue,
+            candidates: result.candidates.map { found in
+                AutomationLyricsCandidate(source: found.source, songID: found.songId, score: found.score, normalizedScore: found.normalizedScore(), title: found.title,
+                                          artist: found.artist, album: found.album, durationMs: found.durationMs, mode: mode.rawValue, extra: found.extra)
             },
-            amlldbCount: result.amlldbCount,
-            lddcCount: result.lddcCount,
-            message: fromCache
-                ? "Returned the last cached provider search for this Track."
-                : (result.candidates.isEmpty
-                    ? "No lyrics candidates were returned by the configured providers."
-                    : "Lyrics candidates were searched and ranked by the existing App provider pipeline.")
-        )
+            amlldbCount: result.amlldbCount, lddcCount: result.lddcCount, message: message)
     }
 
-    private func makeAutomationLyricsCandidate(
-        _ candidate: LDDCCandidate,
-        mode: LDDCMode
-    ) -> AutomationLyricsCandidate {
-        AutomationLyricsCandidate(
-            source: candidate.source,
-            songID: candidate.songId,
-            score: candidate.score,
-            normalizedScore: candidate.normalizedScore(),
-            title: candidate.title,
-            artist: candidate.artist,
-            album: candidate.album,
-            durationMs: candidate.durationMs,
-            mode: mode.rawValue,
-            extra: candidate.extra
-        )
-    }
-
-    private func makeAutomationLyricsCandidate(
-        from values: [String: AutomationJSONValue]
-    ) throws -> AutomationLyricsCandidate {
-        guard case .string(let source) = values["source"], !source.isEmpty,
-              case .string(let songID) = values["songID"], !songID.isEmpty,
-              case .string(let title) = values["title"], !title.isEmpty,
-              case .string(let mode) = values["mode"],
-              LDDCMode(rawValue: mode) != nil else {
-            throw AutomationParameterError.invalidValue("candidate")
+    private static func candidate(_ values: [String: AutomationJSONValue]) throws -> (wire: AutomationLyricsCandidate, mode: LDDCMode) {
+        func text(_ key: String) -> String? { if case .string(let text)? = values[key] { text } else { nil } }
+        func number(_ key: String) throws -> Double? {
+            guard let value = values[key], value != .null else { return nil }
+            guard case .number(let number) = value, number.isFinite else { throw AutomationParameterError.invalidType("candidate.\(key)", expected: "number") }
+            return number
         }
-        let score = try jsonDouble(values["score"], key: "candidate.score", default: 0)
-        let normalizedScore = try jsonDouble(
-            values["normalizedScore"],
-            key: "candidate.normalizedScore",
-            default: source == "AMLLDB" ? score * 100 : score
-        )
-        let durationMs = try jsonInt(values["durationMs"], key: "candidate.durationMs")
+        guard let source = text("source"), !source.isEmpty, let songID = text("songID"), !songID.isEmpty, let title = text("title"), !title.isEmpty,
+              let mode = text("mode").flatMap(LDDCMode.init(rawValue:)) else { throw AutomationParameterError.invalidValue("candidate") }
+        let score = try number("score") ?? 0
         var extra: [String: String]?
-        if case .object(let rawExtra) = values["extra"] {
-            extra = rawExtra.reduce(into: [:]) { result, entry in
-                if case .string(let value) = entry.value {
-                    result[entry.key] = value
-                }
+        if case .object(let raw)? = values["extra"] { extra = raw.compactMapValues { if case .string(let text) = $0 { text } else { nil } } }
+        let duration = try number("durationMs").map { value -> Int in
+            guard let whole = Int(exactly: value) else { throw AutomationParameterError.invalidType("candidate.durationMs", expected: "integer") }
+            return whole
+        }
+        return (AutomationLyricsCandidate(
+            source: source, songID: songID, score: score, normalizedScore: try number("normalizedScore") ?? (source == "AMLLDB" ? score * 100 : score), title: title,
+            artist: text("artist"), album: text("album"), durationMs: duration, mode: mode.rawValue, extra: extra), mode)
+    }
+
+    private static func quality(_ mode: LDDCMode) -> Int { mode == .verbatim ? 2 : 1 }
+
+    private func compare(_ call: AutomationCall) async throws -> AutomationLyricsComparisonResult {
+        let track = try await track(call)
+        guard let values = try call.parameters.object("candidate") else { throw AutomationParameterError.missing("candidate") }
+        let (candidate, mode) = try Self.candidate(values)
+        let current = AutomationLibraryQueries.quality(track.lyrics), offered = Self.quality(mode)
+        return AutomationLyricsComparisonResult(
+            trackID: AutomationLibraryQueries.uuid(track.id), currentStatus: AutomationLibraryQueries.status(track.lyrics), currentQuality: current, candidate: candidate,
+            candidateQuality: offered, shouldReplace: offered > current,
+            message: offered > current ? "The candidate is a higher synchronization quality than the current lyrics."
+                : "The current lyrics are equal or higher quality; no replacement is recommended.")
+    }
+
+    // MARK: Writing
+
+    private func apply(_ call: AutomationCall) async throws -> AutomationLyricsApplyResult {
+        let parameters = call.parameters, track = try await track(call), id = AutomationLibraryQueries.uuid(track.id)
+        let values = try parameters.object("candidate"), text = try parameters.string("ttmlText")?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (values != nil) != (text?.isEmpty == false) else { throw AutomationParameterError.invalidValue("candidate/ttmlText") }
+        let force = try parameters.boolean("force", default: false), dryRun = try call.dryRun(), cleans = try parameters.boolean("cleanMetadata", default: true)
+        let translation = try parameters.boolean("translation", default: true), expected = try parameters.string("expectedRevision")
+        let chosen = try values.map(Self.candidate)
+        func cleaned(_ ttml: String) async throws -> String {
+            guard cleans else { return ttml }
+            return try await offMain { LyricsFormatSupport.sanitizeTTML(ttml, trackTitle: track.title, artist: track.artist).sanitized }
+        }
+        var ttml: String?
+        if chosen == nil, let text {
+            // What the lyrics view can show is what may be stored.
+            guard let valid = try await offMain({ LyricsFormatSupport.validateTTML(text).isValid ? LyricsFormatSupport.normalizedTTMLText(text) : nil }) else {
+                throw AutomationParameterError.invalidValue("ttmlText")
             }
+            ttml = try await cleaned(valid)
         }
-        return AutomationLyricsCandidate(
-            source: source,
-            songID: songID,
-            score: score,
-            normalizedScore: normalizedScore,
-            title: title,
-            artist: optionalJSONString(values["artist"]),
-            album: optionalJSONString(values["album"]),
-            durationMs: durationMs,
-            mode: mode,
-            extra: extra
-        )
-    }
-
-    private func makeLDDCCandidate(
-        from candidate: AutomationLyricsCandidate
-    ) throws -> LDDCCandidate {
-        guard LDDCSource(rawValue: candidate.source) != nil else {
-            throw AutomationParameterError.invalidValue("candidate.source")
+        try call.expect(expected, is: AutomationRevision.token(track.revision), message: "Track metadata changed after the lyrics query.")
+        func result(_ outcome: LibraryAutomationLyricsApplyOutcome) -> AutomationLyricsApplyResult {
+            AutomationLyricsApplyResult(
+                trackID: id, applied: outcome.applied, dryRun: dryRun, force: force, input: chosen == nil ? "ttmlText" : "candidate", candidate: chosen?.wire,
+                ttmlByteCount: chosen == nil ? ttml?.utf8.count : nil, currentQuality: outcome.currentQuality, candidateQuality: outcome.candidateQuality,
+                message: outcome.message)
         }
-        return LDDCCandidate(
-            source: candidate.source,
-            songId: candidate.songID,
-            score: candidate.score,
-            title: candidate.title,
-            artist: candidate.artist,
-            album: candidate.album,
-            durationMs: candidate.durationMs,
-            extra: candidate.extra
-        )
-    }
-
-    private func lddcMode(
-        for candidate: AutomationLyricsCandidate
-    ) throws -> LDDCMode {
-        guard let mode = LDDCMode(rawValue: candidate.mode) else {
-            throw AutomationParameterError.invalidValue("candidate.mode")
+        if dryRun {
+            let quality = chosen.map { Self.quality($0.mode) } ?? ttml.map(StoreLibrarySession.lyricsQuality) ?? 0
+            let message = if chosen == nil { "Preview only. The supplied TTML text will replace the current lyrics directly." } else if force {
+                "Preview only. The selected candidate will replace the current lyrics."
+            } else {
+                "Preview only. The candidate will replace the current lyrics only when its fetched quality is higher."
+            }
+            return result(.init(applied: false, conflicted: false, currentQuality: AutomationLibraryQueries.quality(track.lyrics), candidateQuality: quality, message: message))
         }
-        return mode
-    }
-
-    private func lyricsQuality(for candidate: AutomationLyricsCandidate) -> Int {
-        candidate.mode == LDDCMode.verbatim.rawValue ? 2 : 1
-    }
-
-    private func trimLyricsCandidateCacheIfNeeded() {
-        guard lyricsCandidateCache.count > lyricsCandidateCacheLimit else { return }
-        let removeCount = lyricsCandidateCache.count - lyricsCandidateCacheLimit
-        for trackID in lyricsCandidateCache.keys.prefix(removeCount) {
-            lyricsCandidateCache.removeValue(forKey: trackID)
+        if let chosen {
+            guard LDDCSource(rawValue: chosen.wire.source) != nil else { throw AutomationParameterError.invalidValue("candidate.source") }
+            let wire = chosen.wire
+            let candidate = LDDCCandidate(source: wire.source, songId: wire.songID, score: wire.score, title: wire.title, artist: wire.artist, album: wire.album,
+                                          durationMs: wire.durationMs, extra: wire.extra)
+            guard let found = await LyricsSearchHelper.fetchTTMLForAutomation(candidate: candidate, mode: chosen.mode, translation: translation,
+                                                                             amllDBService: try call.playback.cacheServices.amllDBService) else {
+                throw AutomationFailure(.internalError, "The selected lyrics candidate could not be fetched or converted.", retryable: true,
+                                        details: .object(["trackID": .string(id.uuidString), "candidateID": .string(wire.id)]))
+            }
+            ttml = try await cleaned(found)
         }
-    }
-
-    private func optionalJSONString(_ value: AutomationJSONValue?) -> String? {
-        guard case .string(let string) = value else { return nil }
-        return string
-    }
-
-    private func jsonDouble(
-        _ value: AutomationJSONValue?,
-        key: String,
-        default defaultValue: Double
-    ) throws -> Double {
-        guard let value else { return defaultValue }
-        guard case .number(let number) = value, number.isFinite else {
-            throw AutomationParameterError.invalidType(key, expected: "number")
+        // Lyrics the client wrote itself always win; a provider's must be better.
+        let outcome = await call.session.applyLyrics(ttml ?? "", to: id, force: force || chosen == nil, expectedRevision: expected)
+        if outcome.conflicted {
+            let now = try await call.record(id)
+            throw AutomationFailure.conflict(expected: expected ?? AutomationRevision.token(track.revision), actual: AutomationRevision.token(now.revision), message: outcome.message)
         }
-        return number
+        return result(outcome)
     }
 
-    private func jsonInt(
-        _ value: AutomationJSONValue?,
-        key: String
-    ) throws -> Int? {
-        guard let value else { return nil }
-        guard case .number(let number) = value,
-              number.isFinite,
-              number.rounded() == number,
-              number >= Double(Int.min),
-              number <= Double(Int.max) else {
-            throw AutomationParameterError.invalidType(key, expected: "integer")
+    private func clean(_ call: AutomationCall) async throws -> AutomationLyricsCleanResult {
+        let track = try await track(call), id = AutomationLibraryQueries.uuid(track.id), dryRun = try call.dryRun()
+        let stored = try await call.session.read { try $0.lyrics(track.id) }
+        let cleaned = try await offMain { () -> (sanitized: String, removedCount: Int)? in
+            let text = stored.first { $0.format == .ttml }?.text ?? stored.lazy.compactMap { LyricsFormatSupport.normalizedTTMLText($0.text) }.first
+            guard let text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return LyricsFormatSupport.sanitizeTTML(text, trackTitle: track.title, artist: track.artist)
         }
-        return Int(number)
+        guard let (sanitized, count) = cleaned else {
+            throw AutomationFailure(.invalidRequest, "Track does not have TTML lyrics to clean.", details: .object(["trackID": .string(id.uuidString)]))
+        }
+        func result(_ isCleaned: Bool, _ message: String, preview: String? = nil) -> AutomationLyricsCleanResult {
+            AutomationLyricsCleanResult(trackID: id, cleaned: isCleaned, dryRun: dryRun, removedLines: count, message: message, preview: preview)
+        }
+        guard count > 0 else { return result(false, "Lyrics are already clean. No metadata noise lines found.") }
+        guard !dryRun else { return result(true, "Preview only. \(count) preamble/trailing metadata line(s) will be stripped.", preview: sanitized) }
+        let outcome = await call.session.applyLyrics(sanitized, to: id, force: true, expectedRevision: AutomationRevision.token(track.revision))
+        return result(outcome.applied, outcome.applied ? "Successfully stripped \(count) metadata line(s) and synchronized lyrics start." : outcome.message)
+    }
+
+    private func refresh(_ call: AutomationCall) async throws -> AutomationLyricsRefreshResult {
+        let ids = try call.parameters.uuidArray("trackIDs", required: true), force = try call.parameters.boolean("force", default: false)
+        _ = try await call.records(ids)
+        guard try !call.dryRun() else {
+            return AutomationLyricsRefreshResult(applied: false, dryRun: true, selectedTrackIDs: ids,
+                                                 message: "Preview only. The selected Tracks will be processed by the existing provider pipeline.")
+        }
+        guard let job = call.session.startLyricsRefreshJob(ids, force: force) else { throw AutomationFailure.jobNotAccepted }
+        return AutomationLyricsRefreshResult(applied: true, dryRun: false, selectedTrackIDs: ids, job: AutomationJobProjection.makeJobSummary(job),
+                                             message: "Lyrics refresh Job accepted; query jobs.get for progress and failures.")
     }
 }

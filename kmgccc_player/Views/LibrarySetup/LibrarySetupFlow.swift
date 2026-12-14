@@ -1,10 +1,10 @@
 import AppKit
+import MuciLibraryStore
 import PopupKit
 import SwiftUI
 
 struct LibrarySetupFlow: View {
     @Bindable var flow: LibrarySetupViewModel
-    let registry: MusicLibraryRegistry
     let onChange: @MainActor () async -> Void
     /// Called after the user explicitly dismisses the flow (取消/关闭) so a
     /// hosting window can close deterministically instead of relying on view
@@ -24,19 +24,12 @@ struct LibrarySetupFlow: View {
             case let .reconnectRequired(libraryID, mode):
                 LibraryReconnectView(
                     flow: flow,
-                    target: .libraryRoot(libraryID: libraryID, mode: mode),
+                    libraryID: libraryID,
+                    mode: mode,
                     onChange: onChange,
                     onRequestClose: onRequestClose
                 )
                 .id("library-\(libraryID.uuidString)")
-            case let .sourceReconnect(libraryID, sourceIDs):
-                LibraryReconnectView(
-                    flow: flow,
-                    target: .sources(libraryID: libraryID, sourceIDs: sourceIDs),
-                    onChange: onChange,
-                    onRequestClose: onRequestClose
-                )
-                .id("sources-\(libraryID.uuidString)-\(sourceIDs.map(\.uuidString).joined())")
             case .none:
                 EmptyView()
             default:
@@ -110,9 +103,7 @@ struct LibrarySetupFlow: View {
 
     private var title: String {
         switch flow.presentation {
-        case .chooser: return "选择资料库"
         case .reconnectRequired: return "找不到资料库"
-        case .sourceReconnect: return "重新连接来源"
         default:
             switch flow.step {
             case .storage: return "存储方式"
@@ -124,9 +115,7 @@ struct LibrarySetupFlow: View {
 
     private var subtitle: String {
         switch flow.presentation {
-        case .chooser: return "选择要打开的资料库"
         case .reconnectRequired: return "选择资料库的新位置"
-        case .sourceReconnect: return "选择外部音乐的新位置"
         default:
             switch flow.step {
             case .storage: return flow.mode == .managed ? "音乐会复制到资料库" : "音乐保留在原位置"
@@ -139,8 +128,6 @@ struct LibrarySetupFlow: View {
     private var icon: String {
         switch flow.presentation {
         case .reconnectRequired: return "externaldrive.badge.exclamationmark"
-        case .sourceReconnect: return "folder.badge.questionmark"
-        case .chooser: return "music.note.list"
         default: return "externaldrive.fill.badge.plus"
         }
     }
@@ -148,15 +135,8 @@ struct LibrarySetupFlow: View {
     @ViewBuilder
     private var content: some View {
         switch flow.presentation {
-        case .chooser(let mode):
-            LibraryChooserView(
-                libraries: registry.libraries.filter { $0.modeProjection == mode },
-                onOpen: open
-            )
         case .reconnectRequired:
             ContentUnavailableView("找不到资料库", systemImage: "externaldrive.badge.exclamationmark", description: Text("请使用“打开资料库”选择当前位置。"))
-        case .sourceReconnect:
-            EmptyView()
         case .setup:
             setupContent
         case .none:
@@ -178,12 +158,12 @@ struct LibrarySetupFlow: View {
             musicStepContent
         case .location:
             VStack(alignment: .leading, spacing: 12) {
-                if let existing = flow.existingLibraryContext {
+                if let existing = flow.existingLibrary {
                     Label(
                         "所选位置已有\(existing.mode == .managed ? "复制到资料库" : "保留原位置")资料库",
                         systemImage: "externaldrive.fill"
                     )
-                    Text(existing.rootURL.path)
+                    Text(existing.root.path)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .textSelection(.enabled)
@@ -316,10 +296,6 @@ struct LibrarySetupFlow: View {
         switch flow.presentation {
         case .reconnectRequired:
             SettingsTaskDialogButton("关闭", kind: .secondary) { dismissFlow() }
-        case .sourceReconnect:
-            EmptyView()
-        case .chooser:
-            SettingsTaskDialogButton("取消", kind: .secondary) { dismissFlow() }
         case .setup:
             switch flow.step {
             case .storage:
@@ -336,7 +312,7 @@ struct LibrarySetupFlow: View {
                 }
                 SettingsTaskDialogButton("下一步", kind: .primary) { presentPlaylistSourceSelectionIfNeeded() }
             case .location:
-                if let existing = flow.existingLibraryContext {
+                if let existing = flow.existingLibrary {
                     SettingsTaskDialogButton("重新选择位置", kind: .secondary) {
                         flow.returnFromExistingLibrary()
                     }
@@ -382,7 +358,7 @@ struct LibrarySetupFlow: View {
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        panel.allowedContentTypes = FileImportService.importSelectionContentTypes
+        panel.allowedContentTypes = LibraryInitialImportSelection.contentTypes
         panel.resolvesAliases = true
         panel.treatsFilePackagesAsDirectories = false
         panel.prompt = "添加"
@@ -432,108 +408,39 @@ struct LibrarySetupFlow: View {
         let mode = flow.mode
         let displayName = flow.displayName
         let initialImportSelection = flow.initialImportSelection
-        let isFirstLibrary = appSession.isAwaitingFirstRunLibrarySetup
-        let task = Task { @MainActor in
+        Task {
             defer { parentAccess.release() }
             do {
-                let result = try await appSession.createMusicLibrary(
-                    mode: mode,
-                    parentURL: parent,
-                    displayName: displayName,
-                    initialImportSelection: initialImportSelection,
-                    initialImportPolicy: .background,
-                    allowAlternateDestinationWhenOccupied: true
+                let result = try await appSession.createLibrary(
+                    mode: mode, in: parent, name: displayName, importing: initialImportSelection
                 )
                 guard flow.isCurrentOperation(operation) else { return }
                 switch result {
-                case .created(_, _):
+                case .created:
                     flow.completeAndDismiss()
                     await onChange()
-                case .existingLibrary(let context):
-                    flow.showExistingLibrary(context, requestedMode: flow.mode)
-                case .existingLibraryModeMismatch(let context, let requestedMode):
-                    flow.showExistingLibrary(context, requestedMode: requestedMode)
+                case .existing(let info, let root):
+                    flow.showExistingLibrary(.init(root: root, mode: MusicLibraryMode(rawValue: info.mode)))
                 }
             } catch {
                 guard flow.isCurrentOperation(operation) else { return }
-                flow.fail(creationFailureMessage(error, parent: parent, displayName: displayName))
+                flow.fail(LibraryManagerError.message(for: error))
             }
         }
-        // Closing the wizard lets the first library finish: cancelling it late
-        // could leave its folder next to the default library created instead.
-        if !isFirstLibrary { flow.setOperationCancellation { task.cancel() } }
     }
 
-    private func creationFailureMessage(_ error: Error, parent: URL, displayName: String) -> String {
-        let destination = parent
-            .appendingPathComponent(LibraryPaths.newLibraryDirectoryName(for: displayName), isDirectory: true)
-            .standardizedFileURL
-            .path
-        if let creationError = error as? LibraryCreationError {
-            switch creationError {
-            case .destinationContainsUnknownItems:
-                return "该位置已有其他内容：\(destination)。请选择另一个存储目录，或清理后重试。"
-            case .invalidDisplayName:
-                return "资料库名称不能为空。"
-            default:
-                break
-            }
-        }
-        return "创建资料库失败，请检查存储目录权限后重试。"
-    }
-
-    private func openExisting(_ context: LibraryContext) {
-        // The library is already open — treat "打开" as success instead of
-        // re-running the whole open transaction against the active session.
-        if let active = appSession.activeLibraryBinding.context,
-           active.id == context.id,
-           active.mode == context.mode,
-           active.rootURL == context.rootURL {
-            flow.completeAndDismiss()
-            return
-        }
+    private func openExisting(_ library: LibrarySetupViewModel.ExistingLibrary) {
         let operation = flow.beginOperation()
         Task {
             do {
-                let sourceIDs = try await appSession.openInspectedMusicLibrary(context)
+                let opened = try await appSession.libraries.openChosen(at: library.root)
                 guard flow.isCurrentOperation(operation) else { return }
-                if sourceIDs.isEmpty {
-                    flow.completeAndDismiss()
-                } else {
-                    flow.present(.sourceReconnect(libraryID: context.id, sourceIDs: sourceIDs))
-                }
+                guard opened else { return flow.finishOperation() }
+                flow.completeAndDismiss()
                 await onChange()
-            } catch is CancellationError {
-                guard flow.isCurrentOperation(operation) else { return }
-                flow.finishOperation()
             } catch {
                 guard flow.isCurrentOperation(operation) else { return }
-                flow.fail(LibraryOpenFailure.message(for: error))
-            }
-        }
-    }
-
-    private func open(_ library: MusicLibraryBookmark) {
-        let operation = flow.beginOperation()
-        Task {
-            do {
-                let sourceIDs = try await appSession.activateRegisteredLibrary(id: library.id)
-                guard flow.isCurrentOperation(operation) else { return }
-                if sourceIDs.isEmpty {
-                    flow.completeAndDismiss()
-                } else {
-                    flow.present(.sourceReconnect(libraryID: library.id, sourceIDs: sourceIDs))
-                }
-                await onChange()
-            } catch RegisteredLibraryActivationError.reconnectRequired {
-                guard flow.isCurrentOperation(operation) else { return }
-                flow.present(.reconnectRequired(libraryID: library.id, mode: library.modeProjection))
-            } catch is CancellationError {
-                guard flow.isCurrentOperation(operation) else { return }
-                flow.finishOperation()
-            } catch {
-                guard flow.isCurrentOperation(operation) else { return }
-                flow.fail(LibraryOpenFailure.message(for: error))
+                flow.fail(LibraryManagerError.message(for: error))
             }
         }
     }

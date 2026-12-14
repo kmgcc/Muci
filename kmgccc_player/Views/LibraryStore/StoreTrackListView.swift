@@ -216,7 +216,7 @@ struct StoreTrackListView: View {
         .id(PageKey(generation: session.generation, selection: selection))
     }
 
-    private static let contentSpace = "StoreTrackListContent"
+    private nonisolated static let contentSpace = "StoreTrackListContent"
 
     /// Centres the requested song in the viewport.
     private func reveal(_ request: LibraryBrowseModel.RevealRequest?, ids: [String], viewport: CGFloat) {

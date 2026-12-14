@@ -141,17 +141,13 @@ private struct LibraryTrackDragModifier: ViewModifier {
 extension TrackRowModel {
     /// A drag card for a track the caller holds.
     init(dragCard track: Track) {
-        let artworkURL = track.existingArtworkURL()
-        let artworkData = artworkURL == nil ? track.artworkData : nil
         let seconds = track.duration.isFinite ? Int(max(0, track.duration)) : 0
         self.init(
             id: track.id, title: track.title, artist: track.artist,
             lyricSnippetLine: nil, lyricSnippetStartTime: nil, lyricHighlightRanges: [],
             durationText: String(format: "%d:%02d", seconds / 60, seconds % 60),
-            artworkData: artworkData, artworkFileURL: artworkURL,
-            artworkIdentity: PlaylistArtworkPipeline.rowSourceIdentity(
-                trackID: track.id, artworkData: artworkData, artworkFileURL: artworkURL
-            ), isMissing: track.availability == .missing
+            artworkData: nil, artworkFileURL: nil,
+            artworkIdentity: track.artworkHash ?? "none:\(track.id.uuidString)", artworkHash: track.artworkHash, isMissing: track.availability == .missing
         )
     }
 

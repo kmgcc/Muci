@@ -601,23 +601,4 @@ final class OnboardingTests: XCTestCase {
         XCTAssertEqual(settings([.local, .appleMusic]), [true, false])
         XCTAssertEqual(settings([.local, .appleMusic, .otherPlayers]), [true, true])
     }
-
-    func testTracksWithLyricsComeFirst() {
-        let older = Date(timeIntervalSince1970: 1)
-        let newer = Date(timeIntervalSince1970: 2)
-        let plain = Track(title: "plain", addedAt: newer)
-        let oldLyrics = Track(title: "old", addedAt: older, lyricsText: "a")
-        let newLyrics = Track(title: "new", addedAt: newer, ttmlLyricText: "a")
-        let missing = Track(title: "missing", addedAt: newer, availability: .missing, lyricsText: "a")
-        let tracks = [plain, oldLyrics, newLyrics, missing]
-
-        XCTAssertEqual(
-            OnboardingModel.readyTracks(in: tracks, includesTracksWithoutLyrics: false).map(\.title),
-            ["new", "old"]
-        )
-        XCTAssertEqual(
-            OnboardingModel.readyTracks(in: tracks, includesTracksWithoutLyrics: true).map(\.title),
-            ["new", "old", "plain"]
-        )
-    }
 }

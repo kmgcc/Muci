@@ -8,7 +8,7 @@ struct ImportCommitItem: Sendable {
     var result: PreparedImport
 
     /// What the job's item row names.
-    var input: String { file.relativePath.isEmpty || file.sourceID == nil ? file.url.path : file.relativePath }
+    var input: String { file.url.path }
 }
 
 /// What one commit did.

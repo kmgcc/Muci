@@ -61,7 +61,7 @@ private struct AlbumOrderingFailureDialogView: View {
     let onClose: () -> Void
 
     @EnvironmentObject private var themeStore: ThemeStore
-    @State private var retryingAlbumKeys: Set<String> = []
+    @State private var retryingAlbumIDs: Set<String> = []
 
     var body: some View {
         SettingsTaskDialog(
@@ -95,7 +95,7 @@ private struct AlbumOrderingFailureDialogView: View {
             SettingsTaskDialogButton(
                 "全部重试",
                 kind: .secondary,
-                disabled: uiState.albumOrderingFailures.isEmpty || !retryingAlbumKeys.isEmpty
+                disabled: uiState.albumOrderingFailures.isEmpty || !retryingAlbumIDs.isEmpty
             ) {
                 retryAll()
             }
@@ -136,15 +136,15 @@ private struct AlbumOrderingFailureDialogView: View {
 
             HStack(spacing: 6) {
                 Button("打开") {
-                    openAlbum(failure.albumKey)
+                    openAlbum(failure.albumID)
                 }
                 .buttonStyle(AppDialogGlassButtonStyle())
 
-                Button(retryingAlbumKeys.contains(failure.albumKey) ? "重试中" : "重试") {
-                    Task { await retry(failure.albumKey) }
+                Button(retryingAlbumIDs.contains(failure.albumID) ? "重试中" : "重试") {
+                    Task { await retry(failure.albumID) }
                 }
                 .buttonStyle(AppDialogGlassButtonStyle(kind: .secondary))
-                .disabled(retryingAlbumKeys.contains(failure.albumKey))
+                .disabled(retryingAlbumIDs.contains(failure.albumID))
             }
         }
         .padding(.horizontal, 12)
@@ -158,19 +158,19 @@ private struct AlbumOrderingFailureDialogView: View {
     }
 
     private func retryAll() {
-        let keys = uiState.albumOrderingFailures.map(\.albumKey)
+        let ids = uiState.albumOrderingFailures.map(\.albumID)
         Task {
-            for key in keys where !retryingAlbumKeys.contains(key) {
-                await retry(key)
+            for id in ids where !retryingAlbumIDs.contains(id) {
+                await retry(id)
             }
         }
     }
 
-    private func retry(_ albumKey: String) async {
-        guard !retryingAlbumKeys.contains(albumKey) else { return }
-        retryingAlbumKeys.insert(albumKey)
-        defer { retryingAlbumKeys.remove(albumKey) }
+    private func retry(_ albumID: String) async {
+        guard !retryingAlbumIDs.contains(albumID) else { return }
+        retryingAlbumIDs.insert(albumID)
+        defer { retryingAlbumIDs.remove(albumID) }
         guard let session = appSession.storeSession else { return }
-        uiState.applyAlbumOrderingOutcome(await StoreAlbumOrdering(session: session).organize(albumKey))
+        uiState.applyAlbumOrderingOutcome(await StoreAlbumOrdering(session: session).organize(albumID))
     }
 }

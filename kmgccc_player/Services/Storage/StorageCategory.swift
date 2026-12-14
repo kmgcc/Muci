@@ -27,12 +27,12 @@ nonisolated enum StorageCategory: String, CaseIterable, Sendable, Identifiable {
     case externalMusic
     /// Song, playlist, artist and album records, covers, lyrics and history.
     case libraryContent
-    /// Track and search indexes, scan records and loudness measurements.
+    /// The search index and what else is made from the library.
     case indexes
     case artworkCache
     /// Online candidates, external playback results and the lyrics database.
     case onlineCache
-    /// Colours, the Home snapshot, import staging and retired files.
+    /// Colours, and folders an earlier version made.
     case otherCache
     /// Settings, presets, skins and reports kept outside any library.
     case appData
@@ -65,7 +65,7 @@ nonisolated struct DiskCacheTrimRule: Sendable {
     }
 }
 
-/// Every directory under a library's `Cache/`. Areas never overlap, so
+/// Every directory under a library's caches. Areas never overlap, so
 /// summing them never counts a file twice.
 nonisolated enum LibraryCacheArea: String, CaseIterable, Sendable {
     case trackArtworkOriginals
@@ -75,11 +75,6 @@ nonisolated enum LibraryCacheArea: String, CaseIterable, Sendable {
     case externalPlayback
     case lyricsDatabase
     case colors
-    case home
-    case importStaging
-    case libraryScan
-    case sourceScan
-    case loudness
 
     var category: StorageCategory {
         switch self {
@@ -87,10 +82,8 @@ nonisolated enum LibraryCacheArea: String, CaseIterable, Sendable {
             .artworkCache
         case .onlineArtwork, .externalPlayback, .lyricsDatabase:
             .onlineCache
-        case .colors, .home, .importStaging:
+        case .colors:
             .otherCache
-        case .libraryScan, .sourceScan, .loudness:
-            .indexes
         }
     }
 
@@ -100,14 +93,9 @@ nonisolated enum LibraryCacheArea: String, CaseIterable, Sendable {
         case .trackArtworkDerivatives: storage.trackArtworkDerivativesURL
         case .playlistArtworkDerivatives: storage.playlistArtworkDerivativesURL
         case .onlineArtwork: storage.qqMusicCoverCacheURL
-        case .externalPlayback: storage.externalPlaybackCacheRootURL
+        case .externalPlayback: storage.externalPlaybackMetadataURL
         case .lyricsDatabase: storage.lyricsCacheRootURL
         case .colors: storage.colorsCacheURL
-        case .home: storage.homeCacheURL
-        case .importStaging: storage.importStagingRootURL
-        case .libraryScan: storage.libraryScanCacheRootURL
-        case .sourceScan: storage.sourceScanCacheRootURL
-        case .loudness: storage.paths.loudnessCacheRootURL
         }
     }
 
@@ -125,19 +113,13 @@ nonisolated enum LibraryCacheArea: String, CaseIterable, Sendable {
             ]
         case .externalPlayback: [DiskCacheTrimRule("Artwork", budget: .externalPlaybackArtwork)]
         case .colors: [DiskCacheTrimRule("Header", budget: .headerColors)]
-        case .lyricsDatabase, .home, .importStaging, .libraryScan, .sourceScan, .loudness: []
+        case .lyricsDatabase: []
         }
     }
 
     /// Whether cleaning removes the whole directory. External playback keeps
-    /// the listener's manual artwork and is cleaned by its store; staging
-    /// only loses sessions that are no longer written.
-    var isRemovedWhole: Bool {
-        switch self {
-        case .externalPlayback, .importStaging: false
-        default: category.clearance == .cache
-        }
-    }
+    /// the listener's manual artwork and is cleaned by its store.
+    var isRemovedWhole: Bool { self != .externalPlayback }
 
     static func areas(in category: StorageCategory) -> [LibraryCacheArea] {
         allCases.filter { $0.category == category }
@@ -146,6 +128,9 @@ nonisolated enum LibraryCacheArea: String, CaseIterable, Sendable {
 
 /// App-level storage outside every library.
 nonisolated enum AppStorageLocations {
+    /// Caches and derived data of every library; counted with the library.
+    static let librariesDirectoryName = "Libraries"
+
     /// URLSession's response cache, emptied through `URLCache`.
     static var networkCacheURL: URL { StorageLocations.bundleCachesURL }
 

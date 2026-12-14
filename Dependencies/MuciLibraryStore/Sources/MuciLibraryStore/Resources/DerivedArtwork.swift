@@ -38,6 +38,10 @@ extension LibraryStore {
             """, argument: version)
     }
 
+    /// Every list thumbnail; each is made again when it is next shown, or
+    /// when nothing else is going on.
+    public func clearThumbnails() throws { try pool.write { db in try db.execute(sql: "DELETE FROM resource_variant") } }
+
     /// Images whose list thumbnail is not stored yet.
     public func thumbnailBacklog(variant: String, limit: Int) throws -> Backlog<String> {
         try imageBacklog(limit: limit, missing: "NOT EXISTS (SELECT 1 FROM resource_variant v WHERE v.hash = r.hash AND v.variant = ?)", argument: variant)

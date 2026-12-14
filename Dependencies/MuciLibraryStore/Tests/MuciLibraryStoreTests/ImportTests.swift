@@ -179,7 +179,7 @@ import Testing
         let summary = try await lib.scan(source, preparer: TestPreparer(fails: { $0.lastPathComponent == "bad.flac" }))
         #expect(summary.imported == 2 && summary.failed == 1)
         #expect(summary.failures.map(\.url.lastPathComponent) == ["bad.flac"])
-        #expect(try lib.strings("SELECT input FROM background_job_item WHERE state = 'failed'") == ["bad.flac"])
+        #expect(try lib.strings("SELECT input FROM background_job_item WHERE state = 'failed'").map { ($0 as NSString).lastPathComponent } == ["bad.flac"])
     }
 
     @Test func refusedRowUndoesItsManagedCopy() async throws {

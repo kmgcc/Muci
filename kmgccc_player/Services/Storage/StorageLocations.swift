@@ -7,46 +7,29 @@
 
 import Foundation
 
+/// The caches of one library, in its own folder outside the library.
 nonisolated struct LibraryStorageLocations: Sendable, Equatable {
     let paths: LibraryPaths
 
-    var libraryRootURL: URL { paths.rootURL }
-    var libraryCacheRootURL: URL { paths.cacheRootURL }
-    var artworkCacheRootURL: URL { paths.artworkCacheRootURL }
-    var playlistArtworkDerivativesURL: URL {
-        artworkCacheRootURL.appendingPathComponent("PlaylistDerivatives", isDirectory: true)
+    var rootURL: URL { paths.rootURL }
+    var cacheRootURL: URL { paths.cacheRootURL }
+
+    private func cache(_ area: String, _ name: String? = nil) -> URL {
+        let url = cacheRootURL.appendingPathComponent(area, isDirectory: true)
+        return name.map { url.appendingPathComponent($0, isDirectory: true) } ?? url
     }
-    var trackArtworkOriginalsURL: URL {
-        artworkCacheRootURL.appendingPathComponent("Tracks", isDirectory: true)
-    }
-    var trackArtworkDerivativesURL: URL {
-        artworkCacheRootURL.appendingPathComponent("Derivatives", isDirectory: true)
-    }
-    var qqMusicCoverCacheURL: URL {
-        artworkCacheRootURL.appendingPathComponent("QQMusic", isDirectory: true)
-    }
-    var externalPlaybackArtworkURL: URL {
-        externalPlaybackCacheRootURL.appendingPathComponent("Artwork", isDirectory: true)
-    }
-    var externalPlaybackMetadataURL: URL {
-        externalPlaybackCacheRootURL
-    }
-    var lyricsCacheRootURL: URL { paths.lyricsCacheRootURL }
-    var amllDBCacheURL: URL {
-        lyricsCacheRootURL.appendingPathComponent("AMLLDB", isDirectory: true)
-    }
-    var externalPlaybackLyricsURL: URL {
-        externalPlaybackCacheRootURL.appendingPathComponent("Lyrics", isDirectory: true)
-    }
-    var colorsCacheURL: URL { paths.colorsCacheRootURL }
-    var headerColorCacheURL: URL {
-        colorsCacheURL.appendingPathComponent("Header", isDirectory: true)
-    }
-    var homeCacheURL: URL { paths.homeCacheRootURL }
-    var externalPlaybackCacheRootURL: URL { paths.externalPlaybackCacheRootURL }
-    var importStagingRootURL: URL { paths.importStagingRootURL }
-    var libraryScanCacheRootURL: URL { paths.libraryScanCacheRootURL }
-    var sourceScanCacheRootURL: URL { paths.sourceScanCacheRootURL }
+
+    var playlistArtworkDerivativesURL: URL { cache("Artwork", "PlaylistDerivatives") }
+    var trackArtworkOriginalsURL: URL { cache("Artwork", "Tracks") }
+    var trackArtworkDerivativesURL: URL { cache("Artwork", "Derivatives") }
+    var qqMusicCoverCacheURL: URL { cache("Artwork", "QQMusic") }
+    var externalPlaybackMetadataURL: URL { cache("ExternalPlayback") }
+    var externalPlaybackArtworkURL: URL { cache("ExternalPlayback", "Artwork") }
+    var externalPlaybackLyricsURL: URL { cache("ExternalPlayback", "Lyrics") }
+    var lyricsCacheRootURL: URL { cache("Lyrics") }
+    var amllDBCacheURL: URL { cache("Lyrics", "AMLLDB") }
+    var colorsCacheURL: URL { cache("Colors") }
+    var headerColorCacheURL: URL { cache("Colors", "Header") }
 }
 
 nonisolated enum StorageLocations {

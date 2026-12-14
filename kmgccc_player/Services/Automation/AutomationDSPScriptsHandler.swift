@@ -183,7 +183,7 @@ struct AutomationDSPScriptsHandler {
     }
 
     func retryTestJob(_ descriptor: LibraryOperationTaskDescriptor,
-                      session: LibrarySession) async throws -> LibraryOperationTaskDescriptor? {
+                      session: StoreLibrarySession) async throws -> LibraryOperationTaskDescriptor? {
         guard let app = appSession, let spec = descriptor.retrySpec,
               spec.kind == .dspScriptTest, let id = spec.scriptNodeID,
               let revision = spec.scriptRevision, let rate = spec.scriptSampleRate,
@@ -205,14 +205,14 @@ struct AutomationDSPScriptsHandler {
             rawLayoutData: nil, channelLabels: nil, layoutIsKnown: false)
         let program = try await app.audioDSPScriptController.compile(source: code.source,
             languageVersion: code.languageVersion, parameterValues: code.values, format: format)
-        guard app.activeLibraryBinding.activeSession === session else { return nil }
+        guard app.storeSession === session, session.isOpen else { return nil }
         let savedFixtures = spec.scriptFixtures == .array([]) ? nil : spec.scriptFixtures
         let fixtures = try AutomationDSPScriptFixtures.parse(savedFixtures, format: format)
         return startTestJob(session: session, nodeID: id, program: program, revision: revision,
                             usesDraft: spec.scriptUsesDraft == true, fixtures: fixtures)
     }
 
-    private func startTestJob(session: LibrarySession, nodeID: UUID, program: DSPScriptProgram,
+    private func startTestJob(session: StoreLibrarySession, nodeID: UUID, program: DSPScriptProgram,
                               revision: String, usesDraft: Bool,
                               fixtures: AutomationDSPScriptFixtures) -> LibraryOperationTaskDescriptor? {
         let retry = fixtures.retryConfiguration.map { specification in
@@ -220,7 +220,7 @@ struct AutomationDSPScriptsHandler {
                 sampleRate: program.format.sampleRate, channelCount: program.format.channelCount,
                 usesDraft: usesDraft, fixtures: specification)
         }
-        return session.startAutomationJob(totalCount: fixtures.fixtures.count, retrySpec: retry) { reporter in
+        return session.startJob(.automation, totalCount: fixtures.fixtures.count, retrySpec: retry) { reporter in
             let task = Task.detached(priority: .utility) {
                 try await DSPScriptFixtureRunner.run(program: program,
                     channelMask: Array(repeating: true, count: program.format.channelCount),

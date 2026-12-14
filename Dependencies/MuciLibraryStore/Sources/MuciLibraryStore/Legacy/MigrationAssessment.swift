@@ -184,16 +184,12 @@ public struct MigrationAssessment: Codable, Sendable, Equatable {
 
     /// §16.5: network volumes and synced folders cannot hold a library.
     static func locationBlockers(_ target: URL) -> [Issue] {
-        var issues: [Issue] = []
-        let path = (realpath(target.path, nil).map { defer { free($0) }; return String(cString: $0) }) ?? target.path
-        if let local = try? target.resourceValues(forKeys: [.volumeIsLocalKey]).volumeIsLocal, !local {
-            issues.append(Issue("target.network", path))
+        LibraryLocation.problems(at: target).map { problem in
+            switch problem {
+            case .network(let path): Issue("target.network", path)
+            case .cloudSync(let path): Issue("target.cloudSync", path)
+            }
         }
-        let home = (realpath(NSHomeDirectory(), nil).map { defer { free($0) }; return String(cString: $0) }) ?? NSHomeDirectory()
-        for synced in ["Library/Mobile Documents", "Library/CloudStorage"] where path.hasPrefix("\(home)/\(synced)") {
-            issues.append(Issue("target.cloudSync", path))
-        }
-        return issues
     }
 
     static let audioExtensions: Set<String> = ["mp3", "m4a", "aac", "alac", "flac", "wav", "aif", "aiff", "ape", "wv", "wvc", "ogg", "opus",

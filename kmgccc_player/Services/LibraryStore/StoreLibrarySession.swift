@@ -8,50 +8,26 @@
 import Foundation
 import MuciLibraryStore
 
-/// `LibraryRegistry-v2.json` next to the v1 registry (design §16.1). The v1
-/// registry stays read-only for v2 work so an older build still opens its
-/// libraries.
-nonisolated enum LibraryRegistryV2File {
-    static func defaultURL() -> URL {
-        MusicLibraryRegistryFile.defaultURL()
-            .deletingLastPathComponent()
-            .appendingPathComponent("LibraryRegistry-v2.json")
-    }
-
-    static func load() throws -> LibraryRegistryV2 {
-        try LibraryRegistryV2.load(defaultURL())
-    }
-
-    /// The active entry when it is a v2 library, as a session context.
-    static func activeContext(generation: UInt64 = 0) -> LibraryContext? {
-        guard let registry = try? load(), let id = registry.activeLibraryID,
-              let entry = registry.entries.first(where: { $0.id == id && $0.format == "v2" }) else { return nil }
-        return context(for: entry, generation: generation)
-    }
-
-    static func context(for entry: LibraryRegistryV2.Entry, generation: UInt64) -> LibraryContext? {
-        guard let id = UUID(uuidString: entry.id) else { return nil }
-        let root = URL(fileURLWithPath: entry.path, isDirectory: true)
-        // v2 entries carry the library's mode in the database, not the
-        // registry; the session reads it on open.
-        return LibraryContext(id: id, mode: .referenced, rootURL: root, rootBookmarkData: Data(),
-                              generation: generation, format: .v2)
-    }
-}
-
 nonisolated enum StoreLibrarySessionError: LocalizedError, Equatable {
     case identityMismatch
     /// A Finder copy of another registered library (design §16.3): the user
-    /// chooses "open as new" or "open the original" (phase 5 UI).
+    /// chooses "open as new" or "open the original".
     case copyNeedsDecision(original: String)
     case closed
 
     var errorDescription: String? {
         switch self {
-        case .identityMismatch: "资料库的标识与注册表不一致"
-        case .copyNeedsDecision(let original): "这是 \(original) 的副本，需要先决定作为新资料库打开还是打开原资料库"
-        case .closed: "资料库已关闭"
+        case .identityMismatch: "资料库的标识与资料库列表不一致。"
+        case .copyNeedsDecision(let original): "这是 \(original) 的副本。"
+        case .closed: "资料库已关闭。"
         }
+    }
+}
+
+/// Runs blocking work away from the main thread; the caller only suspends.
+nonisolated func offMain<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
+    try await withCheckedThrowingContinuation { continuation in
+        DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result { try body() }) }
     }
 }
 
@@ -59,7 +35,7 @@ nonisolated enum StoreLibrarySessionError: LocalizedError, Equatable {
 /// `read`, which runs off the main thread and drops results from an older
 /// generation (design §11.4).
 @MainActor
-final class StoreLibrarySession: LibrarySessionLifecycle {
+final class StoreLibrarySession {
     let context: LibraryContext
     private(set) var store: LibraryStore?
     private(set) var info: LibraryInfo?
@@ -124,6 +100,9 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
         track(Task { await work.start(loudnessEnabled: loudnessEnabled) })
     }
 
+    /// Slots of the app's scheduler for work done on this library's behalf.
+    var lender: BackgroundWorkLender? { backgroundOwner.flatMap { scheduler?.lender(owner: $0) } }
+
     var generation: UInt64 { context.generation }
     /// Names this session as the holder of the jobs it runs.
     let jobGeneration = UUID().uuidString
@@ -139,11 +118,14 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
         liveQueryStops[ObjectIdentifier(query)] = nil
     }
 
-    func load() async throws {
+    /// Opens the database and takes the writer lease. Nothing of the App is
+    /// touched yet, so a library that cannot be opened leaves the current
+    /// one as it is.
+    func open(registry: LibraryRegistryV2) async throws {
         guard store == nil else { return }
         let root = context.rootURL
-        let (opened, sourceAccess) = try await Self.offMain { () throws -> (OpenedLibrary, StoreSourceAccess) in
-            let opened = try LibraryStore.openSession(at: root, registry: (try? LibraryRegistryV2File.load()) ?? LibraryRegistryV2())
+        let (opened, sourceAccess) = try await offMain { () throws -> (OpenedLibrary, StoreSourceAccess) in
+            let opened = try LibraryStore.openSession(at: root, registry: registry)
             // Bookmarks of source roots may wait on a slow volume.
             return (opened, StoreSourceAccess.resolve((try? opened.store.syncSources()) ?? []))
         }
@@ -161,25 +143,37 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
         }
         store = opened.store
         info = opened.info
+        self.sourceAccess = sourceAccess
+        Log.info("[StoreSession] opened \(opened.info.displayName) (\(opened.info.mode)) identity=\(opened.identity) "
+                 + "compensated=\(opened.compensation.completed.count + opened.compensation.failed.count)", category: .library)
+    }
+
+    /// Player, pages and search of the opened library.
+    func load() async {
+        guard let store, let info, playback == nil, !isClosing else { return }
         let playback = StorePlaybackStack(
-            store: opened.store, libraryRoot: root, instanceID: opened.info.instanceID, sourceAccess: sourceAccess,
+            store: store, libraryRoot: context.rootURL, instanceID: info.instanceID, sourceAccess: sourceAccess,
             readCurrentTrack: { [weak self] id in
                 guard let self else { throw StoreLibrarySessionError.closed }
                 return try await self.read { try $0.nowPlayingTrack(id) }
             })
         self.playback = playback
-        track(playback.followChanges(of: opened.store, session: self))
+        await operations.keepRecords(in: store)
+        track(playback.followChanges(of: store, session: self))
         let browse = LibraryBrowseModel(storage: .session(self))
         self.browse = browse
         collections = LibraryCollectionsModel(session: self)
-        thumbnails = LibraryThumbnails(store: opened.store)
+        thumbnails = LibraryThumbnails(store: store)
         home = StoreHomeModel(session: self)
-        openSearch(opened)
+        openSearch(store, info)
         await browse.loadOrders()
         track(Task { [weak self] in _ = await self?.carryOutFileOperations(includingTrash: false) })
-        self.sourceAccess = sourceAccess
-        Log.info("[StoreSession] opened \(opened.info.displayName) (\(opened.info.mode)) identity=\(opened.identity) "
-                 + "compensated=\(opened.compensation.completed.count + opened.compensation.failed.count)", category: .library)
+    }
+
+    /// The name shown; the folder keeps its own.
+    func rename(_ name: String) async throws {
+        try await write { try await $0.renameLibrary(name) }
+        info = try await read { try $0.libraryInfo() }
     }
 
     /// What this library occupies and where.
@@ -193,14 +187,14 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
     }
 
     /// Without its index search still finds titles, artists and albums.
-    private func openSearch(_ opened: OpenedLibrary) {
-        let root = LibraryDerivedData.root(libraryID: opened.info.id, instanceID: opened.info.instanceID)
+    private func openSearch(_ store: LibraryStore, _ info: LibraryInfo) {
+        let root = LibraryDerivedData.root(libraryID: info.id, instanceID: info.instanceID)
         do {
             try LibraryDerivedData.prepare(root)
         } catch {
             Log.error("[StoreSession] no place for the search index: \(error)", category: .library)
         }
-        let search = LibrarySearch(store: opened.store, url: LibraryDerivedData.searchIndexURL(in: root))
+        let search = LibrarySearch(store: store, url: LibraryDerivedData.searchIndexURL(in: root))
         self.search = search
         search.start()
     }
@@ -245,6 +239,13 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
         UUID(uuidString: id).flatMap { playback?.sourceRoots.snapshot()[$0]?.url }
     }
 
+    /// Takes a source out; its songs leave the library and the files stay.
+    func removeSource(_ id: String) async throws {
+        guard let store else { throw StoreLibrarySessionError.closed }
+        try await operations.run(as: .other) { _ = try await store.removeSource(id) }
+        openSources([], closing: [id])
+    }
+
     // MARK: Settings
 
     /// What deleting a song does with its in-place file (v1's default:
@@ -256,6 +257,30 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
 
     func setDeletePolicy(_ policy: ReferencedTrackDeletePolicy) async throws {
         _ = try await write { try await $0.setSetting("referencedTrackDeletePolicy", .text(policy.rawValue)) }
+    }
+
+    /// Where automation may move and delete files without asking; nil when
+    /// none was chosen or it is gone.
+    func trustedAudioRoot() async -> URL? {
+        guard !isManaged else { return nil }
+        let values = try? await read { try ($0.setting("trustedAudioRootBookmarkData"), $0.setting("trustedAudioRootPath")) }
+        guard case .text(let path)? = values?.1 else { return nil }
+        let bookmark: Data? = if case .data(let data)? = values?.0 { data } else { nil }
+        return try? await offMain {
+            let url = bookmark.flatMap { try? SystemBookmarkResolver().resolve($0).url } ?? URL(fileURLWithPath: path, isDirectory: true)
+            var isDirectory: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory), isDirectory.boolValue,
+                  !LibraryManager.isInTrash(url) else { return nil }
+            return url.standardizedFileURL
+        }
+    }
+
+    func setTrustedAudioRoot(_ url: URL?) async throws {
+        let bookmark = try await offMain { try url.map { try SystemBookmarkResolver().refreshBookmark(for: $0) } }
+        try await write { store in
+            _ = try await store.setSetting("trustedAudioRootBookmarkData", bookmark.map { .data($0) })
+            _ = try await store.setSetting("trustedAudioRootPath", (url?.standardizedFileURL.path).map { .text($0) })
+        }
     }
 
     // MARK: File operations (design §10.2)
@@ -292,8 +317,6 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
 
     /// Session-scoped work; cancelled on quiesce (§11.4 step 1).
     func track(_ task: Task<Void, Never>) { tasks.append(task) }
-
-    func flush() async throws {}
 
     func quiesce() async {
         if let sync { await sync.stop() }
@@ -345,14 +368,6 @@ final class StoreLibrarySession: LibrarySessionLifecycle {
     private static func close(_ store: LibraryStore) async {
         do { try await offMain { try store.close() } } catch {
             Log.error("[StoreSession] close failed: \(error)", category: .library)
-        }
-    }
-
-    /// Opening may upgrade the schema and compensate file operations; none
-    /// of it belongs on the main thread.
-    private static func offMain<T: Sendable>(_ body: @escaping @Sendable () throws -> T) async throws -> T {
-        try await withCheckedThrowingContinuation { continuation in
-            DispatchQueue.global(qos: .userInitiated).async { continuation.resume(with: Result { try body() }) }
         }
     }
 }

@@ -21,21 +21,21 @@ nonisolated struct StorageUsageReport: Sendable, Equatable {
     }
 }
 
-/// Where the open library keeps its files.
-nonisolated struct LibraryFileAreas: Sendable {
+/// Where a library keeps its files.
+nonisolated struct LibraryFileAreas: Sendable, Equatable {
     let library: URL
     /// Search index and other data made from the library.
     let derived: URL
     let caches: LibraryStorageLocations
     /// Size of the audio a library plays from its source folders.
-    let externalAudioBytes: Int64
+    var externalAudioBytes: Int64 = 0
 }
 
-/// Size of a library that is not open, measured from its folder alone.
+/// Size of a library that is not open.
 nonisolated struct InactiveLibraryUsage: Sendable, Equatable, Identifiable {
     let id: UUID
     let displayName: String
-    let rootURL: URL
+    let areas: LibraryFileAreas
     let totalBytes: Int64
     let cleanableBytes: Int64
 }
@@ -44,55 +44,43 @@ nonisolated enum StorageUsageScanner {
     /// Measures the open library, its external audio and the App's own data.
     static func measure(_ areas: LibraryFileAreas) -> StorageUsageReport {
         var report = StorageUsageReport()
-        report.bytes = measureLibraryFolder(storage: areas.caches)
+        report.bytes = measureCaches(areas.caches)
         let music = allocatedSize(of: areas.library.appendingPathComponent("Media", isDirectory: true))
         report.bytes[.music, default: 0] += music
         report.bytes[.libraryContent, default: 0] += max(0, allocatedSize(of: areas.library) - music)
         report.bytes[.indexes, default: 0] += allocatedSize(of: areas.derived)
         report.bytes[.externalMusic] = areas.externalAudioBytes
-        report.bytes[.onlineCache, default: 0] += allocatedSize(of: AppStorageLocations.networkCacheURL)
-        report.bytes[.appData] = AppStorageLocations.appDataURLs.reduce(0) { $0 + allocatedSize(of: $1) }
+        report.bytes[.onlineCache, default: 0] += sizeOutsideLibraries(of: AppStorageLocations.networkCacheURL)
+        report.bytes[.appData] = AppStorageLocations.appDataURLs.reduce(0) { $0 + sizeOutsideLibraries(of: $1) }
         report.volumeAvailableBytes = volumeAvailableBytes(at: areas.library)
         return report
     }
 
-    static func measureInactiveLibrary(
-        id: UUID,
-        displayName: String,
-        rootURL: URL
-    ) -> InactiveLibraryUsage {
-        let storage = StorageLocations.scoped(to: LibraryPaths(rootURL: rootURL))
-        let bytes = measureLibraryFolder(storage: storage)
+    static func measureInactiveLibrary(id: UUID, displayName: String, _ areas: LibraryFileAreas) -> InactiveLibraryUsage {
+        let caches = measureCaches(areas.caches)
         return InactiveLibraryUsage(
             id: id,
             displayName: displayName,
-            rootURL: rootURL,
-            totalBytes: bytes.values.reduce(0, +),
-            cleanableBytes: StorageCategory.cacheCategories.reduce(0) { $0 + (bytes[$1] ?? 0) }
+            areas: areas,
+            totalBytes: allocatedSize(of: areas.library) + allocatedSize(of: areas.derived) + caches.values.reduce(0, +),
+            cleanableBytes: StorageCategory.cacheCategories.reduce(0) { $0 + (caches[$1] ?? 0) }
         )
     }
 
-    /// One walk over the library folder; each file is assigned by its path.
-    static func measureLibraryFolder(storage: LibraryStorageLocations) -> [StorageCategory: Int64] {
-        let classifier = LibraryPathClassifier(storage: storage)
+    /// What lies beside the registered areas counts as other cache.
+    static func measureCaches(_ storage: LibraryStorageLocations) -> [StorageCategory: Int64] {
         var bytes: [StorageCategory: Int64] = [:]
-        let root = storage.libraryRootURL.standardizedFileURL
-        guard let enumerator = FileManager.default.enumerator(
-            at: root,
-            includingPropertiesForKeys: sizeKeys,
-            options: []
-        ) else {
-            return bytes
-        }
-        let rootPrefix = root.path + "/"
-        for case let url as URL in enumerator {
-            guard let size = regularFileSize(url) else { continue }
-            let path = url.standardizedFileURL.path
-            guard path.hasPrefix(rootPrefix) else { continue }
-            let category = classifier.category(forRelativePath: String(path.dropFirst(rootPrefix.count)))
-            bytes[category, default: 0] += size
-        }
+        for area in LibraryCacheArea.allCases { bytes[area.category, default: 0] += allocatedSize(of: area.url(in: storage)) }
+        let all = allocatedSize(of: storage.cacheRootURL)
+        bytes[.otherCache, default: 0] += max(0, all - bytes.values.reduce(0, +))
+        bytes[.libraryContent, default: 0] += max(0, allocatedSize(of: storage.rootURL) - all)
         return bytes
+    }
+
+    /// Every library keeps its caches and derived data in one folder here;
+    /// those count with their library.
+    private static func sizeOutsideLibraries(of url: URL) -> Int64 {
+        max(0, allocatedSize(of: url) - allocatedSize(of: url.appendingPathComponent(AppStorageLocations.librariesDirectoryName, isDirectory: true)))
     }
 
     static func allocatedSize(of url: URL) -> Int64 {
@@ -124,50 +112,4 @@ nonisolated enum StorageUsageScanner {
               values.isRegularFile == true else { return nil }
         return Int64(values.totalFileAllocatedSize ?? values.fileSize ?? 0)
     }
-}
-
-/// Assigns a path inside a library folder to its storage category.
-nonisolated struct LibraryPathClassifier: Sendable {
-    private let areaPrefixes: [(prefix: String, category: StorageCategory)]
-    private let retiredPrefixes: [String]
-    private let cachePrefix: String
-    private let indexPrefix: String
-    private let tracksPrefix: String
-
-    init(storage: LibraryStorageLocations) {
-        let root = storage.libraryRootURL.standardizedFileURL.path + "/"
-        func relative(_ url: URL) -> String {
-            String(url.standardizedFileURL.path.dropFirst(root.count))
-        }
-        areaPrefixes = LibraryCacheArea.allCases
-            .map { (relative($0.url(in: storage)) + "/", $0.category) }
-            .sorted { $0.prefix.count > $1.prefix.count }
-        retiredPrefixes = storage.paths.retiredDataURLs.map { relative($0) }
-        cachePrefix = relative(storage.libraryCacheRootURL) + "/"
-        indexPrefix = relative(storage.paths.indexRootURL) + "/"
-        tracksPrefix = relative(storage.paths.tracksRootURL) + "/"
-    }
-
-    func category(forRelativePath path: String) -> StorageCategory {
-        if path.hasPrefix(cachePrefix) {
-            return areaPrefixes.first { path.hasPrefix($0.prefix) }?.category ?? .otherCache
-        }
-        if path.hasPrefix(indexPrefix) { return .indexes }
-        if retiredPrefixes.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) {
-            return .otherCache
-        }
-        // Managed audio is stored as `Tracks/<id>/audio.<ext>`; older
-        // imports may keep the original file name.
-        if path.hasPrefix("MediaAssets/") { return .music }
-        if path.hasPrefix(tracksPrefix), let name = path.split(separator: "/").last {
-            let lowered = name.lowercased()
-            let fileExtension = lowered.split(separator: ".").last.map(String.init) ?? ""
-            if lowered.hasPrefix("audio.") || Self.audioExtensions.contains(fileExtension) {
-                return .music
-            }
-        }
-        return .libraryContent
-    }
-
-    private static let audioExtensions = AudioFormatSupport.playableExtensions.union(["iso", "wvc"])
 }

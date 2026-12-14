@@ -25,6 +25,10 @@ struct NowPlayingTrackContent: Equatable {
     var motionArtwork: MotionArtworkResource?
     var tallMotionArtwork: MotionArtworkResource?
     var audioProperties: TrackAudioProperties?
+    var language = ""
+    var labelOrCompany = ""
+    /// The song's own description.
+    var description = ""
 }
 
 @MainActor

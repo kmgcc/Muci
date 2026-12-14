@@ -16,6 +16,9 @@ public struct SourceRow: Sendable, Equatable, Identifiable {
     public var rootBookmark: Data?
     /// v1 `ReferencedSourceStatus` raw value: available, stale, permissionDenied, offline.
     public var status: String
+    /// "on", "off" or "inherit".
+    public var monitorPolicy: String
+    public var lastCheckedAt: Int64?
     public var excludedPaths: [String]
     public var bindings: [SourceBinding]
 }
@@ -79,12 +82,13 @@ extension LibraryStore {
                 rows.map { SourceBinding(id: $0["id"], playlistID: $0["playlist_id"], playlistName: $0["name"], relativePath: $0["relative_path"]) }
             }
             return try Row.fetchAll(db, sql: """
-                SELECT id, kind, display_name, last_known_path, root_bookmark, status FROM source ORDER BY created_at, id
+                SELECT id, kind, display_name, last_known_path, root_bookmark, status, monitor_policy, last_reconciled_at FROM source ORDER BY created_at, id
                 """).map { row in
                 let id: String = row["id"]
                 return SourceRow(id: id, kind: SourceRow.Kind(rawValue: row["kind"]) ?? .directory,
                                  displayName: row["display_name"], lastKnownPath: row["last_known_path"] ?? "",
                                  rootBookmark: row["root_bookmark"], status: row["status"],
+                                 monitorPolicy: row["monitor_policy"], lastCheckedAt: row["last_reconciled_at"],
                                  excludedPaths: excluded[id] ?? [], bindings: bindings[id] ?? [])
             }
         }

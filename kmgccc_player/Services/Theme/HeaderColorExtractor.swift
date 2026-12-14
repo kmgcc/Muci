@@ -79,7 +79,7 @@ final class HeaderColorExtractor {
     }
 
     /// Return the most recent cached palette for this artwork identity.
-    /// `DetailHeaderConfig.artworkIdentity` includes the playlist/artist/album
+    /// `artworkIdentity` includes the playlist/artist/album
     /// artwork revision, so this is safe as an instant first-paint hint.
     func cachedResult(
         artworkIdentity: String,
@@ -100,7 +100,7 @@ final class HeaderColorExtractor {
     /// Extract a header-specific accent color and semantic palette from artwork data.
     /// - Parameters:
     ///   - data: The artwork image data.
-    ///   - artworkIdentity: A stable identity string for this header artwork (e.g. DetailHeaderConfig.artworkIdentity).
+    ///   - artworkIdentity: A stable identity string for this header artwork.
     ///   - isDark: Override the color scheme lookup.
     /// - Returns: A tuple of (accentColor, semanticPalette) suitable for header UI controls.
     func extract(

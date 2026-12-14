@@ -248,7 +248,7 @@ nonisolated struct StoreImportPreparer: ImportPreparer {
                                              embeddedLyrics: tags.lyrics, artwork: cover ?? embedded, in: store)
             if override.artist == nil { track.credits = TrackCredit.fromNCMArtists(metadata.artist).map(\.displayName) }
             var audio = audio(of: source, seconds: seconds)
-            let header = ImportPlanner.audioProperties(fromNCM: metadata)
+            let header = ImportAudioFile.audioProperties(fromNCM: metadata)
             audio.format = audio.format ?? header.format
             audio.codec = audio.codec ?? header.codec
             audio.bitrateKbps = audio.bitrateKbps ?? header.bitrateKbps
@@ -482,7 +482,7 @@ nonisolated struct StoreImportPreparer: ImportPreparer {
     }
 
     private func audio(of url: URL, seconds: Double) -> ImportedAudio {
-        guard let read = PerAudioFileImportTask.readAudioProperties(for: url, durationSeconds: seconds) else {
+        guard let read = ImportAudioFile.readAudioProperties(for: url, durationSeconds: seconds) else {
             return ImportedAudio(format: url.pathExtension.uppercased())
         }
         return ImportedAudio(format: read.format, codec: read.codec, bitrateKbps: read.bitrateKbps, sampleRate: read.sampleRateHz.map(Double.init),
@@ -493,11 +493,11 @@ nonisolated struct StoreImportPreparer: ImportPreparer {
     /// A file still being copied fails once and reads a moment later (v1).
     private func checkDecodable(_ url: URL, seconds: Double, selection: AudioMediaSelection? = nil) async throws {
         do {
-            try PerAudioFileImportTask.ensureAudioIsDecodable(url, knownDuration: seconds, selection: selection)
+            try ImportAudioFile.ensureAudioIsDecodable(url, knownDuration: seconds, selection: selection)
         } catch {
-            let before = PerAudioFileImportTask.fileState(url)
-            guard await PerAudioFileImportTask.waitForFileToSettle(url), PerAudioFileImportTask.fileState(url) != before else { throw error }
-            try PerAudioFileImportTask.ensureAudioIsDecodable(url, knownDuration: seconds, selection: selection)
+            let before = ImportAudioFile.fileState(url)
+            guard await ImportAudioFile.waitForFileToSettle(url), ImportAudioFile.fileState(url) != before else { throw error }
+            try ImportAudioFile.ensureAudioIsDecodable(url, knownDuration: seconds, selection: selection)
         }
     }
 }

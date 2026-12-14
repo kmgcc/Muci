@@ -264,7 +264,7 @@ extension LibraryStore {
             try db.execute(sql: """
                 UPDATE background_job SET attempts = attempts + 1, lease_generation = NULL, lease_expires_at = NULL, updated_at = ?1,
                   state = CASE WHEN attempts + 1 >= ?2 THEN 'failed' ELSE 'queued' END, last_error = 'interrupted'
-                WHERE state = 'running' AND lease_generation IS NOT ?3 AND kind != 'import'
+                WHERE state = 'running' AND lease_generation IS NOT ?3 AND kind != 'import' AND kind NOT GLOB 'automation.*'
                 """, arguments: [now, Self.jobAttemptLimit, generation])
             return db.changesCount
         }

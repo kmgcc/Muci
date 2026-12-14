@@ -1,16 +1,16 @@
 import AppKit
 import MotionKit
+import MuciLibraryStore
 import SwiftUI
 
 struct MusicSettingsView: View {
     @EnvironmentObject private var appSession: AppSessionHost
     @EnvironmentObject private var themeStore: ThemeStore
-    @State private var registry = MusicLibraryRegistry()
     @State private var errorMessage: String?
     @State private var isUpdatingScanPreference = false
-    @State private var pendingLibraryRemoval: MusicLibraryBookmark?
+    @State private var pendingLibraryRemoval: LibraryManager.Entry?
     private var flow: LibrarySetupViewModel { appSession.librarySetupFlow }
-    private var activeContext: LibraryContext? { appSession.activeLibraryBinding.context }
+    private var libraries: LibraryManager { appSession.libraries }
     private var activeMode: MusicLibraryMode? { appSession.activeLibraryMode }
     private var isWorking: Bool { flow.operation == .working }
 
@@ -58,12 +58,9 @@ struct MusicSettingsView: View {
                 StoreLibraryProblemSections(session: session)
             }
         }
-        .task(id: appSession.activeLibraryBinding.generation) {
-            await reload()
-        }
         .onChange(of: flow.presentation) { _, presentation in
             guard presentation != .none else { return }
-            LibrarySetupPanelPresenter.present(appSession: appSession) { await reload() }
+            LibrarySetupPanelPresenter.present(appSession: appSession)
         }
         .confirmationDialog(
             "移到废纸篓？",
@@ -73,10 +70,10 @@ struct MusicSettingsView: View {
             Button("取消", role: .cancel) { pendingLibraryRemoval = nil }
         } message: {
             if let library = pendingLibraryRemoval {
-                let dataMessage = library.modeProjection == .managed
+                let dataMessage = library.libraryMode == .managed
                     ? "资料库中的音乐和数据将移到废纸篓。"
                     : "资料库数据将移到废纸篓，原位置的音乐不会删除。"
-                Text("资料库：\(library.displayName)\n位置：\(library.lastKnownPath)\n\(dataMessage)")
+                Text("资料库：\(library.displayName)\n位置：\(library.path)\n\(dataMessage)")
             }
         }
         .alert("操作失败", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
@@ -118,10 +115,10 @@ struct MusicSettingsView: View {
             .disabled(isWorking)
         }) {
             VStack(alignment: .leading, spacing: 10) {
-                if registry.libraries.isEmpty {
+                if libraries.libraries.isEmpty {
                     settingsEmptyState("还没有资料库", systemImage: "externaldrive")
                 } else {
-                    ForEach(registry.libraries) { library in
+                    ForEach(libraries.libraries) { library in
                         libraryRow(library)
                     }
                 }
@@ -129,8 +126,8 @@ struct MusicSettingsView: View {
         }
     }
 
-    private func revealLibrary(_ library: MusicLibraryBookmark) {
-        guard FinderRevealHelper.reveal(path: library.lastKnownPath, bookmarkData: library.rootBookmarkData) else {
+    private func revealLibrary(_ library: LibraryManager.Entry) {
+        guard FinderRevealHelper.reveal(path: library.path, bookmarkData: library.bookmark) else {
             appSession.uiState.showSidebarNotice(
                 "资料库位置无法访问，可能已被移动或删除。",
                 style: .warning
@@ -139,12 +136,12 @@ struct MusicSettingsView: View {
         }
     }
 
-    private func libraryRow(_ library: MusicLibraryBookmark) -> some View {
+    private func libraryRow(_ library: LibraryManager.Entry) -> some View {
         MusicLibrarySettingsRow(
             name: library.displayName,
-            path: library.lastKnownPath,
-            mode: library.modeProjection,
-            isActive: library.id == activeContext?.id,
+            path: library.path,
+            mode: library.libraryMode ?? .referenced,
+            isActive: isOpen(library),
             onOpen: { open(library) },
             onReveal: { revealLibrary(library) },
             onRemove: { pendingLibraryRemoval = library }
@@ -167,71 +164,45 @@ struct MusicSettingsView: View {
         .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
-    private func reload() async {
-        registry = await appSession.musicLibraryRegistrySnapshot()
+    private func isOpen(_ library: LibraryManager.Entry) -> Bool {
+        library.uuid == libraries.session?.context.id
     }
 
-    private func open(_ library: MusicLibraryBookmark) {
-        guard library.id != activeContext?.id else { return }
+    private func open(_ library: LibraryManager.Entry) {
+        guard !isOpen(library), let id = library.uuid else { return }
+        run { try await libraries.open(id) } failure: { error in
+            guard case LibraryManagerError.missing = error else { return true }
+            flow.present(.reconnectRequired(libraryID: id, mode: library.libraryMode ?? .referenced))
+            return false
+        }
+    }
+
+    private func openLibraryPanel() {
+        chooseDirectory(prompt: "打开") { url in run { try await libraries.openChosen(at: url) } }
+    }
+
+    /// One library operation, with its failure shown unless `failure` deals
+    /// with it.
+    private func run(_ work: @escaping @MainActor () async throws -> some Sendable, failure: @escaping @MainActor (any Error) -> Bool = { _ in true }) {
         let operation = flow.beginOperation()
         errorMessage = nil
         Task {
             do {
-                let sourceIDs = try await appSession.activateRegisteredLibrary(id: library.id)
+                _ = try await work()
                 guard flow.isCurrentOperation(operation) else { return }
-                if sourceIDs.isEmpty {
-                    flow.completeAndDismiss()
-                } else {
-                    flow.present(.sourceReconnect(libraryID: library.id, sourceIDs: sourceIDs))
-                }
-                await reload()
-            } catch RegisteredLibraryActivationError.reconnectRequired {
-                guard flow.isCurrentOperation(operation) else { return }
-                flow.present(.reconnectRequired(libraryID: library.id, mode: library.modeProjection))
-            } catch is CancellationError {
-                guard flow.isCurrentOperation(operation) else { return }
-                flow.finishOperation()
+                flow.completeAndDismiss()
             } catch {
-                guard flow.isCurrentOperation(operation) else { return }
-                let message = LibraryOpenFailure.message(for: error)
+                guard flow.isCurrentOperation(operation), failure(error) else { return }
+                let message = LibraryManagerError.message(for: error)
                 flow.fail(message)
                 errorMessage = message
             }
         }
     }
 
-    private func openLibraryPanel() {
-        chooseDirectory(prompt: "打开") { url, access in
-            let operation = flow.beginOperation()
-            errorMessage = nil
-            Task {
-                defer { access.release() }
-                do {
-                    let sourceIDs = try await appSession.openMusicLibrary(at: url)
-                    guard flow.isCurrentOperation(operation) else { return }
-                    if let libraryID = appSession.activeLibraryBinding.context?.id,
-                       !sourceIDs.isEmpty {
-                        flow.present(.sourceReconnect(libraryID: libraryID, sourceIDs: sourceIDs))
-                    } else {
-                        flow.completeAndDismiss()
-                    }
-                    await reload()
-                } catch is CancellationError {
-                    guard flow.isCurrentOperation(operation) else { return }
-                    flow.finishOperation()
-                } catch {
-                    guard flow.isCurrentOperation(operation) else { return }
-                    let message = LibraryOpenFailure.message(for: error)
-                    flow.fail(message)
-                    errorMessage = message
-                }
-            }
-        }
-    }
-
     private func chooseDirectory(
         prompt: String,
-        completion: @escaping (URL, LibraryInitialImportSelection) -> Void
+        completion: @escaping (URL) -> Void
     ) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
@@ -241,54 +212,25 @@ struct MusicSettingsView: View {
         panel.prompt = prompt
         panel.begin { result in
             if result == .OK, let url = panel.url {
-                completion(url, LibraryInitialImportSelection(urls: [url]))
+                completion(url)
             }
         }
     }
 
     private func removePendingLibrary() {
-        guard let library = pendingLibraryRemoval else { return }
+        guard let id = pendingLibraryRemoval?.uuid else { return }
         pendingLibraryRemoval = nil
-        let operation = flow.beginOperation()
-        Task {
-            let latestRegistry = await appSession.musicLibraryRegistrySnapshot()
-            guard let latest = latestRegistry.library(id: library.id),
-                  latest.lastKnownPath == library.lastKnownPath,
-                  latest.modeProjection == library.modeProjection else {
-                guard flow.isCurrentOperation(operation) else { return }
-                flow.fail("资料库列表已变化，请重新加载后再操作。")
-                errorMessage = "资料库列表已变化，未执行删除。"
-                await reload()
-                return
-            }
-            do {
-                _ = try await appSession.removeMusicLibrary(id: library.id)
-                guard flow.isCurrentOperation(operation) else { return }
-                flow.completeAndDismiss()
-                await reload()
-            } catch {
-                guard flow.isCurrentOperation(operation) else { return }
-                flow.fail("无法移到废纸篓。")
-                errorMessage = "资料库没有删除：\(error.localizedDescription)"
-            }
-        }
+        run { try await libraries.remove(id) }
     }
 
     private func updateAutomaticScanPreference(_ enabled: Bool) {
-        guard let context = activeContext, !isUpdatingScanPreference else { return }
-        let generation = appSession.activeLibraryBinding.generation
+        guard let sync = appSession.storeSession?.sync, !isUpdatingScanPreference else { return }
         isUpdatingScanPreference = true
-        Task { @MainActor in
+        Task {
             defer { isUpdatingScanPreference = false }
-            do {
-                try await appSession.setAutomaticLibraryScanEnabled(enabled, libraryID: context.id)
-            } catch {
-                guard appSession.activeLibraryBinding.generation == generation else { return }
-                errorMessage = "无法更新自动扫描。"
-            }
+            do { try await sync.setAutomatic(enabled) } catch { errorMessage = "无法更新自动扫描。" }
         }
     }
-
 }
 
 // Production fixture previews are defined in MusicSettingsContent.swift.

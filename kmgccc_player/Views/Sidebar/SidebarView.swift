@@ -461,9 +461,9 @@ struct SidebarView: View {
                     case .scanLibrary:
                         SidebarSetBarHoverableButton(kind: item.kind) {
                             SidebarSetBarButton(kind: item.kind, isSegment: true, showsHelp: false) {
-                                appSession.requestManualLibraryScan()
+                                Task { await storeSession?.sync?.scanAll() }
                             }
-                            .disabled(appSession.isManualLibraryScanRunning)
+                            .disabled(storeSession?.sync?.isScanningAll != false)
                         }
                     case .separator: EmptyView()
                     }
@@ -1106,15 +1106,13 @@ struct SidebarView: View {
         case .audioProgramExpansion:
             guard !uiState.pendingAudioExpansions.isEmpty else { return }
             let proposals = uiState.pendingAudioExpansions
-            Task { await appSession.previewAudioPrograms(proposals) }
+            Task { await storeSession?.importer?.reviewSplits(proposals) }
         case .libraryImportStatus:
             showingLibraryImportStatus = true
         case .albumOrderingFailures:
             AlbumOrderingFailureDialogPresenter.present(uiState: uiState, appSession: appSession)
         case .librarySettings(let anchor):
             openSettings(category: .library, anchor: anchor)
-        case .libraryRepair:
-            appSession.presentLibraryRepair()
         case .revealPath(let path):
             if !FinderRevealHelper.reveal(path: path) {
                 uiState.showSidebarNotice("无法打开文件位置", style: .warning)
@@ -1166,8 +1164,8 @@ struct SidebarView: View {
         } catch {
             return
         }
-        guard let sources = try? await appSession.referencedSources(), !Task.isCancelled,
-              sources.contains(where: { $0.mode == .directory && !$0.playlistBindings.isEmpty })
+        guard let sources = try? await storeSession?.read({ try $0.sources().value }), !Task.isCancelled,
+              sources.contains(where: { $0.kind == .directory && !$0.bindings.isEmpty })
         else { return }
         AppPromptCoordinator.shared.requestTip(tip) { [self] in
             guard folderSyncTipTaskID != "inactive", !showSettings, !showingPlaylistSheet,
@@ -1251,7 +1249,6 @@ struct SidebarView: View {
     /// Sidebar picks leave the Home drill-down; the All pages start a new one.
     private func handleSelection(_ item: SidebarSelection) {
         browse.clearHistory()
-        uiState.clearHomeNavigationContext()
         let target: BrowseSelection
         switch item {
         case .history:

@@ -260,9 +260,7 @@ struct AutomationDSPHandler {
                          "diagnostics": (try? value(controller.status.warnings.filter { $0.nodeID == node.nodeID })) ?? .array([])])
             }),
             "applicationPresentationLeadSeconds": controller.status.state == .inactiveExternalSource
-                ? .null : appSession?.activeLibraryBinding.activeSession.map {
-                    AutomationJSONValue.number($0.audioDSPPresentationLeadSeconds)
-                } ?? .null,
+                ? .null : appSession?.storeSession?.playback.map { .number($0.playbackService.audioOutputDelay) } ?? .null,
             "outputClockDomain": .string("rendererDevice"),
             "selectedPresetID": controller.selectedPresetID.map { .string($0.uuidString) } ?? .null,
             "isModified": .boolean(controller.isModified), "diagnostics": try value(controller.diagnostics)

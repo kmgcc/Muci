@@ -47,7 +47,6 @@ nonisolated enum SidebarNoticeDestination: Equatable, Sendable {
     case audioProgramExpansion
     case albumOrderingFailures
     case librarySettings(anchor: String?)
-    case libraryRepair
     case revealPath(String)
 }
 
@@ -265,13 +264,13 @@ final class UIStateViewModel {
     /// Applies one ordering pass. Successful albums clear older failures;
     /// current failures replace the same album's stale detail.
     func applyAlbumOrderingOutcome(_ outcome: AlbumOrderingOutcome) {
-        guard !outcome.updatedAlbumKeys.isEmpty || !outcome.failures.isEmpty else { return }
-        let updated = Set(outcome.updatedAlbumKeys)
+        guard !outcome.updatedAlbumIDs.isEmpty || !outcome.failures.isEmpty else { return }
+        let updated = Set(outcome.updatedAlbumIDs)
         if !updated.isEmpty {
-            albumOrderingFailures.removeAll { updated.contains($0.albumKey) }
+            albumOrderingFailures.removeAll { updated.contains($0.albumID) }
         }
         for failure in outcome.failures {
-            if let index = albumOrderingFailures.firstIndex(where: { $0.albumKey == failure.albumKey }) {
+            if let index = albumOrderingFailures.firstIndex(where: { $0.albumID == failure.albumID }) {
                 albumOrderingFailures[index] = failure
             } else {
                 albumOrderingFailures.append(failure)
@@ -284,8 +283,8 @@ final class UIStateViewModel {
         updateAlbumOrderingNotice()
     }
 
-    func removeAlbumOrderingFailure(albumKey: String) {
-        albumOrderingFailures.removeAll { $0.albumKey == albumKey }
+    func removeAlbumOrderingFailure(albumID: String) {
+        albumOrderingFailures.removeAll { $0.albumID == albumID }
         updateAlbumOrderingNotice()
     }
 
@@ -411,36 +410,6 @@ final class UIStateViewModel {
             isWindowPlaybackQueueVisible.toggle()
         }
     }
-
-    // MARK: - Navigation State
-
-    /// Currently selected playlist (if any).
-    var selectedPlaylist: Playlist?
-
-    // MARK: - Library Position Snapshot (for round-trip from Now Playing)
-
-    /// Playlist ID when user entered Now Playing from library.
-    var lastLibraryPlaylistID: UUID?
-
-    /// Last known top scroll anchor track ID in library list.
-    var lastLibraryScrollTrackID: UUID?
-
-    /// Whether the user has moved away from the default top position.
-    var libraryHasUserScrolled: Bool = false
-
-    /// One-shot flag to request restoring library scroll after leaving Now Playing.
-    var shouldRestoreLibraryScrollOnReturn: Bool = false
-
-    // MARK: - Home Navigation Context
-
-    /// Back stack for navigation that originated from Home (most recent at end).
-    private(set) var homeBackStack: [LibrarySelection] = []
-
-    /// Forward stack for Home-context back/forward (most recent at end).
-    private(set) var homeForwardStack: [LibrarySelection] = []
-
-    /// True when the current selection was reached by drilling in from Home.
-    var isHomeDrilldown: Bool = false
 
     init() {
         isLoadingPersistedLayoutState = true
@@ -591,23 +560,6 @@ final class UIStateViewModel {
         contentMode = .playbackHistory
     }
 
-    /// Called continuously by library list to keep the latest visible anchor snapshot.
-    func rememberLibraryContext(
-        playlistID: UUID?,
-        scrollTrackID: UUID?,
-        userScrolled: Bool
-    ) {
-        lastLibraryPlaylistID = playlistID
-        lastLibraryScrollTrackID = scrollTrackID
-        libraryHasUserScrolled = userScrolled
-    }
-
-    /// Return from now playing to library and request one-time position restore.
-    func returnToLibraryFromNowPlaying() {
-        shouldRestoreLibraryScrollOnReturn = true
-        showLibrary()
-    }
-
     /// Force the main window out of Now Playing before presenting fullscreen UI.
     /// This uses a non-animated transaction so the page unmounts immediately and
     /// does not briefly coexist with the fullscreen player.
@@ -615,79 +567,12 @@ final class UIStateViewModel {
     func dismissNowPlayingForFullscreenPresentation() -> Bool {
         guard contentMode == .nowPlaying else { return false }
 
-        shouldRestoreLibraryScrollOnReturn = true
-
         var transaction = Transaction()
         transaction.animation = nil
         withTransaction(transaction) {
             contentMode = .library
         }
         return true
-    }
-
-    /// Consume one-time restore request for the matching playlist.
-    /// Returns nil when no restore is needed, so list falls back to default top.
-    func consumeLibraryRestoreTarget(for playlistID: UUID?) -> UUID? {
-        guard shouldRestoreLibraryScrollOnReturn else { return nil }
-        shouldRestoreLibraryScrollOnReturn = false
-
-        guard playlistID == lastLibraryPlaylistID, libraryHasUserScrolled else {
-            return nil
-        }
-        return lastLibraryScrollTrackID
-    }
-
-    // MARK: - Home Navigation Actions
-
-    /// Push the current selection onto the Home back stack and switch to `target`.
-    /// Used both when starting drill-down from Home and when drilling further
-    /// from "All Albums" / "All Artists".
-    func pushSelectionInHomeContext(_ target: LibrarySelection, libraryVM: LibraryViewModel) {
-        if libraryVM.currentSelection != target {
-            homeBackStack.append(libraryVM.currentSelection)
-            homeForwardStack.removeAll()
-        }
-        isHomeDrilldown = (target != .home)
-        libraryVM.selectOrResetCurrentSelection(target)
-        showLibrary()
-    }
-
-    /// Navigate from Home to a target. Equivalent to `pushSelectionInHomeContext`
-    /// when the current selection is already `.home`.
-    func navigateFromHome(to target: LibrarySelection, libraryVM: LibraryViewModel) {
-        pushSelectionInHomeContext(target, libraryVM: libraryVM)
-    }
-
-    /// Move back one step within the Home navigation context.
-    func goBackInHomeContext(libraryVM: LibraryViewModel) {
-        guard let previous = homeBackStack.popLast() else { return }
-        homeForwardStack.append(libraryVM.currentSelection)
-        libraryVM.selectOrResetCurrentSelection(previous)
-        isHomeDrilldown = (previous != .home)
-        showLibrary()
-    }
-
-    /// Move forward one step within the Home navigation context.
-    func goForwardInHomeContext(libraryVM: LibraryViewModel) {
-        guard let next = homeForwardStack.popLast() else { return }
-        homeBackStack.append(libraryVM.currentSelection)
-        libraryVM.selectOrResetCurrentSelection(next)
-        isHomeDrilldown = (next != .home)
-        showLibrary()
-    }
-
-    /// Whether the toolbar pill should be visible (current page is Home or a Home drilldown).
-    func shouldShowHomeNavigationPill(libraryVM: LibraryViewModel) -> Bool {
-        if libraryVM.currentSelection == .home { return true }
-        return isHomeDrilldown
-    }
-
-    /// Drop all Home navigation history. Used when the user navigates from the
-    /// Sidebar (which exits the Home context entirely).
-    func clearHomeNavigationContext() {
-        homeBackStack.removeAll()
-        homeForwardStack.removeAll()
-        isHomeDrilldown = false
     }
 
     private func validSidebarWidth(_ width: CGFloat) -> Bool {

@@ -75,7 +75,12 @@ final class PlaybackCoordinator {
     private let systemNowPlayingProvider: SystemNowPlayingProvider
     private let settings: AppSettings
     private let preferenceStatsService: PreferenceStatsService
-    private let libraryTracksProvider: @MainActor () -> [Track]
+    /// The open library, for a play command that finds the queue empty.
+    struct LibraryPlayback {
+        var hasTracks: @MainActor () -> Bool
+        var tracks: @MainActor () async -> [Track]
+    }
+    var libraryPlayback: LibraryPlayback?
     private let musicEnrichmentService: MusicEnrichmentService?
     private let externalMetadataStore: ExternalPlaybackMetadataStore?
     private let meterProvider: AudioLevelMeterProtocol?
@@ -187,13 +192,12 @@ final class PlaybackCoordinator {
         appleMusicAdapter: AppleMusicPlaybackAdapter,
         systemNowPlayingProvider: SystemNowPlayingProvider,
         settings: AppSettings? = nil,
-        preferenceStatsService: PreferenceStatsService = .shared,
+        preferenceStatsService: PreferenceStatsService,
         artworkCache: TrackArtworkCache,
         meterProvider: AudioLevelMeterProtocol? = nil,
         artworkWarmer: PlaybackArtworkWarmer? = nil,
         musicEnrichmentService: MusicEnrichmentService? = nil,
-        externalMetadataStore: ExternalPlaybackMetadataStore? = nil,
-        libraryTracksProvider: @escaping @MainActor () -> [Track] = { [] }
+        externalMetadataStore: ExternalPlaybackMetadataStore? = nil
     ) {
         self.localPlayback = localPlayback
         self.contentSource = contentSource
@@ -201,7 +205,6 @@ final class PlaybackCoordinator {
         self.systemNowPlayingProvider = systemNowPlayingProvider
         self.settings = settings ?? AppSettings.shared
         self.preferenceStatsService = preferenceStatsService
-        self.libraryTracksProvider = libraryTracksProvider
         self.musicEnrichmentService = musicEnrichmentService
         self.externalMetadataStore = externalMetadataStore
         self.meterProvider = meterProvider
@@ -303,7 +306,7 @@ final class PlaybackCoordinator {
         switch activeSource {
         case .local:
             if localPlayback?.currentTrack == nil {
-                playRandomTracks(libraryTracksProvider(), libraryQueueSource: .librarySelection("allSongs"))
+                playLibrary()
             } else {
                 localPlayback?.togglePlayPause()
             }
@@ -331,7 +334,7 @@ final class PlaybackCoordinator {
         switch activeSource {
         case .local:
             if localPlayback?.currentTrack == nil {
-                playRandomTracks(libraryTracksProvider(), libraryQueueSource: .librarySelection("allSongs"))
+                playLibrary()
             } else {
                 localPlayback?.resume()
             }
@@ -650,6 +653,16 @@ final class PlaybackCoordinator {
         refreshPresentation()
         NowPlayingService.shared.updateNowPlaying(force: true)
         return insertedCount
+    }
+
+    /// The whole library at random, when nothing is queued.
+    private func playLibrary() {
+        guard let libraryPlayback else { return }
+        Task { [weak self] in
+            let tracks = await libraryPlayback.tracks()
+            guard let self, self.activeSource == .local, self.localPlayback?.currentTrack == nil else { return }
+            self.playRandomTracks(tracks, libraryQueueSource: .librarySelection("allSongs"))
+        }
     }
 
     func playRandomTracks(_ tracks: [Track], libraryQueueSource: LibraryQueueSource? = nil) {
@@ -1164,9 +1177,10 @@ final class PlaybackCoordinator {
         if let track = value.localTrack, value.source == .local {
             if let artist = track.albumArtist, !artist.isEmpty { seed["albumArtistName"] = .string(artist) }
             if !track.genreTags.isEmpty { seed["genreNames"] = .array(track.genreTags.map(MusicMetadataValue.string)) }
-            if !track.language.isEmpty { seed["audioLocale"] = .string(track.language) }
-            if !track.labelOrCompany.isEmpty { seed["recordLabel"] = .string(track.labelOrCompany) }
-            if !track.userDescription.isEmpty { seed["description"] = .string(track.userDescription) }
+            let content = contentSource.content(for: track, startsReads: false)
+            if !content.language.isEmpty { seed["audioLocale"] = .string(content.language) }
+            if !content.labelOrCompany.isEmpty { seed["recordLabel"] = .string(content.labelOrCompany) }
+            if !content.description.isEmpty { seed["description"] = .string(content.description) }
         }
         let query = MusicEnrichmentQuery(
             key: key,
@@ -1179,9 +1193,8 @@ final class PlaybackCoordinator {
             storefront: seed["storefront"]?.text,
             isrc: seed["isrc"]?.text,
             seedAttributes: seed.isEmpty ? nil : seed,
-            storedMotionArtwork: value.source == .local ? value.localTrack?.motionArtwork : nil,
             albumArtist: value.localTrack?.albumArtist,
-            sourceAlbumIdentity: value.source == .local ? value.localTrack?.audioProgramLookupScope : nil
+            sourceAlbumIdentity: value.source == .local ? value.localTrack?.programScope : nil
         )
         musicEnrichmentService.update(query: query)
         guard let snapshot = musicEnrichmentService.snapshot(for: key) else { return }
@@ -1206,7 +1219,7 @@ final class PlaybackCoordinator {
                 } else {
                     let artworkSource = TrackArtworkSource(
                         trackID: track.id,
-                        artworkFileName: track.artworkFileName,
+                        artworkFileName: nil,
                         artworkFileURL: nil,
                         inlineArtworkData: artwork
                     )
@@ -1320,7 +1333,7 @@ final class PlaybackCoordinator {
         guard let track = playback.currentTrack else {
             releaseEmptyLocalPresentationResources()
             var empty = NowPlayingPresentation.emptyLocal
-            empty.isControlEnabled = libraryTracksProvider().contains { $0.availability != .missing }
+            empty.isControlEnabled = libraryPlayback?.hasTracks() ?? false
             empty.volume = settings.volumeControlTarget == .system
                 ? SystemVolumeService.shared.systemVolume
                 : playback.volume

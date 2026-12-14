@@ -92,7 +92,7 @@ final class StoreArtworkRenovation {
         guard let job = try? await session.read({ try $0.claimJob(.renovateArtwork, for: .track(id), generation: generation) }) else { return .completed }
         do {
             guard let track = try await session.read({ try $0.enrichmentTrack(id) }), let artwork = track.artwork, !artwork.userSelected else {
-                try await session.read { try $0.finishJob(job.id, generation: generation, as: .skipped) }
+                _ = try await session.read { try $0.finishJob(job.id, generation: generation, as: .skipped) }
                 return .completed
             }
             currentTitle = track.title
@@ -111,7 +111,7 @@ final class StoreArtworkRenovation {
                 } == .written
             }
             let result = isUpdated ? "updated" : "kept"
-            try await session.read { try $0.finishJob(job.id, generation: generation, result: result) }
+            _ = try await session.read { try $0.finishJob(job.id, generation: generation, result: result) }
             if isUpdated { updated += 1 }
             return .completed
         } catch {

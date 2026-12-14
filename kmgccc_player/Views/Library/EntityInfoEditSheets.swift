@@ -193,9 +193,7 @@ struct ArtistInfoEditSheet: View {
         artworkMessage = nil
         Task {
             defer { isArtworkGenerationInFlight = false }
-            let sources = await editor.tracks(in: .artist(original.id))
-                .filter { $0.availability != .missing }
-                .map { $0.artistArtworkSource() }
+            let sources = await editor.coverSources(ofArtist: original.id)
             let image = await ArtistArtworkGenerator.shared.generateArtwork(
                 artistName: original.draft.name, trackSources: sources)
             guard let pngData = image?.pngData() else {
@@ -237,7 +235,7 @@ struct AlbumInfoEditSheet: View {
 
     @State private var original: AlbumEditOriginal?
     @State private var draft = AlbumEditDraft()
-    @State private var albumTracks: [Track] = []
+    @State private var albumMotionQuery: MusicEnrichmentQuery?
     @State private var isImportingArtwork = false
     @State private var isMetadataLookupInFlight = false
     @State private var metadataMessage: String?
@@ -385,7 +383,7 @@ struct AlbumInfoEditSheet: View {
             draft = loaded.draft
             orderSearchTitle = loaded.draft.title
             orderSearchArtist = loaded.artist
-            albumTracks = await editor.tracks(in: .album(albumID))
+            albumMotionQuery = await editor.motionQuery(ofAlbum: albumID)
         } catch {
             Log.warning("[LibraryStore] album editor not loaded: \(error)", category: .library)
             dismiss()
@@ -394,12 +392,6 @@ struct AlbumInfoEditSheet: View {
 
     private var hasMotionChange: Bool {
         pendingMotionCandidate != nil || pendingMotionVideo != nil || pendingMotionClear != nil
-    }
-
-    /// A song of this album, preferring one that follows the album's artwork.
-    private var albumMotionQuery: MusicEnrichmentQuery? {
-        (albumTracks.first { $0.motionArtwork?.isUserSelected != true } ?? albumTracks.first)
-            .map(MusicEnrichmentWorkSource.query)
     }
 
     private func trackOrderSection(_ original: AlbumEditOriginal) -> some View {
@@ -532,7 +524,7 @@ struct AlbumInfoEditSheet: View {
         Task {
             let outcome = await editor.organizeTrackOrder(original.id, catalogAlbumID: candidate?.id)
             isOrderingInFlight = false
-            if let candidate, !outcome.updatedAlbumKeys.isEmpty {
+            if let candidate, !outcome.updatedAlbumIDs.isEmpty {
                 appliedOrderCandidateID = candidate.id
                 // The metadata lookup and later ordering follow the same album.
                 draft.qqMusicAlbumMid = candidate.id

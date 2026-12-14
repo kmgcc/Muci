@@ -230,6 +230,44 @@ extension LibraryStore {
         return (writes, leftovers.count)
     }
 
+    /// Files in the library folder that no row names, as paths from its root:
+    /// covers and motion artwork (§7.4), and songs' files, which a restored
+    /// backup can leave behind (§15.3).
+    public func orphanFiles() throws -> [String] {
+        let (resources, media) = try pool.read { db in
+            (try String.fetchSet(db, sql: "SELECT hash FROM resource WHERE storage = 'file' UNION SELECT hash FROM motion_artwork"),
+             try String.fetchSet(db, sql: "SELECT managed_path FROM media_location WHERE managed_path IS NOT NULL"))
+        }
+        let known = Set(media.map { $0.precomposedStringWithCanonicalMapping })
+        var orphans: [String] = []
+        for (folder, isKnown) in [
+            ("Artwork", { (path: String) in resources.contains(String((path as NSString).lastPathComponent.prefix(64))) }),
+            ("Motion", { (path: String) in resources.contains(String((path as NSString).lastPathComponent.prefix(64))) }),
+            ("Media", { (path: String) in known.contains(path.precomposedStringWithCanonicalMapping) }),
+        ] {
+            guard let walker = FileManager.default.enumerator(atPath: rootURL.appendingPathComponent(folder).path) else { continue }
+            while let path = walker.nextObject() as? String {
+                guard walker.fileAttributes?[.type] as? FileAttributeType == .typeRegular, !(path as NSString).lastPathComponent.hasPrefix("."), !isKnown(path) else { continue }
+                orphans.append(folder + "/" + path)
+            }
+        }
+        return orphans.sorted()
+    }
+
+    /// Staging files left since before `date`; anything newer may still be
+    /// on its way into the library.
+    @discardableResult
+    public func clearStaging(before date: Date) throws -> Int {
+        let staging = rootURL.appendingPathComponent("Staging"), keys: Set<URLResourceKey> = [.contentModificationDateKey]
+        var removed = 0
+        for item in (try? FileManager.default.contentsOfDirectory(at: staging, includingPropertiesForKeys: Array(keys))) ?? [] {
+            guard let modified = try item.resourceValues(forKeys: keys).contentModificationDate, modified < date else { continue }
+            try FileManager.default.removeItem(at: item)
+            removed += 1
+        }
+        return removed
+    }
+
     /// Referenced files missing on disk.
     public func missingFiles() throws -> [String] {
         let rows = try pool.read { db in

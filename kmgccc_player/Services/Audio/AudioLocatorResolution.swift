@@ -104,54 +104,6 @@ nonisolated final class SecurityScopedResourceLease: @unchecked Sendable {
     static let none = SecurityScopedResourceLease(releaseAction: {})
 }
 
-/// Shares one security-scope authorization across several selected files.
-/// Each source/operation receives its own child lease, while the underlying
-/// parent-directory scope is started and stopped exactly once.
-nonisolated final class SecurityScopedResourceLeasePool: @unchecked Sendable {
-    private let lock = NSLock()
-    private let rootLease: SecurityScopedResourceLease
-    private var references = 0
-    private var isReleased = false
-
-    init(rootLease: SecurityScopedResourceLease) {
-        self.rootLease = rootLease
-    }
-
-    func makeLease() -> SecurityScopedResourceLease {
-        lock.lock()
-        guard !isReleased else {
-            lock.unlock()
-            return .none
-        }
-        references += 1
-        lock.unlock()
-        return SecurityScopedResourceLease { [self] in
-            releaseReference()
-        }
-    }
-
-    private func releaseReference() {
-        lock.lock()
-        guard references > 0 else {
-            lock.unlock()
-            return
-        }
-        references -= 1
-        let shouldReleaseRoot = references == 0 && !isReleased
-        if shouldReleaseRoot { isReleased = true }
-        lock.unlock()
-        if shouldReleaseRoot { rootLease.release() }
-    }
-
-    deinit {
-        lock.lock()
-        let shouldReleaseRoot = !isReleased
-        isReleased = true
-        lock.unlock()
-        if shouldReleaseRoot { rootLease.release() }
-    }
-}
-
 /// Groups selected files by the directory that actually needs authorization.
 /// Directory selections cover descendants, so a parent scope is retained once
 /// instead of prompting once for every dropped file.
@@ -469,4 +421,14 @@ nonisolated struct LocalAudioResourceResolver: Sendable {
             throw LocalAudioResolutionError.permissionDenied
         }
     }
+}
+
+@MainActor
+final class AuthorizedSourceRootsProvider {
+    private var roots: [UUID: AuthorizedSourceRoot] = [:]
+
+    func snapshot() -> [UUID: AuthorizedSourceRoot] { roots }
+    func set(_ root: AuthorizedSourceRoot, for sourceID: UUID) { roots[sourceID] = root }
+    func remove(sourceID: UUID) { roots.removeValue(forKey: sourceID) }
+    func removeAll() { roots.removeAll() }
 }

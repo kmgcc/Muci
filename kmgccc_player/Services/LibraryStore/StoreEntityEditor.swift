@@ -204,11 +204,27 @@ final class StoreEntityEditor {
         }
     }
 
-    /// Playback snapshots of a list's tracks, for the artwork generator and
-    /// the album's motion artwork.
-    func tracks(in scope: TrackScope) async -> [Track] {
-        guard let session else { return [] }
-        return (try? await session.tracks(in: scope)) ?? []
+    /// The covers of an artist's songs, for the artwork generator.
+    func coverSources(ofArtist id: String) async -> [ArtistArtworkTrackSource] {
+        let covers = try? await session?.read { store in
+            try store.trackRows(try store.trackIDs(scope: .artist(id), sort: .title, playableOnly: true).value).compactMap { row in
+                try row.artworkHash.flatMap { try store.artworkFile($0) }.map {
+                    ArtistArtworkTrackSource(orderKey: row.id, artworkData: nil, artworkURL: $0.url)
+                }
+            }
+        }
+        return covers ?? []
+    }
+
+    /// The album as motion-artwork lookups ask about it: one of its songs,
+    /// preferring one that follows the album's artwork.
+    func motionQuery(ofAlbum id: String) async -> MusicEnrichmentQuery? {
+        let song = try? await session?.read { store -> EnrichmentTrack? in
+            let ids = try store.trackIDs(scope: .album(id), sort: .custom).value
+            let follower = try ids.first { try store.enrichmentMotion($0)?.isTrackChosen != true }
+            return try (follower ?? ids.first).flatMap { try store.enrichmentTrack($0) }
+        }
+        return song.flatMap { $0 }.map(LibraryMusicEnrichmentStore.query)
     }
 
     // MARK: Catalog track order

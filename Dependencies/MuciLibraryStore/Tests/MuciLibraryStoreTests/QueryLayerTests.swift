@@ -68,16 +68,17 @@ import Testing
         #expect(ChangeDependency(tracks: [b]).tracksAffected(by: edited) == [b])
     }
 
-    @Test func externalPlaybackMatchesByTitleThenScores() async throws {
+    @Test func externalPlaybackCandidatesShareTheTitleOrAnArtist() async throws {
         let f = try Fixture()
         let right = try await f.track("Song", artist: "Singer", album: "Record")
-        let other = try await f.track("song", artist: "Someone Else", album: "Other")
-        _ = try await f.track("Different")
-        try await f.store.pool.write { db in try db.execute(sql: "UPDATE track SET duration_ms = 200000 WHERE id = ?", arguments: [right]) }
-        let matches = try f.store.matchTracks(title: "SONG", artist: "Singer feat. X", album: "record", durationMs: 201_000)
-        #expect(matches.map(\.id) == [right, other])
-        #expect(matches[0].score == 1)
-        #expect(try f.store.matchTracks(title: "Nothing", artist: nil, album: nil, durationMs: nil).isEmpty)
+        let sameTitle = try await f.track("song", artist: "Someone Else", album: "Other")
+        let sameArtist = try await f.track("Song (Live)", artist: "Singer", album: "Live")
+        _ = try await f.track("Different", artist: "Another")
+        let found = try f.store.matchCandidates(title: "SONG", artist: "Singer feat. X")
+        #expect(Set(found.prefix(2).map(\.id)) == [right, sameTitle])
+        #expect(found.map(\.id).last == sameArtist)
+        #expect(found.count == 3)
+        #expect(try f.store.matchCandidates(title: "Nothing", artist: nil).isEmpty)
     }
 
     @Test func enumerationWalksEveryTrackInBatches() async throws {

@@ -45,6 +45,8 @@ public struct NowPlayingTrack: Sendable, Equatable {
     /// The track's description, else its album's, else its primary artist's
     /// (v1 detail rule).
     public var detail = TrackDescription()
+    public var language = ""
+    public var labelOrCompany = ""
 
     /// Whether `batch` may change this value. Album-level motion is read
     /// through the album, so the album's resources count too.
@@ -108,12 +110,14 @@ extension LibraryStore {
             let stats = try Row.fetchOne(db, sql: "SELECT * FROM track_stats WHERE track_id = ?", arguments: [id]).map(TrackStats.init(row:)) ?? TrackStats()
             let detail = try Self.trackDescription(db, trackID: id, albumID: albumID, albumTitle: track["album_title"],
                                                         primaryArtist: credits.first { $0.role == "primary" })
+            let values = try Self.entryFields(db, type: "track", id: id, fields: ["language", "labelOrCompany"])
             return NowPlayingTrack(
                 id: id, title: track["title"], artist: track["artist_display"], credits: credits,
                 album: track["album_title"], albumArtist: track["album_artist_display"], albumID: albumID,
                 durationMs: track["duration_ms"], lyricsOffsetMs: track["lyrics_offset_ms"],
                 available: (track["availability"] as String) == "available",
-                artwork: artwork, lyrics: lyrics, motion: motion, stats: stats, detail: detail)
+                artwork: artwork, lyrics: lyrics, motion: motion, stats: stats, detail: detail,
+                language: EffectiveMetadata.text(values["language"]) ?? "", labelOrCompany: EffectiveMetadata.text(values["labelOrCompany"]) ?? "")
         }
     }
 

@@ -347,6 +347,7 @@ public enum AutomationMethod {
     public static let lyricsRefresh = "lyrics.refresh"
     public static let jobsList = "jobs.list"
     public static let jobsGet = "jobs.get"
+    public static let jobsItems = "jobs.items"
     public static let jobsWait = "jobs.wait"
     public static let jobsCancel = "jobs.cancel"
     public static let jobsRetry = "jobs.retry"
@@ -364,8 +365,9 @@ public enum AutomationMethod {
     public static let storageRepair = "storage.repair"
     public static let storageOrphans = "storage.orphans"
     public static let storageBackup = "storage.backup"
-    public static let storageDiff = "storage.diff"
-    public static let storageReload = "storage.reload"
+    public static let storageBackupsList = "storage.backups.list"
+    public static let storageBackupsDelete = "storage.backups.delete"
+    public static let storageRestore = "storage.restore"
     public static let automationCapabilities = "automation.capabilities"
     public static let automationScopes = "automation.scopes"
     public static let automationGrantScope = "automation.grantScope"
@@ -420,12 +422,21 @@ public struct AutomationLibrarySummary: Codable, Equatable, Sendable, Identifiab
     public let displayName: String
     public let mode: AutomationLibraryMode
     public let isActive: Bool
+    /// `v2`, or `legacy` for a library an App before 2.5 made.
+    public let format: String
+    /// `none`, or `required` while a legacy library waits to be migrated.
+    public let migration: String
 
-    public init(id: UUID, displayName: String, mode: AutomationLibraryMode, isActive: Bool) {
+    public init(
+        id: UUID, displayName: String, mode: AutomationLibraryMode, isActive: Bool,
+        format: String = "v2", migration: String = "none"
+    ) {
         self.id = id
         self.displayName = displayName
         self.mode = mode
         self.isActive = isActive
+        self.format = format
+        self.migration = migration
     }
 }
 
@@ -3162,6 +3173,43 @@ public struct AutomationJobRetryResult: Codable, Equatable, Sendable {
     }
 }
 
+/// One file of a finished import, as `jobs.items` pages them.
+public struct AutomationJobItem: Codable, Equatable, Sendable {
+    public let index: Int
+    public let filePath: String
+    /// `succeeded`, `skipped` or `failed`.
+    public let state: String
+    /// Every Track of the file; a CUE or SACD image has several.
+    public let trackIDs: [UUID]
+    public let message: String?
+
+    public init(index: Int, filePath: String, state: String, trackIDs: [UUID], message: String?) {
+        self.index = index
+        self.filePath = filePath
+        self.state = state
+        self.trackIDs = trackIDs
+        self.message = message
+    }
+}
+
+public struct AutomationJobItemsResult: Codable, Equatable, Sendable {
+    public let jobID: UUID
+    public let items: [AutomationJobItem]
+    public let total: Int
+    public let offset: Int
+    public let limit: Int
+    public let nextOffset: Int?
+
+    public init(jobID: UUID, items: [AutomationJobItem], total: Int, offset: Int, limit: Int) {
+        self.jobID = jobID
+        self.items = items
+        self.total = total
+        self.offset = offset
+        self.limit = limit
+        nextOffset = offset + items.count < total && !items.isEmpty ? offset + items.count : nil
+    }
+}
+
 public struct AutomationJobListResult: Codable, Equatable, Sendable {
     public let jobs: [AutomationJobSummary]
 
@@ -3370,15 +3418,30 @@ public struct AutomationSettingsResult: Codable, Equatable, Sendable {
     }
 }
 
+/// What one part of a library takes on disk.
+public struct AutomationStorageUsagePart: Codable, Equatable, Sendable {
+    public let fileCount: Int
+    public let bytes: Int64
+    /// What the disk gives up for it: clones and compression count once.
+    public let allocatedBytes: Int64
+
+    public init(fileCount: Int, bytes: Int64, allocatedBytes: Int64) {
+        self.fileCount = fileCount
+        self.bytes = bytes
+        self.allocatedBytes = allocatedBytes
+    }
+}
+
 public struct AutomationStorageResult: Codable, Equatable, Sendable {
     public let libraryID: UUID?
     public let mode: String?
     public let rootPath: String?
+    public let format: String
     public let schemaVersion: Int?
-    public let manifestPresent: Bool
-    public let missingRequiredDirectories: [String]
+    /// `database`, `managedAudio`, `artwork`, `motionArtwork`, `searchIndex`, `backups`, `caches`.
+    public let usage: [String: AutomationStorageUsagePart]
+    /// `passed`, `failed` or `notRun`.
     public let validation: String
-    public let validationMessage: String?
     public let issues: [AutomationStorageIssue]
     public let issueCount: Int
     public let offset: Int
@@ -3389,69 +3452,37 @@ public struct AutomationStorageResult: Codable, Equatable, Sendable {
     public let mediaHasMore: Bool
     public let message: String
 
+    /// `issues` and `mediaIssues` are whole; the result keeps one page of each.
     public init(
         libraryID: UUID?,
         mode: String?,
         rootPath: String?,
+        format: String = "v2",
         schemaVersion: Int?,
-        manifestPresent: Bool,
-        missingRequiredDirectories: [String] = [],
+        usage: [String: AutomationStorageUsagePart] = [:],
         validation: String,
-        validationMessage: String? = nil,
         issues: [AutomationStorageIssue] = [],
-        issueCount: Int? = nil,
+        mediaIssues: [AutomationStorageIssue] = [],
         offset: Int = 0,
         limit: Int = 100,
-        hasMore: Bool = false,
-        mediaIssues: [AutomationStorageIssue] = [],
-        mediaIssueCount: Int? = nil,
-        mediaHasMore: Bool = false,
         message: String
     ) {
         self.libraryID = libraryID
         self.mode = mode
         self.rootPath = rootPath
+        self.format = format
         self.schemaVersion = schemaVersion
-        self.manifestPresent = manifestPresent
-        self.missingRequiredDirectories = missingRequiredDirectories.sorted()
+        self.usage = usage
         self.validation = validation
-        self.validationMessage = validationMessage
-        self.issues = issues
-        self.issueCount = issueCount ?? issues.count
         self.offset = max(0, offset)
         self.limit = max(1, limit)
-        self.hasMore = hasMore
-        self.mediaIssues = mediaIssues
-        self.mediaIssueCount = mediaIssueCount ?? mediaIssues.count
-        self.mediaHasMore = mediaHasMore
+        self.issues = Array(issues.dropFirst(self.offset).prefix(self.limit))
+        issueCount = issues.count
+        hasMore = self.offset + self.limit < issues.count
+        self.mediaIssues = Array(mediaIssues.dropFirst(self.offset).prefix(self.limit))
+        mediaIssueCount = mediaIssues.count
+        mediaHasMore = self.offset + self.limit < mediaIssues.count
         self.message = message
-    }
-
-    private enum CodingKeys: String, CodingKey {
-        case libraryID, mode, rootPath, schemaVersion, manifestPresent
-        case missingRequiredDirectories, validation, validationMessage, issues
-        case issueCount, offset, limit, hasMore, mediaIssues, mediaIssueCount, mediaHasMore, message
-    }
-
-    public init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        libraryID = try container.decodeIfPresent(UUID.self, forKey: .libraryID)
-        mode = try container.decodeIfPresent(String.self, forKey: .mode)
-        rootPath = try container.decodeIfPresent(String.self, forKey: .rootPath)
-        schemaVersion = try container.decodeIfPresent(Int.self, forKey: .schemaVersion)
-        manifestPresent = try container.decode(Bool.self, forKey: .manifestPresent)
-        missingRequiredDirectories = try container.decodeIfPresent([String].self, forKey: .missingRequiredDirectories) ?? []
-        validation = try container.decode(String.self, forKey: .validation)
-        validationMessage = try container.decodeIfPresent(String.self, forKey: .validationMessage)
-        issues = try container.decodeIfPresent([AutomationStorageIssue].self, forKey: .issues) ?? []
-        issueCount = try container.decodeIfPresent(Int.self, forKey: .issueCount) ?? issues.count
-        offset = try container.decodeIfPresent(Int.self, forKey: .offset) ?? 0
-        limit = try container.decodeIfPresent(Int.self, forKey: .limit) ?? max(1, issues.count)
-        hasMore = try container.decodeIfPresent(Bool.self, forKey: .hasMore) ?? false
-        mediaIssues = try container.decodeIfPresent([AutomationStorageIssue].self, forKey: .mediaIssues) ?? []
-        mediaIssueCount = try container.decodeIfPresent(Int.self, forKey: .mediaIssueCount) ?? mediaIssues.count
-        mediaHasMore = try container.decodeIfPresent(Bool.self, forKey: .mediaHasMore) ?? false
-        message = try container.decode(String.self, forKey: .message)
     }
 }
 
@@ -3473,82 +3504,86 @@ public struct AutomationStorageIssue: Codable, Equatable, Sendable, Identifiable
 
 public struct AutomationStorageOrphansResult: Codable, Equatable, Sendable {
     public let libraryID: UUID?
-    public let playlistReferenceIssues: [AutomationPlaylistReferenceIssue]
-    public let orphanReferenceCount: Int
+    /// Paths from the Library folder.
+    public let files: [String]
+    public let fileCount: Int
+    public let offset: Int
+    public let limit: Int
+    public let hasMore: Bool
     public let message: String
 
-    public init(
-        libraryID: UUID?,
-        playlistReferenceIssues: [AutomationPlaylistReferenceIssue],
-        message: String
-    ) {
+    /// `files` is the whole list; the result keeps one page of it.
+    public init(libraryID: UUID?, files: [String], offset: Int = 0, limit: Int = 100, message: String) {
         self.libraryID = libraryID
-        self.playlistReferenceIssues = playlistReferenceIssues
-        self.orphanReferenceCount = playlistReferenceIssues.reduce(0) {
-            $0 + $1.missingTrackIDs.count
-        }
+        self.offset = max(0, offset)
+        self.limit = max(1, limit)
+        self.files = Array(files.dropFirst(self.offset).prefix(self.limit))
+        fileCount = files.count
+        hasMore = self.offset + self.limit < files.count
         self.message = message
+    }
+}
+
+/// One copy of the Library database. Audio, covers and motion artwork are not in it.
+public struct AutomationStorageBackup: Codable, Equatable, Sendable, Identifiable {
+    /// What `storage.restore` and `storage.backups.delete` take.
+    public let name: String
+    public let path: String
+    public let createdAt: Date
+    public let bytes: Int64
+    public var id: String { name }
+
+    public init(name: String, path: String, createdAt: Date, bytes: Int64) {
+        self.name = name
+        self.path = path
+        self.createdAt = createdAt
+        self.bytes = bytes
     }
 }
 
 public struct AutomationStorageBackupResult: Codable, Equatable, Sendable {
     public let libraryID: UUID?
-    public let backupPath: String
-    public let createdAt: Date
-    public let copiedFileCount: Int
-    public let omittedFileCount: Int
-    public let copiedBytes: Int64
-    public let failures: [String]
+    public let backup: AutomationStorageBackup
+    /// Older backups the retention limit removed.
+    public let removedBackups: [String]
     public let message: String
 
-    public init(
-        libraryID: UUID?,
-        backupPath: String,
-        createdAt: Date,
-        copiedFileCount: Int,
-        omittedFileCount: Int,
-        copiedBytes: Int64,
-        failures: [String] = [],
-        message: String
-    ) {
+    public init(libraryID: UUID?, backup: AutomationStorageBackup, removedBackups: [String] = [], message: String) {
         self.libraryID = libraryID
-        self.backupPath = backupPath
-        self.createdAt = createdAt
-        self.copiedFileCount = copiedFileCount
-        self.omittedFileCount = omittedFileCount
-        self.copiedBytes = copiedBytes
-        self.failures = failures
+        self.backup = backup
+        self.removedBackups = removedBackups
         self.message = message
     }
 }
 
-public struct AutomationStorageDiffResult: Codable, Equatable, Sendable {
+public struct AutomationStorageBackupsResult: Codable, Equatable, Sendable {
     public let libraryID: UUID?
-    public let backupPath: String
-    public let added: [String]
-    public let removed: [String]
-    public let changed: [String]
-    public let unchangedCount: Int
-    public let truncated: Bool
+    /// Newest first.
+    public let backups: [AutomationStorageBackup]
     public let message: String
 
-    public init(
-        libraryID: UUID?,
-        backupPath: String,
-        added: [String],
-        removed: [String],
-        changed: [String],
-        unchangedCount: Int,
-        truncated: Bool = false,
-        message: String
-    ) {
+    public init(libraryID: UUID?, backups: [AutomationStorageBackup], message: String) {
         self.libraryID = libraryID
-        self.backupPath = backupPath
-        self.added = added.sorted()
-        self.removed = removed.sorted()
-        self.changed = changed.sorted()
-        self.unchangedCount = unchangedCount
-        self.truncated = truncated
+        self.backups = backups
+        self.message = message
+    }
+}
+
+public struct AutomationStorageRestoreResult: Codable, Equatable, Sendable {
+    public let libraryID: UUID?
+    public let restored: AutomationStorageBackup
+    /// The Library as it was before the restore.
+    public let previous: AutomationStorageBackup?
+    public let applied: Bool
+    public let dryRun: Bool
+    public let message: String
+
+    public init(libraryID: UUID?, restored: AutomationStorageBackup, previous: AutomationStorageBackup? = nil, applied: Bool, dryRun: Bool, message: String) {
+        self.libraryID = libraryID
+        self.restored = restored
+        self.previous = previous
+        self.applied = applied
+        self.dryRun = dryRun
         self.message = message
     }
 }
@@ -3816,7 +3851,7 @@ public enum AutomationToolCatalog {
         AutomationToolDescriptor(
             name: AutomationMethod.libraryBundleExport,
             title: "Export Complete Library Bundle",
-            description: "Create a path-free package containing Track metadata, Playlist membership, available audio files, artwork and lyrics. Destination is selected in the App; large exports run as a cancellable Job and require foreground confirmation.",
+            description: "Write the whole Library as open files: JSON lines for Tracks, Albums, Artists, Playlists and playback history, plus covers, lyrics and, unless includeAudio is false, the audio files. Destination is selected in the App; the export runs as a cancellable Job and requires foreground confirmation.",
             readOnly: false,
             requiresConfirmation: true,
             scopes: [.artworkRead, .filesRead, .libraryRead, .lyricsRead, .metadataRead, .playlistRead],
@@ -4140,7 +4175,7 @@ public enum AutomationToolCatalog {
         AutomationToolDescriptor(
             name: AutomationMethod.filesExport,
             title: "Export Track Files",
-            description: "Copy selected audio files to a folder chosen in the App. Managed files and currently authorized referenced files are supported; originals and Library membership remain unchanged.",
+            description: "Copy selected Tracks' files to a folder chosen in the App: audio by default, and lyrics, covers or motion artwork when include names them. Originals and Library membership remain unchanged.",
             readOnly: false,
             scopes: [.filesRead, .libraryRead],
             risk: .low,
@@ -4591,6 +4626,15 @@ public enum AutomationToolCatalog {
             inputSchema: jobIDInputSchema
         ),
         AutomationToolDescriptor(
+            name: AutomationMethod.jobsItems,
+            title: "List Job Files",
+            description: "Read, page by page, what an import Job did with each file: its state, the Tracks it became and why it failed.",
+            readOnly: true,
+            scopes: [.diagnosticsRead, .filesRead],
+            risk: .low,
+            inputSchema: jobItemsInputSchema
+        ),
+        AutomationToolDescriptor(
             name: AutomationMethod.jobsWait,
             title: "Wait for Job",
             description: "Wait for one library Job to finish or for a bounded timeout. Maximum wait is 25 seconds; returns the latest snapshot on timeout. The wait can be cancelled without cancelling the Job.",
@@ -4709,7 +4753,7 @@ public enum AutomationToolCatalog {
         AutomationToolDescriptor(
             name: AutomationMethod.storageInspect,
             title: "Inspect Library Storage",
-            description: "Read the active Library storage mode, schema, root and required-directory health without writing files or exposing secrets.",
+            description: "Read what the active Library takes on disk: database, managed audio, covers, motion artwork, search index, backups and caches. Writes nothing.",
             readOnly: true,
             scopes: [.storageRead],
             risk: .low,
@@ -4718,7 +4762,7 @@ public enum AutomationToolCatalog {
         AutomationToolDescriptor(
             name: AutomationMethod.storageValidate,
             title: "Validate Library Storage",
-            description: "Run the App-owned storage, sidecar, index, manifest and playback-history consistency validator against the active Library. Returns paginated consistency issues plus separate cheap existence/readability checks for recorded media paths; it does not decode or repair audio files. Use background:true when a large Library takes too long for a synchronous result.",
+            description: "Check the active Library: database integrity, references between records, covers and motion artwork that are missing, and the search index. Returns paginated issues plus separate existence checks of every Track's file; it does not decode or repair audio files. Use background:true when a large Library takes too long for a synchronous result.",
             readOnly: true,
             scopes: [.storageRead],
             risk: .low,
@@ -4728,8 +4772,8 @@ public enum AutomationToolCatalog {
         ),
         AutomationToolDescriptor(
             name: AutomationMethod.storageRepair,
-            title: "Repair Library Scaffolding",
-            description: "Repair only missing App-owned Library directories and the default scoped-settings file, then leave domain data untouched.",
+            title: "Rebuild Derived Library Data",
+            description: "Rebuild the search index and list thumbnails and remove files an interrupted import left behind. Tracks, Playlists, covers and audio stay as they are.",
             readOnly: false,
             scopes: [.storageWrite, .diagnosticsRepair],
             risk: .medium,
@@ -4739,38 +4783,51 @@ public enum AutomationToolCatalog {
         AutomationToolDescriptor(
             name: AutomationMethod.storageOrphans,
             title: "Find Storage Orphans",
-            description: "Report Playlist memberships that reference missing Track sidecars without changing the Library.",
+            description: "List files in the Library folder that no record names, such as audio left behind by a restored backup. Nothing is deleted.",
             readOnly: true,
             scopes: [.storageRead],
             risk: .low,
-            inputSchema: emptyInputSchema
+            inputSchema: storagePageInputSchema
         ),
         AutomationToolDescriptor(
             name: AutomationMethod.storageBackup,
-            title: "Back Up Library Metadata",
-            description: "Create an App-owned, machine-readable backup of Library JSON sidecars and enrichment assets without copying audio files, indexes or caches; retain only the newest backup for the Library.",
+            title: "Back Up Library Database",
+            description: "Copy the Library database into its Backups folder and verify the copy. Audio, covers and motion artwork are separate files and are not copied. The newest 5 backups are kept.",
             readOnly: false,
             scopes: [.storageRead],
             risk: .low,
             inputSchema: emptyInputSchema
         ),
         AutomationToolDescriptor(
-            name: AutomationMethod.storageDiff,
-            title: "Compare Library Metadata",
-            description: "Compare the current App-owned JSON/sidecar snapshot with a backup previously created by storage.backup.",
+            name: AutomationMethod.storageBackupsList,
+            title: "List Library Backups",
+            description: "List the Library's database backups, newest first.",
             readOnly: true,
             scopes: [.storageRead],
             risk: .low,
-            inputSchema: storageDiffInputSchema
+            inputSchema: emptyInputSchema
         ),
         AutomationToolDescriptor(
-            name: AutomationMethod.storageReload,
-            title: "Reload Library Storage",
-            description: "Reload the active Library from its current App-owned storage after an external, controlled change; no arbitrary write is performed by this capability.",
+            name: AutomationMethod.storageBackupsDelete,
+            title: "Delete Library Backup",
+            description: "Delete one database backup by name. Requires foreground confirmation.",
             readOnly: false,
-            scopes: [.storageRead, .diagnosticsRepair],
-            risk: .medium,
-            inputSchema: emptyInputSchema
+            requiresConfirmation: true,
+            scopes: [.storageRead, .storageWrite],
+            risk: .high,
+            supportsDryRun: true,
+            inputSchema: storageBackupInputSchema
+        ),
+        AutomationToolDescriptor(
+            name: AutomationMethod.storageRestore,
+            title: "Restore Library Backup",
+            description: "Put the Library database back to a backup. The present state is backed up first, playback stops and the Library reopens. Requires foreground confirmation.",
+            readOnly: false,
+            requiresConfirmation: true,
+            scopes: [.storageRead, .storageWrite, .diagnosticsRepair],
+            risk: .high,
+            supportsDryRun: true,
+            inputSchema: storageBackupInputSchema
         ),
         AutomationToolDescriptor(
             name: AutomationMethod.automationScopes,
@@ -4951,6 +5008,7 @@ public enum AutomationToolCatalog {
         "type": .string("object"),
         "additionalProperties": .boolean(false),
         "properties": .object([
+            "includeAudio": .object(["type": .string("boolean"), "description": .string("Default true.")]),
             "dryRun": .object(["type": .string("boolean")]),
             "confirm": .object(["type": .string("boolean")])
         ])
@@ -5776,6 +5834,13 @@ public enum AutomationToolCatalog {
                 "minItems": .number(1),
                 "maxItems": .number(500),
                 "items": .object(["type": .string("string")])
+            ]),
+            "include": .object([
+                "type": .string("array"),
+                "minItems": .number(1),
+                "uniqueItems": .boolean(true),
+                "description": .string("Default [\"audio\"]."),
+                "items": .object(["type": .string("string"), "enum": .array([.string("audio"), .string("lyrics"), .string("artwork"), .string("motion")])])
             ])
         ])
     ])
@@ -5919,12 +5984,35 @@ public enum AutomationToolCatalog {
         ])
     ])
 
-    private static let storageDiffInputSchema: AutomationJSONValue = .object([
+    private static let storagePageInputSchema: AutomationJSONValue = .object([
         "type": .string("object"),
         "additionalProperties": .boolean(false),
-        "required": .array([.string("backupPath")]),
         "properties": .object([
-            "backupPath": .object(["type": .string("string"), "minLength": .number(1)])
+            "offset": .object(["type": .string("integer"), "minimum": .number(0)]),
+            "limit": .object(["type": .string("integer"), "minimum": .number(1), "maximum": .number(100)])
+        ])
+    ])
+
+    private static let storageBackupInputSchema: AutomationJSONValue = .object([
+        "type": .string("object"),
+        "additionalProperties": .boolean(false),
+        "required": .array([.string("name")]),
+        "properties": .object([
+            "name": .object(["type": .string("string"), "minLength": .number(1), "description": .string("A backup's name from storage.backups.list.")]),
+            "dryRun": .object(["type": .string("boolean")]),
+            "confirm": .object(["type": .string("boolean")])
+        ])
+    ])
+
+    private static let jobItemsInputSchema: AutomationJSONValue = .object([
+        "type": .string("object"),
+        "additionalProperties": .boolean(false),
+        "required": .array([.string("jobID")]),
+        "properties": .object([
+            "jobID": .object(["type": .string("string")]),
+            "state": .object(["type": .string("string"), "enum": .array([.string("succeeded"), .string("skipped"), .string("failed")])]),
+            "offset": .object(["type": .string("integer"), "minimum": .number(0)]),
+            "limit": .object(["type": .string("integer"), "minimum": .number(1), "maximum": .number(500)])
         ])
     ])
 

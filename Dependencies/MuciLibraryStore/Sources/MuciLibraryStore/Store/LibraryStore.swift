@@ -82,6 +82,7 @@ public final class LibraryStore: Sendable {
             try db.execute(sql: "PRAGMA journal_size_limit = 67108864")
             let cacheKiB = db.configuration.readonly ? 4096 : 8192
             try db.execute(sql: "PRAGMA cache_size = -\(cacheKiB)")
+            StoreFunctions.register(db)
         }
         pool = try DatabasePool(path: rootURL.appendingPathComponent("Library.sqlite").path, configuration: config)
         schemaState = try Schema.prepare(pool, steps: schemaSteps, backupsURL: rootURL.appendingPathComponent("Backups"))

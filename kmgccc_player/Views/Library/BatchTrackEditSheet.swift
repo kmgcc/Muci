@@ -28,11 +28,6 @@ struct BatchTrackEditSheet: View {
         var saveError: String?
     }
 
-    private struct TrackDraftChangeSet {
-        let hasChanges: Bool
-        let persistenceMode: TrackEditPersistenceMode
-    }
-
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var colorScheme
     @Environment(AppSettings.self) private var settings
@@ -405,7 +400,7 @@ struct BatchTrackEditSheet: View {
                         importedVideo: $pendingMotionVideo,
                         isValidatingImport: $isMotionImportValidating,
                         scope: $motionScope,
-                        hasOwnChoice: track.motionArtwork?.isUserSelected == true,
+                        hasOwnChoice: currentOriginal?.motionIsUserSelected == true,
                         followAlbum: $followAlbumMotion
                     )
                     // Search fields start from each song's own title and artist.
@@ -597,7 +592,7 @@ struct BatchTrackEditSheet: View {
         guard let track = currentTrack else { return nil }
         return MusicEnrichmentQuery(
             key: "track:" + track.id.uuidString, title: title, artist: artist, album: album,
-            duration: track.duration, albumArtist: track.albumArtist, sourceAlbumIdentity: track.audioProgramLookupScope
+            duration: track.duration, albumArtist: track.albumArtist, sourceAlbumIdentity: track.programScope
         )
     }
 

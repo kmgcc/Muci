@@ -262,7 +262,7 @@ struct AutomationSettingsView: View {
 
     private func syncAgentSkillExport() {
         guard let executable = AutomationSkillInstaller.automationExecutableURL else { return }
-        try? AutomationSkillInstaller.syncExport(executableURL: executable)
+        _ = try? AutomationSkillInstaller.syncExport(executableURL: executable)
     }
 
     private func copySkillPath() {
@@ -285,16 +285,15 @@ private struct TrustedAudioRootSettingsSection: View {
     @State private var trustedAudioRootPath: String?
     @State private var errorMessage: String?
 
-    private var activeContext: LibraryContext? { appSession.activeLibraryBinding.context }
     private var isWorking: Bool { appSession.librarySetupFlow.operation == .working }
 
     var body: some View {
         Group {
-            if activeContext?.mode == .referenced {
+            if appSession.activeLibraryMode == .referenced {
                 section
             }
         }
-        .task(id: appSession.activeLibraryBinding.generation) {
+        .task(id: appSession.storeSession?.generation) {
             await reload()
         }
         .alert("操作失败", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
@@ -343,14 +342,13 @@ private struct TrustedAudioRootSettingsSection: View {
     }
 
     private func reload() async {
-        let targetLibraryID = activeContext?.id
-        guard let settings = try? await appSession.libraryScopedSettings(),
-              activeContext?.id == targetLibraryID else { return }
-        trustedAudioRootPath = settings.trustedAudioRootPath
+        let path = await appSession.storeSession?.trustedAudioRoot()?.path
+        guard !Task.isCancelled else { return }
+        trustedAudioRootPath = path
     }
 
     private func chooseTrustedAudioRoot() {
-        guard let libraryID = activeContext?.id else { return }
+        guard let session = appSession.storeSession else { return }
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
@@ -359,34 +357,19 @@ private struct TrustedAudioRootSettingsSection: View {
         panel.prompt = "选择"
         panel.begin { result in
             guard result == .OK, let url = panel.url else { return }
-            let access = LibraryInitialImportSelection(urls: [url])
-            Task { @MainActor in
-                defer { access.release() }
-                do {
-                    try await appSession.setTrustedAudioRoot(
-                        url: url,
-                        selection: access,
-                        libraryID: libraryID
-                    )
-                    await reload()
-                } catch {
-                    guard activeContext?.id == libraryID else { return }
-                    errorMessage = "无法保存受信任目录。"
-                }
-            }
+            save(url, in: session, failure: "无法保存受信任目录。")
         }
     }
 
     private func clearTrustedAudioRoot() {
-        guard let libraryID = activeContext?.id else { return }
-        Task { @MainActor in
-            do {
-                try await appSession.clearTrustedAudioRoot(libraryID: libraryID)
-                await reload()
-            } catch {
-                guard activeContext?.id == libraryID else { return }
-                errorMessage = "无法移除受信任目录。"
-            }
+        guard let session = appSession.storeSession else { return }
+        save(nil, in: session, failure: "无法移除受信任目录。")
+    }
+
+    private func save(_ url: URL?, in session: StoreLibrarySession, failure: String) {
+        Task {
+            do { try await session.setTrustedAudioRoot(url) } catch { errorMessage = failure }
+            await reload()
         }
     }
 }

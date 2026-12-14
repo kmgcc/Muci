@@ -91,63 +91,6 @@ final class NowPlayingPresentationTests: XCTestCase {
         XCTAssertTrue(presentation.canUseEnrichmentArtwork)
     }
 
-    func testPlaybackLyricsCacheKeyTracksEveryInputValue() {
-        let trackID = UUID()
-        let original = PlaybackLyricsCacheKey(
-            trackID: trackID,
-            lyricsText: "line lyrics",
-            ttmlLyricText: "<tt>word lyrics</tt>",
-            lyricsFileName: "lyrics.lrc",
-            ttmlLyricsFileName: "lyrics.ttml"
-        )
-
-        XCTAssertEqual(
-            original,
-            PlaybackLyricsCacheKey(
-                trackID: trackID,
-                lyricsText: "line lyrics",
-                ttmlLyricText: "<tt>word lyrics</tt>",
-                lyricsFileName: "lyrics.lrc",
-                ttmlLyricsFileName: "lyrics.ttml"
-            )
-        )
-        XCTAssertNotEqual(original, PlaybackLyricsCacheKey(
-            trackID: UUID(),
-            lyricsText: "line lyrics",
-            ttmlLyricText: "<tt>word lyrics</tt>",
-            lyricsFileName: "lyrics.lrc",
-            ttmlLyricsFileName: "lyrics.ttml"
-        ))
-        XCTAssertNotEqual(original, PlaybackLyricsCacheKey(
-            trackID: trackID,
-            lyricsText: "changed line lyrics",
-            ttmlLyricText: "<tt>word lyrics</tt>",
-            lyricsFileName: "lyrics.lrc",
-            ttmlLyricsFileName: "lyrics.ttml"
-        ))
-        XCTAssertNotEqual(original, PlaybackLyricsCacheKey(
-            trackID: trackID,
-            lyricsText: "line lyrics",
-            ttmlLyricText: "<tt>changed word lyrics</tt>",
-            lyricsFileName: "lyrics.lrc",
-            ttmlLyricsFileName: "lyrics.ttml"
-        ))
-        XCTAssertNotEqual(original, PlaybackLyricsCacheKey(
-            trackID: trackID,
-            lyricsText: "line lyrics",
-            ttmlLyricText: "<tt>word lyrics</tt>",
-            lyricsFileName: "new-lyrics.lrc",
-            ttmlLyricsFileName: "lyrics.ttml"
-        ))
-        XCTAssertNotEqual(original, PlaybackLyricsCacheKey(
-            trackID: trackID,
-            lyricsText: "line lyrics",
-            ttmlLyricText: "<tt>word lyrics</tt>",
-            lyricsFileName: "lyrics.lrc",
-            ttmlLyricsFileName: "new-lyrics.ttml"
-        ))
-    }
-
     func testTrackArtworkSourceKeyParticipatesInStableEquality() {
         var original = NowPlayingPresentation.emptyLocal
         original.artworkIdentity = "same-artwork"
@@ -266,35 +209,6 @@ final class NowPlayingPresentationTests: XCTestCase {
             ArtworkAssetStore.checksum(for: data)
         )
     }
-
-    func testMissingSidecarRetriesAreSpacedBetweenProgressTicks() {
-        var retry = PlaybackSidecarRetryState()
-        let key = PlaybackSidecarHydrationKey(
-            trackID: UUID(), libraryRoot: "/tmp/library", ttmlURL: URL(fileURLWithPath: "/tmp/lyrics.ttml"), fallbackURL: nil
-        )
-        XCTAssertTrue(retry.begin(key, uptime: 100))
-        for time in stride(from: 100.25, to: 105.0, by: 0.25) {
-            XCTAssertFalse(retry.begin(key, uptime: time))
-        }
-        XCTAssertTrue(retry.begin(key, uptime: 105))
-    }
-
-    func testSidecarInputChangesCanRetryImmediately() {
-        var retry = PlaybackSidecarRetryState()
-        let trackID = UUID()
-        let original = PlaybackSidecarHydrationKey(
-            trackID: trackID, libraryRoot: "/tmp/first", ttmlURL: URL(fileURLWithPath: "/tmp/first/lyrics.ttml"), fallbackURL: nil
-        )
-        let replaced = PlaybackSidecarHydrationKey(
-            trackID: trackID, libraryRoot: "/tmp/first", ttmlURL: URL(fileURLWithPath: "/tmp/first/replacement.ttml"), fallbackURL: nil
-        )
-        let otherLibrary = PlaybackSidecarHydrationKey(
-            trackID: trackID, libraryRoot: "/tmp/second", ttmlURL: original.ttmlURL, fallbackURL: nil
-        )
-        XCTAssertTrue(retry.begin(original, uptime: 100))
-        XCTAssertTrue(retry.begin(replaced, uptime: 100.25))
-        XCTAssertTrue(retry.begin(otherLibrary, uptime: 100.5))
-    }
 }
 
 @MainActor
@@ -332,12 +246,6 @@ final class SmartPlaybackQueueLookupTests: XCTestCase {
     }
 
     private func makeController() -> SmartPlaybackController {
-        let preferences = PreferenceStatsService()
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-        let library = LocalLibraryService(paths: LibraryPaths(rootURL: root), preferenceStatsService: preferences)
-        return SmartPlaybackController(
-            playbackHistoryStore: .inMemory(), preferenceStatsService: preferences, libraryService: library
-        )
+        SmartPlaybackController(playbackHistoryStore: .inMemory(), preferenceStatsService: PreferenceStatsService())
     }
 }

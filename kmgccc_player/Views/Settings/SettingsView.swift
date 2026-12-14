@@ -158,11 +158,6 @@ struct SettingsView: View {
                 subpagePath = []
             }
         }
-        .onChange(of: appSession.isLibraryRepairPresented) { _, isPresented in
-            if isPresented {
-                dismiss()
-            }
-        }
         .onChange(of: appSession.onboarding.revisitRequestCount) { _, _ in
             dismiss()
         }

@@ -237,8 +237,6 @@ nonisolated enum DiskCacheRetention {
 }
 
 nonisolated enum CacheManager {
-    static let staleImportStagingAge: TimeInterval = 24 * 60 * 60
-
     @MainActor private static var routineTrimTask: Task<Void, Never>?
 
     @MainActor
@@ -262,7 +260,6 @@ nonisolated enum CacheManager {
             await cacheServices.playlistArtworkPipeline.clearMemory()
         }
         await ArtworkLoader.clearMemoryCache()
-        await PlaylistPageModelCacheService.shared.removeAll()
         ThemeStore.shared.clearArtworkColorCache()
         trimProcessMemory()
         Task { @MainActor in
@@ -432,13 +429,7 @@ nonisolated enum CacheManager {
         case .otherCache:
             ThemeStore.shared.clearArtworkColorCache()
             services.headerColorExtractor.clearMemory()
-            await removeItems(storage.paths.retiredDataURLs)
             await removeUnregisteredCacheItems(in: storage)
-            _ = await cleanupStaleImportStaging(
-                roots: [storage.importStagingRootURL],
-                reason: "manualClean",
-                maxAge: staleImportStagingAge
-            )
         default:
             break
         }
@@ -453,18 +444,9 @@ nonisolated enum CacheManager {
     /// Cleans every cache category of a library that is not open. External
     /// playback results stay, since only the open store knows which artwork
     /// the listener chose.
-    static func clearInactiveLibraryCaches(rootURL: URL) async {
-        let storage = StorageLocations.scoped(to: LibraryPaths(rootURL: rootURL))
-        await removeItems(
-            LibraryCacheArea.allCases.filter(\.isRemovedWhole).map { $0.url(in: storage) }
-                + storage.paths.retiredDataURLs
-        )
-        await removeUnregisteredCacheItems(in: storage)
-        _ = await cleanupStaleImportStaging(
-            roots: [storage.importStagingRootURL],
-            reason: "inactiveLibraryClean",
-            maxAge: staleImportStagingAge
-        )
+    static func clearInactiveLibraryCaches(_ areas: LibraryFileAreas) async {
+        await removeItems(LibraryCacheArea.allCases.filter(\.isRemovedWhole).map { $0.url(in: areas.caches) })
+        await removeUnregisteredCacheItems(in: areas.caches)
     }
 
     /// Entries under `Cache/` that belong to no registered area, such as a
@@ -473,7 +455,7 @@ nonisolated enum CacheManager {
         let areaPaths = LibraryCacheArea.allCases.map { $0.url(in: storage).standardizedFileURL.path }
         let fileManager = FileManager.default
         var result: [URL] = []
-        var pending = [storage.libraryCacheRootURL.standardizedFileURL]
+        var pending = [storage.cacheRootURL.standardizedFileURL]
         while let directory = pending.popLast() {
             guard let children = try? fileManager.contentsOfDirectory(
                 at: directory,
@@ -492,8 +474,7 @@ nonisolated enum CacheManager {
         return result
     }
 
-    /// Enforces every registered budget, then removes stale import staging
-    /// and files earlier versions left behind.
+    /// Enforces every registered budget.
     @discardableResult
     static func trimAllDiskCaches(
         storage: LibraryStorageLocations
@@ -523,22 +504,9 @@ nonisolated enum CacheManager {
                 }
             }
 
-            let fileManager = FileManager.default
-            for url in storage.paths.retiredDataURLs where fileManager.fileExists(atPath: url.path) {
-                let size = StorageUsageScanner.allocatedSize(of: url)
-                if (try? fileManager.removeItem(at: url)) != nil {
-                    removedFiles += 1
-                    removedBytes += size
-                }
-            }
             return DiskCacheTrimResult(removedFileCount: removedFiles, removedBytes: removedBytes)
         }.value
 
-        _ = await cleanupStaleImportStaging(
-            roots: [storage.importStagingRootURL],
-            reason: "periodicMaintenance",
-            maxAge: staleImportStagingAge
-        )
         if result.removedFileCount > 0 {
             Log.info(
                 "[CacheManager] Disk maintenance removed \(result.removedFileCount) items, freed \(ByteCountFormatter.string(fromByteCount: result.removedBytes, countStyle: .file))",
@@ -546,74 +514,6 @@ nonisolated enum CacheManager {
             )
         }
         return result
-    }
-
-    private static func cleanupStaleImportStaging(
-        roots: [URL],
-        reason: String,
-        maxAge: TimeInterval
-    ) async -> (deleted: Int, failed: Int) {
-        let paths = uniqueURLs(roots).map(\.path)
-        return await Task.detached(priority: .utility) {
-            let fileManager = FileManager.default
-            let cutoff = Date().addingTimeInterval(-maxAge)
-            var deleted = 0
-            var failed = 0
-
-            for path in paths {
-                let root = URL(fileURLWithPath: path, isDirectory: true)
-                guard let children = try? fileManager.contentsOfDirectory(
-                    at: root,
-                    includingPropertiesForKeys: [.isDirectoryKey, .contentModificationDateKey],
-                    options: [.skipsHiddenFiles]
-                ) else { continue }
-
-                for url in children {
-                    let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .contentModificationDateKey])
-                    guard values?.isDirectory == true else { continue }
-
-                    let nested = (try? fileManager.contentsOfDirectory(
-                        at: url,
-                        includingPropertiesForKeys: nil,
-                        options: [.skipsHiddenFiles]
-                    )) ?? []
-                    let isEmpty = nested.isEmpty
-                    let modified = values?.contentModificationDate ?? .distantPast
-                    // An empty directory holds no user content. A non-empty
-                    // one is deleted only when its own marker proves it was
-                    // created by an import session with this identifier.
-                    let owned = isOwnedImportStagingDirectory(url, fileManager: fileManager)
-                    guard isEmpty || (owned && modified < cutoff) else { continue }
-
-                    do {
-                        try fileManager.removeItem(at: url)
-                        deleted += 1
-                    } catch {
-                        failed += 1
-                    }
-                }
-            }
-
-            Log.debug(
-                "[CacheManager] ImportStaging cleanup reason=\(reason) deleted=\(deleted) failed=\(failed)",
-                category: .import
-            )
-            return (deleted, failed)
-        }.value
-    }
-
-    private static func isOwnedImportStagingDirectory(
-        _ url: URL,
-        fileManager: FileManager
-    ) -> Bool {
-        guard let sessionID = UUID(uuidString: url.lastPathComponent) else { return false }
-        let markerURL = url.appendingPathComponent(ImportStagingMarker.fileName)
-        guard let data = try? Data(contentsOf: markerURL) else { return false }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        guard let marker = try? decoder.decode(ImportStagingMarker.self, from: data) else { return false }
-        return marker.schemaVersion == ImportStagingMarker.schemaVersion
-            && marker.sessionID == sessionID
     }
 
     private static func removeUnregisteredCacheItems(in storage: LibraryStorageLocations) async {

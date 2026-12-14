@@ -74,7 +74,7 @@ final class StoreImportService {
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        panel.allowedContentTypes = FileImportService.importSelectionContentTypes
+        panel.allowedContentTypes = LibraryInitialImportSelection.contentTypes
         panel.resolvesAliases = true
         panel.treatsFilePackagesAsDirectories = false
         return await panel.beginSheetModal(for: window) == .OK ? panel.urls : nil
@@ -82,32 +82,81 @@ final class StoreImportService {
 
     // MARK: Importing
 
+    /// The first music of a library, or what the onboarding chose. Folders
+    /// and groups of files that asked for a playlist get their own.
+    func importSelection(_ selection: LibraryInitialImportSelection) async {
+        guard let session else { return }
+        var rest = selection.urls
+        for entry in selection.playlistSourceEntries {
+            let name = entry.displayName
+            guard let playlist = try? await session.write({ try await $0.createPlaylist(name: name) }) else { continue }
+            let paths = Set(entry.urls.map(LibraryImportSourceEntry.canonicalPath))
+            rest.removeAll { paths.contains(LibraryImportSourceEntry.canonicalPath($0)) }
+            let isLast = entry == selection.playlistSourceEntries.last && rest.isEmpty
+            let summary = await importFiles(entry.urls, to: Target(playlistID: playlist), origin: .setup, waitsForEnrichment: isLast)
+            if summary?.playlistAdditions ?? 0 == 0 { _ = try? await session.write { try await $0.deletePlaylist(playlist) } }
+            if summary == nil { return }
+        }
+        if !rest.isEmpty { await importFiles(rest, to: Target(), origin: .setup) }
+    }
+
     @discardableResult
-    func importFiles(_ urls: [URL], to target: Target, origin: LibraryImportOrigin) async -> ImportSummary? {
+    func importFiles(_ urls: [URL], to target: Target, origin: LibraryImportOrigin, waitsForEnrichment: Bool = true) async -> ImportSummary? {
         guard let session, let store = session.store, !urls.isEmpty else { return nil }
         let isManaged = session.isManaged
         return await run(.importFiles, notice: "未能完成导入", origin: origin) { operations in
-            operations.recordCheckpoint("正在扫描所选文件和文件夹中的音频文件")
-            let plan = try await StoreImportPlan.make(urls, in: store, isManaged: isManaged)
-            session.openSources(plan.newSources.map { ($0.id, $0.url) }, closing: plan.mergedSources)
-
-            let questions = StoreImportQuestions(uiState: self.uiState, isInteractive: true)
-            var preparer = StoreImportPreparer(isManaged: isManaged, questions: questions)
-            preparer.override = target.override
-            preparer.chosenSheets = plan.sheets
-            let destination = ImportDestination(playlistID: target.playlistID, boundFolders: target.playlistID == nil ? [] : plan.folders, isManual: true)
-            let summary: ImportSummary
-            do {
-                summary = try await self.read(plan.roots, to: destination, with: preparer, store: store, operations: operations)
-            } catch {
-                await self.dropUnused(plan, summary: nil, in: store, session: session)
-                throw error
-            }
-            await self.dropUnused(plan, summary: summary, in: store, session: session)
-            self.report(summary, failures: plan.failures, splits: preparer.splits.all, target: target, origin: origin)
-            await self.waitForEnrichment(operations)
-            return summary
+            let outcome = try await self.take(urls, to: target, isManaged: isManaged, isInteractive: true, store: store, session: session, operations: operations)
+            self.report(outcome.summary, failures: outcome.failures, splits: outcome.splits, target: target, origin: origin)
+            if waitsForEnrichment { await self.waitForEnrichment(operations) }
+            return outcome.summary
         }
+    }
+
+    private struct Taken {
+        var summary: ImportSummary
+        var failures: [ImportInputFailure]
+        var splits: [PendingProgramSplit]
+    }
+
+    /// Reads chosen files and folders into the library.
+    private func take(_ urls: [URL], to target: Target, isManaged: Bool, isInteractive: Bool, looksUp: Bool = true, store: LibraryStore,
+                      session: StoreLibrarySession, operations: LibraryOperationCoordinator) async throws -> Taken {
+        operations.recordCheckpoint("正在扫描所选文件和文件夹中的音频文件")
+        let plan = try await StoreImportPlan.make(urls, in: store, isManaged: isManaged)
+        session.openSources(plan.newSources.map { ($0.id, $0.url) }, closing: plan.mergedSources)
+
+        let questions = StoreImportQuestions(uiState: uiState, isInteractive: isInteractive)
+        var preparer = StoreImportPreparer(isManaged: isManaged, questions: questions)
+        preparer.override = target.override
+        preparer.chosenSheets = plan.sheets
+        let destination = ImportDestination(playlistID: target.playlistID, boundFolders: target.playlistID == nil ? [] : plan.folders, isManual: true)
+        do {
+            let summary = try await read(plan.roots, to: destination, with: preparer, looksUp: looksUp, store: store, operations: operations)
+            await dropUnused(plan, summary: summary, in: store, session: session)
+            return Taken(summary: summary, failures: plan.failures, splits: preparer.splits.all)
+        } catch {
+            await dropUnused(plan, summary: nil, in: store, session: session)
+            throw error
+        }
+    }
+
+    /// What an import nobody watches brought in.
+    struct UnattendedResult {
+        var summary: ImportSummary
+        var failures: [ImportInputFailure]
+        var newTrackIDs: [String]
+    }
+
+    /// A client's import, inside the job that answers for it: nothing is
+    /// asked, and looking songs up is the job's own step.
+    func importUnattended(_ urls: [URL], playlistID: String?, looksUp: Bool) async throws -> UnattendedResult {
+        guard let session, let store = session.store else { throw StoreLibrarySessionError.closed }
+        let target = Target(playlistID: playlistID)
+        let outcome = try await take(urls, to: target, isManaged: session.isManaged, isInteractive: false, looksUp: looksUp, store: store, session: session,
+                                     operations: session.operations)
+        report(outcome.summary, failures: outcome.failures, splits: outcome.splits, target: target, origin: .automation)
+        let failures = outcome.failures + outcome.summary.failures.map { ImportInputFailure(url: $0.url, message: $0.message) }
+        return UnattendedResult(summary: outcome.summary, failures: failures, newTrackIDs: await enriching?.value ?? [])
     }
 
     /// New files the file sync found. Nothing is asked; what could not come
@@ -126,10 +175,8 @@ final class StoreImportService {
 
     /// Takes a source out; its songs leave the library and the files stay.
     func removeSource(_ id: String) async {
-        guard let session, let store = session.store else { return }
         do {
-            try await session.operations.run(as: .other) { _ = try await store.removeSource(id) }
-            session.openSources([], closing: [id])
+            try await session?.removeSource(id)
         } catch {
             Log.error("[StoreImport] source not removed: \(error)", category: .library)
             uiState?.showSidebarNotice("未能移除来源", style: .warning)
@@ -152,22 +199,23 @@ final class StoreImportService {
         if !isExcluded { await session.sync?.scan(source.id, folder: folder) }
     }
 
-    private func read(_ roots: [ImportRoot], to destination: ImportDestination, with preparer: StoreImportPreparer, store: LibraryStore,
-                      operations: LibraryOperationCoordinator) async throws -> ImportSummary {
+    private func read(_ roots: [ImportRoot], to destination: ImportDestination, with preparer: StoreImportPreparer, looksUp: Bool = true,
+                      store: LibraryStore, operations: LibraryOperationCoordinator) async throws -> ImportSummary {
         func files() -> DirectoryBatchSequence {
             let generated = GeneratedAudioFilter()
             return DirectoryBatchSequence(roots: roots, extensions: AudioFormatSupport.importableExtensions.subtracting(["cue"]),
                                           skips: { generated.isGenerated($0) })
         }
         let counting = files()
-        return try await read(files(), count: nil, counting: { try? await counting.count() }, to: destination, with: preparer, store: store, operations: operations)
+        return try await read(files(), count: nil, counting: { try? await counting.count() }, to: destination, with: preparer, looksUp: looksUp, store: store,
+                              operations: operations)
     }
 
     /// `count`: known ahead; otherwise `counting` walks the folders beside
     /// the import for the progress bar.
     private func read<Files: AsyncSequence & Sendable>(
         _ files: Files, count: Int?, counting: @escaping @Sendable () async -> Int? = { nil }, to destination: ImportDestination,
-        with preparer: StoreImportPreparer, store: LibraryStore, operations: LibraryOperationCoordinator
+        with preparer: StoreImportPreparer, looksUp: Bool = true, store: LibraryStore, operations: LibraryOperationCoordinator
     ) async throws -> ImportSummary where Files.Element == [ScannedFile] {
         let progress = ImportProgress()
         progress.setTotal(count)
@@ -187,9 +235,9 @@ final class StoreImportService {
             preparer.questions.finish()
         }
         var options = ImportOptions()
-        options.queuesEnrichment = true
+        options.queuesEnrichment = looksUp
         let (batches, added) = AsyncStream<[String]>.makeStream()
-        let enrichment = session?.work?.enrichment
+        let enrichment = looksUp ? session?.work?.enrichment : nil
         enriching = Task {
             var all: [String] = []
             for await ids in batches where !ids.isEmpty {

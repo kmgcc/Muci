@@ -226,14 +226,13 @@ final class AutomationIPCServer {
               response.error == nil,
               AutomationToolCatalog.descriptor(for: request.method)?.supportsJobs == true,
               let summary = jobSummary(in: response.result),
-              let libraryID = summary.libraryID ?? request.context.libraryID,
-              let appSession else {
+              let libraryID = summary.libraryID ?? request.context.libraryID else {
             return
         }
         cancellation.onCancel { [weak appSession] in
             Task { @MainActor in
-                guard let appSession else { return }
-                _ = appSession.cancelLibraryJob(id: summary.id, libraryID: libraryID)
+                guard let session = appSession?.storeSession, session.context.id == libraryID else { return }
+                _ = session.operations.cancel(operationID: summary.id)
             }
         }
     }
@@ -287,7 +286,7 @@ final class AutomationIPCServer {
                 appVersion: appVersion,
                 capabilities: AutomationToolCatalog.all.map(\.name),
                 isReady: appSession?.hasCompletedInitialSetup == true,
-                activeLibraryID: appSession?.activeLibraryBinding.context?.id
+                activeLibraryID: appSession?.storeSession?.context.id
             )
             return AutomationResponseSupport.encodeResult(info, for: request)
 
@@ -323,7 +322,7 @@ final class AutomationIPCServer {
              AutomationMethod.playlistDelete,
              AutomationMethod.playlistReplaceTracks,
              AutomationMethod.playlistReorder:
-            return await AutomationPlaylistHandler(appSession: appSession, selectionStore: selectionStore).handle(request, grantedScopes: grantedScopes, executeChild: { await self.execute($0) })
+            return await AutomationPlaylistHandler(appSession: appSession, selectionStore: selectionStore).handle(request, grantedScopes: grantedScopes)
 
         case AutomationMethod.sourceList,
              AutomationMethod.sourceGet,
@@ -394,7 +393,7 @@ final class AutomationIPCServer {
              AutomationMethod.motionArtworkClear,
              AutomationMethod.completionStatus,
              AutomationMethod.completionControl:
-            return await musicEnrichmentHandler.handle(request, grantedScopes: grantedScopes())
+            return await musicEnrichmentHandler.handle(request, grantedScopes: grantedScopes)
 
         case AutomationMethod.metadataGet,
              AutomationMethod.metadataEmbeddedGet,
@@ -417,6 +416,7 @@ final class AutomationIPCServer {
 
         case AutomationMethod.jobsList,
              AutomationMethod.jobsGet,
+             AutomationMethod.jobsItems,
              AutomationMethod.jobsWait,
              AutomationMethod.jobsCancel,
              AutomationMethod.jobsRetry:
@@ -428,9 +428,10 @@ final class AutomationIPCServer {
              AutomationMethod.storageRepair,
              AutomationMethod.storageOrphans,
              AutomationMethod.storageBackup,
-             AutomationMethod.storageDiff,
-             AutomationMethod.storageReload:
-            return await AutomationStorageHandler(appSession: appSession, automationBundleIdentifier: automationBundleIdentifier, appSupportDirectoryURL: appSupportDirectoryURL).handle(request)
+             AutomationMethod.storageBackupsList,
+             AutomationMethod.storageBackupsDelete,
+             AutomationMethod.storageRestore:
+            return await AutomationStorageHandler(appSession: appSession).handle(request)
 
         case AutomationMethod.audioLoudnessGet, AutomationMethod.audioLoudnessAnalyze:
             return await AutomationLoudnessHandler(appSession: appSession).handle(request)
@@ -570,7 +571,7 @@ final class AutomationIPCServer {
                     required.remove(.libraryWrite)
                 } else {
                     if values["targetPlaylistID"] != nil { required.insert(.playlistWrite) }
-                    if appSession?.activeLibraryBinding.context?.mode == .referenced {
+                    if appSession?.storeSession?.isManaged == false {
                         required.insert(.sourceWrite)
                     }
                 }
@@ -579,14 +580,11 @@ final class AutomationIPCServer {
                case .object(let values) = request.params,
                case .string(let rawJobID)? = values["jobID"],
                let jobID = UUID(uuidString: rawJobID),
-               let retrySpec = appSession?.libraryJobDescriptors()
-                   .first(where: {
-                       $0.id == jobID && $0.libraryID == (request.context.libraryID ?? appSession?.activeLibraryBinding.context?.id)
-                   })?.retrySpec {
+               let retrySpec = sessionAccess.activeSession(for: request)?.operations.taskDescriptor(operationID: jobID)?.retrySpec {
                 if retrySpec.kind == .libraryImport {
                     required.insert(.libraryWrite)
                     if retrySpec.targetPlaylistID != nil { required.insert(.playlistWrite) }
-                    if appSession?.activeLibraryBinding.context?.mode == .referenced {
+                    if appSession?.storeSession?.isManaged == false {
                         required.insert(.sourceWrite)
                     }
                 } else if retrySpec.kind == .dspScriptTest {
@@ -691,7 +689,7 @@ final class AutomationIPCServer {
                     for: request
                 )
             } catch {
-                return AutomationResponseSupport.mutationFailure(for: request, error: error)
+                return AutomationResponseSupport.failure(for: request, error: error)
             }
 
         case AutomationMethod.automationRevokeScope:
@@ -714,7 +712,7 @@ final class AutomationIPCServer {
                     for: request
                 )
             } catch {
-                return AutomationResponseSupport.mutationFailure(for: request, error: error)
+                return AutomationResponseSupport.failure(for: request, error: error)
             }
 
         default:
@@ -796,7 +794,7 @@ final class AutomationIPCServer {
         // response from one active library when a caller later targets a
         // different library (or a different control plane).
         let effectiveLibraryID = request.context.libraryID
-            ?? appSession?.activeLibraryBinding.context?.id
+            ?? appSession?.storeSession?.context.id
         var context: [String: AutomationJSONValue] = [:]
         if let effectiveLibraryID {
             context["libraryID"] = .string(effectiveLibraryID.uuidString)
@@ -845,7 +843,7 @@ final class AutomationIPCServer {
                 values["targetCount"] = .number(Double(targetCount))
             }
         }
-        if let libraryID = request.context.libraryID ?? appSession?.activeLibraryBinding.context?.id {
+        if let libraryID = request.context.libraryID ?? appSession?.storeSession?.context.id {
             values["libraryID"] = .string(libraryID.uuidString)
         }
         if let error = response.error {
@@ -999,8 +997,9 @@ final class AutomationIPCServer {
              AutomationMethod.storageValidate,
              AutomationMethod.storageOrphans,
              AutomationMethod.storageBackup,
-             AutomationMethod.storageDiff,
-             AutomationMethod.storageReload,
+             AutomationMethod.storageBackupsList,
+             AutomationMethod.storageBackupsDelete,
+             AutomationMethod.storageRestore,
              AutomationMethod.storageRepair: return "storage"
         case AutomationMethod.settingsGet,
              AutomationMethod.settingsSchema,
@@ -1079,7 +1078,7 @@ final class AutomationIPCServer {
         if let deadline = request.context.deadline, deadline <= Date() {
             return AutomationResponseSupport.requestDeadlineExpired(for: request)
         }
-        guard let session = sessionAccess.activeSession(for: request), let appSession else {
+        guard let session = sessionAccess.activeSession(for: request) else {
             return sessionAccess.noActiveLibraryResponse(for: request)
         }
         guard case .object(var params) = request.params else {
@@ -1097,10 +1096,8 @@ final class AutomationIPCServer {
             requestID: request.requestID,
             protocolVersion: request.protocolVersion
         )
-        guard let job = appSession.startAutomationJob(
-            totalCount: 1,
-            libraryID: session.context.id,
-            work: { [weak self] reporter in
+        guard let job = session.startJob(
+            totalCount: 1, { [weak self] reporter in
                 guard let self,
                       self.sessionAccess.activeSession(for: backgroundRequest) === session else {
                     reporter.recordFailure("The submitted Library is no longer active.")
@@ -1144,7 +1141,7 @@ final class AutomationIPCServer {
         if let deadline = request.context.deadline, deadline <= Date() {
             return AutomationResponseSupport.requestDeadlineExpired(for: request)
         }
-        guard let session = sessionAccess.activeSession(for: request), let appSession else {
+        guard let session = sessionAccess.activeSession(for: request) else {
             return sessionAccess.noActiveLibraryResponse(for: request)
         }
         do {
@@ -1245,10 +1242,8 @@ final class AutomationIPCServer {
             let boundLibraryID = session.context.id
             let snapshotOperations = operations
             let plannedWriteCount = writeOperationCount
-            guard let job = appSession.startAutomationJob(
-                totalCount: snapshotOperations.count,
-                libraryID: boundLibraryID,
-                work: { [weak self, snapshotOperations, plannedWriteCount] reporter in
+            guard let job = session.startJob(
+                totalCount: snapshotOperations.count, { [weak self, snapshotOperations, plannedWriteCount] reporter in
                     guard let self else { return }
                     var itemResults: [AutomationJSONValue] = []
                     var failedIndices: [Int] = []

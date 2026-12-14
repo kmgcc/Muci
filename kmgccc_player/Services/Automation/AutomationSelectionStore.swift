@@ -1,14 +1,14 @@
 import Foundation
 import PlayerAutomationProtocol
 
-struct AutomationSelectionSnapshot: Codable, Equatable {
+nonisolated struct AutomationSelectionSnapshot: Codable, Equatable, Sendable {
     let libraryID: UUID
     let summary: AutomationSelectionSummary
     let trackIDs: [UUID]
     let filter: AutomationJSONValue?
 }
 
-private struct AutomationSelectionStoreFile: Codable {
+private nonisolated struct AutomationSelectionStoreFile: Codable {
     let schemaVersion: Int
     let snapshots: [AutomationSelectionSnapshot]
 }

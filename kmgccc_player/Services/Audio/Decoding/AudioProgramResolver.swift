@@ -1,12 +1,5 @@
 import Foundation
 
-nonisolated struct AudioProgramMetadata: Sendable, Equatable {
-    let title: String
-    let artist: String
-    let album: String
-    let albumArtist: String?
-}
-
 nonisolated enum AudioProgramResolver {
     private struct CueTrack {
         let number: Int

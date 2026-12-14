@@ -220,10 +220,11 @@ extension LibraryStore {
 
     /// Rebuilds `track_artist` from the effective artist string with the
     /// kept splitting rules (§5.3); artists are reused by canonical name.
+    /// Composers, producers and conductors stay, as they are not part of it.
     /// Returns whether the credits changed.
     func rebuildTrackArtists(_ db: Database, trackID: String, artist: String, context: inout CommandContext) throws -> Bool {
         let components = LibraryText.artistComponents(artist)
-        let old = try Row.fetchAll(db, sql: "SELECT artist_id, credited_name FROM track_artist WHERE track_id = ? ORDER BY role, position",
+        let old = try Row.fetchAll(db, sql: "SELECT artist_id, credited_name FROM track_artist WHERE track_id = ? AND \(Self.isPerformer) ORDER BY role, position",
                                    arguments: [trackID]).map { ($0["artist_id"] as String, $0["credited_name"] as String) }
         var new: [(String, String)] = []
         for component in components {
@@ -231,13 +232,51 @@ extension LibraryStore {
             new.append((id, component.displayName))
         }
         guard old.map(\.0) != new.map(\.0) || old.map(\.1) != new.map(\.1) else { return false }
-        try db.execute(sql: "DELETE FROM track_artist WHERE track_id = ?", arguments: [trackID])
+        try db.execute(sql: "DELETE FROM track_artist WHERE track_id = ? AND \(Self.isPerformer)", arguments: [trackID])
         for (position, credit) in new.enumerated() {
             try db.execute(sql: "INSERT INTO track_artist (track_id, role, position, artist_id, credited_name) VALUES (?, 'primary', ?, ?, ?)",
                            arguments: [trackID, position, credit.0, credit.1])
         }
         context.batch.artists.formUnion(old.map(\.0) + new.map(\.0))
         return true
+    }
+
+    static let isPerformer = "role NOT IN ('composer', 'producer', 'conductor')"
+
+    /// The user's own list of who made the song; `nil` goes back to the
+    /// artist string.
+    func putCredits(_ db: Database, trackID: String, credits: [CreditInput]?, context: inout CommandContext) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        let text = try credits.map { String(decoding: try encoder.encode($0), as: UTF8.self) }
+        let field = "artistCredits"
+        let old = try String.fetchOne(db, sql: """
+            SELECT value FROM metadata_value WHERE entity_type = 'track' AND entity_id = ? AND field = ? AND selected_by = 'user'
+            """, arguments: [trackID, field])
+        guard text != old else { return }
+        context.batch.artists.formUnion(try String.fetchAll(db, sql: "SELECT artist_id FROM track_artist WHERE track_id = ?", arguments: [trackID]))
+        try db.execute(sql: "DELETE FROM track_artist WHERE track_id = ?", arguments: [trackID])
+        if let credits {
+            _ = try putMetadata(db, type: "track", id: trackID, field: field, value: text.map { .text($0) }, source: .user(at: context.now))
+            var positions: [String: Int] = [:]
+            for credit in credits {
+                let name = LibraryText.collapsedWhitespace(credit.name)
+                guard !name.isEmpty else { continue }
+                let canonical = credit.canonicalName.flatMap { $0.isEmpty ? nil : $0 } ?? LibraryText.normalizeArtist(name)
+                let artist = try artistID(db, canonicalName: canonical, displayName: name, context: &context)
+                let position = positions[credit.role, default: 0]
+                try db.execute(sql: "INSERT INTO track_artist (track_id, role, position, artist_id, credited_name) VALUES (?, ?, ?, ?, ?)",
+                               arguments: [trackID, credit.role, position, artist, name])
+                positions[credit.role] = position + 1
+                context.batch.artists.insert(artist)
+            }
+        } else {
+            try db.execute(sql: "DELETE FROM metadata_value WHERE entity_type = 'track' AND entity_id = ? AND field = ? AND selected_by = 'user'",
+                           arguments: [trackID, field])
+            let artist = try String.fetchOne(db, sql: "SELECT artist_display FROM track WHERE id = ?", arguments: [trackID]) ?? ""
+            _ = try rebuildTrackArtists(db, trackID: trackID, artist: artist, context: &context)
+        }
+        context.trackUpdated(trackID, [.sources, .membership])
     }
 
     /// The artist with this canonical name (the undisambiguated one first),

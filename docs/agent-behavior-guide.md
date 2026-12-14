@@ -105,8 +105,9 @@ library.list
 
 完整迁移或备份使用 `library.bundle.export`：先 dry-run 检查曲目数、估算体积与不可用文件，
 真实导出需要 `files.read` 等相关 scopes、`confirm=true` 和 App 前台确认；App picker 选择目标后
-会返回可取消 Job。包内有 path-free Track metadata、Playlist membership、可用音频、Artwork、歌词和
-校验清单，不含 Source bookmark 或原始文件路径。轮询 Job 到终态并检查失败项，再验证输出目录。
+会返回可取消 Job。文件夹内是 JSON 格式的曲目、专辑、艺人、Playlist 与播放记录，以及封面、歌词、动态封面
+和可用音频；`includeAudio:false` 只导出信息。来源中的文件记录相对路径，单独添加的文件记录原路径，不含 bookmark。
+轮询 Job 到终态并检查失败项，再验证输出目录。
 
 ## Source workflow
 
@@ -181,7 +182,7 @@ Source 根目录，移动到未授权路径会被拒绝。`files.delete` 是高�
 scope 已由用户授予，再让 App 前台显示影响并确认。执行后文件进入 macOS 废纸篓，Track、
 Metadata、History 和 Playlist membership 不会被静默删除。
 `files.reveal` 只能定位 App 已授权的文件；`files.export` 通过 App picker 授权目标目录，复制音频
-并保留资料库原件。
+并保留资料库原件，`include` 可加上歌词、封面和动态封面。
 
 需要批量整理时，保留返回的 Job ID 并报告每项 failure；不要把文件移动当作“从 Playlist
 移除”。如果只需要分类，优先使用 Playlist membership，避免不必要的物理文件改动。
@@ -283,10 +284,10 @@ Automation API
 保留整份源码。Direct storage write 不是普通 Tool，也不应修改 secret、锁文件、迁移 journal 或缓存
 来“修复”表面症状。
 
-当前正式 Storage 能力是 `storage.inspect`、`storage.validate` 和受限的
-`storage.repair`。后者只补齐 App-owned scaffolding；若仍需底层修改，先备份并按上面的
-顺序核对 owner、schema、锁和缓存。`storage.validate` 的一致性结果与 `mediaIssues` 分开分页；后者只检查
-已知媒体路径是否存在且可读，不解码文件，也不把音频状态作为 sidecar/index 一致性失败。
+当前正式 Storage 能力是 `storage.inspect`、`storage.validate`、`storage.orphans`、`storage.repair`，以及
+`storage.backup`、`storage.backups.list/delete` 和 `storage.restore`。数据库由 App 独占写入，不要直接修改。
+`storage.validate` 的一致性结果与 `mediaIssues` 分开分页；后者只检查
+已知媒体路径是否存在且可读，不解码文件，也不把音频状态作为资料库一致性失败。
 
 ## Recommended report
 

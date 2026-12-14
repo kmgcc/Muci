@@ -189,6 +189,8 @@ enum TrackDetailResolver {
 
 struct TrackDetailDescriptionSheet: View {
     let track: Track
+    @State private var artwork: NSImage?
+    @Environment(LibraryThumbnails.self) private var thumbnails: LibraryThumbnails?
     @Environment(\.libraryTrackActions) private var actions
     @EnvironmentObject private var themeStore: ThemeStore
 
@@ -202,9 +204,13 @@ struct TrackDetailDescriptionSheet: View {
             systemImage: "music.note",
             subtitle: resolvedDetail.subtitle,
             text: resolvedDetail.text,
-            artworkData: track.artworkData,
+            artworkImage: artwork,
             attributionNote: resolvedDetail.attributionNote
         )
         .environmentObject(themeStore)
+        .task(id: track.artworkHash) {
+            guard let hash = track.artworkHash else { return artwork = nil }
+            artwork = await thumbnails?.image(for: hash)
+        }
     }
 }

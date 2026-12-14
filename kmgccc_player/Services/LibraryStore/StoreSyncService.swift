@@ -39,11 +39,12 @@ final class StoreSyncService {
 
     /// Sources the listener asked to scan.
     private(set) var scanning: Set<String> = []
+    private(set) var isScanningAll = false
     /// Sources whose last look failed.
     private(set) var failed: Set<String> = []
     private(set) var isAutomatic = true
 
-    nonisolated static let automaticKey = "scansAutomatically"
+    nonisolated static let automaticKey = "automaticScanEnabled"
     private static let debounce: TimeInterval = 1.5
     private static let longestWait: TimeInterval = 10
     private static let maxRunning = 2
@@ -86,7 +87,7 @@ final class StoreSyncService {
 
     func start(_ access: StoreSourceAccess) async {
         guard let store else { return }
-        isAutomatic = (try? await session?.read { try $0.setting(Self.automaticKey) }) != .text("off")
+        isAutomatic = (try? await session?.read { try $0.setting(Self.automaticKey) }) != .integer(0)
         await reloadSources()
         await take(access)
         guard !isStopped else { return }
@@ -134,7 +135,7 @@ final class StoreSyncService {
 
     func setAutomatic(_ enabled: Bool) async throws {
         guard enabled != isAutomatic, let session else { return }
-        _ = try await session.write { try await $0.setSetting(Self.automaticKey, .text(enabled ? "on" : "off")) }
+        _ = try await session.write { try await $0.setSetting(Self.automaticKey, .integer(enabled ? 1 : 0)) }
         isAutomatic = enabled
         if enabled { await beginWatching() } else { endWatching() }
     }
@@ -380,11 +381,15 @@ final class StoreSyncService {
             let unit = queue.remove(at: index)
             let dirty = pending.removeValue(forKey: unit) ?? .all
             let waiting = waiters.removeValue(forKey: unit) ?? []
-            running[unit] = Task { [weak self] in
-                let outcome = await self?.look(at: unit, dirty, isRequested: !waiting.isEmpty) ?? Outcome()
-                waiting.forEach { $0.resume(returning: outcome) }
-                self?.running[unit] = nil
-                self?.startNext()
+            // Its own work, whoever asked: an import it finds takes its turn
+            // among the library's operations.
+            running[unit] = LibraryOperationCoordinator.outsideOperation {
+                Task { [weak self] in
+                    let outcome = await self?.look(at: unit, dirty, isRequested: !waiting.isEmpty) ?? Outcome()
+                    waiting.forEach { $0.resume(returning: outcome) }
+                    self?.running[unit] = nil
+                    self?.startNext()
+                }
             }
         }
     }
@@ -467,13 +472,7 @@ final class StoreSyncService {
             uiState?.showSidebarNotice("找不到“\(source.displayName)”，请确认磁盘已连接", style: .warning)
             return Outcome(failed: true)
         }
-        let unit = source.isFolder ? Unit.source(id) : .looseFiles
-        let dirty = folder.map { DirtyFolders(trees: [$0]) } ?? .all
-        let outcome = await withCheckedContinuation { continuation in
-            pending[unit, default: DirtyFolders()].merge(dirty)
-            waiters[unit, default: []].append(continuation)
-            enqueue(unit)
-        }
+        let outcome = await look(at: source.isFolder ? .source(id) : .looseFiles, folder.map { DirtyFolders(trees: [$0]) } ?? .all)
         if source.isFolder { note(.looseFiles, .all, now: true) }
         if outcome.failed {
             if !isStopped { uiState?.showSidebarNotice("未能扫描“\(source.displayName)”", style: .warning) }
@@ -485,6 +484,54 @@ final class StoreSyncService {
             uiState?.showSidebarNotice("没有新歌曲")
         }
         return outcome
+    }
+
+    /// Every source, or a managed library's own files (“扫描资料库”).
+    func scanAll() async {
+        guard !isStopped, !isScanningAll else { return }
+        isScanningAll = true
+        defer { isScanningAll = false }
+        var total = Outcome()
+        var unreached = 0
+        func add(_ outcome: Outcome) {
+            total.newTracks += outcome.newTracks
+            total.missing += outcome.missing
+            total.failed = total.failed || outcome.failed
+        }
+        if isManaged {
+            add(await look(at: .managedMedia, .all))
+        } else {
+            let folders = sources.filter { $0.isFolder && !scanning.contains($0.id) }
+            scanning.formUnion(folders.map(\.id))
+            defer { scanning.subtract(folders.map(\.id)) }
+            if folders.contains(where: { roots[$0.id] == nil }) { await resolveSources() }
+            for source in folders {
+                guard roots[source.id] != nil else { unreached += 1; continue }
+                add(await look(at: .source(source.id), .all))
+                scanning.remove(source.id)
+            }
+            add(await look(at: .looseFiles, .all))
+        }
+        guard !isStopped else { return }
+        if total.failed {
+            uiState?.showSidebarNotice("未能扫描资料库", style: .warning)
+        } else if total.newTracks > 0 {
+            uiState?.showSidebarNotice("新增 \(total.newTracks) 首歌曲")
+        } else if unreached > 0 {
+            uiState?.showSidebarNotice("有 \(unreached) 个来源未连接", style: .warning)
+        } else if total.missing > 0 {
+            uiState?.showSidebarNotice("有 \(total.missing) 首歌曲的文件不见了", style: .warning)
+        } else {
+            uiState?.showSidebarNotice("没有新歌曲")
+        }
+    }
+
+    private func look(at unit: Unit, _ dirty: DirtyFolders) async -> Outcome {
+        await withCheckedContinuation { continuation in
+            pending[unit, default: DirtyFolders()].merge(dirty)
+            waiters[unit, default: []].append(continuation)
+            enqueue(unit)
+        }
     }
 
     /// Points a source at the place its files are now.
@@ -534,6 +581,21 @@ final class StoreSyncService {
         await relocate(id, to: url)
     }
 
+    /// A client moved a song's file inside its sources: it plays from there.
+    func follow(_ track: String, to url: URL) async throws {
+        guard let store else { throw StoreLibrarySessionError.closed }
+        let reader = StoreSyncReader(preparer: StoreImportPreparer(isManaged: false, questions: StoreImportQuestions(uiState: nil, isInteractive: false)))
+        try await store.applySync(await store.planRelocation(track: track, to: url, roots: roots, reader: reader))
+    }
+
+    /// Looks at the files directly inside these folders, by source, without
+    /// a notice.
+    func look(in folders: [String: Set<String>]) async {
+        for (source, folders) in folders.sorted(by: { $0.key < $1.key }) where sources.contains(where: { $0.id == source }) {
+            _ = await look(at: .source(source), DirtyFolders(folders: folders))
+        }
+    }
+
     @discardableResult
     private func relocate(_ track: String, to url: URL) async -> Bool {
         guard let store else { return false }
@@ -563,7 +625,7 @@ final class StoreSyncService {
         panel.canChooseFiles = !isFolder
         panel.canChooseDirectories = isFolder
         panel.allowsMultipleSelection = false
-        if !isFolder { panel.allowedContentTypes = FileImportService.importSelectionContentTypes }
+        if !isFolder { panel.allowedContentTypes = LibraryInitialImportSelection.contentTypes }
         return await panel.beginSheetModal(for: window) == .OK ? panel.url : nil
     }
 

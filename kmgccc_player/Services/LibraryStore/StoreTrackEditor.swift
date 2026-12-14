@@ -38,6 +38,7 @@ nonisolated struct TrackEditOriginal: Identifiable, Equatable, Sendable {
     let albumArtist: String?
     let albumDescription: String?
     var artworkIsUserSelected: Bool
+    var motionIsUserSelected: Bool
     /// Lyrics formats the track has; a save that replaces the lyrics clears
     /// the others (v1 keeps one TTML document).
     var lyricsFormats: Set<LyricsFormat>
@@ -85,6 +86,7 @@ final class StoreTrackEditor {
             id: id, draft: draft, durationSeconds: Double(fields.durationMs) / 1000,
             albumArtist: fields.albumArtist, albumDescription: fields.albumDescription,
             artworkIsUserSelected: fields.artworkIsUserSelected,
+            motionIsUserSelected: fields.motionIsUserSelected,
             lyricsFormats: Set(fields.lyrics.map(\.format)))
     }
 

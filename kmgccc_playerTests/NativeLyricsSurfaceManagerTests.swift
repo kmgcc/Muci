@@ -169,21 +169,23 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
         let track = Track(
             title: "Line click",
             duration: 12,
-            ttmlLyricText: """
+            hasLyrics: true
+        )
+        let content = FixedNowPlayingContent(lyrics: """
             <tt xmlns='http://www.w3.org/ns/ttml'><body><div>
               <p begin='1s' end='4s'>First</p>
               <p begin='4s' end='8s'>Second</p>
               <p begin='8s' end='12s'>Third</p>
             </div></body></tt>
-            """
-        )
+            """)
         let player = PlayerViewModel(playbackService: StubAudioPlaybackService(), levelMeter: StubAudioLevelMeter())
         player.restorePausedPlayback([track], startingAt: 0, positionSeconds: 2)
         let coordinator = PlaybackCoordinator(
             localPlayback: player,
-            contentSource: TrackFileNowPlayingContent(),
-            appleMusicAdapter: AppleMusicPlaybackAdapter(previewLibraryTracksProvider: { [] }),
-            systemNowPlayingProvider: SystemNowPlayingProvider(previewLibraryTracksProvider: { [] }),
+            contentSource: content,
+            appleMusicAdapter: AppleMusicPlaybackAdapter(),
+            systemNowPlayingProvider: SystemNowPlayingProvider(),
+            preferenceStatsService: PreferenceStatsService(),
             artworkCache: LibraryCacheServices.preview.trackArtworkCache
         )
         let lyrics = LyricsViewModel(settings: AppSettings.shared)
@@ -448,43 +450,6 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
 
         XCTAssertTrue(nativeManager.currentTTML.contains("Main"))
         XCTAssertEqual(nativeManager.currentPlaybackTime, 3, accuracy: 0.0001)
-    }
-
-    @MainActor
-    func testLegacyLRCConversionIsDroppedWhenTheContentSourceResets() async throws {
-        let content = TrackFileNowPlayingContent()
-        let track = Track(
-            title: "Matched local track with legacy lyrics",
-            lyricsText: "[00:01.000]Local line\n[00:03.000]Next local line"
-        )
-        var changed: [UUID] = []
-        content.onContentChanged = { changed.append($0) }
-
-        XCTAssertNil(content.content(for: track, startsReads: true).lyricsText)
-        // Switching to an external source resets the local content source.
-        content.reset()
-        try await Task.sleep(for: .milliseconds(500))
-
-        XCTAssertNil(track.ttmlLyricText)
-        XCTAssertTrue(changed.isEmpty)
-    }
-
-    @MainActor
-    func testLegacyLRCIsShownConverted() async throws {
-        let content = TrackFileNowPlayingContent()
-        let track = Track(
-            title: "Legacy lyrics",
-            lyricsText: "[00:01.000]Local line\n[00:03.000]Next local line"
-        )
-        var changed: [UUID] = []
-        content.onContentChanged = { changed.append($0) }
-
-        _ = content.content(for: track, startsReads: true)
-        for _ in 0..<50 where changed.isEmpty { try await Task.sleep(for: .milliseconds(20)) }
-
-        XCTAssertEqual(changed, [track.id])
-        XCTAssertTrue(content.content(for: track, startsReads: true).lyricsText?.contains("Local line") == true)
-        XCTAssertNil(track.lyricsText)
     }
 
     @MainActor
@@ -1081,4 +1046,25 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
         return max(0, (content.sublayers?.count ?? 0) - 2)
     }
 
+}
+
+/// Every song has the same lyrics, at once.
+@MainActor
+private final class FixedNowPlayingContent: NowPlayingContentSource {
+    var onContentChanged: (@MainActor (UUID) -> Void)?
+    private let lyrics: String
+
+    init(lyrics: String) { self.lyrics = lyrics }
+
+    func content(for track: Track, startsReads: Bool) -> NowPlayingTrackContent {
+        NowPlayingTrackContent(
+            title: track.title, artist: track.artist, artworkIdentity: track.id.uuidString, isArtworkLoading: false, lyricsText: lyrics,
+            lyricsTimeOffsetMs: 0)
+    }
+
+    func prepare(_ track: Track) async -> Bool { true }
+    func retire(_ track: Track, isInUse: @escaping @MainActor (UUID) -> Bool) {}
+    func trim(_ queue: [Track], isInUse: @escaping @MainActor (UUID) -> Bool) async {}
+    func reset() {}
+    func close() {}
 }

@@ -157,3 +157,14 @@ final class StoreCatalogCompletion {
         return nil
     }
 }
+
+nonisolated struct MusicCompletionStatus: Codable, Sendable {
+    var isLoading: Bool
+    var completed: Int
+    var failed: Int
+    var remaining: Int
+    var isPaused: Bool
+    var currentTrackID: UUID?
+    var currentTrackTitle: String?
+    var lastError: String?
+}

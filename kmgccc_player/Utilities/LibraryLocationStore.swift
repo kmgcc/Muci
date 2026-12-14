@@ -26,13 +26,6 @@ nonisolated enum LibraryLocationStore {
         ]
     }
 
-    static func existingFactoryDefaultRoot(in candidates: [URL]) -> URL? {
-        let existing = candidates.filter { FileManager.default.fileExists(atPath: $0.path) }
-        return existing.first {
-            (try? MusicLibraryManifest.read(from: LibraryPaths(rootURL: $0).manifestURL)) != nil
-        } ?? existing.first
-    }
-
     /// Nothing is at `url`, or only an empty directory.
     static func isVacant(_ url: URL) -> Bool {
         guard FileManager.default.fileExists(atPath: url.path) else { return true }

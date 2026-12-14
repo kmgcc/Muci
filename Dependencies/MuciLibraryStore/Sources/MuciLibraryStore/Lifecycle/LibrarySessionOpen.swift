@@ -35,11 +35,7 @@ extension LibraryStore {
     }
 
     public func libraryInfo() throws -> LibraryInfo {
-        try pool.read { db in
-            let row = try Row.fetchOne(db, sql: "SELECT id, instance_id, display_name, mode, migrated_from FROM library")!
-            return LibraryInfo(id: row["id"], instanceID: row["instance_id"], displayName: row["display_name"],
-                               mode: row["mode"], migratedFrom: row["migrated_from"])
-        }
+        try pool.read { db in try LibraryInfo.fetch(db)! }
     }
 
     /// §16.2 steps 2–5 for a resolved root: lease, schema check and upgrade,

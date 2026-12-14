@@ -6,7 +6,6 @@
 //
 
 import AppKit
-import SwiftData
 import SwiftUI
 import PlayerAutomationProtocol
 
@@ -92,11 +91,6 @@ struct KmgcccPlayerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
     @StateObject private var appSession: AppSessionHost
 
-    // MARK: - Active Library Bootstrap
-
-    let sharedModelContainer: ModelContainer
-    let initialLibraryContext: LibraryContext?
-
     init() {
         #if !DEBUG
         if !Self.isRunningTests {
@@ -123,51 +117,7 @@ struct KmgcccPlayerApp: App {
         ColorSystemSelfCheck.runIfRequested()
         #endif
 
-        let bootstrap: LibraryBootstrapResult
-        if Self.isRunningTests {
-            bootstrap = .noLibrary
-        } else {
-            do {
-                bootstrap = try LibraryBootstrap().run()
-            } catch {
-                // A damaged registry must not be replaced by an empty one. The
-                // session host falls back to the factory-default library.
-                Log.error("[LibraryBootstrap] pre-container bootstrap failed: \(error)", category: .library)
-                bootstrap = .noLibrary
-            }
-        }
-        let initialLibraryContext = bootstrap.context
-        if let initialLibraryContext {
-            // Recreate missing directories or settings that open-time
-            // validation requires.
-            do {
-                try LibraryScaffoldingRepair.repairIfNeeded(at: initialLibraryContext.rootURL)
-            } catch {
-                Log.warning("[LibraryBootstrap] scaffolding repair failed: \(error)", category: .library)
-            }
-        }
-
-        // The app shell owns only an in-memory placeholder. A persistent
-        // TrackIndex container is created and released with each LibrarySession.
-        let sharedModelContainer: ModelContainer = {
-            let schema = Schema([TrackIndexEntry.self])
-            let modelConfiguration = ModelConfiguration(
-                schema: schema,
-                isStoredInMemoryOnly: true
-            )
-            do {
-                return try ModelContainer(for: schema, configurations: [modelConfiguration])
-            } catch {
-                fatalError("Could not create placeholder ModelContainer: \(error)")
-            }
-        }()
-
-        self.initialLibraryContext = initialLibraryContext
-        self.sharedModelContainer = sharedModelContainer
-        let appSessionHost = AppSessionHost(
-            modelContainer: sharedModelContainer,
-            initialLibraryContext: initialLibraryContext
-        )
+        let appSessionHost = AppSessionHost()
         _appSession = StateObject(wrappedValue: appSessionHost)
         AppDelegate.playbackCommandHandler = { [weak appSessionHost] command in
             guard let appSessionHost else { return }

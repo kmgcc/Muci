@@ -39,8 +39,15 @@ extension LibraryStore {
     /// upgrade, when no store exists yet.
     static func writeBackup(of pool: DatabasePool, into backupsURL: URL, named stamp: String) throws -> (url: URL, changeSeq: Int64, snapshotMs: Double) {
         try FileManager.default.createDirectory(at: backupsURL, withIntermediateDirectories: true)
-        let partial = backupsURL.appendingPathComponent("\(stamp).sqlite.partial")
-        let final = backupsURL.appendingPathComponent("\(stamp).sqlite")
+        // Two of one second, or of one name: an earlier backup is never
+        // replaced, least of all the one being restored.
+        var name = stamp, copy = 1
+        while FileManager.default.fileExists(atPath: backupsURL.appendingPathComponent("\(name).sqlite").path) {
+            copy += 1
+            name = "\(stamp)-\(copy)"
+        }
+        let partial = backupsURL.appendingPathComponent("\(name).sqlite.partial")
+        let final = backupsURL.appendingPathComponent("\(name).sqlite")
         try? FileManager.default.removeItem(at: partial)
         let destination = try DatabaseQueue(path: partial.path)
         var snapshotMs = 0.0
@@ -65,8 +72,7 @@ extension LibraryStore {
         try? FileManager.default.removeItem(at: URL(fileURLWithPath: partial.path + "-shm"))
         // 3. Durable, then into place.
         try fullFsync(partial)
-        try? FileManager.default.removeItem(at: final)
-        guard rename(partial.path, final.path) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        guard renamex_np(partial.path, final.path, UInt32(RENAME_EXCL)) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
         try fullFsync(backupsURL)
         return (final, seq, snapshotMs)
     }
@@ -105,6 +111,36 @@ extension LibraryStore {
             return BackupInfo(url: url, libraryID: row["id"], instanceID: row["instance_id"], changeSeq: row["change_seq"],
                               schemaVersion: try Schema.version(db), bytes: bytes, snapshotMs: 0, totalMs: 0)
         }
+    }
+
+    /// One kept backup, as its file shows it; `inspectBackup` reads inside.
+    public struct BackupFile: Sendable, Equatable, Identifiable {
+        public var name: String
+        public var url: URL
+        public var createdAt: Date
+        public var bytes: Int64
+        public var id: String { name }
+    }
+
+    /// Newest first.
+    public func backups() throws -> [BackupFile] {
+        let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
+        return try ((try? FileManager.default.contentsOfDirectory(at: backupsURL, includingPropertiesForKeys: Array(keys))) ?? [])
+            .filter { $0.pathExtension == "sqlite" }
+            .map { url in
+                let values = try url.resourceValues(forKeys: keys)
+                return BackupFile(name: url.deletingPathExtension().lastPathComponent, url: url, createdAt: values.contentModificationDate ?? .distantPast, bytes: Int64(values.fileSize ?? 0))
+            }
+            .sorted { ($0.createdAt, $0.name) > ($1.createdAt, $1.name) }
+    }
+
+    public func backup(named name: String) throws -> BackupFile {
+        guard let backup = try backups().first(where: { $0.name == name }) else { throw CommandError.notFound(name) }
+        return backup
+    }
+
+    public func deleteBackup(named name: String) throws {
+        try FileManager.default.removeItem(at: backup(named: name).url)
     }
 
     /// §15.2: keep `count` newest and at most `sizeFactor` × the database,

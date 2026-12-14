@@ -1075,8 +1075,10 @@ func storageAutomationContractExposesSafeFallbackOperations() throws {
     for method in [
         AutomationMethod.storageOrphans,
         AutomationMethod.storageBackup,
-        AutomationMethod.storageDiff,
-        AutomationMethod.storageReload
+        AutomationMethod.storageBackupsList,
+        AutomationMethod.storageBackupsDelete,
+        AutomationMethod.storageRestore,
+        AutomationMethod.jobsItems
     ] {
         let descriptor = try #require(AutomationToolCatalog.descriptor(for: method))
         #expect(!descriptor.scopes.isEmpty)
@@ -1087,23 +1089,16 @@ func storageAutomationContractExposesSafeFallbackOperations() throws {
         }
     }
 
-    let issue = AutomationPlaylistReferenceIssue(
-        playlistID: UUID(),
-        playlistName: "Broken references",
-        missingTrackIDs: [UUID()]
-    )
-    let result = AutomationStorageOrphansResult(
-        libraryID: UUID(),
-        playlistReferenceIssues: [issue],
-        message: "inspect"
-    )
+    for method in [AutomationMethod.storageBackupsDelete, AutomationMethod.storageRestore] {
+        #expect(AutomationToolCatalog.descriptor(for: method)?.requiresConfirmation == true)
+    }
+
+    let result = AutomationStorageOrphansResult(libraryID: UUID(), files: (0..<5).map { "Media/\($0).flac" }, offset: 2, limit: 2, message: "inspect")
+    #expect(result.files == ["Media/2.flac", "Media/3.flac"])
+    #expect(result.fileCount == 5)
+    #expect(result.hasMore)
     let data = try AutomationWireCoding.encoder().encode(result)
-    let decoded = try AutomationWireCoding.decoder().decode(
-        AutomationStorageOrphansResult.self,
-        from: data
-    )
-    #expect(decoded == result)
-    #expect(decoded.orphanReferenceCount == 1)
+    #expect(try AutomationWireCoding.decoder().decode(AutomationStorageOrphansResult.self, from: data) == result)
 }
 
 @Test

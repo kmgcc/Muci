@@ -265,7 +265,10 @@ final class CurrentTrackModel: NowPlayingContentSource {
             lyricsTimeOffsetMs: Double(track.lyricsOffsetMs),
             motionArtwork: motion(track, "square"),
             tallMotionArtwork: motion(track, "tall"),
-            audioProperties: audioProperties
+            audioProperties: audioProperties,
+            language: track.language,
+            labelOrCompany: track.labelOrCompany,
+            description: track.detail.origin == .track ? track.detail.text : ""
         )
     }
 

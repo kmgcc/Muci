@@ -26,6 +26,7 @@ final class NowPlayingService {
     private var artworkLoadTask: Task<Void, Never>?
     private var artworkLoadKey: String?
     private var failedArtworkLoadKey: String?
+    private var loadedArtworkKey: String?
     private var isNowPlayingClearedForSystemMode = false
     private static let artworkSignatureSampleBytes = 12
 
@@ -113,12 +114,7 @@ final class NowPlayingService {
             assetURL: player.nowPlayingAssetURL
         )
 
-        scheduleArtworkLoadIfNeeded(for: track)
-        if let artwork = mediaArtwork(for: track) {
-            info[MPMediaItemPropertyArtwork] = artwork
-        } else {
-            info.removeValue(forKey: MPMediaItemPropertyArtwork)
-        }
+        info.removeValue(forKey: MPMediaItemPropertyArtwork)
 
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         isNowPlayingClearedForSystemMode = false
@@ -140,11 +136,7 @@ final class NowPlayingService {
             return
         }
 
-        if let localTrack = presentation.localTrack {
-            scheduleArtworkLoadIfNeeded(for: localTrack)
-        } else {
-            cancelArtworkLoad()
-        }
+        scheduleArtworkLoadIfNeeded(for: presentation)
 
         var info = MPNowPlayingInfoCenter.default().nowPlayingInfo ?? [:]
         info[MPMediaItemPropertyTitle] = presentation.title
@@ -384,26 +376,6 @@ final class NowPlayingService {
         updateNowPlaying(force: false)
     }
     
-    private func mediaArtwork(for track: Track) -> MPMediaItemArtwork? {
-        if cachedArtworkTrackID == track.id, let cachedArtwork {
-            return cachedArtwork
-        }
-
-        let artworkData = track.artworkData
-        let cacheKey = "track-\(track.id.uuidString)-\(artworkSignature(for: artworkData))"
-
-        if cachedArtworkKey == cacheKey {
-            return cachedArtwork
-        }
-
-        cachedArtworkKey = cacheKey
-        cachedArtwork = nil
-
-        guard let artwork = Self.makeMediaArtwork(from: artworkData) else { return nil }
-        cachedArtwork = artwork
-        return artwork
-    }
-
     private func mediaArtwork(for presentation: NowPlayingPresentation) -> MPMediaItemArtwork? {
         if let trackID = presentation.localTrack?.id,
            cachedArtworkTrackID == trackID,
@@ -412,7 +384,7 @@ final class NowPlayingService {
             return cachedArtwork
         }
 
-        let artworkData = presentation.artworkData ?? presentation.localTrack?.artworkData
+        let artworkData = presentation.artworkData
         let identity = presentation.artworkIdentity
             ?? presentation.lyricsIdentity
             ?? presentation.localTrack?.id.uuidString
@@ -432,31 +404,23 @@ final class NowPlayingService {
         return artwork
     }
 
-    private func scheduleArtworkLoadIfNeeded(for track: Track) {
-        if cachedArtworkTrackID != track.id {
-            clearFileBackedArtworkCache()
-        }
-
-        if track.artworkData?.isEmpty == false {
-            clearFileBackedArtworkCache()
-            if artworkLoadKey?.hasPrefix(track.id.uuidString) == true {
-                cancelArtworkLoad()
-            }
+    /// Reads the cover file of the playing library song once per cover.
+    private func scheduleArtworkLoadIfNeeded(for presentation: NowPlayingPresentation) {
+        guard let trackID = presentation.localTrack?.id, presentation.artworkData?.isEmpty != false,
+              let source = presentation.localArtworkSource, let url = source.artworkFileURL else {
+            cancelArtworkLoad()
             return
         }
-
-        let key = "\(track.id.uuidString):\(track.artworkFileName ?? "auto")"
-        if cachedArtworkTrackID == track.id, cachedArtwork != nil {
-            return
-        }
-        guard artworkLoadKey != key, failedArtworkLoadKey != key else { return }
+        let key = source.sourceKey
+        if cachedArtworkTrackID != trackID || loadedArtworkKey != key { clearFileBackedArtworkCache() }
+        guard cachedArtwork == nil || cachedArtworkTrackID != trackID,
+              artworkLoadKey != key, failedArtworkLoadKey != key else { return }
 
         artworkLoadTask?.cancel()
         artworkLoadKey = key
         artworkLoadTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            let data = await track.loadArtworkDataOffMainIfNeeded()
-            guard !Task.isCancelled, self.artworkLoadKey == key else { return }
+            let data = await Task.detached(priority: .utility) { try? Data(contentsOf: url) }.value
+            guard !Task.isCancelled, let self, self.artworkLoadKey == key else { return }
 
             self.artworkLoadTask = nil
             self.artworkLoadKey = nil
@@ -469,7 +433,8 @@ final class NowPlayingService {
             self.failedArtworkLoadKey = nil
             self.cachedArtworkKey = nil
             self.cachedArtwork = artwork
-            self.cachedArtworkTrackID = track.id
+            self.cachedArtworkTrackID = trackID
+            self.loadedArtworkKey = key
             self.updateNowPlaying(force: true)
         }
     }
@@ -486,6 +451,7 @@ final class NowPlayingService {
         cachedArtworkKey = nil
         cachedArtwork = nil
         cachedArtworkTrackID = nil
+        loadedArtworkKey = nil
     }
 
     private nonisolated static func makeMediaArtwork(from data: Data?) -> MPMediaItemArtwork? {

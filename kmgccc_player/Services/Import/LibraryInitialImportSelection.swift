@@ -1,4 +1,5 @@
 import Foundation
+import UniformTypeIdentifiers
 
 nonisolated enum LibraryImportSourceEntryKind: String, Sendable {
     case directory
@@ -75,75 +76,13 @@ nonisolated struct LibraryImportSourceEntry: Identifiable, Hashable, Sendable {
     }
 }
 
-nonisolated struct LibraryInitialImportSource: Sendable, Equatable {
-    let id: UUID
-    let mode: ReferencedSourceMode
-    let path: String
-    let displayName: String
-}
-
-nonisolated struct LibraryInitialImportResult: Sendable, Equatable {
-    let requested: Int
-    let planned: Int
-    let imported: Int
-    let failures: [ImportInputFailure]
-    let sourceIDs: [UUID]
-    /// Sources prepared by a referenced import, including their selected root.
-    /// This preserves the folder-to-source mapping needed for playlist binding.
-    let sources: [LibraryInitialImportSource]
-    /// Imported or reused tracks keyed by their original input path. This is
-    /// used only to populate one playlist for a group of individually selected
-    /// files and never becomes library identity.
-    let importedTrackIDsByPath: [String: UUID]
-
-    init(
-        requested: Int,
-        planned: Int,
-        imported: Int,
-        failures: [ImportInputFailure],
-        sourceIDs: [UUID],
-        sources: [LibraryInitialImportSource] = [],
-        importedTrackIDsByPath: [String: UUID] = [:]
-    ) {
-        self.requested = requested
-        self.planned = planned
-        self.imported = imported
-        self.failures = failures
-        self.sourceIDs = sourceIDs
-        self.sources = sources
-        self.importedTrackIDsByPath = importedTrackIDsByPath
-    }
-
-    var didSucceed: Bool { imported > 0 || !sourceIDs.isEmpty }
-    /// `planned` counts physical files discovered on disk. A directory may
-    /// legitimately contain both an NCM source and the MP3 generated from it;
-    /// both can resolve to one library track, so a count mismatch is not a
-    /// factual import failure.
-    var isPartial: Bool { didSucceed && !failures.isEmpty }
-}
-
-nonisolated enum LibraryInitialImportError: Error, Equatable {
-    case initialImportFailed(LibraryInitialImportResult)
-}
-
-/// Controls whether the setup flow waits for the first import.  Creating the
-/// library itself is a short lifecycle transaction; importing and enriching
-/// its first sources is session-scoped background work.
-nonisolated enum LibraryInitialImportPolicy: Sendable, Equatable {
-    case waitForCompletion
-    case background
-}
-
-nonisolated enum CreateMusicLibraryResult: Sendable, Equatable {
-    case created(LibraryContext, initialImport: LibraryInitialImportResult?)
-    case existingLibrary(LibraryContext)
-    case existingLibraryModeMismatch(LibraryContext, requestedMode: MusicLibraryMode)
-}
-
 /// Owns the security scopes granted by the setup picker until the newly created
 /// library has durably registered sources and committed its initial import.
 @MainActor
 final class LibraryInitialImportSelection {
+    /// What the pickers offer: audio files and folders.
+    static var contentTypes: [UTType] { AudioFormatSupport.openPanelContentTypes + [.folder] }
+
     let urls: [URL]
     let createPlaylistsForDirectories: Bool
     let playlistSourceEntries: [LibraryImportSourceEntry]

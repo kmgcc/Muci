@@ -9,14 +9,19 @@
 //
 
 import Foundation
+import MuciLibraryStore
 
 nonisolated enum LibraryDerivedData {
     static func root(libraryID: String, instanceID: String) -> URL {
+        root(libraryID: libraryID).appendingPathComponent(instanceID, isDirectory: true)
+    }
+
+    /// Of every instance of a library.
+    static func root(libraryID: String) -> URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent(Bundle.main.bundleIdentifier ?? "kmgccc.player", isDirectory: true)
             .appendingPathComponent("Libraries", isDirectory: true)
             .appendingPathComponent(libraryID, isDirectory: true)
-            .appendingPathComponent(instanceID, isDirectory: true)
     }
 
     /// Creates the folder, left out of Time Machine.
@@ -29,4 +34,13 @@ nonisolated enum LibraryDerivedData {
     }
 
     static func searchIndexURL(in root: URL) -> URL { root.appendingPathComponent("Search.sqlite") }
+}
+
+extension LibraryRegistryV2.Entry {
+    /// Where this library's files are, whether or not it is open.
+    nonisolated var fileAreas: LibraryFileAreas {
+        LibraryFileAreas(
+            library: rootURL, derived: LibraryDerivedData.root(libraryID: id, instanceID: instanceID),
+            caches: StorageLocations.scoped(to: LibraryPaths(rootURL: StorePlaybackStack.cacheRoot(instanceID: instanceID))))
+    }
 }

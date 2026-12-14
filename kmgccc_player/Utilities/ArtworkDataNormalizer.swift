@@ -149,3 +149,15 @@ nonisolated enum ArtworkDataNormalizer {
         return data as Data
     }
 }
+
+extension NSImage {
+    nonisolated func pngData() -> Data? {
+        guard let tiff = tiffRepresentation,
+            let rep = NSBitmapImageRep(data: tiff)
+        else {
+            return nil
+        }
+
+        return rep.representation(using: .png, properties: [:])
+    }
+}
