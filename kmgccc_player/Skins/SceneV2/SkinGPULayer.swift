@@ -1675,7 +1675,7 @@ final class SkinGPURenderer {
     /// The bloom's surfaces hold light brighter than white.
     static let bloomFormat = MTLPixelFormat.rgba16Float
     /// Extended dynamic range surface and drawable format when HDR is active.
-    static let hdrFormat = MTLPixelFormat.rgba16Float
+    nonisolated static let hdrFormat = MTLPixelFormat.rgba16Float
     /// Conservative linear headroom cap so fullscreen lyric bloom glows cleanly without glare.
     static let maxHDRLinearHeadroom: Double = 2.5
 
@@ -2228,10 +2228,15 @@ final class SkinGPURenderer {
         let surfaceSize = SIMD2(Float(targets.surface.width), Float(targets.surface.height))
         // The lens measures surface pixels, whatever size the drawable is.
         let share = frame.pointScale
-        func post(_ state: MTLRenderPipelineState, axis: SIMD2<Float> = SIMD2(1, 0)) {
-            // Ping-pong between the surface and the scratch surface: each pass writes the one it
-            // does not read.
-            guard let target = ([targets.surface] + targets.scratch).first(where: { $0 !== source }), let lens else { return }
+        // Keep the current texture on the renderer actor. Ping-pong without
+        // building a temporary array or capturing mutable state in a predicate.
+        @MainActor func nextTarget() -> MTLTexture? {
+            if targets.surface !== source { return targets.surface }
+            for candidate in targets.scratch where candidate !== source { return candidate }
+            return nil
+        }
+        @MainActor func post(_ state: MTLRenderPipelineState, axis: SIMD2<Float> = SIMD2(1, 0)) {
+            guard let target = nextTarget(), let lens else { return }
             var uniforms = SkinGPUPost(size: surfaceSize, distortion: Float(lens.distortion), chromatic: Float(lens.chromatic) * share,
                                        blur: Float(lens.blur) * share, start: Float(lens.start), axis: axis)
             let descriptor = MTLRenderPassDescriptor()
@@ -2248,11 +2253,11 @@ final class SkinGPURenderer {
             source = target
         }
         // The air stands between the scene and the lens, so it comes before the lens's own passes.
-        if let heat, let target = ([targets.surface] + targets.scratch).first(where: { $0 !== source }) {
+        if let heat, let target = nextTarget() {
             shimmer(heat.frame, targets: heat.targets, from: source, into: target, composite: pipelines.heat, buffer: buffer)
             source = target
         }
-        if let bokeh, let target = ([targets.surface] + targets.scratch).first(where: { $0 !== source }) {
+        if let bokeh, let target = nextTarget() {
             defocus(bokeh.frame, targets: bokeh.targets, from: source, into: target,
                     composite: pipelines.bokehComposite, buffer: buffer)
             source = target

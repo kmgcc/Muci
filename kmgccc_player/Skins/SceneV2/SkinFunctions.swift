@@ -316,7 +316,7 @@ enum SkinFunctions {
             return .number(Double(items.indices.min { items[$0] < items[$1] } ?? -1))
         }, result: .number)
         // Element-wise arithmetic over a list and a number or a list of the same length.
-        @MainActor func elementwise(_ name: String, _ body: @escaping (Double, Double) -> Double) {
+        @MainActor func elementwise(_ name: String, _ body: @escaping @MainActor (Double, Double) -> Double) {
             text(name, 2...2, { arguments in
                 let left = arguments[0].listValue, right = arguments[1]
                 return .list(left.indices.map { index in
@@ -375,7 +375,7 @@ enum SkinFunctions {
         }
 
         // Viewport units
-        @MainActor func viewport(_ name: String, _ body: @escaping (CGSize) -> Double) {
+        @MainActor func viewport(_ name: String, _ body: @escaping @MainActor (CGSize) -> Double) {
             table[name] = SkinFunction(arity: 1...1, argumentTypes: [.number], result: { _ in .number }, tier: .change, domains: [.viewport], capabilities: ["viewport@1"]) { arguments, context in
                 .number(arguments[0].number() / 100 * body(context.live?.size ?? context.data.viewportSize))
             }

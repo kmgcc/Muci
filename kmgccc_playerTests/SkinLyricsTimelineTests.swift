@@ -101,7 +101,7 @@ final class SkinLyricsTimelineTests: XCTestCase {
             background: .init(range: .init(7.5, 10), text: "啊", isBackground: true))
         ])
         let (timeline, _) = present(doc, timing: .init(isLeadInEnabled: false, trackOffset: 0.15, seekOffset: 0.4))
-        func advance(_ time: Double, from previous: SkinValue) -> SkinValue {
+        @MainActor func advance(_ time: Double, from previous: SkinValue) -> SkinValue {
             scripts.call("nextLine", [previous, .record([
                 "track": .text("zichao"), "index": .number(Double(timeline.currentIndex(at: time))),
                 "now": .number(time), "width": .number(1280), "height": .number(720), "min": .number(720),

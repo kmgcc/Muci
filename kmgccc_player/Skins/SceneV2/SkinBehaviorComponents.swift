@@ -83,11 +83,11 @@ struct SkinBehaviorComponent: View {
         case "lyricsEndAutoHide":
             // Sleep until the last line ends instead of sampling every frame; seeks and
             // play state changes reschedule the wait.
-            content.task(id: lyricsEndKey) {
+            content.task(id: lyricsEndKey) { @MainActor in
                 guard active, lyricsVisible, let data, data.lyricsRunning,
                       let last = data.lyricsTimeline.reliableEnd else { return }
                 let deadline = last + configuration.number("delay", fallback: 3)
-                func remaining() -> Double {
+                @MainActor func remaining() -> Double {
                     deadline - data.clock.lyricsTime(at: Date.timeIntervalSinceReferenceDate)
                 }
                 // Reopening the panel after this ending must leave it open.

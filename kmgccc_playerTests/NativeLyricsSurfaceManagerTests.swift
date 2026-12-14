@@ -1350,7 +1350,7 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
         manager.shutdownAll()
         defer { manager.shutdownAll() }
         let id = UUID()
-        func install(_ text: String) {
+        @MainActor func install(_ text: String) {
             manager.updatePlaybackSnapshot(trackID: id, lyricsTTML: text, currentTime: 1, isPlaying: false)
         }
         install(mainTTML)

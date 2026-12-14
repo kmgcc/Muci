@@ -59,7 +59,7 @@ final class MelismaBackdropAndControlTests: XCTestCase {
         var second = first
         second[64] = 0x22
         XCTAssertEqual(ArtworkDataFingerprint.sampledHash(for: first), ArtworkDataFingerprint.sampledHash(for: second))
-        func source(_ data: Data) -> AppleMeshArtworkSource? {
+        @MainActor func source(_ data: Data) -> AppleMeshArtworkSource? {
             Background.Configuration(
                 artworkData: data, artworkFileURL: nil, artworkChecksum: 42,
                 isPlaying: true, dynamicBackgroundEnabled: true, speed: .standard
