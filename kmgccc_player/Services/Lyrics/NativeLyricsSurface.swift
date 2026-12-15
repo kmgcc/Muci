@@ -874,21 +874,58 @@ final class NativeLyricsSurfaceManager {
 }
 
 /// SwiftUI/AppKit bridge for a package-owned layer-backed LyricsView.
+///
+/// A surface's repaintable `LyricsView` is shared by every host of its role.
+/// Return an owned container instead of the shared view itself: SwiftUI then
+/// removes only its own container when a host is replaced, instead of tearing
+/// a reparented `LyricsView` out of the host that claimed it a moment earlier.
 struct NativeLyricsViewRepresentable: NSViewRepresentable {
     let surface: NativeLyricsSurface
 
-    func makeNSView(context: Context) -> LyricsView {
-        surface.view
+    func makeNSView(context: Context) -> NativeLyricsHostContainer {
+        let container = NativeLyricsHostContainer()
+        container.mount(surface.view)
+        return container
     }
 
-    func updateNSView(_ nsView: LyricsView, context: Context) {
-        guard nsView !== surface.view else { return }
-        // A representable must never silently steal a view from another role.
-        // Each surface is single-owner; this branch is only defensive for a
-        // malformed host and deliberately does not reparent.
+    func updateNSView(_ container: NativeLyricsHostContainer, context: Context) {
+        container.mount(surface.view)
     }
 
-    static func dismantleNSView(_ nsView: LyricsView, coordinator: ()) {}
+    static func dismantleNSView(_ container: NativeLyricsHostContainer, coordinator: ()) {
+        container.dismantle()
+    }
+}
+
+/// Owns only its layer-tree slot. The shared `LyricsView` may move to another
+/// container during a SwiftUI host swap; this container must never remove it
+/// from that newer host when the old representable is dismantled.
+@MainActor
+final class NativeLyricsHostContainer: NSView {
+    private weak var lyricsView: LyricsView?
+
+    func mount(_ view: LyricsView) {
+        if view.superview !== self {
+            view.removeFromSuperview()
+            addSubview(view)
+        }
+        lyricsView = view
+        view.autoresizingMask = [.width, .height]
+        view.frame = bounds
+    }
+
+    func dismantle() {
+        guard let lyricsView, lyricsView.superview === self else { return }
+        lyricsView.removeFromSuperview()
+        self.lyricsView = nil
+    }
+
+    override func layout() {
+        super.layout()
+        subviews.forEach { subview in
+            if subview.frame != bounds { subview.frame = bounds }
+        }
+    }
 }
 
 extension NativeLyricsSurfaceManager {

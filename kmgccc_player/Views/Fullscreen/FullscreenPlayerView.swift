@@ -341,6 +341,13 @@ struct FullscreenPlayerView: View {
                 applyFullscreenLyricsTheme(force: true, reason: "fullscreen skin changed")
             }
             reassertFullscreenLyricsPresentation(reason: "fullscreen skin changed")
+            // The skin-keyed layers above rebuild in this update, after the
+            // handler runs. Reconcile once more after the new host has mounted
+            // so the reattached role view also recovers when the first pass saw
+            // the outgoing host.
+            DispatchQueue.main.async {
+                reassertFullscreenLyricsPresentation(reason: "fullscreen skin changed (settled)")
+            }
         }
         .onChange(of: SkinRegistry.catalog.revision(for: settings.fullscreen.skinID)) { _, revision in
             skinSession.activate(settings.fullscreen.skinID, revision: revision)
