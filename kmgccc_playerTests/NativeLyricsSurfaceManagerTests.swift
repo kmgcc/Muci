@@ -658,6 +658,113 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
     }
 
     @MainActor
+    func testPausedLateTransportSamplesDoNotAdvanceNativeClockUntilSeekOrResume() {
+        let sourceKey = "playback.activeSource"
+        let defaults = UserDefaults.standard
+        let savedSource = defaults.object(forKey: sourceKey)
+        defaults.set(PlaybackSource.local.rawValue, forKey: sourceKey)
+        defer { defaults.set(savedSource, forKey: sourceKey) }
+
+        let manager = NativeLyricsSurfaceManager.shared
+        manager.shutdownAll()
+        let track = Track(
+            title: "Paused late sample",
+            duration: 30,
+            ttmlLyricText: """
+            <tt xmlns='http://www.w3.org/ns/ttml'><body><div>
+              <p begin='0s' end='4s'>First</p>
+              <p begin='4s' end='12s'>Second</p>
+              <p begin='12s' end='20s'>Third</p>
+            </div></body></tt>
+            """
+        )
+        let player = PlayerViewModel(playbackService: StubAudioPlaybackService(), levelMeter: StubAudioLevelMeter())
+        player.restorePausedPlayback([track], startingAt: 0, positionSeconds: 2)
+        let coordinator = PlaybackCoordinator(
+            localPlayback: player,
+            appleMusicAdapter: AppleMusicPlaybackAdapter(previewLibraryTracksProvider: { [] }),
+            systemNowPlayingProvider: SystemNowPlayingProvider(previewLibraryTracksProvider: { [] }),
+            artworkCache: LibraryCacheServices.preview.trackArtworkCache
+        )
+        let lyrics = LyricsViewModel(settings: AppSettings.shared)
+        defer {
+            coordinator.close()
+            lyrics.clearLyrics()
+            manager.shutdownAll()
+        }
+        let pipeline = LyricsPlaybackPipeline(lyricsVM: lyrics, playbackCoordinator: coordinator)
+        pipeline.start()
+        coordinator.onPlaybackProgressChanged = { [weak pipeline] in pipeline?.syncProgressOnly($0) }
+        manager.activate(role: .main)
+        let surface = manager.surface(for: .main)
+        XCTAssertEqual(surface.currentTime, 2, accuracy: 0.0001)
+        XCTAssertFalse(surface.isPlaying)
+
+        // The paused 1 Hz tick can deliver the tail of a pause fade: a later
+        // sample whose play state is already false. It must not move the
+        // frozen native clock, even after the old 0.5 s divergence threshold.
+        var late = coordinator.presentation
+        late.currentTime = 2.8
+        late.isPlaying = false
+        late.lyricsIsPlaying = false
+        pipeline.syncProgressOnly(late)
+        XCTAssertEqual(surface.currentTime, 2, accuracy: 0.0001)
+
+        // An explicit paused seek still lands immediately.
+        coordinator.seek(to: 5)
+        XCTAssertEqual(surface.currentTime, 5, accuracy: 0.0001)
+        XCTAssertFalse(surface.isPlaying)
+
+        // A later paused sample after the seek must not drag the clock along.
+        late.currentTime = 5.9
+        pipeline.syncProgressOnly(late)
+        XCTAssertEqual(surface.currentTime, 5, accuracy: 0.0001)
+
+        // Resuming re-anchors to the transport and continues from there.
+        coordinator.resume()
+        XCTAssertTrue(surface.isPlaying)
+        XCTAssertEqual(surface.currentTime, 5, accuracy: 0.1)
+        coordinator.pause()
+    }
+
+    @MainActor
+    func testPausedSameTrackLyricsReloadKeepsFrozenNativeTime() {
+        let surface = NativeLyricsSurface(role: .main)
+        let trackID = UUID()
+        surface.applyTrack(trackID: trackID, ttml: mainTTML, currentTime: 1, isPlaying: false)
+        surface.setCurrentTime(3, force: true, playing: false)
+        XCTAssertEqual(surface.currentTime, 3, accuracy: 0.0001)
+
+        // A same-track document refresh (sidecar arrival, lyric edit, theme
+        // reload) can carry the live transport time from the presentation. The
+        // paused surface keeps its own frozen position.
+        let replacement = "<tt xmlns='http://www.w3.org/ns/ttml'><body><div><p begin='1s' end='5s'>Replacement</p></div></body></tt>"
+        surface.applyTrack(
+            trackID: trackID,
+            ttml: replacement,
+            currentTime: 4.2,
+            isPlaying: false,
+            forceLyricsReload: true
+        )
+        XCTAssertEqual(surface.currentTime, 3, accuracy: 0.0001)
+        XCTAssertEqual(surface.view.document?.groups.first?.main.text, "Replacement")
+
+        // The same reload with the unchanged document must not rebase either.
+        surface.applyTrack(
+            trackID: trackID,
+            ttml: replacement,
+            currentTime: 4.2,
+            isPlaying: false,
+            forceLyricsReload: true
+        )
+        XCTAssertEqual(surface.currentTime, 3, accuracy: 0.0001)
+
+        // An explicit seek remains immediate while still paused.
+        surface.setCurrentTime(4.2, force: true, playing: false)
+        XCTAssertEqual(surface.currentTime, 4.2, accuracy: 0.0001)
+    }
+
+    @MainActor
     func testSeekHandlerSurvivesLazySurfaceCreation() {
         let manager = NativeLyricsSurfaceManager.shared
         manager.shutdownAll()

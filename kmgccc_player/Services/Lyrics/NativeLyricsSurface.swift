@@ -177,10 +177,24 @@ final class NativeLyricsSurface: NSObject {
             && sameValidDocument
             && self.currentTime > 1.0
             && nextTime < 0.2
+        // Once a paused surface is bound to a track, its own clock is the
+        // authority for its position. A same-track document refresh (sidecar
+        // arrival, lyric edit, theme/config reload) can carry a transport sample
+        // from the pause fade, and must not replace that frozen position.
+        // Explicit seeks use setCurrentTime(force:) / synchronize(seek:), track
+        // changes install at the new track's time, and activation reconciles
+        // its snapshot before calling applyTrack.
+        let keepsPausedTime = !isPlaying
+            && !self.isPlaying
+            && lastError == nil
+            && lastTrackID == trackID
+            && lastInputTrackID == trackID
+        let effectiveTime = keepsPausedTime ? self.currentTime : nextTime
         // A repeated playing snapshot is not a user seek. Marking it as one
         // resets Kit's progress through the current interlude. A paused reveal
-        // still has to reconcile even sub-50ms seeks missed while inactive.
-        let forcedSeek = forceLyricsReload && !isPlaying && nextTime != self.currentTime
+        // on a different track or after activation still reconciles its time.
+        let forcedSeek = forceLyricsReload && !isPlaying && !keepsPausedTime
+            && nextTime != self.currentTime
         let shouldReload = rawChanged || isSameTrackReplay || (forceLyricsReload && !sameValidDocument)
         guard shouldReload else {
             if sameValidDocument { view.setMediaDuration(mediaDuration) }
@@ -189,11 +203,11 @@ final class NativeLyricsSurface: NSObject {
             // entrance state) and only rebase the clock when the requested
             // media position actually moved. This prevents a second forced
             // callback from replaying the intro dots halfway through.
-            synchronize(time: nextTime, playing: isPlaying, seek: forcedSeek)
+            synchronize(time: effectiveTime, playing: isPlaying, seek: forcedSeek)
             return
         }
 
-        self.currentTime = nextTime
+        self.currentTime = effectiveTime
         self.isPlaying = isPlaying
         lastInputTTML = rawText
         lastInputTrackID = trackID
@@ -518,6 +532,13 @@ final class NativeLyricsSurfaceManager {
                 surface.apply(configuration: configuration)
             }
             if role.receivesSharedPlaybackSnapshot {
+                // Reactivation is an explicit reconciliation point: the transport
+                // can move while the surface is hidden. Reconcile a paused
+                // surface's time first so applyTrack sees the snapshot time as
+                // its frozen position instead of ignoring it as a stale sample.
+                if !snapshot.playing, snapshot.time != surface.currentTime {
+                    surface.setCurrentTime(snapshot.time, force: true, playing: false)
+                }
                 surface.applyTrack(
                     trackID: snapshot.trackID,
                     ttml: snapshot.ttml,

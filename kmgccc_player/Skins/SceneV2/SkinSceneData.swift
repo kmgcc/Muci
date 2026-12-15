@@ -321,9 +321,22 @@ struct SkinPlaybackClock {
     }
 
     /// `jump` lands on `position` at once: a seek, or a change of the skin's lyric lead.
+    /// `transportPlaying` is the app's play/pause intent. It defaults to the last
+    /// transport sample passed to `update`; an un-paused transport can still have
+    /// a paused lyric clock (external lyrics delay or track resolution), and must
+    /// keep following it.
     mutating func updateLyrics(position: Double, isPlaying: Bool, now: Double, jump: Bool = false,
-                               documentShift: Double = 0) {
+                               documentShift: Double = 0, transportPlaying: Bool? = nil) {
         guard position.isFinite, now.isFinite, documentShift.isFinite else { return }
+        let transportIsPlaying = transportPlaying ?? self.isPlaying
+        // After the pause transition and an explicit jump (seek, offset,
+        // duration, track), a later paused sample is a leftover from the pause
+        // fade or a delayed tick. Keep the frozen lyric clock until the
+        // transport resumes.
+        if !jump, let current = lyrics, !transportIsPlaying, !isPlaying, !current.isPlaying {
+            self.documentShift = documentShift
+            return
+        }
         // Extrapolate the same source sample as LyricsView. Apply the skin's signed
         // document offset after synchronization so negative pre-roll survives.
         var lyrics = self.lyrics ?? LyricsClock()
@@ -359,7 +372,10 @@ struct SkinSmoothedTime {
     mutating func sample(_ position: Double, playing isPlaying: Bool, rate: Double, now: Double, jump: Bool = false) {
         let current = value(at: now, rate: rate)
         let error = position - current
-        if !started || jump || isPlaying != playing || abs(error) > 1 || (!isPlaying && abs(error) > 0.0005) {
+        // Already paused: late pause-fade or delayed transport samples are not
+        // seeks. Keep the frozen position until a jump or the play transition.
+        if started, !jump, isPlaying == playing, !playing { return }
+        if !started || jump || isPlaying != playing || abs(error) > 1 {
             base = position; anchor = now; speed = 1; playing = isPlaying; started = true
             return
         }

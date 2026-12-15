@@ -398,6 +398,7 @@ private struct SkinSceneClockFeed: View {
         let playing = p.isPlaying, lyricsPlaying = p.effectiveLyricsIsPlaying
         let seek = playback.lyricsSeekRevision
         let sourceDelay = p.externalLyricsDelay
+        let trackID = p.displayTrackID
         let revision = NativeLyricsSurfaceManager.shared.documentPublication.revision
         let key: [Double] = [progress.currentTime, lyricsTime, playing ? 1 : 0, lyricsPlaying ? 1 : 0,
                              progress.duration, lead, sourceDelay, Double(seek), Double(revision)]
@@ -408,17 +409,21 @@ private struct SkinSceneClockFeed: View {
             // Palette-only publications do not restart a timeline. Paused seeks
             // and changes to only the track offset must still update immediately.
             let lyricOffset = lead - config.behavior.timing.skinTrackOffset
-            let jump = seek != state.seek || lyricOffset != state.offset
+            let jump = seek != state.seek || lyricOffset != state.offset || trackID != state.trackID
             let jumpLyrics = jump || sourceDelay != state.sourceDelay || data.clock.duration != progress.duration
-            if jumpLyrics || (data.clock.duration > 0 && abs(data.clock.position(at: now) - progress.currentTime) > 0.5) {
+            // The divergence fallback detects a missed seek while playing.
+            // While paused it would only see the frozen clock disagree with a
+            // late pause-fade sample and misreport it as a seek.
+            if jumpLyrics || (playing && data.clock.duration > 0 && abs(data.clock.position(at: now) - progress.currentTime) > 0.5) {
                 data.seekRevision &+= 1
             }
             state.seek = seek; state.offset = lyricOffset
-            state.sourceDelay = sourceDelay
+            state.sourceDelay = sourceDelay; state.trackID = trackID
             let lyricPosition = lyricsTime + lyricOffset
             data.clock.lyricsOffset = progress.currentTime - lyricPosition
             data.clock.updateLyrics(position: lyricsTime, isPlaying: lyricsPlaying, now: now,
-                                    jump: jumpLyrics, documentShift: lyricOffset)
+                                    jump: jumpLyrics, documentShift: lyricOffset,
+                                    transportPlaying: playing)
             data.clock.update(position: progress.currentTime, isPlaying: playing, duration: progress.duration, now: now, jump: jump)
             let running = playing && lyricsPlaying
             if data.lyricsRunning != running { data.lyricsRunning = running }
@@ -432,5 +437,6 @@ private struct SkinSceneClockFeed: View {
         var seek = -1
         var offset = 0.0
         var sourceDelay = 0.0
+        var trackID: UUID?
     }
 }

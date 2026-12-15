@@ -223,4 +223,47 @@ final class SkinLyricsTimelineTests: XCTestCase {
         clock.updateLyrics(position: 0.9, isPlaying: false, now: 101, jump: true, documentShift: 0.2)
         XCTAssertEqual(clock.lyricsTime(at: 112), 1.1, accuracy: 0.0001)
     }
+
+    func testPausedSkinClockIgnoresLateSamplesUntilSeekOrResume() {
+        var clock = SkinPlaybackClock()
+        clock.updateLyrics(position: 4, isPlaying: true, now: 100)
+        clock.update(position: 4, isPlaying: true, duration: 60, now: 100)
+        XCTAssertEqual(clock.lyricsTime(at: 101), 5, accuracy: 0.0001)
+        XCTAssertEqual(clock.position(at: 101), 5, accuracy: 0.0001)
+
+        // Pause: the last transport sample freezes both clocks.
+        clock.updateLyrics(position: 5, isPlaying: false, now: 101, transportPlaying: false)
+        clock.update(position: 5, isPlaying: false, duration: 60, now: 101)
+        XCTAssertEqual(clock.lyricsTime(at: 106), 5, accuracy: 0.0001)
+        XCTAssertEqual(clock.position(at: 106), 5, accuracy: 0.0001)
+
+        // A late pause-fade or delayed tick with a later position is an
+        // ordinary transport sample, not a seek.
+        clock.updateLyrics(position: 5.8, isPlaying: false, now: 106, transportPlaying: false)
+        clock.update(position: 5.8, isPlaying: false, duration: 60, now: 106)
+        XCTAssertEqual(clock.lyricsTime(at: 107), 5, accuracy: 0.0001)
+        XCTAssertEqual(clock.position(at: 107), 5, accuracy: 0.0001)
+
+        // An explicit paused seek still lands immediately.
+        clock.updateLyrics(position: 20, isPlaying: false, now: 107, jump: true, transportPlaying: false)
+        clock.update(position: 20, isPlaying: false, duration: 60, now: 107, jump: true)
+        XCTAssertEqual(clock.lyricsTime(at: 108), 20, accuracy: 0.0001)
+        XCTAssertEqual(clock.position(at: 108), 20, accuracy: 0.0001)
+
+        // Resuming follows the transport again.
+        clock.updateLyrics(position: 20, isPlaying: true, now: 108, transportPlaying: true)
+        clock.update(position: 20, isPlaying: true, duration: 60, now: 108)
+        XCTAssertEqual(clock.lyricsTime(at: 109), 21, accuracy: 0.0001)
+        XCTAssertEqual(clock.position(at: 108.5), 20.5, accuracy: 0.0001)
+    }
+
+    func testUnpausedTransportStillAnchorsAPausedSkinLyricClock() {
+        var clock = SkinPlaybackClock()
+        clock.update(position: 2, isPlaying: true, duration: 60, now: 0)
+        // External lyrics delay or track resolution can pause only the lyric
+        // clock while the transport keeps moving; it must keep following.
+        clock.updateLyrics(position: 0, isPlaying: false, now: 0, transportPlaying: true)
+        clock.updateLyrics(position: 1.5, isPlaying: false, now: 0.5, transportPlaying: true)
+        XCTAssertEqual(clock.lyricsTime(at: 0.5), 1.5, accuracy: 0.0001)
+    }
 }

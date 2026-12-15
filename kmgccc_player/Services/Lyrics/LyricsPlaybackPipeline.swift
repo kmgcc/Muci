@@ -169,13 +169,15 @@ final class LyricsPlaybackPipeline {
         // seeing a transition; the paused state then never reaches the surface
         // and the lyrics keep advancing on their own. The call is idempotent.
         lyricsVM.setPlaying(isPlaying)
-        // A paused surface freezes at its predicted time, which can diverge
-        // from the transport after a renderer re-anchor, a missed seek or a
-        // free-running clock. Rebase it while paused so the next sample cannot
-        // leave the lyrics stranded at the wrong position.
-        let pausedDivergence = !isPlaying && abs(surfaceManager.currentPlaybackTime - currentTime) > 0.5
+        // While paused, transport samples may trail a pause fade or arrive
+        // late with a later position. They are not seeks: only the transport's
+        // seek revision, an offset/delay change, a resumed renderer or the
+        // pause-to-play transition may rebase the frozen lyric clock.
+        let resumed = lastIsPlaying == false && isPlaying
+        let resumedNeedsReanchor = resumed
+            && abs(surfaceManager.currentPlaybackTime - currentTime) >= 0.01
         let timeChanged = lastSyncedTime == nil || abs((lastSyncedTime ?? 0) - currentTime) >= 0.01
-        let forceTime = explicitSeek || delayChanged || rendererNeedsReanchor || pausedDivergence
+        let forceTime = explicitSeek || delayChanged || rendererNeedsReanchor || resumedNeedsReanchor
         if forceTime || timeChanged {
             lyricsVM.syncTime(currentTime, force: forceTime)
         }
