@@ -454,6 +454,15 @@ struct FullscreenPlayerView: View {
                 scheduleFullscreenBottomControlsAutoHideIfNeeded()
             }
         }
+        .onChange(of: bottomControls.isVisible) { _, isVisible in
+            // Opt-in Debug probe (KMGCCC_FULLSCREEN_BLEND_DIAGNOSTICS=1): the
+            // idle, controls-hidden state is where the additive lyric blend has
+            // failed in the system fullscreen window.
+            FullscreenBlendDiagnostics.schedule(
+                after: 0.9,
+                reason: "bottom-controls-\(isVisible ? "visible" : "hidden") host=\(hostContext.rawValue)"
+            )
+        }
         .onChange(of: motionFullscreenCoordinator.phase) { oldPhase, newPhase in
             handleMotionArtworkFullscreenPhaseChange(from: oldPhase, to: newPhase)
         }
@@ -932,16 +941,16 @@ struct FullscreenPlayerView: View {
             .frame(width: 0, height: 0)
             .allowsHitTesting(false)
 
-            // Embedded fullscreen is composited over the live main-window
-            // content (no opaque black NSWindow behind it, unlike the system
-            // fullscreen space). Without a guaranteed opaque base, any transient
-            // transparency in the layers above — `hasRenderableGeometry == false`
-            // moments, skin background first-frame/re-render gaps during a track
-            // switch — lets the window content underneath show through. Pin an
-            // opaque base (tinted to the current cover, black fallback) so the
-            // embedded surface is never see-through. System fullscreen is
-            // unaffected (its NSWindow already provides the opaque backing).
-            fullscreenEmbeddedOpaqueBase
+            // Both hosts need a real opaque layer inside the scene's layer
+            // tree. Embedded fullscreen is composited over the live main-window
+            // content, where any transient transparency — `hasRenderableGeometry
+            // == false` moments, skin background first-frame/re-render gaps —
+            // would let the window content underneath show through. The system
+            // fullscreen NSWindow's opaque backing only exists at the
+            // WindowServer level, outside the Core Animation render pass that
+            // samples the lyrics' plus blend. Pin an opaque base (tinted to the
+            // current cover, black fallback) in both hosts.
+            fullscreenOpaqueBase
 
             if hasRenderableGeometry {
                 if let scene = selectedSkin.scene {
@@ -1150,24 +1159,21 @@ struct FullscreenPlayerView: View {
         }
     }
 
-    /// Opaque backing for embedded fullscreen so the surface is never
-    /// see-through during track-switch transients. No-op in the system
-    /// fullscreen space (its NSWindow already paints an opaque black backing).
+    /// Opaque backing for the fullscreen scene. Also keeps the embedded surface
+    /// from being see-through during track-switch transients.
     @ViewBuilder
-    private var fullscreenEmbeddedOpaqueBase: some View {
-        if hostContext == .embeddedWindow {
-            ColorRenderingAdapter.makeSwiftUIColor(fullscreenEmbeddedOpaqueBaseColor)
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-        }
+    private var fullscreenOpaqueBase: some View {
+        ColorRenderingAdapter.makeSwiftUIColor(fullscreenOpaqueBaseColor)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
     }
 
-    /// Tint the embedded opaque base toward the current cover so a transient gap
-    /// blends with the artwork background instead of flashing black. Falls back
-    /// to black before any artwork snapshot exists. During a track-switch gap the
+    /// Tint the opaque base toward the current cover so a transient gap blends
+    /// with the artwork background instead of flashing black. Falls back to
+    /// black before any artwork snapshot exists. During a track-switch gap the
     /// previous snapshot is still held, so the base matches the outgoing cover
     /// until the new one resolves.
-    private var fullscreenEmbeddedOpaqueBaseColor: NSColor {
+    private var fullscreenOpaqueBaseColor: NSColor {
         guard let color = artworkSnapshot?.averageColor
             ?? artworkSnapshot?.dominantColor
             ?? artworkSnapshot?.accentColor

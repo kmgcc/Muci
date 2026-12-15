@@ -305,14 +305,12 @@ struct FullscreenNativeLyricsLayer: View {
         if blendMode == .normal {
             maskedContent
         } else {
-            // Flatten the masked lyric surface before blending. Without an
-            // explicit group, `plusLighter` in the separate fullscreen window
-            // keeps blending against a cached backdrop (the gray rectangle),
-            // until another window composition invalidates it. A compositing
-            // group also applies the blend to the already-masked surface, so
-            // the mask no longer changes the additive result.
+            // Keep the masked lyric surface directly in the blend layer. The
+            // fullscreen window now supplies an opaque layer-backed root and
+            // scene base (see FullscreenWindowManager / fullscreenOpaqueBase);
+            // an extra compositingGroup here did not restore the additive
+            // blend and only added another offscreen pass.
             maskedContent
-                .compositingGroup()
                 .blendMode(blendMode)
         }
     }

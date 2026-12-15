@@ -9,7 +9,9 @@
 
 import AppKit
 import Combine
+import MelismaKit
 import MotionKit
+import OSLog
 import SwiftUI
 
 /// Coordinates fullscreen-player presentation state and the dedicated system fullscreen window.
@@ -232,9 +234,16 @@ final class FullscreenWindowManager: NSObject, NSWindowDelegate, ObservableObjec
         ColorRenderingAdapter.configureNativeWindowForDisplayP3(window)
         window.isRestorable = false
         window.backgroundColor = .black
-        window.isOpaque = true
+        // The visible opaque backing lives in the layer-backed root view below.
+        // NSWindow.isOpaque/backgroundColor is a WindowServer-level fill, not a
+        // layer inside the CA render pass the lyrics' plus blend samples; the
+        // embedded host has always provided an opaque layer of its own.
+        window.isOpaque = false
         window.hasShadow = false
-        window.level = .floating
+        // A fullscreen Space presents this as the primary fullscreen window.
+        // Keeping it at the normal level avoids the floating-window compositing
+        // path while the window is on stage before and after the transition.
+        window.level = .normal
         window.delegate = self
         window.collectionBehavior = [.fullScreenPrimary, .canJoinAllSpaces, .fullScreenAllowsTiling]
 
@@ -274,12 +283,20 @@ final class FullscreenWindowManager: NSObject, NSWindowDelegate, ObservableObjec
         }
 
         let hostingView = FullscreenPlayerHostingView(rootView: contentView)
-        window.contentView = hostingView
+        let rootView = FullscreenPlayerWindowRootView()
+        rootView.wantsLayer = true
+        rootView.layer?.backgroundColor = NSColor.black.cgColor
+        rootView.layer?.isOpaque = true
+        window.contentView = rootView
+        hostingView.frame = rootView.bounds
+        hostingView.autoresizingMask = [.width, .height]
+        rootView.addSubview(hostingView)
 
         suspendMainLyricsIfNeeded()
 
         previousKeyWindow = NSApp.keyWindow
         fullscreenWindow = window
+        FullscreenBlendDiagnostics.observe(window: window)
         installEscapeMonitorIfNeeded()
 
         window.makeKeyAndOrderFront(nil)
@@ -485,6 +502,7 @@ final class FullscreenWindowManager: NSObject, NSWindowDelegate, ObservableObjec
             reason: "dismissSystemFullscreen"
         )
 
+        FullscreenBlendDiagnostics.observe(window: nil)
         window.orderOut(nil)
         window.contentView = nil
         window.delegate = nil
@@ -651,6 +669,9 @@ final class FullscreenWindowManager: NSObject, NSWindowDelegate, ObservableObjec
         window.makeKey()
         isTransitioning = false
         cursorAutoHideCoordinator.start(for: window)
+        FullscreenBlendDiagnostics.schedule(after: 0.5, reason: "system-fullscreen-entered")
+        FullscreenBlendDiagnostics.schedule(after: 3.5, reason: "system-fullscreen-entered+3.5")
+        FullscreenBlendDiagnostics.schedule(after: 9.0, reason: "system-fullscreen-entered+9")
 
         Task { @MainActor in
             CacheManager.purgeHomePresentationMemoryCaches()
@@ -708,6 +729,180 @@ final class FullscreenWindowManager: NSObject, NSWindowDelegate, ObservableObjec
 private final class FullscreenPlayerWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+}
+
+/// Opaque layer-backed root for the system-fullscreen window's content.
+/// Mirrors the embedded host's `FullscreenContentContainer` so the window has
+/// an opaque layer inside the Core Animation tree that owns the skin
+/// background and the lyrics' plus blend, instead of relying on the
+/// WindowServer-level NSWindow backing.
+final class FullscreenPlayerWindowRootView: NSView {
+    override var mouseDownCanMoveWindow: Bool { false }
+    override var isOpaque: Bool { true }
+}
+
+/// Opt-in Debug probe (`KMGCCC_FULLSCREEN_BLEND_DIAGNOSTICS=1`) for the
+/// system-fullscreen lyric blend. Logs are public so `log stream` can read
+/// them without a profile. Compiled out of Release builds.
+enum FullscreenBlendDiagnostics {
+    nonisolated private static let isEnabled: Bool = {
+        #if DEBUG
+        ProcessInfo.processInfo.environment["KMGCCC_FULLSCREEN_BLEND_DIAGNOSTICS"] == "1"
+        #else
+        false
+        #endif
+    }()
+
+    nonisolated private static let logger = Logger(
+        subsystem: "kmg.myplayer2",
+        category: LogCategory.fullscreen.rawValue
+    )
+
+    nonisolated static func schedule(after delay: TimeInterval, reason: String) {
+        #if DEBUG
+        guard isEnabled else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+            MainActor.assumeIsolated { log(reason: reason) }
+        }
+        #endif
+    }
+
+    @MainActor private static var windowObservers: [NSObjectProtocol] = []
+
+    @MainActor static func observe(window: NSWindow?) {
+        #if DEBUG
+        guard isEnabled else { return }
+        let center = NotificationCenter.default
+        for token in windowObservers { center.removeObserver(token) }
+        windowObservers.removeAll()
+        guard let window else { return }
+        func observeKey(_ name: NSNotification.Name) -> NSObjectProtocol {
+            let reason = name.rawValue
+            return center.addObserver(forName: name, object: window, queue: .main) { _ in
+                MainActor.assumeIsolated {
+                    schedule(after: 0.25, reason: reason)
+                }
+            }
+        }
+        windowObservers = [
+            observeKey(NSWindow.didBecomeKeyNotification),
+            observeKey(NSWindow.didResignKeyNotification),
+        ]
+        #endif
+    }
+
+    @MainActor static func log(reason: String) {
+        #if DEBUG
+        guard isEnabled else { return }
+        let manager = FullscreenWindowManager.shared
+        guard let window = manager.fullscreenWindow else {
+            emit("blend-diag [\(reason)] no fullscreen window")
+            return
+        }
+        emit("blend-diag [\(reason)] window isOpaque=\(window.isOpaque) "
+            + "level=\(window.level.rawValue) styleMask=\(window.styleMask.rawValue) "
+            + "key=\(window.isKeyWindow) main=\(window.isMainWindow) active=\(NSApp.isActive) "
+            + "visible=\(window.occlusionState.contains(.visible)) "
+            + "scale=\(String(format: "%.1f", window.screen?.backingScaleFactor ?? 0)) "
+            + "frame=\(Int(window.frame.width))x\(Int(window.frame.height)) "
+            + "bg=\(describe(window.backgroundColor)) "
+            + "colorSpace=\(window.colorSpace?.localizedName ?? "nil")")
+        for line in describeViews(window.contentView) {
+            emit("blend-diag [\(reason)] view \(line)")
+        }
+        for line in describeLayers(window.contentView?.layer) {
+            emit("blend-diag [\(reason)] layer \(line)")
+        }
+        let config = NativeLyricsSurfaceManager.shared.configurationForConsumers(role: .fullscreen)
+        let surface = NativeLyricsSurfaceManager.shared.existingSurface(for: .fullscreen)
+        emit("blend-diag [\(reason)] lyrics "
+            + "surfaceBlendMode=\(String(describing: config.appearance.compositing.surfaceBlendMode)) "
+            + "isOpaqueSurface=\(config.appearance.compositing.isOpaqueSurface) "
+            + "renderPass=\(String(describing: config.appearance.compositing.renderPass)) "
+            + "defersSurfaceBlendToHost=\(surface?.view.defersSurfaceBlendToHost ?? false) "
+            + "renderingActive=\(surface?.isRenderingActive ?? false) "
+            + "inWindow=\(surface?.view.window != nil) "
+            + "hidden=\(surface?.view.isHiddenOrHasHiddenAncestor ?? true)")
+        #endif
+    }
+
+    #if DEBUG
+    private nonisolated static func emit(_ line: String) {
+        logger.notice("\(line, privacy: .public)")
+    }
+
+    private static func describe(_ color: NSColor?) -> String {
+        guard let color else { return "nil" }
+        return String(describing: color)
+    }
+
+    private static func describe(_ color: CGColor?) -> String {
+        guard let color else { return "nil" }
+        let components = color.components?.map { String(format: "%.2f", $0) }.joined(separator: ",") ?? "?"
+        return "rgba(\(components))/a\(String(format: "%.2f", color.alpha))"
+    }
+
+    private static func describe(_ layer: CALayer) -> String {
+        var fields = [String(describing: type(of: layer))]
+        fields.append("b=\(Int(layer.bounds.width))x\(Int(layer.bounds.height))")
+        if layer.opacity < 0.999 { fields.append("op=\(String(format: "%.2f", layer.opacity))") }
+        if layer.isOpaque { fields.append("opaque") }
+        if layer.isHidden { fields.append("hidden") }
+        if let background = layer.backgroundColor { fields.append("bg=\(describe(background))") }
+        if let filter = layer.compositingFilter {
+            fields.append("compositingFilter=\(String(describing: filter))")
+        }
+        if let filters = layer.filters, !filters.isEmpty {
+            fields.append("filters=\(String(describing: filters))")
+        }
+        if layer.mask != nil { fields.append("hasMask") }
+        if layer.masksToBounds { fields.append("clips") }
+        if layer.contents != nil { fields.append("contents") }
+        if !CATransform3DIsIdentity(layer.transform) { fields.append("transform") }
+        return fields.joined(separator: " ")
+    }
+
+    private static func describeViews(_ root: NSView?) -> [String] {
+        guard let root else { return [] }
+        var lines: [String] = []
+        var pending: [(NSView, String)] = [(root, "0")]
+        while !pending.isEmpty && lines.count < 160 {
+            let (view, path) = pending.removeFirst()
+            var fields = [
+                String(describing: type(of: view)),
+                "f=\(Int(view.frame.width))x\(Int(view.frame.height))",
+            ]
+            if view.isHidden { fields.append("hidden") }
+            if let layer = view.layer {
+                fields.append("layer=\(String(describing: type(of: layer)))")
+                if layer.isOpaque { fields.append("layerOpaque") }
+                if let filter = layer.compositingFilter {
+                    fields.append("compositingFilter=\(String(describing: filter))")
+                }
+                if layer.mask != nil { fields.append("hasMask") }
+            }
+            lines.append("\(path) \(fields.joined(separator: " "))")
+            for (index, subview) in view.subviews.enumerated() {
+                pending.append((subview, "\(path).\(index)"))
+            }
+        }
+        return lines
+    }
+
+    private static func describeLayers(_ root: CALayer?) -> [String] {
+        guard let root else { return [] }
+        var lines: [String] = []
+        var pending: [(CALayer, String)] = [(root, "0")]
+        while !pending.isEmpty && lines.count < 260 {
+            let (layer, path) = pending.removeFirst()
+            lines.append("\(path) \(describe(layer))")
+            for (index, sublayer) in (layer.sublayers ?? []).enumerated() {
+                pending.append((sublayer, "\(path).\(index)"))
+            }
+        }
+        return lines
+    }
+    #endif
 }
 
 @MainActor
