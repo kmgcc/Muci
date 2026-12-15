@@ -94,6 +94,22 @@ struct AnimatedMediaControlMetrics: Equatable, Sendable {
     }
 }
 
+extension AnimatedMediaControlMetrics {
+    /// Geometry for the author-configurable symbol buttons whose single
+    /// `fontSize` used to drive an SF Symbol (or a glass circle's icon). The
+    /// hit target keeps their 32 pt minimum; the skip stage follows the shared
+    /// 20:35 play-to-skip ratio because one relay arrow fills about a third
+    /// of its stage.
+    static func symbolButton(fontSize: CGFloat, hitSize: CGFloat? = nil) -> AnimatedMediaControlMetrics {
+        let symbol = max(1, fontSize)
+        return AnimatedMediaControlMetrics(
+            hitSize: max(1, hitSize ?? max(32, symbol)),
+            playSymbolSize: symbol,
+            navSymbolSize: symbol * 1.75
+        )
+    }
+}
+
 struct AnimatedMediaControlButton: View {
     enum Kind {
         case playPause(isPlaying: Bool)

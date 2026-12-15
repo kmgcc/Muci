@@ -137,6 +137,20 @@ final class MelismaBackdropAndControlTests: XCTestCase {
         XCTAssertEqual(full.motion.reduceMotionBehavior, .forceReduced)
     }
 
+    func testSymbolButtonMetricsKeepTheLegacyFontSizeAndSkipRatio() {
+        let actionButton = AnimatedMediaControlMetrics.symbolButton(fontSize: 20)
+        XCTAssertEqual(actionButton.hitSize, 32)
+        XCTAssertEqual(actionButton.playSymbolSize, 20)
+        XCTAssertEqual(actionButton.navSymbolSize, 35)
+
+        let glassButton = AnimatedMediaControlMetrics.symbolButton(fontSize: 16, hitSize: 36)
+        XCTAssertEqual(glassButton.hitSize, 36)
+        XCTAssertEqual(glassButton.playSymbolSize, 16)
+        XCTAssertEqual(glassButton.navSymbolSize, 28)
+
+        XCTAssertEqual(AnimatedMediaControlMetrics.symbolButton(fontSize: 40).hitSize, 40)
+    }
+
     func testTransportHostRetainsSkinSpacingAndHitTargets() {
         let view = PlaybackTransportControls(
             isPlaying: true, isEnabled: true, hasTrack: true, metrics: .windowMiniPlayer,

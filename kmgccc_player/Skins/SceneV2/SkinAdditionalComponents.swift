@@ -83,20 +83,52 @@ struct SkinExpandableVolumePart: View {
 
 struct SkinGlassButtonPart: View {
     let configuration: SkinComponentConfiguration
+    @Environment(PlaybackCoordinator.self) private var playback
     @Environment(\.skinSceneActions) private var actions
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
+        content.skinControlRegion()
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch configuration.text("action", fallback: "playPause") {
+        case "previous":
+            transport(.skip(.previous), action: actions.previous)
+        case "next":
+            transport(.skip(.next), action: actions.next)
+        case "lyricsToggle":
+            glassIcon(action: actions.toggleLyrics)
+        case "settings":
+            glassIcon(action: actions.openSettings)
+        case "quickPanel":
+            glassIcon(action: actions.openQuickPanel)
+        default:
+            transport(.playPause(isPlaying: playback.stablePresentation.isPlaying), action: actions.playPause)
+        }
+    }
+
+    /// The three transport actions keep the glass circle and their original
+    /// always-enabled rule, but draw MelismaKit's vector glyphs instead of a
+    /// static SF Symbol.
+    private func transport(_ kind: AnimatedMediaControlButton.Kind, action: @escaping () -> Void) -> some View {
+        let size = configuration.number("size", fallback: 36)
+        let color = configuration.color(fallback: .primary)
+        return AnimatedMediaControlButton(
+            kind: kind, enabled: true,
+            metrics: .symbolButton(fontSize: configuration.number("fontSize", fallback: 16), hitSize: size),
+            color: color, disabledColor: color, action: action
+        )
+        .frame(width: size, height: size)
+        .contentShape(Circle())
+        .liquidGlassCircle(colorScheme: colorScheme, accentColor: nil as Color?)
+    }
+
+    private func glassIcon(action: @escaping () -> Void) -> some View {
         GlassIconButton(systemImage: configuration.text("symbol", fallback: "play.fill"), size: configuration.number("size", fallback: 36),
             iconSize: configuration.number("fontSize", fallback: 16), isPrimary: false,
-            iconColorOverride: configuration.color(fallback: .primary)) {
-                switch configuration.text("action", fallback: "playPause") {
-                case "previous": actions.previous()
-                case "next": actions.next()
-                case "lyricsToggle": actions.toggleLyrics()
-                case "settings": actions.openSettings()
-                case "quickPanel": actions.openQuickPanel()
-                default: actions.playPause()
-                }
-            }.skinControlRegion()
+            iconColorOverride: configuration.color(fallback: .primary), action: action)
     }
 }
 
