@@ -1024,7 +1024,11 @@ struct FullscreenPlayerView: View {
                             lyricsViewportTopLift: lyricsViewportTopLift,
                             lyricsViewportTopCropDown: lyricsViewportTopCropDown,
                             usesCoverBlurLyricsRenderingPath: usesCoverBlurLyricsRenderingPath,
-                            coverBlurBaseBlendMode: coverBlurBaseBlendMode
+                            coverBlurBaseBlendMode: coverBlurBaseBlendMode,
+                            plusBlendRestingScaleY: hostContext == .systemFullscreenSpace
+                                && coverBlurBaseBlendMode == .plusLighter
+                                ? FullscreenPlusBlendLayer.restingScaleY
+                                : 1.0
                         ),
                         queue: FullscreenNativeLyricsQueueSnapshot(
                             tracks: playerVM.currentQueueTracks,

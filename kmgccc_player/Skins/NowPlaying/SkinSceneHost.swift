@@ -14,8 +14,17 @@ struct SkinLyricsSlot: View {
     @Environment(\.skinSceneSurface) private var surface
     @Environment(\.skinSceneLyricsRenderingEnabled) private var isVisible
     @Environment(\.skinSceneIsActive) private var isActive
+    @Environment(\.skinSceneFullscreenHost) private var fullscreenHost
 
     private var role: LyricsSurfaceRole { surface == .window ? .main : .fullscreen }
+
+    /// The scene's lyrics slot has no transform of its own. In the system
+    /// fullscreen window the masked plus-blend layer needs one, as the crisp
+    /// fullscreen layer does; see FullscreenPlusBlendLayer.
+    private var plusBlendRestingScaleY: CGFloat {
+        guard fullscreenHost == .systemFullscreen, lyricBlend == .plusLighter else { return 1 }
+        return FullscreenPlusBlendLayer.restingScaleY
+    }
 
     private var lyricBlend: BlendMode {
         // The scene backdrop lives outside the Metal lyrics view. Observe the
@@ -39,6 +48,7 @@ struct SkinLyricsSlot: View {
             // wrapping this surface in a compositing group did not change the
             // system-fullscreen failure.
             .blendMode(lyricBlend)
+            .scaleEffect(x: 1, y: plusBlendRestingScaleY)
             .opacity(isVisible ? 1 : 0)
             .allowsHitTesting(isVisible)
             .preference(key: SkinLyricsSlotKey.self, value: configuration)

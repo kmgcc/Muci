@@ -24,6 +24,24 @@ struct FullscreenNativeLyricsPresentationSnapshot {
     let lyricsViewportTopCropDown: CGFloat
     let usesCoverBlurLyricsRenderingPath: Bool
     let coverBlurBaseBlendMode: BlendMode
+    /// Resting y-scale for the system-fullscreen plus-blended lyric layer.
+    /// See `FullscreenPlusBlendLayer.restingScaleY`.
+    let plusBlendRestingScaleY: CGFloat
+}
+
+/// Resting transform kept on the system-fullscreen plus-blended lyric layer.
+///
+/// The masked lyric layer is an `NSViewBackingLayer` carrying
+/// `compositingFilter=plusL hasMask`. In the system-fullscreen window the
+/// layer tree shows a `transform` (the bottom-controls `scaleEffect`) while the
+/// additive blend looks right. The snapshot taken after the controls hide has
+/// lost that transform, and the non-highlighted ink reads as source-over until
+/// the window is composited again. Keeping a sub-identity y-scale at rest
+/// leaves the transform in place. 0.999 is visually indistinguishable from
+/// 1.0: the 1646 pt lyric surface compresses by about 1.6 pt at its bottom
+/// edge, anchored at the top.
+enum FullscreenPlusBlendLayer {
+    static let restingScaleY: CGFloat = 0.999
 }
 
 struct FullscreenNativeLyricsQueueSnapshot {
@@ -75,6 +93,7 @@ struct FullscreenNativeLyricsLayer: View {
     private var lyricsViewportTopCropDown: CGFloat { presentation.lyricsViewportTopCropDown }
     private var usesCoverBlurLyricsRenderingPath: Bool { presentation.usesCoverBlurLyricsRenderingPath }
     private var coverBlurBaseBlendMode: BlendMode { presentation.coverBlurBaseBlendMode }
+    private var plusBlendRestingScaleY: CGFloat { presentation.plusBlendRestingScaleY }
     private var queueTracks: [Track] { queue.tracks }
     private var currentQueueIndex: Int? { queue.currentQueueIndex }
     private var currentPlaybackMode: PlaybackOrderMode { queue.playbackMode }
@@ -246,8 +265,11 @@ struct FullscreenNativeLyricsLayer: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             // Motion feel: subtle y-scale anchored at top creates "pushing down" feel during expansion.
+            // The resting value stays below 1.0 for the system-fullscreen plus
+            // blend so the masked, filtered layer keeps a transform when the
+            // bottom controls are hidden; see FullscreenPlusBlendLayer.
             .scaleEffect(
-                y: isFullscreenBottomControlsVisible ? 0.97 : 1.0,
+                y: isFullscreenBottomControlsVisible ? 0.97 : plusBlendRestingScaleY,
                 anchor: .top
             )
             .motionAnimation(.layout, value: isFullscreenBottomControlsVisible)
