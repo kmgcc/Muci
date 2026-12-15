@@ -79,6 +79,14 @@ final class LyricsPlaybackPipeline {
                 reason: reason,
                 forceLyricsReload: true
             )
+            // A source switch is a new authoritative timeline even when it maps
+            // to the same display track. A paused surface keeps its old frozen
+            // position through applyTrack, so reconcile the new source's time
+            // explicitly.
+            if oldContentState.source != newContentState.source,
+               !newPresentation.effectiveLyricsIsPlaying {
+                lyricsVM?.syncTime(newPresentation.lyricsCurrentTime, force: true)
+            }
             return
         }
 
