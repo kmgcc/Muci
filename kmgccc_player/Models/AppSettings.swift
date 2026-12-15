@@ -76,10 +76,9 @@ struct FullscreenLyricsTypography: Codable, Equatable {
         translationFontSize: 25
     )
 
-    /// Readability-oriented defaults for the fullscreen skins with dedicated
-    /// typography. The three cover/disc/cassette skins share one preset;
-    /// Panorama follows the Apple-style font and size preset but uses an
-    /// ultra-light weight.
+    /// Shipped defaults for the fullscreen skins with dedicated typography.
+    /// The cover, disc and cassette skins share one preset; Panorama and
+    /// Apple style each own their sizes and weights.
     static func defaultValue(forFullscreenSkinID skinID: String) -> Self {
         SkinRegistry.registeredDescriptor(for: skinID)?.fullscreenTypography ?? Self.defaultValue
     }
@@ -88,12 +87,41 @@ struct FullscreenLyricsTypography: Codable, Equatable {
     /// They are recognized only during the one-time upgrade so a genuinely
     /// customized profile is not overwritten.
     static func previousDefaultValues(forFullscreenSkinID skinID: String) -> [Self] {
+        // Profiles generated from the defaults shipped before this preset.
+        // The English family is written out literally: `LyricsFontDefaults.english`
+        // now names the new default and would no longer match stored values.
+        let legacyEnglish = "Inter"
+        let legacyGlobalDefaults = Self(
+            mainFontNameZh: LyricsFontDefaults.chinese,
+            mainFontNameEn: legacyEnglish,
+            translationFontName: LyricsFontDefaults.translation,
+            mainFontWeight: 700,
+            translationFontWeight: 600,
+            mainFontSize: 53,
+            translationFontSize: 25
+        )
+        let legacyCoverTypography = Self(
+            mainFontNameZh: LyricsFontDefaults.skinChinese,
+            mainFontNameEn: LyricsFontDefaults.skinEnglish,
+            translationFontName: LyricsFontDefaults.skinTranslation,
+            mainFontWeight: 600,
+            translationFontWeight: 600,
+            mainFontSize: 64,
+            translationFontSize: 24
+        )
+        var legacyBackdropTypography = legacyGlobalDefaults
+        legacyBackdropTypography.mainFontWeight = 100
+        legacyBackdropTypography.translationFontWeight = 300
+        var legacyBackdropLightTypography = legacyGlobalDefaults
+        legacyBackdropLightTypography.mainFontWeight = 100
+        legacyBackdropLightTypography.translationFontWeight = 100
         switch skinID {
         case "coverLed":
             return [
+                legacyCoverTypography,
                 Self(
                     mainFontNameZh: LyricsFontDefaults.skinChinese,
-                    mainFontNameEn: LyricsFontDefaults.english,
+                    mainFontNameEn: legacyEnglish,
                     translationFontName: LyricsFontDefaults.skinTranslation,
                     mainFontWeight: 700,
                     translationFontWeight: 600,
@@ -103,9 +131,10 @@ struct FullscreenLyricsTypography: Codable, Equatable {
             ]
         case "rotatingCover":
             return [
+                legacyCoverTypography,
                 Self(
                     mainFontNameZh: LyricsFontDefaults.skinChinese,
-                    mainFontNameEn: LyricsFontDefaults.english,
+                    mainFontNameEn: legacyEnglish,
                     translationFontName: LyricsFontDefaults.skinTranslation,
                     mainFontWeight: 600,
                     translationFontWeight: 500,
@@ -115,9 +144,10 @@ struct FullscreenLyricsTypography: Codable, Equatable {
             ]
         case "kmgccc.cassette":
             return [
+                legacyCoverTypography,
                 Self(
                     mainFontNameZh: LyricsFontDefaults.skinChinese,
-                    mainFontNameEn: LyricsFontDefaults.english,
+                    mainFontNameEn: legacyEnglish,
                     translationFontName: LyricsFontDefaults.skinTranslation,
                     mainFontWeight: 700,
                     translationFontWeight: 600,
@@ -125,17 +155,12 @@ struct FullscreenLyricsTypography: Codable, Equatable {
                     translationFontSize: 24
                 )
             ]
+        case "appleStyle":
+            return [legacyGlobalDefaults]
         case "fullscreen.coverGradientBlur":
             return [
-                Self(
-                    mainFontNameZh: Self.defaultValue.mainFontNameZh,
-                    mainFontNameEn: Self.defaultValue.mainFontNameEn,
-                    translationFontName: Self.defaultValue.translationFontName,
-                    mainFontWeight: 100,
-                    translationFontWeight: 100,
-                    mainFontSize: Self.defaultValue.mainFontSize,
-                    translationFontSize: Self.defaultValue.translationFontSize
-                ),
+                legacyBackdropTypography,
+                legacyBackdropLightTypography,
                 Self(
                     mainFontNameZh: LyricsFontDefaults.skinChinese,
                     mainFontNameEn: LyricsFontDefaults.skinEnglish,
@@ -885,7 +910,7 @@ public final class AppSettings {
 
     /// Translation font size
     @ObservationIgnored
-    @AppStorage("lyricsTranslationFontSize") var lyricsTranslationFontSize: Double = 18.0
+    @AppStorage("lyricsTranslationFontSize") var lyricsTranslationFontSize: Double = 15.0
 
     /// Translation font weight in light mode (100~900)
     @ObservationIgnored
@@ -905,7 +930,7 @@ public final class AppSettings {
 
     /// Lyrics font size
     @ObservationIgnored
-    @AppStorage("lyricsFontSize") var lyricsFontSize: Double = 32.0
+    @AppStorage("lyricsFontSize") var lyricsFontSize: Double = 26.0
 
     /// Lead-in milliseconds for near-switch lyric line advance
     @ObservationIgnored
@@ -1587,7 +1612,7 @@ public final class AppSettings {
 
     private enum FullscreenLyricsKeys {
         static let fontDefaultsMigration = "lyricsTypographyDefaultsMigrated_v2"
-        static let perSkinTypographyDefaultsMigration = "fullscreenLyricsPerSkinTypographyDefaults_v6"
+        static let perSkinTypographyDefaultsMigration = "fullscreenLyricsPerSkinTypographyDefaults_v7"
         static let perSkinTypographyEnabled = "fullscreenLyricsPerSkinTypographyEnabled"
         static let perSkinTypographyProfiles = "fullscreenLyricsPerSkinTypographyProfiles_v1"
         static let fontNameZh = "fullscreenLyricsFontNameZh"

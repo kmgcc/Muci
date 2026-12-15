@@ -99,15 +99,17 @@ struct SkinDescriptor: Codable, Identifiable {
             translationFontName: LyricsFontDefaults.skinTranslation,
             mainFontWeight: 600,
             translationFontWeight: 600,
-            mainFontSize: 64,
-            translationFontSize: 24
+            mainFontSize: 46,
+            translationFontSize: 19
         )
     }
 
     static var backdropTypography: FullscreenLyricsTypography {
         var typography = FullscreenLyricsTypography.defaultValue
         typography.mainFontWeight = 100
-        typography.translationFontWeight = 300
+        typography.translationFontWeight = 100
+        typography.mainFontSize = 45
+        typography.translationFontSize = 22
         return typography
     }
 }

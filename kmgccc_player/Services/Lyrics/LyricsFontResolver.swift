@@ -8,9 +8,12 @@
 import Foundation
 
 enum LyricsFontDefaults {
-    /// Inter is bundled with the app so this family is available even when the
-    /// host Mac does not have it installed.
-    static let english = "Inter"
+    /// Shipped Latin default. macOS provides the SF Pro family.
+    static let english = "SF Pro"
+
+    /// Inter is bundled with the app so this family remains available as a
+    /// fallback even when the host Mac does not have the selected family.
+    static let bundledEnglish = "Inter"
 
     /// This is the CoreText family name used by macOS for the Simplified
     /// Chinese PingFang family.
@@ -30,12 +33,12 @@ enum LyricsFontDefaults {
 }
 
 enum LyricsFontResolver {
-    /// Build the main lyric stack with the English family first. Inter is a
-    /// guaranteed English-capable fallback placed before the Chinese family,
-    /// so a Chinese font's bundled Latin glyphs cannot take over when a
+    /// Build the main lyric stack with the English family first. The bundled
+    /// Inter family is a guaranteed English-capable fallback placed before the
+    /// Chinese family, so a Chinese font's Latin glyphs cannot take over when a
     /// user-selected English family is missing on the current Mac.
     static func cssMainFontFamily(english: String, chinese: String) -> String {
-        cssFontFamily([english, LyricsFontDefaults.english, chinese])
+        cssFontFamily([english, LyricsFontDefaults.bundledEnglish, chinese])
     }
 
     static func cssFontFamily(_ names: [String]) -> String {
