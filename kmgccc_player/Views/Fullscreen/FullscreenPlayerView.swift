@@ -1113,6 +1113,17 @@ struct FullscreenPlayerView: View {
                     category: .fullscreen
                 )
             }
+            // The system fullscreen window starts at the source window's frame
+            // and animates into its space. Re-apply once the scale settles so
+            // lyric typography follows the final canvas scale instead of the
+            // window-sized initial frame. Embedded hosts already re-apply from
+            // their viewport handler above.
+            if hostContext != .embeddedWindow {
+                lyricsCoordinator.cancel(.themeReapply)
+                lyricsCoordinator.schedule(.themeReapply, after: 0.25) {
+                    applyFullscreenLyricsTheme(force: true, reason: "fullscreen-scale-change")
+                }
+            }
         }
         .onChange(of: proxy.size) { _, newSize in
             handleEmbeddedFullscreenViewportChange(newSize, reason: "embedded-viewport-size-change")
