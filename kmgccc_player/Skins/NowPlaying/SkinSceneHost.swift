@@ -161,7 +161,7 @@ struct SkinSceneHost: View {
                             skinManager.catalog.parameters.set(skinID: skin.id, surface: viewport.surface, definition: definition, value: value)
                         }
                     }
-                    .environment(\.skinRenderScale, AppSettings.AMLLLyricsRenderQuality(rawValue: renderQuality)?.renderScale ?? 0.75)
+                    .environment(\.skinRenderScale, AppSettings.LyricsRenderQuality(rawValue: renderQuality)?.renderScale ?? 0.75)
                     .frame(width: viewport.size.width, height: viewport.size.height)
                     .id(skin.id)
                     .onPreferenceChange(SkinSceneControlsKey.self) { sceneDrawsQueue = $0.contains(.queue) }

@@ -7,7 +7,7 @@ Muci 负责播放事实、资料库、设置与布局。Swift Package [MelismaKi
 | `MelismaKit` | `NativeLyricsSurface` | 解析 TTML，以 Core Text 排版；`LyricsView` 在透明 Metal 图层绘制，管理自己的时钟和显示链路。Muci 安装文档、配置角色、同步播放、处理点击。自绘皮肤使用同一包的 `LyricsCueSheet`，无需隐藏的歌词视图。 |
 | `MelismaModel` | 歌词读取、全屏及皮肤时间轴 | 共享 `LyricsDocument` 和主伴唱、逐词时间模型。TTML 解码器位于随 Kit 和 Formats 构建的 `MelismaTTML` 模块。 |
 | `MelismaFormats` | `LocalLyricsImporter`、`LyricsTTMLConverter` | 文件解码、格式检测和通用解析。Muci 保留资料库的 TTML 规范、编辑与内容清理。 |
-| `MelismaBackground` | `AMLLMeshGradientBackgroundView` | AppleStyle 和 v2 网格背景使用 `FluidBackdropView`。保留组件 ID 与偏好键；不加载网页。 |
+| `MelismaBackground` | `MelismaMeshBackdropView` | AppleStyle 和 v2 网格背景使用 `FluidBackdropView`。保留组件 ID 与偏好键；不加载网页。 |
 | `MelismaControls` | `AnimatedMediaControlButtons.swift` | 负责图形形变和按压动效。Muci 传入播放状态、动作、尺寸、颜色、MotionKit 策略和辅助功能设置。 |
 
 ## 配置与用户设置

@@ -515,24 +515,24 @@ struct TrackInfoLyricsEditorSection: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.fullscreenSettingsPresentationStyle) private var presentationStyle
 
-    private static let amllDbURL = URL(string: "https://github.com/amll-dev/amll-ttml-db")!
+    private static let ttmlDatabaseURL = URL(string: "https://github.com/amll-dev/amll-ttml-db")!
     private static let ttmlToolURL = URL(string: "https://amll-ttml-tool.stevexmh.net/")!
 
     var body: some View {
         SettingsSection(
             "edit.track.lyrics",
-            info: "AMLL DB 的 TTML 歌词为 AMLL 设计，支持对唱与背景人声；网络转换的歌词只作缺失时的备选。也可以用 AMLL TTML Tool 制作歌词，自用或贡献给 AMLL DB。",
+            info: "公共 TTML 歌词库支持对唱与背景人声；网络转换的歌词只作缺失时的备选。也可以用 TTML 歌词工具制作歌词，自用或贡献给歌词库。",
             headerTrailing: {
                 HStack(spacing: 6) {
                     Button {
-                        openURL(Self.amllDbURL)
+                        openURL(Self.ttmlDatabaseURL)
                     } label: {
-                        Label("AMLL DB", systemImage: "arrow.up.right.square")
+                        Label("公共 TTML 歌词库", systemImage: "arrow.up.right.square")
                     }
                     Button {
                         openURL(Self.ttmlToolURL)
                     } label: {
-                        Label("TTML Tool", systemImage: "hammer.fill")
+                        Label("TTML 歌词工具", systemImage: "arrow.up.right.square")
                     }
                 }
                 .buttonStyle(AppPanelButtonStyle())

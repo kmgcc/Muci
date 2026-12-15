@@ -9,7 +9,7 @@ import XCTest
 
 @MainActor
 final class MelismaBackdropAndControlTests: XCTestCase {
-    typealias Background = AMLLMeshGradientBackgroundView
+    typealias Background = MelismaMeshBackdropView
 
     private func background(
         speed: AppleMeshBackgroundSpeed = .standard,

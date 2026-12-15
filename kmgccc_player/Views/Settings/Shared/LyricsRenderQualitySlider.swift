@@ -1,5 +1,5 @@
 //
-//  AMLLLyricsRenderQualitySlider.swift
+//  LyricsRenderQualitySlider.swift
 //  myPlayer2
 //
 //  kmgccc_player - Shared AMLL lyrics render quality control
@@ -7,8 +7,8 @@
 
 import SwiftUI
 
-struct AMLLLyricsRenderQualitySlider: View {
-    @Binding var quality: AppSettings.AMLLLyricsRenderQuality
+struct LyricsRenderQualitySlider: View {
+    @Binding var quality: AppSettings.LyricsRenderQuality
     @Environment(\.fullscreenSettingsPresentationStyle) private var presentationStyle
     @Environment(\.settingsAppForegroundColors) private var appColors
 
@@ -26,7 +26,7 @@ struct AMLLLyricsRenderQualitySlider: View {
             Spacer(minLength: presentationStyle.scaled(12))
 
             SettingsCapsuleSelector(
-                options: AppSettings.AMLLLyricsRenderQuality.allCases,
+                options: AppSettings.LyricsRenderQuality.allCases,
                 selection: $quality,
                 title: \.title
             )

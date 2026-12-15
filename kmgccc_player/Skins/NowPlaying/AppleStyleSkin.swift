@@ -72,7 +72,7 @@ private struct AppleMeshBackground: View {
     var body: some View {
         ZStack {
             AppleMeshFallbackBackground(context: context)
-            AMLLMeshGradientBackgroundView(configuration: .init(
+            MelismaMeshBackdropView(configuration: .init(
                 artworkData: context.track?.artworkData,
                 artworkFileURL: context.track?.artworkFileURL,
                 artworkChecksum: context.track?.artworkChecksum ?? 0,

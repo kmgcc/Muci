@@ -3,7 +3,7 @@
 //  myPlayer2
 //
 //  kmgccc_player - Settings View (Refactored)
-//  Provides user-configurable settings including LED meter, Appearance, and AMLL.
+//  Provides user-configurable settings including LED meter and Appearance.
 //
 
 import AppKit

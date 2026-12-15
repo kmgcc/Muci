@@ -46,7 +46,7 @@
           "cases": [
             {
               "type": "component",
-              "component": "background.amllMesh",
+              "component": "background.melismaMesh",
               "when": "=params.backdrop == 'mesh'",
               "frame": { "width": "100%", "height": "100%" }
             }

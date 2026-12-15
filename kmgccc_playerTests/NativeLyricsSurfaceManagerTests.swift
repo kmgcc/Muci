@@ -1324,7 +1324,7 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
         XCTAssertEqual(configuration.layout.interludeDotScale, 1.45, accuracy: 0.0001)
         XCTAssertEqual(
             configuration.performance.renderScale,
-            AppSettings.shared.amllLyricsRenderQualityScale,
+            AppSettings.shared.lyricsRenderQualityScale,
             accuracy: 0.0001
         )
         XCTAssertEqual(configuration.motion.springDuration, 0.50, accuracy: 0.0001)
@@ -1337,9 +1337,9 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
 
     @MainActor
     func testAMLLRenderQualityMapsToExpectedNativeResolutionScale() {
-        XCTAssertEqual(AppSettings.AMLLLyricsRenderQuality.low.renderScale, 0.5, accuracy: 0.0001)
-        XCTAssertEqual(AppSettings.AMLLLyricsRenderQuality.medium.renderScale, 0.75, accuracy: 0.0001)
-        XCTAssertEqual(AppSettings.AMLLLyricsRenderQuality.high.renderScale, 1.0, accuracy: 0.0001)
+        XCTAssertEqual(AppSettings.LyricsRenderQuality.low.renderScale, 0.5, accuracy: 0.0001)
+        XCTAssertEqual(AppSettings.LyricsRenderQuality.medium.renderScale, 0.75, accuracy: 0.0001)
+        XCTAssertEqual(AppSettings.LyricsRenderQuality.high.renderScale, 1.0, accuracy: 0.0001)
     }
 
     @MainActor
@@ -1755,15 +1755,15 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
         let native = NativeLyricsSurfaceManager.shared
         let oldScheme = ThemeStore.shared.colorScheme
         let oldAdvance = settings.lyricsGlobalAdvanceMs
-        let oldSpring = settings.amllLyricsSpringEnabled
+        let oldSpring = settings.lyricsSpringEnabled
         surfaces.shutdownAll()
         defer {
             ThemeStore.shared.colorScheme = oldScheme
             settings.lyricsGlobalAdvanceMs = oldAdvance
-            settings.amllLyricsSpringEnabled = oldSpring
+            settings.lyricsSpringEnabled = oldSpring
             surfaces.shutdownAll()
         }
-        settings.amllLyricsSpringEnabled = false
+        settings.lyricsSpringEnabled = false
         settings.lyricsGlobalAdvanceMs = 4900
         let lyrics = LyricsViewModel(settings: settings)
         lyrics.setPlaybackSourceProvider { .appleMusic }

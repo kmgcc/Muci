@@ -300,7 +300,7 @@ struct SkinSceneFeeds: View {
                           "prefs.hdrEnabled": .boolean(settings.audioVisualizationHDREnabled),
                           "prefs.playbackControlsAutoHide": .number(playbackControlsAutoHide ?? 0),
                           "prefs.miniPlayerAutoHide": .number(playbackControlsAutoHide ?? 0),
-                          "prefs.lyricsRenderQuality": .text(String(settings.amllLyricsRenderQualityScale)),
+                          "prefs.lyricsRenderQuality": .text(String(settings.lyricsRenderQualityScale)),
                           "prefs.miniPlayerGlass": .text(Self.glassName(resolvedGlass.controls)),
                           "prefs.cassetteKmgLook": .boolean(UserDefaults.standard.bool(forKey: "skin.kmgcccCassette.showKmgLook"))]
         // Preference writes surface through the library refresh trigger.

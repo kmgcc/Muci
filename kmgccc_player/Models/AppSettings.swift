@@ -947,7 +947,7 @@ public final class AppSettings {
 
     /// Render quality for lyric surfaces and skin scenes: the share of display resolution their
     /// glyph masks and offscreen effect surfaces render at (`renderScale`).
-    enum AMLLLyricsRenderQuality: String, CaseIterable, Identifiable {
+    enum LyricsRenderQuality: String, CaseIterable, Identifiable {
         case low
         case medium
         case high
@@ -996,7 +996,7 @@ public final class AppSettings {
         }
     }
 
-    private enum AMLLKeys {
+    private enum LyricsSettingKeys {
         static let lyricsRenderQuality = "amllLyricsRenderQuality"
         static let highResolutionLyricsEnabled = "amllHighResolutionLyricsEnabled"
         static let discreteWordHighlightEnabled = "amllDiscreteWordHighlightEnabled"
@@ -1043,72 +1043,72 @@ public final class AppSettings {
 
     private func migratePublicReleaseLyricSpringDefaults() {
         let defaults = UserDefaults.standard
-        guard !defaults.bool(forKey: AMLLKeys.springDefaultsMigration) else { return }
-        if let duration = defaults.object(forKey: AMLLKeys.springDuration) as? NSNumber,
-           let bounce = defaults.object(forKey: AMLLKeys.springBounce) as? NSNumber,
+        guard !defaults.bool(forKey: LyricsSettingKeys.springDefaultsMigration) else { return }
+        if let duration = defaults.object(forKey: LyricsSettingKeys.springDuration) as? NSNumber,
+           let bounce = defaults.object(forKey: LyricsSettingKeys.springBounce) as? NSNumber,
            abs(duration.doubleValue - Self.publicReleaseLyricSpringDuration) < 0.0001,
            abs(bounce.doubleValue - Self.publicReleaseLyricSpringBounce) < 0.0001 {
-            defaults.set(Self.defaultLyricSpringDuration, forKey: AMLLKeys.springDuration)
-            defaults.set(Self.defaultLyricSpringBounce, forKey: AMLLKeys.springBounce)
+            defaults.set(Self.defaultLyricSpringDuration, forKey: LyricsSettingKeys.springDuration)
+            defaults.set(Self.defaultLyricSpringBounce, forKey: LyricsSettingKeys.springBounce)
         }
-        defaults.set(true, forKey: AMLLKeys.springDefaultsMigration)
+        defaults.set(true, forKey: LyricsSettingKeys.springDefaultsMigration)
     }
 
     /// Shared render quality for user-facing native lyric surfaces and skin scenes.
-    var amllLyricsRenderQuality: AMLLLyricsRenderQuality {
+    var lyricsRenderQuality: LyricsRenderQuality {
         get {
-            access(keyPath: \.amllLyricsRenderQuality)
+            access(keyPath: \.lyricsRenderQuality)
             let defaults = UserDefaults.standard
-            if let stored = defaults.string(forKey: AMLLKeys.lyricsRenderQuality),
-               let quality = AMLLLyricsRenderQuality(rawValue: stored)
+            if let stored = defaults.string(forKey: LyricsSettingKeys.lyricsRenderQuality),
+               let quality = LyricsRenderQuality(rawValue: stored)
             {
                 return quality
             }
 
-            if defaults.object(forKey: AMLLKeys.highResolutionLyricsEnabled) != nil {
-                let migratedQuality: AMLLLyricsRenderQuality =
-                    defaults.bool(forKey: AMLLKeys.highResolutionLyricsEnabled) ? .high : .medium
-                defaults.set(migratedQuality.rawValue, forKey: AMLLKeys.lyricsRenderQuality)
+            if defaults.object(forKey: LyricsSettingKeys.highResolutionLyricsEnabled) != nil {
+                let migratedQuality: LyricsRenderQuality =
+                    defaults.bool(forKey: LyricsSettingKeys.highResolutionLyricsEnabled) ? .high : .medium
+                defaults.set(migratedQuality.rawValue, forKey: LyricsSettingKeys.lyricsRenderQuality)
                 return migratedQuality
             }
 
             return .medium
         }
         set {
-            withMutation(keyPath: \.amllLyricsRenderQuality) {
-                UserDefaults.standard.set(newValue.rawValue, forKey: AMLLKeys.lyricsRenderQuality)
+            withMutation(keyPath: \.lyricsRenderQuality) {
+                UserDefaults.standard.set(newValue.rawValue, forKey: LyricsSettingKeys.lyricsRenderQuality)
             }
         }
     }
 
     /// Shared backing scale for user-facing AMLL lyric surfaces.
-    var amllLyricsRenderQualityScale: Double {
-        amllLyricsRenderQuality.renderScale
+    var lyricsRenderQualityScale: Double {
+        lyricsRenderQuality.renderScale
     }
 
     /// Whether word-by-word AMLL highlighting should jump by whole words instead of sweeping left-to-right.
-    var amllDiscreteWordHighlightEnabled: Bool {
+    var lyricsDiscreteWordHighlightEnabled: Bool {
         get {
-            access(keyPath: \.amllDiscreteWordHighlightEnabled)
-            return UserDefaults.standard.bool(forKey: AMLLKeys.discreteWordHighlightEnabled)
+            access(keyPath: \.lyricsDiscreteWordHighlightEnabled)
+            return UserDefaults.standard.bool(forKey: LyricsSettingKeys.discreteWordHighlightEnabled)
         }
         set {
-            withMutation(keyPath: \.amllDiscreteWordHighlightEnabled) {
-                UserDefaults.standard.set(newValue, forKey: AMLLKeys.discreteWordHighlightEnabled)
+            withMutation(keyPath: \.lyricsDiscreteWordHighlightEnabled) {
+                UserDefaults.standard.set(newValue, forKey: LyricsSettingKeys.discreteWordHighlightEnabled)
             }
         }
     }
 
-    var amllLyricsSpringEnabled: Bool {
+    var lyricsSpringEnabled: Bool {
         get {
-            access(keyPath: \.amllLyricsSpringEnabled)
+            access(keyPath: \.lyricsSpringEnabled)
             let defaults = UserDefaults.standard
-            guard defaults.object(forKey: AMLLKeys.springEnabled) != nil else { return true }
-            return defaults.bool(forKey: AMLLKeys.springEnabled)
+            guard defaults.object(forKey: LyricsSettingKeys.springEnabled) != nil else { return true }
+            return defaults.bool(forKey: LyricsSettingKeys.springEnabled)
         }
         set {
-            withMutation(keyPath: \.amllLyricsSpringEnabled) {
-                UserDefaults.standard.set(newValue, forKey: AMLLKeys.springEnabled)
+            withMutation(keyPath: \.lyricsSpringEnabled) {
+                UserDefaults.standard.set(newValue, forKey: LyricsSettingKeys.springEnabled)
             }
         }
     }
@@ -1118,13 +1118,13 @@ public final class AppSettings {
         get {
             access(keyPath: \.lyricsShowTranslation)
             let defaults = UserDefaults.standard
-            guard defaults.object(forKey: AMLLKeys.showTranslation) != nil else { return true }
-            return defaults.bool(forKey: AMLLKeys.showTranslation)
+            guard defaults.object(forKey: LyricsSettingKeys.showTranslation) != nil else { return true }
+            return defaults.bool(forKey: LyricsSettingKeys.showTranslation)
         }
         set {
             guard newValue != self.lyricsShowTranslation else { return }
             withMutation(keyPath: \.lyricsShowTranslation) {
-                UserDefaults.standard.set(newValue, forKey: AMLLKeys.showTranslation)
+                UserDefaults.standard.set(newValue, forKey: LyricsSettingKeys.showTranslation)
             }
             NativeLyricsSurfaceManager.shared.reapplyLineVisibility()
         }
@@ -1135,72 +1135,72 @@ public final class AppSettings {
         get {
             access(keyPath: \.lyricsShowRomanization)
             let defaults = UserDefaults.standard
-            guard defaults.object(forKey: AMLLKeys.showRomanization) != nil else { return true }
-            return defaults.bool(forKey: AMLLKeys.showRomanization)
+            guard defaults.object(forKey: LyricsSettingKeys.showRomanization) != nil else { return true }
+            return defaults.bool(forKey: LyricsSettingKeys.showRomanization)
         }
         set {
             guard newValue != self.lyricsShowRomanization else { return }
             withMutation(keyPath: \.lyricsShowRomanization) {
-                UserDefaults.standard.set(newValue, forKey: AMLLKeys.showRomanization)
+                UserDefaults.standard.set(newValue, forKey: LyricsSettingKeys.showRomanization)
             }
             NativeLyricsSurfaceManager.shared.reapplyLineVisibility()
         }
     }
 
-    var amllLyricsSpringDuration: Double {
+    var lyricsSpringDuration: Double {
         get {
-            access(keyPath: \.amllLyricsSpringDuration)
+            access(keyPath: \.lyricsSpringDuration)
             let defaults = UserDefaults.standard
-            guard defaults.object(forKey: AMLLKeys.springDuration) != nil else {
+            guard defaults.object(forKey: LyricsSettingKeys.springDuration) != nil else {
                 return Self.defaultLyricSpringDuration
             }
-            return Self.clampLyricSpringDuration(defaults.double(forKey: AMLLKeys.springDuration))
+            return Self.clampLyricSpringDuration(defaults.double(forKey: LyricsSettingKeys.springDuration))
         }
         set {
-            withMutation(keyPath: \.amllLyricsSpringDuration) {
-                UserDefaults.standard.set(Self.clampLyricSpringDuration(newValue), forKey: AMLLKeys.springDuration)
+            withMutation(keyPath: \.lyricsSpringDuration) {
+                UserDefaults.standard.set(Self.clampLyricSpringDuration(newValue), forKey: LyricsSettingKeys.springDuration)
             }
         }
     }
 
-    var amllLyricsSpringBounce: Double {
+    var lyricsSpringBounce: Double {
         get {
-            access(keyPath: \.amllLyricsSpringBounce)
+            access(keyPath: \.lyricsSpringBounce)
             let defaults = UserDefaults.standard
-            guard defaults.object(forKey: AMLLKeys.springBounce) != nil else {
+            guard defaults.object(forKey: LyricsSettingKeys.springBounce) != nil else {
                 return Self.defaultLyricSpringBounce
             }
-            return Self.clampLyricSpringBounce(defaults.double(forKey: AMLLKeys.springBounce))
+            return Self.clampLyricSpringBounce(defaults.double(forKey: LyricsSettingKeys.springBounce))
         }
         set {
-            withMutation(keyPath: \.amllLyricsSpringBounce) {
-                UserDefaults.standard.set(Self.clampLyricSpringBounce(newValue), forKey: AMLLKeys.springBounce)
+            withMutation(keyPath: \.lyricsSpringBounce) {
+                UserDefaults.standard.set(Self.clampLyricSpringBounce(newValue), forKey: LyricsSettingKeys.springBounce)
             }
         }
     }
 
-    var amllLyricsDynamicSpringDurationEnabled: Bool {
+    var lyricsDynamicSpringDurationEnabled: Bool {
         get {
-            access(keyPath: \.amllLyricsDynamicSpringDurationEnabled)
+            access(keyPath: \.lyricsDynamicSpringDurationEnabled)
             let defaults = UserDefaults.standard
-            guard defaults.object(forKey: AMLLKeys.dynamicSpringDurationEnabled) != nil else {
+            guard defaults.object(forKey: LyricsSettingKeys.dynamicSpringDurationEnabled) != nil else {
                 return Self.defaultLyricDynamicSpringDurationEnabled
             }
-            return defaults.bool(forKey: AMLLKeys.dynamicSpringDurationEnabled)
+            return defaults.bool(forKey: LyricsSettingKeys.dynamicSpringDurationEnabled)
         }
         set {
-            withMutation(keyPath: \.amllLyricsDynamicSpringDurationEnabled) {
-                UserDefaults.standard.set(newValue, forKey: AMLLKeys.dynamicSpringDurationEnabled)
+            withMutation(keyPath: \.lyricsDynamicSpringDurationEnabled) {
+                UserDefaults.standard.set(newValue, forKey: LyricsSettingKeys.dynamicSpringDurationEnabled)
             }
         }
     }
 
     var lyricSpringUserSettings: LyricSpringUserSettings {
         LyricSpringUserSettings(
-            enabled: amllLyricsSpringEnabled,
-            duration: amllLyricsSpringDuration,
-            bounce: amllLyricsSpringBounce,
-            dynamicDuration: amllLyricsDynamicSpringDurationEnabled
+            enabled: lyricsSpringEnabled,
+            duration: lyricsSpringDuration,
+            bounce: lyricsSpringBounce,
+            dynamicDuration: lyricsDynamicSpringDurationEnabled
         )
     }
 

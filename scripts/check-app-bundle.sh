@@ -48,8 +48,8 @@ require_executable "$RESOURCES/Tools/player-automation" "Compatible automation C
 require_file "$RESOURCES/Skills/muci-automation/SKILL.md" "Muci Automation Skill"
 require_file "$RESOURCES/Skills/kmgccc-player-automation/SKILL.md" "Compatible Automation Skill"
 
-require_file "$RESOURCES/AMLL/Fonts/Inter-VariableFont_opsz,wght.ttf" "Bundled Inter font"
-require_file "$RESOURCES/AMLL/Fonts/Inter-OFL.txt" "Inter license"
+require_file "$RESOURCES/Fonts/Inter-VariableFont_opsz,wght.ttf" "Bundled Inter font"
+require_file "$RESOURCES/Fonts/Inter-OFL.txt" "Inter license"
 # MelismaKit ships the Metal sources in SwiftPM resource bundles. The package
 # name (and its capitalization) depends on how Xcode checked the package out.
 for shader in LyricsMetal FluidBackdrop; do

@@ -24,7 +24,7 @@ struct SkinSceneNativeLyricsLifecycle: View {
             }
             .onChange(of: renderQuality) { _, value in
                 if role == .main && isVisible {
-                    let scale = AppSettings.AMLLLyricsRenderQuality(rawValue: value)?.renderScale ?? 0.75
+                    let scale = AppSettings.LyricsRenderQuality(rawValue: value)?.renderScale ?? 0.75
                     NativeLyricsSurfaceManager.shared.setRenderScale(scale, for: role)
                 }
             }

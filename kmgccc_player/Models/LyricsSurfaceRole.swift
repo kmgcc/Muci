@@ -10,8 +10,8 @@ import Foundation
 /// Identifies the role of a lyrics surface for lifecycle and configuration.
 /// Each role may have different rendering requirements.
 enum LyricsSurfaceRole: String, CaseIterable, Sendable {
-    static let amllMediumResolutionScale: Double = 0.75
-    static let amllLowResolutionScale: Double = 0.5
+    static let lyricsMediumResolutionScale: Double = 0.75
+    static let lyricsLowResolutionScale: Double = 0.5
 
     /// Main sidebar lyrics panel.
     case main = "main"
@@ -64,7 +64,7 @@ enum LyricsSurfaceRole: String, CaseIterable, Sendable {
     }
 
     /// Whether the user-facing render quality setting should affect this role.
-    var supportsAMLLRenderQuality: Bool {
+    var supportsLyricsRenderQuality: Bool {
         switch self {
         case .main, .fullscreen, .standalone:
             return true

@@ -44,7 +44,7 @@ enum NativeLyricsConfigurationMapper {
         )
         config.typography.secondaryFontSize = settings.lyricsTranslationFontSize
         config.typography.secondaryFontWeight = fontWeight(Double(translationWeight))
-        config.effects.highlightMode = settings.amllDiscreteWordHighlightEnabled ? .discrete : .smooth
+        config.effects.highlightMode = settings.lyricsDiscreteWordHighlightEnabled ? .discrete : .smooth
         // Match fullscreen and preview: clamp the combined advance, and never
         // apply the global or external listening advance to a line-click seek.
         let advance = max(-5000, min(5000, settings.lyricsGlobalAdvanceMs + overlay.globalAdvanceDeltaMs))
@@ -63,8 +63,8 @@ enum NativeLyricsConfigurationMapper {
         // MelismaKit rasterizes glyph atlases at the display backing scale.
         // Reuse the user-facing quality setting for every interactive surface
         // so a 5K display does not implicitly force the most expensive path.
-        config.performance.renderScale = role.supportsAMLLRenderQuality
-            ? settings.amllLyricsRenderQualityScale
+        config.performance.renderScale = role.supportsLyricsRenderQuality
+            ? settings.lyricsRenderQualityScale
             : role.renderScale
         return config
     }
@@ -126,8 +126,8 @@ enum NativeLyricsConfigurationMapper {
             configuration.layout.lineWrapping = .automatic
         }
 
-        configuration.performance.renderScale = role.supportsAMLLRenderQuality
-            ? AppSettings.shared.amllLyricsRenderQualityScale
+        configuration.performance.renderScale = role.supportsLyricsRenderQuality
+            ? AppSettings.shared.lyricsRenderQualityScale
             : role.renderScale
         configuration.performance.fpsCap = role.fpsCap
         configuration.performance.overscan = Double(role.overscanPx)

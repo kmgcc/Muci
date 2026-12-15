@@ -45,7 +45,7 @@ extension SkinComponentContract {
         }
         catalog.register("background.host") { snapshot, config in SkinHostBackgroundPart(snapshot: snapshot, configuration: config) }
         catalog.register("background.unifiedMesh") { snapshot, _ in UnifiedNowPlayingBackground(context: snapshot.context) }
-        catalog.register("background.amllMesh") { snapshot, config in SkinAppleMeshPart(snapshot: snapshot, configuration: config) }
+        catalog.register("background.melismaMesh") { snapshot, config in SkinAppleMeshPart(snapshot: snapshot, configuration: config) }
         catalog.register("background.coverGradientBlur") { snapshot, config in SkinCoverBlurPart(snapshot: snapshot, configuration: config) }
         catalog.register("background.art") { snapshot, _ in SkinArtBackgroundPart(snapshot: snapshot) }
         catalog.register("background.artworkBlur") { snapshot, config in

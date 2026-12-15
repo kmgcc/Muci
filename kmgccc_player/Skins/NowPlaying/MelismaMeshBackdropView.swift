@@ -1,5 +1,5 @@
 //
-//  AMLLMeshGradientBackgroundView.swift
+//  MelismaMeshBackdropView.swift
 //  myPlayer2
 //
 //  The AppleStyle mesh slot keeps its existing skin settings. MelismaBackground
@@ -138,7 +138,7 @@ final class AppleMeshArtworkLoader {
     }
 }
 
-struct AMLLMeshGradientBackgroundView: NSViewRepresentable {
+struct MelismaMeshBackdropView: NSViewRepresentable {
     enum Activity { case suspended, still, animated }
 
     struct Configuration: Equatable {
@@ -309,7 +309,7 @@ struct AMLLMeshGradientBackgroundView: NSViewRepresentable {
             let service = AudioVisualizationService.shared
             consumer = service.addConsumer { [weak self] wave in
                 guard let self, self.consumer != nil else { return }
-                self.energy = AMLLMeshGradientBackgroundView.audioEnergy(from: wave)
+                self.energy = MelismaMeshBackdropView.audioEnergy(from: wave)
             }
             // This state belongs to the whole player. A hidden or static skin
             // must never broadcast "paused" to other windows, LED or FFT users.

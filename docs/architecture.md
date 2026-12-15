@@ -106,7 +106,7 @@ TTML 歌词文本
 - `LyricsViewModel` 持有当前曲目和 offset 计算，决定何时需要重新 apply；
 - `LyricsSurfaceManager` 协调各 surface 的活动关系和可回放 snapshot，并派发到原生渲染 surface；
 - `NativeLyricsSurfaceManager` 为原生歌词和自绘皮肤提供同一曲目的配置、文档及有效时长；皮肤不创建隐藏的歌词渲染视图。
-- AppleStyle 由 `AMLLMeshGradientBackgroundView` 适配 `MelismaBackground`，播放按钮独立使用 `MelismaControls`。不以 `MelismaStage` 取代 Muci 的窗口、全屏和面板布局。
+- AppleStyle 由 `MelismaMeshBackdropView` 适配 `MelismaBackground`，播放按钮独立使用 `MelismaControls`。不以 `MelismaStage` 取代 Muci 的窗口、全屏和面板布局。
 
 窗口或全屏视图只报告可见性，不应成为歌词内容的状态源。手动隐藏再显示会保留持久渲染宿主和已有行，切歌或新 surface 才投递新歌词。
 
@@ -153,7 +153,7 @@ App 依赖四个外部运行组件，都由 `bootstrap.sh` 构建，产物通过
 
 - **播放来源切换**：会影响普通窗口、MiniPlayer、全屏、歌词管线和 Dock。修改 `PlaybackCoordinator` 或 `NowPlayingPresentation` 后，需要验证本地、Apple Music 和系统 Now Playing 三条路径。
 - **歌词系统**：涉及 `LyricsPlaybackPipeline`、`LyricsViewModel`、`LyricsSurfaceManager` 和多个 surface。改动后需要验证窗口歌词、全屏、cover blur、seek、暂停、重叠行和 lead-in。
-- **网格背景**：保留 `background.amllMesh` 等公开 ID 与设置键。调整音频响应时验证多窗口切换、遮挡时的 GPU 提交和采样释放。
+- **网格背景**：保留 `background.melismaMesh` 等公开 ID 与设置键；旧 `background.amllMesh` 作为兼容别名保留。调整音频响应时验证多窗口切换、遮挡时的 GPU 提交和采样释放。
 - **Fullscreen**：系统全屏、窗口模拟全屏和主窗口内嵌是三条独立路径，不要合并为一个布尔判断。
 - **外部 helper**：所有 helper 路径从 bundle 解析。QQ Music API 只能经 bundled helper 调用，不要在 Swift 中直接调用第三方 API。
 - **主题颜色**：`ThemeStore` 是唯一的状态 owner。界面消费 `SemanticPalette`，不要各自执行颜色分析。

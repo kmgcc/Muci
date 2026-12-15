@@ -1,8 +1,8 @@
-# GitHub Linguist - Exclude AMLL directories from language statistics
+# GitHub Linguist - Exclude third-party vendored directories from language statistics
 # Documentation: https://github.com/github/linguist/blob/master/docs/overrides.md
 
-# AMLL runtime resources
-kmgccc_player/Resources/AMLL/** linguist-vendored
+# Bundled Inter font
+kmgccc_player/Resources/Fonts/** linguist-vendored
 
 # AMLL full source project
 applemusic-like-lyrics-kmgcccplayer-integration/** linguist-vendored

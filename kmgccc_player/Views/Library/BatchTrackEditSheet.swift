@@ -1482,7 +1482,7 @@ private struct BatchNativeLyricsPreviewPanel: View, Equatable {
             "fpsCap": role.fpsCap,
             "overscanPx": role.overscanPx,
             "wordFadeWidth": role.wordFadeWidth,
-            "wordHighlightMode": settings.amllDiscreteWordHighlightEnabled ? "discrete" : "smooth",
+            "wordHighlightMode": settings.lyricsDiscreteWordHighlightEnabled ? "discrete" : "smooth",
         ]
         if let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
            let json = String(data: data, encoding: .utf8)

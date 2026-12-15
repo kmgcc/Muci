@@ -5,8 +5,8 @@
 ## 歌词渲染（MelismaKit 与原生背景）
 
 - 生产环境歌词只采用原生 `MelismaKit` 引擎（Core Text + Metal）；不要在歌词渲染层中引入 DOM、JavaScript bridge 或歌词 WebView fallback。
-- `Resources/AMLL/Fonts` 仍用于注册 Inter，不能随退役的网页背景一起清理。旧 AMLL 子模块不参与构建。
-- `AMLLMeshGradientBackgroundView` 承载的是 `FluidBackdropView`。隐藏和完全遮挡时仅设暂停不够，要停止采样、移出宿主并释放渲染资源。
+- `Resources/Fonts` 仍用于注册 Inter，不能随退役的网页背景一起清理。旧 AMLL 子模块不参与构建。
+- `MelismaMeshBackdropView` 承载的是 `FluidBackdropView`。隐藏和完全遮挡时仅设暂停不够，要停止采样、移出宿主并释放渲染资源。
 - 通用解析交给 `MelismaFormats`；修改 TTML 写出时同时检查 `LRCConverterService`、`TTMLLyricsWriter`、搜索索引、全屏时序提取和 `TTMLDecoder`。皮肤点击应按源时间跳转，不能直接使用提前后的行起点。
 
 ## 全屏
