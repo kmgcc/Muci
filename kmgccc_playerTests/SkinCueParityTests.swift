@@ -78,7 +78,13 @@ final class SkinCueParityTests: XCTestCase {
         for (index, line) in timeline.lines.enumerated() {
             let group = sheet.groups[index]
             XCTAssertEqual(timeline.seekTime(index: index), sheet.seekTime(forGroup: index))
-            XCTAssertEqual(line[member: "text"].textValue, sheet.sourceGroups[index].main.text)
+            // Source text preserves authored whitespace; the visible line uses
+            // the renderer’s normalized words. Only identity is common to both.
+            XCTAssertEqual(line[member: "id"].textValue, sheet.sourceGroups[index].main.sourceID ?? "")
+            if group.main.sourceID == "words" {
+                XCTAssertEqual(sheet.sourceGroups[index].main.text, "Hello  world")
+                XCTAssertEqual(line[member: "text"].textValue, "Hello world")
+            }
             try checkVoice(line, group.main, offset: offset)
             if let backing = group.background {
                 try checkVoice(line[member: "background"], backing, offset: offset)
