@@ -261,4 +261,71 @@ final class SkinCueParityTests: XCTestCase {
         XCTAssertNil(SkinValue.number(.greatestFiniteMagnitude).lyricGroupIndex)
         XCTAssertEqual(SkinValue.list([.number(4)])[index: -1], .number(4))
     }
+
+    func testEmptyHandoffPlaceholderClearsCueSheetBeforeSidecarArrives() throws {
+        let manager = NativeLyricsSurfaceManager.shared
+        manager.shutdownAll()
+        defer { manager.shutdownAll() }
+        let a = UUID(), b = UUID()
+        let config = manager.configurationForConsumers(role: .main)
+
+        let data = SkinSceneData()
+        let oldTimeline = data.bindLyrics(to: a)
+        let oldDocument = LyricsDocument(groups: [.init(main: .init(range: .init(1, 3), text: "old"))])
+        let oldInput = SkinLyricsCueInput(ttml: "old-document", configuration: config, mediaDuration: 20, trackID: a)
+        oldTimeline.load(
+            LyricsCueSheet(document: oldDocument, configuration: config, mediaDuration: 20),
+            document: oldDocument,
+            input: oldInput
+        )
+        data.publishLyrics(
+            ["lyrics.lines": .list(oldTimeline.lines), "lyrics.available": .boolean(true)],
+            sourceRevision: 1
+        )
+        XCTAssertNotNil(data.lyrics["lyrics.lines"])
+
+        manager.updatePlaybackSnapshot(trackID: a, lyricsTTML: "old-document", currentTime: 1, isPlaying: false)
+        let revision = manager.documentPublication.revision
+
+        // The sidecar switch publishes the next track with an empty document
+        // before its prepared lyrics arrive. The v2 feed observes the revision
+        // and bindLyrics clears the previous track's published cue sheet.
+        manager.updatePlaybackSnapshot(trackID: b, lyricsTTML: "", currentTime: 0, isPlaying: false, mediaDuration: 20)
+        XCTAssertEqual(manager.currentTrackID, b)
+        XCTAssertEqual(manager.currentTTML, "")
+        XCTAssertGreaterThan(manager.documentPublication.revision, revision)
+
+        let freshTimeline = data.bindLyrics(to: b)
+        XCTAssertFalse(freshTimeline === oldTimeline)
+        XCTAssertTrue(freshTimeline.lines.isEmpty)
+        XCTAssertNil(data.lyrics["lyrics.lines"])
+
+        let placeholderInput = SkinLyricsCueInput(
+            ttml: manager.currentTTML,
+            configuration: config,
+            mediaDuration: manager.currentMediaDuration,
+            trackID: b
+        )
+        XCTAssertNotEqual(placeholderInput, oldInput)
+        freshTimeline.load(nil, document: nil, input: placeholderInput)
+        XCTAssertTrue(freshTimeline.lines.isEmpty)
+        XCTAssertEqual(freshTimeline.loadedInput?.trackID, b)
+        XCTAssertEqual(freshTimeline.loadedInput?.ttml, "")
+
+        let newDocument = LyricsDocument(groups: [.init(main: .init(range: .init(1, 3), text: "new"))])
+        let newInput = SkinLyricsCueInput(ttml: "new-document", configuration: config, mediaDuration: 20, trackID: b)
+        manager.updatePlaybackSnapshot(trackID: b, lyricsTTML: "new-document", currentTime: 1, isPlaying: false, mediaDuration: 20)
+        freshTimeline.load(
+            LyricsCueSheet(document: newDocument, configuration: config, mediaDuration: 20),
+            document: newDocument,
+            input: newInput
+        )
+        data.publishLyrics(
+            ["lyrics.lines": .list(freshTimeline.lines), "lyrics.available": .boolean(true)],
+            sourceRevision: manager.documentPublication.revision
+        )
+        XCTAssertEqual(freshTimeline.lines.count, 1)
+        XCTAssertEqual(freshTimeline.loadedInput, newInput)
+        XCTAssertNotNil(data.lyrics["lyrics.lines"])
+    }
 }

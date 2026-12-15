@@ -323,14 +323,26 @@ final class LyricsViewModel {
         let trackID = track.id
         let contentRevision = lyricsContentRevision
 
-        LyricsSurfaceManager.shared.updatePlayingState(isPlaying)
-        if keepsPausedTime {
-            LyricsSurfaceManager.shared.updatePlaybackTime(
-                LyricsSurfaceManager.shared.currentPlaybackTime
-            )
-        } else {
-            LyricsSurfaceManager.shared.updatePlaybackTime(currentTime, force: true)
-        }
+        expectedPaletteTrackID = track.id
+        expectedPaletteArtworkIdentity = track.id.uuidString
+        expectedPaletteArtworkChecksum = track.artworkData.map(ColorMath.fnv1a) ?? 0
+        refreshConfigFromSettings()
+
+        // The sidecar read is asynchronous. Publish the new track's identity
+        // with an empty document before yielding so the native, fullscreen and
+        // skin projections stop rendering the previous track while it loads.
+        // Prepared lyrics replace this placeholder only after the revision and
+        // track-identity checks below. A same-track paused reload keeps the
+        // frozen clock instead of a late transport sample from the pause fade.
+        LyricsSurfaceManager.shared.updatePlaybackSnapshot(
+            trackID: trackID,
+            lyricsTTML: "",
+            currentTime: keepsPausedTime
+                ? LyricsSurfaceManager.shared.currentPlaybackTime
+                : currentTime,
+            isPlaying: isPlaying,
+            mediaDuration: track.duration
+        )
 
         pendingTrackContentTask = Task { @MainActor [weak self, weak track] in
             guard !Task.isCancelled, let track else { return }
