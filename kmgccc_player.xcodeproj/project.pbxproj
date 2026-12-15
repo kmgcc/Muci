@@ -99,6 +99,7 @@
 		D2000000000000000000000A /* MelismaModel in Frameworks */ = {isa = PBXBuildFile; productRef = D2000000000000000000000B /* MelismaModel */; };
 		D30000000000000000000001 /* kmgccc_playerTests/NativeLyricsSurfaceManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D30000000000000000000011 /* kmgccc_playerTests/NativeLyricsSurfaceManagerTests.swift */; };
 		D31000000000000000000001 /* kmgccc_playerTests/SkinLyricsTimelineTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D31000000000000000000011 /* kmgccc_playerTests/SkinLyricsTimelineTests.swift */; };
+		D33B00000000000000000001 /* kmgccc_playerTests/SkinCueParityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D33B00000000000000000011 /* kmgccc_playerTests/SkinCueParityTests.swift */; };
 		D32000000000000000000001 /* kmgccc_playerTests/MelismaBackdropAndControlTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D32000000000000000000011 /* kmgccc_playerTests/MelismaBackdropAndControlTests.swift */; };
 		D40000000000000000000001 /* kmgccc_playerTests/DisplayHDRCapabilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40000000000000000000011 /* kmgccc_playerTests/DisplayHDRCapabilityTests.swift */; };
 		D50000000000000000000001 /* MotionKit in Frameworks */ = {isa = PBXBuildFile; productRef = D50000000000000000000002 /* MotionKit */; };
@@ -241,6 +242,7 @@
 		C3F000000000000000000A11 /* BackgroundWorkSchedulerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = BackgroundWorkSchedulerTests.swift; path = kmgccc_playerTests/BackgroundWorkSchedulerTests.swift; sourceTree = "<group>"; };
 		D30000000000000000000011 /* kmgccc_playerTests/NativeLyricsSurfaceManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/NativeLyricsSurfaceManagerTests.swift; sourceTree = "<group>"; };
 		D31000000000000000000011 /* kmgccc_playerTests/SkinLyricsTimelineTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/SkinLyricsTimelineTests.swift; sourceTree = "<group>"; };
+		D33B00000000000000000011 /* kmgccc_playerTests/SkinCueParityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/SkinCueParityTests.swift; sourceTree = "<group>"; };
 		D32000000000000000000011 /* kmgccc_playerTests/MelismaBackdropAndControlTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/MelismaBackdropAndControlTests.swift; sourceTree = "<group>"; };
 		D40000000000000000000011 /* kmgccc_playerTests/DisplayHDRCapabilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/DisplayHDRCapabilityTests.swift; sourceTree = "<group>"; };
 		D80000000000000000000011 /* kmgccc_playerTests/MotionArtworkFrameRenderingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/MotionArtworkFrameRenderingTests.swift; sourceTree = "<group>"; };
@@ -510,6 +512,7 @@
 				DA0000000000000000000022 /* kmgccc_playerTests/LibraryAutomationPatchRefreshTests.swift */,
 				D30000000000000000000011 /* kmgccc_playerTests/NativeLyricsSurfaceManagerTests.swift */,
 				D31000000000000000000011 /* kmgccc_playerTests/SkinLyricsTimelineTests.swift */,
+				D33B00000000000000000011 /* kmgccc_playerTests/SkinCueParityTests.swift */,
 				D32000000000000000000011 /* kmgccc_playerTests/MelismaBackdropAndControlTests.swift */,
 				D40000000000000000000011 /* kmgccc_playerTests/DisplayHDRCapabilityTests.swift */,
 				C31000000000000000000002 /* kmgccc_playerTests/SeamlessMarqueeTimingTests.swift */,
@@ -949,6 +952,7 @@
 				DA0000000000000000000021 /* kmgccc_playerTests/LibraryAutomationPatchRefreshTests.swift in Sources */,
 				D30000000000000000000001 /* kmgccc_playerTests/NativeLyricsSurfaceManagerTests.swift in Sources */,
 				D31000000000000000000001 /* kmgccc_playerTests/SkinLyricsTimelineTests.swift in Sources */,
+				D33B00000000000000000001 /* kmgccc_playerTests/SkinCueParityTests.swift in Sources */,
 				D32000000000000000000001 /* kmgccc_playerTests/MelismaBackdropAndControlTests.swift in Sources */,
 				D40000000000000000000001 /* kmgccc_playerTests/DisplayHDRCapabilityTests.swift in Sources */,
 				C31000000000000000000001 /* kmgccc_playerTests/SeamlessMarqueeTimingTests.swift in Sources */,
