@@ -607,8 +607,37 @@ enum NativeLyricsConfigurationMapper {
         return result
     }
 
+    /// Muci's weight pickers offer the standard CSS steps. Hand those to
+    /// MelismaKit as its semantic cases so its resolver chooses a concrete
+    /// family face (for example `SFPro-Semibold`) through the family members.
+    ///
+    /// A numeric `.css` weight takes MelismaKit's `wght` variation-axis path
+    /// first. On macOS the SF Pro family reports a weight axis, but CoreText's
+    /// variation copy silently leaves the Regular face in place (the copied
+    /// font has no `wght` variation and keeps the Regular metrics). The
+    /// numeric path treats that non-nil copy as success, so the weight setting
+    /// is dropped. Semantic weights skip that path for every family, which
+    /// also keeps the light/dark window weights and the fullscreen weight on
+    /// the same reliable resolver. In-between values supplied by skins keep
+    /// their exact CSS value for fonts whose variable axis does work.
     private static func fontWeight(_ cssValue: Double) -> LyricsFontWeight {
-        .css(max(100, min(900, cssValue)))
+        let clamped = max(100, min(900, cssValue))
+        let step = clamped.rounded()
+        if abs(clamped - step) < 0.001 {
+            switch Int(step) {
+            case 100: return .ultraLight
+            case 200: return .thin
+            case 300: return .light
+            case 400: return .regular
+            case 500: return .medium
+            case 600: return .semibold
+            case 700: return .bold
+            case 800: return .heavy
+            case 900: return .black
+            default: break
+            }
+        }
+        return .css(clamped)
     }
 
     private static func firstFontName(_ value: String, fallback: String) -> String {

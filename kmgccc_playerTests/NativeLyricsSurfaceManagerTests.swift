@@ -1677,8 +1677,8 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
             let weight = scheme == .dark ? settings.lyricsFontWeightDark : settings.lyricsFontWeightLight
             let subWeight = scheme == .dark
                 ? settings.lyricsTranslationFontWeightDark : settings.lyricsTranslationFontWeightLight
-            XCTAssertEqual(config.typography.fontWeight, .css(Double(weight)))
-            XCTAssertEqual(config.typography.secondaryFontWeight, .css(Double(subWeight)))
+            XCTAssertEqual(config.typography.fontWeight?.resolvedCSSWeight, Double(weight))
+            XCTAssertEqual(config.typography.secondaryFontWeight?.resolvedCSSWeight, Double(subWeight))
             XCTAssertEqual(config.layout.focusPosition, 0.27)
             XCTAssertEqual(config.layout.focusAnchor, .center)
             XCTAssertEqual(config.layout.focusOffset, 0)
@@ -1688,6 +1688,241 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
             XCTAssertEqual(config.behavior.timing.trackOffset, -5, accuracy: 0.0001)
             XCTAssertEqual(config.behavior.timing.seekOffset, 0, accuracy: 0.0001)
         }
+    }
+
+    /// SF Pro reports a `wght` variation axis on macOS, but CoreText's
+    /// variation copy leaves the Regular face in place. Fullscreen settings
+    /// must therefore hand MelismaKit the semantic weight so its resolver
+    /// selects the concrete family member (SFPro-Semibold) instead of
+    /// silently dropping the setting. The scaled size and the script-specific
+    /// families travel in the same JSON payload.
+    @MainActor
+    func testFullscreenSFProTypographyKeepsScaledSizeAndSemanticWeight() throws {
+        let typography = FullscreenLyricsTypography(
+            mainFontNameZh: "PingFang SC",
+            mainFontNameEn: "SF Pro",
+            translationFontName: "PingFang SC",
+            mainFontWeight: 600,
+            translationFontWeight: 500,
+            mainFontSize: 46,
+            translationFontSize: 25
+        )
+        let scale = 1.17
+        let payload: [String: Any] = [
+            "fontSize": typography.mainFontSize * scale,
+            "fontWeight": typography.mainFontWeight,
+            "fontFamilyMain": LyricsFontResolver.cssMainFontFamily(
+                english: typography.mainFontNameEn,
+                chinese: typography.mainFontNameZh
+            ),
+            "fontFamilyLatin": typography.mainFontNameEn,
+            "fontFamilyCJK": typography.mainFontNameZh,
+            "fontFamilyTranslation": LyricsFontResolver.cssFontFamily([typography.translationFontName]),
+            "translationFontSize": typography.translationFontSize * scale,
+            "translationFontWeight": typography.translationFontWeight,
+        ]
+        let json = try XCTUnwrap(String(
+            data: JSONSerialization.data(withJSONObject: payload),
+            encoding: .utf8
+        ))
+        let configuration = try XCTUnwrap(
+            NativeLyricsConfigurationMapper.fromJSON(json, role: .fullscreen)
+        )
+        XCTAssertEqual(configuration.typography.fontFamily, "SF Pro")
+        XCTAssertEqual(configuration.typography.cjkFontFamily, "PingFang SC")
+        XCTAssertEqual(configuration.typography.secondaryFontFamily, "PingFang SC")
+        XCTAssertEqual(configuration.typography.fontWeight, .semibold)
+        XCTAssertEqual(configuration.typography.secondaryFontWeight, .medium)
+        XCTAssertEqual(
+            try XCTUnwrap(configuration.typography.fontSize),
+            46 * scale,
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(
+            try XCTUnwrap(configuration.typography.secondaryFontSize),
+            25 * scale,
+            accuracy: 0.0001
+        )
+    }
+
+    @MainActor
+    func testStandardLyricWeightsUseSemanticFacesWhileExactCSSWeightsRemainNumeric() throws {
+        let semanticSteps: [(Int, LyricsFontWeight)] = [
+            (100, .ultraLight), (200, .thin), (300, .light), (400, .regular),
+            (500, .medium), (600, .semibold), (700, .bold), (800, .heavy), (900, .black),
+        ]
+        for (value, expected) in semanticSteps {
+            let configuration = try XCTUnwrap(NativeLyricsConfigurationMapper.fromJSON(
+                "{\"fontWeight\":\(value),\"translationFontWeight\":\(value)}",
+                role: .fullscreen
+            ))
+            XCTAssertEqual(configuration.typography.fontWeight, expected, "fontWeight \(value)")
+            XCTAssertEqual(
+                configuration.typography.secondaryFontWeight,
+                expected,
+                "translationFontWeight \(value)"
+            )
+            XCTAssertEqual(configuration.typography.fontWeight?.resolvedCSSWeight, Double(value))
+        }
+
+        let exact = try XCTUnwrap(NativeLyricsConfigurationMapper.fromJSON(
+            #"{"fontWeight":635,"translationFontWeight":370}"#,
+            role: .fullscreen
+        ))
+        XCTAssertEqual(exact.typography.fontWeight, .css(635))
+        XCTAssertEqual(exact.typography.secondaryFontWeight, .css(370))
+    }
+
+    @MainActor
+    func testFullscreenTypographyKeepsEveryConfiguredFamilyAndSize() throws {
+        let fontCases: [(english: String, chinese: String, translation: String)] = [
+            ("SF Pro", "PingFang SC", "PingFang SC"),
+            ("Avenir Next", "Songti SC", "HanziPen SC"),
+            ("Inter", "Hiragino Sans GB", "PingFang SC"),
+        ]
+        for fonts in fontCases {
+            for size in [24.0, 46, 65, 72] {
+                let payload: [String: Any] = [
+                    "fontSize": size,
+                    "fontWeight": 600,
+                    "fontFamilyMain": LyricsFontResolver.cssMainFontFamily(
+                        english: fonts.english,
+                        chinese: fonts.chinese
+                    ),
+                    "fontFamilyLatin": fonts.english,
+                    "fontFamilyCJK": fonts.chinese,
+                    "fontFamilyTranslation": LyricsFontResolver.cssFontFamily([fonts.translation]),
+                    "translationFontSize": size * 0.5,
+                    "translationFontWeight": 500,
+                ]
+                let json = try XCTUnwrap(String(
+                    data: JSONSerialization.data(withJSONObject: payload),
+                    encoding: .utf8
+                ))
+                let configuration = try XCTUnwrap(
+                    NativeLyricsConfigurationMapper.fromJSON(json, role: .fullscreen)
+                )
+                XCTAssertEqual(configuration.typography.fontFamily, fonts.english)
+                XCTAssertEqual(configuration.typography.cjkFontFamily, fonts.chinese)
+                XCTAssertEqual(configuration.typography.secondaryFontFamily, fonts.translation)
+                XCTAssertEqual(configuration.typography.fontWeight, .semibold)
+                XCTAssertEqual(configuration.typography.secondaryFontWeight, .medium)
+                XCTAssertEqual(
+                    try XCTUnwrap(configuration.typography.fontSize),
+                    size,
+                    accuracy: 0.0001
+                )
+                XCTAssertEqual(
+                    try XCTUnwrap(configuration.typography.secondaryFontSize),
+                    size * 0.5,
+                    accuracy: 0.0001
+                )
+            }
+        }
+    }
+
+    @MainActor
+    func testWindowLightAndDarkWeightsReachSFProAsSemanticWeights() throws {
+        let settings = AppSettings.shared
+        let oldScheme = ThemeStore.shared.colorScheme
+        let oldEnglish = settings.lyricsFontNameEn
+        let oldLight = settings.lyricsFontWeightLight
+        let oldDark = settings.lyricsFontWeightDark
+        defer {
+            ThemeStore.shared.colorScheme = oldScheme
+            settings.lyricsFontNameEn = oldEnglish
+            settings.lyricsFontWeightLight = oldLight
+            settings.lyricsFontWeightDark = oldDark
+        }
+        settings.lyricsFontNameEn = "SF Pro"
+        settings.lyricsFontWeightLight = 600
+        settings.lyricsFontWeightDark = 100
+        for (scheme, expected) in [
+            (ColorScheme.light, LyricsFontWeight.semibold),
+            (.dark, .ultraLight),
+        ] {
+            ThemeStore.shared.colorScheme = scheme
+            let configuration = NativeLyricsConfigurationMapper.makeWindowConfiguration(
+                settings: settings,
+                palette: nil,
+                playbackSource: .local,
+                currentTrack: nil
+            )
+            XCTAssertEqual(configuration.typography.fontFamily, "SF Pro")
+            XCTAssertEqual(configuration.typography.fontWeight, expected)
+        }
+    }
+
+    @MainActor
+    func testFullscreenSkinOverrideKeepsUserTypographyAndTracksSettingChanges() throws {
+        let manager = NativeLyricsSurfaceManager.shared
+        manager.shutdownAll()
+        defer { manager.shutdownAll() }
+        let owner = UUID()
+        func typographyJSON(family: String, size: Double, weight: Int) throws -> String {
+            let payload: [String: Any] = [
+                "fontFamilyMain": LyricsFontResolver.cssMainFontFamily(
+                    english: family,
+                    chinese: "PingFang SC"
+                ),
+                "fontFamilyLatin": family,
+                "fontFamilyCJK": "PingFang SC",
+                "fontSize": size,
+                "fontWeight": weight,
+                "translationFontWeight": weight,
+            ]
+            return try XCTUnwrap(String(
+                data: JSONSerialization.data(withJSONObject: payload),
+                encoding: .utf8
+            ))
+        }
+
+        manager.applyConfigurationJSON(
+            try typographyJSON(family: "SF Pro", size: 53.82, weight: 600),
+            for: .fullscreen
+        )
+        manager.setSceneConfigurationOverride(
+            #"{"userSettings":["font"],"hierarchy":"opacity","activeColor":"#FFFFFF","inactiveLevel":0.28}"#,
+            for: .fullscreen,
+            owner: owner
+        )
+
+        var configuration = try XCTUnwrap(manager.configuration(for: .fullscreen))
+        XCTAssertEqual(configuration.typography.fontFamily, "SF Pro")
+        XCTAssertEqual(configuration.typography.fontWeight, .semibold)
+        XCTAssertEqual(
+            try XCTUnwrap(configuration.typography.fontSize),
+            53.82,
+            accuracy: 0.0001
+        )
+        XCTAssertEqual(
+            try XCTUnwrap(configuration.appearance.palette?.mainInactive.alpha),
+            0.28,
+            accuracy: 0.001
+        )
+
+        // A live fullscreen typography change resolves through the active skin
+        // override instead of being replaced by its old snapshot.
+        manager.applyConfigurationJSON(
+            try typographyJSON(family: "Avenir Next", size: 60, weight: 700),
+            for: .fullscreen
+        )
+        configuration = try XCTUnwrap(manager.configuration(for: .fullscreen))
+        XCTAssertEqual(configuration.typography.fontFamily, "Avenir Next")
+        XCTAssertEqual(configuration.typography.fontWeight, .bold)
+        XCTAssertEqual(try XCTUnwrap(configuration.typography.fontSize), 60, accuracy: 0.0001)
+        XCTAssertEqual(
+            try XCTUnwrap(configuration.appearance.palette?.mainInactive.alpha),
+            0.28,
+            accuracy: 0.001
+        )
+
+        manager.clearSceneConfigurationOverride(for: .fullscreen, owner: owner)
+        let restored = try XCTUnwrap(manager.configuration(for: .fullscreen))
+        XCTAssertEqual(restored.typography.fontFamily, "Avenir Next")
+        XCTAssertEqual(restored.typography.fontWeight, .bold)
+        XCTAssertEqual(try XCTUnwrap(restored.typography.fontSize), 60, accuracy: 0.0001)
+        XCTAssertNil(restored.appearance.palette)
     }
 
     @MainActor
