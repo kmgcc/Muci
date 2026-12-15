@@ -26,13 +26,28 @@ struct SkinLyricsSlot: View {
         return SkinNodeStyle.blendMode(blend.rawValue)
     }
 
-    var body: some View {
+    @ViewBuilder
+    private var lyricsSurface: some View {
         Group {
             if isActive { SkinNativeLyricsMount(role: role) }
             else { Color.clear }
         }
-            .clipped()
-            .modifier(SkinLyricsEdgeFade(configuration: configuration))
+        .clipped()
+        .modifier(SkinLyricsEdgeFade(configuration: configuration))
+    }
+
+    var body: some View {
+        Group {
+            // The scene backdrop sits outside the Metal lyrics view. A
+            // compositing group keeps `plusLighter` blending with that live
+            // backdrop in the separate fullscreen window instead of a cached
+            // backdrop snapshot.
+            if lyricBlend == .normal {
+                lyricsSurface
+            } else {
+                lyricsSurface.compositingGroup()
+            }
+        }
             .blendMode(lyricBlend)
             .opacity(isVisible ? 1 : 0)
             .allowsHitTesting(isVisible)

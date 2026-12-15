@@ -237,8 +237,7 @@ struct FullscreenNativeLyricsLayer: View {
                     visibleHeight: visibleClipHeight,
                     topFade: topFade,
                     bottomFade: bottomFade,
-                    blendMode: usesCoverBlurLyricsRenderingPath ? coverBlurBaseBlendMode : .normal,
-                    useCompositingGroup: !usesCoverBlurLyricsRenderingPath
+                    blendMode: usesCoverBlurLyricsRenderingPath ? coverBlurBaseBlendMode : .normal
                 ) {
                     NativeLyricsViewRepresentable(
                         surface: NativeLyricsSurfaceManager.shared.surface(for: .fullscreen)
@@ -280,7 +279,6 @@ struct FullscreenNativeLyricsLayer: View {
         topFade: CGFloat,
         bottomFade: CGFloat,
         blendMode: BlendMode,
-        useCompositingGroup: Bool,
         @ViewBuilder content: () -> Content
     ) -> some View {
         let maskedContent = content()
@@ -306,12 +304,15 @@ struct FullscreenNativeLyricsLayer: View {
 
         if blendMode == .normal {
             maskedContent
-        } else if useCompositingGroup {
+        } else {
+            // Flatten the masked lyric surface before blending. Without an
+            // explicit group, `plusLighter` in the separate fullscreen window
+            // keeps blending against a cached backdrop (the gray rectangle),
+            // until another window composition invalidates it. A compositing
+            // group also applies the blend to the already-masked surface, so
+            // the mask no longer changes the additive result.
             maskedContent
                 .compositingGroup()
-                .blendMode(blendMode)
-        } else {
-            maskedContent
                 .blendMode(blendMode)
         }
     }

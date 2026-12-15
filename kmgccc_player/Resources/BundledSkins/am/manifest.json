@@ -89,6 +89,7 @@
           "visible": "=host.lyricsVisible && !host.queueVisible",
           "props": {
             "userSettings": ["spring"],
+            "mixBlendMode": "plus-lighter",
             "highlight": "=params.highlight",
             "hierarchy": "opacity",
             "activeColor": "#FFFFFF",
