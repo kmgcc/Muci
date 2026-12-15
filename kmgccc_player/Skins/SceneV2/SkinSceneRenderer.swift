@@ -190,7 +190,13 @@ struct SkinSceneNodeV2View: View {
         // animate every frame at zero opacity. Showing it again brings the content straight back,
         // so the fade-in plays as before. Only a positioned node does this: in a stack its empty
         // shell would give up the space its siblings are laid out around.
-        let collapses = positioned && hidden && transition != nil && node.children.allSatisfy(\.mountQuiet)
+        // A delayed transition keeps its Hidden→presented state while hidden:
+        // collapsing to the empty shell would reset that state and drop the
+        // pending entrance. Such a node therefore stays mounted until shown.
+        let transitionHasDelay = (transition?[member: "delay"].number(0) ?? 0) > 0
+            || (transition?[member: "exitDelay"].number(0) ?? 0) > 0
+        let collapses = positioned && hidden && transition != nil && !transitionHasDelay
+            && node.children.allSatisfy(\.mountQuiet)
         var result = collapses && collapsed ? AnyView(EmptyView()) : content(values, size: childSize, now: now, repeatCamera: repeatCamera)
         // Every modifier is one more piece SwiftUI updates on each frame, so the ones a node can
         // never use are left out. The choice is fixed at compile time, so the view keeps its shape.
@@ -240,6 +246,9 @@ struct SkinSceneNodeV2View: View {
         }
         if let transition, values["key"] == nil || values["visible"] != nil {
             result = AnyView(result.modifier(SkinVisibilityTransition(value: transition, hidden: hidden)))
+        }
+        if node.component == "lyrics.native" {
+            result = AnyView(result.environment(\.skinSceneNodeHidden, hidden))
         }
         if let mask = node.mask {
             result = AnyView(result.mask(SkinSceneNodeV2View(node: mask, data: data, components: components, size: childSize, locals: locals)))

@@ -16,15 +16,16 @@ struct SkinAnimatedButtonPart: View {
         let color = configuration.color(fallback: .primary)
         let disabled = configuration.color("disabledColor", fallback: .secondary)
         let blend = SkinNodeStyle.blendMode(configuration.text("blendMode", fallback: "normal"))
+        let pressHighlight = configuration.boolean("showsPressHighlight", fallback: false)
         let previous = previous ?? (configuration.text("direction") == "previous")
         Group {
             if skip {
                 AnimatedMediaControlButton(kind: .skip(previous ? .previous : .next), enabled: p.isControlEnabled && p.hasTrack,
                     metrics: configuration.mediaControlMetrics(navigation: true), color: color, disabledColor: disabled,
-                    blendMode: blend, action: previous ? actions.previous : actions.next)
+                    blendMode: blend, pressHighlight: pressHighlight, action: previous ? actions.previous : actions.next)
             } else {
                 AnimatedMediaControlButton(kind: .playPause(isPlaying: p.isPlaying), enabled: p.isControlEnabled, metrics: configuration.mediaControlMetrics(navigation: false),
-                                        color: color, disabledColor: disabled, blendMode: blend, action: actions.playPause)
+                                        color: color, disabledColor: disabled, blendMode: blend, pressHighlight: pressHighlight, action: actions.playPause)
             }
         }
         .help(skip ? (previous ? "上一首" : "下一首") : (p.isPlaying ? "暂停" : "播放"))

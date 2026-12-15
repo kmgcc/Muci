@@ -13,6 +13,7 @@ struct SkinLyricsSlot: View {
     let configuration: SkinComponentConfiguration
     @Environment(\.skinSceneSurface) private var surface
     @Environment(\.skinSceneLyricsRenderingEnabled) private var isVisible
+    @Environment(\.skinSceneNodeHidden) private var nodeHidden
     @Environment(\.skinSceneIsActive) private var isActive
     @Environment(\.skinSceneFullscreenHost) private var fullscreenHost
 
@@ -27,8 +28,13 @@ struct SkinLyricsSlot: View {
     }
 
     private var lyricBlend: BlendMode {
-        // The scene backdrop lives outside the Metal lyrics view. Observe the
-        // resolved config only, never the display clock or the transport ticks.
+        // A scene's own mixBlendMode is the authoritative surface choice and
+        // also supports the SwiftUI modes MelismaKit's configuration omits.
+        // Keep the resolved-config fallback for shorthand palettes and hosts.
+        let declared = configuration.text("mixBlendMode")
+        if !declared.isEmpty, declared != "automatic" {
+            return SkinNodeStyle.blendMode(declared)
+        }
         let manager = NativeLyricsSurfaceManager.shared
         _ = manager.documentPublication.revision
         let blend = manager.configurationForConsumers(role: role).appearance.compositing.surfaceBlendMode
@@ -49,7 +55,10 @@ struct SkinLyricsSlot: View {
             // system-fullscreen failure.
             .blendMode(lyricBlend)
             .scaleEffect(x: 1, y: plusBlendRestingScaleY)
-            .opacity(isVisible ? 1 : 0)
+            // While a node transition is fading this slot out, keep the content
+            // at full opacity and let the transition own the exit. Otherwise
+            // the rendering gate blanks the surface before the fade can run.
+            .opacity(nodeHidden || isVisible ? 1 : 0)
             .allowsHitTesting(isVisible)
             .preference(key: SkinLyricsSlotKey.self, value: configuration)
     }

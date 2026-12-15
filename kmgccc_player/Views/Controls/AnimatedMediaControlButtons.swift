@@ -39,6 +39,7 @@ struct AnimatedMediaControlButton: View {
     let color: Color
     let disabledColor: Color
     var blendMode: BlendMode = .normal
+    var pressHighlight: Bool = false
     let action: () -> Void
 
     @Environment(\.motionPolicy) private var policy
@@ -55,14 +56,16 @@ struct AnimatedMediaControlButton: View {
         metrics: ControlMetrics,
         color: Color,
         disabledColor: Color,
-        blendMode: ControlBlendMode
+        blendMode: ControlBlendMode,
+        showsPressHighlight: Bool = false
     ) -> ControlConfiguration {
         ControlConfiguration(
             metrics: metrics,
             style: ControlStyle(
                 tintColor: ControlColor(color),
                 disabledColor: ControlColor(disabledColor),
-                blendMode: blendMode
+                blendMode: blendMode,
+                showsPressHighlight: showsPressHighlight
             ),
             accessibilityLabels: labels
         )
@@ -74,7 +77,8 @@ struct AnimatedMediaControlButton: View {
             metrics: metrics,
             color: color,
             disabledColor: disabledColor,
-            blendMode: blend ?? .normal
+            blendMode: blend ?? .normal,
+            showsPressHighlight: pressHighlight
         )
         if blend == nil {
             // SwiftUI-only blend modes are a skin contract too.

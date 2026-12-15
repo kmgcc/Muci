@@ -167,7 +167,7 @@
 
 `menu.player` 给 `children` 附上迷你播放器的完整菜单，分为 `info`（音乐资料）、`track`（喜欢与不喜欢、添加到播放列表、查看详情、编辑歌曲信息、查看艺人与专辑、从资料库删除）、`external`（外部播放覆盖信息）、`order`（四种播放顺序）、`view`（播放队列、歌词、快速外观与全屏）和 `output`（输出设备）。`include` 选出其中几段；`trigger` 为 `click` 时单击即弹出，适合“更多”按钮，默认为右键。`menu.trackContext` 是同一菜单，默认只含前三段。全屏中不显示查看艺人与专辑。
 
-`control.playPause`、`control.previous` 与 `control.next` 是迷你播放器中带动画的按钮，可分开摆放：`size` 为点击区域边长（默认 26），`symbolSize` 为图标大小，`color` 与 `disabledColor` 为可用与禁用时的颜色，`blendMode` 为混合方式。`control.transport` 把三者排成一行，另有 `spacing` 与 `navSymbolSize`。按钮动画使用 MelismaControls 自带的默认弹簧参数。`control.actionButton` 的 `playPause`、`previous`、`next`，`control.glassButton` 以这三个值作为 `action` 时，以及 `control.glassTriplePill`，也使用同一组矢量播控，并沿用各自的 `fontSize`、`size`、`color`、禁用规则与玻璃外观；这三个 `action` 的图标由播放状态与方向决定。`control.actionButton` 的其余 `kind` 与 `control.glassButton` 的其余 `action` 仍使用单色符号按钮。`control.playbackMode` 是播放顺序滑块胶囊，可调 `scale`、`iconSize`、`color` 与 `expanded`。
+`control.playPause`、`control.previous` 与 `control.next` 是迷你播放器中带动画的按钮，可分开摆放：`size` 为点击区域边长（默认 26），`symbolSize` 为图标大小，`color` 与 `disabledColor` 为可用与禁用时的颜色，`blendMode` 为混合方式，`showsPressHighlight` 为按压时在图标后显示半透明着色圆形背景（默认关闭）。`control.transport` 把三者排成一行，另有 `spacing` 与 `navSymbolSize`。按钮动画使用 MelismaControls 自带的默认弹簧参数。`control.actionButton` 的 `playPause`、`previous`、`next`，`control.glassButton` 以这三个值作为 `action` 时，以及 `control.glassTriplePill`，也使用同一组矢量播控，并沿用各自的 `fontSize`、`size`、`color`、禁用规则与玻璃外观；这三个 `action` 的图标由播放状态与方向决定。`control.actionButton` 的其余 `kind` 与 `control.glassButton` 的其余 `action` 仍使用单色符号按钮。`control.playbackMode` 是播放顺序滑块胶囊，可调 `scale`、`iconSize`、`color` 与 `expanded`。
 
 `visualizer.led` 是迷你播放器的 LED 频谱：`count` 为灯数（1 至 64），`levels` 为亮度级数（2 至 16），`color` 为灯色，`tone` 为 `light`、`standard`、`bright` 或 `miniPlayer`，`scheme` 为 `dark` 或 `light`，`bright` 提亮灯色，`direction` 为 `leftToRight` 时从左侧点亮（默认自中间向两侧），另有 `dotSize`、`spacing`、`tint`、`pill`、`statusLight`、`paddingX` 与 `paddingY`。`visualizer.capsuleSpectrum` 的 `count` 为胶囊数，`color` 为主色，`artworkColors` 为 false 时不取封面色，`darkForeground` 改用深色，`scale` 缩放，`brightness` 为亮度倍率（1 为原样，按 OKLCH 明度缩放并保留色相，用于在明亮背景上提亮），`paused` 为 `dots` 时暂停后只留圆点。
 
@@ -191,7 +191,7 @@
 
 完全自绘时不放 `lyrics.native`，改用 `lyrics` 数据域：`lyrics.lines` 是全文与逐词时间，`lyrics.current`、`lyrics.lineProgress`、`lyrics.wordIndex` 与 `lyrics.wordProgress` 逐帧更新。当前行为准备后已进入的最后一组，第一组之前索引为 -1。背景人声可能先于主行进入。`lyrics.duration` 优先取有效播放时长，否则取文档时长，都未知时为 0。`lyrics.cueRevision` 在行数据、曲长或译文显隐改变时更新，可用于刷新自绘缓存；不随播放时钟或仅字体、配色变化而更新。`lyrics.isInterlude` 表示无人唱的长间隔，也包括长前奏的标记；仅需曲中间奏时同时判断 `lyrics.currentIndex >= 0`。整句只有一个时间 span 时不伪造逐词边界，逐字动效仍可自行插值。`lyricLine` 节点显示相对当前行第 `index` 行的文字，`mode` 为 `translation` 或 `romanization` 时显示译文或罗马音；写上 `highlightColor` 后，已唱部分自左向右染色，按逐词时间推进，适合单行显示；`highlightStyle` 为 `word` 时改为逐词由 `color` 过渡到 `highlightColor`，换行也准确。
 
-`background.amllMesh` 沿用原组件名，实际由 `MelismaBackground` 渲染。`lyrics.native` 的统一混合请使用 `mixBlendMode`。MelismaKit 1.1.0 不能分别渲染不同的 `inactiveBlendMode`、`currentBlendMode`、`highlightBlendMode`，也不能只隐藏活动主行（`coverBlurHideActiveMainLine`）。这些旧键仍可读取，但不能依赖其实现分层效果；需要独立合成时使用自绘层。
+`background.amllMesh` 沿用原组件名，实际由 `MelismaBackground` 渲染。`lyrics.native` 的统一混合请使用 `mixBlendMode`：`normal`、`multiply`、`screen`、`overlay`、`darken`、`lighten`、`color-dodge`、`color-burn`、`soft-light`、`hard-light`、`difference`、`exclusion`、`hue`、`saturation`、`color`、`luminosity`、`plus-lighter`、`plus-darker`、`destination-out`，也可写对应的 camelCase 名称。混合模式直接作用于歌词渲染表面。MelismaKit 1.1.0 不能分别渲染不同的 `inactiveBlendMode`、`currentBlendMode`、`highlightBlendMode`，也不能只隐藏活动主行（`coverBlurHideActiveMainLine`）。这些旧键仍可读取，但不能依赖其实现分层效果；需要独立合成时使用自绘层。
 
 ## 数据与表达式
 
@@ -290,7 +290,7 @@ manifest 顶层的 `let` 为反复出现的表达式命名，例如 `"let": {"he
 
 `scene.events` 让场景在宿主事件发生时执行操作，写法与 `on` 相同：`trackChange`、`artworkChange`、`motionArtworkReady`、`playbackStart`、`playbackPause`、`seek`、`volumeChange`、`orderChange`、`lyricsChange`、`lyricLineChange`、`interludeStart`、`interludeEnd`、`themeChange`、`viewportChange`、`visibilityChange`、`fullscreenHostChange`、`lyricsVisibilityChange` 与 `audioAvailabilityChange`。场景不可见时只响应 `visibilityChange`。
 
-`transition` 让节点随 `visible` 淡入淡出，可用 `+` 叠加 `scale`、`blur`、`fromTop`、`fromBottom`、`fromLeading`、`fromTrailing`，例如 `"transition": "fade+fromBottom"`；写成记录时可加 token、duration、bounce、distance、scale 与 blur。`glyphs` 用于文字：进入时每个字各自从模糊中显现，先后错落，`stagger` 为 0 到 1，越大越分散；离开时按其余写法整体退场，例如 `"glyphs+blur"` 让旧行整体模糊淡出。带 transition 的节点隐藏后仍保留，不接收点击；减弱动态效果时只保留淡入淡出。
+`transition` 让节点随 `visible` 淡入淡出，可用 `+` 叠加 `scale`、`blur`、`fromTop`、`fromBottom`、`fromLeading`、`fromTrailing`，例如 `"transition": "fade+fromBottom"`；写成记录时可加 token、duration、bounce、distance、scale 与 blur；`delay` 与 `exitDelay` 分别延迟出现与退场（秒，默认 0）。`glyphs` 用于文字：进入时每个字各自从模糊中显现，先后错落，`stagger` 为 0 到 1，越大越分散；离开时按其余写法整体退场，例如 `"glyphs+blur"` 让旧行整体模糊淡出。带 transition 的节点隐藏后仍保留，不接收点击；减弱动态效果时只保留淡入淡出。
 
 `key` 的值变化时，旧内容按 `transition` 离开、新内容进入，未写 transition 时淡入淡出；离开的一份朝反方向移动。把歌词行写成 `"key": "=lyrics.currentIndex"`，换行时上一行就会被新行推走。离开的一份默认只用一半时长，可在 transition 中以 `leaveDuration` 指定。
 

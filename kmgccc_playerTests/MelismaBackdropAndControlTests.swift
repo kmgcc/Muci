@@ -119,7 +119,14 @@ final class MelismaBackdropAndControlTests: XCTestCase {
         XCTAssertEqual(config.style.tintColor, ControlColor(Color.white))
         XCTAssertEqual(config.style.disabledColor, ControlColor(Color.gray))
         XCTAssertEqual(config.style.blendMode, .plusLighter)
+        XCTAssertFalse(config.style.showsPressHighlight)
         XCTAssertEqual(config.motion, .standard)
+
+        let highlighted = AnimatedMediaControlButton.configuration(
+            metrics: .compact, color: .white, disabledColor: .gray,
+            blendMode: .normal, showsPressHighlight: true
+        )
+        XCTAssertTrue(highlighted.style.showsPressHighlight)
 
         let fullMetrics = ControlMetrics.regular.scaled(by: 2)
         XCTAssertEqual(fullMetrics.hitSize, 72)
