@@ -6,7 +6,7 @@ struct PlaybackTransportControls: View {
     let isPlaying: Bool
     let isEnabled: Bool
     let hasTrack: Bool
-    let metrics: AnimatedMediaControlMetrics
+    let metrics: ControlMetrics
     let color: Color
     let disabledColor: Color
     var blendMode: BlendMode = .normal

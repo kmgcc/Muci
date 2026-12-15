@@ -2,8 +2,8 @@
 //  AnimatedMediaControlButtons.swift
 //  myPlayer2
 //
-//  Muci owns skin geometry, colors and motion policy. MelismaControls owns
-//  interaction, the play/pause handoff and the three-arrow skip relay.
+//  Muci owns skin geometry and colors. MelismaControls owns interaction,
+//  the default springs, the play/pause handoff and the three-arrow skip relay.
 //
 
 import Foundation
@@ -11,101 +11,18 @@ import MelismaControls
 import MotionKit
 import SwiftUI
 
-struct AnimatedMediaControlMetrics: Equatable, Sendable {
-    var hitSize: CGFloat
-    var playSymbolSize: CGFloat
-    var navSymbolSize: CGFloat
-
-    static let windowMiniPlayer = AnimatedMediaControlMetrics(
-        hitSize: 26, playSymbolSize: 18, navSymbolSize: 28
-    )
-
-    static func fullscreenMiniPlayer(scale: CGFloat) -> AnimatedMediaControlMetrics {
-        AnimatedMediaControlMetrics(
-            hitSize: 36 * scale,
-            playSymbolSize: 20 * scale,
-            navSymbolSize: 35 * scale
-        )
-    }
-
-    private static let labels = ControlAccessibilityLabels(
-        play: NSLocalizedString("menu.play", value: "Play", comment: "Play"),
-        pause: NSLocalizedString("menu.pause", value: "Pause", comment: "Pause"),
-        previous: NSLocalizedString("menu.previous_track", value: "Previous Track", comment: "Previous track"),
-        next: NSLocalizedString("menu.next_track", value: "Next Track", comment: "Next track")
-    )
-
-    func configuration(
-        color: Color,
-        disabledColor: Color,
-        blendMode: ControlBlendMode,
-        tokens: MotionTokens,
-        policy: MotionPolicy
-    ) -> ControlConfiguration {
-        // SkinMotion already scales the base token. Only scale the fixed relay
-        // phase through phaseSpec; re-scaling a token's duration squares speed.
-        let press = spring(tokens[.microInteraction])
-        let cancel = spring(tokens[.gestureSettle], bounce: 0.16)
-        let enter = spring(tokens[.emphasis], bounce: 0.40)
-        let relay = spring(tokens.phaseSpec(for: .emphasis, duration: 0.58, bounce: 0.40))
-        return ControlConfiguration(
-            metrics: ControlMetrics(
-                hitSize: hitSize,
-                playSymbolSize: playSymbolSize,
-                skipSymbolSize: navSymbolSize,
-                hitSlop: 8
-            ),
-            style: ControlStyle(
-                tintColor: ControlColor(color),
-                disabledColor: ControlColor(disabledColor),
-                colorTransitionDuration: policy == .disabled ? 0 : 0.35,
-                blendMode: blendMode
-            ),
-            motion: ControlMotionConfiguration(
-                press: press, cancel: cancel,
-                symbolExit: press, symbolEnter: enter,
-                skipRelease: enter, skipRelay: relay,
-                playPausePressScale: 0.48,
-                skipPressScale: 0.62,
-                pressOpacity: 0.88,
-                symbolHandoffDelay: 0.04,
-                actionCommitDelay: 0.016,
-                // .system observes both SwiftUI and NSWorkspace, including
-                // changes while the control is already on screen.
-                reduceMotionBehavior: policy == .full ? .system : .forceReduced
-            ),
-            accessibilityLabels: Self.labels
-        )
-    }
-
-    private func spring(_ spec: MotionSpec, bounce: Double? = nil) -> ControlSpringParameters {
-        switch spec.representation {
-        case .perceptual:
-            return ControlSpringParameters(duration: spec.duration, bounce: bounce ?? spec.bounce)
-        case let .physical(p):
-            // Physical MotionKit tokens store duration = 0. Invert the Kit's
-            // unit-mass spring mapping rather than collapsing to a 50 ms tap.
-            let omega = sqrt(p.stiffness / p.mass)
-            guard omega.isFinite, omega > 0 else { return ControlSpringParameters(duration: 2) }
-            let ratio = p.damping / (2 * p.mass * omega)
-            let bounce = ratio <= 1 ? 1 - ratio : 1 / ratio - 1
-            return ControlSpringParameters(duration: 2 * .pi / omega, bounce: bounce)
-        }
-    }
-}
-
-extension AnimatedMediaControlMetrics {
+extension ControlMetrics {
     /// Geometry for the author-configurable symbol buttons whose single
     /// `fontSize` used to drive an SF Symbol (or a glass circle's icon). The
-    /// hit target keeps their 32 pt minimum; the skip stage follows the shared
-    /// 20:35 play-to-skip ratio because one relay arrow fills about a third
+    /// hit target keeps their 32 pt minimum; the skip stage follows the Kit's
+    /// default play-to-skip ratio because one relay arrow fills about a third
     /// of its stage.
-    static func symbolButton(fontSize: CGFloat, hitSize: CGFloat? = nil) -> AnimatedMediaControlMetrics {
+    static func symbolButton(fontSize: CGFloat, hitSize: CGFloat? = nil) -> ControlMetrics {
         let symbol = max(1, fontSize)
-        return AnimatedMediaControlMetrics(
+        return ControlMetrics(
             hitSize: max(1, hitSize ?? max(32, symbol)),
             playSymbolSize: symbol,
-            navSymbolSize: symbol * 1.75
+            skipSymbolSize: symbol * 1.75
         )
     }
 }
@@ -118,21 +35,46 @@ struct AnimatedMediaControlButton: View {
 
     let kind: Kind
     let enabled: Bool
-    let metrics: AnimatedMediaControlMetrics
+    let metrics: ControlMetrics
     let color: Color
     let disabledColor: Color
     var blendMode: BlendMode = .normal
     let action: () -> Void
 
-    @Environment(\.motionTokens) private var tokens
     @Environment(\.motionPolicy) private var policy
     @Environment(\.isEnabled) private var environmentEnabled
 
+    private static let labels = ControlAccessibilityLabels(
+        play: NSLocalizedString("menu.play", value: "Play", comment: "Play"),
+        pause: NSLocalizedString("menu.pause", value: "Pause", comment: "Pause"),
+        previous: NSLocalizedString("menu.previous_track", value: "Previous Track", comment: "Previous track"),
+        next: NSLocalizedString("menu.next_track", value: "Next Track", comment: "Next track")
+    )
+
+    static func configuration(
+        metrics: ControlMetrics,
+        color: Color,
+        disabledColor: Color,
+        blendMode: ControlBlendMode
+    ) -> ControlConfiguration {
+        ControlConfiguration(
+            metrics: metrics,
+            style: ControlStyle(
+                tintColor: ControlColor(color),
+                disabledColor: ControlColor(disabledColor),
+                blendMode: blendMode
+            ),
+            accessibilityLabels: labels
+        )
+    }
+
     var body: some View {
         let blend = mapControlBlendMode(blendMode)
-        let configuration = metrics.configuration(
-            color: color, disabledColor: disabledColor, blendMode: blend ?? .normal,
-            tokens: tokens, policy: policy
+        let configuration = Self.configuration(
+            metrics: metrics,
+            color: color,
+            disabledColor: disabledColor,
+            blendMode: blend ?? .normal
         )
         if blend == nil {
             // SwiftUI-only blend modes are a skin contract too.

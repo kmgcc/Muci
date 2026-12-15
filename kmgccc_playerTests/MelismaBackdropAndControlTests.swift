@@ -106,54 +106,48 @@ final class MelismaBackdropAndControlTests: XCTestCase {
         XCTAssertNil(rejected)
     }
 
-    func testControlGeometrySkinSpeedAndAccessibilityPolicy() {
-        let metrics = AnimatedMediaControlMetrics.windowMiniPlayer
-        var tokens = MotionTokens.standard
-        tokens.emphasis = MotionSpec(duration: 0.2, bounce: 0.18)
-        let config = metrics.configuration(
-            color: .white, disabledColor: .gray, blendMode: .plusLighter, tokens: tokens, policy: .full
+    func testControlConfigurationUsesMelismaControlsDefaults() {
+        let config = AnimatedMediaControlButton.configuration(
+            metrics: .compact,
+            color: .white,
+            disabledColor: .gray,
+            blendMode: .plusLighter
         )
         XCTAssertEqual(config.metrics, .compact)
         XCTAssertEqual(config.accessibilityLabels.play, NSLocalizedString("menu.play", value: "Play", comment: "Play"))
         XCTAssertEqual(config.accessibilityLabels.next, NSLocalizedString("menu.next_track", value: "Next Track", comment: "Next track"))
-        XCTAssertEqual(config.style.blendMode, .plusLighter)
+        XCTAssertEqual(config.style.tintColor, ControlColor(Color.white))
         XCTAssertEqual(config.style.disabledColor, ControlColor(Color.gray))
-        XCTAssertEqual(config.motion.playPausePressScale, 0.48)
-        XCTAssertEqual(config.motion.skipPressScale, 0.62)
-        XCTAssertEqual(config.motion.symbolEnter.duration, 0.20, accuracy: 0.0001)
-        XCTAssertEqual(config.motion.skipRelease.duration, 0.20, accuracy: 0.0001)
-        XCTAssertEqual(config.motion.skipRelay.duration, 0.29, accuracy: 0.0001)
-        XCTAssertEqual(config.motion.reduceMotionBehavior, .system)
+        XCTAssertEqual(config.style.blendMode, .plusLighter)
+        XCTAssertEqual(config.motion, .standard)
 
-        tokens.microInteraction = MotionSpec(physical: .init(mass: 1, stiffness: 400, damping: 32))
-        let full = AnimatedMediaControlMetrics.fullscreenMiniPlayer(scale: 2).configuration(
-            color: .white, disabledColor: .gray, blendMode: .normal, tokens: tokens, policy: .reduced
+        let fullMetrics = ControlMetrics.regular.scaled(by: 2)
+        XCTAssertEqual(fullMetrics.hitSize, 72)
+        XCTAssertEqual(fullMetrics.playSymbolSize, 40)
+        XCTAssertEqual(fullMetrics.skipSymbolSize, 70)
+        let full = AnimatedMediaControlButton.configuration(
+            metrics: fullMetrics, color: .white, disabledColor: .gray, blendMode: .normal
         )
-        XCTAssertEqual(full.metrics.hitSize, 72)
-        XCTAssertEqual(full.metrics.playSymbolSize, 40)
-        XCTAssertEqual(full.metrics.skipSymbolSize, 70)
-        XCTAssertEqual(full.motion.press.duration, .pi / 10, accuracy: 0.0001)
-        XCTAssertEqual(full.motion.press.bounce, 0.2, accuracy: 0.0001)
-        XCTAssertEqual(full.motion.reduceMotionBehavior, .forceReduced)
+        XCTAssertEqual(full.motion, .standard)
     }
 
     func testSymbolButtonMetricsKeepTheLegacyFontSizeAndSkipRatio() {
-        let actionButton = AnimatedMediaControlMetrics.symbolButton(fontSize: 20)
+        let actionButton = ControlMetrics.symbolButton(fontSize: 20)
         XCTAssertEqual(actionButton.hitSize, 32)
         XCTAssertEqual(actionButton.playSymbolSize, 20)
-        XCTAssertEqual(actionButton.navSymbolSize, 35)
+        XCTAssertEqual(actionButton.skipSymbolSize, 35)
 
-        let glassButton = AnimatedMediaControlMetrics.symbolButton(fontSize: 16, hitSize: 36)
+        let glassButton = ControlMetrics.symbolButton(fontSize: 16, hitSize: 36)
         XCTAssertEqual(glassButton.hitSize, 36)
         XCTAssertEqual(glassButton.playSymbolSize, 16)
-        XCTAssertEqual(glassButton.navSymbolSize, 28)
+        XCTAssertEqual(glassButton.skipSymbolSize, 28)
 
-        XCTAssertEqual(AnimatedMediaControlMetrics.symbolButton(fontSize: 40).hitSize, 40)
+        XCTAssertEqual(ControlMetrics.symbolButton(fontSize: 40).hitSize, 40)
     }
 
     func testTransportHostRetainsSkinSpacingAndHitTargets() {
         let view = PlaybackTransportControls(
-            isPlaying: true, isEnabled: true, hasTrack: true, metrics: .windowMiniPlayer,
+            isPlaying: true, isEnabled: true, hasTrack: true, metrics: .compact,
             color: .white, disabledColor: .gray, spacing: 9, previous: {}, playPause: {}, next: {}
         )
         let host = NSHostingView(rootView: view)

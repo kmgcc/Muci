@@ -4,7 +4,7 @@ import MotionKit
 import SwiftUI
 
 /// The App's animated play/pause and skip buttons. `size`, `symbolSize`, `color`, `disabledColor`
-/// and `blendMode` shape them; the node's `motion` retunes their MotionKit springs.
+/// and `blendMode` shape them; motion uses the MelismaControls defaults.
 struct SkinAnimatedButtonPart: View {
     let configuration: SkinComponentConfiguration
     let skip: Bool

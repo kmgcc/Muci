@@ -50,7 +50,7 @@ struct SkinActionButton: View {
     @ViewBuilder
     private var transportButton: some View {
         let p = playback.stablePresentation
-        let metrics = AnimatedMediaControlMetrics.symbolButton(
+        let metrics = ControlMetrics.symbolButton(
             fontSize: configuration.number("fontSize", fallback: 20)
         )
         let color = configuration.color(fallback: .primary)
