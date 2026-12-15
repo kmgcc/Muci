@@ -382,6 +382,46 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
     }
 
     @MainActor
+    func testSceneOwnerCannotDeactivateFullscreenRoleAfterSuccessorClaim() {
+        let manager = NativeLyricsSurfaceManager.shared
+        manager.shutdownAll()
+        defer { manager.shutdownAll() }
+
+        manager.updatePlaybackSnapshot(
+            trackID: UUID(),
+            lyricsTTML: mainTTML,
+            currentTime: 1,
+            isPlaying: false
+        )
+        let outgoingScene = UUID()
+        let incomingScene = UUID()
+
+        manager.activate(role: .fullscreen, sceneOwner: outgoingScene)
+        XCTAssertTrue(manager.isActive(.fullscreen))
+        XCTAssertEqual(manager.existingSurface(for: .fullscreen)?.isRenderingActive, true)
+
+        // Skin switch: the fullscreen host reasserts the role (app ownership)
+        // while the rebuilt scene's first frame still reports isVisible=false
+        // because its lyrics slot configuration has not arrived yet.
+        manager.activate(role: .fullscreen)
+        manager.deactivate(role: .fullscreen, sceneOwner: incomingScene)
+        XCTAssertTrue(manager.isActive(.fullscreen), "Incoming scene's initial false must not release the role")
+        XCTAssertEqual(manager.existingSurface(for: .fullscreen)?.isRenderingActive, true)
+
+        // The incoming scene claims the role; the outgoing scene's late
+        // teardown can no longer release it.
+        manager.activate(role: .fullscreen, sceneOwner: incomingScene)
+        manager.deactivate(role: .fullscreen, sceneOwner: outgoingScene)
+        XCTAssertTrue(manager.isActive(.fullscreen), "Outgoing scene's teardown must not release its successor")
+        XCTAssertEqual(manager.existingSurface(for: .fullscreen)?.isRenderingActive, true)
+
+        // The current owner's own visibility change still releases the role.
+        manager.deactivate(role: .fullscreen, sceneOwner: incomingScene)
+        XCTAssertFalse(manager.isActive(.fullscreen))
+        XCTAssertEqual(manager.existingSurface(for: .fullscreen)?.isRenderingActive, false)
+    }
+
+    @MainActor
     func testActivationRestoresPausedSeekAfterDeferredResourceReleaseForPlaybackSurfaces() async throws {
         let manager = NativeLyricsSurfaceManager.shared
         defer { manager.shutdownAll() }

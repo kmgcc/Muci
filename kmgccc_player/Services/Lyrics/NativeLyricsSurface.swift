@@ -439,6 +439,12 @@ final class NativeLyricsSurfaceManager {
     private var sceneConfigurationOwners: [LyricsSurfaceRole: UUID] = [:]
     private var seekHandlers: [LyricsSurfaceRole: (Double) -> Void] = [:]
     private var activeRoles: Set<LyricsSurfaceRole> = []
+    // Scene hosts own a role only while their lyrics slot is visible. The
+    // fullscreen host itself (appearance / skin-change reassert) takes
+    // ownership without a scene token, so a teardown or initial visibility
+    // callback from a replaced scene host cannot switch the shared surface
+    // off after its successor has mounted.
+    private var sceneRoleOwners: [LyricsSurfaceRole: UUID] = [:]
     private var renderingResourceReleaseTasks: [LyricsSurfaceRole: Task<Void, Never>] = [:]
     private var snapshot = PlaybackSnapshot()
     let documentPublication = NativeLyricsDocumentPublication()
@@ -528,7 +534,11 @@ final class NativeLyricsSurfaceManager {
         return resolved
     }
 
-    func activate(role: LyricsSurfaceRole) {
+    /// `sceneOwner` is the scene host's identity token when a scene lyrics
+    /// slot activates its role. `nil` is the app host's own activation
+    /// (fullscreen appear/reassert, window panel); it takes ownership back.
+    func activate(role: LyricsSurfaceRole, sceneOwner: UUID? = nil) {
+        sceneRoleOwners[role] = sceneOwner
         renderingResourceReleaseTasks.removeValue(forKey: role)?.cancel()
         if let surface = surfaces[role] {
             if let configuration = configurations[role] {
@@ -564,6 +574,23 @@ final class NativeLyricsSurfaceManager {
     }
 
     func deactivate(role: LyricsSurfaceRole) {
+        sceneRoleOwners[role] = nil
+        deactivateRole(role)
+    }
+
+    /// A scene host may release the role only while it is still the active
+    /// owner. An outgoing host's teardown, or a freshly rebuilt scene whose
+    /// lyrics configuration is still unknown on its first frame, must not
+    /// switch off a surface that its successor or the fullscreen host already
+    /// claimed (that stale deactivate left fullscreen without lyrics until the
+    /// next fullscreen entry).
+    func deactivate(role: LyricsSurfaceRole, sceneOwner: UUID) {
+        guard sceneRoleOwners[role] == sceneOwner else { return }
+        sceneRoleOwners[role] = nil
+        deactivateRole(role)
+    }
+
+    private func deactivateRole(_ role: LyricsSurfaceRole) {
         activeRoles.remove(role)
         renderingResourceReleaseTasks.removeValue(forKey: role)?.cancel()
         guard let surface = surfaces[role] else { return }
@@ -869,6 +896,7 @@ final class NativeLyricsSurfaceManager {
         documentPublication.changed()
         seekHandlers.removeAll()
         activeRoles.removeAll()
+        sceneRoleOwners.removeAll()
         snapshot = PlaybackSnapshot()
     }
 }
