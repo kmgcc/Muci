@@ -314,12 +314,23 @@ final class LyricsViewModel {
     ) {
         pendingTrackContentTask?.cancel()
         pendingTrackContentID = track.id
+        // A same-track content reload is not a seek. While paused, scheduling
+        // it must keep the frozen clock instead of forcing in a transport
+        // sample that can trail a pause fade. Track switches still take the
+        // new track's presentation time.
+        let keepsPausedTime = !isPlaying && currentTrack?.id == track.id
         currentTrack = track
         let trackID = track.id
         let contentRevision = lyricsContentRevision
 
         LyricsSurfaceManager.shared.updatePlayingState(isPlaying)
-        LyricsSurfaceManager.shared.updatePlaybackTime(currentTime, force: true)
+        if keepsPausedTime {
+            LyricsSurfaceManager.shared.updatePlaybackTime(
+                LyricsSurfaceManager.shared.currentPlaybackTime
+            )
+        } else {
+            LyricsSurfaceManager.shared.updatePlaybackTime(currentTime, force: true)
+        }
 
         pendingTrackContentTask = Task { @MainActor [weak self, weak track] in
             guard !Task.isCancelled, let track else { return }
