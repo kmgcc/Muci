@@ -214,8 +214,11 @@ final class NativeLyricsSurface: NSObject {
 
         if rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             entryDiagnostics = nil
+            // `clear` queues an empty frame and already drops the glyph cache,
+            // layout and groups. Releasing the renderer here immediately pauses
+            // the queue and discards that pending frame, leaving the previous
+            // track's last drawable on screen until something else renders.
             view.clear(time: self.currentTime, playing: isPlaying)
-            view.releaseRenderingResources()
             lastError = nil
             lastTTML = ""
             lastTrackID = trackID
