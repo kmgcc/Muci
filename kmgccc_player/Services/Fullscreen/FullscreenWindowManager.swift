@@ -33,7 +33,7 @@ final class FullscreenWindowManager: NSObject, NSWindowDelegate, ObservableObjec
 
     @Published private(set) var presentationMode: PresentationMode = .none
 
-    private var fullscreenWindow: NSWindow?
+    private(set) var fullscreenWindow: NSWindow?
     private(set) var isTransitioning = false
     @Published private(set) var isPreparingEmbeddedFullscreen = false
     @Published private(set) var isExitingEmbeddedFullscreen = false
@@ -799,14 +799,22 @@ enum FullscreenBlendDiagnostics {
             emit("blend-diag [\(reason)] no fullscreen window")
             return
         }
-        emit("blend-diag [\(reason)] window isOpaque=\(window.isOpaque) "
-            + "level=\(window.level.rawValue) styleMask=\(window.styleMask.rawValue) "
-            + "key=\(window.isKeyWindow) main=\(window.isMainWindow) active=\(NSApp.isActive) "
-            + "visible=\(window.occlusionState.contains(.visible)) "
-            + "scale=\(String(format: "%.1f", window.screen?.backingScaleFactor ?? 0)) "
-            + "frame=\(Int(window.frame.width))x\(Int(window.frame.height)) "
-            + "bg=\(describe(window.backgroundColor)) "
-            + "colorSpace=\(window.colorSpace?.localizedName ?? "nil")")
+        let scaleText = String(format: "%.1f", window.screen?.backingScaleFactor ?? 0)
+        let frameText = "\(Int(window.frame.width))x\(Int(window.frame.height))"
+        let windowFields: [String] = [
+            "blend-diag [\(reason)] window isOpaque=\(window.isOpaque)",
+            "level=\(window.level.rawValue)",
+            "styleMask=\(window.styleMask.rawValue)",
+            "key=\(window.isKeyWindow)",
+            "main=\(window.isMainWindow)",
+            "active=\(NSApp.isActive)",
+            "visible=\(window.occlusionState.contains(.visible))",
+            "scale=\(scaleText)",
+            "frame=\(frameText)",
+            "bg=\(describe(window.backgroundColor))",
+            "colorSpace=\(window.colorSpace?.localizedName ?? "nil")",
+        ]
+        emit(windowFields.joined(separator: " "))
         for line in describeViews(window.contentView) {
             emit("blend-diag [\(reason)] view \(line)")
         }
@@ -815,14 +823,17 @@ enum FullscreenBlendDiagnostics {
         }
         let config = NativeLyricsSurfaceManager.shared.configurationForConsumers(role: .fullscreen)
         let surface = NativeLyricsSurfaceManager.shared.existingSurface(for: .fullscreen)
-        emit("blend-diag [\(reason)] lyrics "
-            + "surfaceBlendMode=\(String(describing: config.appearance.compositing.surfaceBlendMode)) "
-            + "isOpaqueSurface=\(config.appearance.compositing.isOpaqueSurface) "
-            + "renderPass=\(String(describing: config.appearance.compositing.renderPass)) "
-            + "defersSurfaceBlendToHost=\(surface?.view.defersSurfaceBlendToHost ?? false) "
-            + "renderingActive=\(surface?.isRenderingActive ?? false) "
-            + "inWindow=\(surface?.view.window != nil) "
-            + "hidden=\(surface?.view.isHiddenOrHasHiddenAncestor ?? true)")
+        let lyricsFields: [String] = [
+            "blend-diag [\(reason)] lyrics",
+            "surfaceBlendMode=\(String(describing: config.appearance.compositing.surfaceBlendMode))",
+            "isOpaqueSurface=\(config.appearance.compositing.isOpaqueSurface)",
+            "renderPass=\(String(describing: config.appearance.compositing.renderPass))",
+            "defersSurfaceBlendToHost=\(surface?.view.defersSurfaceBlendToHost ?? false)",
+            "renderingActive=\(surface?.isRenderingActive ?? false)",
+            "inWindow=\(surface?.view.window != nil)",
+            "hidden=\(((surface?.view as NSView?)?.isHiddenOrHasHiddenAncestor) ?? true)",
+        ]
+        emit(lyricsFields.joined(separator: " "))
         #endif
     }
 
