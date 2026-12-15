@@ -33,7 +33,7 @@ struct ExternalPlaybackEffectiveMetadata: Codable, Equatable, Sendable {
     var usesOverride: Bool
 }
 
-struct ExternalPlaybackMatchOverride: Codable, Equatable, Sendable {
+nonisolated struct ExternalPlaybackMatchOverride: Codable, Equatable, Sendable {
     var title: String?
     var artist: String?
     var album: String?

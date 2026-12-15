@@ -223,6 +223,9 @@ muci-automation library rename <library-id> "新名称" --json
 muci-automation library relocate <library-id> /Volumes/SSD/Music/archive \
   --dry-run --json
 muci-automation library remove <library-id> --dry-run --json
+muci-automation library migration status --json
+muci-automation library migration start <legacy-library-id> --dry-run --json
+muci-automation library migration report --json
 ```
 
 `library.create` 会创建并激活新资料库；`library.open` 会注册并激活已有资料库；
@@ -231,6 +234,11 @@ muci-automation library remove <library-id> --dry-run --json
 移动完整资料库；`library.remove` 只在单独的 `library.delete` scope 与前台确认通过后
 移入 macOS 废纸篓。所有会改变 active Library 或磁盘位置的操作都应先 preview，再用
 `--yes`/`confirm=true` 请求 App 前台确认。
+
+`library migration` 处理 2.5 之前的资料库：`status` 列出旧库（`required`、`unfinished`、
+`finished`）与正在进行或最近一次升级的阶段和进度；`start --dry-run` 只检查兼容性和空间；
+`start --yes` 经前台确认后在 App 窗口中开始升级并立即返回，旧库保持原样，完成后打开新库；
+`report` 返回保存在新资料库中的升级报告。
 
 `source exclude/include <source-id> <relative-path>` 修改 Source 的目录排除规则，只影响
 未来扫描，不删除已经存在的 Track。`settings patch` 支持 `referencedTrackDeletePolicy`、

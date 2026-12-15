@@ -1,15 +1,20 @@
 import CryptoKit
 import Foundation
+import MuciLibraryStore
 
-/// Catalog records and motion artwork as files.
+/// Catalog records and motion artwork of other apps' songs, as files that
+/// can be fetched again. Motion artwork the user chose is in `choices`,
+/// which is the truth about it (design §2.3).
 actor MusicEnrichmentStore: MusicEnrichmentStoring {
     nonisolated let rootURL: URL
+    private let choices: GlobalStore?
     private var isClosed = false
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
 
-    init(rootURL: URL) {
+    init(rootURL: URL, choices: GlobalStore? = nil) {
         self.rootURL = rootURL
+        self.choices = choices
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
         encoder.dateEncodingStrategy = .iso8601
@@ -23,7 +28,12 @@ actor MusicEnrichmentStore: MusicEnrichmentStoring {
         guard !isClosed else { return nil }
         let url = recordURL(key: key)
         guard FileManager.default.fileExists(atPath: url.path) else { return nil }
-        let record = try decoder.decode(MusicEnrichmentRecord.self, from: Data(contentsOf: url))
+        var record = try decoder.decode(MusicEnrichmentRecord.self, from: Data(contentsOf: url))
+        // Taken back while another library was open.
+        if let choices, record.manualMotionSelection != nil, try choices.motionChoice(owner: key) == nil {
+            record.manualMotionSelection = nil
+            record.assets = []
+        }
         return record.version >= 2 ? try resolveMotion(in: record) : record
     }
 
@@ -77,8 +87,12 @@ actor MusicEnrichmentStore: MusicEnrichmentStoring {
                 }
             }
         }
+        let before = (selection: record.manualMotionSelection, assets: record.assets)
         try mutation(&record)
         record.updatedAt = Date()
+        if record.manualMotionSelection != before.selection || (record.manualMotionSelection != nil && record.assets != before.assets) {
+            record = try choose(record)
+        }
         try save(record)
         return record
     }
@@ -176,6 +190,9 @@ actor MusicEnrichmentStore: MusicEnrichmentStoring {
     }
 
     private func assetURL(_ asset: StoredMotionArtwork) -> URL? {
+        if asset.relativePath.hasPrefix(Self.chosenPrefix), let choices {
+            return choices.motionFileURL(relativePath: String(asset.relativePath.dropFirst(Self.chosenPrefix.count)))
+        }
         guard !asset.relativePath.hasPrefix("/"), !asset.relativePath.split(separator: "/").contains("..") else { return nil }
         let libraryRelative = asset.relativePath.hasPrefix("Tracks/") || asset.relativePath.hasPrefix("Enrichment/")
         return (libraryRelative ? rootURL.deletingLastPathComponent() : rootURL).appendingPathComponent(asset.relativePath)
@@ -188,6 +205,14 @@ actor MusicEnrichmentStore: MusicEnrichmentStoring {
     /// The album record a song resolves to: its catalog album, or the named
     /// album when the catalog is unknown or the named record has no other catalog.
     private func resolvedAlbum(_ identity: MusicAlbumMotionIdentity) throws -> (key: String, catalogID: String?, shared: AlbumMotionRecord?) {
+        if let choices {
+            for key in [identity.key, identity.fallbackKey].compactMap({ $0 }) {
+                guard let chosen = try choices.motionChoice(owner: key) else { continue }
+                let at = chosen.compactMap(\.provenance.recordedAt).max().map { Date(timeIntervalSince1970: Double($0) / 1000) }
+                return (key, identity.catalogAlbumID, AlbumMotionRecord(
+                    identity: key, catalogAlbumID: identity.catalogAlbumID, assets: chosen.map(Self.asset), updatedAt: at, isUserSelected: true))
+            }
+        }
         var shared = try albumRecord(identity.key)
         if shared == nil, let fallback = identity.fallbackKey, fallback != identity.key,
            let named = try albumRecord(fallback), named.catalogAlbumID == nil || named.catalogAlbumID == identity.catalogAlbumID {
@@ -217,6 +242,12 @@ actor MusicEnrichmentStore: MusicEnrichmentStoring {
     func resolveMotion(in input: MusicEnrichmentRecord) throws -> MusicEnrichmentRecord {
         guard !isClosed else { return input }
         var record = input
+        if let choices, let chosen = try choices.motionChoice(owner: record.query.key) {
+            record.assets = chosen.map(Self.asset)
+            record.manualMotionSelection = Self.selection(chosen, keeping: input.manualMotionSelection)
+            record.albumMotionIdentity = nil
+            return record
+        }
         guard record.manualMotionSelection == nil else { record.albumMotionIdentity = nil; return record }
         guard record.version >= 2 else { return record }
         guard let identity = record.motionAlbumIdentity else { return record }
@@ -244,6 +275,10 @@ actor MusicEnrichmentStore: MusicEnrichmentStoring {
         }
         if !hasTrackMV {
             record.assets = assets
+        }
+        if userSelected, choices != nil {
+            record.albumMotionIdentity = hasTrackMV ? nil : resolvedKey
+            return record
         }
         guard !assets.isEmpty || userSelected else {
             record.albumMotionIdentity = nil
@@ -282,6 +317,13 @@ actor MusicEnrichmentStore: MusicEnrichmentStoring {
     func setAlbumMotion(_ assets: [StoredMotionArtwork], userSelected: Bool, for record: MusicEnrichmentRecord) throws -> String? {
         guard !isClosed, let identity = record.motionAlbumIdentity else { return nil }
         let (key, catalogID, _) = try resolvedAlbum(identity)
+        if let choices {
+            if userSelected {
+                try choices.chooseMotion(owner: key, assets.compactMap { try link($0, in: choices) }, source: Self.source(of: nil, assets))
+                return key
+            }
+            try choices.resetMotion(owner: key)
+        }
         try writeAlbum(AlbumMotionRecord(identity: key, catalogAlbumID: catalogID, assets: assets,
             updatedAt: Date(), isUserSelected: userSelected ? true : nil), fallback: identity.fallbackKey)
         return key
@@ -297,6 +339,63 @@ actor MusicEnrichmentStore: MusicEnrichmentStoring {
         assets.append(asset)
         try writeAlbum(AlbumMotionRecord(identity: key, catalogAlbumID: catalogID, assets: assets, updatedAt: Date()),
             fallback: identity.fallbackKey)
+    }
+
+    // MARK: The user's choices
+
+    /// `Global/Motion/<hash prefix>/<hash>.<ext>`.
+    private static let chosenPrefix = "Global/"
+
+    /// Moves the record's own choice into `choices`, or takes it back there.
+    private func choose(_ input: MusicEnrichmentRecord) throws -> MusicEnrichmentRecord {
+        guard let choices else { return input }
+        var record = input
+        guard let selection = record.manualMotionSelection else {
+            try choices.resetMotion(owner: record.query.key)
+            return record
+        }
+        // Chosen, with no file yet: nothing to show for it.
+        guard selection.motion?.isEmpty != false || !record.assets.isEmpty else { return record }
+        try choices.chooseMotion(owner: record.query.key, record.assets.compactMap { try link($0, in: choices) },
+                                 source: Self.source(of: selection, record.assets))
+        record.assets = try choices.motionChoice(owner: record.query.key)?.map(Self.asset) ?? []
+        return record
+    }
+
+    private func link(_ asset: StoredMotionArtwork, in choices: GlobalStore) throws -> MotionLinkWrite? {
+        guard let url = assetURL(asset), FileManager.default.fileExists(atPath: url.path) else { return nil }
+        func milliseconds(_ seconds: Double) -> Int64? { seconds.isFinite ? Int64((seconds * 1000).rounded()) : nil }
+        let hash = asset.relativePath.hasPrefix(Self.chosenPrefix) ? url.deletingPathExtension().lastPathComponent
+            : try choices.storeMotionFile(at: url, width: asset.width, height: asset.height, durationMs: milliseconds(asset.startTime + asset.duration))
+        return MotionLinkWrite(variant: asset.kind == "tall" ? "tall" : "square", hash: hash, loopStartMs: milliseconds(asset.startTime),
+                               loopDurationMs: milliseconds(asset.duration), sourceURL: asset.sourceURL)
+    }
+
+    private static func asset(_ asset: EnrichmentMotion.Asset) -> StoredMotionArtwork {
+        StoredMotionArtwork(
+            kind: asset.variant, relativePath: chosenPrefix + asset.url.pathComponents.suffix(3).joined(separator: "/"),
+            sourceURL: asset.provenance.sourceURL ?? "motion:\(asset.hash)", startTime: Double(asset.loopStartMs ?? 0) / 1000,
+            duration: Double(asset.loopDurationMs ?? asset.durationMs ?? 0) / 1000, width: asset.width, height: asset.height)
+    }
+
+    /// The choice as the editors show it: the search result that was picked
+    /// while it fits, else what the links tell.
+    private static func selection(_ chosen: [EnrichmentMotion.Asset], keeping picked: MusicEnrichmentResult?) -> MusicEnrichmentResult {
+        let assets = chosen.map(asset)
+        let urls = Set(assets.map(\.sourceURL))
+        if let picked, let offered = picked.motion, offered.isEmpty == urls.isEmpty, urls.isSubset(of: Set(offered.map(\.url))) { return picked }
+        let first = chosen.first?.provenance
+        return MusicEnrichmentResult(
+            source: first?.origin == ValueSource.Origin.userFile.rawValue ? "manualImport" : "manual", albumID: first?.providerItemID,
+            motion: assets.map { MotionArtworkDescriptor(kind: $0.kind, url: $0.sourceURL, width: $0.width, height: $0.height) })
+    }
+
+    static func source(of choice: MusicEnrichmentResult?, _ assets: [StoredMotionArtwork]) -> ValueSource {
+        let now = LibraryStore.nowMs()
+        guard let first = assets.first else { return .user(at: now) }
+        if first.sourceURL.hasPrefix("importedVideo:") { return .userFile(path: first.sourceURL, at: now) }
+        return .network(provider: choice?.source ?? "appleWeb", itemID: choice?.albumID, url: first.sourceURL, confidence: choice?.confidence,
+                        matchKind: choice?.matchKind, userSelected: true, at: now)
     }
 
     func importArtwork(_ data: Data, key: String) throws {
@@ -322,9 +421,7 @@ actor MusicEnrichmentStore: MusicEnrichmentStoring {
         let record = (try? resolveMotion(in: input)) ?? input
         func resource(_ kind: String) -> MotionArtworkResource? {
             guard let asset = record.assets.first(where: { $0.kind == kind }),
-                  !asset.relativePath.hasPrefix("/"),
-                  !asset.relativePath.split(separator: "/").contains("..") else { return nil }
-            guard let url = assetURL(asset) else { return nil }
+                  let url = assetURL(asset) else { return nil }
             guard FileManager.default.fileExists(atPath: url.path) else { return nil }
             return MotionArtworkResource(url: url, startTime: asset.startTime, duration: asset.duration)
         }

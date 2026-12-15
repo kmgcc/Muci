@@ -76,6 +76,7 @@ enum AutomationToolDefaults {
             AutomationMethod.libraryCreate,
             AutomationMethod.libraryOpen,
             AutomationMethod.librarySwitch,
+            AutomationMethod.libraryMigrationStart,
             "lyrics.search",
             "lyrics.candidates",
             "artwork.search",
@@ -257,7 +258,7 @@ private struct AutomationCLI {
             params = nil
         case "library":
             guard let action = args.first else {
-                writeDiagnostic("usage error: library requires list, get, tracks, stats, report, bundle-export, selection-list, selection-create, selection-get, selection-delete, import, create, open, switch, rename, relocate or remove")
+                writeDiagnostic("usage error: library requires list, get, tracks, stats, report, bundle-export, selection-list, selection-create, selection-get, selection-delete, import, create, open, switch, rename, relocate, remove or migration")
                 return .usage
             }
             args.removeFirst()
@@ -468,6 +469,23 @@ private struct AutomationCLI {
                     "dryRun": .boolean(options.dryRun),
                     "confirm": .boolean(options.confirm)
                 ])
+            case "migration":
+                let verb = args.first ?? ""
+                args = Array(args.dropFirst())
+                guard ["status", "start", "report"].contains(verb), args.count <= (verb == "status" ? 0 : 1) else {
+                    writeDiagnostic("usage error: library migration requires status, start [library-id] or report [library-id]")
+                    return .usage
+                }
+                var values: [String: AutomationJSONValue] = args.first.map { ["libraryID": .string($0)] } ?? [:]
+                switch verb {
+                case "status": method = AutomationMethod.libraryMigrationStatus
+                case "report": method = AutomationMethod.libraryMigrationReport
+                default:
+                    method = AutomationMethod.libraryMigrationStart
+                    values["dryRun"] = .boolean(options.dryRun)
+                    values["confirm"] = .boolean(options.confirm)
+                }
+                params = verb == "status" ? nil : .object(values)
             default:
                 writeDiagnostic("usage error: unknown library action \(action)")
                 return .usage
@@ -1986,6 +2004,11 @@ private struct AutomationCLI {
           library relocate <id> [parent]
                                    Move a library to a new parent folder
           library remove <id>     Move a library to macOS Trash
+          library migration status Old libraries and the upgrade in progress
+          library migration start [id]
+                                   Upgrade a library from before 2.5
+          library migration report [id]
+                                   Report of a finished or failed upgrade
           playlist list            List playlists and revisions
           playlist get <id>        Read ordered playlist membership
           playlist export <id>     Export M3U8 text with stable Track IDs

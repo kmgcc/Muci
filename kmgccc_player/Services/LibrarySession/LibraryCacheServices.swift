@@ -36,7 +36,8 @@ final class LibraryCacheServices {
 
     /// `enrichmentStore` takes the place of plain files for a v2 library's
     /// songs; it gets the file store for everything else.
-    init(paths: LibraryPaths, enrichmentStore: (MusicEnrichmentStore) -> any MusicEnrichmentStoring = { $0 }) {
+    init(paths: LibraryPaths, choices: ExternalPlaybackChoices = ExternalPlaybackChoices(),
+         enrichmentStore: (MusicEnrichmentStore) -> any MusicEnrichmentStoring = { $0 }) {
         let storage = StorageLocations.scoped(to: paths)
         self.storageLocations = storage
         self.trackArtworkCache = TrackArtworkCache(storage: storage)
@@ -50,9 +51,9 @@ final class LibraryCacheServices {
         self.amllDBRawIndexCache = AMLLDBRawIndexCache(cacheDirectory: storage.amllDBCacheURL)
         self.amllDBService = AMLLDBService(cache: amllDBRawIndexCache)
         self.lyricsSearchCoordinator = LyricsSearchCoordinator(amlldbService: amllDBService)
-        self.externalPlaybackMetadataStore = ExternalPlaybackMetadataStore(storage: storage)
+        self.externalPlaybackMetadataStore = ExternalPlaybackMetadataStore(storage: storage, choices: choices)
         self.musicEnrichmentService = MusicEnrichmentService(
-            store: enrichmentStore(MusicEnrichmentStore(rootURL: paths.musicEnrichmentRootURL))
+            store: enrichmentStore(MusicEnrichmentStore(rootURL: paths.musicEnrichmentRootURL, choices: choices.store))
         )
         self.artworkDerivativeStore = ArtworkDerivativeCacheStore(diskRootURL: storage.playlistArtworkDerivativesURL)
         self.playlistArtworkPipeline = PlaylistArtworkPipeline(derivativeStore: artworkDerivativeStore)

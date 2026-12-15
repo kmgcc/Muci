@@ -15,48 +15,13 @@ extension LegacyMigrator {
 
     // MARK: Global store (D8)
 
-    /// Newer choice wins when several old libraries hold one for the same key.
-    private static func upsert(_ table: String, keys: [String], columns: [String]) -> String {
-        let all = keys + columns + Provenance.columns.components(separatedBy: ", ")
-        let updates = (columns + Provenance.columns.components(separatedBy: ", ")).map { "\($0) = excluded.\($0)" }.joined(separator: ", ")
-        return """
-            INSERT INTO \(table) (\(all.joined(separator: ", "))) VALUES (\(Array(repeating: "?", count: all.count).joined(separator: ", ")))
-            ON CONFLICT(\(keys.joined(separator: ", "))) DO UPDATE SET \(updates)
-            WHERE coalesce(excluded.recorded_at, 0) >= coalesce(\(table).recorded_at, 0)
-            """
-    }
-
-    private func globalItem(_ ops: inout Ops, key: String, title: String?, artist: String?, album: String?, durationMs: Int64?, seenAt: Int64?) {
-        ops.add("""
-            INSERT INTO external_item (key, title, artist, album, duration_ms, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)
-            ON CONFLICT(key) DO UPDATE SET
-              title = coalesce(excluded.title, title), artist = coalesce(excluded.artist, artist),
-              album = coalesce(excluded.album, album), duration_ms = coalesce(excluded.duration_ms, duration_ms),
-              last_seen_at = max(coalesce(excluded.last_seen_at, 0), coalesce(last_seen_at, 0))
-            """, [key, title, artist, album, durationMs, seenAt])
-    }
-
-    private func globalLyrics(_ ops: inout Ops, key: String, text: String?, _ p: Provenance) {
-        var hash: String?
-        if let text, !text.isEmpty {
-            let data = Data(text.utf8)
-            let digest = HashFileArea.sha256(data)
-            ops.add("INSERT OR IGNORE INTO resource (hash, kind, storage, ext, byte_size) VALUES (?, 'lyrics', 'inline', 'ttml', ?)", [digest, data.count])
-            ops.add("INSERT OR IGNORE INTO resource_data (hash, data) VALUES (?, ?)", [digest, data])
-            hash = digest
-        }
-        // nil hash = the user cleared the lyrics on purpose.
-        ops.add(Self.upsert("external_resource_link", keys: ["owner_key", "role"], columns: ["resource_hash", "format"]),
-                [key, "lyrics.ttml", hash, hash == nil ? nil : "ttml"] + p.values)
-    }
-
     func globalAlbumMotion(identity: String, record: LJ) throws {
         var ops = Ops()
         let at = record["updatedAt"].isoMs
         let assets = record["assets"].array
         if assets.isEmpty {
             for variant in ["square", "tall"] {
-                ops.add(Self.upsert("external_motion_link", keys: ["owner_key", "variant"], columns: ["motion_hash", "loop_start_ms", "loop_duration_ms"]),
+                ops.add(GlobalStore.upsert("external_motion_link", keys: ["owner_key", "variant"], columns: ["motion_hash", "loop_start_ms", "loop_duration_ms"]),
                         [identity, variant, nil, nil, nil] + Provenance(origin: "user", selectedBy: "user", recordedAt: at, rawSource: "albumMotion:none").values)
             }
         }
@@ -73,7 +38,7 @@ extension LegacyMigrator {
                     [stored.hash, ext, stored.byteSize, asset["width"].int, asset["height"].int, asset["duration"].double.map { Int64($0 * 1000) }])
             var provenance = motionProvenance(asset: asset, selectedBy: "user", info: nil, manualSource: nil)
             provenance.recordedAt = at
-            ops.add(Self.upsert("external_motion_link", keys: ["owner_key", "variant"], columns: ["motion_hash", "loop_start_ms", "loop_duration_ms"]),
+            ops.add(GlobalStore.upsert("external_motion_link", keys: ["owner_key", "variant"], columns: ["motion_hash", "loop_start_ms", "loop_duration_ms"]),
                     [identity, asset["kind"].string ?? "square", stored.hash, asset["startTime"].double.map { Int64($0 * 1000) },
                      asset["duration"].double.map { Int64($0 * 1000) }] + provenance.values)
         }
@@ -93,6 +58,8 @@ extension LegacyMigrator {
                 let key = record["stableKey"].string ?? mapKey
                 let at = record["updatedAt"].isoMs
                 let shown = record["effective"].exists ? record["effective"] : record["input"]
+                let item = ExternalItem(key: key, title: shown["title"].string, artist: shown["artist"].string, album: shown["album"].string,
+                                        durationMs: record["input"]["duration"].double.map { Int64($0 * 1000) }, lastSeenAt: at)
                 var userData = false
                 if record["artworkSource"].string == "manualOverride" {
                     let name = record["networkArtworkFileName"].string
@@ -103,9 +70,8 @@ extension LegacyMigrator {
                         let size = ImageProbe.size(of: file)
                         ops.add("INSERT OR IGNORE INTO resource (hash, kind, storage, ext, byte_size, original_file_name, width, height) VALUES (?, 'image', 'file', ?, ?, ?, ?, ?)",
                                 [stored.hash, ext, stored.byteSize, name, size?.0, size?.1])
-                        globalItem(&ops, key: key, title: shown["title"].string, artist: shown["artist"].string, album: shown["album"].string,
-                                   durationMs: record["input"]["duration"].double.map { Int64($0 * 1000) }, seenAt: at)
-                        ops.add(Self.upsert("external_resource_link", keys: ["owner_key", "role"], columns: ["resource_hash", "format"]),
+                        GlobalStore.add(item, to: &ops)
+                        ops.add(GlobalStore.upsert("external_resource_link", keys: ["owner_key", "role"], columns: ["resource_hash", "format"]),
                                 [key, "artwork", stored.hash, nil] + Provenance(origin: "user_file", selectedBy: "user", recordedAt: at,
                                                                                  rawSource: "artworkSource:manualOverride").values)
                         keptArtwork.insert(name)
@@ -117,10 +83,9 @@ extension LegacyMigrator {
                     }
                 }
                 if record["lyricsSource"].string == "manualOverride" {
-                    globalItem(&ops, key: key, title: shown["title"].string, artist: shown["artist"].string, album: shown["album"].string,
-                               durationMs: record["input"]["duration"].double.map { Int64($0 * 1000) }, seenAt: at)
-                    globalLyrics(&ops, key: key, text: record["networkLyrics"].string,
-                                 Provenance(origin: "user", selectedBy: "user", recordedAt: at, rawSource: "lyricsSource:manualOverride"))
+                    GlobalStore.add(item, to: &ops)
+                    GlobalStore.addLyrics(record["networkLyrics"].string, key: key,
+                                          Provenance(origin: "user", selectedBy: "user", recordedAt: at, rawSource: "lyricsSource:manualOverride"), to: &ops)
                     count("global.externalLyrics")
                     userData = true
                 }
@@ -130,31 +95,21 @@ extension LegacyMigrator {
         let artworkFiles = autoreleasepool { (try? FileManager.default.contentsOfDirectory(atPath: artworkDir.path)) ?? [] }
         dropped("cache.externalPlaybackArtwork", artworkFiles.filter { !$0.hasPrefix(".") && !keptArtwork.contains($0) }.count)
 
-        // UserDefaults overrides (exported as JSON): all user data.
-        if let file = externalOverrides, let overrides = load(file, kind: "externalOverrides") {
-            for key in overrides.keys {
-                let item = overrides[key]
-                let at = item["updatedAt"].isoMs ?? item["updatedAt"].double.map { Int64(($0 + Date.timeIntervalBetween1970AndReferenceDate) * 1000) }
-                globalItem(&ops, key: key, title: nil, artist: nil, album: nil, durationMs: nil, seenAt: at)
-                for field in ["title", "artist", "album"] {
-                    guard let value = item[field].string?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { continue }
-                    ops.add(Self.upsert("external_value", keys: ["key", "field"], columns: ["value"]),
-                            [key, field, value] + Provenance.user(at: at, raw: "matchOverrides.v1").values)
-                }
-                if let offset = item["lyricsTimeOffsetMs"].double {
-                    ops.add(Self.upsert("external_value", keys: ["key", "field"], columns: ["value"]),
-                            [key, "lyricsTimeOffsetMs", Int64(offset.rounded())] + Provenance.user(at: at, raw: "matchOverrides.v1").values)
-                }
-                if item["manuallySelectedLyrics"].exists {
-                    let provider = item["manuallySelectedLyricsSource"].string
-                    globalLyrics(&ops, key: key, text: item["manuallySelectedLyrics"].string,
-                                 Provenance(origin: provider == nil ? "user" : "network", selectedBy: "user", provider: provider ?? "",
-                                            recordedAt: at, rawSource: "matchOverrides.v1.manuallySelectedLyrics"))
-                }
-                count("global.externalOverrides")
-            }
-        }
         try global.pool.write { db in try ops.apply(db) }
+
+        // UserDefaults overrides (exported as JSON): all user data.
+        guard let file = externalOverrides, let overrides = load(file, kind: "externalOverrides") else { return }
+        var imported: [String: ExternalOverride] = [:]
+        for key in overrides.keys {
+            let item = overrides[key]
+            let at = item["updatedAt"].isoMs ?? item["updatedAt"].double.map { Int64(($0 + Date.timeIntervalBetween1970AndReferenceDate) * 1000) }
+            imported[key] = ExternalOverride(
+                title: item["title"].string, artist: item["artist"].string, album: item["album"].string,
+                lyrics: item["manuallySelectedLyrics"].string, lyricsProvider: item["manuallySelectedLyricsSource"].string.flatMap { $0 == "manualOverride" ? nil : $0 },
+                lyricsTimeOffsetMs: item["lyricsTimeOffsetMs"].double, updatedAt: at ?? 0)
+            count("global.externalOverrides")
+        }
+        try global.importOverrides(imported)
     }
 
     // MARK: Analysis and alignment (D11)

@@ -57,6 +57,8 @@ final class AppSessionHost: ObservableObject {
     /// The one slot for prompts the App shows on its own initiative.
     let promptCoordinator = AppPromptCoordinator.shared
     private(set) lazy var onboarding = OnboardingController(appSession: self)
+    /// Upgrades libraries from before 2.5, one at a time.
+    private(set) lazy var libraryUpgrade = LibraryUpgradeFlow(libraries: libraries, coordinator: promptCoordinator)
     /// Feature discovery for this App process; created when launch setup
     /// records the install history, started once launch prompts are queued.
     private(set) var featureDiscovery: FeatureDiscoveryEngine?
@@ -125,7 +127,7 @@ final class AppSessionHost: ObservableObject {
     private var terminationCompletions: [@MainActor @Sendable () -> Void] = []
 
     /// `looksUpOnline`: off in tests, so that nothing they import is searched for.
-    init(libraries: LibraryManager = LibraryManager(), looksUpOnline: Bool = true) {
+    init(libraries: LibraryManager = LibraryManager(choices: ExternalPlaybackChoices(rootURL: ExternalPlaybackChoices.defaultRootURL)), looksUpOnline: Bool = true) {
         self.libraries = libraries
         self.looksUpOnline = looksUpOnline
         uiState = UIStateViewModel()
@@ -134,6 +136,7 @@ final class AppSessionHost: ObservableObject {
         skinManager = SkinManager(catalog: SkinRegistry.catalog)
         libraries.willClose = { [weak self] in await self?.releaseLibrary() }
         libraries.didOpen = { [weak self] in await self?.publish($0) }
+        libraries.offerUpgrade = { [weak self] in self?.libraryUpgrade.request(at: $0) ?? false }
         libraries.onProblem = { [weak self] in self?.uiState.showSidebarNotice(LibraryManagerError.message(for: $0), style: .warning) }
     }
 
@@ -169,7 +172,7 @@ final class AppSessionHost: ObservableObject {
         switch launch {
         case .opened: libraryStartupFailureMessage = nil
         case .noLibrary: isAwaitingFirstRunLibrarySetup = true
-        case .needsMigration: libraryStartupFailureMessage = LibraryManagerError.needsMigration.errorDescription
+        case .needsMigration: libraryStartupFailureMessage = nil
         case .failed(let error): libraryStartupFailureMessage = LibraryManagerError.message(for: error)
         }
     }
@@ -486,6 +489,19 @@ final class AppSessionHost: ObservableObject {
         )
     }
 
+    // MARK: - Old libraries
+
+    /// Only old libraries are there, and none is open.
+    var awaitsLibraryUpgrade: Bool {
+        storeSession == nil && !isAwaitingFirstRunLibrarySetup && libraryStartupFailureMessage == nil
+            && libraries.legacyLibraries.contains { !$0.isMigrated }
+    }
+
+    /// At each launch without a library, until one is upgraded, opened or made.
+    func offerLibraryUpgradeIfNeeded() {
+        if awaitsLibraryUpgrade { libraryUpgrade.request() }
+    }
+
     // MARK: - First library
 
     /// When an established install has no library left, the setup wizard
@@ -588,6 +604,7 @@ final class AppSessionHost: ObservableObject {
         } else {
             WhatsNewWindowManager.shared.requestPresentationIfNeeded(coordinator: promptCoordinator)
             autoPresentLibrarySetupIfNeeded()
+            offerLibraryUpgradeIfNeeded()
         }
         promptCoordinator.endLaunchSequence()
         featureDiscovery?.start()
@@ -872,13 +889,16 @@ final class AppSessionHost: ObservableObject {
 
         let audioDSPController = self.audioDSPController
         let statsWriter = storeSession?.playback?.statsWriter
+        let migration = libraryUpgrade.migration
         Task { [weak self] in
+            async let migrationPause: Void = migration.suspendForTermination()
             async let helperTermination: Void = QQMusicHelperProcess.shared.terminate()
             async let dspPersistence: Void = audioDSPController.flushPendingPersistence()
             // The playing song's statistics were settled above.
             await statsWriter?.drain()
             await helperTermination
             await dspPersistence
+            await migrationPause
             self?.finishTerminationPreparation(generation: generation)
         }
 

@@ -9,6 +9,7 @@ struct MusicSettingsView: View {
     @State private var errorMessage: String?
     @State private var isUpdatingScanPreference = false
     @State private var pendingLibraryRemoval: LibraryManager.Entry?
+    @State private var pendingLegacyRemoval: LegacyLibrary?
     private var flow: LibrarySetupViewModel { appSession.librarySetupFlow }
     private var libraries: LibraryManager { appSession.libraries }
     private var activeMode: MusicLibraryMode? { appSession.activeLibraryMode }
@@ -76,6 +77,16 @@ struct MusicSettingsView: View {
                 Text("资料库：\(library.displayName)\n位置：\(library.path)\n\(dataMessage)")
             }
         }
+        .confirmationDialog(
+            "将旧资料库移到废纸篓？",
+            isPresented: Binding(get: { pendingLegacyRemoval != nil }, set: { if !$0 { pendingLegacyRemoval = nil } }),
+            presenting: pendingLegacyRemoval
+        ) { library in
+            Button("移到废纸篓", role: .destructive) { run { try await libraries.removeLegacyLibrary(library) } }
+            Button("取消", role: .cancel) {}
+        } message: { library in
+            Text("位置：\(library.root.path)\n此后旧版 Muci 无法再打开它。")
+        }
         .alert("操作失败", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("确定", role: .cancel) { errorMessage = nil }
         } message: {
@@ -115,11 +126,20 @@ struct MusicSettingsView: View {
             .disabled(isWorking)
         }) {
             VStack(alignment: .leading, spacing: 10) {
-                if libraries.libraries.isEmpty {
+                if libraries.libraries.isEmpty, libraries.legacyLibraries.isEmpty {
                     settingsEmptyState("还没有资料库", systemImage: "externaldrive")
                 } else {
                     ForEach(libraries.libraries) { library in
                         libraryRow(library)
+                    }
+                    ForEach(libraries.legacyLibraries) { library in
+                        LegacyLibrarySettingsRow(
+                            library: library,
+                            onUpgrade: { appSession.libraryUpgrade.request(library) },
+                            onReveal: { _ = FinderRevealHelper.reveal(path: library.root.path, bookmarkData: nil) },
+                            onRemove: { pendingLegacyRemoval = library }
+                        )
+                        .disabled(isWorking)
                     }
                 }
             }

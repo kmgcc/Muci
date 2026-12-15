@@ -266,6 +266,9 @@ public enum AutomationMethod {
     public static let libraryRename = "library.rename"
     public static let libraryRelocate = "library.relocate"
     public static let libraryRemove = "library.remove"
+    public static let libraryMigrationStatus = "library.migration.status"
+    public static let libraryMigrationStart = "library.migration.start"
+    public static let libraryMigrationReport = "library.migration.report"
     public static let libraryTracks = "library.tracks"
     public static let libraryImport = "library.import"
     public static let libraryStats = "library.stats"
@@ -562,6 +565,68 @@ public struct AutomationLibraryLifecycleResult: Codable, Equatable, Sendable {
         self.activeLibraryID = activeLibraryID
         self.path = path
         self.unavailableSourceIDs = unavailableSourceIDs.sorted { $0.uuidString < $1.uuidString }
+        self.message = message
+    }
+}
+
+/// The libraries from before 2.5 on this Mac, and the upgrade that runs or
+/// ran last.
+public struct AutomationLibraryMigrationResult: Codable, Equatable, Sendable {
+    public struct Library: Codable, Equatable, Sendable, Identifiable {
+        public let id: String
+        public let displayName: String
+        public let path: String
+        /// `required`, `unfinished` or `finished`.
+        public let state: String
+
+        public init(id: String, displayName: String, path: String, state: String) {
+            self.id = id
+            self.displayName = displayName
+            self.path = path
+            self.state = state
+        }
+    }
+
+    public struct Run: Codable, Equatable, Sendable {
+        public let libraryID: String
+        /// `checking`, `ready`, `running`, `stopping`, `paused`, `failed` or `finished`.
+        public let phase: String
+        /// `reading`, `songs`, `rest` or `verifying`.
+        public let step: String?
+        public let done: Int
+        /// 0 while the step has nothing to count.
+        public let total: Int
+        public let newPath: String?
+        public let requiredBytes: Int64?
+        public let availableBytes: Int64?
+        /// Codes that keep the upgrade from starting, and why it stopped.
+        public let problems: [String]
+
+        public init(libraryID: String, phase: String, step: String?, done: Int, total: Int, newPath: String?,
+                    requiredBytes: Int64?, availableBytes: Int64?, problems: [String]) {
+            self.libraryID = libraryID
+            self.phase = phase
+            self.step = step
+            self.done = done
+            self.total = total
+            self.newPath = newPath
+            self.requiredBytes = requiredBytes
+            self.availableBytes = availableBytes
+            self.problems = problems
+        }
+    }
+
+    public let libraries: [Library]
+    public let run: Run?
+    public let applied: Bool
+    public let dryRun: Bool
+    public let message: String
+
+    public init(libraries: [Library], run: Run?, applied: Bool = false, dryRun: Bool = false, message: String) {
+        self.libraries = libraries
+        self.run = run
+        self.applied = applied
+        self.dryRun = dryRun
         self.message = message
     }
 }
@@ -3809,6 +3874,35 @@ public enum AutomationToolCatalog {
             inputSchema: libraryRemoveInputSchema
         ),
         AutomationToolDescriptor(
+            name: AutomationMethod.libraryMigrationStatus,
+            title: "Library Upgrade Status",
+            description: "List libraries made by Muci before 2.5 with their upgrade state, and the phase and progress of the current or last upgrade. Works without an open library.",
+            readOnly: true,
+            scopes: [.libraryRead],
+            risk: .low,
+            inputSchema: emptyInputSchema
+        ),
+        AutomationToolDescriptor(
+            name: AutomationMethod.libraryMigrationStart,
+            title: "Upgrade Library",
+            description: "Upgrade a library made by Muci before 2.5: a new library is written beside it, verified and opened; the old one stays as it is. Also continues an unfinished upgrade. Returns once it runs; follow it with library.migration.status. dryRun checks compatibility and space only.",
+            readOnly: false,
+            requiresConfirmation: true,
+            scopes: [.libraryManage],
+            risk: .medium,
+            supportsDryRun: true,
+            inputSchema: libraryMigrationStartInputSchema
+        ),
+        AutomationToolDescriptor(
+            name: AutomationMethod.libraryMigrationReport,
+            title: "Library Upgrade Report",
+            description: "Return the report kept in an upgraded library: counts, verification checks, and problems already present in the old library. Without libraryID, the report of the current or last upgrade, or of the open library.",
+            readOnly: true,
+            scopes: [.libraryRead],
+            risk: .low,
+            inputSchema: libraryMigrationReportInputSchema
+        ),
+        AutomationToolDescriptor(
             name: AutomationMethod.libraryImport,
             title: "Import Audio",
             description: "Import local audio files or folders through the same owner as manual UI import, including NCM conversion and duplicate handling. `enrichmentPolicy` defaults to `standard`; use `migration` to read embedded tags/lyrics and skip online enrichment. The App Job result includes a filePath-to-final-trackID mapping, including reused and converted files. Never write library sidecars yourself.",
@@ -5229,6 +5323,22 @@ public enum AutomationToolCatalog {
             "dryRun": .object(["type": .string("boolean")]),
             "confirm": .object(["type": .string("boolean")])
         ])
+    ])
+
+    private static let libraryMigrationStartInputSchema: AutomationJSONValue = .object([
+        "type": .string("object"),
+        "additionalProperties": .boolean(false),
+        "properties": .object([
+            "libraryID": .object(["type": .string("string")]),
+            "dryRun": .object(["type": .string("boolean")]),
+            "confirm": .object(["type": .string("boolean")])
+        ])
+    ])
+
+    private static let libraryMigrationReportInputSchema: AutomationJSONValue = .object([
+        "type": .string("object"),
+        "additionalProperties": .boolean(false),
+        "properties": .object(["libraryID": .object(["type": .string("string")])])
     ])
 
     private static let playlistCreateInputSchema: AutomationJSONValue = .object([

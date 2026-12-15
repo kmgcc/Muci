@@ -161,6 +161,9 @@ struct SettingsView: View {
         .onChange(of: appSession.onboarding.revisitRequestCount) { _, _ in
             dismiss()
         }
+        .onChange(of: appSession.libraryUpgrade.requestCount) { _, _ in
+            dismiss()
+        }
         .onChange(of: searchText) { _, value in
             selectedSearchResultID = nil
             if value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

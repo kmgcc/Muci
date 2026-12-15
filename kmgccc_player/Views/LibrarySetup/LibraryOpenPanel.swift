@@ -11,12 +11,15 @@ import MuciLibraryStore
 
 extension LibraryManager {
     /// Opens the library at `url`. A copy of a listed library is asked
-    /// about first; false when the listener thinks better of it.
+    /// about first, the upgrade of an old one is offered; false when
+    /// nothing was opened.
     @discardableResult
     func openChosen(at url: URL, reconnecting id: UUID? = nil) async throws -> Bool {
         do {
             if let id { try await reconnect(id, at: url) } else { try await open(at: url) }
             return true
+        } catch LibraryManagerError.needsMigration(let root) where offerUpgrade?(root) == true {
+            return false
         } catch LibraryManagerError.copy(let copy, let original) {
             switch await Self.ask(copy: copy, original: original) {
             case .alertFirstButtonReturn: try await openCopyAsNew(at: copy)

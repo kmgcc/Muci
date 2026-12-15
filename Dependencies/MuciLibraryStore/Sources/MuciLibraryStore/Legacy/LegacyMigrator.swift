@@ -30,7 +30,7 @@ public final class LegacyMigrator {
     /// v1 album grouping of the old library (D9), computed once per run.
     var albumGroups: [LegacyGrouping.Group]?
 
-    /// Cancel at the next batch boundary; progress per batch and stage.
+    /// Cancels before the next song; what is committed stays.
     let control: MigrationControl?
     let progress: (@Sendable (MigrationProgress) -> Void)?
 
@@ -67,6 +67,7 @@ public final class LegacyMigrator {
                 at: target, id: libraryID, name: library["displayName"].string ?? "Library", mode: mode,
                 migratedFrom: "v1:\(libraryID)", createdAt: library["createdAt"].isoMs)
         }
+        defer { closeStores() }
         store = try open()
         global = try GlobalStore(rootURL: globalRoot)
 
@@ -130,7 +131,7 @@ public final class LegacyMigrator {
         }
         if done == "done" { return }
         try checkCancelled()
-        progress?(MigrationProgress(stage: name, done: 0))
+        progress?(MigrationProgress(stage: name, done: 0, total: 0))
         let start = Date()
         try body()
         let saved = savedReport()
@@ -549,11 +550,13 @@ public final class LegacyMigrator {
 
     /// Writes the given track folders in batches; `extra` rides with each
     /// batch's transaction (cursor, report).
-    func writeTracks(_ dirs: [URL], context: inout TrackContext, extra: (ArraySlice<URL>) -> [(String, [DBValue])]) throws {
+    /// `before`: songs an earlier run already wrote.
+    func writeTracks(_ dirs: [URL], before: Int, context: inout TrackContext, extra: (ArraySlice<URL>) -> [(String, [DBValue])]) throws {
         for batch in stride(from: 0, to: dirs.count, by: batchSize).map({ dirs[$0..<min($0 + batchSize, dirs.count)] }) {
-            try checkCancelled()
             var ops = Ops()
-            for dir in batch {
+            for (index, dir) in zip(batch.indices, batch) {
+                try checkCancelled()
+                progress?(MigrationProgress(stage: "tracks", done: before + index, total: before + dirs.count))
                 try autoreleasepool {
                     try trackOps(&ops, dir: dir, sourcePaths: context.sourcePaths, knownArtists: &context.knownArtists,
                                  albumByTrack: context.albumByTrack, enrichment: context.enrichment)
@@ -565,7 +568,7 @@ public final class LegacyMigrator {
             let footprint = Footprint.megabytes(Footprint.current())
             report.trackBatchFootprintMB.append((footprint * 10).rounded() / 10)
             report.peakFootprintMB = max(report.peakFootprintMB, footprint)
-            progress?(MigrationProgress(stage: "tracks", done: batch.count))
+            progress?(MigrationProgress(stage: "tracks", done: before + batch.endIndex, total: before + dirs.count))
         }
     }
 
@@ -574,8 +577,9 @@ public final class LegacyMigrator {
         let cursor = try store.pool.read { db in
             try String.fetchOne(db, sql: "SELECT value FROM migration_state WHERE key = 'tracks.cursor'")
         }
-        let dirs = children("Tracks").filter { cursor == nil || $0.lastPathComponent > cursor! }
-        try writeTracks(dirs, context: &context) { batch in
+        let all = children("Tracks")
+        let dirs = all.filter { cursor == nil || $0.lastPathComponent > cursor! }
+        try writeTracks(dirs, before: all.count - dirs.count, context: &context) { batch in
             [("INSERT OR REPLACE INTO migration_state (key, value) VALUES ('tracks.cursor', ?)", [batch.last!.lastPathComponent])]
         }
     }

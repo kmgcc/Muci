@@ -2,11 +2,26 @@
 //  LegacyLibraryList.swift
 //  kmgccc_player
 //
-//  The libraries an App before 2.5 listed. Only read: they wait to be
-//  migrated, and the list stays theirs.
+//  The libraries of an App before 2.5. Only read: they wait to be upgraded,
+//  and the list stays theirs.
 //
 
 import Foundation
+import MuciLibraryStore
+
+/// A library from before 2.5 that is still where it was.
+nonisolated struct LegacyLibrary: Identifiable, Equatable, Sendable {
+    /// Its own ID, which the upgraded library keeps; its path when it is too
+    /// old to have one.
+    let id: String
+    let name: String
+    let root: URL
+    let mode: MusicLibraryMode?
+    /// An upgrade that was begun and stopped.
+    var started: LibraryRegistryV2.StartedMigration?
+    /// The library made from it is in the list.
+    var isMigrated = false
+}
 
 nonisolated enum LegacyLibraryList {
     struct Item: Sendable, Equatable {
@@ -48,5 +63,42 @@ nonisolated enum LegacyLibraryList {
             return Item(id: $0.id, name: $0.displayName ?? url.lastPathComponent, url: url, bookmark: $0.rootBookmarkData,
                         mode: $0.modeProjection, isActive: $0.id == file.activeLibraryID)
         }
+    }
+
+    /// The old library in a folder, as the folder tells it.
+    static func library(at root: URL) -> LegacyLibrary? {
+        struct Manifest: Decodable {
+            let libraryID: String?
+            let displayName: String?
+            let mode: String?
+        }
+        guard !LibraryManager.isInTrash(root), (try? LibraryFolder.inspect(root)) == .legacy else { return nil }
+        let root = root.standardizedFileURL
+        let manifest = (try? Data(contentsOf: root.appendingPathComponent("library.json"))).flatMap { try? JSONDecoder().decode(Manifest.self, from: $0) }
+        return LegacyLibrary(id: manifest?.libraryID ?? root.path, name: manifest?.displayName ?? root.lastPathComponent, root: root,
+                             mode: manifest?.mode.flatMap(MusicLibraryMode.init(rawValue:)))
+    }
+
+    /// Those in the list, the active one first, then those begun from
+    /// elsewhere and those in a standard place.
+    static func find(list: URL, roots: [URL], registry: LibraryRegistryV2) -> [LegacyLibrary] {
+        let items = load(list)
+        let listed = (items.filter(\.isActive) + items.filter { !$0.isActive }).compactMap { item in
+            library(at: item.url)
+                ?? item.bookmark.flatMap { try? SystemBookmarkResolver().resolve($0).url }.flatMap(library(at:))
+        }
+        let begun = registry.startedMigrations ?? []
+        let others = (begun.map { URL(fileURLWithPath: $0.legacyPath, isDirectory: true) } + roots).compactMap(library(at:))
+        var seen: Set<String> = []
+        return (listed + others).filter { seen.insert($0.id.uppercased()).inserted }.map { described($0, by: registry) }
+    }
+
+    static func described(_ library: LegacyLibrary, by registry: LibraryRegistryV2) -> LegacyLibrary {
+        var library = library
+        library.isMigrated = registry.entries.contains { $0.id.caseInsensitiveCompare(library.id) == .orderedSame }
+        library.started = registry.startedMigrations?.first {
+            $0.legacyID.caseInsensitiveCompare(library.id) == .orderedSame && FileManager.default.fileExists(atPath: $0.migratingPath)
+        }
+        return library
     }
 }

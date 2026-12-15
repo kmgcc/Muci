@@ -725,7 +725,7 @@ final class AppleMusicPlaybackAdapter {
                 identity: identity,
                 effective: resolution.effective,
                 matchedTrack: resolution.matchedTrack,
-                manualOverrideArtwork: metadataStore.cachedArtwork(for: identity, source: "manualOverride"),
+                manualOverrideArtwork: metadataStore.chosenArtwork(for: identity),
                 cachedNetworkArtwork: metadataStore.cachedNetworkArtwork(for: identity)
             )
         }
@@ -999,17 +999,12 @@ final class AppleMusicPlaybackAdapter {
 
             if let manualOverrideArtwork, !manualOverrideArtwork.isEmpty {
                 let displayTrackID = NowPlayingPresentation.externalArtworkDisplayUUID(for: identity)
-                let didCommit = await self.prepareAndCommitArtwork(
+                _ = await self.prepareAndCommitArtwork(
                     manualOverrideArtwork,
                     source: .manualOverride,
                     identity: identity,
                     displayTrackID: displayTrackID
                 )
-                if didCommit {
-                    await MainActor.run {
-                        metadataStore.updateArtworkSource("manualOverride", for: identity)
-                    }
-                }
                 return
             }
 

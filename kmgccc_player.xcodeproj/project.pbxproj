@@ -41,6 +41,7 @@
 		C0B2A0000000000000000005 /* kmgccc_playerTests/StoreDetailHeaderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0B2A0000000000000000015 /* kmgccc_playerTests/StoreDetailHeaderTests.swift */; };
 		C0B2A00000000000000000A5 /* kmgccc_playerTests/StoreImportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0B2A00000000000000000B5 /* kmgccc_playerTests/StoreImportTests.swift */; };
 		C0B2A00000000000000000D2 /* kmgccc_playerTests/AutomationLibraryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0B2A00000000000000000E2 /* kmgccc_playerTests/AutomationLibraryTests.swift */; };
+		C0B2A00000000000000000F1 /* kmgccc_playerTests/LibraryMigrationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0B2A00000000000000000F2 /* kmgccc_playerTests/LibraryMigrationTests.swift */; };
 		C0B2A00000000000000000D1 /* kmgccc_playerTests/LibraryManagerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C0B2A00000000000000000E1 /* kmgccc_playerTests/LibraryManagerTests.swift */; };
 		F022A00000000000000000A5 /* kmgccc_playerTests/LibrarySwitchStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F022A00000000000000000B5 /* kmgccc_playerTests/LibrarySwitchStateTests.swift */; };
 		F012A00000000000000000A5 /* kmgccc_playerTests/ImportFileTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F012A00000000000000000B5 /* kmgccc_playerTests/ImportFileTests.swift */; };
@@ -137,6 +138,7 @@
 		C0B2A0000000000000000015 /* kmgccc_playerTests/StoreDetailHeaderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/StoreDetailHeaderTests.swift; sourceTree = "<group>"; };
 		C0B2A00000000000000000B5 /* kmgccc_playerTests/StoreImportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/StoreImportTests.swift; sourceTree = "<group>"; };
 		C0B2A00000000000000000E2 /* kmgccc_playerTests/AutomationLibraryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/AutomationLibraryTests.swift; sourceTree = "<group>"; };
+		C0B2A00000000000000000F2 /* kmgccc_playerTests/LibraryMigrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/LibraryMigrationTests.swift; sourceTree = "<group>"; };
 		C0B2A00000000000000000E1 /* kmgccc_playerTests/LibraryManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/LibraryManagerTests.swift; sourceTree = "<group>"; };
 		F022A00000000000000000B5 /* kmgccc_playerTests/LibrarySwitchStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/LibrarySwitchStateTests.swift; sourceTree = "<group>"; };
 		F012A00000000000000000B5 /* kmgccc_playerTests/ImportFileTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/ImportFileTests.swift; sourceTree = "<group>"; };
@@ -398,6 +400,7 @@
 				C0B2A0000000000000000015 /* kmgccc_playerTests/StoreDetailHeaderTests.swift */,
 				C0B2A00000000000000000B5 /* kmgccc_playerTests/StoreImportTests.swift */,
 				C0B2A00000000000000000E2 /* kmgccc_playerTests/AutomationLibraryTests.swift */,
+				C0B2A00000000000000000F2 /* kmgccc_playerTests/LibraryMigrationTests.swift */,
 				C0B2A00000000000000000E1 /* kmgccc_playerTests/LibraryManagerTests.swift */,
 				F022A00000000000000000B5 /* kmgccc_playerTests/LibrarySwitchStateTests.swift */,
 				F012A00000000000000000B5 /* kmgccc_playerTests/ImportFileTests.swift */,
@@ -846,6 +849,7 @@
 				C0B2A0000000000000000005 /* kmgccc_playerTests/StoreDetailHeaderTests.swift in Sources */,
 				C0B2A00000000000000000A5 /* kmgccc_playerTests/StoreImportTests.swift in Sources */,
 				C0B2A00000000000000000D2 /* kmgccc_playerTests/AutomationLibraryTests.swift in Sources */,
+				C0B2A00000000000000000F1 /* kmgccc_playerTests/LibraryMigrationTests.swift in Sources */,
 				C0B2A00000000000000000D1 /* kmgccc_playerTests/LibraryManagerTests.swift in Sources */,
 				F022A00000000000000000A5 /* kmgccc_playerTests/LibrarySwitchStateTests.swift in Sources */,
 				F012A00000000000000000A5 /* kmgccc_playerTests/ImportFileTests.swift in Sources */,

@@ -118,7 +118,7 @@ actor LibraryMusicEnrichmentStore: MusicEnrichmentStoring {
             try write(record)
             if let choice = record.manualMotionSelection {
                 if before.choice != choice || before.assets != record.assets {
-                    try await library.chooseMotionArtwork(.track(id), record.assets.map(Self.link), source: Self.source(of: choice, record.assets))
+                    try await library.chooseMotionArtwork(.track(id), record.assets.map(Self.link), source: MusicEnrichmentStore.source(of: choice, record.assets))
                 }
             } else if before.choice != nil || motion.isTrackChosen {
                 try await library.resetMotionArtwork(.track(id))
@@ -199,7 +199,7 @@ actor LibraryMusicEnrichmentStore: MusicEnrichmentStoring {
         guard let id = Self.trackID(record.query.key) else { return try await cache.setAlbumMotion(assets, userSelected: userSelected, for: record) }
         guard !isClosed, let albumID = try library.enrichmentMotion(id)?.albumID else { return nil }
         if userSelected {
-            try await library.chooseMotionArtwork(.album(albumID), assets.map(Self.link), source: Self.source(of: nil, assets))
+            try await library.chooseMotionArtwork(.album(albumID), assets.map(Self.link), source: MusicEnrichmentStore.source(of: nil, assets))
         } else {
             try await library.resetMotionArtwork(.album(albumID))
         }
@@ -225,7 +225,7 @@ actor LibraryMusicEnrichmentStore: MusicEnrichmentStoring {
             }
             guard !late.isEmpty else { return }
             let all = motion.track.map(Self.asset) + late
-            try await library.chooseMotionArtwork(.track(trackID), all.map(Self.link), source: Self.source(of: choice, all))
+            try await library.chooseMotionArtwork(.track(trackID), all.map(Self.link), source: MusicEnrichmentStore.source(of: choice, all))
             return
         }
         for asset in record.assets where motion.albumID == nil || Self.isMusicVideo(asset, songDurationMs: motion.durationMs) {
@@ -342,14 +342,6 @@ actor LibraryMusicEnrichmentStore: MusicEnrichmentStoring {
     private static func relativePath(_ url: URL) -> String { url.pathComponents.suffix(3).joined(separator: "/") }
 
     private static func milliseconds(_ seconds: Double) -> Int64? { seconds.isFinite ? Int64((seconds * 1000).rounded()) : nil }
-
-    private static func source(of choice: MusicEnrichmentResult?, _ assets: [StoredMotionArtwork]) -> ValueSource {
-        let now = LibraryStore.nowMs()
-        guard let first = assets.first else { return .user(at: now) }
-        if first.sourceURL.hasPrefix("importedVideo:") { return .userFile(path: first.sourceURL, at: now) }
-        return .network(provider: choice?.source ?? "appleWeb", itemID: choice?.albumID, url: first.sourceURL, confidence: choice?.confidence,
-                        matchKind: choice?.matchKind, userSelected: true, at: now)
-    }
 
     private static func isMusicVideo(_ asset: StoredMotionArtwork, songDurationMs: Int64) -> Bool {
         songDurationMs > 0 && MotionAudioAligner.isMusicVideo(songDuration: Double(songDurationMs) / 1000, videoDuration: asset.duration)

@@ -55,7 +55,7 @@ extension GlobalStore {
         return LegacyMigrator.namedMotionIdentity(album: album, albumArtist: albumArtist, artist: artist)
     }
 
-    private static func requireUser(_ source: ValueSource) throws {
+    static func requireUser(_ source: ValueSource) throws {
         try source.validate()
         guard source.userSelected else {
             throw CommandError.invalid("the global store keeps the user's choices only; automatic matches go to the cache")
@@ -83,30 +83,23 @@ extension GlobalStore {
 
     /// Records an item as seen. Known fields are kept when the new value is nil.
     public func upsertItem(_ item: ExternalItem) async throws {
-        try await pool.write { db in
-            try db.execute(sql: """
-                INSERT INTO external_item (key, title, artist, album, duration_ms, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)
-                ON CONFLICT(key) DO UPDATE SET
-                  title = coalesce(excluded.title, title), artist = coalesce(excluded.artist, artist),
-                  album = coalesce(excluded.album, album), duration_ms = coalesce(excluded.duration_ms, duration_ms),
-                  last_seen_at = max(coalesce(excluded.last_seen_at, 0), coalesce(last_seen_at, 0))
-                """, arguments: [item.key, item.title, item.artist, item.album, item.durationMs, item.lastSeenAt])
-        }
+        var ops = Ops()
+        Self.add(item, to: &ops)
+        try await pool.write { [ops] db in try ops.apply(db) }
     }
 
     /// Forgets an item and every choice made for it.
     public func removeItem(key: String) async throws {
-        try await pool.write { db in
-            let hashes = try String.fetchAll(db, sql: "SELECT resource_hash FROM external_resource_link WHERE owner_key = ? AND resource_hash IS NOT NULL",
-                                             arguments: [key])
-            let motion = try String.fetchAll(db, sql: "SELECT motion_hash FROM external_motion_link WHERE owner_key = ? AND motion_hash IS NOT NULL",
-                                             arguments: [key])
-            try db.execute(sql: "DELETE FROM external_resource_link WHERE owner_key = ?", arguments: [key])
-            try db.execute(sql: "DELETE FROM external_motion_link WHERE owner_key = ?", arguments: [key])
-            try db.execute(sql: "DELETE FROM external_item WHERE key = ?", arguments: [key])
-            for hash in hashes { try Self.release(db, area: .artwork, hash: hash) }
-            for hash in motion { try Self.release(db, area: .motion, hash: hash) }
-        }
+        try await pool.write { db in try Self.remove(db, key: key) }
+    }
+
+    static func remove(_ db: Database, key: String) throws {
+        let hashes = try String.fetchAll(db, sql: "SELECT resource_hash FROM external_resource_link WHERE owner_key = ? AND resource_hash IS NOT NULL",
+                                         arguments: [key])
+        try db.execute(sql: "DELETE FROM external_resource_link WHERE owner_key = ?", arguments: [key])
+        for hash in hashes { try release(db, area: .artwork, hash: hash) }
+        try deleteMotion(db, owner: key, variant: nil)
+        try db.execute(sql: "DELETE FROM external_item WHERE key = ?", arguments: [key])
     }
 
     // MARK: Field overrides
@@ -224,7 +217,7 @@ extension GlobalStore {
         }
     }
 
-    private static func putLink(_ db: Database, key: String, role: String, hash: String?, format: String?, source: ValueSource) throws {
+    static func putLink(_ db: Database, key: String, role: String, hash: String?, format: String?, source: ValueSource) throws {
         let previous = try String.fetchOne(db, sql: "SELECT resource_hash FROM external_resource_link WHERE owner_key = ? AND role = ?", arguments: [key, role])
         var arguments: StatementArguments = [key, role, hash, format]
         arguments += provenanceArguments(source)
@@ -237,7 +230,7 @@ extension GlobalStore {
         if let previous, previous != hash { try release(db, area: .artwork, hash: previous) }
     }
 
-    private static func deleteLink(_ db: Database, key: String, role: String) throws {
+    static func deleteLink(_ db: Database, key: String, role: String) throws {
         let previous = try String.fetchOne(db, sql: "SELECT resource_hash FROM external_resource_link WHERE owner_key = ? AND role = ?", arguments: [key, role])
         try db.execute(sql: "DELETE FROM external_resource_link WHERE owner_key = ? AND role = ?", arguments: [key, role])
         if let previous { try release(db, area: .artwork, hash: previous) }
@@ -251,32 +244,41 @@ extension GlobalStore {
                                  source: ValueSource) async throws {
         try Self.requireUser(source)
         try await pool.write { db in
-            if let hash, try Bool.fetchOne(db, sql: "SELECT 1 FROM motion_artwork WHERE hash = ?", arguments: [hash]) != true {
-                throw CommandError.notFound(hash)
-            }
-            let previous = try String.fetchOne(db, sql: "SELECT motion_hash FROM external_motion_link WHERE owner_key = ? AND variant = ?",
-                                               arguments: [owner, variant])
-            var arguments: StatementArguments = [owner, variant, hash, hash == nil ? nil : loopStartMs, hash == nil ? nil : loopDurationMs]
-            arguments += Self.provenanceArguments(source)
-            try db.execute(sql: """
-                INSERT INTO external_motion_link (owner_key, variant, motion_hash, loop_start_ms, loop_duration_ms, \(ValueSource.columns))
-                VALUES (?, ?, ?, ?, ?, \(ValueSource.placeholders))
-                ON CONFLICT(owner_key, variant) DO UPDATE SET motion_hash = excluded.motion_hash, loop_start_ms = excluded.loop_start_ms,
-                  loop_duration_ms = excluded.loop_duration_ms, \(Self.provenanceUpdate)
-                """, arguments: arguments)
-            if let hash { try Self.cancelCandidate(db, area: .motion, hash: hash) }
-            if let previous, previous != hash { try Self.release(db, area: .motion, hash: previous) }
+            try Self.putMotion(db, owner: owner, MotionLinkWrite(variant: variant, hash: hash, loopStartMs: loopStartMs, loopDurationMs: loopDurationMs),
+                               source: source)
         }
+    }
+
+    static func putMotion(_ db: Database, owner: String, _ link: MotionLinkWrite, source: ValueSource) throws {
+        let hash = link.hash
+        if let hash, try Bool.fetchOne(db, sql: "SELECT 1 FROM motion_artwork WHERE hash = ?", arguments: [hash]) != true {
+            throw CommandError.notFound(hash)
+        }
+        let previous = try String.fetchOne(db, sql: "SELECT motion_hash FROM external_motion_link WHERE owner_key = ? AND variant = ?",
+                                           arguments: [owner, link.variant])
+        var arguments: StatementArguments = [owner, link.variant, hash, hash == nil ? nil : link.loopStartMs, hash == nil ? nil : link.loopDurationMs]
+        arguments += provenanceArguments(source)
+        try db.execute(sql: """
+            INSERT INTO external_motion_link (owner_key, variant, motion_hash, loop_start_ms, loop_duration_ms, \(ValueSource.columns))
+            VALUES (?, ?, ?, ?, ?, \(ValueSource.placeholders))
+            ON CONFLICT(owner_key, variant) DO UPDATE SET motion_hash = excluded.motion_hash, loop_start_ms = excluded.loop_start_ms,
+              loop_duration_ms = excluded.loop_duration_ms, \(provenanceUpdate)
+            """, arguments: arguments)
+        if let hash { try cancelCandidate(db, area: .motion, hash: hash) }
+        if let previous, previous != hash { try release(db, area: .motion, hash: previous) }
     }
 
     /// Drops motion choices for an owner (one variant, or all of them).
     public func resetMotionArtwork(owner: String, variant: String? = nil) async throws {
-        try await pool.write { db in
-            let rows = try Row.fetchAll(db, sql: "SELECT variant, motion_hash FROM external_motion_link WHERE owner_key = ? AND (? IS NULL OR variant = ?)",
-                                        arguments: [owner, variant, variant])
-            try db.execute(sql: "DELETE FROM external_motion_link WHERE owner_key = ? AND (? IS NULL OR variant = ?)", arguments: [owner, variant, variant])
-            for row in rows { if let hash: String = row["motion_hash"] { try Self.release(db, area: .motion, hash: hash) } }
-        }
+        try await pool.write { db in try Self.deleteMotion(db, owner: owner, variant: variant) }
+    }
+
+    static func deleteMotion(_ db: Database, owner: String, variant: String?) throws {
+        let hashes = try String.fetchAll(db, sql: """
+            SELECT motion_hash FROM external_motion_link WHERE owner_key = ? AND (? IS NULL OR variant = ?) AND motion_hash IS NOT NULL
+            """, arguments: [owner, variant, variant])
+        try db.execute(sql: "DELETE FROM external_motion_link WHERE owner_key = ? AND (? IS NULL OR variant = ?)", arguments: [owner, variant, variant])
+        for hash in hashes { try release(db, area: .motion, hash: hash) }
     }
 
     // MARK: Reads

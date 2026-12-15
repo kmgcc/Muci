@@ -38,10 +38,26 @@ public struct LibraryRegistryV2: Codable, Equatable, Sendable {
         public var state: String
     }
 
+    /// A migration that was begun and is neither enabled nor discarded.
+    public struct StartedMigration: Codable, Equatable, Sendable {
+        public var legacyID: String
+        public var legacyPath: String
+        public var migratingPath: String
+        public var finalPath: String
+
+        public init(legacyID: String, legacyPath: String, migratingPath: String, finalPath: String) {
+            self.legacyID = legacyID
+            self.legacyPath = legacyPath
+            self.migratingPath = migratingPath
+            self.finalPath = finalPath
+        }
+    }
+
     public var schemaVersion = 1
     public var activeLibraryID: String?
     public var entries: [Entry] = []
     public var pendingMigration: PendingMigration?
+    public var startedMigrations: [StartedMigration]?
 
     public init() {}
 
@@ -101,6 +117,18 @@ public enum MigrationCommit {
         try finishRegistry(registryURL, final: final, identity)
     }
 
+    /// Enables a finished migration if the old library is still as it was
+    /// read. Its lock is held meanwhile, so an older Muci cannot change it.
+    /// Returns false when it changed: run the migration again.
+    public static func enable(registryURL: URL, legacyRoot: URL, legacyID: String, migrating: URL, final: URL) throws -> Bool {
+        let lock: LibraryLease?
+        do { lock = try LibraryLease.holdLegacy(libraryRoot: legacyRoot) } catch LibraryLeaseError.inUse { throw MigrationError.legacyInUse }
+        defer { lock?.release() }
+        guard try LegacyMigrator.resumeDecision(legacyRoot: legacyRoot, target: migrating) == .unchanged else { return false }
+        try commit(registryURL: registryURL, legacyID: legacyID, migrating: migrating, final: final)
+        return true
+    }
+
     /// Startup: resolve a pending migration per the §14.6 table.
     public static func recover(registryURL: URL) throws -> Outcome {
         var registry = try LibraryRegistryV2.load(registryURL)
@@ -142,9 +170,11 @@ public enum MigrationCommit {
         registry.upsert(.init(id: identity.id, instanceID: identity.instance, displayName: identity.name, path: final.path,
                               mode: identity.mode))
         registry.activeLibraryID = identity.id
+        if let legacyID = registry.pendingMigration?.legacyID { registry.startedMigrations?.removeAll { $0.legacyID == legacyID } }
         registry.pendingMigration = nil
         try registry.save(registryURL)
         let store = try LibraryStore(rootURL: final)
+        defer { try? store.close() }
         _ = try store.durableWrite { db in
             try db.execute(sql: "INSERT OR REPLACE INTO migration_state (key, value) VALUES ('phase', 'committed')")
         }

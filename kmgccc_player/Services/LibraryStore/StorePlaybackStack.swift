@@ -46,9 +46,9 @@ final class StorePlaybackStack {
     }
 
     init(store: LibraryStore, libraryRoot: URL, instanceID: String, sourceAccess: StoreSourceAccess,
-         readCurrentTrack: @escaping CurrentTrackModel.Read) {
+         choices: ExternalPlaybackChoices, readCurrentTrack: @escaping CurrentTrackModel.Read) {
         self.libraryRoot = libraryRoot
-        let cacheServices = LibraryCacheServices(paths: LibraryPaths(rootURL: Self.cacheRoot(instanceID: instanceID))) {
+        let cacheServices = LibraryCacheServices(paths: LibraryPaths(rootURL: Self.cacheRoot(instanceID: instanceID)), choices: choices) {
             LibraryMusicEnrichmentStore(library: store, cache: $0)
         }
         let statsWriter = StoreStatsWriter(store: store)

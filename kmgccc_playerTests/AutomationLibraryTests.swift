@@ -469,6 +469,37 @@ final class AutomationLibraryTests: XCTestCase {
         XCTAssertEqual(host.storeSession?.context.id.uuidString, first)
     }
 
+    func testAnOldLibraryIsUpgradedFromOutside() async throws {
+        let old = root.appendingPathComponent("Old Library", isDirectory: true), id = UUID().uuidString
+        libraryIDs.insert(id)
+        func write(_ path: String, _ json: Any) throws {
+            let url = old.appendingPathComponent(path)
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONSerialization.data(withJSONObject: json).write(to: url)
+        }
+        try write("library.json", ["schemaVersion": 1, "libraryID": id, "mode": "managed", "displayName": "Old"])
+        try write("Playlists/P1.json", ["id": "P1", "name": "Mix", "items": []])
+        try JSONSerialization.data(withJSONObject: ["libraries": [["id": id, "displayName": "Old", "lastKnownPath": old.path]]])
+            .write(to: root.appendingPathComponent("Old.json"))
+
+        let status = try await ask(AutomationMethod.libraryMigrationStatus)
+        XCTAssertEqual((status["libraries"] as? [[String: Any]])?.first?["state"] as? String, "required", "\(status)")
+        let list = try await ask(AutomationMethod.libraryList)
+        XCTAssertEqual(((list["libraries"] as? [[String: Any]])?.first?["migration"] as? String), "required", "\(list)")
+        let preview = try await ask(AutomationMethod.libraryMigrationStart, ["dryRun": true])
+        XCTAssertEqual((preview["run"] as? [String: Any])?["phase"] as? String, "ready", "\(preview)")
+        XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent("Muci Library - Old.muci-migrating").path))
+        try await refused(.authorizationRequired, AutomationMethod.libraryMigrationStart, ["libraryID": id])
+        try requireConfirmations()
+        try await ask(AutomationMethod.libraryMigrationStart, ["libraryID": id, "confirm": true])
+        for _ in 0..<200 where host.storeSession == nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual(host.storeSession?.context.id.uuidString, id)
+        let done = try await ask(AutomationMethod.libraryMigrationStatus)
+        XCTAssertEqual((done["run"] as? [String: Any])?["phase"] as? String, "finished", "\(done)")
+        let report = try await ask(AutomationMethod.libraryMigrationReport)
+        XCTAssertNotNil(report["checks"], "\(report)")
+    }
+
     func testABatchRunsAsOneJob() async throws {
         let songs = try await library(), dawn = try XCTUnwrap(songs["Dawn"]), noon = try XCTUnwrap(songs["Noon"])
         let answer = try await ask(AutomationMethod.operationsBatch, ["operations": [

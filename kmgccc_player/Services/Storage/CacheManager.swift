@@ -91,7 +91,6 @@ nonisolated enum DiskCacheRetention {
         targetFraction: Double = 0.80,
         maxAge: TimeInterval? = nil,
         recursive: Bool = false,
-        preservedFileNames: Set<String> = [],
         fileManager: FileManager = .default
     ) -> DiskCacheTrimResult {
         guard maxBytes > 0 else { return .empty }
@@ -137,9 +136,6 @@ nonisolated enum DiskCacheRetention {
             guard let values = try? url.resourceValues(
                 forKeys: [.isRegularFileKey, .contentModificationDateKey, .fileSizeKey]
             ), values.isRegularFile == true else {
-                continue
-            }
-            if preservedFileNames.contains(url.lastPathComponent) {
                 continue
             }
             let size = Int64(values.fileSize ?? 0)
@@ -482,9 +478,6 @@ nonisolated enum CacheManager {
         let result = await Task.detached(priority: .utility) { () -> DiskCacheTrimResult in
             var removedFiles = 0
             var removedBytes: Int64 = 0
-            let manualArtwork = ExternalPlaybackMetadataStore.loadManualArtworkFileNames(
-                from: storage.externalPlaybackMetadataURL.appendingPathComponent("records.json")
-            )
             for area in LibraryCacheArea.allCases {
                 let areaURL = area.url(in: storage)
                 for rule in area.trimRules {
@@ -496,8 +489,7 @@ nonisolated enum CacheManager {
                         maxBytes: rule.budget.maxBytes,
                         targetFraction: rule.budget.targetFraction,
                         maxAge: rule.budget.maxAge,
-                        recursive: rule.recursive,
-                        preservedFileNames: area == .externalPlayback ? manualArtwork : []
+                        recursive: rule.recursive
                     )
                     removedFiles += trimmed.removedFileCount
                     removedBytes += trimmed.removedBytes

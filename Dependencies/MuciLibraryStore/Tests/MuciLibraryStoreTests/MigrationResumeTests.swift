@@ -101,4 +101,69 @@ import Testing
         #expect(again.restartedBecause == "Artists folder removed: AR1")
         #expect(again.failures.isEmpty, "\(again.checks.filter { $0.value != "ok" })")
     }
+
+    @Test func progressCountsUpAcrossStopsAndVerification() throws {
+        let old = try library()
+        let dest = target()
+        let control = MigrationControl()
+        #expect(throws: MigrationError.cancelled) {
+            _ = try LegacyMigrator(legacyRoot: old, targetRoot: dest, batchSize: 1, control: control) { progress in
+                if progress.stage == "tracks", progress.done == 1 { control.cancel() }
+            }.run()
+        }
+        let seen = Mutex<[MigrationProgress]>([])
+        _ = try LegacyMigrator(legacyRoot: old, targetRoot: dest, batchSize: 1) { progress in seen.withLock { $0.append(progress) } }.run()
+        let tracks = seen.withLock { $0.filter { $0.stage == "tracks" && $0.total > 0 } }
+        #expect(tracks.first?.done ?? 0 > 0)
+        #expect(tracks.last.map { $0.done == $0.total } == true)
+        let verify = seen.withLock { $0.filter { $0.stage == "verify" } }
+        #expect(verify.last.map { $0.total > 0 && $0.done == $0.total } == true)
+
+        // Stopping while it verifies keeps the finished stages.
+        let second = MigrationControl()
+        #expect(throws: MigrationError.cancelled) {
+            _ = try LegacyMigrator(legacyRoot: old, targetRoot: dest, control: second) { progress in
+                if progress.stage == "verify" { second.cancel() }
+            }.run()
+        }
+        #expect(try LegacyMigrator(legacyRoot: old, targetRoot: dest).run().failures.isEmpty)
+    }
+
+    @Test func enablingChecksTheOldLibraryAgain() throws {
+        let old = try library()
+        let dest = target()
+        let final = dest.deletingLastPathComponent().appendingPathComponent("New Library")
+        let registryURL = dest.deletingLastPathComponent().appendingPathComponent("registry.json")
+        var registry = LibraryRegistryV2()
+        registry.startedMigrations = [.init(legacyID: "LIB-M", legacyPath: old.path, migratingPath: dest.path, finalPath: final.path)]
+        try registry.save(registryURL)
+        _ = try LegacyMigrator(legacyRoot: old, targetRoot: dest).run()
+
+        try fixture.write(old, "Playlists/P2.json", ["id": "P2", "name": "Later", "items": []])
+        func enable() throws -> Bool {
+            try MigrationCommit.enable(registryURL: registryURL, legacyRoot: old, legacyID: "LIB-M", migrating: dest, final: final)
+        }
+        #expect(try !enable())
+        #expect(FileManager.default.fileExists(atPath: dest.path))
+        _ = try LegacyMigrator(legacyRoot: old, targetRoot: dest).run()
+        #expect(try enable())
+        registry = try LibraryRegistryV2.load(registryURL)
+        #expect(registry.activeLibraryID == "LIB-M" && registry.startedMigrations == [])
+        #expect(try rows(final, "SELECT id FROM playlist WHERE id = 'P2'") == ["P2"])
+    }
+
+    @Test func clonesAreNotFreeable() throws {
+        let folder = fixture.temp("size")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("a.bin")
+        try Data((0..<4_194_304).map { _ in UInt8.random(in: 0...255) }).write(to: file)
+        #expect(LegacyLibrarySize.measure(folder).totalBytes == 4_194_304)
+        #expect(LegacyLibrarySize.measure(folder).freeableBytes >= 4_194_304)
+        guard MigrationAssessment.supportsCloning(folder) else { return }
+        let clone = fixture.temp("size-clone")
+        try #require(clonefile(file.path, clone.path, 0) == 0)
+        defer { try? FileManager.default.removeItem(at: clone) }
+        #expect(LegacyLibrarySize.measure(folder).totalBytes == 4_194_304)
+        #expect(LegacyLibrarySize.measure(folder).freeableBytes < 1_000_000)
+    }
 }

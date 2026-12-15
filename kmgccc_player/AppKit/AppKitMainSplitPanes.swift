@@ -24,6 +24,8 @@ struct AppKitMainSidebarPaneRoot: View {
             LibraryLoadingIndicator()
         } else if appSession.isAwaitingFirstRunLibrarySetup {
             Color.clear
+        } else if appSession.hasCompletedInitialSetup, appSession.awaitsLibraryUpgrade {
+            LibraryUpgradeSidebarPane()
         } else if appSession.hasCompletedInitialSetup {
             // Setup finished without an active library: keep the sidebar and
             // content pane in the same explicit recovery state instead of
@@ -59,6 +61,8 @@ private struct NoLibraryContentPane: View {
                 LibraryLoadingIndicator()
             } else if appSession.hasCompletedInitialSetup, appSession.isAwaitingFirstRunLibrarySetup {
                 firstRunState
+            } else if appSession.hasCompletedInitialSetup, appSession.awaitsLibraryUpgrade {
+                upgradeState
             } else if appSession.hasCompletedInitialSetup {
                 recoveryState
             } else {
@@ -97,6 +101,41 @@ private struct NoLibraryContentPane: View {
         .padding(32)
     }
 
+    private var upgradeState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "externaldrive")
+                .font(.system(size: 44, weight: .light))
+                .foregroundStyle(.secondary)
+
+            Text("升级资料库")
+                .font(.title3.weight(.semibold))
+
+            Text(openFailureMessage ?? "旧版资料库升级后即可打开，原来的资料库保持原样。")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 460)
+
+            HStack(spacing: 10) {
+                Button("升级资料库…") { appSession.libraryUpgrade.request() }
+                    .buttonStyle(AppDialogGlassButtonStyle(kind: .primary, tint: ThemeStore.shared.accentColor))
+
+                Button("新建资料库…", action: presentLibrarySetup)
+                    .buttonStyle(AppDialogGlassButtonStyle(kind: .secondary))
+
+                Button("打开资料库…") { openLibraryPanel() }
+                    .buttonStyle(AppDialogGlassButtonStyle(kind: .secondary))
+            }
+            .padding(.top, 10)
+        }
+        .padding(32)
+    }
+
+    private func presentLibrarySetup() {
+        appSession.librarySetupFlow.present(.setup(.referenced))
+        LibrarySetupPanelPresenter.present(appSession: appSession)
+    }
+
     /// Laid out explicitly rather than with `ContentUnavailableView`: the
     /// failure reason is the only explanation the user gets for a library that
     /// could not open, so it has to render in every appearance and system
@@ -132,10 +171,7 @@ private struct NoLibraryContentPane: View {
                     .buttonStyle(.borderedProminent)
                     .buttonBorderShape(.capsule)
 
-                    Button("新建资料库…") {
-                        appSession.librarySetupFlow.present(.setup(.referenced))
-                        LibrarySetupPanelPresenter.present(appSession: appSession)
-                    }
+                    Button("新建资料库…", action: presentLibrarySetup)
                     .audioDSPCapsuleButtonStyle()
 
                     Button("打开资料库…") { openLibraryPanel() }
@@ -163,6 +199,22 @@ private struct NoLibraryContentPane: View {
                 }
             }
         }
+    }
+}
+
+/// The sidebar while only an old library is there.
+private struct LibraryUpgradeSidebarPane: View {
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "externaldrive")
+                .font(.system(size: 22, weight: .medium))
+                .foregroundStyle(.secondary)
+            Text("资料库等待升级")
+                .font(.callout.weight(.medium))
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .preferredColorScheme(AppSettings.shared.colorScheme)
     }
 }
 

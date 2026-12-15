@@ -1142,7 +1142,7 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
                         identity: identity,
                         effective: effective,
                         matchedTrack: latestMatchedTrack,
-                        manualOverrideArtwork: metadataStore.cachedArtwork(for: identity, source: "manualOverride"),
+                        manualOverrideArtwork: metadataStore.chosenArtwork(for: identity),
                         cachedNetworkArtwork: metadataStore.cachedNetworkArtwork(for: identity),
                         providerArtwork: providerArtwork
                     )
@@ -2160,7 +2160,7 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
             identity: identity,
             effective: resolution.effective,
             matchedTrack: resolution.matchedTrack,
-            manualOverrideArtwork: metadataStore.cachedArtwork(for: identity, source: "manualOverride"),
+            manualOverrideArtwork: metadataStore.chosenArtwork(for: identity),
             cachedNetworkArtwork: metadataStore.cachedNetworkArtwork(for: identity),
             providerArtwork: currentProviderArtworkData()
         )
@@ -2510,7 +2510,6 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
             if let manualOverrideArtwork, !manualOverrideArtwork.isEmpty {
                 let displayTrackID = NowPlayingPresentation.externalArtworkDisplayUUID(for: identity)
                 await self.prepareAndCommitArtwork(manualOverrideArtwork, source: .manualOverride, identity: identity, displayTrackID: displayTrackID)
-                await MainActor.run { metadataStore.updateArtworkSource("manualOverride", for: identity) }
                 return
             }
 

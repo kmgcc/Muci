@@ -9,9 +9,10 @@
 import MotionKit
 import SwiftUI
 
-/// What the panel shows. Each page after the features has its own.
+/// What the panel shows. Each page after the features has its own, and so
+/// does the upgrade of an old library.
 enum OnboardingScene: Hashable {
-    case sources, localMusic, appleMusic, otherPlayers, firstTrack
+    case sources, localMusic, appleMusic, otherPlayers, firstTrack, libraryUpgrade
 
     /// The features fill the card and have no panel.
     init?(step: OnboardingModel.Step) {
@@ -27,7 +28,7 @@ enum OnboardingScene: Hashable {
 
     var usesCharacters: Bool {
         switch self {
-        case .sources, .localMusic: false
+        case .sources, .localMusic, .libraryUpgrade: false
         case .appleMusic, .otherPlayers, .firstTrack: true
         }
     }
@@ -39,6 +40,7 @@ enum OnboardingScene: Hashable {
         case .appleMusic: "连接\n" + .appleMusicLogotype
         case .otherPlayers: "连接\n其他播放器"
         case .firstTrack: "播放你的\n第一首歌"
+        case .libraryUpgrade: "升级\n你的资料库"
         }
     }
 
@@ -49,6 +51,7 @@ enum OnboardingScene: Hashable {
         case .appleMusic: .red
         case .otherPlayers: .purple
         case .firstTrack: .yellow
+        case .libraryUpgrade: .green
         }
     }
 }
@@ -182,6 +185,23 @@ private struct OnboardingStage: View {
             }
         case .firstTrack:
             record(time: time, size: size)
+        case .libraryUpgrade:
+            ZStack {
+                tide(
+                    ["music.note", "text.quote", "photo", "music.note.list", "heart.fill", "clock"],
+                    beat: beat, size: size
+                ) { symbol, depth in
+                    Image(systemName: symbol)
+                        .font(.system(size: 22 + 40 * depth, weight: .semibold))
+                        .foregroundStyle(fill.accentForeground)
+                }
+            }
+            .frame(width: size.width, height: size.height)
+            .zIndex(0)
+            tile(.symbol("externaldrive.fill"), tone: .yellow, side: 112)
+                .rotationEffect(.degrees(sin(beat * .pi) * 4 - 6))
+                .position(x: size.width * 0.5, y: size.height * 0.42)
+                .zIndex(1)
         }
     }
 

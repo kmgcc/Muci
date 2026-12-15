@@ -13,8 +13,10 @@ public final class MigrationControl: Sendable {
 
 public struct MigrationProgress: Sendable, Equatable {
     public var stage: String
-    /// Items finished in this step (tracks for the track stages, 0 otherwise).
+    /// Items finished since the migration first started, of `total` (songs
+    /// in "tracks", songs and files in "verify"; both 0 elsewhere).
     public var done: Int
+    public var total: Int
 }
 
 /// design §14.4 resume when the old library changed while paused: changed
@@ -24,6 +26,14 @@ extension LegacyMigrator {
     /// Stages that read the track rows; rerun after any re-processing.
     static let stagesAfterTracks = ["segments", "albumTrackNumbers", "albumMotion", "resourceFlags", "playlists", "ordering", "enrichment",
                                     "external", "conversions", "history", "analysis", "retention"]
+
+    /// Drops both stores; `run()` opens them again.
+    func closeStores() {
+        try? store?.close()
+        try? global?.pool.close()
+        store = nil
+        global = nil
+    }
 
     func checkCancelled() throws {
         if control?.isCancelled == true { throw MigrationError.cancelled }
@@ -145,7 +155,8 @@ extension LegacyMigrator {
         let done = try store.pool.read { db in
             Set(try String.fetchAll(db, sql: "SELECT id FROM track WHERE id IN (SELECT value FROM json_each(?))", arguments: [text]))
         }
-        try writeTracks(dirs.filter { !done.contains($0.lastPathComponent) }, context: &context) { _ in [] }
+        let remaining = dirs.filter { !done.contains($0.lastPathComponent) }
+        try writeTracks(remaining, before: dirs.count - remaining.count, context: &context) { _ in [] }
         try reassignAlbums(context)
         try store.pool.write { db in try db.execute(sql: "DELETE FROM migration_state WHERE key = 'reprocess.tracks'") }
     }

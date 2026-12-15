@@ -7,6 +7,8 @@ import GRDB
 extension LegacyMigrator {
     func verify() throws {
         let fm = FileManager.default
+        try checkCancelled()
+        progress?(MigrationProgress(stage: "verify", done: 0, total: 0))
         func check(_ name: String, _ problems: [String]) {
             if problems.isEmpty {
                 report.checks[name] = "ok"
@@ -175,7 +177,17 @@ extension LegacyMigrator {
         var coverageProblems: [String] = []
         var mediaProblems: [String] = []
         var statsCompared = 0
+        let images = try db.read { db in try Row.fetchAll(db, sql: "SELECT hash, ext FROM resource WHERE storage = 'file'") }
+        let motions = try db.read { db in try Row.fetchAll(db, sql: "SELECT hash, ext FROM motion_artwork") }
+        let total = tracks.count + images.count + motions.count
+        var done = 0
+        func step() throws {
+            try checkCancelled()
+            progress?(MigrationProgress(stage: "verify", done: done, total: total))
+            done += 1
+        }
         for id in dirIDs("Tracks").sorted() where tracks.contains(id) {
+            try step()
             try autoreleasepool {
                 guard let meta = try? LJ.load(legacy.appendingPathComponent("Tracks/\(id)/meta.json")) else { return }
                 try verifyTrackProvenance(id: id, meta: meta, problems: &provenanceProblems)
@@ -197,10 +209,13 @@ extension LegacyMigrator {
 
         // Resource files: every stored file still hashes to its name.
         var fileProblems: [String] = []
-        let images = try db.read { db in try Row.fetchAll(db, sql: "SELECT hash, ext FROM resource WHERE storage = 'file'") }
-        for row in images where !store.artwork.verify(hash: row["hash"], ext: row["ext"]) { fileProblems.append("artwork \(row["hash"] as String)") }
-        let motions = try db.read { db in try Row.fetchAll(db, sql: "SELECT hash, ext FROM motion_artwork") }
-        for row in motions where !store.motion.verify(hash: row["hash"], ext: row["ext"]) { fileProblems.append("motion \(row["hash"] as String)") }
+        for (area, name, rows) in [(store.artwork, "artwork", images), (store.motion, "motion", motions)] {
+            for row in rows {
+                try step()
+                if !area.verify(hash: row["hash"], ext: row["ext"]) { fileProblems.append("\(name) \(row["hash"] as String)") }
+            }
+        }
+        progress?(MigrationProgress(stage: "verify", done: total, total: total))
         check("resource_files", fileProblems)
 
         // Manual motion selections in enrichment records.

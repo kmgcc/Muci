@@ -61,7 +61,9 @@ artwork or distinct metadata through `operations.batch`; shared values continue 
    query or diagnostics. Reach for `automation capabilities` only when the whole catalog is needed.
 2. For an explicit library-management request, use `library.list` then preview
    `library.create/open/switch/rename/relocate/remove`; paths are picker hints, not authorization.
-   `library.remove` needs the separately granted `library.delete` scope.
+   `library.remove` needs the separately granted `library.delete` scope. A library listed with
+   `migration: required` is upgraded with `library.migration.start` (dry-run, then `confirm=true`),
+   followed with `library.migration.status`.
 3. Compose `library.tracks` predicates (`all`, `any`, `not`, membership, dates, technical fields,
    lyrics/artwork/metadata state), stable sort and pagination.
 4. Save revisions; use `dryRun` for medium/high risk changes and `expectedRevision` for writes.

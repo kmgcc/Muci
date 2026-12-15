@@ -97,6 +97,8 @@ library.list
   按错误详情调用 `library.open` 重新连接，不要盲目重试 switch。
 - `library.rename` 只改显示名；`library.relocate` 先 preview，再经 App recovery transaction
   搬迁完整资料库；两者之后都要重新 `library.list` 验证。
+- `library.list` 中 `migration: required` 的资料库要先升级：`library.migration.start` 先 dry-run，
+  再 `confirm=true`；之后用 `library.migration.status` 跟进，完成后 `library.list` 验证。
 - `library.remove` 先 dry-run，真实操作还需要用户授予 `library.delete` scope 和 App
   前台确认；它的语义是移入 macOS 废纸篓，不是不可恢复的直接删除。
 

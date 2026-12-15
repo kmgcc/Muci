@@ -299,40 +299,6 @@ final class DiskCacheOptimizationTests: XCTestCase {
         XCTAssertEqual(decodedCG.height, height)
     }
 
-    func testDiskCacheRetentionPreservedFileNames() throws {
-        let root = tempDirectory.appendingPathComponent("PreserveTest", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-
-        let fileManager = FileManager.default
-        let now = Date()
-
-        let protectedURL = root.appendingPathComponent("manual_override.img")
-        let expiredURL = root.appendingPathComponent("expired_auto.img")
-
-        try Data(repeating: 1, count: 1000).write(to: protectedURL)
-        try Data(repeating: 2, count: 1000).write(to: expiredURL)
-
-        // Make both files 30 days old (expired)
-        try fileManager.setAttributes([.modificationDate: now.addingTimeInterval(-30 * 86400)], ofItemAtPath: protectedURL.path)
-        try fileManager.setAttributes([.modificationDate: now.addingTimeInterval(-30 * 86400)], ofItemAtPath: expiredURL.path)
-
-        // Trim with TTL of 7 days, but protect manual_override.img
-        let result = DiskCacheRetention.trim(
-            at: root,
-            maxBytes: 500, // Budget is tight, would require evicting both
-            targetFraction: 0.5,
-            maxAge: 7 * 86400,
-            preservedFileNames: ["manual_override.img"],
-            fileManager: fileManager
-        )
-
-        // Only expired_auto.img should be removed
-        XCTAssertEqual(result.removedFileCount, 1)
-        XCTAssertEqual(result.removedBytes, 1000)
-        XCTAssertFalse(fileManager.fileExists(atPath: expiredURL.path))
-        XCTAssertTrue(fileManager.fileExists(atPath: protectedURL.path))
-    }
-
     func testArtworkDataNormalizerEncodedDerivativeData() {
         let width = 256
         let height = 256

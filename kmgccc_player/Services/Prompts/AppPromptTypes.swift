@@ -13,7 +13,8 @@ import Foundation
 /// already on screen. Prompts the user opens themself (Settings, dialogs from
 /// a menu) are outside this system.
 enum AppPromptTier: Int, Comparable, CaseIterable, Sendable {
-    /// Needed before normal use: crash report review, first-run onboarding.
+    /// Needed before normal use: crash report review, first-run onboarding,
+    /// the upgrade of an old library.
     case blocking = 0
     /// Release announcements.
     case release = 1
@@ -49,6 +50,7 @@ extension AppPromptID {
     static let onboarding = AppPromptID("onboarding")
     static let onboardingFirstTrack = AppPromptID("onboardingFirstTrack")
     static let firstRunLibrarySetup = AppPromptID("firstRunLibrarySetup")
+    static let libraryUpgrade = AppPromptID("libraryUpgrade")
 
     static func featureTip(_ key: String) -> AppPromptID {
         AppPromptID("featureTip.\(key)")

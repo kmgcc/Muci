@@ -124,4 +124,48 @@ import Testing
         #expect(cache.byteSize() == 0)
         try cache.clear()
     }
+
+    @Test func playerChoicesRoundTrip() throws {
+        let store = try makeStore()
+        let item = ExternalItem(key: "k", title: "Raw", artist: "A", lastSeenAt: 9)
+        let override = ExternalOverride(title: "Mine", lyrics: "", lyricsTimeOffsetMs: 250, updatedAt: 10)
+        try store.saveOverride(override, for: item)
+        #expect(try store.overrides() == ["k": override])
+        // Saved as a whole: what the new one lacks is gone.
+        let next = ExternalOverride(album: "Al", lyrics: "words", lyricsProvider: "qq", updatedAt: 20)
+        try store.saveOverride(next, for: item)
+        #expect(try store.overrides() == ["k": next])
+
+        let file = try store.chooseArtwork(Data("png".utf8), ext: "png", for: item)
+        #expect(try store.artworkChoices() == ["k": file])
+        try store.saveOverride(ExternalOverride(updatedAt: 30), for: item)
+        #expect(try store.overrides().isEmpty)
+        #expect(try store.artworkChoices() == ["k": file])
+        try store.forget("k")
+        #expect(try store.artworkChoices().isEmpty)
+        #expect(try count(store, "SELECT count(*) FROM external_item") == 0)
+        #expect(try count(store, "SELECT count(*) FROM file_gc") == 1)
+    }
+
+    @Test func importKeepsTheNewerOverride() throws {
+        let store = try makeStore()
+        try store.saveOverride(ExternalOverride(title: "New", updatedAt: 20), for: ExternalItem(key: "k"))
+        try store.importOverrides(["k": ExternalOverride(title: "Old", artist: "A", updatedAt: 10), "e": ExternalOverride(title: " ", updatedAt: 1)])
+        #expect(try store.overrides() == ["k": ExternalOverride(title: "New", artist: "A", updatedAt: 20)])
+    }
+
+    @Test func motionChoiceOfBothShapes() throws {
+        let store = try makeStore()
+        #expect(try store.motionChoice(owner: "apple:1") == nil)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(UUID().uuidString).mp4")
+        try Data("video".utf8).write(to: file)
+        let hash = try store.storeMotionFile(at: file, durationMs: 7000)
+        try store.chooseMotion(owner: "apple:1", [.init(variant: "square", hash: hash, loopStartMs: 1, loopDurationMs: 2, sourceURL: "u")], source: .user(at: 1))
+        let chosen = try #require(try store.motionChoice(owner: "apple:1"))
+        #expect(chosen.map(\.variant) == ["square"] && chosen.first?.durationMs == 7000 && chosen.first?.provenance.sourceURL == "u")
+        try store.chooseMotion(owner: "apple:1", [], source: .user(at: 2))
+        #expect(try store.motionChoice(owner: "apple:1") == [])
+        try store.resetMotion(owner: "apple:1")
+        #expect(try store.motionChoice(owner: "apple:1") == nil)
+    }
 }

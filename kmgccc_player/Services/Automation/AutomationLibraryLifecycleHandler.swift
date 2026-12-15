@@ -15,6 +15,7 @@ struct AutomationLibraryLifecycleHandler {
     static let methods: Set<String> = [
         AutomationMethod.libraryList, AutomationMethod.libraryGet, AutomationMethod.libraryCreate, AutomationMethod.libraryOpen,
         AutomationMethod.librarySwitch, AutomationMethod.libraryRename, AutomationMethod.libraryRelocate, AutomationMethod.libraryRemove,
+        AutomationMethod.libraryMigrationStatus, AutomationMethod.libraryMigrationStart, AutomationMethod.libraryMigrationReport,
     ]
 
     func handle(_ request: AutomationRequest) async -> AutomationResponse {
@@ -34,6 +35,11 @@ struct AutomationLibraryLifecycleHandler {
             case AutomationMethod.libraryRename: return try await change.rename()
             case AutomationMethod.libraryRelocate: return try await change.relocate()
             case AutomationMethod.libraryRemove: return try await change.remove()
+            case AutomationMethod.libraryMigrationStatus:
+                guard AutomationResponseSupport.isEmptyParameters(request.params) else { throw AutomationParameterError.unknown(Array(parameters.values.keys)) }
+                return await change.migrationStatus()
+            case AutomationMethod.libraryMigrationStart: return try await change.startMigration()
+            case AutomationMethod.libraryMigrationReport: return try await change.migrationReport()
             default: throw AutomationFailure(.methodNotFound, "Unsupported automation method: \(request.method).")
             }
         }
@@ -59,10 +65,11 @@ struct AutomationLibraryLifecycleHandler {
         func summaries() async -> [AutomationLibrarySummary] {
             let current = libraries.libraries.map(summary)
             let known = Set(current.map(\.id))
-            let legacy = await Task.detached { LegacyLibraryList.load() }.value
-            return current + legacy.filter { !known.contains($0.id) }.map {
-                AutomationLibrarySummary(id: $0.id, displayName: $0.name, mode: $0.mode.flatMap(AutomationLibraryMode.init(rawValue:)) ?? .managed,
-                                         isActive: false, format: "legacy", migration: "required")
+            await libraries.findLegacyLibraries()
+            return current + libraries.legacyLibraries.compactMap { library in
+                guard !library.isMigrated, let id = UUID(uuidString: library.id), !known.contains(id) else { return nil }
+                return AutomationLibrarySummary(id: id, displayName: library.name, mode: library.mode.flatMap { AutomationLibraryMode(rawValue: $0.rawValue) } ?? .managed,
+                                                isActive: false, format: "legacy", migration: "required")
             }
         }
 
@@ -210,6 +217,86 @@ struct AutomationLibraryLifecycleHandler {
             try await libraries.remove(entry.uuid!)
             return result(applied: true, confirmed: true, id: entry.uuid, path: entry.path,
                           "Library moved to the macOS Trash; the App selected the next active library.")
+        }
+
+        // MARK: Upgrading a library from before 2.5
+
+        private var migration: LibraryMigrationController { appSession.libraryUpgrade.migration }
+
+        func migrationStatus(applied: Bool = false, dryRun: Bool = false, _ message: String? = nil) async -> AutomationLibraryMigrationResult {
+            await libraries.findLegacyLibraries()
+            let found = libraries.legacyLibraries.map {
+                AutomationLibraryMigrationResult.Library(id: $0.id, displayName: $0.name, path: $0.root.path,
+                                                         state: $0.isMigrated ? "finished" : $0.started == nil ? "required" : "unfinished")
+            }
+            let waiting = migration.waiting.count
+            return AutomationLibraryMigrationResult(
+                libraries: found, run: run(), applied: applied, dryRun: dryRun,
+                message: message ?? (waiting == 0 ? "No library waits to be upgraded." : "\(waiting) library(ies) from before 2.5 can be upgraded with library.migration.start."))
+        }
+
+        private func run() -> AutomationLibraryMigrationResult.Run? {
+            guard let library = migration.library else { return nil }
+            var problems: [String] = [], space: MigrationAssessment.Space?
+            let phase: String
+            switch migration.phase {
+            case .checking: phase = "checking"
+            case .ready(let assessment):
+                phase = "ready"
+                space = assessment.space
+                if assessment.compatibility != .compatible { problems.append("compatibility: \(assessment.compatibility)") }
+                problems += assessment.blockers.map(\.code)
+            case .running: phase = "running"
+            case .stopping: phase = "stopping"
+            case .paused: phase = "paused"
+            case .failed(let failure):
+                phase = "failed"
+                if case .notVerified(let report) = failure { problems = report.failures } else { problems = [LibraryUpgradeText.failure(failure)] }
+            case .finished: phase = "finished"
+            }
+            let progress = migration.progress
+            return .init(libraryID: library.id, phase: phase, step: migration.isRunning ? String(describing: progress.step) : nil,
+                         done: progress.done, total: progress.total, newPath: migration.plan?.finalPath,
+                         requiredBytes: space?.requiredBytes, availableBytes: space?.availableBytes, problems: problems)
+        }
+
+        /// Shows the upgrade card and starts it there, so that the listener
+        /// sees it and can stop it.
+        func startMigration() async throws -> AutomationLibraryMigrationResult {
+            await libraries.findLegacyLibraries()
+            let id = try parameters.string("libraryID")
+            if migration.isRunning { throw AutomationFailure(.conflict, "An upgrade is already running.", details: .object(["libraryID": .string(migration.library?.id ?? "")])) }
+            let library = id.map { id in migration.waiting.first { $0.id.caseInsensitiveCompare(id) == .orderedSame } } ?? migration.waiting.first
+            guard let library else { throw LibraryManagerError.notRegistered }
+            let isPreview = try isDryRun
+            if !isPreview {
+                try await confirm("升级资料库需要 confirm=true，并由播放器在前台确认。", ["libraryID": .string(library.id)], title: "升级资料库？",
+                                  text: "要升级“\(library.name)”吗？完成后会打开新的资料库，旧资料库保持原样。")
+                appSession.libraryUpgrade.request(library)
+            } else {
+                migration.select(library)
+            }
+            while case .checking = migration.phase { try await Task.sleep(for: .milliseconds(50)) }
+            guard case .ready(let assessment) = migration.phase else { return await migrationStatus("The upgrade changed meanwhile.") }
+            if isPreview { return await migrationStatus(dryRun: true, "Preview only. Nothing was written; `run` holds the space needed and what stands in the way.") }
+            guard assessment.canStart else {
+                throw AutomationFailure(.conflict, "This library cannot be upgraded now.", details: .object(["problems": .array((run()?.problems ?? []).map { .string($0) })]))
+            }
+            migration.start()
+            return await migrationStatus(applied: true, "The upgrade runs; follow it with library.migration.status.")
+        }
+
+        func migrationReport() async throws -> AutomationJSONValue {
+            let id = try parameters.uuid("libraryID")
+            let url: URL? = if let id {
+                libraries.library(id).map { URL(fileURLWithPath: $0.path).appendingPathComponent(LibraryMigrationController.reportName) }
+            } else {
+                migration.reportURL ?? libraries.session?.context.rootURL.appendingPathComponent(LibraryMigrationController.reportName)
+            }
+            guard let url, let data = await LibraryManager.offMainValue({ try? Data(contentsOf: url) }) else {
+                throw AutomationFailure(.invalidRequest, "There is no upgrade report for this library.")
+            }
+            return try AutomationWireCoding.decoder().decode(AutomationJSONValue.self, from: data)
         }
     }
 }

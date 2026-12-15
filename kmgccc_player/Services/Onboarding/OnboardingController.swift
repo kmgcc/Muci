@@ -103,6 +103,7 @@ final class OnboardingController {
         coordinator.finish(.onboarding)
         Task { [appSession] in
             _ = await appSession.ensureLibraryForOnboarding(handsOverOnFailure: true)
+            appSession.offerLibraryUpgradeIfNeeded()
         }
     }
 

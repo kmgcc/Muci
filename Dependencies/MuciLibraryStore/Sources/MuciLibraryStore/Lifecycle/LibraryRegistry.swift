@@ -60,7 +60,8 @@ public enum LibraryLocation {
 /// What a folder holds, read without opening a session.
 public enum LibraryFolder: Equatable, Sendable {
     case library(LibraryInfo)
-    /// A library from before 2.5: it has to be migrated.
+    /// A library from before 2.5: it has to be migrated. Those from before
+    /// 2.3 have no `library.json`; the assessment tells them apart.
     case legacy
     /// Missing, empty, or left over from a creation that never finished.
     case empty
@@ -84,6 +85,7 @@ public enum LibraryFolder: Equatable, Sendable {
             return info.map(LibraryFolder.library) ?? .empty
         }
         if files.fileExists(atPath: root.appendingPathComponent("library.json").path) { return .legacy }
+        if ["Tracks", "Playlists"].allSatisfy({ files.fileExists(atPath: root.appendingPathComponent($0).path) }) { return .legacy }
         guard files.fileExists(atPath: root.path) else { return .empty }
         let ignored: Set<String> = [".DS_Store", ".localized", "Library.lock"]
         return try files.contentsOfDirectory(atPath: root.path).allSatisfy(ignored.contains) ? .empty : .other

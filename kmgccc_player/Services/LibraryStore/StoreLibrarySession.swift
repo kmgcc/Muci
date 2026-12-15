@@ -37,6 +37,7 @@ nonisolated func offMain<T: Sendable>(_ body: @escaping @Sendable () throws -> T
 @MainActor
 final class StoreLibrarySession {
     let context: LibraryContext
+    private let choices: ExternalPlaybackChoices
     private(set) var store: LibraryStore?
     private(set) var info: LibraryInfo?
     /// Player, coordinator, meter and lyrics model of this library.
@@ -68,8 +69,9 @@ final class StoreLibrarySession {
     /// Stops for the live queries started in this session (§11.4 step 1).
     private var liveQueryStops: [ObjectIdentifier: @Sendable () async -> Void] = [:]
 
-    init(context: LibraryContext) {
+    init(context: LibraryContext, choices: ExternalPlaybackChoices = ExternalPlaybackChoices()) {
         self.context = context
+        self.choices = choices
         operations = LibraryOperationCoordinator(libraryID: context.id, sessionGeneration: context.generation)
     }
 
@@ -153,7 +155,7 @@ final class StoreLibrarySession {
         guard let store, let info, playback == nil, !isClosing else { return }
         let playback = StorePlaybackStack(
             store: store, libraryRoot: context.rootURL, instanceID: info.instanceID, sourceAccess: sourceAccess,
-            readCurrentTrack: { [weak self] id in
+            choices: choices, readCurrentTrack: { [weak self] id in
                 guard let self else { throw StoreLibrarySessionError.closed }
                 return try await self.read { try $0.nowPlayingTrack(id) }
             })

@@ -14,8 +14,8 @@ import Observation
 
 nonisolated enum LibraryManagerError: LocalizedError, Equatable {
     case noLibrary
-    /// From before 2.5.
-    case needsMigration
+    /// From before 2.5, or begun to be upgraded and not finished.
+    case needsMigration(URL)
     case unreadable
     case newerFormat
     /// Registered, but gone from where it was.
@@ -35,11 +35,13 @@ nonisolated enum LibraryManagerError: LocalizedError, Equatable {
     case notCreated
     case notMoved
     case notRecycled(String)
+    /// An old library with a music folder inside it.
+    case holdsMusic
 
     var errorDescription: String? {
         switch self {
         case .noLibrary: "所选位置没有资料库。"
-        case .needsMigration: "旧资料库需要先迁移。"
+        case .needsMigration: "这是旧版资料库，升级后即可打开。"
         case .unreadable: "资料库文件无法读取或格式不兼容。"
         case .newerFormat: "资料库由较新版本的 Muci 写入，请更新后打开。"
         case .missing: "找不到资料库，请重新选择位置。"
@@ -56,6 +58,7 @@ nonisolated enum LibraryManagerError: LocalizedError, Equatable {
         case .notCreated: "创建资料库失败，请检查存储目录权限后重试。"
         case .notMoved: "资料库没有移动，请检查目标位置的空间和权限。"
         case .notRecycled(let reason): "资料库没有移到废纸篓：\(reason)"
+        case .holdsMusic: "旧资料库中有正在使用的音乐文件夹，请先将它移到别处。"
         }
     }
 
@@ -66,7 +69,7 @@ nonisolated enum LibraryManagerError: LocalizedError, Equatable {
         case LibraryStoreError.newerSchema: LibraryManagerError.newerFormat
         case is LibraryStoreError, is LibraryLeaseError: LibraryManagerError.unreadable
         case LibraryOpenError.noLibrary: LibraryManagerError.noLibrary
-        case LibraryOpenError.migrationNotFinished: LibraryManagerError.needsMigration
+        case LibraryOpenError.migrationNotFinished: LibraryManagerError.needsMigration(root ?? URL(fileURLWithPath: "/"))
         case StoreLibrarySessionError.copyNeedsDecision(let original):
             LibraryManagerError.copy(at: root ?? URL(fileURLWithPath: "/"), original: URL(fileURLWithPath: original, isDirectory: true))
         case is LibraryManagerError, is StoreLibrarySessionError, is CancellationError: error
@@ -115,30 +118,38 @@ final class LibraryManager {
     private(set) var session: StoreLibrarySession?
     /// One library is closing or another one is being put together.
     private(set) var isTransitioning = false
+    /// Libraries from before 2.5 found on this Mac, the one last used first.
+    var legacyLibraries: [LegacyLibrary] = []
     /// Operations running or waiting.
     private(set) var pendingOperations = 0
 
     /// The open library's services have stopped; the window lets go of it.
     @ObservationIgnored var willClose: (@MainActor () async -> Void)?
     @ObservationIgnored var didOpen: (@MainActor (StoreLibrarySession) async -> Void)?
+    /// Offers the upgrade of the old library at a folder someone opened;
+    /// false when this is not the time.
+    @ObservationIgnored var offerUpgrade: (@MainActor (URL) -> Bool)?
     /// The library stays usable, but something about it could not be kept.
     @ObservationIgnored var onProblem: (@MainActor (LibraryManagerError) -> Void)?
 
-    @ObservationIgnored private let registryURL: URL
-    @ObservationIgnored private let legacyRegistryURL: URL
-    @ObservationIgnored private let defaultRoots: [URL]
-    @ObservationIgnored private let recycle: @Sendable (URL) async throws -> Void
+    @ObservationIgnored let registryURL: URL
+    @ObservationIgnored let legacyRegistryURL: URL
+    @ObservationIgnored let defaultRoots: [URL]
+    /// The user's choices for other apps' songs, the same in every library.
+    @ObservationIgnored let choices: ExternalPlaybackChoices
+    @ObservationIgnored let recycle: @Sendable (URL) async throws -> Void
     @ObservationIgnored private var generation: UInt64 = 0
     @ObservationIgnored private var last: Task<Void, Never>?
 
     /// `defaultRoots`: where a library is looked for when none is listed;
     /// the last one is where the first is made.
     init(registryURL: URL = LibraryManager.defaultRegistryURL, legacyRegistryURL: URL = LegacyLibraryList.defaultURL,
-         defaultRoots: [URL] = LibraryLocationStore.factoryDefaultRootURLs,
+         defaultRoots: [URL] = LibraryLocationStore.factoryDefaultRootURLs, choices: ExternalPlaybackChoices = ExternalPlaybackChoices(),
          recycle: @escaping @Sendable (URL) async throws -> Void = LibraryManager.moveToTrash) {
         self.registryURL = registryURL
         self.legacyRegistryURL = legacyRegistryURL
         self.defaultRoots = defaultRoots
+        self.choices = choices
         self.recycle = recycle
     }
 
@@ -399,7 +410,7 @@ final class LibraryManager {
 
     // MARK: Inside an operation
 
-    private func exclusively<T: Sendable>(_ body: @escaping @MainActor () async throws -> T) async throws -> T {
+    func exclusively<T: Sendable>(_ body: @escaping @MainActor () async throws -> T) async throws -> T {
         let previous = last
         pendingOperations += 1
         let task = Task { @MainActor in
@@ -411,7 +422,7 @@ final class LibraryManager {
         return try await task.value
     }
 
-    private func exclusively<T: Sendable>(_ body: @escaping @MainActor () async -> T) async -> T {
+    func exclusively<T: Sendable>(_ body: @escaping @MainActor () async -> T) async -> T {
         let previous = last
         pendingOperations += 1
         let task = Task { @MainActor in
@@ -423,7 +434,7 @@ final class LibraryManager {
         return await task.value
     }
 
-    private func loadRegistry() async throws {
+    func loadRegistry() async throws {
         let url = registryURL
         registry = try await offMain {
             // A migration that stopped between its last steps ends first (§14.6).
@@ -432,9 +443,10 @@ final class LibraryManager {
             }
             return try LibraryRegistryV2.load(url)
         }
+        await findLegacyLibraries()
     }
 
-    private func save(_ change: @escaping @Sendable (inout LibraryRegistryV2) -> Void) async throws {
+    func save(_ change: @escaping @Sendable (inout LibraryRegistryV2) -> Void) async throws {
         let url = registryURL
         do {
             registry = try await offMain {
@@ -443,6 +455,7 @@ final class LibraryManager {
                 try registry.save(url)
                 return registry
             }
+            await findLegacyLibraries()
         } catch {
             Log.error("[LibraryManager] list not saved: \(error)", category: .library)
             change(&registry)
@@ -461,7 +474,7 @@ final class LibraryManager {
     }
 
     @discardableResult
-    private func performOpen(at url: URL, expecting expected: UUID?) async throws -> StoreLibrarySession {
+    func performOpen(at url: URL, expecting expected: UUID?) async throws -> StoreLibrarySession {
         let (root, info): (URL, LibraryInfo)
         do { (root, info) = try await offMain { try Self.library(at: url) } } catch { throw LibraryManagerError.of(error, at: url) }
         guard let id = UUID(uuidString: info.id), let mode = MusicLibraryMode(rawValue: info.mode) else { throw LibraryManagerError.unreadable }
@@ -469,7 +482,8 @@ final class LibraryManager {
         if let session, session.isOpen, session.context.id == id, Self.isSamePlace(session.context.rootURL, root) { return session }
 
         generation &+= 1
-        let next = StoreLibrarySession(context: LibraryContext(id: id, mode: mode, rootURL: root, generation: generation))
+        await choices.load()
+        let next = StoreLibrarySession(context: LibraryContext(id: id, mode: mode, rootURL: root, generation: generation), choices: choices)
         do { try await next.open(registry: registry) } catch {
             Log.error("[LibraryManager] not opened \(root.path): \(error)", category: .library)
             throw LibraryManagerError.of(error, at: root)
@@ -515,13 +529,11 @@ final class LibraryManager {
             }
         }
         if let failure { return .failed(failure) }
-        let roots = defaultRoots, legacy = legacyRegistryURL
-        let found = await Self.offMainValue { () -> (library: URL?, isLegacy: Bool) in
-            let folders = roots.map { ($0, try? LibraryFolder.inspect($0)) }
-            let library = folders.first { if case .library = $0.1 { true } else { false } }?.0
-            return (library, folders.contains { $0.1 == .legacy } || !LegacyLibraryList.load(legacy).isEmpty)
+        let roots = defaultRoots
+        let library = await Self.offMainValue {
+            roots.first { if case .library? = try? LibraryFolder.inspect($0) { true } else { false } }
         }
-        if let library = found.library {
+        if let library {
             do {
                 try await performOpen(at: library, expecting: nil)
                 return .opened
@@ -529,7 +541,7 @@ final class LibraryManager {
                 return .failed(error)
             }
         }
-        return found.isLegacy ? .needsMigration : .noLibrary
+        return legacyLibraries.contains { !$0.isMigrated } ? .needsMigration : .noLibrary
     }
 
     private func openSuccessor(of entry: Entry) async {
@@ -620,7 +632,7 @@ final class LibraryManager {
         await offMainValue { try? SystemBookmarkResolver().refreshBookmark(for: root) }
     }
 
-    private nonisolated static func offMainValue<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
+    nonisolated static func offMainValue<T: Sendable>(_ body: @escaping @Sendable () -> T) async -> T {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .userInitiated).async { continuation.resume(returning: body()) }
         }
@@ -636,15 +648,15 @@ final class LibraryManager {
     }
 
     private nonisolated static func library(at url: URL) throws -> (URL, LibraryInfo) {
-        var isLegacy = false
+        var legacy: URL?
         for root in [url, url.appendingPathComponent(LibraryPaths.rootDirectoryName), url.appendingPathComponent(LibraryPaths.legacyRootDirectoryName)] {
             switch try LibraryFolder.inspect(root) {
             case .library(let info): return (root.standardizedFileURL, info)
-            case .legacy: isLegacy = true
+            case .legacy: legacy = legacy ?? root.standardizedFileURL
             case .empty, .other: break
             }
         }
-        throw isLegacy ? LibraryManagerError.needsMigration : LibraryManagerError.noLibrary
+        throw legacy.map(LibraryManagerError.needsMigration) ?? LibraryManagerError.noLibrary
     }
 
     private nonisolated static func check(_ root: URL) throws {

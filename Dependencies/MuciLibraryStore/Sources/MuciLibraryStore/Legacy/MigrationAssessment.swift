@@ -57,7 +57,8 @@ public struct MigrationAssessment: Codable, Sendable, Equatable {
     static let sidecarSample = 200
 
     /// `targetParent` is where `<name>.muci-migrating` and the final folder go.
-    public static func assess(legacyRoot: URL, targetParent: URL) -> MigrationAssessment {
+    /// `resuming`: what an earlier run already wrote counts as space.
+    public static func assess(legacyRoot: URL, targetParent: URL, resuming: URL? = nil) -> MigrationAssessment {
         var result = MigrationAssessment()
         let fm = FileManager.default
         let legacy = legacyRoot.standardizedFileURL
@@ -156,10 +157,11 @@ public struct MigrationAssessment: Codable, Sendable, Equatable {
         }
 
         // §14.3 space.
-        let space = estimateSpace(legacy: legacy, targetParent: targetParent, managed: result.mode == "managed")
+        var space = estimateSpace(legacy: legacy, targetParent: targetParent, managed: result.mode == "managed")
         if !["apfs", "hfs"].contains(space.fileSystem) {
             result.warnings.append(Issue("target.limitedFileSystem", "\(space.fileSystem): no clones; files are copied and checked"))
         }
+        if let resuming { space.requiredBytes = max(0, space.requiredBytes - LegacyLibrarySize.measure(resuming).totalBytes) }
         if space.availableBytes < space.requiredBytes {
             result.blockers.append(Issue("space.insufficient", "needs \(space.requiredBytes) bytes, \(space.availableBytes) available"))
         }
