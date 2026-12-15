@@ -965,7 +965,11 @@ final class PlaybackCoordinator {
                 "[TrackSwitch] appearance deadline reached; committing without it",
                 category: .playback
             )
-            if let committed = self.commitTrackSwitch(generation: generation) {
+            self.switchCommitWatchdogTask = nil
+            if let committed = self.commitTrackSwitch(
+                generation: generation,
+                committedByWatchdog: true
+            ) {
                 DebugUIHooks.record(
                     "track-switch commit gen=\(generation) track=\(FirstUseHitchDiagnostics.trackIDPrefix(committed.localTrack?.id)) prepare=watchdog lyrics=\(committed.lyricsText?.count ?? 0)"
                 )
@@ -1074,7 +1078,10 @@ final class PlaybackCoordinator {
     /// Publishes the staged track exactly once. Returns the committed
     /// presentation, or `nil` when playback already moved to another track.
     @discardableResult
-    private func commitTrackSwitch(generation: UInt64) -> NowPlayingPresentation? {
+    private func commitTrackSwitch(
+        generation: UInt64,
+        committedByWatchdog: Bool = false
+    ) -> NowPlayingPresentation? {
         let switchCommitStart = ProcessInfo.processInfo.systemUptime
         guard generation == switchGeneration,
               let pending = pendingSwitch,
@@ -1089,8 +1096,16 @@ final class PlaybackCoordinator {
             return nil
         }
 
-        switchCommitWatchdogTask?.cancel()
-        switchCommitWatchdogTask = nil
+        // The watchdog commits from inside `switchCommitWatchdogTask`. Cancelling
+        // that task here would mark the commit's own task cancelled before the
+        // synchronous presentation callbacks run, so the lyric TTML decode (which
+        // observes Task.isCancelled) would reject the new document and leave the
+        // previous track's lyrics on screen. A watchdog commit lets its task
+        // finish normally; a preparation-task commit still stops the watchdog.
+        if !committedByWatchdog {
+            switchCommitWatchdogTask?.cancel()
+            switchCommitWatchdogTask = nil
+        }
 
         var newPresentation = pending.presentation
         newPresentation.currentTime = playback.currentTime

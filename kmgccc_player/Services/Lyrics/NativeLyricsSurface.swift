@@ -207,12 +207,11 @@ final class NativeLyricsSurface: NSObject {
             return
         }
 
-        self.currentTime = effectiveTime
-        self.isPlaying = isPlaying
-        lastInputTTML = rawText
-        lastInputTrackID = trackID
-
         if rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            self.currentTime = effectiveTime
+            self.isPlaying = isPlaying
+            lastInputTTML = rawText
+            lastInputTrackID = trackID
             entryDiagnostics = nil
             // `clear` queues an empty frame and already drops the glyph cache,
             // layout and groups. Releasing the renderer here immediately pauses
@@ -260,7 +259,7 @@ final class NativeLyricsSurface: NSObject {
             view.install(
                 document: decoded,
                 mediaDuration: mediaDuration,
-                time: self.currentTime,
+                time: effectiveTime,
                 playing: isPlaying
             )
             let installEnd = CACurrentMediaTime()
@@ -271,25 +270,45 @@ final class NativeLyricsSurface: NSObject {
                 (installEnd - decodeEnd) * 1000,
                 cacheHit ? "hit" : "miss"
             ))
+            self.currentTime = effectiveTime
+            self.isPlaying = isPlaying
+            lastInputTTML = rawText
+            lastInputTrackID = trackID
             lastError = nil
             lastTTML = rawText
             lastTrackID = trackID
+        } catch is CancellationError {
+            // A cancelled caller is not a rejected document. Leave the input
+            // identity untouched so the next snapshot or activation retries the
+            // new track, instead of remembering it as a bad payload while the
+            // previous track's lyrics remain on screen.
+            return
         } catch {
             entryDiagnostics = nil
-            // Parse before replacing the previous visible document. The native
-            // view follows the same failure boundary as the old bridge: an
-            // invalid payload is recorded and the last valid surface remains.
+            self.currentTime = effectiveTime
+            self.isPlaying = isPlaying
+            lastInputTTML = rawText
+            lastInputTrackID = trackID
             lastError = error
             Log.error(
                 "Native lyrics TTML rejected role=\(role.rawValue): \(error.localizedDescription)",
                 category: .lyrics
             )
-            view.synchronize(
-                time: self.currentTime,
-                playing: isPlaying,
-                seek: true,
-                motion: .immediate
-            )
+            if lastTrackID != trackID {
+                // The document on screen belongs to another track. Keeping it
+                // would present the previous song's lyrics under the new track.
+                view.clear(time: effectiveTime, playing: isPlaying)
+                lastTTML = ""
+                lastTrackID = trackID
+            } else {
+                // Same-track refresh: keep the last valid document visible.
+                view.synchronize(
+                    time: self.currentTime,
+                    playing: isPlaying,
+                    seek: true,
+                    motion: .immediate
+                )
+            }
         }
         pendingClickSeek = false
     }

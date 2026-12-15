@@ -57,6 +57,67 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
     }
 
     @MainActor
+    func testCancelledDecodeDoesNotPoisonNextTrackAndNextSnapshotRetries() async {
+        let surface = NativeLyricsSurface(role: .main)
+        let previousID = UUID()
+        let nextID = UUID()
+        let next = "<tt xmlns='http://www.w3.org/ns/ttml'><body><div><p begin='1s' end='5s'>Next</p></div></body></tt>"
+        surface.applyTrack(trackID: previousID, ttml: mainTTML, currentTime: 1, isPlaying: false)
+
+        // A switch committed from a task that has since been cancelled must not
+        // be recorded as a rejected TTML payload. TTMLDecoder observes
+        // Task.isCancelled, so the decode throws CancellationError.
+        let cancelled = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(5))
+            surface.applyTrack(
+                trackID: nextID,
+                ttml: next,
+                currentTime: 1,
+                isPlaying: false,
+                forceLyricsReload: true
+            )
+        }
+        cancelled.cancel()
+        await cancelled.value
+
+        XCTAssertEqual(surface.lastTrackID, previousID)
+        XCTAssertEqual(surface.lastTTML, mainTTML)
+        XCTAssertNil(surface.lastError)
+
+        // A later ordinary (non-forced) snapshot for the same next track must
+        // still see a changed input and retry the install.
+        surface.applyTrack(trackID: nextID, ttml: next, currentTime: 1, isPlaying: false)
+        XCTAssertEqual(surface.lastTrackID, nextID)
+        XCTAssertEqual(surface.lastTTML, next)
+        XCTAssertNil(surface.lastError)
+        XCTAssertEqual(surface.view.document?.groups.first?.main.words.first?.text, "Next")
+    }
+
+    @MainActor
+    func testRejectedDifferentTrackClearsPreviousDocument() {
+        let surface = NativeLyricsSurface(role: .main)
+        let previousID = UUID()
+        let nextID = UUID()
+        let invalid = "<tt xmlns='http://www.w3.org/ns/ttml'><body><div><p begin='1s' end='2s'>Broken</div></body></tt>"
+
+        surface.applyTrack(trackID: previousID, ttml: mainTTML, currentTime: 2, isPlaying: true)
+        XCTAssertNotNil(surface.view.document)
+
+        surface.applyTrack(
+            trackID: nextID,
+            ttml: invalid,
+            currentTime: 0,
+            isPlaying: true,
+            forceLyricsReload: true
+        )
+
+        XCTAssertNotNil(surface.lastError)
+        XCTAssertEqual(surface.lastTrackID, nextID)
+        XCTAssertEqual(surface.lastTTML, "")
+        XCTAssertNil(surface.view.document, "The previous track's lyrics must not stay on the new track.")
+    }
+
+    @MainActor
     func testCachedDocumentDoesNotReplaceEditedLyricsForSameTrack() throws {
         let surface = NativeLyricsSurface(role: .main)
         let trackID = UUID()
@@ -1215,8 +1276,9 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
         )
         let validDocument = surface.view.document
 
+        // A same-track refresh with an invalid payload keeps the valid surface.
         surface.applyTrack(
-            trackID: UUID(),
+            trackID: validID,
             ttml: "not TTML",
             currentTime: 3,
             isPlaying: true
@@ -1612,7 +1674,8 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
         let originalDoc = surface.view.document
         XCTAssertNotNil(originalDoc)
 
-        surface.applyTrack(trackID: UUID(), ttml: "<<bad-ttml>>", currentTime: 2.5, isPlaying: true)
+        // A same-track refresh with an invalid payload keeps the valid surface.
+        surface.applyTrack(trackID: validID, ttml: "<<bad-ttml>>", currentTime: 2.5, isPlaying: true)
 
         XCTAssertEqual(surface.view.document, originalDoc)
         XCTAssertEqual(surface.lastTrackID, validID)
