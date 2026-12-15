@@ -114,6 +114,9 @@ struct SkinSceneNodeV2View: View {
         // Read so a seek while paused draws the node once at the new position; its watches
         // then see the new line.
         _ = data.seekRevision
+        // A sidecar can finish while the transport is paused. Wake only
+        // timeline readers; publishing a document is not a transport seek.
+        if node.ownDomains.contains(.lyricsTimeline) { _ = data.lyrics["lyrics.cueRevision"] }
         let playing = components.snapshot.playback.isPlaying
         return !active || node.frameInputs.isStill(playing: playing, timeMoves: data.timeMoves(playing: playing), following: followers.isMoving || data.sharedFollowers.isMoving)
     }

@@ -14,11 +14,14 @@ struct SkinPlaybackReader<Content: View>: View {
 /// may contain NaN. A new palette, playback tick or seek needs no new sheet.
 nonisolated struct SkinLyricsCueInput: Equatable, Sendable {
     let ttml: String
+    let trackID: UUID?
     let configuration: LyricsConfiguration
     let mediaDuration: Double?
 
-    init(ttml: String, configuration: LyricsConfiguration, mediaDuration: Double?, ownsLead: Bool = false) {
+    init(ttml: String, configuration: LyricsConfiguration, mediaDuration: Double?,
+         ownsLead: Bool = false, trackID: UUID? = nil) {
         self.ttml = ttml
+        self.trackID = trackID
         var config = configuration
         // Zero leadIn still allows an adaptive entrance. 字潮 owns the entire lead.
         if ownsLead { config.behavior.timing.isLeadInEnabled = false }
@@ -27,7 +30,7 @@ nonisolated struct SkinLyricsCueInput: Equatable, Sendable {
     }
 
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.ttml == rhs.ttml && lhs.mediaDuration == rhs.mediaDuration
+        lhs.trackID == rhs.trackID && lhs.ttml == rhs.ttml && lhs.mediaDuration == rhs.mediaDuration
             && lhs.configuration.behavior.timing == rhs.configuration.behavior.timing
             && lhs.configuration.behavior.outro == rhs.configuration.behavior.outro
     }
@@ -75,8 +78,11 @@ struct SkinLyricsReader<Content: View>: View {
         let role: LyricsSurfaceRole = surface == .window ? .main : .fullscreen
         let revision = manager.documentPublication.revision
         let config = manager.configurationForConsumers(role: role)
+        let trackID = playback.stablePresentation.displayTrackID
         let duration = manager.currentMediaDuration ?? playback.stablePresentation.duration
-        let key = SkinLyricsCueInput(ttml: manager.currentTTML, configuration: config, mediaDuration: duration)
+        // A local sidecar may still be loading while the player is on a new track.
+        let key = SkinLyricsCueInput(ttml: manager.currentTrackID == trackID ? manager.currentTTML : "",
+                                     configuration: config, mediaDuration: duration, trackID: trackID)
         // Publish the document and its cues atomically. A slow decode from the
         // previous track must never impersonate the current track.
         Group {
@@ -87,7 +93,7 @@ struct SkinLyricsReader<Content: View>: View {
                     cues: key.ttml.isEmpty ? nil : loaded?.cues,
                     currentTime: playback.liveLyricsTime,
                     isPlaying: playback.presentation.effectiveLyricsIsPlaying,
-                    configuration: config, originalTTML: manager.currentTTML
+                    configuration: config, originalTTML: key.ttml
                 ))
             } else {
                 Color.clear
@@ -97,9 +103,11 @@ struct SkinLyricsReader<Content: View>: View {
             guard !key.ttml.isEmpty else { loaded = nil; return }
             guard loaded?.key != key, key.ttml == manager.currentTTML else { return }
             let document = await manager.documentForConsumers()
-            guard !Task.isCancelled, key.ttml == manager.currentTTML else { return }
+            guard !Task.isCancelled, key.trackID == manager.currentTrackID,
+                  key.ttml == manager.currentTTML else { return }
             let cues = await key.prepare(document)
-            guard !Task.isCancelled, key.ttml == manager.currentTTML else { return }
+            guard !Task.isCancelled, key.trackID == manager.currentTrackID,
+                  key.ttml == manager.currentTTML else { return }
             loaded = ReadResult(key: key, document: document, cues: cues)
         }
     }

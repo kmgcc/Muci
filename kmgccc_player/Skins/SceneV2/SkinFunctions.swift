@@ -430,9 +430,9 @@ enum SkinFunctions {
             tier: .change, domains: [.lyrics], capabilities: ["lyrics.document@1"]
         ) { arguments, context in
             // A missing or malformed cue must not become a seek to zero.
-            guard let index = arguments[0].numberValue, index.isFinite else { return .null }
+            guard let index = arguments[0].lyricGroupIndex else { return .null }
             let lines = context.data.value(forKey: "lyrics.lines", domain: .lyrics, now: context.now)
-            return lines[index: SkinValue.number(index.rounded()).integer()][member: "seekTime"]
+            return lines[index: index][member: "seekTime"]
         }
         return table
     }()

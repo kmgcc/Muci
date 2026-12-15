@@ -37,6 +37,7 @@ struct SkinSceneFeeds: View {
         let domains = values
         Color.clear
             .onChange(of: domains, initial: true) { _, next in
+                data.bindLyrics(to: playback.stablePresentation.displayTrackID)
                 for (domain, values) in next { data.set(domain, values) }
                 data.freezesTime = motionPolicy.resolving(accessibilityReduceMotion: reduceMotion) != .full
                 data.motion = program.motion
@@ -103,7 +104,8 @@ struct SkinSceneFeeds: View {
     }
 
     private struct LyricInputs: Equatable {
-        let timeline: ObjectIdentifier
+        let scene: ObjectIdentifier
+        let trackID: UUID?
         let revision: UInt64
         let surface: SkinSurface
         let title: String?
@@ -115,7 +117,7 @@ struct SkinSceneFeeds: View {
 
     private var lyricInputs: LyricInputs {
         let duration = NativeLyricsSurfaceManager.shared.currentMediaDuration ?? playback.stablePresentation.duration
-        return LyricInputs(timeline: ObjectIdentifier(data.lyricsTimeline),
+        return LyricInputs(scene: ObjectIdentifier(data), trackID: playback.stablePresentation.displayTrackID,
                            revision: NativeLyricsSurfaceManager.shared.documentPublication.revision,
                            surface: viewport.surface, title: snapshot.track?.title,
                            duration: duration.isFinite && duration > 0 ? duration : 0,
@@ -127,22 +129,26 @@ struct SkinSceneFeeds: View {
         guard program.domains.contains(.lyrics) || program.domains.contains(.lyricsTimeline) else { return }
         let manager = NativeLyricsSurfaceManager.shared
         let inputs = lyricInputs
+        let timeline = data.bindLyrics(to: inputs.trackID)
+        // During sidecar hydration the manager can still own the old track.
+        // Its publication will restart the task once the new snapshot arrives.
+        guard manager.currentTrackID == inputs.trackID else { return }
         let document = await manager.documentForConsumers()
-        guard !Task.isCancelled, inputs == lyricInputs else { return }
+        guard !Task.isCancelled, timeline === data.lyricsTimeline, inputs == lyricInputs else { return }
         let config = manager.configurationForConsumers(role: viewport.surface == .window ? .main : .fullscreen)
         let input = SkinLyricsCueInput(ttml: manager.currentTTML, configuration: config,
-                                       mediaDuration: inputs.duration, ownsLead: inputs.ownsLead)
-        if data.lyricsTimeline.loadedInput != input {
+                                       mediaDuration: inputs.duration, ownsLead: inputs.ownsLead, trackID: inputs.trackID)
+        if timeline.loadedInput != input {
             let cues = await input.prepare(document)
-            guard !Task.isCancelled, inputs == lyricInputs else { return }
-            data.lyricsTimeline.load(cues, document: document, input: input)
+            guard !Task.isCancelled, timeline === data.lyricsTimeline, inputs == lyricInputs else { return }
+            timeline.load(cues, document: document, input: input)
         }
         let fontSize = config.typography.fontSize ?? 32
         let fontFamily = config.typography.fontFamily ?? LyricsFontDefaults.english
         let obscenityValue = config.content.obscenityFilter == .disabled
             ? "none"
             : config.content.obscenityFilter.rawValue
-        var values: [String: SkinValue] = [
+        let values: [String: SkinValue] = [
             "lyrics.available": .boolean(document != nil), "lyrics.availability": .text(document == nil ? "unavailable" : "available"),
             "lyrics.lineCount": .number(Double(data.lyricsTimeline.lines.count)), "lyrics.lines": .list(data.lyricsTimeline.lines),
             "lyrics.sourceTTML": .text(manager.currentTTML), "lyrics.title": .text(snapshot.track?.title ?? ""),
@@ -167,13 +173,7 @@ struct SkinSceneFeeds: View {
             "lyrics.prefs.obscenity": .text(obscenityValue),
             "lyrics.metadata": .record(document?.metadata.mapValues { .list($0.map(SkinValue.text)) } ?? [:]),
         ]
-        // `lyrics.revision` (and the scene's `lyricsChange` event) advance only when what a
-        // scene reads here changed, so a new palette re-renders no lyric reader.
-        var previous = data.lyrics
-        let revision = previous.removeValue(forKey: "lyrics.revision")
-        values["lyrics.revision"] = previous == values && revision != nil
-            ? revision : .number(max(Double(inputs.revision), (revision?.number() ?? -1) + 1))
-        data.set(.lyrics, values)
+        data.publishLyrics(values, sourceRevision: inputs.revision)
     }
 
     /// Maps MelismaKit's CSS font weight (100...900) to a scene `weight` name.

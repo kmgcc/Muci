@@ -82,6 +82,7 @@ enum SkinDataSchema {
 
         add("lyrics.document@1", .lyrics, .change, [
             ("lyrics.available", .boolean), ("lyrics.availability", .text), ("lyrics.revision", .number),
+            ("lyrics.cueRevision", .number),
             ("lyrics.lineCount", .number), ("lyrics.lines", .list), ("lyrics.title", .text),
             ("lyrics.duration", .number), ("lyrics.timingMode", .text), ("lyrics.isWordTimed", .boolean),
             ("lyrics.hasDuet", .boolean), ("lyrics.metadata", .record),

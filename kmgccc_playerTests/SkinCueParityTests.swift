@@ -181,8 +181,8 @@ final class SkinCueParityTests: XCTestCase {
         actions.seek = { targets.append($0) }
         actions.seekAndResume = { targets.append($0) }
         for name in ["seek", "seekAndResume", "seekToLyric"] {
-            for index in [0, 8, 2] {
-                let source = name == "seekToLyric" ? "\(index)" : "lyricTime(\(index))"
+            for index in ["-1", "-0.5", "0", "1.5", "8", "2"] {
+                let source = name == "seekToLyric" ? index : "lyricTime(\(index))"
                 let expression = try SkinExpressionCompiler.compile(
                     source: source, expected: .number, environment: SkinCompileEnvironment()
                 )
@@ -191,5 +191,68 @@ final class SkinCueParityTests: XCTestCase {
             }
         }
         XCTAssertEqual(targets, [10.4, 10.4, 10.4])
+    }
+
+    func testTrackHandoffClearsOldTargetsBeforeEventsAndKeepsLegitimateZero() throws {
+        let data = SkinSceneData()
+        let a = UUID(), b = UUID()
+        let config = LyricsConfiguration()
+        data.set(.playback, ["playback.canSeek": .boolean(true)])
+        var targets: [Double] = []
+        var actions = SkinSceneActions()
+        actions.seek = { targets.append($0) }
+        @MainActor func run(_ name: String, _ source: String) throws {
+            let expression = try SkinExpressionCompiler.compile(
+                source: source, expected: .number, environment: SkinCompileEnvironment()
+            )
+            let command = SkinCompiledAction(name: name, value: .expression(expression))
+            SkinSceneActionRunner.run([command], context: SkinEvaluationContext(data: data), actions: actions)
+        }
+        @MainActor func publish(_ owner: UUID, _ start: Double) {
+            let document = LyricsDocument(groups: [
+                .init(main: .init(range: .init(start, start + 3), text: "same title"))
+            ])
+            let input = SkinLyricsCueInput(ttml: "fixture", configuration: config, mediaDuration: 25, trackID: owner)
+            let sheet = LyricsCueSheet(document: document, configuration: config, mediaDuration: 25)
+            data.lyricsTimeline.load(sheet, document: document, input: input)
+            data.publishLyrics(["lyrics.lines": .list(data.lyricsTimeline.lines)], sourceRevision: 2)
+        }
+
+        let originalA = data.bindLyrics(to: a)
+        publish(a, 10)
+        XCTAssertEqual(data.lyricsTimeline.currentIndex(at: 0), -1)
+        try run("seek", "lyricTime(lyrics.currentIndex)")
+        try run("seekToLyric", "lyrics.currentIndex")
+        XCTAssertTrue(targets.isEmpty, "pre-roll -1 must not use the list's last element")
+        try run("seek", "lyricTime(0)")
+        XCTAssertEqual(targets, [10])
+        XCTAssertTrue(originalA === data.bindLyrics(to: a))
+        let oldRevision = data.lyrics["lyrics.cueRevision"]
+        data.publishLyrics(["lyrics.lines": .list(data.lyricsTimeline.lines), "lyrics.prefs.fontSize": .number(45)],
+                           sourceRevision: 3)
+        XCTAssertEqual(data.lyrics["lyrics.cueRevision"], oldRevision)
+        XCTAssertEqual(data.seekRevision, 0)
+
+        let pendingB = data.bindLyrics(to: b)
+        data.set(.track, ["track.id": .text(b.uuidString)])
+        try run("seekToLyric", "0")
+        try run("seek", "lyricTime(0)")
+        XCTAssertEqual(targets, [10], "the new track has no seek targets until its sidecar arrives")
+        XCTAssertNil(data.lyrics["lyrics.lines"])
+        XCTAssertNil(pendingB.loadedInput)
+        publish(b, 0)
+        try run("seek", "lyricTime(0)")
+        try run("seekToLyric", "0")
+        XCTAssertEqual(targets, [10, 0, 0], "zero seconds is a real authored target")
+        let newA = data.bindLyrics(to: a)
+        XCTAssertFalse(newA === originalA)
+        XCTAssertFalse(newA === pendingB)
+        XCTAssertNil(newA.seekTime(index: 0))
+        publish(a, 8)
+        XCTAssertEqual(newA.seekTime(index: 0), 8)
+        XCTAssertNil(SkinValue.number(.nan).lyricGroupIndex)
+        XCTAssertNil(SkinValue.number(.infinity).lyricGroupIndex)
+        XCTAssertNil(SkinValue.number(.greatestFiniteMagnitude).lyricGroupIndex)
+        XCTAssertEqual(SkinValue.list([.number(4)])[index: -1], .number(4))
     }
 }

@@ -40,7 +40,9 @@ final class SkinSceneData {
     @ObservationIgnored var scripts: SkinScripts?
     @ObservationIgnored var clock = SkinPlaybackClock()
     @ObservationIgnored let audio = SkinSceneAudio()
-    @ObservationIgnored let lyricsTimeline = SkinLyricsTimeline()
+    @ObservationIgnored private(set) var lyricsTimeline = SkinLyricsTimeline()
+    @ObservationIgnored private var lyricsTrackID: UUID?
+    @ObservationIgnored private var cueRevision: UInt64 = 0
     @ObservationIgnored private(set) var startTime = Date.timeIntervalSinceReferenceDate
     @ObservationIgnored var pointerMovedAt = Date.timeIntervalSinceReferenceDate
     /// Reduced motion freezes the scene clock, so `spin()` and friends hold still.
@@ -114,6 +116,35 @@ final class SkinSceneData {
     /// between display frames. Clock, lyric timing and audio are read live and never cached.
     @ObservationIgnored private(set) var revision: UInt64 = 0
     func invalidate() { revision &+= 1 }
+
+    /// Clear both expression records and direct seek targets before a track
+    /// event can run. A new instance also invalidates a late A → B → A load.
+    @discardableResult
+    func bindLyrics(to trackID: UUID?) -> SkinLyricsTimeline {
+        if lyricsTrackID != trackID {
+            lyricsTrackID = trackID
+            lyricsTimeline = SkinLyricsTimeline()
+            set(.lyrics, [:])
+        }
+        return lyricsTimeline
+    }
+
+    /// A scene can watch cue changes separately from font and layout preferences.
+    /// Neither feeds back into the transport clock or the renderer.
+    func publishLyrics(_ fields: [String: SkinValue], sourceRevision: UInt64) {
+        var values = fields
+        var previous = lyrics
+        let revision = previous.removeValue(forKey: "lyrics.revision")
+        if previous["lyrics.lines"] != fields["lyrics.lines"]
+            || previous["lyrics.duration"] != fields["lyrics.duration"]
+            || previous["lyrics.prefs.showTranslation"] != fields["lyrics.prefs.showTranslation"] {
+            cueRevision &+= 1
+        }
+        values["lyrics.cueRevision"] = .number(Double(cueRevision))
+        values["lyrics.revision"] = previous == values && revision != nil
+            ? revision : .number(max(Double(sourceRevision), (revision?.number() ?? -1) + 1))
+        set(.lyrics, values)
+    }
 
     func set(_ domain: SkinDataDomain, _ values: [String: SkinValue]) {
         switch domain {
@@ -341,6 +372,15 @@ struct SkinSmoothedTime {
 }
 
 // MARK: - Lyrics
+
+extension SkinValue {
+    /// Absolute lyric targets are not generic list subscripts: -1 means
+    /// pre-roll, not the last lyric, and a fraction is not a group index.
+    var lyricGroupIndex: Int? {
+        guard case .number(let value) = self, let index = Int(exactly: value), index >= 0 else { return nil }
+        return index
+    }
+}
 
 /// The whole lyric document, converted once per revision, plus binary-searched position.
 @MainActor

@@ -460,6 +460,7 @@ final class NativeLyricsSurfaceManager {
     }
 
     var currentPlaybackTime: Double { snapshot.time }
+    var currentTrackID: UUID? { snapshot.trackID }
     var currentTTML: String { snapshot.ttml }
     var currentMediaDuration: Double? { snapshot.mediaDuration }
 

@@ -102,13 +102,16 @@ final class SkinLyricsTimelineTests: XCTestCase {
             background: .init(range: .init(7.5, 10), text: "啊", isBackground: true))
         ])
         let (timeline, _) = present(doc, timing: .init(isLeadInEnabled: false, trackOffset: 0.15, seekOffset: 0.4))
-        @MainActor func advance(_ time: Double, from previous: SkinValue) -> SkinValue {
-            scripts.call("nextLine", [previous, .record([
-                "track": .text("zichao"), "index": .number(Double(timeline.currentIndex(at: time))),
+        @MainActor func advance(_ time: Double, from previous: SkinValue, source: SkinLyricsTimeline? = nil,
+                                revision: Double = 1) -> SkinValue {
+            let current = source ?? timeline
+            return scripts.call("nextLine", [previous, .record([
+                "revision": .number(revision),
+                "track": .text("zichao"), "index": .number(Double(current.currentIndex(at: time))),
                 "now": .number(time), "width": .number(1280), "height": .number(720), "min": .number(720),
-                "line": timeline.value("lyrics.current", time: time),
-                "before": timeline.value("lyrics.previous", time: time),
-                "next": timeline.value("lyrics.next", time: time)
+                "line": current.value("lyrics.current", time: time),
+                "before": current.value("lyrics.previous", time: time),
+                "next": current.value("lyrics.next", time: time)
             ])])
         }
         let first = advance(4.1, from: .null)
@@ -123,6 +126,24 @@ final class SkinLyricsTimelineTests: XCTestCase {
         let seek = advance(5, from: next)
         XCTAssertEqual(seek[member: "text"].textValue, "字潮")
         XCTAssertEqual(seek[member: "hero"], first[member: "hero"])
+
+        // Same track, index and main text; a timing/translation edit must
+        // replace both the live record and old precomposed slots.
+        var edited = doc
+        edited.groups[0].main.words[1].range = .init(5.5, 6)
+        edited.groups[0].main.translations = [.init(language: "en", text: "new wave")]
+        let (updated, _) = present(edited, timing: .init(isLeadInEnabled: false))
+        let refreshed = advance(4.1, from: first, source: updated, revision: 2)
+        XCTAssertEqual(refreshed[member: "translation"].textValue, "new wave")
+        XCTAssertEqual(refreshed[member: "items"][index: 1][member: "start"].number(), 5.5, accuracy: 0.0001)
+        XCTAssertEqual(refreshed[member: "upcoming"][member: "revision"].numberValue, 2)
+        let slots = scripts.call("placeSlots", [.record([
+            "slots": .list([first, next, first]), "line": refreshed
+        ])]).listValue
+        XCTAssertEqual(slots.count, 3)
+        XCTAssertTrue(slots.allSatisfy { !$0.isTruthy || $0[member: "revision"].numberValue == 2 })
+        let tick = advance(4.4, from: refreshed, source: updated, revision: 2)
+        XCTAssertEqual(tick[member: "t0"], refreshed[member: "t0"])
         XCTAssertFalse(scripts.isStopped)
     }
 

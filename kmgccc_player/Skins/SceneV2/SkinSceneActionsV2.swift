@@ -27,8 +27,8 @@ enum SkinSceneActionRunner {
                 }
             case "seekBy": if p["playback.canSeek"]?.isTruthy == true { actions.seek(max(0, context.data.clock.position(at: context.now) + value.number())) }
             case "seekToLyric":
-                if p["playback.canSeek"]?.isTruthy == true, let index = value.numberValue, index.isFinite,
-                   let target = context.data.lyricsTimeline.seekTime(index: value.integer()) {
+                if p["playback.canSeek"]?.isTruthy == true, let index = value.lyricGroupIndex,
+                   let target = context.data.lyricsTimeline.seekTime(index: index) {
                     actions.seek(target)
                 }
             case "setVolume": if p["playback.canSetVolume"]?.isTruthy == true { actions.setVolume(value.number().clamped01) }
