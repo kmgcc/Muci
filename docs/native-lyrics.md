@@ -1,10 +1,10 @@
 # Muci 的原生歌词与皮肤
 
-Muci 负责播放事实、资料库、设置与布局。Swift Package [MelismaKit](https://github.com/kmgcc/melismakit/tree/v1.0.0) 负责通用模型、排版和绘制。窗口、全屏、封面视频、队列、迷你播放器与 Quick Panel 必须能各自切换，因此不用 `MelismaStage` 统一接管整页。
+Muci 负责播放事实、资料库、设置与布局。Swift Package [MelismaKit](https://github.com/kmgcc/melismakit/tree/v1.1.0) 负责通用模型、排版和绘制。窗口、全屏、封面视频、队列、迷你播放器与 Quick Panel 必须能各自切换，因此不用 `MelismaStage` 统一接管整页。
 
 | 产品 | 接入位置 | 分工 |
 | --- | --- | --- |
-| `MelismaKit` | `NativeLyricsSurface` | 解析 TTML，以 Core Text 排版；`LyricsView` 在透明 Metal 图层绘制，管理自己的时钟和显示链路。Muci 安装文档、配置角色、同步播放、处理点击。 |
+| `MelismaKit` | `NativeLyricsSurface` | 解析 TTML，以 Core Text 排版；`LyricsView` 在透明 Metal 图层绘制，管理自己的时钟和显示链路。Muci 安装文档、配置角色、同步播放、处理点击。自绘皮肤使用同一包的 `LyricsCueSheet`，无需隐藏的歌词视图。 |
 | `MelismaModel` | 歌词读取、全屏及皮肤时间轴 | 共享 `LyricsDocument` 和主伴唱、逐词时间模型。TTML 解码器位于随 Kit 和 Formats 构建的 `MelismaTTML` 模块。 |
 | `MelismaFormats` | `LocalLyricsImporter`、`LyricsTTMLConverter` | 文件解码、格式检测和通用解析。Muci 保留资料库的 TTML 规范、编辑与内容清理。 |
 | `MelismaBackground` | `AMLLMeshGradientBackgroundView` | AppleStyle 和 v2 网格背景使用 `FluidBackdropView`。保留组件 ID 与偏好键；不加载网页。 |
@@ -27,7 +27,7 @@ Muci 负责播放事实、资料库、设置与布局。Swift Package [MelismaKi
 
 右键菜单和设置页写入同一份 `AppSettings`。翻译、音译改变后，从未叠加用户显隐的基础配置重新计算，避免先关闭再打开时丢失皮肤偏好。封面更新使用宿主的基础调色板，不以某一皮肤的覆盖色作为下一次计算起点。
 
-1.0.0 的渲染器不能分别合成非焦点、焦点、已唱三种不同的混合模式，也不能只隐藏活动主行。旧 JSON 键仍可读取；统一混合可由宿主应用，无法表达的选项会输出一次诊断。新皮肤使用 `mixBlendMode` 或独立自绘层，详见[皮肤文档](skin-authoring-native.md)。
+1.1.0 的渲染器不能分别合成非焦点、焦点、已唱三种不同的混合模式，也不能只隐藏活动主行。旧 JSON 键仍可读取；统一混合可由宿主应用，无法表达的选项会输出一次诊断。新皮肤使用 `mixBlendMode` 或独立自绘层，详见[皮肤文档](skin-authoring-native.md)。
 
 ## 导入与导出
 

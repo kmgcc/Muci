@@ -97,7 +97,7 @@ TTML 歌词文本
   → LyricsSurfaceManager（管理 main/fullscreen 等 surface 的活动关系）
       → NativeLyricsSurfaceManager（配置、文档与播放快照）
           ├─► NativeLyricsSurface → LyricsView（Core Text 排版、Metal 绘制）
-          └─► SkinLyricsCueSheet → Swift 皮肤读取器 / v2 皮肤时间线
+          └─► MelismaKit.LyricsCueSheet → Swift 皮肤读取器 / v2 皮肤时间线
 ```
 
 各层职责：

@@ -1,0 +1,195 @@
+import MelismaKit
+import MelismaModel
+import XCTest
+@testable import kmgccc_player
+
+/// Compare both hosted projections with the public package, not an injected
+/// @testable copy of its internal preparation algorithm.
+@MainActor
+final class SkinCueParityTests: XCTestCase {
+    func testPreparedLinesWordsBackingAndGapsMatchRenderer() async throws {
+        let timed = LyricLine(sourceID: "words", range: .init(0, 12), words: [
+            .init(text: "Hello", range: .init(7, 7.4), ruby: [.init(text: "he", range: .init(7, 7.1))]),
+            .init(text: "  ", range: .init(7.4, 7.5)),
+            .init(text: "world", range: .init(7.5, 8))
+        ], translations: [.init(words: [.init(text: "你好", range: .init(7, 8))])],
+           romanizations: [.init(words: [.init(text: "hello", range: .init(7, 8))])], isWordTimed: true)
+        let chorus = LyricLine(range: .init(6.7, 11), text: "ooh", isBackground: true)
+        let document = LyricsDocument(groups: [
+            .init(main: .init(sourceID: "tail", range: .init(25), text: "tail")),
+            .init(main: timed, background: chorus),
+            .init(main: .init(range: .init(8.08, 10), text: "near")),
+            .init(main: .init(range: .init(8.08, 10.5), text: "duet", isDuet: true)),
+            .init(main: .init(range: .init(10.46, 12), text: "brief overlap")),
+            .init(main: .init(range: .init(18, 19), text: "gap"))
+        ], mediaDuration: 34)
+        for strategy in [LyricsAdvanceStrategy.adaptive, .conservative] {
+            for lead in [false, true] {
+                for yields in [false, true] {
+                    for offset in [-25.0, -0.4, 0, 0.8, 30] {
+                        var configuration = LyricsConfiguration()
+                        configuration.behavior.timing = .init(
+                            isLeadInEnabled: lead, advanceStrategy: strategy, trackOffset: offset,
+                            seekOffset: 0.6, leadIn: 0.37, nearSwitchGap: 0.11,
+                            bridgeShortGap: lead ? 0 : 1, backgroundYieldsToNextLine: yields)
+                        let expected = LyricsCueSheet(document: document, configuration: configuration, mediaDuration: 38)
+                        let input = SkinLyricsCueInput(ttml: "matrix", configuration: configuration, mediaDuration: 38)
+                        let fetched = await input.prepare(document)
+                        let cues = try XCTUnwrap(fetched)
+                        XCTAssertEqual(cues, expected)
+                        let timeline = SkinLyricsTimeline()
+                        timeline.load(cues, document: document, input: input)
+                        try checkProjection(timeline, sheet: expected, offset: min(20, max(-20, offset)))
+                    }
+                }
+            }
+        }
+    }
+
+    func testMissingEndsAndMalformedInputsFollowRendererRepair() async throws {
+        let document = LyricsDocument(groups: [
+            .init(main: .init(range: .init(.nan, -.infinity), text: "bad")),
+            .init(main: .init(range: .init(1, 1), text: "zero")),
+            .init(main: .init(range: .init(4), words: [
+                .init(text: "a", range: .init(4)), .init(text: "b", range: .init(5))
+            ])),
+            .init(main: .init(range: .init(9), text: "open"))
+        ])
+        let config = LyricsConfiguration()
+        for duration in [nil, 0.0, .infinity, 35.0] as [Double?] {
+            let expected = LyricsCueSheet(document: document, configuration: config, mediaDuration: duration)
+            let input = SkinLyricsCueInput(ttml: "malformed", configuration: config, mediaDuration: duration)
+            let fetched = await input.prepare(document)
+            let cues = try XCTUnwrap(fetched)
+            // Source groups deliberately preserve NaN; compare only repaired data.
+            XCTAssertEqual(cues.groups, expected.groups)
+            XCTAssertEqual(cues.interludes, expected.interludes)
+            let timeline = SkinLyricsTimeline()
+            timeline.load(cues, document: document, input: input)
+            XCTAssertEqual(timeline.mediaDuration, duration == 35 ? 35 : nil)
+            XCTAssertNil(timeline.reliableEnd)
+            try checkProjection(timeline, sheet: expected, offset: 0)
+        }
+    }
+
+    private func checkProjection(_ timeline: SkinLyricsTimeline, sheet: LyricsCueSheet, offset: Double) throws {
+        XCTAssertEqual(timeline.lines.count, sheet.groups.count)
+        XCTAssertEqual(timeline.mediaDuration, sheet.mediaDuration)
+        for (index, line) in timeline.lines.enumerated() {
+            let group = sheet.groups[index]
+            XCTAssertEqual(timeline.seekTime(index: index), sheet.seekTime(forGroup: index))
+            XCTAssertEqual(line[member: "text"].textValue, sheet.sourceGroups[index].main.text)
+            try checkVoice(line, group.main, offset: offset)
+            if let backing = group.background {
+                try checkVoice(line[member: "background"], backing, offset: offset)
+            } else {
+                XCTAssertEqual(line[member: "background"], .null)
+            }
+        }
+        for gap in sheet.interludes {
+            let media = gap.range.start + (try XCTUnwrap(gap.range.duration)) / 2
+            let singing = sheet.groups.contains { $0.main.range.contains(media) }
+            XCTAssertEqual(timeline.value("lyrics.isInterlude", time: media - offset).isTruthy, !singing)
+        }
+        for sample in [34.0, 0, 1, 6, 7, 8, 9, 10, 11, 12, 21, 26, 3] {
+            let expected = sheet.groups.lastIndex { $0.main.range.start - offset <= sample }
+            XCTAssertEqual(timeline.currentIndex(at: sample), expected ?? -1)
+        }
+    }
+
+    private func checkVoice(_ row: SkinValue, _ line: LyricLine, offset: Double) throws {
+        XCTAssertEqual(row[member: "start"].numberValue, line.range.start - offset)
+        XCTAssertEqual(row[member: "end"].numberValue, try XCTUnwrap(line.range.end) - offset)
+        XCTAssertEqual(row[member: "text"].textValue, line.text)
+        XCTAssertEqual(row[member: "isDuet"].isTruthy, line.isDuet)
+        XCTAssertEqual(row[member: "isBackground"].isTruthy, line.isBackground)
+        XCTAssertEqual(row[member: "translation"].textValue, line.translations.first?.text ?? "")
+        XCTAssertEqual(row[member: "romanization"].textValue, line.romanizations.first?.text ?? "")
+        let words = row[member: "words"].listValue
+        XCTAssertEqual(words.count, line.words.count)
+        for (record, word) in zip(words, line.words) {
+            XCTAssertEqual(record[member: "text"].textValue, word.text)
+            // A blank separator takes the gap between words in the scene, not a sung beat.
+            guard !word.text.allSatisfy(\.isWhitespace) else { continue }
+            XCTAssertEqual(record[member: "start"].numberValue, word.range.start - offset)
+            XCTAssertEqual(record[member: "end"].numberValue, (word.range.end ?? word.range.start) - offset)
+            if let ruby = word.ruby.first {
+                XCTAssertEqual(record[member: "ruby"][index: 0][member: "start"].numberValue,
+                               ruby.range.start - offset)
+            }
+        }
+    }
+
+    func testInputRebuildsForTimingOutroDocumentAndDurationNotStyle() async throws {
+        let doc = LyricsDocument(groups: [
+            .init(main: .init(range: .init(5, 8), text: "vocal"))
+        ], mediaDuration: 25)
+        var config = LyricsConfiguration()
+        let input = SkinLyricsCueInput(ttml: "one", configuration: config, mediaDuration: nil)
+        config.typography.fontSize = 60
+        config.content.showsTranslation.toggle()
+        config.motion.isSpringEnabled.toggle()
+        XCTAssertEqual(input, .init(ttml: "one", configuration: config, mediaDuration: .nan))
+        XCTAssertNotEqual(input, .init(ttml: "two", configuration: config, mediaDuration: nil))
+        XCTAssertNotEqual(input, .init(ttml: "one", configuration: config, mediaDuration: 14))
+        XCTAssertNotEqual(input, .init(ttml: "one", configuration: config, mediaDuration: nil, ownsLead: true))
+        let original = await input.prepare(doc)
+        XCTAssertEqual(original?.mediaDuration, 25)
+        XCTAssertEqual(original?.outroRange, LyricRange(8, 25))
+        config.behavior.outro.autoHide = false
+        let disabled = SkinLyricsCueInput(ttml: "one", configuration: config, mediaDuration: .infinity)
+        XCTAssertNotEqual(input, disabled)
+        let changed = await disabled.prepare(doc)
+        XCTAssertNil(changed?.outroRange)
+        let timeline = SkinLyricsTimeline()
+        timeline.load(changed, document: doc, input: disabled)
+        XCTAssertEqual(timeline.mediaDuration, 25)
+        XCTAssertEqual(timeline.reliableEnd, 8, "skin delay is independent of native auto-hide")
+        config.behavior.timing.seekOffset = 0.5
+        XCTAssertNotEqual(disabled, .init(ttml: "one", configuration: config, mediaDuration: nil))
+        let scene = SkinLyricsCueInput(ttml: "one", configuration: config, mediaDuration: 40, ownsLead: true)
+        let updated = await scene.prepare(doc)
+        timeline.load(updated, document: doc, input: scene)
+        XCTAssertEqual(timeline.loadedInput, scene)
+        XCTAssertEqual(timeline.mediaDuration, 40)
+        XCTAssertEqual(timeline.seekTime(index: 0), 5.5)
+        XCTAssertEqual(timeline.currentIndex(at: 4.9), -1)
+    }
+
+    func testDuplicateIDsStayAlignedAndInvalidTargetsDoNotSeekToZero() throws {
+        let doc = LyricsDocument(groups: [
+            .init(main: .init(sourceID: "dup", range: .init(10, 12), text: "late")),
+            .init(main: .init(sourceID: "dup", range: .init(3, 5), text: "early")),
+            .init(main: .init(sourceID: "dup", range: .init(.nan), text: "bad"))
+        ])
+        var config = LyricsConfiguration()
+        config.behavior.timing = .init(trackOffset: 0.15, seekOffset: 0.4)
+        let input = SkinLyricsCueInput(ttml: "duplicate", configuration: config, mediaDuration: nil)
+        let sheet = LyricsCueSheet(document: doc, configuration: config)
+        let data = SkinSceneData()
+        data.lyricsTimeline.load(sheet, document: doc, input: input)
+        data.set(.lyrics, ["lyrics.lines": .list(data.lyricsTimeline.lines)])
+        data.set(.playback, ["playback.canSeek": .boolean(true)])
+        XCTAssertEqual(sheet.sourceGroups.map { $0.main.text }, ["bad", "early", "late"])
+        XCTAssertNil(data.lyricsTimeline.seekTime(index: -1))
+        XCTAssertNil(data.lyricsTimeline.seekTime(index: 0))
+        XCTAssertEqual(data.lyricsTimeline.seekTime(index: 1), 3.4)
+        XCTAssertEqual(data.lyricsTimeline.seekTime(index: 2), 10.4)
+
+        var targets: [Double] = []
+        var actions = SkinSceneActions()
+        actions.seek = { targets.append($0) }
+        actions.seekAndResume = { targets.append($0) }
+        for name in ["seek", "seekAndResume", "seekToLyric"] {
+            for index in [0, 8, 2] {
+                let source = name == "seekToLyric" ? "\(index)" : "lyricTime(\(index))"
+                let expression = try SkinExpressionCompiler.compile(
+                    source: source, expected: .number, environment: SkinCompileEnvironment()
+                )
+                let command = SkinCompiledAction(name: name, value: .expression(expression))
+                SkinSceneActionRunner.run([command], context: SkinEvaluationContext(data: data), actions: actions)
+            }
+        }
+        XCTAssertEqual(targets, [10.4, 10.4, 10.4])
+    }
+}

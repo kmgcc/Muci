@@ -17,18 +17,21 @@
 
 ## 自绘皮肤的时间表
 
-1.0.0 的 `diagnosticTimings` 不是公开接口，帧几何也不能还原文档时间。`SkinLyricsCueSheet` 是对该版本准备逻辑的集中适配，保留来源、预处理后的主行与伴唱、逐词区间和间奏。在文档、时长或时序参数变化时异步准备；无需额外挂载 `LyricsView`。Swift 皮肤读 `SkinLyricsData.timedGroups`，v2 由 `SkinSceneFeeds` 投递给 `SkinLyricsTimeline`，共用准备规则。
+[MelismaKit 1.1.0](https://github.com/kmgcc/melismakit/releases/tag/v1.1.0) 的公开 `LyricsCueSheet` 是 Swift 自绘和 v2 皮肤唯一的时间表。`SkinLyricsCueInput` 以原始 TTML、角色的时序与尾奏配置、有效宿主时长为键，在主线程外构造；改颜色、播放采样和 seek 不需重建。有效的宿主时长优先，否则由 Kit 回退到文档时长。切歌或配置改变会取消过期任务，文档和时间表一起发布。
 
-不要把行末缺失当作时间零。开放区间可用于展示，不能因此把估算的行尾认作可靠尾奏。间奏要排除仍在唱的声部，尾奏不算间奏。单个多字文本 span 不生成虚构的逐词边界；字形动效可独立插值。
+- Swift 皮肤读取 `SkinLyricsData.cues` 和 `timedGroups`。`groups` 是显示顺序，原文按同索引查 `sourceGroups`，不要按文档下标或可能重复的 `sourceID` 匹配。跳转只用 `seekTime(forGroup:)`；返回 `nil` 时不执行跳转，不能退成第 0 秒。
+- v2 保留自己的歌词时钟和逐词、字形投影。伴唱可使显示起点非单调，当前行是已开始的最后一个显示索引，并非原生视图的实时焦点。间奏使用 `interludes` 并排除仍在唱的时段；单个多字 span 只做字形插值，不虚构逐词边界。
+- `outroRange` 只表示符合 Kit 条件的尾奏，不代表正在淡出。Muci 默认关闭原生自动淡出，全屏面板和皮肤的 `lyricsEndAutoHide` 仍使用原文的 `reliableLyricEndTime` 和各自的交互规则。缺失、估算的尾时刻不得当成可靠尾奏。
 
-更新依赖前，在 macOS 上对照实际包运行差分测试。参数为 **v1.0.0** 的干净 Git checkout；脚本在临时包内测试内部实现，不把测试接口接入 App。
+在仓库根目录检验工程、版本和锁文件；在 macOS 上运行真实 App 宿主的公开接口对照及字潮回归。CI 同时执行上游独立消费者与完整测试，不向包内注入 Muci 源码。
 
 ```sh
 ./scripts/check-melismakit-dependency.sh --require-remote
-bash scripts/test-melisma-cues.sh /path/to/melismakit
+xcodebuild -project kmgccc_player.xcodeproj -scheme kmgccc_playerTests \
+  -destination 'platform=macOS,arch=arm64' -parallel-testing-enabled NO \
+  -onlyUsePackageVersionsFromResolvedFile -only-testing:kmgccc_playerTests/SkinCueParityTests \
+  -only-testing:kmgccc_playerTests/SkinLyricsTimelineTests -only-testing:kmgccc_playerTests/SkinSystemTests test
 ```
-
-[上游 LyricsCueSheet 接口](https://github.com/kmgcc/melismakit/pull/3) 正式发布且完成版本升级后，用它替换本地准备逻辑；保留 Muci 的皮肤时钟、数据投影和跳转测试。
 
 ## 本机视觉与交互复核
 

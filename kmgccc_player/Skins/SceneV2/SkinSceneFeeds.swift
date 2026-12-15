@@ -5,15 +5,6 @@ import MelismaModel
 import MotionKit
 import SwiftUI
 
-/// What the scene's lyric timeline was last loaded from.
-/// Unchanged documents share storage, so comparing them costs nothing.
-final class SkinLyricsLoadMemo {
-    var timeline: ObjectIdentifier?
-    var document: LyricsDocument?
-    var timing: LyricsConfiguration.TimingBehavior?
-    var duration: Double?
-}
-
 /// A scene-scoped adapter. The application services remain the owners of all facts.
 struct SkinSceneFeeds: View {
     let data: SkinSceneData
@@ -41,7 +32,6 @@ struct SkinSceneFeeds: View {
     @Environment(\.skinPlaybackControlsAutoHideSeconds) private var playbackControlsAutoHide
     @Environment(\.skinResolvedFullscreenGlass) private var resolvedGlass
     @State private var audioLease = SkinSceneAudioLease()
-    @State private var lyricsLoad = SkinLyricsLoadMemo()
 
     var body: some View {
         let domains = values
@@ -140,26 +130,12 @@ struct SkinSceneFeeds: View {
         let document = await manager.documentForConsumers()
         guard !Task.isCancelled, inputs == lyricInputs else { return }
         let config = manager.configurationForConsumers(role: viewport.surface == .window ? .main : .fullscreen)
-        var cueConfig = config
-        // Setting leadIn to zero alone still leaves the adaptive *one second*
-        // entrance for isolated lines. A scene like 字潮 owns its entire lead.
-        if inputs.ownsLead { cueConfig.behavior.timing.isLeadInEnabled = false }
-        let timing = cueConfig.behavior.timing
-        if lyricsLoad.timeline != inputs.timeline || lyricsLoad.document != document
-            || lyricsLoad.timing != timing || lyricsLoad.duration != inputs.duration {
-            let cues: SkinLyricsCueSheet?
-            if let document {
-                cues = await SkinLyricsCueSheet.make(document: document, configuration: cueConfig,
-                                                      mediaDuration: inputs.duration)
-            } else {
-                cues = nil
-            }
+        let input = SkinLyricsCueInput(ttml: manager.currentTTML, configuration: config,
+                                       mediaDuration: inputs.duration, ownsLead: inputs.ownsLead)
+        if data.lyricsTimeline.loadedInput != input {
+            let cues = await input.prepare(document)
             guard !Task.isCancelled, inputs == lyricInputs else { return }
-            data.lyricsTimeline.load(cues, document: document, timing: timing)
-            lyricsLoad.timeline = inputs.timeline
-            lyricsLoad.document = document
-            lyricsLoad.timing = timing
-            lyricsLoad.duration = inputs.duration
+            data.lyricsTimeline.load(cues, document: document, input: input)
         }
         let fontSize = config.typography.fontSize ?? 32
         let fontFamily = config.typography.fontFamily ?? LyricsFontDefaults.english
@@ -170,7 +146,7 @@ struct SkinSceneFeeds: View {
             "lyrics.available": .boolean(document != nil), "lyrics.availability": .text(document == nil ? "unavailable" : "available"),
             "lyrics.lineCount": .number(Double(data.lyricsTimeline.lines.count)), "lyrics.lines": .list(data.lyricsTimeline.lines),
             "lyrics.sourceTTML": .text(manager.currentTTML), "lyrics.title": .text(snapshot.track?.title ?? ""),
-            "lyrics.duration": .number(inputs.duration),
+            "lyrics.duration": .number(data.lyricsTimeline.mediaDuration ?? 0),
             "lyrics.isWordTimed": .boolean(data.lyricsTimeline.lines.contains { $0[member: "isWordTimed"].isTruthy }),
             "lyrics.hasDuet": .boolean(data.lyricsTimeline.lines.contains { $0[member: "isDuet"].isTruthy }),
             "lyrics.timingMode": .text(!config.effects.forcesLineTiming && document?.effectiveTimingMode == .word ? "word" : "line"),

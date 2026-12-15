@@ -14,20 +14,20 @@ enum SkinSceneActionRunner {
             case "previous": if p["playback.canControl"]?.isTruthy == true { actions.previous() }
             case "next": if p["playback.canControl"]?.isTruthy == true { actions.next() }
             case "seek":
-                if p["playback.canSeek"]?.isTruthy == true {
-                    let target = max(0, value.number())
+                if p["playback.canSeek"]?.isTruthy == true, let seconds = value.numberValue, seconds.isFinite {
+                    let target = max(0, seconds)
                     context.data.clock.update(position: target, isPlaying: p["playback.isPlaying"]?.isTruthy == true, duration: context.data.clock.duration, now: context.now, jump: true)
                     actions.seek(target)
                 }
             case "seekAndResume":
-                if p["playback.canSeek"]?.isTruthy == true {
-                    let target = max(0, value.number())
+                if p["playback.canSeek"]?.isTruthy == true, let seconds = value.numberValue, seconds.isFinite {
+                    let target = max(0, seconds)
                     context.data.clock.update(position: target, isPlaying: true, duration: context.data.clock.duration, now: context.now, jump: true)
                     actions.seekAndResume(target)
                 }
             case "seekBy": if p["playback.canSeek"]?.isTruthy == true { actions.seek(max(0, context.data.clock.position(at: context.now) + value.number())) }
             case "seekToLyric":
-                if p["playback.canSeek"]?.isTruthy == true,
+                if p["playback.canSeek"]?.isTruthy == true, let index = value.numberValue, index.isFinite,
                    let target = context.data.lyricsTimeline.seekTime(index: value.integer()) {
                     actions.seek(target)
                 }

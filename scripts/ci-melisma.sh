@@ -28,11 +28,12 @@ pins = json.loads(pathlib.Path(lock).read_text())["pins"]
 committed = json.loads(subprocess.check_output(["git", "show", "HEAD:" + lock]))["pins"]
 if pins != committed:
     sys.exit("SwiftPM changed the committed dependency pins")
-expected = {"version": "1.0.0", "revision": "2f219015b54626bf7b6e38eb02fc4e36cfc7187e"}
-states = [p["state"] for p in pins if p["identity"] == "melismakit"]
+# check-melismakit-dependency.sh has verified the exact remote, version and
+# revision; also verify that Xcode actually checked that pin out.
+expected = next(p["state"] for p in pins if p["identity"] == "melismakit")
 actual = subprocess.check_output(["git", "-C", kit, "rev-parse", "HEAD"], text=True).strip()
-if states != [expected] or actual != expected["revision"]:
-    sys.exit(f"Unexpected MelismaKit pin {states!r} or checkout {actual}")
+if actual != expected["revision"]:
+    sys.exit(f"Unexpected MelismaKit checkout {actual}, expected {expected!r}")
 print("MelismaKit", expected["version"], actual)
 PY
     ;;
@@ -46,7 +47,7 @@ PY
   focused|all)
     result="$work/$1.xcresult"
     if [[ "$1" == focused ]]; then
-      suites=(LocalLyricsFormatTests NativeLyricsSurfaceManagerTests SkinLyricsTimelineTests
+      suites=(LocalLyricsFormatTests NativeLyricsSurfaceManagerTests SkinLyricsTimelineTests SkinCueParityTests
               SkinSystemTests SkinComponentCompletionTests SkinPackageCompletionTests
               SkinLifecycleCompletionTests MelismaBackdropAndControlTests)
       for suite in "${suites[@]}"; do

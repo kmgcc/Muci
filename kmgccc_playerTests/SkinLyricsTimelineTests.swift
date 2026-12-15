@@ -9,9 +9,10 @@ final class SkinLyricsTimelineTests: XCTestCase {
                          duration: Double? = nil) -> (SkinLyricsTimeline, SkinLyricsData) {
         var config = LyricsConfiguration()
         config.behavior.timing = timing
-        let cues = SkinLyricsCueSheet(document: document, configuration: config, mediaDuration: duration)
+        let input = SkinLyricsCueInput(ttml: "fixture", configuration: config, mediaDuration: duration)
+        let cues = LyricsCueSheet(document: document, configuration: config, mediaDuration: duration)
         let timeline = SkinLyricsTimeline()
-        timeline.load(cues, document: document, timing: timing)
+        timeline.load(cues, document: document, input: input)
         let data = SkinLyricsData(revision: 5, document: document, cues: cues,
                                   currentTime: 7, isPlaying: true, configuration: config, originalTTML: "")
         return (timeline, data)
@@ -185,7 +186,7 @@ final class SkinLyricsTimelineTests: XCTestCase {
         XCTAssertNil(timeline.seekTime(index: 0))
         XCTAssertEqual(timeline.currentIndex(at: .nan), -1)
         XCTAssertEqual(timeline.currentIndex(at: 1), 0)
-        timeline.load(nil, document: nil, timing: .init())
+        timeline.load(nil, document: nil, input: .init(ttml: "", configuration: .init(), mediaDuration: nil))
         XCTAssertEqual(timeline.currentIndex(at: 1), -1)
         XCTAssertTrue(timeline.lines.isEmpty)
         XCTAssertNil(timeline.seekTime(index: 0))

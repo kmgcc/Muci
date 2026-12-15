@@ -1,4 +1,4 @@
-name: Muci × MelismaKit 1.0.0
+name: Muci × MelismaKit 1.1.0
 
 on:
   push:
@@ -64,9 +64,9 @@ jobs:
       - name: Resolve pinned packages and check MelismaKit revision
         id: resolve
         run: bash scripts/ci-melisma.sh resolve
-      - name: Differential timing tests against the pinned renderer
+      - name: Public package consumer tests (including custom cue rendering)
         if: ${{ !cancelled() && steps.resolve.outcome == 'success' }}
-        run: bash scripts/test-melisma-cues.sh "$RUNNER_TEMP/SourcePackages/checkouts/melismakit"
+        run: swift test --package-path "$RUNNER_TEMP/SourcePackages/checkouts/melismakit/Examples/ConsumerSmoke" --scratch-path "$RUNNER_TEMP/MelismaConsumerTests"
       - name: Upstream model, formats, rendering and controls tests
         if: ${{ !cancelled() && steps.resolve.outcome == 'success' }}
         run: swift test --package-path "$RUNNER_TEMP/SourcePackages/checkouts/melismakit" --scratch-path "$RUNNER_TEMP/MelismaTests"

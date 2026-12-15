@@ -10,11 +10,45 @@ struct SkinPlaybackReader<Content: View>: View {
     var body: some View { content(playback.presentation) }
 }
 
+/// The decoder is keyed by TTML, not by document equality: authored times
+/// may contain NaN. A new palette, playback tick or seek needs no new sheet.
+nonisolated struct SkinLyricsCueInput: Equatable, Sendable {
+    let ttml: String
+    let configuration: LyricsConfiguration
+    let mediaDuration: Double?
+
+    init(ttml: String, configuration: LyricsConfiguration, mediaDuration: Double?, ownsLead: Bool = false) {
+        self.ttml = ttml
+        var config = configuration
+        // Zero leadIn still allows an adaptive entrance. 字潮 owns the entire lead.
+        if ownsLead { config.behavior.timing.isLeadInEnabled = false }
+        self.configuration = config
+        self.mediaDuration = mediaDuration.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
+    }
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.ttml == rhs.ttml && lhs.mediaDuration == rhs.mediaDuration
+            && lhs.configuration.behavior.timing == rhs.configuration.behavior.timing
+            && lhs.configuration.behavior.outro == rhs.configuration.behavior.outro
+    }
+
+    @concurrent func prepare(_ document: LyricsDocument?) async -> LyricsCueSheet? {
+        guard let document, !Task.isCancelled else { return nil }
+        return LyricsCueSheet(document: document, configuration: configuration, mediaDuration: mediaDuration)
+    }
+}
+
+extension LyricsConfiguration.TimingBehavior {
+    /// Convert prepared media seconds back into the scene's document clock.
+    /// Use the same ±20 s limit for legacy skin overrides as the renderer.
+    nonisolated var skinTrackOffset: Double { trackOffset.isFinite ? min(20, max(-20, trackOffset)) : 0 }
+}
+
 struct SkinLyricsData {
     let revision: UInt64
     let document: LyricsDocument?
     /// Processed line/word ranges include the App's timing adjustments.
-    let cues: SkinLyricsCueSheet?
+    let cues: LyricsCueSheet?
     var timedGroups: [LyricGroup]? { cues?.groups }
     let currentTime: Double
     let isPlaying: Bool
@@ -30,17 +64,10 @@ struct SkinLyricsReader<Content: View>: View {
     @Environment(\.skinSceneSurface) private var surface
     let content: (SkinLyricsData) -> Content
     init(@ViewBuilder content: @escaping (SkinLyricsData) -> Content) { self.content = content }
-    private struct ReadKey: Equatable {
-        let ttml: String
-        let timing: LyricsConfiguration.TimingBehavior
-        let role: LyricsSurfaceRole
-        let duration: Double
-    }
-
     private struct ReadResult {
-        let key: ReadKey
+        let key: SkinLyricsCueInput
         let document: LyricsDocument?
-        let cues: SkinLyricsCueSheet?
+        let cues: LyricsCueSheet?
     }
     @State private var loaded: ReadResult?
     var body: some View {
@@ -49,8 +76,7 @@ struct SkinLyricsReader<Content: View>: View {
         let revision = manager.documentPublication.revision
         let config = manager.configurationForConsumers(role: role)
         let duration = manager.currentMediaDuration ?? playback.stablePresentation.duration
-        let key = ReadKey(ttml: manager.currentTTML, timing: config.behavior.timing, role: role,
-                          duration: duration.isFinite && duration > 0 ? duration : 0)
+        let key = SkinLyricsCueInput(ttml: manager.currentTTML, configuration: config, mediaDuration: duration)
         // Publish the document and its cues atomically. A slow decode from the
         // previous track must never impersonate the current track.
         Group {
@@ -70,12 +96,9 @@ struct SkinLyricsReader<Content: View>: View {
         .task(id: key) {
             guard !key.ttml.isEmpty else { loaded = nil; return }
             guard loaded?.key != key, key.ttml == manager.currentTTML else { return }
-            guard let document = await manager.documentForConsumers() else {
-                guard !Task.isCancelled, key.ttml == manager.currentTTML else { return }
-                loaded = ReadResult(key: key, document: nil, cues: nil)
-                return
-            }
-            let cues = await SkinLyricsCueSheet.make(document: document, configuration: config, mediaDuration: key.duration)
+            let document = await manager.documentForConsumers()
+            guard !Task.isCancelled, key.ttml == manager.currentTTML else { return }
+            let cues = await key.prepare(document)
             guard !Task.isCancelled, key.ttml == manager.currentTTML else { return }
             loaded = ReadResult(key: key, document: document, cues: cues)
         }

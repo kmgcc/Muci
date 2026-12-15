@@ -3,7 +3,7 @@
 //  myPlayer2
 //
 //  Translates Muci's user settings, OKLCH palettes, and v2 skin lyrics payloads
-//  into MelismaKit 1.0.0's orthogonal 8-group `LyricsConfiguration`.
+//  into MelismaKit's orthogonal 8-group `LyricsConfiguration`.
 //
 
 import AppKit
@@ -87,7 +87,7 @@ enum NativeLyricsConfigurationMapper {
         // transitions; keep MelismaKit's internal outro fade disabled by default.
         configuration.behavior.outro.autoHide = false
 
-        // Keep Muci's geometry and reading defaults. Kit 1.0's adaptive
+        // Keep Muci's geometry and reading defaults. Kit's adaptive
         // top anchor + 64 pt would move the window focus down by another row.
         configuration.layout.focusPosition = role == .main ? 0.27 : 0.35
         configuration.layout.focusAnchor = .center
@@ -152,7 +152,7 @@ enum NativeLyricsConfigurationMapper {
 
     /// Apply a fullscreen theme or v2 skin lyrics configuration payload.
     /// Keep skin keys independent from Kit's configuration names. Legacy
-    /// effects without a 1.0 equivalent are diagnosed by the compositor.
+    /// effects without a Kit equivalent are diagnosed by the compositor.
     static func fromJSON(
         _ json: String,
         role: LyricsSurfaceRole,
@@ -710,7 +710,7 @@ enum NativeLyricsConfigurationMapper {
             configuration.effects.isGlowEnabled = !suppress && (bool(values["enableGlow"]) ?? true)
         }
         if bool(values["coverBlurHideActiveMainLine"]) == true {
-            warnOnce("MelismaKit 1.0 cannot hide only the active main line; coverBlurHideActiveMainLine is unavailable.")
+            warnOnce("MelismaKit cannot hide only the active main line; coverBlurHideActiveMainLine is unavailable.")
         }
         // The built-in cover host already applies its SwiftUI blend and sends
         // explicit normal. A v2 skin may request the old automatic profile.
@@ -734,7 +734,7 @@ enum NativeLyricsConfigurationMapper {
         if let value = string(values["currentBlendMode"]) { channel.current = blendMode(value) }
         if let value = string(values["highlightBlendMode"]) { channel.highlight = blendMode(value) }
         configuration.appearance.compositing.channelBlend = channel
-        // 1.0 exposes the channel fields, but its Metal renderer only checks
+        // The kit exposes the channel fields, but its Metal renderer only checks
         // whether any was set. A uniform request can be applied at the host;
         // differing inks cannot be represented by a single surface blend.
         if channel.inactive != nil || channel.current != nil || channel.highlight != nil {
@@ -742,7 +742,7 @@ enum NativeLyricsConfigurationMapper {
             if mode == (channel.current ?? .normal) && mode == (channel.highlight ?? .normal) {
                 configuration.appearance.compositing.surfaceBlendMode = mode
             } else {
-                warnOnce("MelismaKit 1.0 has no separate ink blending; using mixBlendMode for mixed channelBlend values.")
+                warnOnce("MelismaKit has no separate ink blending; using mixBlendMode for mixed channelBlend values.")
             }
         }
     }

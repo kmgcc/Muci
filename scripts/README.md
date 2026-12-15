@@ -83,7 +83,7 @@ OUTPUT_DIR=/tmp/kmgccc-player-release \
 
 ### MelismaKit 集成验证
 
-推送到 `integration/melismakit-1.0.0` 分支时，专用的 macOS 工作流检查远程锁定版本、第三方皮肤示例、组件与时间轴差分测试、完整 App 的无签名 Debug / Release 构建、测试目标编译和串行 XCTest。有图形会话时还会启动 Debug App，验证窗口、全屏和第三方皮肤的挂载与切换。它不负责发布或部署，也不替代真机视觉与交互验收。`scripts/test-melisma-cues.sh` 接收已解析的 MelismaKit 源码目录；它只在临时副本中对照上游内部算法。
+草稿 PR 仍沿用 `integration/melismakit-1.0.0` 分支名，实际锁定 MelismaKit **1.1.0**。推送时 macOS 工作流检查远程依赖和解析后的 checkout、上游包与独立消费者、第三方皮肤示例、完整 App 的无签名 Debug / Release 构建、测试目标编译和串行 XCTest。公开时间表与 v2 投影的对照测试 `SkinCueParityTests` 直接在宿主内运行。有图形会话时还会启动 Debug App，验证窗口、全屏和第三方皮肤的挂载与切换。它不负责发布或部署，也不替代真机视觉与交互验收。
 
 ### `check-app-bundle.sh`
 
@@ -104,7 +104,7 @@ OUTPUT_DIR=/tmp/kmgccc-player-release \
 
 ### check-melismakit-dependency.sh
 
-检查 App 的 Swift Package 依赖来源和构建日志。默认跟随 Xcode 工程配置，接受本地或远程 MelismaKit。远程版本由工程的版本约束和 `Package.resolved` 管理，缺少 pin 时交由 Xcode 在构建期间解析。
+检查 App 的 Swift Package 依赖来源和构建日志。默认跟随 Xcode 工程配置，接受本地或远程 MelismaKit。远程版本由工程的版本约束和 `Package.resolved` 管理，缺少 pin、来源不符或版本与提交不匹配时检查失败。
 
 ```sh
 ./scripts/check-melismakit-dependency.sh

@@ -189,8 +189,9 @@ final class SkinSystemTests: XCTestCase {
         for offset in [0.4, -0.2] {
             var config = LyricsConfiguration()
             config.behavior.timing = .init(trackOffset: 0.15, seekOffset: offset)
-            let cues = SkinLyricsCueSheet(document: doc, configuration: config)
-            data.lyricsTimeline.load(cues, document: doc, timing: config.behavior.timing)
+            let input = SkinLyricsCueInput(ttml: "fixture", configuration: config, mediaDuration: nil)
+            let cues = LyricsCueSheet(document: doc, configuration: config)
+            data.lyricsTimeline.load(cues, document: doc, input: input)
             data.set(.lyrics, ["lyrics.lines": .list(data.lyricsTimeline.lines)])
             let target = expression.evaluate(SkinEvaluationContext(data: data)).number()
             XCTAssertEqual(target, 4 + offset, accuracy: 0.0001)

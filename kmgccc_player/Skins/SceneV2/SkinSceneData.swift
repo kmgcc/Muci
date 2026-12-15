@@ -355,13 +355,18 @@ final class SkinLyricsTimeline {
 
     private var interludes: [LyricInterlude] = []
     private var probeOffset = 0.0
-    private var hasEarlyBacking = false
+    private var vocalCoverage: [(start: Double, end: Double)] = []
     private(set) var reliableEnd: Double?
+    private(set) var mediaDuration: Double?
+    private(set) var loadedInput: SkinLyricsCueInput?
 
     /// V2 readers compare all cue times to clock.lyrics (source time). Kit's
     /// prepared times include trackOffset; remove it once here, not at every
     /// consumer. Keep authored starts separately for seekToLyric.
-    func load(_ sheet: SkinLyricsCueSheet?, document: LyricsDocument?, timing: LyricsConfiguration.TimingBehavior) {
+    func load(_ sheet: LyricsCueSheet?, document: LyricsDocument?, input: SkinLyricsCueInput) {
+        loadedInput = input
+        mediaDuration = sheet?.mediaDuration ?? input.mediaDuration
+        let timing = input.configuration.behavior.timing
         let offset = timing.skinTrackOffset
         let groups = (sheet?.groups ?? []).map { group in
             var group = group
@@ -369,27 +374,37 @@ final class SkinLyricsTimeline {
             group.background = group.background.map { Self.timingSpaces($0) }
             return group
         }
-        reliableEnd = document?.reliableLyricEndTime
+        // lyricsEndAutoHide is a skin-defined delay after the last authored
+        // vocal, even if the native view's long-outro fade is disabled.
+        reliableEnd = sheet?.outroRange?.start ?? document?.reliableLyricEndTime
         interludes = sheet?.interludes ?? []
         probeOffset = offset + (timing.advanceStrategy == .adaptive ? 0.02 : 0)
         // Publish the authored seek time with the same revision as the line.
         // Otherwise a change-only lyricTime() expression can retain an old
         // offset from the previous clock feed or accidentally seek to lead-in.
-        let seekOffset = timing.skinSeekOffset
         lines = groups.enumerated().map { index, group in
-            let start = sheet?.sourceGroups[index].main.range.start
-            return Self.record(for: group, index: index, offset: offset,
-                               seekTime: start.flatMap { $0.isFinite ? max(0, $0 + seekOffset) : nil })
+            Self.record(for: group, index: index, offset: offset, seekTime: sheet?.seekTime(forGroup: index))
         }
         ranges = groups.map { ($0.main.range.start - offset, ($0.main.range.end ?? $0.main.range.start) - offset) }
         starts = ranges.map(\.start)
         // A later cue can begin first via a backing vocal. A suffix minimum
         // preserves the last started group in source order, unlike a prefix
         // maximum which would delay the earlier voice until a silent cue.
-        hasEarlyBacking = false
         for i in starts.indices.dropLast().reversed() where starts[i] > starts[i + 1] {
-            hasEarlyBacking = true
             starts[i] = starts[i + 1]
+        }
+        // A marker can overlap a later group's early backing. Search the
+        // union of prepared active intervals, not the marker or latest row
+        // alone. Build once, so anomalous documents never scan all rows per tick.
+        vocalCoverage.removeAll(keepingCapacity: true)
+        if !interludes.isEmpty {
+            for range in ranges.sorted(by: { $0.start < $1.start }) where range.start < range.end {
+                if let last = vocalCoverage.last, range.start <= last.end {
+                    vocalCoverage[vocalCoverage.count - 1].end = max(last.end, range.end)
+                } else {
+                    vocalCoverage.append(range)
+                }
+            }
         }
         words = groups.map { $0.main.words.map {
             ($0.range.start - offset, ($0.range.end ?? $0.range.start) - offset, Self.isBlank($0.text))
@@ -576,6 +591,7 @@ final class SkinLyricsTimeline {
     /// A gap starts at the union of all prior voices, not at the end
     /// of the most recently started line. Never synthesize an outro gap.
     private func interlude(time: Double) -> Double? {
+        guard time.isFinite else { return nil }
         let probe = time + probeOffset
         var low = 0, high = interludes.count
         while low < high {
@@ -585,11 +601,15 @@ final class SkinLyricsTimeline {
         guard low > 0 else { return nil }
         let gap = interludes[low - 1].range
         guard gap.contains(probe), let duration = gap.duration, duration > 0 else { return nil }
-        // Advance the marker, never the silent phase. A backing line may
-        // reach into a previously identified gap even after sorting by main.
-        if hasEarlyBacking || probe - gap.start < 0.021 {
-            if ranges.contains(where: { $0.start <= time && time < $0.end }) { return nil }
+        // Probe markers slightly ahead in adaptive mode, but test voices at
+        // the actual time: an active vocal is never an interlude.
+        low = 0
+        high = vocalCoverage.count
+        while low < high {
+            let mid = (low + high) / 2
+            if vocalCoverage[mid].start <= time { low = mid + 1 } else { high = mid }
         }
+        if low > 0, time < vocalCoverage[low - 1].end { return nil }
         return ((probe - gap.start) / duration).clamped01
     }
 }
