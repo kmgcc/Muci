@@ -28,10 +28,16 @@ struct SkinLyricsSlot: View {
     }
 
     private var lyricBlend: BlendMode {
-        // A scene's own mixBlendMode is the authoritative surface choice and
-        // also supports the SwiftUI modes MelismaKit's configuration omits.
-        // Keep the resolved-config fallback for shorthand palettes and hosts.
-        let declared = configuration.text("mixBlendMode")
+        Self.resolvedBlend(declared: configuration.text("mixBlendMode"), role: role)
+    }
+
+    /// A scene's own mixBlendMode is authoritative and also supports the
+    /// SwiftUI modes MelismaKit's configuration omits. Keep the resolved-config
+    /// fallback for shorthand palettes and hosts. The scene renderer applies
+    /// this at node level (after the frame, before `.position`): blending
+    /// inside this slot leaves an extra single-child graphics layer around
+    /// the filtered layer, so Core Animation has no backdrop to blend with.
+    static func resolvedBlend(declared: String, role: LyricsSurfaceRole) -> BlendMode {
         if !declared.isEmpty, declared != "automatic" {
             return SkinNodeStyle.blendMode(declared)
         }
@@ -46,14 +52,10 @@ struct SkinLyricsSlot: View {
             if isActive { SkinNativeLyricsMount(role: role) }
             else { Color.clear }
         }
-            .clipped()
+            // SkinLyricsEdgeFade's mask already bounds the surface; an extra
+            // `.clipped()` here only added another clip layer. The blend is
+            // applied by SkinSceneNodeV2View after the node frame is laid out.
             .modifier(SkinLyricsEdgeFade(configuration: configuration))
-            // The scene backdrop lives outside the Metal lyrics view. Blend
-            // directly against it: the opaque content root and scene base keep
-            // the backdrop inside the same fullscreen-layer render pass, and
-            // wrapping this surface in a compositing group did not change the
-            // system-fullscreen failure.
-            .blendMode(lyricBlend)
             .scaleEffect(x: 1, y: plusBlendRestingScaleY)
             // While a node transition is fading this slot out, keep the content
             // at full opacity and let the transition own the exit. Otherwise

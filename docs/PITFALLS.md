@@ -8,6 +8,7 @@
 - `Resources/Fonts` 仍用于注册 Inter，不能随退役的网页背景一起清理。旧 AMLL 子模块不参与构建。
 - `MelismaMeshBackdropView` 承载的是 `FluidBackdropView`。隐藏和完全遮挡时仅设暂停不够，要停止采样、移出宿主并释放渲染资源。
 - 通用解析交给 `MelismaFormats`；修改 TTML 写出时同时检查 `LRCConverterService`、`TTMLLyricsWriter`、搜索索引、全屏时序提取和 `TTMLDecoder`。皮肤点击应按源时间跳转，不能直接使用提前后的行起点。
+- **场景皮肤的 `mixBlendMode` 必须在 `SkinSceneNodeV2View` 的节点层应用：节点 frame 建立之后、`.position(centre)` 之前**（`SkinLyricsSlot.resolvedBlend(...)`）。不要放回 `SkinLyricsSlot` 内部：SwiftUI 会为 slot 多包一层只有单个子层的 graphics 层，`compositingFilter=plusL` 落在其唯一子层上时，Core Animation 只在「同一个 superlayer 的兄弟层」之间找 backdrop，这里没有兄弟，filter 被静默忽略、退化成 source-over，看起来就是 normal。`layer` 上有 `plusL` 不代表生效：要查 **该 layer 的 superlayer 有多少 sublayers**（工作正常时它是 1040 宽 hosting 层的普通兄弟之一），并做同状态 A/B（清掉 filter 后像素若完全不变就是被忽略）。也不要把 `.blendMode` 放到 `.position` 之后：节点会扩成整窗宽、mask 失配，歌词会直接不可见。`.clipped()` 也会额外生成 clip 层，画面范围交给 `SkinLyricsEdgeFade` 的 mask 即可。
 
 ## 全屏
 
