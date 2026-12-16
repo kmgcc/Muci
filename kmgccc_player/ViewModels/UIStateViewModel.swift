@@ -27,6 +27,7 @@ enum SidebarNoticeStyle: Sendable {
     case success
     case info
     case warning
+    case feature
 }
 
 /// Identifies a notice so the App can clear it later without disturbing a
@@ -54,13 +55,27 @@ nonisolated enum SidebarNoticeDestination: Equatable, Sendable {
 struct SidebarNotice: Equatable, Identifiable, Sendable {
     let id = UUID()
     let message: String
+    var detail: String? = nil
     let style: SidebarNoticeStyle
+    var systemImage: String? = nil
     let actionTitle: String?
     let destination: SidebarNoticeDestination?
     let isSticky: Bool
     let tag: SidebarNoticeTag?
     let sourceID: UUID?
+    var noticeKey: String? = nil
     var visibleDuration: TimeInterval? = nil
+}
+
+enum SettingsNavigationAction: Equatable, Sendable {
+    case startExternalAudioCaptureConfiguration
+}
+
+struct PendingSettingsNavigationRequest: Equatable, Identifiable, Sendable {
+    let id = UUID()
+    let category: SettingsCategory
+    let anchor: String?
+    let action: SettingsNavigationAction?
 }
 
 /// Observable ViewModel for UI layout state.
@@ -87,6 +102,15 @@ final class UIStateViewModel {
     private let defaults = UserDefaults.standard
     private var isLoadingPersistedLayoutState = false
     @ObservationIgnored private var sidebarNoticeDismissTask: Task<Void, Never>?
+    @ObservationIgnored private var sidebarNoticeHandlers: [UUID: SidebarNoticeHandlers] = [:]
+
+    private struct SidebarNoticeHandlers {
+        let onAction: (@MainActor () -> Void)?
+        let onDismiss: (@MainActor (_ userInitiated: Bool) -> Void)?
+    }
+
+    var pendingSettingsNavigation: PendingSettingsNavigationRequest?
+    var pendingSettingsNavigationAction: (id: UUID, action: SettingsNavigationAction)?
 
     private var motionPolicy: MotionPolicy {
         MotionPolicy.system(
@@ -302,27 +326,85 @@ final class UIStateViewModel {
 
     func showSidebarNotice(
         _ message: String,
+        detail: String? = nil,
         style: SidebarNoticeStyle = .success,
+        systemImage: String? = nil,
         duration: TimeInterval? = nil,
         actionTitle: String? = nil,
         sourceID: UUID? = nil,
         destination: SidebarNoticeDestination? = nil,
         isSticky: Bool = false,
-        tag: SidebarNoticeTag? = nil
+        tag: SidebarNoticeTag? = nil,
+        noticeKey: String? = nil,
+        onAction: (@MainActor () -> Void)? = nil,
+        onDismiss: (@MainActor (_ userInitiated: Bool) -> Void)? = nil
     ) {
-        let notice = SidebarNotice(message: message, style: style, actionTitle: actionTitle,
-            destination: destination, isSticky: isSticky, tag: tag, sourceID: sourceID,
-            visibleDuration: duration)
-        let sameTask: (SidebarNotice) -> Bool = {
-            $0.sourceID == sourceID && $0.tag == tag && $0.destination == destination
-        }
-        if let current = sidebarNotice, current.isSticky, !sameTask(current) {
-            if let index = queuedSidebarNotices.firstIndex(where: sameTask) { queuedSidebarNotices[index] = notice }
-            else { queuedSidebarNotices.append(notice) }
+        if let noticeKey, hasSidebarNotice(key: noticeKey) {
             return
         }
+
+        let notice = SidebarNotice(
+            message: message,
+            detail: detail,
+            style: style,
+            systemImage: systemImage,
+            actionTitle: actionTitle,
+            destination: destination,
+            isSticky: isSticky,
+            tag: tag,
+            sourceID: sourceID,
+            noticeKey: noticeKey,
+            visibleDuration: duration
+        )
+        if onAction != nil || onDismiss != nil {
+            sidebarNoticeHandlers[notice.id] = SidebarNoticeHandlers(
+                onAction: onAction,
+                onDismiss: onDismiss
+            )
+        }
+
+        let sameTask: (SidebarNotice) -> Bool = { existing in
+            if let noticeKey {
+                return existing.noticeKey == noticeKey
+            }
+            return existing.noticeKey == nil
+                && existing.sourceID == sourceID
+                && existing.tag == tag
+                && existing.destination == destination
+        }
+        if let current = sidebarNotice, current.isSticky, !sameTask(current) {
+            if let index = queuedSidebarNotices.firstIndex(where: sameTask) {
+                let replaced = queuedSidebarNotices[index]
+                sidebarNoticeHandlers.removeValue(forKey: replaced.id)
+                queuedSidebarNotices[index] = notice
+            } else {
+                queuedSidebarNotices.append(notice)
+            }
+            return
+        }
+        for removed in queuedSidebarNotices where sameTask(removed) {
+            sidebarNoticeHandlers.removeValue(forKey: removed.id)
+        }
         queuedSidebarNotices.removeAll(where: sameTask)
+        if let previous = sidebarNotice, previous.id != notice.id {
+            let previousHandlers = sidebarNoticeHandlers.removeValue(forKey: previous.id)
+            previousHandlers?.onDismiss?(false)
+        }
         presentSidebarNotice(notice)
+    }
+
+    func hasSidebarNotice(key: String) -> Bool {
+        sidebarNotice?.noticeKey == key
+            || queuedSidebarNotices.contains { $0.noticeKey == key }
+    }
+
+    @discardableResult
+    func triggerSidebarNoticeAction(_ notice: SidebarNotice) -> Bool {
+        guard let handler = sidebarNoticeHandlers[notice.id]?.onAction else {
+            return false
+        }
+        handler()
+        return true
     }
 
     private func presentSidebarNotice(_ notice: SidebarNotice) {
@@ -334,31 +416,81 @@ final class UIStateViewModel {
         sidebarNoticeDismissTask = Task { @MainActor [weak self] in
             try? await Task.sleep(for: .seconds(max(0.1, duration)))
             guard !Task.isCancelled, self?.sidebarNotice?.id == notice.id else { return }
-            self?.dismissSidebarNotice()
+            self?.dismissSidebarNotice(userInitiated: false)
         }
     }
 
-    func dismissSidebarNotice() {
+    func dismissSidebarNotice(userInitiated: Bool = false) {
         sidebarNoticeDismissTask?.cancel()
         sidebarNoticeDismissTask = nil
+        let dismissed = sidebarNotice
         sidebarNotice = nil
+        if let dismissed, let handlers = sidebarNoticeHandlers.removeValue(forKey: dismissed.id) {
+            handlers.onDismiss?(userInitiated)
+        }
         if !queuedSidebarNotices.isEmpty { presentSidebarNotice(queuedSidebarNotices.removeFirst()) }
     }
 
     func dismissSidebarNotice(sourceID: UUID) {
+        for removed in queuedSidebarNotices where removed.sourceID == sourceID {
+            let handlers = sidebarNoticeHandlers.removeValue(forKey: removed.id)
+            handlers?.onDismiss?(false)
+        }
         queuedSidebarNotices.removeAll { $0.sourceID == sourceID }
-        if sidebarNotice?.sourceID == sourceID { dismissSidebarNotice() }
+        if sidebarNotice?.sourceID == sourceID { dismissSidebarNotice(userInitiated: false) }
     }
 
     func dismissSidebarNotice(tag: SidebarNoticeTag) {
+        for removed in queuedSidebarNotices where removed.tag == tag {
+            let handlers = sidebarNoticeHandlers.removeValue(forKey: removed.id)
+            handlers?.onDismiss?(false)
+        }
         queuedSidebarNotices.removeAll { $0.tag == tag }
-        if sidebarNotice?.tag == tag { dismissSidebarNotice() }
+        if sidebarNotice?.tag == tag { dismissSidebarNotice(userInitiated: false) }
+    }
+
+    func dismissSidebarNotice(key: String, userInitiated: Bool = false) {
+        for removed in queuedSidebarNotices where removed.noticeKey == key {
+            let handlers = sidebarNoticeHandlers.removeValue(forKey: removed.id)
+            handlers?.onDismiss?(userInitiated)
+        }
+        queuedSidebarNotices.removeAll { $0.noticeKey == key }
+        if sidebarNotice?.noticeKey == key {
+            dismissSidebarNotice(userInitiated: userInitiated)
+        }
+    }
+
+    func requestSettingsNavigation(
+        category: SettingsCategory,
+        anchor: String? = nil,
+        action: SettingsNavigationAction? = nil
+    ) {
+        let request = PendingSettingsNavigationRequest(
+            category: category,
+            anchor: anchor,
+            action: action
+        )
+        pendingSettingsNavigation = request
+        if let action {
+            pendingSettingsNavigationAction = (id: request.id, action: action)
+        }
+    }
+
+    func consumeSettingsNavigationAction(_ action: SettingsNavigationAction) -> Bool {
+        guard pendingSettingsNavigationAction?.action == action else { return false }
+        pendingSettingsNavigationAction = nil
+        return true
     }
 
     func resetLibraryNotices() {
         pendingAudioExpansions.removeAll()
+        let queued = queuedSidebarNotices
         queuedSidebarNotices.removeAll()
-        dismissSidebarNotice()
+        for removed in queued {
+            let handlers = sidebarNoticeHandlers.removeValue(forKey: removed.id)
+            handlers?.onDismiss?(false)
+        }
+        dismissSidebarNotice(userInitiated: false)
         let choices = queuedAudioChoices + (pendingAudioAreaChoice.map { [$0] } ?? [])
         queuedAudioChoices.removeAll()
         pendingAudioAreaChoice = nil

@@ -173,9 +173,28 @@ struct DebugAutomationHandler {
                 "currentTime": .number(presentation.currentTime),
                 "duration": .number(presentation.duration),
                 "source": .string(presentation.source == .local ? "local" : "external"),
+                "activeSource": .string(appSession.playbackCoordinator?.activeSource.rawValue ?? "local"),
                 "trackID": .string(presentation.localTrack?.id.uuidString ?? ""),
                 "hasArtwork": .boolean(presentation.artworkData != nil || presentation.localArtworkFileURL != nil),
             ])
+        }
+        payload["externalAudioCapture"] = .object([
+            "enabled": .boolean(settings.externalAudioCaptureEnabled),
+            "state": .string(ExternalAudioCaptureCoordinator.shared.state.statusTitle),
+            "isAuthorizationProbing": .boolean(ExternalAudioCaptureCoordinator.shared.isAuthorizationProbing),
+            "guideState": .string(appSession.externalAudioCaptureGuide?.state.rawValue ?? "none"),
+            "guidePresentedThisLaunch": .boolean(appSession.externalAudioCaptureGuide?.hasPresentedInCurrentLaunch ?? false),
+        ])
+        if let notice = uiState.sidebarNotice {
+            payload["sidebarNotice"] = .object([
+                "message": .string(notice.message),
+                "detail": .string(notice.detail ?? ""),
+                "actionTitle": .string(notice.actionTitle ?? ""),
+                "noticeKey": .string(notice.noticeKey ?? ""),
+                "isSticky": .boolean(notice.isSticky),
+            ])
+        } else {
+            payload["sidebarNotice"] = .null
         }
         return .object(payload)
     }
@@ -387,6 +406,50 @@ struct DebugAutomationHandler {
 
         case "playback.toggle":
             appSession.playbackCoordinator?.playPause()
+            return state(appSession: appSession)
+
+        case "playback.source":
+            guard let raw = params["source"]?.stringValue,
+                  let source = PlaybackSource(rawValue: raw) else {
+                throw DebugActionError("playback.source needs source in local|appleMusic|systemNowPlaying.")
+            }
+            if source == .systemNowPlaying {
+                AppSettings.shared.enableSystemNowPlayingMode = true
+            }
+            appSession.playbackCoordinator?.setActiveSource(source)
+            return state(appSession: appSession)
+
+        case "notice.action":
+            guard let notice = uiState.sidebarNotice else {
+                throw DebugActionError("No sidebar notice is currently visible.")
+            }
+            _ = uiState.triggerSidebarNoticeAction(notice)
+            return state(appSession: appSession)
+
+        case "notice.dismiss":
+            uiState.dismissSidebarNotice(userInitiated: true)
+            return state(appSession: appSession)
+
+        case "guide.reset":
+            appSession.externalAudioCaptureGuide?.resetForDebugging()
+            return state(appSession: appSession)
+
+        case "capture.setEnabled":
+            guard case .boolean(let enabled) = params["enabled"] else {
+                throw DebugActionError("capture.setEnabled needs a boolean enabled parameter.")
+            }
+            let captureCoordinator = ExternalAudioCaptureCoordinator.shared
+            AppSettings.shared.externalAudioCaptureEnabled = enabled
+            if enabled {
+                captureCoordinator.triggerAuthorizationOrRetry()
+            } else {
+                captureCoordinator.setCaptureEnabled(false)
+            }
+            appSession.externalAudioCaptureGuide?.handleCaptureSettingChanged(
+                enabled: enabled,
+                captureState: captureCoordinator.state,
+                isAuthorizationProbing: captureCoordinator.isAuthorizationProbing
+            )
             return state(appSession: appSession)
 
         case "wait":

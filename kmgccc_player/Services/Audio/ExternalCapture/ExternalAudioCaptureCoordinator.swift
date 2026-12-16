@@ -138,6 +138,9 @@ final class ExternalAudioCaptureCoordinator {
     private(set) var state: ExternalAudioCaptureState = .disabled
     private(set) var runtimeInfo: ProcessTapRuntimeInfo?
     private(set) var activeTarget: ExternalAudioTarget?
+    private(set) var isAuthorizationProbing = false
+
+    @ObservationIgnored var onStateChanged: (@MainActor (ExternalAudioCaptureState, Bool) -> Void)?
 
     /// True when consumers (`LEDMeterServiceProvider`, `AudioVisualizationService`,
     /// `SkinSceneAudio`, `SkinAudioFeed`) should read real captured PCM from
@@ -160,7 +163,6 @@ final class ExternalAudioCaptureCoordinator {
     @ObservationIgnored private var hasVisibleConsumers = false
     @ObservationIgnored private var captureEnabled = false
     @ObservationIgnored private var isRunningTap = false
-    @ObservationIgnored private var isAuthorizationProbing = false
     @ObservationIgnored private var currentTapTarget: ExternalAudioTarget?
     @ObservationIgnored private var classifier = ExternalAudioSignalClassifier()
 
@@ -262,9 +264,11 @@ final class ExternalAudioCaptureCoordinator {
         propagateRoutingToConsumers()
         cancelAuthorizationProbe()
 
-        // If external playback with visible visualizers is already active, just
-        // force a clean restart of the real tap right now.
-        if playbackSource.isExternal && hasVisibleConsumers && desiredTarget != nil {
+        // If active external playback with visible visualizers is already running,
+        // force a clean restart of the real tap right now. When paused or without
+        // visible visualizers, fall through to the short probe tap so the system
+        // permission flow still triggers on demand.
+        if playbackSource.isExternal && hasVisibleConsumers && desiredTarget != nil && isPlaying {
             stopTapImmediately(clearState: false)
             reconcileState(reason: "manual_retry")
             return
@@ -613,6 +617,7 @@ final class ExternalAudioCaptureCoordinator {
         guard state != next else { return }
         state = next
         propagateRoutingToConsumers()
+        onStateChanged?(next, isAuthorizationProbing)
     }
 
     func syncRoutingToConsumers() {

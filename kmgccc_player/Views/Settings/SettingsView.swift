@@ -164,6 +164,19 @@ struct SettingsView: View {
         .onChange(of: appSession.onboarding.revisitRequestCount) { _, _ in
             dismiss()
         }
+        .onChange(of: appSession.uiState.pendingSettingsNavigation) { _, request in
+            guard let request else { return }
+            appSession.uiState.pendingSettingsNavigation = nil
+            selection = request.category
+            subpagePath = []
+            if let anchor = request.anchor {
+                searchRequest = SettingsSearchRequest(
+                    category: request.category,
+                    tab: nil,
+                    anchor: anchor
+                )
+            }
+        }
         .onChange(of: searchText) { _, value in
             selectedSearchResultID = nil
             if value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
