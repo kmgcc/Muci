@@ -662,7 +662,7 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
             try? FileManager.default.removeItem(at: root)
         }
 
-        let previous = Track(title: "Previous", ttmlLyricText: mainTTML, duration: 10)
+        let previous = Track(title: "Previous", duration: 10, ttmlLyricText: mainTTML)
         lyricsViewModel.applyTrack(previous, currentTime: 2, isPlaying: true)
         nativeManager.activate(role: .main)
         nativeManager.activate(role: .fullscreen)
@@ -814,7 +814,7 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
 
         let ttmlA = "<tt xmlns='http://www.w3.org/ns/ttml'><body><div><p begin='0s' end='2s'>Alpha</p></div></body></tt>"
         let a = try makeSidecarTrack(in: root, title: "A", ttml: ttmlA)
-        let cached = Track(title: "Cached", ttmlLyricText: previewTTML, duration: 12)
+        let cached = Track(title: "Cached", duration: 12, ttmlLyricText: previewTTML)
 
         lyricsViewModel.ensureLyricsLoaded(track: a, currentTime: 0, isPlaying: false, reason: "cached a")
         XCTAssertEqual(nativeManager.currentTrackID, a.id)
@@ -939,8 +939,8 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
             nativeManager.shutdownAll()
         }
 
-        let a = Track(title: "Cached A", ttmlLyricText: mainTTML, duration: 10)
-        let b = Track(title: "Cached B", ttmlLyricText: previewTTML, duration: 10)
+        let a = Track(title: "Cached A", duration: 10, ttmlLyricText: mainTTML)
+        let b = Track(title: "Cached B", duration: 10, ttmlLyricText: previewTTML)
         lyricsViewModel.applyTrack(a, currentTime: 1, isPlaying: true)
         nativeManager.activate(role: .main)
         let surface = nativeManager.surface(for: .main)
@@ -979,7 +979,7 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
             nativeManager.shutdownAll()
         }
 
-        let previous = Track(title: "Previous", ttmlLyricText: mainTTML, duration: 10)
+        let previous = Track(title: "Previous", duration: 10, ttmlLyricText: mainTTML)
         lyricsViewModel.applyTrack(previous, currentTime: 1, isPlaying: false)
         nativeManager.activate(role: .main)
         let surface = nativeManager.surface(for: .main)
