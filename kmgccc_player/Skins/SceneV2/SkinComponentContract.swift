@@ -14,7 +14,6 @@ enum SkinComponentContract {
         "control.settings": "native.settings", "control.quickPanel": "native.quickPanel",
         "visualizer.capsuleSpectrum": "native.spectrum",
         "visualizer.led": "native.led", "visualizer.waveform": "native.waveform",
-        "background.amllMesh": "background.melismaMesh",
     ]
     /// Whole preset layers of the bundled skins, rendered exactly as the skin draws them.
     static let presetSkinIDs = [ClassicLEDSkin.id, AppleStyleSkin.skinID, RotatingCoverSkin.id, "kmgccc.cassette", "fullscreen.coverGradientBlur"]

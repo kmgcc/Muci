@@ -1336,7 +1336,7 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
     }
 
     @MainActor
-    func testAMLLRenderQualityMapsToExpectedNativeResolutionScale() {
+    func testLyricsRenderQualityMapsToExpectedNativeResolutionScale() {
         XCTAssertEqual(AppSettings.LyricsRenderQuality.low.renderScale, 0.5, accuracy: 0.0001)
         XCTAssertEqual(AppSettings.LyricsRenderQuality.medium.renderScale, 0.75, accuracy: 0.0001)
         XCTAssertEqual(AppSettings.LyricsRenderQuality.high.renderScale, 1.0, accuracy: 0.0001)

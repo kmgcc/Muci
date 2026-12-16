@@ -153,7 +153,7 @@ App 依赖四个外部运行组件，都由 `bootstrap.sh` 构建，产物通过
 
 - **播放来源切换**：会影响普通窗口、MiniPlayer、全屏、歌词管线和 Dock。修改 `PlaybackCoordinator` 或 `NowPlayingPresentation` 后，需要验证本地、Apple Music 和系统 Now Playing 三条路径。
 - **歌词系统**：涉及 `LyricsPlaybackPipeline`、`LyricsViewModel`、`LyricsSurfaceManager` 和多个 surface。改动后需要验证窗口歌词、全屏、cover blur、seek、暂停、重叠行和 lead-in。
-- **网格背景**：保留 `background.melismaMesh` 等公开 ID 与设置键；旧 `background.amllMesh` 作为兼容别名保留。调整音频响应时验证多窗口切换、遮挡时的 GPU 提交和采样释放。
+- **网格背景**：保留 `background.melismaMesh` 等公开 ID 与设置键。调整音频响应时验证多窗口切换、遮挡时的 GPU 提交和采样释放。
 - **Fullscreen**：系统全屏、窗口模拟全屏和主窗口内嵌是三条独立路径，不要合并为一个布尔判断。
 - **外部 helper**：所有 helper 路径从 bundle 解析。QQ Music API 只能经 bundled helper 调用，不要在 Swift 中直接调用第三方 API。
 - **主题颜色**：`ThemeStore` 是唯一的状态 owner。界面消费 `SemanticPalette`，不要各自执行颜色分析。
