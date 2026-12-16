@@ -1,6 +1,6 @@
 # Muci 的原生歌词与皮肤
 
-Muci 负责播放事实、资料库、设置与布局。Swift Package [MelismaKit](https://github.com/kmgcc/melismakit/tree/v1.1.0) 负责通用模型、排版和绘制。窗口、全屏、封面视频、队列、迷你播放器与 Quick Panel 必须能各自切换，因此不用 `MelismaStage` 统一接管整页。
+Muci 负责播放事实、资料库、设置与布局。Swift Package [MelismaKit](https://github.com/kmgcc/melismakit/tree/v1.1.1) 负责通用模型、排版和绘制。窗口、全屏、封面视频、队列、迷你播放器与 Quick Panel 必须能各自切换，因此不用 `MelismaStage` 统一接管整页。
 
 | 产品 | 接入位置 | 分工 |
 | --- | --- | --- |
@@ -27,7 +27,7 @@ Muci 负责播放事实、资料库、设置与布局。Swift Package [MelismaKi
 
 右键菜单和设置页写入同一份 `AppSettings`。翻译、音译改变后，从未叠加用户显隐的基础配置重新计算，避免先关闭再打开时丢失皮肤偏好。封面更新使用宿主的基础调色板，不以某一皮肤的覆盖色作为下一次计算起点。
 
-1.1.0 的渲染器不能分别合成非焦点、焦点、已唱三种不同的混合模式，也不能只隐藏活动主行。旧 JSON 键仍可读取；统一混合可由宿主应用，无法表达的选项会输出一次诊断。新皮肤使用 `mixBlendMode` 或独立自绘层，详见[皮肤文档](skin-authoring-native.md)。
+1.1.1 的渲染器不能分别合成非焦点、焦点、已唱三种不同的混合模式，也不能只隐藏活动主行。旧 JSON 键仍可读取；统一混合可由宿主应用，无法表达的选项会输出一次诊断。新皮肤使用 `mixBlendMode` 或独立自绘层，详见[皮肤文档](skin-authoring-native.md)。
 
 ## 导入与导出
 

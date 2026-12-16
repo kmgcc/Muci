@@ -191,7 +191,7 @@
 
 完全自绘时不放 `lyrics.native`，改用 `lyrics` 数据域：`lyrics.lines` 是全文与逐词时间，`lyrics.current`、`lyrics.lineProgress`、`lyrics.wordIndex` 与 `lyrics.wordProgress` 逐帧更新。当前行为准备后已进入的最后一组，第一组之前索引为 -1。背景人声可能先于主行进入。`lyrics.duration` 优先取有效播放时长，否则取文档时长，都未知时为 0。`lyrics.cueRevision` 在行数据、曲长或译文显隐改变时更新，可用于刷新自绘缓存；不随播放时钟或仅字体、配色变化而更新。`lyrics.isInterlude` 表示无人唱的长间隔，也包括长前奏的标记；仅需曲中间奏时同时判断 `lyrics.currentIndex >= 0`。整句只有一个时间 span 时不伪造逐词边界，逐字动效仍可自行插值。`lyricLine` 节点显示相对当前行第 `index` 行的文字，`mode` 为 `translation` 或 `romanization` 时显示译文或罗马音；写上 `highlightColor` 后，已唱部分自左向右染色，按逐词时间推进，适合单行显示；`highlightStyle` 为 `word` 时改为逐词由 `color` 过渡到 `highlightColor`，换行也准确。
 
-`background.melismaMesh` 是网格背景组件，实际由 `MelismaBackground` 渲染。`lyrics.native` 的统一混合请使用 `mixBlendMode`：`normal`、`multiply`、`screen`、`overlay`、`darken`、`lighten`、`color-dodge`、`color-burn`、`soft-light`、`hard-light`、`difference`、`exclusion`、`hue`、`saturation`、`color`、`luminosity`、`plus-lighter`、`plus-darker`、`destination-out`，也可写对应的 camelCase 名称。混合模式直接作用于歌词渲染表面。MelismaKit 1.1.0 不能分别渲染不同的 `inactiveBlendMode`、`currentBlendMode`、`highlightBlendMode`，也不能只隐藏活动主行（`coverBlurHideActiveMainLine`）。这些旧键仍可读取，但不能依赖其实现分层效果；需要独立合成时使用自绘层。
+`background.melismaMesh` 是网格背景组件，实际由 `MelismaBackground` 渲染。`lyrics.native` 的统一混合请使用 `mixBlendMode`：`normal`、`multiply`、`screen`、`overlay`、`darken`、`lighten`、`color-dodge`、`color-burn`、`soft-light`、`hard-light`、`difference`、`exclusion`、`hue`、`saturation`、`color`、`luminosity`、`plus-lighter`、`plus-darker`、`destination-out`，也可写对应的 camelCase 名称。混合模式直接作用于歌词渲染表面。MelismaKit 1.1.1 不能分别渲染不同的 `inactiveBlendMode`、`currentBlendMode`、`highlightBlendMode`，也不能只隐藏活动主行（`coverBlurHideActiveMainLine`）。这些旧键仍可读取，但不能依赖其实现分层效果；需要独立合成时使用自绘层。
 
 ## 数据与表达式
 

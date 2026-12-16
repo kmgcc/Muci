@@ -145,8 +145,8 @@ python3 - "$PROJECT_FILE" "$RESOLVED_FILE" <<'PY_CHECK'
 import json, pathlib, re, sys
 project, lock = map(pathlib.Path, sys.argv[1:])
 url = "https://github.com/kmgcc/melismakit.git"
-version = "1.1.0"
-revision = "9d7957280176d51ad77b95c57fd2686d3ff1d322"
+version = "1.1.1"
+revision = "a0b4b5179996b005983c28f46f18afc4f77cdaf6"
 reference = (
     r'isa\s*=\s*XCRemoteSwiftPackageReference;\s*repositoryURL\s*=\s*"' + re.escape(url) +
     r'";\s*requirement\s*=\s*\{\s*kind\s*=\s*exactVersion;\s*version\s*=\s*' + re.escape(version) + r';\s*\};'

@@ -83,7 +83,7 @@ OUTPUT_DIR=/tmp/kmgccc-player-release \
 
 ### MelismaKit 集成验证
 
-草稿 PR 仍沿用 `integration/melismakit-1.0.0` 分支名，实际锁定 MelismaKit **1.1.0**。推送时 macOS 工作流检查远程依赖和解析后的 checkout、上游包与独立消费者、第三方皮肤示例、完整 App 的无签名 Debug / Release 构建、测试目标编译和串行 XCTest。公开时间表与 v2 投影的对照测试 `SkinCueParityTests` 直接在宿主内运行。有图形会话时还会启动 Debug App，验证窗口、全屏和第三方皮肤的挂载与切换。它不负责发布或部署，也不替代真机视觉与交互验收。
+草稿 PR 仍沿用 `integration/melismakit-1.0.0` 分支名，实际锁定 MelismaKit **1.1.1**。推送时 macOS 工作流检查远程依赖和解析后的 checkout、上游包与独立消费者、第三方皮肤示例、完整 App 的无签名 Debug / Release 构建、测试目标编译和串行 XCTest。公开时间表与 v2 投影的对照测试 `SkinCueParityTests` 直接在宿主内运行。有图形会话时还会启动 Debug App，验证窗口、全屏和第三方皮肤的挂载与切换。它不负责发布或部署，也不替代真机视觉与交互验收。
 
 ### `check-app-bundle.sh`
 

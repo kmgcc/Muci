@@ -17,7 +17,7 @@
 
 ## 自绘皮肤的时间表
 
-[MelismaKit 1.1.0](https://github.com/kmgcc/melismakit/releases/tag/v1.1.0) 的公开 `LyricsCueSheet` 是 Swift 自绘和 v2 皮肤唯一的时间表。`SkinLyricsCueInput` 以原始 TTML、角色的时序与尾奏配置、有效宿主时长为键，在主线程外构造；改颜色、播放采样和 seek 不需重建。有效的宿主时长优先，否则由 Kit 回退到文档时长。切曲先清除上一首的记录与跳转目标；旁挂歌词到达后校验展示曲目 ID 与当前时间线实例，A→B→A 也不能发布过期任务。字潮按 `lyrics.cueRevision` 刷新同曲同文的逐字时刻、译文和预排的下一行。
+[MelismaKit 1.1.1](https://github.com/kmgcc/melismakit/releases/tag/v1.1.1) 的公开 `LyricsCueSheet` 是 Swift 自绘和 v2 皮肤唯一的时间表。`SkinLyricsCueInput` 以原始 TTML、角色的时序与尾奏配置、有效宿主时长为键，在主线程外构造；改颜色、播放采样和 seek 不需重建。有效的宿主时长优先，否则由 Kit 回退到文档时长。切曲先清除上一首的记录与跳转目标；旁挂歌词到达后校验展示曲目 ID 与当前时间线实例，A→B→A 也不能发布过期任务。字潮按 `lyrics.cueRevision` 刷新同曲同文的逐字时刻、译文和预排的下一行。
 
 - Swift 皮肤读取 `SkinLyricsData.cues` 和 `timedGroups`。`groups` 是显示顺序，原文按同索引查 `sourceGroups`，不要按文档下标或可能重复的 `sourceID` 匹配。跳转只用 `seekTime(forGroup:)`；返回 `nil` 时不执行跳转，不能退成第 0 秒。
 - v2 保留自己的歌词时钟和逐词、字形投影。伴唱可使显示起点非单调，当前行是已开始的最后一个显示索引，并非原生视图的实时焦点。间奏使用 `interludes` 并排除仍在唱的时段；单个多字 span 只做字形插值，不虚构逐词边界。
