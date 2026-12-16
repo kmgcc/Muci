@@ -19,28 +19,28 @@ enum WhatsNewConfiguration {
         features: [
             WhatsNew.Feature(
                 image: .init(systemName: "bolt.fill", foregroundColor: .indigo),
-                title: "MelismaKit 升级，渲染更快",
-                subtitle: "歌词引擎升级到 MelismaKit 1.1，渐变背景改用 Metal 原生渲染，性能大幅提升。"
+                title: "歌词与背景渲染升级",
+                subtitle: "升级 MelismaKit 1.1.1，采用 Metal 原生歌词渲染和渐变背景，带来更流畅的播放体验。"
             ),
             WhatsNew.Feature(
                 image: .init(systemName: "sun.max.fill", foregroundColor: .orange),
-                title: "自定义皮肤现已支持 HDR",
-                subtitle: "在支持 XDR 的屏幕上呈现更高的动态范围。"
+                title: "HDR 皮肤",
+                subtitle: "自定义皮肤现已支持 HDR，在 XDR 屏幕上呈现更加丰富的光影。"
             ),
             WhatsNew.Feature(
                 image: .init(systemName: "waveform", foregroundColor: .blue),
-                title: "外部播放实时可视化",
-                subtitle: "频谱与皮肤动效可跟随真实音频变化；固定播放源后，不会在多个播放器间跳转。"
+                title: "外部播放增强",
+                subtitle: "频谱与皮肤动效现可随外部播放器的真实音频变化，也可手动锁定播放源。"
             ),
             WhatsNew.Feature(
                 image: .init(systemName: "magnifyingglass", foregroundColor: .teal),
-                title: "扩展搜索结果",
-                subtitle: "页面内搜索时，当前页面之外的匹配曲目会显示在「更多结果」中。"
+                title: "更自由的搜索",
+                subtitle: "在专辑、艺人或歌单中搜索时，也能找到当前页面之外的歌曲。"
             ),
             WhatsNew.Feature(
                 image: .init(systemName: "snowflake", foregroundColor: .cyan),
-                title: "12 月季节装饰",
-                subtitle: "12 月 18 日至 31 日，迷你播放器会飘起雪花，圣诞树与礼盒也会出现，陪你和音乐一起跨年。可在「设置 → 通用」中关闭「季节装饰」。"
+                title: "冬日限定",
+                subtitle: "12 月 18 日起，迷你播放器将飘起雪花。平安夜，还有一些小小的圣诞惊喜等着你！"
             )
         ],
         primaryAction: .init(
