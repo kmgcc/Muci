@@ -616,7 +616,7 @@ struct SkinSceneNodeV2View: View {
         for (index, character) in characters.enumerated() {
             let time = times[index]
             scope.followSlot = index + 1
-            glyphMemo.values.removeAll(keepingCapacity: true)
+            glyphMemo.reset()
             scope.locals["glyph"] = .record([
                 "index": .number(Double(index)), "count": .number(Double(characters.count)), "char": .text(String(character)),
                 "word": .number(Double(time.word)), "line": .number(Double(lineIndex ?? 0)),
@@ -698,9 +698,13 @@ struct SkinSceneNodeV2View: View {
         let lut = filters.first(where: { $0[member: "type"].textValue == "lut" })
             .flatMap { SkinColorLUTFilter($0, root: resources) }
         let view = self, node = node, followers = followers, data = data
-        var camera: (@MainActor (Double) -> SkinSceneCamera)?
+        var camera: (@MainActor (Double, SkinLetMemo?) -> SkinSceneCamera)?
         if let property = node.camera {
-            camera = { now in SkinSceneCamera(property.evaluate(view.context(now: now))) }
+            camera = { now, sharedMemo in
+                var ctx = view.context(now: now)
+                ctx.sharedMemo = sharedMemo
+                return SkinSceneCamera(property.evaluate(ctx))
+            }
         }
         let frameRate = max(0, values["frameRate"]?.number() ?? 0)
         let hdrEnabled: Bool = {
