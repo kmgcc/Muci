@@ -1985,7 +1985,7 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
             for: .fullscreen
         )
         manager.setSceneConfigurationOverride(
-            #"{"userSettings":["font"],"hierarchy":"opacity","activeColor":"#FFFFFF","inactiveLevel":0.28}"#,
+            ##"{"userSettings":["font"],"hierarchy":"opacity","activeColor":"#FFFFFF","inactiveLevel":0.28}"##,
             for: .fullscreen,
             owner: owner
         )
