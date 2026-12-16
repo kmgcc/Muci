@@ -93,6 +93,7 @@ struct SkinSceneNodeV2View: View {
     @State private var collapsed = false
     @Environment(\.skinBackdropReading) private var inheritedReading
     @Environment(\.skinSceneHost) private var host
+    @Environment(\.skinSceneSurface) private var skinSurface
     @Namespace private var glassNamespace
 
     /// A `render: "gpu"` layer draws on its own display clock and evaluates its own `visible`
@@ -373,6 +374,17 @@ struct SkinSceneNodeV2View: View {
                 .transformPreference(SkinSceneControlsKey.self) { if !reportsControls { $0 = [] } })
         }
         if values["motion"] != nil { result = AnyView(result.environment(\.motionTokens, tokens)) }
+        // Blend after the node's frame is established but before `.position`.
+        // Inside the lyrics slot the filter lands on a layer wrapped by a
+        // single-child graphics layer, leaving it no sibling backdrop; after
+        // `.position` the node fills the window and the mask no longer lines
+        // up. Here the filtered layer stays a normal sibling in the scene.
+        if node.component == "lyrics.native" {
+            let role: LyricsSurfaceRole = skinSurface == .window ? .main : .fullscreen
+            let declared = values["props"]?[member: "mixBlendMode"].textValue ?? ""
+            let blend = SkinLyricsSlot.resolvedBlend(declared: declared, role: role)
+            if blend != .normal { result = AnyView(result.blendMode(blend)) }
+        }
         // Positioning comes last: `.position` fills the parent layer, so any hit shape,
         // hover or help attached after it would claim the whole layer.
         if let centre {

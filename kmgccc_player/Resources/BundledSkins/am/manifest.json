@@ -87,9 +87,11 @@
           "type": "component",
           "component": "lyrics.native",
           "visible": "=host.lyricsVisible && !host.queueVisible",
+          "transition": { "type": "fade+scale", "scale": 0.96, "token": "layout", "duration": 0.34, "bounce": 0, "delay": 0.3 },
           "props": {
             "userSettings": ["spring"],
             "mixBlendMode": "plus-lighter",
+            "hoverBackground": true,
             "highlight": "=params.highlight",
             "hierarchy": "opacity",
             "activeColor": "#FFFFFF",
@@ -99,11 +101,11 @@
             "bottomFadeRange": 0.15,
             "topEdgeOpacity": 0,
             "bottomEdgeOpacity": 0,
-            "fontSize": "=clamp(vh(5.7), 30, 64) * params.lyricScale",
+            "fontSize": "=clamp(vh(5.3), 32, 68) * params.lyricScale",
             "fontWeight": 700,
             "translationFontWeight": 600,
             "horizontalPadding": 20,
-            "enableBlur": "=params.lyricBlur",
+            "enableBlur": true,
             "enableScale": true,
             "enableGlow": false,
             "alignAnchor": "center",
@@ -274,7 +276,7 @@
                 "showsLike": false,
                 "showsDislike": false
               },
-              "scale": "=playback.isPlaying || !params.shrinkOnPause ? 1 : 0.86",
+              "scale": "=playback.isPlaying ? 1 : 0.86",
               "animation": { "token": "emphasis", "duration": 0.6, "bounce": 0.2 },
               "frame": {
                 "x": "50%",
@@ -295,22 +297,26 @@
             {
               "type": "text",
               "text": "=track.title",
+              "key": "=track.id",
+              "transition": { "type": "fade", "duration": 0.18 },
               "visible": "=viewport.isFullscreen",
-              "fontSize": "=clamp(vh(2.4), 18, 24)",
+              "fontSize": "=clamp(vh(2.4), 12, 24)",
               "weight": "semibold",
               "lineLimit": 1,
               "color": "#FFFFFF",
-              "frame": { "x": 0, "y": "=(vh(71.8) + parent.width) / 2 + vh(6.2)", "width": "=parent.width - clamp(vh(3.9), 26, 46) * 2 - vh(3)", "height": "=clamp(vh(2.4), 18, 24) * 1.3", "anchor": "leading", "align": "leading" }
+              "frame": { "x": 0, "y": "=(vh(71.8) + parent.width) / 2 + vh(6.2)", "width": "=parent.width - clamp(vh(3.9), 26, 46) * 2 - vh(3)", "height": "=clamp(vh(2.4), 12, 24) * 1.3", "anchor": "leading", "align": "leading" }
             },
             {
               "type": "text",
               "text": "=track.artist",
+              "key": "=track.id",
+              "transition": { "type": "fade", "duration": 0.18 },
               "visible": "=viewport.isFullscreen",
-              "fontSize": "=clamp(vh(1.8), 13, 17)",
+              "fontSize": "=clamp(vh(1.8), 9, 17)",
               "lineLimit": 1,
               "color": "=self.hovered ? hex('#FFFFFFD1') : hex('#FFFFFF99')",
               "animation": "microInteraction",
-              "frame": { "x": 0, "y": "=(vh(71.8) + parent.width) / 2 + vh(9.2)", "width": "=parent.width - clamp(vh(3.9), 26, 46) * 2 - vh(3)", "height": "=clamp(vh(1.8), 13, 17) * 1.3", "anchor": "leading", "align": "leading" },
+              "frame": { "x": 0, "y": "=(vh(71.8) + parent.width) / 2 + vh(9.2)", "width": "=parent.width - clamp(vh(3.9), 26, 46) * 2 - vh(3)", "height": "=clamp(vh(1.8), 9, 17) * 1.3", "anchor": "leading", "align": "leading" },
               "on": { "tap": "artist.show" },
               "help": "查看艺人"
             },
@@ -458,19 +464,19 @@
                 {
                   "type": "component",
                   "component": "control.previous",
-                  "props": { "size": "=vh(8)", "symbolSize": "=vh(8.4)", "color": "#FFFFFF", "disabledColor": "#FFFFFF59" },
+                  "props": { "size": "=vh(8)", "symbolSize": "=vh(8.4)", "color": "#FFFFFF", "disabledColor": "#FFFFFF59", "showsPressHighlight": true },
                   "frame": { "x": "26%", "y": "50%", "width": "=vh(8)", "height": "=vh(8)" }
                 },
                 {
                   "type": "component",
                   "component": "control.playPause",
-                  "props": { "size": "=vh(8)", "symbolSize": "=vh(5.4)", "color": "#FFFFFF", "disabledColor": "#FFFFFF59" },
+                  "props": { "size": "=vh(8)", "symbolSize": "=vh(5.4)", "color": "#FFFFFF", "disabledColor": "#FFFFFF59", "showsPressHighlight": true },
                   "frame": { "x": "50%", "y": "50%", "width": "=vh(8)", "height": "=vh(8)" }
                 },
                 {
                   "type": "component",
                   "component": "control.next",
-                  "props": { "size": "=vh(8)", "symbolSize": "=vh(8.4)", "color": "#FFFFFF", "disabledColor": "#FFFFFF59" },
+                  "props": { "size": "=vh(8)", "symbolSize": "=vh(8.4)", "color": "#FFFFFF", "disabledColor": "#FFFFFF59", "showsPressHighlight": true },
                   "frame": { "x": "74%", "y": "50%", "width": "=vh(8)", "height": "=vh(8)" }
                 },
                 {
@@ -615,7 +621,7 @@
       "control": {
         "type": "choice",
         "choices": [
-          { "id": "mesh", "title": "流光" },
+          { "id": "mesh", "title": "丝绸" },
           { "id": "blur", "title": "封面模糊" }
         ]
       },
@@ -625,7 +631,7 @@
       "id": "dimming",
       "section": "背景",
       "title": "背景压暗",
-      "defaultValue": 0.2,
+      "defaultValue": 0,
       "control": { "type": "range", "min": 0, "max": 0.5, "step": 0.05 },
       "isUserVisible": true
     },
@@ -649,22 +655,6 @@
           { "id": "discrete", "title": "逐字" }
         ]
       },
-      "isUserVisible": true
-    },
-    {
-      "id": "lyricBlur",
-      "section": "歌词",
-      "title": "远处歌词模糊",
-      "defaultValue": true,
-      "control": { "type": "toggle" },
-      "isUserVisible": true
-    },
-    {
-      "id": "shrinkOnPause",
-      "section": "封面",
-      "title": "暂停时缩小封面",
-      "defaultValue": true,
-      "control": { "type": "toggle" },
       "isUserVisible": true
     }
   ]
