@@ -136,7 +136,7 @@ struct OnboardingView: View {
 
     private var isCheckingPermission: Bool {
         switch model.step {
-        case .appleMusic: model.appleMusicPermission == .checking
+        case .appleMusic: model.appleMusicAccess.isBusy
         case .otherPlayers: model.otherPlayersAvailability == .checking
         default: false
         }
@@ -144,6 +144,9 @@ struct OnboardingView: View {
 
     private var isPrimaryDisabled: Bool {
         if model.isWorking || isCheckingPermission { return true }
+        if model.step == .appleMusic, model.appleMusicAccess.state != .allowed {
+            return model.appleMusicAccess.state.nextAction == nil
+        }
         return model.step == .sources && model.selectedSources.isEmpty
     }
 
@@ -158,13 +161,14 @@ struct OnboardingView: View {
                 model.importMode == .managed ? "选择音乐…" : "选择音乐文件夹…"
             }
         case .appleMusic:
-            switch model.appleMusicPermission {
-            case .allowed: "继续"
-            case .manual: "打开系统设置"
-            case .notAllowed, .unknown, .checking: "允许访问"
+            if model.appleMusicAccess.state == .allowed {
+                "继续"
+            } else {
+                model.appleMusicAccess.state.nextAction.map { ExternalPlaybackAccessCopy.actionTitle($0) }
+                    ?? ExternalPlaybackAccessCopy.actionTitle(.connect)
             }
         case .otherPlayers:
-            model.otherPlayersAvailability == .allowed ? "继续" : "重新检查"
+            model.otherPlayersAvailability.canProceed ? "继续" : ExternalPlaybackAccessCopy.recheck
         case .firstTrack: ""
         }
     }
