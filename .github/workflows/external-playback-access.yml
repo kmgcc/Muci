@@ -45,6 +45,7 @@ jobs:
           test "$(uname -m)" = arm64
           xcodebuild -version
           xcrun swift --version
+          command -v rg || brew install ripgrep
           plutil -lint kmgccc_player/kmgccc_player*.entitlements
       - name: Typecheck the macOS Automation bridge including Release entitlement lookup
         run: |

@@ -35,10 +35,23 @@ ENT="$ROOT/kmgccc_player/kmgccc_player.release.entitlements"
 sign --options runtime
 rejects 'signed executable lacks com.apple.security.automation.apple-events=true'
 sign --options runtime --entitlements "$ENT"
-"$CHECK" "$APP"
+if ! "$CHECK" "$APP"; then
+  # A test fixture only; show the native extractor's error separately if the
+  # positive case still fails. Do not print a production app's entitlements.
+  /usr/bin/codesign --display --entitlements - --xml "$APP" |
+    /usr/bin/plutil -lint - || true
+  exit 1
+fi
+python3 - "$WORK/disabled.plist" <<'PY_DISABLED'
+import plistlib, sys
+with open(sys.argv[1], "wb") as f:
+    plistlib.dump({"com.apple.security.automation.apple-events": False}, f)
+PY_DISABLED
+sign --options runtime --entitlements "$WORK/disabled.plist"
+rejects 'signed executable lacks com.apple.security.automation.apple-events=true'
 sign --options 0 --entitlements "$ENT"
 rejects 'signed executable lacks Hardened Runtime'
 /usr/libexec/PlistBuddy -c 'Delete :NSAppleEventsUsageDescription' "$APP/Contents/Info.plist"
 sign --options runtime --entitlements "$ENT"
 rejects 'no NSAppleEventsUsageDescription'
-echo '[OK] Signature gate accepts a valid fixture and rejects three broken fixtures.'
+echo '[OK] Signature gate accepts a valid fixture and rejects four broken fixtures.'

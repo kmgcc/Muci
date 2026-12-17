@@ -38,7 +38,10 @@ for arch in $ARCHS; do
   if ! grep -Eq '^CodeDirectory .*flags=.*\([^)]*runtime[^)]*\)' <<<"$INFO_LINE"; then
     fail "$arch signed executable lacks Hardened Runtime."
   fi
-  if ! /usr/bin/codesign --display --arch "$arch" --entitlements - "$BINARY" 2>/dev/null |
+  # Without --xml, newer codesign versions can print entitlements as text
+  # instead of a property list. Normalize the signed bundle's actual output.
+  if ! /usr/bin/codesign --display --arch "$arch" --entitlements - --xml "$APP" 2>/dev/null |
+    /usr/bin/plutil -convert xml1 -o - - 2>/dev/null |
     python3 -c '
 import plistlib, sys
 try:
