@@ -617,7 +617,7 @@ var Director = (function () {
       duration: num(input.duration, 0),
       advance: p.font === 'yisong' ? 1.08 : (p.font === 'songti' ? 1.4 : 1.22),
       translate: input.translate !== false,
-      track: String(input.track ?? ''),
+      track: String(input.track ?? ''), revision: num(input.revision, 0),
       duet: !!input.duet,
     }
   }
@@ -886,7 +886,7 @@ var Director = (function () {
 
     const ghost = own.ghost
     return {
-      index, track: ctx.track, text,
+      index, track: ctx.track, revision: ctx.revision, text,
       translation: line ? String(line.translation ?? '') : '',
       spread: wordsOf(line).length === 1 && n > 1 ? 1 : 0,
       t0: now, dur, out,
@@ -946,7 +946,7 @@ var Director = (function () {
   }
 
   /**
-   * input: { index, line, next, now, track, title, duration, width, height, min, translate,
+   * input: { index, line, next, now, track, revision, title, duration, width, height, min, translate,
    *          before (the line before), after (the line after next), duet (the song has a
    *          second voice), fonts: {latin, cjk, weight}, params: {size, font, layout, accent,
    *          comets, bounce, entry, entryMin} }
@@ -964,11 +964,13 @@ var Director = (function () {
     // A new line: another index, track or text. A flash of a line (under 0.25 s, the next one
     // within 0.6 s) is skipped, so the camera does not jump there and straight back.
     const flash = line && lineEnd - lineStart < 0.25 && next && num(next.start, 0) - lineStart < 0.6
-    const changed = index !== prev.index || track !== prev.track || text !== prev.text
-    if (!changed || flash) {
-      if (track !== prev.track) return Object.assign({}, prev, { index: -1, track, upcoming: null, camNext: null })
-      return prev
-    }
+    const revision = num(input.revision, 0)
+    const replaced = track !== prev.track || revision !== num(prev.revision, 0)
+    // Word times, translations and the next line can change without a new
+    // index or new main text. Never reuse a camera handoff from a stale cue.
+    if (replaced) prev = {}
+    if (flash) return replaced ? { index: -1, track, revision, upcoming: null, camNext: null } : prev
+    if (!replaced && index === prev.index && text === prev.text) return prev
 
     const ctx = context(input)
     // Until the next line starts.
@@ -1096,11 +1098,12 @@ var Director = (function () {
    * input: { slots, line }
    */
   function placeSlots(input) {
-    const slots = (Array.isArray(input.slots) ? input.slots.slice(0, 3) : []).map((s) => s || {})
-    while (slots.length < 3) slots.push({})
     const line = input.line || {}
+    const slots = (Array.isArray(input.slots) ? input.slots.slice(0, 3) : []).map((s) =>
+      s && s.track === line.track && num(s.revision, 0) === num(line.revision, 0) ? s : {})
+    while (slots.length < 3) slots.push({})
     const index = num(line.index, -1)
-    const ours = (s) => s.track === line.track && num(s.index, -1) >= 0
+    const ours = (s) => num(s.index, -1) >= 0
     let keep = -1
     slots.forEach((s, k) => {
       if (ours(s) && num(s.live, 0) === 1 && num(s.index, -1) < index && (keep < 0 || num(s.index, -1) > num(slots[keep].index, -1))) keep = k

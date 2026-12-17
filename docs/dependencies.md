@@ -15,20 +15,15 @@ flowchart LR
 开发环境需要：
 
 - Xcode 26.2 或更新版本（Swift 6）
-- Node.js 22（含 Corepack）
 - ARM64 Python 3.12
 - CMake 3.15 或更新版本
-- Git、curl 和 Xcode Command Line Tools
+- Git、Git LFS、curl 和 Xcode Command Line Tools
 
 ```sh
 ./scripts/bootstrap.sh
 ```
 
-如果已经用普通 `git clone` 下载仓库，先补齐 submodule：
-
-```sh
-git submodule update --init --recursive
-```
+普通 clone 即可；请确认 Git LFS 已下载资源。旧 AMLL 子模块不再是构建输入。
 
 首次运行会下载依赖并构建 Apple Silicon 产物，之后根据源码、工具链和架构状态复用缓存。CI 与本地开发使用同一入口，贡献者不需要手工寻找或替换二进制文件。
 
@@ -36,11 +31,11 @@ git submodule update --init --recursive
 
 ```sh
 ./scripts/bootstrap.sh --check
-./scripts/bootstrap.sh --check --component amll
-./scripts/bootstrap.sh --force --component amll
+./scripts/bootstrap.sh --check --component lddc
+./scripts/bootstrap.sh --force --component lddc
 ```
 
-组件名为 `amll`、`lddc`、`qqmusic-helper`、`mediaremote` 和 `sacad`。
+组件名为 `lddc`、`qqmusic-helper`、`mediaremote` 和 `sacad`。
 
 本机可选构建输入通过 `Config/LocalOverrides.xcconfig` 配置（可从同目录 `.example` 复制）。该文件缺失时工程照常构建，`verify.sh` 与 `build_app.sh` 会显式禁用本机构建扩展，确保结果可由 clean clone 复现。
 
@@ -48,13 +43,12 @@ git submodule update --init --recursive
 
 | 组件 | 运行边界 | 用途 | 失败时的降级 |
 | --- | --- | --- | --- |
-| AMLL background | 隔离的背景 WKWebView | Now Playing 的网格背景动画 | 背景不可用，歌词与其他播放功能不受影响 |
 | LDDC Fetch Core | 本机回环 HTTP 服务 | 多来源歌词搜索、获取和格式处理 | LDDC 搜索不可用，本地 AMLL DB 仍可用 |
 | QQ Music Helper | stdin/stdout JSON 子进程 | QQ 音乐元数据和封面候选 | QQ 候选不可用，其他来源独立 |
 | MediaRemoteAdapter | 原生 framework 与流式 JSON | 系统 Now Playing 状态和控制 | 系统外部播放不可用，本地与 Apple Music 独立 |
 | SACAD | 单次命令行进程 | 专辑封面搜索和下载 | SACAD 候选不可用 |
 
-这些组件都按进程或 WebView 边界隔离。Swift 侧只依赖稳定协议，不直接调用第三方服务内部 API。
+这些组件都通过各自的进程或协议边界隔离。Swift 侧只依赖稳定协议，不直接调用第三方服务内部 API。
 
 ## 音频解码库
 
@@ -68,16 +62,6 @@ git submodule update --init --recursive
 - **整轨与镜像**：外置 CUE、FLAC 内嵌 CUE 与 SACD ISO 按曲目入库，每首独立匹配歌曲资料与歌词，同一专辑共享封面；托管模式下只保留一份整轨音频或 ISO 文件。
 - **DSD 转换链路**：DSF、DFF（支持 DSD64/128/256 及 DFF 的 DST 压缩）与 SACD ISO 解码时转为 176.4 kHz Float32 PCM，接入现有音量、音效与频谱链路，技术信息中仍保留源采样率。
 - **WavPack 混合模式**：`.wvc` 校正文件应与 `.wv` 放在同一目录并保持同名，解码时自动配对以还原无损音频。
-
-## AMLL
-
-[applemusic-like-lyrics](https://github.com/amll-dev/applemusic-like-lyrics) 的资源目前只用于 Now Playing 的网格背景。歌词已经完全由原生 Swift/MelismaKit 组件渲染，不再构建或加载 AMLL 的歌词 DOM、TTML parser、bridge 或歌词 WebView fallback。
-
-本地歌词导入支持的 LRC A2、YRC、QRC 与 Lyricify 系列格式，解析逻辑移植自 AMLL `packages/lyric`，以 Swift 实现在 `kmgccc_player/Services/Lyrics/Formats/`，运行时不加载 AMLL 代码。
-
-AMLL 集成层只从固定 submodule 版本构建 `amll-background.js`，由 bundle 内的 `background.html` 加载；Inter 字体仍作为 App 资源注册。生成 JavaScript 不作为手工编辑入口。
-
-许可证：AGPL-3.0-only。网格背景在 AppKit / SwiftUI 宿主中的分工见 [应用架构](architecture.md)；原生歌词系统的调度生命周期与时间算法见 [歌词渲染系统](lyric-rendering.md) 与 [原生 Swift 歌词系统](native-lyrics.md)。
 
 ## LDDC Fetch Core
 
@@ -115,7 +99,7 @@ bootstrap 使用固定的 macOS ARM64 预编译产物并校验归档，不在本
 
 工程通过 Swift Package Manager 使用以下编译期依赖，由 Xcode 根据已固定的 package resolution 解析；它们不进入 bootstrap 的外部进程构建链：
 
-- [MelismaKit](https://github.com/kmgcc/melismakit)：原生 Swift 歌词排版度量与动效渲染引擎。
+- [MelismaKit 1.1.1](https://github.com/kmgcc/melismakit/tree/v1.1.1)：工程与 `Package.resolved` 锁定 `a0b4b5179996b005983c28f46f18afc4f77cdaf6`。App 及测试目标使用 `MelismaKit`、`MelismaModel`、`MelismaFormats`、`MelismaBackground`、`MelismaControls`，由 Xcode 携带歌词与背景着色器资源。职责划分见[原生歌词与皮肤](native-lyrics.md)。`Resources/Fonts` 仍用于注册 Inter；AMLL DB 为独立歌词数据源。
 - [WhatsNewKit](https://github.com/SvenTiigi/WhatsNewKit)：更新说明展示。
 - [PLCrashReporter](https://github.com/microsoft/plcrashreporter)：在主 App 进程发生异常退出时生成 crash-safe pending report；App 只在下一次正常启动时导入和处理报告。
 - [Sparkle](https://github.com/sparkle-project/Sparkle)：应用自动更新检查与交付框架。
@@ -130,8 +114,7 @@ bootstrap 把下载、源码、中间工作目录、最终产品和日志分开�
 
 ## 常见问题与构建排查
 
-- **AMLL submodule 缺失或 commit 不一致**：运行 `git submodule sync --recursive`，再执行 `git submodule update --init --recursive`。
-- **找不到 node 或 corepack**：安装 Node.js 22，确认两个命令都在 `PATH` 中。
+- **Metal 资源缺失**：确认安装与所选 Xcode 配套的 Metal Toolchain，并用 `scripts/check-app-bundle.sh` 检查实际构建的 App。
 - **Python 版本或架构不符**：安装 ARM64 Python 3.12，或用 `KMGCCC_ARM_PYTHON=/path/to/python3.12 ./scripts/bootstrap.sh` 指定解释器路径。
 - **找不到 CMake**：安装 CMake 3.15 或更新版本（MediaRemoteAdapter 构建需要）。
 - **Xcode 报外部组件产物缺失**：回到仓库根目录运行 `./scripts/bootstrap.sh`。

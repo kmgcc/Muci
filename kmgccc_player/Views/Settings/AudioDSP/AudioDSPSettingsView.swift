@@ -59,7 +59,7 @@ struct AudioDSPSettingsView: View {
         return controller.presets.first { $0.presetID == id }?.configuration ?? .defaultEffects
     }
 
-    var body: some View {
+    private var observedContent: some View {
         Group {
             if embedsInTab {
                 contentHierarchy
@@ -112,6 +112,10 @@ struct AudioDSPSettingsView: View {
             controller.commitPendingApply()
             controller.detachUndoManager(undoManager)
         }
+    }
+
+    var body: some View {
+        observedContent
         .alert(
             "是否复制音效以供此设备使用？",
             isPresented: Binding(

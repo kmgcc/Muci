@@ -7,6 +7,7 @@
 //
 
 import AppKit
+import MelismaControls
 import MotionKit
 import SwiftUI
 
@@ -304,7 +305,7 @@ struct FullscreenMiniPlayerView: View {
             isPlaying: presentation.isPlaying,
             isEnabled: presentation.isControlEnabled,
             hasTrack: presentation.hasTrack,
-            metrics: .fullscreenMiniPlayer(scale: scale),
+            metrics: ControlMetrics.regular.scaled(by: scale),
             color: controlPrimaryColor,
             disabledColor: controlDisabledColor,
             blendMode: controlBlendMode,

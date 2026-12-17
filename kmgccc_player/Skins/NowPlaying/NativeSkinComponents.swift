@@ -1,4 +1,5 @@
 import AppKit
+import MelismaControls
 import MotionKit
 import SwiftUI
 
@@ -69,13 +70,14 @@ extension SkinComponentConfiguration {
     }
 
     /// The App's animated media controls, sized by `size` (hit target) and `symbolSize`.
-    func mediaControlMetrics(navigation: Bool) -> AnimatedMediaControlMetrics {
-        let size = number("size", fallback: AnimatedMediaControlMetrics.windowMiniPlayer.hitSize)
-        let scale = size / AnimatedMediaControlMetrics.windowMiniPlayer.hitSize
-        return AnimatedMediaControlMetrics(
+    func mediaControlMetrics(navigation: Bool) -> ControlMetrics {
+        let compact = ControlMetrics.compact
+        let size = number("size", fallback: compact.hitSize)
+        let scale = size / compact.hitSize
+        return ControlMetrics(
             hitSize: size,
-            playSymbolSize: number("symbolSize", fallback: AnimatedMediaControlMetrics.windowMiniPlayer.playSymbolSize * scale),
-            navSymbolSize: number(navigation ? "symbolSize" : "navSymbolSize", fallback: AnimatedMediaControlMetrics.windowMiniPlayer.navSymbolSize * scale)
+            playSymbolSize: number("symbolSize", fallback: compact.playSymbolSize * scale),
+            skipSymbolSize: number(navigation ? "symbolSize" : "navSymbolSize", fallback: compact.skipSymbolSize * scale)
         )
     }
 

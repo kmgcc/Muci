@@ -1086,7 +1086,7 @@ struct LyricsFlatDriverView: View {
     @Environment(AppSettings.self) private var settings
     @EnvironmentObject private var themeStore: ThemeStore
     // Keep the persisted setting key stable while the renderer is native.
-    @AppStorage("amllLyricsRenderQuality") private var amllLyricsRenderQuality: String = "medium"
+    @AppStorage("amllLyricsRenderQuality") private var lyricsRenderQuality: String = "medium"
 
     var body: some View {
         Color.clear
@@ -1130,9 +1130,9 @@ struct LyricsFlatDriverView: View {
             // seek wiring so a 4 Hz presentation tick cannot invalidate its
             // SwiftUI hosting view and the surrounding split-window layout.
             .modifier(LyricsSettingsObserver(lyricsVM: lyricsVM, isActive: isLyricsSurfaceActive))
-            .onChange(of: amllLyricsRenderQuality) { _, newValue in
+            .onChange(of: lyricsRenderQuality) { _, newValue in
                 guard isLyricsSurfaceActive else { return }
-                let scale = AppSettings.AMLLLyricsRenderQuality(rawValue: newValue)?.renderScale ?? 0.75
+                let scale = AppSettings.LyricsRenderQuality(rawValue: newValue)?.renderScale ?? 0.75
                 NativeLyricsSurfaceManager.shared.setRenderScale(scale, for: .main)
             }
     }

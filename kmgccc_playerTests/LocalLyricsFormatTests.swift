@@ -1,15 +1,18 @@
 import Foundation
+import MelismaFormats
+import MelismaModel
+import MelismaTTML
 @testable import kmgccc_player
 import XCTest
 
-/// Local lyric import: format detection, the parsers ported from AMLL
-/// packages/lyric, TTML output and the import-time lookup order.
+/// Local lyric import: MelismaFormats detection and parsing, Muci TTML
+/// output and the import-time lookup order.
 @MainActor
 final class LocalLyricsFormatTests: XCTestCase {
     // MARK: - Detection
 
     func testDetectsEachFormatFromContent() {
-        let samples: [(String, LyricsSourceFormat)] = [
+        let samples: [(String, LyricsFormat)] = [
             (#"<tt xmlns="http://www.w3.org/ns/ttml"><body></body></tt>"#, .ttml),
             ("[00:01.00]Hello\n[00:02.00]World", .lrc),
             ("[00:01.00]Hel[00:01.30]lo[00:02.00]", .lrc),
@@ -22,7 +25,7 @@ final class LocalLyricsFormatTests: XCTestCase {
             ("[Lyricify Quick Export]\n[version:1.0]\n[lyrics: format@Lyricify Syllable]\n[4]A(0,100)", .lqe),
         ]
         for (text, expected) in samples {
-            XCTAssertEqual(LyricsSourceFormat.detect(in: text), expected, text)
+            XCTAssertEqual(LyricsFormatDetector.detect(in: text), expected, text)
         }
     }
 
@@ -55,8 +58,8 @@ final class LocalLyricsFormatTests: XCTestCase {
 
     // MARK: - Parsers
 
-    func testYRCParsesWordsAndBackgroundParentheses() {
-        let lyrics = YRCLyricsParser.parse(
+    func testYRCParsesWordsAndBackgroundParentheses() throws {
+        let lyrics = try ParsedLyrics.parse(.yrc,
             #"{"t":0,"c":[{"tx":"作词: "}]}"# + "\n"
                 + "[1000,1000](1000,500,0)Hello(1500,500,0)World\r\n"
                 + "[3000,1000](3000,500,0)(Ooh (3500,500,0)yeah)"
@@ -72,12 +75,12 @@ final class LocalLyricsFormatTests: XCTestCase {
         XCTAssertEqual(lyrics.lines[1].text, "Ooh yeah")
     }
 
-    func testQRCParsesPlainAndXMLContainer() {
-        let plain = QRCLyricsParser.parse("[190871,1984]For (190871,361)the (191232,172)first(191404,376)")
+    func testQRCParsesPlainAndXMLContainer() throws {
+        let plain = try ParsedLyrics.parse(.qrc, "[190871,1984]For (190871,361)the (191232,172)first(191404,376)")
         XCTAssertEqual(plain.lines.first?.words.map(\.text), ["For ", "the ", "first"])
         XCTAssertEqual(plain.lines.first?.words.last?.endMs, 191_780)
 
-        let wrapped = QRCLyricsParser.parse(
+        let wrapped = try ParsedLyrics.parse(.qrc,
             #"<?xml version="1.0"?><QrcInfos><LyricInfo LyricCount="1">"#
                 + #"<Lyric_1 LyricType="1" LyricContent="[ti:Song]&#10;[0,500]Rock &amp; roll(0,500)"/>"#
                 + "</LyricInfo></QrcInfos>"
@@ -85,8 +88,8 @@ final class LocalLyricsFormatTests: XCTestCase {
         XCTAssertEqual(wrapped.lines.map(\.text), ["Rock & roll"])
     }
 
-    func testLYSPropertiesMarkBackgroundAndDuet() {
-        let lyrics = LYSLyricsParser.parse(
+    func testLYSPropertiesMarkBackgroundAndDuet() throws {
+        let lyrics = try ParsedLyrics.parse(.lys,
             "no prop\n[4]Hello(1000,500) World(1500,500)\n[8](Echo(1200,300))\n[5]Reply(3000,500)\n[0]Bad(a,b)"
         )
 
@@ -100,8 +103,8 @@ final class LocalLyricsFormatTests: XCTestCase {
         XCTAssertFalse(lyrics.lines[2].isBackground)
     }
 
-    func testLQEAttachesTranslationAndPronunciation() {
-        let lyrics = LQELyricsParser.parse(
+    func testLQEAttachesTranslationAndPronunciation() throws {
+        let lyrics = try ParsedLyrics.parse(.lqe,
             """
             [Lyricify Quick Export]
             [version:1.0]
@@ -124,8 +127,8 @@ final class LocalLyricsFormatTests: XCTestCase {
         XCTAssertEqual(lyrics.lines[1].romanization, "ro")
     }
 
-    func testLRCA2ParsesWordTagsAndSpacing() {
-        let lyrics = LRCA2LyricsParser.parse("[ar: Artist]\n[00:01.000]<00:01.000>Hello <00:01.500>World<00:02.000>")
+    func testLRCA2ParsesWordTagsAndSpacing() throws {
+        let lyrics = try ParsedLyrics.parse(.lrcA2, "[ar: Artist]\n[00:01.000]<00:01.000>Hello <00:01.500>World<00:02.000>")
 
         XCTAssertEqual(lyrics.lines.count, 1)
         XCTAssertEqual(lyrics.lines[0].endMs, 2000)
@@ -134,12 +137,33 @@ final class LocalLyricsFormatTests: XCTestCase {
         XCTAssertEqual(lyrics.lines[0].words[2].endMs, 2000)
     }
 
-    func testNormalizationEndsLineTimedLinesAtTheNextLine() {
-        let lyrics = LRCA2LyricsParser.parse("[00:01.00]Line one\n[00:03.00]Line two").normalized()
+    func testNormalizationEndsLineTimedLinesAtTheNextLine() throws {
+        let lyrics = try ParsedLyrics.parse(.lrcA2, "[00:01.00]Line one\n[00:03.00]Line two").normalized()
 
         XCTAssertEqual(lyrics.lines[0].endMs, 3000)
         XCTAssertEqual(lyrics.lines[0].words[0].endMs, 3000)
         XCTAssertEqual(lyrics.lines[1].endMs, 3000 + ParsedLyrics.fallbackLastLineDurationMs)
+    }
+
+    func testRangeProjectionRejectsOverflowAndDropsWhitespaceWithoutTrapping() {
+        XCTAssertThrowsError(try ParsedLyrics.parse(.yrc, "[9223372036854775807,100](0,100,0)bad"))
+        let line = ParsedLyrics.Line(words: [.init(text: " ", startMs: 1, endMs: 2)], startMs: 1, endMs: 2)
+        XCTAssertTrue(ParsedLyrics(lines: [line]).normalized().lines.isEmpty)
+    }
+
+    func testA2InlineWordsAndBilingualOffsetAreAppliedExactlyOnce() async throws {
+        let input = """
+        [offset:250]
+        [00:01.000]<00:01.000>Hel<00:01.500>lo<00:02.000>
+        [00:01.000]你好
+        [00:03.000]<00:03.000>Wor<00:03.500>ld<00:04.000>
+        [00:03.000]世界
+        """
+        let ttml = try await LyricsTTMLConverter.ttml(from: input)
+        let document = try TTMLDecoder().decode(ttml)
+        XCTAssertEqual(document.groups.count, 2)
+        XCTAssertEqual(document.groups.first?.main.range.start, 0.75)
+        XCTAssertEqual(document.groups.last?.main.translations.first?.text, "世界")
     }
 
     // MARK: - Same-timestamp translations
@@ -178,6 +202,32 @@ final class LocalLyricsFormatTests: XCTestCase {
         XCTAssertEqual(coordinator.normalizedLyricsText(trackID: trackID, rawText: first), first)
     }
 
+    func testFullscreenDoesNotHideOverAnOpenTailOrAnExtendedBackingVoice() {
+        let id = UUID()
+        let coordinator = FullscreenLyricsCoordinator()
+        func sample(_ body: String, at time: Double) -> FullscreenLyricsAutoHideEvent? {
+            let text = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+              <body><div>\(body)</div></body>
+            </tt>
+            """
+            let snapshot = FullscreenLyricsAutoHideSnapshot(
+                trackID: id, displayTrackID: id, hasDisplayableLyrics: true,
+                ttml: text, currentTime: time, duration: 60, isPlaying: true,
+                isLyricsPanelVisible: true, isRightPanelHidden: false, displayHasTrack: true,
+                visualOffsetSeconds: 0.5
+            )
+            return coordinator.updateAutoHide(snapshot, trailingGapThreshold: 15, delayAfterFinalLine: 2).autoHide
+        }
+        XCTAssertNil(sample(#"<p begin="1s" end="2s">intro</p><p begin="4s">open</p>"#, at: 25))
+        let extended = #"<p begin="1s" end="4s">one<span ttm:role="x-bg" begin="2s" end="9s">(echo)</span></p>"#
+        XCTAssertNil(sample(extended, at: 8))
+        XCTAssertEqual(coordinator.lastEndTime, 9)
+        XCTAssertNil(sample(extended, at: 11.4))
+        XCTAssertEqual(sample(extended, at: 11.5)?.visualLastEnd, 9.5)
+        XCTAssertNil(sample(extended, at: 12), "Once per ending")
+    }
+
     func testLRCWithSameTimestampTranslationProducesTranslationSpans() async throws {
         let ttml = try await LyricsTTMLConverter.ttml(
             from: "[00:01.00]Hello world\n[00:01.00]你好世界\n[00:04.00]Second line\n[00:04.00]第二行\n[00:08.00]Third line"
@@ -187,6 +237,15 @@ final class LocalLyricsFormatTests: XCTestCase {
         XCTAssertEqual(occurrences(of: "<p ", in: ttml), 3)
         XCTAssertTrue(ttml.contains(#"<span ttm:role="x-translation" xml:lang="zh-CN">你好世界</span>"#))
         XCTAssertTrue(ttml.contains(#"<span ttm:role="x-translation" xml:lang="zh-CN">第二行</span>"#))
+    }
+
+    func testLineTimedMajorityDoesNotDiscardAnInlineTimedVerse() async throws {
+        let ttml = try await LyricsTTMLConverter.ttml(from:
+            "[00:00.00]Intro\n[00:03.00]Keep [00:03.50]every [00:04.00]word[00:05.00]\n[00:06.00]Final")
+        let document = try TTMLDecoder().decode(ttml)
+        let verse = try XCTUnwrap(document.groups.first { $0.main.text.contains("Keep") })
+        XCTAssertEqual(verse.main.text, "Keep every word")
+        XCTAssertEqual(verse.main.words.last?.range.end, 5)
     }
 
     func testLRCOffsetTagShiftsLyricsEarlier() async throws {

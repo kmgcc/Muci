@@ -25,9 +25,9 @@ struct SkinParameterSettingsView: View {
         let _ = store.revision
         VStack(alignment: .leading, spacing: presentationStyle.groupSpacing) {
             if showsRenderQuality {
-                AMLLLyricsRenderQualitySlider(quality: Binding(
-                    get: { settings.amllLyricsRenderQuality },
-                    set: { settings.amllLyricsRenderQuality = $0 }
+                LyricsRenderQualitySlider(quality: Binding(
+                    get: { settings.lyricsRenderQuality },
+                    set: { settings.lyricsRenderQuality = $0 }
                 ))
                 .settingsSearchAnchor("skin.renderQuality")
             }

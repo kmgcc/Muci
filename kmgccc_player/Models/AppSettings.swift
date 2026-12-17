@@ -76,10 +76,9 @@ struct FullscreenLyricsTypography: Codable, Equatable {
         translationFontSize: 25
     )
 
-    /// Readability-oriented defaults for the fullscreen skins with dedicated
-    /// typography. The three cover/disc/cassette skins share one preset;
-    /// Panorama follows the Apple-style font and size preset but uses an
-    /// ultra-light weight.
+    /// Shipped defaults for the fullscreen skins with dedicated typography.
+    /// The cover, disc and cassette skins share one preset; Panorama and
+    /// Apple style each own their sizes and weights.
     static func defaultValue(forFullscreenSkinID skinID: String) -> Self {
         SkinRegistry.registeredDescriptor(for: skinID)?.fullscreenTypography ?? Self.defaultValue
     }
@@ -88,12 +87,41 @@ struct FullscreenLyricsTypography: Codable, Equatable {
     /// They are recognized only during the one-time upgrade so a genuinely
     /// customized profile is not overwritten.
     static func previousDefaultValues(forFullscreenSkinID skinID: String) -> [Self] {
+        // Profiles generated from the defaults shipped before this preset.
+        // The English family is written out literally: `LyricsFontDefaults.english`
+        // now names the new default and would no longer match stored values.
+        let legacyEnglish = "Inter"
+        let legacyGlobalDefaults = Self(
+            mainFontNameZh: LyricsFontDefaults.chinese,
+            mainFontNameEn: legacyEnglish,
+            translationFontName: LyricsFontDefaults.translation,
+            mainFontWeight: 700,
+            translationFontWeight: 600,
+            mainFontSize: 53,
+            translationFontSize: 25
+        )
+        let legacyCoverTypography = Self(
+            mainFontNameZh: LyricsFontDefaults.skinChinese,
+            mainFontNameEn: LyricsFontDefaults.skinEnglish,
+            translationFontName: LyricsFontDefaults.skinTranslation,
+            mainFontWeight: 600,
+            translationFontWeight: 600,
+            mainFontSize: 64,
+            translationFontSize: 24
+        )
+        var legacyBackdropTypography = legacyGlobalDefaults
+        legacyBackdropTypography.mainFontWeight = 100
+        legacyBackdropTypography.translationFontWeight = 300
+        var legacyBackdropLightTypography = legacyGlobalDefaults
+        legacyBackdropLightTypography.mainFontWeight = 100
+        legacyBackdropLightTypography.translationFontWeight = 100
         switch skinID {
         case "coverLed":
             return [
+                legacyCoverTypography,
                 Self(
                     mainFontNameZh: LyricsFontDefaults.skinChinese,
-                    mainFontNameEn: LyricsFontDefaults.english,
+                    mainFontNameEn: legacyEnglish,
                     translationFontName: LyricsFontDefaults.skinTranslation,
                     mainFontWeight: 700,
                     translationFontWeight: 600,
@@ -103,9 +131,10 @@ struct FullscreenLyricsTypography: Codable, Equatable {
             ]
         case "rotatingCover":
             return [
+                legacyCoverTypography,
                 Self(
                     mainFontNameZh: LyricsFontDefaults.skinChinese,
-                    mainFontNameEn: LyricsFontDefaults.english,
+                    mainFontNameEn: legacyEnglish,
                     translationFontName: LyricsFontDefaults.skinTranslation,
                     mainFontWeight: 600,
                     translationFontWeight: 500,
@@ -115,9 +144,10 @@ struct FullscreenLyricsTypography: Codable, Equatable {
             ]
         case "kmgccc.cassette":
             return [
+                legacyCoverTypography,
                 Self(
                     mainFontNameZh: LyricsFontDefaults.skinChinese,
-                    mainFontNameEn: LyricsFontDefaults.english,
+                    mainFontNameEn: legacyEnglish,
                     translationFontName: LyricsFontDefaults.skinTranslation,
                     mainFontWeight: 700,
                     translationFontWeight: 600,
@@ -125,17 +155,12 @@ struct FullscreenLyricsTypography: Codable, Equatable {
                     translationFontSize: 24
                 )
             ]
+        case "appleStyle":
+            return [legacyGlobalDefaults]
         case "fullscreen.coverGradientBlur":
             return [
-                Self(
-                    mainFontNameZh: Self.defaultValue.mainFontNameZh,
-                    mainFontNameEn: Self.defaultValue.mainFontNameEn,
-                    translationFontName: Self.defaultValue.translationFontName,
-                    mainFontWeight: 100,
-                    translationFontWeight: 100,
-                    mainFontSize: Self.defaultValue.mainFontSize,
-                    translationFontSize: Self.defaultValue.translationFontSize
-                ),
+                legacyBackdropTypography,
+                legacyBackdropLightTypography,
                 Self(
                     mainFontNameZh: LyricsFontDefaults.skinChinese,
                     mainFontNameEn: LyricsFontDefaults.skinEnglish,
@@ -865,15 +890,11 @@ public final class AppSettings {
     @ObservationIgnored
     @AppStorage("liquidGlassIntensity") var liquidGlassIntensity: Double = 1.0
 
-    // MARK: - AMLL Settings
+    // MARK: - Native lyrics settings
 
-    /// AMLL configuration as JSON string
-    @ObservationIgnored
-    @AppStorage("amllConfigJSON") var amllConfigJSON: String = "{}"
-
-    /// Lyrics font name
-    @ObservationIgnored
-    @AppStorage("lyricsFontName") var lyricsFontName: String = LyricsFontDefaults.english
+    // Keep the persisted AMLL-prefixed keys used by live settings. The old
+    // amllConfigJSON blob and unsplit lyricsFontName are no longer live inputs;
+    // leave their stored values and the existing typography migration intact.
 
     /// Lyrics font name (Chinese/CJK)
     @ObservationIgnored
@@ -889,7 +910,7 @@ public final class AppSettings {
 
     /// Translation font size
     @ObservationIgnored
-    @AppStorage("lyricsTranslationFontSize") var lyricsTranslationFontSize: Double = 18.0
+    @AppStorage("lyricsTranslationFontSize") var lyricsTranslationFontSize: Double = 15.0
 
     /// Translation font weight in light mode (100~900)
     @ObservationIgnored
@@ -909,7 +930,7 @@ public final class AppSettings {
 
     /// Lyrics font size
     @ObservationIgnored
-    @AppStorage("lyricsFontSize") var lyricsFontSize: Double = 32.0
+    @AppStorage("lyricsFontSize") var lyricsFontSize: Double = 26.0
 
     /// Lead-in milliseconds for near-switch lyric line advance
     @ObservationIgnored
@@ -926,7 +947,7 @@ public final class AppSettings {
 
     /// Render quality for lyric surfaces and skin scenes: the share of display resolution their
     /// glyph masks and offscreen effect surfaces render at (`renderScale`).
-    enum AMLLLyricsRenderQuality: String, CaseIterable, Identifiable {
+    enum LyricsRenderQuality: String, CaseIterable, Identifiable {
         case low
         case medium
         case high
@@ -975,7 +996,7 @@ public final class AppSettings {
         }
     }
 
-    private enum AMLLKeys {
+    private enum LyricsSettingKeys {
         static let lyricsRenderQuality = "amllLyricsRenderQuality"
         static let highResolutionLyricsEnabled = "amllHighResolutionLyricsEnabled"
         static let discreteWordHighlightEnabled = "amllDiscreteWordHighlightEnabled"
@@ -1022,72 +1043,72 @@ public final class AppSettings {
 
     private func migratePublicReleaseLyricSpringDefaults() {
         let defaults = UserDefaults.standard
-        guard !defaults.bool(forKey: AMLLKeys.springDefaultsMigration) else { return }
-        if let duration = defaults.object(forKey: AMLLKeys.springDuration) as? NSNumber,
-           let bounce = defaults.object(forKey: AMLLKeys.springBounce) as? NSNumber,
+        guard !defaults.bool(forKey: LyricsSettingKeys.springDefaultsMigration) else { return }
+        if let duration = defaults.object(forKey: LyricsSettingKeys.springDuration) as? NSNumber,
+           let bounce = defaults.object(forKey: LyricsSettingKeys.springBounce) as? NSNumber,
            abs(duration.doubleValue - Self.publicReleaseLyricSpringDuration) < 0.0001,
            abs(bounce.doubleValue - Self.publicReleaseLyricSpringBounce) < 0.0001 {
-            defaults.set(Self.defaultLyricSpringDuration, forKey: AMLLKeys.springDuration)
-            defaults.set(Self.defaultLyricSpringBounce, forKey: AMLLKeys.springBounce)
+            defaults.set(Self.defaultLyricSpringDuration, forKey: LyricsSettingKeys.springDuration)
+            defaults.set(Self.defaultLyricSpringBounce, forKey: LyricsSettingKeys.springBounce)
         }
-        defaults.set(true, forKey: AMLLKeys.springDefaultsMigration)
+        defaults.set(true, forKey: LyricsSettingKeys.springDefaultsMigration)
     }
 
-    /// Shared render quality for user-facing AMLL lyric surfaces and skin scenes.
-    var amllLyricsRenderQuality: AMLLLyricsRenderQuality {
+    /// Shared render quality for user-facing native lyric surfaces and skin scenes.
+    var lyricsRenderQuality: LyricsRenderQuality {
         get {
-            access(keyPath: \.amllLyricsRenderQuality)
+            access(keyPath: \.lyricsRenderQuality)
             let defaults = UserDefaults.standard
-            if let stored = defaults.string(forKey: AMLLKeys.lyricsRenderQuality),
-               let quality = AMLLLyricsRenderQuality(rawValue: stored)
+            if let stored = defaults.string(forKey: LyricsSettingKeys.lyricsRenderQuality),
+               let quality = LyricsRenderQuality(rawValue: stored)
             {
                 return quality
             }
 
-            if defaults.object(forKey: AMLLKeys.highResolutionLyricsEnabled) != nil {
-                let migratedQuality: AMLLLyricsRenderQuality =
-                    defaults.bool(forKey: AMLLKeys.highResolutionLyricsEnabled) ? .high : .medium
-                defaults.set(migratedQuality.rawValue, forKey: AMLLKeys.lyricsRenderQuality)
+            if defaults.object(forKey: LyricsSettingKeys.highResolutionLyricsEnabled) != nil {
+                let migratedQuality: LyricsRenderQuality =
+                    defaults.bool(forKey: LyricsSettingKeys.highResolutionLyricsEnabled) ? .high : .medium
+                defaults.set(migratedQuality.rawValue, forKey: LyricsSettingKeys.lyricsRenderQuality)
                 return migratedQuality
             }
 
             return .medium
         }
         set {
-            withMutation(keyPath: \.amllLyricsRenderQuality) {
-                UserDefaults.standard.set(newValue.rawValue, forKey: AMLLKeys.lyricsRenderQuality)
+            withMutation(keyPath: \.lyricsRenderQuality) {
+                UserDefaults.standard.set(newValue.rawValue, forKey: LyricsSettingKeys.lyricsRenderQuality)
             }
         }
     }
 
     /// Shared backing scale for user-facing AMLL lyric surfaces.
-    var amllLyricsRenderQualityScale: Double {
-        amllLyricsRenderQuality.renderScale
+    var lyricsRenderQualityScale: Double {
+        lyricsRenderQuality.renderScale
     }
 
     /// Whether word-by-word AMLL highlighting should jump by whole words instead of sweeping left-to-right.
-    var amllDiscreteWordHighlightEnabled: Bool {
+    var lyricsDiscreteWordHighlightEnabled: Bool {
         get {
-            access(keyPath: \.amllDiscreteWordHighlightEnabled)
-            return UserDefaults.standard.bool(forKey: AMLLKeys.discreteWordHighlightEnabled)
+            access(keyPath: \.lyricsDiscreteWordHighlightEnabled)
+            return UserDefaults.standard.bool(forKey: LyricsSettingKeys.discreteWordHighlightEnabled)
         }
         set {
-            withMutation(keyPath: \.amllDiscreteWordHighlightEnabled) {
-                UserDefaults.standard.set(newValue, forKey: AMLLKeys.discreteWordHighlightEnabled)
+            withMutation(keyPath: \.lyricsDiscreteWordHighlightEnabled) {
+                UserDefaults.standard.set(newValue, forKey: LyricsSettingKeys.discreteWordHighlightEnabled)
             }
         }
     }
 
-    var amllLyricsSpringEnabled: Bool {
+    var lyricsSpringEnabled: Bool {
         get {
-            access(keyPath: \.amllLyricsSpringEnabled)
+            access(keyPath: \.lyricsSpringEnabled)
             let defaults = UserDefaults.standard
-            guard defaults.object(forKey: AMLLKeys.springEnabled) != nil else { return true }
-            return defaults.bool(forKey: AMLLKeys.springEnabled)
+            guard defaults.object(forKey: LyricsSettingKeys.springEnabled) != nil else { return true }
+            return defaults.bool(forKey: LyricsSettingKeys.springEnabled)
         }
         set {
-            withMutation(keyPath: \.amllLyricsSpringEnabled) {
-                UserDefaults.standard.set(newValue, forKey: AMLLKeys.springEnabled)
+            withMutation(keyPath: \.lyricsSpringEnabled) {
+                UserDefaults.standard.set(newValue, forKey: LyricsSettingKeys.springEnabled)
             }
         }
     }
@@ -1097,13 +1118,15 @@ public final class AppSettings {
         get {
             access(keyPath: \.lyricsShowTranslation)
             let defaults = UserDefaults.standard
-            guard defaults.object(forKey: AMLLKeys.showTranslation) != nil else { return true }
-            return defaults.bool(forKey: AMLLKeys.showTranslation)
+            guard defaults.object(forKey: LyricsSettingKeys.showTranslation) != nil else { return true }
+            return defaults.bool(forKey: LyricsSettingKeys.showTranslation)
         }
         set {
+            guard newValue != self.lyricsShowTranslation else { return }
             withMutation(keyPath: \.lyricsShowTranslation) {
-                UserDefaults.standard.set(newValue, forKey: AMLLKeys.showTranslation)
+                UserDefaults.standard.set(newValue, forKey: LyricsSettingKeys.showTranslation)
             }
+            NativeLyricsSurfaceManager.shared.reapplyLineVisibility()
         }
     }
 
@@ -1112,70 +1135,72 @@ public final class AppSettings {
         get {
             access(keyPath: \.lyricsShowRomanization)
             let defaults = UserDefaults.standard
-            guard defaults.object(forKey: AMLLKeys.showRomanization) != nil else { return true }
-            return defaults.bool(forKey: AMLLKeys.showRomanization)
+            guard defaults.object(forKey: LyricsSettingKeys.showRomanization) != nil else { return true }
+            return defaults.bool(forKey: LyricsSettingKeys.showRomanization)
         }
         set {
+            guard newValue != self.lyricsShowRomanization else { return }
             withMutation(keyPath: \.lyricsShowRomanization) {
-                UserDefaults.standard.set(newValue, forKey: AMLLKeys.showRomanization)
+                UserDefaults.standard.set(newValue, forKey: LyricsSettingKeys.showRomanization)
             }
+            NativeLyricsSurfaceManager.shared.reapplyLineVisibility()
         }
     }
 
-    var amllLyricsSpringDuration: Double {
+    var lyricsSpringDuration: Double {
         get {
-            access(keyPath: \.amllLyricsSpringDuration)
+            access(keyPath: \.lyricsSpringDuration)
             let defaults = UserDefaults.standard
-            guard defaults.object(forKey: AMLLKeys.springDuration) != nil else {
+            guard defaults.object(forKey: LyricsSettingKeys.springDuration) != nil else {
                 return Self.defaultLyricSpringDuration
             }
-            return Self.clampLyricSpringDuration(defaults.double(forKey: AMLLKeys.springDuration))
+            return Self.clampLyricSpringDuration(defaults.double(forKey: LyricsSettingKeys.springDuration))
         }
         set {
-            withMutation(keyPath: \.amllLyricsSpringDuration) {
-                UserDefaults.standard.set(Self.clampLyricSpringDuration(newValue), forKey: AMLLKeys.springDuration)
+            withMutation(keyPath: \.lyricsSpringDuration) {
+                UserDefaults.standard.set(Self.clampLyricSpringDuration(newValue), forKey: LyricsSettingKeys.springDuration)
             }
         }
     }
 
-    var amllLyricsSpringBounce: Double {
+    var lyricsSpringBounce: Double {
         get {
-            access(keyPath: \.amllLyricsSpringBounce)
+            access(keyPath: \.lyricsSpringBounce)
             let defaults = UserDefaults.standard
-            guard defaults.object(forKey: AMLLKeys.springBounce) != nil else {
+            guard defaults.object(forKey: LyricsSettingKeys.springBounce) != nil else {
                 return Self.defaultLyricSpringBounce
             }
-            return Self.clampLyricSpringBounce(defaults.double(forKey: AMLLKeys.springBounce))
+            return Self.clampLyricSpringBounce(defaults.double(forKey: LyricsSettingKeys.springBounce))
         }
         set {
-            withMutation(keyPath: \.amllLyricsSpringBounce) {
-                UserDefaults.standard.set(Self.clampLyricSpringBounce(newValue), forKey: AMLLKeys.springBounce)
+            withMutation(keyPath: \.lyricsSpringBounce) {
+                UserDefaults.standard.set(Self.clampLyricSpringBounce(newValue), forKey: LyricsSettingKeys.springBounce)
             }
         }
     }
 
-    var amllLyricsDynamicSpringDurationEnabled: Bool {
+    var lyricsDynamicSpringDurationEnabled: Bool {
         get {
-            access(keyPath: \.amllLyricsDynamicSpringDurationEnabled)
+            access(keyPath: \.lyricsDynamicSpringDurationEnabled)
             let defaults = UserDefaults.standard
-            guard defaults.object(forKey: AMLLKeys.dynamicSpringDurationEnabled) != nil else {
+            guard defaults.object(forKey: LyricsSettingKeys.dynamicSpringDurationEnabled) != nil else {
                 return Self.defaultLyricDynamicSpringDurationEnabled
             }
-            return defaults.bool(forKey: AMLLKeys.dynamicSpringDurationEnabled)
+            return defaults.bool(forKey: LyricsSettingKeys.dynamicSpringDurationEnabled)
         }
         set {
-            withMutation(keyPath: \.amllLyricsDynamicSpringDurationEnabled) {
-                UserDefaults.standard.set(newValue, forKey: AMLLKeys.dynamicSpringDurationEnabled)
+            withMutation(keyPath: \.lyricsDynamicSpringDurationEnabled) {
+                UserDefaults.standard.set(newValue, forKey: LyricsSettingKeys.dynamicSpringDurationEnabled)
             }
         }
     }
 
     var lyricSpringUserSettings: LyricSpringUserSettings {
         LyricSpringUserSettings(
-            enabled: amllLyricsSpringEnabled,
-            duration: amllLyricsSpringDuration,
-            bounce: amllLyricsSpringBounce,
-            dynamicDuration: amllLyricsDynamicSpringDurationEnabled
+            enabled: lyricsSpringEnabled,
+            duration: lyricsSpringDuration,
+            bounce: lyricsSpringBounce,
+            dynamicDuration: lyricsDynamicSpringDurationEnabled
         )
     }
 
@@ -1587,7 +1612,7 @@ public final class AppSettings {
 
     private enum FullscreenLyricsKeys {
         static let fontDefaultsMigration = "lyricsTypographyDefaultsMigrated_v2"
-        static let perSkinTypographyDefaultsMigration = "fullscreenLyricsPerSkinTypographyDefaults_v6"
+        static let perSkinTypographyDefaultsMigration = "fullscreenLyricsPerSkinTypographyDefaults_v7"
         static let perSkinTypographyEnabled = "fullscreenLyricsPerSkinTypographyEnabled"
         static let perSkinTypographyProfiles = "fullscreenLyricsPerSkinTypographyProfiles_v1"
         static let fontNameZh = "fullscreenLyricsFontNameZh"

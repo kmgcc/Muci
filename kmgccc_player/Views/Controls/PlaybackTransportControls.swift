@@ -1,3 +1,4 @@
+import MelismaControls
 import SwiftUI
 
 /// Shared transport presentation. Each surface supplies its own geometry and colors.
@@ -5,7 +6,7 @@ struct PlaybackTransportControls: View {
     let isPlaying: Bool
     let isEnabled: Bool
     let hasTrack: Bool
-    let metrics: AnimatedMediaControlMetrics
+    let metrics: ControlMetrics
     let color: Color
     let disabledColor: Color
     var blendMode: BlendMode = .normal
@@ -16,8 +17,8 @@ struct PlaybackTransportControls: View {
 
     var body: some View {
         HStack(spacing: spacing) {
-            AnimatedSkipButton(
-                direction: .previous,
+            AnimatedMediaControlButton(
+                kind: .skip(.previous),
                 enabled: isEnabled && hasTrack,
                 metrics: metrics,
                 color: color,
@@ -25,8 +26,8 @@ struct PlaybackTransportControls: View {
                 blendMode: blendMode,
                 action: previous
             )
-            AnimatedPlayPauseButton(
-                isPlaying: isPlaying,
+            AnimatedMediaControlButton(
+                kind: .playPause(isPlaying: isPlaying),
                 enabled: isEnabled,
                 metrics: metrics,
                 color: color,
@@ -34,8 +35,8 @@ struct PlaybackTransportControls: View {
                 blendMode: blendMode,
                 action: playPause
             )
-            AnimatedSkipButton(
-                direction: .next,
+            AnimatedMediaControlButton(
+                kind: .skip(.next),
                 enabled: isEnabled && hasTrack,
                 metrics: metrics,
                 color: color,

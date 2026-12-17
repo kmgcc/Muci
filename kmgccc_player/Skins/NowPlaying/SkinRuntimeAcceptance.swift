@@ -30,11 +30,21 @@ enum SkinRuntimeAcceptance {
     static func run(appSession: AppSessionHost) async {
         let outputArgument = ProcessInfo.processInfo.arguments.first { $0.hasPrefix("--skin-acceptance-output=") }
         guard let output = outputArgument.map({ String($0.dropFirst("--skin-acceptance-output=".count)) }),
-              output.hasPrefix("/"), let manager = appSession.skinManager,
+              output.hasPrefix("/") else {
+            Log.error("[SkinAcceptance] An absolute output path is required", category: .ui)
+            return
+        }
+        // A fresh CI account has no playback coordinator until first-run setup
+        // opens a library. Only initialize one on explicit opt-in.
+        if appSession.isAwaitingFirstRunLibrarySetup,
+           ProcessInfo.processInfo.arguments.contains("--skin-acceptance-initialize-library") {
+            _ = await appSession.ensureLibraryForOnboarding()
+        }
+        guard let manager = appSession.skinManager,
               let playback = appSession.playbackCoordinator,
               let meter = appSession.ledMeterProvider,
               let window = AppKitMainSplitWindowController.show(appSession: appSession).window else {
-            Log.error("[SkinAcceptance] Missing output path or live App dependencies", category: .ui)
+            Log.error("[SkinAcceptance] Missing live App dependencies", category: .ui)
             return
         }
         let settings = AppSettings.shared

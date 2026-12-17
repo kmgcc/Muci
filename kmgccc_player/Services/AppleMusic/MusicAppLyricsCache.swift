@@ -1,5 +1,7 @@
 import Foundation
 import MelismaKit
+import MelismaModel
+import MelismaTTML
 import SQLite3
 
 /// Reads lyrics already downloaded by Music.app for the current Apple Music track.
@@ -49,10 +51,10 @@ actor MusicAppLyricsCache {
             let ttml = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard let document = try? TTMLDecoder().decode(Data(ttml.utf8)),
                   document.metadata["timingMode"]?.first?.lowercased() != "none",
-                  document.groups.contains(where: { $0.main.range.end.isFinite && $0.main.range.duration > 0 })
+                  document.groups.contains(where: { ($0.main.range.duration ?? 0) > 0 || ($0.main.range.isOpen && !$0.main.text.isEmpty) })
             else { continue }
 
-            if document.timingMode == .word, document.isWordTimed {
+            if document.effectiveTimingMode == .word {
                 return .wordTimed(ttml)
             }
             result = .lineTimed

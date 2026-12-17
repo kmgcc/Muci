@@ -83,20 +83,32 @@ struct SkinBehaviorComponent: View {
         case "lyricsEndAutoHide":
             // Sleep until the last line ends instead of sampling every frame; seeks and
             // play state changes reschedule the wait.
-            content.task(id: lyricsEndKey) {
-                guard active, lyricsVisible, let data, data.clock.isPlaying,
-                      let last = data.lyricsTimeline.lines.last?[member: "end"].numberValue else { return }
-                let remaining = last + configuration.number("delay", fallback: 3) - data.clock.lyricsTime(at: Date.timeIntervalSinceReferenceDate)
-                guard remaining > 0 else { return }
-                do { try await Task.sleep(for: .seconds(remaining)) } catch { return }
-                if lyricsVisible, data.clock.isPlaying { actions.toggleLyrics() }
+            content.task(id: lyricsEndKey) { @MainActor in
+                guard active, lyricsVisible, let data, data.lyricsRunning,
+                      let last = data.lyricsTimeline.reliableEnd else { return }
+                let deadline = last + configuration.number("delay", fallback: 3)
+                @MainActor func remaining() -> Double {
+                    deadline - data.clock.lyricsTime(at: Date.timeIntervalSinceReferenceDate)
+                }
+                // Reopening the panel after this ending must leave it open.
+                guard deadline.isFinite, remaining() > 0 else { return }
+                while active, lyricsVisible, data.lyricsRunning, !Task.isCancelled {
+                    let seconds = remaining()
+                    guard seconds.isFinite else { return }
+                    if seconds <= 0 { actions.toggleLyrics(); return }
+                    // Sparse external samples can correct the estimate while
+                    // asleep. Check again rather than missing the deadline.
+                    let delay = seconds / max(0.01, data.clock.rate)
+                    do { try await Task.sleep(for: .seconds(min(300, max(0.02, delay)))) }
+                    catch { return }
+                }
             }
         default: content
         }
     }
     private var lyricsEndKey: String {
         guard let data else { return "" }
-        return "\(active)|\(lyricsVisible)|\(data.clock.isPlaying)|\(data.seekRevision)|\(data.lyrics["lyrics.revision"]?.number() ?? 0)"
+        return "\(active)|\(lyricsVisible)|\(data.lyricsRunning)|\(data.seekRevision)|\(configuration.number("delay", fallback: 3))|\(data.lyrics["lyrics.revision"]?.number() ?? 0)"
     }
 
     private func reveal() { coordinator.isVisible = true; data?.pointerMoved(); schedule() }

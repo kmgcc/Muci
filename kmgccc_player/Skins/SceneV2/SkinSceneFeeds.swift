@@ -1,16 +1,9 @@
 import AppKit
 import CoreAudio
 import MelismaKit
+import MelismaModel
 import MotionKit
 import SwiftUI
-
-/// What the scene's lyric timeline was last loaded from.
-/// Unchanged documents share storage, so comparing them costs nothing.
-final class SkinLyricsLoadMemo {
-    var timeline: ObjectIdentifier?
-    var document: LyricsDocument?
-    var timing: LyricsTimingConfiguration?
-}
 
 /// A scene-scoped adapter. The application services remain the owners of all facts.
 struct SkinSceneFeeds: View {
@@ -39,20 +32,19 @@ struct SkinSceneFeeds: View {
     @Environment(\.skinPlaybackControlsAutoHideSeconds) private var playbackControlsAutoHide
     @Environment(\.skinResolvedFullscreenGlass) private var resolvedGlass
     @State private var audioLease = SkinSceneAudioLease()
-    @State private var lyricsLoad = SkinLyricsLoadMemo()
 
     var body: some View {
         let domains = values
         Color.clear
             .onChange(of: domains, initial: true) { _, next in
+                data.bindLyrics(to: playback.stablePresentation.displayTrackID)
                 for (domain, values) in next { data.set(domain, values) }
                 data.freezesTime = motionPolicy.resolving(accessibilityReduceMotion: reduceMotion) != .full
                 data.motion = program.motion
                 data.motionTokens = motionTokens
             }
             .onChange(of: audioKey, initial: true) { _, _ in updateAudio() }
-            .onChange(of: NativeLyricsSurfaceManager.shared.documentPublication.revision, initial: true) { _, _ in updateLyrics() }
-            .onChange(of: "\(fontScales.main)|\(fontScales.translation)") { _, _ in updateLyrics() }
+            .task(id: lyricInputs) { await updateLyrics() }
             .onChange(of: playbackControlsIdleDelay, initial: true) { _, delay in
                 data.setPlaybackControlsIdleDelay(delay)
             }
@@ -111,63 +103,85 @@ struct SkinSceneFeeds: View {
         data.audioAvailability = data.audio.availability.rawValue
     }
 
-    private func updateLyrics() {
+    private struct LyricInputs: Equatable {
+        let scene: ObjectIdentifier
+        let trackID: UUID?
+        let revision: UInt64
+        let surface: SkinSurface
+        let title: String?
+        let duration: Double
+        let ownsLead: Bool
+        let fontScale: Double
+        let translationScale: Double
+    }
+
+    private var lyricInputs: LyricInputs {
+        let duration = NativeLyricsSurfaceManager.shared.currentMediaDuration ?? playback.stablePresentation.duration
+        return LyricInputs(scene: ObjectIdentifier(data), trackID: playback.stablePresentation.displayTrackID,
+                           revision: NativeLyricsSurfaceManager.shared.documentPublication.revision,
+                           surface: viewport.surface, title: snapshot.track?.title,
+                           duration: duration.isFinite && duration > 0 ? duration : 0,
+                           ownsLead: parameters["lyricsLead"] != nil, fontScale: fontScales.main,
+                           translationScale: fontScales.translation)
+    }
+
+    private func updateLyrics() async {
         guard program.domains.contains(.lyrics) || program.domains.contains(.lyricsTimeline) else { return }
         let manager = NativeLyricsSurfaceManager.shared
-        let document = manager.documentForConsumers()
+        let inputs = lyricInputs
+        let timeline = data.bindLyrics(to: inputs.trackID)
+        // During sidecar hydration the manager can still own the old track.
+        // Its publication will restart the task once the new snapshot arrives.
+        guard manager.currentTrackID == inputs.trackID else { return }
+        let document = await manager.documentForConsumers()
+        guard !Task.isCancelled, timeline === data.lyricsTimeline, inputs == lyricInputs else { return }
         let config = manager.configurationForConsumers(role: viewport.surface == .window ? .main : .fullscreen)
-        var timing = config.timing
-        if parameters["lyricsLead"] != nil {
-            // The scene owns line advance through `lyricsLead`; native near-switch lead-in would
-            // otherwise stack on top of it and make the first line arrive almost a second early.
-            timing.leadIn = 0
-            timing.nearSwitchGap = 0
+        let input = SkinLyricsCueInput(ttml: manager.currentTTML, configuration: config,
+                                       mediaDuration: inputs.duration, ownsLead: inputs.ownsLead, trackID: inputs.trackID)
+        if timeline.loadedInput != input {
+            let cues = await input.prepare(document)
+            guard !Task.isCancelled, timeline === data.lyricsTimeline, inputs == lyricInputs else { return }
+            timeline.load(cues, document: document, input: input)
         }
-        // The publication also advances for palette changes, which nothing here reads; the
-        // timeline reloads only for a new document or timing.
-        let timeline = ObjectIdentifier(data.lyricsTimeline)
-        if lyricsLoad.timeline != timeline || lyricsLoad.document != document || lyricsLoad.timing != timing {
-            data.lyricsTimeline.load(document, timing: timing)
-            lyricsLoad.timeline = timeline
-            lyricsLoad.document = document
-            lyricsLoad.timing = timing
-        }
-        var values: [String: SkinValue] = [
+        let fontSize = config.typography.fontSize ?? 32
+        let fontFamily = config.typography.fontFamily ?? LyricsFontDefaults.english
+        let obscenityValue = config.content.obscenityFilter == .disabled
+            ? "none"
+            : config.content.obscenityFilter.rawValue
+        let values: [String: SkinValue] = [
             "lyrics.available": .boolean(document != nil), "lyrics.availability": .text(document == nil ? "unavailable" : "available"),
             "lyrics.lineCount": .number(Double(data.lyricsTimeline.lines.count)), "lyrics.lines": .list(data.lyricsTimeline.lines),
             "lyrics.sourceTTML": .text(manager.currentTTML), "lyrics.title": .text(snapshot.track?.title ?? ""),
-            "lyrics.duration": .number(playback.stablePresentation.duration),
+            "lyrics.duration": .number(data.lyricsTimeline.mediaDuration ?? 0),
             "lyrics.isWordTimed": .boolean(data.lyricsTimeline.lines.contains { $0[member: "isWordTimed"].isTruthy }),
             "lyrics.hasDuet": .boolean(data.lyricsTimeline.lines.contains { $0[member: "isDuet"].isTruthy }),
-            "lyrics.timingMode": .text(config.lineTimingOnly ? "line" : "word"),
-            "lyrics.prefs.showTranslation": .boolean(config.showTranslation), "lyrics.prefs.showRomanization": .boolean(config.showRomanization),
-            "lyrics.prefs.showRuby": .boolean(config.showRuby), "lyrics.prefs.fontSize": .number(config.fontSize),
-            "lyrics.prefs.fontFamily": .text(config.fontName), "lyrics.prefs.translationFontSize": .number(config.translationFontSize ?? config.fontSize * 0.5),
-            "lyrics.prefs.fontFamilyCJK": .text(config.fontNameCJK ?? config.fontName),
-            "lyrics.prefs.fontWeight": .text(Self.weightName(config.fontWeight)),
-            "lyrics.prefs.translationFontFamily": .text(config.translationFontName),
-            "lyrics.prefs.translationFontWeight": .text(Self.weightName(config.translationFontWeight)),
+            "lyrics.timingMode": .text(!config.effects.forcesLineTiming && document?.effectiveTimingMode == .word ? "word" : "line"),
+            "lyrics.prefs.showTranslation": .boolean(config.content.showsTranslation),
+            "lyrics.prefs.showRomanization": .boolean(config.content.showsRomanization),
+            "lyrics.prefs.showRuby": .boolean(config.content.showsRuby),
+            "lyrics.prefs.fontSize": .number(fontSize),
+            "lyrics.prefs.fontFamily": .text(fontFamily),
+            "lyrics.prefs.translationFontSize": .number(config.typography.secondaryFontSize ?? fontSize * 0.55),
+            "lyrics.prefs.fontFamilyCJK": .text(config.typography.cjkFontFamily ?? fontFamily),
+            "lyrics.prefs.fontWeight": .text(Self.weightName(config.typography.fontWeight ?? .semibold)),
+            "lyrics.prefs.translationFontFamily": .text(config.typography.secondaryFontFamily ?? LyricsFontDefaults.translation),
+            "lyrics.prefs.translationFontWeight": .text(Self.weightName(config.typography.secondaryFontWeight)),
             "lyrics.prefs.fontScale": .number(fontScales.main),
             "lyrics.prefs.translationFontScale": .number(fontScales.translation),
-            "lyrics.prefs.translationLanguage": .text(config.translationLanguage), "lyrics.prefs.romanizationLanguage": .text(config.romanizationLanguage),
-            "lyrics.prefs.obscenity": .text(config.obscenity.rawValue),
+            "lyrics.prefs.translationLanguage": .text(config.content.preferredTranslationLanguage ?? ""),
+            "lyrics.prefs.romanizationLanguage": .text(config.content.preferredRomanizationLanguage ?? ""),
+            "lyrics.prefs.obscenity": .text(obscenityValue),
             "lyrics.metadata": .record(document?.metadata.mapValues { .list($0.map(SkinValue.text)) } ?? [:]),
         ]
-        // `lyrics.revision` (and the scene's `lyricsChange` event) advance only when what a
-        // scene reads here changed, so a new palette re-renders no lyric reader.
-        var previous = data.lyrics
-        let revision = previous.removeValue(forKey: "lyrics.revision")
-        values["lyrics.revision"] = previous == values && revision != nil
-            ? revision : .number(Double(manager.documentPublication.revision))
-        data.set(.lyrics, values)
+        data.publishLyrics(values, sourceRevision: inputs.revision)
     }
 
-    /// The lyric weight (−1…1, CSS 400 at 0 and 900 at 1) as a scene `weight` name.
-    private static func weightName(_ value: Double) -> String {
-        let css = Int(((400 + value * 500) / 100).rounded()) * 100
+    /// Maps MelismaKit's CSS font weight (100...900) to a scene `weight` name.
+    private static func weightName(_ value: LyricsFontWeight?) -> String {
+        let css = Int(((value?.resolvedCSSWeight ?? 400) / 100).rounded()) * 100
         switch css {
-        case ...100: return "thin"
-        case 200: return "ultralight"
+        case ...100: return "ultralight"
+        case 200: return "thin"
         case 300: return "light"
         case 400: return "regular"
         case 500: return "medium"
@@ -286,7 +300,7 @@ struct SkinSceneFeeds: View {
                           "prefs.hdrEnabled": .boolean(settings.audioVisualizationHDREnabled),
                           "prefs.playbackControlsAutoHide": .number(playbackControlsAutoHide ?? 0),
                           "prefs.miniPlayerAutoHide": .number(playbackControlsAutoHide ?? 0),
-                          "prefs.lyricsRenderQuality": .text(String(settings.amllLyricsRenderQualityScale)),
+                          "prefs.lyricsRenderQuality": .text(String(settings.lyricsRenderQualityScale)),
                           "prefs.miniPlayerGlass": .text(Self.glassName(resolvedGlass.controls)),
                           "prefs.cassetteKmgLook": .boolean(UserDefaults.standard.bool(forKey: "skin.kmgcccCassette.showKmgLook"))]
         // Preference writes surface through the library refresh trigger.
@@ -384,24 +398,35 @@ private struct SkinSceneClockFeed: View {
         let playing = p.isPlaying, lyricsPlaying = p.effectiveLyricsIsPlaying
         let seek = playback.lyricsSeekRevision
         let sourceDelay = p.externalLyricsDelay
-        let key = [progress.currentTime, lyricsTime, playing ? 1 : 0, lyricsPlaying ? 1 : 0, progress.duration, lead, sourceDelay, Double(seek)]
+        let trackID = p.displayTrackID
+        let revision = NativeLyricsSurfaceManager.shared.documentPublication.revision
+        let key: [Double] = [progress.currentTime, lyricsTime, playing ? 1 : 0, lyricsPlaying ? 1 : 0,
+                             progress.duration, lead, sourceDelay, Double(seek), Double(revision)]
         Color.clear.onChange(of: key, initial: true) { _, _ in
             let manager = NativeLyricsSurfaceManager.shared
             let config = manager.configurationForConsumers(role: role)
             let now = Date.timeIntervalSinceReferenceDate
-            if data.clock.duration > 0, abs(data.clock.position(at: now) - progress.currentTime) > 0.5 { data.seekRevision &+= 1 }
-            // An explicit seek, or a new lead or track offset, lands at once; ordinary samples
-            // are eased in so the scene never steps back.
-            let lyricOffset = lead - config.timing.trackOffset
-            let jump = seek != state.seek || lyricOffset != state.offset
-            let jumpLyrics = jump || sourceDelay != state.sourceDelay
+            // Palette-only publications do not restart a timeline. Paused seeks
+            // and changes to only the track offset must still update immediately.
+            let lyricOffset = lead - config.behavior.timing.skinTrackOffset
+            let jump = seek != state.seek || lyricOffset != state.offset || trackID != state.trackID
+            let jumpLyrics = jump || sourceDelay != state.sourceDelay || data.clock.duration != progress.duration
+            // The divergence fallback detects a missed seek while playing.
+            // While paused it would only see the frozen clock disagree with a
+            // late pause-fade sample and misreport it as a seek.
+            if jumpLyrics || (playing && data.clock.duration > 0 && abs(data.clock.position(at: now) - progress.currentTime) > 0.5) {
+                data.seekRevision &+= 1
+            }
             state.seek = seek; state.offset = lyricOffset
-            state.sourceDelay = sourceDelay
+            state.sourceDelay = sourceDelay; state.trackID = trackID
             let lyricPosition = lyricsTime + lyricOffset
             data.clock.lyricsOffset = progress.currentTime - lyricPosition
-            data.clock.seekOffset = config.timing.seekOffset
-            data.clock.updateLyrics(position: lyricPosition, isPlaying: lyricsPlaying, now: now, jump: jumpLyrics)
+            data.clock.updateLyrics(position: lyricsTime, isPlaying: lyricsPlaying, now: now,
+                                    jump: jumpLyrics, documentShift: lyricOffset,
+                                    transportPlaying: playing)
             data.clock.update(position: progress.currentTime, isPlaying: playing, duration: progress.duration, now: now, jump: jump)
+            let running = playing && lyricsPlaying
+            if data.lyricsRunning != running { data.lyricsRunning = running }
             data.updateFlow(playing: playing)
         }
     }
@@ -412,5 +437,6 @@ private struct SkinSceneClockFeed: View {
         var seek = -1
         var offset = 0.0
         var sourceDelay = 0.0
+        var trackID: UUID?
     }
 }

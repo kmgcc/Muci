@@ -25,28 +25,21 @@ git switch -c your-branch-name
 
 - macOS 26.0 或更新版本（Apple Silicon Mac）
 - Xcode 26.2 或更新版本（Swift 6）
-- Node.js 22（含 Corepack）
 - ARM64 Python 3.12
 - CMake 3.15 或更新版本
-- Git、curl 和 Xcode Command Line Tools
+- Git、Git LFS、curl 和 Xcode Command Line Tools
 
 ### 克隆与首次构建
 
 ```sh
-git clone --recurse-submodules https://github.com/kmgcc/Muci.git
+git clone https://github.com/kmgcc/Muci.git
 cd Muci
 ./scripts/bootstrap.sh
 ./scripts/verify.sh
 open kmgccc_player.xcodeproj
 ```
 
-如果已经用普通 `git clone` 下载，先补齐 submodule：
-
-```sh
-git submodule update --init --recursive
-```
-
-`bootstrap.sh` 会下载并构建 AMLL、LDDC Fetch Core、QQ Music Helper、MediaRemoteAdapter 和 SACAD 五个外部运行组件。首次运行需要下载依赖并编译多个 ARM64 产物，耗时较长；之后会比对源码和工具链状态，未变化的组件直接复用缓存。
+`bootstrap.sh` 会准备 LDDC Fetch Core、QQ Music Helper、MediaRemoteAdapter 和 SACAD 四个外部运行组件。歌词与网格背景由 Xcode 解析 Swift Package，不需要初始化旧 AMLL 子模块。首次运行需要下载依赖并编译多个 ARM64 产物，耗时较长；之后会比对源码和工具链状态，未变化的组件直接复用缓存。
 
 本机可选构建输入通过 `Config/LocalOverrides.xcconfig` 配置，可从同目录的 `.example` 复制。该文件缺失时工程照常构建，`verify.sh` 与 `build_app.sh` 会显式禁用本机构建扩展，确保结果可由 clean clone 复现。
 
@@ -58,7 +51,7 @@ git submodule update --init --recursive
 
 - 新功能、交互调整或会改变现有默认行为的改动；
 - 新增、替换或升级第三方依赖；
-- 修改 AMLL fork、歌词 timing、播放状态模型、曲库数据或导入流程；
+- 修改 MelismaKit 依赖、歌词 timing、播放状态模型、曲库数据或导入流程；
 - 跨多个界面或服务重构的改动。
 
 安全问题不要开公开 Issue，处理方式见 `SECURITY.md`。
@@ -72,7 +65,7 @@ git submodule update --init --recursive
 ./scripts/bootstrap.sh --force --component mediaremote
 ```
 
-组件名：`amll`、`lddc`、`qqmusic-helper`、`mediaremote`、`sacad`。
+组件名：`lddc`、`qqmusic-helper`、`mediaremote`、`sacad`。
 
 需要实际启动 App 时运行 `./scripts/build_and_run.sh`。需要验证 Release 产物时运行 `./scripts/build_app.sh Release`。
 
@@ -91,13 +84,13 @@ PR 描述至少写清：
 
 UI 改动附修改前后截图。动画、全屏或歌词改动最好附短视频，并说明测试过的窗口状态和播放来源。新功能或新增文案需要检查现有本地化，不要把用户可见字符串直接散落在代码里。
 
-仓库不设 GitHub macOS CI；合并前请在本机运行 `./scripts/verify.sh` 并在 PR 中附上结果，或由维护者在合并阶段执行。
+只有推送至 `integration/melismakit-1.0.0` 会触发专用的 macOS 集成检查，其他分支不依赖此工作流；合并前请在本机运行 `./scripts/verify.sh` 并在 PR 中附上结果，或由维护者在合并阶段执行。
 
 ## 高风险区域
 
 以下模块改动后需要额外验证：
 
-- **AMLL 与歌词 timing**：区分窗口歌词、全屏、cover blur、seek、暂停与恢复、重叠行和 lead-in。
+- **MelismaKit 与歌词 timing**：区分窗口歌词、全屏、cover blur、seek、暂停与恢复、重叠行和 lead-in。
 - **播放来源切换**：分别验证本地播放、Apple Music 和系统正在播放。
 - **外部 helper**：修改后单独检查对应组件和 App bundle 路径。
 - **曲库持久化与迁移**：验证 sidecar 读写和迁移逻辑。
@@ -110,5 +103,5 @@ UI 改动附修改前后截图。动画、全屏或歌词改动最好附短视�
 - 不要提交 `.build/`、DerivedData、PyInstaller 中间目录、下载归档、App bundle、密钥、用户数据或本机绝对路径。
 - 不要做与改动无关的大规模格式化、改名或文件搬迁。
 - 发现与本次改动无关、但有实际工程影响的问题，在 PR 或 Issue 中说明位置、证据、影响和建议方向，不要顺手改写；是否处理由维护者安排。
-- 不要手工修改 `kmgccc_player/Resources/AMLL/` 下的生成 bundle——AMLL 源码改动应在 submodule fork 完成，再由同步脚本生成。
+- 保留 `Resources/Fonts` 下的 Inter 字体。改动歌词时序前先读[时间域与验收](docs/lyric-rendering.md)，并与锁定包做差分测试。
 - QQ Music API 只能经 bundled helper 使用，不要在 Swift 中直接调用第三方 API。

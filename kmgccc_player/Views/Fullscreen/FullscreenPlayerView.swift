@@ -271,7 +271,7 @@ struct FullscreenPlayerView: View {
         colorScheme == .light ? 0 : effectiveDimmingIntensity
     }
 
-    private var fullscreenScene: some View {
+    private var fullscreenHostScene: some View {
         GeometryReader { proxy in
             fullscreenContent(for: proxy)
         }
@@ -341,6 +341,13 @@ struct FullscreenPlayerView: View {
                 applyFullscreenLyricsTheme(force: true, reason: "fullscreen skin changed")
             }
             reassertFullscreenLyricsPresentation(reason: "fullscreen skin changed")
+            // The skin-keyed layers above rebuild in this update, after the
+            // handler runs. Reconcile once more after the new host has mounted
+            // so the reattached role view also recovers when the first pass saw
+            // the outgoing host.
+            DispatchQueue.main.async {
+                reassertFullscreenLyricsPresentation(reason: "fullscreen skin changed (settled)")
+            }
         }
         .onChange(of: SkinRegistry.catalog.revision(for: settings.fullscreen.skinID)) { _, revision in
             skinSession.activate(settings.fullscreen.skinID, revision: revision)
@@ -354,6 +361,10 @@ struct FullscreenPlayerView: View {
             )
             syncFullscreenLedService()
         }
+    }
+
+    private var fullscreenPlaybackScene: some View {
+        fullscreenHostScene
         // The committed presentation owns track changes. Reloading here from
         // `playerVM.currentTrack` would install an empty (or disk-read) lyric
         // document before the switch preparation finishes, then install the
@@ -411,6 +422,10 @@ struct FullscreenPlayerView: View {
             }
             setRightPanelDisplayState(nextState)
         }
+    }
+
+    private var fullscreenScene: some View {
+        fullscreenPlaybackScene
         .onReceive(NotificationCenter.default.publisher(for: .lyricSpringSettingsDidSettle)) { _ in
             applyFullscreenLyricsTheme(reason: "lyric spring settings settled")
         }
@@ -438,6 +453,15 @@ struct FullscreenPlayerView: View {
             if changed {
                 scheduleFullscreenBottomControlsAutoHideIfNeeded()
             }
+        }
+        .onChange(of: bottomControls.isVisible) { _, isVisible in
+            // Opt-in Debug probe (KMGCCC_FULLSCREEN_BLEND_DIAGNOSTICS=1): the
+            // idle, controls-hidden state is where the additive lyric blend has
+            // failed in the system fullscreen window.
+            FullscreenBlendDiagnostics.schedule(
+                after: 0.9,
+                reason: "bottom-controls-\(isVisible ? "visible" : "hidden") host=\(hostContext.rawValue)"
+            )
         }
         .onChange(of: motionFullscreenCoordinator.phase) { oldPhase, newPhase in
             handleMotionArtworkFullscreenPhaseChange(from: oldPhase, to: newPhase)
@@ -917,16 +941,16 @@ struct FullscreenPlayerView: View {
             .frame(width: 0, height: 0)
             .allowsHitTesting(false)
 
-            // Embedded fullscreen is composited over the live main-window
-            // content (no opaque black NSWindow behind it, unlike the system
-            // fullscreen space). Without a guaranteed opaque base, any transient
-            // transparency in the layers above — `hasRenderableGeometry == false`
-            // moments, skin background first-frame/re-render gaps during a track
-            // switch — lets the window content underneath show through. Pin an
-            // opaque base (tinted to the current cover, black fallback) so the
-            // embedded surface is never see-through. System fullscreen is
-            // unaffected (its NSWindow already provides the opaque backing).
-            fullscreenEmbeddedOpaqueBase
+            // Both hosts need a real opaque layer inside the scene's layer
+            // tree. Embedded fullscreen is composited over the live main-window
+            // content, where any transient transparency — `hasRenderableGeometry
+            // == false` moments, skin background first-frame/re-render gaps —
+            // would let the window content underneath show through. The system
+            // fullscreen NSWindow's opaque backing only exists at the
+            // WindowServer level, outside the Core Animation render pass that
+            // samples the lyrics' plus blend. Pin an opaque base (tinted to the
+            // current cover, black fallback) in both hosts.
+            fullscreenOpaqueBase
 
             if hasRenderableGeometry {
                 if let scene = selectedSkin.scene {
@@ -1000,7 +1024,11 @@ struct FullscreenPlayerView: View {
                             lyricsViewportTopLift: lyricsViewportTopLift,
                             lyricsViewportTopCropDown: lyricsViewportTopCropDown,
                             usesCoverBlurLyricsRenderingPath: usesCoverBlurLyricsRenderingPath,
-                            coverBlurBaseBlendMode: coverBlurBaseBlendMode
+                            coverBlurBaseBlendMode: coverBlurBaseBlendMode,
+                            plusBlendRestingScaleY: hostContext == .systemFullscreenSpace
+                                && coverBlurBaseBlendMode == .plusLighter
+                                ? FullscreenPlusBlendLayer.restingScaleY
+                                : 1.0
                         ),
                         queue: FullscreenNativeLyricsQueueSnapshot(
                             tracks: playerVM.currentQueueTracks,
@@ -1105,6 +1133,17 @@ struct FullscreenPlayerView: View {
                     category: .fullscreen
                 )
             }
+            // The system fullscreen window starts at the source window's frame
+            // and animates into its space. Re-apply once the scale settles so
+            // lyric typography follows the final canvas scale instead of the
+            // window-sized initial frame. Embedded hosts already re-apply from
+            // their viewport handler above.
+            if hostContext != .embeddedWindow {
+                lyricsCoordinator.cancel(.themeReapply)
+                lyricsCoordinator.schedule(.themeReapply, after: 0.25) {
+                    applyFullscreenLyricsTheme(force: true, reason: "fullscreen-scale-change")
+                }
+            }
         }
         .onChange(of: proxy.size) { _, newSize in
             handleEmbeddedFullscreenViewportChange(newSize, reason: "embedded-viewport-size-change")
@@ -1124,24 +1163,21 @@ struct FullscreenPlayerView: View {
         }
     }
 
-    /// Opaque backing for embedded fullscreen so the surface is never
-    /// see-through during track-switch transients. No-op in the system
-    /// fullscreen space (its NSWindow already paints an opaque black backing).
+    /// Opaque backing for the fullscreen scene. Also keeps the embedded surface
+    /// from being see-through during track-switch transients.
     @ViewBuilder
-    private var fullscreenEmbeddedOpaqueBase: some View {
-        if hostContext == .embeddedWindow {
-            ColorRenderingAdapter.makeSwiftUIColor(fullscreenEmbeddedOpaqueBaseColor)
-                .ignoresSafeArea()
-                .allowsHitTesting(false)
-        }
+    private var fullscreenOpaqueBase: some View {
+        ColorRenderingAdapter.makeSwiftUIColor(fullscreenOpaqueBaseColor)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
     }
 
-    /// Tint the embedded opaque base toward the current cover so a transient gap
-    /// blends with the artwork background instead of flashing black. Falls back
-    /// to black before any artwork snapshot exists. During a track-switch gap the
+    /// Tint the opaque base toward the current cover so a transient gap blends
+    /// with the artwork background instead of flashing black. Falls back to
+    /// black before any artwork snapshot exists. During a track-switch gap the
     /// previous snapshot is still held, so the base matches the outgoing cover
     /// until the new one resolves.
-    private var fullscreenEmbeddedOpaqueBaseColor: NSColor {
+    private var fullscreenOpaqueBaseColor: NSColor {
         guard let color = artworkSnapshot?.averageColor
             ?? artworkSnapshot?.dominantColor
             ?? artworkSnapshot?.accentColor
@@ -2590,8 +2626,8 @@ struct FullscreenPlayerView: View {
             String(format: "%.0f", settings.lyricsLeadInMs),
             String(format: "%.0f", settings.lyricsNearSwitchGapMs),
             String(format: "%.0f", settings.lyricsGlobalAdvanceMs),
-            String(format: "%.2f", settings.amllLyricsRenderQualityScale),
-            settings.amllDiscreteWordHighlightEnabled ? "wordDiscrete" : "wordSmooth",
+            String(format: "%.2f", settings.lyricsRenderQualityScale),
+            settings.lyricsDiscreteWordHighlightEnabled ? "wordDiscrete" : "wordSmooth",
             playbackCoordinator.presentation.source.rawValue,
             hostContext.rawValue,
             overlay.signature,
@@ -3170,7 +3206,8 @@ struct FullscreenPlayerView: View {
             trackID: presentation.hasTrack ? trackID : nil,
             ttml: ttml,
             currentTime: playbackCoordinator.liveLyricsTime,
-            isPlaying: presentation.effectiveLyricsIsPlaying
+            isPlaying: presentation.effectiveLyricsIsPlaying,
+            mediaDuration: presentation.duration
         )
         syncFullscreenLyricsAvailability(with: payload)
         syncFullscreenLyricsAutoHideTiming(with: payload)
@@ -3253,14 +3290,16 @@ struct FullscreenPlayerView: View {
                 trackID: playbackPayload.trackID,
                 ttml: playbackPayload.ttml,
                 currentTime: max(0, forcedCurrentTime),
-                isPlaying: playbackPayload.isPlaying
+                isPlaying: playbackPayload.isPlaying,
+                mediaDuration: playbackPayload.mediaDuration
             )
         } else if shouldStartFullscreenLyricsAtZero(for: playbackPayload) {
             playbackPayload = FullscreenPlaybackPayload(
                 trackID: playbackPayload.trackID,
                 ttml: playbackPayload.ttml,
                 currentTime: 0,
-                isPlaying: playbackPayload.isPlaying
+                isPlaying: playbackPayload.isPlaying,
+                mediaDuration: playbackPayload.mediaDuration
             )
         }
         if shouldDeferFullscreenLyricsAutoRestoreApply(for: playbackPayload, reason: reason) {
@@ -3315,6 +3354,7 @@ struct FullscreenPlayerView: View {
             lyricsTTML: playbackPayload.ttml ?? "",
             currentTime: playbackPayload.currentTime,
             isPlaying: playbackPayload.isPlaying,
+            mediaDuration: playbackPayload.mediaDuration,
             forceLyricsReload: forceLyricsReload
         )
         setupSeekCallback()
@@ -3328,6 +3368,7 @@ struct FullscreenPlayerView: View {
         let ttml: String?
         let currentTime: Double
         let isPlaying: Bool
+        let mediaDuration: Double?
 
         var hasDisplayableLyrics: Bool {
             ttml?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
@@ -3371,7 +3412,9 @@ struct FullscreenPlayerView: View {
                     playerVM.lyricsCurrentTime,
                     trackID: track?.id
                 ),
-                isPlaying: playerVM.isLyricsClockPlaying
+                isPlaying: playerVM.isLyricsClockPlaying,
+                mediaDuration: presentation.displayTrackID == track?.id && presentation.duration > 0
+                    ? presentation.duration : track?.duration
             )
         case .appleMusic, .systemNowPlaying:
             let lyricsText = lyricsCoordinator.normalizedLyricsText(
@@ -3385,7 +3428,8 @@ struct FullscreenPlayerView: View {
                     playbackCoordinator.liveLyricsTime,
                     trackID: presentation.displayTrackID
                 ),
-                isPlaying: presentation.effectiveLyricsIsPlaying
+                isPlaying: presentation.effectiveLyricsIsPlaying,
+                mediaDuration: presentation.duration
             )
         }
     }
@@ -3395,7 +3439,8 @@ struct FullscreenPlayerView: View {
             trackID: payload.trackID,
             lyricsTTML: payload.ttml ?? "",
             currentTime: payload.currentTime,
-            isPlaying: payload.isPlaying
+            isPlaying: payload.isPlaying,
+            mediaDuration: payload.mediaDuration
         )
     }
 
@@ -3740,16 +3785,16 @@ struct FullscreenPlayerView: View {
                 100,
                 min(900, typography.translationFontWeight)
             ),
-            "renderScale": settings.amllLyricsRenderQualityScale,
+            "renderScale": settings.lyricsRenderQualityScale,
             "enableBlur": surfaceRole.enableBlur,
-            "enableSpring": surfaceRole.enableSpring,
+            "enableSpring": surfaceRole.enableSpring && springSettings.enabled,
             "springDuration": springSettings.duration,
             "springBounce": springSettings.bounce,
             "dynamicSpringDuration": springSettings.dynamicDuration,
             "fpsCap": surfaceRole.fpsCap,
             "overscanPx": surfaceRole.overscanPx,
             "wordFadeWidth": surfaceRole.wordFadeWidth,
-            "wordHighlightMode": settings.amllDiscreteWordHighlightEnabled ? "discrete" : "smooth",
+            "wordHighlightMode": settings.lyricsDiscreteWordHighlightEnabled ? "discrete" : "smooth",
             "mixBlendMode": "normal",
             "blendOpacity": 1.0,
             "fullscreenActiveColor": mainActiveColor,
@@ -3768,17 +3813,12 @@ struct FullscreenPlayerView: View {
             "alignAnchor": "top",
             "alignPosition": 0.18,
             "alignOffset": 0,
-            "lineHeight": 1.8,
-            "activeScale": 1.2,
             "leadInMs": max(0, settings.lyricsLeadInMs),
             "nearSwitchGapMs": max(0, min(500, settings.lyricsNearSwitchGapMs)),
             "timeOffsetMs": combinedOffsetMs,
             "seekTimeOffsetMs": trackOffsetMs,
         ]
 
-        config["fullscreenLyricDodgeMode"] = true
-        config["fullscreenAppleStyleMode"] = false
-        config["fullscreenCoverBlurMode"] = false
         config["coverBlurFullscreenGenericMode"] = usesCoverBlurLyricsRenderingPath && activeCoverBlurTheme != nil
         config["coverBlurFullscreenGenericProfile"] = activeCoverBlurTheme?.profile.rawValue ?? NSNull()
         config["coverBlurFullscreenThemeColor"] = coverBlurThemeColor ?? NSNull()

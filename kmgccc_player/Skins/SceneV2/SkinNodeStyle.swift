@@ -16,9 +16,64 @@ struct SkinVisibilityTransition: ViewModifier {
 
     func body(content: Content) -> some View {
         let spec = SkinTransitionLook.spec(value)
+        let enterDelay = max(0, spec[member: "delay"].number(0))
+        let exitDelay = max(0, spec[member: "exitDelay"].number(0))
+        let moves = motionPolicy.resolving(accessibilityReduceMotion: reduceMotion) == .full
+        let animation = SkinTransitionLook.animation(spec, tokens: motionTokens, custom: customTokens)
+        if enterDelay > 0 || exitDelay > 0 {
+            // A host `withAnimation` transaction wins over `.animation(value:)`,
+            // so a delayed entrance is driven by its own task instead.
+            DelayedSkinVisibilityTransition(
+                content: content, spec: spec, hidden: hidden, moves: moves,
+                animation: animation, enterDelay: enterDelay, exitDelay: exitDelay
+            )
+        } else {
+            content
+                .modifier(SkinTransitionLook(spec: spec, hidden: hidden, moves: moves))
+                .motionAnimation(animation, value: hidden)
+        }
+    }
+}
+
+/// `delay` holds the entrance while a sibling layout is still travelling;
+/// `exitDelay` defaults to zero so leaving never lingers over the arrival.
+private struct DelayedSkinVisibilityTransition<Content: View>: View {
+    let content: Content
+    let spec: SkinValue
+    let hidden: Bool
+    let moves: Bool
+    let animation: MotionSpec
+    let enterDelay: Double
+    let exitDelay: Double
+    @Environment(\.motionPolicy) private var motionPolicy
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var presented: Bool
+
+    init(content: Content, spec: SkinValue, hidden: Bool, moves: Bool, animation: MotionSpec, enterDelay: Double, exitDelay: Double) {
+        self.content = content
+        self.spec = spec
+        self.hidden = hidden
+        self.moves = moves
+        self.animation = animation
+        self.enterDelay = enterDelay
+        self.exitDelay = exitDelay
+        _presented = State(initialValue: !hidden)
+    }
+
+    var body: some View {
         content
-            .modifier(SkinTransitionLook(spec: spec, hidden: hidden, moves: motionPolicy.resolving(accessibilityReduceMotion: reduceMotion) == .full))
-            .motionAnimation(SkinTransitionLook.animation(spec, tokens: motionTokens, custom: customTokens), value: hidden)
+            .modifier(SkinTransitionLook(spec: spec, hidden: !presented, moves: moves))
+            .task(id: hidden) {
+                let target = !hidden
+                guard target != presented else { return }
+                let delay = hidden ? exitDelay : enterDelay
+                if delay > 0 {
+                    do { try await Task.sleep(for: .seconds(delay)) } catch { return }
+                }
+                withAnimation(motionPolicy.resolvedAnimation(for: animation, accessibilityReduceMotion: reduceMotion)) {
+                    presented = target
+                }
+            }
     }
 }
 
@@ -642,25 +697,25 @@ enum SkinNodeStyle {
     }
 
     static func blendMode(_ name: String) -> BlendMode {
-        switch name {
+        switch name.lowercased() {
         case "multiply": .multiply
         case "screen": .screen
         case "overlay": .overlay
         case "darken": .darken
         case "lighten": .lighten
-        case "colorDodge": .colorDodge
-        case "colorBurn": .colorBurn
-        case "softLight": .softLight
-        case "hardLight": .hardLight
+        case "colordodge", "color-dodge": .colorDodge
+        case "colorburn", "color-burn": .colorBurn
+        case "softlight", "soft-light": .softLight
+        case "hardlight", "hard-light": .hardLight
         case "difference": .difference
         case "exclusion": .exclusion
         case "hue": .hue
         case "saturation": .saturation
         case "color": .color
         case "luminosity": .luminosity
-        case "plusLighter": .plusLighter
-        case "plusDarker": .plusDarker
-        case "destinationOut": .destinationOut
+        case "pluslighter", "plus-lighter": .plusLighter
+        case "plusdarker", "plus-darker": .plusDarker
+        case "destinationout", "destination-out": .destinationOut
         default: .normal
         }
     }

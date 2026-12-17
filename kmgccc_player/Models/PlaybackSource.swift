@@ -18,6 +18,15 @@ enum PlaybackSource: String, CaseIterable, Codable, Identifiable, Sendable {
         self != .local
     }
 
+    var supportsExternalAudioCapture: Bool {
+        switch self {
+        case .local:
+            return false
+        case .appleMusic, .systemNowPlaying:
+            return true
+        }
+    }
+
     var localizedTitleKey: String {
         switch self {
         case .local:

@@ -243,7 +243,7 @@ struct SkinGPULayerInputs {
     var heat: SkinGPUHeat?
     /// The `lut` lookup runs in the last pass after the lens and before grain.
     var lut: SkinColorLUTFilter?
-    var camera: (@MainActor (Double) -> SkinSceneCamera)?
+    var camera: (@MainActor (Double, SkinLetMemo?) -> SkinSceneCamera)?
     /// Whether the layer's camera rests, given whether playback runs and scene time moves.
     var cameraStill: @MainActor (Bool, Bool) -> Bool
     var metricsID: String
@@ -298,10 +298,30 @@ final class SkinGPULayerModel {
         var text = ""
         /// A `shader` child's compiled source, inputs and frames.
         var shader: SkinShaderProgram?
+        /// Cached pre-trim geometry for hand-drawn path strokes, so static strokes skip per-frame
+        /// path parsing, Catmull-Rom smoothing, and hand-drawn `sin()` displacement.
+        var strokeCache: StrokeCache?
+    }
+
+    struct StrokeCache {
+        let points: String
+        let size: CGSize
+        let strokeWidth: Double
+        let brush: Brush
+        let spacing: Double
+        let runs: [[CGPoint]]
+        let closed: [Bool]
+        let rounds: [(loop: Double, phase: Double)]
+        let spans: [Double]
+        let total: Double
     }
 
     private var instances: [InstanceKey: Instance] = [:]
     private var pass = 0
+    /// Reusable per-node and per-glyph let memos, reset in O(1) via generation stamp.
+    let nodeMemo = SkinLetMemo()
+    let glyphTextMemo = SkinLetMemo()
+    let glyphMemo = SkinLetMemo()
 
     private func instance(_ node: SkinCompiledSceneNode, cell: Int) -> Instance {
         let key = InstanceKey(node: ObjectIdentifier(node), cell: cell)
@@ -323,7 +343,7 @@ final class SkinGPULayerModel {
 
     /// Evaluates the layer's optional `aperture` rect in layer points (clamped inside `bounds`).
     /// Pixels outside this rect are never allocated or rendered.
-    func aperture(at now: Double, bounds: CGSize) -> CGRect {
+    func aperture(at now: Double, bounds: CGSize, sharedMemo: SkinLetMemo? = nil) -> CGRect {
         let full = CGRect(origin: .zero, size: bounds)
         guard let inputs, let property = inputs.node.properties["aperture"], bounds.width >= 1, bounds.height >= 1 else {
             return full
@@ -335,7 +355,9 @@ final class SkinGPULayerModel {
         context.motionTokens = inputs.motionTokens
         context.moves = inputs.moves
         context.followers = root.followers
-        context.memo = SkinLetMemo()
+        nodeMemo.reset()
+        context.memo = nodeMemo
+        context.sharedMemo = sharedMemo
         let rect = property.evaluate(context)
         let viewport = inputs.live?.size ?? inputs.data.viewportSize
         func dimension(_ value: SkinValue, horizontal: Bool, signed: Bool = false) -> Double? {
@@ -407,7 +429,7 @@ final class SkinGPULayerModel {
         return (SIMD4(h.columns.0, 0), SIMD4(h.columns.1, 0), SIMD4(h.columns.2, 0))
     }
 
-    func scene(at now: Double, size: CGSize, camera: SkinSceneCamera?, pixelsPerPoint: Double) -> SkinGPUScene {
+    func scene(at now: Double, size: CGSize, camera: SkinSceneCamera?, pixelsPerPoint: Double, sharedMemo: SkinLetMemo? = nil) -> SkinGPUScene {
         var scene = SkinGPUScene()
         guard let inputs else { return scene }
         pass += 1
@@ -435,7 +457,9 @@ final class SkinGPULayerModel {
         context.motionTokens = inputs.motionTokens
         context.moves = inputs.moves
         context.followers = root.followers
-        context.memo = SkinLetMemo()
+        nodeMemo.reset()
+        context.memo = nodeMemo
+        context.sharedMemo = sharedMemo
         let timeMoves = inputs.data.timeMoves(playing: inputs.playing)
         if !inputs.node.frameInputs.isStill(playing: inputs.playing, timeMoves: timeMoves, following: root.followers.isMoving || inputs.data.sharedFollowers.isMoving) { scene.still = false }
         let visible = inputs.node.properties["visible"]?.evaluate(context).isTruthy != false
@@ -462,7 +486,7 @@ final class SkinGPULayerModel {
         frameSize = size
         if visible, opacity > 0.001 {
             walk(inputs.node.children, locals: inputs.locals, cell: -1, local: .identity, depth: 0, size: size, opacity: opacity,
-                 camera: camera, now: now, pixelsPerPoint: pixelsPerPoint, into: &scene)
+                 camera: camera, now: now, pixelsPerPoint: pixelsPerPoint, sharedMemo: sharedMemo, into: &scene)
         }
         previousCamera = camera
         previousTime = now
@@ -475,18 +499,21 @@ final class SkinGPULayerModel {
     /// layer's before the camera; each node takes the camera at its own `depth`, or its parent's.
     private func walk(_ nodes: [SkinCompiledSceneNode], locals: [String: SkinValue], cell: Int, local: CGAffineTransform, depth inheritedDepth: Double,
                       size: CGSize, opacity inherited: Double, camera: SkinSceneCamera?, now: Double, pixelsPerPoint: Double,
-                      into scene: inout SkinGPUScene) {
+                      sharedMemo: SkinLetMemo?, into scene: inout SkinGPUScene) {
         guard let inputs else { return }
         let timeMoves = inputs.data.timeMoves(playing: inputs.playing)
+        var baseLocals = locals
+        baseLocals["self"] = .record([:])
+        baseLocals["parent"] = .record(["width": .number(size.width), "height": .number(size.height)])
         for child in nodes {
             let instance = instance(child, cell: cell)
-            var context = SkinEvaluationContext(data: inputs.data, locals: locals, now: now, live: inputs.live)
-            context.locals["self"] = .record([:])
-            context.locals["parent"] = .record(["width": .number(size.width), "height": .number(size.height)])
+            var context = SkinEvaluationContext(data: inputs.data, locals: baseLocals, now: now, live: inputs.live)
             context.motionTokens = inputs.motionTokens
             context.moves = inputs.moves
             context.followers = instance.followers
-            context.memo = SkinLetMemo()
+            nodeMemo.reset()
+            context.memo = nodeMemo
+            context.sharedMemo = sharedMemo
             // Checked before visibility: a hidden node whose `visible` follows the clock must
             // keep the surface awake until it appears.
             if scene.still, !child.frameInputs.isStill(playing: inputs.playing, timeMoves: timeMoves, following: instance.followers.isMoving || inputs.data.sharedFollowers.isMoving) {
@@ -506,7 +533,7 @@ final class SkinGPULayerModel {
                 let origin = CGPoint(x: frame.centre.x - frame.size.width / 2 + (values["offsetX"]?.number() ?? 0),
                                      y: frame.centre.y - frame.size.height / 2 + (values["offsetY"]?.number() ?? 0))
                 walk(child.children, locals: locals, cell: cell, local: CGAffineTransform(translationX: origin.x, y: origin.y).concatenating(local),
-                     depth: depth, size: frame.size, opacity: opacity, camera: camera, now: now, pixelsPerPoint: pixelsPerPoint, into: &scene)
+                     depth: depth, size: frame.size, opacity: opacity, camera: camera, now: now, pixelsPerPoint: pixelsPerPoint, sharedMemo: sharedMemo, into: &scene)
             case "repeat":
                 guard let template = child.children.first else { continue }
                 let origin = CGPoint(x: frame.centre.x - frame.size.width / 2, y: frame.centre.y - frame.size.height / 2)
@@ -515,7 +542,7 @@ final class SkinGPULayerModel {
                 for index in items.indices {
                     let scoped = locals.merging(["item": items[index], "index": .number(Double(index)), "count": .number(Double(items.count))]) { _, new in new }
                     walk([template], locals: scoped, cell: index, local: inner, depth: depth, size: frame.size, opacity: opacity,
-                         camera: camera, now: now, pixelsPerPoint: pixelsPerPoint, into: &scene)
+                         camera: camera, now: now, pixelsPerPoint: pixelsPerPoint, sharedMemo: sharedMemo, into: &scene)
                 }
             case "text":
                 let shown = values["text"]?.textValue ?? ""
@@ -543,7 +570,7 @@ final class SkinGPULayerModel {
                     if kind == "path" {
                         let mask = child.mask.map { mask in mask.values(context, cache: self.instance(mask, cell: cell).cache) }
                         stroke(values, mask: mask, frame: frame, world: world, travel: trackedVelocity, opacity: opacity, additive: additive,
-                               pixelsPerPoint: pixelsPerPoint, into: &scene)
+                               pixelsPerPoint: pixelsPerPoint, instance: instance, into: &scene)
                     } else if kind == "circle" || kind == "ellipse" {
                         scene.items.append(.quad(ellipse(values, color: color, place: place, opacity: opacity), stops: Self.noStops, additive: additive))
                     } else {
@@ -879,7 +906,7 @@ final class SkinGPULayerModel {
     /// `amount` (0…1) sets torn edges, bristle streaks and tone; `dry` (0…1) how far the paint
     /// runs dry towards the stroke's end; `wobble` (0…1) how far a hand-drawn ring drifts off
     /// the true outline. A number is the amount alone; 0 keeps the smooth geometric line.
-    struct Brush {
+    struct Brush: Equatable {
         var amount: Double
         var dry: Double
         var wobble: Double
@@ -1089,16 +1116,13 @@ final class SkinGPULayerModel {
     /// A `path` shape's stroke as a ribbon that fades across its width, trimmed, turned about the
     /// frame's centre, blurred, and faded by its angular gradient mask, which stays unturned.
     private func stroke(_ values: [String: SkinValue], mask: [String: SkinValue]?, frame: (centre: CGPoint, size: CGSize), world: CGAffineTransform,
-                        travel: CGPoint, opacity: Double, additive: Bool, pixelsPerPoint: Double, into scene: inout SkinGPUScene) {
+                        travel: CGPoint, opacity: Double, additive: Bool, pixelsPerPoint: Double, instance: Instance, into scene: inout SkinGPUScene) {
         guard let style = strokeStyle(values), style.width > 0 else { return }
         let size = frame.size
-        var path = SkinSceneShape(kind: "path", points: values["points"]?.textValue ?? "").path(in: CGRect(origin: .zero, size: size))
+        let pointsText = values["points"]?.textValue ?? ""
         let from = (values["trimStart"]?.number() ?? 0).clamped01, to = (values["trimEnd"]?.number(1) ?? 1).clamped01
         guard to > from else { return }
         let brush = brushStyle(values)
-        // A painted path is drawn by hand first and trimmed along the drawn line afterwards, so it
-        // keeps one shape while the pen is still moving.
-        if brush == nil, from > 0 || to < 1 { path = path.trimmedPath(from: from, to: to) }
         // Frame points to the parent's, turned about the frame's centre.
         let toParent = CGAffineTransform(translationX: frame.centre.x, y: frame.centre.y)
             .rotated(by: (values["rotation"]?.number() ?? 0) * .pi / 180)
@@ -1127,64 +1151,91 @@ final class SkinGPULayerModel {
             }
             return stops[stops.count - 1].color.w
         }
-        var runs: [[CGPoint]] = [], run: [CGPoint] = [], closed: [Bool] = []
-        func finish(_ isClosed: Bool) {
-            if run.count > 1 { runs.append(run); closed.append(isClosed) }
-            run = []
-        }
-        path.forEach { element in
-            switch element {
-            case .move(let to): finish(false); run = [to]
-            case .line(let to): run.append(to)
-            case .quadCurve(let to, let control):
-                let from = run.last ?? to
-                for step in 1...12 {
-                    let t = Double(step) / 12, u = 1 - t
-                    run.append(CGPoint(x: u * u * from.x + 2 * u * t * control.x + t * t * to.x, y: u * u * from.y + 2 * u * t * control.y + t * t * to.y))
-                }
-            case .curve(let to, let c1, let c2):
-                let from = run.last ?? to
-                for step in 1...16 {
-                    let t = Double(step) / 16, u = 1 - t
-                    let a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t
-                    run.append(CGPoint(x: a * from.x + b * c1.x + c * c2.x + d * to.x, y: a * from.y + b * c1.y + c * c2.y + d * to.y))
-                }
-            case .closeSubpath:
-                if let first = run.first { run.append(first) }
-                finish(true)
-            }
-        }
-        finish(false)
-        // For a hand-drawn closed outline: the length of one round and where the run starts on
-        // it, so its sway repeats each round (0 when the run is open).
-        var rounds = [(loop: Double, phase: Double)](repeating: (0, 0), count: runs.count)
-        if let brush {
-            // A painted line follows a smooth curve through its points, sampled every few points
-            // on screen so it shows no polyline corners, then strays from it the way a hand does.
-            let spacing = max(1.5, min(4, Double(half))) / max(Double(scale), 1e-3)
-            for index in runs.indices {
-                let drawn = handDrawn(Self.smoothed(runs[index], closed: closed[index], spacing: spacing), closed: closed[index],
-                                      size: size, width: Double(style.width), brush: brush)
-                runs[index] = drawn.points
-                closed[index] = drawn.closed
-                rounds[index] = (drawn.loop, 0)
-            }
+        var runs: [[CGPoint]] = [], closed: [Bool] = []
+        var rounds: [(loop: Double, phase: Double)] = []
+        let brushSpacing = brush != nil ? max(1.5, min(4, Double(half))) / max(Double(scale), 1e-3) : 0
+        if let brush, let cached = instance.strokeCache,
+           cached.points == pointsText, cached.size == size, cached.strokeWidth == style.width,
+           cached.brush == brush, abs(cached.spacing - brushSpacing) < 0.05 {
+            runs = cached.runs
+            closed = cached.closed
+            rounds = cached.rounds
             if from > 0 || to < 1 {
-                let spans = runs.map { run in zip(run, run.dropFirst()).reduce(0.0) { $0 + Double(hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y)) } }
-                let total = spans.reduce(0, +)
                 var start = 0.0, kept: [[CGPoint]] = [], keptClosed: [Bool] = [], keptRounds: [(loop: Double, phase: Double)] = []
                 for index in runs.indices {
-                    let piece = Self.cut(runs[index], from: from * total - start, to: to * total - start)
+                    let piece = Self.cut(runs[index], from: from * cached.total - start, to: to * cached.total - start)
                     if piece.count > 1 {
                         kept.append(piece)
                         keptClosed.append(closed[index] && from <= 0 && to >= 1)
-                        keptRounds.append((rounds[index].loop, max(0, from * total - start)))
+                        keptRounds.append((rounds[index].loop, max(0, from * cached.total - start)))
                     }
-                    start += spans[index]
+                    start += cached.spans[index]
                 }
                 runs = kept
                 closed = keptClosed
                 rounds = keptRounds
+            }
+        } else {
+            var path = SkinSceneShape(kind: "path", points: pointsText).path(in: CGRect(origin: .zero, size: size))
+            // A painted path is drawn by hand first and trimmed along the drawn line afterwards, so it
+            // keeps one shape while the pen is still moving.
+            if brush == nil, from > 0 || to < 1 { path = path.trimmedPath(from: from, to: to) }
+            var run: [CGPoint] = []
+            func finish(_ isClosed: Bool) {
+                if run.count > 1 { runs.append(run); closed.append(isClosed) }
+                run = []
+            }
+            path.forEach { element in
+                switch element {
+                case .move(let to): finish(false); run = [to]
+                case .line(let to): run.append(to)
+                case .quadCurve(let to, let control):
+                    let from = run.last ?? to
+                    for step in 1...12 {
+                        let t = Double(step) / 12, u = 1 - t
+                        run.append(CGPoint(x: u * u * from.x + 2 * u * t * control.x + t * t * to.x, y: u * u * from.y + 2 * u * t * control.y + t * t * to.y))
+                    }
+                case .curve(let to, let c1, let c2):
+                    let from = run.last ?? to
+                    for step in 1...16 {
+                        let t = Double(step) / 16, u = 1 - t
+                        let a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t
+                        run.append(CGPoint(x: a * from.x + b * c1.x + c * c2.x + d * to.x, y: a * from.y + b * c1.y + c * c2.y + d * to.y))
+                    }
+                case .closeSubpath:
+                    if let first = run.first { run.append(first) }
+                    finish(true)
+                }
+            }
+            finish(false)
+            rounds = [(loop: Double, phase: Double)](repeating: (0, 0), count: runs.count)
+            if let brush {
+                for index in runs.indices {
+                    let drawn = handDrawn(Self.smoothed(runs[index], closed: closed[index], spacing: brushSpacing), closed: closed[index],
+                                          size: size, width: Double(style.width), brush: brush)
+                    runs[index] = drawn.points
+                    closed[index] = drawn.closed
+                    rounds[index] = (drawn.loop, 0)
+                }
+                let spans = runs.map { run in zip(run, run.dropFirst()).reduce(0.0) { $0 + Double(hypot($1.1.x - $1.0.x, $1.1.y - $1.0.y)) } }
+                let total = spans.reduce(0, +)
+                instance.strokeCache = StrokeCache(points: pointsText, size: size, strokeWidth: style.width, brush: brush,
+                                                   spacing: brushSpacing, runs: runs, closed: closed, rounds: rounds, spans: spans, total: total)
+                if from > 0 || to < 1 {
+                    var start = 0.0, kept: [[CGPoint]] = [], keptClosed: [Bool] = [], keptRounds: [(loop: Double, phase: Double)] = []
+                    for index in runs.indices {
+                        let piece = Self.cut(runs[index], from: from * total - start, to: to * total - start)
+                        if piece.count > 1 {
+                            kept.append(piece)
+                            keptClosed.append(closed[index] && from <= 0 && to >= 1)
+                            keptRounds.append((rounds[index].loop, max(0, from * total - start)))
+                        }
+                        start += spans[index]
+                    }
+                    runs = kept
+                    closed = keptClosed
+                    rounds = keptRounds
+                }
             }
         }
         let first = scene.vertices.count
@@ -1675,7 +1726,7 @@ final class SkinGPURenderer {
     /// The bloom's surfaces hold light brighter than white.
     static let bloomFormat = MTLPixelFormat.rgba16Float
     /// Extended dynamic range surface and drawable format when HDR is active.
-    static let hdrFormat = MTLPixelFormat.rgba16Float
+    nonisolated static let hdrFormat = MTLPixelFormat.rgba16Float
     /// Conservative linear headroom cap so fullscreen lyric bloom glows cleanly without glare.
     static let maxHDRLinearHeadroom: Double = 2.5
 
@@ -2228,10 +2279,15 @@ final class SkinGPURenderer {
         let surfaceSize = SIMD2(Float(targets.surface.width), Float(targets.surface.height))
         // The lens measures surface pixels, whatever size the drawable is.
         let share = frame.pointScale
-        func post(_ state: MTLRenderPipelineState, axis: SIMD2<Float> = SIMD2(1, 0)) {
-            // Ping-pong between the surface and the scratch surface: each pass writes the one it
-            // does not read.
-            guard let target = ([targets.surface] + targets.scratch).first(where: { $0 !== source }), let lens else { return }
+        // Keep the current texture on the renderer actor. Ping-pong without
+        // building a temporary array or capturing mutable state in a predicate.
+        @MainActor func nextTarget() -> MTLTexture? {
+            if targets.surface !== source { return targets.surface }
+            for candidate in targets.scratch where candidate !== source { return candidate }
+            return nil
+        }
+        @MainActor func post(_ state: MTLRenderPipelineState, axis: SIMD2<Float> = SIMD2(1, 0)) {
+            guard let target = nextTarget(), let lens else { return }
             var uniforms = SkinGPUPost(size: surfaceSize, distortion: Float(lens.distortion), chromatic: Float(lens.chromatic) * share,
                                        blur: Float(lens.blur) * share, start: Float(lens.start), axis: axis)
             let descriptor = MTLRenderPassDescriptor()
@@ -2248,11 +2304,11 @@ final class SkinGPURenderer {
             source = target
         }
         // The air stands between the scene and the lens, so it comes before the lens's own passes.
-        if let heat, let target = ([targets.surface] + targets.scratch).first(where: { $0 !== source }) {
+        if let heat, let target = nextTarget() {
             shimmer(heat.frame, targets: heat.targets, from: source, into: target, composite: pipelines.heat, buffer: buffer)
             source = target
         }
-        if let bokeh, let target = ([targets.surface] + targets.scratch).first(where: { $0 !== source }) {
+        if let bokeh, let target = nextTarget() {
             defocus(bokeh.frame, targets: bokeh.targets, from: source, into: target,
                     composite: pipelines.bokehComposite, buffer: buffer)
             source = target
@@ -2395,6 +2451,8 @@ final class SkinGPULayerNSView: NSView {
     private var lutPending = false
     /// Whether a tracking registration is still waiting for the inputs it read to change.
     private var observing = false
+    /// Reusable per-frame shared let memo (for lets independent of node-local bindings).
+    private let sharedMemo = SkinLetMemo()
     private var metal: CAMetalLayer? { layer as? CAMetalLayer }
 
     override init(frame: NSRect) {
@@ -2573,7 +2631,8 @@ final class SkinGPULayerNSView: NSView {
         guard let renderer = SkinGPURenderer.shared, let metal, let inputs = model.inputs, bounds.width >= 1, bounds.height >= 1 else { return true }
         if presenter?.isBusy == true { return false }
         let scale = metal.contentsScale
-        let rawAperture = model.aperture(at: now, bounds: bounds.size)
+        sharedMemo.reset()
+        let rawAperture = model.aperture(at: now, bounds: bounds.size, sharedMemo: sharedMemo)
         let fullBounds = rawAperture.minX <= 0.25 && rawAperture.minY <= 0.25
             && abs(rawAperture.width - bounds.width) <= 0.5 && abs(rawAperture.height - bounds.height) <= 0.5
         let aperture = fullBounds ? CGRect(origin: .zero, size: bounds.size) : rawAperture
@@ -2621,10 +2680,10 @@ final class SkinGPULayerNSView: NSView {
         if inputs.lens?.bends == true || inputs.lens?.blurs == true || bokehTargets != nil || heat != nil, scratch.isEmpty {
             scratch = [target()].compactMap { $0 }
         }
-        let camera = inputs.camera?(now)
+        let camera = inputs.camera?(now, sharedMemo)
         guard let surface, var frame = model.frame(at: now, size: activeSize, pointScale: scale, camera: camera) else { return true }
         frame.pointScale = Float(CGFloat(width) / max(1, activeSize.width))
-        let scene = model.scene(at: now, size: activeSize, camera: camera, pixelsPerPoint: scale * share)
+        let scene = model.scene(at: now, size: activeSize, camera: camera, pixelsPerPoint: scale * share, sharedMemo: sharedMemo)
         // An empty surface draws one clear frame and then hides, so the window server has
         // nothing of it to composite until something appears again.
         if scene.items.isEmpty {

@@ -135,6 +135,7 @@ struct PromptDebugCommands: Commands {
                     AppPromptCoordinator.shared.resetForDebugging()
                     FeatureTipStore.shared.resetForDebugging()
                     appSession.featureDiscovery?.resetForDebugging()
+                    appSession.externalAudioCaptureGuide?.resetForDebugging()
                 }
                 Button("快速模式：收听 5 秒、冷却 5 秒") {
                     AppPromptCoordinator.shared.cooldownDuration = PromptDebugLaunchOptions.fastCooldown

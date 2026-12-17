@@ -1,5 +1,5 @@
 //
-//  AMLLLyricSpringSettingsControls.swift
+//  LyricsSpringSettingsControls.swift
 //  myPlayer2
 //
 //  kmgccc_player - Shared AMLL lyric spring controls
@@ -7,7 +7,7 @@
 
 import SwiftUI
 
-struct AMLLLyricSpringSettingsControls: View {
+struct LyricsSpringSettingsControls: View {
     @Binding var duration: Double
     @Binding var bounce: Double
     @Binding var dynamicDuration: Bool
