@@ -1,0 +1,124 @@
+name: Muci playlist refresh diagnostic (unmodified A/B)
+
+on:
+  push:
+    branches: [diagnostic/melisma-baseline-61d6f75]
+
+permissions:
+  contents: read
+
+jobs:
+  baseline:
+    name: Playlist refresh / ${{ matrix.role }} / Xcode 27.1
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - role: main-61d6f75
+            source: 61d6f75a9bdbff33ff7e47abea179a2c0d9abd72
+            kit: ccd136204ea04009aa4af764ccfd84e267aa670d
+          - role: integration-75573e72
+            source: 75573e7286103447f0d3a9217d3cd2502cce6812
+            kit: 9d7957280176d51ad77b95c57fd2686d3ff1d322
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env:
+      SOURCE_SHA: ${{ matrix.source }}
+      KIT_SHA: ${{ matrix.kit }}
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ matrix.source }}
+          persist-credentials: false
+          fetch-depth: 0
+          lfs: true
+          submodules: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          architecture: arm64
+      - name: Confirm exact base, unmodified tests and original lock
+        run: |
+          test "$(git rev-parse HEAD)" = "$SOURCE_SHA"
+          git log -1 --oneline
+          git diff --exit-code HEAD -- kmgccc_playerTests kmgccc_player kmgccc_player.xcodeproj
+          git lfs fsck
+          test "$(uname -m)" = arm64
+          sw_vers
+          xcodebuild -version
+          swift --version
+          cmake --version
+          command -v rg || brew install ripgrep
+          cat >"$RUNNER_TEMP/args.sh" <<'ARGS'
+          common=(
+            -project kmgccc_player.xcodeproj -destination 'platform=macOS,arch=arm64'
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" -clonedSourcePackagesDirPath "$RUNNER_TEMP/SourcePackages"
+            -onlyUsePackageVersionsFromResolvedFile
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO
+          )
+          tests=(-scheme kmgccc_playerTests -configuration Debug -parallel-testing-enabled NO)
+          ARGS
+          source "$RUNNER_TEMP/args.sh"
+          xcodebuild "${common[@]}" -scheme kmgccc_player -resolvePackageDependencies
+          git -C "$RUNNER_TEMP/SourcePackages/checkouts/melismakit" rev-parse HEAD
+          test "$(git -C "$RUNNER_TEMP/SourcePackages/checkouts/melismakit" rev-parse HEAD)" = "$KIT_SHA"
+          python3 - <<'PY'
+          import json, pathlib, subprocess
+          lock = 'kmgccc_player.xcodeproj/project.xcworkspace/xcshareddata/swiftpm/Package.resolved'
+          if json.loads(pathlib.Path(lock).read_text())['pins'] != json.loads(subprocess.check_output(['git','show','HEAD:'+lock]))['pins']:
+              raise SystemExit('Lock pins changed')
+          PY
+      - name: Prepare native helpers without changing app or tests
+        run: |
+          if ! xcrun -sdk macosx metal --version; then
+            xcodebuild -downloadComponent MetalToolchain
+            xcrun -sdk macosx metal --version
+          fi
+          # The app consumes the committed JS, not its source gitlink. Avoid
+          # regenerating that tracked asset or editing any original source file.
+          if [[ "$SOURCE_SHA" == 61d6f75a9bdbff33ff7e47abea179a2c0d9abd72 ]]; then
+            test "$(git hash-object kmgccc_player/Resources/AMLL/amll-background.js)" = 140edff87c02590531845810154b2c1c8c0dfc47
+          fi
+          for target in lddc qqmusic-helper mediaremote sacad; do
+            ./scripts/bootstrap.sh --component "$target" || { cat .build/logs/*.log; exit 1; }
+            ./scripts/bootstrap.sh --check --component "$target"
+          done
+          git diff --exit-code HEAD -- kmgccc_playerTests kmgccc_player kmgccc_player.xcodeproj/project.pbxproj
+      - name: Build unchanged app and matching hosted bundle
+        run: |
+          source "$RUNNER_TEMP/args.sh"
+          xcodebuild "${common[@]}" -scheme kmgccc_player -configuration Debug -quiet build
+          xcodebuild "${common[@]}" "${tests[@]}" -quiet build-for-testing
+      - name: Run 20 isolated iterations of the original playlist synchronization test
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          source "$RUNNER_TEMP/args.sh"
+          git diff --exit-code HEAD -- kmgccc_playerTests kmgccc_player kmgccc_player.xcodeproj/project.pbxproj
+          testcase="testSelectedSourcesCreatePlaylistsAndFolderPlaylistStaysSynchronized"
+          target="kmgccc_playerTests/LibraryInitialImportIntegrationTests/$testcase"
+          result="$RUNNER_TEMP/playlist.xcresult"
+          log="$RUNNER_TEMP/playlist.log"
+          status=0
+          xcodebuild "${common[@]}" "${tests[@]}" "-only-testing:$target" \
+            -test-iterations 20 -test-repetition-relaunch-enabled YES \
+            -resultBundlePath "$result" test-without-building 2>&1 | tee "$log" || status=$?
+          xcrun xcresulttool get test-results summary --path "$result"
+          git diff --exit-code HEAD -- kmgccc_playerTests kmgccc_player kmgccc_player.xcodeproj/project.pbxproj
+          python3 - "$log" "$testcase" <<'PY'
+          import pathlib, sys
+          lines = [line for line in pathlib.Path(sys.argv[1]).read_text(errors="replace").splitlines()
+                   if "Test Case " in line and sys.argv[2] in line]
+          passed = sum("passed (" in line for line in lines)
+          failed = sum("failed (" in line for line in lines)
+          print(f"Playlist diagnostic: {passed} passed; {failed} failed")
+          if passed + failed != 20:
+              sys.exit("Incomplete sampling; inspect raw XCTest log")
+          if failed:
+              sys.exit("Playlist test reproduced a failure; inspect assertions above")
+          PY
+          exit "$status"
