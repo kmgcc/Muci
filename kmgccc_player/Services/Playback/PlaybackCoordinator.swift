@@ -646,7 +646,11 @@ final class PlaybackCoordinator {
         }
     }
 
-    func checkSystemNowPlayingAvailability() async -> ExternalPlaybackPermissionState {
+    var isReceivingSystemNowPlayingMetadata: Bool {
+        activeSource == .systemNowPlaying && systemNowPlayingProvider.isReceivingMetadata
+    }
+
+    func checkSystemNowPlayingAvailability() async -> SystemNowPlayingAvailability {
         await systemNowPlayingProvider.checkAdapterAvailability()
     }
 

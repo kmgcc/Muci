@@ -66,7 +66,7 @@ OUTPUT_DIR=/tmp/kmgccc-player-release \
 ./scripts/build_app.sh Release
 ```
 
-这一步只负责生成并检查签名 App；公证、staple、Gatekeeper 和实际安装启动仍是独立的发布验收门禁。
+签名 Release 构建会检查实际输出 App 的 Apple Events 签名能力、用途说明和 Hardened Runtime；这个检查不替代公证、staple、Gatekeeper 或实际安装启动。
 
 可通过 `OUTPUT_DIR` 将最终 App 复制到指定目录。
 
@@ -162,6 +162,30 @@ FROZEN_SHA="$(git rev-parse HEAD)"
 1. 用已合并且通过 CI 的精确提交构建、审计并准备 Draft Release；Draft 只包含 DMG、`.symbols.zip` 和 `.sha256`。
 2. 复核 Draft 的目标提交、资产 digest、签名说明和安装说明后，先发布 GitHub Release。
 3. Release 已公开且 `/releases/latest` 指向新版本后，再通过独立 PR 更新 `pages/version.json`。不要让在线更新元数据提前指向仍处于 Draft 的版本。
+
+### Apple Music 授权验收
+
+使用正式签名的构建，挂载待发布 DMG 后，对其中的最终 App 校验，不要用 DerivedData 里的 Debug 包代替：
+
+```sh
+./scripts/audit_release_contents.sh --ref HEAD --app "/Volumes/Muci/Muci.app"
+# 非完整发布审核，仅查看 Apple Events 所需签名配置时：
+./scripts/check-apple-music-signature.sh "/Volumes/Muci/Muci.app"
+```
+
+自动回归（不会启动「音乐」或更改系统权限）：
+
+```sh
+./Tests/run_external_playback_access_regression.sh
+./Tests/run_apple_music_signature_regression.sh  # macOS，临时签名样本
+```
+
+macOS 26、27 分别在干净测试账号或 VM 中验证正式签名包：
+
+1. 首次启动用本地音乐、只打开设置、以及重启恢复上次外部源时，都不应在后台弹 Apple Events 授权。
+2. 首次引导和「设置 → 外部播放」分别用新权限状态测试：「音乐」未启动/已启动各一次。点「连接 Apple Music」一次，允许后能跟随、暂停和切歌。测试账号应没有既有 Muci 自动化记录；仅关闭现有开关不等同于首次授权。
+3. 测系统弹窗内拒绝，再测已授权后手动撤回。App 显示准确路径，不反复弹窗；重新打开「系统设置 → 隐私与安全 → 自动化 → Muci → 音乐」后，切回 App 状态刷新、跟歌恢复。
+4. 使用其他实际播放器播放/停止；分别看组件就绪、读到曲目和断开。点击「重新检测」不跳系统设置；系统音频录制单独从实时可视化开启。
 
 ## 约定
 

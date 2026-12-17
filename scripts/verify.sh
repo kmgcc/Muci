@@ -161,6 +161,9 @@ standalone_regressions() {
       -o "$DEVICE_TELEMETRY_EXECUTABLE"
   run_step "DeviceTelemetry regression execution" 60 "$DEVICE_TELEMETRY_EXECUTABLE"
 
+  run_step "External playback access regression" 120 \
+    "$ROOT/Tests/run_external_playback_access_regression.sh"
+
   run_step "LibraryNormalization regression" 240 \
     "$ROOT/Tests/run_library_normalization_regression.sh"
 }

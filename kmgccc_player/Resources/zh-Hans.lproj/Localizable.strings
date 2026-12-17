@@ -310,3 +310,42 @@
 
 "cover.no_results" = "未找到封面";
 "artwork.renovation.decline" = "我不需要";
+
+
+// MARK: - External playback access
+"external.access.checking" = "正在检查";
+"external.access.retry" = "重新检测";
+"external.apple.automation" = "自动化权限";
+"external.apple.needs_consent" = "尚未连接";
+"external.apple.music_closed" = "「音乐」未打开";
+"external.apple.denied" = "访问已关闭";
+"external.apple.allowed" = "已允许访问";
+"external.apple.unavailable" = "无法连接";
+"external.apple.connecting" = "正在连接「音乐」";
+"external.apple.confirming" = "等待你的确认";
+"external.apple.connect" = "连接 Apple Music";
+"external.apple.open_automation" = "打开自动化设置";
+"external.apple.connect_detail" = "连接后，Muci 可以跟随「音乐」中的曲目并控制播放。需要时会先打开「音乐」，再由 macOS 询问是否允许。";
+"external.apple.confirm_detail" = "请在 macOS 的弹窗中点「允许」。";
+"external.apple.denied_detail" = "前往「系统设置 → 隐私与安全 → 自动化」，展开 Muci 并打开「音乐」。如果列表里没有 Muci，请确认正在使用最新版的正式安装包。";
+"external.apple.allowed_detail" = "Muci 可以跟随「音乐」中的曲目并控制播放。";
+"external.apple.package_detail" = "当前安装的 Muci 无法申请自动化权限。请安装最新版正式安装包；这不是系统设置里的开关问题。";
+"external.apple.launch_detail" = "请手动打开「音乐」，如果还有初次设置，先完成它，然后再连接。";
+"external.apple.error_detail" = "macOS 无法检查自动化权限（错误 %d）。保持「音乐」打开，再试一次。";
+"external.apple.settings_open_failed" = "未能打开系统设置。请从苹果菜单打开，再按上面的路径操作。";
+"external.apple.runtime_package" = "当前安装的 Muci 无法连接 Apple Music";
+"external.apple.runtime_settings" = "在「设置 → 外部播放」连接 Apple Music";
+"external.other.connection" = "播放信息连接";
+"external.other.not_checked" = "尚未检测";
+"external.other.receiving" = "已读到播放信息";
+"external.other.waiting" = "等待播放信息";
+"external.other.ready" = "组件就绪，等待播放";
+"external.other.missing_adapter" = "缺少播放组件";
+"external.other.missing_test" = "缺少诊断组件";
+"external.other.timeout" = "检测超时";
+"external.other.check_failed" = "检测失败";
+"external.other.check_detail" = "这里检查 Muci 能否读取系统播放信息，不是申请隐私权限。";
+"external.other.receiving_detail" = "Muci 正在读取其他播放器的曲目信息。";
+"external.other.ready_detail" = "请先在其他 App 播放一首歌，再在 Muci 里选「其他播放器」。不需要开启自动化权限。";
+"external.other.install_detail" = "当前安装包缺少组件。如果问题持续，请重新安装正式版。";
+"external.other.failure_detail" = "请先在其他 App 播放一首歌，然后重新检测。「隐私与安全」里没有对应的开关。";

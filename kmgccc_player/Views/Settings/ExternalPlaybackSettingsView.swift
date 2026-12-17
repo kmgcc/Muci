@@ -5,6 +5,7 @@
 //  External playback source management and cache settings.
 //
 
+import AppKit
 import MotionKit
 import SwiftUI
 
@@ -43,9 +44,17 @@ struct ExternalPlaybackSettingsView: View {
     @State private var showPlaybackSourceSwitcher: Bool = AppSettings.shared.showPlaybackSourceSwitcher
     @State private var enableSystemNowPlaying: Bool = AppSettings.shared.enableSystemNowPlayingMode
     @State private var externalAudioCaptureEnabled: Bool = AppSettings.shared.externalAudioCaptureEnabled
-    @State private var appleMusicPermission: ExternalPlaybackPermissionState = .unknown
-    @State private var systemNowPlayingPermission: ExternalPlaybackPermissionState = .unknown
-    @State private var isCheckingSystemNowPlayingPermission = false
+    private let appleMusicAccess = ExternalPlaybackPermissions.appleMusicAccess
+    @State private var appleMusicAction: Task<Void, Never>?
+    @State private var otherPlayersCheck: Task<Void, Never>?
+    @State private var otherPlayersAvailability: SystemNowPlayingAvailability = .notChecked
+
+    private var displayedOtherPlayersAvailability: SystemNowPlayingAvailability {
+        otherPlayersAvailability.showingCurrentStream(
+            isReceivingMetadata: playbackCoordinator.isReceivingSystemNowPlayingMetadata
+        )
+    }
+
     private enum SourceSection: Equatable {
         case pinned
         case active
@@ -105,13 +114,26 @@ struct ExternalPlaybackSettingsView: View {
             externalAudioCaptureSection
 
             SettingsSection("Apple Music") {
-                permissionRow(
-                    title: "权限",
-                    state: appleMusicPermission,
-                    buttonTitle: permissionButtonTitle(for: appleMusicPermission)
-                ) {
-                    Task {
-                        await requestAppleMusicPermission()
+                VStack(alignment: .leading, spacing: 8) {
+                    accessRow(
+                        title: ExternalPlaybackAccessCopy.automationTitle,
+                        status: appleMusicAccess.isBusy
+                            ? ExternalPlaybackAccessCopy.title(appleMusicAccess.activity)
+                            : ExternalPlaybackAccessCopy.title(appleMusicAccess.state),
+                        isReady: appleMusicAccess.state == .allowed,
+                        buttonTitle: appleMusicAccess.isBusy ? nil : appleMusicAccess.state.nextAction.map {
+                            ExternalPlaybackAccessCopy.actionTitle($0)
+                        }
+                    ) {
+                        appleMusicAction = Task { await appleMusicAccess.performPrimaryAction() }
+                    }
+                    Text(appleMusicAccess.activity == .requestingConsent
+                         ? ExternalPlaybackAccessCopy.waitingForConsent
+                         : ExternalPlaybackAccessCopy.detail(appleMusicAccess.state))
+                        .settingsDescriptionStyle()
+                    if appleMusicAccess.settingsOpenFailed {
+                        Text(ExternalPlaybackAccessCopy.settingsOpenFailed)
+                            .settingsDescriptionStyle()
                     }
                 }
             }
@@ -121,19 +143,19 @@ struct ExternalPlaybackSettingsView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     SettingsSwitchRow(title: "启用其他播放器（beta）", isOn: $enableSystemNowPlaying)
 
-                    permissionRow(
-                        title: "读取系统正在播放内容权限",
-                        state: systemNowPlayingPermission,
-                        buttonTitle: permissionButtonTitle(for: systemNowPlayingPermission)
-                    ) {
-                        requestSystemNowPlayingPermission()
-                    }
-
-                    if systemNowPlayingPermission == .manual {
-                        Text("无直接权限开关")
+                    let availability = displayedOtherPlayersAvailability
+                    VStack(alignment: .leading, spacing: 8) {
+                        accessRow(
+                            title: ExternalPlaybackAccessCopy.connectionTitle,
+                            status: ExternalPlaybackAccessCopy.title(availability),
+                            isReady: availability.canProceed,
+                            buttonTitle: otherPlayersAvailability == .checking ? nil : ExternalPlaybackAccessCopy.recheck
+                        ) {
+                            refreshOtherPlayersAvailability()
+                        }
+                        Text(ExternalPlaybackAccessCopy.detail(availability))
                             .settingsDescriptionStyle()
                     }
-
                     sourcePriorityEditor
                 }
             }
@@ -174,7 +196,17 @@ struct ExternalPlaybackSettingsView: View {
             handlePendingAudioCaptureConfigurationIfNeeded()
         }
         .task {
-            await refreshPermissionStates()
+            refreshOtherPlayersAvailability()
+            await appleMusicAccess.refresh()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            guard !appleMusicAccess.isBusy else { return }
+            appleMusicAction = Task { await appleMusicAccess.refresh() }
+        }
+        .onDisappear {
+            appleMusicAction?.cancel()
+            otherPlayersCheck?.cancel()
+            if otherPlayersAvailability == .checking { otherPlayersAvailability = .notChecked }
         }
         .onChange(of: showPlaybackSourceSwitcher) { _, newValue in
             settings.showPlaybackSourceSwitcher = newValue
@@ -725,9 +757,10 @@ struct ExternalPlaybackSettingsView: View {
         return CGFloat(normalized) * sourceRowHeight + CGFloat(normalized - 1) * sourceRowSpacing
     }
 
-    private func permissionRow(
+    private func accessRow(
         title: String,
-        state: ExternalPlaybackPermissionState,
+        status: String,
+        isReady: Bool,
         buttonTitle: String?,
         action: @escaping () -> Void
     ) -> some View {
@@ -737,17 +770,17 @@ struct ExternalPlaybackSettingsView: View {
 
             Spacer()
 
-            Text(state.title)
+            Text(status)
                 .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(
-                    state == .allowed ? themeStore.accentColor : (appColors?.secondary ?? .secondary)
+                    isReady ? themeStore.accentColor : (appColors?.secondary ?? .secondary)
                 )
                 .padding(.horizontal, 9)
                 .padding(.vertical, 4)
                 .background(
                     Capsule()
                         .fill(
-                            state == .allowed
+                            isReady
                                 ? themeStore.accentColor.opacity(0.12)
                                 : (appColors?.secondary ?? .secondary).opacity(0.08)
                         )
@@ -789,65 +822,13 @@ struct ExternalPlaybackSettingsView: View {
         )
     }
 
-    private func refreshPermissionStates() async {
-        refreshSystemNowPlayingPermission()
-        guard ExternalPlaybackPermissions.isAppleMusicRunning else {
-            appleMusicPermission = .unknown
-            return
-        }
-
-        appleMusicPermission = .checking
-        let state = await Task.detached(priority: .userInitiated) {
-            ExternalPlaybackPermissions.appleMusicAutomationStatus(prompt: false)
-        }.value
-        guard !Task.isCancelled else { return }
-        appleMusicPermission = state
-    }
-
-    private func requestAppleMusicPermission() async {
-        guard ExternalPlaybackPermissions.isAppleMusicRunning else {
-            ExternalPlaybackPermissions.launchAppleMusic()
-            appleMusicPermission = .unknown
-            return
-        }
-
-        appleMusicPermission = .checking
-        let state = await Task.detached(priority: .userInitiated) {
-            ExternalPlaybackPermissions.appleMusicAutomationStatus(prompt: true)
-        }.value
-        guard !Task.isCancelled else { return }
-        appleMusicPermission = state
-        if state != .allowed {
-            ExternalPlaybackPermissions.openAutomationSettings()
-        }
-    }
-
-    private func requestSystemNowPlayingPermission() {
-        if systemNowPlayingPermission == .manual {
-            ExternalPlaybackPermissions.openPrivacySettings()
-        }
-        refreshSystemNowPlayingPermission()
-    }
-
-    private func permissionButtonTitle(for state: ExternalPlaybackPermissionState) -> String? {
-        switch state {
-        case .allowed, .checking:
-            return nil
-        case .notAllowed, .manual, .unknown:
-            return "获取权限"
-        }
-    }
-
-    private func refreshSystemNowPlayingPermission() {
-        guard !isCheckingSystemNowPlayingPermission else { return }
-        isCheckingSystemNowPlayingPermission = true
-        systemNowPlayingPermission = .checking
-        Task {
-            let state = await playbackCoordinator.checkSystemNowPlayingAvailability()
-            await MainActor.run {
-                systemNowPlayingPermission = state
-                isCheckingSystemNowPlayingPermission = false
-            }
+    private func refreshOtherPlayersAvailability() {
+        guard otherPlayersAvailability != .checking else { return }
+        otherPlayersAvailability = .checking
+        otherPlayersCheck = Task {
+            let result = await playbackCoordinator.checkSystemNowPlayingAvailability()
+            guard !Task.isCancelled else { return }
+            otherPlayersAvailability = result
         }
     }
 
