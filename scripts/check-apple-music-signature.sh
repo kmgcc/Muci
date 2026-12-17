@@ -42,7 +42,7 @@ for arch in $ARCHS; do
     python3 -c '
 import plistlib, sys
 try:
-    enabled = plistlib.load(sys.stdin.buffer).get(sys.argv[1]) is True
+    enabled = plistlib.loads(sys.stdin.buffer.read()).get(sys.argv[1]) is True
 except (ValueError, OSError):
     enabled = False
 sys.exit(0 if enabled else 1)
