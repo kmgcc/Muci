@@ -50,7 +50,9 @@ struct ExternalPlaybackSettingsView: View {
     @State private var otherPlayersAvailability: SystemNowPlayingAvailability = .notChecked
 
     private var displayedOtherPlayersAvailability: SystemNowPlayingAvailability {
-        playbackCoordinator.isReceivingSystemNowPlayingMetadata ? .receivingMetadata : otherPlayersAvailability
+        otherPlayersAvailability.showingCurrentStream(
+            isReceivingMetadata: playbackCoordinator.isReceivingSystemNowPlayingMetadata
+        )
     }
 
     private enum SourceSection: Equatable {
@@ -114,7 +116,7 @@ struct ExternalPlaybackSettingsView: View {
             SettingsSection("Apple Music") {
                 VStack(alignment: .leading, spacing: 8) {
                     accessRow(
-                        title: "自动化权限",
+                        title: ExternalPlaybackAccessCopy.automationTitle,
                         status: appleMusicAccess.isBusy
                             ? ExternalPlaybackAccessCopy.title(appleMusicAccess.activity)
                             : ExternalPlaybackAccessCopy.title(appleMusicAccess.state),

@@ -66,7 +66,12 @@ final class OnboardingModel {
 
     // External playback access
     var appleMusicAccess: AppleMusicAccessCoordinator { ExternalPlaybackPermissions.appleMusicAccess }
-    private(set) var otherPlayersAvailability: SystemNowPlayingAvailability = .notChecked
+    private var otherPlayersCheckResult: SystemNowPlayingAvailability = .notChecked
+    var otherPlayersAvailability: SystemNowPlayingAvailability {
+        otherPlayersCheckResult.showingCurrentStream(
+            isReceivingMetadata: appSession?.playbackCoordinator?.isReceivingSystemNowPlayingMetadata == true
+        )
+    }
 
     // First track
     private(set) var readyTracks: [Track] = []
@@ -499,12 +504,12 @@ final class OnboardingModel {
 
     private func checkOtherPlayers() {
         guard let coordinator = appSession?.playbackCoordinator else { return }
-        otherPlayersAvailability = .checking
+        otherPlayersCheckResult = .checking
         permissionTask?.cancel()
         permissionTask = Task { @MainActor in
             let state = await coordinator.checkSystemNowPlayingAvailability()
             guard !Task.isCancelled else { return }
-            otherPlayersAvailability = state
+            otherPlayersCheckResult = state
         }
     }
 

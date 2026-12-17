@@ -315,6 +315,7 @@
 // MARK: - External playback access
 "external.access.checking" = "正在检查";
 "external.access.retry" = "重新检测";
+"external.apple.automation" = "自动化权限";
 "external.apple.needs_consent" = "尚未连接";
 "external.apple.music_closed" = "「音乐」未打开";
 "external.apple.denied" = "访问已关闭";
@@ -337,6 +338,7 @@
 "external.other.connection" = "播放信息连接";
 "external.other.not_checked" = "尚未检测";
 "external.other.receiving" = "已读到播放信息";
+"external.other.waiting" = "等待播放信息";
 "external.other.ready" = "组件就绪，等待播放";
 "external.other.missing_adapter" = "缺少播放组件";
 "external.other.missing_test" = "缺少诊断组件";

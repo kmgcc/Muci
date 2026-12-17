@@ -123,8 +123,8 @@ final class AppleMusicAccessCoordinator {
     /// Ignore a poll that predates a foreground check or request.
     func acceptRuntimeStatus(_ status: AppleMusicAccessState, revision originalRevision: UInt64) {
         guard !isBusy, revision == originalRevision else { return }
-        state = status
-        if status != .denied { settingsOpenFailed = false }
+        if state != status { state = status }
+        if status != .denied, settingsOpenFailed { settingsOpenFailed = false }
     }
 }
 
@@ -141,6 +141,7 @@ nonisolated enum SystemNowPlayingAvailability: Equatable, Sendable {
     case notChecked
     case checking
     case receivingMetadata
+    case waitingForMetadata
     case diagnostic(Diagnostic)
 
     /// Real stream data is stronger evidence than a synthetic self-test.
@@ -148,5 +149,13 @@ nonisolated enum SystemNowPlayingAvailability: Equatable, Sendable {
         isReceivingMetadata ? .receivingMetadata : .diagnostic(diagnostic)
     }
 
-    var canProceed: Bool { self == .receivingMetadata || self == .diagnostic(.passed) }
+    func showingCurrentStream(isReceivingMetadata: Bool) -> Self {
+        if isReceivingMetadata { return .receivingMetadata }
+        // Do not keep saying data is live after the source or stream has stopped.
+        return self == .receivingMetadata ? .waitingForMetadata : self
+    }
+
+    var canProceed: Bool {
+        self == .receivingMetadata || self == .waitingForMetadata || self == .diagnostic(.passed)
+    }
 }

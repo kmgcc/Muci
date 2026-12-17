@@ -59,6 +59,7 @@ nonisolated enum ExternalPlaybackAccessCopy {
         case .notChecked: text("external.other.not_checked", "Not checked")
         case .checking: text("external.access.checking", "Checking")
         case .receivingMetadata: text("external.other.receiving", "Receiving playback information")
+        case .waitingForMetadata: text("external.other.waiting", "Waiting for playback information")
         case .diagnostic(.passed): text("external.other.ready", "Ready for playback")
         case .diagnostic(.adapterMissing): text("external.other.missing_adapter", "Playback component missing")
         case .diagnostic(.testClientMissing): text("external.other.missing_test", "Diagnostic component missing")
@@ -73,7 +74,7 @@ nonisolated enum ExternalPlaybackAccessCopy {
             text("external.other.check_detail", "This checks whether Muci can read system playback information, not whether a privacy permission is enabled.")
         case .receivingMetadata:
             text("external.other.receiving_detail", "Muci is reading playback information from another player.")
-        case .diagnostic(.passed):
+        case .waitingForMetadata, .diagnostic(.passed):
             text("external.other.ready_detail", "Play a song in another app and select Other Players in Muci. No Automation access is needed.")
         case .diagnostic(.adapterMissing), .diagnostic(.testClientMissing):
             text("external.other.install_detail", "This copy of Muci is missing a playback component. Reinstall the official build if the problem continues.")
@@ -82,6 +83,7 @@ nonisolated enum ExternalPlaybackAccessCopy {
         }
     }
 
+    static var automationTitle: String { text("external.apple.automation", "Automation access") }
     static var connectionTitle: String { text("external.other.connection", "Playback information") }
     static var recheck: String { text("external.access.retry", "Check again") }
     static var waitingForConsent: String { text("external.apple.confirm_detail", "Choose Allow in the macOS dialog to connect to Music.") }

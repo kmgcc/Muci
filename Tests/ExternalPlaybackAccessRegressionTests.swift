@@ -167,5 +167,8 @@ struct ExternalPlaybackAccessRegressionTests {
         precondition(slow == .diagnostic(.timedOut) && !slow.canProceed)
         precondition(missing == .diagnostic(.adapterMissing) && !missing.canProceed)
         precondition(streaming == .receivingMetadata && streaming.canProceed)
+        precondition(streaming.showingCurrentStream(isReceivingMetadata: false) == .waitingForMetadata)
+        precondition(good.showingCurrentStream(isReceivingMetadata: false) == good)
+        precondition(slow.showingCurrentStream(isReceivingMetadata: true) == .receivingMetadata)
     }
 }

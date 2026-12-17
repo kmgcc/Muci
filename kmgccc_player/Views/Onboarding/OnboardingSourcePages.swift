@@ -290,7 +290,7 @@ struct OnboardingAppleMusicPage: View {
         OnboardingPage(
             subtitle: "Muci 通过系统的“自动化”权限读取“音乐”App 正在播放的歌曲，并控制它的播放。"
         ) {
-            OnboardingPermissionStatus(
+            OnboardingAccessStatus(
                 icon: .symbol("lock.shield.fill"),
                 title: access.isBusy
                     ? ExternalPlaybackAccessCopy.title(access.activity)
@@ -318,7 +318,7 @@ struct OnboardingOtherPlayersPage: View {
         OnboardingPage(
             subtitle: "Muci 读取系统的“正在播放”信息。部分播放器的功能与显示效果可能受限。"
         ) {
-            OnboardingPermissionStatus(
+            OnboardingAccessStatus(
                 icon: .symbol("play.rectangle.on.rectangle"),
                 title: ExternalPlaybackAccessCopy.title(availability),
                 detail: ExternalPlaybackAccessCopy.detail(availability),
@@ -328,7 +328,7 @@ struct OnboardingOtherPlayersPage: View {
     }
 }
 
-private struct OnboardingPermissionStatus: View {
+private struct OnboardingAccessStatus: View {
     let icon: OnboardingIcon
     let title: String
     let detail: String
