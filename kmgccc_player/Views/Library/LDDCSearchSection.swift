@@ -906,7 +906,7 @@ struct LDDCSearchSection: View {
             // Check if this is an AMLLDB result (already TTML format)
             if candidate.source == "AMLLDB" {
                 guard let normalized = LyricsFormatSupport.normalizedTTMLText(origLyrics) else {
-                    throw TTMLConversionError.conversionFailed("AMLLDB TTML 结构无效")
+                    throw TTMLConversionError.conversionFailed("歌词数据库返回的 TTML 结构无效")
                 }
                 ttml = normalized
                 Self.logger.info("[LyricsApply] AMLLDB TTML applied directly")

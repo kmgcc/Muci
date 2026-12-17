@@ -48,8 +48,17 @@ require_executable "$RESOURCES/Tools/player-automation" "Compatible automation C
 require_file "$RESOURCES/Skills/muci-automation/SKILL.md" "Muci Automation Skill"
 require_file "$RESOURCES/Skills/kmgccc-player-automation/SKILL.md" "Compatible Automation Skill"
 
-require_file "$RESOURCES/AMLL/background.html" "AMLL background page"
-require_file "$RESOURCES/AMLL/amll-background.js" "AMLL background runtime"
+require_file "$RESOURCES/Fonts/Inter-VariableFont_opsz,wght.ttf" "Bundled Inter font"
+require_file "$RESOURCES/Fonts/Inter-OFL.txt" "Inter license"
+# MelismaKit ships the Metal sources in SwiftPM resource bundles. The package
+# name (and its capitalization) depends on how Xcode checked the package out.
+for shader in LyricsMetal FluidBackdrop; do
+  path="$(/usr/bin/find "$RESOURCES" -path "*.bundle/*Shaders/$shader.metal" -type f -print -quit)"
+  [[ -s "$path" ]] || fail "Missing Melisma shader resource: $shader.metal"
+done
+for legacy in background.html amll-background.js; do
+  [[ ! -e "$RESOURCES/AMLL/$legacy" ]] || fail "Obsolete WebView resource in App: $legacy"
+done
 
 require_executable "$RESOURCES/Tools/lddc-server/lddc-server" "LDDC server"
 require_directory "$RESOURCES/Tools/lddc-server/_internal" "LDDC runtime directory"
@@ -105,7 +114,6 @@ done
 
 for text_file in \
   "$CONTENTS/Info.plist" \
-  "$RESOURCES/AMLL/background.html" \
   "$RESOURCES/mediaremote-adapter/bin/mediaremote-adapter.pl" \
   "$RESOURCES/zh-Hans.lproj/Localizable.strings"; do
   if LC_ALL=C /usr/bin/grep -a -q '/Users/' "$text_file"; then

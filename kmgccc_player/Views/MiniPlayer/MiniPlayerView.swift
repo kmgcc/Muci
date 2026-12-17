@@ -7,6 +7,7 @@
 //
 
 import AppKit
+import MelismaControls
 import MotionKit
 import SwiftUI
 
@@ -237,7 +238,7 @@ struct MiniPlayerView: View {
             isPlaying: presentation.isPlaying,
             isEnabled: presentation.isControlEnabled,
             hasTrack: presentation.hasTrack,
-            metrics: .windowMiniPlayer,
+            metrics: .compact,
             color: controlPrimaryColor,
             disabledColor: controlDisabledColor,
             previous: { playbackCoordinator.previous() },

@@ -47,7 +47,7 @@ enum SkinComponentContract {
     static let parts: Set<String> = [
         "artwork.classicFrame", "artwork.appleStyle", "artwork.rotatingDisc", "artwork.coverGradientBlur",
         "cassette.shell", "cassette.label", "cassette.reels", "cassette.waveform", "cassette.overlay", "cassette.kmgLook",
-        "background.host", "background.unifiedMesh", "background.amllMesh", "background.coverGradientBlur", "background.art", "background.artworkBlur", "background.dimming",
+        "background.host", "background.unifiedMesh", "background.melismaMesh", "background.coverGradientBlur", "background.art", "background.artworkBlur", "background.dimming",
         "text.marquee", "text.trackDescription", "panel.queue", "panel.quickAppearance", "panel.trackDetail", "sheet.trackEdit", "sheet.externalInfo", "sheet.settings",
         "control.playPause", "control.previous", "control.next", "control.skip", "control.expandableVolume", "control.actionButton", "control.glassButton", "control.glassTriplePill", "transition.bokeh",
         "behavior.autoHide", "behavior.lyricsEndAutoHide", "behavior.scrollVolume", "behavior.pointerOcclusion", "behavior.windowDrag", "menu.trackContext", "menu.player",

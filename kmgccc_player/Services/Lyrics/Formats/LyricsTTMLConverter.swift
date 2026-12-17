@@ -7,13 +7,12 @@
 //
 //  Plain LRC keeps going through `LRCConverterService`, whose credit
 //  stripping, placeholder detection, interlude timing and translation
-//  matching are tuned for real-world LRC. Every other format is parsed into
-//  `ParsedLyrics` and written by `TTMLLyricsWriter`.
-//
-//  Adding a format: add a case to `LyricsSourceFormat` with its signature,
-//  write a parser that returns `ParsedLyrics`, and route it below.
+//  matching are tuned for real-world LRC. MelismaFormats handles source
+//  detection and the six word/line import syntaxes. TTML is validated without
+//  a lossy parse/export round trip.
 //
 
+import MelismaFormats
 import Foundation
 
 nonisolated enum LyricsConversionError: LocalizedError, Equatable, Sendable {
@@ -41,11 +40,11 @@ nonisolated enum LyricsConversionError: LocalizedError, Equatable, Sendable {
 }
 
 nonisolated enum LyricsTTMLConverter {
-    static func ttml(from text: String) async throws -> String {
+    @concurrent static func ttml(from text: String) async throws -> String {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { throw LyricsConversionError.emptyText }
-        guard let format = LyricsSourceFormat.detect(in: trimmed) else {
-            throw LyricsSourceFormat.containsTimeTags(trimmed)
+        guard let format = LyricsFormatDetector.detect(in: trimmed) else {
+            throw LyricsFormatDetector.containsTimeTags(trimmed)
                 ? LyricsConversionError.unrecognizedFormat
                 : LyricsConversionError.missingTimeline
         }
@@ -58,16 +57,8 @@ nonisolated enum LyricsTTMLConverter {
             candidate = try await ttmlFromLineSyncedLRC(trimmed)
         case .lrcA2:
             candidate = try writtenTTML(lrcA2Lyrics(trimmed))
-        case .yrc:
-            candidate = try writtenTTML(YRCLyricsParser.parse(trimmed))
-        case .qrc:
-            candidate = try writtenTTML(QRCLyricsParser.parse(trimmed))
-        case .lys:
-            candidate = try writtenTTML(LYSLyricsParser.parse(trimmed))
-        case .lyl:
-            candidate = try writtenTTML(LYLLyricsParser.parse(trimmed))
-        case .lqe:
-            candidate = try writtenTTML(LQELyricsParser.parse(trimmed))
+        case .yrc, .qrc, .lys, .lyl, .lqe:
+            candidate = try writtenTTML(ParsedLyrics.parse(format, trimmed))
         }
 
         let validation = LyricsFormatSupport.validateTTML(candidate)
@@ -83,11 +74,11 @@ nonisolated enum LyricsTTMLConverter {
         return TTMLLyricsWriter.ttml(from: normalized)
     }
 
-    private static func lrcA2Lyrics(_ text: String) -> ParsedLyrics {
+    private static func lrcA2Lyrics(_ text: String) throws -> ParsedLyrics {
         let split = LRCTranslationSplitter.split(text)
-        var lyrics = LRCA2LyricsParser.parse(split.original)
+        var lyrics = try ParsedLyrics.parse(.lrcA2, split.original)
         if let translation = split.translation {
-            lyrics.attach(LyricsTimestamp.lineTimedTexts(in: translation), as: .translation)
+            lyrics.attachTranslation(LyricsTimestamp.lineTimedTexts(in: translation))
         }
         return lyrics.shifted(byMs: -LyricsTimestamp.lrcOffsetMs(in: text))
     }
@@ -103,6 +94,8 @@ nonisolated enum LyricsTTMLConverter {
                 )
             }
             return try await LRCConverterService.shared.convertToTTML(lrcContent: text, applyOffsetTag: true)
+        } catch is CancellationError {
+            throw CancellationError()
         } catch LRCConversionError.instrumentalPlaceholderLyrics {
             throw LyricsConversionError.instrumentalPlaceholder
         } catch {

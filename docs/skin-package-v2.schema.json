@@ -549,7 +549,7 @@
             "lyrics.native", "lyrics.panel",
             "artwork.basic", "artwork.classicFrame", "artwork.appleStyle", "artwork.rotatingDisc", "artwork.coverGradientBlur",
             "cassette.shell", "cassette.label", "cassette.reels", "cassette.waveform", "cassette.overlay", "cassette.kmgLook",
-            "background.host", "background.unifiedMesh", "background.amllMesh", "background.coverGradientBlur", "background.art", "background.artworkBlur", "background.dimming",
+            "background.host", "background.unifiedMesh", "background.melismaMesh", "background.coverGradientBlur", "background.art", "background.artworkBlur", "background.dimming",
             "visualizer.capsuleSpectrum", "visualizer.pillSpectrum", "visualizer.led", "visualizer.waveform", "visualizer.progressSpectrum",
             "control.miniPlayer", "control.leadingCapsule", "control.volumeCapsule", "control.transport", "control.playPause", "control.skip",
             "control.previous", "control.next", "control.progress", "control.volume", "control.expandableVolume", "control.playbackMode",

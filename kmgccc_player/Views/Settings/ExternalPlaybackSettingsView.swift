@@ -28,6 +28,7 @@ struct ExternalPlaybackSettingsView: View {
     @Environment(PlaybackCoordinator.self) private var playbackCoordinator
     @Environment(LibraryCacheServices.self) private var cacheServices
     @Environment(AppSettings.self) private var settings
+    @EnvironmentObject private var appSession: AppSessionHost
     @EnvironmentObject private var themeStore: ThemeStore
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.settingsAppForegroundColors) private var appColors
@@ -167,6 +168,10 @@ struct ExternalPlaybackSettingsView: View {
             enableSystemNowPlaying = settings.enableSystemNowPlayingMode
             externalAudioCaptureEnabled = settings.externalAudioCaptureEnabled
             syncSourceSections()
+            handlePendingAudioCaptureConfigurationIfNeeded()
+        }
+        .onChange(of: appSession.uiState.pendingSettingsNavigationAction?.id) { _, _ in
+            handlePendingAudioCaptureConfigurationIfNeeded()
         }
         .task {
             await refreshPermissionStates()
@@ -181,12 +186,8 @@ struct ExternalPlaybackSettingsView: View {
             }
         }
         .onChange(of: externalAudioCaptureEnabled) { _, newValue in
-            settings.externalAudioCaptureEnabled = newValue
-            if newValue {
-                captureCoordinator.triggerAuthorizationOrRetry()
-            } else {
-                captureCoordinator.setCaptureEnabled(false)
-            }
+            guard settings.externalAudioCaptureEnabled != newValue else { return }
+            applyExternalAudioCaptureEnabled(newValue)
         }
         .onChange(of: sourceStore.snapshots) { _, _ in
             syncSourceSections()
@@ -267,6 +268,32 @@ struct ExternalPlaybackSettingsView: View {
             return true
         }
         return false
+    }
+
+    private func handlePendingAudioCaptureConfigurationIfNeeded() {
+        guard appSession.uiState.consumeSettingsNavigationAction(.startExternalAudioCaptureConfiguration) else {
+            return
+        }
+        if !settings.externalAudioCaptureEnabled {
+            externalAudioCaptureEnabled = true
+            applyExternalAudioCaptureEnabled(true)
+        } else if captureCoordinator.state == .permissionNeeded || isFailedCaptureState {
+            captureCoordinator.triggerAuthorizationOrRetry()
+        }
+    }
+
+    private func applyExternalAudioCaptureEnabled(_ enabled: Bool) {
+        settings.externalAudioCaptureEnabled = enabled
+        if enabled {
+            captureCoordinator.triggerAuthorizationOrRetry()
+        } else {
+            captureCoordinator.setCaptureEnabled(false)
+        }
+        appSession.externalAudioCaptureGuide?.handleCaptureSettingChanged(
+            enabled: enabled,
+            captureState: captureCoordinator.state,
+            isAuthorizationProbing: captureCoordinator.isAuthorizationProbing
+        )
     }
 
     private var externalAudioCaptureStatusDetail: String? {

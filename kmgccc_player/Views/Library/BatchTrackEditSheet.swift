@@ -1213,7 +1213,8 @@ struct BatchTrackEditSheet: View {
             trackID: snapshot?.id,
             ttml: normalizedLyrics,
             currentTime: playbackState.currentTime,
-            isPlaying: playbackState.isPlaying
+            isPlaying: playbackState.isPlaying,
+            mediaDuration: currentTrack?.id == snapshot?.id ? currentTrack?.duration : nil
         )
         surface.setCurrentTime(playbackState.currentTime)
         surface.setPlaying(playbackState.isPlaying)
@@ -1481,9 +1482,7 @@ private struct BatchNativeLyricsPreviewPanel: View, Equatable {
             "fpsCap": role.fpsCap,
             "overscanPx": role.overscanPx,
             "wordFadeWidth": role.wordFadeWidth,
-            "wordHighlightMode": settings.amllDiscreteWordHighlightEnabled ? "discrete" : "smooth",
-            "lineHeight": 1.5,
-            "activeScale": role.activeScale,
+            "wordHighlightMode": settings.lyricsDiscreteWordHighlightEnabled ? "discrete" : "smooth",
         ]
         if let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
            let json = String(data: data, encoding: .utf8)

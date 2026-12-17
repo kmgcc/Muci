@@ -1,3 +1,4 @@
+import MelismaKit
 import MotionKit
 import SwiftUI
 
@@ -12,16 +13,54 @@ struct SkinLyricsSlot: View {
     let configuration: SkinComponentConfiguration
     @Environment(\.skinSceneSurface) private var surface
     @Environment(\.skinSceneLyricsRenderingEnabled) private var isVisible
+    @Environment(\.skinSceneNodeHidden) private var nodeHidden
     @Environment(\.skinSceneIsActive) private var isActive
+    @Environment(\.skinSceneFullscreenHost) private var fullscreenHost
+
+    private var role: LyricsSurfaceRole { surface == .window ? .main : .fullscreen }
+
+    /// The scene's lyrics slot has no transform of its own. In the system
+    /// fullscreen window the masked plus-blend layer needs one, as the crisp
+    /// fullscreen layer does; see FullscreenPlusBlendLayer.
+    private var plusBlendRestingScaleY: CGFloat {
+        guard fullscreenHost == .systemFullscreen, lyricBlend == .plusLighter else { return 1 }
+        return FullscreenPlusBlendLayer.restingScaleY
+    }
+
+    private var lyricBlend: BlendMode {
+        Self.resolvedBlend(declared: configuration.text("mixBlendMode"), role: role)
+    }
+
+    /// A scene's own mixBlendMode is authoritative and also supports the
+    /// SwiftUI modes MelismaKit's configuration omits. Keep the resolved-config
+    /// fallback for shorthand palettes and hosts. The scene renderer applies
+    /// this at node level (after the frame, before `.position`): blending
+    /// inside this slot leaves an extra single-child graphics layer around
+    /// the filtered layer, so Core Animation has no backdrop to blend with.
+    static func resolvedBlend(declared: String, role: LyricsSurfaceRole) -> BlendMode {
+        if !declared.isEmpty, declared != "automatic" {
+            return SkinNodeStyle.blendMode(declared)
+        }
+        let manager = NativeLyricsSurfaceManager.shared
+        _ = manager.documentPublication.revision
+        let blend = manager.configurationForConsumers(role: role).appearance.compositing.surfaceBlendMode
+        return SkinNodeStyle.blendMode(blend.rawValue)
+    }
 
     var body: some View {
         Group {
-            if isActive { SkinNativeLyricsMount(role: surface == .window ? .main : .fullscreen) }
+            if isActive { SkinNativeLyricsMount(role: role) }
             else { Color.clear }
         }
-            .clipped()
+            // SkinLyricsEdgeFade's mask already bounds the surface; an extra
+            // `.clipped()` here only added another clip layer. The blend is
+            // applied by SkinSceneNodeV2View after the node frame is laid out.
             .modifier(SkinLyricsEdgeFade(configuration: configuration))
-            .opacity(isVisible ? 1 : 0)
+            .scaleEffect(x: 1, y: plusBlendRestingScaleY)
+            // While a node transition is fading this slot out, keep the content
+            // at full opacity and let the transition own the exit. Otherwise
+            // the rendering gate blanks the surface before the fade can run.
+            .opacity(nodeHidden || isVisible ? 1 : 0)
             .allowsHitTesting(isVisible)
             .preference(key: SkinLyricsSlotKey.self, value: configuration)
     }
@@ -124,7 +163,7 @@ struct SkinSceneHost: View {
                             skinManager.catalog.parameters.set(skinID: skin.id, surface: viewport.surface, definition: definition, value: value)
                         }
                     }
-                    .environment(\.skinRenderScale, AppSettings.AMLLLyricsRenderQuality(rawValue: renderQuality)?.renderScale ?? 0.75)
+                    .environment(\.skinRenderScale, AppSettings.LyricsRenderQuality(rawValue: renderQuality)?.renderScale ?? 0.75)
                     .frame(width: viewport.size.width, height: viewport.size.height)
                     .id(skin.id)
                     .onPreferenceChange(SkinSceneControlsKey.self) { sceneDrawsQueue = $0.contains(.queue) }

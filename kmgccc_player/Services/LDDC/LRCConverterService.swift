@@ -924,6 +924,16 @@ actor LRCConverterService {
                 continue
             }
             
+            // A mostly line-timed file can still contain inline word timing.
+            // Never collapse those rows to their first word (including ad-libs).
+            if lineData.segments.count > 1 {
+                let next = i + 1 < count ? lyricsData[i + 1].segments.first?.time : nil
+                var timed = lineData
+                timed.segments = calculateSegmentEndTimes(lineData.segments, nextLineStart: next)
+                result.append(timed)
+                continue
+            }
+
             var segment = lineData.segments[0]
             
             if let explicitEnd = segment.nextLineStart {

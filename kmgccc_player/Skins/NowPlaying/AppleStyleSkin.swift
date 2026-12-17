@@ -2,7 +2,7 @@
 //  AppleStyleSkin.swift
 //  myPlayer2
 //
-//  Apple Music-style AMLL mesh background with classic foreground content.
+//  Apple Music-style native mesh background with classic foreground content.
 //
 
 import MotionKit
@@ -25,6 +25,15 @@ struct AppleStyleSkin: NowPlayingSkin {
         ),
         audio: SkinAudioDefaults(window: .miniPlayerLED, fullscreen: .skinLED),
         artwork: SkinArtworkDefaults(scale: 1.1, maximumScale: 1.45),
+        fullscreenTypography: FullscreenLyricsTypography(
+            mainFontNameZh: LyricsFontDefaults.chinese,
+            mainFontNameEn: LyricsFontDefaults.english,
+            translationFontName: LyricsFontDefaults.translation,
+            mainFontWeight: 600,
+            translationFontWeight: 500,
+            mainFontSize: 41,
+            translationFontSize: 21
+        ),
         legacy: SkinLegacySettings(visualizerNamespace: "skin.appleStyle", defaultsMiniPlayerSpectrumOn: false)
     )
 
@@ -63,7 +72,7 @@ private struct AppleMeshBackground: View {
     var body: some View {
         ZStack {
             AppleMeshFallbackBackground(context: context)
-            AMLLMeshGradientBackgroundView(configuration: .init(
+            MelismaMeshBackdropView(configuration: .init(
                 artworkData: context.track?.artworkData,
                 artworkFileURL: context.track?.artworkFileURL,
                 artworkChecksum: context.track?.artworkChecksum ?? 0,

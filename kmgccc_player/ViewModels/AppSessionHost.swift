@@ -81,6 +81,8 @@ final class AppSessionHost: ObservableObject {
     /// Feature discovery for this App process; created when launch setup
     /// records the install history, started once launch prompts are queued.
     private(set) var featureDiscovery: FeatureDiscoveryEngine?
+    /// Contextual sidebar guide for external player audio capture.
+    private(set) var externalAudioCaptureGuide: ExternalAudioCaptureGuideCoordinator?
 
     let uiState: UIStateViewModel
     let audioDSPController = AudioDSPController()
@@ -1967,6 +1969,9 @@ final class AppSessionHost: ObservableObject {
             coordinator: promptCoordinator,
             hasPriorInstallTraces: hasPriorInstallTraces
         )
+        externalAudioCaptureGuide = ExternalAudioCaptureGuideCoordinator.makeLive(
+            uiState: uiState
+        )
     }
 
     private func ensureFactoryDefaultLibraryWithRetries() async -> LibraryContext? {
@@ -2266,6 +2271,7 @@ final class AppSessionHost: ObservableObject {
         }
         promptCoordinator.endLaunchSequence()
         featureDiscovery?.start()
+        externalAudioCaptureGuide?.start(currentSource: playbackCoordinator?.activeSource ?? .local)
         Log.debug("[Lifecycle] launch prompts queued", category: .ui)
 
         UpdateCoordinator.shared.bindBackgroundWork(scheduler: backgroundWorkScheduler)
@@ -2431,13 +2437,14 @@ final class AppSessionHost: ObservableObject {
             lyricsPlaybackPipeline?.syncProgressOnly(presentation)
         }
 
-        playbackCoordinator.onActiveSourceChanged = { [weak ledMeterProvider, weak lyricsVM, weak audioDSPController, weak audioProcessingGlobalsController] source in
+        playbackCoordinator.onActiveSourceChanged = { [weak self, weak ledMeterProvider, weak lyricsVM, weak audioDSPController, weak audioProcessingGlobalsController] source in
             audioDSPController?.setSourceIsLocal(!source.isExternal)
             audioProcessingGlobalsController?.setSourceIsLocal(!source.isExternal)
             ledMeterProvider?.playbackSource = source
             AudioVisualizationService.shared.setExternalMode(source.isExternal)
             ExternalAudioCaptureCoordinator.shared.syncRoutingToConsumers()
             lyricsVM?.refreshConfigFromSettings()
+            self?.externalAudioCaptureGuide?.handlePlaybackSourceChanged(source)
         }
         TelemetryService.shared.configure(playbackCoordinator: playbackCoordinator)
         CrashBreadcrumbRecorder.shared.updateAppContext { context in
@@ -2450,10 +2457,19 @@ final class AppSessionHost: ObservableObject {
         CrashBreadcrumbRecorder.shared.record(.dependenciesReady)
         ledMeterProvider.playbackSource = playbackCoordinator.activeSource
         AudioVisualizationService.shared.setExternalMode(playbackCoordinator.activeSource.isExternal)
+        ExternalAudioCaptureCoordinator.shared.onStateChanged = { [weak self] state, isProbing in
+            self?.externalAudioCaptureGuide?.handleCaptureStateChanged(
+                state,
+                isAuthorizationProbing: isProbing
+            )
+        }
         ExternalAudioCaptureCoordinator.shared.configure(
             ledMeterProvider: ledMeterProvider,
             settings: AppSettings.shared
         )
+        if externalAudioCaptureGuide?.isStarted == true {
+            externalAudioCaptureGuide?.handlePlaybackSourceChanged(playbackCoordinator.activeSource)
+        }
 
         mainThreadStallMonitor.playbackStateProvider = { [weak playerVM] in
             let isPlaying = playerVM?.isPlaying ?? false

@@ -153,7 +153,10 @@ final class FullscreenPointerOcclusionMonitor {
                 queue: .main
             ) { [weak self] note in
                 guard let keyWindow = note.object as? NSWindow,
-                      keyWindow.contentView is FullscreenPlayerHostingView else { return }
+                      let contentView = keyWindow.contentView,
+                      contentView is FullscreenPlayerHostingView
+                          || contentView.subviews.contains(where: { $0 is FullscreenPlayerHostingView })
+                else { return }
                 Task { @MainActor [weak self] in
                     guard let self, self.window !== keyWindow else { return }
                     self.setWindow(keyWindow)

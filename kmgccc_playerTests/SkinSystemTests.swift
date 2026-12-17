@@ -1,3 +1,5 @@
+import MelismaKit
+import MelismaModel
 import Foundation
 import SwiftUI
 import XCTest
@@ -173,15 +175,41 @@ final class SkinSystemTests: XCTestCase {
     }
 
     @MainActor
-    func testV2LyricClockAndSeekOffsetHaveDifferentSemantics() {
+    func testV2LyricClockAndSeekOffsetHaveDifferentSemantics() throws {
         let data = SkinSceneData()
-        data.clock.seekOffset = 0.4
         data.clock.lyricsOffset = 0.15
         data.clock.update(position: 10, isPlaying: true, duration: 100, now: 20)
         data.clock.updateLyrics(position: 9.85, isPlaying: false, now: 20)
         XCTAssertEqual(data.clock.position(at: 21), 11, accuracy: 0.0001)
         XCTAssertEqual(data.clock.lyricsTime(at: 21), 9.85, accuracy: 0.0001)
-        XCTAssertEqual(data.clock.seekOffset, 0.4)
+        let doc = LyricsDocument(groups: [.init(main: .init(range: .init(4, 6), text: "原始起点"))])
+        let expression = try SkinExpressionCompiler.compile(
+            source: "lyricTime(0)", expected: .number, environment: SkinCompileEnvironment()
+        )
+        for offset in [0.4, -0.2] {
+            var config = LyricsConfiguration()
+            config.behavior.timing = .init(trackOffset: 0.15, seekOffset: offset)
+            let input = SkinLyricsCueInput(ttml: "fixture", configuration: config, mediaDuration: nil)
+            let cues = LyricsCueSheet(document: doc, configuration: config)
+            data.lyricsTimeline.load(cues, document: doc, input: input)
+            data.set(.lyrics, ["lyrics.lines": .list(data.lyricsTimeline.lines)])
+            let target = expression.evaluate(SkinEvaluationContext(data: data)).number()
+            XCTAssertEqual(target, 4 + offset, accuracy: 0.0001)
+            XCTAssertEqual(data.lyricsTimeline.seekTime(index: 0), target)
+        }
+    }
+
+    @MainActor
+    func testV2ConstantSeekActionsRequestLyricsWithoutMountingARenderer() throws {
+        for json in [
+            #"{"root":{"type":"layer","on":{"tap":{"do":"seekToLyric","value":1}}}}"#,
+            #"{"root":{"type":"layer"},"events":{"playbackStart":{"do":"seekToLyric","value":1}}}"#
+        ] {
+            let document = try JSONDecoder().decode(SkinSceneV2Document.self, from: Data(json.utf8))
+            let program = try SkinSceneCompiler.compile(document)
+            XCTAssertTrue(program.domains.contains(.lyricsTimeline))
+            XCTAssertTrue(program.domains.contains(.lyrics))
+        }
     }
 
     @MainActor
@@ -541,26 +569,28 @@ final class SkinSystemTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(SkinBuiltinSceneTemplates.program("coverGradientBlur")).root.readsBackdrop)
 
         var configuration = NativeLyricsConfigurationMapper.base(role: .fullscreen)
-        configuration.fontSize = 50
-        configuration.highlightMode = .discrete
+        configuration.typography.fontSize = 50
+        configuration.effects.highlightMode = .discrete
         NativeLyricsConfigurationMapper.apply(
             ["userSettings": "none", "activeColor": "#FFFFFF", "hierarchy": "opacity", "inactiveLevel": 0.4],
             to: &configuration, role: .fullscreen
         )
-        XCTAssertEqual(configuration.fontSize, 32)
-        XCTAssertEqual(configuration.highlightMode, .smooth)
-        XCTAssertEqual(configuration.palette.mainInactive.alpha, 0.4, accuracy: 0.001)
-        XCTAssertEqual(configuration.palette.mainInactive.red, 1, accuracy: 0.001)
-        XCTAssertLessThan(configuration.palette.backgroundKaraokeOpacity, 0.65)
-        XCTAssertEqual(configuration.palette.backgroundKaraoke.red, 1, accuracy: 0.001)
+        XCTAssertEqual(configuration.typography.fontSize, 32)
+        XCTAssertEqual(configuration.effects.highlightMode, .smooth)
+        let opacity = try XCTUnwrap(configuration.appearance.palette)
+        XCTAssertEqual(opacity.mainInactive.alpha, 0.4, accuracy: 0.001)
+        XCTAssertEqual(opacity.mainInactive.red, 1, accuracy: 0.001)
+        XCTAssertLessThan(opacity.backgroundKaraokeOpacity, 0.65)
+        XCTAssertEqual(opacity.backgroundKaraoke.red, 1, accuracy: 0.001)
 
         NativeLyricsConfigurationMapper.apply(["activeColor": "#FFFFFF", "hierarchy": "brightness", "inactiveLevel": 0.4],
                                               to: &configuration, role: .fullscreen)
-        XCTAssertEqual(configuration.palette.mainInactive.alpha, 1, accuracy: 0.001)
-        XCTAssertEqual(configuration.palette.mainInactive.red, 0.4, accuracy: 0.001)
-        XCTAssertEqual(configuration.palette.backgroundKaraokeOpacity, 1, accuracy: 0.001)
-        XCTAssertLessThan(configuration.palette.backgroundKaraoke.red, 0.85)
-        XCTAssertGreaterThan(configuration.palette.backgroundKaraoke.red, configuration.palette.mainInactive.red)
+        let brightness = try XCTUnwrap(configuration.appearance.palette)
+        XCTAssertEqual(brightness.mainInactive.alpha, 1, accuracy: 0.001)
+        XCTAssertEqual(brightness.mainInactive.red, 0.4, accuracy: 0.001)
+        XCTAssertEqual(brightness.backgroundKaraokeOpacity, 1, accuracy: 0.001)
+        XCTAssertLessThan(brightness.backgroundKaraoke.red, 0.85)
+        XCTAssertGreaterThan(brightness.backgroundKaraoke.red, brightness.mainInactive.red)
     }
 
     @MainActor
@@ -761,9 +791,9 @@ final class SkinSystemTests: XCTestCase {
         manager.setSceneConfigurationOverride("{\"fontSize\":44}", for: role, owner: old)
         manager.setSceneConfigurationOverride("{\"fontSize\":70}", for: role, owner: current)
         manager.clearSceneConfigurationOverride(for: role, owner: old)
-        XCTAssertEqual(manager.configurationForConsumers(role: role).fontSize, 70)
+        XCTAssertEqual(manager.configurationForConsumers(role: role).typography.fontSize, 70)
         manager.clearSceneConfigurationOverride(for: role, owner: current)
-        XCTAssertEqual(manager.configurationForConsumers(role: role).fontSize, baseline.fontSize)
+        XCTAssertEqual(manager.configurationForConsumers(role: role).typography.fontSize, baseline.typography.fontSize)
     }
 
     func testCoverVideoControlsDefaultToHostAndCanBeHidden() throws {

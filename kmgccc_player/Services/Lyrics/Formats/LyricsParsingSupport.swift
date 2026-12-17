@@ -10,12 +10,6 @@ import Foundation
 
 /// A compiled pattern that can live in a static constant of a nonisolated parser.
 nonisolated struct LyricsPattern: Sendable {
-    nonisolated enum Token: Equatable, Sendable {
-        case text(String)
-        /// Capture groups of a match; index 0 is the whole match.
-        case match([String])
-    }
-
     private let regex: NSRegularExpression
 
     /// Patterns are source constants, so an invalid one is a programming error.
@@ -23,32 +17,10 @@ nonisolated struct LyricsPattern: Sendable {
         regex = try! NSRegularExpression(pattern: pattern)
     }
 
-    func matches(_ text: String) -> Bool {
-        regex.firstMatch(in: text, options: [], range: fullRange(of: text)) != nil
-    }
-
     /// Capture groups of the first match. Groups that did not participate are empty strings.
     func firstMatch(in text: String) -> [String]? {
         regex.firstMatch(in: text, options: [], range: fullRange(of: text))
             .map { captures($0, in: text) }
-    }
-
-    /// The text split into alternating plain segments and matches, in source order.
-    func tokens(in text: String) -> [Token] {
-        var tokens: [Token] = []
-        var cursor = text.startIndex
-        for match in regex.matches(in: text, options: [], range: fullRange(of: text)) {
-            guard let range = Range(match.range, in: text) else { continue }
-            if cursor < range.lowerBound {
-                tokens.append(.text(String(text[cursor..<range.lowerBound])))
-            }
-            tokens.append(.match(captures(match, in: text)))
-            cursor = range.upperBound
-        }
-        if cursor < text.endIndex {
-            tokens.append(.text(String(text[cursor...])))
-        }
-        return tokens
     }
 
     func replacingMatches(in text: String, with template: String) -> String {
@@ -89,7 +61,7 @@ nonisolated enum LyricsTimestamp {
             guard let value = Double(component), value.isFinite, value >= 0 else { return nil }
             seconds = seconds * 60 + value
         }
-        return Int((seconds * 1000).rounded())
+        return Int(exactly: (seconds * 1000).rounded())
     }
 
     /// Strips every leading `[mm:ss.xx]` tag of a line, returning their times and the rest of the line.
@@ -116,29 +88,8 @@ nonisolated enum LyricsTimestamp {
 
     /// The `[offset:±ms]` tag of an LRC document. A positive offset shows lyrics earlier.
     static func lrcOffsetMs(in text: String) -> Int {
-        offsetTag.firstMatch(in: text).flatMap { Int($0[1]) } ?? 0
-    }
-}
-
-/// Words written as `text(start,duration)`, shared by QRC and Lyricify Syllable.
-nonisolated enum TrailingTimedWords {
-    private static let timeTag = LyricsPattern(#"\((\d+),(\d+)\)"#)
-
-    /// Text after the last time tag has no timing and is dropped.
-    static func parse(_ content: String) -> [ParsedLyrics.Word] {
-        var words: [ParsedLyrics.Word] = []
-        var pendingText = ""
-        for token in timeTag.tokens(in: content) {
-            switch token {
-            case .text(let text):
-                pendingText = text
-            case .match(let groups):
-                if !pendingText.isEmpty, let start = Int(groups[1]), let duration = Int(groups[2]) {
-                    words.append(ParsedLyrics.Word(text: pendingText, startMs: start, endMs: start + duration))
-                }
-                pendingText = ""
-            }
-        }
-        return words
+        guard let match = offsetTag.firstMatch(in: text),
+              let offset = Int(match[1]), (-Int.max / 4...Int.max / 4).contains(offset) else { return 0 }
+        return offset
     }
 }

@@ -87,7 +87,7 @@ struct MusicSettingsView: View {
                     title: "自动扫描资料库",
                     isOn: Binding(
                         get: { settings.scansAutomatically },
-                        set: updateAutomaticScanPreference
+                        set: { enabled in updateAutomaticScanPreference(enabled) }
                     ),
                     info: "音乐文件变化或磁盘重新连接时更新资料库。也可手动扫描。"
                 )

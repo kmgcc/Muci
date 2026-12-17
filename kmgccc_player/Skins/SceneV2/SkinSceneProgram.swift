@@ -90,6 +90,13 @@ struct SkinCompiledAction {
     var value: SkinCompiledProperty?
     var key: String?
     var condition: SkinCompiledExpression?
+
+    var domains: Set<SkinDataDomain> {
+        var result = (value?.domains ?? []).union(condition?.domains ?? [])
+        // An action may use a constant index without drawing any lyric node.
+        if name == "seekToLyric" { result.formUnion([.lyrics, .lyricsTimeline]) }
+        return result
+    }
 }
 
 struct SkinCompiledVariant {
@@ -174,12 +181,12 @@ final class SkinCompiledSceneNode: Identifiable {
             for value in variant.properties.values { result.formUnion(value.domains) }
         }
         for commands in actions.values {
-            for command in commands {
-                result.formUnion(command.value?.domains ?? [])
-                result.formUnion(command.condition?.domains ?? [])
-            }
+            for command in commands { result.formUnion(command.domains) }
         }
-        for watch in watches { result.formUnion(watch.value.domains) }
+        for watch in watches {
+            result.formUnion(watch.value.domains)
+            for command in watch.actions { result.formUnion(command.domains) }
+        }
         if ["spectrum", "waveform", "meter", "particles", "shader"].contains(type) { result.insert(.audio) }
         if ["particles", "shader", "fog"].contains(type) { result.insert(.time) }
         if type == "lyricLine" { result.formUnion([.clock, .lyricsTimeline]) }
@@ -399,7 +406,7 @@ struct SkinSceneProgram {
         if events["artworkChange"] != nil || events["motionArtworkReady"] != nil { result.insert(.artwork) }
         if events["themeChange"] != nil { result.insert(.theme) }
         if events["lyricsChange"] != nil || events["lyricLineChange"] != nil || events["interludeStart"] != nil || events["interludeEnd"] != nil { result.formUnion([.lyrics, .lyricsTimeline]) }
-        for commands in events.values { for command in commands { result.formUnion(command.value?.domains ?? []); result.formUnion(command.condition?.domains ?? []) } }
+        for commands in events.values { for command in commands { result.formUnion(command.domains) } }
         return result
     }
     var scene: SkinScene {

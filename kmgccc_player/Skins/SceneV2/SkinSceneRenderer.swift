@@ -93,6 +93,7 @@ struct SkinSceneNodeV2View: View {
     @State private var collapsed = false
     @Environment(\.skinBackdropReading) private var inheritedReading
     @Environment(\.skinSceneHost) private var host
+    @Environment(\.skinSceneSurface) private var skinSurface
     @Namespace private var glassNamespace
 
     /// A `render: "gpu"` layer draws on its own display clock and evaluates its own `visible`
@@ -114,6 +115,9 @@ struct SkinSceneNodeV2View: View {
         // Read so a seek while paused draws the node once at the new position; its watches
         // then see the new line.
         _ = data.seekRevision
+        // A sidecar can finish while the transport is paused. Wake only
+        // timeline readers; publishing a document is not a transport seek.
+        if node.ownDomains.contains(.lyricsTimeline) { _ = data.lyrics["lyrics.cueRevision"] }
         let playing = components.snapshot.playback.isPlaying
         return !active || node.frameInputs.isStill(playing: playing, timeMoves: data.timeMoves(playing: playing), following: followers.isMoving || data.sharedFollowers.isMoving)
     }
@@ -187,7 +191,13 @@ struct SkinSceneNodeV2View: View {
         // animate every frame at zero opacity. Showing it again brings the content straight back,
         // so the fade-in plays as before. Only a positioned node does this: in a stack its empty
         // shell would give up the space its siblings are laid out around.
-        let collapses = positioned && hidden && transition != nil && node.children.allSatisfy(\.mountQuiet)
+        // A delayed transition keeps its Hidden→presented state while hidden:
+        // collapsing to the empty shell would reset that state and drop the
+        // pending entrance. Such a node therefore stays mounted until shown.
+        let transitionHasDelay = (transition?[member: "delay"].number(0) ?? 0) > 0
+            || (transition?[member: "exitDelay"].number(0) ?? 0) > 0
+        let collapses = positioned && hidden && transition != nil && !transitionHasDelay
+            && node.children.allSatisfy(\.mountQuiet)
         var result = collapses && collapsed ? AnyView(EmptyView()) : content(values, size: childSize, now: now, repeatCamera: repeatCamera)
         // Every modifier is one more piece SwiftUI updates on each frame, so the ones a node can
         // never use are left out. The choice is fixed at compile time, so the view keeps its shape.
@@ -237,6 +247,9 @@ struct SkinSceneNodeV2View: View {
         }
         if let transition, values["key"] == nil || values["visible"] != nil {
             result = AnyView(result.modifier(SkinVisibilityTransition(value: transition, hidden: hidden)))
+        }
+        if node.component == "lyrics.native" {
+            result = AnyView(result.environment(\.skinSceneNodeHidden, hidden))
         }
         if let mask = node.mask {
             result = AnyView(result.mask(SkinSceneNodeV2View(node: mask, data: data, components: components, size: childSize, locals: locals)))
@@ -361,6 +374,17 @@ struct SkinSceneNodeV2View: View {
                 .transformPreference(SkinSceneControlsKey.self) { if !reportsControls { $0 = [] } })
         }
         if values["motion"] != nil { result = AnyView(result.environment(\.motionTokens, tokens)) }
+        // Blend after the node's frame is established but before `.position`.
+        // Inside the lyrics slot the filter lands on a layer wrapped by a
+        // single-child graphics layer, leaving it no sibling backdrop; after
+        // `.position` the node fills the window and the mask no longer lines
+        // up. Here the filtered layer stays a normal sibling in the scene.
+        if node.component == "lyrics.native" {
+            let role: LyricsSurfaceRole = skinSurface == .window ? .main : .fullscreen
+            let declared = values["props"]?[member: "mixBlendMode"].textValue ?? ""
+            let blend = SkinLyricsSlot.resolvedBlend(declared: declared, role: role)
+            if blend != .normal { result = AnyView(result.blendMode(blend)) }
+        }
         // Positioning comes last: `.position` fills the parent layer, so any hit shape,
         // hover or help attached after it would claim the whole layer.
         if let centre {
@@ -592,7 +616,7 @@ struct SkinSceneNodeV2View: View {
         for (index, character) in characters.enumerated() {
             let time = times[index]
             scope.followSlot = index + 1
-            glyphMemo.values.removeAll(keepingCapacity: true)
+            glyphMemo.reset()
             scope.locals["glyph"] = .record([
                 "index": .number(Double(index)), "count": .number(Double(characters.count)), "char": .text(String(character)),
                 "word": .number(Double(time.word)), "line": .number(Double(lineIndex ?? 0)),
@@ -674,9 +698,13 @@ struct SkinSceneNodeV2View: View {
         let lut = filters.first(where: { $0[member: "type"].textValue == "lut" })
             .flatMap { SkinColorLUTFilter($0, root: resources) }
         let view = self, node = node, followers = followers, data = data
-        var camera: (@MainActor (Double) -> SkinSceneCamera)?
+        var camera: (@MainActor (Double, SkinLetMemo?) -> SkinSceneCamera)?
         if let property = node.camera {
-            camera = { now in SkinSceneCamera(property.evaluate(view.context(now: now))) }
+            camera = { now, sharedMemo in
+                var ctx = view.context(now: now)
+                ctx.sharedMemo = sharedMemo
+                return SkinSceneCamera(property.evaluate(ctx))
+            }
         }
         let frameRate = max(0, values["frameRate"]?.number() ?? 0)
         let hdrEnabled: Bool = {

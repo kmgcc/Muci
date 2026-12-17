@@ -72,6 +72,10 @@ extension EnvironmentValues {
     @Entry var skinSceneFullscreenHost = SkinContext.FullscreenHostMode.none
     @Entry var skinSceneLyricsRenderingEnabled = false
     @Entry var skinSceneLyricsVisible = true
+    /// The scene node's evaluated `visible` value. A node kept mounted by a
+    /// transition gives visibility to that transition instead of fading its
+    /// own content out before the transition can run.
+    @Entry var skinSceneNodeHidden = false
     @Entry var skinSceneSession: SkinSession?
     @Entry var skinSceneIsActive = true
     @Entry var skinPackageResources: URL?

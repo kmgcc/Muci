@@ -10,7 +10,7 @@ usage() {
   cat <<'EOF'
 Usage: ./scripts/bootstrap.sh [--check] [--force] [--component NAME]
 
-Components: amll, lddc, qqmusic-helper, mediaremote, sacad
+Components: lddc, qqmusic-helper, mediaremote, sacad
   --check           Validate products without downloading or building.
   --force           Rebuild selected generated products.
   --component NAME  Prepare or check only one component.
@@ -44,7 +44,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "$SELECTED_COMPONENT" in
-  ""|amll|lddc|qqmusic-helper|mediaremote|sacad) ;;
+  ""|lddc|qqmusic-helper|mediaremote|sacad) ;;
   *)
     echo "error: unknown component: $SELECTED_COMPONENT" >&2
     usage >&2
@@ -73,11 +73,6 @@ check_environment() {
   require_command shasum "Install the Xcode command line tools."
   require_command lipo "Install Xcode 26 or newer."
 
-  if component_selected amll; then
-    require_command git "Install the Xcode command line tools."
-    require_command node "Install Node.js 22."
-    require_command corepack "Install Node.js 22 with Corepack."
-  fi
   if component_selected lddc || component_selected qqmusic-helper; then
     [[ -n "$PYTHON_BIN" && -x "$PYTHON_BIN" ]] \
       || bootstrap_fail Environment "ARM64 Python 3.12 is unavailable." "Install Python 3.12 or set KMGCCC_ARM_PYTHON."
@@ -98,8 +93,6 @@ check_environment() {
   component_log Environment "ready"
 }
 
-# shellcheck source=scripts/components/amll.sh
-source "$ROOT/scripts/components/amll.sh"
 # shellcheck source=scripts/components/lddc.sh
 source "$ROOT/scripts/components/lddc.sh"
 # shellcheck source=scripts/components/qqmusic-helper.sh
@@ -121,7 +114,6 @@ run_component() {
 }
 
 check_environment
-run_component amll amll
 run_component lddc lddc
 run_component qqmusic-helper qqmusic
 run_component mediaremote mediaremote

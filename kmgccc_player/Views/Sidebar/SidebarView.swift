@@ -575,6 +575,11 @@ struct SidebarView: View {
         .onReceive(NotificationCenter.default.publisher(for: .presentSettingsFromMenu)) { _ in
             openSettings()
         }
+        .onChange(of: uiState.pendingSettingsNavigation) { _, request in
+            guard let request, !showSettings else { return }
+            uiState.pendingSettingsNavigation = nil
+            openSettings(category: request.category, anchor: request.anchor)
+        }
         .sheet(isPresented: $showSettings, onDismiss: {
             AppPromptCoordinator.shared.setObstruction(.settingsSheet, active: false)
         }) {
@@ -890,8 +895,12 @@ struct SidebarView: View {
             if let notice = uiState.sidebarNotice {
                 SidebarNoticeView(
                     notice: notice,
-                    onDismiss: { uiState.dismissSidebarNotice() },
-                    onAction: { handleSidebarNoticeAction(notice) }
+                    onDismiss: { uiState.dismissSidebarNotice(userInitiated: true) },
+                    onAction: {
+                        if !uiState.triggerSidebarNoticeAction(notice) {
+                            handleSidebarNoticeAction(notice)
+                        }
+                    }
                 )
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
@@ -2096,24 +2105,47 @@ private struct SidebarNoticeView: View {
     @EnvironmentObject private var themeStore: ThemeStore
 
     private var symbolName: String {
-        switch notice.style {
+        if let systemImage = notice.systemImage {
+            return systemImage
+        }
+        return switch notice.style {
         case .success: "checkmark.circle.fill"
         case .info: "info.circle.fill"
         case .warning: "exclamationmark.triangle.fill"
+        case .feature: "sparkles"
+        }
+    }
+
+    private var cardBackgroundColor: Color {
+        switch notice.style {
+        case .feature:
+            return themeStore.accentColor.opacity(0.09)
+        case .success, .info, .warning:
+            return themeStore.appForegroundPalette.primaryColor.opacity(0.055)
         }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
+            HStack(alignment: notice.detail == nil ? .center : .top, spacing: 8) {
                 Image(systemName: symbolName)
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(notice.style == .warning ? Color.orange : themeStore.accentColor)
+                    .padding(.top, notice.detail == nil ? 0 : 1)
 
-                Text(notice.message)
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(themeStore.appForegroundPalette.primaryColor)
-                    .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(notice.message)
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(themeStore.appForegroundPalette.primaryColor)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    if let detail = notice.detail, !detail.isEmpty {
+                        Text(detail)
+                            .font(.caption)
+                            .foregroundStyle(themeStore.appForegroundPalette.secondaryColor)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
 
                 Spacer(minLength: 0)
 
@@ -2150,7 +2182,7 @@ private struct SidebarNoticeView: View {
         .padding(.vertical, 9)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(themeStore.appForegroundPalette.primaryColor.opacity(0.055))
+                .fill(cardBackgroundColor)
         )
     }
 }

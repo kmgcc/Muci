@@ -168,6 +168,22 @@ artifact_risk() {
   local lower
   lower="$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')"
 
+  # Public bundled skins, feature-discovery artwork and the public MelismaKit
+  # package ship these already-published source-image/Metal resources in the
+  # app bundle. They are not private-material leaks; keep the exception limited
+  # to those public locations.
+  case "$lower" in
+    contents/resources/bundledskins/*.png|\
+    contents/resources/bundledskins/*.jpg|\
+    contents/resources/bundledskins/*/shaders/*.metal|\
+    contents/resources/featurediscovery/*.jpg|\
+    contents/resources/featurediscovery/*.png|\
+    contents/resources/zichao-preview-poster.jpg|\
+    contents/resources/melismakit_*.bundle/contents/resources/shaders/*.metal)
+      return
+      ;;
+  esac
+
   case "$lower" in
     *.metal)
       printf '%s\n' 'metal-source-in-app-bundle'

@@ -22,6 +22,9 @@ struct SkinEvaluationContext {
     /// `let` values already worked out while drawing this node instance this frame; nil turns
     /// the caching off (actions, whose commands change state between reads, leave it nil).
     var memo: SkinLetMemo?
+    /// `let` values that do not depend on node-local bindings (`self`, `parent`, `item`, `index`,
+    /// `count`, `gesture`, `glyph`), shared across all nodes evaluated at the same frame timestamp.
+    var sharedMemo: SkinLetMemo?
     /// The same for lets that read `glyph`, renewed for every glyph.
     var glyphMemo: SkinLetMemo?
 
@@ -44,14 +47,45 @@ typealias SkinEvaluator = @MainActor (SkinEvaluationContext) -> SkinValue
 /// was compiled where the component is used, so the same let can meet two `props` bindings in one
 /// pass; the key names the binding too.
 final class SkinLetMemo {
-    var values: [Int: SkinValue] = [:]
+    private var storage: [SkinValue?] = []
+    private var stamps: [UInt64] = []
+    private var generation: UInt64 = 1
+
+    @inline(__always)
+    func value(forKey key: Int) -> SkinValue? {
+        key < stamps.count && stamps[key] == generation ? storage[key] : nil
+    }
+
+    @inline(__always)
+    func setValue(_ value: SkinValue, forKey key: Int) {
+        if key >= storage.count {
+            let newCount = max(key + 1, Self.keyCount)
+            storage.reserveCapacity(newCount)
+            storage.append(contentsOf: repeatElement(nil, count: newCount - storage.count))
+            stamps.reserveCapacity(newCount)
+            stamps.append(contentsOf: repeatElement(0, count: newCount - stamps.count))
+        }
+        storage[key] = value
+        stamps[key] = generation
+    }
+
+    @inline(__always)
+    func reset() {
+        generation &+= 1
+        if generation == 0 {
+            stamps.replaceSubrange(stamps.indices, with: repeatElement(0, count: stamps.count))
+            generation = 1
+        }
+    }
 
     private static var keys: [String: Int] = [:]
+    private static var keyCount = 0
 
     static func key(_ name: String, scope: String) -> Int {
         let text = scope + "|" + name
         if let key = keys[text] { return key }
-        let key = keys.count
+        let key = keyCount
+        keyCount += 1
         keys[text] = key
         return key
     }
@@ -300,12 +334,15 @@ private struct Compiler {
     private func memoized(_ node: CompiledNode, name: String, expression: SkinExpr) -> CompiledNode {
         guard node.tier != .constant || node.domains.contains(.local), let readsGlyph = Self.letReads(expression, lets: environment.lets, seen: [name]) else { return node }
         let key = SkinLetMemo.key(name, scope: environment.scope)
+        let isLocal = node.domains.contains(.local)
         let evaluate = node.evaluate
         return CompiledNode(type: node.type, tier: node.tier, domains: node.domains, capabilities: node.capabilities) { context in
-            guard let memo = readsGlyph ? context.glyphMemo : context.memo else { return evaluate(context) }
-            if let value = memo.values[key] { return value }
+            guard let memo = readsGlyph ? context.glyphMemo : (isLocal ? context.memo : (context.sharedMemo ?? context.memo)) else {
+                return evaluate(context)
+            }
+            if let value = memo.value(forKey: key) { return value }
             let value = evaluate(context)
-            memo.values[key] = value
+            memo.setValue(value, forKey: key)
             return value
         }
     }

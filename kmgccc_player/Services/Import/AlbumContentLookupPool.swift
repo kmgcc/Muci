@@ -38,8 +38,10 @@ final class AlbumLookupTasks<Value: Sendable> {
         entry.subscribers.insert(subscriber)
         let result = await withTaskCancellationHandler {
             await entry.task.value
-        } onCancel: { [weak self] in
-            Task { @MainActor in self?.release(key: key, subscriber: subscriber, cancelled: true) }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.release(key: key, subscriber: subscriber, cancelled: true)
+            }
         }
         entry.completedAt = Date()
         release(key: key, subscriber: subscriber, cancelled: Task.isCancelled)

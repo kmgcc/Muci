@@ -135,7 +135,7 @@
 | 歌词 | `lyrics.native`、`lyrics.panel` |
 | 封面 | `artwork.basic`、`artwork.classicFrame`、`artwork.appleStyle`、`artwork.rotatingDisc`、`artwork.coverGradientBlur` |
 | 磁带 | `cassette.shell`、`cassette.label`、`cassette.reels`、`cassette.waveform`、`cassette.kmgLook`、`cassette.overlay` |
-| 背景 | `background.host`、`background.unifiedMesh`、`background.amllMesh`、`background.coverGradientBlur`、`background.art`、`background.artworkBlur`、`background.dimming`、`transition.bokeh` |
+| 背景 | `background.host`、`background.unifiedMesh`、`background.melismaMesh`、`background.coverGradientBlur`、`background.art`、`background.artworkBlur`、`background.dimming`、`transition.bokeh` |
 | 可视化 | `visualizer.capsuleSpectrum`、`visualizer.pillSpectrum`、`visualizer.led`、`visualizer.waveform`、`visualizer.progressSpectrum` |
 | 控制 | `control.miniPlayer`、`control.leadingCapsule`、`control.volumeCapsule`、`control.transport`、`control.playPause`、`control.skip`、`control.previous`、`control.next`、`control.progress`、`control.volume`、`control.expandableVolume`、`control.playbackMode`、`control.like`、`control.dislike`、`control.outputDevice`、`control.queue`、`control.lyricsToggle`、`control.fullscreen`、`control.settings`、`control.quickPanel`、`control.actionButton`、`control.glassButton`、`control.glassTriplePill`、`control.progressLine`、`control.actionStack`、`control.playbackModeStack` |
 | 文字 | `text.trackInfo`、`text.trackDescription`、`text.marquee` |
@@ -161,13 +161,13 @@
 
 `background.host` 绘制宿主在该皮肤后方的背景：用户开启艺术背景且皮肤不自带背景时显示艺术背景，否则显示 `preset` 指定内置皮肤的背景，并沿用全屏压暗。`background.art` 直接调用艺术背景。
 
-`control.leadingCapsule` 与 `control.volumeCapsule` 须在同一布局中成对出现。行为组件包住 `children`：`behavior.autoHide` 在指针静止 `delay` 秒（默认 3）后隐藏内容，`delay` 为 0 时常显；`behavior.scrollVolume` 让滚轮调节音量，`step` 为每点滚动的音量变化（默认 0.0025）；`behavior.windowDrag` 让拖动内容即可移动窗口；`behavior.lyricsEndAutoHide` 在播放中最后一行歌词结束 `delay` 秒（默认 3）后收起歌词。
+`control.leadingCapsule` 与 `control.volumeCapsule` 须在同一布局中成对出现。行为组件包住 `children`：`behavior.autoHide` 在指针静止 `delay` 秒（默认 3）后隐藏内容，`delay` 为 0 时常显；`behavior.scrollVolume` 让滚轮调节音量，`step` 为每点滚动的音量变化（默认 0.0025）；`behavior.windowDrag` 让拖动内容即可移动窗口；`behavior.lyricsEndAutoHide` 在播放中最后一个有可靠结束时间的声部结束 `delay` 秒（默认 3）后收起歌词。
 
 全屏时，宿主在右上角放置全屏、歌词与快速面板三个按钮。场景自己绘制其中某个时，在节点的 `controls` 中列出它，宿主便省去对应按钮；可列出 `fullscreen`、`lyricsToggle`、`quickPanel`、`playPause`、`previous`、`next` 与 `queue`。`control.fullscreen` 等宿主按钮、`control.actionStack` 与带歌词按钮的 `control.miniPlayer` 会自行登记。
 
 `menu.player` 给 `children` 附上迷你播放器的完整菜单，分为 `info`（音乐资料）、`track`（喜欢与不喜欢、添加到播放列表、查看详情、编辑歌曲信息、查看艺人与专辑、从资料库删除）、`external`（外部播放覆盖信息）、`order`（四种播放顺序）、`view`（播放队列、歌词、快速外观与全屏）和 `output`（输出设备）。`include` 选出其中几段；`trigger` 为 `click` 时单击即弹出，适合“更多”按钮，默认为右键。`menu.trackContext` 是同一菜单，默认只含前三段。全屏中不显示查看艺人与专辑。
 
-`control.playPause`、`control.previous` 与 `control.next` 是迷你播放器中带动画的按钮，可分开摆放：`size` 为点击区域边长（默认 26），`symbolSize` 为图标大小，`color` 与 `disabledColor` 为可用与禁用时的颜色，`blendMode` 为混合方式。`control.transport` 把三者排成一行，另有 `spacing` 与 `navSymbolSize`。按钮动画读取 MotionKit token，所在节点写上 `motion` 即可调节。`control.playbackMode` 是播放顺序滑块胶囊，可调 `scale`、`iconSize`、`color` 与 `expanded`。
+`control.playPause`、`control.previous` 与 `control.next` 是迷你播放器中带动画的按钮，可分开摆放：`size` 为点击区域边长（默认 26），`symbolSize` 为图标大小，`color` 与 `disabledColor` 为可用与禁用时的颜色，`blendMode` 为混合方式，`showsPressHighlight` 为按压时在图标后显示半透明着色圆形背景（默认关闭）。`control.transport` 把三者排成一行，另有 `spacing` 与 `navSymbolSize`。按钮动画使用 MelismaControls 自带的默认弹簧参数。`control.actionButton` 的 `playPause`、`previous`、`next`，`control.glassButton` 以这三个值作为 `action` 时，以及 `control.glassTriplePill`，也使用同一组矢量播控，并沿用各自的 `fontSize`、`size`、`color`、禁用规则与玻璃外观；这三个 `action` 的图标由播放状态与方向决定。`control.actionButton` 的其余 `kind` 与 `control.glassButton` 的其余 `action` 仍使用单色符号按钮。`control.playbackMode` 是播放顺序滑块胶囊，可调 `scale`、`iconSize`、`color` 与 `expanded`。
 
 `visualizer.led` 是迷你播放器的 LED 频谱：`count` 为灯数（1 至 64），`levels` 为亮度级数（2 至 16），`color` 为灯色，`tone` 为 `light`、`standard`、`bright` 或 `miniPlayer`，`scheme` 为 `dark` 或 `light`，`bright` 提亮灯色，`direction` 为 `leftToRight` 时从左侧点亮（默认自中间向两侧），另有 `dotSize`、`spacing`、`tint`、`pill`、`statusLight`、`paddingX` 与 `paddingY`。`visualizer.capsuleSpectrum` 的 `count` 为胶囊数，`color` 为主色，`artworkColors` 为 false 时不取封面色，`darkForeground` 改用深色，`scale` 缩放，`brightness` 为亮度倍率（1 为原样，按 OKLCH 明度缩放并保留色相，用于在明亮背景上提亮），`paused` 为 `dots` 时暂停后只留圆点。
 
@@ -189,7 +189,9 @@
 
 这些属性都可以绑定 `params`，配合 `isUserVisible` 的参数就能出现在快速面板里。
 
-完全自绘时不放 `lyrics.native`，改用 `lyrics` 数据域：`lyrics.lines` 是全文与逐词时间，`lyrics.current`、`lyrics.lineProgress`、`lyrics.wordIndex` 与 `lyrics.wordProgress` 逐帧更新。当前行与原生歌词一样提前进入，换行不落后于演唱；首个词晚于行起点的行（例如与上一行共用起点的行）在首个词开唱时才成为当前行。`lyricLine` 节点显示相对当前行第 `index` 行的文字，`mode` 为 `translation` 或 `romanization` 时显示译文或罗马音；写上 `highlightColor` 后，已唱部分自左向右染色，按逐词时间推进，适合单行显示；`highlightStyle` 为 `word` 时改为逐词由 `color` 过渡到 `highlightColor`，换行也准确。
+完全自绘时不放 `lyrics.native`，改用 `lyrics` 数据域：`lyrics.lines` 是全文与逐词时间，`lyrics.current`、`lyrics.lineProgress`、`lyrics.wordIndex` 与 `lyrics.wordProgress` 逐帧更新。当前行为准备后已进入的最后一组，第一组之前索引为 -1。背景人声可能先于主行进入。`lyrics.duration` 优先取有效播放时长，否则取文档时长，都未知时为 0。`lyrics.cueRevision` 在行数据、曲长或译文显隐改变时更新，可用于刷新自绘缓存；不随播放时钟或仅字体、配色变化而更新。`lyrics.isInterlude` 表示无人唱的长间隔，也包括长前奏的标记；仅需曲中间奏时同时判断 `lyrics.currentIndex >= 0`。整句只有一个时间 span 时不伪造逐词边界，逐字动效仍可自行插值。`lyricLine` 节点显示相对当前行第 `index` 行的文字，`mode` 为 `translation` 或 `romanization` 时显示译文或罗马音；写上 `highlightColor` 后，已唱部分自左向右染色，按逐词时间推进，适合单行显示；`highlightStyle` 为 `word` 时改为逐词由 `color` 过渡到 `highlightColor`，换行也准确。
+
+`background.melismaMesh` 是网格背景组件，实际由 `MelismaBackground` 渲染。`lyrics.native` 的统一混合请使用 `mixBlendMode`：`normal`、`multiply`、`screen`、`overlay`、`darken`、`lighten`、`color-dodge`、`color-burn`、`soft-light`、`hard-light`、`difference`、`exclusion`、`hue`、`saturation`、`color`、`luminosity`、`plus-lighter`、`plus-darker`、`destination-out`，也可写对应的 camelCase 名称。混合模式直接作用于歌词渲染表面。MelismaKit 1.1.1 不能分别渲染不同的 `inactiveBlendMode`、`currentBlendMode`、`highlightBlendMode`，也不能只隐藏活动主行（`coverBlurHideActiveMainLine`）。这些旧键仍可读取，但不能依赖其实现分层效果；需要独立合成时使用自绘层。
 
 ## 数据与表达式
 
@@ -261,7 +263,7 @@ manifest 顶层的 `let` 为反复出现的表达式命名，例如 `"let": {"he
 
 颜色提供 sRGB、Display P3 与 OKLCH 成员。`contrastRatio(a, b)` 给出 WCAG 对比度；`readable(背景, 候选1, 候选2)` 返回在背景上更易读的候选色，候选默认为白与黑，适合自绘面板上的文字。外部播放源没有本地 PCM 时，`audio.availability` 为 `externalAudioUnavailable`。只在可见节点引用音频时租用共享分析。
 
-`clock.position` 是音频进度；`clock.lyrics` 是含视觉偏移的歌词文档时间。点击歌词使用 `seekToLyric` 或 `lyricTime(index)`，避免把视觉提前量带进跳转。
+`clock.position` 是音频进度；`clock.lyrics` 是含视觉偏移的歌词文档时间。点击歌词使用 `seekToLyric` 或 `lyricTime(index)`，仅接受非负整数行号。前奏的 -1、越界或非有限源起点没有跳转目标；优先直接用 `seekToLyric`。对 `lyricTime` 做算术前先判空，避免把空目标变为 0，也不要把视觉提前量带进跳转。
 
 常量在编译时折叠；曲目、主题和参数按变化更新；只有引用时钟、音频或逐帧效果的节点进入显示时间线。进入时间线的节点每帧只重算逐帧的属性，其余属性保留到数据变化；但它每帧重建自身与全部子节点，所以逐帧的值应写在叶子节点上，不要写在包着控件的图层上。`camera`、`filter` 与 `bloom` 各自带时间线，只逐帧改变几何与着色，不重建子树，因此镜头漂移可以放心写在根图层上。`host.pointerIdle` 只在指针停下或再次移动时变化，可以放心用来隐藏整组控件；`host.pointerIdleTime` 逐帧更新。`host.pointerY` 是指针在视口中的纵坐标，按视口高度的 1/24 取整，只在跨过一格时变化；与 `host.pointerInside` 一起，可以让控件只在指针靠近时出现。`host.popoutOpen` 在弹出式控件栈展开时为真，可让控件在指针移到上方弹出的按钮时保持显示。时间线跟随显示器，不另设帧率上限。节点的时间线在它读到的输入全部静止后歇下：只依赖时钟、歌词或音频的节点在暂停的一刻停下；读 `time` 的节点随播放流缓缓停稳后停下；`follow()` 落定后停下；关键帧、`host.pointerIdleTime` 与 `time.free` 一直运行。
 
@@ -288,7 +290,7 @@ manifest 顶层的 `let` 为反复出现的表达式命名，例如 `"let": {"he
 
 `scene.events` 让场景在宿主事件发生时执行操作，写法与 `on` 相同：`trackChange`、`artworkChange`、`motionArtworkReady`、`playbackStart`、`playbackPause`、`seek`、`volumeChange`、`orderChange`、`lyricsChange`、`lyricLineChange`、`interludeStart`、`interludeEnd`、`themeChange`、`viewportChange`、`visibilityChange`、`fullscreenHostChange`、`lyricsVisibilityChange` 与 `audioAvailabilityChange`。场景不可见时只响应 `visibilityChange`。
 
-`transition` 让节点随 `visible` 淡入淡出，可用 `+` 叠加 `scale`、`blur`、`fromTop`、`fromBottom`、`fromLeading`、`fromTrailing`，例如 `"transition": "fade+fromBottom"`；写成记录时可加 token、duration、bounce、distance、scale 与 blur。`glyphs` 用于文字：进入时每个字各自从模糊中显现，先后错落，`stagger` 为 0 到 1，越大越分散；离开时按其余写法整体退场，例如 `"glyphs+blur"` 让旧行整体模糊淡出。带 transition 的节点隐藏后仍保留，不接收点击；减弱动态效果时只保留淡入淡出。
+`transition` 让节点随 `visible` 淡入淡出，可用 `+` 叠加 `scale`、`blur`、`fromTop`、`fromBottom`、`fromLeading`、`fromTrailing`，例如 `"transition": "fade+fromBottom"`；写成记录时可加 token、duration、bounce、distance、scale 与 blur；`delay` 与 `exitDelay` 分别延迟出现与退场（秒，默认 0）。`glyphs` 用于文字：进入时每个字各自从模糊中显现，先后错落，`stagger` 为 0 到 1，越大越分散；离开时按其余写法整体退场，例如 `"glyphs+blur"` 让旧行整体模糊淡出。带 transition 的节点隐藏后仍保留，不接收点击；减弱动态效果时只保留淡入淡出。
 
 `key` 的值变化时，旧内容按 `transition` 离开、新内容进入，未写 transition 时淡入淡出；离开的一份朝反方向移动。把歌词行写成 `"key": "=lyrics.currentIndex"`，换行时上一行就会被新行推走。离开的一份默认只用一半时长，可在 transition 中以 `leaveDuration` 指定。
 
@@ -561,7 +563,7 @@ float4 skinFragment(float2 uv, constant SkinUniforms& u, texture2d<float> artwor
 
 场景的右键菜单列出当前歌曲的喜欢、添加到播放列表、查看详情、编辑歌曲信息与从资料库删除；从某个播放列表开始播放时，另有从该播放列表移除。支持自定义皮肤的版本在菜单末尾另有刷新皮肤与恢复默认皮肤。
 
-`lyricsLead` 是宿主识别的保留参数，单位为秒。声明后，它只把该皮肤的歌词时钟提前对应秒数，不改变原生歌词与其他皮肤；`clock.lyrics`、`lyrics.current` 与逐词进度都会一起前移。正值提前，默认 0.4 表示提前 400 毫秒。
+`lyricsLead` 是宿主识别的参数，单位为秒，取值限制在 -1 至 2。声明后，自绘时间表不再叠加原生的提前入场，`clock.lyrics`、`lyrics.current` 与逐词进度一起平移；正值提前，字潮默认为 0.2 秒。原生歌词、音频进度与其他皮肤不变。行记录的 `start` 用于显示，`seekTime` 是按源主行校准后的播放秒数。使用 `seekToLyric` 跳转，避免把显示提前量带入播放。
 
 “导入皮肤包”接受 ZIP。安装前，App 列出包里用到的脚本、着色器、字体与视频，确认后才安装。脚本与着色器在 App 内运行，只安装来源可信的包。“关联目录”供作者开发使用，登记时不经确认。
 

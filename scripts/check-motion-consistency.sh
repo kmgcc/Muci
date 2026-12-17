@@ -103,12 +103,6 @@ is_allowlisted() {
         return 0
       fi
       ;;
-    kmgccc_player/Views/Controls/AnimatedMediaControlButtons.swift)
-      if [[ "$text" == *'CAKeyframeAnimation'* ]]; then
-        printf 'skip relay keyframes sampled from the MotionKit emphasis spring, played by the render server across the track switch'
-        return 0
-      fi
-      ;;
     kmgccc_player/Views/NowPlaying/LedMeterView.swift)
       if [[ "$text" == *'TimelineView(.animation'* ]]; then
         printf 'TimelineView cadence for meter rendering'

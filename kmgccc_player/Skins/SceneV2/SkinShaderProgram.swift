@@ -58,12 +58,87 @@ final class SkinShaderProgram {
     /// The frame last drawn, placed again while the GPU still holds the next one's inputs.
     private(set) var lastFrame: MTLTexture?
     private let placeholder: MTLTexture?
+    private let noise3D: MTLTexture?
+
+    private static var cachedNoise3D: [ObjectIdentifier: MTLTexture] = [:]
+
+    /// Lazily bakes a shared 128^3 rg16Float 3D periodic quintic Perlin gradient noise texture
+    /// (channel r: period 32, channel g: period 64 independent octave) once per device (~1.4 ms).
+    private static func sharedNoise3D(for device: MTLDevice) -> MTLTexture? {
+        let key = ObjectIdentifier(device)
+        if let existing = cachedNoise3D[key] { return existing }
+        let bakeSource = """
+        #include <metal_stdlib>
+        using namespace metal;
+        constant float3 gradLUT[16] = {
+            float3( 1,  1,  0), float3(-1,  1,  0), float3( 1, -1,  0), float3(-1, -1,  0),
+            float3( 1,  0,  1), float3(-1,  0,  1), float3( 1,  0, -1), float3(-1,  0, -1),
+            float3( 0,  1,  1), float3( 0, -1,  1), float3( 0,  1, -1), float3( 0, -1, -1),
+            float3( 1,  1,  0), float3(-1,  1,  0), float3( 0, -1,  1), float3( 0, -1, -1)
+        };
+        static inline float gradP(int3 cell, float3 f, uint periodMask, uint seed) {
+            uint3 v = uint3(cell) & uint3(periodMask);
+            uint h = v.x * 0x8da6b343u ^ v.y * 0xd8163841u ^ v.z * 0xcb1ab31fu ^ seed;
+            h ^= h >> 15; h *= 0x2c1b3c6du; h ^= h >> 12;
+            return dot(gradLUT[h & 15u], f);
+        }
+        static inline float perlinP(float3 x, uint period, uint seed) {
+            float3 i = floor(x);
+            float3 f = x - i;
+            int3 c = int3(i);
+            uint mask = period - 1u;
+            float3 w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+            float n000 = gradP(c, f, mask, seed);
+            float n100 = gradP(c + int3(1,0,0), f - float3(1,0,0), mask, seed);
+            float n010 = gradP(c + int3(0,1,0), f - float3(0,1,0), mask, seed);
+            float n110 = gradP(c + int3(1,1,0), f - float3(1,1,0), mask, seed);
+            float n001 = gradP(c + int3(0,0,1), f - float3(0,0,1), mask, seed);
+            float n101 = gradP(c + int3(1,0,1), f - float3(1,0,1), mask, seed);
+            float n011 = gradP(c + int3(0,1,1), f - float3(0,1,1), mask, seed);
+            float n111 = gradP(c + int3(1,1,1), f - float3(1,1,1), mask, seed);
+            return mix(mix(mix(n000, n100, w.x), mix(n010, n110, w.x), w.y),
+                       mix(mix(n001, n101, w.x), mix(n011, n111, w.x), w.y), w.z);
+        }
+        kernel void skinBakeNoise3D(texture3d<float, access::write> out [[texture(0)]],
+                                    uint3 gid [[thread_position_in_grid]]) {
+            uint3 dim = uint3(out.get_width(), out.get_height(), out.get_depth());
+            if (gid.x >= dim.x || gid.y >= dim.y || gid.z >= dim.z) return;
+            float3 uvw = (float3(gid) + 0.5) / float3(dim);
+            float n1 = perlinP(uvw * 32.0, 32u, 0u);
+            float n2 = perlinP(uvw * 64.0, 64u, 0x9e3779b9u);
+            out.write(float4(n1, n2, 0, 0), gid);
+        }
+        """
+        let desc = MTLTextureDescriptor()
+        desc.textureType = .type3D
+        desc.pixelFormat = .rg16Float
+        desc.width = 128; desc.height = 128; desc.depth = 128
+        desc.usage = [.shaderWrite, .shaderRead]
+        desc.storageMode = .private
+        guard let tex = device.makeTexture(descriptor: desc),
+              let lib = try? device.makeLibrary(source: bakeSource, options: nil),
+              let fn = lib.makeFunction(name: "skinBakeNoise3D"),
+              let pipe = try? device.makeComputePipelineState(function: fn),
+              let q = device.makeCommandQueue(),
+              let cb = q.makeCommandBuffer(),
+              let ce = cb.makeComputeCommandEncoder() else { return nil }
+        ce.setComputePipelineState(pipe)
+        ce.setTexture(tex, index: 0)
+        ce.dispatchThreads(MTLSize(width: 128, height: 128, depth: 128),
+                           threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 4))
+        ce.endEncoding()
+        cb.commit()
+        cb.waitUntilCompleted()
+        cachedNoise3D[key] = tex
+        return tex
+    }
 
     init(device: MTLDevice) {
         self.device = device
         assert(MemoryLayout<Uniforms>.stride == 192, "SkinUniforms layout")
         let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
         placeholder = device.makeTexture(descriptor: descriptor)
+        noise3D = Self.sharedNoise3D(for: device)
         var pixel: [UInt8] = [0, 0, 0, 0]
         pixel.withUnsafeMutableBytes { bytes in
             if let address = bytes.baseAddress { placeholder?.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: address, bytesPerRow: 4) }
@@ -176,15 +251,17 @@ final class SkinShaderProgram {
         encoder.setFragmentTexture(artwork ?? placeholder, index: 0)
         encoder.setFragmentTexture(previous ?? placeholder, index: 1)
         for slot in 0..<4 { encoder.setFragmentTexture((images.indices.contains(slot) ? images[slot] : nil) ?? placeholder, index: 2 + slot) }
+        encoder.setFragmentTexture(noise3D, index: 6)
         encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
         encoder.endEncoding()
     }
 
     /// The frame to draw into and, with feedback, the one before it, cleared on first use.
+    /// Always keeps two ping-pong targets so consecutive frames never serialize on a single texture.
     func frameTargets(_ size: CGSize, command: MTLCommandBuffer) -> (current: MTLTexture, previous: MTLTexture?)? {
         let scale = degradedScale
         let width = max(1, Int(size.width * scale)), height = max(1, Int(size.height * scale))
-        let count = feedback ? 2 : 1
+        let count = 2
         if targets.count != count || targetScale != scale
             || targets.first.map({ $0.width != width || $0.height != height }) == true {
             targetScale = scale
@@ -195,8 +272,8 @@ final class SkinShaderProgram {
         }
         guard targets.count == count else { return nil }
         targetIndex &+= 1
-        guard feedback else { return (targets[0], nil) }
         let current = targets[targetIndex % 2], previous = targets[(targetIndex + 1) % 2]
+        guard feedback else { return (current, nil) }
         if !targetCleared {
             let clear = MTLRenderPassDescriptor()
             clear.colorAttachments[0].texture = previous; clear.colorAttachments[0].loadAction = .clear
@@ -361,12 +438,17 @@ final class SkinShaderProgram {
     struct SkinInputs {
         texture2d<float> artwork; texture2d<float> previous;
         texture2d<float> image0; texture2d<float> image1; texture2d<float> image2; texture2d<float> image3;
+        texture3d<half> noise3D;
         constant float* spectrumData; constant float* waveformData; constant float4* argData;
         int spectrumCount; int waveformCount; int argCount;
         float2 position;
     };
     constexpr sampler skinLinear(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
     constexpr sampler skinRepeat(coord::normalized, address::repeat, filter::linear, mip_filter::linear);
+    constexpr sampler skinNoise3DSampler(coord::normalized, address::repeat, filter::linear);
+    static inline float skinNoise3D(SkinInputs in, float3 p) { return float(in.noise3D.sample(skinNoise3DSampler, p * (1.0 / 32.0)).r) * 1.45; }
+    static inline half skinNoise3DH(SkinInputs in, float3 p) { return in.noise3D.sample(skinNoise3DSampler, p * (1.0 / 32.0)).r * 1.45h; }
+    static inline half2 skinNoise3DPairH(SkinInputs in, float3 p) { return in.noise3D.sample(skinNoise3DSampler, p * (1.0 / 32.0)).rg * 1.45h; }
     static inline float skinSampleData(constant float* data, int count, float x) {
         if (count <= 0) return 0.0;
         float p = clamp(x, 0.0, 1.0) * float(count - 1);
@@ -401,9 +483,10 @@ final class SkinShaderProgram {
                                  constant float* spectrum [[buffer(1)]], constant float* waveform [[buffer(2)]], constant float4* args [[buffer(3)]],
                                  texture2d<float> artwork [[texture(0)]], texture2d<float> previous [[texture(1)]],
                                  texture2d<float> image0 [[texture(2)]], texture2d<float> image1 [[texture(3)]],
-                                 texture2d<float> image2 [[texture(4)]], texture2d<float> image3 [[texture(5)]]) {
+                                 texture2d<float> image2 [[texture(4)]], texture2d<float> image3 [[texture(5)]],
+                                 texture3d<half> noise3D [[texture(6)]]) {
             \(full
-              ? "SkinInputs in = {artwork, previous, image0, image1, image2, image3, spectrum, waveform, args, u.spectrumCount, u.waveformCount, u.argCount, v.position.xy};\n    return \(function)(v.uv, u, in);"
+              ? "SkinInputs in = {artwork, previous, image0, image1, image2, image3, noise3D, spectrum, waveform, args, u.spectrumCount, u.waveformCount, u.argCount, v.position.xy};\n    return \(function)(v.uv, u, in);"
               : "return \(function)(v.uv, u, artwork);")
         }
         """

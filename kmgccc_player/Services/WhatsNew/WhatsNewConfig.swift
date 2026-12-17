@@ -10,8 +10,8 @@ import WhatsNewKit
 
 enum WhatsNewConfig {
 
-    static let targetBuild = AppBuild(28)
-    static let whatsNewVersion = WhatsNew.Version(major: 2, minor: 5, patch: 1)
+    static let targetBuild = AppBuild(29)
+    static let whatsNewVersion = WhatsNew.Version(major: 2, minor: 5, patch: 2)
 
     private static let lastSeenBuildKey = "kmgccc_player.lastSeenWhatsNewBuild"
 
