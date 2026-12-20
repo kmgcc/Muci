@@ -189,7 +189,7 @@ final class AppleMusicPlaybackAdapter {
     private var isPollInFlight = false
     private var pollGeneration: UInt64 = 0
     private var nextBlockedPermissionCheck: ContinuousClock.Instant?
-    private var activationObserver: (any NSObjectProtocol)?
+    @ObservationIgnored nonisolated(unsafe) private var activationObserver: (any NSObjectProtocol)?
     private var controlTask: Task<Void, Never>?
     private var volumeWriteTask: Task<Void, Never>?
     private var modeWriteTask: Task<Void, Never>?
@@ -257,6 +257,12 @@ final class AppleMusicPlaybackAdapter {
             lyricsSearchCoordinator: cacheServices.lyricsSearchCoordinator,
             amllDBService: cacheServices.amllDBService
         )
+    }
+
+    deinit {
+        if let activationObserver {
+            NotificationCenter.default.removeObserver(activationObserver)
+        }
     }
 
     func start() {
@@ -490,6 +496,7 @@ final class AppleMusicPlaybackAdapter {
         case .failure(let issue):
             switch issue {
             case .appNotRunning:
+                nextBlockedPermissionCheck = nil
                 handleTransientPollFailure(.processNotRunning, snapshot: nil)
             case .automationUnavailable(let state):
                 automationAccess.acceptRuntimeStatus(state, revision: permissionRevision)
@@ -576,7 +583,8 @@ final class AppleMusicPlaybackAdapter {
 
     private func shouldTransitionToDisconnected(for reason: PollFailureReason) -> Bool {
         if reason == .processNotRunning {
-            return consecutiveProcessMissingCount >= processMissingDisconnectThreshold
+            return connectionState == .disconnected
+                || consecutiveProcessMissingCount >= processMissingDisconnectThreshold
         }
         return consecutiveFailureCount >= disconnectedFailureThreshold
     }
@@ -601,8 +609,12 @@ final class AppleMusicPlaybackAdapter {
     }
 
     private func presentAutomationUnavailable(_ state: AppleMusicAccessState) {
-        let title = ExternalPlaybackAccessCopy.runtimeTitle(state)
-        guard presentation.emptyTitleKey != title || presentation.isControlEnabled else { return }
+        let titleKey = ExternalPlaybackAccessCopy.runtimeTitleKey(state)
+        guard presentation.emptyTitleKey != titleKey
+            || presentation.isControlEnabled
+            || presentation.isVolumeControlEnabled
+            || presentation.isPlaybackModeControlEnabled
+        else { return }
         resetDisconnectedPlayback()
         controlTask?.cancel()
         controlTask = nil
@@ -618,8 +630,10 @@ final class AppleMusicPlaybackAdapter {
         pendingPlaybackModeStartedAt = nil
         var empty = NowPlayingPresentation.emptyAppleMusic
         empty.externalConnectionState = .disconnected
-        empty.emptyTitleKey = title
+        empty.emptyTitleKey = titleKey
         empty.isControlEnabled = false
+        empty.isVolumeControlEnabled = false
+        empty.isPlaybackModeControlEnabled = false
         transitionConnectionState(to: .disconnected, reason: "automation unavailable")
         updatePresentationIfNeeded(empty)
     }
@@ -651,6 +665,8 @@ final class AppleMusicPlaybackAdapter {
         empty.externalConnectionState = .disconnected
         empty.emptyTitleKey = reason.disconnectedTitleKey
         empty.isControlEnabled = true
+        empty.isVolumeControlEnabled = false
+        empty.isPlaybackModeControlEnabled = false
         transitionConnectionState(to: .disconnected, reason: reason.logDescription)
         updatePresentationIfNeeded(empty)
     }

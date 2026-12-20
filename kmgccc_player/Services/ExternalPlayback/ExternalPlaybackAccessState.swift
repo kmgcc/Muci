@@ -111,8 +111,10 @@ final class AppleMusicAccessCoordinator {
             }
             activity = .requestingConsent
             let result = await environment.check(true)
-            guard !Task.isCancelled else { return }
-            state = result
+            // Keep the system dialog's outcome if the triggering view disappeared after prompting.
+            if result != .notChecked || !Task.isCancelled {
+                state = result
+            }
             // A denial leaves the explanation and explicit Settings button
             // visible. Do not take the user away from the app immediately.
         case nil:

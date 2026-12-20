@@ -7,6 +7,8 @@ struct ExternalPlaybackAccessRegressionTests {
         var musicIsOpen = false
         var preparationProblem: AppleMusicAccessState.Problem?
         var pausePreparation = false
+        var holdConsent = false
+        var consentContinuation: CheckedContinuation<Void, Never>?
         var authorization: AppleMusicAccessState = .needsConsent
         var consentResult: AppleMusicAccessState = .allowed
         var canOpenSettings = true
@@ -18,6 +20,11 @@ struct ExternalPlaybackAccessRegressionTests {
                     self.events.append(mayPrompt ? "consent" : "preflight")
                     if !self.musicIsOpen { return .musicNotRunning }
                     if mayPrompt {
+                        if self.holdConsent {
+                            await withCheckedContinuation { continuation in
+                                self.consentContinuation = continuation
+                            }
+                        }
                         self.authorization = self.consentResult
                     }
                     return self.authorization
@@ -45,10 +52,12 @@ struct ExternalPlaybackAccessRegressionTests {
         await refusalAndManualRecovery()
         await setupErrorsDoNotOpenSystemSettings()
         await cancellingWhileMusicStartsNeverRequestsConsent()
+        await cancellingDuringConsentKeepsDialogResult()
         await olderRuntimeResultDoesNotOverwriteRecovery()
         await concurrentConnectsOnlyPresentOnePrompt()
         distinguishPlayerHealthFromAccess()
-        print("Passed 8 external playback access regressions.")
+        runtimeTitleKeysMatchLocalizationContract()
+        print("Passed 10 external playback access regressions.")
     }
 
     private static func oneClickStartsClosedMusicAndRequestsConsent() async {
@@ -126,6 +135,38 @@ struct ExternalPlaybackAccessRegressionTests {
         precondition(probe.events == ["prepare"] && access.state == .notChecked && !access.isBusy)
     }
 
+    private static func cancellingDuringConsentKeepsDialogResult() async {
+        let probe = Probe()
+        probe.musicIsOpen = true
+        probe.holdConsent = true
+        probe.consentResult = .allowed
+        let access = probe.coordinator()
+        let connect = Task { await access.performPrimaryAction() }
+        while probe.consentContinuation == nil { await Task.yield() }
+        precondition(access.activity == .requestingConsent)
+        connect.cancel()
+        probe.consentContinuation?.resume()
+        probe.consentContinuation = nil
+        await connect.value
+        precondition(probe.events == ["prepare", "preflight", "consent"])
+        precondition(access.state == .allowed && !access.isBusy)
+
+        let cancelledPreflight = Probe()
+        cancelledPreflight.musicIsOpen = true
+        cancelledPreflight.holdConsent = true
+        cancelledPreflight.consentResult = .notChecked
+        let secondAccess = cancelledPreflight.coordinator()
+        await secondAccess.refresh()
+        precondition(secondAccess.state == .needsConsent)
+        let secondConnect = Task { await secondAccess.performPrimaryAction() }
+        while cancelledPreflight.consentContinuation == nil { await Task.yield() }
+        secondConnect.cancel()
+        cancelledPreflight.consentContinuation?.resume()
+        cancelledPreflight.consentContinuation = nil
+        await secondConnect.value
+        precondition(secondAccess.state == .needsConsent && !secondAccess.isBusy)
+    }
+
     private static func olderRuntimeResultDoesNotOverwriteRecovery() async {
         let probe = Probe()
         probe.musicIsOpen = true
@@ -170,5 +211,13 @@ struct ExternalPlaybackAccessRegressionTests {
         precondition(streaming.showingCurrentStream(isReceivingMetadata: false) == .waitingForMetadata)
         precondition(good.showingCurrentStream(isReceivingMetadata: false) == good)
         precondition(slow.showingCurrentStream(isReceivingMetadata: true) == .receivingMetadata)
+    }
+
+    private static func runtimeTitleKeysMatchLocalizationContract() {
+        precondition(ExternalPlaybackAccessCopy.runtimeTitleKey(.unavailable(.missingUsageDescription)) == "external.apple.runtime_package")
+        precondition(ExternalPlaybackAccessCopy.runtimeTitleKey(.unavailable(.missingAppleEventsEntitlement)) == "external.apple.runtime_package")
+        precondition(ExternalPlaybackAccessCopy.runtimeTitleKey(.denied) == "external.apple.runtime_settings")
+        precondition(ExternalPlaybackAccessCopy.runtimeTitleKey(.needsConsent) == "external.apple.runtime_settings")
+        precondition(ExternalPlaybackAccessCopy.runtimeTitleKey(.musicNotRunning) == "external.apple.runtime_settings")
     }
 }

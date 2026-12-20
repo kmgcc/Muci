@@ -46,6 +46,7 @@ struct ExternalPlaybackSettingsView: View {
     @State private var externalAudioCaptureEnabled: Bool = AppSettings.shared.externalAudioCaptureEnabled
     private let appleMusicAccess = ExternalPlaybackPermissions.appleMusicAccess
     @State private var appleMusicAction: Task<Void, Never>?
+    @State private var appleMusicActionID: UUID?
     @State private var otherPlayersCheck: Task<Void, Never>?
     @State private var otherPlayersAvailability: SystemNowPlayingAvailability = .notChecked
 
@@ -125,7 +126,7 @@ struct ExternalPlaybackSettingsView: View {
                             ExternalPlaybackAccessCopy.actionTitle($0)
                         }
                     ) {
-                        appleMusicAction = Task { await appleMusicAccess.performPrimaryAction() }
+                        startAppleMusicAction { await appleMusicAccess.performPrimaryAction() }
                     }
                     Text(appleMusicAccess.activity == .requestingConsent
                          ? ExternalPlaybackAccessCopy.waitingForConsent
@@ -200,12 +201,16 @@ struct ExternalPlaybackSettingsView: View {
             await appleMusicAccess.refresh()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
-            guard !appleMusicAccess.isBusy else { return }
-            appleMusicAction = Task { await appleMusicAccess.refresh() }
+            startAppleMusicAction { await appleMusicAccess.refresh() }
         }
         .onDisappear {
-            appleMusicAction?.cancel()
+            if appleMusicAccess.activity != .requestingConsent {
+                appleMusicAction?.cancel()
+                appleMusicAction = nil
+                appleMusicActionID = nil
+            }
             otherPlayersCheck?.cancel()
+            otherPlayersCheck = nil
             if otherPlayersAvailability == .checking { otherPlayersAvailability = .notChecked }
         }
         .onChange(of: showPlaybackSourceSwitcher) { _, newValue in
@@ -820,6 +825,20 @@ struct ExternalPlaybackSettingsView: View {
             activeIDs: activeSourceIDs,
             disabledIDs: disabledSourceIDs
         )
+    }
+
+    private func startAppleMusicAction(_ operation: @escaping @MainActor () async -> Void) {
+        guard !appleMusicAccess.isBusy else { return }
+        appleMusicAction?.cancel()
+        let token = UUID()
+        appleMusicActionID = token
+        appleMusicAction = Task { @MainActor in
+            await operation()
+            if appleMusicActionID == token {
+                appleMusicAction = nil
+                appleMusicActionID = nil
+            }
+        }
     }
 
     private func refreshOtherPlayersAvailability() {

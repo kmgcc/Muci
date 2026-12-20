@@ -29,7 +29,7 @@ nonisolated enum ExternalPlaybackAccessCopy {
         case .allowed:
             text("external.apple.allowed_detail", "Muci can follow songs and control playback in Music.")
         case .unavailable(.missingUsageDescription), .unavailable(.missingAppleEventsEntitlement):
-            text("external.apple.package_detail", "This copy of Muci can't request Automation access. Install a current official build; there is no switch to turn on for this error.")
+            text("external.apple.package_detail", "This copy of Muci can't request Automation access. Install the latest official build.")
         case .unavailable(.musicLaunchFailed), .unavailable(.musicLaunchTimedOut):
             text("external.apple.launch_detail", "Open Music yourself and finish any setup Music shows, then try connecting again.")
         case .unavailable(.systemStatus(let status)):
@@ -45,12 +45,12 @@ nonisolated enum ExternalPlaybackAccessCopy {
         }
     }
 
-    static func runtimeTitle(_ state: AppleMusicAccessState) -> String {
+    static func runtimeTitleKey(_ state: AppleMusicAccessState) -> String {
         switch state {
         case .unavailable(.missingUsageDescription), .unavailable(.missingAppleEventsEntitlement):
-            text("external.apple.runtime_package", "This Muci installation can't connect to Apple Music")
+            "external.apple.runtime_package"
         default:
-            text("external.apple.runtime_settings", "Open Settings → External Playback to connect Apple Music")
+            "external.apple.runtime_settings"
         }
     }
 
@@ -71,15 +71,15 @@ nonisolated enum ExternalPlaybackAccessCopy {
     static func detail(_ state: SystemNowPlayingAvailability) -> String {
         switch state {
         case .notChecked, .checking:
-            text("external.other.check_detail", "This checks whether Muci can read system playback information, not whether a privacy permission is enabled.")
+            text("external.other.check_detail", "This checks whether Muci can read system playback information.")
         case .receivingMetadata:
             text("external.other.receiving_detail", "Muci is reading playback information from another player.")
         case .waitingForMetadata, .diagnostic(.passed):
-            text("external.other.ready_detail", "Play a song in another app and select Other Players in Muci. No Automation access is needed.")
+            text("external.other.ready_detail", "Play a song in another app and select Other Players in Muci.")
         case .diagnostic(.adapterMissing), .diagnostic(.testClientMissing):
             text("external.other.install_detail", "This copy of Muci is missing a playback component. Reinstall the official build if the problem continues.")
         case .diagnostic(.launchFailed), .diagnostic(.timedOut), .diagnostic(.exited):
-            text("external.other.failure_detail", "Play a song in another app and check again. There is no corresponding switch in Privacy & Security.")
+            text("external.other.failure_detail", "Play a song in another app and check again.")
         }
     }
 
