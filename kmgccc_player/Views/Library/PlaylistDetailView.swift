@@ -551,6 +551,20 @@ struct PlaylistDetailView: View {
                     playLibraryRow(row)
                 }
             },
+            onLyricSnippetTap: {
+                guard let startTime = row.lyricSnippetStartTime else { return }
+                if inScope {
+                    guard let track = pageController.latestTrackFromLibrary(trackID: row.id) else { return }
+                    playbackCoordinator.playTrack(
+                        track,
+                        inQueueFrom: queueTracks,
+                        seekTo: startTime,
+                        libraryQueueSource: .librarySelection(selectionIdentity)
+                    )
+                } else {
+                    playLibraryRow(row, seekTo: startTime)
+                }
+            },
             rowPrimaryColor: themeStore.appForegroundPalette.primaryColor,
             rowSecondaryColor: themeStore.appForegroundPalette.secondaryColor,
             rowTertiaryColor: themeStore.appForegroundPalette.tertiaryColor,
@@ -602,13 +616,14 @@ struct PlaylistDetailView: View {
         ))
     }
 
-    private func playLibraryRow(_ row: PlaylistPageRowModel) {
+    private func playLibraryRow(_ row: PlaylistPageRowModel, seekTo seconds: Double? = nil) {
         guard let page = activePage,
               let track = page.libraryTracks.first(where: { $0.id == row.id })
         else { return }
         playbackCoordinator.playTrack(
             track,
             inQueueFrom: page.libraryTracks,
+            seekTo: seconds,
             libraryQueueSource: .librarySelection("search")
         )
     }
