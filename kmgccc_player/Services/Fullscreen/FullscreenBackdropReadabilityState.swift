@@ -113,17 +113,44 @@ final class FullscreenBackdropReadabilityState {
         transition = nil
     }
 
-    /// True once at least one map for the current artwork is available.
-    var hasAnyMap: Bool {
-        leading != nil || centered != nil || transition != nil
+    /// Lyrics and queue only appear over the leading placement. A centered
+    /// cover or an oversized transition may be cached but never under this ink.
+    func rightPanelQuery(rect: CGRect, viewportSize: CGSize) -> BackdropReadabilityQuery? {
+        guard let leading else { return nil }
+        return BackdropReadabilityQuery(
+            map: leading.readabilityMap, rect: rect, viewportSize: viewportSize,
+            imageSize: leading.canvasPixelSize, alignment: .leading
+        )
     }
 
-    /// A polarity commit waits for the complete render set. During a track
-    /// switch the three placements finish independently; committing from the
-    /// first arrival lets the foreground jump through partial decisions before
-    /// the final backdrop is known.
-    var hasCompleteMapSet: Bool {
-        leading != nil && centered != nil && transition != nil
+    /// Controls can persist across placements. Only the leading poster is
+    /// always mounted. Bokeh transitions never render the oversized poster.
+    func persistentQuery(
+        regions: [NormalizedReadabilityRegion], viewportSize: CGSize
+    ) -> BackdropReadabilityQuery? {
+        guard let leading, !regions.isEmpty else { return nil }
+        let rects = regions.map { $0.rect(in: viewportSize) }
+        var samples = [BackdropReadabilityQuery.aspectFillSample(
+            map: leading.readabilityMap, rects: rects, viewportSize: viewportSize,
+            imageSize: leading.canvasPixelSize, alignment: .leading
+        )]
+        if let centered {
+            samples.append(BackdropReadabilityQuery.aspectFillSample(
+                map: centered.readabilityMap, rects: rects, viewportSize: viewportSize,
+                imageSize: centered.canvasPixelSize, alignment: .center
+            ))
+        }
+        if let transition {
+            for frame in transition.transitionFrames where abs(frame.height - viewportSize.height) < 1 {
+                let mapped = regions.compactMap {
+                    BackdropFrameReadabilityMapping.map(
+                        viewportRegion: $0, viewportSize: viewportSize, backdropFrame: frame
+                    )
+                }
+                if !mapped.isEmpty { samples.append((transition.readabilityMap, mapped)) }
+            }
+        }
+        return BackdropReadabilityQuery(samples: samples)
     }
 }
 

@@ -15,8 +15,8 @@
 //  Layering rules:
 //    - `RenderedBackdropReadabilityMap` owns final-backdrop pixels + region
 //      stats only. It never touches hue/chroma semantics.
-//    - The contrast engine receives the exact dark/light primary colours the
-//      surface will render, so "what is scored" == "what is drawn".
+//    - Score opaque ink directly. For plus blending, compare available
+//      contrast toward the two output limits, not uncomposited source ink.
 //    - The engine is a pure value-type utility: no SwiftUI / ThemeStore. It
 //      runs inside SelfCheck and the Golden Master CLI as well as on render
 //      threads.
@@ -43,6 +43,10 @@ nonisolated struct NormalizedReadabilityRegion: Sendable, Equatable {
         self.y = y
         self.width = width
         self.height = height
+    }
+
+    func rect(in size: CGSize) -> CGRect {
+        CGRect(x: x * size.width, y: y * size.height, width: width * size.width, height: height * size.height)
     }
 
     /// Build a normalized region from a view-space `CGRect` given the canvas
@@ -267,12 +271,7 @@ nonisolated enum BackdropFrameReadabilityMapping {
             return nil
         }
 
-        let viewRect = CGRect(
-            x: viewportRegion.x * viewportSize.width,
-            y: viewportRegion.y * viewportSize.height,
-            width: viewportRegion.width * viewportSize.width,
-            height: viewportRegion.height * viewportSize.height
-        )
+        let viewRect = viewportRegion.rect(in: viewportSize)
         let nx0 = (viewRect.minX - backdropFrame.minX) / backdropFrame.width
         let ny0 = (viewRect.minY - backdropFrame.minY) / backdropFrame.height
         let nx1 = (viewRect.maxX - backdropFrame.minX) / backdropFrame.width
@@ -314,6 +313,65 @@ nonisolated struct LocalForegroundDecision: Sendable, Equatable {
         case bestEffort
         /// Both below the floor; light chosen unless dark leads by margin.
         case fallback
+    }
+}
+
+/// A surface can span several rectangles and background placements. Capture
+/// only the immutable maps and geometry before leaving the UI actor.
+nonisolated struct BackdropReadabilityQuery: Sendable {
+    typealias Sample = (map: RenderedBackdropReadabilityMap, regions: [NormalizedReadabilityRegion])
+    let samples: [Sample]
+
+    init(
+        map: RenderedBackdropReadabilityMap, rect: CGRect, viewportSize: CGSize,
+        imageSize: CGSize? = nil, alignment: AspectFillReadabilityMapping.HorizontalAlignment = .center
+    ) {
+        samples = [Self.aspectFillSample(
+            map: map, rects: [rect], viewportSize: viewportSize,
+            imageSize: imageSize ?? viewportSize, alignment: alignment
+        )]
+    }
+
+    /// A held frame can be cropped during resize. Clip to the viewport before
+    /// mapping to the image so offscreen text never scores hidden pixels.
+    static func aspectFillSample(
+        map: RenderedBackdropReadabilityMap, rects: [CGRect], viewportSize: CGSize,
+        imageSize: CGSize, alignment: AspectFillReadabilityMapping.HorizontalAlignment
+    ) -> Sample {
+        let viewport = CGRect(origin: .zero, size: viewportSize)
+        let regions = rects.compactMap { rect -> NormalizedReadabilityRegion? in
+            let visible = rect.intersection(viewport)
+            guard !visible.isEmpty else { return nil }
+            return AspectFillReadabilityMapping.map(
+                viewRect: visible, viewSize: viewportSize, imageSize: imageSize,
+                horizontalAlignment: alignment, verticalAlignment: .center
+            )
+        }
+        return (map, regions)
+    }
+
+    init(samples: [Sample]) {
+        self.samples = samples
+    }
+
+    func polarity(dark: NSColor, light: NSColor) async -> ArtworkForegroundPolarity? {
+        await polarity(darkLuma: ColorMath.relativeLuminance(of: dark),
+                       lightLuma: ColorMath.relativeLuminance(of: light))
+    }
+
+    /// Plus darker subtracts and plus lighter adds. Compare contrast headroom
+    /// toward black and white. This estimates direction, not actual glyph contrast.
+    func plusBlendPolarity() async -> ArtworkForegroundPolarity? {
+        await polarity(darkLuma: 0, lightLuma: 1)
+    }
+
+    @concurrent
+    private func polarity(darkLuma: CGFloat, lightLuma: CGFloat) async -> ArtworkForegroundPolarity? {
+        guard !Task.isCancelled else { return nil }
+        let decision = RenderedBackdropReadability.decide(
+            darkForegroundLuma: darkLuma, lightForegroundLuma: lightLuma, samples: samples
+        )
+        return decision.reason == .noValidSamples ? nil : decision.polarity
     }
 }
 

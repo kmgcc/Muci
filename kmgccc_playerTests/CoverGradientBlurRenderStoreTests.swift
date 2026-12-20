@@ -7,6 +7,107 @@ import XCTest
 
 final class CoverGradientBlurRenderStoreTests: XCTestCase {
     @MainActor
+    func testPanoramaLyricsFollowStretchedEdgeInsteadOfCoverCenter() async throws {
+        let viewport = CGSize(width: 640, height: 320)
+        let layout = FullscreenNativeLyricsLayoutSnapshot(
+            scale: viewport.height / 923, screenWidth: viewport.width,
+            usesCoverBlurBackdrop: true, isShowingRightPanel: true
+        )
+        let rect = layout.readabilityRect(topCrop: 38)
+        XCTAssertEqual(rect.minX, layout.visibleFrame.minX)
+        XCTAssertEqual(rect.width, layout.surfaceWidth)
+        XCTAssertEqual(rect.minX, 317, accuracy: 2)
+        for brightCenter in [true, false] {
+            let context = try bitmapContext(width: 320, height: 320)
+            context.setFillColor(CGColor(gray: brightCenter ? 1 : 0, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 320, height: 320))
+            context.setFillColor(CGColor(gray: brightCenter ? 0 : 1, alpha: 1))
+            context.fill(CGRect(x: 304, y: 0, width: 16, height: 320))
+            var config = CoverGradientBlurConfig.fullscreen
+            config.colorOverlayOpacity = 0
+            config.progressiveProfile = .leading
+            let image = try XCTUnwrap(CoverGradientBlurRenderer.render(
+                artworkCGImage: try XCTUnwrap(context.makeImage()), targetSize: viewport,
+                dominantColor: nil, config: config
+            ))
+            let map = try XCTUnwrap(RenderedBackdropReadabilityMap.make(from: image))
+            let ink = await BackdropReadabilityQuery(map: map, rect: rect, viewportSize: viewport).plusBlendPolarity()
+            let center = await BackdropReadabilityQuery(
+                map: map, rect: CGRect(x: 20, y: 40, width: 150, height: 200), viewportSize: viewport
+            ).plusBlendPolarity()
+            XCTAssertEqual(center, brightCenter ? .darkOnLightBackground : .lightOnDarkBackground)
+            XCTAssertEqual(ink, brightCenter ? .lightOnDarkBackground : .darkOnLightBackground)
+            let profile = LyricsCoverBlurBlendProfile.resolve(local: ink, fallbackLightness: brightCenter ? 1 : 0)
+            XCTAssertEqual(profile, brightCenter ? .lighter : .darker)
+        }
+    }
+
+    @MainActor
+    func testRightPanelUsesOnlyCurrentLeadingMap() async throws {
+        let size = CGSize(width: 1470, height: 923)
+        let bounds = CGRect(origin: .zero, size: size)
+        let state = FullscreenBackdropReadabilityState()
+        func snapshot(_ placement: CoverGradientBlurReadabilityPlacement, luma: Float) -> CoverGradientBlurReadabilitySnapshot {
+            CoverGradientBlurReadabilitySnapshot(
+                artworkChecksum: 1, renderKey: placement.rawValue, canvasPixelSize: size,
+                placement: placement,
+                readabilityMap: .init(pixelWidth: 16, pixelHeight: 16, luma: Array(repeating: luma, count: 256)),
+                transitionFrames: placement == .transition ? [bounds] : []
+            )
+        }
+        let layout = FullscreenNativeLyricsLayoutSnapshot(
+            scale: 1, screenWidth: size.width, usesCoverBlurBackdrop: true, isShowingRightPanel: true
+        )
+        let rect = layout.readabilityRect(topCrop: 38)
+        XCTAssertEqual(rect.minX, 793.4, accuracy: 0.01)
+        state.accept(snapshot(.leading, luma: 1))
+        let initial = await state.rightPanelQuery(rect: rect, viewportSize: size)?.plusBlendPolarity()
+        XCTAssertEqual(initial, .darkOnLightBackground)
+        state.accept(snapshot(.centeredSymmetric, luma: 0))
+        state.accept(snapshot(.transition, luma: 0))
+        let afterTransition = await state.rightPanelQuery(rect: rect, viewportSize: size)?.plusBlendPolarity()
+        XCTAssertEqual(afterTransition, initial)
+        let persistent = await state.persistentQuery(
+            regions: [.from(rect: rect, canvasSize: size)], viewportSize: size
+        )?.plusBlendPolarity()
+        XCTAssertEqual(persistent, .lightOnDarkBackground)
+        state.beginArtwork(checksum: 2)
+        state.accept(snapshot(.leading, luma: 1))
+        XCTAssertNil(state.rightPanelQuery(rect: rect, viewportSize: size))
+    }
+
+    @MainActor
+    func testResizeSamplesTheVisibleCropOfTheHeldBackdrop() async {
+        let map = RenderedBackdropReadabilityMap(
+            pixelWidth: 32, pixelHeight: 16,
+            luma: (0..<512).map { $0 % 32 < 16 ? 0 : 1 }
+        )
+        let viewport = CGSize(width: 100, height: 100)
+        let rect = CGRect(x: 50, y: 0, width: 100, height: 100)
+        let held = await BackdropReadabilityQuery(
+            map: map, rect: rect, viewportSize: viewport,
+            imageSize: CGSize(width: 200, height: 100), alignment: .leading
+        ).plusBlendPolarity()
+        let settled = await BackdropReadabilityQuery(
+            map: map, rect: rect, viewportSize: viewport
+        ).plusBlendPolarity()
+        XCTAssertEqual(held, .lightOnDarkBackground)
+        XCTAssertEqual(settled, .darkOnLightBackground)
+    }
+
+    @MainActor
+    func testMissingOrTinyBackdropSamplesKeepLyricsFallback() async {
+        let map = RenderedBackdropReadabilityMap(pixelWidth: 1, pixelHeight: 1, luma: [0])
+        let query = BackdropReadabilityQuery(
+            map: map, rect: CGRect(x: 0, y: 0, width: 1, height: 1), viewportSize: CGSize(width: 1, height: 1)
+        )
+        let ink = await query.plusBlendPolarity()
+        XCTAssertNil(ink)
+        XCTAssertEqual(LyricsCoverBlurBlendProfile.resolve(local: ink, fallbackLightness: 0.72), .lighter)
+        XCTAssertEqual(LyricsCoverBlurBlendProfile.resolve(local: ink, fallbackLightness: 0.9), .darker)
+    }
+
+    @MainActor
     func testBokehSourceIsCenterSquareOfOffSquareArtwork() throws {
         // Red, green and blue thirds: only the green middle may survive.
         let context = try bitmapContext(width: 96, height: 32)
