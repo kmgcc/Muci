@@ -64,9 +64,14 @@ final class OnboardingModel {
     /// Music was handed to the library here, or an existing library was opened.
     private(set) var expectsLocalTracks = false
 
-    // Permissions
-    private(set) var appleMusicPermission: ExternalPlaybackPermissionState = .unknown
-    private(set) var otherPlayersAvailability: ExternalPlaybackPermissionState = .unknown
+    // External playback access
+    var appleMusicAccess: AppleMusicAccessCoordinator { ExternalPlaybackPermissions.appleMusicAccess }
+    private var otherPlayersCheckResult: SystemNowPlayingAvailability = .notChecked
+    var otherPlayersAvailability: SystemNowPlayingAvailability {
+        otherPlayersCheckResult.showingCurrentStream(
+            isReceivingMetadata: appSession?.playbackCoordinator?.isReceivingSystemNowPlayingMetadata == true
+        )
+    }
 
     // First track
     private(set) var readyTracks: [Track] = []
@@ -156,17 +161,17 @@ final class OnboardingModel {
                 chooseMusic()
             }
         case .appleMusic:
-            switch appleMusicPermission {
-            case .allowed: advance(from: .appleMusic)
-            case .manual: ExternalPlaybackPermissions.openAutomationSettings()
-            case .checking: break
-            case .notAllowed, .unknown: requestAppleMusicAccess()
+            if appleMusicAccess.state == .allowed, !appleMusicAccess.isBusy {
+                advance(from: .appleMusic)
+            } else if !appleMusicAccess.isBusy {
+                permissionTask?.cancel()
+                permissionTask = Task { await appleMusicAccess.performPrimaryAction() }
             }
         case .otherPlayers:
-            switch otherPlayersAvailability {
-            case .allowed: advance(from: .otherPlayers)
-            case .checking: break
-            case .manual, .notAllowed, .unknown: checkOtherPlayers()
+            if otherPlayersAvailability.canProceed {
+                advance(from: .otherPlayers)
+            } else if otherPlayersAvailability != .checking {
+                checkOtherPlayers()
             }
         case .firstTrack:
             if isPlaying {
@@ -478,12 +483,11 @@ final class OnboardingModel {
         }
     }
 
-    // MARK: - Permissions
+    // MARK: - External playback access
 
-    /// Re-reads the permission after the user returns from System Settings.
     func refreshPermissionsOnActivation() {
         switch step {
-        case .appleMusic where appleMusicPermission != .checking:
+        case .appleMusic where !appleMusicAccess.isBusy:
             refreshAppleMusicPermission()
         case .otherPlayers where otherPlayersAvailability != .checking:
             checkOtherPlayers()
@@ -493,53 +497,19 @@ final class OnboardingModel {
     }
 
     private func refreshAppleMusicPermission() {
-        guard ExternalPlaybackPermissions.isAppleMusicRunning else {
-            appleMusicPermission = .unknown
-            return
-        }
-        appleMusicPermission = .checking
+        guard !appleMusicAccess.isBusy else { return }
         permissionTask?.cancel()
-        permissionTask = Task { @MainActor in
-            let state = await Self.appleMusicStatus(prompt: false)
-            guard !Task.isCancelled else { return }
-            appleMusicPermission = state
-        }
-    }
-
-    /// macOS only asks while Music is running, so Music opens first.
-    private func requestAppleMusicAccess() {
-        appleMusicPermission = .checking
-        permissionTask?.cancel()
-        permissionTask = Task { @MainActor in
-            if !ExternalPlaybackPermissions.isAppleMusicRunning {
-                ExternalPlaybackPermissions.launchAppleMusic()
-                for _ in 0..<40 where !ExternalPlaybackPermissions.isAppleMusicRunning {
-                    try? await Task.sleep(for: .milliseconds(250))
-                }
-                try? await Task.sleep(for: .seconds(1))
-            }
-            guard !Task.isCancelled else { return }
-            let state = await Self.appleMusicStatus(prompt: true)
-            guard !Task.isCancelled else { return }
-            appleMusicPermission = state
-            NSApp.activate(ignoringOtherApps: true)
-        }
-    }
-
-    private static func appleMusicStatus(prompt: Bool) async -> ExternalPlaybackPermissionState {
-        await Task.detached(priority: .userInitiated) {
-            ExternalPlaybackPermissions.appleMusicAutomationStatus(prompt: prompt)
-        }.value
+        permissionTask = Task { await appleMusicAccess.refresh() }
     }
 
     private func checkOtherPlayers() {
         guard let coordinator = appSession?.playbackCoordinator else { return }
-        otherPlayersAvailability = .checking
+        otherPlayersCheckResult = .checking
         permissionTask?.cancel()
         permissionTask = Task { @MainActor in
             let state = await coordinator.checkSystemNowPlayingAvailability()
             guard !Task.isCancelled else { return }
-            otherPlayersAvailability = state
+            otherPlayersCheckResult = state
         }
     }
 

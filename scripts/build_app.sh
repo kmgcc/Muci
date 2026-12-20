@@ -108,4 +108,7 @@ if [[ -n "$OUTPUT_DIR" ]]; then
   COPYFILE_DISABLE=1 /usr/bin/ditto "$APP" "$OUTPUT_DIR/Muci.app"
   APP="$OUTPUT_DIR/Muci.app"
 fi
+if [[ "$CONFIGURATION" == "Release" && "${CODE_SIGNING_ALLOWED:-NO}" == "YES" ]]; then
+  "$SCRIPT_DIR/check-apple-music-signature.sh" "$APP"
+fi
 printf '%s\n' "$APP"

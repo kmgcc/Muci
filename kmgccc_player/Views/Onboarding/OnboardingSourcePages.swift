@@ -286,34 +286,25 @@ struct OnboardingAppleMusicPage: View {
     let model: OnboardingModel
 
     var body: some View {
+        let access = model.appleMusicAccess
         OnboardingPage(
             subtitle: "Muci 通过系统的“自动化”权限读取“音乐”App 正在播放的歌曲，并控制它的播放。"
         ) {
-            OnboardingPermissionStatus(
+            OnboardingAccessStatus(
                 icon: .symbol("lock.shield.fill"),
-                title: statusTitle,
-                detail: statusDetail,
-                isGranted: model.appleMusicPermission == .allowed
+                title: access.isBusy
+                    ? ExternalPlaybackAccessCopy.title(access.activity)
+                    : ExternalPlaybackAccessCopy.title(access.state),
+                detail: detail(access),
+                isReady: access.state == .allowed
             )
         }
     }
 
-    private var statusTitle: String {
-        switch model.appleMusicPermission {
-        case .allowed: "已允许访问"
-        case .checking: "正在等待确认"
-        case .manual: "访问已关闭"
-        case .notAllowed, .unknown: "等待授权"
-        }
-    }
-
-    private var statusDetail: String {
-        switch model.appleMusicPermission {
-        case .allowed: "“音乐”App 中播放的歌曲会显示在 Muci。"
-        case .checking: "请在系统弹出的窗口中选择“允许”。"
-        case .manual: "请在系统设置的“自动化”中，为 Muci 打开“音乐”。"
-        case .notAllowed, .unknown: "点按“允许访问”后，“音乐”App 将会打开，请在系统窗口中确认。"
-        }
+    private func detail(_ access: AppleMusicAccessCoordinator) -> String {
+        if access.activity == .requestingConsent { return ExternalPlaybackAccessCopy.waitingForConsent }
+        let detail = ExternalPlaybackAccessCopy.detail(access.state)
+        return access.settingsOpenFailed ? detail + "\n" + ExternalPlaybackAccessCopy.settingsOpenFailed : detail
     }
 }
 
@@ -323,48 +314,33 @@ struct OnboardingOtherPlayersPage: View {
     let model: OnboardingModel
 
     var body: some View {
+        let availability = model.otherPlayersAvailability
         OnboardingPage(
             subtitle: "Muci 读取系统的“正在播放”信息。部分播放器的功能与显示效果可能受限。"
         ) {
-            OnboardingPermissionStatus(
+            OnboardingAccessStatus(
                 icon: .symbol("play.rectangle.on.rectangle"),
-                title: statusTitle,
-                detail: statusDetail,
-                isGranted: model.otherPlayersAvailability == .allowed
+                title: ExternalPlaybackAccessCopy.title(availability),
+                detail: ExternalPlaybackAccessCopy.detail(availability),
+                isReady: availability.canProceed
             )
-        }
-    }
-
-    private var statusTitle: String {
-        switch model.otherPlayersAvailability {
-        case .allowed: "可以使用"
-        case .checking: "正在检查"
-        case .manual, .notAllowed, .unknown: "暂时无法读取"
-        }
-    }
-
-    private var statusDetail: String {
-        switch model.otherPlayersAvailability {
-        case .allowed: "其他播放器中的歌曲会显示在 Muci。"
-        case .checking: "正在读取系统的“正在播放”信息。"
-        case .manual, .notAllowed, .unknown: "请重新检查，或稍后在设置的“外部播放”中再试。"
         }
     }
 }
 
-private struct OnboardingPermissionStatus: View {
+private struct OnboardingAccessStatus: View {
     let icon: OnboardingIcon
     let title: String
     let detail: String
-    let isGranted: Bool
+    let isReady: Bool
 
     @EnvironmentObject private var themeStore: ThemeStore
 
     var body: some View {
         VStack(spacing: 14) {
             ZStack {
-                OnboardingIconView(icon: isGranted ? .symbol("checkmark.circle.fill") : icon, size: 52)
-                    .id(isGranted)
+                OnboardingIconView(icon: isReady ? .symbol("checkmark.circle.fill") : icon, size: 52)
+                    .id(isReady)
                     .transition(.blurReplace)
             }
             .foregroundStyle(themeStore.accentColor)

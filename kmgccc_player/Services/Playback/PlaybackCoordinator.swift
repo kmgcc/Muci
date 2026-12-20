@@ -262,7 +262,7 @@ final class PlaybackCoordinator {
         }
         AudioVisualizationVisibilityRegistry.shared.setExternalMode(activeSource.isExternal)
         SystemVolumeService.shared.onVolumeChanged = { [weak self] _ in
-            guard let self, self.settings.volumeControlTarget == .system else { return }
+            guard let self, self.usesSystemVolumeControl else { return }
             self.refreshPresentation()
         }
         NotificationCenter.default.addObserver(
@@ -575,13 +575,25 @@ final class PlaybackCoordinator {
             return
         }
 
+        if !currentBaseVolumeControlEnabled {
+            SystemVolumeService.shared.setSystemVolume(volume)
+            refreshPresentation()
+            NowPlayingService.shared.updateNowPlaying(force: true)
+            return
+        }
+
         switch activeSource {
         case .local:
             localPlayback?.setVolume(volume)
         case .appleMusic:
             appleMusicAdapter.setVolume(volume)
         case .systemNowPlaying:
-            guard systemNowPlayingProvider.capabilities.canSetVolume else { return }
+            guard systemNowPlayingProvider.capabilities.canSetVolume else {
+                SystemVolumeService.shared.setSystemVolume(volume)
+                refreshPresentation()
+                NowPlayingService.shared.updateNowPlaying(force: true)
+                return
+            }
             systemNowPlayingProvider.setVolume(volume)
         }
         refreshPresentation()
@@ -646,7 +658,11 @@ final class PlaybackCoordinator {
         }
     }
 
-    func checkSystemNowPlayingAvailability() async -> ExternalPlaybackPermissionState {
+    var isReceivingSystemNowPlayingMetadata: Bool {
+        activeSource == .systemNowPlaying && systemNowPlayingProvider.isReceivingMetadata
+    }
+
+    func checkSystemNowPlayingAvailability() async -> SystemNowPlayingAvailability {
         await systemNowPlayingProvider.checkAdapterAvailability()
     }
 
@@ -795,7 +811,7 @@ final class PlaybackCoordinator {
             newPresentation.externalLyricsDelay = settings.externalLyricsDelay(for: newPresentation.source)
         }
         enrichPresentation(&newPresentation)
-        if settings.volumeControlTarget == .system {
+        if settings.volumeControlTarget == .system || !basePresentation.isVolumeControlEnabled {
             newPresentation.volume = SystemVolumeService.shared.systemVolume
             newPresentation.isVolumeControlEnabled = true
         }
@@ -1308,6 +1324,19 @@ final class PlaybackCoordinator {
             value.metadataSources["lyrics"] = snapshot.record.lyricsSource ?? "enrichment"
         }
         value.metadataSources["metadata"] = snapshot.record.attributeSources.values.sorted().joined(separator: ",")
+    }
+
+    private var currentBaseVolumeControlEnabled: Bool {
+        switch activeSource {
+        case .local:
+            return true
+        case .appleMusic, .systemNowPlaying:
+            return activeExternalProvider?.presentation.isVolumeControlEnabled ?? false
+        }
+    }
+
+    private var usesSystemVolumeControl: Bool {
+        settings.volumeControlTarget == .system || !currentBaseVolumeControlEnabled
     }
 
     private var activeExternalProvider: (any ExternalPlaybackProvider)? {
