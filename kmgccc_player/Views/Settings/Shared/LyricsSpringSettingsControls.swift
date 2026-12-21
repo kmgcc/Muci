@@ -36,7 +36,6 @@ struct LyricsSpringSettingsControls: View {
                     fractionDigits: 2,
                     defaultValue: AppSettings.defaultLyricSpringDuration,
                     defaultMarkerColor: markerColor,
-                    sliderStep: 0,
                     defaultSnapDistance: .infinity,
                     snapsDefaultOnlyWhileEditing: false
                 )
@@ -50,7 +49,6 @@ struct LyricsSpringSettingsControls: View {
                     fractionDigits: 2,
                     defaultValue: AppSettings.defaultLyricSpringBounce,
                     defaultMarkerColor: markerColor,
-                    sliderStep: 0,
                     defaultSnapDistance: .infinity,
                     snapsDefaultOnlyWhileEditing: false
                 )

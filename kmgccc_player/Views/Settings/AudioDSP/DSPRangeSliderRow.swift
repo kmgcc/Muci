@@ -5,6 +5,7 @@
 //  Shared parameter row. The slider fills the space between the label and value.
 //
 
+import Foundation
 import SwiftUI
 
 /// Shared parameter row. The slider fills the space between the label and value.
@@ -24,8 +25,9 @@ struct DSPRangeSliderRow: View {
     var onCommit: (() -> Void)? = nil
     /// Optional display formatter for signed or otherwise specialized numbers.
     var numberFormatter: ((Double) -> String)? = nil
-    /// Overrides the slider's step without changing the number field's step.
-    /// Pass 0 to keep the slider continuous instead of snapping to `step`.
+    /// Overrides the slider's coarse step without changing the number field's
+    /// fine step. `nil` derives a coarse step from the range; pass 0 to keep
+    /// the slider continuous.
     var sliderStep: Double? = nil
     /// Replaces the row's clamped slider binding, for custom detents or haptics.
     var customSliderBinding: Binding<Double>? = nil
@@ -37,37 +39,56 @@ struct DSPRangeSliderRow: View {
 
     @Environment(\.fullscreenSettingsPresentationStyle) private var presentationStyle
     @Environment(\.dspRangeSliderLabelColumnWidth) private var labelColumnWidth
+    @Environment(\.dspRangeTrailingColumnWidth) private var trailingColumnWidth
 
     var body: some View {
         HStack(spacing: presentationStyle.scaled(12)) {
             label
 
-            VStack(spacing: presentationStyle.scaled(3)) {
-                slider
+            DSPRangeTrackColumn(
+                track: slider
                     .frame(minWidth: presentationStyle.scaled(72), maxWidth: .infinity)
                     .accessibilityLabel(title)
-                    .accessibilityValue(Text(accessibilityValue))
-
-                if let sliderDecoration {
-                    sliderDecoration
-                }
-            }
-            .frame(maxWidth: .infinity)
-
-            ScrubbableNumberField(
-                value: $value,
-                range: range,
-                step: step,
-                unit: unit,
-                fractionDigits: fractionDigits,
-                alignment: .trailing,
-                freeRange: freeRange,
-                onCommit: onCommit,
-                numberFormatter: numberFormatter
+                    .accessibilityValue(Text(accessibilityValue)),
+                scale: sliderDecoration ?? AnyView(EmptyView()),
+                spacing: presentationStyle.scaled(3)
             )
-            .fixedSize(horizontal: true, vertical: false)
-            .layoutPriority(2)
-            .accessibilityLabel(title)
+
+            trailingField
+        }
+    }
+
+    private var naturalTrailingField: some View {
+        ScrubbableNumberField(
+            value: $value,
+            range: range,
+            step: step,
+            unit: unit,
+            fractionDigits: fractionDigits,
+            alignment: .trailing,
+            freeRange: freeRange,
+            onCommit: onCommit,
+            numberFormatter: numberFormatter
+        )
+        .fixedSize(horizontal: true, vertical: false)
+        .layoutPriority(2)
+        .accessibilityLabel(title)
+        .background(
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: DSPRangeTrailingWidthKey.self,
+                    value: proxy.size.width.rounded(.up)
+                )
+            }
+        )
+    }
+
+    @ViewBuilder
+    private var trailingField: some View {
+        if let trailingColumnWidth {
+            naturalTrailingField.frame(width: trailingColumnWidth, alignment: .trailing)
+        } else {
+            naturalTrailingField
         }
     }
 
@@ -112,7 +133,34 @@ struct DSPRangeSliderRow: View {
     }
 
     private var resolvedSliderStep: Double {
-        sliderStep ?? step
+        sliderStep ?? Self.defaultSliderStep(for: range, fieldStep: step)
+    }
+
+    /// Parameter sliders are coarse controls; the scrubbable number field keeps
+    /// the caller's fine step. Aim for roughly two dozen positions and round to
+    /// a familiar 1/2/5 × 10ⁿ step so the ticks stay readable.
+    private static func defaultSliderStep(
+        for range: ClosedRange<Double>,
+        fieldStep: Double
+    ) -> Double {
+        let span = range.upperBound - range.lowerBound
+        guard span.isFinite, span > 0,
+              fieldStep.isFinite, fieldStep > 0 else { return fieldStep }
+
+        let target = span / 24
+        let magnitude = pow(10, floor(log10(target)))
+        let normalized = target / magnitude
+        let multiplier: Double
+        if normalized <= 1 {
+            multiplier = 1
+        } else if normalized <= 2 {
+            multiplier = 2
+        } else if normalized <= 5 {
+            multiplier = 5
+        } else {
+            multiplier = 10
+        }
+        return max(multiplier * magnitude, fieldStep)
     }
 
     private var effectiveSliderBinding: Binding<Double> {
@@ -139,13 +187,13 @@ struct DSPRangeSliderRow: View {
                 if raw == defaultValue {
                     // A declared default can fall between regular steps.
                     next = raw
-                } else if let sliderStep, sliderStep == 0 {
+                } else if resolvedSliderStep == 0 {
                     next = min(max(raw, range.lowerBound), range.upperBound)
                 } else {
                     next = ScrubbableNumberField.quantize(
                         raw,
                         range: range,
-                        step: sliderStep ?? step,
+                        step: resolvedSliderStep,
                         fractionDigits: fractionDigits
                     )
                 }
@@ -157,7 +205,7 @@ struct DSPRangeSliderRow: View {
 
 /// Title and optional info mark rendered together so the group measures the
 /// exact leading block that the row lays out.
-private struct DSPRangeSliderLabel: View {
+struct DSPRangeSliderLabel: View {
     let title: String
     let info: String?
 
@@ -174,7 +222,7 @@ private struct DSPRangeSliderLabel: View {
 /// Hidden copy used only for measuring the label's natural, unconstrained
 /// width. It sits in the row label's background, so it never occupies layout
 /// space or receives input.
-private struct DSPRangeSliderLabelWidthProbe: View {
+struct DSPRangeSliderLabelWidthProbe: View {
     let title: String
     let info: String?
 

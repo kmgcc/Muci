@@ -801,7 +801,6 @@ struct EqualLoudnessCalibrationDialog: View {
             unit: "dB",
             fractionDigits: 1,
             numberFormatter: { Self.signedToneNumber($0) },
-            sliderStep: 0.5,
             customSliderBinding: toneBinding(value, range: range),
             sliderDecoration: AnyView(toneTicks(range: range))
         )

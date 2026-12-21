@@ -589,8 +589,7 @@ struct TrackInfoLyricsOffsetSection: View {
                     unit: "s",
                     fractionDigits: 2,
                     freeRange: Self.freeRange,
-                    info: NSLocalizedString("edit.track.offset_desc", comment: ""),
-                    sliderStep: 0.1
+                    info: NSLocalizedString("edit.track.offset_desc", comment: "")
                 )
                 .frame(maxWidth: .infinity)
 

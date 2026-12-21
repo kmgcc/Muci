@@ -38,16 +38,18 @@ struct AudioProcessingGlobalsSettingsView: View {
                     info: "测量歌曲的响度并整体调整电平，使歌曲之间响度一致，曲中的强弱起伏完全保留。"
                 )
 
-                LoudnessTargetSliderRow(
-                    value: loudnessBinding(\.targetLUFS),
-                    accentColor: themeStore.accentColor,
-                    tickColor: themeStore.appForegroundPalette.primaryColor
-                )
-                .disabled(!controller.configuration.loudness.enabled)
+                DSPRangeSliderGroup(spacing: 12) {
+                    LoudnessTargetSliderRow(
+                        value: loudnessBinding(\.targetLUFS),
+                        accentColor: themeStore.accentColor,
+                        tickColor: themeStore.appForegroundPalette.primaryColor
+                    )
+                    .disabled(!controller.configuration.loudness.enabled)
 
-                if controller.configuration.loudness.enabled {
-                    Divider()
-                    measurementContent
+                    if controller.configuration.loudness.enabled {
+                        Divider()
+                        measurementContent
+                    }
                 }
             }
         }
@@ -353,7 +355,7 @@ private struct LoudnessTargetSliderRow: View {
             unit: "LUFS",
             fractionDigits: 1,
             info: "均衡后每首歌的平均响度。推荐值 −14 LUFS，与多数流媒体平台相当。",
-            sliderStep: 0.5,
+            sliderStep: 1,
             customSliderBinding: binding,
             sliderDecoration: AnyView(
                 LoudnessTargetScale(
@@ -429,65 +431,79 @@ private struct LoudnessAdjustmentMeter: View {
     private let barHeight: CGFloat = 8
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("当前调整")
-                    .settingsRowLabelStyle()
-                Spacer(minLength: 8)
-                Text(statusText)
-                    .settingsDescriptionStyle()
-                    .monospacedDigit()
-            }
-
-            VStack(spacing: 4) {
-                GeometryReader { geometry in
-                    let width = max(1, geometry.size.width)
-                    let midX = width * 0.5
-                    let clamped = gainDB.map { min(max($0, -meterSpan), meterSpan) }
-
-                    ZStack(alignment: .leading) {
-                        Capsule()
-                            .fill(primaryColor.opacity(0.12))
-
-                        if let gain = clamped, abs(gain) > 0.05 {
-                            let fraction = abs(gain) / meterSpan
-                            let fillWidth = max(2, (width * 0.5) * fraction)
-                            if gain < 0 {
-                                Capsule()
-                                    .fill(accentColor.opacity(0.85))
-                                    .frame(width: fillWidth)
-                                    .offset(x: midX - fillWidth)
-                            } else {
-                                Capsule()
-                                    .fill(accentColor)
-                                    .frame(width: fillWidth)
-                                    .offset(x: midX)
-                            }
-                        }
-
-                        Capsule()
-                            .fill(primaryColor.opacity(0.35))
-                            .frame(width: 2, height: barHeight + 4)
-                            .position(x: midX, y: barHeight * 0.5)
-                    }
-                    .frame(height: barHeight)
-                    .motionAnimation(.control, value: gainDB)
-                }
-                .frame(height: barHeight + 4)
-
-                HStack {
-                    Text("衰减")
-                    Spacer(minLength: 0)
-                    Text("0 dB")
-                    Spacer(minLength: 0)
-                    Text("增加")
-                }
-                .font(.caption2)
-                .settingsDescriptionStyle()
-            }
+        DSPRangeMeterRow(title: "当前调整", valueText: statusText) {
+            LoudnessAdjustmentTrack(
+                gainDB: gainDB,
+                accentColor: accentColor,
+                primaryColor: primaryColor,
+                meterSpan: meterSpan,
+                barHeight: barHeight
+            )
+        } scale: {
+            LoudnessAdjustmentScale()
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("当前响度调整")
         .accessibilityValue(statusText)
+    }
+}
+
+private struct LoudnessAdjustmentTrack: View {
+    let gainDB: Double?
+    let accentColor: Color
+    let primaryColor: Color
+    let meterSpan: Double
+    let barHeight: CGFloat
+
+    var body: some View {
+        GeometryReader { geometry in
+            let width = max(1, geometry.size.width)
+            let midX = width * 0.5
+            let clamped = gainDB.map { min(max($0, -meterSpan), meterSpan) }
+
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(primaryColor.opacity(0.12))
+
+                if let gain = clamped, abs(gain) > 0.05 {
+                    let fraction = abs(gain) / meterSpan
+                    let fillWidth = max(2, (width * 0.5) * fraction)
+                    if gain < 0 {
+                        Capsule()
+                            .fill(accentColor.opacity(0.85))
+                            .frame(width: fillWidth)
+                            .offset(x: midX - fillWidth)
+                    } else {
+                        Capsule()
+                            .fill(accentColor)
+                            .frame(width: fillWidth)
+                            .offset(x: midX)
+                    }
+                }
+
+                Capsule()
+                    .fill(primaryColor.opacity(0.35))
+                    .frame(width: 2, height: barHeight + 4)
+                    .position(x: midX, y: barHeight * 0.5)
+            }
+            .frame(height: barHeight)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        }
+        .frame(height: barHeight + 4)
+        .motionAnimation(.control, value: gainDB)
+    }
+}
+
+private struct LoudnessAdjustmentScale: View {
+    var body: some View {
+        HStack {
+            Text("衰减")
+            Spacer(minLength: 0)
+            Text("0 dB")
+            Spacer(minLength: 0)
+            Text("增加")
+        }
+        .font(.caption2)
+        .settingsDescriptionStyle()
     }
 }
