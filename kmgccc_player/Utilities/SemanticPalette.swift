@@ -1103,8 +1103,7 @@ nonisolated enum SemanticPaletteFactory {
         useArtworkTint: Bool
     ) -> SemanticPalette {
         let isDark = scheme == .dark
-        let artworkAccentOnDark = optimizedAccent(for: .dark, analysis: analysis)
-        let artworkAccentOnLight = optimizedAccent(for: .light, analysis: analysis)
+        let (artworkAccentOnDark, artworkAccentOnLight) = AccentColorPolicy.productionAccents(analysis: analysis)
         let globalAccent: NSColor
         if useArtworkTint {
             globalAccent = isDark ? artworkAccentOnDark : artworkAccentOnLight
@@ -2350,13 +2349,6 @@ nonisolated enum SemanticPaletteFactory {
     }
 
     // MARK: - Role derivations
-
-    fileprivate static func optimizedAccent(
-        for scheme: ColorScheme,
-        analysis: ArtworkColorAnalysis
-    ) -> NSColor {
-        AccentColorPolicy.productionOptimizedAccent(for: scheme, analysis: analysis)
-    }
 
     fileprivate static func ambientSurface(
         analysis: ArtworkColorAnalysis,

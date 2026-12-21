@@ -17,13 +17,7 @@ import AppKit
 
 nonisolated enum ColorSystemTokens {
 
-    // MARK: - Optimized accent (SemanticPaletteFactory.optimizedAccent)
-    //
-    // Drives `globalAccent` and `uiAccentOnDark` / `uiAccentOnLight` on
-    // covers that are NOT effectively monochrome. Constants here cluster
-    // around: hue-aware lightness floor on dark mode, hue-aware saturation
-    // ceiling on light mode, warm-band hue guard, and the three saturation
-    // safety nets for low-colour artwork.
+    // MARK: - Legacy HSL accent comparison (AccentColorPolicy)
 
     enum Accent {
 

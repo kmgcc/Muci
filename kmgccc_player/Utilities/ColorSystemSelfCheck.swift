@@ -116,6 +116,10 @@ nonisolated enum ColorSystemSelfCheck {
         checkDisplayPaletteNearMonoRestraint(&report)
         checkDisplayPaletteSalientPriorityUnderContention(&report)
 
+        report.section("Artwork UI accents")
+        checkArtworkAccentSelection(&report)
+        checkArtworkAccentContrast(&report)
+
         report.section("Faithful hue source — cover regressions")
         checkFaithfulTrueGreyCoverStaysAchromatic(&report)
         checkFaithfulBlackTealCoverAvoidsPink(&report)
@@ -2785,6 +2789,57 @@ nonisolated enum ColorSystemSelfCheck {
             "Display: near-mono restraint (pure grey)", ok,
             "nearMono=\(a.isNearMonochrome) display.count=\(a.displayPalette.count) cap=\(ColorSystemTokens.DisplayPalette.nearMonoMaxCount)"
         )
+    }
+
+    private static func checkArtworkAccentSelection(_ report: inout CheckReport) {
+        // The large field has a real hue. First-usable selection misses the
+        // smaller blue mark, and whole-cover desaturation erases the yellow.
+        let cases: [(String, (UInt8, UInt8, UInt8, UInt8), (UInt8, UInt8, UInt8, UInt8), ClosedRange<CGFloat>)] = [
+            ("blue on muted paper", (197, 178, 145, 255), (28, 97, 234, 255), 0.68...0.78),
+            ("lemon on black", (8, 8, 8, 255), (240, 240, 11, 255), 0.24...0.285)
+        ]
+        for (name, field, mark, hue) in cases {
+            guard let analysis = analyseMix(side: 64, regions: [(0.95, field), (0.05, mark)]) else {
+                report.record(name, false, "analysis nil")
+                continue
+            }
+            let pair = AccentColorPolicy.productionAccents(analysis: analysis)
+            guard let dark = OKColor.nsColorToOKLCH(pair.dark),
+                  let light = OKColor.nsColorToOKLCH(pair.light) else {
+                report.record(name, false, "accent conversion failed")
+                continue
+            }
+            let ok = hue.contains(dark.h) && circularHueDelta(dark.h, light.h) < 0.005
+                && dark.c > 0.095 && light.c > 0.085
+            report.record(name, ok, "dark=\(describeLCH(dark)) light=\(describeLCH(light))")
+        }
+    }
+
+    private static func checkArtworkAccentContrast(_ report: inout CheckReport) {
+        func contrast(_ a: NSColor, _ b: NSColor) -> CGFloat {
+            let x = ColorMath.relativeLuminance(of: a)
+            let y = ColorMath.relativeLuminance(of: b)
+            return (max(x, y) + 0.05) / (min(x, y) + 0.05)
+        }
+
+        let dark = NSColor(deviceWhite: 56.0 / 255, alpha: 1)
+        let light = NSColor(deviceWhite: 238.0 / 255, alpha: 1)
+        var minimum: CGFloat = 21
+        for index in 0..<24 {
+            let color = NSColor(deviceHue: CGFloat(index) / 24, saturation: 0.95, brightness: 0.98, alpha: 1)
+            let fill = (UInt8(color.redComponent * 255), UInt8(color.greenComponent * 255),
+                        UInt8(color.blueComponent * 255), UInt8.max)
+            guard let analysis = analyse(side: 16, fill: fill) else {
+                report.record("Artwork accent contrast", false, "analysis nil at hue \(index)/24")
+                return
+            }
+            let pair = AccentColorPolicy.productionAccents(analysis: analysis)
+            for (accent, background) in [(pair.dark, dark), (pair.light, light)] {
+                let foreground = SemanticPaletteFactory.accentForeground(on: accent)
+                minimum = min(minimum, contrast(accent, background), contrast(foreground, accent))
+            }
+        }
+        report.record("Artwork accent contrast", minimum >= 4.5, "min=\(format(minimum))")
     }
 
     // MARK: - Faithful hue source scenarios
