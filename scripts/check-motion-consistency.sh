@@ -151,8 +151,10 @@ is_allowlisted() {
         return 0
       fi
       ;;
-    kmgccc_player/Skins/NowPlaying/SkinSceneNativeLyricsLifecycle.swift)
-      if [[ "$text" == *enableSpring* ]]; then
+    kmgccc_player/Skins/NowPlaying/SkinSceneNativeLyricsLifecycle.swift|\
+    kmgccc_player/Services/Lyrics/NativeLyricsSurface.swift|\
+    kmgccc_player/Services/Lyrics/NativeLyricsConfigurationMapper.swift)
+      if [[ "$text" == *reduceMotion* || "$text" == *enableSpring* ]]; then
         printf 'lyrics spring opt-out forwarded to the MelismaKit surface; lyrics animation stays outside MotionKit'
         return 0
       fi

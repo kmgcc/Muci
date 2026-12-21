@@ -454,7 +454,12 @@ final class NativeLyricsSurfaceManager {
     private var configurations: [LyricsSurfaceRole: LyricsConfiguration] = [:]
     private var baseConfigurations: [LyricsSurfaceRole: LyricsConfiguration] = [:]
     private var baseThemePalette: ThemePalette?
-    private var sceneConfigurationOverrides: [LyricsSurfaceRole: String] = [:]
+    private struct ParsedSceneOverride {
+        let rawJSON: String
+        let values: [String: Any]
+        let reduceMotion: Bool
+    }
+    private var sceneConfigurationOverrides: [LyricsSurfaceRole: ParsedSceneOverride] = [:]
     private var sceneConfigurationOwners: [LyricsSurfaceRole: UUID] = [:]
     private var seekHandlers: [LyricsSurfaceRole: (Double) -> Void] = [:]
     private var activeRoles: Set<LyricsSurfaceRole> = []
@@ -785,8 +790,13 @@ final class NativeLyricsSurfaceManager {
 
     private func configurationWithSceneOverride(for role: LyricsSurfaceRole) -> LyricsConfiguration {
         let base = baseConfigurations[role] ?? NativeLyricsConfigurationMapper.base(role: role)
-        guard let json = sceneConfigurationOverrides[role] else { return base }
-        return NativeLyricsConfigurationMapper.fromJSON(json, role: role, fallback: base) ?? base
+        guard let override = sceneConfigurationOverrides[role] else { return base }
+        return NativeLyricsConfigurationMapper.applySkinOverride(
+            override.values,
+            to: base,
+            role: role,
+            reduceMotion: override.reduceMotion
+        )
     }
 
     /// A skin may suppress a row regardless of the user's global preference.
@@ -825,9 +835,35 @@ final class NativeLyricsSurfaceManager {
 
     /// Scene styling is applied after every App-owned configuration update.
     /// Clearing it restores the latest App settings rather than the last skin's styling.
-    func setSceneConfigurationOverride(_ json: String?, for role: LyricsSurfaceRole, owner: UUID) {
+    /// The JSON payload is parsed once on update rather than re-parsed on every
+    /// theme or visibility refresh.
+    func setSceneConfigurationOverride(
+        _ json: String?,
+        for role: LyricsSurfaceRole,
+        owner: UUID,
+        reduceMotion: Bool = false
+    ) {
         sceneConfigurationOwners[role] = owner
-        sceneConfigurationOverrides[role] = json
+        if let json {
+            if let existing = sceneConfigurationOverrides[role],
+               existing.rawJSON == json,
+               existing.reduceMotion == reduceMotion {
+                return
+            }
+            if let data = json.data(using: .utf8),
+               let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                sceneConfigurationOverrides[role] = ParsedSceneOverride(
+                    rawJSON: json,
+                    values: object,
+                    reduceMotion: reduceMotion
+                )
+            } else {
+                Log.warning("[lyrics.native] ignored malformed scene override JSON", category: .lyrics)
+                sceneConfigurationOverrides[role] = nil
+            }
+        } else {
+            sceneConfigurationOverrides[role] = nil
+        }
         applyConfiguration(baseConfigurations[role] ?? NativeLyricsConfigurationMapper.base(role: role), for: role)
     }
 
@@ -852,6 +888,7 @@ final class NativeLyricsSurfaceManager {
 
     struct ThemeOverride {
         var palette: ThemePalette?
+        var lyricsPalette: LyricsPalette?
         var configJSON: String?
     }
 
@@ -864,7 +901,11 @@ final class NativeLyricsSurfaceManager {
         for role in roles {
             var configuration = baseConfigurations[role] ?? NativeLyricsConfigurationMapper.base(role: role)
             let override = roleOverrides[role]
-            configuration.appearance.palette = NativeLyricsConfigurationMapper.paletteForWindow(override?.palette ?? palette)
+            if let lyricsPalette = override?.lyricsPalette {
+                configuration.appearance.palette = lyricsPalette
+            } else {
+                configuration.appearance.palette = NativeLyricsConfigurationMapper.paletteForWindow(override?.palette ?? palette)
+            }
             if let json = override?.configJSON {
                 configuration = NativeLyricsConfigurationMapper.fromJSON(
                     json,

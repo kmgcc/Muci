@@ -9,6 +9,7 @@
 import AppKit
 import Combine
 import Foundation
+import MelismaKit
 import MotionKit
 import SwiftUI
 
@@ -3676,49 +3677,23 @@ struct FullscreenPlayerView: View {
             return
         }
 
+        let lyricsPalette = NativeLyricsConfigurationMapper.makeFullscreenLyricsPalette(
+            semanticPalette: semanticPalette,
+            fallbackPalette: activePalette
+        )
         LyricsSurfaceManager.shared.updateThemeOverrideSnapshot(
             activePalette,
             for: .fullscreen,
             trackID: themeIdentity.displayTrackID,
             trackGuarded: true
         )
-        NativeLyricsSurfaceManager.shared.applyPalette(activePalette, for: .fullscreen)
+        LyricsSurfaceManager.shared.updateLyricsPaletteOverrideSnapshot(
+            lyricsPalette,
+            for: .fullscreen,
+            trackID: themeIdentity.displayTrackID,
+            trackGuarded: true
+        )
         let typography = settings.effectiveFullscreenLyricsTypography
-        let mainFontFamily = LyricsFontResolver.cssMainFontFamily(
-            english: typography.mainFontNameEn,
-            chinese: typography.mainFontNameZh
-        )
-        let translationFontFamily = LyricsFontResolver.cssFontFamily([
-            typography.translationFontName
-        ])
-        let mainActiveColor = LyricRenderingAdapter.cssPayload(semanticPalette.mainActive)
-        let mainInactiveColor = LyricRenderingAdapter.cssPayload(semanticPalette.mainInactive)
-        let subActiveColor = LyricRenderingAdapter.cssPayload(semanticPalette.subActive)
-        let subInactiveColor = LyricRenderingAdapter.cssPayload(semanticPalette.subInactive)
-        let subColor = LyricRenderingAdapter.cssPayload(semanticPalette.subColor)
-        let lineTimingMainInactiveColor = LyricRenderingAdapter.cssPayload(
-            semanticPalette.lineTimingMainInactive
-        )
-        let lineTimingSubInactiveColor = LyricRenderingAdapter.cssPayload(
-            semanticPalette.lineTimingSubInactive
-        )
-        let emphasisGlowColor = LyricRenderingAdapter.cssPayload(semanticPalette.emphasisGlow)
-        let backgroundColor = LyricRenderingAdapter.cssPayload(semanticPalette.backgroundActive)
-        let backgroundInactiveColor = LyricRenderingAdapter.cssPayload(
-            semanticPalette.backgroundInactive
-        )
-        let backgroundKaraokeActiveColor = LyricRenderingAdapter.cssPayload(
-            semanticPalette.backgroundKaraokeActive
-        )
-        let coverBlurMainGlowColor = LyricRenderingAdapter.cssPayload(
-            semanticPalette.coverBlurMainGlow
-        )
-        let coverBlurSubGlowColor = LyricRenderingAdapter.cssPayload(
-            semanticPalette.coverBlurSubGlow
-        )
-        let coverBlurThemeColor = activeCoverBlurTheme.map {
-            ArtworkColorExtractor.cssRGBA($0.themeColor, alpha: 1.0)
-        }
         if ProcessInfo.processInfo.environment["COLOR_SYSTEM_LYRICS_DEBUG"] == "1" {
             let analysis = resolveLyricsAnalysis(forTrackID: displayTrackID)
             let highlightBase = resolveFullscreenLyricsBaseColor(forTrackID: displayTrackID)
@@ -3745,13 +3720,6 @@ struct FullscreenPlayerView: View {
         } else {
             trackOffsetMs = max(-15000, min(15000, effectiveTrack?.lyricsTimeOffsetMs ?? 0))
         }
-        let effectiveGlobalAdvanceMs = max(
-            -5000,
-            min(5000, settings.lyricsGlobalAdvanceMs + overlay.globalAdvanceDeltaMs)
-        )
-        let combinedOffsetMs = max(-20000, min(20000, trackOffsetMs - effectiveGlobalAdvanceMs))
-
-        
 
         // Scale base sizes with fullscreen metrics first, then apply runtime presentation overlay.
         // For embedded fullscreen, this keeps +6/+4 as a visible on-screen delta instead of being
@@ -3762,7 +3730,6 @@ struct FullscreenPlayerView: View {
         let scaledFontSize = scaledBaseFontSize + overlay.mainFontSizeDeltaPx
         let scaledTranslationFontSize =
             scaledBaseTranslationFontSize + overlay.translationFontSizeDeltaPx
-        let springSettings = settings.lyricSpringUserSettings
 
         if EmbeddedFullscreenTrace.enabled, hostContext == .embeddedWindow {
             Log.info(
@@ -3771,81 +3738,17 @@ struct FullscreenPlayerView: View {
             )
         }
 
-        var config: [String: Any] = [
-            "fontSize": scaledFontSize,
-            "fontWeight": max(100, min(900, typography.mainFontWeight)),
-            "fontFamilyMain": mainFontFamily,
-            // MelismaKit reads these explicit families so Chinese and Latin
-            // font controls do not collapse into the first family in the list.
-            "fontFamilyLatin": typography.mainFontNameEn,
-            "fontFamilyCJK": typography.mainFontNameZh,
-            "fontFamilyTranslation": translationFontFamily,
-            "translationFontSize": scaledTranslationFontSize,
-            "translationFontWeight": max(
-                100,
-                min(900, typography.translationFontWeight)
-            ),
-            "renderScale": settings.lyricsRenderQualityScale,
-            "enableBlur": surfaceRole.enableBlur,
-            "enableSpring": surfaceRole.enableSpring && springSettings.enabled,
-            "springDuration": springSettings.duration,
-            "springBounce": springSettings.bounce,
-            "dynamicSpringDuration": springSettings.dynamicDuration,
-            "fpsCap": surfaceRole.fpsCap,
-            "overscanPx": surfaceRole.overscanPx,
-            "wordFadeWidth": surfaceRole.wordFadeWidth,
-            "wordHighlightMode": settings.lyricsDiscreteWordHighlightEnabled ? "discrete" : "smooth",
-            "mixBlendMode": "normal",
-            "blendOpacity": 1.0,
-            "fullscreenActiveColor": mainActiveColor,
-            "fullscreenInactiveColor": mainInactiveColor,
-            "fullscreenSubActiveColor": subActiveColor,
-            "fullscreenSubInactiveColor": subInactiveColor,
-            "fullscreenSubColor": subColor,
-            "fullscreenBackgroundColor": backgroundColor,
-            "fullscreenBackgroundInactiveColor": backgroundInactiveColor,
-            "fullscreenBackgroundKaraokeActiveColor": backgroundKaraokeActiveColor,
-            "fullscreenEmphasisGlowColor": emphasisGlowColor,
-            "fullscreenLineTimingInactiveColor": lineTimingMainInactiveColor,
-            "fullscreenLineTimingSubInactiveColor": lineTimingSubInactiveColor,
-            "fullscreenBackgroundBaseOpacity": Double(semanticPalette.alpha.backgroundBaseOpacity),
-            "fullscreenBackgroundKaraokeOpacity": Double(semanticPalette.alpha.backgroundKaraokeOpacity),
-            "alignAnchor": "top",
-            "alignPosition": 0.18,
-            "alignOffset": 0,
-            "leadInMs": max(0, settings.lyricsLeadInMs),
-            "nearSwitchGapMs": max(0, min(500, settings.lyricsNearSwitchGapMs)),
-            "timeOffsetMs": combinedOffsetMs,
-            "seekTimeOffsetMs": trackOffsetMs,
-        ]
-
-        config["coverBlurFullscreenGenericMode"] = usesCoverBlurLyricsRenderingPath && activeCoverBlurTheme != nil
-        config["coverBlurFullscreenGenericProfile"] = activeCoverBlurTheme?.profile.rawValue ?? NSNull()
-        config["coverBlurFullscreenThemeColor"] = coverBlurThemeColor ?? NSNull()
-        if activeCoverBlurTheme != nil {
-            config["coverBlurMainActiveColor"] = mainActiveColor
-            config["coverBlurMainInactiveColor"] = mainInactiveColor
-            config["coverBlurSubActiveColor"] = subActiveColor
-            config["coverBlurSubInactiveColor"] = subInactiveColor
-            config["coverBlurSubColor"] = subColor
-            config["coverBlurBackgroundColor"] = backgroundColor
-            config["coverBlurBackgroundInactiveColor"] = backgroundInactiveColor
-            config["coverBlurBackgroundKaraokeActiveColor"] = backgroundKaraokeActiveColor
-            config["coverBlurMainGlowColor"] = coverBlurMainGlowColor
-            config["coverBlurSubGlowColor"] = coverBlurSubGlowColor
-            config["coverBlurLineTimingInactiveColor"] = lineTimingMainInactiveColor
-            config["coverBlurLineTimingSubInactiveColor"] = lineTimingSubInactiveColor
-            config["coverBlurBackgroundBaseOpacity"] = Double(
-                semanticPalette.alpha.dedicatedCoverBlurBackgroundBaseOpacity
-            )
-            config["coverBlurBackgroundKaraokeOpacity"] = Double(
-                semanticPalette.alpha.dedicatedCoverBlurBackgroundKaraokeOpacity
-            )
-        }
-
-        let baseConfig = config
-        pushFullscreenLyricsConfig(
-            baseConfig,
+        let configuration = NativeLyricsConfigurationMapper.makeFullscreenConfiguration(
+            settings: settings,
+            typography: typography,
+            scale: currentFullscreenScale,
+            overlay: overlay,
+            lyricsPalette: lyricsPalette,
+            trackOffsetMs: trackOffsetMs,
+            role: surfaceRole
+        )
+        pushFullscreenLyricsConfiguration(
+            configuration,
             role: .fullscreen,
             identity: themeIdentity,
             reason: reason
@@ -3899,8 +3802,8 @@ struct FullscreenPlayerView: View {
         )
     }
 
-    private func pushFullscreenLyricsConfig(
-        _ config: [String: Any],
+    private func pushFullscreenLyricsConfiguration(
+        _ configuration: LyricsConfiguration,
         role: LyricsSurfaceRole,
         identity: FullscreenLyricsThemeIdentity,
         reason: String
@@ -3909,22 +3812,7 @@ struct FullscreenPlayerView: View {
             Log.debug("FullscreenPlayerView: skipped stale lyrics config role=\(role.rawValue) reason=\(reason)", category: .lyrics)
             return
         }
-
-        if let data = try? JSONSerialization.data(withJSONObject: config),
-            let json = String(data: data, encoding: .utf8)
-        {
-            LyricsSurfaceManager.shared.updateSurfaceConfigSnapshot(
-                json,
-                for: role,
-                trackID: identity.displayTrackID,
-                trackGuarded: true
-            )
-            guard isCurrentFullscreenLyricsThemeIdentity(identity) else {
-                Log.debug("FullscreenPlayerView: skipped stale lyrics config delivery role=\(role.rawValue) reason=\(reason)", category: .lyrics)
-                return
-            }
-            NativeLyricsSurfaceManager.shared.applyConfigurationJSON(json, for: role)
-        }
+        NativeLyricsSurfaceManager.shared.applyConfiguration(configuration, for: role)
     }
 
     private func clearFullscreenLyricsTheme() {

@@ -2221,6 +2221,207 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
     }
 
     @MainActor
+    func testTypedFullscreenPaletteOverridePreservesSameTrackSettingEditsOnThemeCallback() throws {
+        let native = NativeLyricsSurfaceManager.shared
+        let surfaces = LyricsSurfaceManager.shared
+        surfaces.shutdownAll()
+        defer { surfaces.shutdownAll() }
+
+        let trackA = UUID()
+        let trackB = UUID()
+        let globalBase = ThemePalette(
+            scheme: .dark,
+            background: "#101010",
+            text: "#ffffff",
+            activeLine: "#ffffff",
+            inactiveLine: "#666666"
+        )
+        let customPalette = LyricsPalette(
+            mainActive: LyricsColor(0.95, 0.80, 0.55, alpha: 1.0, displayP3: true),
+            mainInactive: LyricsColor(0.45, 0.35, 0.30, alpha: 0.4, displayP3: true),
+            lineTimingInactive: LyricsColor(0.32, 0.36, 0.40, alpha: 0.5, displayP3: true),
+            secondary: LyricsColor(0.45, 0.35, 0.30, alpha: 0.4, displayP3: true),
+            lineTimingSecondary: LyricsColor(0.32, 0.36, 0.40, alpha: 0.5, displayP3: true)
+        )
+
+        surfaces.updatePlaybackSnapshot(
+            trackID: trackA,
+            lyricsTTML: "",
+            currentTime: 0,
+            isPlaying: false
+        )
+        var initial = NativeLyricsConfigurationMapper.base(role: .fullscreen)
+        initial.typography.fontSize = 48
+        initial.behavior.timing.trackOffset = 0.25
+        initial.performance.renderScale = 0.75
+        initial.appearance.palette = customPalette
+        native.applyConfiguration(initial, for: .fullscreen)
+        surfaces.updateLyricsPaletteOverrideSnapshot(
+            customPalette,
+            for: .fullscreen,
+            trackID: trackA,
+            trackGuarded: true
+        )
+
+        // Same-track edits to font size, timing offset, and render scale must
+        // survive a later global theme callback.
+        var edited = initial
+        edited.typography.fontSize = 62
+        edited.behavior.timing.trackOffset = -0.45
+        edited.performance.renderScale = 0.9
+        native.applyConfiguration(edited, for: .fullscreen)
+
+        surfaces.applyTheme(globalBase)
+        let afterTheme = try XCTUnwrap(native.configuration(for: .fullscreen))
+        XCTAssertEqual(afterTheme.appearance.palette, customPalette)
+        XCTAssertEqual(try XCTUnwrap(afterTheme.typography.fontSize), 62, accuracy: 0.001)
+        XCTAssertEqual(afterTheme.behavior.timing.trackOffset, -0.45, accuracy: 0.001)
+        XCTAssertEqual(afterTheme.performance.renderScale, 0.9, accuracy: 0.001)
+
+        // Switching tracks (A -> B) invalidates the track-guarded palette slice.
+        surfaces.updatePlaybackSnapshot(
+            trackID: trackB,
+            lyricsTTML: "",
+            currentTime: 0,
+            isPlaying: false
+        )
+        surfaces.applyTheme(globalBase)
+        let onTrackB = try XCTUnwrap(native.configuration(for: .fullscreen))
+        XCTAssertEqual(onTrackB.appearance.palette, NativeLyricsConfigurationMapper.paletteForWindow(globalBase))
+    }
+
+    @MainActor
+    func testSkinConfigPatchAppliesTypedFieldsAndIsolatesInvalidKeys() throws {
+        let hostBase = NativeLyricsConfigurationMapper.base(role: .fullscreen)
+        let payload: [String: Any] = [
+            "hierarchy": "opacity",
+            "activeColor": "#FFFFFF",
+            "inactiveLevel": 0.28,
+            "translationLevel": 0.28,
+            "config": [
+                "typography": [
+                    "fontWeight": 650,
+                    "secondaryFontSize": NSNull(),
+                ],
+                "appearance": [
+                    "inactiveRowOpacity": 0.6,
+                    "backdropColor": "#11223380",
+                    "compositing": [
+                        "isOpaqueSurface": false,
+                        "surfaceBlendMode": "plus-lighter",
+                    ],
+                ],
+                "effects": [
+                    "blurRadius": true,
+                    "unknownFutureField": 123,
+                    "inactiveRowScale": 0.92,
+                    "glowExposure": 3.5,
+                ],
+            ],
+        ]
+
+        let resolved = NativeLyricsConfigurationMapper.applySkinOverride(
+            payload,
+            to: hostBase,
+            role: .fullscreen,
+            reduceMotion: false
+        )
+
+        XCTAssertEqual(resolved.typography.fontWeight, .css(650))
+        XCTAssertNil(resolved.typography.secondaryFontSize)
+        XCTAssertEqual(resolved.appearance.inactiveRowOpacity, 0.6, accuracy: 0.0001)
+        XCTAssertFalse(resolved.appearance.compositing.isOpaqueSurface)
+        XCTAssertEqual(resolved.appearance.compositing.surfaceBlendMode, .plusLighter)
+        let backdrop = try XCTUnwrap(resolved.appearance.backdropColor)
+        XCTAssertEqual(backdrop.red, 0x11 / 255.0, accuracy: 0.001)
+        XCTAssertEqual(backdrop.alpha, 0x80 / 255.0, accuracy: 0.001)
+        // Invalid `blurRadius: true` is skipped; valid sibling fields still apply.
+        XCTAssertEqual(resolved.effects.blurRadius, hostBase.effects.blurRadius, accuracy: 0.0001)
+        XCTAssertEqual(resolved.effects.inactiveRowScale, 0.92, accuracy: 0.0001)
+        XCTAssertEqual(resolved.effects.glowExposure, 3.5, accuracy: 0.0001)
+    }
+
+    @MainActor
+    func testSkinOverrideRestoresHostGuardrailsAndReduceMotionAfterPatch() {
+        var hostBase = NativeLyricsConfigurationMapper.base(role: .fullscreen)
+        hostBase.performance.renderScale = 0.65
+        hostBase.performance.fpsCap = 60
+        hostBase.performance.overscan = 120
+        hostBase.behavior.timing.trackOffset = 0.35
+        hostBase.behavior.timing.seekOffset = 0.50
+        hostBase.behavior.timing.highlightAdvance = 0.05
+
+        let payload: [String: Any] = [
+            "renderScale": 1.0,
+            "fpsCap": 240,
+            "timeOffsetMs": 8000,
+            "seekTimeOffsetMs": 9000,
+            "enableSpring": true,
+            "config": [
+                "performance": [
+                    "renderScale": 1.0,
+                    "fpsCap": 240,
+                ],
+                "behavior": [
+                    "timing": [
+                        "trackOffset": 9.0,
+                        "seekOffset": 9.0,
+                        "highlightAdvance": 2.0,
+                        "visualAdvance": 4.0,
+                    ],
+                ],
+                "motion": [
+                    "isSpringEnabled": true,
+                ],
+            ],
+        ]
+
+        let resolved = NativeLyricsConfigurationMapper.applySkinOverride(
+            payload,
+            to: hostBase,
+            role: .fullscreen,
+            reduceMotion: true
+        )
+
+        XCTAssertEqual(resolved.performance.renderScale, 0.65, accuracy: 0.0001)
+        XCTAssertEqual(resolved.performance.fpsCap, 60)
+        XCTAssertEqual(resolved.performance.overscan, 120, accuracy: 0.0001)
+        XCTAssertEqual(resolved.behavior.timing.trackOffset, 0.35, accuracy: 0.0001)
+        XCTAssertEqual(resolved.behavior.timing.seekOffset, 0.50, accuracy: 0.0001)
+        XCTAssertEqual(resolved.behavior.timing.highlightAdvance, 0.05, accuracy: 0.0001)
+        XCTAssertFalse(resolved.motion.isSpringEnabled)
+    }
+
+    @MainActor
+    func testSkinContentVisibilityCombinesWithUserPreferencesUsingLogicalAnd() throws {
+        let manager = NativeLyricsSurfaceManager.shared
+        let settings = AppSettings.shared
+        let savedTranslation = settings.lyricsShowTranslation
+        manager.shutdownAll()
+        defer {
+            settings.lyricsShowTranslation = savedTranslation
+            manager.shutdownAll()
+        }
+
+        let owner = UUID()
+        settings.lyricsShowTranslation = true
+        manager.setSceneConfigurationOverride(
+            #"{"config":{"content":{"showsTranslation":false}}}"#,
+            for: .fullscreen,
+            owner: owner
+        )
+        XCTAssertFalse(try XCTUnwrap(manager.configuration(for: .fullscreen)).content.showsTranslation)
+
+        settings.lyricsShowTranslation = false
+        manager.setSceneConfigurationOverride(
+            #"{"config":{"content":{"showsTranslation":true}}}"#,
+            for: .fullscreen,
+            owner: owner
+        )
+        XCTAssertFalse(try XCTUnwrap(manager.configuration(for: .fullscreen)).content.showsTranslation)
+    }
+
+    @MainActor
     private func makeSidecarTrack(
         in root: URL,
         id: UUID = UUID(),

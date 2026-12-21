@@ -36,6 +36,7 @@ final class LyricsSurfaceManager {
         var configTrackID: UUID?
         var isConfigTrackGuarded: Bool
         var themeOverridePalette: ThemePalette?
+        var lyricsPaletteOverride: LyricsPalette?
         var themeOverrideTrackID: UUID?
         var isThemeOverrideTrackGuarded: Bool
 
@@ -44,6 +45,7 @@ final class LyricsSurfaceManager {
             configTrackID: UUID? = nil,
             isConfigTrackGuarded: Bool = false,
             themeOverridePalette: ThemePalette? = nil,
+            lyricsPaletteOverride: LyricsPalette? = nil,
             themeOverrideTrackID: UUID? = nil,
             isThemeOverrideTrackGuarded: Bool = false
         ) {
@@ -51,6 +53,7 @@ final class LyricsSurfaceManager {
             self.configTrackID = configTrackID
             self.isConfigTrackGuarded = isConfigTrackGuarded
             self.themeOverridePalette = themeOverridePalette
+            self.lyricsPaletteOverride = lyricsPaletteOverride
             self.themeOverrideTrackID = themeOverrideTrackID
             self.isThemeOverrideTrackGuarded = isThemeOverrideTrackGuarded
         }
@@ -223,6 +226,7 @@ final class LyricsSurfaceManager {
                 || snapshot.configTrackID == currentPlaybackSnapshot.trackID
             roleOverrides[role] = .init(
                 palette: snapshot.themeOverridePalette,
+                lyricsPalette: snapshot.lyricsPaletteOverride,
                 configJSON: configMatches ? snapshot.configJSON : nil
             )
         }
@@ -336,16 +340,39 @@ final class LyricsSurfaceManager {
         trackGuarded: Bool = false
     ) {
         var snapshot = surfaceSnapshots[role] ?? SurfaceSnapshot()
-        if palette == nil, snapshot.themeOverridePalette != nil {
+        if palette == nil, snapshot.themeOverridePalette != nil || snapshot.lyricsPaletteOverride != nil {
             // The saved skin config also carries its colors. Once the skin
             // override is cleared, replaying that config would restore them.
             snapshot.configJSON = nil
             snapshot.configTrackID = nil
             snapshot.isConfigTrackGuarded = false
+            snapshot.lyricsPaletteOverride = nil
         }
         snapshot.themeOverridePalette = palette
         snapshot.themeOverrideTrackID = trackID
         snapshot.isThemeOverrideTrackGuarded = trackGuarded
+        surfaceSnapshots[role] = snapshot
+    }
+
+    /// Stores only the theme-owned `LyricsPalette` slice so a later global
+    /// theme notification refreshes colors without reverting same-track
+    /// typography, timing offset, or render quality edits.
+    func updateLyricsPaletteOverrideSnapshot(
+        _ lyricsPalette: LyricsPalette?,
+        for role: LyricsSurfaceRole,
+        trackID: UUID? = nil,
+        trackGuarded: Bool = false
+    ) {
+        var snapshot = surfaceSnapshots[role] ?? SurfaceSnapshot()
+        snapshot.lyricsPaletteOverride = lyricsPalette
+        snapshot.themeOverrideTrackID = trackID
+        snapshot.isThemeOverrideTrackGuarded = trackGuarded
+        if lyricsPalette == nil {
+            snapshot.themeOverridePalette = nil
+            snapshot.configJSON = nil
+            snapshot.configTrackID = nil
+            snapshot.isConfigTrackGuarded = false
+        }
         surfaceSnapshots[role] = snapshot
     }
 

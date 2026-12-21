@@ -69,6 +69,169 @@ enum NativeLyricsConfigurationMapper {
         return config
     }
 
+    static func lyricsColor(_ role: LyricSemanticRoleColor) -> LyricsColor {
+        let resolved = ColorRenderingAdapter.resolve(role.oklch, target: .displayP3)
+        return LyricsColor(
+            resolved.red,
+            resolved.green,
+            resolved.blue,
+            alpha: resolved.alpha,
+            displayP3: true
+        )
+    }
+
+    static func makeFullscreenLyricsPalette(
+        semanticPalette: FullscreenLyricSemanticPalette,
+        fallbackPalette: ThemePalette
+    ) -> LyricsPalette {
+        var palette = paletteForWindow(fallbackPalette)
+        palette.mainActive = lyricsColor(semanticPalette.mainActive)
+        palette.mainInactive = lyricsColor(semanticPalette.mainInactive)
+        palette.lineTimingInactive = lyricsColor(semanticPalette.lineTimingMainInactive)
+        palette.secondary = lyricsColor(semanticPalette.subColor)
+        palette.lineTimingSecondary = lyricsColor(semanticPalette.lineTimingSubInactive)
+        palette.backgroundActive = lyricsColor(semanticPalette.backgroundActive)
+        palette.backgroundInactive = lyricsColor(semanticPalette.backgroundInactive)
+        palette.backgroundKaraoke = lyricsColor(semanticPalette.backgroundKaraokeActive)
+        // Keep the existing runtime precedence where fullscreen emphasis glow
+        // and background opacity channels own the fullscreen presentation.
+        palette.emphasisGlow = lyricsColor(semanticPalette.emphasisGlow)
+        palette.backgroundBaseOpacity = Double(semanticPalette.alpha.backgroundBaseOpacity)
+        palette.backgroundKaraokeOpacity = Double(semanticPalette.alpha.backgroundKaraokeOpacity)
+        return palette
+    }
+
+    static func makeFullscreenConfiguration(
+        settings: AppSettings,
+        typography: FullscreenLyricsTypography,
+        scale: Double,
+        overlay: LyricsRuntimeOverlay,
+        lyricsPalette: LyricsPalette,
+        trackOffsetMs: Double,
+        role: LyricsSurfaceRole = .fullscreen
+    ) -> LyricsConfiguration {
+        let clampedTrackOffsetMs = max(-15000, min(15000, trackOffsetMs))
+        let effectiveGlobalAdvanceMs = max(
+            -5000,
+            min(5000, settings.lyricsGlobalAdvanceMs + overlay.globalAdvanceDeltaMs)
+        )
+        let combinedOffsetMs = max(-20000, min(20000, clampedTrackOffsetMs - effectiveGlobalAdvanceMs))
+        let springSettings = settings.lyricSpringUserSettings
+
+        var config = base(role: role)
+        config.typography.fontFamily = firstFontName(typography.mainFontNameEn, fallback: LyricsFontDefaults.english)
+        config.typography.cjkFontFamily = firstFontName(typography.mainFontNameZh, fallback: LyricsFontDefaults.chinese)
+        config.typography.fontSize = max(10, typography.mainFontSize * scale + overlay.mainFontSizeDeltaPx)
+        config.typography.fontWeight = fontWeight(Double(max(100, min(900, typography.mainFontWeight))))
+        config.typography.secondaryFontFamily = firstFontName(
+            typography.translationFontName,
+            fallback: LyricsFontDefaults.translation
+        )
+        config.typography.secondaryFontSize = typography.translationFontSize * scale + overlay.translationFontSizeDeltaPx
+        config.typography.secondaryFontWeight = fontWeight(
+            Double(max(100, min(900, typography.translationFontWeight)))
+        )
+
+        config.layout.focusAnchor = .top
+        config.layout.focusPosition = 0.18
+        config.layout.focusOffset = 0
+
+        config.appearance.palette = lyricsPalette
+        config.appearance.contentOpacity = 1.0
+        config.appearance.compositing.surfaceBlendMode = .normal
+        config.appearance.compositing.isOpaqueSurface = true
+        config.appearance.compositing.renderPass = .all
+
+        config.effects.isBlurEnabled = role.enableBlur
+        config.effects.wordFadeWidth = role.wordFadeWidth
+        config.effects.highlightMode = settings.lyricsDiscreteWordHighlightEnabled ? .discrete : .smooth
+
+        config.motion.isSpringEnabled = role.enableSpring && springSettings.enabled
+        config.motion.springDuration = springSettings.duration
+        config.motion.springBounce = springSettings.bounce
+        config.motion.dynamicSpringDuration = springSettings.dynamicDuration
+        config.motion.customPositionSpring = nil
+
+        config.behavior.timing.trackOffset = combinedOffsetMs / 1000
+        config.behavior.timing.seekOffset = clampedTrackOffsetMs / 1000
+        config.behavior.timing.leadIn = max(0, settings.lyricsLeadInMs) / 1000
+        config.behavior.timing.nearSwitchGap = max(0, min(500, settings.lyricsNearSwitchGapMs)) / 1000
+
+        config.performance.renderScale = max(0.35, min(1, settings.lyricsRenderQualityScale))
+        config.performance.fpsCap = max(0, role.fpsCap)
+        config.performance.overscan = max(0, Double(role.overscanPx))
+        return config
+    }
+
+    static func makeBatchPreviewConfiguration(
+        settings: AppSettings,
+        colorScheme: ColorScheme,
+        palette: ThemePalette?,
+        lyricsTimeOffsetMs: Double,
+        role: LyricsSurfaceRole = .batchPreview
+    ) -> LyricsConfiguration {
+        let isDark = colorScheme == .dark
+        let clampedWeight = max(
+            100,
+            min(900, isDark ? settings.lyricsFontWeightDark : settings.lyricsFontWeightLight)
+        )
+        let clampedTranslationWeight = max(
+            100,
+            min(
+                900,
+                isDark
+                    ? settings.lyricsTranslationFontWeightDark
+                    : settings.lyricsTranslationFontWeightLight
+            )
+        )
+        let overlay = LyricsRuntimeOverlayResolver.overlay(
+            context: .mainPanel,
+            playbackSource: .local
+        )
+        let clampedTrackOffsetMs = max(-15000, min(15000, lyricsTimeOffsetMs))
+        let effectiveGlobalAdvanceMs = max(
+            -5000,
+            min(5000, settings.lyricsGlobalAdvanceMs + overlay.globalAdvanceDeltaMs)
+        )
+        let combinedOffsetMs = max(-20000, min(20000, clampedTrackOffsetMs - effectiveGlobalAdvanceMs))
+        let springSettings = settings.lyricSpringUserSettings
+
+        var config = base(role: role)
+        config.typography.fontFamily = firstFontName(settings.lyricsFontNameEn, fallback: LyricsFontDefaults.english)
+        config.typography.cjkFontFamily = firstFontName(settings.lyricsFontNameZh, fallback: LyricsFontDefaults.chinese)
+        config.typography.fontSize = max(10, settings.lyricsFontSize + overlay.mainFontSizeDeltaPx)
+        config.typography.fontWeight = fontWeight(Double(clampedWeight))
+        config.typography.secondaryFontFamily = firstFontName(
+            settings.lyricsTranslationFontName,
+            fallback: LyricsFontDefaults.translation
+        )
+        config.typography.secondaryFontSize = settings.lyricsTranslationFontSize + overlay.translationFontSizeDeltaPx
+        config.typography.secondaryFontWeight = fontWeight(Double(clampedTranslationWeight))
+
+        if let palette {
+            config.appearance.palette = paletteForWindow(palette)
+        }
+        config.effects.isBlurEnabled = role.enableBlur
+        config.effects.wordFadeWidth = role.wordFadeWidth
+        config.effects.highlightMode = settings.lyricsDiscreteWordHighlightEnabled ? .discrete : .smooth
+
+        config.motion.isSpringEnabled = role.enableSpring && springSettings.enabled
+        config.motion.springDuration = springSettings.duration
+        config.motion.springBounce = springSettings.bounce
+        config.motion.dynamicSpringDuration = springSettings.dynamicDuration
+        config.motion.customPositionSpring = nil
+
+        config.behavior.timing.trackOffset = combinedOffsetMs / 1000
+        config.behavior.timing.seekOffset = clampedTrackOffsetMs / 1000
+        config.behavior.timing.leadIn = max(0, settings.lyricsLeadInMs) / 1000
+        config.behavior.timing.nearSwitchGap = max(0, min(500, settings.lyricsNearSwitchGapMs)) / 1000
+
+        config.performance.renderScale = max(0.35, min(1, role.renderScale))
+        config.performance.fpsCap = max(0, role.fpsCap)
+        config.performance.overscan = max(0, Double(role.overscanPx))
+        return config
+    }
+
     static func base(role: LyricsSurfaceRole) -> LyricsConfiguration {
         var configuration = LyricsConfiguration()
 
@@ -163,6 +326,32 @@ enum NativeLyricsConfigurationMapper {
         else { return nil }
         var configuration = fallback ?? base(role: role)
         apply(object, to: &configuration, role: role)
+        return configuration
+    }
+
+    /// Applies a pre-parsed custom skin override onto the App's host base and
+    /// restores all host-owned guardrails (`performance`, user/track timing
+    /// offsets, and system Reduce Motion) AFTER the patch runs so neither flat
+    /// legacy keys nor structured `config` fields can bypass host policy.
+    static func applySkinOverride(
+        _ values: [String: Any],
+        to hostBase: LyricsConfiguration,
+        role: LyricsSurfaceRole,
+        reduceMotion: Bool = false
+    ) -> LyricsConfiguration {
+        var configuration = hostBase
+        apply(values, to: &configuration, role: role)
+        configuration.performance = hostBase.performance
+        configuration.performance.cacheBudgetBytes = min(
+            configuration.performance.cacheBudgetBytes,
+            role.glyphCacheBudgetBytes
+        )
+        configuration.behavior.timing.trackOffset = hostBase.behavior.timing.trackOffset
+        configuration.behavior.timing.seekOffset = hostBase.behavior.timing.seekOffset
+        configuration.behavior.timing.highlightAdvance = hostBase.behavior.timing.highlightAdvance
+        if reduceMotion {
+            configuration.motion.isSpringEnabled = false
+        }
         return configuration
     }
 
@@ -436,6 +625,10 @@ enum NativeLyricsConfigurationMapper {
             configuration.appearance.palette = explicit
         }
 
+        if let configValues = values["config"] as? [String: Any] {
+            applySkinConfigPatch(configValues, to: &configuration)
+        }
+
         configuration.performance.cacheBudgetBytes = min(
             configuration.performance.cacheBudgetBytes,
             role.glyphCacheBudgetBytes
@@ -466,7 +659,7 @@ enum NativeLyricsConfigurationMapper {
             configuration.typography.fontSize = 32
             configuration.typography.fontWeight = fontWeight(isDark ? 100 : 600)
             configuration.typography.secondaryFontFamily = LyricsFontDefaults.translation
-            configuration.typography.secondaryFontSize = 18
+            configuration.typography.secondaryFontSize = nil
             configuration.typography.secondaryFontWeight = fontWeight(isDark ? 100 : 500)
         }
         if !allowed.contains("highlight") { configuration.effects.highlightMode = .smooth }
@@ -787,5 +980,603 @@ enum NativeLyricsConfigurationMapper {
         if let value = value as? Double { return value }
         if let value = value as? NSNumber { return value.doubleValue }
         return nil
+    }
+
+    // MARK: - Versioned Structured Skin Config (`props.config`)
+
+    /// Applies a typed, per-field fault-isolated patch targeting MelismaKit's
+    /// `LyricsConfiguration` groups. Value types (`LyricsColor`, `LyricsFontWeight`,
+    /// `SpringParameters`) are replaced as whole values rather than merged as raw
+    /// dictionaries, and invalid fields log a path-scoped warning and are skipped
+    /// without discarding other valid fields.
+    private static func applySkinConfigPatch(
+        _ patch: [String: Any],
+        to configuration: inout LyricsConfiguration
+    ) {
+        let knownGroups: Set<String> = [
+            "typography", "layout", "appearance", "motion", "effects", "content", "behavior", "performance",
+        ]
+        for key in patch.keys.sorted() where !knownGroups.contains(key) {
+            Log.warning("[lyrics.native] config.\(key): unknown configuration group (ignored)", category: .lyrics)
+        }
+        if patch["performance"] != nil {
+            Log.warning("[lyrics.native] config.performance: host-owned group (ignored)", category: .lyrics)
+        }
+        if let raw = patch["typography"] {
+            if let dict = raw as? [String: Any] { applyConfigTypography(dict, to: &configuration.typography) }
+            else { warnInvalidConfig("typography", expected: "object") }
+        }
+        if let raw = patch["layout"] {
+            if let dict = raw as? [String: Any] { applyConfigLayout(dict, to: &configuration.layout) }
+            else { warnInvalidConfig("layout", expected: "object") }
+        }
+        if let raw = patch["appearance"] {
+            if let dict = raw as? [String: Any] { applyConfigAppearance(dict, to: &configuration) }
+            else { warnInvalidConfig("appearance", expected: "object") }
+        }
+        if let raw = patch["motion"] {
+            if let dict = raw as? [String: Any] { applyConfigMotion(dict, to: &configuration.motion) }
+            else { warnInvalidConfig("motion", expected: "object") }
+        }
+        if let raw = patch["effects"] {
+            if let dict = raw as? [String: Any] { applyConfigEffects(dict, to: &configuration.effects) }
+            else { warnInvalidConfig("effects", expected: "object") }
+        }
+        if let raw = patch["content"] {
+            if let dict = raw as? [String: Any] { applyConfigContent(dict, to: &configuration.content) }
+            else { warnInvalidConfig("content", expected: "object") }
+        }
+        if let raw = patch["behavior"] {
+            if let dict = raw as? [String: Any] { applyConfigBehavior(dict, to: &configuration.behavior) }
+            else { warnInvalidConfig("behavior", expected: "object") }
+        }
+    }
+
+    private static func applyConfigTypography(
+        _ values: [String: Any],
+        to typography: inout LyricsConfiguration.Typography
+    ) {
+        let known: Set<String> = [
+            "fontFamily", "cjkFontFamily", "fontSize", "fontWeight",
+            "secondaryFontFamily", "secondaryFontSize", "secondaryFontWeight",
+            "backgroundFontFamily", "backgroundFontSize", "backgroundFontWeight",
+        ]
+        warnUnknownKeys(values, known: known, prefix: "typography")
+        applyOptionalString(values, key: "fontFamily", prefix: "typography") { typography.fontFamily = $0 }
+        applyOptionalString(values, key: "cjkFontFamily", prefix: "typography") { typography.cjkFontFamily = $0 }
+        applyOptionalDouble(values, key: "fontSize", prefix: "typography", clamp: 10...160) { typography.fontSize = $0 }
+        applyOptionalFontWeight(values, key: "fontWeight", prefix: "typography") { typography.fontWeight = $0 }
+        applyOptionalString(values, key: "secondaryFontFamily", prefix: "typography") { typography.secondaryFontFamily = $0 }
+        applyOptionalDouble(values, key: "secondaryFontSize", prefix: "typography", clamp: 8...120) { typography.secondaryFontSize = $0 }
+        applyOptionalFontWeight(values, key: "secondaryFontWeight", prefix: "typography") { typography.secondaryFontWeight = $0 }
+        applyOptionalString(values, key: "backgroundFontFamily", prefix: "typography") { typography.backgroundFontFamily = $0 }
+        applyOptionalDouble(values, key: "backgroundFontSize", prefix: "typography", clamp: 8...120) { typography.backgroundFontSize = $0 }
+        applyOptionalFontWeight(values, key: "backgroundFontWeight", prefix: "typography") { typography.backgroundFontWeight = $0 }
+    }
+
+    private static func applyConfigLayout(
+        _ values: [String: Any],
+        to layout: inout LyricsConfiguration.Layout
+    ) {
+        let known: Set<String> = [
+            "focusPosition", "focusAnchor", "focusOffset", "horizontalPadding",
+            "lineWrapping", "hidesPassedLines", "alwaysPostpositionsBackground", "interludeDotScale",
+        ]
+        warnUnknownKeys(values, known: known, prefix: "layout")
+        applyOptionalDouble(values, key: "focusPosition", prefix: "layout", clamp: 0...1) { layout.focusPosition = $0 }
+        if let raw = values["focusAnchor"] {
+            if let text = string(raw) {
+                switch text {
+                case "top": layout.focusAnchor = .top
+                case "center": layout.focusAnchor = .center
+                case "bottom": layout.focusAnchor = .bottom
+                default: warnInvalidConfig("layout.focusAnchor", expected: "'top' | 'center' | 'bottom'")
+                }
+            } else { warnInvalidConfig("layout.focusAnchor", expected: "string") }
+        }
+        applyDouble(values, key: "focusOffset", prefix: "layout") { layout.focusOffset = $0 }
+        applyOptionalDouble(values, key: "horizontalPadding", prefix: "layout", clamp: 0...400) { layout.horizontalPadding = $0 }
+        if let raw = values["lineWrapping"] {
+            if let text = string(raw), let wrapping = LyricsLineWrapping(rawValue: text) {
+                layout.lineWrapping = wrapping
+            } else { warnInvalidConfig("layout.lineWrapping", expected: "LyricsLineWrapping rawValue") }
+        }
+        applyBool(values, key: "hidesPassedLines", prefix: "layout") { layout.hidesPassedLines = $0 }
+        applyBool(values, key: "alwaysPostpositionsBackground", prefix: "layout") { layout.alwaysPostpositionsBackground = $0 }
+        applyDouble(values, key: "interludeDotScale", prefix: "layout", clamp: 0.2...5) { layout.interludeDotScale = $0 }
+    }
+
+    private static func applyConfigAppearance(
+        _ values: [String: Any],
+        to configuration: inout LyricsConfiguration
+    ) {
+        let known: Set<String> = ["palette", "backdropColor", "contentOpacity", "inactiveRowOpacity", "compositing"]
+        warnUnknownKeys(values, known: known, prefix: "appearance")
+        applyDouble(values, key: "contentOpacity", prefix: "appearance", clamp: 0...1) { configuration.appearance.contentOpacity = $0 }
+        applyDouble(values, key: "inactiveRowOpacity", prefix: "appearance", clamp: 0...1) { configuration.appearance.inactiveRowOpacity = $0 }
+        if let raw = values["backdropColor"] {
+            if raw is NSNull {
+                configuration.appearance.backdropColor = nil
+            } else if let parsed = parseConfigColor(raw) {
+                configuration.appearance.backdropColor = parsed
+            } else {
+                warnInvalidConfig("appearance.backdropColor", expected: "color string, {red,green,blue,alpha}, or null")
+            }
+        }
+        if let raw = values["palette"] {
+            if raw is NSNull {
+                configuration.appearance.palette = nil
+            } else if let dict = raw as? [String: Any] {
+                var palette = resolvedPalette(for: configuration)
+                applyConfigPalette(dict, to: &palette)
+                configuration.appearance.palette = palette
+            } else {
+                warnInvalidConfig("appearance.palette", expected: "object or null")
+            }
+        }
+        if let raw = values["compositing"] {
+            if let dict = raw as? [String: Any] {
+                applyConfigCompositing(dict, to: &configuration.appearance.compositing)
+            } else {
+                warnInvalidConfig("appearance.compositing", expected: "object")
+            }
+        }
+    }
+
+    private static func applyConfigPalette(
+        _ values: [String: Any],
+        to palette: inout LyricsPalette
+    ) {
+        let known: Set<String> = [
+            "mainActive", "mainInactive", "lineTimingInactive", "secondary", "lineTimingSecondary",
+            "backgroundActive", "backgroundInactive", "backgroundKaraoke", "emphasisGlow", "footer",
+            "backgroundBaseOpacity", "backgroundKaraokeOpacity",
+        ]
+        warnUnknownKeys(values, known: known, prefix: "appearance.palette")
+        let requiredColorFields: [(String, WritableKeyPath<LyricsPalette, LyricsColor>)] = [
+            ("mainActive", \.mainActive),
+            ("mainInactive", \.mainInactive),
+            ("secondary", \.secondary),
+            ("backgroundActive", \.backgroundActive),
+            ("backgroundInactive", \.backgroundInactive),
+            ("backgroundKaraoke", \.backgroundKaraoke),
+            ("emphasisGlow", \.emphasisGlow),
+            ("footer", \.footer),
+        ]
+        for (key, path) in requiredColorFields where values[key] != nil {
+            if let parsed = parseConfigColor(values[key]!) {
+                palette[keyPath: path] = parsed
+            } else {
+                warnInvalidConfig("appearance.palette.\(key)", expected: "color")
+            }
+        }
+        for (key, path) in [
+            ("lineTimingInactive", \LyricsPalette.lineTimingInactive),
+            ("lineTimingSecondary", \LyricsPalette.lineTimingSecondary),
+        ] where values[key] != nil {
+            let raw = values[key]!
+            if raw is NSNull {
+                palette[keyPath: path] = nil
+            } else if let parsed = parseConfigColor(raw) {
+                palette[keyPath: path] = parsed
+            } else {
+                warnInvalidConfig("appearance.palette.\(key)", expected: "color or null")
+            }
+        }
+        applyDouble(values, key: "backgroundBaseOpacity", prefix: "appearance.palette", clamp: 0...1) {
+            palette.backgroundBaseOpacity = $0
+        }
+        applyDouble(values, key: "backgroundKaraokeOpacity", prefix: "appearance.palette", clamp: 0...1) {
+            palette.backgroundKaraokeOpacity = $0
+        }
+    }
+
+    private static func applyConfigCompositing(
+        _ values: [String: Any],
+        to compositing: inout LyricsCompositing
+    ) {
+        let known: Set<String> = ["renderPass", "isOpaqueSurface", "surfaceBlendMode", "channelBlend"]
+        warnUnknownKeys(values, known: known, prefix: "appearance.compositing")
+        if let raw = values["renderPass"] {
+            if let text = string(raw), let pass = renderPass(text) {
+                compositing.renderPass = pass
+            } else { warnInvalidConfig("appearance.compositing.renderPass", expected: "'all' | 'base' | 'highlight'") }
+        }
+        applyBool(values, key: "isOpaqueSurface", prefix: "appearance.compositing") { compositing.isOpaqueSurface = $0 }
+        if let raw = values["surfaceBlendMode"] {
+            if let text = string(raw), let mode = parseBlendMode(text) {
+                compositing.surfaceBlendMode = mode
+            } else { warnInvalidConfig("appearance.compositing.surfaceBlendMode", expected: "LyricsBlendMode") }
+        }
+        if let raw = values["channelBlend"] {
+            if let dict = raw as? [String: Any] {
+                warnUnknownKeys(dict, known: ["inactive", "current", "highlight"], prefix: "appearance.compositing.channelBlend")
+                applyOptionalBlendMode(dict, key: "inactive", prefix: "appearance.compositing.channelBlend") { compositing.channelBlend.inactive = $0 }
+                applyOptionalBlendMode(dict, key: "current", prefix: "appearance.compositing.channelBlend") { compositing.channelBlend.current = $0 }
+                applyOptionalBlendMode(dict, key: "highlight", prefix: "appearance.compositing.channelBlend") { compositing.channelBlend.highlight = $0 }
+            } else { warnInvalidConfig("appearance.compositing.channelBlend", expected: "object") }
+        }
+    }
+
+    private static func applyConfigMotion(
+        _ values: [String: Any],
+        to motion: inout LyricsConfiguration.Motion
+    ) {
+        let known: Set<String> = [
+            "isSpringEnabled", "springDuration", "springBounce", "dynamicSpringDuration",
+            "customPositionSpring", "resizeSpring", "clickStagger", "backgroundTransition",
+            "focusesInterludeSlot", "exitFade", "exitFadeDelay", "exitBlurDelay",
+            "outroExitDuration", "catchUpMinimum", "catchUpMaximum",
+        ]
+        warnUnknownKeys(values, known: known, prefix: "motion")
+        applyBool(values, key: "isSpringEnabled", prefix: "motion") { motion.isSpringEnabled = $0 }
+        applyDouble(values, key: "springDuration", prefix: "motion", clamp: AppSettings.lyricSpringDurationRange) {
+            motion.springDuration = $0
+            motion.customPositionSpring = nil
+        }
+        applyDouble(values, key: "springBounce", prefix: "motion", clamp: AppSettings.lyricSpringBounceRange) {
+            motion.springBounce = $0
+            motion.customPositionSpring = nil
+        }
+        applyBool(values, key: "dynamicSpringDuration", prefix: "motion") { motion.dynamicSpringDuration = $0 }
+        if let raw = values["customPositionSpring"] {
+            if raw is NSNull {
+                motion.customPositionSpring = nil
+            } else if let spring = parseSpringParameters(raw) {
+                motion.customPositionSpring = spring
+            } else {
+                warnInvalidConfig("motion.customPositionSpring", expected: "{mass,damping,stiffness,isSoft} or null")
+            }
+        }
+        if let raw = values["resizeSpring"] {
+            if let spring = parseSpringParameters(raw) {
+                motion.resizeSpring = spring
+            } else {
+                warnInvalidConfig("motion.resizeSpring", expected: "{mass,damping,stiffness,isSoft}")
+            }
+        }
+        applyDouble(values, key: "clickStagger", prefix: "motion", clamp: 0...1) { motion.clickStagger = $0 }
+        applyDouble(values, key: "backgroundTransition", prefix: "motion", clamp: 0...5) { motion.backgroundTransition = $0 }
+        applyBool(values, key: "focusesInterludeSlot", prefix: "motion") { motion.focusesInterludeSlot = $0 }
+        applyDouble(values, key: "exitFade", prefix: "motion", clamp: 0...5) { motion.exitFade = $0 }
+        applyDouble(values, key: "exitFadeDelay", prefix: "motion", clamp: 0...5) { motion.exitFadeDelay = $0 }
+        applyDouble(values, key: "exitBlurDelay", prefix: "motion", clamp: 0...5) { motion.exitBlurDelay = $0 }
+        applyDouble(values, key: "outroExitDuration", prefix: "motion", clamp: 0...10) { motion.outroExitDuration = $0 }
+        applyDouble(values, key: "catchUpMinimum", prefix: "motion", clamp: 0...5) { motion.catchUpMinimum = $0 }
+        applyDouble(values, key: "catchUpMaximum", prefix: "motion", clamp: 0...5) { motion.catchUpMaximum = $0 }
+    }
+
+    private static func applyConfigEffects(
+        _ values: [String: Any],
+        to effects: inout LyricsConfiguration.Effects
+    ) {
+        let known: Set<String> = [
+            "highlightMode", "wordFadeWidth", "topEdgeFadeFraction", "bottomEdgeFadeFraction",
+            "forcesLineTiming", "isBlurEnabled", "blurRadius", "blurRowStep", "maxBlurRadius",
+            "blurTransition", "bakesSettledBlur", "isInactiveRowScaleEnabled", "inactiveRowScale",
+            "isEmphasisEnabled", "groupsEmphasisByWord", "isGlowEnabled", "glowRadiusScale", "glowExposure",
+        ]
+        warnUnknownKeys(values, known: known, prefix: "effects")
+        if let raw = values["highlightMode"] {
+            if let text = string(raw) {
+                switch text {
+                case "smooth": effects.highlightMode = .smooth
+                case "discrete": effects.highlightMode = .discrete
+                default: warnInvalidConfig("effects.highlightMode", expected: "'smooth' | 'discrete'")
+                }
+            } else { warnInvalidConfig("effects.highlightMode", expected: "string") }
+        }
+        applyDouble(values, key: "wordFadeWidth", prefix: "effects", clamp: 0.05...10) { effects.wordFadeWidth = $0 }
+        applyDouble(values, key: "topEdgeFadeFraction", prefix: "effects", clamp: 0...0.5) { effects.topEdgeFadeFraction = $0 }
+        applyDouble(values, key: "bottomEdgeFadeFraction", prefix: "effects", clamp: 0...0.5) { effects.bottomEdgeFadeFraction = $0 }
+        applyBool(values, key: "forcesLineTiming", prefix: "effects") { effects.forcesLineTiming = $0 }
+        applyBool(values, key: "isBlurEnabled", prefix: "effects") { effects.isBlurEnabled = $0 }
+        applyDouble(values, key: "blurRadius", prefix: "effects", clamp: 0...40) { effects.blurRadius = $0 }
+        applyDouble(values, key: "blurRowStep", prefix: "effects", clamp: 0...20) { effects.blurRowStep = $0 }
+        applyDouble(values, key: "maxBlurRadius", prefix: "effects", clamp: 0...60) { effects.maxBlurRadius = $0 }
+        applyDouble(values, key: "blurTransition", prefix: "effects", clamp: 0...5) { effects.blurTransition = $0 }
+        applyBool(values, key: "bakesSettledBlur", prefix: "effects") { effects.bakesSettledBlur = $0 }
+        applyBool(values, key: "isInactiveRowScaleEnabled", prefix: "effects") { effects.isInactiveRowScaleEnabled = $0 }
+        applyDouble(values, key: "inactiveRowScale", prefix: "effects", clamp: 0.5...1.2) { effects.inactiveRowScale = $0 }
+        applyBool(values, key: "isEmphasisEnabled", prefix: "effects") { effects.isEmphasisEnabled = $0 }
+        applyBool(values, key: "groupsEmphasisByWord", prefix: "effects") { effects.groupsEmphasisByWord = $0 }
+        applyBool(values, key: "isGlowEnabled", prefix: "effects") { effects.isGlowEnabled = $0 }
+        applyDouble(values, key: "glowRadiusScale", prefix: "effects", clamp: 0...5) { effects.glowRadiusScale = $0 }
+        applyDouble(values, key: "glowExposure", prefix: "effects", clamp: 0...20) { effects.glowExposure = $0 }
+    }
+
+    private static func applyConfigContent(
+        _ values: [String: Any],
+        to content: inout LyricsConfiguration.Content
+    ) {
+        let known: Set<String> = [
+            "showsTranslation", "showsRomanization", "showsRuby",
+            "preferredTranslationLanguage", "preferredRomanizationLanguage",
+            "obscenityFilter", "obscenityMaskCharacter", "footerText",
+        ]
+        warnUnknownKeys(values, known: known, prefix: "content")
+        applyBool(values, key: "showsTranslation", prefix: "content") { content.showsTranslation = $0 }
+        applyBool(values, key: "showsRomanization", prefix: "content") { content.showsRomanization = $0 }
+        applyBool(values, key: "showsRuby", prefix: "content") { content.showsRuby = $0 }
+        applyOptionalString(values, key: "preferredTranslationLanguage", prefix: "content") {
+            content.preferredTranslationLanguage = $0
+        }
+        applyOptionalString(values, key: "preferredRomanizationLanguage", prefix: "content") {
+            content.preferredRomanizationLanguage = $0
+        }
+        if let raw = values["obscenityFilter"] {
+            if let text = string(raw), let filter = obscenityFilter(text) {
+                content.obscenityFilter = filter
+            } else { warnInvalidConfig("content.obscenityFilter", expected: "'disabled' | 'partial' | 'full'") }
+        }
+        if let raw = values["obscenityMaskCharacter"] {
+            if let text = string(raw), !text.isEmpty {
+                content.obscenityMaskCharacter = text
+            } else { warnInvalidConfig("content.obscenityMaskCharacter", expected: "non-empty string") }
+        }
+        applyOptionalString(values, key: "footerText", prefix: "content") { content.footerText = $0 }
+    }
+
+    private static func applyConfigBehavior(
+        _ values: [String: Any],
+        to behavior: inout LyricsConfiguration.Behavior
+    ) {
+        warnUnknownKeys(values, known: ["timing", "interaction", "outro"], prefix: "behavior")
+        if let raw = values["timing"] {
+            if let dict = raw as? [String: Any] {
+                let locked: Set<String> = ["trackOffset", "seekOffset", "highlightAdvance", "visualAdvance"]
+                let known: Set<String> = Set([
+                    "isLeadInEnabled", "advanceStrategy", "leadIn", "nearSwitchGap",
+                    "bridgeShortGap", "backgroundYieldsToNextLine", "preservesCompletedParallelHighlight",
+                    "highlightAnticipation",
+                ]).union(locked)
+                warnUnknownKeys(dict, known: known, prefix: "behavior.timing")
+                for key in locked.sorted() where dict[key] != nil {
+                    Log.warning("[lyrics.native] config.behavior.timing.\(key): host-owned timing offset (ignored)", category: .lyrics)
+                }
+                applyBool(dict, key: "isLeadInEnabled", prefix: "behavior.timing") { behavior.timing.isLeadInEnabled = $0 }
+                if let strategyRaw = dict["advanceStrategy"] {
+                    if let text = string(strategyRaw), let strategy = LyricsAdvanceStrategy(rawValue: text) {
+                        behavior.timing.advanceStrategy = strategy
+                    } else { warnInvalidConfig("behavior.timing.advanceStrategy", expected: "LyricsAdvanceStrategy rawValue") }
+                }
+                applyDouble(dict, key: "leadIn", prefix: "behavior.timing", clamp: 0...5) { behavior.timing.leadIn = $0 }
+                applyDouble(dict, key: "nearSwitchGap", prefix: "behavior.timing", clamp: 0...2) { behavior.timing.nearSwitchGap = $0 }
+                applyDouble(dict, key: "bridgeShortGap", prefix: "behavior.timing", clamp: 0...5) { behavior.timing.bridgeShortGap = $0 }
+                applyBool(dict, key: "backgroundYieldsToNextLine", prefix: "behavior.timing") { behavior.timing.backgroundYieldsToNextLine = $0 }
+                applyBool(dict, key: "preservesCompletedParallelHighlight", prefix: "behavior.timing") { behavior.timing.preservesCompletedParallelHighlight = $0 }
+                applyDouble(dict, key: "highlightAnticipation", prefix: "behavior.timing", clamp: 0...2) { behavior.timing.highlightAnticipation = $0 }
+            } else { warnInvalidConfig("behavior.timing", expected: "object") }
+        }
+        if let raw = values["interaction"] {
+            if let dict = raw as? [String: Any] {
+                warnUnknownKeys(
+                    dict,
+                    known: ["browseResumeDelay", "pointerExitDelay", "showsHoverBackground", "showsTapHighlight"],
+                    prefix: "behavior.interaction"
+                )
+                applyOptionalDouble(dict, key: "browseResumeDelay", prefix: "behavior.interaction", clamp: 0...60) {
+                    behavior.interaction.browseResumeDelay = $0
+                }
+                applyDouble(dict, key: "pointerExitDelay", prefix: "behavior.interaction", clamp: 0...5) {
+                    behavior.interaction.pointerExitDelay = $0
+                }
+                applyBool(dict, key: "showsHoverBackground", prefix: "behavior.interaction") {
+                    behavior.interaction.showsHoverBackground = $0
+                }
+                if let tapRaw = dict["showsTapHighlight"] {
+                    if tapRaw is NSNull {
+                        behavior.interaction.showsTapHighlight = nil
+                    } else if let value = bool(tapRaw) {
+                        behavior.interaction.showsTapHighlight = value
+                    } else { warnInvalidConfig("behavior.interaction.showsTapHighlight", expected: "boolean or null") }
+                }
+            } else { warnInvalidConfig("behavior.interaction", expected: "object") }
+        }
+        if let raw = values["outro"] {
+            if let dict = raw as? [String: Any] {
+                warnUnknownKeys(
+                    dict,
+                    known: ["autoHide", "minimumDuration", "hideDelay", "fadeDuration"],
+                    prefix: "behavior.outro"
+                )
+                applyBool(dict, key: "autoHide", prefix: "behavior.outro") { behavior.outro.autoHide = $0 }
+                applyDouble(dict, key: "minimumDuration", prefix: "behavior.outro", clamp: 0...60) { behavior.outro.minimumDuration = $0 }
+                applyDouble(dict, key: "hideDelay", prefix: "behavior.outro", clamp: 0...30) { behavior.outro.hideDelay = $0 }
+                applyDouble(dict, key: "fadeDuration", prefix: "behavior.outro", clamp: 0...10) { behavior.outro.fadeDuration = $0 }
+            } else { warnInvalidConfig("behavior.outro", expected: "object") }
+        }
+    }
+
+    private static func warnInvalidConfig(_ path: String, expected: String) {
+        Log.warning("[lyrics.native] config.\(path): expected \(expected) (ignored)", category: .lyrics)
+    }
+
+    private static func warnUnknownKeys(_ values: [String: Any], known: Set<String>, prefix: String) {
+        for key in values.keys.sorted() where !known.contains(key) {
+            Log.warning("[lyrics.native] config.\(prefix).\(key): unknown key (ignored)", category: .lyrics)
+        }
+    }
+
+    private static func strictDouble(_ value: Any?) -> Double? {
+        if let number = value as? NSNumber, CFGetTypeID(number) == CFBooleanGetTypeID() {
+            return nil
+        }
+        return double(value)
+    }
+
+    private static func applyDouble(
+        _ values: [String: Any],
+        key: String,
+        prefix: String,
+        clamp range: ClosedRange<Double>? = nil,
+        apply: (Double) -> Void
+    ) {
+        guard let raw = values[key] else { return }
+        guard let value = strictDouble(raw), value.isFinite else {
+            warnInvalidConfig("\(prefix).\(key)", expected: "number")
+            return
+        }
+        if let range {
+            apply(min(range.upperBound, max(range.lowerBound, value)))
+        } else {
+            apply(value)
+        }
+    }
+
+    private static func applyOptionalDouble(
+        _ values: [String: Any],
+        key: String,
+        prefix: String,
+        clamp range: ClosedRange<Double>? = nil,
+        apply: (Double?) -> Void
+    ) {
+        guard let raw = values[key] else { return }
+        if raw is NSNull {
+            apply(nil)
+            return
+        }
+        guard let value = strictDouble(raw), value.isFinite else {
+            warnInvalidConfig("\(prefix).\(key)", expected: "number or null")
+            return
+        }
+        if let range {
+            apply(min(range.upperBound, max(range.lowerBound, value)))
+        } else {
+            apply(value)
+        }
+    }
+
+    private static func applyBool(
+        _ values: [String: Any],
+        key: String,
+        prefix: String,
+        apply: (Bool) -> Void
+    ) {
+        guard let raw = values[key] else { return }
+        guard let value = bool(raw) else {
+            warnInvalidConfig("\(prefix).\(key)", expected: "boolean")
+            return
+        }
+        apply(value)
+    }
+
+    private static func applyOptionalString(
+        _ values: [String: Any],
+        key: String,
+        prefix: String,
+        apply: (String?) -> Void
+    ) {
+        guard let raw = values[key] else { return }
+        if raw is NSNull {
+            apply(nil)
+            return
+        }
+        guard let text = string(raw) else {
+            warnInvalidConfig("\(prefix).\(key)", expected: "string or null")
+            return
+        }
+        apply(text.isEmpty ? nil : text)
+    }
+
+    private static func applyOptionalFontWeight(
+        _ values: [String: Any],
+        key: String,
+        prefix: String,
+        apply: (LyricsFontWeight?) -> Void
+    ) {
+        guard let raw = values[key] else { return }
+        if raw is NSNull {
+            apply(nil)
+            return
+        }
+        if let number = double(raw), number.isFinite {
+            apply(fontWeight(number))
+            return
+        }
+        if let text = string(raw), let weight = parseNamedFontWeight(text) {
+            apply(weight)
+            return
+        }
+        warnInvalidConfig("\(prefix).\(key)", expected: "CSS weight number (100...900), weight name, or null")
+    }
+
+    private static func parseNamedFontWeight(_ name: String) -> LyricsFontWeight? {
+        switch name.lowercased() {
+        case "ultralight", "ultra-light": return .ultraLight
+        case "thin": return .thin
+        case "light": return .light
+        case "regular", "normal": return .regular
+        case "medium": return .medium
+        case "semibold", "semi-bold": return .semibold
+        case "bold": return .bold
+        case "heavy": return .heavy
+        case "black": return .black
+        default: return nil
+        }
+    }
+
+    private static func parseConfigColor(_ raw: Any) -> LyricsColor? {
+        if let dict = raw as? [String: Any],
+           let r = double(dict["red"]),
+           let g = double(dict["green"]),
+           let b = double(dict["blue"]) {
+            let a = double(dict["alpha"]) ?? 1
+            let p3 = bool(dict["usesDisplayP3"]) ?? false
+            return LyricsColor(r, g, b, alpha: a, displayP3: p3)
+        }
+        let sentinel = LyricsColor(-1, -1, -1, alpha: -1)
+        let parsed = color(raw, fallback: sentinel)
+        return parsed == sentinel ? nil : parsed
+    }
+
+    private static func parseBlendMode(_ raw: String) -> LyricsBlendMode? {
+        switch raw.lowercased() {
+        case "normal": return .normal
+        case "plus-lighter", "pluslighter": return .plusLighter
+        case "plus-darker", "plusdarker": return .plusDarker
+        case "screen": return .screen
+        case "overlay": return .overlay
+        case "lighten": return .lighten
+        case "darken": return .darken
+        case "multiply": return .multiply
+        case "color-dodge", "colordodge": return .colorDodge
+        case "saturation": return .saturation
+        default: return nil
+        }
+    }
+
+    private static func applyOptionalBlendMode(
+        _ values: [String: Any],
+        key: String,
+        prefix: String,
+        apply: (LyricsBlendMode?) -> Void
+    ) {
+        guard let raw = values[key] else { return }
+        if raw is NSNull {
+            apply(nil)
+            return
+        }
+        if let text = string(raw), let mode = parseBlendMode(text) {
+            apply(mode)
+            return
+        }
+        warnInvalidConfig("\(prefix).\(key)", expected: "LyricsBlendMode or null")
+    }
+
+    private static func parseSpringParameters(_ raw: Any) -> SpringParameters? {
+        guard let dict = raw as? [String: Any] else { return nil }
+        let defaults = SpringParameters()
+        let mass = double(dict["mass"]) ?? defaults.mass
+        let damping = double(dict["damping"]) ?? defaults.damping
+        let stiffness = double(dict["stiffness"]) ?? defaults.stiffness
+        let isSoft = bool(dict["isSoft"]) ?? defaults.isSoft
+        guard mass.isFinite, damping.isFinite, stiffness.isFinite else { return nil }
+        return SpringParameters(
+            mass: max(0.01, mass),
+            damping: max(0.01, damping),
+            stiffness: max(0.01, stiffness),
+            isSoft: isSoft
+        )
     }
 }

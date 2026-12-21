@@ -41,6 +41,8 @@ enum SkinComponentContract {
         "romanizationLanguage", "showRomanization", "showRuby", "showTranslation", "springBounce", "springDuration",
         "surface", "textColor", "translationFontSize", "translationFontWeight", "translationLanguage", "wordFadeWidth",
         "wordHighlightMode", "topFadeRange", "bottomFadeRange", "topEdgeOpacity", "bottomEdgeOpacity", "maximumWidth",
+        // Versioned structured LyricsConfiguration patch (host-protected paths restored post-apply).
+        "config",
         // Author-level shorthands, resolved by the mapper on every App update.
         "highlight", "hierarchy", "activeColor", "inactiveLevel", "translationLevel", "hierarchyBase", "userSettings",
     ]

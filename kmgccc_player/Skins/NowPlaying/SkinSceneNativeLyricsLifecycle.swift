@@ -62,13 +62,16 @@ struct SkinSceneNativeLyricsLifecycle: View {
     private func applyAuthorConfiguration() {
         var values = configuration?.values ?? [:]
         for key in ["renderScale", "fpsCap", "cacheBudgetBytes", "overscanPx", "timeOffsetMs", "seekTimeOffsetMs"] { values.removeValue(forKey: key) }
-        if reduceMotion { values["enableSpring"] = .boolean(false) }
         guard !values.isEmpty,
               let data = try? JSONEncoder().encode(values),
               let json = String(data: data, encoding: .utf8) else {
-            NativeLyricsSurfaceManager.shared.setSceneConfigurationOverride(nil, for: role, owner: owner)
+            if reduceMotion {
+                NativeLyricsSurfaceManager.shared.setSceneConfigurationOverride("{}", for: role, owner: owner, reduceMotion: true)
+            } else {
+                NativeLyricsSurfaceManager.shared.setSceneConfigurationOverride(nil, for: role, owner: owner, reduceMotion: false)
+            }
             return
         }
-        NativeLyricsSurfaceManager.shared.setSceneConfigurationOverride(json, for: role, owner: owner)
+        NativeLyricsSurfaceManager.shared.setSceneConfigurationOverride(json, for: role, owner: owner, reduceMotion: reduceMotion)
     }
 }
