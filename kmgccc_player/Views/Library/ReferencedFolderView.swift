@@ -13,7 +13,6 @@ struct ReferencedFolderView: View {
     @ObservedObject var appSession: AppSessionHost
     let pageController: PlaylistPageController
     @EnvironmentObject private var themeStore: ThemeStore
-    @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.motionTokens) private var motionTokens
     @Environment(\.motionPolicy) private var configuredMotionPolicy
@@ -580,7 +579,7 @@ struct ReferencedFolderView: View {
                             track: track,
                             tintMode: appSettings.artworkTintMode,
                             cacheServices: cacheServices,
-                            colorScheme: colorScheme
+                            colorScheme: themeStore.colorScheme
                         ) { artworkTintColor in
                             HStack(spacing: 10) {
                                 Image(systemName: track.availability.isPlayable ? "music.note" : "exclamationmark.triangle")

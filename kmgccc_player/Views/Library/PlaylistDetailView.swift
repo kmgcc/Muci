@@ -568,7 +568,8 @@ struct PlaylistDetailView: View {
             rowPrimaryColor: themeStore.appForegroundPalette.primaryColor,
             rowSecondaryColor: themeStore.appForegroundPalette.secondaryColor,
             rowTertiaryColor: themeStore.appForegroundPalette.tertiaryColor,
-            artworkTintMode: settings.artworkTintMode
+            artworkTintMode: settings.artworkTintMode,
+            rowColorScheme: themeStore.colorScheme
         ) {
             if inScope {
                 trackMenu(trackID: row.id)

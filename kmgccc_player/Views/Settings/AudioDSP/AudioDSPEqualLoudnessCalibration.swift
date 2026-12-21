@@ -66,7 +66,7 @@ struct AudioDSPEqualLoudnessStatus: View {
                                 .overlay(
                                     Text("标定")
                                         .font(.system(size: 13, weight: .medium))
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(themeStore.accentColor.accentForeground)
                                 )
                                 .opacity(isPromptingCalibration ? 1.0 : 0.0)
                                 .allowsHitTesting(false)
