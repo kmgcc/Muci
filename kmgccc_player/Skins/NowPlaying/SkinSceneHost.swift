@@ -215,16 +215,19 @@ struct SkinSceneHost: View {
                 isVisible: nativeLyricsVisible
             )
 
-            if uiState.isWindowPlaybackQueueVisible && isActive && !sceneDrawsQueue {
-                let cardWidth = min(max(280, viewport.size.width - 48), 380)
-                let cardHeight = min(max(300, viewport.size.height - 140), 540)
-                SkinSceneQueuePanel()
-                    .frame(width: cardWidth, height: cardHeight)
-                    .padding(.trailing, 20)
-                    .frame(width: viewport.size.width, height: viewport.size.height, alignment: .trailing)
-                    .skinControlRegion()
-                    .transition(.opacity.combined(with: .offset(x: 16)))
+            ZStack(alignment: .trailing) {
+                if uiState.isWindowPlaybackQueueVisible && isActive && !sceneDrawsQueue {
+                    let cardWidth = min(max(280, viewport.size.width - 48), 380)
+                    let cardHeight = min(max(300, viewport.size.height - 140), 540)
+                    SkinSceneQueuePanel()
+                        .frame(width: cardWidth, height: cardHeight)
+                        .padding(.trailing, 20)
+                        .skinControlRegion()
+                        .transition(.opacity.combined(with: .offset(x: 16)))
+                }
             }
+            .frame(width: viewport.size.width, height: viewport.size.height, alignment: .trailing)
+            .motionAnimation(.navigation, value: uiState.isWindowPlaybackQueueVisible)
           }
           .motionArtworkCovered(isCoveredByMotionArtwork)
           // Inside the control host, so the items reach its sheets and the scene's actions.

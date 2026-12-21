@@ -460,10 +460,6 @@ struct WindowPlaybackQueuePanelView: View {
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: true) {
                 LazyVStack(spacing: 4) {
-                    Color.clear
-                        .frame(height: 8)
-                        .accessibilityHidden(true)
-
                     ForEach(tracks.indices, id: \.self) { index in
                         let track = tracks[index]
                         WindowPlaybackQueueRow(
@@ -482,13 +478,9 @@ struct WindowPlaybackQueuePanelView: View {
                             LibraryTrackDragPayload(sessionID: libraryVM.trackDragSessionID, trackIDs: [track.id])
                         }
                     }
-
-                    Color.clear
-                        .frame(height: 8)
-                        .accessibilityHidden(true)
                 }
             }
-            .mask(queueListMask)
+            .modifier(ScrollEdgeFadeTrackingMask(topFadeHeight: 16, bottomFadeHeight: 20))
             .onAppear {
                 revealCurrentTrack(using: proxy, animated: false)
                 hasPerformedInitialScroll = true
@@ -516,16 +508,6 @@ struct WindowPlaybackQueuePanelView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         .padding(.bottom, 30)
-    }
-
-    private var queueListMask: some View {
-        VStack(spacing: 0) {
-            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                .frame(height: 14)
-            Rectangle().fill(.black)
-            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                .frame(height: 18)
-        }
     }
 
     private var titleText: String {

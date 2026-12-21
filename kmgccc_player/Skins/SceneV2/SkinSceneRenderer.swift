@@ -642,6 +642,7 @@ struct SkinSceneNodeV2View: View {
             default: .vertical
             }
             let showsIndicators = values["showsIndicators"]?.isTruthy != false
+            let edgeFade = scrollEdgeFade(values["edgeFade"])
             let declaredAlign = values["align"]?.textValue ?? ""
             let isHorizontalOnly = axes == .horizontal
             let horizontalAlign: HorizontalAlignment = declaredAlign.isEmpty ? .leading : SkinFlexAlign(declaredAlign).horizontal
@@ -669,7 +670,13 @@ struct SkinSceneNodeV2View: View {
                     .frame(minWidth: size.width, alignment: Alignment(horizontal: horizontalAlign, vertical: .top))
                 )
             }
-            let scrollView = SkinSceneFollowingScroll(target: target, axes: axes, showsIndicators: showsIndicators) {
+            let scrollView = SkinSceneFollowingScroll(
+                target: target,
+                axes: axes,
+                showsIndicators: showsIndicators,
+                topEdgeFade: edgeFade.top,
+                bottomEdgeFade: edgeFade.bottom
+            ) {
                 scrollContent
             }
             if isHorizontalOnly {
@@ -1035,11 +1042,30 @@ private func textAlignment(_ name: String) -> TextAlignment {
     }
 }
 
+private func scrollEdgeFade(_ value: SkinValue?) -> (top: CGFloat, bottom: CGFloat) {
+    guard let value else { return (0, 0) }
+    switch value {
+    case .number(let radius) where radius.isFinite:
+        let clamped = max(0, CGFloat(radius))
+        return (clamped, clamped)
+    case .boolean(true):
+        return (24, 24)
+    case .record(let fields):
+        let top = max(0, CGFloat(fields["top"]?.numberValue ?? 0))
+        let bottom = max(0, CGFloat(fields["bottom"]?.numberValue ?? 0))
+        return (top, bottom)
+    default:
+        return (0, 0)
+    }
+}
+
 /// A scroll region that brings the repeat cell at `target` to its centre when the value changes.
 private struct SkinSceneFollowingScroll<Content: View>: View {
     let target: Int?
     var axes: Axis.Set = .vertical
     var showsIndicators = true
+    var topEdgeFade: CGFloat = 0
+    var bottomEdgeFade: CGFloat = 0
     @ViewBuilder let content: () -> Content
     @Environment(\.motionTokens) private var motionTokens
     @Environment(\.motionPolicy) private var motionPolicy
@@ -1047,12 +1073,22 @@ private struct SkinSceneFollowingScroll<Content: View>: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-            ScrollView(axes, showsIndicators: showsIndicators) { content() }
+            let scroll = ScrollView(axes, showsIndicators: showsIndicators) { content() }
                 .onChange(of: target, initial: true) { _, next in
                     guard let next, next >= 0 else { return }
                     let animation = motionPolicy.resolvedAnimation(for: motionTokens[.layout], accessibilityReduceMotion: accessibilityReduceMotion)
                     withAnimation(animation) { proxy.scrollTo(next, anchor: .center) }
                 }
+            if axes.contains(.vertical), topEdgeFade > 0 || bottomEdgeFade > 0 {
+                scroll.modifier(
+                    ScrollEdgeFadeTrackingMask(
+                        topFadeHeight: topEdgeFade,
+                        bottomFadeHeight: bottomEdgeFade
+                    )
+                )
+            } else {
+                scroll
+            }
         }
     }
 }

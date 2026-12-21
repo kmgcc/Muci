@@ -134,7 +134,7 @@
 - **四边内缩**：`layer` 的子节点支持 `frame.inset`（数字、单位字符串或四边/双向对象）。同时声明相对边（如 `leading` 与 `trailing`）时自动推导宽高；只声明单侧边时建议搭配显式 `width` 或 `height`。
 - **Flex 与自动换行**：`row`、`column` 与 `stack` 支持 `align`（`start`、`center`、`end`、`stretch`，也接受 `leading`、`top`、`trailing`、`bottom`）、`justify`（`start`、`center`、`end`、`between`、`around`、`evenly`）、`wrap` 与 `lineSpacing`；子节点在 `frame` 中写 `flex`（正数权重）或 `fillWidth` / `fillHeight` 即可分配剩余主轴空间或单向撑满。
 - **自适应网格**：`grid` 支持 `minColumnWidth`、可选 `maxColumnWidth`，以及独立的 `columnSpacing` 与 `rowSpacing`（省略时沿用 `spacing`），窗口缩放时自动增减列数。
-- **多向滚动**：`scroll` 支持 `axis`（`vertical`、`horizontal`、`both`）、`showsIndicators`（默认 `true`）与 `align`。纵向 `scroll` 设 `"align": "center"` 并放入带 `maxWidth` 与 `fillWidth: true` 的容器，即可得到宽屏居中、窄屏贴边的页面列。
+- **多向滚动**：`scroll` 支持 `axis`（`vertical`、`horizontal`、`both`）、`showsIndicators`（默认 `true`）、`align` 与 `edgeFade`（数字、布尔值或 `{top, bottom}`，仅在该侧仍有可滚动内容时羽化淡出）。纵向 `scroll` 设 `"align": "center"` 并放入带 `maxWidth` 与 `fillWidth: true` 的容器，即可得到宽屏居中、窄屏贴边的页面列。
 - **宿主安全区**：声明 `host@1` 后可读取 `host.safeInsets`（`top`、`bottom`、`leading`、`trailing` 与 `topTrailingControlsWidth`）。`topTrailingControlsWidth` 为全屏右上角未接管宿主按钮的实际占位宽度，窗口模式或全部接管时为 `0`。顶栏尾距可写 `"=max(20, host.safeInsets.topTrailingControlsWidth + 16)"`。
 - **样式复用（`styles@1`）**：在 `manifest.json` 或场景顶层的 `styles` 中定义命名样式（同名时场景定义覆盖清单定义），节点通过 `"style": "card"` 或 `"style": ["card", "hoverSurface"]` 引用。样式在编译期静态展开，支持 `extends` 继承（单个名称或名称数组，并检测循环引用）；合并时 `frame` 与 `props` 做一级浅合并，`variants` 按顺序拼接，节点自身属性优先。在 `adaptive: true` 的子树内，可直接用 `self.surface` 与 `self.surfaceHover` 作为语义表面底色。
 

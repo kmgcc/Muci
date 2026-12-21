@@ -137,8 +137,8 @@ struct FullscreenQueueView: View {
         }
     }
 
-    /// Top safe spacing to prevent first item being eaten by fade overlay - reduced for tighter layout
-    private var listTopSafeSpacing: CGFloat { 14 * scale }
+    /// Soft alpha fade height applied dynamically at scrolled edges
+    private var listEdgeFadeHeight: CGFloat { 18 * scale }
 
     // MARK: - Track List
 
@@ -146,11 +146,6 @@ struct FullscreenQueueView: View {
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: true) {
                 LazyVStack(spacing: rowSpacing) {
-                    // Top spacer: ensures first item starts below fade region
-                    Color.clear
-                        .frame(height: listTopSafeSpacing)
-                        .accessibilityHidden(true)
-
                     ForEach(tracks.indices, id: \.self) { index in
                         let track = tracks[index]
                         QueueRow(
@@ -169,15 +164,15 @@ struct FullscreenQueueView: View {
                             LibraryTrackDragPayload(sessionID: libraryVM.trackDragSessionID, trackIDs: [track.id])
                         }
                     }
-
-                    // Bottom spacer: ensures last item doesn't get eaten by bottom fade
-                    Color.clear
-                        .frame(height: listTopSafeSpacing)
-                        .accessibilityHidden(true)
                 }
             }
             .coordinateSpace(name: Self.scrollCoordinateSpaceName)
-            .mask(trackListMask)
+            .modifier(
+                ScrollEdgeFadeTrackingMask(
+                    topFadeHeight: listEdgeFadeHeight,
+                    bottomFadeHeight: listEdgeFadeHeight
+                )
+            )
             .onAppear {
                 revealCurrentTrack(using: proxy, animated: false)
                 hasPerformedInitialScroll = true
@@ -193,31 +188,6 @@ struct FullscreenQueueView: View {
                     using: proxy
                 )
             }
-        }
-    }
-
-    /// Mask that creates true alpha fade at top and bottom edges
-    private var trackListMask: some View {
-        VStack(spacing: 0) {
-            // Top fade: from transparent to opaque
-            LinearGradient(
-                colors: [.clear, .black],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: listTopSafeSpacing)
-
-            // Middle: fully opaque
-            Rectangle()
-                .fill(.black)
-
-            // Bottom fade: from opaque to transparent
-            LinearGradient(
-                colors: [.black, .clear],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: listTopSafeSpacing)
         }
     }
 

@@ -337,6 +337,9 @@
         "showsIndicators": {
           "description": "scroll: whether scroll indicators are shown (defaults to true)"
         },
+        "edgeFade": {
+          "description": "scroll: dynamic vertical edge fade height as a number, boolean, or {top, bottom} object; each edge fades only while content extends past it"
+        },
         "items": {},
         "layout": {},
         "when": {},

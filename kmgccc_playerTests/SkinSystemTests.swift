@@ -883,6 +883,9 @@ final class SkinSystemTests: XCTestCase {
         """
         let program = try compile(valid)
         XCTAssertTrue(program.domains.contains(.host))
+        XCTAssertNoThrow(try compile(#"{"type":"scroll","edgeFade":{"top":20,"bottom":36},"children":[]}"#))
+        XCTAssertNoThrow(try compile(#"{"type":"scroll","edgeFade":24,"children":[]}"#))
+        XCTAssertNoThrow(try compile(#"{"type":"scroll","edgeFade":true,"children":[]}"#))
         XCTAssertThrowsError(try compile(#"{"type":"grid","minColumnWidth":"wide","children":[]}"#))
         XCTAssertThrowsError(try compile(#"{"type":"scroll","showsIndicators":"no","children":[]}"#))
 
