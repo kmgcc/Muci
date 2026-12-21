@@ -71,7 +71,8 @@ final class SmartPlaybackController {
     private var shouldSampleContext = false
     private var continuationSuppressed = false
     private var recommendationTask: Task<Void, Never>?
-    private static let recommendationLookahead = 3
+    private static let recommendationLookahead = 20
+    private static let recommendationRefillThreshold = 15
 
     /// History uses a main-actor SwiftData context. Keep its durable write out
     /// of the track-switch frame while retaining every event in order.
@@ -329,13 +330,14 @@ final class SmartPlaybackController {
         }
     }
 
-    /// Materialize a short lookahead once. Prefetch and both advance paths then
-    /// see the same ordered candidates, even when the initial collection was one song.
+    /// Materialize a rolling lookahead of 15–20 tracks once. Prefetch and both
+    /// advance paths then see the same ordered candidates, even when the initial
+    /// collection was one song.
     func prepareUpcomingTracks() {
         guard isShuffleEnabled, !continuationSuppressed, let currentIndex, let currentTrack else { return }
         let upcoming = queue.dropFirst(currentIndex + 1).lazy.filter { self.isPlayable($0.track) }
         let upcomingIDs = upcoming.prefix(Self.recommendationLookahead).map { $0.track.id }
-        guard upcomingIDs.count < 2 else { return }
+        guard upcomingIDs.count < Self.recommendationRefillThreshold else { return }
         let count = Self.recommendationLookahead - upcomingIDs.count
         var additions: [Track] = []
 

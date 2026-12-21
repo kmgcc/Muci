@@ -466,6 +466,32 @@ final class SmartPlaybackQueueLookupTests: XCTestCase {
         controller.stop()
     }
 
+    func testShuffleLookaheadKeepsAtLeastFifteenUpcomingTracksAndRefills() {
+        let library = (0..<40).map { Track(title: "Track \($0)") }
+        let controller = makeController(recommendations: { library })
+        controller.startPlayback(tracks: [library[0]], startingAt: 0, shuffle: true)
+        controller.prepareUpcomingTracks()
+
+        func upcomingCount() -> Int {
+            guard let index = controller.getCurrentQueueIndex() else { return 0 }
+            return controller.getCurrentQueue().count - index - 1
+        }
+
+        XCTAssertEqual(upcomingCount(), 20)
+        for step in 1...6 {
+            XCTAssertNotNil(controller.nextTrack())
+            controller.prepareUpcomingTracks()
+            let remaining = upcomingCount()
+            if step <= 5 {
+                XCTAssertEqual(remaining, 20 - step)
+            } else {
+                XCTAssertEqual(remaining, 20)
+            }
+            XCTAssertGreaterThanOrEqual(remaining, 15)
+        }
+        controller.stop()
+    }
+
     private func makeController(recommendations: @escaping () -> [Track] = { [] }) -> SmartPlaybackController {
         let preferences = PreferenceStatsService()
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
