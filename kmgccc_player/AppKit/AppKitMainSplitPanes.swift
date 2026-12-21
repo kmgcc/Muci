@@ -374,6 +374,8 @@ struct AppKitMainContentPaneRoot: View {
 
             PagePresentation(
                 revision: presentationRevision,
+                colorScheme: themeStore.colorScheme,
+                accentColor: themeStore.accentColor,
                 isPresented: (!homeMode || homeSearchActive) && readiness
             ) {
               Group {

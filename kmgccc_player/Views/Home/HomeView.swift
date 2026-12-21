@@ -69,6 +69,8 @@ struct HomeView: View {
         HomeThemeSnapshotReader { homeTheme in
             PagePresentation(
                 revision: contentTransitionKey,
+                colorScheme: colorScheme,
+                accentColor: homeTheme.accentColor,
                 isPresented: (layout.allowsHomeInteraction || (layout.isHomeMode && layout.isEmbeddedFullscreenActive && !layout.isHomeSearchActive)) && !shouldShowStartupLoading
             ) {
                 if shouldShowStartupLoading {
@@ -643,10 +645,14 @@ private struct HomeThemeGenerationObserver: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
             .task(id: themeStore.themeGeneration) {
-                do {
-                    try await Task.sleep(for: .milliseconds(700))
-                } catch {
-                    return
+                // Coalesce artwork changes, but never hold the previous
+                // appearance's foregrounds over a newly switched background.
+                if snapshot.semanticPalette.scheme == themeStore.semanticPalette.scheme {
+                    do {
+                        try await Task.sleep(for: .milliseconds(700))
+                    } catch {
+                        return
+                    }
                 }
                 guard !Task.isCancelled else { return }
 
