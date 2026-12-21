@@ -51,28 +51,19 @@ struct AudioVisualizationSelectorRow: View {
 
     private var spectrumCountRow: some View {
         let range = SkinSpectrumBandCount.range
-        let count = SkinSpectrumBandCount.clamped(spectrumBandCount)
-        return HStack(spacing: presentationStyle.scaled(8)) {
-            Text("段数")
-                .settingsRowLabelStyle()
-                .padding(.leading, presentationStyle.scaled(14))
-            Spacer()
-            Slider(
-                value: Binding(
-                    get: { Double(count) },
-                    set: { spectrumBandCount = SkinSpectrumBandCount.clamped(Int($0.rounded())) }
-                ),
-                in: Double(range.lowerBound)...Double(range.upperBound),
-                step: 1
-            )
-            .tint(knobColor)
-            .frame(width: presentationStyle.scaled(140))
-            Text("\(count)")
-                .font(presentationStyle.captionFont)
-                .foregroundStyle(presentationStyle.settingsSecondaryTextColor(appColors: appColors))
-                .monospacedDigit()
-                .frame(width: presentationStyle.scaled(20), alignment: .trailing)
-        }
+        return DSPRangeSliderRow(
+            title: "段数",
+            value: Binding(
+                get: { Double(SkinSpectrumBandCount.clamped(spectrumBandCount)) },
+                set: { spectrumBandCount = SkinSpectrumBandCount.clamped(Int($0.rounded())) }
+            ),
+            range: Double(range.lowerBound)...Double(range.upperBound),
+            step: 1,
+            unit: "",
+            fractionDigits: 0
+        )
+        .tint(knobColor)
+        .padding(.leading, presentationStyle.scaled(14))
     }
 
     private var selectorRow: some View {

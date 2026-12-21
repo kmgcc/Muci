@@ -136,7 +136,7 @@ struct FullscreenLyricsTabView: View {
 
     private var fontsSection: some View {
         SettingsSection("字体") {
-            VStack(alignment: .leading, spacing: presentationStyle.groupSpacing) {
+            DSPRangeSliderGroup(spacing: presentationStyle.groupSpacing) {
                 SettingsSwitchRow(
                     title: "按皮肤单独设置字体",
                     isOn: $fullscreenLyricsUsesPerSkinTypography,
@@ -148,17 +148,14 @@ struct FullscreenLyricsTabView: View {
 
                 Divider().padding(.vertical, presentationStyle.dividerVerticalPadding)
 
-                HStack {
-                    Text("主歌词字号")
-                        .font(.system(size: presentationStyle.rowFontSize, weight: .medium))
-                        .foregroundStyle(presentationStyle.settingsPrimaryTextColor(appColors: appColors))
-                    Spacer()
-                    Text("\(Int(fullscreenLyricsTypography.mainFontSize)) px")
-                        .foregroundStyle(presentationStyle.valueTextColor(accentColor: themeStore.accentColor))
-                        .font(.system(size: presentationStyle.rowValueFontSize, weight: .medium, design: .monospaced))
-                }
-                Slider(value: $fullscreenLyricsTypography.mainFontSize, in: 24...72, step: 1)
-                    .frame(height: presentationStyle.tabHeight)
+                DSPRangeSliderRow(
+                    title: "主歌词字号",
+                    value: $fullscreenLyricsTypography.mainFontSize,
+                    range: 24...72,
+                    step: 1,
+                    unit: "px",
+                    fractionDigits: 0
+                )
 
                 HStack {
                     Text("主歌词字重")
@@ -176,17 +173,14 @@ struct FullscreenLyricsTabView: View {
 
                 Divider().padding(.vertical, presentationStyle.dividerVerticalPadding)
 
-                HStack {
-                    Text("翻译字号")
-                        .font(.system(size: presentationStyle.rowFontSize, weight: .medium))
-                        .foregroundStyle(presentationStyle.settingsPrimaryTextColor(appColors: appColors))
-                    Spacer()
-                    Text("\(Int(fullscreenLyricsTypography.translationFontSize)) px")
-                        .foregroundStyle(presentationStyle.valueTextColor(accentColor: themeStore.accentColor))
-                        .font(.system(size: presentationStyle.rowValueFontSize, weight: .medium, design: .monospaced))
-                }
-                Slider(value: $fullscreenLyricsTypography.translationFontSize, in: 12...36, step: 1)
-                    .frame(height: presentationStyle.tabHeight)
+                DSPRangeSliderRow(
+                    title: "翻译字号",
+                    value: $fullscreenLyricsTypography.translationFontSize,
+                    range: 12...36,
+                    step: 1,
+                    unit: "px",
+                    fractionDigits: 0
+                )
 
                 HStack {
                     Text("翻译字重")

@@ -33,9 +33,11 @@ struct SkinParameterSettingsView: View {
             }
             ForEach(sections, id: \.offset) { section in
                 if let title = section.title { Text(title).settingsDescriptionStyle() }
-                ForEach(section.definitions) { definition in
-                    parameterRow(definition)
-                        .settingsSearchAnchor("skin.parameter.\(definition.id)")
+                DSPRangeSliderGroup(spacing: presentationStyle.groupSpacing) {
+                    ForEach(section.definitions) { definition in
+                        parameterRow(definition)
+                            .settingsSearchAnchor("skin.parameter.\(definition.id)")
+                    }
                 }
             }
             if let hint = nextLineHint {
@@ -144,7 +146,8 @@ struct SkinParameterSettingsView: View {
             unit: "",
             fractionDigits: Self.fractionDigits(for: step),
             defaultValue: numberValue(definition.defaultValue),
-            defaultMarkerColor: tint.opacity(0.85)
+            defaultMarkerColor: tint.opacity(0.85),
+            info: definition.info
         )
         .tint(tint)
     }

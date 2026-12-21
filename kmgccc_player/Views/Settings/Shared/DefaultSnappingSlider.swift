@@ -9,6 +9,8 @@ struct DefaultSnappingSlider: View {
     var maxSnapDistance: Double = .infinity
     var snapsOnlyWhileEditing = false
     var editingChanged: (Bool) -> Void = { _ in }
+    /// Optional native slider step; nil keeps the continuous system slider.
+    var step: Double? = nil
 
     @State private var isEditing = false
     @State private var movedAwayFromDefault = false
@@ -47,35 +49,48 @@ struct DefaultSnappingSlider: View {
     }
 
     var body: some View {
-        Slider(
-            value: sliderBinding,
-            in: range
-        ) { editing in
-            isEditing = editing
-            if editing {
-                movedAwayFromDefault = abs(value - defaultValue) > snapTolerance
-                hasSnappedDuringEditing = false
-            } else {
-                movedAwayFromDefault = false
-                hasSnappedDuringEditing = false
-            }
-            editingChanged(editing)
-        }
-        .overlay {
-            if value != defaultValue {
-                GeometryReader { geometry in
-                    Circle()
-                        .fill(markerColor)
-                        .frame(width: 4, height: 4)
-                        .position(
-                            x: defaultMarkerX(in: geometry.size),
-                            y: geometry.size.height / 2
-                        )
+        sliderView
+            .overlay {
+                if value != defaultValue {
+                    GeometryReader { geometry in
+                        Circle()
+                            .fill(markerColor)
+                            .frame(width: 4, height: 4)
+                            .position(
+                                x: defaultMarkerX(in: geometry.size),
+                                y: geometry.size.height / 2
+                            )
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
                 }
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
             }
+    }
+
+    @ViewBuilder
+    private var sliderView: some View {
+        if let step, step > 0 {
+            Slider(
+                value: sliderBinding,
+                in: range,
+                step: step,
+                onEditingChanged: handleEditing
+            )
+        } else {
+            Slider(value: sliderBinding, in: range, onEditingChanged: handleEditing)
         }
+    }
+
+    private func handleEditing(_ editing: Bool) {
+        isEditing = editing
+        if editing {
+            movedAwayFromDefault = abs(value - defaultValue) > snapTolerance
+            hasSnappedDuringEditing = false
+        } else {
+            movedAwayFromDefault = false
+            hasSnappedDuringEditing = false
+        }
+        editingChanged(editing)
     }
 
     private func defaultMarkerX(in size: CGSize) -> CGFloat {

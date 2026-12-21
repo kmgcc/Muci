@@ -343,52 +343,27 @@ private struct LoudnessTargetSliderRow: View {
 
     private let range = AudioLoudnessConfiguration.targetRange
     private let recommended = AudioLoudnessConfiguration.defaultTargetLUFS
-    private let sliderInset: CGFloat = 10
-    private static let valueWidth: CGFloat = 68
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            Text("目标响度")
-                .settingsRowLabelStyle()
-                .settingsInfoHint("均衡后每首歌的平均响度。推荐值 −14 LUFS，与多数流媒体平台相当。")
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 2)
-
-            VStack(spacing: 3) {
-                Slider(value: binding, in: range)
-                    .accessibilityLabel("目标响度")
-                    .accessibilityValue("\(value.formatted(.number.precision(.fractionLength(1)))) LUFS")
-                GeometryReader { geometry in
-                    let width = max(1, geometry.size.width - sliderInset * 2)
-                    let span = range.upperBound - range.lowerBound
-                    ForEach(Array(stride(from: range.lowerBound, through: range.upperBound, by: 1)), id: \.self) { mark in
-                        let isRecommended = abs(mark - recommended) < 1e-9
-                        Capsule()
-                            .fill(isRecommended ? accentColor : tickColor.opacity(0.22))
-                            .frame(width: isRecommended ? 3 : 1, height: isRecommended ? 10 : 4)
-                            .position(x: sliderInset + width * (mark - range.lowerBound) / span,
-                                      y: isRecommended ? 5 : 2)
-                    }
-                }
-                .frame(height: 10)
-                .accessibilityHidden(true)
-                HStack {
-                    Text("较轻")
-                    Spacer(minLength: 0)
-                    Text("较响")
-                }
-                .settingsDescriptionStyle()
-            }
-            .frame(width: DSPRangeSliderRow.sliderWidth + 40)
-
-            Text("\(value.formatted(.number.precision(.fractionLength(1)))) LUFS")
-                .font(.caption.monospacedDigit())
-                .settingsDescriptionStyle()
-                .lineLimit(1)
-                .minimumScaleFactor(0.85)
-                .frame(width: Self.valueWidth, alignment: .trailing)
-                .padding(.top, 2)
-        }
+        DSPRangeSliderRow(
+            title: "目标响度",
+            value: $value,
+            range: range,
+            step: 0.5,
+            unit: "LUFS",
+            fractionDigits: 1,
+            info: "均衡后每首歌的平均响度。推荐值 −14 LUFS，与多数流媒体平台相当。",
+            sliderStep: 0.5,
+            customSliderBinding: binding,
+            sliderDecoration: AnyView(
+                LoudnessTargetScale(
+                    range: range,
+                    recommended: recommended,
+                    accentColor: accentColor,
+                    tickColor: tickColor
+                )
+            )
+        )
     }
 
     /// Half-LUFS steps; within 0.4 of the recommended value the slider rests
@@ -405,6 +380,41 @@ private struct LoudnessTargetSliderRow: View {
                 if next != value { value = next }
             }
         )
+    }
+}
+
+private struct LoudnessTargetScale: View {
+    let range: ClosedRange<Double>
+    let recommended: Double
+    let accentColor: Color
+    let tickColor: Color
+
+    private let sliderInset: CGFloat = 10
+
+    var body: some View {
+        VStack(spacing: 3) {
+            GeometryReader { geometry in
+                let width = max(1, geometry.size.width - sliderInset * 2)
+                let span = range.upperBound - range.lowerBound
+                ForEach(Array(stride(from: range.lowerBound, through: range.upperBound, by: 1)), id: \.self) { mark in
+                    let isRecommended = abs(mark - recommended) < 1e-9
+                    Capsule()
+                        .fill(isRecommended ? accentColor : tickColor.opacity(0.22))
+                        .frame(width: isRecommended ? 3 : 1, height: isRecommended ? 10 : 4)
+                        .position(x: sliderInset + width * (mark - range.lowerBound) / span,
+                                  y: isRecommended ? 5 : 2)
+                }
+            }
+            .frame(height: 10)
+
+            HStack {
+                Text("较轻")
+                Spacer(minLength: 0)
+                Text("较响")
+            }
+            .settingsDescriptionStyle()
+        }
+        .accessibilityHidden(true)
     }
 }
 

@@ -579,19 +579,21 @@ struct TrackInfoLyricsOffsetSection: View {
     private static let freeRange: ClosedRange<Double> = -15...15
 
     var body: some View {
-        SettingsSection("edit.track.offset", info: NSLocalizedString("edit.track.offset_desc", comment: "")) {
+        SettingsSection {
             HStack(spacing: 12) {
-                Slider(value: sliderSeconds, in: Self.sliderRange)
-                ScrubbableNumberField(
+                DSPRangeSliderRow(
+                    title: NSLocalizedString("edit.track.offset", comment: ""),
                     value: seconds,
                     range: Self.sliderRange,
                     step: 0.05,
                     unit: "s",
                     fractionDigits: 2,
-                    freeRange: Self.freeRange
+                    freeRange: Self.freeRange,
+                    info: NSLocalizedString("edit.track.offset_desc", comment: ""),
+                    sliderStep: 0.1
                 )
-                .frame(width: DSPRangeSliderRow.valueWidth + 8, alignment: .trailing)
-                .accessibilityLabel(Text("edit.track.offset"))
+                .frame(maxWidth: .infinity)
+
                 Button(LocalizedStringKey("edit.track.reset")) {
                     offsetMs = 0
                 }
@@ -604,13 +606,5 @@ struct TrackInfoLyricsOffsetSection: View {
 
     private var seconds: Binding<Double> {
         Binding(get: { offsetMs / 1000 }, set: { offsetMs = ($0 * 1000).rounded() })
-    }
-
-    /// Snaps to 0.1 s; a value beyond the slider shows at its end without being clamped.
-    private var sliderSeconds: Binding<Double> {
-        Binding(
-            get: { min(max(offsetMs / 1000, Self.sliderRange.lowerBound), Self.sliderRange.upperBound) },
-            set: { offsetMs = ($0 * 10).rounded() * 100 }
-        )
     }
 }

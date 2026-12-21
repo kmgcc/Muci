@@ -234,7 +234,7 @@ struct AudioDSPScriptNodeCard: View {
     private var parameterControls: some View {
         let parameters = appliedParameters
         if !parameters.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
+            DSPRangeSliderGroup(spacing: 10) {
                 ForEach(parameters) { parameter in
                     let span = parameter.maxValue - parameter.minValue
                     DSPRangeSliderRow(

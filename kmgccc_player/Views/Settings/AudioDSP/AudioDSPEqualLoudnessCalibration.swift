@@ -669,7 +669,7 @@ struct EqualLoudnessCalibrationDialog: View {
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
 
-            VStack(spacing: 16) {
+            DSPRangeSliderGroup(spacing: 16) {
                 volumeRow(index)
                 if direction != .reference {
                     toneRow("低频", value: $bass, range: EqualLoudnessCalibration.bassRange)
@@ -773,79 +773,76 @@ struct EqualLoudnessCalibrationDialog: View {
 
     // MARK: Rows
 
-    private static let labelWidth: CGFloat = 40
-    private static let sliderWidth: CGFloat = 300
-    private static let valueWidth: CGFloat = 64
     /// Horizontal distance from the slider's edge to the centre of its knob
     /// at either end, so marks line up with knob positions.
     private static let sliderInset: CGFloat = 10
 
     private func volumeRow(_ index: Int) -> some View {
         let marks = Guide.marks(recorded: recordedScalars, drafted: drafts.mapValues(\.scalar))
-        return controlRow("音量", value: "\(Int(((controller.volumeState.reading?.scalar ?? 0) * 100).rounded()))%") {
-            VStack(spacing: 3) {
-                Slider(value: volumeBinding(marks: marks), in: 0...1)
-                    .accessibilityLabel("音量")
-                tickRow(height: 12) { width in
-                    ForEach(0...16, id: \.self) { sixteenth in
-                        let position = Double(sixteenth) / 16
-                        if !marks.contains(where: { abs($0 - position) < 1e-6 }) {
-                            tick(width: 1, height: 4, color: palette.primaryColor.opacity(0.22))
-                                .position(x: Self.sliderInset + width * position, y: 2)
-                        }
-                    }
-                    ForEach(Array(marks.enumerated()), id: \.offset) { step, mark in
-                        let isCurrent = step == index
-                        tick(width: isCurrent ? 3 : 2, height: isCurrent ? 12 : 7,
-                             color: isCurrent ? themeStore.accentColor : palette.primaryColor.opacity(0.45))
-                            .position(x: Self.sliderInset + width * min(max(mark, 0), 1), y: isCurrent ? 6 : 3.5)
-                    }
-                }
-            }
-        }
+        return DSPRangeSliderRow(
+            title: "音量",
+            value: volumePercentBinding,
+            range: 0...100,
+            step: 1,
+            unit: "%",
+            fractionDigits: 0,
+            sliderStep: 0,
+            customSliderBinding: volumeSliderBinding(marks: marks),
+            sliderDecoration: AnyView(volumeTicks(marks: marks, index: index))
+        )
     }
 
     private func toneRow(_ title: String, value: Binding<Double>, range: ClosedRange<Double>) -> some View {
-        controlRow(title, value: EqualLoudnessFormat.signedDB(value.wrappedValue)) {
-            VStack(spacing: 3) {
-                Slider(value: toneBinding(value, range: range), in: range)
-                    .accessibilityLabel(title)
-                    .accessibilityValue(EqualLoudnessFormat.signedDB(value.wrappedValue))
-                tickRow(height: 9) { width in
-                    let count = Int((range.upperBound - range.lowerBound) / 3)
-                    ForEach(0...count, id: \.self) { step in
-                        let gain = range.lowerBound + Double(step) * 3
-                        let position = (gain - range.lowerBound) / (range.upperBound - range.lowerBound)
-                        let isZero = abs(gain) < 1e-9
-                        tick(width: isZero ? 2 : 1, height: isZero ? 9 : 4,
-                             color: palette.primaryColor.opacity(isZero ? 0.5 : 0.22))
-                            .position(x: Self.sliderInset + width * position, y: isZero ? 4.5 : 2)
-                    }
+        DSPRangeSliderRow(
+            title: title,
+            value: value,
+            range: range,
+            step: 0.5,
+            unit: "dB",
+            fractionDigits: 1,
+            numberFormatter: { Self.signedToneNumber($0) },
+            sliderStep: 0.5,
+            customSliderBinding: toneBinding(value, range: range),
+            sliderDecoration: AnyView(toneTicks(range: range))
+        )
+    }
+
+    private static func signedToneNumber(_ value: Double) -> String {
+        let rounded = (value * 10).rounded() / 10
+        guard abs(rounded) >= 0.05 else { return "0" }
+        let magnitude = abs(rounded).formatted(.number.precision(.fractionLength(1)))
+        return (rounded > 0 ? "+" : "−") + magnitude
+    }
+
+    private func volumeTicks(marks: [Double], index: Int) -> some View {
+        tickRow(height: 12) { width in
+            ForEach(0...16, id: \.self) { sixteenth in
+                let position = Double(sixteenth) / 16
+                if !marks.contains(where: { abs($0 - position) < 1e-6 }) {
+                    tick(width: 1, height: 4, color: palette.primaryColor.opacity(0.22))
+                        .position(x: Self.sliderInset + width * position, y: 2)
                 }
+            }
+            ForEach(Array(marks.enumerated()), id: \.offset) { step, mark in
+                let isCurrent = step == index
+                tick(width: isCurrent ? 3 : 2, height: isCurrent ? 12 : 7,
+                     color: isCurrent ? themeStore.accentColor : palette.primaryColor.opacity(0.45))
+                    .position(x: Self.sliderInset + width * min(max(mark, 0), 1), y: isCurrent ? 6 : 3.5)
             }
         }
     }
 
-    private func controlRow<Control: View>(
-        _ title: String,
-        value: String,
-        @ViewBuilder control: () -> Control
-    ) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Text(title)
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(palette.primaryColor)
-                .frame(width: Self.labelWidth, alignment: .leading)
-                .padding(.top, 3)
-            Spacer(minLength: 0)
-            control()
-                .frame(width: Self.sliderWidth)
-            Text(value)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(palette.secondaryColor)
-                .monospacedDigit()
-                .frame(width: Self.valueWidth, alignment: .trailing)
-                .padding(.top, 3)
+    private func toneTicks(range: ClosedRange<Double>) -> some View {
+        tickRow(height: 9) { width in
+            let count = Int((range.upperBound - range.lowerBound) / 3)
+            ForEach(0...count, id: \.self) { step in
+                let gain = range.lowerBound + Double(step) * 3
+                let position = (gain - range.lowerBound) / (range.upperBound - range.lowerBound)
+                let isZero = abs(gain) < 1e-9
+                tick(width: isZero ? 2 : 1, height: isZero ? 9 : 4,
+                     color: palette.primaryColor.opacity(isZero ? 0.5 : 0.22))
+                    .position(x: Self.sliderInset + width * position, y: isZero ? 4.5 : 2)
+            }
         }
     }
 
@@ -864,11 +861,26 @@ struct EqualLoudnessCalibrationDialog: View {
         Capsule().fill(color).frame(width: width, height: height)
     }
 
-    private func volumeBinding(marks: [Double]) -> Binding<Double> {
+    /// Numeric input writes the displayed percentage directly. Dragging the
+    /// slider below keeps the recorded-mark snapping and haptic feedback.
+    private var volumePercentBinding: Binding<Double> {
         Binding(
-            get: { controller.volumeState.reading?.scalar ?? 0 },
-            set: { value in
-                let snapped = Guide.snapped(value, marks: marks, heldMark: heldMark)
+            get: { (controller.volumeState.reading?.scalar ?? 0) * 100 },
+            set: { rawPercent in
+                let scalar = min(max(rawPercent / 100, 0), 1)
+                heldMark = nil
+                controller.volumeObserver.setScalar(scalar)
+                saveCurrentDraft()
+            }
+        )
+    }
+
+    private func volumeSliderBinding(marks: [Double]) -> Binding<Double> {
+        Binding(
+            get: { (controller.volumeState.reading?.scalar ?? 0) * 100 },
+            set: { rawPercent in
+                let raw = min(max(rawPercent / 100, 0), 1)
+                let snapped = Guide.snapped(raw, marks: marks, heldMark: heldMark)
                 if let mark = snapped.mark, mark != heldMark {
                     NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .now)
                 }

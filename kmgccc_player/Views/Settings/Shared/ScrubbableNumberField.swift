@@ -35,6 +35,8 @@ struct ScrubbableNumberField: View {
     /// companion slider stays within `range`.
     var freeRange: ClosedRange<Double>? = nil
     var onCommit: (() -> Void)? = nil
+    /// Optional display formatter for signed or otherwise specialized numbers.
+    var numberFormatter: ((Double) -> String)? = nil
 
     private var inputRange: ClosedRange<Double> { freeRange ?? range }
 
@@ -43,12 +45,26 @@ struct ScrubbableNumberField: View {
     @State private var textInput = ""
     @State private var dragStartValue: Double?
     @FocusState private var isTextFieldFocused: Bool
+    @Environment(\.isEnabled) private var isEnabled
 
     /// Pointer travel that still counts as a click rather than a scrub.
     private let clickTolerance: CGFloat = 3
 
     var body: some View {
-        Group {
+        // Measure both endpoints with the display fonts. Keep the same footprint
+        // while scrubbing or editing, including inputs beyond the slider range.
+        ZStack {
+            badgeContent(inputRange.lowerBound)
+            badgeContent(inputRange.upperBound)
+        }
+        .padding(.horizontal, unit.isEmpty ? 6 : 4)
+        .padding(.vertical, 3)
+        // Matrix columns propose a width; DSPRangeSliderRow fixes this view to
+        // its intrinsic endpoint width instead.
+        .frame(maxWidth: .infinity)
+        .hidden()
+        .accessibilityHidden(true)
+        .overlay {
             if isEditingText {
                 textEditor
             } else {
@@ -59,8 +75,12 @@ struct ScrubbableNumberField: View {
                     .accessibilityElement(children: .ignore)
                     .accessibilityValue(Text(accessibilityValueText))
                     .accessibilityAddTraits(.isButton)
-                    .accessibilityAction { beginTextEditing() }
+                    .accessibilityAction {
+                        guard isEnabled else { return }
+                        beginTextEditing()
+                    }
                     .accessibilityAdjustableAction { direction in
+                        guard isEnabled else { return }
                         switch direction {
                         case .increment: nudge(by: step)
                         case .decrement: nudge(by: -step)
@@ -68,6 +88,14 @@ struct ScrubbableNumberField: View {
                         }
                     }
             }
+        }
+        .opacity(isEnabled ? 1 : 0.45)
+        .allowsHitTesting(isEnabled)
+        .onChange(of: isEnabled) { _, enabled in
+            guard !enabled else { return }
+            setHovering(false)
+            dragStartValue = nil
+            if isEditingText { cancelText() }
         }
         .onDisappear {
             setHovering(false)
@@ -101,9 +129,9 @@ struct ScrubbableNumberField: View {
             }
     }
 
-    private var displayBadge: some View {
+    private func badgeContent(_ number: Double) -> some View {
         HStack(spacing: 2) {
-            Text(formattedNumber(value))
+            Text(formattedNumber(number))
                 .font(.caption.monospacedDigit())
                 .foregroundStyle(.primary)
 
@@ -116,13 +144,17 @@ struct ScrubbableNumberField: View {
         .lineLimit(1)
         // Narrow columns shrink the digits slightly instead of truncating them.
         .minimumScaleFactor(0.8)
-        .frame(maxWidth: .infinity, alignment: frameAlignment)
-        .padding(.horizontal, 4)
-        .padding(.vertical, 3)
-        .background(
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Color.primary.opacity(isHovering || dragStartValue != nil ? 0.08 : 0.04))
-        )
+    }
+
+    private var displayBadge: some View {
+        badgeContent(value)
+            .frame(maxWidth: .infinity, alignment: frameAlignment)
+            .padding(.horizontal, unit.isEmpty ? 6 : 4)
+            .padding(.vertical, 3)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(Color.primary.opacity(isHovering || dragStartValue != nil ? 0.08 : 0.04))
+            )
     }
 
     private var frameAlignment: Alignment {
@@ -158,6 +190,7 @@ struct ScrubbableNumberField: View {
     private var dragGesture: some Gesture {
         DragGesture(minimumDistance: 0)
             .onChanged { gesture in
+                guard isEnabled else { return }
                 let deltaX = gesture.translation.width
                 if dragStartValue == nil {
                     guard abs(deltaX) >= clickTolerance else { return }
@@ -178,6 +211,10 @@ struct ScrubbableNumberField: View {
                 }
             }
             .onEnded { gesture in
+                guard isEnabled else {
+                    dragStartValue = nil
+                    return
+                }
                 if dragStartValue != nil {
                     dragStartValue = nil
                     onCommit?()
@@ -189,6 +226,7 @@ struct ScrubbableNumberField: View {
     }
 
     private func nudge(by delta: Double) {
+        guard isEnabled else { return }
         assign(value + delta, snapsToStep: true)
         onCommit?()
     }
@@ -223,10 +261,9 @@ struct ScrubbableNumberField: View {
     // MARK: - Text Editing
 
     private func beginTextEditing() {
+        guard isEnabled else { return }
         setHovering(false)
-        textInput = value.formatted(
-            .number.grouping(.never).precision(.fractionLength(fractionDigits))
-        )
+        textInput = formattedNumber(value)
         isEditingText = true
     }
 
@@ -262,9 +299,10 @@ struct ScrubbableNumberField: View {
     // MARK: - Hover
 
     private func setHovering(_ hovering: Bool) {
-        guard hovering != isHovering else { return }
-        isHovering = hovering
-        if hovering {
+        let next = hovering && isEnabled
+        guard next != isHovering else { return }
+        isHovering = next
+        if next {
             NSCursor.resizeLeftRight.push()
         } else {
             NSCursor.pop()
@@ -278,7 +316,12 @@ struct ScrubbableNumberField: View {
     }
 
     private func formattedNumber(_ number: Double) -> String {
-        number.formatted(.number.grouping(.never).precision(.fractionLength(fractionDigits)))
+        if let numberFormatter {
+            return numberFormatter(number)
+        }
+        return number.formatted(
+            .number.grouping(.never).precision(.fractionLength(fractionDigits))
+        )
     }
 }
 

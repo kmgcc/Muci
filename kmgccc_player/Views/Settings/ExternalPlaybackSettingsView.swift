@@ -912,7 +912,7 @@ struct ExternalLyricsTimingSection: View {
 
     var body: some View {
         SettingsSection("时间对齐", info: "正值延后歌词，负值提前。数值框可输入 ±60 秒。") {
-            VStack(alignment: .leading, spacing: presentationStyle.groupSpacing) {
+            DSPRangeSliderGroup(spacing: presentationStyle.groupSpacing) {
                 ForEach(sources) { source in
                     if let config = rowConfig(for: source) {
                         DSPRangeSliderRow(

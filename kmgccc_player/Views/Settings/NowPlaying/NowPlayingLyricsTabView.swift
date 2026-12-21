@@ -119,17 +119,15 @@ struct NowPlayingLyricsTabView: View {
 
     private var fontsSection: some View {
         SettingsSection("settings.lyrics.fonts", info: skinOwnedNote("font", "字体")) {
-            VStack(alignment: .leading, spacing: presentationStyle.groupSpacing) {
-                HStack {
-                    Text("settings.lyrics.font_size")
-                        .font(presentationStyle.rowLabelFont)
-                    Spacer()
-                    Text("\(Int(lyricsFontSize)) px")
-                        .foregroundStyle(presentationStyle.valueTextColor(accentColor: themeStore.accentColor))
-                        .font(presentationStyle.rowValueFont)
-                }
-                Slider(value: $lyricsFontSize, in: 16...44, step: 1)
-                    .frame(height: presentationStyle.tabHeight)
+            DSPRangeSliderGroup(spacing: presentationStyle.groupSpacing) {
+                DSPRangeSliderRow(
+                    title: NSLocalizedString("settings.lyrics.font_size", comment: ""),
+                    value: $lyricsFontSize,
+                    range: 16...44,
+                    step: 1,
+                    unit: "px",
+                    fractionDigits: 0
+                )
 
                 HStack {
                     Text("浅色模式字重")
@@ -161,16 +159,14 @@ struct NowPlayingLyricsTabView: View {
 
                 Divider().padding(.vertical, presentationStyle.dividerVerticalPadding)
 
-                HStack {
-                    Text("settings.lyrics.translation_size")
-                        .font(presentationStyle.rowLabelFont)
-                    Spacer()
-                    Text("\(Int(lyricsTranslationFontSize)) px")
-                        .foregroundStyle(presentationStyle.valueTextColor(accentColor: themeStore.accentColor))
-                        .font(presentationStyle.rowValueFont)
-                }
-                Slider(value: $lyricsTranslationFontSize, in: 10...26, step: 1)
-                    .frame(height: presentationStyle.tabHeight)
+                DSPRangeSliderRow(
+                    title: NSLocalizedString("settings.lyrics.translation_size", comment: ""),
+                    value: $lyricsTranslationFontSize,
+                    range: 10...26,
+                    step: 1,
+                    unit: "px",
+                    fractionDigits: 0
+                )
 
                 HStack {
                     Text("翻译浅色字重")

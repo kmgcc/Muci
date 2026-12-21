@@ -111,9 +111,16 @@ struct FullscreenSkinTabView: View {
 
             if Self.supportsArtworkScaleControl(for: settings.fullscreen.skinID) {
                 SettingsSection("视觉效果") {
-                    VStack(alignment: .leading, spacing: presentationStyle.groupSpacing) {
-                        artworkScaleSection
-                    }
+                    DSPRangeSliderRow(
+                        title: "封面缩放",
+                        value: $fullscreenArtworkScale,
+                        range: artworkScaleRange(for: settings.fullscreen.skinID),
+                        step: 0.05,
+                        unit: "",
+                        fractionDigits: 2,
+                        info: "调整当前皮肤的封面大小。1.00 为原始比例。"
+                    )
+                    .tint(themeStore.accentColor)
                 }
                 .settingsSearchAnchor("skin.visual")
             }
@@ -182,29 +189,5 @@ struct FullscreenSkinTabView: View {
         // Preset artwork in host layout follows the same scale setting.
         let usesPresetArtwork = skin.sceneComponents.contains { $0.hasPrefix("builtin.") && $0.hasSuffix(".artwork") }
         return (skin.scene == nil || usesPresetArtwork) && skin.descriptor.presentation.artworkLayout == .foreground
-    }
-
-    private var currentArtworkScaleRange: ClosedRange<Double> {
-        artworkScaleRange(for: settings.fullscreen.skinID)
-    }
-
-    private var artworkScaleSection: some View {
-        VStack(alignment: .leading, spacing: presentationStyle.sliderBlockSpacing) {
-            HStack {
-                Text("封面缩放")
-                    .font(presentationStyle.rowLabelFont)
-                    .foregroundStyle(presentationStyle.settingsPrimaryTextColor(appColors: appColors))
-                Spacer()
-                Text(String(format: "%.2f", fullscreenArtworkScale))
-                    .foregroundStyle(presentationStyle.valueTextColor(accentColor: themeStore.accentColor))
-                    .font(presentationStyle.rowValueFont)
-            }
-            Slider(
-                value: $fullscreenArtworkScale,
-                in: currentArtworkScaleRange,
-                step: 0.05
-            )
-            .frame(height: presentationStyle.tabHeight)
-        }
     }
 }

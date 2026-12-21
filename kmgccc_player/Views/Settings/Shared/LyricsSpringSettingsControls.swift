@@ -26,78 +26,39 @@ struct LyricsSpringSettingsControls: View {
                 info: "按行间停顿自动调整切行时长与回弹。"
             )
 
-            ViewThatFits(in: .horizontal) {
-                HStack(alignment: .top, spacing: presentationStyle.scaled(14)) {
-                    sliderPane(
-                        title: "持续时间",
-                        valueText: String(format: "%.2f", duration),
-                        value: $duration,
-                        range: AppSettings.lyricSpringDurationRange,
-                        defaultValue: AppSettings.defaultLyricSpringDuration
-                    )
-                    .frame(maxWidth: .infinity)
+            DSPRangeSliderGroup(spacing: presentationStyle.groupSpacing) {
+                DSPRangeSliderRow(
+                    title: "持续时间",
+                    value: $duration,
+                    range: AppSettings.lyricSpringDurationRange,
+                    step: 0.01,
+                    unit: "",
+                    fractionDigits: 2,
+                    defaultValue: AppSettings.defaultLyricSpringDuration,
+                    defaultMarkerColor: markerColor,
+                    sliderStep: 0,
+                    defaultSnapDistance: .infinity,
+                    snapsDefaultOnlyWhileEditing: false
+                )
 
-                    sliderPane(
-                        title: "反弹",
-                        valueText: String(format: "%.2f", bounce),
-                        value: $bounce,
-                        range: AppSettings.lyricSpringBounceRange,
-                        defaultValue: AppSettings.defaultLyricSpringBounce
-                    )
-                    .frame(maxWidth: .infinity)
-                }
-
-                VStack(alignment: .leading, spacing: presentationStyle.groupSpacing) {
-                    sliderPane(
-                        title: "持续时间",
-                        valueText: String(format: "%.2f", duration),
-                        value: $duration,
-                        range: AppSettings.lyricSpringDurationRange,
-                        defaultValue: AppSettings.defaultLyricSpringDuration
-                    )
-                    sliderPane(
-                        title: "反弹",
-                        valueText: String(format: "%.2f", bounce),
-                        value: $bounce,
-                        range: AppSettings.lyricSpringBounceRange,
-                        defaultValue: AppSettings.defaultLyricSpringBounce
-                    )
-                }
+                DSPRangeSliderRow(
+                    title: "反弹",
+                    value: $bounce,
+                    range: AppSettings.lyricSpringBounceRange,
+                    step: 0.01,
+                    unit: "",
+                    fractionDigits: 2,
+                    defaultValue: AppSettings.defaultLyricSpringBounce,
+                    defaultMarkerColor: markerColor,
+                    sliderStep: 0,
+                    defaultSnapDistance: .infinity,
+                    snapsDefaultOnlyWhileEditing: false
+                )
             }
         }
     }
 
     private var markerColor: Color {
         presentationStyle.valueTextColor(accentColor: themeStore.accentColor).opacity(0.85)
-    }
-
-    private func sliderPane(
-        title: String,
-        valueText: String,
-        value: Binding<Double>,
-        range: ClosedRange<Double>,
-        defaultValue: Double
-    ) -> some View {
-        VStack(alignment: .leading, spacing: presentationStyle.sliderBlockSpacing) {
-            HStack {
-                Text(title)
-                    .font(presentationStyle.rowLabelFont)
-                    .foregroundStyle(presentationStyle.settingsPrimaryTextColor(appColors: appColors))
-
-                Spacer()
-
-                Text(valueText)
-                    .font(presentationStyle.rowValueFont)
-                    .foregroundStyle(presentationStyle.valueTextColor(accentColor: themeStore.accentColor))
-            }
-
-            DefaultSnappingSlider(
-                value: value,
-                range: range,
-                defaultValue: defaultValue,
-                markerColor: markerColor
-            )
-            .frame(height: presentationStyle.tabHeight)
-        }
     }
 }
