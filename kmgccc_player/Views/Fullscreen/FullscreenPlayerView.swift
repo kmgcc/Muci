@@ -129,12 +129,10 @@ struct FullscreenPlayerView: View {
     /// background bridge and read here for lyrics, controls and panels.
     @State private var backdropReadabilityState = FullscreenBackdropReadabilityState()
     /// Recompute persistent surfaces when their input signature changes.
-    /// Playback and meter updates read the cached result for each capsule.
+    /// Playback and meter updates read the cached result.
     @State private var lyricsReading: (input: LocalPolarityInputSignature, polarity: ArtworkForegroundPolarity?)?
     @State private var resolvedLocalPolarity: ArtworkForegroundPolarity?
     @State private var resolvedQueueLocalPolarity: ArtworkForegroundPolarity?
-    @State private var resolvedLeadingPolarity: ArtworkForegroundPolarity?
-    @State private var resolvedVolumePolarity: ArtworkForegroundPolarity?
     @State private var volumeArtworkCache = ArtworkReadabilityCache()
     @State private var volumeArtworkLayers: [BackdropLayer] = []
     @State private var localPolarityRecomputeTask: Task<Void, Never>?
@@ -1935,8 +1933,6 @@ struct FullscreenPlayerView: View {
                     materialStyle: resolvedFullscreenGlass.overlays
                 ),
                 miniPlayerForegroundProfile: foregroundProfile,
-                leadingProfile: controlProfile(for: resolvedLeadingPolarity),
-                volumeProfile: controlProfile(for: resolvedVolumePolarity),
                 playbackMode: currentPlaybackMode,
                 hasTrack: currentDisplayContext.hasTrack,
                 isShowingLyrics: isShowingLyricsPanel,
@@ -2157,14 +2153,10 @@ struct FullscreenPlayerView: View {
     }
 
     private var fullscreenMiniPlayerForegroundProfile: FullscreenMiniPlayerForegroundProfile {
-        controlProfile(for: fullscreenLocalArtworkPolarity)
-    }
-
-    private func controlProfile(for polarity: ArtworkForegroundPolarity?) -> FullscreenMiniPlayerForegroundProfile {
         let materialStyle = resolvedFullscreenGlass.controls
         return FullscreenMiniPlayerForegroundStrategy.resolve(
             palette: themeStore.semanticPalette,
-            localArtworkPolarity: usesCoverBlurBackdrop ? polarity : nil,
+            localArtworkPolarity: usesCoverBlurBackdrop ? fullscreenLocalArtworkPolarity : nil,
             hasArtworkThemeColor: themeStore.hasArtworkThemeColor,
             controlForeground: fullscreenSkinDescriptor.presentation.controlForeground,
             colorScheme: colorScheme,
@@ -2271,7 +2263,7 @@ struct FullscreenPlayerView: View {
         guard usesCoverBlurBackdrop else {
             lyricsReading = nil
             backdropReadabilityState.clear()
-            commitLocalPolarities(leading: nil, bottom: nil, volume: nil, queue: nil)
+            commitLocalPolarities(bottom: nil, queue: nil)
             return
         }
         let signature = localPolarityInputSignature
@@ -2313,15 +2305,12 @@ struct FullscreenPlayerView: View {
     private func recomputeControlPolarities(_ signature: LocalPolarityInputSignature) async {
         let state = backdropReadabilityState
         let viewportSize = signature.viewportSize
-        func query(_ capsule: FullscreenBottomControlsGeometry.Capsule) -> BackdropReadabilityQuery? {
-            let regions = FullscreenBottomControlsGeometry.stableReadabilityRegions(
-                for: capsule, viewportSize: viewportSize,
-                baseCanvasSize: CGSize(width: Self.baseCanvasWidth, height: Self.baseCanvasHeight),
-                expansionPoints: ColorSystemTokens.ReadabilityForeground.regionExpansionPoints,
-                configuration: fullscreenBottomControlsGeometryConfiguration
-            )
-            return state.persistentQuery(regions: regions, viewportSize: viewportSize)
-        }
+        let regions = FullscreenBottomControlsGeometry.stableReadabilityRegions(
+            viewportSize: viewportSize,
+            baseCanvasSize: CGSize(width: Self.baseCanvasWidth, height: Self.baseCanvasHeight),
+            expansionPoints: ColorSystemTokens.ReadabilityForeground.regionExpansionPoints,
+            configuration: fullscreenBottomControlsGeometryConfiguration
+        )
 
         let miniPlayerCandidates = FullscreenMiniPlayerForegroundStrategy.artworkCandidateProfiles(
             palette: themeStore.semanticPalette
@@ -2330,18 +2319,10 @@ struct FullscreenPlayerView: View {
             palette: themeStore.semanticPalette
         )
 
-        let leading = query(.leading)
-        let bottom = query(.player)
-        let volume = query(.volume)
+        let bottom = state.persistentQuery(regions: regions, viewportSize: viewportSize)
         let queue = state.rightPanelQuery(
             rect: fullscreenQueueReadabilityRect(viewportSize: viewportSize, scale: currentFullscreenScale),
             viewportSize: viewportSize
-        )
-        let leadingPolarity = await leading?.polarity(
-            dark: miniPlayerCandidates.dark.primary, light: miniPlayerCandidates.light.primary
-        )
-        let volumePolarity = await volume?.polarity(
-            dark: miniPlayerCandidates.dark.primary, light: miniPlayerCandidates.light.primary
         )
         let bottomPolarity = await bottom?.polarity(
             dark: miniPlayerCandidates.dark.primary, light: miniPlayerCandidates.light.primary
@@ -2350,7 +2331,7 @@ struct FullscreenPlayerView: View {
             dark: overlayCandidates.dark.primary, light: overlayCandidates.light.primary
         )
         guard !Task.isCancelled, signature == localPolarityInputSignature else { return }
-        commitLocalPolarities(leading: leadingPolarity, bottom: bottomPolarity, volume: volumePolarity, queue: queuePolarity)
+        commitLocalPolarities(bottom: bottomPolarity, queue: queuePolarity)
     }
 
     private func fullscreenQueueReadabilityRect(viewportSize: CGSize, scale: CGFloat) -> CGRect {
@@ -2371,16 +2352,14 @@ struct FullscreenPlayerView: View {
     }
 
     private func commitLocalPolarities(
-        leading: ArtworkForegroundPolarity?, bottom: ArtworkForegroundPolarity?,
-        volume: ArtworkForegroundPolarity?, queue: ArtworkForegroundPolarity?
+        bottom: ArtworkForegroundPolarity?,
+        queue: ArtworkForegroundPolarity?
     ) {
         var transaction = Transaction()
         transaction.animation = nil
         withTransaction(transaction) {
             resolvedLocalPolarity = bottom
             resolvedQueueLocalPolarity = queue
-            resolvedLeadingPolarity = leading
-            resolvedVolumePolarity = volume
         }
     }
 

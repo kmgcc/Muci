@@ -14,8 +14,8 @@ struct FullscreenLeadingControlsPill: View {
     var usesContainerWidth = false
 
     var body: some View {
-        let foregroundProfile = presentation.leadingInk
-        let controlColorScheme = foregroundProfile.complementaryGlassColorScheme
+        let controlColorScheme = presentation.glassStyle.colorScheme
+        let foregroundProfile = presentation.miniPlayerForegroundProfile
 
         return HStack(spacing: 0) {
             leadingControlButton(size: size, help: isFullscreen ? "fullscreen.exit" : "全屏播放") {

@@ -18,12 +18,8 @@ struct FullscreenBottomBarPresentation {
     /// Mini Player when the skin declares one.
     var overlayGlassStyle: FullscreenControlsGlassStyle? = nil
     var miniPlayerForegroundProfile: FullscreenMiniPlayerForegroundProfile
-    var leadingProfile: FullscreenMiniPlayerForegroundProfile? = nil
-    var volumeProfile: FullscreenMiniPlayerForegroundProfile? = nil
-    var leadingInk: FullscreenMiniPlayerForegroundProfile { leadingProfile ?? miniPlayerForegroundProfile }
-    var volumeInk: FullscreenMiniPlayerForegroundProfile { volumeProfile ?? miniPlayerForegroundProfile }
-    var primaryColor: Color { leadingInk.primaryColor.opacity(0.96) }
-    var iconBlendMode: BlendMode { leadingInk.iconBlendMode }
+    var primaryColor: Color { miniPlayerForegroundProfile.primaryColor.opacity(0.96) }
+    var iconBlendMode: BlendMode { miniPlayerForegroundProfile.iconBlendMode }
     let playbackMode: PlaybackOrderMode
     let hasTrack: Bool
     let isShowingLyrics: Bool
@@ -74,6 +70,12 @@ struct ControlCapsuleGlass<Content: View>: View {
     }
 }
 
+nonisolated private enum BottomControlGlassID: Hashable, Sendable {
+    case leading
+    case miniPlayer
+    case volume
+}
+
 @MainActor
 struct FullscreenBottomBarView: View {
     let metrics: FullscreenBottomBarMetrics
@@ -82,6 +84,7 @@ struct FullscreenBottomBarView: View {
 
     @Bindable var controls: FullscreenBottomControlsCoordinator
     @Binding var volume: Double
+    @Namespace private var glassNamespace
 
     var body: some View {
         let scale = metrics.scale
@@ -136,15 +139,14 @@ struct FullscreenBottomBarView: View {
                         }
                         .position(x: scaledCanvasWidth * 0.5, y: controlsCenterY)
 
-                    MiniPlayerCapsuleRowLayout(
-                        leadingWidth: scaledLeadingWidth, volumeWidth: scaledVolumeWidth,
-                        spacing: metrics.geometryConfiguration.spacing * scale, height: buttonSize
-                    ) {
-                        ControlCapsuleGlass(profile: presentation.leadingInk) {
+                    GlassEffectContainer(spacing: 0) {
+                        MiniPlayerCapsuleRowLayout(
+                            leadingWidth: scaledLeadingWidth, volumeWidth: scaledVolumeWidth,
+                            spacing: metrics.geometryConfiguration.spacing * scale, height: buttonSize
+                        ) {
                             leadingControlsPill(size: buttonSize)
-                        }
+                                .glassEffectID(BottomControlGlassID.leading, in: glassNamespace)
 
-                        ControlCapsuleGlass(profile: presentation.miniPlayerForegroundProfile) {
                             FullscreenMiniPlayerView(
                                 scale: scale,
                                 isSpectrumActive: controls.isVisible,
@@ -163,9 +165,9 @@ struct FullscreenBottomBarView: View {
                                 onShowDetailRequested: actions.showDetailRequested,
                                 foregroundProfile: presentation.miniPlayerForegroundProfile
                             )
-                        }
+                            .glassEffectID(BottomControlGlassID.miniPlayer, in: glassNamespace)
+                            .environment(\.colorScheme, presentation.glassStyle.colorScheme)
 
-                        ControlCapsuleGlass(profile: presentation.volumeInk) {
                             ExpandableVolumeControl(
                                 volume: $volume,
                                 isExpanded: $controls.isVolumeExpanded,
@@ -178,16 +180,21 @@ struct FullscreenBottomBarView: View {
                                 usesAdaptiveForeground: presentation.usesAdaptiveVolumeForeground,
                                 forceDarkForegroundProfile: false,
                                 usesInternalHoverExpansion: false,
-                                foregroundProfile: presentation.volumeInk,
+                                foregroundProfile: presentation.miniPlayerForegroundProfile,
                                 usesContainerWidth: true
                             )
+                            .glassEffectID(BottomControlGlassID.volume, in: glassNamespace)
+                            .environment(\.colorScheme, presentation.glassStyle.colorScheme)
                         }
+                        .frame(width: scaledGroupWidth, height: buttonSize)
+                        .position(x: scaledLeadingOriginX + scaledGroupWidth / 2, y: controlsCenterY)
                     }
-                    .frame(width: scaledGroupWidth, height: buttonSize)
-                    .position(x: scaledLeadingOriginX + scaledGroupWidth / 2, y: controlsCenterY)
                     .opacity(controls.isVisible ? 1 : 0)
                     .allowsHitTesting(controls.isVisible)
                     .accessibilityHidden(!controls.isVisible)
+                    // Glass resolves its polarity at the container, so keep the
+                    // complementary scheme on this scope as well as the pills.
+                    .environment(\.colorScheme, presentation.glassStyle.colorScheme)
                 }
                 .overlayPreferenceValue(PlaybackModeRetapTipAnchorPreferenceKey.self) { anchor in
                     GeometryReader { proxy in
