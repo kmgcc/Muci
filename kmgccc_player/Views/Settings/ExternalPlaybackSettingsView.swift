@@ -49,11 +49,47 @@ struct ExternalPlaybackSettingsView: View {
     @State private var appleMusicActionID: UUID?
     @State private var otherPlayersCheck: Task<Void, Never>?
     @State private var otherPlayersAvailability: SystemNowPlayingAvailability = .notChecked
+    @State private var isRecheckingOtherPlayersFailure = false
 
     private var displayedOtherPlayersAvailability: SystemNowPlayingAvailability {
         otherPlayersAvailability.showingCurrentStream(
             isReceivingMetadata: playbackCoordinator.isReceivingSystemNowPlayingMetadata
         )
+    }
+
+    private var appleMusicStatusTitle: String? {
+        if appleMusicAccess.isBusy {
+            return ExternalPlaybackAccessCopy.title(appleMusicAccess.activity)
+        }
+        switch appleMusicAccess.state {
+        case .notChecked, .musicNotRunning:
+            return nil
+        case .needsConsent, .denied, .allowed, .unavailable:
+            return ExternalPlaybackAccessCopy.title(appleMusicAccess.state)
+        }
+    }
+
+    private var appleMusicStatusDetail: String? {
+        if appleMusicAccess.activity == .requestingConsent {
+            return ExternalPlaybackAccessCopy.waitingForConsent
+        }
+        switch appleMusicAccess.state {
+        case .denied, .unavailable:
+            return ExternalPlaybackAccessCopy.detail(appleMusicAccess.state)
+        case .notChecked, .musicNotRunning, .needsConsent, .allowed:
+            return nil
+        }
+    }
+
+    private var shouldShowOtherPlayersStatus: Bool {
+        guard enableSystemNowPlaying else { return false }
+        if isRecheckingOtherPlayersFailure && otherPlayersAvailability == .checking {
+            return true
+        }
+        if case .diagnostic(let diagnostic) = displayedOtherPlayersAvailability {
+            return diagnostic != .passed
+        }
+        return false
     }
 
     private enum SourceSection: Equatable {
@@ -118,9 +154,7 @@ struct ExternalPlaybackSettingsView: View {
                 VStack(alignment: .leading, spacing: 8) {
                     accessRow(
                         title: ExternalPlaybackAccessCopy.automationTitle,
-                        status: appleMusicAccess.isBusy
-                            ? ExternalPlaybackAccessCopy.title(appleMusicAccess.activity)
-                            : ExternalPlaybackAccessCopy.title(appleMusicAccess.state),
+                        status: appleMusicStatusTitle,
                         isReady: appleMusicAccess.state == .allowed,
                         buttonTitle: appleMusicAccess.isBusy ? nil : appleMusicAccess.state.nextAction.map {
                             ExternalPlaybackAccessCopy.actionTitle($0)
@@ -128,10 +162,10 @@ struct ExternalPlaybackSettingsView: View {
                     ) {
                         startAppleMusicAction { await appleMusicAccess.performPrimaryAction() }
                     }
-                    Text(appleMusicAccess.activity == .requestingConsent
-                         ? ExternalPlaybackAccessCopy.waitingForConsent
-                         : ExternalPlaybackAccessCopy.detail(appleMusicAccess.state))
-                        .settingsDescriptionStyle()
+                    if let detail = appleMusicStatusDetail {
+                        Text(detail)
+                            .settingsDescriptionStyle()
+                    }
                     if appleMusicAccess.settingsOpenFailed {
                         Text(ExternalPlaybackAccessCopy.settingsOpenFailed)
                             .settingsDescriptionStyle()
@@ -144,18 +178,22 @@ struct ExternalPlaybackSettingsView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     SettingsSwitchRow(title: "启用其他播放器（beta）", isOn: $enableSystemNowPlaying)
 
-                    let availability = displayedOtherPlayersAvailability
-                    VStack(alignment: .leading, spacing: 8) {
-                        accessRow(
-                            title: ExternalPlaybackAccessCopy.connectionTitle,
-                            status: ExternalPlaybackAccessCopy.title(availability),
-                            isReady: availability.canProceed,
-                            buttonTitle: otherPlayersAvailability == .checking ? nil : ExternalPlaybackAccessCopy.recheck
-                        ) {
-                            refreshOtherPlayersAvailability()
+                    if shouldShowOtherPlayersStatus {
+                        let availability = displayedOtherPlayersAvailability
+                        VStack(alignment: .leading, spacing: 8) {
+                            accessRow(
+                                title: ExternalPlaybackAccessCopy.connectionTitle,
+                                status: ExternalPlaybackAccessCopy.title(availability),
+                                isReady: availability.canProceed,
+                                buttonTitle: otherPlayersAvailability == .checking ? nil : ExternalPlaybackAccessCopy.recheck
+                            ) {
+                                refreshOtherPlayersAvailability(triggeredFromError: true)
+                            }
+                            if otherPlayersAvailability != .checking {
+                                Text(ExternalPlaybackAccessCopy.detail(availability))
+                                    .settingsDescriptionStyle()
+                            }
                         }
-                        Text(ExternalPlaybackAccessCopy.detail(availability))
-                            .settingsDescriptionStyle()
                     }
                     sourcePriorityEditor
                 }
@@ -211,6 +249,7 @@ struct ExternalPlaybackSettingsView: View {
             }
             otherPlayersCheck?.cancel()
             otherPlayersCheck = nil
+            isRecheckingOtherPlayersFailure = false
             if otherPlayersAvailability == .checking { otherPlayersAvailability = .notChecked }
         }
         .onChange(of: showPlaybackSourceSwitcher) { _, newValue in
@@ -764,7 +803,7 @@ struct ExternalPlaybackSettingsView: View {
 
     private func accessRow(
         title: String,
-        status: String,
+        status: String?,
         isReady: Bool,
         buttonTitle: String?,
         action: @escaping () -> Void
@@ -775,21 +814,23 @@ struct ExternalPlaybackSettingsView: View {
 
             Spacer()
 
-            Text(status)
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(
-                    isReady ? themeStore.accentColor : (appColors?.secondary ?? .secondary)
-                )
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(
-                    Capsule()
-                        .fill(
-                            isReady
-                                ? themeStore.accentColor.opacity(0.12)
-                                : (appColors?.secondary ?? .secondary).opacity(0.08)
-                        )
-                )
+            if let status {
+                Text(status)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(
+                        isReady ? themeStore.accentColor : (appColors?.secondary ?? .secondary)
+                    )
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(
+                        Capsule()
+                            .fill(
+                                isReady
+                                    ? themeStore.accentColor.opacity(0.12)
+                                    : (appColors?.secondary ?? .secondary).opacity(0.08)
+                            )
+                    )
+            }
 
             if let buttonTitle {
                 Button(buttonTitle, action: action)
@@ -841,13 +882,15 @@ struct ExternalPlaybackSettingsView: View {
         }
     }
 
-    private func refreshOtherPlayersAvailability() {
+    private func refreshOtherPlayersAvailability(triggeredFromError: Bool = false) {
         guard otherPlayersAvailability != .checking else { return }
+        isRecheckingOtherPlayersFailure = triggeredFromError
         otherPlayersAvailability = .checking
         otherPlayersCheck = Task {
             let result = await playbackCoordinator.checkSystemNowPlayingAvailability()
             guard !Task.isCancelled else { return }
             otherPlayersAvailability = result
+            isRecheckingOtherPlayersFailure = false
         }
     }
 
