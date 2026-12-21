@@ -658,6 +658,7 @@ private struct CoverGradientBlurSkinBackgroundBridge: View {
         placement: CoverGradientBlurArtworkPlacement
     ) -> some View {
         let readabilityPlacement: CoverGradientBlurReadabilityPlacement = placement == .leading ? .leading : .centeredSymmetric
+        let isTarget = (placement == .centeredSymmetric) == Self.shouldCenterArtwork(for: context)
         CoverGradientBlurBackgroundView(
             artworkData: context.track?.artworkData,
             artworkImage: context.track?.artworkImage,
@@ -668,6 +669,9 @@ private struct CoverGradientBlurSkinBackgroundBridge: View {
             readabilityPlacement: readabilityPlacement,
             onReadabilitySnapshot: acceptReadability
         )
+        .transformPreference(BackdropLayersKey.self) { layers in
+            if !isTarget { layers.removeAll() }
+        }
         .frame(width: size.width, height: size.height)
         .allowsHitTesting(false)
     }

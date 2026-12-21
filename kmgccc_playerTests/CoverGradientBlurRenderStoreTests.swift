@@ -6,6 +6,97 @@ import XCTest
 @testable import kmgccc_player
 
 final class CoverGradientBlurRenderStoreTests: XCTestCase {
+    func testReadabilitySelectionMatchesExactSortedRank() {
+        for count in [1, 10, 24, 25, 32, 39, 40, 41, 100, 257, 4096, 192 * 192] {
+            let ramp = (0..<count).map { CGFloat($0) }
+            let repeated = ramp.map { CGFloat((Int($0) * 29) % 37) }
+            for var values in [ramp, Array(ramp.reversed()), repeated, Array(repeating: 0.5, count: count)] {
+                let expected = values.sorted()[Int(ceil(0.1 * Double(count))) - 1]
+                XCTAssertEqual(RenderedBackdropReadability.tenthPercentile(&values), expected)
+            }
+        }
+    }
+
+    @MainActor
+    func testCapsulesKeepSeparateInkAcrossAllHoverLayouts() async {
+        let size = CGSize(width: 1470, height: 923)
+        for inverted in [false, true] {
+            let luma: [Float] = (0..<(192 * 120)).map { pixel in
+                ((pixel % 192 < 96) != inverted) ? 1 : 0
+            }
+            let map = RenderedBackdropReadabilityMap(pixelWidth: 192, pixelHeight: 120, luma: luma)
+            for capsule in FullscreenBottomControlsGeometry.Capsule.allCases {
+                let regions = FullscreenBottomControlsGeometry.stableReadabilityRegions(
+                    for: capsule, viewportSize: size, expansionPoints: 10
+                )
+                for layout in FullscreenBottomControlsGeometry.InteractionLayout.allCases {
+                    let frames = FullscreenBottomControlsGeometry.make(
+                        isLeftActionsExpanded: layout.isLeftActionsExpanded, isVolumeExpanded: layout.isVolumeExpanded
+                    ).readabilityRegions(viewportSize: size, expansionPoints: 10)
+                    XCTAssertTrue(regions.contains(frames[capsule.rawValue]))
+                }
+                XCTAssertEqual(regions.count, capsule == .player ? 4 : 2)
+                let result = await BackdropReadabilityQuery(samples: [(map, regions)]).plusBlendPolarity()
+                if capsule != .player {
+                    XCTAssertEqual(result, (capsule == .leading) != inverted ? .darkOnLightBackground : .lightOnDarkBackground)
+                }
+            }
+        }
+    }
+
+    @MainActor
+    func testBackdropMapsIndependentPanelsAndRejectsStalePosters() async {
+        let bounds = CGRect(x: 0, y: 0, width: 1000, height: 600)
+        let frame = CGRect(x: 200, y: 50, width: 700, height: 500)
+        let map = RenderedBackdropReadabilityMap(
+            pixelWidth: 140, pixelHeight: 100, luma: (0..<14000).map { $0 % 140 < 38 ? 1 : 0 }
+        )
+        let snapshot = CoverGradientBlurReadabilitySnapshot(
+            artworkChecksum: 1, renderKey: "split", canvasPixelSize: frame.size,
+            placement: .leading, readabilityMap: map
+        )
+        let layer = BackdropLayer(frame: frame, content: .poster(snapshot.poster))
+        let veil = BackdropLayer(frame: frame, content: .dimming(0.95))
+        let quick = CGRect(x: 220, y: 378, width: 116, height: 108)
+        let detail = CGRect(x: 420, y: 140, width: 240, height: 280)
+        let icon = CGRect(x: 290, y: 310, width: 8, height: 8)
+        func polarity(_ rect: CGRect, _ layers: [BackdropLayer], checksum: UInt64 = 1) async -> ArtworkForegroundPolarity? {
+            let backdrop = RegionalBackdrop(viewport: bounds, checksum: checksum, layers: layers)
+            let query = await backdrop.query(for: [rect])
+            return await query?.plusBlendPolarity()
+        }
+        let quickInk = await polarity(quick, [layer])
+        let detailInk = await polarity(detail, [layer])
+        let iconInk = await polarity(icon, [veil, layer])
+        let dimmedInk = await polarity(quick, [layer, veil])
+        let stale = await polarity(quick, [layer], checksum: 2)
+        let hidden = await polarity(quick.offsetBy(dx: -1000, dy: 0), [layer])
+        XCTAssertEqual(quickInk, .darkOnLightBackground)
+        XCTAssertEqual(detailInk, .lightOnDarkBackground)
+        XCTAssertEqual(iconInk, .darkOnLightBackground)
+        XCTAssertEqual(dimmedInk, .lightOnDarkBackground)
+        XCTAssertNil(stale)
+        XCTAssertNil(hidden)
+    }
+
+    @MainActor
+    func testCenterVolumeOverlayIgnoresTheOppositeCoverEdge() async {
+        let frame = CGRect(x: 80, y: 120, width: 400, height: 400)
+        let map = RenderedBackdropReadabilityMap(
+            pixelWidth: 100, pixelHeight: 100, luma: (0..<10000).map { (38..<62).contains($0 / 100) ? 1 : 0 }
+        )
+        let snapshot = CoverGradientBlurReadabilitySnapshot(
+            artworkChecksum: 1, renderKey: "band", canvasPixelSize: frame.size,
+            placement: .centeredSymmetric, readabilityMap: map
+        )
+        let source = RegionalBackdrop(viewport: frame, checksum: 1, layers: [.init(frame: frame, content: .poster(snapshot.poster))])
+        let hud = CGRect(x: frame.midX - 92, y: frame.midY - 29, width: 184, height: 58)
+        let center = await source.query(for: [hud])?.plusBlendPolarity()
+        let edge = await source.query(for: [hud.offsetBy(dx: 0, dy: 140)])?.plusBlendPolarity()
+        XCTAssertEqual(center, .darkOnLightBackground)
+        XCTAssertEqual(edge, .lightOnDarkBackground)
+    }
+
     @MainActor
     func testHeroInformationActionsAndStatsChooseIndependentForegrounds() async throws {
         let image = try XCTUnwrap(bitmapContext(width: 192, height: 96).makeImage())

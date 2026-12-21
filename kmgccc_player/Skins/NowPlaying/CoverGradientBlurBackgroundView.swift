@@ -203,6 +203,8 @@ struct CoverGradientBlurBackgroundView: View {
     /// surface. It receives no cache or mutable render-store references.
     var onRenderedFrame: (@MainActor (CoverGradientBlurRenderedFrame) -> Void)? = nil
 
+    @Environment(\.publishesSkinBackdrop) private var publishesSkinBackdrop
+    @State private var scenePoster: BackdropLayer.Poster?
     @State private var renderedCGImage: CGImage?
     @State private var visibleRenderedImage: Bool = false
     @State private var lastRenderKey: RenderKey?
@@ -315,6 +317,8 @@ struct CoverGradientBlurBackgroundView: View {
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
             .clipped()
+            .backdropLayer(publishesSkinBackdrop && displaysRenderedImage && sourceRevision == nil
+                ? (scenePoster.map(BackdropLayer.Content.poster) ?? .awaitingPoster) : nil)
             .motionAnimation(transitionMotionSpec, value: visibleRenderedImage)
             .onAppear {
                 updateCurrentSize(geometry.size)
@@ -509,11 +513,9 @@ struct CoverGradientBlurBackgroundView: View {
         map: RenderedBackdropReadabilityMap?,
         forKey key: RenderKey
     ) {
-        guard let placement = readabilityPlacement,
-              let map,
-              let onReadabilitySnapshot else { return }
-        // Stale-render guard: only publish if this render is still current.
         guard key == renderKey else { return }
+        guard let map else { scenePoster = nil; return }
+        let placement = readabilityPlacement ?? (config.artworkPlacement == .leading ? .leading : .centeredSymmetric)
         let snapshot = CoverGradientBlurReadabilitySnapshot(
             artworkChecksum: resolvedArtworkChecksum,
             renderKey: key.cacheKey,
@@ -521,7 +523,8 @@ struct CoverGradientBlurBackgroundView: View {
             placement: placement,
             readabilityMap: map
         )
-        onReadabilitySnapshot(snapshot)
+        if publishesSkinBackdrop, sourceRevision == nil, placement != .transition { scenePoster = snapshot.poster }
+        onReadabilitySnapshot?(snapshot)
     }
 
     @MainActor
@@ -570,6 +573,7 @@ struct CoverGradientBlurBackgroundView: View {
     private func updateRenderedImage(_ image: CGImage?, forKey key: RenderKey) {
         guard key == renderKey else { return }
         renderedCGImage = image
+        if image == nil { scenePoster = nil }
         lastRenderKey = key
         withAnimation(transitionAnimation) {
             visibleRenderedImage = image != nil

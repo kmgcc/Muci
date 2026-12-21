@@ -60,7 +60,6 @@ struct SkinSceneControlHost<Content: View>: View {
                     materialStyle: resolvedGlass.overlays
                 ),
                 miniPlayerForegroundProfile: profile,
-                primaryColor: Color(nsColor: profile.primary), iconBlendMode: profile.iconBlendMode,
                 playbackMode: playback.stablePresentation.localPlaybackOrderMode ?? settings.playbackOrderMode,
                 hasTrack: playback.stablePresentation.hasTrack, isShowingLyrics: lyricsVisible,
                 isVolumeControlEnabled: playback.stablePresentation.isVolumeControlEnabled,
@@ -126,11 +125,13 @@ struct SkinSceneControlHost<Content: View>: View {
                         Color.clear.contentShape(Rectangle())
                             .onTapGesture { controls.isQuickAppearancePanelPresented = false }
                             .skinControlRegion()
-                        FullscreenQuickAppearancePanel(
-                            scale: scale, glassStyle: native.presentation.resolvedOverlayGlassStyle,
-                            foregroundProfile: native.presentation.quickPanelForegroundProfile,
-                            onDismiss: { controls.isQuickAppearancePanelPresented = false }
-                        )
+                        RegionalForeground(fallback: native.presentation.quickPanelForegroundProfile) { profile in
+                            FullscreenQuickAppearancePanel(
+                                scale: scale, glassStyle: native.presentation.resolvedOverlayGlassStyle.withScheme(profile.colorScheme),
+                                foregroundProfile: profile,
+                                onDismiss: { controls.isQuickAppearancePanelPresented = false }
+                            )
+                        }
                         .frame(width: size.width, height: size.height)
                         .skinControlRegion()
                         .position(x: panelCenterX(width: proxy.size.width, panelWidth: size.width, margin: margin), y: proxy.size.height / 2)
@@ -151,11 +152,12 @@ struct SkinSceneControlHost<Content: View>: View {
                             .onTapGesture { detailTrack = nil }
                             .skinControlRegion()
                             .transition(.opacity)
-                        FullscreenDetailReaderPanel(
-                            title: detail.subtitle, attributionNote: detail.attributionNote, text: detail.text,
-                            scale: scale, foregroundProfile: native.presentation.quickPanelForegroundProfile,
-                            onDismiss: { detailTrack = nil }
-                        )
+                        RegionalForeground(fallback: native.presentation.quickPanelForegroundProfile) { profile in
+                            FullscreenDetailReaderPanel(
+                                title: detail.subtitle, attributionNote: detail.attributionNote, text: detail.text,
+                                scale: scale, foregroundProfile: profile, onDismiss: { detailTrack = nil }
+                            )
+                        }
                         .skinControlRegion()
                         .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
                         .transition(.opacity.combined(with: .offset(x: 0, y: 8)))
@@ -235,12 +237,12 @@ struct SkinSceneControlHost<Content: View>: View {
                     }
                 )
                 if volumeHUDVisible {
-                    VolumeScrollHUD(
-                        volume: volumeHUDValue, scale: scale, foregroundProfile: profile,
-                        glassStyle: .init(colorScheme: profile.complementaryGlassColorScheme,
-                                          accentColor: native.presentation.resolvedOverlayGlassStyle.accentColor,
-                                          materialStyle: native.presentation.resolvedOverlayGlassStyle.materialStyle)
-                    )
+                    RegionalForeground(fallback: profile) { ink in
+                        VolumeScrollHUD(
+                            volume: volumeHUDValue, scale: scale, foregroundProfile: ink,
+                            glassStyle: native.presentation.resolvedOverlayGlassStyle.withScheme(ink.complementaryGlassColorScheme)
+                        )
+                    }
                     .transition(motionPolicy != .full ? .opacity : .opacity.combined(with: .scale(scale: 0.92)))
                 }
             }

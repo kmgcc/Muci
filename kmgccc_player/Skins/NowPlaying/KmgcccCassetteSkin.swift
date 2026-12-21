@@ -536,6 +536,7 @@ private struct CassetteArtwork: View, Equatable {
         .overlay { if isolatedPart == nil || isolatedPart == "waveform" { WaveformCapsulesLayer(context: context).zIndex(999) } }
         .opacity(themeImages == nil ? 0 : 1)
         .frame(width: size.width, height: size.height)
+        .modifier(ArtworkBackdropLayer(insetScale: 0.90))
         .motionArtworkFullscreenSource(
             context: context,
             cornerRadius: 16,

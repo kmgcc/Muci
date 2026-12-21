@@ -134,6 +134,8 @@ TTML 歌词文本
 
 `NowPlayingPresentation` 发布当前封面数据和 identity，`NowPlayingHostView` 等待完整图片解码后保持封面图片、checksum 和 track identity 原子切换。`ThemeStore` 是颜色状态 owner：按封面 identity/checksum 去重，复用 `ArtworkAssetStore` 或执行颜色分析，生成 `SemanticPalette`。普通皮肤、全屏前景和原生歌词消费这套语义颜色。AppleStyle 的流体背景以解码后的封面纹理为输入。新封面尚未完成分析时暂时保留上一张封面的主题，避免切歌时闪回默认色。
 
+静态背景的区域明暗判断由 `BackdropReadabilityQuery` 统一评分。渲染器发布低分辨率亮度图，宿主提供背景坐标映射，前景从语义调色板取得深浅两组候选色。`SkinSceneHost` 将同一份背景信息提供给自适应节点和原生浮层。独立控件按各自区域选色，常驻胶囊合并自身展开前后的区域。异步查询在串行工作队列中复用对比度缓冲区，更新由背景、布局和候选色变化触发。
+
 本地音频分析使用 `RendererPlaybackPipeline` 解码得到的 canonical PCM，按 synchronizer 时间与应用的分析 lead 投递至共享 `AudioAnalysisHub`，不在提前解码时立即发布。hub 持有共享 FFT 结果，再由 `LEDMeterService` 与 `AudioVisualizationService` 消费；`LEDMeterServiceProvider` 根据播放态和消费者数量管理这些服务的启停与分发，创建消费者无需创建输出对象。外部播放由协调器切换到 `ExternalPlaybackSpectrumSimulator`，provider 只在播放且有消费者时轮询。频谱视图订阅共享 provider。开发用 `SpectrumRecorder` 同样使用 renderer 和定时 PCM 输入。
 
 ## 外部运行组件

@@ -94,8 +94,18 @@ struct SkinSceneQueuePanel: View {
             palette: themeStore.semanticPalette, localArtworkPolarity: nil,
             controlForeground: style, colorScheme: colorScheme
         )
-        WindowPlaybackQueuePanelView(foreground: foreground)
-            .environment(\.colorScheme, foreground?.colorScheme ?? colorScheme)
+        if style == .artworkAdaptive, let foreground {
+            RegionalForeground(fallback: foreground) { profile in
+                queue(profile)
+            }
+        } else {
+            queue(foreground)
+        }
+    }
+
+    private func queue(_ profile: FullscreenOverlayForegroundProfile?) -> some View {
+        WindowPlaybackQueuePanelView(foreground: profile)
+            .environment(\.colorScheme, profile?.colorScheme ?? colorScheme)
             .background { if uiState.isWindowPlaybackQueueVisible { SkinScrollYieldRegion() } }
     }
 }
@@ -203,6 +213,7 @@ struct SkinSceneHost: View {
           // Menus the scene draws itself (`menu.player`, the background's) offer it too.
           .transformEnvironment(\.skinSceneActions) { $0.viewMotionArtwork = videoFullscreenAction }
         }
+        .modifier(SkinSceneBackdropRoot(snapshot: snapshot, size: viewport.size))
         .environment(\.skinSceneSurface, viewport.surface)
         .environment(\.skinScenePresentation, skin.descriptor.presentation)
         .environment(\.skinSceneFullscreenHost, viewport.fullscreenHost)

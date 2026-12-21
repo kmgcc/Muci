@@ -152,9 +152,7 @@ nonisolated struct RenderedBackdropReadabilityMap: Sendable {
         return luma[row * pixelWidth + col]
     }
 
-    /// Collect per-pixel luma for a normalized region (top-left origin,
-    /// clamped to the map). Returns nil if the region covers fewer than
-    /// `minimumRegionSampleCount` map pixels.
+    /// Keep ranges into the shared map. Even a full-screen query copies no pixels.
     func sample(
         region: NormalizedReadabilityRegion,
         minimumSampleCount: Int = ColorSystemTokens.ReadabilityForeground.minimumRegionSampleCount
@@ -165,30 +163,15 @@ nonisolated struct RenderedBackdropReadabilityMap: Sendable {
         let y1 = max(0, min(pixelHeight, Int((region.y + region.height) * CGFloat(pixelHeight))))
         guard x1 > x0, y1 > y0 else { return nil }
 
-        var values: [Float] = []
-        values.reserveCapacity((x1 - x0) * (y1 - y0))
-        for row in y0..<y1 {
-            let base = row * pixelWidth
-            for col in x0..<x1 {
-                values.append(luma[base + col])
-            }
-        }
-        let count = values.count
-        guard count >= minimumSampleCount else { return nil }
-        return RegionReadabilitySample(
-            sampleCount: count,
-            lumaValues: values
-        )
+        let sample = RegionReadabilitySample(columns: x0..<x1, rows: y0..<y1)
+        return sample.sampleCount >= minimumSampleCount ? sample : nil
     }
 }
 
-/// Pixels for one valid sampled region. Deliberately stores only the values the
-/// decision engine consumes. Earlier code also calculated seven unused summary
-/// statistics and performed an additional luma sort per region; removing those
-/// keeps the event-driven recompute cheap without changing its result.
 nonisolated struct RegionReadabilitySample: Sendable {
-    let sampleCount: Int
-    let lumaValues: [Float]
+    let columns: Range<Int>
+    let rows: Range<Int>
+    var sampleCount: Int { columns.count * rows.count }
 }
 
 /// Pure aspect-fill mapping from a SwiftUI view-space rect to a normalized
@@ -321,11 +304,14 @@ nonisolated struct LocalForegroundDecision: Sendable, Equatable {
 nonisolated struct BackdropReadabilityQuery: Sendable {
     typealias Sample = (map: RenderedBackdropReadabilityMap, regions: [NormalizedReadabilityRegion])
     let samples: [Sample]
+    let brightness: CGFloat
 
     init(
         map: RenderedBackdropReadabilityMap, rect: CGRect, viewportSize: CGSize,
-        imageSize: CGSize? = nil, alignment: AspectFillReadabilityMapping.HorizontalAlignment = .center
+        imageSize: CGSize? = nil, alignment: AspectFillReadabilityMapping.HorizontalAlignment = .center,
+        brightness: CGFloat = 1
     ) {
+        self.brightness = brightness
         samples = [Self.aspectFillSample(
             map: map, rects: [rect], viewportSize: viewportSize,
             imageSize: imageSize ?? viewportSize, alignment: alignment
@@ -350,7 +336,8 @@ nonisolated struct BackdropReadabilityQuery: Sendable {
         return (map, regions)
     }
 
-    init(samples: [Sample]) {
+    init(samples: [Sample], brightness: CGFloat = 1) {
+        self.brightness = brightness
         self.samples = samples
     }
 
@@ -373,11 +360,22 @@ nonisolated struct BackdropReadabilityQuery: Sendable {
         await decision(darkLuma: 0, lightLuma: 1)
     }
 
-    @concurrent
     private func decision(darkLuma: CGFloat, lightLuma: CGFloat) async -> LocalForegroundDecision? {
+        await ReadabilityWorker.shared.score(self, dark: darkLuma, light: lightLuma)
+    }
+}
+
+/// Serialize bursts from scene nodes. A cancelled view cannot start stale work.
+/// Reuse one scratch buffer across both candidates, regions and requests.
+private actor ReadabilityWorker {
+    static let shared = ReadabilityWorker()
+    private var scratch: [CGFloat] = []
+
+    func score(_ query: BackdropReadabilityQuery, dark: CGFloat, light: CGFloat) -> LocalForegroundDecision? {
         guard !Task.isCancelled else { return nil }
         let decision = RenderedBackdropReadability.decide(
-            darkForegroundLuma: darkLuma, lightForegroundLuma: lightLuma, samples: samples
+            darkForegroundLuma: dark, lightForegroundLuma: light, samples: query.samples,
+            brightness: query.brightness, scratch: &scratch
         )
         return decision.reason == .noValidSamples ? nil : decision
     }
@@ -393,33 +391,51 @@ nonisolated enum RenderedBackdropReadability {
         return (hi + 0.05) / (lo + 0.05)
     }
 
-    /// p10 (robust) contrast for both candidate foregrounds against one region.
-    /// The two arrays are filled in the same pixel pass, then sorted separately.
-    private static func robustContrasts(
-        darkForegroundLuma: CGFloat,
-        lightForegroundLuma: CGFloat,
-        sample: RegionReadabilitySample
-    ) -> (dark: CGFloat, light: CGFloat)? {
-        guard sample.sampleCount > 0 else { return nil }
-        var darkRatios = [CGFloat](repeating: 0, count: sample.sampleCount)
-        var lightRatios = [CGFloat](repeating: 0, count: sample.sampleCount)
-        for (i, bg) in sample.lumaValues.enumerated() {
-            let backgroundLuma = CGFloat(bg)
-            darkRatios[i] = contrastRatio(
-                foregroundLuma: darkForegroundLuma,
-                backgroundLuma: backgroundLuma
-            )
-            lightRatios[i] = contrastRatio(
-                foregroundLuma: lightForegroundLuma,
-                backgroundLuma: backgroundLuma
-            )
+    /// Exact nearest-rank p10. Three-way partition skips flat colours in one
+    /// pass. Bound the number of partitions even for adversarial pixel order.
+    static func tenthPercentile(_ values: inout [CGFloat]) -> CGFloat {
+        let rank = (values.count - 1) / 10
+        var low = 0
+        var high = values.count
+        var budget = 2 * (Int.bitWidth - high.leadingZeroBitCount)
+        while high - low > 24, budget > 0 {
+            budget -= 1
+            let pivot = values[(low + high) / 2]
+            var left = low, index = low, right = high
+            while index < right {
+                if values[index] < pivot {
+                    values.swapAt(index, left)
+                    index += 1
+                    left += 1
+                } else if values[index] > pivot {
+                    right -= 1
+                    values.swapAt(index, right)
+                } else {
+                    index += 1
+                }
+            }
+            if rank < left { high = left }
+            else if rank >= right { low = right }
+            else { return pivot }
         }
-        darkRatios.sort()
-        lightRatios.sort()
-        let n = darkRatios.count
-        // Nearest-rank p10: 90% of samples reach this value.
-        let idx = max(0, min(n - 1, Int(ceil(0.10 * CGFloat(n))) - 1))
-        return (darkRatios[idx], lightRatios[idx])
+        values[low..<high].sort()
+        return values[rank]
+    }
+
+    private static func robustContrast(
+        _ foreground: CGFloat, map: RenderedBackdropReadabilityMap,
+        sample: RegionReadabilitySample, brightness: CGFloat, scratch: inout [CGFloat]
+    ) -> CGFloat {
+        scratch.removeAll(keepingCapacity: true)
+        scratch.reserveCapacity(sample.sampleCount)
+        for row in sample.rows {
+            let offset = row * map.pixelWidth
+            for col in sample.columns {
+                let luma = CGFloat(map.luma[offset + col]) * brightness
+                scratch.append(contrastRatio(foregroundLuma: foreground, backgroundLuma: luma))
+            }
+        }
+        return tenthPercentile(&scratch)
     }
 
     /// Decide local polarity from the worst-case robust contrast of each
@@ -445,19 +461,27 @@ nonisolated enum RenderedBackdropReadability {
         lightForegroundLuma: CGFloat,
         samples: [(map: RenderedBackdropReadabilityMap, regions: [NormalizedReadabilityRegion])]
     ) -> LocalForegroundDecision {
+        var scratch: [CGFloat] = []
+        return decide(darkForegroundLuma: darkForegroundLuma, lightForegroundLuma: lightForegroundLuma,
+                      samples: samples, brightness: 1, scratch: &scratch)
+    }
+
+    fileprivate static func decide(
+        darkForegroundLuma: CGFloat, lightForegroundLuma: CGFloat,
+        samples: [BackdropReadabilityQuery.Sample], brightness: CGFloat, scratch: inout [CGFloat]
+    ) -> LocalForegroundDecision {
         let T = ColorSystemTokens.ReadabilityForeground.self
         var darkWorst: CGFloat?
         var lightWorst: CGFloat?
         for entry in samples {
             for region in entry.regions {
                 guard let regionSample = entry.map.sample(region: region) else { continue }
-                guard let contrast = robustContrasts(
-                    darkForegroundLuma: darkForegroundLuma,
-                    lightForegroundLuma: lightForegroundLuma,
-                    sample: regionSample
-                ) else { continue }
-                darkWorst = darkWorst.map { min($0, contrast.dark) } ?? contrast.dark
-                lightWorst = lightWorst.map { min($0, contrast.light) } ?? contrast.light
+                let dark = robustContrast(darkForegroundLuma, map: entry.map, sample: regionSample,
+                                          brightness: brightness, scratch: &scratch)
+                let light = robustContrast(lightForegroundLuma, map: entry.map, sample: regionSample,
+                                           brightness: brightness, scratch: &scratch)
+                darkWorst = min(darkWorst ?? dark, dark)
+                lightWorst = min(lightWorst ?? light, light)
             }
         }
 

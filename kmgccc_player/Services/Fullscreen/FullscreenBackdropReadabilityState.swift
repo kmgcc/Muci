@@ -55,6 +55,11 @@ struct CoverGradientBlurReadabilitySnapshot: Sendable {
         self.transitionFrames = transitionFrames
     }
 
+    var poster: BackdropLayer.Poster {
+        .init(artworkChecksum: artworkChecksum, renderKey: renderKey, canvasPixelSize: canvasPixelSize,
+              alignment: placement == .leading ? .leading : .center, map: readabilityMap)
+    }
+
     func withTransitionFrames(_ frames: [CGRect]) -> Self {
         Self(
             artworkChecksum: artworkChecksum,
@@ -247,7 +252,7 @@ nonisolated struct FullscreenBottomControlsGeometry: Equatable, Sendable {
     /// viewport. The base-canvas controls are scaled and centered exactly like
     /// `fullscreenBottomBarLayer`, including letterbox margins. Each rectangle
     /// is expanded by the scaled neighbourhood token, then clamped. The three
-    /// regions are scored separately and the engine takes the worst case.
+    /// regions stay in Capsule order so unrelated controls never share a score.
     func readabilityRegions(
         viewportSize: CGSize,
         baseCanvasSize: CGSize = CGSize(width: 1470, height: 923),
@@ -288,18 +293,22 @@ nonisolated struct FullscreenBottomControlsGeometry: Equatable, Sendable {
         return [norm(leadingControlsRect), norm(miniPlayerRect), norm(volumeRect)]
     }
 
+    enum Capsule: Int, CaseIterable { case leading, player, volume }
+
     /// One stable sampling set for the complete interaction lifecycle. The
     /// foreground decision must be valid for collapsed, leading-expanded,
     /// volume-expanded, and transient both-expanded layouts so pointer hover
     /// never becomes a semantic color input.
     static func stableReadabilityRegions(
+        for capsule: Capsule? = nil,
         viewportSize: CGSize,
         baseCanvasSize: CGSize = CGSize(width: 1470, height: 923),
         expansionPoints: CGFloat,
         configuration: Configuration = Configuration()
     ) -> [NormalizedReadabilityRegion] {
-        InteractionLayout.allCases.flatMap { layout in
-            make(
+        var result: [NormalizedReadabilityRegion] = []
+        for layout in InteractionLayout.allCases {
+            let regions = make(
                 isLeftActionsExpanded: layout.isLeftActionsExpanded,
                 isVolumeExpanded: layout.isVolumeExpanded,
                 configuration: configuration
@@ -308,7 +317,15 @@ nonisolated struct FullscreenBottomControlsGeometry: Equatable, Sendable {
                 baseCanvasSize: baseCanvasSize,
                 expansionPoints: expansionPoints
             )
+            if let capsule {
+                guard regions.indices.contains(capsule.rawValue) else { continue }
+                let region = regions[capsule.rawValue]
+                if !result.contains(region) { result.append(region) }
+            } else {
+                result.append(contentsOf: regions)
+            }
         }
+        return result
     }
 }
 
