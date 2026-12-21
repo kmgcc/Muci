@@ -55,6 +55,7 @@ struct FullscreenPlayerView: View {
     /// string on every high-frequency SwiftUI body evaluation.
     private struct LocalPolarityInputSignature: Equatable {
         let isCoverBlurSkin: Bool
+        let needsCenteredBackdrop: Bool
         let artworkChecksum: UInt64
         let leadingRenderKey: String?
         let centeredRenderKey: String?
@@ -65,6 +66,11 @@ struct FullscreenPlayerView: View {
         let lightForegroundHash: Int
         let overlayDarkForegroundHash: Int
         let overlayLightForegroundHash: Int
+
+        func hasSameLyricsBackdrop(as other: Self) -> Bool {
+            artworkChecksum == other.artworkChecksum && leadingRenderKey == other.leadingRenderKey
+                && viewportSize == other.viewportSize && fullscreenScale == other.fullscreenScale
+        }
     }
 
     private enum RightPanelDisplayState {
@@ -83,11 +89,6 @@ struct FullscreenPlayerView: View {
     private let fullscreenLyricsAutoHideTrailingGap: TimeInterval = 15.0
     private let fullscreenLyricsAutoHideDelayAfterFinalLine: TimeInterval = 2.0
     private let fullscreenLyricsAutoRestoreReason = "fullscreen lyrics auto-restored after ending"
-    private let coverBlurLegacyTopContentLeftShift: CGFloat = 44
-    private let coverBlurLegacyArtworkLyricsColumnSpacing: CGFloat = -58
-    private let coverBlurLegacyLyricsColumnLeftNudge: CGFloat = 80
-    private let coverBlurLegacyLyricsRightShift: CGFloat = 30
-    private let coverBlurLegacyLeftExpansion: CGFloat = 80
     private let duplicateLyricsReloadCoalesceInterval: TimeInterval = 0.75
 
     @Environment(PlayerViewModel.self) private var playerVM
@@ -126,19 +127,15 @@ struct FullscreenPlayerView: View {
     @State private var isDetailReaderPanelPresented = false
     @State private var detailReaderTrack: Track? = nil
     /// Cover Blur fullscreen background readability maps, written by the skin
-    /// background bridge and read here to resolve the local control polarity.
+    /// background bridge and read here for lyrics, controls and panels.
     @State private var backdropReadabilityState = FullscreenBackdropReadabilityState()
-    /// Cached Cover Blur local polarity. The contrast engine samples up to three
-    /// backdrop maps across three control regions and sorts per-pixel luma /
-    /// contrast arrays per region — far too expensive to run on every body
-    /// evaluation (this view re-evaluates at meter / playback-time / animation
-    /// frequency, and the engine was invoked once per
-    /// `fullscreenMiniPlayerForegroundProfile` access, ~many per body). The
-    /// getter returns this cached value; `.onChange(of: localPolarityInputSignature)`
-    /// refreshes it only when the decision inputs actually change.
+    /// Recompute persistent surfaces when their input signature changes.
+    /// Playback and meter updates read the cached result.
+    @State private var lyricsReading: (input: LocalPolarityInputSignature, polarity: ArtworkForegroundPolarity?)?
     @State private var resolvedLocalPolarity: ArtworkForegroundPolarity?
     @State private var resolvedQueueLocalPolarity: ArtworkForegroundPolarity?
-    @State private var resolvedQuickPanelLocalPolarity: ArtworkForegroundPolarity?
+    @State private var volumeArtworkCache = ArtworkReadabilityCache()
+    @State private var volumeArtworkLayers: [BackdropLayer] = []
     @State private var localPolarityRecomputeTask: Task<Void, Never>?
     @State private var currentFullscreenScale: CGFloat = 1.0
     @State private var fullscreenViewportSize: CGSize = .zero
@@ -1004,17 +1001,9 @@ struct FullscreenPlayerView: View {
                     // the skin-keyed `.id()` so the surface stays mounted across
                     // skin switches.
                     FullscreenNativeLyricsLayer(
-                        layout: FullscreenNativeLyricsLayoutSnapshot(
-                            scale: scale,
-                            screenWidth: proxy.size.width,
-                            hostLayout: layoutMetrics(showLyricsColumn: true),
-                            coverBlurLegacyArtworkWidth: coverBlurLegacyLayoutMetrics(showLyricsColumn: true).artworkWidth,
-                            coverBlurLegacyLyricsWidth: coverBlurLegacyLayoutMetrics(showLyricsColumn: true).lyricsWidth
-                        ),
+                        layout: nativeLyricsLayout(scale: scale, screenWidth: proxy.size.width),
                         presentation: FullscreenNativeLyricsPresentationSnapshot(
-                            usesCoverBlurBackdrop: usesCoverBlurBackdrop,
                             isShowingLyricsPanel: isShowingLyricsPanel,
-                            isShowingRightPanel: isShowingRightPanel,
                             isShowingQueuePanel: isShowingQueuePanel,
                             shouldKeepFullscreenLyricsHostMounted: shouldKeepFullscreenLyricsHostMounted,
                             fullscreenLyricsHostOpacity: fullscreenLyricsHostOpacity,
@@ -1057,6 +1046,8 @@ struct FullscreenPlayerView: View {
                             .scaleEffect(scale, anchor: .center)
                             .frame(width: Self.baseCanvasWidth * scale, height: Self.baseCanvasHeight * scale)
                             .id("\(skinIdentity)_scaled")
+                            .environment(\.publishesArtworkBounds, isPanoramicVolumeHUDVisible || showScrollWheelVolumeTip)
+                            .onPreferenceChange(BackdropLayersKey.self) { volumeArtworkLayers = $0 }
                             .motionArtworkCovered(motionFullscreenCoordinator.coversSkin)
                             .onAppear { FSDiagnostics.emit("skinScaled onAppear skin=\(settings.fullscreen.skinID) t=\(String(format: "%.4f", ProcessInfo.processInfo.systemUptime))", category: .fullscreen) }
                             .onDisappear { FSDiagnostics.emit("skinScaled onDisappear skin=\(settings.fullscreen.skinID) t=\(String(format: "%.4f", ProcessInfo.processInfo.systemUptime))", category: .fullscreen) }
@@ -1091,14 +1082,15 @@ struct FullscreenPlayerView: View {
                             .transition(.opacity)
                             .zIndex(10)
 
-                        FullscreenDetailReaderPanel(
-                            title: fullscreenDetailReaderTitle,
-                            attributionNote: fullscreenDetailReaderAttributionNote,
-                            text: fullscreenDetailReaderText,
-                            scale: scale,
-                            foregroundProfile: fullscreenQuickPanelForegroundProfile,
-                            onDismiss: { setDetailReaderPanelPresented(false) }
-                        )
+                        RegionalForeground(fallback: fullscreenMiniPlayerForegroundProfile.quickPanelForegroundProfile) { profile in
+                            FullscreenDetailReaderPanel(
+                                title: fullscreenDetailReaderTitle,
+                                attributionNote: fullscreenDetailReaderAttributionNote,
+                                text: fullscreenDetailReaderText,
+                                scale: scale, foregroundProfile: profile,
+                                onDismiss: { setDetailReaderPanelPresented(false) }
+                            )
+                        }
                         .skinControlRegion()
                         .position(x: proxy.size.width * 0.5, y: proxy.size.height * 0.5)
                         .transition(
@@ -1112,6 +1104,8 @@ struct FullscreenPlayerView: View {
             }
         }
         .frame(width: proxy.size.width, height: proxy.size.height)
+        .environment(\.regionalBackdrop, panoramaBackdrop(proxy.size))
+        .coordinateSpace(.named(RegionalBackdrop.space))
         .motionArtworkFullscreenViewport(coordinator: motionFullscreenCoordinator)
         .motionAnimation(.navigation, value: isDetailReaderPanelPresented)
         .onAppear {
@@ -1298,21 +1292,11 @@ struct FullscreenPlayerView: View {
         )
     }
 
-    private func coverBlurLegacyLayoutMetrics(
-        showLyricsColumn: Bool,
-        windowWidth: CGFloat? = nil
-    ) -> (artworkWidth: CGFloat, lyricsWidth: CGFloat) {
-        let resolvedWindowWidth = windowWidth ?? Self.baseCanvasWidth
-        let availableWidth = max(0, resolvedWindowWidth - topContentHorizontalPadding * 2)
-        if showLyricsColumn {
-            let constrainedWidth = max(0, availableWidth - 88)
-            let lyricsWidth = min(max(constrainedWidth * 0.30, 320), 560)
-            let artworkWidth = max(constrainedWidth - lyricsWidth - (-58), 360)
-            return (artworkWidth, lyricsWidth)
-        }
-        let lyricsWidth = min(max(availableWidth * 0.35, 340), 580)
-        let centeredArtworkWidth = min(max(availableWidth * 0.78, 420), availableWidth)
-        return (centeredArtworkWidth, lyricsWidth)
+    private func nativeLyricsLayout(scale: CGFloat, screenWidth: CGFloat) -> FullscreenNativeLyricsLayoutSnapshot {
+        FullscreenNativeLyricsLayoutSnapshot(
+            scale: scale, screenWidth: screenWidth,
+            usesCoverBlurBackdrop: usesCoverBlurBackdrop, isShowingRightPanel: isShowingRightPanel
+        )
     }
 
     // MARK: - Bottom Controls
@@ -1451,7 +1435,7 @@ struct FullscreenPlayerView: View {
             }
         }()
 
-        let volumeOverlayForeground = panoramicArtworkVolumeForegroundProfile
+        let volumeOverlayForeground = volumeForegroundFallback
         let volumeOverlayGlassStyle = FullscreenControlsGlassStyle(
             colorScheme: volumeOverlayForeground.complementaryGlassColorScheme,
             accentColor: fullscreenControlsGlassStyle.accentColor,
@@ -1467,26 +1451,27 @@ struct FullscreenPlayerView: View {
                 )
 
                 if isPanoramicVolumeHUDVisible {
-                    panoramicVolumeHUD(
-                        scale: artworkBounds.scale,
-                        foregroundProfile: volumeOverlayForeground,
-                        glassStyle: volumeOverlayGlassStyle
-                    )
-                        .transition(
-                            motionPolicy != .full
-                                ? .opacity
-                                : .opacity.combined(with: .scale(scale: 0.92))
+                    RegionalForeground(fallback: volumeOverlayForeground) { profile in
+                        VolumeScrollHUD(
+                            volume: panoramicVolumeHUDValue, scale: artworkBounds.scale, foregroundProfile: profile,
+                            glassStyle: volumeOverlayGlassStyle.withScheme(profile.complementaryGlassColorScheme)
                         )
+                    }
+                    .transition(
+                        motionPolicy != .full
+                            ? .opacity
+                            : .opacity.combined(with: .scale(scale: 0.92))
+                    )
                 }
 
                 if showScrollWheelVolumeTip {
-                    ScrollWheelVolumeTipView(
-                        onClose: dismissScrollWheelVolumeTip,
-                        scale: artworkBounds.scale,
-                        glassStyle: volumeOverlayGlassStyle,
-                        foregroundColor: volumeOverlayForeground.primaryColor.opacity(0.96),
-                        blendMode: volumeOverlayForeground.iconBlendMode
-                    )
+                    RegionalForeground(fallback: volumeOverlayForeground) { profile in
+                        ScrollWheelVolumeTipView(
+                            onClose: dismissScrollWheelVolumeTip, scale: artworkBounds.scale,
+                            glassStyle: volumeOverlayGlassStyle.withScheme(profile.complementaryGlassColorScheme),
+                            foregroundColor: profile.primaryColor.opacity(0.96), blendMode: profile.iconBlendMode
+                        )
+                    }
                     .transition(
                         motionPolicy != .full
                             ? .opacity
@@ -1497,22 +1482,10 @@ struct FullscreenPlayerView: View {
             }
             .frame(width: artworkBounds.size.width, height: artworkBounds.size.height)
             .position(x: artworkBounds.center.x, y: artworkBounds.center.y)
+            .environment(\.regionalBackdrop, panoramaBackdrop(viewportSize) ?? volumeBackdrop(viewportSize))
         }
         .frame(width: viewportSize.width, height: viewportSize.height)
         .motionAnimation(.microInteraction, value: isPanoramicVolumeHUDVisible)
-    }
-
-    private func panoramicVolumeHUD(
-        scale: CGFloat,
-        foregroundProfile: FullscreenMiniPlayerForegroundProfile,
-        glassStyle: FullscreenControlsGlassStyle
-    ) -> some View {
-        VolumeScrollHUD(
-            volume: panoramicVolumeHUDValue,
-            scale: scale,
-            foregroundProfile: foregroundProfile,
-            glassStyle: glassStyle
-        )
     }
 
     private func handlePanoramicArtworkVolumeAdjustment(_ adjustment: Double) {
@@ -1961,8 +1934,6 @@ struct FullscreenPlayerView: View {
                     materialStyle: resolvedFullscreenGlass.overlays
                 ),
                 miniPlayerForegroundProfile: foregroundProfile,
-                primaryColor: fullscreenMiniPlayerPrimaryColor,
-                iconBlendMode: fullscreenMiniPlayerIconBlendMode,
                 playbackMode: currentPlaybackMode,
                 hasTrack: currentDisplayContext.hasTrack,
                 isShowingLyrics: isShowingLyricsPanel,
@@ -2182,23 +2153,11 @@ struct FullscreenPlayerView: View {
         motionPolicy.animation(for: motionTokens[.navigation])
     }
 
-    private var fullscreenMiniPlayerPrimaryColor: Color {
-        fullscreenMiniPlayerForegroundProfile.primaryColor.opacity(0.96)
-    }
-
-    private var fullscreenMiniPlayerPrimaryNSColor: NSColor {
-        fullscreenMiniPlayerForegroundProfile.primary
-    }
-
-    private var fullscreenMiniPlayerIconBlendMode: BlendMode {
-        fullscreenMiniPlayerForegroundProfile.iconBlendMode
-    }
-
     private var fullscreenMiniPlayerForegroundProfile: FullscreenMiniPlayerForegroundProfile {
         let materialStyle = resolvedFullscreenGlass.controls
         return FullscreenMiniPlayerForegroundStrategy.resolve(
             palette: themeStore.semanticPalette,
-            localArtworkPolarity: fullscreenLocalArtworkPolarity,
+            localArtworkPolarity: usesCoverBlurBackdrop ? fullscreenLocalArtworkPolarity : nil,
             hasArtworkThemeColor: themeStore.hasArtworkThemeColor,
             controlForeground: fullscreenSkinDescriptor.presentation.controlForeground,
             colorScheme: colorScheme,
@@ -2207,31 +2166,41 @@ struct FullscreenPlayerView: View {
         )
     }
 
-    /// The volume HUD and its first-use tip sit directly over the artwork, so
-    /// the Classic, Rotating Cover, and Cassette chrome plus Apple Style's
-    /// fixed-light palette follow the shared whole-cover polarity. Other skin
-    /// foreground policies keep their existing profile.
-    private var panoramicArtworkVolumeForegroundProfile: FullscreenMiniPlayerForegroundProfile {
-        let controlForeground = fullscreenSkinDescriptor.presentation.controlForeground
-        guard controlForeground == .chrome || controlForeground == .fixedLight else {
-            return fullscreenMiniPlayerForegroundProfile
-        }
+    /// Transient views sample only the settled placement actually underneath
+    /// them. Unlike the persistent controls they never span a layout transition.
+    private func panoramaBackdrop(_ size: CGSize) -> RegionalBackdrop? {
+        guard usesCoverBlurBackdrop else { return nil }
+        let state = backdropReadabilityState
+        guard let snapshot = isShowingRightPanel ? state.leading : state.centered else { return nil }
+        let bounds = CGRect(origin: .zero, size: size)
+        return RegionalBackdrop(viewport: bounds, checksum: state.artworkChecksum,
+                                layers: [.init(frame: bounds, content: .poster(snapshot.poster))])
+    }
 
-        let materialStyle = resolvedFullscreenGlass.controls
+    private func volumeBackdrop(_ size: CGSize) -> RegionalBackdrop? {
+        guard !usesCoverBlurBackdrop, isPanoramicVolumeHUDVisible || showScrollWheelVolumeTip,
+              let snapshot = artworkSnapshot, !volumeArtworkLayers.isEmpty else { return nil }
+        return RegionalBackdrop(viewport: CGRect(origin: .zero, size: size), checksum: snapshot.artworkChecksum,
+                                layers: volumeArtworkLayers,
+                                artwork: .init(key: snapshot.cacheKey,
+                                               image: snapshot.thumbnailImage ?? snapshot.fullImage, data: nil),
+                                cache: volumeArtworkCache)
+    }
+
+    private var volumeForegroundFallback: FullscreenMiniPlayerForegroundProfile {
+        let policy = fullscreenSkinDescriptor.presentation.controlForeground
+        guard policy == .chrome || policy == .fixedLight else { return fullscreenMiniPlayerForegroundProfile }
         return FullscreenMiniPlayerForegroundStrategy.resolve(
-            palette: themeStore.semanticPalette,
-            localArtworkPolarity: nil,
-            hasArtworkThemeColor: themeStore.hasArtworkThemeColor,
-            controlForeground: .artworkAdaptive,
-            colorScheme: colorScheme,
-            materialStyle: materialStyle,
+            palette: themeStore.semanticPalette, localArtworkPolarity: nil,
+            hasArtworkThemeColor: themeStore.hasArtworkThemeColor, controlForeground: .artworkAdaptive,
+            colorScheme: colorScheme, materialStyle: resolvedFullscreenGlass.controls,
             fullscreenArtBackgroundEnabled: settings.fullscreenArtBackgroundEnabled
         )
     }
 
     /// Local rendered-region polarity for the Cover Blur fullscreen controls.
     /// Returns a cached value (`resolvedLocalPolarity`); the contrast engine is
-    /// too expensive to run per body evaluation. `recomputeLocalPolarity()`
+    /// too expensive to run per body evaluation. `scheduleLocalPolarityRecompute()`
     /// refreshes the cache only when the decision inputs change, driven by
     /// `.onChange(of: localPolarityInputSignature)`. Nil (fall back to the
     /// global gate) until a map arrives or for non-Cover-Blur skins.
@@ -2276,6 +2245,7 @@ struct FullscreenPlayerView: View {
         )
         return LocalPolarityInputSignature(
             isCoverBlurSkin: usesCoverBlurBackdrop,
+            needsCenteredBackdrop: usesCoverBlurBackdrop && !isShowingRightPanel,
             artworkChecksum: state.artworkChecksum,
             leadingRenderKey: state.leading?.renderKey,
             centeredRenderKey: state.centered?.renderKey,
@@ -2289,32 +2259,58 @@ struct FullscreenPlayerView: View {
         )
     }
 
-    /// Recompute and cache the local polarity from the current readability
-    /// maps. Called from `.onChange(of: localPolarityInputSignature, initial: true)`,
-    /// so it runs on the main actor only on artwork / render / viewport / skin
-    /// changes - never per frame. The engine work is bounded (a few region
-    /// sorts) and only happens a handful of times per track switch.
-    private func recomputeLocalPolarity() {
-        let state = backdropReadabilityState
+    private func scheduleLocalPolarityRecompute() {
+        localPolarityRecomputeTask?.cancel()
         guard usesCoverBlurBackdrop else {
-            commitLocalPolarities(bottom: nil, queue: nil, quickPanel: nil)
+            lyricsReading = nil
+            backdropReadabilityState.clear()
+            commitLocalPolarities(bottom: nil, queue: nil)
             return
         }
-        // Hold the last complete decision while the new artwork's three maps
-        // render independently. Partial commits are the source of the visible
-        // light/dark/light flashing during track and layout transitions.
-        guard state.hasCompleteMapSet else { return }
+        let signature = localPolarityInputSignature
+        let viewportSize = signature.viewportSize
+        let scale = signature.fullscreenScale
+        let state = backdropReadabilityState
+        guard viewportSize.width > 0, viewportSize.height > 0, scale > 0,
+              signature.leadingRenderKey != nil else { return }
 
-        let viewportSize = fullscreenViewportSize
+        localPolarityRecomputeTask = Task { @MainActor in
+            // The leading poster alone determines the lyric profile. Do not
+            // wait for unrelated placements or the control debounce window.
+            if lyricsReading?.input.hasSameLyricsBackdrop(as: signature) != true {
+                let layout = nativeLyricsLayout(scale: scale, screenWidth: viewportSize.width)
+                let query = state.rightPanelQuery(
+                    rect: layout.readabilityRect(topCrop: lyricsViewportTopCropDown), viewportSize: viewportSize
+                )
+                let polarity = await query?.plusBlendPolarity()
+                guard !Task.isCancelled, signature == localPolarityInputSignature else { return }
+                lyricsReading = (signature, polarity)
+                if let snapshot = currentArtworkSnapshotForDisplay(),
+                   snapshot.artworkChecksum == signature.artworkChecksum,
+                   let theme = lyricsCoordinator.coverBlurTheme,
+                   theme.trackID == snapshot.trackID,
+                   theme.profile != .resolve(local: polarity, fallbackLightness: theme.themeLightness) {
+                    applyFullscreenLyricsTheme(reason: "rendered lyrics backdrop")
+                }
+            }
+
+            // Hold the previous controls while a required centered poster
+            // renders. The optional transition poster may never be mounted.
+            guard !signature.needsCenteredBackdrop || signature.centeredRenderKey != nil else { return }
+            try? await Task.sleep(for: .milliseconds(180))
+            guard !Task.isCancelled, signature == localPolarityInputSignature else { return }
+            await recomputeControlPolarities(signature)
+        }
+    }
+
+    private func recomputeControlPolarities(_ signature: LocalPolarityInputSignature) async {
+        let state = backdropReadabilityState
+        let viewportSize = signature.viewportSize
         let regions = FullscreenBottomControlsGeometry.stableReadabilityRegions(
             viewportSize: viewportSize,
             baseCanvasSize: CGSize(width: Self.baseCanvasWidth, height: Self.baseCanvasHeight),
             expansionPoints: ColorSystemTokens.ReadabilityForeground.regionExpansionPoints,
             configuration: fullscreenBottomControlsGeometryConfiguration
-        )
-        let referenceGeometry = fullscreenBottomControlsGeometry(
-            isLeftActionsExpanded: false,
-            isVolumeExpanded: false
         )
 
         let miniPlayerCandidates = FullscreenMiniPlayerForegroundStrategy.artworkCandidateProfiles(
@@ -2324,104 +2320,22 @@ struct FullscreenPlayerView: View {
             palette: themeStore.semanticPalette
         )
 
-        let bottomPolarity = localPolarity(
-            regions: regions,
-            darkForeground: miniPlayerCandidates.dark.primary,
-            lightForeground: miniPlayerCandidates.light.primary,
-            state: state,
+        let bottom = state.persistentQuery(regions: regions, viewportSize: viewportSize)
+        let queue = state.rightPanelQuery(
+            rect: fullscreenQueueReadabilityRect(viewportSize: viewportSize, scale: currentFullscreenScale),
             viewportSize: viewportSize
         )
-        let queuePolarity = localPolarity(
-            regions: fullscreenQueueReadabilityRegions(
-                viewportSize: viewportSize,
-                scale: currentFullscreenScale
-            ),
-            darkForeground: overlayCandidates.dark.primary,
-            lightForeground: overlayCandidates.light.primary,
-            state: state,
-            viewportSize: viewportSize
+        let bottomPolarity = await bottom?.polarity(
+            dark: miniPlayerCandidates.dark.primary, light: miniPlayerCandidates.light.primary
         )
-        let quickPanelPolarity = localPolarity(
-            regions: quickAppearancePanelReadabilityRegions(
-                viewportSize: viewportSize,
-                scale: currentFullscreenScale,
-                leadingControlsOriginX: referenceGeometry.leadingControlsRect.minX
-            ),
-            darkForeground: overlayCandidates.dark.primary,
-            lightForeground: overlayCandidates.light.primary,
-            state: state,
-            viewportSize: viewportSize
+        let queuePolarity = await queue?.polarity(
+            dark: overlayCandidates.dark.primary, light: overlayCandidates.light.primary
         )
-
-        commitLocalPolarities(
-            bottom: bottomPolarity,
-            queue: queuePolarity,
-            quickPanel: quickPanelPolarity
-        )
+        guard !Task.isCancelled, signature == localPolarityInputSignature else { return }
+        commitLocalPolarities(bottom: bottomPolarity, queue: queuePolarity)
     }
 
-    private func scheduleLocalPolarityRecompute() {
-        localPolarityRecomputeTask?.cancel()
-        guard usesCoverBlurBackdrop else {
-            recomputeLocalPolarity()
-            return
-        }
-        let scheduledSignature = localPolarityInputSignature
-        localPolarityRecomputeTask = Task { @MainActor in
-            // Rendering placements publish independently. Wait for a short
-            // quiet window so a resize/config update also commits once, after
-            // all related render-key changes have arrived.
-            try? await Task.sleep(for: .milliseconds(180))
-            guard !Task.isCancelled,
-                  scheduledSignature == localPolarityInputSignature else { return }
-            recomputeLocalPolarity()
-        }
-    }
-
-    private func localPolarity(
-        regions: [NormalizedReadabilityRegion],
-        darkForeground: NSColor,
-        lightForeground: NSColor,
-        state: FullscreenBackdropReadabilityState,
-        viewportSize: CGSize
-    ) -> ArtworkForegroundPolarity? {
-        guard !regions.isEmpty else { return nil }
-        var samples: [(map: RenderedBackdropReadabilityMap, regions: [NormalizedReadabilityRegion])] = []
-        if let leading = state.leading {
-            samples.append((leading.readabilityMap, regions))
-        }
-        if let centered = state.centered {
-            samples.append((centered.readabilityMap, regions))
-        }
-        if let transition = state.transition {
-            for frame in transition.transitionFrames
-            where abs(frame.height - viewportSize.height) < 1 {
-                let mappedRegions = regions.compactMap {
-                    BackdropFrameReadabilityMapping.map(
-                        viewportRegion: $0,
-                        viewportSize: viewportSize,
-                        backdropFrame: frame
-                    )
-                }
-                if !mappedRegions.isEmpty {
-                    samples.append((transition.readabilityMap, mappedRegions))
-                }
-            }
-        }
-        guard !samples.isEmpty else { return nil }
-        let decision = RenderedBackdropReadability.decide(
-            darkForeground: darkForeground,
-            lightForeground: lightForeground,
-            samples: samples
-        )
-        return decision.reason == .noValidSamples ? nil : decision.polarity
-    }
-
-    private func fullscreenQueueReadabilityRegions(
-        viewportSize: CGSize,
-        scale: CGFloat
-    ) -> [NormalizedReadabilityRegion] {
-        guard viewportSize.width > 0, viewportSize.height > 0, scale > 0 else { return [] }
+    private func fullscreenQueueReadabilityRect(viewportSize: CGSize, scale: CGFloat) -> CGRect {
         let visibleBottomReserve: CGFloat = bottomControls.isVisible
             ? fullscreenControlsBottomPadding
             : 0
@@ -2434,55 +2348,19 @@ struct FullscreenPlayerView: View {
             width: width,
             height: height
         )
-        return normalizedReadabilityRegions(for: rect, viewportSize: viewportSize, scale: scale)
-    }
-
-    private func quickAppearancePanelReadabilityRegions(
-        viewportSize: CGSize,
-        scale: CGFloat,
-        leadingControlsOriginX: CGFloat
-    ) -> [NormalizedReadabilityRegion] {
-        let rect = quickAppearancePanelFrame(
-            scale: scale,
-            screenSize: viewportSize,
-            leadingControlsOriginX: leadingControlsOriginX
-        )
-        return normalizedReadabilityRegions(for: rect, viewportSize: viewportSize, scale: scale)
-    }
-
-    private func normalizedReadabilityRegions(
-        for rect: CGRect,
-        viewportSize: CGSize,
-        scale: CGFloat
-    ) -> [NormalizedReadabilityRegion] {
-        guard viewportSize.width > 0, viewportSize.height > 0,
-              rect.width > 0, rect.height > 0 else { return [] }
         let expansion = ColorSystemTokens.ReadabilityForeground.regionExpansionPoints * scale
-        let expanded = rect.insetBy(dx: -expansion, dy: -expansion)
-        let x0 = max(0, expanded.minX)
-        let y0 = max(0, expanded.minY)
-        let x1 = min(viewportSize.width, expanded.maxX)
-        let y1 = min(viewportSize.height, expanded.maxY)
-        guard x1 > x0, y1 > y0 else { return [] }
-        return [NormalizedReadabilityRegion(
-            x: x0 / viewportSize.width,
-            y: y0 / viewportSize.height,
-            width: (x1 - x0) / viewportSize.width,
-            height: (y1 - y0) / viewportSize.height
-        )]
+        return rect.insetBy(dx: -expansion, dy: -expansion)
     }
 
     private func commitLocalPolarities(
         bottom: ArtworkForegroundPolarity?,
-        queue: ArtworkForegroundPolarity?,
-        quickPanel: ArtworkForegroundPolarity?
+        queue: ArtworkForegroundPolarity?
     ) {
         var transaction = Transaction()
         transaction.animation = nil
         withTransaction(transaction) {
             resolvedLocalPolarity = bottom
             resolvedQueueLocalPolarity = queue
-            resolvedQuickPanelLocalPolarity = quickPanel
         }
     }
 
@@ -2573,15 +2451,6 @@ struct FullscreenPlayerView: View {
             colorScheme: fullscreenQueueForegroundProfile.colorScheme,
             accentColor: themeStore.usesFallbackThemeColor ? nil : themeStore.accentColor,
             materialStyle: materialStyle
-        )
-    }
-
-    private var fullscreenQuickPanelForegroundProfile: FullscreenOverlayForegroundProfile {
-        FullscreenMiniPlayerForegroundStrategy.resolveOverlaySurface(
-            palette: themeStore.semanticPalette,
-            localArtworkPolarity: resolvedQuickPanelLocalPolarity,
-            controlForeground: fullscreenSkinDescriptor.presentation.controlForeground,
-            colorScheme: colorScheme
         )
     }
 
@@ -4275,26 +4144,18 @@ struct FullscreenPlayerView: View {
         return snapshot
     }
 
-    private func resolveCoverBlurThemeColor(forTrackID trackID: UUID?) -> NSColor? {
-        guard let snapshot = currentArtworkSnapshot(forTrackID: trackID) else {
-            return nil
-        }
-
-        return snapshot.averageColor ?? snapshot.dominantColor ?? snapshot.accentColor
-    }
-
     private func makeCoverBlurLyricsTheme(forTrackID trackID: UUID?) -> FullscreenCoverBlurLyricsTheme? {
-        guard let trackID, let themeColor = resolveCoverBlurThemeColor(forTrackID: trackID) else {
+        guard let snapshot = currentArtworkSnapshot(forTrackID: trackID),
+              let themeColor = snapshot.averageColor ?? snapshot.dominantColor ?? snapshot.accentColor else {
             return nil
         }
 
         let themeLightness = OKColor.nsColorToOKLCH(themeColor)?.l ?? 0.50
-        let profile: FullscreenCoverBlurBlendProfile = themeLightness > 0.72
-            ? .darker
-            : .lighter
+        let local = lyricsReading?.input.artworkChecksum == snapshot.artworkChecksum ? lyricsReading?.polarity : nil
+        let profile = FullscreenCoverBlurBlendProfile.resolve(local: local, fallbackLightness: themeLightness)
 
         return FullscreenCoverBlurLyricsTheme(
-            trackID: trackID,
+            trackID: snapshot.trackID,
             themeColor: themeColor,
             themeLightness: themeLightness,
             profile: profile,

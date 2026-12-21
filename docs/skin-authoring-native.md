@@ -118,7 +118,20 @@
 
 场景展开后最多 2000 个节点，嵌套最多 64 层；`shader`、`particles` 与 `fog` 各最多 4 个，`video` 最多 2 个。同级节点的 `id` 不能重复。
 
-任一节点写上 `"adaptive": true`，宿主就读取它所在位置下方的背景明暗，为整棵子树选择可读的前景：未写颜色的文字、符号和形状随之变色，系统材质与配色方案随之翻转，`control.miniPlayer` 等原生控件改用相应的前景与玻璃。节点表达式可读 `self.backdrop`（`light` 或 `dark`）、`self.foreground` 与 `self.secondaryForeground`。判断以封面铺满视口为背景估计，并计入 `background.host` 与 `background.dimming` 的压暗；只在节点移动、封面或压暗变化时重算。文字可设 `font`、`fontSize`、`weight`、`design`（rounded、serif、monospaced）、`italic`、`tracking`、`lineSpacing`、`lineLimit`、`alignment` 与 `minScale`。`gradient` 的 `mode` 为 linear、radial、elliptical、angular 或 light；`stops` 写成 `{"color": …, "at": 0.4}` 的数组，未写时 `colors` 均匀分布；径向渐变以 `start` 为中心，`radius` 为相对节点长边的半径，在非正方形的框里会被短边截断；椭圆渐变随框拉伸，`radius` 为 0.5 时恰好在框边缘收尽，适合宽幅光晕。light 是一点光源，亮度随距离按平方反比衰减，颜色取第一个色标，`radius` 为光核占半个框的比例（默认 0.08）；光随框拉伸并在框边缘柔和收尽，扁长的框便是一道横向光芒；渐变带抖动，长距离的过渡保持平滑。形状支持矩形、圆、椭圆、胶囊和单位正方形坐标内的路径。路径命令使用大写 M/L/C/Q/H/V/Z，坐标为绝对值。
+任一节点写上 `"adaptive": true`，宿主就读取它所在位置下方的背景明暗，为整棵子树选择可读的前景：未写颜色的文字、符号和形状随之变色，系统材质与配色方案随之翻转，`control.miniPlayer` 等原生控件改用相应的前景与玻璃。节点表达式可读 `self.backdrop`（`light` 或 `dark`）、`self.foreground` 与 `self.secondaryForeground`。需要分别判断的标题和按钮各自写 `"adaptive": true`。一个节点内的文字、图标和玻璃共用一套配色，`control.miniPlayer` 的三个胶囊还会各自判断，并在悬停展开时保持稳定。
+
+例如，下列两个节点放在同一背景上，各自根据所在位置选色。
+
+```json
+[
+  {"type":"text","text":"正在播放","adaptive":true,"frame":{"x":"72%","y":"20%","width":180,"height":32}},
+  {"type":"component","component":"control.playPause","adaptive":true,"frame":{"x":"72%","y":"80%","width":52,"height":52}}
+]
+```
+
+全景预设和 `background.coverGradientBlur` 直接复用静态渲染结果，包含边缘延展、渐变和裁切。`background.artworkBlur` 按缩略图估算模糊，封面组件按实际布局映射。宿主按绘制顺序选取覆盖节点中心的背景，并计入上方的 `background.dimming` 和宿主压暗层。其他背景默认用封面铺满视口估算。动态画面、遮罩、装饰和任意叠加滤镜可能与估算有差异。显式指定的颜色仍然优先。
+
+文字可设 `font`、`fontSize`、`weight`、`design`（rounded、serif、monospaced）、`italic`、`tracking`、`lineSpacing`、`lineLimit`、`alignment` 与 `minScale`。`gradient` 的 `mode` 为 linear、radial、elliptical、angular 或 light；`stops` 写成 `{"color": …, "at": 0.4}` 的数组，未写时 `colors` 均匀分布；径向渐变以 `start` 为中心，`radius` 为相对节点长边的半径，在非正方形的框里会被短边截断；椭圆渐变随框拉伸，`radius` 为 0.5 时恰好在框边缘收尽，适合宽幅光晕。light 是一点光源，亮度随距离按平方反比衰减，颜色取第一个色标，`radius` 为光核占半个框的比例（默认 0.08）；光随框拉伸并在框边缘柔和收尽，扁长的框便是一道横向光芒；渐变带抖动，长距离的过渡保持平滑。形状支持矩形、圆、椭圆、胶囊和单位正方形坐标内的路径。路径命令使用大写 M/L/C/Q/H/V/Z，坐标为绝对值。
 
 `component` 通过 `component` 名称调用宿主组件，`props` 传参数。`lyrics` 是 `lyrics.native` 的简写。原生歌词（含 `lyrics.panel`）每个可实现布局最多一份，不能放入 repeat；自绘歌词没有这个限制。
 

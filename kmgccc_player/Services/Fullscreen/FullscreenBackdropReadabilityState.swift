@@ -55,6 +55,11 @@ struct CoverGradientBlurReadabilitySnapshot: Sendable {
         self.transitionFrames = transitionFrames
     }
 
+    var poster: BackdropLayer.Poster {
+        .init(artworkChecksum: artworkChecksum, renderKey: renderKey, canvasPixelSize: canvasPixelSize,
+              alignment: placement == .leading ? .leading : .center, map: readabilityMap)
+    }
+
     func withTransitionFrames(_ frames: [CGRect]) -> Self {
         Self(
             artworkChecksum: artworkChecksum,
@@ -113,17 +118,44 @@ final class FullscreenBackdropReadabilityState {
         transition = nil
     }
 
-    /// True once at least one map for the current artwork is available.
-    var hasAnyMap: Bool {
-        leading != nil || centered != nil || transition != nil
+    /// Lyrics and queue only appear over the leading placement. A centered
+    /// cover or an oversized transition may be cached but never under this ink.
+    func rightPanelQuery(rect: CGRect, viewportSize: CGSize) -> BackdropReadabilityQuery? {
+        guard let leading else { return nil }
+        return BackdropReadabilityQuery(
+            map: leading.readabilityMap, rect: rect, viewportSize: viewportSize,
+            imageSize: leading.canvasPixelSize, alignment: .leading
+        )
     }
 
-    /// A polarity commit waits for the complete render set. During a track
-    /// switch the three placements finish independently; committing from the
-    /// first arrival lets the foreground jump through partial decisions before
-    /// the final backdrop is known.
-    var hasCompleteMapSet: Bool {
-        leading != nil && centered != nil && transition != nil
+    /// Controls can persist across placements. Only the leading poster is
+    /// always mounted. Bokeh transitions never render the oversized poster.
+    func persistentQuery(
+        regions: [NormalizedReadabilityRegion], viewportSize: CGSize
+    ) -> BackdropReadabilityQuery? {
+        guard let leading, !regions.isEmpty else { return nil }
+        let rects = regions.map { $0.rect(in: viewportSize) }
+        var samples = [BackdropReadabilityQuery.aspectFillSample(
+            map: leading.readabilityMap, rects: rects, viewportSize: viewportSize,
+            imageSize: leading.canvasPixelSize, alignment: .leading
+        )]
+        if let centered {
+            samples.append(BackdropReadabilityQuery.aspectFillSample(
+                map: centered.readabilityMap, rects: rects, viewportSize: viewportSize,
+                imageSize: centered.canvasPixelSize, alignment: .center
+            ))
+        }
+        if let transition {
+            for frame in transition.transitionFrames where abs(frame.height - viewportSize.height) < 1 {
+                let mapped = regions.compactMap {
+                    BackdropFrameReadabilityMapping.map(
+                        viewportRegion: $0, viewportSize: viewportSize, backdropFrame: frame
+                    )
+                }
+                if !mapped.isEmpty { samples.append((transition.readabilityMap, mapped)) }
+            }
+        }
+        return BackdropReadabilityQuery(samples: samples)
     }
 }
 
@@ -220,7 +252,7 @@ nonisolated struct FullscreenBottomControlsGeometry: Equatable, Sendable {
     /// viewport. The base-canvas controls are scaled and centered exactly like
     /// `fullscreenBottomBarLayer`, including letterbox margins. Each rectangle
     /// is expanded by the scaled neighbourhood token, then clamped. The three
-    /// regions are scored separately and the engine takes the worst case.
+    /// regions stay in Capsule order so unrelated controls never share a score.
     func readabilityRegions(
         viewportSize: CGSize,
         baseCanvasSize: CGSize = CGSize(width: 1470, height: 923),
@@ -261,18 +293,22 @@ nonisolated struct FullscreenBottomControlsGeometry: Equatable, Sendable {
         return [norm(leadingControlsRect), norm(miniPlayerRect), norm(volumeRect)]
     }
 
+    enum Capsule: Int, CaseIterable { case leading, player, volume }
+
     /// One stable sampling set for the complete interaction lifecycle. The
     /// foreground decision must be valid for collapsed, leading-expanded,
     /// volume-expanded, and transient both-expanded layouts so pointer hover
     /// never becomes a semantic color input.
     static func stableReadabilityRegions(
+        for capsule: Capsule? = nil,
         viewportSize: CGSize,
         baseCanvasSize: CGSize = CGSize(width: 1470, height: 923),
         expansionPoints: CGFloat,
         configuration: Configuration = Configuration()
     ) -> [NormalizedReadabilityRegion] {
-        InteractionLayout.allCases.flatMap { layout in
-            make(
+        var result: [NormalizedReadabilityRegion] = []
+        for layout in InteractionLayout.allCases {
+            let regions = make(
                 isLeftActionsExpanded: layout.isLeftActionsExpanded,
                 isVolumeExpanded: layout.isVolumeExpanded,
                 configuration: configuration
@@ -281,7 +317,15 @@ nonisolated struct FullscreenBottomControlsGeometry: Equatable, Sendable {
                 baseCanvasSize: baseCanvasSize,
                 expansionPoints: expansionPoints
             )
+            if let capsule {
+                guard regions.indices.contains(capsule.rawValue) else { continue }
+                let region = regions[capsule.rawValue]
+                if !result.contains(region) { result.append(region) }
+            } else {
+                result.append(contentsOf: regions)
+            }
         }
+        return result
     }
 }
 

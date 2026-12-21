@@ -85,6 +85,11 @@ nonisolated enum LyricsCoverBlurBlendProfile: String, Equatable, Sendable {
     case lighter
     case darker
 
+    static func resolve(local: ArtworkForegroundPolarity?, fallbackLightness: CGFloat) -> Self {
+        if let local { return local.usesDarkForeground ? .darker : .lighter }
+        return fallbackLightness > 0.72 ? .darker : .lighter
+    }
+
     var paletteScheme: ColorScheme {
         switch self {
         case .lighter:

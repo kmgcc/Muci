@@ -19,6 +19,7 @@ struct SkinMiniPlayerComponent: View {
     let configuration: SkinComponentConfiguration
     @Environment(\.skinNativeControls) private var native
     @Environment(\.skinSceneIsActive) private var isActive
+    @Environment(\.skinBackdropReading) private var reading
     @Environment(\.skinPlaybackControlsAutoHideSeconds) private var autoHideSeconds
     @Environment(\.skinPlaybackControlsHasAutoHide) private var hasAutoHide
     @State private var capsuleControls = FullscreenBottomControlsCoordinator()
@@ -69,24 +70,31 @@ struct SkinMiniPlayerComponent: View {
                 let rowWidth = stretches ? maximumLength * scale
                     : pillWidth * scale + (showsLeading ? leadingWidth + metrics.spacing * scale : 0)
                         + (showsVolume ? volumeWidth + metrics.spacing * scale : 0)
-                GlassEffectContainer(spacing: 0) {
-                    MiniPlayerCapsuleRowLayout(
-                        leadingWidth: leadingWidth, volumeWidth: volumeWidth,
-                        spacing: metrics.spacing * scale, height: metrics.buttonSize * scale,
-                        showsLeading: showsLeading, showsVolume: showsVolume
-                    ) {
-                        if showsLeading {
+                let regions: [[CGRect]] = reading == nil ? [] : stableFrames(
+                    bounds: proxy.frame(in: .named(RegionalBackdrop.space)), size: proxy.size,
+                    scale: scale, pillWidth: pillWidth, maximumLength: maximumLength,
+                    stretches: stretches, showsLeading: showsLeading, showsVolume: showsVolume
+                )
+                MiniPlayerCapsuleRowLayout(
+                    leadingWidth: leadingWidth, volumeWidth: volumeWidth,
+                    spacing: metrics.spacing * scale, height: metrics.buttonSize * scale,
+                    showsLeading: showsLeading, showsVolume: showsVolume
+                ) {
+                    if showsLeading {
+                        capsule(.leading, native: native, regions: regions) { _ in
                             SkinLeadingCapsule(
                                 configuration: .init(values: ["scale": .number(scale),
                                     "showsLyricsButton": .boolean(configuration.boolean("showsLyricsButton", fallback: true))]),
                                 controls: capsuleControls, usesContainerWidth: true
                             )
-                        } else {
-                            Color.clear
                         }
+                    } else {
+                        Color.clear
+                    }
+                    capsule(.player, native: native, regions: regions) { adapted in
                         FullscreenMiniPlayerView(
                             scale: scale, isSpectrumActive: isActive,
-                            glassStyle: native.presentation.glassStyle,
+                            glassStyle: adapted.presentation.glassStyle,
                             playbackMode: native.presentation.playbackMode,
                             onPlaybackModeChange: native.actions.playbackModeChanged,
                             onCurrentPlaybackModeRetap: native.actions.currentPlaybackModeRetapped,
@@ -95,22 +103,69 @@ struct SkinMiniPlayerComponent: View {
                             onEditTrackRequested: native.actions.editTrackRequested,
                             onEditExternalInfoRequested: native.actions.editExternalInfoRequested,
                             onShowDetailRequested: native.actions.showDetailRequested,
-                            foregroundProfile: native.presentation.miniPlayerForegroundProfile,
+                            foregroundProfile: adapted.presentation.miniPlayerForegroundProfile,
                             sections: sections
                         )
-                        if showsVolume {
+                    }
+                    if showsVolume {
+                        capsule(.volume, native: native, regions: regions) { _ in
                             SkinVolumeCapsule(
                                 configuration: .init(values: ["scale": .number(scale)]),
                                 controls: capsuleControls, usesContainerWidth: true
                             )
-                        } else {
-                            Color.clear
                         }
+                    } else {
+                        Color.clear
                     }
                 }
                 .frame(width: rowWidth, height: metrics.buttonSize * scale)
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: rowAlignment)
                 .environment(\.colorScheme, native.presentation.glassStyle.colorScheme)
+            }
+        }
+    }
+
+    /// Resolve the same layout as the visible row for every possible hover
+    /// state. The measurement is the parent slot, never its animated children.
+    private func stableFrames(
+        bounds: CGRect, size: CGSize, scale: CGFloat, pillWidth: CGFloat, maximumLength: CGFloat,
+        stretches: Bool, showsLeading: Bool, showsVolume: Bool
+    ) -> [[CGRect]] {
+        guard size.width > 0, size.height > 0 else { return [] }
+        let metrics = FullscreenBottomControlsGeometry.Configuration()
+        let alignment = rowAlignment
+        let anchor: CGFloat = alignment == .leading ? 0 : alignment == .trailing ? 1 : 0.5
+        let sx = bounds.width / size.width, sy = bounds.height / size.height
+        return FullscreenBottomControlsGeometry.InteractionLayout.allCases.map { layout in
+            let left = layout.isLeftActionsExpanded ? metrics.leadingExpandedWidth : metrics.leadingCollapsedWidth
+            let right = layout.isVolumeExpanded ? metrics.volumeExpandedWidth : metrics.volumeCollapsedWidth
+            let length = stretches ? maximumLength : pillWidth
+                + (showsLeading ? left + metrics.spacing : 0) + (showsVolume ? right + metrics.spacing : 0)
+            let width = length * scale * sx
+            let height = metrics.buttonSize * scale * sy
+            let row = CGRect(x: bounds.minX + (bounds.width - width) * anchor, y: bounds.midY - height / 2,
+                             width: width, height: height)
+            return MiniPlayerCapsuleRowLayout.frames(
+                in: row, leadingWidth: left * scale * sx, volumeWidth: right * scale * sx,
+                spacing: metrics.spacing * scale * sx, showsLeading: showsLeading, showsVolume: showsVolume
+            )
+        }
+    }
+
+    private func capsule<Child: View>(
+        _ capsule: FullscreenBottomControlsGeometry.Capsule, native: SkinNativeControlsContext,
+        regions: [[CGRect]], @ViewBuilder content: @escaping (SkinNativeControlsContext) -> Child
+    ) -> some View {
+        var frames: [CGRect] = []
+        for layout in regions {
+            let frame = layout[capsule.rawValue]
+            if !frames.contains(frame) { frames.append(frame) }
+        }
+        return RegionalForeground(fallback: native.presentation.miniPlayerForegroundProfile,
+                                  enabled: !frames.isEmpty, stableFrames: frames) { profile in
+            let adapted = native.using(profile)
+            ControlCapsuleGlass(profile: profile) {
+                content(adapted).environment(\.skinNativeControls, adapted)
             }
         }
     }

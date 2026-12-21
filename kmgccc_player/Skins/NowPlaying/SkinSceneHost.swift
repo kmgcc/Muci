@@ -93,16 +93,34 @@ struct SkinSceneQueuePanel: View {
     @EnvironmentObject private var themeStore: ThemeStore
 
     var body: some View {
+        if uiState.isWindowPlaybackQueueVisible {
+            let style = presentation.controlForeground
+            let resolvedGlassStyle = native?.presentation.resolvedOverlayGlassStyle
+            let effectiveColorScheme = resolvedGlassStyle?.colorScheme ?? colorScheme
+            let foreground = style == .chrome ? nil : FullscreenMiniPlayerForegroundStrategy.resolveOverlaySurface(
+                palette: themeStore.semanticPalette, localArtworkPolarity: nil,
+                controlForeground: style, colorScheme: effectiveColorScheme
+            )
+            if style == .artworkAdaptive, let foreground {
+                RegionalForeground(fallback: foreground) { profile in
+                    queue(profile, resolvedGlassStyle: resolvedGlassStyle, fallbackColorScheme: effectiveColorScheme)
+                }
+            } else {
+                queue(foreground, resolvedGlassStyle: resolvedGlassStyle, fallbackColorScheme: effectiveColorScheme)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func queue(
+        _ profile: FullscreenOverlayForegroundProfile?,
+        resolvedGlassStyle: FullscreenControlsGlassStyle?,
+        fallbackColorScheme: ColorScheme
+    ) -> some View {
         let showsCard = configuration.boolean("card", fallback: configuration.boolean("showsBackground", fallback: true))
         let cornerRadius = configuration.number("cornerRadius", fallback: 22)
         let customBackground = configuration.values["background"] != nil ? configuration.color("background", fallback: .clear) : nil
-        let style = presentation.controlForeground
-        let resolvedGlassStyle = native?.presentation.resolvedOverlayGlassStyle
-        let effectiveColorScheme = resolvedGlassStyle?.colorScheme ?? colorScheme
-        let foreground = style == .chrome ? nil : FullscreenMiniPlayerForegroundStrategy.resolveOverlaySurface(
-            palette: themeStore.semanticPalette, localArtworkPolarity: nil,
-            controlForeground: style, colorScheme: effectiveColorScheme
-        )
+        let effectiveColorScheme = profile?.colorScheme ?? fallbackColorScheme
         let materialStyle: LiquidGlassPillMaterialStyle = {
             switch configuration.text("glass") {
             case "clear": .clear
@@ -111,29 +129,27 @@ struct SkinSceneQueuePanel: View {
             default: resolvedGlassStyle?.materialStyle ?? resolvedGlass.overlays
             }
         }()
-        let base = WindowPlaybackQueuePanelView(foreground: foreground)
-            .environment(\.colorScheme, foreground?.colorScheme ?? effectiveColorScheme)
-            .background { if uiState.isWindowPlaybackQueueVisible { SkinScrollYieldRegion() } }
+        let base = WindowPlaybackQueuePanelView(foreground: profile)
+            .environment(\.colorScheme, effectiveColorScheme)
+            .background { SkinScrollYieldRegion() }
 
-        if uiState.isWindowPlaybackQueueVisible {
-            if let customBackground {
-                base
-                    .background(customBackground, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            } else if showsCard {
-                base
-                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-                    .liquidGlassRect(
-                        cornerRadius: cornerRadius,
-                        colorScheme: effectiveColorScheme,
-                        accentColor: resolvedGlassStyle?.accentColor ?? themeStore.accentColor,
-                        prominence: .prominent,
-                        materialStyle: materialStyle,
-                        isFloating: true
-                    )
-            } else {
-                base
-            }
+        if let customBackground {
+            base
+                .background(customBackground, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+        } else if showsCard {
+            base
+                .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                .liquidGlassRect(
+                    cornerRadius: cornerRadius,
+                    colorScheme: effectiveColorScheme,
+                    accentColor: resolvedGlassStyle?.accentColor ?? themeStore.accentColor,
+                    prominence: .prominent,
+                    materialStyle: materialStyle,
+                    isFloating: true
+                )
+        } else {
+            base
         }
     }
 }
@@ -248,6 +264,7 @@ struct SkinSceneHost: View {
           // Menus the scene draws itself (`menu.player`, the background's) offer it too.
           .transformEnvironment(\.skinSceneActions) { $0.viewMotionArtwork = videoFullscreenAction }
         }
+        .modifier(SkinSceneBackdropRoot(snapshot: snapshot, size: viewport.size))
         .environment(\.skinSceneSurface, viewport.surface)
         .environment(\.skinScenePresentation, skin.descriptor.presentation)
         .environment(\.skinSceneFullscreenHost, viewport.fullscreenHost)

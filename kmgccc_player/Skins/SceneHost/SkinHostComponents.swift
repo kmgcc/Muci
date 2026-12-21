@@ -87,10 +87,9 @@ struct SkinArtBackgroundPart: View {
 /// A black veil; adaptive nodes account for it when they read the backdrop.
 private struct SkinDimmingPart: View {
     let intensity: Double
-    @Environment(\.skinBackdropReadability) private var backdrop
     var body: some View {
         Color.black.opacity(intensity).allowsHitTesting(false)
-            .onChange(of: intensity, initial: true) { _, value in backdrop?.setDimming(value) }
+            .backdropLayer(.dimming(intensity))
     }
 }
 

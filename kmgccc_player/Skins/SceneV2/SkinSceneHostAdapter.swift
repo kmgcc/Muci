@@ -7,8 +7,6 @@ import SwiftUI
 protocol SkinSceneHostAdapter {
     /// An invisible view that keeps `request.data` current from the host's own sources.
     func feeds(_ request: SkinSceneFeedRequest) -> AnyView
-    /// Wraps the whole scene once. When `enabled`, it prepares what adaptive nodes read.
-    func backdrop(_ scene: AnyView, snapshot: SkinSceneSnapshot, size: CGSize, enabled: Bool) -> AnyView
     /// `adaptive: true` on a node: chooses ink for what lies beneath it and writes it to `reading`.
     func adaptive(_ node: AnyView, reading: Binding<SkinBackdropReading?>) -> AnyView
     /// `artwork` with a `track`: that track's artwork, wherever it is in the library.
@@ -49,6 +47,8 @@ struct SkinBackdropReading: Equatable {
 }
 
 extension EnvironmentValues {
+    /// Dormant nodes stay mounted for their transition but contribute no static layers.
+    @Entry var skinBackdropHidden = false
     @Entry var skinSceneHost: (any SkinSceneHostAdapter)?
     @Entry var skinBackdropReading: SkinBackdropReading?
 }

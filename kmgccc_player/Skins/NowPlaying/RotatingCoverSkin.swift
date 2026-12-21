@@ -1543,6 +1543,7 @@ private struct RotatingCoverArtwork: View {
                     .frame(width: layout.baseSize, height: layout.baseSize)
                 }
             }
+            .modifier(ArtworkBackdropLayer(insetScale: discRatio))
             .motionArtworkFullscreenSource(
                 context: context,
                 cornerRadius: layout.baseSize * 0.5,

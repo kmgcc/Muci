@@ -12,7 +12,6 @@ struct SkinSceneV2View: View {
     @State private var resourceError: String?
     @State private var metricsID = UUID().uuidString
     @State private var didPrepare = false
-    @State private var readsBackdrop = false
     @Environment(\.skinPackageResources) private var resources
     @Environment(\.skinPackageFonts) private var fontPaths
     @Environment(\.skinSceneLyricsVisible) private var lyricsVisible
@@ -29,7 +28,7 @@ struct SkinSceneV2View: View {
             .environment(\.skinSceneLiveViewport, SkinLiveViewport(size: viewport.size, surface: viewport.surface,
                                                                    lyricsVisible: lyricsVisible, presentation: presentation))
             .transaction(value: viewport.size) { $0.disablesAnimations = true }
-        (host?.backdrop(AnyView(nodes), snapshot: snapshot, size: viewport.size, enabled: readsBackdrop) ?? AnyView(nodes))
+        nodes
             .coordinateSpace(.named(SkinSceneSpace.name))
             .background {
                 host?.feeds(.init(data: data, program: program, snapshot: snapshot, viewport: viewport, parameters: components.parameters))
@@ -38,7 +37,6 @@ struct SkinSceneV2View: View {
                 guard !didPrepare else { return }
                 data.scripts = program.scripts
                 didPrepare = true
-                readsBackdrop = program.root.readsBackdrop
                 SkinSceneRuntimeMetrics.shared.mount(metricsID, nodes: program.nodeCount)
                 data.initialState = program.state; data.resetState(program.state)
                 do { try fonts.load(paths: fontPaths, root: resources) }
@@ -306,7 +304,8 @@ struct SkinSceneNodeV2View: View {
             })
         }
         if let transition, values["key"] == nil || values["visible"] != nil {
-            result = AnyView(result.modifier(SkinVisibilityTransition(value: transition, hidden: hidden)))
+            result = AnyView(result.modifier(SkinVisibilityTransition(value: transition, hidden: hidden))
+                .transformEnvironment(\.skinBackdropHidden) { $0 = $0 || dormant })
         }
         if node.component == "lyrics.native" {
             result = AnyView(result.environment(\.skinSceneNodeHidden, hidden))

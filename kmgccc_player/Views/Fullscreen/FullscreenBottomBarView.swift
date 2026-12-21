@@ -13,18 +13,18 @@ struct FullscreenBottomBarMetrics {
 }
 
 struct FullscreenBottomBarPresentation {
-    let glassStyle: FullscreenControlsGlassStyle
+    var glassStyle: FullscreenControlsGlassStyle
     /// Transient overlays (Quick Panel) may use a different material than the
     /// Mini Player when the skin declares one.
     var overlayGlassStyle: FullscreenControlsGlassStyle? = nil
-    let miniPlayerForegroundProfile: FullscreenMiniPlayerForegroundProfile
-    let primaryColor: Color
-    let iconBlendMode: BlendMode
+    var miniPlayerForegroundProfile: FullscreenMiniPlayerForegroundProfile
+    var primaryColor: Color { miniPlayerForegroundProfile.primaryColor.opacity(0.96) }
+    var iconBlendMode: BlendMode { miniPlayerForegroundProfile.iconBlendMode }
     let playbackMode: PlaybackOrderMode
     let hasTrack: Bool
     let isShowingLyrics: Bool
     let isVolumeControlEnabled: Bool
-    let usesAdaptiveVolumeForeground: Bool
+    var usesAdaptiveVolumeForeground: Bool
     let showsPlaybackModeRetapTip: Bool
     var isMotionArtworkFullscreenActive: Bool = false
 
@@ -56,6 +56,18 @@ struct FullscreenBottomBarActions {
     let editExternalInfoRequested: () -> Void
     let showDetailRequested: (Track) -> Void
     let dismissPlaybackModeRetapTip: () -> Void
+}
+
+/// Each disjoint capsule owns a glass scope. A shared GlassEffectContainer
+/// resolves one scheme for every child even when their ink differs.
+struct ControlCapsuleGlass<Content: View>: View {
+    let profile: FullscreenMiniPlayerForegroundProfile
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        GlassEffectContainer(spacing: 0) { content() }
+            .environment(\.colorScheme, profile.complementaryGlassColorScheme)
+    }
 }
 
 nonisolated private enum BottomControlGlassID: Hashable, Sendable {
@@ -208,12 +220,14 @@ struct FullscreenBottomBarView: View {
             .zIndex(1)
 
             if controls.isQuickAppearancePanelPresented {
-                FullscreenQuickAppearancePanel(
-                    scale: scale,
-                    glassStyle: presentation.resolvedOverlayGlassStyle,
-                    foregroundProfile: presentation.quickPanelForegroundProfile,
-                    onDismiss: { actions.setQuickAppearancePanelPresented(false) }
-                )
+                RegionalForeground(fallback: presentation.quickPanelForegroundProfile) { profile in
+                    FullscreenQuickAppearancePanel(
+                        scale: scale,
+                        glassStyle: presentation.resolvedOverlayGlassStyle.withScheme(profile.colorScheme),
+                        foregroundProfile: profile,
+                        onDismiss: { actions.setQuickAppearancePanelPresented(false) }
+                    )
+                }
                 .frame(width: quickPanelFrame.width, height: quickPanelFrame.height)
                 .skinControlRegion()
                 .onContinuousHover { phase in
