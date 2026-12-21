@@ -355,23 +355,31 @@ nonisolated struct BackdropReadabilityQuery: Sendable {
     }
 
     func polarity(dark: NSColor, light: NSColor) async -> ArtworkForegroundPolarity? {
-        await polarity(darkLuma: ColorMath.relativeLuminance(of: dark),
+        await decision(dark: dark, light: light)?.polarity
+    }
+
+    func decision(dark: NSColor, light: NSColor) async -> LocalForegroundDecision? {
+        await decision(darkLuma: ColorMath.relativeLuminance(of: dark),
                        lightLuma: ColorMath.relativeLuminance(of: light))
     }
 
     /// Plus darker subtracts and plus lighter adds. Compare contrast headroom
     /// toward black and white. This estimates direction, not actual glyph contrast.
     func plusBlendPolarity() async -> ArtworkForegroundPolarity? {
-        await polarity(darkLuma: 0, lightLuma: 1)
+        await plusBlendDecision()?.polarity
+    }
+
+    func plusBlendDecision() async -> LocalForegroundDecision? {
+        await decision(darkLuma: 0, lightLuma: 1)
     }
 
     @concurrent
-    private func polarity(darkLuma: CGFloat, lightLuma: CGFloat) async -> ArtworkForegroundPolarity? {
+    private func decision(darkLuma: CGFloat, lightLuma: CGFloat) async -> LocalForegroundDecision? {
         guard !Task.isCancelled else { return nil }
         let decision = RenderedBackdropReadability.decide(
             darkForegroundLuma: darkLuma, lightForegroundLuma: lightLuma, samples: samples
         )
-        return decision.reason == .noValidSamples ? nil : decision.polarity
+        return decision.reason == .noValidSamples ? nil : decision
     }
 }
 

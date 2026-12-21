@@ -7,6 +7,50 @@ import XCTest
 
 final class CoverGradientBlurRenderStoreTests: XCTestCase {
     @MainActor
+    func testHeroInformationActionsAndStatsChooseIndependentForegrounds() async throws {
+        let image = try XCTUnwrap(bitmapContext(width: 192, height: 96).makeImage())
+        let layout = HomeHeroBackdropLayout(viewport: CGSize(width: 512, height: 256), image: image)
+        let frames: [HomeHeroRegion: CGRect] = [
+            .info: CGRect(x: 264, y: 16, width: 160, height: 62),
+            .actions: CGRect(x: 264, y: 190, width: 154, height: 54),
+            .stats: CGRect(x: 442, y: 202, width: 58, height: 36)
+        ]
+        let palette = SemanticPaletteFactory.make(
+            from: .neutralFallback, scheme: .light, userFallbackAccent: .systemBlue, useArtworkTint: false
+        )
+        // Dark header and pale footer, then invert and vary the stats independently.
+        for (brightButtons, brightStats) in [(true, true), (false, false), (true, false)] {
+            let luma: [Float] = (0..<(192 * 96)).map { pixel in
+                if pixel / 192 < 48 { return brightButtons ? 0.03 : 0.78 }
+                if pixel % 192 >= 160 { return brightStats ? 0.56 : 0.03 }
+                return brightButtons ? 0.78 : 0.03
+            }
+            let decisions = await layout.decisions(
+                map: .init(pixelWidth: 192, pixelHeight: 96, luma: luma),
+                frames: frames, candidates: palette.readabilityCandidates
+            )
+            let buttons: ArtworkForegroundPolarity = brightButtons ? .darkOnLightBackground : .lightOnDarkBackground
+            XCTAssertEqual(decisions[.actions]?.polarity, buttons)
+            XCTAssertEqual(decisions[.info]?.polarity, buttons.inverted)
+            XCTAssertEqual(decisions[.stats]?.polarity, brightStats ? .darkOnLightBackground : .lightOnDarkBackground)
+        }
+    }
+
+    @MainActor
+    func testHeroResizeMapsBothTheFittedImageAndExposedTrailingFill() throws {
+        let image = try XCTUnwrap(bitmapContext(width: 200, height: 100).makeImage())
+        let wide = HomeHeroBackdropLayout(viewport: CGSize(width: 300, height: 100), image: image)
+        let split = wide.regions(behind: CGRect(x: 180, y: 30, width: 60, height: 40))
+        XCTAssertEqual(split, [
+            .init(x: 0.9, y: 0.3, width: 0.1, height: 0.4),
+            .init(x: 2.0 / 3.0, y: 0.3, width: 40.0 / 300.0, height: 0.4)
+        ])
+        let narrow = HomeHeroBackdropLayout(viewport: CGSize(width: 150, height: 100), image: image)
+        let clipped = narrow.regions(behind: CGRect(x: 120, y: 30, width: 60, height: 40))
+        XCTAssertEqual(clipped, [.init(x: 0.6, y: 0.3, width: 0.15, height: 0.4)])
+    }
+
+    @MainActor
     func testPanoramaLyricsFollowStretchedEdgeInsteadOfCoverCenter() async throws {
         let viewport = CGSize(width: 640, height: 320)
         let layout = FullscreenNativeLyricsLayoutSnapshot(
