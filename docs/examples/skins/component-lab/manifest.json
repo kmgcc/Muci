@@ -1,0 +1,385 @@
+{
+  "formatVersion": 2,
+  "hostAPIVersion": 2,
+  "version": "1.0.0",
+  "author": "ComponentLab",
+  "sidebar": {
+    "label": "Lab",
+    "showsAuthor": true
+  },
+  "descriptor": {
+    "id": "dev.component.lab",
+    "name": "组件检阅台",
+    "surfaces": ["window", "fullscreen"],
+    "capabilities": {
+      "miniPlayer": "native",
+      "miniPlayerGlass": "userSelectable",
+      "playbackControlsVisibility": "userSetting"
+    }
+  },
+  "requires": [
+    "scene@2",
+    "layout@1",
+    "styles@1",
+    "scroll@1",
+    "text@1",
+    "shape@1",
+    "gradient@1",
+    "symbol@1",
+    "repeat@1",
+    "lyricLine@1",
+    "visualizer.spectrum@1",
+    "visualizer.waveform@1",
+    "visualizer.meter@1",
+    "material@1",
+    "glass@1",
+    "blend@1",
+    "filters@1",
+    "filters.fov@1",
+    "shader@1",
+    "particles@1",
+    "fog@1",
+    "comet@1",
+    "camera@1",
+    "stroke@1",
+    "glyphMotion@1",
+    "animation@1",
+    "keyframes@1",
+    "state@1",
+    "events@1",
+    "gestures@1",
+    "actions@1",
+    "components@1",
+    "templates@1",
+    "scripts@1",
+    "render.gpu@1",
+    "lyrics.native@1",
+    "track@1",
+    "artwork@1",
+    "playback@1",
+    "clock.playback@1",
+    "clock.lyrics@1",
+    "time@1",
+    "time.flow@1",
+    "lyrics.document@1",
+    "lyrics.derived@1",
+    "theme@1",
+    "audio.raw@1",
+    "audio.bands@1",
+    "audio.spectrum@1",
+    "viewport@1",
+    "host@1",
+    "prefs@1",
+    "queue@1",
+    "queue.items@1",
+    "like@1",
+    "like.state@1",
+    "output@1",
+    "params@1"
+  ],
+  "let": {
+    "labBadge": "=viewport.surface + ' ' + format(viewport.width, 0) + '×' + format(viewport.height, 0)"
+  },
+  "styles": {
+    "pageScroll": {
+      "axis": "vertical",
+      "align": "center",
+      "frame": { "fill": true }
+    },
+    "pageColumn": {
+      "spacing": 20,
+      "align": "start",
+      "frame": {
+        "fillWidth": true,
+        "maxWidth": 1240,
+        "padding": { "horizontal": 28, "top": 24, "bottom": 44 }
+      }
+    },
+    "sectionTitle": {
+      "fontSize": 13,
+      "weight": "semibold",
+      "color": "=self.secondaryForeground"
+    },
+    "cardSurface": {
+      "spacing": 8,
+      "align": "start",
+      "cornerRadius": 14,
+      "background": "=self.surface",
+      "frame": { "padding": 14 }
+    },
+    "card": {
+      "extends": "cardSurface",
+      "frame": { "fillWidth": true }
+    },
+    "cardCompact": {
+      "extends": "card",
+      "cornerRadius": 12,
+      "frame": { "padding": 12 }
+    },
+    "cardTight": {
+      "extends": "card",
+      "spacing": 6,
+      "cornerRadius": 12,
+      "frame": { "padding": 10 }
+    },
+    "hoverSurface": {
+      "variants": [
+        { "when": "=self.hovered", "background": "=self.surfaceHover" }
+      ]
+    },
+    "monoLabel": {
+      "fontSize": 11,
+      "design": "monospaced",
+      "color": "=self.secondaryForeground"
+    },
+    "caption": {
+      "fontSize": 11,
+      "color": "=self.secondaryForeground"
+    },
+    "pill": {
+      "spacing": 6,
+      "align": "center",
+      "cursor": "pointingHand",
+      "cornerRadius": 16,
+      "background": "=self.surface",
+      "color": "=self.foreground",
+      "frame": { "height": 32, "padding": { "horizontal": 12, "vertical": 6 } }
+    },
+    "pillActive": {
+      "extends": "pill",
+      "background": "=params.accentOverride",
+      "color": "=contrast(params.accentOverride)"
+    },
+    "subChip": {
+      "fontSize": 12,
+      "weight": "medium",
+      "cursor": "pointingHand",
+      "cornerRadius": 10,
+      "background": "=self.surface",
+      "color": "=self.foreground",
+      "frame": { "padding": { "horizontal": 10, "vertical": 4 } }
+    },
+    "subChipActive": {
+      "extends": "subChip",
+      "weight": "semibold",
+      "background": "=theme.accent",
+      "color": "=contrast(theme.accent)"
+    },
+    "wrapRow": {
+      "wrap": true,
+      "align": "center",
+      "spacing": 8,
+      "lineSpacing": 8
+    }
+  },
+  "parameters": [
+    {
+      "id": "bgDimming",
+      "section": "通用外观",
+      "title": "画布压暗",
+      "info": "控制检阅台底图压暗强度，同时作用于背景页的 background.dimming",
+      "defaultValue": 0.42,
+      "control": { "type": "range", "min": 0, "max": 0.85, "step": 0.05 },
+      "isUserVisible": true
+    },
+    {
+      "id": "accentOverride",
+      "section": "通用外观",
+      "title": "强调色覆盖",
+      "info": "控制顶部选中标签、进度细线、原生音频节点、逐词高亮与 Shader 主色",
+      "defaultValue": "#5AC8FA",
+      "control": { "type": "color" },
+      "isUserVisible": true
+    },
+    {
+      "id": "miniPlayerWidth",
+      "section": "全屏播放条",
+      "title": "播放条长度",
+      "defaultValue": 960,
+      "control": { "type": "range", "min": 560, "max": 1200, "step": 20 },
+      "isUserVisible": true
+    },
+    {
+      "id": "miniPlayerShowsProgress",
+      "section": "全屏播放条",
+      "title": "显示进度区",
+      "defaultValue": true,
+      "control": { "type": "toggle" },
+      "isUserVisible": true
+    },
+    {
+      "id": "lyricsHighlight",
+      "section": "歌词",
+      "title": "高亮方式",
+      "defaultValue": "smooth",
+      "control": {
+        "type": "choice",
+        "choices": [
+          { "id": "smooth", "title": "扫光" },
+          { "id": "discrete", "title": "逐字" },
+          { "id": "line", "title": "整行" }
+        ]
+      },
+      "isUserVisible": true
+    },
+    {
+      "id": "lyricsHierarchy",
+      "section": "歌词",
+      "title": "歌词层次",
+      "defaultValue": "opacity",
+      "control": {
+        "type": "choice",
+        "choices": [
+          { "id": "opacity", "title": "透明度" },
+          { "id": "brightness", "title": "明度" }
+        ]
+      },
+      "isUserVisible": true
+    },
+    {
+      "id": "bokehRadius",
+      "section": "特效与引擎",
+      "title": "转场虚焦半径",
+      "info": "控制背景页 transition.bokeh 的虚焦半径",
+      "defaultValue": 18,
+      "control": { "type": "range", "min": 0, "max": 48, "step": 2 },
+      "isUserVisible": true
+    },
+    {
+      "id": "gpuFov",
+      "section": "特效与引擎",
+      "title": "GPU 镜头色散",
+      "info": "控制引擎页 GPU 图层的 fov 滤镜强度",
+      "defaultValue": 0.25,
+      "control": { "type": "range", "min": 0, "max": 1, "step": 0.05 },
+      "isUserVisible": true
+    },
+    {
+      "id": "devMarker",
+      "section": "开发调试",
+      "title": "开发者隐藏参数",
+      "tier": "developer",
+      "defaultValue": true,
+      "control": { "type": "toggle" },
+      "isUserVisible": false
+    }
+  ],
+  "scene": {
+    "state": {
+      "tab": "controls",
+      "lyricsMode": "native",
+      "builtinSkin": "coverLed",
+      "templateSkin": "classicLED",
+      "gestureLog": "等待交互",
+      "lastEvent": "初始化",
+      "scriptStats": {
+        "summary": "等待歌词行",
+        "wordCount": 0,
+        "width": 0,
+        "lineHeight": 0
+      }
+    },
+    "motion": {
+      "pause": "settle",
+      "flow": "gestureSettle",
+      "tokens": {
+        "labSnap": { "token": "emphasis", "duration": 0.28, "bounce": 0.3 }
+      }
+    },
+    "events": {
+      "trackChange": { "do": "state.set", "key": "lastEvent", "value": "trackChange" },
+      "playbackStart": { "do": "state.set", "key": "lastEvent", "value": "playbackStart" },
+      "playbackPause": { "do": "state.set", "key": "lastEvent", "value": "playbackPause" },
+      "themeChange": { "do": "state.set", "key": "lastEvent", "value": "themeChange" },
+      "lyricsChange": { "do": "state.set", "key": "lastEvent", "value": "lyricsChange" }
+    },
+    "root": {
+      "type": "layer",
+      "enter": { "type": "fade", "token": "backgroundTransition" },
+      "children": [
+        {
+          "type": "artwork",
+          "id": "lab_backdrop_art",
+          "fit": "fill",
+          "blur": 44,
+          "opacity": 0.45,
+          "hitTesting": false,
+          "frame": { "x": 0, "y": 0, "anchor": "topLeading", "width": "100%", "height": "=host.layout.window.height" }
+        },
+        {
+          "type": "layer",
+          "id": "lab_backdrop_veil",
+          "hitTesting": false,
+          "background": "=alpha('#0C0E14', params.bgDimming)",
+          "frame": { "x": 0, "y": 0, "anchor": "topLeading", "width": "100%", "height": "=host.layout.window.height" }
+        },
+        {
+          "type": "row",
+          "id": "lab_topbar",
+          "adaptive": true,
+          "zIndex": 100,
+          "align": "center",
+          "spacing": 12,
+          "frame": {
+            "inset": { "top": 0, "leading": 0, "trailing": 0 },
+            "height": 56,
+            "padding": {
+              "leading": 20,
+              "trailing": "=max(20, host.safeInsets.topTrailingControlsWidth + 16)",
+              "top": 10,
+              "bottom": 10
+            }
+          },
+          "material": "bar",
+          "children": [
+            {
+              "type": "scroll",
+              "axis": "horizontal",
+              "showsIndicators": false,
+              "align": "center",
+              "spacing": 8,
+              "frame": { "flex": 1, "height": 36 },
+              "children": [
+                { "type": "use", "name": "tab_btn", "props": { "id": "controls", "icon": "slider.horizontal.3", "label": "播控(26)" } },
+                { "type": "use", "name": "tab_btn", "props": { "id": "artwork", "icon": "photo.stack", "label": "封面磁带(6)" } },
+                { "type": "use", "name": "tab_btn", "props": { "id": "visualizers", "icon": "waveform", "label": "可视化(5+3)" } },
+                { "type": "use", "name": "tab_btn", "props": { "id": "backgrounds", "icon": "sparkles.rectangle.stack", "label": "背景(8)" } },
+                { "type": "use", "name": "tab_btn", "props": { "id": "lyrics", "icon": "quote.bubble", "label": "歌词文字(5)" } },
+                { "type": "use", "name": "tab_btn", "props": { "id": "panels", "icon": "macwindow", "label": "面板行为(13)" } },
+                { "type": "use", "name": "tab_btn", "props": { "id": "engine", "icon": "cpu", "label": "引擎与排版" } },
+                { "type": "use", "name": "tab_btn", "props": { "id": "builtins", "icon": "square.stack.3d.up", "label": "内置整层(15)" } },
+                { "type": "use", "name": "tab_btn", "props": { "id": "templates", "icon": "rectangle.3.group", "label": "整套模板(5)" } }
+              ]
+            },
+            {
+              "type": "text",
+              "style": "monoLabel",
+              "text": "=let.labBadge",
+              "lineLimit": 1
+            }
+          ]
+        },
+        {
+          "type": "switch",
+          "id": "lab_content",
+          "adaptive": true,
+          "frame": { "inset": { "top": 56, "leading": 0, "trailing": 0, "bottom": 0 } },
+          "cases": [
+            { "type": "use", "name": "tab_artwork", "when": "=state.tab == 'artwork'" },
+            { "type": "use", "name": "tab_visualizers", "when": "=state.tab == 'visualizers'" },
+            { "type": "use", "name": "tab_backgrounds", "when": "=state.tab == 'backgrounds'" },
+            { "type": "use", "name": "tab_lyrics", "when": "=state.tab == 'lyrics'" },
+            { "type": "use", "name": "tab_panels", "when": "=state.tab == 'panels'" },
+            { "type": "use", "name": "tab_engine", "when": "=state.tab == 'engine'" },
+            { "type": "use", "name": "tab_builtins", "when": "=state.tab == 'builtins'" },
+            { "type": "use", "name": "tab_templates", "when": "=state.tab == 'templates'" }
+          ],
+          "default": {
+            "type": "use",
+            "name": "tab_controls"
+          }
+        }
+      ]
+    }
+  }
+}

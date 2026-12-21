@@ -504,6 +504,7 @@ struct AppKitMainContentPaneRoot: View {
                     .environment(skinManager)
                     .environment(cacheServices.coverDownloadService)
                     .environment(cacheServices.netEaseCoverService)
+                    .environmentObject(appSession)
                     .environmentObject(themeStore)
                     .environment(\.libraryPresentedAccentColor, themeStore.accentColor)
                     .modelContainer(appSession.sharedModelContainer)

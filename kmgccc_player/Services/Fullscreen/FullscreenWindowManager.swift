@@ -53,6 +53,7 @@ final class FullscreenWindowManager: NSObject, NSWindowDelegate, ObservableObjec
 
     // References to shared dependencies configured by the app session.
     weak var playerVM: PlayerViewModel?
+    weak var appSession: AppSessionHost?
     weak var libraryVM: LibraryViewModel?
     weak var playbackCoordinator: PlaybackCoordinator?
     weak var lyricsVM: LyricsViewModel?
@@ -96,6 +97,7 @@ final class FullscreenWindowManager: NSObject, NSWindowDelegate, ObservableObjec
 
     /// Configure the manager with shared dependencies.
     func configure(
+        appSession: AppSessionHost? = nil,
         libraryVM: LibraryViewModel,
         playerVM: PlayerViewModel,
         playbackCoordinator: PlaybackCoordinator,
@@ -105,6 +107,7 @@ final class FullscreenWindowManager: NSObject, NSWindowDelegate, ObservableObjec
         skinManager: SkinManager,
         uiState: UIStateViewModel
     ) {
+        self.appSession = appSession
         self.libraryVM = libraryVM
         self.playerVM = playerVM
         self.playbackCoordinator = playbackCoordinator
@@ -248,17 +251,23 @@ final class FullscreenWindowManager: NSObject, NSWindowDelegate, ObservableObjec
         window.collectionBehavior = [.fullScreenPrimary, .canJoinAllSpaces, .fullScreenAllowsTiling]
 
         // Create the content view with all necessary environment injected
-        let baseContentView = FullscreenPlayerView(hostContext: .systemFullscreenSpace) {
-            self.closeFullscreenWindow()
-        }
-        .motionEnvironment()
-        .environment(playerVM)
-        .environment(playbackCoordinator)
-        .environment(fullscreenLyricsVM)
-        .environment(ledMeterProvider)
-        .environment(AppSettings.shared)
-        .environment(skinManager)
-        .environmentObject(ThemeStore.shared)
+        let baseContentView: AnyView = {
+            let core = FullscreenPlayerView(hostContext: .systemFullscreenSpace) {
+                self.closeFullscreenWindow()
+            }
+            .motionEnvironment()
+            .environment(playerVM)
+            .environment(playbackCoordinator)
+            .environment(fullscreenLyricsVM)
+            .environment(ledMeterProvider)
+            .environment(AppSettings.shared)
+            .environment(skinManager)
+            .environmentObject(ThemeStore.shared)
+            if let appSession {
+                return AnyView(core.environmentObject(appSession))
+            }
+            return AnyView(core)
+        }()
 
         let contentView: AnyView
         if let libraryVM,

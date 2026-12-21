@@ -37,8 +37,14 @@ struct SkinBackdropReading: Equatable {
     var secondary: Color { Color(nsColor: secondaryColor) }
 
     var value: SkinValue {
-        .record(["backdrop": .text(usesDarkForeground ? "light" : "dark"),
-                 "foreground": .color(OKLCHColor(primaryColor)), "secondaryForeground": .color(OKLCHColor(secondaryColor))])
+        let foreground = OKLCHColor(primaryColor)
+        return .record([
+            "backdrop": .text(usesDarkForeground ? "light" : "dark"),
+            "foreground": .color(foreground),
+            "secondaryForeground": .color(OKLCHColor(secondaryColor)),
+            "surface": .color(foreground.withAlpha(0.07)),
+            "surfaceHover": .color(foreground.withAlpha(0.14)),
+        ])
     }
 }
 

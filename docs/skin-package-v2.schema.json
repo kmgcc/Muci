@@ -179,9 +179,32 @@
       "description": "Named expressions, read as let.name from any expression.",
       "propertyNames": { "pattern": "^[A-Za-z_][A-Za-z0-9_]*$" },
       "additionalProperties": { "type": "string" }
+    },
+    "styles": {
+      "type": "object",
+      "description": "Named style definitions applied at compile time via node style; scene styles override manifest styles of the same name.",
+      "additionalProperties": { "$ref": "#/$defs/style" }
     }
   },
   "$defs": {
+    "style": {
+      "type": "object",
+      "description": "Reusable node properties merged at compile time (frame and props merge one level; variants concatenate). Accepts node property keys plus extends and variants.",
+      "properties": {
+        "extends": {
+          "description": "Parent style name or list of style names inherited before this style's own properties",
+          "oneOf": [
+            { "type": "string", "minLength": 1 },
+            { "type": "array", "items": { "type": "string", "minLength": 1 } }
+          ]
+        },
+        "variants": {
+          "type": "array",
+          "description": "Conditional property overrides appended when styles merge"
+        }
+      },
+      "additionalProperties": true
+    },
     "scene": {
       "type": "object",
       "required": [
@@ -202,6 +225,11 @@
         },
         "events": {
           "type": "object"
+        },
+        "styles": {
+          "type": "object",
+          "description": "Named style definitions applied at compile time via node style; overrides manifest styles of the same name.",
+          "additionalProperties": { "$ref": "#/$defs/style" }
         },
         "motion": {
           "type": "object",
@@ -280,8 +308,35 @@
         "color": {},
         "lineLimit": {},
         "alignment": {},
+        "align": {
+          "description": "row, column, stack, scroll: cross-axis alignment (start, center, end, stretch; also accepts leading, top, trailing, bottom)"
+        },
+        "justify": {
+          "description": "row, column: main-axis distribution (start, center, end, between, around, evenly; also accepts leading, top, trailing, bottom)"
+        },
+        "wrap": {
+          "description": "row, column: wrap children onto additional lines when space runs out"
+        },
         "spacing": {},
         "columns": {},
+        "minColumnWidth": {
+          "description": "grid: minimum column width for adaptive columns"
+        },
+        "maxColumnWidth": {
+          "description": "grid: optional maximum column width for adaptive columns"
+        },
+        "columnSpacing": {
+          "description": "grid: horizontal gap between columns (defaults to spacing)"
+        },
+        "rowSpacing": {
+          "description": "grid: vertical gap between rows (defaults to spacing)"
+        },
+        "axis": {
+          "description": "scroll: scroll direction (vertical, horizontal, both)"
+        },
+        "showsIndicators": {
+          "description": "scroll: whether scroll indicators are shown (defaults to true)"
+        },
         "items": {},
         "layout": {},
         "when": {},
@@ -437,6 +492,9 @@
           "enum": ["gpu"],
           "description": "layer: draws its children into one Metal surface on its own display clock, resting while still. Children are shapes (rectangle, circle, ellipse and path, with stroke, trim, rotation and blur; a path may take an angular gradient mask), gradients, fog, particles (particles may carry motionBlur), comets and text, plus nested layers (with offsetX, offsetY) and repeats with layout free; text takes font, size, tracking, alignment, line limit, color, rotation, scale, offsets, blur, glow and glyphMotion and is drawn glyph by glyph from cached masks; the camera takes x, y, zoom, perspective, rotation, rotationX and rotationY; the layer filter is grain, fov, bokeh, heat and lut, with heat, defocus, distortion, spectral dispersion and edge blur drawn on the surface in that order, then the LUT grade and grain added as it scales up; resolution sets the surface resolution"
         },
+        "hdr": {
+          "description": "layer with render gpu: render with extended dynamic range headroom"
+        },
         "outline": {
           "description": "text, lyricLine: a width, or {width, color, hollow}; hollow keeps only the ring"
         },
@@ -547,8 +605,7 @@
         "component": {
           "enum": [
             "lyrics.native", "lyrics.panel",
-            "artwork.basic", "artwork.classicFrame", "artwork.appleStyle", "artwork.rotatingDisc", "artwork.coverGradientBlur",
-            "cassette.shell", "cassette.label", "cassette.reels", "cassette.waveform", "cassette.overlay", "cassette.kmgLook",
+            "artwork.basic", "artwork.classicFrame", "artwork.appleStyle", "artwork.rotatingDisc", "artwork.coverGradientBlur", "artwork.cassette",
             "background.host", "background.unifiedMesh", "background.melismaMesh", "background.coverGradientBlur", "background.art", "background.artworkBlur", "background.dimming",
             "visualizer.capsuleSpectrum", "visualizer.pillSpectrum", "visualizer.led", "visualizer.waveform", "visualizer.progressSpectrum",
             "control.miniPlayer", "control.leadingCapsule", "control.volumeCapsule", "control.transport", "control.playPause", "control.skip",
@@ -571,6 +628,13 @@
         "on": {},
         "mask": {
           "$ref": "#/$defs/node"
+        },
+        "style": {
+          "description": "Name or list of style names from manifest.styles / scene.styles merged into this node at compile time",
+          "oneOf": [
+            { "type": "string", "minLength": 1 },
+            { "type": "array", "items": { "type": "string", "minLength": 1 } }
+          ]
         }
       },
       "additionalProperties": false

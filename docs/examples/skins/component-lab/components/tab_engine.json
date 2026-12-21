@@ -1,0 +1,308 @@
+{
+  "type": "scroll",
+  "style": "pageScroll",
+  "children": [
+    {
+      "type": "column",
+      "style": "pageColumn",
+      "children": [
+        { "type": "text", "style": "sectionTitle", "text": "一、GPU 渲染图层与 Metal Shader" },
+        {
+          "type": "grid",
+          "minColumnWidth": 400,
+          "columnSpacing": 16,
+          "rowSpacing": 16,
+          "frame": { "fillWidth": true },
+          "children": [
+            {
+              "type": "column", "style": "cardTight",
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "render: 'gpu'（fog + particles + comet + camera + fov/grain）" },
+                {
+                  "type": "layer",
+                  "render": "gpu",
+                  "resolution": 0.75,
+                  "motionBlur": 0.6,
+                  "frame": { "fillWidth": true, "height": 200 },
+                  "cornerRadius": 10,
+                  "clip": true,
+                  "camera": {
+                    "x": "=sin(time * 0.4) * 12",
+                    "y": "=cos(time * 0.35) * 8",
+                    "zoom": "=1 + playback.flow * 0.04",
+                    "rotation": "=sin(time * 0.25) * 1.5"
+                  },
+                  "filter": [
+                    { "type": "fov", "distortion": "=params.gpuFov", "chromatic": "=params.gpuFov * 18", "blur": "=params.gpuFov * 4", "start": 0.45 },
+                    { "type": "grain", "amount": 0.08, "rate": 8 }
+                  ],
+                  "children": [
+                    {
+                      "type": "fog",
+                      "depth": 0.4,
+                      "frame": { "x": "50%", "y": "50%", "width": "120%", "height": "120%" },
+                      "colors": ["=darken(theme.accent, 0.35)", "=theme.accent"],
+                      "zones": { "colors": "=theme.artSwatches", "size": 180, "share": 0.45 },
+                      "size": 220,
+                      "speed": 0.35,
+                      "warp": 0.65,
+                      "gain": 1.15
+                    },
+                    {
+                      "type": "particles",
+                      "depth": 0.1,
+                      "frame": { "inset": 0 },
+                      "count": 28,
+                      "lifetime": 3.5,
+                      "speed": 55,
+                      "angle": -60,
+                      "spread": 70,
+                      "trail": 0.45,
+                      "turbulence": 12,
+                      "wander": 1.6,
+                      "size": 3.5,
+                      "brush": { "amount": 0.55, "dry": 0.35, "wobble": 0.25 },
+                      "blendMode": "plusLighter",
+                      "colors": ["=theme.accent", "#FFFFFF", "=rotateHue(theme.accent, 45)"]
+                    },
+                    {
+                      "type": "comet",
+                      "depth": 0,
+                      "frame": { "inset": 0 },
+                      "orbit": [58, 28],
+                      "progress": "=fract(time * 0.18)",
+                      "angle": -30,
+                      "sweep": 260,
+                      "trail": 0.32,
+                      "size": 4,
+                      "width": 5,
+                      "brush": { "amount": 0.6, "dry": 0.4, "wobble": 0.2 },
+                      "color": "#FFFFFF",
+                      "blendMode": "plusLighter"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "column", "style": "cardTight",
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "Metal Shader（feedback + spectrum + artwork）" },
+                {
+                  "type": "shader",
+                  "path": "shaders/lab_plasma.metal",
+                  "function": "skinFragment",
+                  "feedback": true,
+                  "spectrum": 64,
+                  "resolution": 0.75,
+                  "args": ["=params.accentOverride"],
+                  "frame": { "fillWidth": true, "height": 200 },
+                  "cornerRadius": 10,
+                  "clip": true
+                }
+              ]
+            }
+          ]
+        },
+        { "type": "text", "style": "sectionTitle", "text": "二、JS 脚本、材质与玻璃、形状描边与渐变光源" },
+        {
+          "type": "grid",
+          "minColumnWidth": 300,
+          "columnSpacing": 16,
+          "rowSpacing": 16,
+          "frame": { "fillWidth": true },
+          "children": [
+            {
+              "type": "column",
+              "style": "cardCompact",
+              "frame": { "height": 156 },
+              "watch": [
+                {
+                  "value": "=lyrics.currentIndex",
+                  "initial": true,
+                  "do": {
+                    "do": "state.set",
+                    "key": "scriptStats",
+                    "value": "=script('inspectLine', default(lyrics.current.text, ''), 16) ?? state.scriptStats"
+                  }
+                }
+              ],
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "JS scripts@1 + watch + events" },
+                { "type": "text", "text": "=state.scriptStats.summary", "fontSize": 13, "weight": "medium", "color": "=self.foreground" },
+                { "type": "text", "style": "monoLabel", "fontSize": 12, "text": "='脚本格式化时长: ' + default(script('formatSeconds', playback.duration), '--')" },
+                { "type": "text", "style": "monoLabel", "text": "='最近宿主事件: ' + state.lastEvent" },
+                { "type": "text", "text": "='let 宏表达式: ' + let.labBadge", "fontSize": 11, "color": "=theme.accent" }
+              ]
+            },
+            {
+              "type": "column", "style": "cardCompact", "frame": { "height": 156 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "glassGroup / glass / appGlass / material" },
+                {
+                  "type": "glassGroup",
+                  "spacing": 8,
+                  "children": [
+                    {
+                      "type": "row", "style": "wrapRow",
+                      "children": [
+                        { "type": "text", "text": "glass", "fontSize": 12, "frame": { "width": 68, "height": 34 }, "glass": { "style": "regular", "interactive": true, "cornerRadius": 17 } },
+                        { "type": "text", "text": "appGlass", "fontSize": 12, "frame": { "width": 78, "height": 34 }, "appGlass": "regular", "cornerRadius": 17 },
+                        { "type": "text", "text": "material", "fontSize": 12, "frame": { "width": 74, "height": 34 }, "material": "ultraThin", "cornerRadius": 17 }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "text",
+                  "text": "adaptive: true 自动读背景明暗",
+                  "adaptive": true,
+                  "fontSize": 11,
+                  "frame": { "fillWidth": true, "height": 32 },
+                  "cornerRadius": 8,
+                  "background": "=alpha(theme.accent, 0.3)"
+                }
+              ]
+            },
+            {
+              "type": "column", "style": "cardCompact", "frame": { "height": 156 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "shape stroke/trim + gradient light + bloom" },
+                {
+                  "type": "layer",
+                  "frame": { "fillWidth": true, "height": 100 },
+                  "children": [
+                    {
+                      "type": "gradient",
+                      "mode": "light",
+                      "radius": 0.14,
+                      "colors": ["=params.accentOverride"],
+                      "frame": { "x": "50%", "y": "50%", "width": "90%", "height": 42 },
+                      "blendMode": "plusLighter"
+                    },
+                    {
+                      "type": "shape",
+                      "shape": "circle",
+                      "stroke": { "width": 3, "color": "=params.accentOverride", "cap": "round" },
+                      "trimStart": 0,
+                      "trimEnd": "=oscillate(4, 0)",
+                      "bloom": { "radius": 8, "intensity": 0.6 },
+                      "frame": { "x": "28%", "y": "50%", "size": 56 }
+                    },
+                    {
+                      "type": "shape",
+                      "shape": "path",
+                      "points": "M 0.1 0.8 L 0.5 0.15 L 0.9 0.8 Z",
+                      "stroke": { "width": 2.5, "color": "=self.foreground", "join": "round" },
+                      "frame": { "x": "72%", "y": "50%", "size": 56 },
+                      "keyframes": {
+                        "duration": 5,
+                        "repeat": true,
+                        "tracks": { "rotation": [0, 12, 0, -12, 0] }
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        { "type": "text", "style": "sectionTitle", "text": "三、手势、测量与滤镜链" },
+        {
+          "type": "grid",
+          "minColumnWidth": 400,
+          "columnSpacing": 16,
+          "rowSpacing": 16,
+          "frame": { "fillWidth": true },
+          "children": [
+            {
+              "type": "column",
+              "style": "cardCompact",
+              "spacing": 6,
+              "measure": true,
+              "cursor": "crosshair",
+              "help": "支持 tap / doubleTap / longPress / drag / scroll / magnify",
+              "frame": { "height": 96 },
+              "background": "=alpha(theme.accent, 0.16)",
+              "scale": "=follow(self.hovered ? 1.02 : 1, 'labSnap')",
+              "variants": [
+                { "when": "=self.pressed", "background": "=alpha(theme.accent, 0.34)" }
+              ],
+              "on": {
+                "tap": { "do": "state.set", "key": "gestureLog", "value": "单击 tap" },
+                "doubleTap": { "do": "state.set", "key": "gestureLog", "value": "双击 doubleTap" },
+                "longPress": { "do": "state.set", "key": "gestureLog", "value": "长按 longPress" },
+                "drag": { "do": "state.set", "key": "gestureLog", "value": "='拖动 ' + format(gesture.fractionX * 100, 0) + '%'" },
+                "scroll": { "do": "state.set", "key": "gestureLog", "value": "='滚轮 dy=' + format(gesture.deltaY, 1)" },
+                "magnify": { "do": "state.set", "key": "gestureLog", "value": "='捏合 ' + format(gesture.magnification, 2)" }
+              },
+              "children": [
+                { "type": "text", "text": "交互测试区（点/双击/长按/拖/滚/捏合）", "fontSize": 12, "weight": "semibold", "color": "=self.foreground" },
+                { "type": "text", "text": "='最近手势: ' + state.gestureLog", "fontSize": 12, "design": "monospaced", "color": "=theme.accent" },
+                { "type": "text", "style": "monoLabel", "text": "='measure 实测: ' + format(self.width, 0) + '×' + format(self.height, 0) + ' pt'" }
+              ]
+            },
+            {
+              "type": "column",
+              "style": "cardCompact",
+              "spacing": 6,
+              "frame": { "height": 96 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "滤镜链（chromatic + scanlines）" },
+                {
+                  "type": "text",
+                  "text": "FILTER TEST",
+                  "fontSize": 22,
+                  "weight": "heavy",
+                  "color": "=self.foreground",
+                  "filter": [
+                    { "type": "chromatic", "amount": 2.5, "angle": 0 },
+                    { "type": "scanlines", "spacing": 3, "intensity": 0.35, "speed": 12 }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        { "type": "text", "style": "sectionTitle", "text": "四、排版与样式复用演示（wrap / flex / justify / margin / styles）" },
+        {
+          "type": "column",
+          "style": ["card", "hoverSurface"],
+          "spacing": 12,
+          "children": [
+            {
+              "type": "row",
+              "align": "center",
+              "justify": "between",
+              "spacing": 12,
+              "frame": { "fillWidth": true },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "leading" },
+                {
+                  "type": "shape",
+                  "shape": "capsule",
+                  "color": "=alpha(params.accentOverride, 0.55)",
+                  "frame": { "flex": 1, "height": 6 }
+                },
+                { "type": "text", "style": "subChipActive", "text": "flex: 1 + justify: between" }
+              ]
+            },
+            {
+              "type": "row",
+              "style": "wrapRow",
+              "frame": { "fillWidth": true, "margin": { "top": 4 } },
+              "children": [
+                { "type": "text", "style": "subChip", "text": "styles@1 + extends" },
+                { "type": "text", "style": "subChip", "text": "self.surface / surfaceHover" },
+                { "type": "text", "style": "subChip", "text": "frame.margin" },
+                { "type": "text", "style": "subChip", "text": "frame.inset" },
+                { "type": "text", "style": "subChip", "text": "minColumnWidth" },
+                { "type": "text", "style": "subChip", "text": "host.safeInsets" }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

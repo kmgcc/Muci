@@ -26,6 +26,7 @@ struct SkinSceneControlHost<Content: View>: View {
     @Environment(UIStateViewModel.self) private var uiState
     @Environment(PlayerViewModel.self) private var player
     @EnvironmentObject private var theme: ThemeStore
+    @EnvironmentObject private var appSession: AppSessionHost
     @Environment(\.motionArtworkFullscreenCoordinator) private var motionFullscreen
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.motionTokens) private var motionTokens
@@ -92,6 +93,7 @@ struct SkinSceneControlHost<Content: View>: View {
     var body: some View {
         let native = nativeContext
         let sceneDetail = trackDetailPresentation == .scene ? detailTrack : nil
+        let topTrailingControlsWidth = SkinSceneTopTrailingControls.width(surface: surface, providedControls: providedControls)
         content()
             .environment(\.skinNativeControls, native)
             .environment(\.skinSceneHitRegions, hitRegions)
@@ -100,13 +102,14 @@ struct SkinSceneControlHost<Content: View>: View {
                 quickPanelVisible: controls.isQuickAppearancePanelPresented, track: sceneDetail,
                 detail: sceneDetail.map { TrackDetailResolver.resolve(for: $0, libraryVM: library) }
             ))
+            .environment(\.skinSceneTopTrailingControlsWidth, topTrailingControlsWidth)
             .onPreferenceChange(SkinSceneControlsKey.self) { providedControls = $0 }
             .overlay {
                 if scrollVolume { volumeLayer(native) }
             }
             .overlay(alignment: .topTrailing) {
                 if surface == .fullscreen {
-                    HStack(spacing: 12) {
+                    HStack(spacing: SkinSceneTopTrailingControls.spacing) {
                         if !providedControls.contains(.fullscreen) { SkinActionButton(reportsControls: false, kind: .fullscreen, configuration: .init()) }
                         if !providedControls.contains(.lyricsToggle) { SkinActionButton(reportsControls: false, kind: .lyricsToggle, configuration: .init()) }
                         if !providedControls.contains(.quickPanel) { SkinActionButton(reportsControls: false, kind: .quickPanel, configuration: .init()) }
@@ -114,7 +117,7 @@ struct SkinSceneControlHost<Content: View>: View {
                     .environment(\.skinNativeControls, native)
                     .environment(\.skinSceneSurface, surface)
                     .environment(\.skinSceneActions, actions)
-                    .padding(12)
+                    .padding(SkinSceneTopTrailingControls.padding)
                 }
             }
             .overlay {
@@ -193,7 +196,9 @@ struct SkinSceneControlHost<Content: View>: View {
             .sheet(isPresented: $showingSettings, onDismiss: {
                 AppPromptCoordinator.shared.setObstruction(.settingsSheet, active: false)
             }) {
-                SettingsView(hasActiveLibrarySession: true).environmentObject(theme)
+                SettingsView(hasActiveLibrarySession: true)
+                    .environmentObject(appSession)
+                    .environmentObject(theme)
             }
             .onExitCommand(perform: detailTrack == nil ? nil : { detailTrack = nil })
             // In fullscreen, Esc reaches the fullscreen manager first; it asks transient
@@ -367,4 +372,22 @@ struct SkinSceneControlHost<Content: View>: View {
         if surface == .fullscreen { onExit() }
         body(track)
     }
+}
+
+enum SkinSceneTopTrailingControls {
+    static let types: [SkinSceneControl] = [.fullscreen, .lyricsToggle, .quickPanel]
+    static let buttonSize: CGFloat = 32
+    static let spacing: CGFloat = 12
+    static let padding: CGFloat = 12
+
+    static func width(surface: SkinSurface, providedControls: Set<SkinSceneControl>) -> Double {
+        guard surface == .fullscreen else { return 0 }
+        let count = types.filter { !providedControls.contains($0) }.count
+        guard count > 0 else { return 0 }
+        return Double(CGFloat(count) * buttonSize + CGFloat(count - 1) * spacing + padding)
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var skinSceneTopTrailingControlsWidth: Double = 0
 }

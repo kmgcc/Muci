@@ -9,13 +9,15 @@ struct SkinSceneV2Document: Codable, Equatable {
     var events: [String: SkinParameterValue] = [:]
     /// `pause`, `flow` and the skin's own `tokens`; see `SkinSceneMotion`.
     var motion: [String: SkinParameterValue] = [:]
+    /// Named style definitions applied at compile time via node `style`.
+    var styles: [String: SkinParameterValue] = [:]
 
-    private enum CodingKeys: String, CodingKey { case root, state, components, events, motion }
+    private enum CodingKeys: String, CodingKey { case root, state, components, events, motion, styles }
 
     init(root: SkinParameterValue, state: [String: SkinParameterValue] = [:],
          components: [String: SkinParameterValue] = [:], events: [String: SkinParameterValue] = [:],
-         motion: [String: SkinParameterValue] = [:]) {
-        self.root = root; self.state = state; self.components = components; self.events = events; self.motion = motion
+         motion: [String: SkinParameterValue] = [:], styles: [String: SkinParameterValue] = [:]) {
+        self.root = root; self.state = state; self.components = components; self.events = events; self.motion = motion; self.styles = styles
     }
 
     init(from decoder: any Decoder) throws {
@@ -25,6 +27,7 @@ struct SkinSceneV2Document: Codable, Equatable {
         components = try keys.decodeIfPresent([String: SkinParameterValue].self, forKey: .components) ?? [:]
         events = try keys.decodeIfPresent([String: SkinParameterValue].self, forKey: .events) ?? [:]
         motion = try keys.decodeIfPresent([String: SkinParameterValue].self, forKey: .motion) ?? [:]
+        styles = try keys.decodeIfPresent([String: SkinParameterValue].self, forKey: .styles) ?? [:]
     }
 }
 
@@ -335,7 +338,11 @@ final class SkinCompiledSceneNode: Identifiable {
     /// Whether any node asks for `adaptive` ink, so the scene only maps the backdrop when needed.
     var readsBackdrop: Bool {
         var own = false
-        if case .expression(let value)? = properties["adaptive"] { own = value.constantValue?.isTruthy != false }
+        if case .expression(let value)? = properties["adaptive"] {
+            own = value.constantValue?.isTruthy != false
+        } else if let component, component.hasPrefix("control.") {
+            own = true
+        }
         return own || children.contains(where: \.readsBackdrop) || mask?.readsBackdrop == true
     }
 

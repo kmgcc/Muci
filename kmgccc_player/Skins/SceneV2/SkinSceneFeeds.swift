@@ -29,6 +29,7 @@ struct SkinSceneFeeds: View {
     @Environment(\.skinSceneLyricsVisible) private var lyricsVisible
     @Environment(\.skinScenePresentation) private var presentation
     @Environment(\.skinSceneHostOverlays) private var overlays
+    @Environment(\.skinSceneTopTrailingControlsWidth) private var topTrailingControlsWidth
     @Environment(\.skinPlaybackControlsAutoHideSeconds) private var playbackControlsAutoHide
     @Environment(\.skinResolvedFullscreenGlass) private var resolvedGlass
     @State private var audioLease = SkinSceneAudioLease()
@@ -287,12 +288,20 @@ struct SkinSceneFeeds: View {
         let layout = SkinHostLayout.frames(size: viewport.size, surface: viewport.surface,
                                            lyricsVisible: lyricsVisible, presentation: presentation,
                                            miniPlayerReserve: miniPlayerReserve)
+        let safeInsets: SkinValue = .record([
+            "top": .number(0),
+            "bottom": .number(0),
+            "leading": .number(0),
+            "trailing": .number(0),
+            "topTrailingControlsWidth": .number(topTrailingControlsWidth),
+        ])
         result[.host] = ["host.isActive": .boolean(active), "host.lyricsVisible": .boolean(lyricsVisible),
                          "host.queueVisible": .boolean(ui.isWindowPlaybackQueueVisible),
                          "host.quickPanelVisible": .boolean(overlays.quickPanelVisible),
                          "host.detailVisible": .boolean(overlays.detailVisible),
                          "host.detail": overlays.detailValue,
-                         "host.layout": SkinHostLayout.value(layout)]
+                         "host.layout": SkinHostLayout.value(layout),
+                         "host.safeInsets": safeInsets]
         let fullscreen = viewport.surface == .fullscreen
         result[.prefs] = ["prefs.fullscreenDimming": .number(settings.fullscreenDimmingIntensity),
                           "prefs.artBackgroundEnabled": .boolean(fullscreen ? settings.fullscreenArtBackgroundEnabled : settings.nowPlayingArtBackgroundEnabled),

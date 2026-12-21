@@ -42,7 +42,14 @@ enum SkinExpressionParser {
             throw SkinExpressionError(message: "表达式过长", offset: maximumLength)
         }
         var lexer = Lexer(source)
-        var parser = Parser(tokens: try lexer.tokens())
+        let tokens = try lexer.tokens()
+        if tokens.count > 3,
+           tokens.first?.kind == .symbol, tokens.first?.text == "{",
+           tokens.dropLast().last?.kind == .symbol, tokens.dropLast().last?.text == "}",
+           !tokens.contains(where: { $0.kind == .symbol && $0.text == ":" }) {
+            throw SkinExpressionError(message: "字符串表达式无需外层花括号，直接写 =... 即可（对象记录需包含“:”）", offset: 0)
+        }
+        var parser = Parser(tokens: tokens)
         let expression = try parser.expression(depth: 0)
         guard parser.current.kind == .end else {
             throw SkinExpressionError(message: "无法识别“\(parser.current.text)”", offset: parser.current.offset)

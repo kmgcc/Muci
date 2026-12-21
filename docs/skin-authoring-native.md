@@ -15,7 +15,7 @@
 | `requires` | 包用到的能力，每项写成“名称@主版本”，例如 `scene@2`、`lyrics.document@1`、`control.miniPlayer@1` |
 | `version` | 皮肤包自身的版本，由作者维护，默认 `1.0.0` |
 
-`formatVersion` 与 `hostAPIVersion` 须同为 2，否则包无法载入。`requires` 中有宿主未提供的能力时，编译报错并指出该项。数据字段、读取数据的函数、节点与组件各属一项能力：数据与函数的能力见[数据与表达式](#数据与表达式)，宿主组件的能力是组件名加 `@1`，例如 `panel.queue@1`；节点与通用写法的能力有 `scene@2`、`layout@1`、`scroll@1`、`text@1`、`image@1`、`shape@1`、`gradient@1`、`symbol@1`、`repeat@1`、`lyricLine@1`、`visualizer.spectrum@1`、`visualizer.waveform@1`、`visualizer.meter@1`、`material@1`、`glass@1`、`blend@1`、`mask@1`、`filters@1`、`effects@1`、`shader@1`、`particles@1`、`fog@1`、`video@1`、`fonts@1`、`camera@1`、`stroke@1`、`glyphMotion@1`、`animation@1`、`keyframes@1`、`state@1`、`events@1`、`gestures@1`、`actions@1`、`components@1`、`templates@1` 与 `lyrics.native@1`。以下几项各对应一种写法：`scripts@1` 对应包内 `scripts/*.js` 与 `script()`，`comet@1` 对应 `comet` 节点，`render.gpu@1` 对应 `render: "gpu"` 图层，`render.gpu.shader@1` 对应其中的 `shader` 子节点，`filters.lut@1`、`filters.bokeh@1`、`filters.fov@1`、`filters.heat@1` 分别对应 `lut`、`bokeh`、`fov`、`heat` 滤镜，用到时一并写入 `requires`。`skin.capabilities` 列出当前 App 提供的全部能力，表达式中 `has("queue.items@1")` 判断宿主是否提供某项能力。
+`formatVersion` 与 `hostAPIVersion` 须同为 2，否则包无法载入。`requires` 中有宿主未提供的能力时，编译报错并指出该项。数据字段、读取数据的函数、节点与组件各属一项能力：数据与函数的能力见[数据与表达式](#数据与表达式)，宿主组件的能力是组件名加 `@1`，例如 `panel.queue@1`；节点与通用写法的能力有 `scene@2`、`layout@1`、`scroll@1`、`text@1`、`image@1`、`shape@1`、`gradient@1`、`symbol@1`、`repeat@1`、`lyricLine@1`、`visualizer.spectrum@1`、`visualizer.waveform@1`、`visualizer.meter@1`、`material@1`、`glass@1`、`blend@1`、`mask@1`、`filters@1`、`effects@1`、`shader@1`、`particles@1`、`fog@1`、`video@1`、`fonts@1`、`camera@1`、`stroke@1`、`glyphMotion@1`、`animation@1`、`keyframes@1`、`state@1`、`events@1`、`gestures@1`、`actions@1`、`components@1`、`templates@1`、`styles@1` 与 `lyrics.native@1`。以下几项各对应一种写法：`scripts@1` 对应包内 `scripts/*.js` 与 `script()`，`comet@1` 对应 `comet` 节点，`render.gpu@1` 对应 `render: "gpu"` 图层，`render.gpu.shader@1` 对应其中的 `shader` 子节点，`filters.lut@1`、`filters.bokeh@1`、`filters.fov@1`、`filters.heat@1` 分别对应 `lut`、`bokeh`、`fov`、`heat` 滤镜，用到时一并写入 `requires`。`skin.capabilities` 列出当前 App 提供的全部能力，表达式中 `has("queue.items@1")` 判断宿主是否提供某项能力。
 
 兼容约定：同一能力在 1.x 之内只增加字段、参数与取值；含义改变时主版本加一，例如 `@2`，旧版本至少提前一个发布版本标记为弃用。Beta 期间仍可能出现不兼容的改动，届时在发布说明中列出。
 
@@ -126,6 +126,52 @@
 
 编译错误给出文件与 JSON 路径；拼错的节点、属性、组件、操作或事件名会附上最接近的正确名称。
 
+### 排版原语、安全区与样式复用
+
+常规卡片、流式列表与响应式窗口布局优先使用以下原语，减少手算像素与重复声明。
+
+- **盒模型**：`frame.padding` 采用 `border-box` 语义，计入 `width`/`height` 与背景内侧；`frame.margin` 位于背景、圆角、边框与手势外侧。两者均支持数字或 `{horizontal, vertical, top, leading, bottom, trailing}`。
+- **四边内缩**：`layer` 的子节点支持 `frame.inset`（数字、单位字符串或四边/双向对象）。同时声明相对边（如 `leading` 与 `trailing`）时自动推导宽高；只声明单侧边时建议搭配显式 `width` 或 `height`。
+- **Flex 与自动换行**：`row`、`column` 与 `stack` 支持 `align`（`start`、`center`、`end`、`stretch`，也接受 `leading`、`top`、`trailing`、`bottom`）、`justify`（`start`、`center`、`end`、`between`、`around`、`evenly`）、`wrap` 与 `lineSpacing`；子节点在 `frame` 中写 `flex`（正数权重）或 `fillWidth` / `fillHeight` 即可分配剩余主轴空间或单向撑满。
+- **自适应网格**：`grid` 支持 `minColumnWidth`、可选 `maxColumnWidth`，以及独立的 `columnSpacing` 与 `rowSpacing`（省略时沿用 `spacing`），窗口缩放时自动增减列数。
+- **多向滚动**：`scroll` 支持 `axis`（`vertical`、`horizontal`、`both`）、`showsIndicators`（默认 `true`）与 `align`。纵向 `scroll` 设 `"align": "center"` 并放入带 `maxWidth` 与 `fillWidth: true` 的容器，即可得到宽屏居中、窄屏贴边的页面列。
+- **宿主安全区**：声明 `host@1` 后可读取 `host.safeInsets`（`top`、`bottom`、`leading`、`trailing` 与 `topTrailingControlsWidth`）。`topTrailingControlsWidth` 为全屏右上角未接管宿主按钮的实际占位宽度，窗口模式或全部接管时为 `0`。顶栏尾距可写 `"=max(20, host.safeInsets.topTrailingControlsWidth + 16)"`。
+- **样式复用（`styles@1`）**：在 `manifest.json` 或场景顶层的 `styles` 中定义命名样式（同名时场景定义覆盖清单定义），节点通过 `"style": "card"` 或 `"style": ["card", "hoverSurface"]` 引用。样式在编译期静态展开，支持 `extends` 继承（单个名称或名称数组，并检测循环引用）；合并时 `frame` 与 `props` 做一级浅合并，`variants` 按顺序拼接，节点自身属性优先。在 `adaptive: true` 的子树内，可直接用 `self.surface` 与 `self.surfaceHover` 作为语义表面底色。
+
+```json
+{
+  "requires": ["scene@2", "layout@1", "styles@1", "host@1"],
+  "styles": {
+    "pageScroll": { "axis": "vertical", "align": "center", "frame": { "fill": true } },
+    "pageColumn": { "spacing": 20, "align": "start", "frame": { "fillWidth": true, "maxWidth": 1240, "padding": { "horizontal": 28, "vertical": 24 } } },
+    "card": { "spacing": 8, "cornerRadius": 14, "background": "=self.surface", "frame": { "fillWidth": true, "padding": 14 } },
+    "hoverSurface": { "variants": [{ "when": "=self.hovered", "background": "=self.surfaceHover" }] }
+  }
+}
+```
+
+#### CSS → Scene v2 排版速查表
+
+| 前端 CSS 写法 | Scene v2 写法 |
+| --- | --- |
+| `display: flex; flex-direction: row` | `"type": "row"`（纵向用 `"column"`） |
+| `justify-content: space-between` | `"justify": "between"`（另支持 `start` / `center` / `end` / `around` / `evenly`） |
+| `align-items: center` | `"align": "center"`（另支持 `start` / `end` / `stretch`） |
+| `flex-wrap: wrap; row-gap: 8px; column-gap: 8px` | `"wrap": true, "spacing": 8, "lineSpacing": 8` |
+| `flex: 1` | `"frame": { "flex": 1 }` |
+| `width: 100%; height: 100%` | `"frame": { "fillWidth": true }` / `"fillHeight": true` / `"fill": true` |
+| `padding: 12px 16px`（`box-sizing: border-box`） | `"frame": { "padding": { "horizontal": 16, "vertical": 12 } }` |
+| `margin-top: 8px` | `"frame": { "margin": { "top": 8 } }` |
+| `position: absolute; inset: 56px 0 0 0` | `layer` 子节点 `"frame": { "inset": { "top": 56, "leading": 0, "trailing": 0, "bottom": 0 } }` |
+| `max-width: 1240px; margin: 0 auto` | 外层 `scroll` 设 `"align": "center"`，内层 `"frame": { "fillWidth": true, "maxWidth": 1240 }` |
+| `grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px` | `"type": "grid", "minColumnWidth": 260, "columnSpacing": 16, "rowSpacing": 16` |
+| `overflow-x: auto; scrollbar-width: none` | `"type": "scroll", "axis": "horizontal", "showsIndicators": false` |
+| `border-radius: 12px` | `"cornerRadius": 12` |
+| `class="card hoverSurface"` | `"style": ["card", "hoverSurface"]`（在 `manifest.styles` 或 `scene.styles` 中定义） |
+| `env(safe-area-inset-right)` | `host.safeInsets.trailing` / `host.safeInsets.topTrailingControlsWidth` |
+
+常见前端属性名误写（如 `gap`、`rowGap`、`columnGap`、`alignItems`、`justifyContent`、`flexWrap`、`borderRadius`、`className` / `class`）在编译报错时会直接给出对应键名提示。
+
 ## 宿主组件
 
 内置五套皮肤的每个部件都可以单独调用，尺寸由节点的 `frame` 决定。
@@ -133,8 +179,7 @@
 | 分组 | 组件 |
 | --- | --- |
 | 歌词 | `lyrics.native`、`lyrics.panel` |
-| 封面 | `artwork.basic`、`artwork.classicFrame`、`artwork.appleStyle`、`artwork.rotatingDisc`、`artwork.coverGradientBlur` |
-| 磁带 | `cassette.shell`、`cassette.label`、`cassette.reels`、`cassette.waveform`、`cassette.kmgLook`、`cassette.overlay` |
+| 封面 | `artwork.basic`、`artwork.classicFrame`、`artwork.appleStyle`、`artwork.rotatingDisc`、`artwork.coverGradientBlur`、`artwork.cassette`（完整磁带整体，不拆件） |
 | 背景 | `background.host`、`background.unifiedMesh`、`background.melismaMesh`、`background.coverGradientBlur`、`background.art`、`background.artworkBlur`、`background.dimming`、`transition.bokeh` |
 | 可视化 | `visualizer.capsuleSpectrum`、`visualizer.pillSpectrum`、`visualizer.led`、`visualizer.waveform`、`visualizer.progressSpectrum` |
 | 控制 | `control.miniPlayer`、`control.leadingCapsule`、`control.volumeCapsule`、`control.transport`、`control.playPause`、`control.skip`、`control.previous`、`control.next`、`control.progress`、`control.volume`、`control.expandableVolume`、`control.playbackMode`、`control.like`、`control.dislike`、`control.outputDevice`、`control.queue`、`control.lyricsToggle`、`control.fullscreen`、`control.settings`、`control.quickPanel`、`control.actionButton`、`control.glassButton`、`control.glassTriplePill`、`control.progressLine`、`control.actionStack`、`control.playbackModeStack` |
@@ -161,7 +206,11 @@
 
 `background.host` 绘制宿主在该皮肤后方的背景：用户开启艺术背景且皮肤不自带背景时显示艺术背景，否则显示 `preset` 指定内置皮肤的背景，并沿用全屏压暗。`background.art` 直接调用艺术背景。
 
-`control.leadingCapsule` 与 `control.volumeCapsule` 须在同一布局中成对出现。行为组件包住 `children`：`behavior.autoHide` 在指针静止 `delay` 秒（默认 3）后隐藏内容，`delay` 为 0 时常显；`behavior.scrollVolume` 让滚轮调节音量，`step` 为每点滚动的音量变化（默认 0.0025）；`behavior.windowDrag` 让拖动内容即可移动窗口；`behavior.lyricsEndAutoHide` 在播放中最后一个有可靠结束时间的声部结束 `delay` 秒（默认 3）后收起歌词。
+`control.leadingCapsule` 与 `control.volumeCapsule` 须在同一布局中成对出现。
+
+`control.*` 宿主控件默认自动检测其所在位置下方的背景明暗并调整前景色与玻璃外观；若作者希望自行固定颜色，可在节点上写 `"adaptive": false`。
+
+`panel.queue` 默认带有一层适配主题与明暗的玻璃卡片背景；作者可通过 `props` 里的 `card: false` 关闭默认卡片背景，或用 `cornerRadius`、`glass`（`clear` / `regular` / `normal`）与 `background` 自定义外观；也可在节点 `controls` 中声明 `queue` 接管宿主队列并完全自绘。行为组件包住 `children`：`behavior.autoHide` 在指针静止 `delay` 秒（默认 3）后隐藏内容，`delay` 为 0 时常显；`behavior.scrollVolume` 让滚轮调节音量，`step` 为每点滚动的音量变化（默认 0.0025）；`behavior.windowDrag` 让拖动内容即可移动窗口；`behavior.lyricsEndAutoHide` 在播放中最后一个有可靠结束时间的声部结束 `delay` 秒（默认 3）后收起歌词。
 
 全屏时，宿主在右上角放置全屏、歌词与快速面板三个按钮。场景自己绘制其中某个时，在节点的 `controls` 中列出它，宿主便省去对应按钮；可列出 `fullscreen`、`lyricsToggle`、`quickPanel`、`playPause`、`previous`、`next` 与 `queue`。`control.fullscreen` 等宿主按钮、`control.actionStack` 与带歌词按钮的 `control.miniPlayer` 会自行登记。
 
@@ -592,6 +641,7 @@ skin.capabilities 列出格式与接口版本、全部能力、节点、组件�
 
 ## 样例
 
+- [组件检阅台](examples/skins/component-lab/manifest.json)：开发者参考包，分组展示全部 83 个内置宿主组件、`styles` 样式复用、Flex/自适应网格、横向滚动、`host.safeInsets`、JS 脚本与 Metal 着色器。在 App 皮肤设置中选择「关联目录」指向 `docs/examples/skins/component-lab` 即可载入并实时对照调试（仅作开发参考，不随 App 内置打包）。
 - [唱片](examples/skins/vinyl/manifest.json)：自绘控件、旋转封面与音频绑定。
 - [浮光](examples/skins/glass/manifest.json)：可切换的艺术背景、随背景明暗变化的播放条、可调长度与显隐，以及在快速面板切换歌词高亮与层次。
 - [字里行间](examples/skins/poster/manifest.json)：全文歌词自绘、当前行逐词染色、滚动和点击跳转，控件在指针静止后淡出。

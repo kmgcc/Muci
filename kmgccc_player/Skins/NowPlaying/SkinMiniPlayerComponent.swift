@@ -56,8 +56,13 @@ struct SkinMiniPlayerComponent: View {
                 let stretches = sections.contains(.progress)
                 // The widest the row gets: progress absorbs the side capsules' expansion,
                 // otherwise the row hugs its content and grows with the capsules.
-                let maximumLength = stretches ? max(pillWidth + sides, configuration.number("width", fallback: hostWidth)) : pillWidth + sides
-                let scale = max(0.1, min(configuration.number("scale", fallback: 1), proxy.size.width / maximumLength,
+                // When the author asks for a width narrower than the 1× minimum, scale
+                // the row down to fit that target width instead of clamping at ~1146 pt.
+                let minUnscaledLength = pillWidth + sides
+                let requestedWidth = configuration.values["width"] != nil ? max(120, configuration.number("width", fallback: hostWidth)) : nil
+                let maximumLength = stretches ? max(minUnscaledLength, requestedWidth ?? hostWidth) : minUnscaledLength
+                let targetWidth = requestedWidth.map { min(proxy.size.width, $0) } ?? proxy.size.width
+                let scale = max(0.1, min(configuration.number("scale", fallback: 1), targetWidth / maximumLength,
                                          proxy.size.height / metrics.buttonSize))
                 let leadingWidth = (capsuleControls.isLeftActionsExpanded ? metrics.leadingExpandedWidth : metrics.leadingCollapsedWidth) * scale
                 let volumeWidth = (capsuleControls.isVolumeExpanded ? metrics.volumeExpandedWidth : metrics.volumeCollapsedWidth) * scale

@@ -1,7 +1,7 @@
 import Foundation
 
 extension SkinPackageManifest {
-    private enum CodingKeys: String, CodingKey { case formatVersion, hostAPIVersion, version, descriptor, nativePreset, scene, scenes, parameters, requires, uses, fonts, lets = "let", author, sidebar, preview }
+    private enum CodingKeys: String, CodingKey { case formatVersion, hostAPIVersion, version, descriptor, nativePreset, scene, scenes, parameters, requires, uses, fonts, lets = "let", styles, author, sidebar, preview }
 
     init(from decoder: any Decoder) throws {
         let keys = try decoder.container(keyedBy: CodingKeys.self)
@@ -20,6 +20,7 @@ extension SkinPackageManifest {
         uses = try keys.decodeIfPresent([String].self, forKey: .uses) ?? []
         fonts = try keys.decodeIfPresent([String].self, forKey: .fonts) ?? []
         lets = try keys.decodeIfPresent([String: String].self, forKey: .lets) ?? [:]
+        styles = try keys.decodeIfPresent([String: SkinParameterValue].self, forKey: .styles) ?? [:]
         author = try keys.decodeIfPresent(String.self, forKey: .author)
         sidebar = try keys.decodeIfPresent(SkinCardSidebar.self, forKey: .sidebar)
         preview = try keys.decodeIfPresent(SkinPackagePreview.self, forKey: .preview)
@@ -40,6 +41,7 @@ extension SkinPackageManifest {
         if !uses.isEmpty { try keys.encode(uses, forKey: .uses) }
         if !fonts.isEmpty { try keys.encode(fonts, forKey: .fonts) }
         if !lets.isEmpty { try keys.encode(lets, forKey: .lets) }
+        if !styles.isEmpty { try keys.encode(styles, forKey: .styles) }
         try keys.encodeIfPresent(author, forKey: .author)
         try keys.encodeIfPresent(sidebar, forKey: .sidebar)
         try keys.encodeIfPresent(preview, forKey: .preview)

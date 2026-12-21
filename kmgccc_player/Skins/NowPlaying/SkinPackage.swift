@@ -17,6 +17,8 @@ struct SkinPackageManifest: Codable {
     var fonts: [String] = []
     /// Named expressions shared by every scene, used as `let.name`.
     var lets: [String: String] = [:]
+    /// Named style definitions shared by every scene and applied via node `style`.
+    var styles: [String: SkinParameterValue] = [:]
     /// The author's display name; shown only when `sidebar.showsAuthor` asks for it.
     var author: String?
     /// The side strip on this skin's selection card; absent means no strip.

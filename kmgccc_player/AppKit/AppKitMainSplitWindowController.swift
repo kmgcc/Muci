@@ -420,6 +420,13 @@ final class AppKitMainSplitWindowController: NSWindowController, NSWindowDelegat
 
     private func dismissWindowPlaybackQueueIfNeeded(for event: NSEvent) {
         guard appSession.uiState.isWindowPlaybackQueueVisible else { return }
+        // Embedded fullscreen and scene skins own their own queue controls and toggle actions;
+        // dismissing on mouseDown here races with a SwiftUI button's mouseUp toggle and reopens the queue.
+        guard FullscreenWindowManager.shared.presentationMode == .none else { return }
+        if appSession.uiState.contentMode == .nowPlaying,
+           SkinRegistry.skin(for: AppSettings.shared.selectedNowPlayingSkinID).scene != nil {
+            return
+        }
         guard let window, event.window === window else { return }
         guard let contentView = window.contentView else { return }
 

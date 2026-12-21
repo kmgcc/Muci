@@ -2480,6 +2480,7 @@ final class AppSessionHost: ObservableObject {
 
         guard let skinManager else { return }
         FullscreenWindowManager.shared.configure(
+            appSession: self,
             libraryVM: libraryVM,
             playerVM: playerVM,
             playbackCoordinator: playbackCoordinator,

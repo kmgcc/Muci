@@ -80,23 +80,61 @@ struct SkinSceneSwitchTransition: ViewModifier {
     }
 }
 
-/// The play queue over a skin scene, coloured by the skin's control foreground as the fullscreen
-/// queue is; chrome skins keep the App's own colours.
+/// The play queue over a skin scene, styled as a glass card by default.
+/// Authors can pass `card: false` to omit the card backdrop, or customize
+/// `cornerRadius`, `glass` (`clear`/`regular`/`normal`), `background` and `color`.
 struct SkinSceneQueuePanel: View {
+    var configuration = SkinComponentConfiguration()
     @Environment(\.skinScenePresentation) private var presentation
+    @Environment(\.skinNativeControls) private var native
+    @Environment(\.skinResolvedFullscreenGlass) private var resolvedGlass
     @Environment(\.colorScheme) private var colorScheme
     @Environment(UIStateViewModel.self) private var uiState
     @EnvironmentObject private var themeStore: ThemeStore
 
     var body: some View {
+        let showsCard = configuration.boolean("card", fallback: configuration.boolean("showsBackground", fallback: true))
+        let cornerRadius = configuration.number("cornerRadius", fallback: 22)
+        let customBackground = configuration.values["background"] != nil ? configuration.color("background", fallback: .clear) : nil
         let style = presentation.controlForeground
+        let resolvedGlassStyle = native?.presentation.resolvedOverlayGlassStyle
+        let effectiveColorScheme = resolvedGlassStyle?.colorScheme ?? colorScheme
         let foreground = style == .chrome ? nil : FullscreenMiniPlayerForegroundStrategy.resolveOverlaySurface(
             palette: themeStore.semanticPalette, localArtworkPolarity: nil,
-            controlForeground: style, colorScheme: colorScheme
+            controlForeground: style, colorScheme: effectiveColorScheme
         )
-        WindowPlaybackQueuePanelView(foreground: foreground)
-            .environment(\.colorScheme, foreground?.colorScheme ?? colorScheme)
+        let materialStyle: LiquidGlassPillMaterialStyle = {
+            switch configuration.text("glass") {
+            case "clear": .clear
+            case "normal": .normal
+            case "regular": .regular
+            default: resolvedGlassStyle?.materialStyle ?? resolvedGlass.overlays
+            }
+        }()
+        let base = WindowPlaybackQueuePanelView(foreground: foreground)
+            .environment(\.colorScheme, foreground?.colorScheme ?? effectiveColorScheme)
             .background { if uiState.isWindowPlaybackQueueVisible { SkinScrollYieldRegion() } }
+
+        if uiState.isWindowPlaybackQueueVisible {
+            if let customBackground {
+                base
+                    .background(customBackground, in: RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+            } else if showsCard {
+                base
+                    .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
+                    .liquidGlassRect(
+                        cornerRadius: cornerRadius,
+                        colorScheme: effectiveColorScheme,
+                        accentColor: resolvedGlassStyle?.accentColor ?? themeStore.accentColor,
+                        prominence: .prominent,
+                        materialStyle: materialStyle,
+                        isFloating: true
+                    )
+            } else {
+                base
+            }
+        }
     }
 }
 
@@ -178,10 +216,14 @@ struct SkinSceneHost: View {
             )
 
             if uiState.isWindowPlaybackQueueVisible && isActive && !sceneDrawsQueue {
+                let cardWidth = min(max(280, viewport.size.width - 48), 380)
+                let cardHeight = min(max(300, viewport.size.height - 140), 540)
                 SkinSceneQueuePanel()
-                    .frame(width: min(viewport.size.width, 620), height: viewport.size.height)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
+                    .frame(width: cardWidth, height: cardHeight)
+                    .padding(.trailing, 20)
+                    .frame(width: viewport.size.width, height: viewport.size.height, alignment: .trailing)
                     .skinControlRegion()
+                    .transition(.opacity.combined(with: .offset(x: 16)))
             }
           }
           .motionArtworkCovered(isCoveredByMotionArtwork)

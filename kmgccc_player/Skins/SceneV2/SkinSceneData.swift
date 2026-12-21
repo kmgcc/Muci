@@ -879,7 +879,7 @@ enum SkinHostCapabilities {
         "visualizer.spectrum@1", "visualizer.waveform@1", "visualizer.meter@1", "lyricLine@1",
         "material@1", "glass@1", "blend@1", "mask@1", "filters@1", "effects@1",
         "shader@1", "particles@1", "video@1", "fonts@1", "animation@1", "keyframes@1",
-        "state@1", "events@1", "gestures@1", "actions@1", "components@1", "templates@1",
+        "state@1", "events@1", "gestures@1", "actions@1", "components@1", "templates@1", "styles@1",
         "audio.spectrum@1", "lyrics.native@1", "glyphMotion@1", "fog@1", "camera@1", "stroke@1",
         "scripts@1", "comet@1", "render.gpu@1", "filters.lut@1", "filters.bokeh@1", "filters.fov@1",
         "filters.heat@1", "render.gpu.shader@1",

@@ -144,7 +144,7 @@ enum SkinDataSchema {
         add("host@1", .host, .change, [
             ("host.isActive", .boolean), ("host.lyricsVisible", .boolean), ("host.queueVisible", .boolean),
             ("host.isKeyWindow", .boolean), ("host.pointerInside", .boolean), ("host.reservedControls", .record),
-            ("host.layout", .record), ("host.quickPanelVisible", .boolean),
+            ("host.layout", .record), ("host.safeInsets", .record), ("host.quickPanelVisible", .boolean),
             ("host.detailVisible", .boolean), ("host.detail", .record),
         ])
         // The pointer's height in viewport points, rounded down to a 24th of the viewport so it

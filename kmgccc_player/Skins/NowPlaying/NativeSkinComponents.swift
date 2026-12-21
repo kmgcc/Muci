@@ -28,7 +28,7 @@ enum NativeSkinComponents {
         catalog.register("native.actionsCapsule", isInteractive: true) { _, config in SkinFullscreenOnly { SkinLeadingCapsule(configuration: config) } }
         catalog.register("native.volumeCapsule", isInteractive: true) { _, config in SkinFullscreenOnly { SkinVolumeCapsule(configuration: config) } }
         for control in SkinActionButton.Kind.allCases {
-            catalog.register("native." + control.rawValue) { _, config in SkinActionButton(kind: control, configuration: config) }
+            catalog.register("native." + control.rawValue, isInteractive: true) { _, config in SkinActionButton(kind: control, configuration: config) }
         }
         catalog.register("native.miniPlayer", isInteractive: true) { snapshot, config in
             SkinFullscreenOnly { SkinMiniPlayerComponent(snapshot: snapshot, configuration: config) }

@@ -1,0 +1,80 @@
+{
+  "type": "scroll",
+  "style": "pageScroll",
+  "children": [
+    {
+      "type": "column",
+      "style": "pageColumn",
+      "children": [
+        { "type": "text", "style": "sectionTitle", "text": "一、封面组件（5 个）" },
+        {
+          "type": "grid",
+          "minColumnWidth": 200,
+          "columnSpacing": 16,
+          "rowSpacing": 16,
+          "frame": { "fillWidth": true },
+          "children": [
+            {
+              "type": "column", "style": "card", "spacing": 10,
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "artwork.basic" },
+                { "type": "row", "justify": "center", "frame": { "fillWidth": true }, "children": [
+                  { "type": "component", "component": "artwork.basic", "frame": { "size": 140 }, "props": { "cornerRadius": 14 } }
+                ]}
+              ]
+            },
+            {
+              "type": "column", "style": "card", "spacing": 10,
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "artwork.classicFrame" },
+                { "type": "row", "justify": "center", "frame": { "fillWidth": true }, "children": [
+                  { "type": "component", "component": "artwork.classicFrame", "frame": { "size": 140 }, "props": { "cornerRadius": 12 } }
+                ]}
+              ]
+            },
+            {
+              "type": "column", "style": "card", "spacing": 10,
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "artwork.appleStyle" },
+                { "type": "row", "justify": "center", "frame": { "fillWidth": true }, "children": [
+                  { "type": "component", "component": "artwork.appleStyle", "frame": { "size": 140 } }
+                ]}
+              ]
+            },
+            {
+              "type": "column", "style": "card", "spacing": 10,
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "artwork.rotatingDisc" },
+                { "type": "row", "justify": "center", "frame": { "fillWidth": true }, "children": [
+                  { "type": "component", "component": "artwork.rotatingDisc", "frame": { "size": 140 } }
+                ]}
+              ]
+            },
+            {
+              "type": "column", "style": "card", "spacing": 10,
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "artwork.coverGradientBlur" },
+                { "type": "row", "justify": "center", "frame": { "fillWidth": true }, "children": [
+                  { "type": "component", "component": "artwork.coverGradientBlur", "frame": { "size": 140 } }
+                ]}
+              ]
+            }
+          ]
+        },
+        { "type": "text", "style": "sectionTitle", "text": "二、整体磁带组件（artwork.cassette，整体绑定）" },
+        {
+          "type": "column",
+          "style": "card",
+          "spacing": 12,
+          "frame": { "padding": 20 },
+          "children": [
+            { "type": "text", "style": "monoLabel", "text": "artwork.cassette" },
+            { "type": "row", "justify": "center", "frame": { "fillWidth": true }, "children": [
+              { "type": "component", "component": "artwork.cassette", "frame": { "width": 440, "height": 280 } }
+            ]}
+          ]
+        }
+      ]
+    }
+  ]
+}

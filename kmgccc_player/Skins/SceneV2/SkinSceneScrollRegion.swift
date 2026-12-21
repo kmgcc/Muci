@@ -61,13 +61,20 @@ struct SkinSceneMagnifyRegion: NSViewRepresentable {
 /// Marks a panel that scrolls on its own (the play queue), so the host's scroll volume leaves
 /// wheel events over it alone. It takes no events itself.
 struct SkinScrollYieldRegion: NSViewRepresentable {
-    func makeNSView(context: Context) -> YieldView { YieldView() }
-    func updateNSView(_ view: YieldView, context: Context) {}
+    var active = true
+    func makeNSView(context: Context) -> YieldView {
+        let view = YieldView()
+        view.isActive = active
+        return view
+    }
+    func updateNSView(_ view: YieldView, context: Context) { view.isActive = active }
+    static func dismantleNSView(_ view: YieldView, coordinator: ()) { view.stop() }
     final class YieldView: NSView {
+        var isActive = true
         private static let mounted = NSHashTable<YieldView>.weakObjects()
         static func claims(_ event: NSEvent) -> Bool {
             mounted.allObjects.contains { view in
-                view.window === event.window && !view.isHiddenOrHasHiddenAncestor
+                view.isActive && view.window === event.window && !view.isHiddenOrHasHiddenAncestor
                     && view.bounds.contains(view.convert(event.locationInWindow, from: nil))
             }
         }
@@ -76,6 +83,7 @@ struct SkinScrollYieldRegion: NSViewRepresentable {
             super.viewDidMoveToWindow()
             if window != nil { Self.mounted.add(self) } else { Self.mounted.remove(self) }
         }
+        func stop() { Self.mounted.remove(self) }
     }
 }
 

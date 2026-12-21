@@ -1,0 +1,73 @@
+{
+  "type": "layer",
+  "frame": { "fill": true },
+  "children": [
+    {
+      "type": "switch",
+      "frame": { "inset": 0 },
+      "cases": [
+        { "type": "component", "component": "template.appleStyle", "when": "=state.templateSkin == 'appleStyle'", "frame": { "fill": true } },
+        { "type": "component", "component": "template.rotatingCover", "when": "=state.templateSkin == 'rotatingCover'", "frame": { "fill": true } },
+        { "type": "component", "component": "template.cassette", "when": "=state.templateSkin == 'cassette'", "frame": { "fill": true } },
+        { "type": "component", "component": "template.coverGradientBlur", "when": "=state.templateSkin == 'coverGradientBlur'", "frame": { "fill": true } }
+      ],
+      "default": {
+        "type": "component", "component": "template.classicLED", "frame": { "fill": true }
+      }
+    },
+    {
+      "type": "row",
+      "style": "wrapRow",
+      "justify": "center",
+      "lineSpacing": 6,
+      "zIndex": 20,
+      "cornerRadius": 16,
+      "material": "regular",
+      "frame": {
+        "x": "50%",
+        "y": 18,
+        "anchor": "top",
+        "maxWidth": "=max(280, viewport.width - 40)",
+        "padding": { "horizontal": 12, "vertical": 6 }
+      },
+      "children": [
+        { "type": "text", "style": "caption", "text": "整套模板" },
+        {
+          "type": "text", "style": "subChip", "fontSize": 11, "cornerRadius": 8, "text": "classicLED",
+          "background": "=state.templateSkin == 'classicLED' ? theme.accent : self.surface",
+          "color": "=state.templateSkin == 'classicLED' ? contrast(theme.accent) : self.foreground",
+          "frame": { "padding": { "horizontal": 8, "vertical": 3 } },
+          "on": { "tap": { "do": "state.set", "key": "templateSkin", "value": "classicLED" } }
+        },
+        {
+          "type": "text", "style": "subChip", "fontSize": 11, "cornerRadius": 8, "text": "appleStyle",
+          "background": "=state.templateSkin == 'appleStyle' ? theme.accent : self.surface",
+          "color": "=state.templateSkin == 'appleStyle' ? contrast(theme.accent) : self.foreground",
+          "frame": { "padding": { "horizontal": 8, "vertical": 3 } },
+          "on": { "tap": { "do": "state.set", "key": "templateSkin", "value": "appleStyle" } }
+        },
+        {
+          "type": "text", "style": "subChip", "fontSize": 11, "cornerRadius": 8, "text": "rotatingCover",
+          "background": "=state.templateSkin == 'rotatingCover' ? theme.accent : self.surface",
+          "color": "=state.templateSkin == 'rotatingCover' ? contrast(theme.accent) : self.foreground",
+          "frame": { "padding": { "horizontal": 8, "vertical": 3 } },
+          "on": { "tap": { "do": "state.set", "key": "templateSkin", "value": "rotatingCover" } }
+        },
+        {
+          "type": "text", "style": "subChip", "fontSize": 11, "cornerRadius": 8, "text": "cassette",
+          "background": "=state.templateSkin == 'cassette' ? theme.accent : self.surface",
+          "color": "=state.templateSkin == 'cassette' ? contrast(theme.accent) : self.foreground",
+          "frame": { "padding": { "horizontal": 8, "vertical": 3 } },
+          "on": { "tap": { "do": "state.set", "key": "templateSkin", "value": "cassette" } }
+        },
+        {
+          "type": "text", "style": "subChip", "fontSize": 11, "cornerRadius": 8, "text": "coverGradientBlur",
+          "background": "=state.templateSkin == 'coverGradientBlur' ? theme.accent : self.surface",
+          "color": "=state.templateSkin == 'coverGradientBlur' ? contrast(theme.accent) : self.foreground",
+          "frame": { "padding": { "horizontal": 8, "vertical": 3 } },
+          "on": { "tap": { "do": "state.set", "key": "templateSkin", "value": "coverGradientBlur" } }
+        }
+      ]
+    }
+  ]
+}

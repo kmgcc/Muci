@@ -809,6 +809,208 @@ final class SkinSystemTests: XCTestCase {
     }
 
     @MainActor
+    func testV2SchemaMatchesCompilerAndComponentContract() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let schemaURL = repoRoot.appendingPathComponent("docs/skin-package-v2.schema.json")
+        guard FileManager.default.fileExists(atPath: schemaURL.path) else {
+            throw XCTSkip("docs/skin-package-v2.schema.json not accessible from test bundle")
+        }
+        let data = try Data(contentsOf: schemaURL)
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let topProperties = try XCTUnwrap(root["properties"] as? [String: Any])
+        XCTAssertNotNil(topProperties["styles"])
+
+        let defs = try XCTUnwrap(root["$defs"] as? [String: Any])
+        let sceneDef = try XCTUnwrap(defs["scene"] as? [String: Any])
+        let sceneProperties = try XCTUnwrap(sceneDef["properties"] as? [String: Any])
+        XCTAssertNotNil(sceneProperties["styles"])
+
+        let nodeDef = try XCTUnwrap(defs["node"] as? [String: Any])
+        let nodeProperties = try XCTUnwrap(nodeDef["properties"] as? [String: Any])
+        let schemaPropertyKeys = Set(nodeProperties.keys)
+        let compilerPropertyKeys = SkinSceneCompiler.propertyNames.union(SkinSceneCompiler.structuralKeys)
+        XCTAssertEqual(
+            schemaPropertyKeys,
+            compilerPropertyKeys,
+            "missing: \(compilerPropertyKeys.subtracting(schemaPropertyKeys).sorted()), extra: \(schemaPropertyKeys.subtracting(compilerPropertyKeys).sorted())"
+        )
+
+        let typeDef = try XCTUnwrap(nodeProperties["type"] as? [String: Any])
+        let schemaNodeTypes = Set(try XCTUnwrap(typeDef["enum"] as? [String]))
+        XCTAssertEqual(
+            schemaNodeTypes,
+            SkinSceneCompiler.nodeTypes,
+            "missing: \(SkinSceneCompiler.nodeTypes.subtracting(schemaNodeTypes).sorted()), extra: \(schemaNodeTypes.subtracting(SkinSceneCompiler.nodeTypes).sorted())"
+        )
+
+        let componentDef = try XCTUnwrap(nodeProperties["component"] as? [String: Any])
+        let schemaComponents = Set(try XCTUnwrap(componentDef["enum"] as? [String]))
+        let contractComponents = SkinComponentContract.ids.union(SkinComponentContract.presetParts)
+        XCTAssertEqual(
+            schemaComponents,
+            contractComponents,
+            "missing: \(contractComponents.subtracting(schemaComponents).sorted()), extra: \(schemaComponents.subtracting(contractComponents).sorted())"
+        )
+    }
+
+    @MainActor
+    func testV2Phase1LayoutPrimitivesCompileAndTypeCheck() throws {
+        func compile(_ root: String) throws -> SkinSceneProgram {
+            try SkinSceneCompiler.compile(JSONDecoder().decode(SkinSceneV2Document.self, from: Data("{\"root\":\(root)}".utf8)))
+        }
+        let valid = """
+        {"type":"row","align":"stretch","justify":"between","wrap":true,"spacing":8,
+         "frame":{"margin":{"horizontal":16,"bottom":8},"inset":12,"flex":1,"fillWidth":true,"fillHeight":false},
+         "children":[{"type":"text","text":"a","frame":{"margin":4,"flex":2}}]}
+        """
+        XCTAssertNoThrow(try compile(valid))
+        XCTAssertNoThrow(try compile(#"{"type":"row","wrap":"=viewport.width < 900","children":[]}"#))
+        XCTAssertThrowsError(try compile(#"{"type":"row","wrap":"yes","children":[]}"#))
+    }
+
+    @MainActor
+    func testV2Phase2ResponsiveGridScrollAndSafeInsets() throws {
+        func compile(_ root: String) throws -> SkinSceneProgram {
+            try SkinSceneCompiler.compile(JSONDecoder().decode(SkinSceneV2Document.self, from: Data("{\"root\":\(root)}".utf8)))
+        }
+        let valid = """
+        {"type":"scroll","axis":"horizontal","showsIndicators":false,
+         "children":[{"type":"grid","minColumnWidth":220,"maxColumnWidth":360,"columnSpacing":12,"rowSpacing":16,
+          "frame":{"padding":{"trailing":"=max(24, host.safeInsets.topTrailingControlsWidth + 16)"}},
+          "children":[{"type":"text","text":"a"}]}]}
+        """
+        let program = try compile(valid)
+        XCTAssertTrue(program.domains.contains(.host))
+        XCTAssertThrowsError(try compile(#"{"type":"grid","minColumnWidth":"wide","children":[]}"#))
+        XCTAssertThrowsError(try compile(#"{"type":"scroll","showsIndicators":"no","children":[]}"#))
+
+        let lookup = try XCTUnwrap(SkinDataSchema.field(for: ["host", "safeInsets", "topTrailingControlsWidth"]))
+        XCTAssertEqual(lookup.field.domain, .host)
+        XCTAssertEqual(lookup.field.tier, .change)
+        XCTAssertEqual(lookup.field.capability, "host@1")
+        XCTAssertEqual(lookup.remainder, ["topTrailingControlsWidth"])
+
+        XCTAssertEqual(SkinSceneTopTrailingControls.width(surface: .window, providedControls: []), 0)
+        XCTAssertEqual(SkinSceneTopTrailingControls.width(surface: .fullscreen, providedControls: []), 132)
+        XCTAssertEqual(SkinSceneTopTrailingControls.width(surface: .fullscreen, providedControls: [.fullscreen]), 88)
+        XCTAssertEqual(
+            SkinSceneTopTrailingControls.width(surface: .fullscreen, providedControls: [.fullscreen, .lyricsToggle, .quickPanel]),
+            0
+        )
+    }
+
+    @MainActor
+    func testV2Phase3StylesMergeInheritanceErrorsAndBackdropSurface() throws {
+        XCTAssertTrue(SkinHostCapabilities.all.contains("styles@1"))
+
+        let manifestStyles = try JSONDecoder().decode([String: SkinParameterValue].self, from: Data("""
+        {
+          "base": {"cornerRadius": 12, "frame": {"padding": 12, "margin": 4}, "props": {"a": 1, "b": 2},
+                   "variants": [{"when": "=self.hovered", "opacity": 0.9}]},
+          "card": {"extends": "base", "cornerRadius": 16, "frame": {"padding": 16}, "props": {"b": 20},
+                   "variants": [{"when": "=playback.isPlaying", "scale": 1.02}]},
+          "accent": {"opacity": 0.8}
+        }
+        """.utf8))
+        let document = try JSONDecoder().decode(SkinSceneV2Document.self, from: Data("""
+        {
+          "styles": {"accent": {"opacity": 0.65, "zIndex": 2}},
+          "root": {"type": "layer", "style": ["card", "accent"], "cornerRadius": 20, "frame": {"margin": 8}, "props": {"c": 3}}
+        }
+        """.utf8))
+        let program = try SkinSceneCompiler.compile(document, requires: ["styles@1"], styles: manifestStyles)
+        let root = program.root
+        let context = SkinEvaluationContext(data: SkinSceneData())
+        XCTAssertEqual(root.properties["cornerRadius"]?.evaluate(context).number(), 20)
+        XCTAssertEqual(root.properties["opacity"]?.evaluate(context).number(), 0.65)
+        XCTAssertEqual(root.properties["zIndex"]?.evaluate(context).number(), 2)
+        XCTAssertEqual(root.properties["frame"]?.evaluate(context)[member: "padding"].number(), 16)
+        XCTAssertEqual(root.properties["frame"]?.evaluate(context)[member: "margin"].number(), 8)
+        XCTAssertEqual(root.properties["props"]?.evaluate(context)[member: "a"].number(), 1)
+        XCTAssertEqual(root.properties["props"]?.evaluate(context)[member: "b"].number(), 20)
+        XCTAssertEqual(root.properties["props"]?.evaluate(context)[member: "c"].number(), 3)
+        XCTAssertEqual(root.variants.count, 2)
+
+        let unknownStyleDoc = try JSONDecoder().decode(SkinSceneV2Document.self, from: Data("""
+        {"styles": {"card": {"cornerRadius": 16}}, "root": {"type": "layer", "style": "crad"}}
+        """.utf8))
+        XCTAssertThrowsError(try SkinSceneCompiler.compile(unknownStyleDoc)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("未知样式 crad"))
+            XCTAssertTrue(error.localizedDescription.contains("card"))
+        }
+
+        let cyclicDoc = try JSONDecoder().decode(SkinSceneV2Document.self, from: Data("""
+        {"styles": {"a": {"extends": "b"}, "b": {"extends": "a"}}, "root": {"type": "layer", "style": "a"}}
+        """.utf8))
+        XCTAssertThrowsError(try SkinSceneCompiler.compile(cyclicDoc)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("循环引用"))
+        }
+
+        let reading = SkinBackdropReading(
+            usesDarkForeground: false,
+            primaryColor: OKLCHColor.white.nsColor,
+            secondaryColor: OKLCHColor.black.nsColor
+        )
+        let readingValue = reading.value
+        guard case .color(let surface) = readingValue[member: "surface"],
+              case .color(let surfaceHover) = readingValue[member: "surfaceHover"] else {
+            return XCTFail("Expected surface and surfaceHover color entries")
+        }
+        XCTAssertEqual(surface.alpha, 0.07, accuracy: 0.01)
+        XCTAssertEqual(surfaceHover.alpha, 0.14, accuracy: 0.01)
+    }
+
+    @MainActor
+    func testV2Phase4FrontendHabitCompilerHints() throws {
+        func compile(_ json: String) throws -> SkinSceneProgram {
+            try SkinSceneCompiler.compile(JSONDecoder().decode(SkinSceneV2Document.self, from: Data(json.utf8)))
+        }
+
+        let aliasCases: [(String, String)] = [
+            ("gap", "spacing"),
+            ("rowGap", "rowSpacing"),
+            ("columnGap", "columnSpacing"),
+            ("alignItems", "align"),
+            ("justifyContent", "justify"),
+            ("flexWrap", "wrap"),
+            ("borderRadius", "cornerRadius"),
+            ("className", "style"),
+            ("class", "style"),
+        ]
+        for (wrong, expected) in aliasCases {
+            XCTAssertThrowsError(try compile("{\"root\":{\"type\":\"row\",\"\(wrong)\":1}}")) { error in
+                XCTAssertTrue(error.localizedDescription.contains("是否指 \(expected)"), "Expected \(expected) hint for \(wrong), got: \(error.localizedDescription)")
+            }
+        }
+
+        for frameKey in ["padding", "margin", "height", "flex"] {
+            XCTAssertThrowsError(try compile("{\"root\":{\"type\":\"row\",\"\(frameKey)\":8}}")) { error in
+                XCTAssertTrue(error.localizedDescription.contains("请写在 frame 中"), "Expected frame hint for \(frameKey), got: \(error.localizedDescription)")
+            }
+        }
+
+        XCTAssertThrowsError(try compile(#"{"styles":{"base":{"opacity":1},"child":{"style":"base"}},"root":{"type":"layer"}}"#)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("是否指 extends"))
+        }
+        XCTAssertThrowsError(try compile(#"{"styles":{"base":{"opacity":1},"child":{"className":"base"}},"root":{"type":"layer"}}"#)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("是否指 extends"))
+        }
+        XCTAssertThrowsError(try compile(#"{"root":{"type":"row","variants":[{"when":true,"gap":8}]}}"#)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("是否指 spacing"))
+        }
+
+        for expr in ["={'foo' + track.title}", "={track.title}"] {
+            XCTAssertThrowsError(try compile("{\"root\":{\"type\":\"text\",\"text\":\"\(expr)\"}}")) { error in
+                XCTAssertTrue(error.localizedDescription.contains("字符串表达式无需外层花括号"), "Unexpected error for \(expr): \(error.localizedDescription)")
+            }
+        }
+        XCTAssertNoThrow(try SkinExpressionCompiler.compile(source: "{a: 1}", expected: .record, environment: SkinCompileEnvironment()))
+        XCTAssertNoThrow(try SkinExpressionCompiler.compile(source: "{}", expected: .record, environment: SkinCompileEnvironment()))
+    }
+
+    @MainActor
     private func manifestJSON(id: String, name: String) throws -> Data {
         let manifest = SkinPackageManifest(
             descriptor: .init(id: id, name: name, detail: "", systemImage: "text.alignleft"),

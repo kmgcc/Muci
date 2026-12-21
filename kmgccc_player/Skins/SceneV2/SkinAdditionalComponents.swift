@@ -75,10 +75,20 @@ struct SkinExpandableVolumePart: View {
     @State private var expanded = false
     @Environment(PlaybackCoordinator.self) private var playback
     @Environment(\.skinSceneActions) private var actions
+    @Environment(\.skinNativeControls) private var native
     var body: some View {
-        ExpandableVolumeControl(volume: Binding(get: { playback.stablePresentation.volume }, set: { actions.setVolume($0) }), isExpanded: $expanded,
-            scale: configuration.number("scale", fallback: 0.65), isEnabled: playback.stablePresentation.isVolumeControlEnabled)
-            .skinControlRegion()
+        let glassStyle = native?.presentation.glassStyle
+        ExpandableVolumeControl(
+            volume: Binding(get: { playback.stablePresentation.volume }, set: { actions.setVolume($0) }),
+            isExpanded: $expanded,
+            scale: configuration.number("scale", fallback: 0.65),
+            materialStyle: glassStyle?.materialStyle ?? .regular,
+            isEnabled: playback.stablePresentation.isVolumeControlEnabled,
+            usesAdaptiveForeground: true,
+            foregroundProfile: native?.presentation.miniPlayerForegroundProfile
+        )
+        .environment(\.colorScheme, glassStyle?.colorScheme ?? .dark)
+        .skinControlRegion()
     }
 }
 

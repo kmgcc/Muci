@@ -68,6 +68,9 @@ struct SkinSceneNodeV2View: View {
     var lazy = false
     /// The enclosing layer's camera, for a positioned child.
     var camera: SkinCameraLink?
+    /// Main axis of an enclosing `row`/`column`/`stack`, for `frame.flex` and cross-axis `stretch`.
+    var flexAxis: SkinLayoutAxis? = nil
+    var stretchesCross = false
     @Environment(\.skinSceneIsActive) private var active
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -175,10 +178,36 @@ struct SkinSceneNodeV2View: View {
         let transition = values["transition"]
         guard !hidden || transition != nil else { return AnyView(EmptyView()) }
         let frame = values["frame"] ?? .null
-        let width = dimension(frame[member: "width"], horizontal: true) ?? dimension(frame[member: "size"], horizontal: true)
-        let height = dimension(frame[member: "height"], horizontal: false) ?? dimension(frame[member: "size"], horizontal: false)
-        let childSize = CGSize(width: width ?? size.width, height: height ?? size.height)
-        let centre = positioned ? self.centre(of: frame, width: width, height: height) : nil
+        let paddingInsets = edgeInsets(frame[member: "padding"])
+        let marginInsets = edgeInsets(frame[member: "margin"])
+        let explicitWidth = dimension(frame[member: "width"], horizontal: true) ?? dimension(frame[member: "size"], horizontal: true)
+        let explicitHeight = dimension(frame[member: "height"], horizontal: false) ?? dimension(frame[member: "size"], horizontal: false)
+        let insetLayout = positioned ? resolvedInset(
+            frame[member: "inset"],
+            parentSize: size,
+            explicitWidth: explicitWidth,
+            explicitHeight: explicitHeight,
+            margin: marginInsets
+        ) : nil
+        let width = insetLayout?.width ?? explicitWidth
+        let height = insetLayout?.height ?? explicitHeight
+        let maxWidth = dimension(frame[member: "maxWidth"], horizontal: true)
+        let maxHeight = dimension(frame[member: "maxHeight"], horizontal: false)
+        let availableWidth = max(0, size.width - marginInsets.leading - marginInsets.trailing)
+        let availableHeight = max(0, size.height - marginInsets.top - marginInsets.bottom)
+        let boundedWidth = width ?? maxWidth.map { min(availableWidth, $0) } ?? availableWidth
+        let boundedHeight = height ?? maxHeight.map { min(availableHeight, $0) } ?? availableHeight
+        let childSize = CGSize(
+            width: max(0, boundedWidth - paddingInsets.leading - paddingInsets.trailing),
+            height: max(0, boundedHeight - paddingInsets.top - paddingInsets.bottom)
+        )
+        let outerWidth = width.map { $0 + marginInsets.leading + marginInsets.trailing }
+        let outerHeight = height.map { $0 + marginInsets.top + marginInsets.bottom }
+        var centre: CGPoint?
+        if positioned {
+            let fallback = self.centre(of: frame, width: outerWidth, height: outerHeight)
+            centre = CGPoint(x: insetLayout?.centreX ?? fallback.x, y: insetLayout?.centreY ?? fallback.y)
+        }
         let forwardsCamera = node.type == "repeat" && values["layout"]?.textValue == "free"
         // A viewport-sized, untransformed repeat shares the camera layer's coordinates.
         // For other repeats, cancel the shared transform at the wrapper and keep its cells local.
@@ -198,21 +227,50 @@ struct SkinSceneNodeV2View: View {
             || (transition?[member: "exitDelay"].number(0) ?? 0) > 0
         let collapses = positioned && hidden && transition != nil && !transitionHasDelay
             && node.children.allSatisfy(\.mountQuiet)
-        var result = collapses && collapsed ? AnyView(EmptyView()) : content(values, size: childSize, now: now, repeatCamera: repeatCamera)
+        var result = collapses && collapsed ? AnyView(EmptyView()) : content(values, size: childSize, now: now, repeatCamera: repeatCamera, hasExplicitWidth: width != nil, hasExplicitHeight: height != nil)
         // Every modifier is one more piece SwiftUI updates on each frame, so the ones a node can
         // never use are left out. The choice is fixed at compile time, so the view keeps its shape.
         func sets(_ names: [String]) -> Bool { node.frameKeys.map { !$0.isDisjoint(with: names) } ?? true }
-        if sets(["width", "height", "size", "align"]) {
-            result = AnyView(result.frame(width: width, height: height, alignment: alignment(frame[member: "align"].textValue)))
+        // Apply inner padding before outer frame sizing (border-box semantics), so a node with
+        // both `width` and `padding` keeps its declared outer width instead of expanding by 2×padding.
+        let rawFlex = frame[member: "flex"].numberValue ?? 0
+        let flexWeight = rawFlex.isFinite && rawFlex > 0 ? CGFloat(rawFlex) : 0
+        let fills = frame[member: "fill"].isTruthy
+        let flexMainFill = !positioned && flexWeight > 0 && flexAxis != nil
+        let stretchCrossFill = !positioned && stretchesCross && flexAxis != nil
+        let fillWidth = fills || frame[member: "fillWidth"].isTruthy
+            || (flexMainFill && flexAxis == .horizontal)
+            || (stretchCrossFill && flexAxis == .vertical && width == nil)
+        let fillHeight = fills || frame[member: "fillHeight"].isTruthy
+            || (flexMainFill && flexAxis == .vertical)
+            || (stretchCrossFill && flexAxis == .horizontal && height == nil)
+        let declaredAlign = frame[member: "align"].textValue
+        let frameAlignment = alignment(declaredAlign)
+        let expandedAlignment = (!declaredAlign.isEmpty || !(flexMainFill || stretchCrossFill))
+            ? frameAlignment
+            : inferredContentAlignment(values: values)
+        if sets(["padding"]) { result = AnyView(result.padding(paddingInsets)) }
+        if sets(["width", "height", "size", "align", "inset"]) {
+            result = AnyView(result.frame(width: width, height: height, alignment: frameAlignment))
+        }
+        // Apply flexible expansion before min/max bounds so `maxWidth` still caps `fillWidth`.
+        if fillWidth || fillHeight {
+            result = AnyView(result.frame(
+                maxWidth: fillWidth ? .infinity : nil,
+                maxHeight: fillHeight ? .infinity : nil,
+                alignment: expandedAlignment
+            ))
         }
         if sets(["minWidth", "maxWidth", "minHeight", "maxHeight"]) {
-            result = AnyView(result.frame(minWidth: dimension(frame[member: "minWidth"], horizontal: true), maxWidth: dimension(frame[member: "maxWidth"], horizontal: true), minHeight: dimension(frame[member: "minHeight"], horizontal: false), maxHeight: dimension(frame[member: "maxHeight"], horizontal: false)))
+            result = AnyView(result.frame(
+                minWidth: dimension(frame[member: "minWidth"], horizontal: true),
+                maxWidth: maxWidth,
+                minHeight: dimension(frame[member: "minHeight"], horizontal: false),
+                maxHeight: maxHeight,
+                alignment: frameAlignment
+            ))
         }
         if let aspect = frame[member: "aspectRatio"].numberValue, aspect > 0 { result = AnyView(result.aspectRatio(aspect, contentMode: .fit)) }
-        if frame[member: "fill"].isTruthy {
-            result = AnyView(result.frame(maxWidth: .infinity, maxHeight: .infinity))
-        }
-        if sets(["padding"]) { result = AnyView(result.padding(frame[member: "padding"].number())) }
         // A GPU layer draws at its `resolution` and adds its grain itself; SwiftUI filters cannot
         // sample its Metal surface.
         let drawsOnGPU = rendersOnGPU(values)
@@ -237,7 +295,9 @@ struct SkinSceneNodeV2View: View {
         if let key = values["key"] {
             result = AnyView(SkinKeyedSwap(key: String(describing: key), transition: transition ?? .null, content: result))
         }
-        if values["adaptive"]?.isTruthy == true, let host {
+        let defaultAdaptive = node.type == "component" && (node.component?.hasPrefix("control.") == true) && values["adaptive"] == nil
+        let usesAdaptive = values["adaptive"]?.isTruthy == true || (defaultAdaptive && inheritedReading == nil)
+        if usesAdaptive, let host {
             result = host.adaptive(result, reading: $backdropReading)
         }
         if values["measure"]?.isTruthy == true {
@@ -367,6 +427,9 @@ struct SkinSceneNodeV2View: View {
         // either way, so toggling visibility keeps the subtree's identity.
         // A node that can never turn these off leaves the modifiers out.
         let reportsControls = interactive && (values["opacity"]?.number(1) ?? 1) > 0
+        if node.type == "scroll" {
+            result = AnyView(result.background(SkinScrollYieldRegion(active: reportsControls)))
+        }
         if ["hitTesting", "visible", "opacity"].contains(where: mayHave) {
             result = AnyView(result
                 .allowsHitTesting(interactive)
@@ -384,6 +447,11 @@ struct SkinSceneNodeV2View: View {
             let declared = values["props"]?[member: "mixBlendMode"].textValue ?? ""
             let blend = SkinLyricsSlot.resolvedBlend(declared: declared, role: role)
             if blend != .normal { result = AnyView(result.blendMode(blend)) }
+        }
+        // Outer margin sits outside background, border, shadow, effects, and gestures.
+        if sets(["margin"]) { result = AnyView(result.padding(marginInsets)) }
+        if !positioned, flexAxis != nil, sets(["flex"]) {
+            result = AnyView(result.layoutValue(key: SkinFlexWeightKey.self, value: flexWeight))
         }
         // Positioning comes last: `.position` fills the parent layer, so any hit shape,
         // hover or help attached after it would claim the whole layer.
@@ -409,6 +477,97 @@ struct SkinSceneNodeV2View: View {
         return CGPoint(x: x + (0.5 - point.x) * (width ?? 0), y: y + (0.5 - point.y) * (height ?? 0))
     }
 
+    private func edgeInsets(_ value: SkinValue) -> EdgeInsets {
+        if let all = value.numberValue {
+            let v = max(0, all)
+            return EdgeInsets(top: v, leading: v, bottom: v, trailing: v)
+        }
+        guard case .record = value else { return EdgeInsets() }
+        let h = value[member: "horizontal"].numberValue ?? 0
+        let v = value[member: "vertical"].numberValue ?? 0
+        return EdgeInsets(
+            top: max(0, value[member: "top"].numberValue ?? v),
+            leading: max(0, value[member: "leading"].numberValue ?? h),
+            bottom: max(0, value[member: "bottom"].numberValue ?? v),
+            trailing: max(0, value[member: "trailing"].numberValue ?? h)
+        )
+    }
+
+    private struct ResolvedInset {
+        var width: CGFloat?
+        var height: CGFloat?
+        var centreX: CGFloat?
+        var centreY: CGFloat?
+    }
+
+    private func resolvedInset(_ raw: SkinValue, parentSize: CGSize, explicitWidth: CGFloat?, explicitHeight: CGFloat?, margin: EdgeInsets) -> ResolvedInset? {
+        let top: CGFloat?
+        let leading: CGFloat?
+        let bottom: CGFloat?
+        let trailing: CGFloat?
+        if raw.type != .boolean, let all = raw.numberValue {
+            let value = CGFloat(all)
+            top = value; leading = value; bottom = value; trailing = value
+        } else if case .record = raw {
+            let horizontal = dimension(raw[member: "horizontal"], horizontal: true, signed: true)
+            let vertical = dimension(raw[member: "vertical"], horizontal: false, signed: true)
+            top = dimension(raw[member: "top"], horizontal: false, signed: true) ?? vertical
+            leading = dimension(raw[member: "leading"], horizontal: true, signed: true) ?? horizontal
+            bottom = dimension(raw[member: "bottom"], horizontal: false, signed: true) ?? vertical
+            trailing = dimension(raw[member: "trailing"], horizontal: true, signed: true) ?? horizontal
+        } else if raw.type == .text {
+            top = dimension(raw, horizontal: false, signed: true)
+            leading = dimension(raw, horizontal: true, signed: true)
+            bottom = dimension(raw, horizontal: false, signed: true)
+            trailing = dimension(raw, horizontal: true, signed: true)
+        } else {
+            return nil
+        }
+        guard top != nil || leading != nil || bottom != nil || trailing != nil else { return nil }
+
+        var result = ResolvedInset()
+        if let explicitWidth {
+            let outerWidth = explicitWidth + margin.leading + margin.trailing
+            if let leading { result.centreX = leading + outerWidth / 2 }
+            else if let trailing { result.centreX = parentSize.width - trailing - outerWidth / 2 }
+        } else if leading != nil || trailing != nil {
+            let l = leading ?? 0
+            let r = trailing ?? 0
+            let boxWidth = max(0, parentSize.width - l - r)
+            result.width = max(0, boxWidth - margin.leading - margin.trailing)
+            result.centreX = l + boxWidth / 2
+        }
+        if let explicitHeight {
+            let outerHeight = explicitHeight + margin.top + margin.bottom
+            if let top { result.centreY = top + outerHeight / 2 }
+            else if let bottom { result.centreY = parentSize.height - bottom - outerHeight / 2 }
+        } else if top != nil || bottom != nil {
+            let t = top ?? 0
+            let b = bottom ?? 0
+            let boxHeight = max(0, parentSize.height - t - b)
+            result.height = max(0, boxHeight - margin.top - margin.bottom)
+            result.centreY = t + boxHeight / 2
+        }
+        return result
+    }
+
+    private func inferredContentAlignment(values: [String: SkinValue]) -> Alignment {
+        if ["text", "lyricLine"].contains(node.type) {
+            switch values["alignment"]?.textValue ?? "" {
+            case "center": return .center
+            case "trailing": return .trailing
+            default: return .leading
+            }
+        }
+        if node.type == "column" || (node.type == "stack" && values["layout"]?.textValue != "row") {
+            return Alignment(horizontal: SkinFlexAlign(values["align"]?.textValue ?? "").horizontal, vertical: .center)
+        }
+        if node.type == "row" || (node.type == "stack" && values["layout"]?.textValue == "row") {
+            return Alignment(horizontal: .center, vertical: SkinFlexAlign(values["align"]?.textValue ?? "").vertical)
+        }
+        return .center
+    }
+
     private static let plainRepeatProperties: Set<String> = ["frame", "layout", "items", "limit", "visible", "hitTesting", "zIndex"]
     private static let plainRepeatFrame: Set<String> = ["x", "y", "width", "height", "size", "anchor", "align"]
 
@@ -419,11 +578,11 @@ struct SkinSceneNodeV2View: View {
         return frame.type == .null
     }
 
-    private func child(_ node: SkinCompiledSceneNode, size: CGSize, positioned: Bool = false, locals: [String: SkinValue]? = nil, camera: SkinCameraLink? = nil) -> some View {
-        SkinSceneNodeV2View(node: node, data: data, components: components, size: size, locals: locals ?? self.locals, positioned: positioned, camera: camera)
+    private func child(_ node: SkinCompiledSceneNode, size: CGSize, positioned: Bool = false, locals: [String: SkinValue]? = nil, camera: SkinCameraLink? = nil, flexAxis: SkinLayoutAxis? = nil, stretchesCross: Bool = false) -> some View {
+        SkinSceneNodeV2View(node: node, data: data, components: components, size: size, locals: locals ?? self.locals, positioned: positioned, camera: camera, flexAxis: flexAxis, stretchesCross: stretchesCross)
     }
 
-    private func content(_ values: [String: SkinValue], size: CGSize, now: Double, repeatCamera: SkinCameraLink?) -> AnyView {
+    private func content(_ values: [String: SkinValue], size: CGSize, now: Double, repeatCamera: SkinCameraLink?, hasExplicitWidth: Bool = false, hasExplicitHeight: Bool = false) -> AnyView {
         let spacing = values["spacing"]?.number(12) ?? 12
         let foreground = values["color"]?.colorValue?.swiftUIColor ?? (backdropReading ?? inheritedReading)?.primary
             ?? data.theme["theme.appForeground.primary"]?.colorValue?.swiftUIColor ?? .primary
@@ -436,21 +595,90 @@ struct SkinSceneNodeV2View: View {
             guard let link else { return stack }
             let paused = !active || link.source.isStill(data: data, playing: components.snapshot.playback.isPlaying)
             return AnyView(stack.modifier(SkinCameraTurn(link: link, size: size, paused: paused)))
-        case "row": return AnyView(HStack(spacing: spacing) { ForEach(node.children) { child($0, size: size) } })
-        case "column": return AnyView(VStack(spacing: spacing) { ForEach(node.children) { child($0, size: size) } })
-        case "stack":
-            if values["layout"]?.textValue == "row" { return AnyView(HStack(spacing: spacing) { ForEach(node.children) { child($0, size: size) } }) }
-            return AnyView(VStack(spacing: spacing) { ForEach(node.children) { child($0, size: size) } })
+        case "row", "column", "stack":
+            let axis: SkinLayoutAxis = node.type == "row" ? .horizontal
+                : node.type == "column" ? .vertical
+                : (values["layout"]?.textValue == "row" ? .horizontal : .vertical)
+            let align = SkinFlexAlign(values["align"]?.textValue ?? "")
+            let justify = values["justify"].flatMap { SkinFlexJustify($0.textValue) }
+            let wraps = values["wrap"]?.isTruthy == true
+            let lineSpacing = CGFloat(max(0, values["lineSpacing"]?.number(spacing) ?? spacing))
+            let hasFlexChild = node.children.contains { $0.frameKeys?.contains("flex") ?? true }
+            if wraps || justify != nil || align == .stretch || hasFlexChild {
+                return AnyView(SkinFlowLayout(axis: axis, spacing: CGFloat(max(0, spacing)), lineSpacing: lineSpacing, align: align, justify: justify ?? .start, wrap: wraps) {
+                    ForEach(node.children) { child($0, size: size, flexAxis: axis, stretchesCross: align == .stretch) }
+                })
+            }
+            if axis == .horizontal {
+                return AnyView(HStack(alignment: align.vertical, spacing: spacing) { ForEach(node.children) { child($0, size: size) } })
+            }
+            return AnyView(VStack(alignment: align.horizontal, spacing: spacing) { ForEach(node.children) { child($0, size: size) } })
         case "grid":
+            let colSpacing = CGFloat(max(0, values["columnSpacing"]?.number(spacing) ?? spacing))
+            let rowSpacing = CGFloat(max(0, values["rowSpacing"]?.number(spacing) ?? spacing))
+            if let rawMin = values["minColumnWidth"]?.numberValue, rawMin.isFinite, rawMin > 0 {
+                let minW = CGFloat(rawMin)
+                let maxW: CGFloat? = values["maxColumnWidth"]?.numberValue.flatMap { value in
+                    value.isFinite && value > 0 ? max(minW, CGFloat(value)) : nil
+                }
+                let fitted = floor((size.width + colSpacing) / (minW + colSpacing))
+                let count = Int(max(1, min(64, fitted)))
+                let rawWidth = max(0, (size.width - colSpacing * CGFloat(count - 1)) / CGFloat(count))
+                let columnWidth = maxW.map { min(rawWidth, $0) } ?? rawWidth
+                let item = GridItem(.adaptive(minimum: minW, maximum: maxW ?? .infinity), spacing: colSpacing)
+                return AnyView(LazyVGrid(columns: [item], spacing: rowSpacing) {
+                    ForEach(node.children) { child($0, size: CGSize(width: columnWidth, height: size.height)) }
+                })
+            }
             let columns = max(1, min(64, values["columns"]?.integer(2) ?? 2))
-            return AnyView(LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: spacing), count: columns), spacing: spacing) { ForEach(node.children) { child($0, size: CGSize(width: size.width / Double(columns), height: size.height)) } })
+            let columnWidth = max(0, (size.width - colSpacing * CGFloat(columns - 1)) / CGFloat(columns))
+            return AnyView(LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: colSpacing), count: columns), spacing: rowSpacing) { ForEach(node.children) { child($0, size: CGSize(width: columnWidth, height: size.height)) } })
         case "scroll":
             let target = values["scrollTo"]?.numberValue.map { Int($0) }
-            return AnyView(SkinSceneFollowingScroll(target: target) {
-                VStack(alignment: .leading, spacing: spacing) {
-                    ForEach(node.children) { SkinSceneNodeV2View(node: $0, data: data, components: components, size: size, locals: locals, lazy: true) }
+            let axisName = values["axis"]?.textValue ?? "vertical"
+            let axes: Axis.Set = switch axisName {
+            case "horizontal": .horizontal
+            case "both": [.horizontal, .vertical]
+            default: .vertical
+            }
+            let showsIndicators = values["showsIndicators"]?.isTruthy != false
+            let declaredAlign = values["align"]?.textValue ?? ""
+            let isHorizontalOnly = axes == .horizontal
+            let horizontalAlign: HorizontalAlignment = declaredAlign.isEmpty ? .leading : SkinFlexAlign(declaredAlign).horizontal
+            let verticalAlign: VerticalAlignment = SkinFlexAlign(declaredAlign).vertical
+            let scrollContent: AnyView
+            if isHorizontalOnly {
+                let row = HStack(alignment: verticalAlign, spacing: spacing) {
+                    ForEach(node.children) { SkinSceneNodeV2View(node: $0, data: data, components: components, size: size, locals: locals, lazy: false) }
                 }
-            }.frame(width: size.width, height: size.height))
+                scrollContent = hasExplicitHeight
+                    ? AnyView(row.frame(minHeight: size.height, alignment: Alignment(horizontal: .leading, vertical: verticalAlign)))
+                    : AnyView(row)
+            } else if axes == .vertical {
+                scrollContent = AnyView(
+                    VStack(alignment: horizontalAlign, spacing: spacing) {
+                        ForEach(node.children) { SkinSceneNodeV2View(node: $0, data: data, components: components, size: size, locals: locals, lazy: true) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: Alignment(horizontal: horizontalAlign, vertical: .top))
+                )
+            } else {
+                scrollContent = AnyView(
+                    VStack(alignment: horizontalAlign, spacing: spacing) {
+                        ForEach(node.children) { SkinSceneNodeV2View(node: $0, data: data, components: components, size: size, locals: locals, lazy: true) }
+                    }
+                    .frame(minWidth: size.width, alignment: Alignment(horizontal: horizontalAlign, vertical: .top))
+                )
+            }
+            let scrollView = SkinSceneFollowingScroll(target: target, axes: axes, showsIndicators: showsIndicators) {
+                scrollContent
+            }
+            if isHorizontalOnly {
+                return AnyView(
+                    (hasExplicitHeight ? AnyView(scrollView) : AnyView(scrollView.fixedSize(horizontal: false, vertical: true)))
+                        .frame(width: hasExplicitWidth ? size.width : nil, height: hasExplicitHeight ? size.height : nil)
+                )
+            }
+            return AnyView(scrollView.frame(width: size.width, height: size.height))
         case "repeat":
             let items = Array((values["items"]?.listValue ?? []).prefix(node.repeatLimit))
             // `free`: cells are positioned like a layer's children by their own frame x/y, and
@@ -810,6 +1038,8 @@ private func textAlignment(_ name: String) -> TextAlignment {
 /// A scroll region that brings the repeat cell at `target` to its centre when the value changes.
 private struct SkinSceneFollowingScroll<Content: View>: View {
     let target: Int?
+    var axes: Axis.Set = .vertical
+    var showsIndicators = true
     @ViewBuilder let content: () -> Content
     @Environment(\.motionTokens) private var motionTokens
     @Environment(\.motionPolicy) private var motionPolicy
@@ -817,7 +1047,7 @@ private struct SkinSceneFollowingScroll<Content: View>: View {
 
     var body: some View {
         ScrollViewReader { proxy in
-            ScrollView { content() }
+            ScrollView(axes, showsIndicators: showsIndicators) { content() }
                 .onChange(of: target, initial: true) { _, next in
                     guard let next, next >= 0 else { return }
                     let animation = motionPolicy.resolvedAnimation(for: motionTokens[.layout], accessibilityReduceMotion: accessibilityReduceMotion)

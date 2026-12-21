@@ -1,0 +1,94 @@
+{
+  "type": "scroll",
+  "style": "pageScroll",
+  "children": [
+    {
+      "type": "column",
+      "style": "pageColumn",
+      "children": [
+        { "type": "text", "style": "sectionTitle", "text": "背景与转场组件（8 个，独立裁切画框）" },
+        {
+          "type": "grid",
+          "minColumnWidth": 260,
+          "columnSpacing": 16,
+          "rowSpacing": 16,
+          "frame": { "fillWidth": true },
+          "children": [
+            {
+              "type": "column", "style": "cardTight",
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "background.host" },
+                { "type": "component", "component": "background.host", "frame": { "fillWidth": true, "height": 140 }, "cornerRadius": 8, "clip": true, "props": { "preset": "coverLed" } }
+              ]
+            },
+            {
+              "type": "column", "style": "cardTight",
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "background.unifiedMesh" },
+                { "type": "component", "component": "background.unifiedMesh", "frame": { "fillWidth": true, "height": 140 }, "cornerRadius": 8, "clip": true }
+              ]
+            },
+            {
+              "type": "column", "style": "cardTight",
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "background.melismaMesh" },
+                { "type": "component", "component": "background.melismaMesh", "frame": { "fillWidth": true, "height": 140 }, "cornerRadius": 8, "clip": true, "props": { "dynamicBackgroundEnabled": true } }
+              ]
+            },
+            {
+              "type": "column", "style": "cardTight",
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "background.coverGradientBlur" },
+                { "type": "component", "component": "background.coverGradientBlur", "frame": { "fillWidth": true, "height": 140 }, "cornerRadius": 8, "clip": true }
+              ]
+            },
+            {
+              "type": "column", "style": "cardTight",
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "background.art" },
+                { "type": "component", "component": "background.art", "frame": { "fillWidth": true, "height": 140 }, "cornerRadius": 8, "clip": true }
+              ]
+            },
+            {
+              "type": "column", "style": "cardTight",
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "background.artworkBlur" },
+                { "type": "component", "component": "background.artworkBlur", "frame": { "fillWidth": true, "height": 140 }, "cornerRadius": 8, "clip": true, "props": { "blur": 24 } }
+              ]
+            },
+            {
+              "type": "column", "style": "cardTight",
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "background.dimming（叠于封面）" },
+                {
+                  "type": "layer",
+                  "frame": { "fillWidth": true, "height": 140 },
+                  "cornerRadius": 8,
+                  "clip": true,
+                  "children": [
+                    { "type": "artwork", "fit": "fill", "frame": { "inset": 0 } },
+                    { "type": "component", "component": "background.dimming", "frame": { "inset": 0 }, "props": { "intensity": "=params.bgDimming" } }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "column", "style": "cardTight",
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "transition.bokeh（随参数虚焦）" },
+                {
+                  "type": "component",
+                  "component": "transition.bokeh",
+                  "frame": { "fillWidth": true, "height": 140 },
+                  "cornerRadius": 8,
+                  "clip": true,
+                  "props": { "position": "=oscillate(6, 0)", "radius": "=params.bokehRadius", "opacity": 1 }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

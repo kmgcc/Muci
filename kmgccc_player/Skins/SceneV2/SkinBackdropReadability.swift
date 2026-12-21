@@ -156,7 +156,7 @@ struct SkinAdaptiveBackdropProbe: ViewModifier {
                 miniPlayerForegroundProfile: profile, primaryColor: Color(nsColor: profile.primary),
                 iconBlendMode: profile.iconBlendMode, playbackMode: p.playbackMode, hasTrack: p.hasTrack,
                 isShowingLyrics: p.isShowingLyrics, isVolumeControlEnabled: p.isVolumeControlEnabled,
-                usesAdaptiveVolumeForeground: p.usesAdaptiveVolumeForeground, showsPlaybackModeRetapTip: p.showsPlaybackModeRetapTip
+                usesAdaptiveVolumeForeground: true, showsPlaybackModeRetapTip: p.showsPlaybackModeRetapTip
             ),
             actions: native.actions, controls: native.controls
         )

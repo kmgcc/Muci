@@ -1,0 +1,305 @@
+{
+  "type": "scroll",
+  "style": "pageScroll",
+  "children": [
+    {
+      "type": "column",
+      "style": "pageColumn",
+      "children": [
+        { "type": "text", "style": "sectionTitle", "text": "一、全屏专属播放条与配对胶囊（全屏可见）" },
+        {
+          "type": "column",
+          "style": "card",
+          "spacing": 12,
+          "frame": { "padding": 18 },
+          "children": [
+            {
+              "type": "text",
+              "style": "caption",
+              "fontSize": 12,
+              "text": "=viewport.isFullscreen ? 'control.miniPlayer（自适应前景色，可在快速面板缩放宽度）' : 'control.miniPlayer（请切到全屏查看）'"
+            },
+            {
+              "type": "component",
+              "component": "control.miniPlayer",
+              "adaptive": true,
+              "frame": { "fillWidth": true, "height": 68 },
+              "props": {
+                "width": "=params.miniPlayerWidth",
+                "showsLeading": true,
+                "showsVolume": true,
+                "showsTrackInfo": true,
+                "showsTransport": true,
+                "showsPlaybackMode": true,
+                "showsProgress": "=params.miniPlayerShowsProgress",
+                "showsLyricsButton": true
+              }
+            }
+          ]
+        },
+        {
+          "type": "row",
+          "style": ["card", "wrapRow"],
+          "justify": "between",
+          "spacing": 16,
+          "lineSpacing": 16,
+          "children": [
+            {
+              "type": "column",
+              "align": "start",
+              "spacing": 8,
+              "frame": { "minWidth": 240, "flex": 1 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "control.leadingCapsule（与右侧成对）" },
+                { "type": "component", "component": "control.leadingCapsule", "frame": { "width": 220, "height": 54 }, "props": { "scale": 0.85, "showsLyricsButton": true } }
+              ]
+            },
+            {
+              "type": "column",
+              "align": "start",
+              "spacing": 8,
+              "frame": { "minWidth": 240, "flex": 1 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "control.volumeCapsule（与左侧成对）" },
+                { "type": "component", "component": "control.volumeCapsule", "frame": { "width": 220, "height": 54 }, "props": { "scale": 0.85 } }
+              ]
+            }
+          ]
+        },
+        { "type": "text", "style": "sectionTitle", "text": "二、矢量动画播控与玻璃按钮" },
+        {
+          "type": "grid",
+          "minColumnWidth": 220,
+          "columnSpacing": 16,
+          "rowSpacing": 16,
+          "frame": { "fillWidth": true },
+          "children": [
+            {
+              "type": "column", "style": "cardCompact", "frame": { "height": 96 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "control.transport" },
+                { "type": "row", "justify": "center", "align": "center", "frame": { "fillWidth": true, "flex": 1 }, "children": [
+                  { "type": "component", "component": "control.transport", "props": { "size": 32, "symbolSize": 18, "navSymbolSize": 30, "spacing": 14 } }
+                ]}
+              ]
+            },
+            {
+              "type": "column", "style": "cardCompact", "frame": { "height": 96 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "control.playPause" },
+                { "type": "row", "justify": "center", "align": "center", "frame": { "fillWidth": true, "flex": 1 }, "children": [
+                  { "type": "component", "component": "control.playPause", "props": { "size": 34, "symbolSize": 20, "showsPressHighlight": true } }
+                ]}
+              ]
+            },
+            {
+              "type": "column", "style": "cardCompact", "frame": { "height": 96 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "control.previous / next" },
+                { "type": "row", "justify": "center", "align": "center", "spacing": 16, "frame": { "fillWidth": true, "flex": 1 }, "children": [
+                  { "type": "component", "component": "control.previous", "props": { "size": 32, "symbolSize": 28, "showsPressHighlight": true } },
+                  { "type": "component", "component": "control.next", "props": { "size": 32, "symbolSize": 28, "showsPressHighlight": true } }
+                ]}
+              ]
+            },
+            {
+              "type": "column", "style": "cardCompact", "frame": { "height": 96 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "control.skip (direction)" },
+                { "type": "row", "justify": "center", "align": "center", "spacing": 16, "frame": { "fillWidth": true, "flex": 1 }, "children": [
+                  { "type": "component", "component": "control.skip", "props": { "direction": "previous", "size": 32, "symbolSize": 28 } },
+                  { "type": "component", "component": "control.skip", "props": { "direction": "next", "size": 32, "symbolSize": 28 } }
+                ]}
+              ]
+            },
+            {
+              "type": "column", "style": "cardCompact", "frame": { "height": 96 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "control.glassTriplePill" },
+                { "type": "row", "justify": "center", "align": "center", "frame": { "fillWidth": true, "flex": 1 }, "children": [
+                  { "type": "component", "component": "control.glassTriplePill", "props": { "fontSize": 16 } }
+                ]}
+              ]
+            },
+            {
+              "type": "column", "style": "cardCompact", "frame": { "height": 96 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "control.glassButton" },
+                { "type": "row", "justify": "center", "align": "center", "spacing": 10, "frame": { "fillWidth": true, "flex": 1 }, "children": [
+                  { "type": "component", "component": "control.glassButton", "props": { "action": "playPause", "size": 36, "fontSize": 16 } },
+                  { "type": "component", "component": "control.glassButton", "props": { "action": "quickPanel", "symbol": "paintpalette", "size": 36, "fontSize": 15 } }
+                ]}
+              ]
+            },
+            {
+              "type": "column", "style": "cardCompact", "frame": { "height": 96 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "control.actionButton" },
+                { "type": "row", "justify": "center", "align": "center", "spacing": 12, "frame": { "fillWidth": true, "flex": 1 }, "children": [
+                  { "type": "component", "component": "control.actionButton", "props": { "kind": "playPause", "fontSize": 18 } },
+                  { "type": "component", "component": "control.actionButton", "props": { "kind": "quickPanel", "fontSize": 18 } }
+                ]}
+              ]
+            },
+            {
+              "type": "column", "style": "cardCompact", "frame": { "height": 96 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "control.like / dislike" },
+                { "type": "row", "justify": "center", "align": "center", "spacing": 18, "frame": { "fillWidth": true, "flex": 1 }, "children": [
+                  { "type": "component", "component": "control.like", "props": { "fontSize": 18, "activeColor": "#FF3B5C" } },
+                  { "type": "component", "component": "control.dislike", "props": { "fontSize": 18, "activeColor": "#FF9500" } }
+                ]}
+              ]
+            }
+          ]
+        },
+        { "type": "text", "style": "sectionTitle", "text": "三、功能按钮、进度、音量、播放顺序与输出设备" },
+        {
+          "type": "grid",
+          "minColumnWidth": 200,
+          "columnSpacing": 16,
+          "rowSpacing": 16,
+          "frame": { "fillWidth": true },
+          "children": [
+            {
+              "type": "column", "style": "cardTight", "frame": { "height": 84 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "control.queue" },
+                { "type": "row", "justify": "center", "align": "center", "frame": { "fillWidth": true, "flex": 1 }, "children": [
+                  { "type": "component", "component": "control.queue" }
+                ]}
+              ]
+            },
+            {
+              "type": "column", "style": "cardTight", "frame": { "height": 84 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "control.lyricsToggle" },
+                { "type": "row", "justify": "center", "align": "center", "frame": { "fillWidth": true, "flex": 1 }, "children": [
+                  { "type": "component", "component": "control.lyricsToggle", "props": { "fontSize": 18 } }
+                ]}
+              ]
+            },
+            {
+              "type": "column", "style": "cardTight", "frame": { "height": 84 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "control.fullscreen" },
+                { "type": "row", "justify": "center", "align": "center", "frame": { "fillWidth": true, "flex": 1 }, "children": [
+                  { "type": "component", "component": "control.fullscreen", "props": { "fontSize": 18 } }
+                ]}
+              ]
+            },
+            {
+              "type": "column", "style": "cardTight", "frame": { "height": 84 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "control.settings" },
+                { "type": "row", "justify": "center", "align": "center", "frame": { "fillWidth": true, "flex": 1 }, "children": [
+                  { "type": "component", "component": "control.settings", "props": { "fontSize": 18 } }
+                ]}
+              ]
+            },
+            {
+              "type": "column", "style": "cardTight", "frame": { "height": 84 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "control.quickPanel" },
+                { "type": "row", "justify": "center", "align": "center", "frame": { "fillWidth": true, "flex": 1 }, "children": [
+                  { "type": "component", "component": "control.quickPanel", "props": { "fontSize": 18 } }
+                ]}
+              ]
+            }
+          ]
+        },
+        {
+          "type": "grid",
+          "minColumnWidth": 320,
+          "columnSpacing": 16,
+          "rowSpacing": 16,
+          "frame": { "fillWidth": true },
+          "children": [
+            {
+              "type": "column", "style": "cardCompact", "frame": { "height": 96 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "control.progress（系统滑块）" },
+                { "type": "row", "align": "center", "frame": { "fillWidth": true, "flex": 1 }, "children": [
+                  { "type": "component", "component": "control.progress", "frame": { "fillWidth": true, "height": 28 } }
+                ]}
+              ]
+            },
+            {
+              "type": "column", "style": "cardCompact", "frame": { "height": 96 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "control.progressLine（悬停加粗细线）" },
+                { "type": "row", "align": "center", "frame": { "fillWidth": true, "flex": 1 }, "children": [
+                  { "type": "component", "component": "control.progressLine", "frame": { "fillWidth": true, "height": 34 }, "props": { "height": 3, "hoverHeight": 7, "color": "=params.accentOverride" } }
+                ]}
+              ]
+            },
+            {
+              "type": "column", "style": "cardCompact", "frame": { "height": 96 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "control.volume（音量滑块）" },
+                { "type": "row", "align": "center", "frame": { "fillWidth": true, "flex": 1 }, "children": [
+                  { "type": "component", "component": "control.volume", "frame": { "fillWidth": true, "height": 28 } }
+                ]}
+              ]
+            },
+            {
+              "type": "column", "style": "cardCompact", "frame": { "height": 96 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "control.expandableVolume（悬停展开）" },
+                { "type": "row", "justify": "center", "align": "center", "frame": { "fillWidth": true, "flex": 1 }, "children": [
+                  { "type": "component", "component": "control.expandableVolume", "props": { "scale": 0.72 } }
+                ]}
+              ]
+            },
+            {
+              "type": "column", "style": "cardCompact", "frame": { "height": 96 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "control.playbackMode（顺序滑块胶囊）" },
+                { "type": "row", "justify": "center", "align": "center", "frame": { "fillWidth": true, "flex": 1 }, "children": [
+                  { "type": "component", "component": "control.playbackMode", "props": { "scale": 0.9, "expanded": true } }
+                ]}
+              ]
+            },
+            {
+              "type": "column", "style": "cardCompact", "frame": { "height": 96 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "control.outputDevice（点击选择设备）" },
+                { "type": "row", "justify": "center", "align": "center", "frame": { "fillWidth": true, "flex": 1 }, "children": [
+                  { "type": "component", "component": "control.outputDevice", "props": { "fontSize": 13, "showsName": true } }
+                ]}
+              ]
+            }
+          ]
+        },
+        { "type": "text", "style": "sectionTitle", "text": "四、向上弹出式按钮栈（指针移至底部图标测试）" },
+        {
+          "type": "grid",
+          "minColumnWidth": 320,
+          "columnSpacing": 16,
+          "rowSpacing": 16,
+          "frame": { "fillWidth": true },
+          "children": [
+            {
+              "type": "layer",
+              "style": "card",
+              "frame": { "height": 220, "padding": 16 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "control.actionStack（全屏 / 音量 / 外观 / 歌词）", "frame": { "x": 0, "y": 0, "anchor": "topLeading" } },
+                { "type": "component", "component": "control.actionStack", "frame": { "inset": { "bottom": 0, "trailing": 16 }, "size": 34 }, "props": { "size": 34, "symbolSize": 15, "spacing": 6 } }
+              ]
+            },
+            {
+              "type": "layer",
+              "style": "card",
+              "frame": { "height": 220, "padding": 16 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "control.playbackModeStack（顺序弹出 / 再点开队列）", "frame": { "x": 0, "y": 0, "anchor": "topLeading" } },
+                { "type": "component", "component": "control.playbackModeStack", "frame": { "inset": { "bottom": 0, "trailing": 16 }, "size": 34 }, "props": { "size": 34, "symbolSize": 15, "spacing": 6 } }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
