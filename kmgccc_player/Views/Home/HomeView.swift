@@ -18,9 +18,10 @@ import SwiftUI
 struct HomeView: View {
     @Environment(LibraryViewModel.self) private var libraryVM
     @Environment(PlayerViewModel.self) private var playerVM
-    /// Command owner only. Keep it as a plain dependency in Home: reading the
-    /// observable coordinator from the Home root would subscribe the whole
-    /// page to its 4 Hz live presentation samples.
+    /// Command owner only. When Home has tracks, do not observe coordinator
+    /// playback state here; `activeSource` is only read for the empty-library
+    /// branch so toggling source modes updates the placeholder without
+    /// subscribing Home to live presentation or progress updates.
     let playbackCoordinator: PlaybackCoordinator
     @Environment(LibraryCacheServices.self) private var cacheServices
     @Environment(AppSettings.self) private var settings
@@ -73,7 +74,11 @@ struct HomeView: View {
                 if shouldShowStartupLoading {
                     startupLoadingView
                 } else if homeVM.totalTrackCount == 0 {
-                    emptyLibraryView(theme: homeTheme)
+                    if isExternalEmptyState {
+                        externalBrandEmptyView(theme: homeTheme)
+                    } else {
+                        emptyLibraryView(theme: homeTheme)
+                    }
                 } else {
                     scrollContent(theme: homeTheme)
                 }
@@ -159,9 +164,16 @@ struct HomeView: View {
         return libraryVM.state == .loaded && !homeVM.hasPreparedContent
     }
 
+    private var isExternalEmptyState: Bool {
+        homeVM.totalTrackCount == 0 && playbackCoordinator.activeSource.isExternal
+    }
+
     private var contentTransitionKey: String {
         if shouldShowStartupLoading { return "loading" }
-        return homeVM.totalTrackCount == 0 ? "empty" : "content"
+        if homeVM.totalTrackCount == 0 {
+            return playbackCoordinator.activeSource.isExternal ? "empty-brand" : "empty-local"
+        }
+        return "content"
     }
 
     private var startupPreparationToken: String {
@@ -246,7 +258,9 @@ struct HomeView: View {
         didPassStartupGate = true
     }
 
-    private var startupLoadingView: some View {
+    private func centerPaneContainer<Content: View>(
+        @ViewBuilder content: () -> Content
+    ) -> some View {
         let snap = layout.discreteSnapshot
         let leftInset = snap.hasValidLayout ? CGFloat(snap.leftInset) : 0
         let rightInset = snap.hasValidLayout ? CGFloat(snap.rightInset) : 0
@@ -255,7 +269,7 @@ struct HomeView: View {
             Color.clear
                 .frame(width: leftInset)
 
-            ProgressView()
+            content()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.top, 56)
                 .padding(.bottom, startupLoadingBottomInset)
@@ -264,6 +278,12 @@ struct HomeView: View {
                 .frame(width: rightInset)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var startupLoadingView: some View {
+        centerPaneContainer {
+            ProgressView()
+        }
         .transition(.opacity.animation(motionPolicy.animation(for: motionTokens[.contentReplacement])))
     }
 
@@ -506,18 +526,38 @@ struct HomeView: View {
     }
 
     private func emptyLibraryView(theme: HomeThemeSnapshot) -> some View {
-        VStack(spacing: 12) {
-            Image(systemName: "music.note.house")
-                .font(.system(size: 48, weight: .light))
-                .foregroundStyle(theme.foregroundPalette.secondaryColor)
-            Text("没有歌曲待导入")
-                .font(.title3)
-                .foregroundStyle(theme.foregroundPalette.secondaryColor)
-            Text("从 Finder 拖入音乐，或使用工具栏的导入按钮")
-                .font(.callout)
-                .foregroundStyle(theme.foregroundPalette.tertiaryColor)
+        centerPaneContainer {
+            VStack(spacing: 12) {
+                Image(systemName: "music.note.house")
+                    .font(.system(size: 48, weight: .light))
+                    .foregroundStyle(theme.foregroundPalette.secondaryColor)
+                Text("没有歌曲待导入")
+                    .font(.title3)
+                    .foregroundStyle(theme.foregroundPalette.secondaryColor)
+                Text("从 Finder 拖入音乐，或使用工具栏的导入按钮")
+                    .font(.callout)
+                    .foregroundStyle(theme.foregroundPalette.tertiaryColor)
+            }
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 24)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func externalBrandEmptyView(theme: HomeThemeSnapshot) -> some View {
+        centerPaneContainer {
+            VStack(spacing: 6) {
+                Text(verbatim: "Muci")
+                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                    .tracking(-0.4)
+                    .foregroundStyle(theme.foregroundPalette.secondaryColor)
+                Text(verbatim: "Where words fail, music speaks.")
+                    .font(.system(size: 13, weight: .ultraLight))
+                    .tracking(0.3)
+                    .foregroundStyle(theme.foregroundPalette.tertiaryColor)
+            }
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 24)
+        }
     }
 
     private func footer(theme: HomeThemeSnapshot) -> some View {
