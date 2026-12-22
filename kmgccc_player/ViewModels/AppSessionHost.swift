@@ -685,6 +685,7 @@ final class AppSessionHost: ObservableObject {
         firstUsePrewarmTask = nil
         lyricsPlaybackPipeline = nil
         playbackCoordinator?.onPlaybackProgressChanged = nil
+        AppDelegate.shared?.releaseMenuBarSession()
         await FullscreenWindowManager.shared.releaseLibrarySession()
         AppKitMainSplitWindowController.releaseActiveLibraryReferences()
         activeLibraryTasks = []
@@ -728,6 +729,7 @@ final class AppSessionHost: ObservableObject {
         lyricsPlaybackPipeline.start()
         playbackCoordinator.onPlaybackProgressChanged = { [weak lyricsPlaybackPipeline] presentation in
             lyricsPlaybackPipeline?.syncProgressOnly(presentation)
+            AppDelegate.shared?.menuBarController.handlePlaybackProgressChanged(presentation)
         }
 
         playbackCoordinator.onActiveSourceChanged = { [weak self, weak ledMeterProvider, weak lyricsVM, weak audioDSPController, weak audioProcessingGlobalsController] source in
@@ -803,6 +805,7 @@ final class AppSessionHost: ObservableObject {
             )
         }
         AppDelegate.shared?.configureDockPlayback(playbackCoordinator: playback.playbackCoordinator)
+        AppDelegate.shared?.configureMenuBar(appSession: self)
         startPlaybackMemoryAutosave()
     }
 

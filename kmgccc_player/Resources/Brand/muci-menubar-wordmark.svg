@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24.4" height="13" viewBox="0 0 1562 832" fill="none" role="img" aria-label="Muci">
+  <!-- Small-size optimized monochrome dot-matrix "Mu" wordmark (17 dots, 4-row balanced grid) -->
+  <!-- Distilled from BoutiqueBitmap7x7_Circle_Dot for crisp legibility at menu bar scale -->
+  <g fill="currentColor">
+    <g id="glyph-M">
+      <circle cx="89" cy="89" r="89"/>
+      <circle cx="743" cy="89" r="89"/>
+      <circle cx="89" cy="307" r="89"/>
+      <circle cx="303" cy="274" r="89"/>
+      <circle cx="529" cy="274" r="89"/>
+      <circle cx="743" cy="307" r="89"/>
+      <circle cx="416" cy="481" r="89"/>
+      <circle cx="89" cy="525" r="89"/>
+      <circle cx="743" cy="525" r="89"/>
+      <circle cx="89" cy="743" r="89"/>
+      <circle cx="743" cy="743" r="89"/>
+    </g>
+    <g id="glyph-u">
+      <circle cx="1037" cy="307" r="89"/>
+      <circle cx="1473" cy="307" r="89"/>
+      <circle cx="1037" cy="525" r="89"/>
+      <circle cx="1473" cy="525" r="89"/>
+      <circle cx="1255" cy="743" r="89"/>
+      <circle cx="1473" cy="743" r="89"/>
+    </g>
+  </g>
+</svg>

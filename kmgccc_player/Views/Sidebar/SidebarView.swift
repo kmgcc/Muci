@@ -68,6 +68,10 @@ struct SidebarView: View {
     @State private var settingsInitialCategory: SettingsCategory?
     @State private var settingsInitialAnchor: String?
     @State private var updateReleaseNotesToShow: UpdateReleaseNotesNotice?
+    @State private var menuBarTrackToEdit: Track?
+    @State private var menuBarTrackForDetails: Track?
+    @State private var menuBarShowingExternalInfoEditor = false
+    @State private var menuBarShowingMusicEnrichment = false
 
     private let scrollFadeHeight: CGFloat = 28
 
@@ -522,6 +526,22 @@ struct SidebarView: View {
             uiState.pendingSettingsNavigation = nil
             openSettings(category: request.category, anchor: request.anchor)
         }
+        .onChange(of: uiState.pendingMenuBarTrackAction) { _, action in
+            guard let action else { return }
+            uiState.pendingMenuBarTrackAction = nil
+            switch action {
+            case .editTrack(let trackID):
+                Task { menuBarTrackToEdit = await appSession.trackActions.tracks([trackID]).first }
+            case .showTrackDetails(let trackID):
+                Task { menuBarTrackForDetails = await appSession.trackActions.tracks([trackID]).first }
+            case .editExternalPlaybackInfo:
+                menuBarShowingExternalInfoEditor = true
+            case .showMusicEnrichment:
+                if playbackCoordinator.presentation.musicEnrichment != nil {
+                    menuBarShowingMusicEnrichment = true
+                }
+            }
+        }
         .sheet(isPresented: $showSettings, onDismiss: {
             AppPromptCoordinator.shared.setObstruction(.settingsSheet, active: false)
         }) {
@@ -569,6 +589,35 @@ struct SidebarView: View {
         .motionAnimation(.microInteraction, value: libraryCompletionService?.showsInSidebar)
         .motionAnimation(.microInteraction, value: uiState.sidebarNotice?.id)
         .motionAnimation(.microInteraction, value: hasSidebarTaskProgress)
+        .sheet(item: $menuBarTrackToEdit) { track in
+            if let editor = appSession.trackActions.editor {
+                editor(track.id).environmentObject(themeStore)
+            }
+        }
+        .sheet(item: $menuBarTrackForDetails) { track in
+            TrackDetailDescriptionSheet(track: track)
+                .environmentObject(themeStore)
+        }
+        .sheet(isPresented: $menuBarShowingExternalInfoEditor) {
+            ExternalPlaybackInfoEditorView(
+                presentation: playbackCoordinator.presentation,
+                metadataStore: cacheServices.externalPlaybackMetadataStore,
+                onSaved: { onlyOffsetChanged in
+                    playbackCoordinator.invalidateExternalPlaybackResolution(onlyOffsetChanged: onlyOffsetChanged)
+                }
+            )
+            .environmentObject(themeStore)
+        }
+        .sheet(isPresented: $menuBarShowingMusicEnrichment) {
+            if let snapshot = playbackCoordinator.presentation.musicEnrichment {
+                MusicEnrichmentDetailView(
+                    snapshot: snapshot,
+                    title: playbackCoordinator.presentation.title,
+                    artist: playbackCoordinator.presentation.artist
+                )
+                .environmentObject(themeStore)
+            }
+        }
         .sheet(isPresented: $showingPlaylistSheet) {
             if let storeSession {
                 PlaylistEditSheet(writes: StoreLibraryWrites(session: storeSession, uiState: uiState))

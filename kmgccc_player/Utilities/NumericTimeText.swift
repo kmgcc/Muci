@@ -32,6 +32,9 @@ struct NumericTimeText: View {
     
     /// Whether to enable the numeric transition (default: true)
     let enableTransition: Bool
+
+    /// Optional leading prefix such as "-" for remaining time.
+    let prefix: String
     
     /// Optional id for stable identity when used in dynamic contexts
     let id: String?
@@ -44,6 +47,7 @@ struct NumericTimeText: View {
         fontWeight: Font.Weight = .medium,
         color: Color = .secondary,
         enableTransition: Bool = true,
+        prefix: String = "",
         id: String? = nil
     ) {
         self.time = time
@@ -51,6 +55,7 @@ struct NumericTimeText: View {
         self.fontWeight = fontWeight
         self.color = color
         self.enableTransition = enableTransition
+        self.prefix = prefix
         self.id = id
     }
     
@@ -77,11 +82,11 @@ struct NumericTimeText: View {
     
     /// Formats time as "m:ss" or "mm:ss"
     private var formattedTime: String {
-        guard time.isFinite, time > 0 else { return "0:00" }
+        guard time.isFinite, time > 0 else { return "\(prefix)0:00" }
         let total = Int(time.rounded(.down))
         let minutes = total / 60
         let seconds = total % 60
-        return String(format: "%d:%02d", minutes, seconds)
+        return String(format: "%@%d:%02d", prefix, minutes, seconds)
     }
 }
 

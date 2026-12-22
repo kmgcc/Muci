@@ -183,6 +183,8 @@ extension Notification.Name {
     static let volumeControlTargetDidChange = Notification.Name("kmgccc_player.volumeControlTargetDidChange")
     /// A choice that background scheduling reads has changed.
     static let backgroundWorkSettingsDidChange = Notification.Name("kmgccc_player.backgroundWorkSettingsDidChange")
+    static let menuBarSettingsDidChange = Notification.Name("kmgccc_player.menuBarSettingsDidChange")
+    static let dockIconVisibilityDidChange = Notification.Name("kmgccc_player.dockIconVisibilityDidChange")
 }
 
 /// Observable app settings using AppStorage for persistence.
@@ -453,6 +455,123 @@ public final class AppSettings {
         static let cliEnabled = "automationCLIEnabled"
     }
 
+    enum MenuBarIconStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+        case nymphaea
+        case wordmark
+        case spectrum
+        /// Text only. Cannot be combined with `MenuBarDisplayMode.iconOnly`.
+        case hidden = "none"
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .nymphaea: return "Nymphaea"
+            case .wordmark: return "Muci"
+            case .spectrum: return "频谱"
+            case .hidden: return "无"
+            }
+        }
+    }
+
+    enum MenuBarNymphaeaStyle: String, CaseIterable, Identifiable, Codable, Sendable {
+        case line
+        case fill
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .line: return "线条"
+            case .fill: return "填充"
+            }
+        }
+    }
+
+    enum MenuBarNymphaeaColorMode: String, CaseIterable, Identifiable, Codable, Sendable {
+        case monochrome
+        case dualTone
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .monochrome: return "单色"
+            case .dualTone: return "双色"
+            }
+        }
+    }
+
+    /// What the dot of the Nymphaea mark does while music plays.
+    enum MenuBarNymphaeaDotEffect: String, CaseIterable, Identifiable, Codable, Sendable {
+        case none
+        case audio
+        case breathing
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .none: return "无"
+            case .audio: return "音频"
+            case .breathing: return "呼吸"
+            }
+        }
+    }
+
+    enum MenuBarSpectrumColorMode: String, CaseIterable, Identifiable, Codable, Sendable {
+        case monochrome
+        case artwork
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .monochrome: return "单色"
+            case .artwork: return "封面"
+            }
+        }
+    }
+
+    enum MenuBarDisplayMode: String, CaseIterable, Identifiable, Codable, Sendable {
+        case iconOnly
+        case songTitle
+        case lyrics
+
+        var id: String { rawValue }
+
+        var title: String {
+            switch self {
+            case .iconOnly: return "仅标识"
+            case .songTitle: return "歌曲名称"
+            case .lyrics: return "实时歌词"
+            }
+        }
+    }
+
+    static let menuBarMaxTextWidthRange: ClosedRange<Double> = 96...320
+    static let defaultMenuBarMaxTextWidth: Double = 180
+
+    private enum MenuBarKeys {
+        static let enabled = "menuBarEnabled"
+        static let iconStyle = "menuBarIconStyle"
+        static let lastVisibleIconStyle = "menuBarLastVisibleIconStyle"
+        static let nymphaeaStyle = "menuBarNymphaeaStyle"
+        static let nymphaeaColorMode = "menuBarNymphaeaColorMode"
+        static let nymphaeaDotEffect = "menuBarNymphaeaDotEffect"
+        static let wordmarkColorMode = "menuBarWordmarkColorMode"
+        static let wordmarkAudioReactiveEnabled = "menuBarWordmarkAudioReactiveEnabled"
+        static let spectrumAudioReactiveEnabled = "menuBarSpectrumAudioReactiveEnabled"
+        static let spectrumColorMode = "menuBarSpectrumColorMode"
+        static let displayMode = "menuBarDisplayMode"
+        static let lastTextDisplayMode = "menuBarLastTextDisplayMode"
+        static let maxTextWidth = "menuBarMaxTextWidth"
+        static let fixedWidthEnabled = "menuBarFixedWidthEnabled"
+        static let capsuleBackgroundEnabled = "menuBarCapsuleBackgroundEnabled"
+        static let trackChangeBannerEnabled = "menuBarTrackChangeBannerEnabled"
+        static let showDockIcon = "menuBarShowDockIcon"
+    }
+
     private enum BackgroundWorkKeys {
         static let preparationEnabled = "backgroundPreparationEnabled"
         static let pacing = "backgroundPacingMode"
@@ -700,6 +819,300 @@ public final class AppSettings {
                 )
             }
         }
+    }
+
+    // MARK: - Menu Bar Settings
+
+    /// Whether the macOS menu bar item is enabled.
+    var menuBarEnabled: Bool {
+        get {
+            access(keyPath: \.menuBarEnabled)
+            if UserDefaults.standard.object(forKey: MenuBarKeys.enabled) == nil {
+                return true
+            }
+            return UserDefaults.standard.bool(forKey: MenuBarKeys.enabled)
+        }
+        set {
+            withMutation(keyPath: \.menuBarEnabled) {
+                UserDefaults.standard.set(newValue, forKey: MenuBarKeys.enabled)
+                if !newValue && !menuBarShowDockIcon {
+                    UserDefaults.standard.set(true, forKey: MenuBarKeys.showDockIcon)
+                    NotificationCenter.default.post(name: .dockIconVisibilityDidChange, object: self)
+                }
+                NotificationCenter.default.post(name: .menuBarSettingsDidChange, object: self)
+            }
+        }
+    }
+
+    /// Leading identifier shown in the macOS menu bar.
+    ///
+    /// Hiding the identifier while only the identifier is shown would leave nothing, so the
+    /// latest choice wins and the other setting returns to its last usable value.
+    var menuBarIconStyle: MenuBarIconStyle {
+        get {
+            access(keyPath: \.menuBarIconStyle)
+            guard let raw = UserDefaults.standard.string(forKey: MenuBarKeys.iconStyle),
+                  let style = MenuBarIconStyle(rawValue: raw) else {
+                return .wordmark
+            }
+            return style
+        }
+        set {
+            if newValue == .hidden, menuBarDisplayMode == .iconOnly {
+                let last = UserDefaults.standard.string(forKey: MenuBarKeys.lastTextDisplayMode)
+                    .flatMap(MenuBarDisplayMode.init(rawValue:))
+                withMutation(keyPath: \.menuBarDisplayMode) {
+                    UserDefaults.standard.set((last ?? .lyrics).rawValue, forKey: MenuBarKeys.displayMode)
+                }
+            }
+            withMutation(keyPath: \.menuBarIconStyle) {
+                UserDefaults.standard.set(newValue.rawValue, forKey: MenuBarKeys.iconStyle)
+                if newValue != .hidden {
+                    UserDefaults.standard.set(newValue.rawValue, forKey: MenuBarKeys.lastVisibleIconStyle)
+                }
+                NotificationCenter.default.post(name: .menuBarSettingsDidChange, object: self)
+            }
+        }
+    }
+
+    /// Stroke or filled rendering style for the Nymphaea menu bar mark.
+    var menuBarNymphaeaStyle: MenuBarNymphaeaStyle {
+        get {
+            access(keyPath: \.menuBarNymphaeaStyle)
+            guard let raw = UserDefaults.standard.string(forKey: MenuBarKeys.nymphaeaStyle),
+                  let style = MenuBarNymphaeaStyle(rawValue: raw) else {
+                return .line
+            }
+            return style
+        }
+        set {
+            withMutation(keyPath: \.menuBarNymphaeaStyle) {
+                UserDefaults.standard.set(newValue.rawValue, forKey: MenuBarKeys.nymphaeaStyle)
+                NotificationCenter.default.post(name: .menuBarSettingsDidChange, object: self)
+            }
+        }
+    }
+
+    /// Monochrome or vermilion dual-tone color mode for the Nymphaea menu bar mark.
+    var menuBarNymphaeaColorMode: MenuBarNymphaeaColorMode {
+        get {
+            access(keyPath: \.menuBarNymphaeaColorMode)
+            guard let raw = UserDefaults.standard.string(forKey: MenuBarKeys.nymphaeaColorMode),
+                  let mode = MenuBarNymphaeaColorMode(rawValue: raw) else {
+                return .dualTone
+            }
+            return mode
+        }
+        set {
+            withMutation(keyPath: \.menuBarNymphaeaColorMode) {
+                UserDefaults.standard.set(newValue.rawValue, forKey: MenuBarKeys.nymphaeaColorMode)
+                NotificationCenter.default.post(name: .menuBarSettingsDidChange, object: self)
+            }
+        }
+    }
+
+    /// What the dot of the Nymphaea menu bar mark does while music plays.
+    var menuBarNymphaeaDotEffect: MenuBarNymphaeaDotEffect {
+        get {
+            access(keyPath: \.menuBarNymphaeaDotEffect)
+            guard let raw = UserDefaults.standard.string(forKey: MenuBarKeys.nymphaeaDotEffect),
+                  let effect = MenuBarNymphaeaDotEffect(rawValue: raw) else {
+                return .breathing
+            }
+            return effect
+        }
+        set {
+            withMutation(keyPath: \.menuBarNymphaeaDotEffect) {
+                UserDefaults.standard.set(newValue.rawValue, forKey: MenuBarKeys.nymphaeaDotEffect)
+                NotificationCenter.default.post(name: .menuBarSettingsDidChange, object: self)
+            }
+        }
+    }
+
+    /// Monochrome or vermilion dual-tone color mode for the Muci dot-matrix wordmark.
+    var menuBarWordmarkColorMode: MenuBarNymphaeaColorMode {
+        get {
+            access(keyPath: \.menuBarWordmarkColorMode)
+            guard let raw = UserDefaults.standard.string(forKey: MenuBarKeys.wordmarkColorMode),
+                  let mode = MenuBarNymphaeaColorMode(rawValue: raw) else {
+                return .dualTone
+            }
+            return mode
+        }
+        set {
+            withMutation(keyPath: \.menuBarWordmarkColorMode) {
+                UserDefaults.standard.set(newValue.rawValue, forKey: MenuBarKeys.wordmarkColorMode)
+                NotificationCenter.default.post(name: .menuBarSettingsDidChange, object: self)
+            }
+        }
+    }
+
+    /// Lights up the Muci wordmark dots sequentially in stroke order with real-time audio.
+    var menuBarWordmarkAudioReactiveEnabled: Bool {
+        get {
+            access(keyPath: \.menuBarWordmarkAudioReactiveEnabled)
+            return UserDefaults.standard.bool(forKey: MenuBarKeys.wordmarkAudioReactiveEnabled)
+        }
+        set {
+            withMutation(keyPath: \.menuBarWordmarkAudioReactiveEnabled) {
+                UserDefaults.standard.set(newValue, forKey: MenuBarKeys.wordmarkAudioReactiveEnabled)
+                NotificationCenter.default.post(name: .menuBarSettingsDidChange, object: self)
+            }
+        }
+    }
+
+    /// Drives the 6-band menu bar spectrum with live audio when enabled, or renders a sculpted static silhouette.
+    var menuBarSpectrumAudioReactiveEnabled: Bool {
+        get {
+            access(keyPath: \.menuBarSpectrumAudioReactiveEnabled)
+            if UserDefaults.standard.object(forKey: MenuBarKeys.spectrumAudioReactiveEnabled) == nil {
+                return true
+            }
+            return UserDefaults.standard.bool(forKey: MenuBarKeys.spectrumAudioReactiveEnabled)
+        }
+        set {
+            withMutation(keyPath: \.menuBarSpectrumAudioReactiveEnabled) {
+                UserDefaults.standard.set(newValue, forKey: MenuBarKeys.spectrumAudioReactiveEnabled)
+                NotificationCenter.default.post(name: .menuBarSettingsDidChange, object: self)
+            }
+        }
+    }
+
+    /// Monochrome or pre-baked blurred album artwork mask coloring for the 6-band menu bar spectrum.
+    var menuBarSpectrumColorMode: MenuBarSpectrumColorMode {
+        get {
+            access(keyPath: \.menuBarSpectrumColorMode)
+            guard let raw = UserDefaults.standard.string(forKey: MenuBarKeys.spectrumColorMode),
+                  let mode = MenuBarSpectrumColorMode(rawValue: raw) else {
+                return .monochrome
+            }
+            return mode
+        }
+        set {
+            withMutation(keyPath: \.menuBarSpectrumColorMode) {
+                UserDefaults.standard.set(newValue.rawValue, forKey: MenuBarKeys.spectrumColorMode)
+                NotificationCenter.default.post(name: .menuBarSettingsDidChange, object: self)
+            }
+        }
+    }
+
+    /// Text mode shown alongside the menu bar identifier.
+    var menuBarDisplayMode: MenuBarDisplayMode {
+        get {
+            access(keyPath: \.menuBarDisplayMode)
+            guard let raw = UserDefaults.standard.string(forKey: MenuBarKeys.displayMode),
+                  let mode = MenuBarDisplayMode(rawValue: raw) else {
+                return .lyrics
+            }
+            return mode
+        }
+        set {
+            if newValue == .iconOnly, menuBarIconStyle == .hidden {
+                let last = UserDefaults.standard.string(forKey: MenuBarKeys.lastVisibleIconStyle)
+                    .flatMap(MenuBarIconStyle.init(rawValue:))
+                withMutation(keyPath: \.menuBarIconStyle) {
+                    UserDefaults.standard.set((last ?? .wordmark).rawValue, forKey: MenuBarKeys.iconStyle)
+                }
+            }
+            withMutation(keyPath: \.menuBarDisplayMode) {
+                UserDefaults.standard.set(newValue.rawValue, forKey: MenuBarKeys.displayMode)
+                if newValue != .iconOnly {
+                    UserDefaults.standard.set(newValue.rawValue, forKey: MenuBarKeys.lastTextDisplayMode)
+                }
+                NotificationCenter.default.post(name: .menuBarSettingsDidChange, object: self)
+            }
+        }
+    }
+
+    /// Maximum text width in points for song title or live lyrics in the menu bar.
+    var menuBarMaxTextWidth: Double {
+        get {
+            access(keyPath: \.menuBarMaxTextWidth)
+            guard UserDefaults.standard.object(forKey: MenuBarKeys.maxTextWidth) != nil else {
+                return Self.defaultMenuBarMaxTextWidth
+            }
+            let stored = UserDefaults.standard.double(forKey: MenuBarKeys.maxTextWidth)
+            return min(max(stored, Self.menuBarMaxTextWidthRange.lowerBound), Self.menuBarMaxTextWidthRange.upperBound)
+        }
+        set {
+            let clamped = min(max(newValue, Self.menuBarMaxTextWidthRange.lowerBound), Self.menuBarMaxTextWidthRange.upperBound)
+            withMutation(keyPath: \.menuBarMaxTextWidth) {
+                UserDefaults.standard.set(clamped, forKey: MenuBarKeys.maxTextWidth)
+                NotificationCenter.default.post(name: .menuBarSettingsDidChange, object: self)
+            }
+        }
+    }
+
+    /// Whether the menu bar text slot keeps a constant width instead of fitting each line.
+    var menuBarFixedWidthEnabled: Bool {
+        get {
+            access(keyPath: \.menuBarFixedWidthEnabled)
+            return UserDefaults.standard.bool(forKey: MenuBarKeys.fixedWidthEnabled)
+        }
+        set {
+            withMutation(keyPath: \.menuBarFixedWidthEnabled) {
+                UserDefaults.standard.set(newValue, forKey: MenuBarKeys.fixedWidthEnabled)
+                NotificationCenter.default.post(name: .menuBarSettingsDidChange, object: self)
+            }
+        }
+    }
+
+    /// Whether the menu bar status item shows a persistent frosted capsule backdrop.
+    var menuBarCapsuleBackgroundEnabled: Bool {
+        get {
+            access(keyPath: \.menuBarCapsuleBackgroundEnabled)
+            if UserDefaults.standard.object(forKey: MenuBarKeys.capsuleBackgroundEnabled) == nil {
+                return true
+            }
+            return UserDefaults.standard.bool(forKey: MenuBarKeys.capsuleBackgroundEnabled)
+        }
+        set {
+            withMutation(keyPath: \.menuBarCapsuleBackgroundEnabled) {
+                UserDefaults.standard.set(newValue, forKey: MenuBarKeys.capsuleBackgroundEnabled)
+                NotificationCenter.default.post(name: .menuBarSettingsDidChange, object: self)
+            }
+        }
+    }
+
+    /// Whether icon-only mode briefly expands to show the new track title on track change.
+    var menuBarTrackChangeBannerEnabled: Bool {
+        get {
+            access(keyPath: \.menuBarTrackChangeBannerEnabled)
+            if UserDefaults.standard.object(forKey: MenuBarKeys.trackChangeBannerEnabled) == nil {
+                return true
+            }
+            return UserDefaults.standard.bool(forKey: MenuBarKeys.trackChangeBannerEnabled)
+        }
+        set {
+            withMutation(keyPath: \.menuBarTrackChangeBannerEnabled) {
+                UserDefaults.standard.set(newValue, forKey: MenuBarKeys.trackChangeBannerEnabled)
+                NotificationCenter.default.post(name: .menuBarSettingsDidChange, object: self)
+            }
+        }
+    }
+
+    /// Whether the Dock icon is shown while the menu bar item is active.
+    var menuBarShowDockIcon: Bool {
+        get {
+            access(keyPath: \.menuBarShowDockIcon)
+            if UserDefaults.standard.object(forKey: MenuBarKeys.showDockIcon) == nil {
+                return true
+            }
+            return UserDefaults.standard.bool(forKey: MenuBarKeys.showDockIcon)
+        }
+        set {
+            let effectiveValue = menuBarEnabled ? newValue : true
+            withMutation(keyPath: \.menuBarShowDockIcon) {
+                UserDefaults.standard.set(effectiveValue, forKey: MenuBarKeys.showDockIcon)
+                NotificationCenter.default.post(name: .dockIconVisibilityDidChange, object: self)
+                NotificationCenter.default.post(name: .menuBarSettingsDidChange, object: self)
+            }
+        }
+    }
+
+    /// Effective Dock visibility: disabling the menu bar always keeps the Dock icon visible.
+    var effectiveDockIconVisible: Bool {
+        !menuBarEnabled || menuBarShowDockIcon
     }
 
     /// Whether app appearance follows system (true => preferredColorScheme(nil)).
@@ -2185,7 +2598,7 @@ public final class AppSettings {
     var resolvedColorScheme: ColorScheme {
         if followSystemAppearance {
             let isDark: Bool
-            if let window = NSApp.windows.first(where: { $0.isVisible }),
+            if let window = NSApp.windows.first(where: { $0.isVisible && !Self.isMenuBarSystemWindow($0) }),
                let match = window.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) {
                 isDark = match == .darkAqua
             } else {
@@ -2197,20 +2610,47 @@ public final class AppSettings {
         }
     }
 
+    /// Explicit NSAppearance to apply to Muci's own app windows when manual Light/Dark
+    /// mode is selected, or `nil` when following the macOS system appearance.
+    var preferredAppWindowAppearance: NSAppearance? {
+        guard !followSystemAppearance else { return nil }
+        let appearanceName: NSAppearance.Name = manualAppearance == .dark ? .darkAqua : .aqua
+        return NSAppearance(named: appearanceName)
+    }
+
+    /// Identifies system-owned menu bar windows (`NSStatusBarWindow`, menu bar `NSPopover`,
+    /// and transient menu windows) that must follow macOS's wallpaper-driven menu bar
+    /// appearance rather than Muci's manual in-app Light/Dark setting.
+    @MainActor
+    static func isMenuBarSystemWindow(_ window: NSWindow) -> Bool {
+        if AppDelegate.shared?.menuBarController.ownsWindow(window) == true {
+            return true
+        }
+        let className = NSStringFromClass(type(of: window))
+        if className.contains("StatusBar") || className.contains("MenuWindow") {
+            return true
+        }
+        return window.level.rawValue >= NSWindow.Level.popUpMenu.rawValue
+    }
+
+    @MainActor
+    func applyAppearance(to window: NSWindow) {
+        guard !Self.isMenuBarSystemWindow(window) else { return }
+        let target = preferredAppWindowAppearance
+        if window.appearance?.name != target?.name {
+            window.appearance = target
+        }
+    }
+
     @MainActor
     func applyAppearanceToAppAndWindows() {
-        if followSystemAppearance {
-            NSApp.appearance = nil
-            for window in NSApp.windows {
-                window.appearance = nil
-            }
-        } else {
-            let appearanceName: NSAppearance.Name = manualAppearance == .dark ? .darkAqua : .aqua
-            let appearance = NSAppearance(named: appearanceName)
-            NSApp.appearance = appearance
-            for window in NSApp.windows {
-                window.appearance = appearance
-            }
+        // Keep NSApp.appearance = nil so macOS's wallpaper-driven menu bar appearance
+        // (NSStatusBarWindow) and system menus are never polluted by Muci's manual
+        // Light/Dark mode. Apply manual overrides strictly to Muci's own app windows.
+        NSApp.appearance = nil
+        let targetAppearance = preferredAppWindowAppearance
+        for window in NSApp.windows where !Self.isMenuBarSystemWindow(window) {
+            window.appearance = targetAppearance
         }
 
         let targetScheme = resolvedColorScheme

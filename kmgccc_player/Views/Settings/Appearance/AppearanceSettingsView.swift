@@ -116,10 +116,26 @@ struct AppearanceSettingsView: View {
                         info: "关闭设置面板后生效。"
                     )
 
-                    SettingsSwitchRow(
-                        title: "托盘播放进度",
-                        isOn: $settings.dockProgressVisible
-                    )
+                    Divider()
+
+                    HStack(alignment: .center, spacing: 14) {
+                        DockIconSwitchRow()
+                            .frame(maxWidth: .infinity)
+
+                        if settings.effectiveDockIconVisible {
+                            Divider()
+                                .frame(height: 18)
+                                .transition(.opacity)
+
+                            SettingsSwitchRow(
+                                title: "托盘播放进度",
+                                isOn: $settings.dockProgressVisible
+                            )
+                            .frame(maxWidth: .infinity)
+                            .transition(.opacity)
+                        }
+                    }
+                    .motionAnimation(.control, value: settings.effectiveDockIconVisible)
 
                     Divider()
 

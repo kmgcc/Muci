@@ -94,6 +94,7 @@ extension SettingsCategory {
         case .appearance: NSLocalizedString("外观", comment: "")
         case .nowPlaying: NSLocalizedString("settings.section.now_playing", comment: "")
         case .fullscreen: NSLocalizedString("全屏播放", comment: "")
+        case .menuBar: NSLocalizedString("菜单栏", comment: "")
         case .audio: NSLocalizedString("音频", comment: "")
         case .externalPlayback: NSLocalizedString("外部播放", comment: "")
         case .library: NSLocalizedString("资料库", comment: "")
@@ -128,7 +129,7 @@ nonisolated enum SettingsSearchIndex {
         add(.appearance, nil, nil, "appearance.general", [
             ("动态取色", "主题 颜色 封面"), ("HDR 效果", "显示 亮度"),
             ("动态封面", "动画 视频 封面"), ("主题明暗", "浅色 深色 外观"),
-            ("托盘播放进度", "Dock 图标 进度"),
+            ("显示 Dock 图标", "托盘 程序坞 隐藏 常驻"), ("托盘播放进度", "Dock 图标 进度"),
             ("歌词卡片背景", "歌词 背景"), ("主页卡片材质", "主页 透明")
         ])
         add(.appearance, nil, nil, "appearance.sidebar", [("侧边栏按钮", "自定义 导航 排序")])
@@ -165,6 +166,20 @@ nonisolated enum SettingsSearchIndex {
             ("播放控件材质", "Mini Player 控制栏 透明 玻璃")
         ])
         add(.fullscreen, 0, "皮肤", "skin.visual", [("封面缩放", "封面大小 视觉效果")])
+
+        add(.menuBar, nil, nil, "menubar.general", [
+            ("启用菜单栏", "菜单栏 状态栏 顶栏 控制"),
+            ("标识样式", "菜单栏 Nymphaea 睡莲 Muci 点阵 频谱 线条 填充 单色 双色 音频可视化 图标 无 隐藏"),
+            ("红点动效", "菜单栏 睡莲 红点 呼吸 音频 可视化 动画"),
+            ("内容显示", "菜单栏 仅标识 歌曲名称 实时歌词"),
+            ("菜单栏胶囊背景", "菜单栏 胶囊 背景 模糊 毛玻璃 材质"),
+            ("固定宽度", "菜单栏 固定 宽度 歌词 稳定"),
+            ("文字最大宽度", "菜单栏 宽度 跑马灯 歌词 歌名"),
+            ("切歌动态提示", "菜单栏 切歌 提示 仅标识 展开")
+        ])
+        add(.menuBar, nil, nil, "menubar.dock", [
+            ("显示 Dock 图标", "菜单栏 托盘 程序坞 隐藏 常驻")
+        ])
 
         add(.audio, 0, "常规", "audio.general", [
             ("音量调节目标", "系统 播放器 音量"), ("音频延迟补偿", "频谱 可视化 同步")

@@ -26,6 +26,9 @@ enum LyricsSurfaceRole: String, CaseIterable, Sendable {
     /// Standalone lyrics window (future use).
     case standalone = "standalone"
 
+    /// Compact MelismaKit lyrics embedded inside the macOS menu bar popover.
+    case menuBar = "menuBar"
+
     // MARK: - Configuration
 
     /// Whether this role owns an independent renderer surface.
@@ -39,6 +42,8 @@ enum LyricsSurfaceRole: String, CaseIterable, Sendable {
             return true   // Isolated for preview independence
         case .standalone:
             return true   // Always isolated
+        case .menuBar:
+            return true   // Isolated compact popover surface
         }
     }
 
@@ -60,15 +65,17 @@ enum LyricsSurfaceRole: String, CaseIterable, Sendable {
             return 0.45
         case .standalone:
             return 0.75
+        case .menuBar:
+            return 0.75
         }
     }
 
     /// Whether the user-facing render quality setting should affect this role.
     var supportsLyricsRenderQuality: Bool {
         switch self {
-        case .main, .fullscreen, .standalone:
+        case .main, .fullscreen, .standalone, .menuBar:
             return true
-        case .batchPreview:
+        case .batchPreview, .menuBar:
             return false
         }
     }
@@ -83,7 +90,7 @@ enum LyricsSurfaceRole: String, CaseIterable, Sendable {
         switch self {
         case .main, .fullscreen:
             return true
-        case .batchPreview, .standalone:
+        case .batchPreview, .standalone, .menuBar:
             return false
         }
     }
@@ -104,7 +111,7 @@ enum LyricsSurfaceRole: String, CaseIterable, Sendable {
     /// Whether the renderer should use spring-based animation.
     var enableSpring: Bool {
         switch self {
-        case .main, .fullscreen, .batchPreview, .standalone:
+        case .main, .fullscreen, .batchPreview, .standalone, .menuBar:
             return true
         }
     }
@@ -112,7 +119,7 @@ enum LyricsSurfaceRole: String, CaseIterable, Sendable {
     /// Target FPS cap for this role. `0` means uncapped (follows native display refresh rate).
     var fpsCap: Int {
         switch self {
-        case .main, .fullscreen, .batchPreview, .standalone:
+        case .main, .fullscreen, .batchPreview, .standalone, .menuBar:
             return 0
         }
     }
@@ -128,6 +135,8 @@ enum LyricsSurfaceRole: String, CaseIterable, Sendable {
             return 180
         case .standalone:
             return 80
+        case .menuBar:
+            return 48
         }
     }
 
@@ -136,6 +145,8 @@ enum LyricsSurfaceRole: String, CaseIterable, Sendable {
         switch self {
         case .batchPreview:
             return 0.3
+        case .menuBar:
+            return 0.5
         case .main, .fullscreen, .standalone:
             return 0.7
         }
@@ -152,15 +163,17 @@ enum LyricsSurfaceRole: String, CaseIterable, Sendable {
             return 2 * 1024 * 1024
         case .standalone:
             return 3 * 1024 * 1024
+        case .menuBar:
+            return 2 * 1024 * 1024
         }
     }
 
     /// Whether this role should persist state when hidden.
     var persistsState: Bool {
         switch self {
-        case .main, .fullscreen, .standalone:
+        case .main, .fullscreen, .standalone, .menuBar:
             return true
-        case .batchPreview:
+        case .batchPreview, .menuBar:
             return false
         }
     }
@@ -188,6 +201,8 @@ enum LyricsSurfaceRole: String, CaseIterable, Sendable {
             return "Preview Lyrics"
         case .standalone:
             return "Standalone Lyrics"
+        case .menuBar:
+            return "Menu Bar Lyrics"
         }
     }
 }
@@ -206,6 +221,7 @@ extension LyricsSurfaceRole: Comparable {
         case .fullscreen: return 4
         case .batchPreview: return 1
         case .standalone: return 2
+        case .menuBar: return 2
         }
     }
 }

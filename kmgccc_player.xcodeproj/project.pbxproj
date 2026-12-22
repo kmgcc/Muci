@@ -25,6 +25,8 @@
 		A0100000000000000000000A /* zh-Hans.lproj in Resources */ = {isa = PBXBuildFile; fileRef = B0100000000000000000000A /* zh-Hans.lproj */; };
 		A0100000000000000000000B /* Muci.icon in Resources */ = {isa = PBXBuildFile; fileRef = B0100000000000000000000B /* Muci.icon */; };
 		A0100000000000000000000C /* PLCrashReporter-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = B0100000000000000000000C /* PLCrashReporter-LICENSE.txt */; };
+		A01000000000000000000011 /* BoutiqueBitmap7x7.txt in Resources */ = {isa = PBXBuildFile; fileRef = B01000000000000000000011 /* BoutiqueBitmap7x7.txt */; };
+		A01000000000000000000012 /* muci-menubar-wordmark.svg in Resources */ = {isa = PBXBuildFile; fileRef = B01000000000000000000012 /* muci-menubar-wordmark.svg */; };
 		A0100000000000000000000D /* LegalDocuments in Resources */ = {isa = PBXBuildFile; fileRef = B0100000000000000000000D /* LegalDocuments */; };
 		A0100000000000000000000E /* zichao-preview.mp4 in Resources */ = {isa = PBXBuildFile; fileRef = B0100000000000000000000E /* zichao-preview.mp4 */; };
 		A0100000000000000000000F /* zichao-preview-poster.jpg in Resources */ = {isa = PBXBuildFile; fileRef = B0100000000000000000000F /* zichao-preview-poster.jpg */; };
@@ -65,6 +67,7 @@
 		C2D000000000000000000004 /* AudioDSPProcessorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2D000000000000000000104 /* AudioDSPProcessorTests.swift */; };
 		C2D000000000000000000005 /* AudioDSPControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C2D000000000000000000105 /* AudioDSPControllerTests.swift */; };
 		C31000000000000000000001 /* kmgccc_playerTests/SeamlessMarqueeTimingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C31000000000000000000002 /* kmgccc_playerTests/SeamlessMarqueeTimingTests.swift */; };
+		C31000000000000000000003 /* kmgccc_playerTests/MenuBarLyricsAndBudgetTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C31000000000000000000004 /* kmgccc_playerTests/MenuBarLyricsAndBudgetTests.swift */; };
 		C32000000000000000000001 /* kmgccc_playerTests/SystemFontFamilySearchTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C32000000000000000000011 /* kmgccc_playerTests/SystemFontFamilySearchTests.swift */; };
 		C33000000000000000000001 /* kmgccc_playerTests/NowPlayingPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C33000000000000000000011 /* kmgccc_playerTests/NowPlayingPresentationTests.swift */; };
 		C34000000000000000000001 /* kmgccc_playerTests/AlbumTrackOrderResolverTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C34000000000000000000011 /* kmgccc_playerTests/AlbumTrackOrderResolverTests.swift */; };
@@ -131,6 +134,8 @@
 		B0100000000000000000000A /* zh-Hans.lproj */ = {isa = PBXFileReference; lastKnownFileType = folder; name = "zh-Hans.lproj"; path = "kmgccc_player/Resources/zh-Hans.lproj"; sourceTree = "<group>"; };
 		B0100000000000000000000B /* Muci.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; name = Muci.icon; path = kmgccc_player/Muci.icon; sourceTree = "<group>"; };
 		B0100000000000000000000C /* PLCrashReporter-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = "PLCrashReporter-LICENSE.txt"; path = "kmgccc_player/Resources/Licenses/PLCrashReporter-LICENSE.txt"; sourceTree = "<group>"; };
+		B01000000000000000000011 /* BoutiqueBitmap7x7.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = "BoutiqueBitmap7x7.txt"; path = "kmgccc_player/Resources/Licenses/BoutiqueBitmap7x7.txt"; sourceTree = "<group>"; };
+		B01000000000000000000012 /* muci-menubar-wordmark.svg */ = {isa = PBXFileReference; lastKnownFileType = text.xml; name = "muci-menubar-wordmark.svg"; path = "kmgccc_player/Resources/Brand/muci-menubar-wordmark.svg"; sourceTree = "<group>"; };
 		B0100000000000000000000D /* LegalDocuments */ = {isa = PBXFileReference; lastKnownFileType = folder; name = LegalDocuments; path = kmgccc_player/LegalDocuments; sourceTree = "<group>"; };
 		B0100000000000000000000E /* zichao-preview.mp4 */ = {isa = PBXFileReference; lastKnownFileType = file.mp4; name = "zichao-preview.mp4"; path = "kmgccc_player/Resources/FeatureDiscovery/zichao-preview.mp4"; sourceTree = "<group>"; };
 		B0100000000000000000000F /* zichao-preview-poster.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "zichao-preview-poster.jpg"; path = "kmgccc_player/Resources/FeatureDiscovery/zichao-preview-poster.jpg"; sourceTree = "<group>"; };
@@ -196,6 +201,7 @@
 		C2D000000000000000000104 /* AudioDSPProcessorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AudioDSPProcessorTests.swift; path = kmgccc_playerTests/AudioDSPProcessorTests.swift; sourceTree = "<group>"; };
 		C2D000000000000000000105 /* AudioDSPControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AudioDSPControllerTests.swift; path = kmgccc_playerTests/AudioDSPControllerTests.swift; sourceTree = "<group>"; };
 		C31000000000000000000002 /* kmgccc_playerTests/SeamlessMarqueeTimingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/SeamlessMarqueeTimingTests.swift; sourceTree = "<group>"; };
+		C31000000000000000000004 /* kmgccc_playerTests/MenuBarLyricsAndBudgetTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/MenuBarLyricsAndBudgetTests.swift; sourceTree = "<group>"; };
 		C32000000000000000000011 /* kmgccc_playerTests/SystemFontFamilySearchTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/SystemFontFamilySearchTests.swift; sourceTree = "<group>"; };
 		C33000000000000000000011 /* kmgccc_playerTests/NowPlayingPresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/NowPlayingPresentationTests.swift; sourceTree = "<group>"; };
 		C34000000000000000000011 /* kmgccc_playerTests/AlbumTrackOrderResolverTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/AlbumTrackOrderResolverTests.swift; sourceTree = "<group>"; };
@@ -371,6 +377,8 @@
 				B01000000000000000000009 /* applemusic-like-lyrics.txt */,
 				B0100000000000000000000A /* zh-Hans.lproj */,
 				B0100000000000000000000C /* PLCrashReporter-LICENSE.txt */,
+				B01000000000000000000011 /* BoutiqueBitmap7x7.txt */,
+				B01000000000000000000012 /* muci-menubar-wordmark.svg */,
 				B0100000000000000000000D /* LegalDocuments */,
 				B0100000000000000000000E /* zichao-preview.mp4 */,
 				B0100000000000000000000F /* zichao-preview-poster.jpg */,
@@ -465,6 +473,7 @@
 				D32000000000000000000011 /* kmgccc_playerTests/MelismaBackdropAndControlTests.swift */,
 				D40000000000000000000011 /* kmgccc_playerTests/DisplayHDRCapabilityTests.swift */,
 				C31000000000000000000002 /* kmgccc_playerTests/SeamlessMarqueeTimingTests.swift */,
+				C31000000000000000000004 /* kmgccc_playerTests/MenuBarLyricsAndBudgetTests.swift */,
 				C3A000000000000000000202 /* LocalLyricsFormatTests.swift */,
 				C24000000000000000000011 /* kmgccc_playerTests/CoverGradientBlurRenderStoreTests.swift */,
 				D80000000000000000000011 /* kmgccc_playerTests/MotionArtworkFrameRenderingTests.swift */,
@@ -620,6 +629,8 @@
 				A0100000000000000000000A /* zh-Hans.lproj in Resources */,
 				A0100000000000000000000B /* Muci.icon in Resources */,
 				A0100000000000000000000C /* PLCrashReporter-LICENSE.txt in Resources */,
+				A01000000000000000000011 /* BoutiqueBitmap7x7.txt in Resources */,
+				A01000000000000000000012 /* muci-menubar-wordmark.svg in Resources */,
 				A0100000000000000000000D /* LegalDocuments in Resources */,
 				A0100000000000000000000E /* zichao-preview.mp4 in Resources */,
 				A0100000000000000000000F /* zichao-preview-poster.jpg in Resources */,
@@ -893,6 +904,7 @@
 				D32000000000000000000001 /* kmgccc_playerTests/MelismaBackdropAndControlTests.swift in Sources */,
 				D40000000000000000000001 /* kmgccc_playerTests/DisplayHDRCapabilityTests.swift in Sources */,
 				C31000000000000000000001 /* kmgccc_playerTests/SeamlessMarqueeTimingTests.swift in Sources */,
+				C31000000000000000000003 /* kmgccc_playerTests/MenuBarLyricsAndBudgetTests.swift in Sources */,
 				C3A000000000000000000201 /* LocalLyricsFormatTests.swift in Sources */,
 				C24000000000000000000001 /* kmgccc_playerTests/CoverGradientBlurRenderStoreTests.swift in Sources */,
 				D80000000000000000000001 /* kmgccc_playerTests/MotionArtworkFrameRenderingTests.swift in Sources */,
@@ -1278,8 +1290,8 @@
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/kmgcc/melismakit.git";
 			requirement = {
-				kind = exactVersion;
-				version = 1.1.1;
+				kind = revision;
+				revision = 16290269da2275cd1f0f9d0e14196d0b3eebfe83;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */

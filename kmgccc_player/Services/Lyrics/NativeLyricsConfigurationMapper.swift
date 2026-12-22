@@ -67,6 +67,76 @@ enum NativeLyricsConfigurationMapper {
         return config
     }
 
+    static func makeMenuBarPopoverConfiguration(
+        settings: AppSettings,
+        palette: ThemePalette?,
+        semanticPalette: SemanticPalette? = nil,
+        playbackSource: PlaybackSource,
+        lyricsTimeOffsetMs: Double,
+        isDarkAppearance: Bool = true
+    ) -> LyricsConfiguration {
+        var config = makeWindowConfiguration(
+            settings: settings,
+            palette: palette,
+            playbackSource: playbackSource,
+            lyricsTimeOffsetMs: lyricsTimeOffsetMs,
+            role: .menuBar
+        )
+        config.typography.fontSize = 18.5
+        config.typography.fontWeight = .bold
+        config.typography.secondaryFontSize = 11.5
+        config.typography.secondaryFontWeight = .medium
+        config.typography.backgroundFontSize = 12
+        config.typography.backgroundFontWeight = .semibold
+        config.layout.focusPosition = 0.30
+        config.layout.focusAnchor = .center
+        config.layout.focusOffset = 0
+        config.layout.horizontalPadding = 16
+        config.layout.interludeDotScale = 1.85
+        config.effects.isBlurEnabled = false
+        config.effects.topEdgeFadeFraction = 0.14
+        config.effects.bottomEdgeFadeFraction = 0.16
+        config.appearance.compositing.surfaceBlendMode = isDarkAppearance ? .plusLighter : .plusDarker
+        config.appearance.compositing.isOpaqueSurface = false
+        config.appearance.contentOpacity = 1.0
+
+        // Source from the app color system's calm, gently-tinted window lyric ink.
+        let windowLyricNS = semanticPalette?.windowLyricActive
+        let resolvedRGB = windowLyricNS?.usingColorSpace(.displayP3) ?? windowLyricNS?.usingColorSpace(.sRGB)
+        let r = resolvedRGB.map { Double($0.redComponent) } ?? (isDarkAppearance ? 1.0 : 0.05)
+        let g = resolvedRGB.map { Double($0.greenComponent) } ?? (isDarkAppearance ? 1.0 : 0.05)
+        let b = resolvedRGB.map { Double($0.blueComponent) } ?? (isDarkAppearance ? 1.0 : 0.06)
+
+        var popoverPalette = config.appearance.palette ?? LyricsPalette()
+        if isDarkAppearance {
+            let unlitInk = LyricsColor(r, g, b, alpha: 0.36, displayP3: true)
+            popoverPalette.mainActive = LyricsColor(r, g, b, alpha: 0.96, displayP3: true)
+            popoverPalette.mainInactive = unlitInk
+            popoverPalette.lineTimingInactive = unlitInk
+            // Match translation opacity (active and inactive rows alike) to unhighlighted main lyric ink.
+            popoverPalette.secondary = unlitInk
+            popoverPalette.lineTimingSecondary = unlitInk
+            popoverPalette.backgroundActive = LyricsColor(r, g, b, alpha: 0.68, displayP3: true)
+            popoverPalette.backgroundInactive = LyricsColor(r, g, b, alpha: 0.30, displayP3: true)
+            popoverPalette.backgroundKaraoke = LyricsColor(r, g, b, alpha: 0.84, displayP3: true)
+            popoverPalette.emphasisGlow = LyricsColor(r, g, b, alpha: 0.85, displayP3: true)
+        } else {
+            let unlitInk = LyricsColor(r, g, b, alpha: 0.36, displayP3: true)
+            popoverPalette.mainActive = LyricsColor(r, g, b, alpha: 0.92, displayP3: true)
+            popoverPalette.mainInactive = unlitInk
+            popoverPalette.lineTimingInactive = unlitInk
+            popoverPalette.secondary = unlitInk
+            popoverPalette.lineTimingSecondary = unlitInk
+            popoverPalette.backgroundActive = LyricsColor(r, g, b, alpha: 0.64, displayP3: true)
+            popoverPalette.backgroundInactive = LyricsColor(r, g, b, alpha: 0.28, displayP3: true)
+            popoverPalette.backgroundKaraoke = LyricsColor(r, g, b, alpha: 0.80, displayP3: true)
+            popoverPalette.emphasisGlow = LyricsColor(r, g, b, alpha: 0.0, displayP3: true)
+            config.effects.isGlowEnabled = false
+        }
+        config.appearance.palette = popoverPalette
+        return config
+    }
+
     static func lyricsColor(_ role: LyricSemanticRoleColor) -> LyricsColor {
         let resolved = ColorRenderingAdapter.resolve(role.oklch, target: .displayP3)
         return LyricsColor(
@@ -283,7 +353,7 @@ enum NativeLyricsConfigurationMapper {
         switch role {
         case .fullscreen:
             configuration.layout.lineWrapping = .balanced
-        case .main, .batchPreview, .standalone:
+        case .main, .batchPreview, .standalone, .menuBar:
             configuration.layout.lineWrapping = .automatic
         }
 
@@ -298,7 +368,7 @@ enum NativeLyricsConfigurationMapper {
             switch role {
             case .main: return 1.6
             case .fullscreen, .standalone: return 1.45
-            case .batchPreview: return 1.3
+            case .batchPreview, .menuBar: return 1.25
             }
         }()
 

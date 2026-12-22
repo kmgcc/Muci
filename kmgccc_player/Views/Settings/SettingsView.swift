@@ -250,6 +250,8 @@ struct SettingsView: View {
                         NowPlayingSettingsContainerView()
                     case .fullscreen:
                         FullscreenSettingsContainerView()
+                    case .menuBar:
+                        MenuBarSettingsView()
                     case .audio:
                         AudioSettingsView()
                     case .externalPlayback:

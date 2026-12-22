@@ -3,6 +3,8 @@
 这份文档是给 Claude、Codex、脚本和其他外部 Agent 的稳定行为约束。Skill、CLI help 和
 MCP Resources 应引用它；它不是安全边界，真正的 scope 和确认 policy 永远由 App 执行。
 
+本文只说明如何操作已经运行的 Muci。开发、构建与启动 Muci 本身见[贡献指南](../CONTRIBUTING.md)与[脚本说明](../scripts/README.md)。
+
 ## Before changing anything
 
 1. 用 `automation.capabilities`/MCP `tools/list` 确认当前版本实际开放的能力。
@@ -38,47 +40,6 @@ MCP modern 请求如声明 Tasks 扩展，会获得绑定 Library 与 Job 的 Ta
 据此构造来源 Track ID 到目标 Track ID 的完整 `trackIDMap`，逐页调用已有 `metadata.import`。
 最后用 `operations.batch` 按目标 Track 分别应用歌词或封面。不要把源 Track ID 当成目标 ID，
 也不要为迁移直接写数据库。普通 `source.refresh` 只协调来源位置与可用状态，不会覆盖已保存的 Metadata。
-
-## 主 App 启动与实测前置
-
-Muci 的资料库是独占资源。所有主 App 实测都必须先完成进程状态检查：
-
-1. 运行 ./scripts/check-app-process-state.sh，列出当前 kmgccc_player 的 PID、启动时间和实际二进制路径。
-2. 检查到已有进程时，运行入口可以自动处理精确匹配的 kmgccc_player 进程：先记录 PID、启动时间和实际路径，再优雅结束，必要时强制结束。该授权只覆盖主 App 进程，不覆盖其他应用或辅助进程。
-3. 进程清理完成并复查为空后，才允许继续构建；启动前立即再检查一次，防止构建期间出现竞争实例。
-4. 主 App 的目标是 Muci。Demo、示例、临时 bundle 和其他测试实例不能作为主 App 的运行验收。
-5. 构建成功、LaunchServices 返回成功或窗口曾经出现，都不能单独证明运行成功；交付时至少保留 PID、实际二进制路径和相应的真实界面或功能证据。
-
-scripts/build_and_run.sh 使用运行锁，把这项检查放在构建前和启动前，并在启动后确认只存在一个主进程。不应通过其他命令绕过。
-
-全新安装、新手引导、更新公告与功能提示使用独立身份 “Muci Dev” 测试。它的偏好、资料库、缓存和系统权限与日常 App 分开：
-
-```bash
-./scripts/build_and_run.sh --fresh                  # 开发数据移入废纸篓，按全新安装启动
-./scripts/build_and_run.sh --upgrade-from <build>   # 按从该 build 升级后的首次启动
-./scripts/build_and_run.sh --dev                    # 沿用开发数据
-```
-
-`--upgrade-from` 需要已有的开发资料库，可先用 `--fresh` 完成一次引导。这三种方式同样遵守上述进程检查。
-
-## 歌词组件 Swift Package 前置
-
-歌词组件通过 Swift Package `MelismaKit` 接入。日常构建按 Xcode 工程配置接受本地或远程来源，远程版本由工程的版本约束和 `Package.resolved` 管理。
-
-1. 默认运行 `./scripts/check-melismakit-dependency.sh --auto`，根据工程引用检查来源。现有远程版本可直接参与构建，缺少远程 pin 时由 Xcode 在构建期间解析。
-2. 构建使用 `xcodebuild -verbose` 保存日志，再用同一脚本的 `--build-log` 补充核对来源。增量构建可能复用缓存，日志缺少组件源码路径时仅提示。工程与日志来源冲突时阻塞。
-3. 当前任务直接修改本地组件时，使用 `--require-local` 或 `MELISMAKIT_EXPECTED_SOURCE=local`，并确认 App 采用这次组件修改。本地 checkout 为 `../MelismaKit`。
-4. 更新远程组件版本时，重新解析依赖并核对 `Package.resolved` 中的 revision。日常构建继续使用已解析的版本。
-
-`build_and_run.sh`、`build_app.sh` 和 `verify.sh` 统一默认 `MELISMAKIT_EXPECTED_SOURCE=auto`。需要限定来源时可显式设置 `local` 或 `remote`。主 App 启动沿用标准运行入口和进程检查。
-
-## 构建与测试节奏
-
-常规改动不编译。只有客观上属于重大工程变更时，才可在实现全部完成后做一次最终 Debug build-only 编译：跨多个核心子系统并改变共享接口/owner 的架构调整、影响既有资料库的数据迁移，或实质改变 App 与 Swift Package/外部组件依赖边界的集成。文件数或 diff 大小不构成理由；判断不确定时不编译。失败时只修编译错误并再次 build 确认；该例外不包含测试、启动 App、`build_and_run.sh`、`verify.sh` 或 Release 构建。用户在当前任务的明确要求可另行授权这些动作。
-
-测试仍应随行为改动补充或更新，但编译型测试由维护者手动运行，或仅在用户于当前任务明确要求时运行；重大变更的最终编译例外不包含测试。交付时列出未运行项、建议命令和未验证边界。`verify.sh` 只有在用户于当前任务明确要求时才运行；准备合并、PR 或发布本身不构成授权。
-
-`verify.sh` 是完整编译门禁，仅在用户于当前任务明确要求时运行；准备合并、PR 或发布本身不构成授权。只有推送至 `integration/melismakit-1.0.0` 会触发专用的 macOS 集成检查，其他分支不依赖此工作流。
 
 ## Library lifecycle workflow
 

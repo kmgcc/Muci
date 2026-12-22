@@ -56,7 +56,7 @@
 | --- | --- |
 | [Automation CLI / 本地 IPC / MCP](automation-cli-ipc.md) | Length-prefixed AF_UNIX IPC、安全握手协议、CLI 命令集、Scope 权限模型与 Mutation 确认边界 |
 | [Automation Capability Reference](automation-capability-reference.md) | 自动化领域完整能力清单（曲库、元数据、封面、歌词、播放队列、文件操作、后台 Job） |
-| [Agent Behavior Guide](agent-behavior-guide.md) | 面向外部 AI Agent 的稳定行为约束、数据校验流程、进程独占检查与实测安全红线 |
+| [Agent Behavior Guide](agent-behavior-guide.md) | 面向外部 AI Agent 的稳定行为约束、数据校验流程与操作安全规则 |
 | [Automation CLI Reference](automation-cli-reference.md) | 命令行详细参数、选项、JSON 输入输出格式与批处理示例 |
 | [Automation MCP Setup / Reference](automation-mcp.md) | 现代与兼容 MCP stdio 传输协议、Dynamic Resources、Tasks 扩展与客户端对接指南 |
 | [Automation Troubleshooting](automation-troubleshooting.md) | 常见错误码、握手失败、权限拒绝、挂载卷离线与网络超时排查指南 |
