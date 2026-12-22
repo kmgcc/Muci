@@ -136,3 +136,11 @@ bootstrap 把下载、源码、中间工作目录、最终产品和日志分开�
 | WhatsNewKit | MIT |
 | PLCrashReporter | MIT；内含 protobuf-c Apache-2.0 部分 |
 | Sparkle | MIT |
+| BoutiqueBitmap7x7_Circle_Dot | 自由软件许可（允许商业与非商业使用、修改与分发，衍生品沿用相同许可，见 `kmgccc_player/Resources/Licenses/BoutiqueBitmap7x7.txt`） |
+
+## 品牌图形与字体衍生资源
+
+| 资源 | 文件位置 | 来源与用途 |
+| --- | --- | --- |
+| Muci 菜单栏点阵字标（SVG） | `kmgccc_player/Resources/Brand/muci-menubar-wordmark.svg` | 基于 `BoutiqueBitmap7x7_Circle_Dot`（精品点阵体 7×7 圆形版）精简为 17 点（4 行均衡点阵）的 `Mu` 矢量路径，用于 macOS 菜单栏小尺寸单色品牌标识，不依赖运行环境字体 |
+| Nymphaea 菜单栏标识（SVG） | `kmgccc_player/Resources/Brand/nymphaea/` | 睡莲叶 + 实心圆点小尺寸矢量源文件（线条/填充 × 单色/双色朱红 `#D65845`），供仓库内构建与贡献者参照；运行时由 `MenuBarNymphaeaMarkView` 以原生 CoreGraphics 矢量绘制 |

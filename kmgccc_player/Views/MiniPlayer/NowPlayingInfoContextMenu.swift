@@ -462,7 +462,7 @@ struct NowPlayingInfoContextMenu: View {
 }
 
 @MainActor
-private struct TrackAudioRelocationAction {
+struct TrackAudioRelocationAction {
     let libraryVM: LibraryViewModel
     let uiState: UIStateViewModel
 

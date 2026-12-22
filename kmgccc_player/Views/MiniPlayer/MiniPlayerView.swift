@@ -967,6 +967,9 @@ struct PlaybackModeSlider: View {
     let useScreenBlend: Bool
     let pillTintColor: Color?
     let pillTintBlendMode: BlendMode?
+    let usesGlassKnob: Bool
+    let expandAlignment: Alignment
+    let onDragStateChanged: ((Bool) -> Void)?
     let onModeChange: (PlaybackOrderMode) -> Void
     let onCurrentModeRetap: (PlaybackOrderMode) -> Void
     let onInteraction: (() -> Void)?
@@ -984,6 +987,9 @@ struct PlaybackModeSlider: View {
         useScreenBlend: Bool = false,
         pillTintColor: Color? = nil,
         pillTintBlendMode: BlendMode? = nil,
+        usesGlassKnob: Bool = false,
+        expandAlignment: Alignment = .leading,
+        onDragStateChanged: ((Bool) -> Void)? = nil,
         onInteraction: (() -> Void)? = nil,
         scale: CGFloat = 1.0,
         onModeChange: @escaping (PlaybackOrderMode) -> Void,
@@ -1000,6 +1006,9 @@ struct PlaybackModeSlider: View {
         self.useScreenBlend = useScreenBlend
         self.pillTintColor = pillTintColor
         self.pillTintBlendMode = pillTintBlendMode
+        self.usesGlassKnob = usesGlassKnob
+        self.expandAlignment = expandAlignment
+        self.onDragStateChanged = onDragStateChanged
         self.onInteraction = onInteraction
         self.scale = scale
         self.onModeChange = onModeChange
@@ -1011,9 +1020,43 @@ struct PlaybackModeSlider: View {
     @Environment(\.motionTokens) private var motionTokens
     @Environment(\.motionPolicy) private var configuredMotionPolicy
     @State private var dragTranslation: CGFloat = 0
+    @State private var dragStartOffset: CGFloat?
+    @State private var dragStartIndex: Int = 0
+    @State private var optimisticIndex: Int?
     @State private var isDragging: Bool = false
     @State private var animatedModeIndex: Int?
     @State private var modeAnimationTrigger = 0
+
+    private var effectiveModeIndex: Int {
+        optimisticIndex ?? modeIndex
+    }
+
+    private func intentTargetIndex(
+        startIndex: Int,
+        originOffset: CGFloat,
+        translation: CGFloat,
+        predictedTranslation: CGFloat,
+        segmentWidth: CGFloat,
+        maxOffset: CGFloat,
+        count: Int
+    ) -> Int {
+        guard count > 1, segmentWidth > 1 else { return startIndex }
+        let velocityLead = (predictedTranslation - translation) * 0.28
+        let projectedOffset = clampOffset(originOffset + translation + velocityLead, maxValue: maxOffset)
+        var target = max(0, min(count - 1, Int(round(projectedOffset / segmentWidth))))
+
+        // Sense directional intent: even a gentle nudge (>= 8pt) or flick (>= 18pt)
+        // advances one slot in the drag direction unless the release reversed back.
+        let reversedBack = (translation > 0 && velocityLead < -12) || (translation < 0 && velocityLead > 12)
+        if target == startIndex && !reversedBack {
+            if translation >= 8 || predictedTranslation >= 18 {
+                target = min(count - 1, startIndex + 1)
+            } else if translation <= -8 || predictedTranslation <= -18 {
+                target = max(0, startIndex - 1)
+            }
+        }
+        return target
+    }
 
     private var modeIndex: Int {
         switch mode {
@@ -1066,57 +1109,84 @@ struct PlaybackModeSlider: View {
             isolatesGeometryAnimation: isolatesGeometryAnimation
         ) { phase in
             GeometryReader { geometry in
-                let inset: CGFloat = 2 * scale
+                let safePhase = max(0, phase)
+                let clampedPhase = min(1, safePhase)
+                // In glass-knob mode, clamp layout interpolation to [0, 1] so expanding
+                // option edges never overshoot past the capsule boundary and snap back.
+                let layoutPhase = usesGlassKnob ? clampedPhase : safePhase
+                let expandedInset: CGFloat = (usesGlassKnob ? 2.5 : 2) * scale
+                let inset: CGFloat = usesGlassKnob ? (expandedInset * clampedPhase) : expandedInset
+                let trackOpacity: Double = usesGlassKnob ? Double(min(1, clampedPhase / 0.55)) : 1
                 let collapsedWidth = expansionWidths?.lowerBound ?? geometry.size.width
                 let expandedWidth = expansionWidths?.upperBound ?? geometry.size.width
-                let width = collapsedWidth + (expandedWidth - collapsedWidth) * phase
+                let width = collapsedWidth + (expandedWidth - collapsedWidth) * layoutPhase
                 let totalWidth = max(0, width - inset * 2)
-                let collapsedSegmentWidth = max(0, collapsedWidth - inset * 2)
-                let expandedSegmentWidth = max(0, expandedWidth - inset * 2) / CGFloat(allModes.count)
-                // Interpolate the two endpoint segments, not a segment derived
-                // from the changing track width. The selected center then moves
-                // directly between its collapsed and expanded positions.
+                let collapsedSegmentWidth = usesGlassKnob
+                    ? max(0, collapsedWidth)
+                    : max(0, collapsedWidth - expandedInset * 2)
+                let expandedSegmentWidth = max(0, expandedWidth - expandedInset * 2) / CGFloat(allModes.count)
                 let segmentWidth = min(totalWidth, max(0,
-                    collapsedSegmentWidth + (expandedSegmentWidth - collapsedSegmentWidth) * phase
+                    collapsedSegmentWidth + (expandedSegmentWidth - collapsedSegmentWidth) * layoutPhase
                 ))
-                let positionProgress = max(0, phase)
-                let baseOffset = CGFloat(modeIndex) * expandedSegmentWidth * positionProgress
-                let reveal = min(1, max(0, (phase - 0.12) / 0.63))
-                // Adjacent icons must separate too, not just clear the selected
-                // one. This keeps the three secondary icons from overlapping.
+                let positionProgress = layoutPhase
+                let activeIndex = effectiveModeIndex
+                let activeMode = modeForIndex(activeIndex)
+                let baseOffset = CGFloat(activeIndex) * expandedSegmentWidth * positionProgress
+                let reveal = min(1, max(0, (clampedPhase - 0.12) / 0.63))
                 let separation = expandedSegmentWidth * positionProgress
                 let clearance = min(1, max(0,
                     (separation - iconSize * 1.25) / (iconSize * 0.75)
                 ))
                 let secondaryOpacity = reveal * reveal * (3 - 2 * reveal)
                     * clearance * clearance * (3 - 2 * clearance)
-                let effectiveDrag = (isDragging && isExpanded) ? dragTranslation : 0
-                let knobOffset = clampOffset(baseOffset + effectiveDrag, maxValue: totalWidth - segmentWidth)
+                let rawDragOffset = (dragStartOffset ?? baseOffset) + dragTranslation
+                let knobOffset = clampOffset(
+                    (isDragging && isExpanded) ? rawDragOffset : baseOffset,
+                    maxValue: totalWidth - segmentWidth
+                )
                 let snap = snapAnimation
 
                 ZStack(alignment: .leading) {
                     Capsule()
                         .fill(.ultraThinMaterial)
+                        .opacity(trackOpacity)
                         .allowsHitTesting(false)
 
                     Capsule()
                         .fill(trackFill)
                         .compositingGroup()
                         .blendMode(colorScheme == .dark ? .plusLighter : .plusDarker)
+                        .opacity(trackOpacity)
                         .allowsHitTesting(false)
 
-                    Capsule()
-                        .fill(knobFill)
-                        .compositingGroup()
-                        .blendMode(pillTintBlendMode ?? .normal)
-                        .frame(width: segmentWidth, height: geometry.size.height - inset * 2)
-                        .offset(x: knobOffset + inset)
-                        .allowsHitTesting(false)
-                        .motionAnimation(
-                            motionTokens.miniPlayerControl,
-                            value: modeIndex,
-                            enabled: motionPolicy != .disabled && !isDragging
-                        )
+                    if usesGlassKnob {
+                        Color.clear
+                            .frame(width: segmentWidth, height: max(1, geometry.size.height - inset * 2))
+                            .glassEffect(
+                                pillTintColor.map { .clear.tint($0.opacity(0.10)) } ?? .clear,
+                                in: Capsule()
+                            )
+                            .offset(x: knobOffset + inset)
+                            .allowsHitTesting(false)
+                            .motionAnimation(
+                                motionTokens.miniPlayerControl,
+                                value: activeIndex,
+                                enabled: motionPolicy != .disabled && !isDragging
+                            )
+                    } else {
+                        Capsule()
+                            .fill(knobFill)
+                            .compositingGroup()
+                            .blendMode(pillTintBlendMode ?? .normal)
+                            .frame(width: segmentWidth, height: max(1, geometry.size.height - inset * 2))
+                            .offset(x: knobOffset + inset)
+                            .allowsHitTesting(false)
+                            .motionAnimation(
+                                motionTokens.miniPlayerControl,
+                                value: activeIndex,
+                                enabled: motionPolicy != .disabled && !isDragging
+                            )
+                    }
 
                     // Keep semantic identities alive while folding. Reusing array
                     // position zero for a different mode replaces the visible icon.
@@ -1127,50 +1197,80 @@ struct PlaybackModeSlider: View {
                             segmentButton(
                                 systemImage: symbol(for: modeValue),
                                 mode: modeValue,
-                                isSelected: mode == modeValue,
+                                isSelected: activeMode == modeValue,
                                 width: segmentWidth,
                                 snap: snap
                             )
                             .offset(x: CGFloat(index(for: modeValue)) * expandedSegmentWidth * positionProgress)
-                            .opacity(modeValue == mode ? 1 : secondaryOpacity)
-                            .allowsHitTesting(modeValue == mode || (isExpanded && phase >= 0.98))
-                            .accessibilityHidden(modeValue != mode && (!isExpanded || phase < 0.98))
+                            .opacity(modeValue == activeMode ? 1 : secondaryOpacity)
+                            .allowsHitTesting(modeValue == activeMode || (isExpanded && clampedPhase >= 0.72))
+                            .accessibilityHidden(modeValue != activeMode && (!isExpanded || clampedPhase < 0.72))
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, inset)
+                    .clipShape(Capsule())
                 }
                 .frame(width: width, height: geometry.size.height, alignment: .leading)
-                .clipShape(Capsule())
                 .contentShape(Capsule())
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 0)
+                .highPriorityGesture(
+                    DragGesture(minimumDistance: 4)
                         .onChanged { value in
-                            guard isExpanded, phase >= 0.98 else { return }
+                            guard isExpanded, clampedPhase >= 0.72 else { return }
                             onInteraction?()
-                            isDragging = true
+                            if !isDragging {
+                                isDragging = true
+                                onDragStateChanged?(true)
+                                let thumbCenter = baseOffset + inset + segmentWidth * 0.5
+                                if abs(value.startLocation.x - thumbCenter) <= segmentWidth * 0.75 {
+                                    dragStartOffset = baseOffset
+                                    dragStartIndex = activeIndex
+                                } else {
+                                    let jumpOffset = clampOffset(
+                                        value.startLocation.x - inset - segmentWidth * 0.5,
+                                        maxValue: totalWidth - segmentWidth
+                                    )
+                                    dragStartOffset = jumpOffset
+                                    dragStartIndex = max(0, min(allModes.count - 1, Int(round(jumpOffset / max(1, expandedSegmentWidth)))))
+                                }
+                            }
                             dragTranslation = value.translation.width
                         }
                         .onEnded { value in
-                            guard isExpanded, phase >= 0.98 else { return }
+                            guard isDragging else { return }
                             onInteraction?()
-                            let raw = baseOffset + value.translation.width
-                            let index = Int(round(raw / segmentWidth))
-                            let clampedIndex = max(0, min(3, index))
-                            let targetMode = modeForIndex(clampedIndex)
-                            finishDrag(at: targetMode, snap: snap)
+                            let origin = dragStartOffset ?? baseOffset
+                            let targetIndex = intentTargetIndex(
+                                startIndex: dragStartIndex,
+                                originOffset: origin,
+                                translation: value.translation.width,
+                                predictedTranslation: value.predictedEndTranslation.width,
+                                segmentWidth: expandedSegmentWidth,
+                                maxOffset: totalWidth - segmentWidth,
+                                count: allModes.count
+                            )
+                            let targetMode = modeForIndex(targetIndex)
+                            dragStartOffset = nil
+                            finishDrag(at: targetMode, targetIndex: targetIndex, snap: snap)
+                            onDragStateChanged?(false)
                         }
                 )
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: expandAlignment)
             }
         }
         .opacity(isEnabled ? 1 : 0.4)
         .disabled(!isEnabled)
         .onChange(of: isExpanded) { _, expanded in
             guard !expanded else { return }
+            if isDragging {
+                onDragStateChanged?(false)
+            }
             isDragging = false
+            dragStartOffset = nil
             dragTranslation = 0
         }
         .onChange(of: modeIndex) { oldValue, newValue in
+            optimisticIndex = nil
             guard oldValue != newValue else { return }
             animatedModeIndex = newValue
             DispatchQueue.main.async {
@@ -1181,31 +1281,32 @@ struct PlaybackModeSlider: View {
 
     private func commitModeChange(_ newMode: PlaybackOrderMode, snap: Animation?) {
         onInteraction?()
+        let nextIndex = index(for: newMode)
         if motionPolicy == .disabled {
             var tx = Transaction()
             tx.disablesAnimations = true
             withTransaction(tx) {
+                optimisticIndex = nextIndex
                 onModeChange(newMode)
             }
         } else {
             withAnimation(snap) {
+                optimisticIndex = nextIndex
                 onModeChange(newMode)
             }
         }
     }
 
-    /// Finish a drag in one transaction so the knob animates directly from
-    /// the release position to the selected segment. Resetting the drag state
-    /// before changing `mode` makes the knob briefly jump back to its old
-    /// segment before the mode animation starts.
-    private func finishDrag(at newMode: PlaybackOrderMode, snap: Animation?) {
+    /// Finish a drag in one transaction with optimistic target index so the knob
+    /// glides directly from the release point to the target slot with zero flash
+    /// even when the coordinator updates `mode` asynchronously.
+    private func finishDrag(at newMode: PlaybackOrderMode, targetIndex: Int, snap: Animation?) {
         if newMode != mode {
-            // Keep the existing interaction pulse for a drag that commits a
-            // new mode; `onEnded` already emitted the first interaction event.
             onInteraction?()
         }
 
         let update = {
+            optimisticIndex = targetIndex
             dragTranslation = 0
             isDragging = false
             if newMode != mode {
@@ -1323,6 +1424,9 @@ struct AppleMusicPlaybackModeSlider: View {
     let useScreenBlend: Bool
     let pillTintColor: Color?
     let pillTintBlendMode: BlendMode?
+    let usesGlassKnob: Bool
+    let expandAlignment: Alignment
+    let onDragStateChanged: ((Bool) -> Void)?
     let onInteraction: (() -> Void)?
     let scale: CGFloat
     let onModeChange: (AppleMusicPlaybackMode) -> Void
@@ -1340,6 +1444,9 @@ struct AppleMusicPlaybackModeSlider: View {
         useScreenBlend: Bool = false,
         pillTintColor: Color? = nil,
         pillTintBlendMode: BlendMode? = nil,
+        usesGlassKnob: Bool = false,
+        expandAlignment: Alignment = .leading,
+        onDragStateChanged: ((Bool) -> Void)? = nil,
         onInteraction: (() -> Void)? = nil,
         scale: CGFloat = 1.0,
         onModeChange: @escaping (AppleMusicPlaybackMode) -> Void,
@@ -1356,6 +1463,9 @@ struct AppleMusicPlaybackModeSlider: View {
         self.useScreenBlend = useScreenBlend
         self.pillTintColor = pillTintColor
         self.pillTintBlendMode = pillTintBlendMode
+        self.usesGlassKnob = usesGlassKnob
+        self.expandAlignment = expandAlignment
+        self.onDragStateChanged = onDragStateChanged
         self.onInteraction = onInteraction
         self.scale = scale
         self.onModeChange = onModeChange
@@ -1367,9 +1477,40 @@ struct AppleMusicPlaybackModeSlider: View {
     @Environment(\.motionTokens) private var motionTokens
     @Environment(\.motionPolicy) private var configuredMotionPolicy
     @State private var dragTranslation: CGFloat = 0
+    @State private var dragStartOffset: CGFloat?
+    @State private var dragStartIndex: Int = 0
+    @State private var optimisticIndex: Int?
     @State private var isDragging: Bool = false
     @State private var animatedMode: AppleMusicPlaybackMode?
     @State private var modeAnimationTrigger = 0
+
+    private var effectiveModeIndex: Int {
+        optimisticIndex ?? modeIndex
+    }
+
+    private func intentTargetIndex(
+        startIndex: Int,
+        originOffset: CGFloat,
+        translation: CGFloat,
+        predictedTranslation: CGFloat,
+        segmentWidth: CGFloat,
+        maxOffset: CGFloat,
+        count: Int
+    ) -> Int {
+        guard count > 1, segmentWidth > 1 else { return startIndex }
+        let velocityLead = (predictedTranslation - translation) * 0.28
+        let projectedOffset = clampOffset(originOffset + translation + velocityLead, maxValue: maxOffset)
+        var target = max(0, min(count - 1, Int(round(projectedOffset / segmentWidth))))
+        let reversedBack = (translation > 0 && velocityLead < -12) || (translation < 0 && velocityLead > 12)
+        if target == startIndex && !reversedBack {
+            if translation >= 8 || predictedTranslation >= 18 {
+                target = min(count - 1, startIndex + 1)
+            } else if translation <= -8 || predictedTranslation <= -18 {
+                target = max(0, startIndex - 1)
+            }
+        }
+        return target
+    }
 
     private var modeIndex: Int {
         index(for: mode)
@@ -1384,57 +1525,82 @@ struct AppleMusicPlaybackModeSlider: View {
             isolatesGeometryAnimation: isolatesGeometryAnimation
         ) { phase in
             GeometryReader { geometry in
-                let inset: CGFloat = 2 * scale
+                let safePhase = max(0, phase)
+                let clampedPhase = min(1, safePhase)
+                let layoutPhase = usesGlassKnob ? clampedPhase : safePhase
+                let expandedInset: CGFloat = (usesGlassKnob ? 2.5 : 2) * scale
+                let inset: CGFloat = usesGlassKnob ? (expandedInset * clampedPhase) : expandedInset
+                let trackOpacity: Double = usesGlassKnob ? Double(min(1, clampedPhase / 0.55)) : 1
                 let collapsedWidth = expansionWidths?.lowerBound ?? geometry.size.width
                 let expandedWidth = expansionWidths?.upperBound ?? geometry.size.width
-                let width = collapsedWidth + (expandedWidth - collapsedWidth) * phase
+                let width = collapsedWidth + (expandedWidth - collapsedWidth) * layoutPhase
                 let totalWidth = max(0, width - inset * 2)
-                let collapsedSegmentWidth = max(0, collapsedWidth - inset * 2)
-                let expandedSegmentWidth = max(0, expandedWidth - inset * 2) / CGFloat(allModes.count)
-                // Interpolate the two endpoint segments, not a segment derived
-                // from the changing track width. The selected center then moves
-                // directly between its collapsed and expanded positions.
+                let collapsedSegmentWidth = usesGlassKnob
+                    ? max(0, collapsedWidth)
+                    : max(0, collapsedWidth - expandedInset * 2)
+                let expandedSegmentWidth = max(0, expandedWidth - expandedInset * 2) / CGFloat(allModes.count)
                 let segmentWidth = min(totalWidth, max(0,
-                    collapsedSegmentWidth + (expandedSegmentWidth - collapsedSegmentWidth) * phase
+                    collapsedSegmentWidth + (expandedSegmentWidth - collapsedSegmentWidth) * layoutPhase
                 ))
-                let positionProgress = max(0, phase)
-                let baseOffset = CGFloat(modeIndex) * expandedSegmentWidth * positionProgress
-                let reveal = min(1, max(0, (phase - 0.12) / 0.63))
-                // Adjacent icons must separate too, not just clear the selected
-                // one. This keeps the three secondary icons from overlapping.
+                let positionProgress = layoutPhase
+                let activeIndex = effectiveModeIndex
+                let activeMode = modeForIndex(activeIndex)
+                let baseOffset = CGFloat(activeIndex) * expandedSegmentWidth * positionProgress
+                let reveal = min(1, max(0, (clampedPhase - 0.12) / 0.63))
                 let separation = expandedSegmentWidth * positionProgress
                 let clearance = min(1, max(0,
                     (separation - iconSize * 1.25) / (iconSize * 0.75)
                 ))
                 let secondaryOpacity = reveal * reveal * (3 - 2 * reveal)
                     * clearance * clearance * (3 - 2 * clearance)
-                let effectiveDrag = (isDragging && isExpanded) ? dragTranslation : 0
-                let knobOffset = clampOffset(baseOffset + effectiveDrag, maxValue: totalWidth - segmentWidth)
+                let rawDragOffset = (dragStartOffset ?? baseOffset) + dragTranslation
+                let knobOffset = clampOffset(
+                    (isDragging && isExpanded) ? rawDragOffset : baseOffset,
+                    maxValue: totalWidth - segmentWidth
+                )
                 let snap = snapAnimation
 
                 ZStack(alignment: .leading) {
                     Capsule()
                         .fill(.ultraThinMaterial)
+                        .opacity(trackOpacity)
                         .allowsHitTesting(false)
 
                     Capsule()
                         .fill(trackFill)
                         .compositingGroup()
                         .blendMode(colorScheme == .dark ? .plusLighter : .plusDarker)
+                        .opacity(trackOpacity)
                         .allowsHitTesting(false)
 
-                    Capsule()
-                        .fill(knobFill)
-                        .compositingGroup()
-                        .blendMode(pillTintBlendMode ?? .normal)
-                        .frame(width: segmentWidth, height: geometry.size.height - inset * 2)
-                        .offset(x: knobOffset + inset)
-                        .allowsHitTesting(false)
-                        .motionAnimation(
-                            motionTokens.miniPlayerControl,
-                            value: modeIndex,
-                            enabled: motionPolicy != .disabled && !isDragging
-                        )
+                    if usesGlassKnob {
+                        Color.clear
+                            .frame(width: segmentWidth, height: max(1, geometry.size.height - inset * 2))
+                            .glassEffect(
+                                pillTintColor.map { .clear.tint($0.opacity(0.10)) } ?? .clear,
+                                in: Capsule()
+                            )
+                            .offset(x: knobOffset + inset)
+                            .allowsHitTesting(false)
+                            .motionAnimation(
+                                motionTokens.miniPlayerControl,
+                                value: activeIndex,
+                                enabled: motionPolicy != .disabled && !isDragging
+                            )
+                    } else {
+                        Capsule()
+                            .fill(knobFill)
+                            .compositingGroup()
+                            .blendMode(pillTintBlendMode ?? .normal)
+                            .frame(width: segmentWidth, height: max(1, geometry.size.height - inset * 2))
+                            .offset(x: knobOffset + inset)
+                            .allowsHitTesting(false)
+                            .motionAnimation(
+                                motionTokens.miniPlayerControl,
+                                value: activeIndex,
+                                enabled: motionPolicy != .disabled && !isDragging
+                            )
+                    }
 
                     // Keep semantic identities alive while folding. Reusing array
                     // position zero for a different mode replaces the visible icon.
@@ -1445,53 +1611,94 @@ struct AppleMusicPlaybackModeSlider: View {
                             segmentButton(
                                 systemImage: symbol(for: modeValue),
                                 mode: modeValue,
-                                isSelected: mode == modeValue,
+                                isSelected: activeMode == modeValue,
                                 width: segmentWidth,
                                 snap: snap
                             )
                             .offset(x: CGFloat(index(for: modeValue)) * expandedSegmentWidth * positionProgress)
-                            .opacity(modeValue == mode ? 1 : secondaryOpacity)
-                            .allowsHitTesting(modeValue == mode || (isExpanded && phase >= 0.98))
-                            .accessibilityHidden(modeValue != mode && (!isExpanded || phase < 0.98))
+                            .opacity(modeValue == activeMode ? 1 : secondaryOpacity)
+                            .allowsHitTesting(modeValue == activeMode || (isExpanded && clampedPhase >= 0.72))
+                            .accessibilityHidden(modeValue != activeMode && (!isExpanded || clampedPhase < 0.72))
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, inset)
+                    .clipShape(Capsule())
                 }
                 .frame(width: width, height: geometry.size.height, alignment: .leading)
-                .clipShape(Capsule())
                 .contentShape(Capsule())
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 0)
+                .highPriorityGesture(
+                    DragGesture(minimumDistance: 4)
                         .onChanged { value in
-                            guard isExpanded, phase >= 0.98 else { return }
+                            guard isExpanded, clampedPhase >= 0.72 else { return }
                             onInteraction?()
-                            isDragging = true
+                            if !isDragging {
+                                isDragging = true
+                                onDragStateChanged?(true)
+                                let thumbCenter = baseOffset + inset + segmentWidth * 0.5
+                                if abs(value.startLocation.x - thumbCenter) <= segmentWidth * 0.75 {
+                                    dragStartOffset = baseOffset
+                                    dragStartIndex = activeIndex
+                                } else {
+                                    let jumpOffset = clampOffset(
+                                        value.startLocation.x - inset - segmentWidth * 0.5,
+                                        maxValue: totalWidth - segmentWidth
+                                    )
+                                    dragStartOffset = jumpOffset
+                                    dragStartIndex = max(0, min(allModes.count - 1, Int(round(jumpOffset / max(1, expandedSegmentWidth)))))
+                                }
+                            }
                             dragTranslation = value.translation.width
                         }
                         .onEnded { value in
-                            guard isExpanded, phase >= 0.98 else { return }
+                            guard isDragging else { return }
                             onInteraction?()
-                            let raw = baseOffset + value.translation.width
-                            let index = Int(round(raw / segmentWidth))
-                            dragTranslation = 0
-                            isDragging = false
-                            let clampedIndex = max(0, min(AppleMusicPlaybackMode.allCases.count - 1, index))
-                            let targetMode = modeForIndex(clampedIndex)
-                            guard targetMode != mode else { return }
-                            commitModeChange(targetMode, snap: snap)
+                            let origin = dragStartOffset ?? baseOffset
+                            let targetIndex = intentTargetIndex(
+                                startIndex: dragStartIndex,
+                                originOffset: origin,
+                                translation: value.translation.width,
+                                predictedTranslation: value.predictedEndTranslation.width,
+                                segmentWidth: expandedSegmentWidth,
+                                maxOffset: totalWidth - segmentWidth,
+                                count: allModes.count
+                            )
+                            let targetMode = modeForIndex(targetIndex)
+                            let commitUpdate = {
+                                optimisticIndex = targetIndex
+                                dragStartOffset = nil
+                                dragTranslation = 0
+                                isDragging = false
+                                if targetMode != mode {
+                                    onModeChange(targetMode)
+                                }
+                            }
+                            if motionPolicy == .disabled {
+                                var tx = Transaction()
+                                tx.disablesAnimations = true
+                                withTransaction(tx, commitUpdate)
+                            } else {
+                                withAnimation(snap, commitUpdate)
+                            }
+                            onDragStateChanged?(false)
                         }
                 )
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: expandAlignment)
             }
         }
         .opacity(isEnabled ? 1 : 0.4)
         .disabled(!isEnabled)
         .onChange(of: isExpanded) { _, expanded in
             guard !expanded else { return }
+            if isDragging {
+                onDragStateChanged?(false)
+            }
             isDragging = false
+            dragStartOffset = nil
             dragTranslation = 0
         }
         .onChange(of: mode) { oldValue, newValue in
+            optimisticIndex = nil
             guard oldValue != newValue else { return }
             animatedMode = newValue
             DispatchQueue.main.async {
@@ -1502,14 +1709,17 @@ struct AppleMusicPlaybackModeSlider: View {
 
     private func commitModeChange(_ newMode: AppleMusicPlaybackMode, snap: Animation?) {
         onInteraction?()
+        let nextIndex = index(for: newMode)
         if motionPolicy == .disabled {
             var tx = Transaction()
             tx.disablesAnimations = true
             withTransaction(tx) {
+                optimisticIndex = nextIndex
                 onModeChange(newMode)
             }
         } else {
             withAnimation(snap) {
+                optimisticIndex = nextIndex
                 onModeChange(newMode)
             }
         }

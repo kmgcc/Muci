@@ -13,6 +13,7 @@ nonisolated enum SettingsCategory: String, CaseIterable, Identifiable {
     case appearance
     case nowPlaying
     case fullscreen
+    case menuBar
     case audio
     case externalPlayback
     case library
@@ -28,6 +29,7 @@ nonisolated enum SettingsCategory: String, CaseIterable, Identifiable {
         case .appearance: return "外观"
         case .nowPlaying: return "settings.section.now_playing"
         case .fullscreen: return "全屏播放"
+        case .menuBar: return "菜单栏"
         case .audio: return "音频"
         case .externalPlayback: return "外部播放"
         case .library: return "资料库"
@@ -43,6 +45,7 @@ nonisolated enum SettingsCategory: String, CaseIterable, Identifiable {
         case .appearance: return "paintpalette"
         case .nowPlaying: return "macwindow"
         case .fullscreen: return "arrow.up.left.and.arrow.down.right"
+        case .menuBar: return "menubar.rectangle"
         case .audio: return "waveform"
         case .externalPlayback: return "music.note.tv"
         case .library: return "music.note.house"

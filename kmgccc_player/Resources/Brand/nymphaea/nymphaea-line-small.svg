@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="8 16 236 236" fill="none" role="img" aria-label="Muci">
+  <!-- Small line-art brand mark (optical stroke 17, opened notch, monochrome) -->
+  <path id="lily-leaf" d="M136.5 40C53.5 40 -10 141 64 204.5C138 268 236 208.5 217 106.5C216 101.2 213.2 96.5 208.8 96.2C187.5 94.8 145 117.5 129.5 130.8C147.8 107.8 154.5 78.5 152.2 58.2C151.1 48.8 146.8 40 136.5 40Z" fill="none" stroke="currentColor" stroke-width="17" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle id="accent-dot" cx="200" cy="54" r="22" fill="currentColor"/>
+</svg>

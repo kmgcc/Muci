@@ -109,8 +109,16 @@ final class UIStateViewModel {
         let onDismiss: (@MainActor (_ userInitiated: Bool) -> Void)?
     }
 
+    enum PendingMenuBarTrackAction: Equatable {
+        case editTrack(UUID)
+        case showTrackDetails(UUID)
+        case editExternalPlaybackInfo
+        case showMusicEnrichment
+    }
+
     var pendingSettingsNavigation: PendingSettingsNavigationRequest?
     var pendingSettingsNavigationAction: (id: UUID, action: SettingsNavigationAction)?
+    var pendingMenuBarTrackAction: PendingMenuBarTrackAction?
 
     private var motionPolicy: MotionPolicy {
         MotionPolicy.system(
