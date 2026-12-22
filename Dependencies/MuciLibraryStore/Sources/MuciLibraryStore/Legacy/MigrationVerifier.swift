@@ -544,8 +544,21 @@ extension LegacyMigrator {
                     SELECT source_id, relative_path FROM media_location
                     WHERE media_asset_id = (SELECT media_asset_id FROM track WHERE id = ?) AND is_primary = 1
                     """, arguments: [id])
-                if (row?["source_id"] as String?) != membership["sourceID"].string || (row?["relative_path"] as String?) != membership["relativePath"].string {
-                    problems.append("\(id): source membership differs")
+                let source = membership["sourceID"].string, expected = membership["relativePath"].string
+                let actualSource = row?["source_id"] as String?, actual = row?["relative_path"] as String?
+                if actualSource != source || actual != expected {
+                    // One difference is right: another song holds v1's path, and
+                    // this one is unnamed or named by its own audio.
+                    let taken = try Bool.fetchOne(db, sql: """
+                        SELECT 1 FROM media_location WHERE source_id = ? AND relative_path = ?
+                          AND media_asset_id != (SELECT media_asset_id FROM track WHERE id = ?)
+                        """, arguments: [source, expected, id]) == true
+                    let root = try String.fetchOne(db, sql: "SELECT last_known_path FROM source WHERE id = ?", arguments: [source]) ?? ""
+                    let lastPath = ref["lastKnownPath"].string ?? meta["originalFilePath"].string
+                    let own = root.isEmpty ? nil : lastPath.flatMap { Self.relative($0, under: root) }
+                    if !taken || actualSource != source || (actual != nil && actual != own) {
+                        problems.append("\(id): source membership differs")
+                    }
                 }
             }
             for identity in [ref["ncmSourceIdentity"], meta["ncmSourceIdentity"]] + ref["alternateLocations"].array.map({ $0["ncmSourceIdentity"] })

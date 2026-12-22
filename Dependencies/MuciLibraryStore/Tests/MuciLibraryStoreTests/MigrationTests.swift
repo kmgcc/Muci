@@ -223,4 +223,59 @@ import Testing
             #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM library WHERE id = 'LIB-1'") == 1)
         }
     }
+
+    /// Two songs converted from one NCM file: v1 recorded that file as the
+    /// source membership of both.
+    @Test func twoSongsOfOneNCMFileShareItsPath() throws {
+        let legacy = try makeLegacyLibrary()
+        let target = FileManager.default.temporaryDirectory.appendingPathComponent("target-\(UUID().uuidString).muci-migrating")
+        let globalRoot = FileManager.default.temporaryDirectory.appendingPathComponent("global-\(UUID().uuidString)")
+        defer {
+            for url in [legacy, target, globalRoot] { try? FileManager.default.removeItem(at: url) }
+        }
+        for (id, audio) in [("T3", "NCM/song.mp3"), ("T4", "NCM/song (2).mp3")] {
+            var meta = track(id, title: "Converted", extra: [:])
+            var locator = try #require(meta["mediaLocator"] as? [String: Any])
+            var referenced = try #require(locator["referenced"] as? [String: Any])
+            referenced["lastKnownPath"] = "/music/\(audio)"
+            referenced["sourceMemberships"] = [["sourceID": "S1", "relativePath": "NCM/song.ncm"]]
+            referenced["ncmSourceIdentity"] = ["path": "/music/NCM/song.ncm", "fileSize": 9]
+            locator["referenced"] = referenced
+            meta["mediaLocator"] = locator
+            try write(legacy, "Tracks/\(id)/meta.json", meta)
+        }
+        func migrate() throws -> MigrationReport {
+            try LegacyMigrator(legacyRoot: legacy, targetRoot: target, globalRoot: globalRoot).run()
+        }
+        func places() throws -> [String] {
+            let store = try LibraryStore(rootURL: target)
+            defer { try? store.pool.close() }
+            return try store.pool.read { db in
+                try String.fetchAll(db, sql: """
+                    SELECT t.id || '|' || coalesce(l.relative_path, '') || '|' || l.last_known_path
+                    FROM track t JOIN media_location l ON l.media_asset_id = t.media_asset_id AND l.is_primary = 1
+                    WHERE t.id IN ('T3', 'T4') ORDER BY t.id
+                    """)
+            }
+        }
+
+        let report = try migrate()
+        #expect(report.failures.isEmpty, "\(report.checks)")
+        #expect(report.anomalies["location.duplicatePath"]?.count == 1)
+        #expect(try places() == ["T3|NCM/song.ncm|/music/NCM/song.mp3", "T4|NCM/song (2).mp3|/music/NCM/song (2).mp3"])
+
+        // Any other path is still a wrong membership.
+        do {
+            let store = try LibraryStore(rootURL: target)
+            try store.pool.write { db in try db.execute(sql: "UPDATE media_location SET relative_path = 'NCM/other.mp3' WHERE media_asset_id = 'T4'") }
+            try store.pool.close()
+        }
+        #expect(try migrate().failures.contains("sidecar_coverage"))
+
+        // The holder leaves the old library while paused: the other song takes its path.
+        try FileManager.default.removeItem(at: legacy.appendingPathComponent("Tracks/T3"))
+        let again = try migrate()
+        #expect(again.failures.isEmpty, "\(again.checks)")
+        #expect(try places() == ["T4|NCM/song.ncm|/music/NCM/song (2).mp3"])
+    }
 }

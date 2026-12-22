@@ -639,7 +639,11 @@ public final class LegacyMigrator {
             if ref["sourceMemberships"].array.count > 1 { report.anomaly("location.multipleMemberships", id) }
             if let sourceID, let path = relative, !usedPaths.insert("\(sourceID)/\(path)").inserted {
                 report.anomaly("location.duplicatePath", "\(id): \(path)")
-                relative = nil
+                // Two songs converted from one original both name it: the
+                // later one is named by its own audio, when that is free.
+                let root = sourcePaths[sourceID] ?? ""
+                let own = root.isEmpty ? nil : lastPath.flatMap { Self.relative($0, under: root) }
+                relative = own.flatMap { usedPaths.insert("\(sourceID)/\($0)").inserted ? $0 : nil }
             }
             ops.add("""
                 INSERT INTO media_location (id, media_asset_id, kind, source_id, relative_path, file_bookmark, last_known_path, is_primary,
@@ -765,7 +769,9 @@ public final class LegacyMigrator {
             let association = meta["ncmConversionAssociation"]
             ops.add("""
                 INSERT INTO conversion_record (id, source_path, source_identity, output_media_asset_id, track_id, state, payload)
-                VALUES (?, ?, ?, ?, ?, 'completed', ?) ON CONFLICT(id) DO NOTHING
+                VALUES (?, ?, ?, ?, ?, 'completed', ?)
+                ON CONFLICT(id) DO UPDATE SET output_media_asset_id = coalesce(output_media_asset_id, excluded.output_media_asset_id),
+                  track_id = coalesce(track_id, excluded.track_id)
                 """, [association["operationID"].string ?? UUID().uuidString, association["sourcePath"].string ?? meta["ncmSourcePath"].string,
                       association["sourceIdentity"].jsonText, assetID, id, association.jsonText ?? "{}"])
         }
@@ -844,6 +850,12 @@ public final class LegacyMigrator {
     /// record so deletion can ignore the original too (design §10).
     func ncmIdentity(_ ops: inout Ops, _ identity: LJ, asset: String, track: String, locationID: String, sourcePath: String? = nil) {
         guard let text = identity.jsonText else { return }
+        // A song rebuilt after a pause: its record lost the link with the
+        // rows that were replaced.
+        ops.add("""
+            UPDATE conversion_record SET output_media_asset_id = ?, track_id = ?
+            WHERE source_identity = ? AND state = 'completed' AND output_media_asset_id IS NULL AND track_id IS NULL
+            """, [asset, track, text])
         ops.add("""
             INSERT INTO conversion_record (id, source_path, source_identity, output_media_asset_id, track_id, state, payload)
             SELECT ?, ?, ?, ?, ?, 'completed', ?
@@ -1264,7 +1276,9 @@ public final class LegacyMigrator {
                 INSERT INTO conversion_record (id, source_path, source_identity, output_media_asset_id, track_id, state, payload)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET payload = excluded.payload, state = excluded.state,
-                  source_path = coalesce(excluded.source_path, source_path)
+                  source_path = coalesce(excluded.source_path, source_path),
+                  output_media_asset_id = coalesce(output_media_asset_id, excluded.output_media_asset_id),
+                  track_id = coalesce(track_id, excluded.track_id)
                 """, [id, record["sourcePath"].string, record["sourceIdentity"].jsonText, track, track,
                       record["state"].string ?? "unknown", record.jsonText ?? "{}"])
             count("conversions")

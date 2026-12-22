@@ -92,6 +92,7 @@ extension LegacyMigrator {
                                     arguments: [LJ(Array(programs)).jsonText])
             })
         }
+        ids.formUnion(try tracksSharingPaths(with: ids))
         // Files first, rows second: a crash in between finds the same
         // change again and repeats both steps.
         let (assets, files) = try store.pool.read { db -> ([String], [String]) in
@@ -136,6 +137,37 @@ extension LegacyMigrator {
         }
         report.reprocessedTracks += ids.count
         return nil
+    }
+
+    /// Other songs whose v1 membership names a path one of `ids` holds now.
+    /// Rebuilt with it, the path goes to the same song as in a single run,
+    /// also when its holder was removed.
+    private func tracksSharingPaths(with ids: Set<String>) throws -> Set<String> {
+        let (held, others) = try store.pool.read { db -> (Set<String>, [String]) in
+            let json = LJ(Array(ids)).jsonText
+            let held = try Row.fetchAll(db, sql: """
+                SELECT l.source_id, l.relative_path FROM track t
+                JOIN media_asset a ON a.id = t.media_asset_id AND a.kind = 'file'
+                JOIN media_location l ON l.media_asset_id = a.id AND l.is_primary = 1
+                WHERE t.id IN (SELECT value FROM json_each(?)) AND l.source_id IS NOT NULL AND l.relative_path IS NOT NULL
+                """, arguments: [json]).map { "\($0["source_id"] as String)/\($0["relative_path"] as String)" }
+            let others = try String.fetchAll(db, sql: """
+                SELECT t.id FROM track t JOIN media_asset a ON a.id = t.media_asset_id AND a.kind = 'file'
+                WHERE t.id NOT IN (SELECT value FROM json_each(?))
+                """, arguments: [json])
+            return (Set(held), others)
+        }
+        guard !held.isEmpty else { return [] }
+        return Set(others.filter { id in
+            autoreleasepool {
+                guard let meta = try? LJ.load(url("Tracks/\(id)/meta.json")) else { return false }
+                let ref = meta["mediaLocator"]["referenced"]
+                guard let source = ref["primarySourceID"].string,
+                      let path = ref["sourceMemberships"].array.first(where: { $0["sourceID"].string == source })?["relativePath"].string
+                else { return false }
+                return held.contains("\(source)/\(path)")
+            }
+        })
     }
 
     /// Rebuilds the tracks removed by `prepareReprocess` whose folders still
