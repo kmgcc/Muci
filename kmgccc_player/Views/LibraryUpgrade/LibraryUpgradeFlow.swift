@@ -77,7 +77,7 @@ final class LibraryUpgradeFlow {
         case .failed(let failure):
             if failure.canGoOn { migration.start() } else { close() }
         case .finished: close()
-        case .checking, .running, .stopping: break
+        case .checking, .running, .stopping, .opening: break
         }
     }
 }

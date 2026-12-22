@@ -56,6 +56,9 @@ struct LibraryUpgradeView: View {
         .onChange(of: pageIdentity) { _, page in
             if page == Self.finishedPage { asksToDiscard = false }
         }
+        .onChange(of: isOpening) { _, isOpening in
+            if isOpening { asksToDiscard = false }
+        }
         .confirmationDialog("将旧资料库移到废纸篓？", isPresented: $asksToRemoveLegacy) {
             Button("移到废纸篓", role: .destructive) { Task { await migration.removeLegacy() } }
             Button("取消", role: .cancel) {}
@@ -68,10 +71,14 @@ struct LibraryUpgradeView: View {
 
     private static let finishedPage = 3
 
+    private var isOpening: Bool {
+        if case .opening = migration.phase { true } else { false }
+    }
+
     private var pageIdentity: Int {
         switch migration.phase {
         case .checking, .ready: 0
-        case .running, .stopping, .paused: 1
+        case .running, .stopping, .opening, .paused: 1
         case .failed: 2
         case .finished: Self.finishedPage
         }
@@ -81,7 +88,7 @@ struct LibraryUpgradeView: View {
         switch migration.phase {
         case .checking: introduction(nil)
         case .ready(let assessment): introduction(assessment)
-        case .running, .stopping, .paused: running
+        case .running, .stopping, .opening, .paused: running
         case .failed(let failure): failed(failure)
         case .finished(let report): finished(report)
         }
@@ -163,6 +170,7 @@ struct LibraryUpgradeView: View {
     private var runningText: String {
         switch migration.phase {
         case .stopping: "正在停下…"
+        case .opening: "正在打开新的资料库…"
         case .paused: "升级已暂停，已完成的部分会保留。"
         default: "正在升级“\(migration.library?.name ?? "")”。"
         }
@@ -344,7 +352,7 @@ struct LibraryUpgradeView: View {
                 }
                 Spacer()
                 button("暂停") { migration.pause() }
-            case .stopping:
+            case .stopping, .opening:
                 Spacer()
                 ProgressView().controlSize(.small)
             case .paused:

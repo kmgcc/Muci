@@ -78,7 +78,7 @@ final class LibraryMigrationTests: XCTestCase {
     private func settled(_ migration: LibraryMigrationController, line: UInt = #line) async throws {
         for _ in 0..<600 {
             switch migration.phase {
-            case .checking, .running, .stopping: try await Task.sleep(for: .milliseconds(50))
+            case .checking, .running, .stopping, .opening: try await Task.sleep(for: .milliseconds(50))
             default: return
             }
         }

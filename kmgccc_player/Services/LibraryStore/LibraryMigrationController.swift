@@ -61,6 +61,9 @@ final class LibraryMigrationController {
         case running
         /// On its way to `paused`, or to being discarded.
         case stopping
+        /// Verified; the new library takes its place and opens. Too late to
+        /// cancel.
+        case opening
         case paused
         case failed(Failure)
         case finished(MigrationReport)
@@ -90,7 +93,7 @@ final class LibraryMigrationController {
 
     var isRunning: Bool {
         switch phase {
-        case .running, .stopping: true
+        case .running, .stopping, .opening: true
         default: false
         }
     }
@@ -200,7 +203,7 @@ final class LibraryMigrationController {
         // It was faster than the question.
         if case .finished = phase { return }
         if isRunning {
-            phase = .stopping
+            if case .running = phase { phase = .stopping }
             control?.cancel()
             await task?.value
             // It was faster than the button.
@@ -236,12 +239,17 @@ final class LibraryMigrationController {
                     Log.error("[Migration] not verified: \(report.checks.filter { $0.value != "ok" })", category: .library)
                     return .failed(.notVerified(report))
                 }
+                // Asked to stop while the last songs were checked: the new
+                // library waits, and going on opens it.
+                if case .stopping = phase { return .paused }
+                phase = .opening
                 if try await libraries.finishMigration(plan) {
                     Log.info("[Migration] finished in \(Int(report.totalSeconds)) s", category: .library)
                     self.library = await libraries.legacyLibrary(at: library.root) ?? library
                     measureLegacy()
                     return .finished(report)
                 }
+                phase = .running
             }
             return .failed(.keepsChanging)
         } catch MigrationError.cancelled {

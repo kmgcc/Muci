@@ -248,6 +248,7 @@ struct AutomationLibraryLifecycleHandler {
                 problems += assessment.blockers.map(\.code)
             case .running: phase = "running"
             case .stopping: phase = "stopping"
+            case .opening: phase = "opening"
             case .paused: phase = "paused"
             case .failed(let failure):
                 phase = "failed"
