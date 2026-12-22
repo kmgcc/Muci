@@ -317,7 +317,14 @@ final class StoreImportService {
 
     private func report(_ summary: ImportSummary, failures: [ImportInputFailure], splits: [PendingProgramSplit], target: Target, origin: LibraryImportOrigin) {
         record(summary, failures: failures, splits: splits, origin: origin)
-        guard summary.isComplete, let uiState else { return }
+        guard let uiState else { return }
+        if let error = summary.stoppedBy, LibraryStoreError.isOutOfSpace(error) {
+            // Chosen files are not looked at again by themselves.
+            uiState.dismissSidebarNotice(key: "library.storage")
+            uiState.showSidebarNotice("磁盘空间不足，导入已停止", detail: "已导入 \(summary.newTracks) 首。腾出空间后，请重新导入其余歌曲。",
+                                      style: .warning, noticeKey: "library.storage")
+        }
+        guard summary.isComplete else { return }
         if summary.newTracks > 0 {
             uiState.showSidebarNotice("已导入 \(summary.newTracks) 首歌曲")
         } else if summary.playlistAdditions > 0 {

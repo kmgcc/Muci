@@ -39,9 +39,14 @@ nonisolated struct StoreImportPreparer: ImportPreparer {
     @concurrent
     func prepare(_ request: ImportRequest, in store: LibraryStore) async throws -> PreparedImport {
         let url = request.file.url
-        if url.pathExtension.lowercased() == "ncm" { return try await prepareNCM(request, in: store) }
-        if AudioFormatSupport.isVideoContainer(url) { return try await prepareVideo(request, in: store) }
-        return try await prepareAudio(request, in: store)
+        do {
+            if url.pathExtension.lowercased() == "ncm" { return try await prepareNCM(request, in: store) }
+            if AudioFormatSupport.isVideoContainer(url) { return try await prepareVideo(request, in: store) }
+            return try await prepareAudio(request, in: store)
+        } catch let error as ManagedMediaError where !LibraryStoreError.isOutOfSpace(error) {
+            Log.error("[StoreImport] not copied: \(error)", category: .import)
+            throw StoreImportError.notCopied
+        }
     }
 
     // MARK: Audio files and programs

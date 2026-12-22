@@ -85,6 +85,13 @@ import Testing
         #expect(try lib.store.integrityProblems(full: true).isEmpty)
     }
 
+    @Test func aRefusedCopyCountsAsAFullDisk() {
+        #expect(LibraryStoreError.isOutOfSpace(ManagedMediaError.insufficientSpace(needed: 77_180, available: 60_813_312)))
+        #expect(LibraryStoreError.isOutOfSpace(HashFileAreaError.insufficientSpace(needed: 1, available: 0)))
+        #expect(!LibraryStoreError.isOutOfSpace(ManagedMediaError.copyMismatch("a/A.mp3")))
+        #expect(!LibraryStoreError.isOutOfSpace(HashFileAreaError.copyMismatch))
+    }
+
     private struct FullDisk: ImportPreparer {
         var isFull: @Sendable () -> Bool
 
@@ -334,6 +341,30 @@ import Testing
         try FileManager.default.removeItem(at: filler)
         _ = try await store.createPlaylist(name: "After")
         #expect(try names(store) == ["Before", "After"])
+        #expect(try store.integrityProblems(full: true).isEmpty)
+        try store.close()
+    }
+
+    /// Copied from another disk, so every file takes real space.
+    @Test(.enabled(if: usesVolumes), arguments: [40, 110])
+    func aManagedImportStopsBeforeTheReserveIsUsed(megabytes: Int) async throws {
+        let volume = try Volume(megabytes: megabytes)
+        let store = try LibraryStore.create(at: volume.mount.appendingPathComponent("L"), name: "Volume", mode: "managed")
+        let music = FileManager.default.temporaryDirectory.appendingPathComponent("music-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: music, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: music) }
+        for index in 0..<60 {
+            var data = Data(count: 1 << 20)
+            data[0] = UInt8(index)
+            try data.write(to: music.appendingPathComponent(String(format: "%02d.flac", index)))
+        }
+        let summary = try await store.importFiles(from: DirectoryBatchSequence(roots: [ImportRoot(url: music, sourceID: nil)], batchSize: 10),
+                                                  to: ImportDestination(isManual: true), preparer: ImportTests.TestPreparer(managed: true))
+        #expect(LibraryStoreError.isOutOfSpace(try #require(summary.stoppedBy)))
+        #expect(summary.failed == 0 && summary.failures.isEmpty)
+        #expect(megabytes == 40 ? summary.newTracks == 0 : (1..<60).contains(summary.newTracks))
+        #expect(try store.trackCount() == summary.newTracks)
+        #expect(LibraryStore.availableBytes(at: volume.mount) > 60 << 20 || megabytes == 40)
         #expect(try store.integrityProblems(full: true).isEmpty)
         try store.close()
     }

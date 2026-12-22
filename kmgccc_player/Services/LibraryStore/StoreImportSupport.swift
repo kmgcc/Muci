@@ -165,10 +165,12 @@ final class StoreImportQuestions {
 
 nonisolated enum StoreImportError: LocalizedError {
     case severalSheets
+    case notCopied
 
     var errorDescription: String? {
         switch self {
         case .severalSheets: "发现多份 CUE，请手动选择分轨描述"
+        case .notCopied: "文件未能完整复制到资料库"
         }
     }
 }
