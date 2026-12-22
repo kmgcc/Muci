@@ -24,10 +24,11 @@ struct NowPlayingLyricsTabView: View {
     @State private var lyricsTranslationFontSize: Double = AppSettings.shared.lyricsTranslationFontSize
     @State private var lyricsTranslationFontWeightLight: Int = AppSettings.shared.lyricsTranslationFontWeightLight
     @State private var lyricsTranslationFontWeightDark: Int = AppSettings.shared.lyricsTranslationFontWeightDark
-    @State private var amllLyricsSpringDuration: Double = AppSettings.shared.amllLyricsSpringDuration
-    @State private var amllLyricsSpringBounce: Double = AppSettings.shared.amllLyricsSpringBounce
-    @State private var amllDiscreteWordHighlightEnabled: Bool = AppSettings.shared.amllDiscreteWordHighlightEnabled
-    @State private var amllLyricsRenderQuality: AppSettings.AMLLLyricsRenderQuality = AppSettings.shared.amllLyricsRenderQuality
+    @State private var lyricsSpringDuration: Double = AppSettings.shared.lyricsSpringDuration
+    @State private var lyricsSpringBounce: Double = AppSettings.shared.lyricsSpringBounce
+    @State private var lyricsDynamicSpringDurationEnabled: Bool = AppSettings.shared.lyricsDynamicSpringDurationEnabled
+    @State private var lyricsDiscreteWordHighlightEnabled: Bool = AppSettings.shared.lyricsDiscreteWordHighlightEnabled
+    @State private var lyricsRenderQuality: AppSettings.LyricsRenderQuality = AppSettings.shared.lyricsRenderQuality
     @State private var pendingSpringSettingsRefreshTask: Task<Void, Never>?
     @State private var pendingTypographyRefreshTask: Task<Void, Never>?
 
@@ -65,30 +66,35 @@ struct NowPlayingLyricsTabView: View {
     private var renderingSection: some View {
         SettingsSection("外观") {
             VStack(alignment: .leading, spacing: presentationStyle.groupSpacing) {
-                AMLLLyricsRenderQualitySlider(quality: $amllLyricsRenderQuality)
+                LyricsRenderQualitySlider(quality: $lyricsRenderQuality)
 
                 SettingsSwitchRow(
                     title: "减弱高亮",
-                    isOn: $amllDiscreteWordHighlightEnabled,
+                    isOn: $lyricsDiscreteWordHighlightEnabled,
                     titleFont: presentationStyle.rowLabelFont,
                     info: "开启后歌词逐字亮起。" + (skinOwnedNote("highlight", "高亮") ?? "")
                 )
             }
         }
         .onAppear {
-            amllLyricsSpringDuration = settings.amllLyricsSpringDuration
-            amllLyricsSpringBounce = settings.amllLyricsSpringBounce
-            amllDiscreteWordHighlightEnabled = settings.amllDiscreteWordHighlightEnabled
-            amllLyricsRenderQuality = settings.amllLyricsRenderQuality
+            lyricsSpringDuration = settings.lyricsSpringDuration
+            lyricsSpringBounce = settings.lyricsSpringBounce
+            lyricsDynamicSpringDurationEnabled = settings.lyricsDynamicSpringDurationEnabled
+            lyricsDiscreteWordHighlightEnabled = settings.lyricsDiscreteWordHighlightEnabled
+            lyricsRenderQuality = settings.lyricsRenderQuality
         }
-        .onChange(of: amllLyricsSpringDuration) { _, _ in syncSpringSettingsDebounced() }
-        .onChange(of: amllLyricsSpringBounce) { _, _ in syncSpringSettingsDebounced() }
-        .onChange(of: amllDiscreteWordHighlightEnabled) { _, _ in
+        .onChange(of: lyricsSpringDuration) { _, _ in syncSpringSettingsDebounced() }
+        .onChange(of: lyricsSpringBounce) { _, _ in syncSpringSettingsDebounced() }
+        .onChange(of: lyricsDynamicSpringDurationEnabled) { _, _ in
+            syncToSettings()
+            NotificationCenter.default.post(name: .lyricSpringSettingsDidSettle, object: nil)
+        }
+        .onChange(of: lyricsDiscreteWordHighlightEnabled) { _, _ in
             syncToSettings()
             NotificationCenter.default.post(name: .lyricHighlightModeDidChange, object: nil)
         }
-        .onChange(of: amllLyricsRenderQuality) { _, newValue in
-            settings.amllLyricsRenderQuality = newValue
+        .onChange(of: lyricsRenderQuality) { _, newValue in
+            settings.lyricsRenderQuality = newValue
         }
     }
 
@@ -103,26 +109,25 @@ struct NowPlayingLyricsTabView: View {
 
     private var springSection: some View {
         SettingsSection("滚动弹性", info: skinOwnedNote("spring", "滚动弹性")) {
-            AMLLLyricSpringSettingsControls(
-                duration: $amllLyricsSpringDuration,
-                bounce: $amllLyricsSpringBounce
+            LyricsSpringSettingsControls(
+                duration: $lyricsSpringDuration,
+                bounce: $lyricsSpringBounce,
+                dynamicDuration: $lyricsDynamicSpringDurationEnabled
             )
         }
     }
 
     private var fontsSection: some View {
         SettingsSection("settings.lyrics.fonts", info: skinOwnedNote("font", "字体")) {
-            VStack(alignment: .leading, spacing: presentationStyle.groupSpacing) {
-                HStack {
-                    Text("settings.lyrics.font_size")
-                        .font(presentationStyle.rowLabelFont)
-                    Spacer()
-                    Text("\(Int(lyricsFontSize)) px")
-                        .foregroundStyle(presentationStyle.valueTextColor(accentColor: themeStore.accentColor))
-                        .font(presentationStyle.rowValueFont)
-                }
-                Slider(value: $lyricsFontSize, in: 16...44, step: 1)
-                    .frame(height: presentationStyle.tabHeight)
+            DSPRangeSliderGroup(spacing: presentationStyle.groupSpacing) {
+                DSPRangeSliderRow(
+                    title: NSLocalizedString("settings.lyrics.font_size", comment: ""),
+                    value: $lyricsFontSize,
+                    range: 16...44,
+                    step: 1,
+                    unit: "px",
+                    fractionDigits: 0
+                )
 
                 HStack {
                     Text("浅色模式字重")
@@ -154,16 +159,14 @@ struct NowPlayingLyricsTabView: View {
 
                 Divider().padding(.vertical, presentationStyle.dividerVerticalPadding)
 
-                HStack {
-                    Text("settings.lyrics.translation_size")
-                        .font(presentationStyle.rowLabelFont)
-                    Spacer()
-                    Text("\(Int(lyricsTranslationFontSize)) px")
-                        .foregroundStyle(presentationStyle.valueTextColor(accentColor: themeStore.accentColor))
-                        .font(presentationStyle.rowValueFont)
-                }
-                Slider(value: $lyricsTranslationFontSize, in: 10...26, step: 1)
-                    .frame(height: presentationStyle.tabHeight)
+                DSPRangeSliderRow(
+                    title: NSLocalizedString("settings.lyrics.translation_size", comment: ""),
+                    value: $lyricsTranslationFontSize,
+                    range: 10...26,
+                    step: 1,
+                    unit: "px",
+                    fractionDigits: 0
+                )
 
                 HStack {
                     Text("翻译浅色字重")
@@ -258,9 +261,10 @@ struct NowPlayingLyricsTabView: View {
         lyricsTranslationFontSize = settings.lyricsTranslationFontSize
         lyricsTranslationFontWeightLight = settings.lyricsTranslationFontWeightLight
         lyricsTranslationFontWeightDark = settings.lyricsTranslationFontWeightDark
-        amllLyricsSpringDuration = settings.amllLyricsSpringDuration
-        amllLyricsSpringBounce = settings.amllLyricsSpringBounce
-        amllDiscreteWordHighlightEnabled = settings.amllDiscreteWordHighlightEnabled
+        lyricsSpringDuration = settings.lyricsSpringDuration
+        lyricsSpringBounce = settings.lyricsSpringBounce
+        lyricsDynamicSpringDurationEnabled = settings.lyricsDynamicSpringDurationEnabled
+        lyricsDiscreteWordHighlightEnabled = settings.lyricsDiscreteWordHighlightEnabled
     }
 
     private func syncToSettings(debounceLyrics: Bool = false) {
@@ -273,10 +277,11 @@ struct NowPlayingLyricsTabView: View {
         settings.lyricsTranslationFontSize = lyricsTranslationFontSize
         settings.lyricsTranslationFontWeightLight = lyricsTranslationFontWeightLight
         settings.lyricsTranslationFontWeightDark = lyricsTranslationFontWeightDark
-        settings.amllLyricsSpringEnabled = true
-        settings.amllLyricsSpringDuration = amllLyricsSpringDuration
-        settings.amllLyricsSpringBounce = amllLyricsSpringBounce
-        settings.amllDiscreteWordHighlightEnabled = amllDiscreteWordHighlightEnabled
+        settings.lyricsSpringEnabled = true
+        settings.lyricsSpringDuration = lyricsSpringDuration
+        settings.lyricsSpringBounce = lyricsSpringBounce
+        settings.lyricsDynamicSpringDurationEnabled = lyricsDynamicSpringDurationEnabled
+        settings.lyricsDiscreteWordHighlightEnabled = lyricsDiscreteWordHighlightEnabled
         if debounceLyrics {
             scheduleTypographyRefresh()
         } else {
@@ -299,9 +304,10 @@ struct NowPlayingLyricsTabView: View {
     }
 
     private func syncSpringSettingsDebounced() {
-        settings.amllLyricsSpringEnabled = true
-        settings.amllLyricsSpringDuration = amllLyricsSpringDuration
-        settings.amllLyricsSpringBounce = amllLyricsSpringBounce
+        settings.lyricsSpringEnabled = true
+        settings.lyricsSpringDuration = lyricsSpringDuration
+        settings.lyricsSpringBounce = lyricsSpringBounce
+        settings.lyricsDynamicSpringDurationEnabled = lyricsDynamicSpringDurationEnabled
 
         pendingSpringSettingsRefreshTask?.cancel()
         pendingSpringSettingsRefreshTask = Task { @MainActor in

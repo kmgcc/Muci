@@ -82,6 +82,7 @@ enum SkinDataSchema {
 
         add("lyrics.document@1", .lyrics, .change, [
             ("lyrics.available", .boolean), ("lyrics.availability", .text), ("lyrics.revision", .number),
+            ("lyrics.cueRevision", .number),
             ("lyrics.lineCount", .number), ("lyrics.lines", .list), ("lyrics.title", .text),
             ("lyrics.duration", .number), ("lyrics.timingMode", .text), ("lyrics.isWordTimed", .boolean),
             ("lyrics.hasDuet", .boolean), ("lyrics.metadata", .record),
@@ -134,7 +135,8 @@ enum SkinDataSchema {
             ("viewport.min", .number), ("viewport.max", .number), ("viewport.aspect", .number),
             ("viewport.displayScale", .number), ("viewport.maximumRefreshRate", .number), ("viewport.surface", .text),
             ("viewport.fullscreenHost", .text), ("viewport.isFullscreen", .boolean), ("viewport.colorScheme", .text),
-            ("viewport.isDark", .boolean), ("viewport.reduceMotion", .boolean), ("viewport.reduceTransparency", .boolean),
+            ("viewport.isDark", .boolean), ("viewport.appIsDark", .boolean), ("viewport.appColorScheme", .text),
+            ("viewport.reduceMotion", .boolean), ("viewport.reduceTransparency", .boolean),
             ("viewport.increaseContrast", .boolean), ("viewport.safeArea", .record),
         ])
         // MotionKit token durations in seconds after the user's motion speed, for timing written in expressions.
@@ -142,7 +144,7 @@ enum SkinDataSchema {
         add("host@1", .host, .change, [
             ("host.isActive", .boolean), ("host.lyricsVisible", .boolean), ("host.queueVisible", .boolean),
             ("host.isKeyWindow", .boolean), ("host.pointerInside", .boolean), ("host.reservedControls", .record),
-            ("host.layout", .record), ("host.quickPanelVisible", .boolean),
+            ("host.layout", .record), ("host.safeInsets", .record), ("host.quickPanelVisible", .boolean),
             ("host.detailVisible", .boolean), ("host.detail", .record),
         ])
         // The pointer's height in viewport points, rounded down to a 24th of the viewport so it
@@ -154,10 +156,14 @@ enum SkinDataSchema {
         add("host.pointer@1", .host, .change, [("host.popoutOpen", .boolean)])
         add("prefs@1", .prefs, .change, [
             ("prefs.fullscreenDimming", .number), ("prefs.artBackgroundEnabled", .boolean),
-            ("prefs.artworkScale", .number), ("prefs.miniPlayerAutoHide", .number),
+            ("prefs.artworkScale", .number), ("prefs.hdrEnabled", .boolean),
             ("prefs.miniPlayerGlass", .text), ("prefs.lyricsRenderQuality", .text), ("prefs.visualizerMode", .text),
             ("prefs.cassetteKmgLook", .boolean),
         ])
+        add("playbackControls.autoHide@1", .prefs, .change, [
+            ("prefs.playbackControlsAutoHide", .number), ("prefs.miniPlayerAutoHide", .number),
+        ])
+        add("playbackControls.autoHide@1", .host, .change, [("host.playbackControlsIdle", .boolean)])
         add("like@1", .like, .change, [("like.isLiked", .boolean), ("like.available", .boolean)])
         add("like.state@1", .like, .change, [("like.state", .text), ("like.isDisliked", .boolean)])
         add("queue@1", .queue, .change, [

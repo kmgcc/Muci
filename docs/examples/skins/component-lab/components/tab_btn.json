@@ -1,0 +1,31 @@
+{
+  "type": "row",
+  "style": "pill",
+  "background": "=state.tab == props.id ? params.accentOverride : self.surface",
+  "variants": [
+    {
+      "when": "=self.hovered && state.tab != props.id",
+      "background": "=self.surfaceHover"
+    }
+  ],
+  "animation": "microInteraction",
+  "on": {
+    "tap": { "do": "state.set", "key": "tab", "value": "=props.id" }
+  },
+  "children": [
+    {
+      "type": "symbol",
+      "name": "=props.icon",
+      "fontSize": 11,
+      "color": "=state.tab == props.id ? contrast(params.accentOverride) : self.secondaryForeground"
+    },
+    {
+      "type": "text",
+      "text": "=props.label",
+      "fontSize": 12,
+      "weight": "=state.tab == props.id ? 'semibold' : 'medium'",
+      "lineLimit": 1,
+      "color": "=state.tab == props.id ? contrast(params.accentOverride) : self.foreground"
+    }
+  ]
+}

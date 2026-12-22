@@ -46,6 +46,9 @@ final class AppKitMainToolbarSearchBridge: NSObject, NSSearchFieldDelegate {
     private weak var searchItem: NSToolbarItem?
     private weak var searchField: NSSearchField?
     private weak var historySearchRangeButton: NSPopUpButton?
+    #if DEBUG
+    private var debugSearchObserver: NSObjectProtocol?
+    #endif
 
     var currentText: String? {
         searchField?.stringValue
@@ -101,6 +104,26 @@ final class AppKitMainToolbarSearchBridge: NSObject, NSSearchFieldDelegate {
         return item
     }
 
+    #if DEBUG
+    /// Lets the local Agent set the field through the same action a keystroke
+    /// uses. Setting the AX value alone does not post the search action.
+    private func installDebugSearchObserverIfNeeded() {
+        guard DebugUIHooks.diagnosticsEnabled, debugSearchObserver == nil else { return }
+        debugSearchObserver = NotificationCenter.default.addObserver(
+            forName: DebugUIHooks.searchTextNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] note in
+            guard let text = note.userInfo?["text"] as? String else { return }
+            Task { @MainActor [weak self] in
+                guard let self, let field = self.searchField else { return }
+                field.stringValue = text
+                self.handleSearchChange(field)
+            }
+        }
+    }
+    #endif
+
     func attach(to item: NSToolbarItem, generation: Int) {
         guard item.itemIdentifier == AppKitMainToolbarController.Identifier.search else { return }
         resetReferences()
@@ -113,6 +136,9 @@ final class AppKitMainToolbarSearchBridge: NSObject, NSSearchFieldDelegate {
             field.action = #selector(handleSearchChange(_:))
             field.delegate = self
             searchField = field
+            #if DEBUG
+            installDebugSearchObserverIfNeeded()
+            #endif
         }
 
         if let itemView = item.view,

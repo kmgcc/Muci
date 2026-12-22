@@ -37,6 +37,9 @@ struct MiniPlayerSpectrumView: View {
     let preferredHeight: CGFloat?
     /// Explicit capsule width (points). When nil, falls back to `baseDotSize*scale`.
     let capsuleWidthOverride: CGFloat?
+    /// Perceptual lightness multiplier for the resolved capsule colors. `1` keeps the
+    /// artwork-faithful palette; a skin lifts it when the background would swallow the bars.
+    let brightness: CGFloat
 
     init(
         isPlaying: Bool,
@@ -50,7 +53,8 @@ struct MiniPlayerSpectrumView: View {
         capsuleCount: Int = TunedSpectrumEngine.baselineBandCount,
         preferredWidth: CGFloat? = nil,
         preferredHeight: CGFloat? = nil,
-        capsuleWidth: CGFloat? = nil
+        capsuleWidth: CGFloat? = nil,
+        brightness: CGFloat = 1
     ) {
         self.isPlaying = isPlaying
         self.isActive = isActive
@@ -64,6 +68,7 @@ struct MiniPlayerSpectrumView: View {
         self.preferredWidth = preferredWidth
         self.preferredHeight = preferredHeight
         self.capsuleWidthOverride = capsuleWidth
+        self.brightness = brightness
     }
 
     // Layout constants (scaled)
@@ -111,7 +116,8 @@ struct MiniPlayerSpectrumView: View {
             dotSize: dotSize,
             spacing: spacing,
             pausedBehavior: pausedBehavior,
-            capsuleCount: capsuleCount
+            capsuleCount: capsuleCount,
+            brightness: brightness
         )
         .frame(width: currentWidth, height: height)
         .opacity(currentOpacity)
@@ -147,6 +153,7 @@ private struct MiniPlayerSpectrumContainer: NSViewRepresentable {
     let spacing: CGFloat
     let pausedBehavior: MiniPlayerSpectrumPausedBehavior
     let capsuleCount: Int
+    let brightness: CGFloat
 
     func makeNSView(context: Context) -> CapsuleSpectrumHostView {
         let view = CapsuleSpectrumHostView(configuration: makeConfiguration())
@@ -183,14 +190,16 @@ private struct MiniPlayerSpectrumContainer: NSViewRepresentable {
             artworkColors: artworkColors,
             accentColor: accentColor,
             usesDarkForeground: usesDarkForeground,
-            capsuleCount: capsuleCount
+            capsuleCount: capsuleCount,
+            brightness: brightness
         )
         view.updateColors(signature: signature) {
             let resolved = SpectrumColorResolver.resolveArtworkFaithfulColors(
                 from: artworkColors,
                 fallback: accentColor,
                 usesDarkForeground: usesDarkForeground,
-                capsuleCount: capsuleCount
+                capsuleCount: capsuleCount,
+                brightness: brightness
             )
             return (resolved.fillColors, resolved.strokeColors)
         }
@@ -205,6 +214,7 @@ extension MiniPlayerSpectrumContainer: Equatable {
             && lhs.spacing == rhs.spacing
             && lhs.pausedBehavior == rhs.pausedBehavior
             && lhs.capsuleCount == rhs.capsuleCount
+            && lhs.brightness == rhs.brightness
             && lhs.accentColor.isVisuallyEqual(to: rhs.accentColor)
             && lhs.usesDarkForeground == rhs.usesDarkForeground
             && lhs.artworkColors.isVisuallyEqual(to: rhs.artworkColors)
@@ -227,12 +237,15 @@ nonisolated enum SpectrumColorResolver {
     /// artwork-driven `usesDarkForeground`): it darkens the fill so the bars read
     /// against a light glass, but gives the OUTLINE its own milder dark treatment
     /// (the bright-artwork path was too dark for this case).
+    /// `brightness` scales the resolved OKLCH lightness (1 keeps the palette), so a skin can
+    /// lift the bars over a bright background without rotating their hue.
     static func resolveArtworkFaithfulColors(
         from artworkColors: [NSColor],
         fallback accentColor: NSColor,
         usesDarkForeground: Bool,
         lightModeDarkening: Bool = false,
-        capsuleCount: Int = 9
+        capsuleCount: Int = 9,
+        brightness: CGFloat = 1
     ) -> (fillColors: [CGColor], strokeColors: [CGColor]) {
         // Both reasons to darken the fill share the same brightness treatment.
         let darken = usesDarkForeground || lightModeDarkening
@@ -268,6 +281,7 @@ nonisolated enum SpectrumColorResolver {
 
         let count = max(1, capsuleCount)
         let total = max(1, count - 1)
+        let lift = max(0, brightness)
         var fillColors: [CGColor] = []
         var strokeColors: [CGColor] = []
 
@@ -306,8 +320,8 @@ nonisolated enum SpectrumColorResolver {
             let strokeSat = min(1.0, ss * 1.6)
             let strokeColor = NSColor(hue: sh, saturation: strokeSat, brightness: strokeBri, alpha: strokeAlpha)
 
-            fillColors.append(ColorRenderingAdapter.makeCGColor(fillColor))
-            strokeColors.append(ColorRenderingAdapter.makeCGColor(strokeColor))
+            fillColors.append(ColorRenderingAdapter.makeCGColor(liftingLightness(of: fillColor, by: lift)))
+            strokeColors.append(ColorRenderingAdapter.makeCGColor(liftingLightness(of: strokeColor, by: lift)))
         }
 
         return (fillColors, strokeColors)
@@ -332,6 +346,14 @@ nonisolated enum SpectrumColorResolver {
 
     static func clamp01(_ value: CGFloat) -> CGFloat {
         min(1, max(0, value))
+    }
+
+    /// Scales OKLCH lightness, preserving hue; `okLCHToNSColor` then reduces chroma only as
+    /// far as the sRGB gamut requires, so a lift lightens the bar instead of clipping its hue.
+    static func liftingLightness(of color: NSColor, by factor: CGFloat) -> NSColor {
+        guard abs(factor - 1) > 0.001, let lch = OKColor.nsColorToOKLCH(color) else { return color }
+        let lifted = OKColor.OKLCH(l: clamp01(lch.l * factor), c: lch.c, h: lch.h)
+        return OKColor.okLCHToNSColor(lifted, alpha: color.alphaComponent)
     }
 
     static func adjustedSpectrumBase(
@@ -392,12 +414,14 @@ nonisolated enum SpectrumColorResolver {
         accentColor: NSColor,
         usesDarkForeground: Bool,
         lightModeDarkening: Bool = false,
-        capsuleCount: Int = 9
+        capsuleCount: Int = 9,
+        brightness: CGFloat = 1
     ) -> Int {
         var hasher = Hasher()
         hasher.combine(usesDarkForeground)
         hasher.combine(lightModeDarkening)
         hasher.combine(capsuleCount)
+        hasher.combine(Int(brightness * 1_000))
         for color in artworkColors.prefix(2) { appendColor(color, to: &hasher) }
         appendColor(accentColor, to: &hasher)
         return hasher.finalize()

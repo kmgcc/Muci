@@ -8,6 +8,7 @@
 //
 
 import Foundation
+import MelismaFormats
 import UniformTypeIdentifiers
 
 nonisolated enum LocalLyricsImporter {

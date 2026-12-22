@@ -1,0 +1,242 @@
+{
+  "type": "scroll",
+  "style": "pageScroll",
+  "children": [
+    {
+      "type": "column",
+      "style": "pageColumn",
+      "children": [
+        { "type": "text", "style": "sectionTitle", "text": "一、面板与弹窗启动器（6 个）" },
+        {
+          "type": "grid",
+          "minColumnWidth": 300,
+          "columnSpacing": 16,
+          "rowSpacing": 16,
+          "frame": { "fillWidth": true },
+          "children": [
+            {
+              "type": "column", "style": "cardCompact",
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "panel.quickAppearance" },
+                { "type": "component", "component": "panel.quickAppearance", "props": { "title": "打开快速外观" } }
+              ]
+            },
+            {
+              "type": "column", "style": "cardCompact",
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "panel.trackDetail" },
+                { "type": "component", "component": "panel.trackDetail", "props": { "title": "打开歌曲详情" } }
+              ]
+            },
+            {
+              "type": "column", "style": "cardCompact",
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "sheet.trackEdit" },
+                { "type": "component", "component": "sheet.trackEdit", "props": { "title": "编辑歌曲信息" } }
+              ]
+            },
+            {
+              "type": "column", "style": "cardCompact",
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "sheet.externalInfo" },
+                { "type": "component", "component": "sheet.externalInfo", "props": { "title": "编辑外部信息" } }
+              ]
+            },
+            {
+              "type": "column", "style": "cardCompact",
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "sheet.settings" },
+                { "type": "component", "component": "sheet.settings", "props": { "title": "打开设置" } }
+              ]
+            },
+            {
+              "type": "column", "style": "cardCompact",
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "panel.queue（点击开关查看）" },
+                {
+                  "type": "text", "style": "subChip",
+                  "text": "=host.queueVisible ? '关闭宿主队列' : '打开宿主队列'",
+                  "background": "=alpha(theme.accent, 0.22)",
+                  "on": { "tap": { "do": "queue.toggle" } }
+                },
+                { "type": "component", "component": "panel.queue", "frame": { "fillWidth": true, "height": 120 }, "clip": true }
+              ]
+            }
+          ]
+        },
+        { "type": "text", "style": "sectionTitle", "text": "二、菜单容器组件（2 个）" },
+        {
+          "type": "grid",
+          "minColumnWidth": 400,
+          "columnSpacing": 16,
+          "rowSpacing": 16,
+          "frame": { "fillWidth": true },
+          "children": [
+            {
+              "type": "component",
+              "component": "menu.trackContext",
+              "frame": { "fillWidth": true, "height": 68 },
+              "children": [
+                {
+                  "type": "column", "style": ["cardCompact", "hoverSurface"], "spacing": 4,
+                  "cursor": "pointingHand",
+                  "frame": { "fill": true },
+                  "children": [
+                    { "type": "text", "text": "menu.trackContext（右键点击此卡片）", "fontSize": 12, "weight": "semibold", "color": "=self.foreground" },
+                    { "type": "text", "style": "caption", "text": "包含 info / track / external 三段菜单" }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "component",
+              "component": "menu.player",
+              "props": { "trigger": "click" },
+              "frame": { "fillWidth": true, "height": 68 },
+              "children": [
+                {
+                  "type": "column", "style": "cardCompact", "spacing": 4,
+                  "cursor": "pointingHand",
+                  "background": "=alpha(theme.accent, 0.16)",
+                  "frame": { "fill": true },
+                  "children": [
+                    { "type": "text", "text": "menu.player（trigger: click，单击弹出）", "fontSize": 12, "weight": "semibold", "color": "=self.foreground" },
+                    { "type": "text", "style": "caption", "text": "含 info / track / external / order / view / output 完整菜单" }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        { "type": "text", "style": "sectionTitle", "text": "三、行为容器组件（5 个）" },
+        {
+          "type": "grid",
+          "minColumnWidth": 260,
+          "columnSpacing": 16,
+          "rowSpacing": 16,
+          "frame": { "fillWidth": true },
+          "children": [
+            {
+              "type": "component",
+              "component": "behavior.autoHide",
+              "props": { "delay": 2.5 },
+              "frame": { "fillWidth": true, "height": 76 },
+              "children": [
+                {
+                  "type": "column", "style": "cardCompact", "spacing": 4,
+                  "background": "=alpha(theme.accent, 0.18)",
+                  "frame": { "fill": true, "padding": 10 },
+                  "children": [
+                    { "type": "text", "style": "monoLabel", "color": "=self.foreground", "text": "behavior.autoHide (2.5s)" },
+                    { "type": "text", "style": "caption", "text": "移开指针 2.5 秒隐去，移动即恢复" }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "component",
+              "component": "behavior.scrollVolume",
+              "props": { "step": 0.004 },
+              "frame": { "fillWidth": true, "height": 76 },
+              "children": [
+                {
+                  "type": "column", "style": "cardCompact", "spacing": 4,
+                  "frame": { "fill": true, "padding": 10 },
+                  "children": [
+                    { "type": "text", "style": "monoLabel", "color": "=self.foreground", "text": "behavior.scrollVolume" },
+                    { "type": "text", "style": "caption", "text": "='滚轮调音量，当前 ' + format(playback.volume * 100, 0) + '%'" }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "component",
+              "component": "behavior.windowDrag",
+              "frame": { "fillWidth": true, "height": 76 },
+              "children": [
+                {
+                  "type": "column", "style": "cardCompact", "spacing": 4,
+                  "cursor": "openHand",
+                  "frame": { "fill": true, "padding": 10 },
+                  "children": [
+                    { "type": "text", "style": "monoLabel", "color": "=self.foreground", "text": "behavior.windowDrag" },
+                    { "type": "text", "style": "caption", "text": "拖动此卡片移动窗口" }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "component",
+              "component": "behavior.pointerOcclusion",
+              "frame": { "fillWidth": true, "height": 76 },
+              "children": [
+                {
+                  "type": "column", "style": "cardCompact", "spacing": 4,
+                  "frame": { "fill": true, "padding": 10 },
+                  "children": [
+                    { "type": "text", "style": "monoLabel", "color": "=self.foreground", "text": "behavior.pointerOcclusion" },
+                    { "type": "text", "style": "caption", "text": "向宿主标记控件遮挡区" }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "component",
+              "component": "behavior.lyricsEndAutoHide",
+              "props": { "delay": 3 },
+              "frame": { "fillWidth": true, "height": 76 },
+              "children": [
+                {
+                  "type": "column", "style": "cardCompact", "spacing": 4,
+                  "frame": { "fill": true, "padding": 10 },
+                  "children": [
+                    { "type": "text", "style": "monoLabel", "color": "=self.foreground", "text": "behavior.lyricsEndAutoHide" },
+                    { "type": "text", "style": "caption", "text": "末句结束 3 秒收起歌词" }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        { "type": "text", "style": "sectionTitle", "text": "='四、自绘播放队列演示（queue.items@1，共 ' + str(queue.count) + ' 首）'" },
+        {
+          "type": "scroll",
+          "scrollTo": "=queue.currentIndex",
+          "frame": { "fillWidth": true, "height": 180 },
+          "cornerRadius": 12,
+          "background": "=self.surface",
+          "children": [
+            {
+              "type": "repeat",
+              "items": "=queue.items",
+              "limit": 48,
+              "spacing": 4,
+              "frame": { "fillWidth": true, "padding": 8 },
+              "template": {
+                "type": "row",
+                "align": "center",
+                "spacing": 10,
+                "cursor": "pointingHand",
+                "frame": { "fillWidth": true, "height": 40, "padding": { "horizontal": 8, "vertical": 4 } },
+                "cornerRadius": 8,
+                "background": "=item.isCurrent ? alpha(theme.accent, 0.22) : alpha(self.foreground, 0.03)",
+                "on": { "tap": { "do": "queue.play", "value": "=item.index" } },
+                "children": [
+                  { "type": "artwork", "track": "=item.id", "fit": "fill", "frame": { "size": 30 }, "cornerRadius": 6, "clip": true },
+                  {
+                    "type": "column", "align": "start", "spacing": 2, "frame": { "flex": 1 },
+                    "children": [
+                      { "type": "text", "text": "=item.title", "fontSize": 12, "weight": "=item.isCurrent ? 'semibold' : 'regular'", "lineLimit": 1, "color": "=self.foreground" },
+                      { "type": "text", "text": "=item.artist", "fontSize": 10, "lineLimit": 1, "color": "=self.secondaryForeground" }
+                    ]
+                  },
+                  { "type": "text", "style": "monoLabel", "text": "=formatTime(item.duration)" }
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

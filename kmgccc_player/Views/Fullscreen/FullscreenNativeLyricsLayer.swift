@@ -3,16 +3,57 @@ import SwiftUI
 
 struct FullscreenNativeLyricsLayoutSnapshot {
     let scale: CGFloat
-    let screenWidth: CGFloat
-    let hostLayout: FullscreenHorizontalSplitLayout
-    let coverBlurLegacyArtworkWidth: CGFloat
-    let coverBlurLegacyLyricsWidth: CGFloat
+    /// Resting frame in viewport points, before the hidden-panel translation.
+    let visibleFrame: CGRect
+    var surfaceWidth: CGFloat { max(0, visibleFrame.width - 2 * 10 * scale) }
+
+    // The surface is top-leading aligned. Exclude the transparent top and
+    // bottom overbleed, keeping the footprint stable when controls animate.
+    func readabilityRect(topCrop: CGFloat) -> CGRect {
+        let top = maskOffset(controlsVisible: false, topCrop: topCrop)
+        return CGRect(x: visibleFrame.minX, y: top, width: surfaceWidth,
+                      height: max(0, visibleFrame.height - topCrop * scale))
+    }
+
+    func maskOffset(controlsVisible: Bool, topCrop: CGFloat) -> CGFloat {
+        ((controlsVisible ? 42 : 58) + topCrop) * scale
+    }
+
+    init(scale: CGFloat, screenWidth: CGFloat, usesCoverBlurBackdrop: Bool, isShowingRightPanel: Bool) {
+        self.scale = scale
+        let canvasWidth: CGFloat = 1470
+        let leading: CGFloat
+        let minimumWidth: CGFloat
+        if usesCoverBlurBackdrop {
+            // Preserve the panorama split and its widescreen artwork correction.
+            let available = canvasWidth - 88
+            minimumWidth = min(max(available * 0.30, 320), 560)
+            let spacing: CGFloat = -58
+            let artworkWidth = max(available - minimumWidth - spacing, 360)
+            let offset: CGFloat = -44
+            let center = offset + artworkWidth / 2
+            let scaleX = screenWidth / canvasWidth
+            let correction = scale.isFinite && scale > .leastNonzeroMagnitude && scaleX.isFinite
+                ? (center - canvasWidth / 2) * (scaleX - scale) / scale : 0
+            let leftNudge: CGFloat = 80
+            let leftExpansion: CGFloat = 80
+            let rightShift: CGFloat = 30
+            leading = offset + correction + artworkWidth + spacing - leftNudge - leftExpansion + rightShift
+        } else {
+            let split = FullscreenHorizontalSplitLayout.resolve(showLyricsColumn: true)
+            let bias = isShowingRightPanel ? FullscreenCoverHorizontalOffset.groupLeftBias : 0
+            leading = split.lyricsLeadingX - bias
+            minimumWidth = split.lyricsWidth
+        }
+        let x = leading * scale + max(0, (screenWidth - canvasWidth * scale) / 2)
+        let rightPad = max(44 * scale, minimumWidth * scale * 0.08)
+        let width = max(100, max(minimumWidth * scale, screenWidth - x - rightPad))
+        visibleFrame = CGRect(x: x, y: 0, width: width, height: 923 * scale)
+    }
 }
 
 struct FullscreenNativeLyricsPresentationSnapshot {
-    let usesCoverBlurBackdrop: Bool
     let isShowingLyricsPanel: Bool
-    let isShowingRightPanel: Bool
     let isShowingQueuePanel: Bool
     let shouldKeepFullscreenLyricsHostMounted: Bool
     let fullscreenLyricsHostOpacity: Double
@@ -24,11 +65,29 @@ struct FullscreenNativeLyricsPresentationSnapshot {
     let lyricsViewportTopCropDown: CGFloat
     let usesCoverBlurLyricsRenderingPath: Bool
     let coverBlurBaseBlendMode: BlendMode
+    /// Resting y-scale for the system-fullscreen plus-blended lyric layer.
+    /// See `FullscreenPlusBlendLayer.restingScaleY`.
+    let plusBlendRestingScaleY: CGFloat
+}
+
+/// Resting transform kept on the system-fullscreen plus-blended lyric layer.
+///
+/// The masked lyric layer is an `NSViewBackingLayer` carrying
+/// `compositingFilter=plusL hasMask`. In the system-fullscreen window the
+/// layer tree shows a `transform` (the bottom-controls `scaleEffect`) while the
+/// additive blend looks right. The snapshot taken after the controls hide has
+/// lost that transform, and the non-highlighted ink reads as source-over until
+/// the window is composited again. Keeping a sub-identity y-scale at rest
+/// leaves the transform in place. 0.999 is visually indistinguishable from
+/// 1.0: the 1646 pt lyric surface compresses by about 1.6 pt at its bottom
+/// edge, anchored at the top.
+enum FullscreenPlusBlendLayer {
+    static let restingScaleY: CGFloat = 0.999
 }
 
 struct FullscreenNativeLyricsQueueSnapshot {
     let tracks: [Track]
-    let currentTrackID: UUID?
+    let currentQueueIndex: Int?
     let playbackMode: PlaybackOrderMode
     let glassStyle: FullscreenControlsGlassStyle
     let foregroundProfile: FullscreenOverlayForegroundProfile
@@ -36,19 +95,11 @@ struct FullscreenNativeLyricsQueueSnapshot {
 
 struct FullscreenNativeLyricsActions {
     let showLyrics: () -> Void
-    let queueTrackTap: (Track) -> Void
+    let queueTrackTap: (Int, UUID) -> Void
 }
 
 @MainActor
 struct FullscreenNativeLyricsLayer: View {
-    static let baseCanvasWidth: CGFloat = 1470
-    static let baseCanvasHeight: CGFloat = 923
-    private let coverBlurLegacyTopContentLeftShift: CGFloat = 44
-    private let coverBlurLegacyArtworkLyricsColumnSpacing: CGFloat = -58
-    private let coverBlurLegacyLyricsColumnLeftNudge: CGFloat = 80
-    private let coverBlurLegacyLyricsRightShift: CGFloat = 30
-    private let coverBlurLegacyLeftExpansion: CGFloat = 80
-
     let layout: FullscreenNativeLyricsLayoutSnapshot
     let presentation: FullscreenNativeLyricsPresentationSnapshot
     let queue: FullscreenNativeLyricsQueueSnapshot
@@ -57,13 +108,7 @@ struct FullscreenNativeLyricsLayer: View {
     // The snapshots keep the view's construction contract small while these
     // names keep the established mask and queue geometry easy to compare.
     private var scale: CGFloat { layout.scale }
-    private var screenWidth: CGFloat { layout.screenWidth }
-    private var hostLayout: FullscreenHorizontalSplitLayout { layout.hostLayout }
-    private var coverBlurLegacyArtworkWidth: CGFloat { layout.coverBlurLegacyArtworkWidth }
-    private var coverBlurLegacyLyricsWidth: CGFloat { layout.coverBlurLegacyLyricsWidth }
-    private var usesCoverBlurBackdrop: Bool { presentation.usesCoverBlurBackdrop }
     private var isShowingLyricsPanel: Bool { presentation.isShowingLyricsPanel }
-    private var isShowingRightPanel: Bool { presentation.isShowingRightPanel }
     private var isShowingQueuePanel: Bool { presentation.isShowingQueuePanel }
     private var shouldKeepFullscreenLyricsHostMounted: Bool { presentation.shouldKeepFullscreenLyricsHostMounted }
     private var fullscreenLyricsHostOpacity: Double { presentation.fullscreenLyricsHostOpacity }
@@ -75,86 +120,26 @@ struct FullscreenNativeLyricsLayer: View {
     private var lyricsViewportTopCropDown: CGFloat { presentation.lyricsViewportTopCropDown }
     private var usesCoverBlurLyricsRenderingPath: Bool { presentation.usesCoverBlurLyricsRenderingPath }
     private var coverBlurBaseBlendMode: BlendMode { presentation.coverBlurBaseBlendMode }
+    private var plusBlendRestingScaleY: CGFloat { presentation.plusBlendRestingScaleY }
     private var queueTracks: [Track] { queue.tracks }
-    private var currentQueueTrackID: UUID? { queue.currentTrackID }
+    private var currentQueueIndex: Int? { queue.currentQueueIndex }
     private var currentPlaybackMode: PlaybackOrderMode { queue.playbackMode }
     private var fullscreenQueueGlassStyle: FullscreenControlsGlassStyle { queue.glassStyle }
     private var fullscreenQueueForegroundProfile: FullscreenOverlayForegroundProfile { queue.foregroundProfile }
     private var onShowLyrics: () -> Void { actions.showLyrics }
-    private var onQueueTrackTap: (Track) -> Void { actions.queueTrackTap }
+    private var onQueueTrackTap: (Int, UUID) -> Void { actions.queueTrackTap }
 
     var body: some View {
-        fullscreenLyricsLayer(scale: scale, screenWidth: screenWidth)
-    }
-
-    private func fullscreenLyricsLayer(scale: CGFloat, screenWidth: CGFloat) -> some View {
-        let hostLayout = self.hostLayout
         let lyricsPanelVisible = isShowingLyricsPanel
         let keepLyricsHostMounted = shouldKeepFullscreenLyricsHostMounted
-
-        let baseLyricsLeadingX: CGFloat
-        let minReadableLyricsWidth: CGFloat
-        if usesCoverBlurBackdrop {
-            let legacyLayout = (artworkWidth: coverBlurLegacyArtworkWidth, lyricsWidth: coverBlurLegacyLyricsWidth)
-            let scaleX = screenWidth / Self.baseCanvasWidth
-            let hostBaseContentOffsetX = -coverBlurLegacyTopContentLeftShift
-            let hostArtworkColumnCenterX = hostBaseContentOffsetX + legacyLayout.artworkWidth / 2
-            let hostArtworkHorizCorrection: CGFloat
-            if scale.isFinite, scale > .leastNonzeroMagnitude, scaleX.isFinite {
-                hostArtworkHorizCorrection =
-                    (hostArtworkColumnCenterX - Self.baseCanvasWidth / 2) * (scaleX - scale) / scale
-            } else {
-                hostArtworkHorizCorrection = 0
-            }
-            let hostArtworkX = hostBaseContentOffsetX + hostArtworkHorizCorrection
-            let legacyBaseLyricsX =
-                hostArtworkX
-                + legacyLayout.artworkWidth
-                + coverBlurLegacyArtworkLyricsColumnSpacing
-                - coverBlurLegacyLyricsColumnLeftNudge
-            baseLyricsLeadingX =
-                legacyBaseLyricsX
-                - coverBlurLegacyLeftExpansion
-                + coverBlurLegacyLyricsRightShift
-            minReadableLyricsWidth = legacyLayout.lyricsWidth
-        } else {
-            // Mirror the cover group left-bias (Classic / Rotating Cover /
-            // Cassette / AppleStyle) so cover + visualizer + lyrics translate
-            // together without altering their relative spacing. This branch
-            // already excludes the cover-blur skin (which uses the legacy
-            // layout above). `groupLeftBias` is subtracted here to match the
-            // artwork area's `-groupLeftShift` offset.
-            let groupLeftShift: CGFloat = isShowingRightPanel
-                ? FullscreenCoverHorizontalOffset.groupLeftBias
-                : 0
-            baseLyricsLeadingX = hostLayout.lyricsLeadingX - groupLeftShift
-            minReadableLyricsWidth = hostLayout.lyricsWidth
-        }
-
-        // Canvas horizontal centering margin: on 16:9 screens the canvas is narrower than
-        // the screen; add the side margin so the lyrics block stays aligned to the
-        // shared artwork+lyrics split, not to the left screen edge.
-        let canvasCenteringX = max(0, (screenWidth - Self.baseCanvasWidth * scale) / 2)
-        let visibleLyricsX = baseLyricsLeadingX * scale + canvasCenteringX
-        let hiddenLyricsX = visibleLyricsX + 92 * scale
-        let actualLyricsX = lyricsPanelVisible ? visibleLyricsX : hiddenLyricsX
-
-        // Keep a readable minimum (layout split width), while still letting the right
-        // column breathe on wide windows.
-        let lyricsRightScreenPad = max(44 * scale, minReadableLyricsWidth * scale * 0.08)
-        let layoutWidth = minReadableLyricsWidth * scale
-        let fillWidth = screenWidth - visibleLyricsX - lyricsRightScreenPad
-        let actualLyricsWidth = max(100, max(layoutWidth, fillWidth))
-
-        // Fixed native lyrics frame — always the full base canvas height. The
-        // surface does not resize during miniplayer hide/show, so its alignment
-        // never chases a moving target.
-        let actualLyricsHeight = Self.baseCanvasHeight * scale  // 923*scale, constant
+        let actualLyricsX = layout.visibleFrame.minX + (lyricsPanelVisible ? 0 : 92 * scale)
+        let actualLyricsWidth = layout.visibleFrame.width
+        let actualLyricsHeight = layout.visibleFrame.height
 
         // Visible clip boundary — Swift-only. Animates 851↔923*scale via bottomControlsAnimation.
         // Only the mask window changes; the lyrics content space stays stable.
         let visibleBottomReserve: CGFloat = isFullscreenBottomControlsVisible ? fullscreenControlsBottomPadding : 0
-        let visibleClipHeight = (Self.baseCanvasHeight - visibleBottomReserve) * scale
+        let visibleClipHeight = actualLyricsHeight - visibleBottomReserve * scale
 
         // Debug logging for first layout
         let _ = {
@@ -220,7 +205,6 @@ struct FullscreenNativeLyricsLayer: View {
             let baseBottomFadeVisible: CGFloat = 60
             let baseBottomFadeHidden: CGFloat = 380
             let bottomFade = (isFullscreenBottomControlsVisible ? baseBottomFadeVisible : baseBottomFadeHidden) * scale
-            let horizontalInset: CGFloat = 10 * scale
             // Fixed expanded height: always allocate the maximum bottom overbleed
             // (420pt) so the native surface height never changes during
             // miniplayer hide/show. Previously this used the variable
@@ -228,17 +212,14 @@ struct FullscreenNativeLyricsLayer: View {
             // ~1407 and recompute the entire line layout on every state change.
             let expandedHeight = proxy.size.height + topFade + 420 * scale + 6 * scale
             ZStack {
-                let lyricsSurfaceWidth = max(0, proxy.size.width - horizontalInset * 2)
-
                 fullscreenMaskedLyricsSurface(
                     scale: scale,
-                    width: lyricsSurfaceWidth,
+                    width: layout.surfaceWidth,
                     height: expandedHeight,
                     visibleHeight: visibleClipHeight,
                     topFade: topFade,
                     bottomFade: bottomFade,
-                    blendMode: usesCoverBlurLyricsRenderingPath ? coverBlurBaseBlendMode : .normal,
-                    useCompositingGroup: !usesCoverBlurLyricsRenderingPath
+                    blendMode: usesCoverBlurLyricsRenderingPath ? coverBlurBaseBlendMode : .normal
                 ) {
                     NativeLyricsViewRepresentable(
                         surface: NativeLyricsSurfaceManager.shared.surface(for: .fullscreen)
@@ -247,8 +228,11 @@ struct FullscreenNativeLyricsLayer: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             // Motion feel: subtle y-scale anchored at top creates "pushing down" feel during expansion.
+            // The resting value stays below 1.0 for the system-fullscreen plus
+            // blend so the masked, filtered layer keeps a transform when the
+            // bottom controls are hidden; see FullscreenPlusBlendLayer.
             .scaleEffect(
-                y: isFullscreenBottomControlsVisible ? 0.97 : 1.0,
+                y: isFullscreenBottomControlsVisible ? 0.97 : plusBlendRestingScaleY,
                 anchor: .top
             )
             .motionAnimation(.layout, value: isFullscreenBottomControlsVisible)
@@ -261,7 +245,7 @@ struct FullscreenNativeLyricsLayer: View {
     ) -> some View {
         FullscreenQueueView(
             tracks: queueTracks,
-            currentTrackID: currentQueueTrackID,
+            currentQueueIndex: currentQueueIndex,
             playbackMode: currentPlaybackMode,
             glassStyle: fullscreenQueueGlassStyle,
             foregroundProfile: fullscreenQueueForegroundProfile,
@@ -280,7 +264,6 @@ struct FullscreenNativeLyricsLayer: View {
         topFade: CGFloat,
         bottomFade: CGFloat,
         blendMode: BlendMode,
-        useCompositingGroup: Bool,
         @ViewBuilder content: () -> Content
     ) -> some View {
         let maskedContent = content()
@@ -297,34 +280,23 @@ struct FullscreenNativeLyricsLayer: View {
                     )
                 }
                 .frame(height: height, alignment: .top)
-                .offset(
-                    y: (isFullscreenBottomControlsVisible
-                        ? 42 + lyricsViewportTopCropDown
-                        : 58 + lyricsViewportTopCropDown) * scale
-                )
+                .offset(y: layout.maskOffset(
+                    controlsVisible: isFullscreenBottomControlsVisible, topCrop: lyricsViewportTopCropDown
+                ))
             )
 
         if blendMode == .normal {
             maskedContent
-        } else if useCompositingGroup {
-            maskedContent
-                .compositingGroup()
-                .blendMode(blendMode)
         } else {
+            // Keep the masked lyric surface directly in the blend layer. The
+            // fullscreen window now supplies an opaque layer-backed root and
+            // scene base (see FullscreenWindowManager / fullscreenOpaqueBase);
+            // an extra compositingGroup here did not restore the additive
+            // blend and only added another offscreen pass.
             maskedContent
                 .blendMode(blendMode)
         }
     }
-    private func layoutMetrics(showLyricsColumn: Bool) -> FullscreenHorizontalSplitLayout {
-        showLyricsColumn ? hostLayout : FullscreenHorizontalSplitLayout.resolve(showLyricsColumn: false)
-    }
-
-    private func coverBlurLegacyLayoutMetrics(
-        showLyricsColumn: Bool
-    ) -> (artworkWidth: CGFloat, lyricsWidth: CGFloat) {
-        (coverBlurLegacyArtworkWidth, coverBlurLegacyLyricsWidth)
-    }
-
 }
 
 func fullscreenLyricsMask(

@@ -34,6 +34,8 @@ final class StorePlaybackStack {
     let lyricsViewModel: LyricsViewModel
     let currentTrack: CurrentTrackModel
     let loudness = StoreLoudnessPlanner()
+    private let smartController: SmartPlaybackController
+    private let recommendations = StoreRecommendations()
     let libraryRoot: URL
     /// Whether the library has any song to play.
     private var hasTracks = false
@@ -62,7 +64,8 @@ final class StorePlaybackStack {
 
         let smartPlaybackController = SmartPlaybackController(
             playbackHistoryStore: playbackHistoryStore,
-            preferenceStatsService: preferenceStatsService
+            preferenceStatsService: preferenceStatsService,
+            recommendationTracks: { [recommendations] in recommendations.take() }
         )
         let playbackService = AVAudioPlaybackService(
             smartController: smartPlaybackController,
@@ -117,6 +120,7 @@ final class StorePlaybackStack {
         self.playbackHistoryStore = playbackHistoryStore
         self.statsWriter = statsWriter
         self.sourceRoots = sourceRoots
+        self.smartController = smartPlaybackController
         self.playbackService = playbackService
         self.ledMeterProvider = ledMeterProvider
         self.playerViewModel = playerViewModel
@@ -178,7 +182,9 @@ final class StorePlaybackStack {
 
     /// Playback `Track`s for `ids`, in order; their stats seed shuffle
     /// weights and their loudness inputs are loaded with them.
-    func tracks(_ ids: [String], session: StoreLibrarySession) async throws -> [Track] {
+    /// `keepsKnownStats`: for songs nobody asked for by name, a play that is
+    /// still being written stays as playback counted it.
+    func tracks(_ ids: [String], session: StoreLibrarySession, keepsKnownStats: Bool = false) async throws -> [Track] {
         let root = libraryRoot
         let (built, loudnessInputs) = try await session.read { store -> ([(Track, TrackPreferenceStats)], StoreLoudnessPlanner.Loaded) in
             var result: [(Track, TrackPreferenceStats)] = []
@@ -192,7 +198,7 @@ final class StorePlaybackStack {
             }
             return (result, StoreLoudnessPlanner.decode(try store.loudnessInputs(ids).value))
         }
-        for (track, stats) in built {
+        for (track, stats) in built where !keepsKnownStats || preferenceStatsService.cachedStats(for: track.id) == nil {
             preferenceStatsService.replaceStats(for: track.id, with: stats)
         }
         loudness.absorb(loudnessInputs)
@@ -210,7 +216,13 @@ final class StorePlaybackStack {
             guard let self, let session else { return [] }
             return (try? await self.allTracks(session: session)) ?? []
         })
+        recommendations.load = { [weak self, weak session] in
+            guard let self, let session else { return nil }
+            return await self.drawRecommendations(session: session)
+        }
+        recommendations.onAvailable = { [weak smartController] in smartController?.prepareUpcomingTracks() }
         return Task { [weak self, weak session] in
+            self?.recommendations.refresh()
             await self?.lookForTracks(in: session)
             await withTaskCancellationHandler {
                 while let event = await subscription.next() {
@@ -222,7 +234,15 @@ final class StorePlaybackStack {
                     case .batch(let batch) where batch.tracksInserted.isEmpty && batch.tracksDeleted.isEmpty: break
                     default: await self.lookForTracks(in: session)
                     }
-                    let queued = Set(self.queuedIDs())
+                    switch event {
+                    case .batch(let batch):
+                        if !batch.tracksDeleted.isEmpty { self.remove(batch.tracksDeleted) }
+                        if !batch.tracksInserted.isEmpty, self.recommendations.tracks.count < StoreRecommendations.size {
+                            self.recommendations.refresh()
+                        }
+                    case .overflow: self.recommendations.refresh()
+                    }
+                    let queued = Set(self.playbackTracks.map(\.id.uuidString))
                     guard !queued.isEmpty else { continue }
                     var touched: StoreQueueChange
                     // An album's loudness switch or type changes no track
@@ -253,10 +273,32 @@ final class StorePlaybackStack {
         playbackCoordinator.refreshPresentation()
     }
 
-    private func queuedIDs() -> [String] {
-        var ids = playerViewModel.currentQueueTracks.map(\.id.uuidString)
-        if let current = playerViewModel.currentTrack?.id.uuidString, !ids.contains(current) { ids.append(current) }
-        return ids
+    /// Every song playback holds: the queue, the list it came from, the
+    /// playing song and the ones shuffle can go on with.
+    private var playbackTracks: [Track] {
+        playerViewModel.currentQueueTracks + smartController.contextTracks
+            + [playerViewModel.currentTrack].compactMap { $0 } + recommendations.tracks
+    }
+
+    /// Deleted songs leave playback; the playing one stops it (v1).
+    private func remove(_ ids: Set<String>) {
+        let ids = Set(ids.compactMap(UUID.init(uuidString:)))
+        loudness.forget(ids)
+        recommendations.remove(ids)
+        playerViewModel.removeTracksFromQueue(ids)
+    }
+
+    private func drawRecommendations(session: StoreLibrarySession) async -> [Track]? {
+        guard let ids = try? await session.read({ try $0.randomTrackIDs(limit: StoreRecommendations.size) }),
+              let drawn = try? await tracks(ids, session: session, keepsKnownStats: true) else { return nil }
+        // Measurements stay only for songs playback still holds.
+        let left = Set(recommendations.tracks.map(\.id)).subtracting(drawn.map(\.id))
+        if !left.isEmpty {
+            var held = Set(playerViewModel.currentQueueTracks.map(\.id)).union(smartController.contextTracks.map(\.id))
+            if let current = playerViewModel.currentTrack?.id { held.insert(current) }
+            loudness.forget(left.subtracting(held))
+        }
+        return drawn
     }
 
     private func apply(_ change: StoreQueueChange, session: StoreLibrarySession) async {
@@ -264,37 +306,26 @@ final class StorePlaybackStack {
         guard let fresh = try? await tracks(reread, session: session) else { return }
         let freshByID = Dictionary(fresh.map { ($0.id, $0) }) { first, _ in first }
         // Re-read IDs that no longer exist were deleted in the meantime.
-        var deleted = Set(change.deleted.compactMap(UUID.init(uuidString:)))
-        for id in reread.compactMap(UUID.init(uuidString:)) where freshByID[id] == nil { deleted.insert(id) }
+        let deleted = change.deleted.union(reread.filter { id in UUID(uuidString: id).map { freshByID[$0] == nil } ?? true })
 
         var refreshed: [Track] = []
-        for track in playerViewModel.currentQueueTracks + [playerViewModel.currentTrack].compactMap({ $0 }) {
-            guard let new = freshByID[track.id], !refreshed.contains(where: { $0 === track }) else { continue }
+        var adopted: Set<ObjectIdentifier> = [], listed: Set<UUID> = []
+        for track in playbackTracks {
+            guard let new = freshByID[track.id], adopted.insert(ObjectIdentifier(track)).inserted else { continue }
             StorePlaybackTracks.adopt(new, into: track)
-            refreshed.append(track)
+            // A song queued twice is refreshed once.
+            if listed.insert(track.id).inserted { refreshed.append(track) }
         }
         if !refreshed.isEmpty { playerViewModel.refreshTracks(refreshed) }
 
-        guard !deleted.isEmpty else { return }
-        loudness.forget(deleted)
-        if let current = playerViewModel.currentTrack?.id, deleted.contains(current) {
-            playerViewModel.stop()
-            return
-        }
-        let queue = playerViewModel.currentQueueTracks
-        let remaining = queue.filter { !deleted.contains($0.id) }
-        guard remaining.count != queue.count else { return }
-        if remaining.isEmpty {
-            playerViewModel.stop()
-        } else {
-            playerViewModel.updateQueueTracks(remaining)
-        }
+        if !deleted.isEmpty { remove(deleted) }
     }
 
     /// Ends playback and drops the source scopes (§11.4 step 1).
     /// v1's close order: stop playback, then the coordinator (timers, content
     /// reads, system Now Playing), then the caches.
     func close() async {
+        recommendations.close()
         playerViewModel.stop()
         playerViewModel.stopLevelMeter()
         // Stopping settles the playing song's statistics; they land first.

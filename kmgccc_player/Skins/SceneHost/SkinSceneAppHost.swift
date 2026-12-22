@@ -8,10 +8,6 @@ struct SkinSceneAppHost: SkinSceneHostAdapter {
                                viewport: request.viewport, parameters: request.parameters))
     }
 
-    func backdrop(_ scene: AnyView, snapshot: SkinSceneSnapshot, size: CGSize, enabled: Bool) -> AnyView {
-        AnyView(SkinSceneBackdropRoot(content: scene, snapshot: snapshot, size: size, enabled: enabled))
-    }
-
     func adaptive(_ node: AnyView, reading: Binding<SkinBackdropReading?>) -> AnyView {
         AnyView(node.modifier(SkinAdaptiveBackdropProbe(reading: reading)))
     }

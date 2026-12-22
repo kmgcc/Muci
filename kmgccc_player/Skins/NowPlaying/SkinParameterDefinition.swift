@@ -47,15 +47,25 @@ struct SkinParameterDefinition: Identifiable, Codable {
         }
     }
 
+    enum Tier: String, Codable {
+        case user
+        case developer
+    }
+
     let id: String
     let title: String
     let defaultValue: SkinParameterValue
     let control: Control
     var surfaces: Set<SkinSurface> = [.window, .fullscreen]
     var isUserVisible: Bool = false
+    /// Developer parameters are the author's tuning knobs: they set defaults but
+    /// never appear in the product settings or the quick panel.
+    var tier: Tier = .user
     var visibleWhen: String? = nil
     /// Rows that share a section are grouped under its title in settings and the quick panel.
     var section: String? = nil
+    /// A short note shown from the info mark beside the row title.
+    var info: String? = nil
     /// When a change shows up. `nextLine` marks values the skin reads once per lyric line.
     var applies: Applies = .immediately
 
@@ -64,7 +74,7 @@ struct SkinParameterDefinition: Identifiable, Codable {
         case nextLine
     }
 
-    private enum CodingKeys: String, CodingKey { case id, title, defaultValue, control, surfaces, isUserVisible, visibleWhen, section, applies }
+    private enum CodingKeys: String, CodingKey { case id, title, defaultValue, control, surfaces, isUserVisible, tier, visibleWhen, section, info, applies }
 }
 
 extension SkinParameterDefinition {
@@ -76,8 +86,10 @@ extension SkinParameterDefinition {
         control = try keys.decode(Control.self, forKey: .control)
         surfaces = try keys.decodeIfPresent(Set<SkinSurface>.self, forKey: .surfaces) ?? [.window, .fullscreen]
         isUserVisible = try keys.decodeIfPresent(Bool.self, forKey: .isUserVisible) ?? false
+        tier = try keys.decodeIfPresent(Tier.self, forKey: .tier) ?? .user
         visibleWhen = try keys.decodeIfPresent(String.self, forKey: .visibleWhen)
         section = try keys.decodeIfPresent(String.self, forKey: .section)
+        info = try keys.decodeIfPresent(String.self, forKey: .info)
         applies = try keys.decodeIfPresent(Applies.self, forKey: .applies) ?? .immediately
     }
 }

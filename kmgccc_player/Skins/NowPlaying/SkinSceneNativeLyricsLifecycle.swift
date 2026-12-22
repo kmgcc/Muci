@@ -24,15 +24,20 @@ struct SkinSceneNativeLyricsLifecycle: View {
             }
             .onChange(of: renderQuality) { _, value in
                 if role == .main && isVisible {
-                    let scale = AppSettings.AMLLLyricsRenderQuality(rawValue: value)?.renderScale ?? 0.75
+                    let scale = AppSettings.LyricsRenderQuality(rawValue: value)?.renderScale ?? 0.75
                     NativeLyricsSurfaceManager.shared.setRenderScale(scale, for: role)
                 }
             }
             .modifier(LyricsSettingsObserver(lyricsVM: lyricsVM, isActive: role == .main && isVisible))
             .onDisappear {
                 NativeLyricsSurfaceManager.shared.clearSceneConfigurationOverride(for: role, owner: owner)
-                // The returning inspector or fullscreen host owns teardown/activation.
-                // An outgoing child must not deactivate a renderer its successor has mounted.
+                // Releasing by owner is safe: an outgoing scene can no longer
+                // switch off a role its successor or the fullscreen host has
+                // already claimed. The returning inspector or fullscreen host
+                // still owns teardown/activation.
+                if role == .fullscreen {
+                    NativeLyricsSurfaceManager.shared.deactivate(role: role, sceneOwner: owner)
+                }
             }
     }
 
@@ -41,9 +46,14 @@ struct SkinSceneNativeLyricsLifecycle: View {
             LyricsSurfaceManager.shared.reportMainVisible(isVisible)
             if isVisible { lyricsVM.refreshConfigFromSettings() }
         } else if isVisible {
-            NativeLyricsSurfaceManager.shared.activate(role: role)
+            NativeLyricsSurfaceManager.shared.activate(role: role, sceneOwner: owner)
         } else {
-            NativeLyricsSurfaceManager.shared.deactivate(role: role)
+            // A rebuilt scene starts with `configuration == nil`, so its
+            // lifecycle sees `isVisible == false` before the lyrics slot
+            // preference arrives. Only the scene that still owns the role may
+            // release it; that first false otherwise switched off the surface
+            // the fullscreen host (or the incoming scene) had just activated.
+            NativeLyricsSurfaceManager.shared.deactivate(role: role, sceneOwner: owner)
         }
         NativeLyricsSurfaceManager.shared.setSeekHandler({ playback.seekAndResumeIfNeeded(to: $0) }, for: role)
         applyAuthorConfiguration()
@@ -52,13 +62,16 @@ struct SkinSceneNativeLyricsLifecycle: View {
     private func applyAuthorConfiguration() {
         var values = configuration?.values ?? [:]
         for key in ["renderScale", "fpsCap", "cacheBudgetBytes", "overscanPx", "timeOffsetMs", "seekTimeOffsetMs"] { values.removeValue(forKey: key) }
-        if reduceMotion { values["enableSpring"] = .boolean(false) }
         guard !values.isEmpty,
               let data = try? JSONEncoder().encode(values),
               let json = String(data: data, encoding: .utf8) else {
-            NativeLyricsSurfaceManager.shared.setSceneConfigurationOverride(nil, for: role, owner: owner)
+            if reduceMotion {
+                NativeLyricsSurfaceManager.shared.setSceneConfigurationOverride("{}", for: role, owner: owner, reduceMotion: true)
+            } else {
+                NativeLyricsSurfaceManager.shared.setSceneConfigurationOverride(nil, for: role, owner: owner, reduceMotion: false)
+            }
             return
         }
-        NativeLyricsSurfaceManager.shared.setSceneConfigurationOverride(json, for: role, owner: owner)
+        NativeLyricsSurfaceManager.shared.setSceneConfigurationOverride(json, for: role, owner: owner, reduceMotion: reduceMotion)
     }
 }

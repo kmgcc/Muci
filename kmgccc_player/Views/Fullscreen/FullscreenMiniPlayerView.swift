@@ -7,6 +7,7 @@
 //
 
 import AppKit
+import MelismaControls
 import MotionKit
 import SwiftUI
 
@@ -131,6 +132,7 @@ struct FullscreenMiniPlayerView: View {
     @State private var isPlaybackModeExpanded = false
     @State private var isMiniPlayerHovering = false
     @State private var trackDeletionRequest: TrackDeletionConfirmationRequest?
+    @State private var isShowingMusicEnrichment = false
 
     // Computed properties based on settings and scale
     private var barHeight: CGFloat { fixedBarHeight * scale }
@@ -226,6 +228,7 @@ struct FullscreenMiniPlayerView: View {
                     onInteraction()
                     onShowDetailRequested?(track)
                 } : nil,
+                onMusicInfoRequested: { isShowingMusicEnrichment = true },
                 onInteraction: onInteraction
             )
             .equatable()
@@ -282,6 +285,13 @@ struct FullscreenMiniPlayerView: View {
                 await trackActions.delete?(ids)
             }
         }
+        .sheet(isPresented: $isShowingMusicEnrichment) {
+            let presentation = playbackCoordinator.stablePresentation
+            if let snapshot = presentation.musicEnrichment {
+                MusicEnrichmentDetailView(snapshot: snapshot, title: presentation.title, artist: presentation.artist)
+                    .environmentObject(themeStore)
+            }
+        }
         .task(id: artworkTaskKey) {
             await loadArtworkThumbnail()
         }
@@ -295,7 +305,7 @@ struct FullscreenMiniPlayerView: View {
             isPlaying: presentation.isPlaying,
             isEnabled: presentation.isControlEnabled,
             hasTrack: presentation.hasTrack,
-            metrics: .fullscreenMiniPlayer(scale: scale),
+            metrics: ControlMetrics.regular.scaled(by: scale),
             color: controlPrimaryColor,
             disabledColor: controlDisabledColor,
             blendMode: controlBlendMode,
@@ -714,6 +724,7 @@ private struct FullscreenMiniPlayerLeftSection: View, Equatable {
     let onDeleteTrack: (Track) -> Void
     let onEditExternalInfo: () -> Void
     let onShowDetails: ((Track) -> Void)?
+    let onMusicInfoRequested: () -> Void
     let onInteraction: () -> Void
 
     @Environment(PlaybackCoordinator.self) private var playbackCoordinator
@@ -825,6 +836,16 @@ private struct FullscreenMiniPlayerLeftSection: View, Equatable {
         )
         let _ = ContextMenuDiagnostics.end(token)
         let presentation = playbackCoordinator.stablePresentation
+        // Same item order as the window Mini Player and the scene menu: the
+        // fullscreen surface used to be the one place without 音乐资料.
+        if presentation.musicEnrichment != nil {
+            Button {
+                onInteraction()
+                onMusicInfoRequested()
+            } label: {
+                Label("音乐资料", systemImage: "text.book.closed")
+            }
+        }
         if let track = presentation.localTrack {
             let sourcePlaylist = trackActions.queueSourcePlaylist(playerVM.activeLibraryQueueSource)
             TrackActionMenuContent(
@@ -847,8 +868,8 @@ private struct FullscreenMiniPlayerLeftSection: View, Equatable {
                 removeFromPlaylistName: sourcePlaylist?.name,
                 diagnosticSurface: "MiniPlayerContextMenu"
             )
-            Divider()
             if presentation.source.isExternal, presentation.externalStableKey != nil {
+                Divider()
                 Button {
                     let actionToken = ContextMenuDiagnostics.beginActionInvoke(
                         surface: "MiniPlayerContextMenu",

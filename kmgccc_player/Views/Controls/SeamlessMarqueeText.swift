@@ -46,32 +46,41 @@ struct SeamlessMarqueeText: View {
 
 
     var body: some View {
-        GeometryReader { proxy in
-            let width = max(0, proxy.size.width)
-            contentView(width: width)
-                .frame(width: width, alignment: .leading)
-                .clipped()
-        }
-        .frame(height: lineHeight)
-        .background(textMeasurementView)
-        .onPreferenceChange(MarqueeTextWidthPreferenceKey.self) { width in
-            syncMeasuredTextWidth(width)
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(Text(text))
+        // Let SwiftUI's actual single-line text measurement own the vertical
+        // height so CJK and mixed-script text match a plain `Text` view
+        // pixel-for-pixel instead of shrinking to Latin NSFont metrics.
+        baseTextLabel
+            .truncationMode(.tail)
+            .hidden()
+            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .leading) {
+                GeometryReader { proxy in
+                    let width = max(0, proxy.size.width)
+                    let height = max(1, proxy.size.height)
+                    contentView(width: width, height: height)
+                        .frame(width: width, height: height, alignment: .leading)
+                        .clipped()
+                }
+            }
+            .background(textMeasurementView)
+            .onPreferenceChange(MarqueeTextWidthPreferenceKey.self) { width in
+                syncMeasuredTextWidth(width)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(Text(text))
     }
 
     // MARK: - Content view
 
     @ViewBuilder
-    private func contentView(width: CGFloat) -> some View {
+    private func contentView(width: CGFloat, height: CGFloat) -> some View {
         let isMarquee = shouldAnimate && motionPolicy == .full && width > 0 && (textWidth - width) > 2.0
         if isMarquee {
             MarqueeLayerHost(
-                content: marqueeCopies,
+                content: marqueeCopies(height: height),
                 revision: MarqueeContentRevision(
                     text: text, style: style, fontWeight: fontWeight, color: color,
-                    textWidth: textWidth, lineHeight: lineHeight, gap: gap,
+                    textWidth: textWidth, lineHeight: height, gap: gap,
                     enablesContentTransition: enablesContentTransition,
                     colorScheme: colorScheme, motionTokens: motionTokens, motionPolicy: motionPolicy
                 ),
@@ -106,7 +115,7 @@ struct SeamlessMarqueeText: View {
         }
     }
 
-    private var marqueeCopies: some View {
+    private func marqueeCopies(height: CGFloat) -> some View {
         HStack(spacing: gap) {
             textLabel
                 .fixedSize(horizontal: true, vertical: false)
@@ -116,7 +125,7 @@ struct SeamlessMarqueeText: View {
                 .frame(width: textWidth, alignment: .leading)
         }
         .fixedSize(horizontal: true, vertical: false)
-        .frame(height: lineHeight)
+        .frame(height: height)
         .environment(\.colorScheme, colorScheme)
         .environment(\.motionTokens, motionTokens)
         .environment(\.motionPolicy, motionPolicy)
@@ -154,45 +163,6 @@ struct SeamlessMarqueeText: View {
         case .caption:         return .caption
         case .custom(let sz):  return .system(size: sz)
         }
-    }
-
-    private var nsFont: NSFont {
-        switch style {
-        case .body:
-            return NSFont.systemFont(
-                ofSize: NSFont.preferredFont(forTextStyle: .body).pointSize,
-                weight: nsWeight)
-        case .subheadline:
-            return NSFont.systemFont(
-                ofSize: NSFont.preferredFont(forTextStyle: .subheadline).pointSize,
-                weight: nsWeight)
-        case .caption:
-            return NSFont.systemFont(
-                ofSize: NSFont.preferredFont(forTextStyle: .caption1).pointSize,
-                weight: nsWeight)
-        case .custom(let sz):
-            return NSFont.systemFont(ofSize: sz, weight: nsWeight)
-        }
-    }
-
-    private var nsWeight: NSFont.Weight {
-        switch fontWeight {
-        case .ultraLight: return .ultraLight
-        case .thin:       return .thin
-        case .light:      return .light
-        case .regular:    return .regular
-        case .medium:     return .medium
-        case .semibold:   return .semibold
-        case .bold:       return .bold
-        case .heavy:      return .heavy
-        case .black:      return .black
-        default:          return .regular
-        }
-    }
-
-    private var lineHeight: CGFloat {
-        let f = nsFont
-        return max(1, f.ascender - f.descender + f.leading)
     }
 }
 

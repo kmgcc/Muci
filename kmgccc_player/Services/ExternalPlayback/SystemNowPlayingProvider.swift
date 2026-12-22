@@ -308,12 +308,6 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
         }
     }
 
-    private enum HealthState: Equatable {
-        case unknown
-        case warning(status: Int32)
-        case healthy
-    }
-
     private struct ResolvedArtwork {
         enum Source: Int, Sendable {
             case none = 0
@@ -364,7 +358,6 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
     private var stderrPipe: Pipe?
     private var streamGeneration: UInt64 = 0
     private var isStarting = false
-    private var healthState: HealthState = .unknown
     private var healthTask: Task<Void, Never>?
     private var lastPayload: Payload?
     private var providerArtworkPayloadCache = SystemNowPlayingArtworkPayloadCache()
@@ -569,17 +562,13 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
         Log.info("[SystemNowPlaying] running adapter health check via \(paths.script)", category: .playback)
         healthTask?.cancel()
         healthTask = Task { [weak self] in
-            let status = await Self.runHealthTest(paths: paths)
-            await MainActor.run {
-                guard let self, self.streamGeneration == generation else { return }
-                self.healthTask = nil
-                if status == 0 {
-                    self.healthState = .healthy
-                    Log.info("[SystemNowPlaying] adapter health check passed status=0", category: .playback)
-                } else {
-                    self.healthState = .warning(status: status)
-                    Log.warning("[SystemNowPlaying] adapter health check returned status=\(status); continuing with soft-gated stream", category: .playback)
-                }
+            let diagnostic = await Self.runHealthTest(paths: paths)
+            guard let self, self.streamGeneration == generation, !Task.isCancelled else { return }
+            self.healthTask = nil
+            if diagnostic == .passed {
+                Log.info("[SystemNowPlaying] adapter health check passed", category: .playback)
+            } else {
+                Log.warning("[SystemNowPlaying] adapter health check: \(diagnostic); stream is independent", category: .playback)
             }
         }
 
@@ -722,10 +711,15 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
         invalidateCurrentResolution()
     }
 
-    func checkAdapterAvailability() async -> ExternalPlaybackPermissionState {
-        guard let paths = resolveAdapterPaths() else { return .manual }
-        let status = await Self.runHealthTest(paths: paths)
-        return status == 0 ? .allowed : .manual
+    var isReceivingMetadata: Bool {
+        process != nil && presentation.externalConnectionState == .runningHasData && presentation.hasTrack
+    }
+
+    func checkAdapterAvailability() async -> SystemNowPlayingAvailability {
+        if isReceivingMetadata { return .receivingMetadata }
+        guard let paths = resolveAdapterPaths() else { return .diagnostic(.adapterMissing) }
+        let diagnostic = await Self.runHealthTest(paths: paths)
+        return .resolve(isReceivingMetadata: isReceivingMetadata, diagnostic: diagnostic)
     }
 
     private func launchStreamProcess(
@@ -3346,14 +3340,14 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
         Int64((max(0, seconds) * 1_000_000).rounded())
     }
 
-    private nonisolated static func runHealthTest(paths: AdapterPaths) async -> Int32 {
-        var arguments = [paths.script, paths.framework]
-        if let testClient = paths.testClient {
-            arguments.append(testClient)
-        }
-        arguments.append("test")
-        let result = await runBoundedPerlProcess(arguments: arguments, timeout: 5)
-        return result?.exitStatus ?? -1
+    private nonisolated static func runHealthTest(paths: AdapterPaths) async -> SystemNowPlayingAvailability.Diagnostic {
+        guard let testClient = paths.testClient else { return .testClientMissing }
+        guard let result = await runBoundedPerlProcess(
+            arguments: [paths.script, paths.framework, testClient, "test"], timeout: 5
+        ) else { return .launchFailed }
+        if result.timedOut { return .timedOut }
+        guard let status = result.exitStatus else { return .launchFailed }
+        return status == 0 ? .passed : .exited(status)
     }
 
     private nonisolated static func runAdapterCommand(paths: AdapterPaths, arguments: [String]) async -> Bool {
@@ -3514,7 +3508,7 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
         let testClient = base.appendingPathComponent("build/MediaRemoteAdapterTestClient").path
 
         if fileManager.fileExists(atPath: script), fileManager.fileExists(atPath: framework) {
-            let existingTestClient = fileManager.fileExists(atPath: testClient) ? testClient : nil
+            let existingTestClient = fileManager.isExecutableFile(atPath: testClient) ? testClient : nil
             if !hasLoggedAdapterResolution {
                 Log.info("[SystemNowPlaying] adapter script found: \(script)", category: .playback)
                 Log.info("[SystemNowPlaying] adapter framework found: \(framework)", category: .playback)

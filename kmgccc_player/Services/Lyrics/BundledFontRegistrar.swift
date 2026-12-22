@@ -13,7 +13,7 @@ enum BundledFontRegistrar {
         guard let url = Bundle.main.url(
             forResource: "Inter-VariableFont_opsz,wght",
             withExtension: "ttf",
-            subdirectory: "AMLL/Fonts"
+            subdirectory: "Fonts"
         ) else {
             return
         }

@@ -27,6 +27,8 @@ extension MotionTokens {
 /// animations stay independent of navigation.
 struct PagePresentation<Content: View, Placeholder: View>: View {
     let revision: String
+    let colorScheme: ColorScheme
+    let accentColor: Color
     var isPresented = true
     @ViewBuilder let content: () -> Content
     @ViewBuilder let placeholder: () -> Placeholder
@@ -41,19 +43,27 @@ struct PagePresentation<Content: View, Placeholder: View>: View {
             let resolvedPolicy = policy.resolving(accessibilityReduceMotion: reduceMotion)
             NativePagePresentation(
                 revision: revision,
+                colorScheme: colorScheme,
                 isPresented: isPresented,
                 spec: resolvedPolicy.resolve(tokens.pageSwitch),
                 usesSpatialMotion: resolvedPolicy == .full,
-                content: AnyView(content()
-                    .environment(\.self, environment)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .ignoresSafeArea(.container, edges: .all)),
-                placeholder: AnyView(placeholder()
-                    .environment(\.self, environment)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .ignoresSafeArea(.container, edges: .all))
+                content: hostedPage(content()),
+                placeholder: hostedPage(placeholder())
             )
         }
+    }
+
+    private func hostedPage(_ page: some View) -> AnyView {
+        // Both roots are separate SwiftUI trees. Apply the current appearance
+        // inside the environment snapshot, including the tint of native menus.
+        AnyView(page
+            .environment(\.colorScheme, colorScheme)
+            .environment(\.libraryPresentedAccentColor, accentColor)
+            .tint(accentColor)
+            .accentColor(accentColor)
+            .environment(\.self, environment)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .ignoresSafeArea(.container, edges: .all))
     }
 }
 

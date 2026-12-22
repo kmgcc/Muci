@@ -6,6 +6,7 @@ import SwiftUI
 /// A separate mask removes the placeholder at exactly the same moving edge.
 struct NativePagePresentation: NSViewRepresentable {
     let revision: String
+    let colorScheme: ColorScheme
     let isPresented: Bool
     let spec: MotionSpec?
     let usesSpatialMotion: Bool
@@ -73,6 +74,11 @@ struct NativePagePresentation: NSViewRepresentable {
         }
 
         func update(_ next: NativePagePresentation) {
+            // AppKit resolves native controls before the new page is revealed.
+            // Keep both hosts in sync without restarting the transition.
+            if configuration?.colorScheme != next.colorScheme {
+                appearance = NSAppearance(named: next.colorScheme == .dark ? .darkAqua : .aqua)
+            }
             let startsPresentation = configuration?.revision != next.revision
                 || configuration?.isPresented != next.isPresented
             configuration = next

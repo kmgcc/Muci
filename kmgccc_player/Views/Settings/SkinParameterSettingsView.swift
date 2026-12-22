@@ -16,24 +16,28 @@ struct SkinParameterSettingsView: View {
     @State private var hintHideTask: Task<Void, Never>?
 
     private var visibleDefinitions: [SkinParameterDefinition] {
-        Self.visibleDefinitions(skinID: skinID, surface: surface, definitions: definitions, store: store)
+        Self.visibleDefinitions(
+            skinID: skinID, surface: surface, definitions: definitions, store: store
+        )
     }
 
     var body: some View {
         let _ = store.revision
         VStack(alignment: .leading, spacing: presentationStyle.groupSpacing) {
             if showsRenderQuality {
-                AMLLLyricsRenderQualitySlider(quality: Binding(
-                    get: { settings.amllLyricsRenderQuality },
-                    set: { settings.amllLyricsRenderQuality = $0 }
+                LyricsRenderQualitySlider(quality: Binding(
+                    get: { settings.lyricsRenderQuality },
+                    set: { settings.lyricsRenderQuality = $0 }
                 ))
                 .settingsSearchAnchor("skin.renderQuality")
             }
             ForEach(sections, id: \.offset) { section in
                 if let title = section.title { Text(title).settingsDescriptionStyle() }
-                ForEach(section.definitions) { definition in
-                    parameterRow(definition)
-                        .settingsSearchAnchor("skin.parameter.\(definition.id)")
+                DSPRangeSliderGroup(spacing: presentationStyle.groupSpacing) {
+                    ForEach(section.definitions) { definition in
+                        parameterRow(definition)
+                            .settingsSearchAnchor("skin.parameter.\(definition.id)")
+                    }
                 }
             }
             if let hint = nextLineHint {
@@ -89,7 +93,8 @@ struct SkinParameterSettingsView: View {
                 isOn: Binding(
                     get: { booleanValue(store.value(skinID: skinID, surface: surface, definition: definition)) },
                     set: { set(definition, value: .boolean($0)) }
-                )
+                ),
+                info: definition.info
             )
         case .range(let minimum, let maximum, let step):
             rangeRow(definition, minimum: minimum, maximum: maximum, step: step)
@@ -141,7 +146,8 @@ struct SkinParameterSettingsView: View {
             unit: "",
             fractionDigits: Self.fractionDigits(for: step),
             defaultValue: numberValue(definition.defaultValue),
-            defaultMarkerColor: tint.opacity(0.85)
+            defaultMarkerColor: tint.opacity(0.85),
+            info: definition.info
         )
         .tint(tint)
     }
@@ -168,9 +174,15 @@ struct SkinParameterSettingsView: View {
         definitions: [SkinParameterDefinition],
         store: SkinParameterStore
     ) -> [SkinParameterDefinition] {
-        definitions.filter {
-            $0.isUserVisible && $0.surfaces.contains(surface)
-                && isVisible($0, skinID: skinID, surface: surface, definitions: definitions, store: store)
+        definitions.filter { definition in
+            guard definition.surfaces.contains(surface) else { return false }
+            // Developer parameters are the author's tuning knobs; they never
+            // reach the product settings or the quick panel.
+            if definition.tier == .developer || !definition.isUserVisible { return false }
+            return isVisible(
+                definition, skinID: skinID, surface: surface,
+                definitions: definitions, store: store
+            )
         }
     }
 

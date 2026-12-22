@@ -141,6 +141,14 @@ struct VolumeSlider: View {
         .onChange(of: volume) { _, _ in
             onInteraction()
         }
+        .onDisappear {
+            if isEditing {
+                isEditing = false
+                movedAwayFromDefault = false
+                hasSnappedDuringEditing = false
+                onAdjustingChanged(false)
+            }
+        }
     }
 
     private var shouldShowMarker: Bool {

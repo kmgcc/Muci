@@ -16,13 +16,13 @@ import SwiftUI
 struct FullscreenQueueView: View {
     @Environment(\.libraryTrackActions) private var trackActions
     let tracks: [Track]
-    let currentTrackID: UUID?
+    let currentQueueIndex: Int?
     let playbackMode: PlaybackOrderMode
     let glassStyle: FullscreenControlsGlassStyle
     let foregroundProfile: FullscreenOverlayForegroundProfile
     let scale: CGFloat
     let visibleHeight: CGFloat
-    let onTrackTap: (Track) -> Void
+    let onTrackTap: (Int, UUID) -> Void
 
     @State private var hasPerformedInitialScroll = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -31,16 +31,16 @@ struct FullscreenQueueView: View {
 
     init(
         tracks: [Track],
-        currentTrackID: UUID?,
+        currentQueueIndex: Int?,
         playbackMode: PlaybackOrderMode,
         glassStyle: FullscreenControlsGlassStyle,
         foregroundProfile: FullscreenOverlayForegroundProfile,
         scale: CGFloat = 1.0,
         visibleHeight: CGFloat = 600,
-        onTrackTap: @escaping (Track) -> Void
+        onTrackTap: @escaping (Int, UUID) -> Void
     ) {
         self.tracks = tracks
-        self.currentTrackID = currentTrackID
+        self.currentQueueIndex = currentQueueIndex
         self.playbackMode = playbackMode
         self.glassStyle = glassStyle
         self.foregroundProfile = foregroundProfile
@@ -137,8 +137,8 @@ struct FullscreenQueueView: View {
         }
     }
 
-    /// Top safe spacing to prevent first item being eaten by fade overlay - reduced for tighter layout
-    private var listTopSafeSpacing: CGFloat { 14 * scale }
+    /// Soft alpha fade height applied dynamically at scrolled edges
+    private var listEdgeFadeHeight: CGFloat { 18 * scale }
 
     // MARK: - Track List
 
@@ -146,45 +146,40 @@ struct FullscreenQueueView: View {
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: true) {
                 LazyVStack(spacing: rowSpacing) {
-                    // Top spacer: ensures first item starts below fade region
-                    Color.clear
-                        .frame(height: listTopSafeSpacing)
-                        .accessibilityHidden(true)
-
-                    ForEach(tracks) { track in
+                    ForEach(tracks.indices, id: \.self) { index in
+                        let track = tracks[index]
                         QueueRow(
                             track: track,
-                            isPlaying: track.id == currentTrackID,
+                            isPlaying: index == currentQueueIndex,
                             textPalette: textPalette,
                             scale: scale,
                             artworkSize: artworkSize,
                             rowHeight: rowHeight
                         )
-                        .id(track.id)
+                        .id(index)
                         .onTapGesture {
-                            onTrackTap(track)
+                            onTrackTap(index, track.id)
                         }
                         .libraryTrackDrag(title: track.title, cards: { _ in [TrackRowModel(dragCard: track)] }) {
                             LibraryTrackDragPayload(sessionID: trackActions.dragSessionID, trackIDs: [track.id])
                         }
                     }
-
-                    // Bottom spacer: ensures last item doesn't get eaten by bottom fade
-                    Color.clear
-                        .frame(height: listTopSafeSpacing)
-                        .accessibilityHidden(true)
                 }
             }
             .coordinateSpace(name: Self.scrollCoordinateSpaceName)
-            .mask(trackListMask)
+            .modifier(
+                ScrollEdgeFadeTrackingMask(
+                    topFadeHeight: listEdgeFadeHeight,
+                    bottomFadeHeight: listEdgeFadeHeight
+                )
+            )
             .onAppear {
                 revealCurrentTrack(using: proxy, animated: false)
                 hasPerformedInitialScroll = true
             }
-            .onChange(of: currentTrackID) { _, newTrackID in
+            .onChange(of: currentQueueIndex) { _, _ in
                 guard hasPerformedInitialScroll else { return }
-                guard let newTrackID, tracks.contains(where: { $0.id == newTrackID }) else { return }
-                scrollToTrack(newTrackID, using: proxy, animated: true)
+                revealCurrentTrack(using: proxy, animated: true)
             }
             .onChange(of: tracks.map(\.id)) { oldTrackIDs, newTrackIDs in
                 handleTrackIDsChange(
@@ -193,31 +188,6 @@ struct FullscreenQueueView: View {
                     using: proxy
                 )
             }
-        }
-    }
-
-    /// Mask that creates true alpha fade at top and bottom edges
-    private var trackListMask: some View {
-        VStack(spacing: 0) {
-            // Top fade: from transparent to opaque
-            LinearGradient(
-                colors: [.clear, .black],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: listTopSafeSpacing)
-
-            // Middle: fully opaque
-            Rectangle()
-                .fill(.black)
-
-            // Bottom fade: from opaque to transparent
-            LinearGradient(
-                colors: [.black, .clear],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .frame(height: listTopSafeSpacing)
         }
     }
 
@@ -269,26 +239,26 @@ struct FullscreenQueueView: View {
     }
 
     private func scrollToTrack(
-        _ trackID: UUID,
+        _ index: Int,
         using proxy: ScrollViewProxy,
         animated: Bool
     ) {
         DispatchQueue.main.async {
-            guard tracks.contains(where: { $0.id == trackID }) else { return }
+            guard tracks.indices.contains(index) else { return }
 
             if animated {
                 withAnimation(queueScrollAnimation) {
-                    proxy.scrollTo(trackID, anchor: UnitPoint(x: 0.5, y: 0.14))
+                    proxy.scrollTo(index, anchor: UnitPoint(x: 0.5, y: 0.14))
                 }
             } else {
-                proxy.scrollTo(trackID, anchor: UnitPoint(x: 0.5, y: 0.14))
+                proxy.scrollTo(index, anchor: UnitPoint(x: 0.5, y: 0.14))
             }
         }
     }
 
     private func revealCurrentTrack(using proxy: ScrollViewProxy, animated: Bool) {
-        guard let currentTrackID, tracks.contains(where: { $0.id == currentTrackID }) else { return }
-        scrollToTrack(currentTrackID, using: proxy, animated: animated)
+        guard let currentQueueIndex else { return }
+        scrollToTrack(currentQueueIndex, using: proxy, animated: animated)
     }
 
     private func handleTrackIDsChange(
@@ -448,7 +418,7 @@ private struct QueueRow: View {
 
 extension FullscreenQueueView: Equatable {
     static func == (lhs: FullscreenQueueView, rhs: FullscreenQueueView) -> Bool {
-        lhs.currentTrackID == rhs.currentTrackID
+        lhs.currentQueueIndex == rhs.currentQueueIndex
             && lhs.playbackMode == rhs.playbackMode
             && lhs.glassStyle.colorScheme == rhs.glassStyle.colorScheme
             && lhs.glassStyle.materialStyle == rhs.glassStyle.materialStyle
@@ -474,7 +444,7 @@ extension FullscreenQueueView: Equatable {
 
     FullscreenQueueView(
         tracks: tracks,
-        currentTrackID: tracks[0].id,
+        currentQueueIndex: 0,
         playbackMode: .shuffle,
         glassStyle: FullscreenControlsGlassStyle(
             colorScheme: .dark,
@@ -487,7 +457,7 @@ extension FullscreenQueueView: Equatable {
         ),
         scale: 1.0,
         visibleHeight: 650,
-        onTrackTap: { _ in }
+        onTrackTap: { _, _ in }
     )
     .environmentObject(ThemeStore.shared)
     .frame(width: 700, height: 800)

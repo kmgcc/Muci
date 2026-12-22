@@ -148,8 +148,8 @@ CUE 整轨和 SACD ISO 支持按曲目导入，可以分别播放、匹配歌曲
 
 本项目在开发过程中使用或集成了以下开源项目：
 
-- **[applemusic-like-lyrics (AMLL)](https://github.com/amll-dev/applemusic-like-lyrics)** — 歌词背景网格动效，通过项目维护的 [integration fork](https://github.com/kmgcc/applemusic-like-lyrics-kmgcccplayer-integration) 集成
-- **[MelismaKit](https://github.com/kmgcc/melismakit)** — 原生 Swift 歌词排版与动效渲染引擎
+- **[applemusic-like-lyrics (AMLL)](https://github.com/amll-dev/applemusic-like-lyrics)** — 歌词与网格动效的参考实现
+- **[MelismaKit](https://github.com/kmgcc/melismakit)** — 原生歌词排版与渲染、格式解析、Metal 流体背景和播放控件
 - **[apple-like-waves](https://github.com/kmgcc/apple-like-waves)** — 胶囊音频频谱与物理波形可视化算法
 - **[LDDC](https://github.com/chenmozhijin/LDDC)** — 歌词获取与匹配
 - **[FFmpeg](https://ffmpeg.org)** — 通用音频解封装、解码与 DSD/DST 转 PCM

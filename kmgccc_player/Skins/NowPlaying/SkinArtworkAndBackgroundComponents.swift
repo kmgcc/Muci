@@ -76,7 +76,7 @@ struct SkinBackgroundComponent: View {
                 .contentShape(Rectangle())
                 .contextMenuWithVisibleIcons {
                     SkinMotionArtworkMenuItem(action: actions.viewMotionArtwork)
-                    SkinSceneTrackMenuItems()
+                    SkinSceneNowPlayingMenuItems()
                     if SkinRegistry.customizationEnabled {
                         Divider()
                         Button("刷新皮肤", action: actions.reload)
@@ -94,9 +94,11 @@ struct SkinBackgroundComponent: View {
                 .makeBackground(context: snapshot.context.withComponentBounds(size))
         case "artwork":
             if let image = snapshot.track?.artworkImage {
+                let radius = configuration.number("blur", fallback: 36)
                 Image(nsImage: image).resizable().scaledToFill()
                     .frame(width: size.width, height: size.height)
-                    .blur(radius: configuration.number("blur", fallback: 36))
+                    .blur(radius: radius)
+                    .backdropLayer(.artwork(blur: radius))
             }
         case "gradient":
             LinearGradient(

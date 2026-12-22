@@ -6,13 +6,39 @@ enum SkinSceneCompiler {
     static let actionNames: Set<String> = ["playPause", "play", "pause", "stop", "next", "previous", "seek", "seekBy", "seekAndResume", "seekToLyric", "setVolume", "setOrderMode", "setAppleMusicMode", "toggleLike", "toggleDislike", "setLike", "playlist.add", "playlist.new", "track.delete", "musicInfo.open", "artist.show", "album.show", "output.select", "queue.toggle", "queue.show", "queue.hide", "queue.play", "lyrics.toggle", "lyrics.show", "lyrics.hide","fullscreen.toggle", "fullscreen.enter", "fullscreen.exit", "quickPanel.open", "settings.open", "trackDetail.open", "trackDetail.close", "trackEdit.open", "externalInfo.open", "skin.reload", "skin.restore", "state.set", "state.toggle", "state.reset", "params.set"]
     static let filterNames: Set<String> = ["chromatic", "glitch", "motionBlur", "scanlines", "wave", "grain", "fov", "bokeh", "heat", "lut", "custom"]
     static let effectNames: Set<String> = ["blur", "brightness", "contrast", "saturation", "grayscale", "hueRotation", "invert", "blendMode"]
-    static let propertyNames: Set<String> = ["frame", "aperture", "visible", "opacity", "rotation", "scale", "scaleX", "scaleY", "offsetX", "offsetY", "zIndex", "blur", "brightness", "contrast", "saturation", "grayscale", "hueRotation", "invert", "blendMode", "cornerRadius", "clip", "background", "material", "glass", "appGlass", "border", "shadow", "animation", "keyframes", "hitTesting", "controls", "cursor", "help", "text", "fontSize", "font", "weight", "color", "lineLimit", "alignment", "spacing", "columns", "items", "layout", "when", "props", "name", "path", "fit", "shape", "points", "colors", "start", "end", "count", "gain", "lineWidth", "function", "speed", "size", "lifetime", "seed", "loop", "muted", "poster", "mode", "index", "watch", "contextMenu", "effects", "limit", "scrollTo", "adaptive", "highlightColor", "highlightStyle", "measure", "transition", "stops", "radius", "tracking", "lineSpacing", "design", "italic", "minScale", "key", "track", "motion", "enter", "group", "glyphMotion", "outline", "glow", "filter", "bloom", "camera", "motionBlur", "frameRate", "depth", "stroke", "trimStart", "trimEnd", "warp", "extrude", "angle", "spread", "trail", "turbulence", "wander", "curve", "width", "orbit", "sweep", "progress", "subpixel", "scrollX", "scrollY", "soft", "resolution", "render", "args", "images", "spectrum", "waveform", "feedback", "brush", "zones"]
+    static let propertyNames: Set<String> = ["frame", "aperture", "visible", "opacity", "rotation", "scale", "scaleX", "scaleY", "offsetX", "offsetY", "zIndex", "blur", "brightness", "contrast", "saturation", "grayscale", "hueRotation", "invert", "blendMode", "cornerRadius", "clip", "background", "material", "glass", "appGlass", "border", "shadow", "animation", "keyframes", "hitTesting", "controls", "cursor", "help", "text", "fontSize", "font", "weight", "color", "lineLimit", "alignment", "align", "justify", "wrap", "spacing", "columns", "minColumnWidth", "maxColumnWidth", "columnSpacing", "rowSpacing", "axis", "showsIndicators", "edgeFade", "items", "layout", "when", "props", "name", "path", "fit", "shape", "points", "colors", "start", "end", "count", "gain", "lineWidth", "function", "speed", "size", "lifetime", "seed", "loop", "muted", "poster", "mode", "index", "watch", "contextMenu", "effects", "limit", "scrollTo", "adaptive", "highlightColor", "highlightStyle", "measure", "transition", "stops", "radius", "tracking", "lineSpacing", "design", "italic", "minScale", "key", "track", "motion", "enter", "group", "glyphMotion", "outline", "glow", "filter", "bloom", "camera", "motionBlur", "frameRate", "depth", "stroke", "trimStart", "trimEnd", "warp", "extrude", "angle", "spread", "trail", "turbulence", "wander", "curve", "width", "orbit", "sweep", "progress", "subpixel", "scrollX", "scrollY", "soft", "resolution", "render", "hdr", "args", "images", "spectrum", "waveform", "feedback", "brush", "zones"]
     static let sceneEvents: Set<String> = ["trackChange", "artworkChange", "motionArtworkReady", "playbackStart", "playbackPause", "seek", "volumeChange", "orderChange", "lyricsChange", "lyricLineChange", "interludeStart", "interludeEnd", "themeChange", "viewportChange", "visibilityChange", "fullscreenHostChange", "lyricsVisibilityChange", "audioAvailabilityChange"]
     static let nodeEvents: Set<String> = ["tap", "doubleTap", "longPress", "hoverStart", "hoverEnd", "appear", "disappear", "scroll", "magnify", "dragStart", "drag", "dragEnd"]
-    private static let structuralKeys: Set<String> = ["type", "id", "children", "template", "cases", "default", "component", "variants", "on", "mask"]
+    static let structuralKeys: Set<String> = ["type", "id", "children", "template", "cases", "default", "component", "variants", "on", "mask", "style"]
+    private static let propertyAliases: [String: String] = [
+        "gap": "spacing",
+        "rowGap": "rowSpacing",
+        "columnGap": "columnSpacing",
+        "alignItems": "align",
+        "justifyContent": "justify",
+        "flexWrap": "wrap",
+        "borderRadius": "cornerRadius",
+        "className": "style",
+        "class": "style",
+    ]
+    private static let frameOnlyProperties: Set<String> = ["padding", "margin", "width", "height", "flex"]
+
+    private static func propertyHint(_ key: String, in candidates: some Sequence<String>, inStyle: Bool = false) -> String {
+        if inStyle, key == "style" {
+            return "，是否指 extends？"
+        }
+        if frameOnlyProperties.contains(key) {
+            return "，请写在 frame 中"
+        }
+        if let alias = propertyAliases[key] {
+            let resolved = (inStyle && alias == "style") ? "extends" : alias
+            return "，是否指 \(resolved)？"
+        }
+        return skinSuggestion(key, in: candidates)
+    }
 
     static func compile(_ document: SkinSceneV2Document, parameters: [SkinParameterDefinition] = [], requires: [String] = [], file: String = "skin.json",
-                        lets: [String: String] = [:], scripts: SkinScripts? = nil) throws -> SkinSceneProgram {
+                        lets: [String: String] = [:], scripts: SkinScripts? = nil, styles: [String: SkinParameterValue] = [:]) throws -> SkinSceneProgram {
         if let missing = requires.first(where: { !SkinHostCapabilities.all.contains($0) }) {
             throw SkinSceneError(file: file, path: "$.requires", message: "宿主未提供能力 \(missing)")
         }
@@ -28,7 +54,9 @@ enum SkinSceneCompiler {
             do { environment.lets[name] = try SkinExpressionParser.parse(source.hasPrefix("=") ? String(source.dropFirst()) : source) }
             catch { throw SkinSceneError(file: file, path: "$.let." + name, message: error.localizedDescription) }
         }
-        var compiler = Compiler(document: document, environment: environment, file: file)
+        let mergedStyles = styles.merging(document.styles) { _, documentStyle in documentStyle }
+        let resolvedStyles = try resolveStyles(mergedStyles, documentStyleKeys: Set(document.styles.keys), file: file)
+        var compiler = Compiler(document: document, environment: environment, styles: resolvedStyles, file: file)
         let root = try compiler.node(document.root, path: "$.scene.root", environment: environment, depth: 0, templates: [])
         guard compiler.lyricsCount(root) <= 1 else { throw SkinSceneError(file: file, path: "$.scene.root", message: "每个场景支持一个原生歌词组件") }
         guard compiler.capsuleBalances(root) == [0] else { throw SkinSceneError(file: file, path: "$.scene.root", message: "官方左右胶囊须在每个布局中成对出现") }
@@ -81,9 +109,110 @@ enum SkinSceneCompiler {
         return motion
     }
 
+    private static func parseStyleNames(_ value: SkinParameterValue, path: String, file: String, label: String) throws -> [String] {
+        if let single = value.stringValue {
+            guard !single.isEmpty else {
+                throw SkinSceneError(file: file, path: path, message: "\(label) 须为非空样式名称")
+            }
+            return [single]
+        }
+        if let array = value.arrayValue {
+            return try array.enumerated().map { index, item in
+                guard let name = item.stringValue, !name.isEmpty else {
+                    throw SkinSceneError(file: file, path: "\(path)[\(index)]", message: "\(label) 须为非空样式名称")
+                }
+                return name
+            }
+        }
+        throw SkinSceneError(file: file, path: path, message: "\(label) 须为样式名称或样式名称数组")
+    }
+
+    private static func mergeStyle(_ base: [String: SkinParameterValue], override: [String: SkinParameterValue]) -> [String: SkinParameterValue] {
+        var result = base
+        for (key, value) in override {
+            if (key == "frame" || key == "props"),
+               let baseObject = result[key]?.objectValue,
+               let overrideObject = value.objectValue {
+                result[key] = .object(baseObject.merging(overrideObject) { _, new in new })
+            } else if key == "variants",
+                      let baseArray = result[key]?.arrayValue,
+                      let overrideArray = value.arrayValue {
+                result[key] = .array(baseArray + overrideArray)
+            } else {
+                result[key] = value
+            }
+        }
+        return result
+    }
+
+    private static func resolveStyles(
+        _ rawStyles: [String: SkinParameterValue],
+        documentStyleKeys: Set<String>,
+        file: String
+    ) throws -> [String: [String: SkinParameterValue]] {
+        guard !rawStyles.isEmpty else { return [:] }
+        let allowedKeys = propertyNames.union(["variants"])
+        let suggestionKeys = allowedKeys.union(["extends"])
+        let allNames = Set(rawStyles.keys)
+        var resolved: [String: [String: SkinParameterValue]] = [:]
+        var visiting: Set<String> = []
+        var stack: [String] = []
+
+        func path(for name: String) -> String {
+            (documentStyleKeys.contains(name) ? "$.scene.styles." : "$.styles.") + name
+        }
+
+        func resolve(_ name: String) throws -> [String: SkinParameterValue] {
+            if let cached = resolved[name] { return cached }
+            if visiting.contains(name) {
+                let cycleStart = stack.firstIndex(of: name) ?? 0
+                let cycle = (stack[cycleStart...] + [name]).joined(separator: " -> ")
+                throw SkinSceneError(file: file, path: path(for: name) + ".extends", message: "样式继承存在循环引用：\(cycle)")
+            }
+            guard let entry = rawStyles[name] else {
+                throw SkinSceneError(file: file, path: path(for: name), message: "未知样式 \(name)" + skinSuggestion(name, in: allNames))
+            }
+            guard var fields = entry.objectValue else {
+                throw SkinSceneError(file: file, path: path(for: name), message: "样式定义须为对象")
+            }
+            let extendsValue = fields.removeValue(forKey: "extends")
+            for key in fields.keys.sorted() where !allowedKeys.contains(key) {
+                throw SkinSceneError(file: file, path: path(for: name) + "." + key, message: "样式不支持属性 \(key)" + propertyHint(key, in: suggestionKeys, inStyle: true))
+            }
+            if let variants = fields["variants"], variants.arrayValue == nil {
+                throw SkinSceneError(file: file, path: path(for: name) + ".variants", message: "variants 须为数组")
+            }
+            visiting.insert(name)
+            stack.append(name)
+            defer {
+                visiting.remove(name)
+                stack.removeLast()
+            }
+            var combined: [String: SkinParameterValue] = [:]
+            if let extendsValue {
+                let parents = try parseStyleNames(extendsValue, path: path(for: name) + ".extends", file: file, label: "extends")
+                for parent in parents {
+                    guard rawStyles[parent] != nil else {
+                        throw SkinSceneError(file: file, path: path(for: name) + ".extends", message: "未知样式 \(parent)" + skinSuggestion(parent, in: allNames))
+                    }
+                    combined = mergeStyle(combined, override: try resolve(parent))
+                }
+            }
+            combined = mergeStyle(combined, override: fields)
+            resolved[name] = combined
+            return combined
+        }
+
+        for name in rawStyles.keys.sorted() {
+            _ = try resolve(name)
+        }
+        return resolved
+    }
+
     private struct Compiler {
         let document: SkinSceneV2Document
         let environment: SkinCompileEnvironment
+        let styles: [String: [String: SkinParameterValue]]
         let file: String
         var count = 0
         var ids: Set<String> = []
@@ -101,7 +230,18 @@ enum SkinSceneCompiler {
             }
             let knownKeys = SkinSceneCompiler.propertyNames.union(SkinSceneCompiler.structuralKeys)
             for key in fields.keys where !knownKeys.contains(key) {
-                throw error(path + "." + key, "未知节点属性 \(key)" + skinSuggestion(key, in: knownKeys))
+                throw error(path + "." + key, "未知节点属性 \(key)" + SkinSceneCompiler.propertyHint(key, in: knownKeys))
+            }
+            if let styleRef = fields.removeValue(forKey: "style") {
+                let names = try SkinSceneCompiler.parseStyleNames(styleRef, path: path + ".style", file: file, label: "style")
+                var combined: [String: SkinParameterValue] = [:]
+                for name in names {
+                    guard let resolved = styles[name] else {
+                        throw error(path + ".style", "未知样式 \(name)" + skinSuggestion(name, in: styles.keys))
+                    }
+                    combined = SkinSceneCompiler.mergeStyle(combined, override: resolved)
+                }
+                fields = SkinSceneCompiler.mergeStyle(combined, override: fields)
             }
             if type == "component", let component = fields["component"]?.stringValue, component.hasPrefix("template."),
                var template = SkinBuiltinSceneTemplates.document(String(component.dropFirst(9)))?.root.objectValue {
@@ -216,6 +356,9 @@ enum SkinSceneCompiler {
             if fields["aperture"] != nil, fields["render"]?.stringValue != "gpu" {
                 throw error(path + ".aperture", "aperture 只用于 render: gpu 的图层")
             }
+            if fields["hdr"] != nil, fields["render"]?.stringValue != "gpu" {
+                throw error(path + ".hdr", "hdr 只用于 render: gpu 的图层")
+            }
             let mask = try fields["mask"].map { try node($0, path: path + ".mask", environment: environment, depth: depth + 1, templates: templates) }
             var properties: [String: SkinCompiledProperty] = [:]
             for (key, value) in fields where SkinSceneCompiler.propertyNames.contains(key) {
@@ -239,7 +382,9 @@ enum SkinSceneCompiler {
                 guard var variant = rawVariant.objectValue, let condition = variant.removeValue(forKey: "when") else { throw error(path + ".variants[\(index)]", "需要 when") }
                 var values: [String: SkinCompiledProperty] = [:]
                 for (key, value) in variant {
-                    guard SkinSceneCompiler.propertyNames.contains(key) else { throw error(path + ".variants", "未知属性 \(key)") }
+                    guard SkinSceneCompiler.propertyNames.contains(key) else {
+                        throw error(path + ".variants", "未知属性 \(key)" + SkinSceneCompiler.propertyHint(key, in: SkinSceneCompiler.propertyNames))
+                    }
                     values[key] = try property(value, path: path + ".variants[\(index)]." + key, environment: environment, key: key)
                 }
                 variants.append(.init(condition: try expression(condition, path: path + ".variants[\(index)].when", expected: .boolean, environment: environment), properties: values))
@@ -284,8 +429,8 @@ enum SkinSceneCompiler {
             case .object(let values): return .object(try values.mapValues { try property($0, path: path, environment: environment) })
             case .array(let values): return .array(try values.enumerated().map { try property($0.element, path: path + "[\($0.offset)]", environment: environment) })
             default:
-                let numbers: Set<String> = ["opacity", "rotation", "scale", "scaleX", "scaleY", "offsetX", "offsetY", "zIndex", "blur", "brightness", "contrast", "saturation", "grayscale", "hueRotation", "cornerRadius", "fontSize", "spacing", "columns", "count", "gain", "lineWidth", "speed", "lifetime", "seed", "limit", "scrollTo", "radius", "tracking", "lineSpacing", "minScale", "depth", "trimStart", "trimEnd", "warp", "angle", "spread", "trail", "turbulence", "wander", "curve", "width", "sweep", "progress", "soft", "resolution", "frameRate", "spectrum", "waveform"]
-                let booleans: Set<String> = ["visible", "hitTesting", "when", "clip", "invert", "adaptive", "measure", "italic", "subpixel", "feedback"]
+                let numbers: Set<String> = ["opacity", "rotation", "scale", "scaleX", "scaleY", "offsetX", "offsetY", "zIndex", "blur", "brightness", "contrast", "saturation", "grayscale", "hueRotation", "cornerRadius", "fontSize", "spacing", "columns", "minColumnWidth", "maxColumnWidth", "columnSpacing", "rowSpacing", "count", "gain", "lineWidth", "speed", "lifetime", "seed", "limit", "scrollTo", "radius", "tracking", "lineSpacing", "minScale", "depth", "trimStart", "trimEnd", "warp", "angle", "spread", "trail", "turbulence", "wander", "curve", "width", "sweep", "progress", "soft", "resolution", "frameRate", "spectrum", "waveform"]
+                let booleans: Set<String> = ["visible", "hitTesting", "when", "clip", "invert", "adaptive", "measure", "italic", "subpixel", "feedback", "wrap", "showsIndicators"]
                 let expected: SkinValueType = numbers.contains(key) ? .number : booleans.contains(key) ? .boolean : ["color", "background", "tint", "highlightColor"].contains(key) ? .color : .any
                 return .expression(try expression(raw, path: path, expected: expected, environment: environment))
             }

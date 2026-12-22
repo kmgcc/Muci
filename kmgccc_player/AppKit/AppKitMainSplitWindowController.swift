@@ -419,6 +419,13 @@ final class AppKitMainSplitWindowController: NSWindowController, NSWindowDelegat
 
     private func dismissWindowPlaybackQueueIfNeeded(for event: NSEvent) {
         guard appSession.uiState.isWindowPlaybackQueueVisible else { return }
+        // Embedded fullscreen and scene skins own their own queue controls and toggle actions;
+        // dismissing on mouseDown here races with a SwiftUI button's mouseUp toggle and reopens the queue.
+        guard FullscreenWindowManager.shared.presentationMode == .none else { return }
+        if appSession.uiState.contentMode == .nowPlaying,
+           SkinRegistry.skin(for: AppSettings.shared.selectedNowPlayingSkinID).scene != nil {
+            return
+        }
         guard let window, event.window === window else { return }
         guard let contentView = window.contentView else { return }
 
@@ -1024,22 +1031,27 @@ final class HomeRoutingRootView: NSView {
     /// `.global` coordinates (top-left origin), so we y-flip into the
     /// root view's bounds before comparing.
     private func isPointInsideMiniPlayer(_ point: NSPoint, layoutState: HomeWindowLayoutState) -> Bool {
-        let swiftUIRect = layoutState.miniPlayerFrameInWindow
-        guard swiftUIRect.width > 0.5, swiftUIRect.height > 0.5 else { return false }
-
-        let appkitRect: CGRect
-        if isFlipped {
-            appkitRect = swiftUIRect
-        } else {
-            appkitRect = CGRect(
-                x: swiftUIRect.minX,
-                y: bounds.height - swiftUIRect.maxY,
-                width: swiftUIRect.width,
-                height: swiftUIRect.height
-            )
+        for swiftUIRect in [layoutState.miniPlayerFrameInWindow, layoutState.miniPlayerAccessoryFrameInWindow] {
+            guard swiftUIRect.width > 0.5, swiftUIRect.height > 0.5 else { continue }
+            let appkitRect: CGRect
+            if isFlipped {
+                appkitRect = swiftUIRect
+            } else {
+                appkitRect = CGRect(
+                    x: swiftUIRect.minX,
+                    y: bounds.height - swiftUIRect.maxY,
+                    width: swiftUIRect.width,
+                    height: swiftUIRect.height
+                )
+            }
+            if appkitRect.insetBy(dx: -miniPlayerHitMargin, dy: -miniPlayerHitMargin).contains(point) {
+                return true
+            }
         }
-
-        return appkitRect.insetBy(dx: -miniPlayerHitMargin, dy: -miniPlayerHitMargin).contains(point)
+        if layoutState.miniPlayerSeasonalHitTest?(point) == true {
+            return true
+        }
+        return false
     }
 
     override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {

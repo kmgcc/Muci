@@ -9,6 +9,47 @@ final class SkinParameterStore {
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
+        migrateIfNeeded()
+    }
+
+    /// The v1 namespace held the experimental Zichao pacing parameters. The
+    /// v2 move drops only those experimental ids; the skin's user-visible
+    /// font, tempo, background and grading choices survive.
+    private static let schemaVersion = 2
+    private static let migrationKey = "skin.authorParameters.migrated.v2"
+
+    private func migrateIfNeeded() {
+        guard !defaults.bool(forKey: Self.migrationKey) else { return }
+        let oldPrefix = "skin.authorParameters."
+        let newPrefix = oldPrefix + "v\(Self.schemaVersion)."
+        var allMigrated = true
+        for key in defaults.dictionaryRepresentation().keys
+        where key.hasPrefix(oldPrefix) && !key.hasPrefix(newPrefix) {
+            let rest = String(key.dropFirst(oldPrefix.count))
+            guard let data = defaults.data(forKey: key) else {
+                allMigrated = false
+                continue
+            }
+            let migrated: Data?
+            if rest.hasPrefix("user.zichao."),
+               var saved = try? JSONDecoder().decode([String: SkinParameterValue].self, from: data) {
+                // Drop the experimental pacing blob, but keep the user's
+                // font, tempo, background, cinema, and LUT choices.
+                for id in saved.keys where id.hasPrefix("dyn") && id != "dynPace" {
+                    saved.removeValue(forKey: id)
+                }
+                migrated = try? JSONEncoder().encode(saved)
+            } else {
+                migrated = data
+            }
+            if let migrated {
+                defaults.set(migrated, forKey: newPrefix + rest)
+                defaults.removeObject(forKey: key)
+            } else {
+                allMigrated = false
+            }
+        }
+        if allMigrated { defaults.set(true, forKey: Self.migrationKey) }
     }
 
     func values(
@@ -56,6 +97,6 @@ final class SkinParameterStore {
     }
 
     private func storageKey(skinID: String, surface: SkinSurface) -> String {
-        "skin.authorParameters.\(skinID).\(surface.rawValue)"
+        "skin.authorParameters.v\(Self.schemaVersion).\(skinID).\(surface.rawValue)"
     }
 }

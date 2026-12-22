@@ -102,7 +102,8 @@ struct LibraryCompletionProgress: Sendable {
 
 struct LibraryCompletionFailure: Identifiable, Sendable {
     let id = UUID()
-    let trackID: UUID?
+    /// The songs it concerns, to edit by hand.
+    let trackIDs: [UUID]
     let title: String
     let reason: String
 }
@@ -354,14 +355,14 @@ final class StoreLibraryCompletion {
         do { outcome = try await look() } catch {
             if !(error is CancellationError), !isClosed {
                 Log.error("[LibraryCompletion] \(label) not saved: \(error)", category: .library)
-                fail(track.id, track.title, "\(label)保存失败")
+                fail([track.id], track.title, "\(label)保存失败")
             }
             return .unneeded
         }
         switch outcome {
         case .written: if let id = UUID(uuidString: track.id) { pass.updated.insert(id) }
-        case .nothingFound: fail(track.id, track.title, "暂未找到\(label)")
-        case .failed: fail(track.id, track.title, "暂未补全\(label)")
+        case .nothingFound: fail([track.id], track.title, "暂未找到\(label)")
+        case .failed: fail([track.id], track.title, "暂未补全\(label)")
         case .unneeded: break
         }
         return outcome
@@ -425,7 +426,7 @@ final class StoreLibraryCompletion {
             }
             for try await (item, reason) in group {
                 finished += 1
-                if let reason { fail(item.tracks[0].id, item.title, reason) }
+                if let reason { fail(item.tracks.map(\.id), item.title, reason) }
                 progress = LibraryCompletionProgress(
                     phase: phase, processedCount: finished, totalCount: groups.count, currentTrackTitle: item.title, currentArtist: item.artist,
                     currentAlbum: item.tracks[0].album, currentTaskLabel: label, recentEvents: pass.events, detail: "已处理 \(finished) / \(groups.count)")
@@ -449,8 +450,8 @@ final class StoreLibraryCompletion {
 
     // MARK: Progress
 
-    private func fail(_ id: String, _ title: String, _ reason: String) {
-        pass.failures.append(LibraryCompletionFailure(trackID: UUID(uuidString: id), title: title, reason: reason))
+    private func fail(_ ids: [String], _ title: String, _ reason: String) {
+        pass.failures.append(LibraryCompletionFailure(trackIDs: ids.compactMap(UUID.init(uuidString:)), title: title, reason: reason))
     }
 
     private func note(_ title: String, _ detail: String, _ phase: LibraryCompletionPhase, _ index: Int, _ total: Int, _ track: EnrichmentTrack) {

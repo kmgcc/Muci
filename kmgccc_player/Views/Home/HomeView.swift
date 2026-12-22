@@ -23,6 +23,8 @@ struct HomePage: View {
     let content: HomeContent
     /// The first content is still being built.
     let isPreparing: Bool
+    /// The library is empty and another player's song is shown.
+    var isExternalEmptyState = false
     /// Warms the covers the layout shows first (v1).
     var warmArtwork: ((HomeLayoutMode, [HomeSection]) -> Void)?
 
@@ -49,12 +51,18 @@ struct HomePage: View {
         HomeThemeSnapshotReader { homeTheme in
             PagePresentation(
                 revision: contentTransitionKey,
+                colorScheme: colorScheme,
+                accentColor: homeTheme.accentColor,
                 isPresented: (layout.allowsHomeInteraction || (layout.isHomeMode && layout.isEmbeddedFullscreenActive && !layout.isHomeSearchActive)) && !isPreparing
             ) {
                 if isPreparing {
                     startupLoadingView
                 } else if content.stats.totalTrackCount == 0 {
-                    emptyLibraryView(theme: homeTheme)
+                    if isExternalEmptyState {
+                        externalBrandEmptyView(theme: homeTheme)
+                    } else {
+                        emptyLibraryView(theme: homeTheme)
+                    }
                 } else {
                     scrollContent(theme: homeTheme)
                 }
@@ -67,10 +75,15 @@ struct HomePage: View {
 
     private var contentTransitionKey: String {
         if isPreparing { return "loading" }
-        return content.stats.totalTrackCount == 0 ? "empty" : "content"
+        if content.stats.totalTrackCount == 0 {
+            return isExternalEmptyState ? "empty-brand" : "empty-local"
+        }
+        return "content"
     }
 
-    private var startupLoadingView: some View {
+    private func centerPaneContainer<Content: View>(
+        @ViewBuilder content: () -> Content
+    ) -> some View {
         let snap = layout.discreteSnapshot
         let leftInset = snap.hasValidLayout ? CGFloat(snap.leftInset) : 0
         let rightInset = snap.hasValidLayout ? CGFloat(snap.rightInset) : 0
@@ -79,7 +92,7 @@ struct HomePage: View {
             Color.clear
                 .frame(width: leftInset)
 
-            ProgressView()
+            content()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .padding(.top, 56)
                 .padding(.bottom, startupLoadingBottomInset)
@@ -88,6 +101,12 @@ struct HomePage: View {
                 .frame(width: rightInset)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var startupLoadingView: some View {
+        centerPaneContainer {
+            ProgressView()
+        }
         .transition(.opacity.animation(motionPolicy.animation(for: motionTokens[.contentReplacement])))
     }
 
@@ -317,18 +336,38 @@ struct HomePage: View {
     }
 
     private func emptyLibraryView(theme: HomeThemeSnapshot) -> some View {
-        VStack(spacing: 12) {
-            Image(systemName: "music.note.house")
-                .font(.system(size: 48, weight: .light))
-                .foregroundStyle(theme.foregroundPalette.secondaryColor)
-            Text("没有歌曲待导入")
-                .font(.title3)
-                .foregroundStyle(theme.foregroundPalette.secondaryColor)
-            Text("从 Finder 拖入音乐，或使用工具栏的导入按钮")
-                .font(.callout)
-                .foregroundStyle(theme.foregroundPalette.tertiaryColor)
+        centerPaneContainer {
+            VStack(spacing: 12) {
+                Image(systemName: "music.note.house")
+                    .font(.system(size: 48, weight: .light))
+                    .foregroundStyle(theme.foregroundPalette.secondaryColor)
+                Text("没有歌曲待导入")
+                    .font(.title3)
+                    .foregroundStyle(theme.foregroundPalette.secondaryColor)
+                Text("从 Finder 拖入音乐，或使用工具栏的导入按钮")
+                    .font(.callout)
+                    .foregroundStyle(theme.foregroundPalette.tertiaryColor)
+            }
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 24)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func externalBrandEmptyView(theme: HomeThemeSnapshot) -> some View {
+        centerPaneContainer {
+            VStack(spacing: 6) {
+                Text(verbatim: "Muci")
+                    .font(.system(size: 28, weight: .bold, design: .rounded))
+                    .tracking(-0.4)
+                    .foregroundStyle(theme.foregroundPalette.secondaryColor)
+                Text(verbatim: "Where words fail, music speaks.")
+                    .font(.system(size: 13, weight: .ultraLight))
+                    .tracking(0.3)
+                    .foregroundStyle(theme.foregroundPalette.tertiaryColor)
+            }
+            .multilineTextAlignment(.center)
+            .padding(.horizontal, 24)
+        }
     }
 
     private func footer(theme: HomeThemeSnapshot) -> some View {
@@ -414,10 +453,14 @@ private struct HomeThemeGenerationObserver: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
             .task(id: themeStore.themeGeneration) {
-                do {
-                    try await Task.sleep(for: .milliseconds(700))
-                } catch {
-                    return
+                // Coalesce artwork changes, but never hold the previous
+                // appearance's foregrounds over a newly switched background.
+                if snapshot.semanticPalette.scheme == themeStore.semanticPalette.scheme {
+                    do {
+                        try await Task.sleep(for: .milliseconds(700))
+                    } catch {
+                        return
+                    }
                 }
                 guard !Task.isCancelled else { return }
 

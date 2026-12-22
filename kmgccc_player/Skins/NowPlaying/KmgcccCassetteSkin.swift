@@ -406,17 +406,12 @@ private struct CassetteArtworkHost: View {
 
 struct SkinCassettePart: View {
     let snapshot: SkinSceneSnapshot
-    let part: String
-    let configuration: SkinComponentConfiguration
     @EnvironmentObject private var theme: ThemeStore
     var body: some View {
         GeometryReader { proxy in
             let context = snapshot.context.withComponentBounds(proxy.size)
-            if part == "overlay" { CassetteOverlay(context: context) }
-            else {
-                CassetteArtwork(context: context, tint: theme.semanticPalette.cassetteTint, isolatedPart: part)
-                    .environment(\.skinComponentConfiguration, configuration)
-            }
+            CassetteArtwork(context: context, tint: theme.semanticPalette.cassetteTint, fitsFrame: true)
+                .frame(width: proxy.size.width, height: proxy.size.height)
         }
     }
 }
@@ -437,7 +432,7 @@ private struct CassetteArtwork: View, Equatable {
 
     let context: SkinContext
     let tint: CassetteTintPalette
-    var isolatedPart: String? = nil
+    var fitsFrame: Bool = false
     @Environment(\.skinComponentConfiguration) private var componentConfiguration
     @AppStorage("skin.kmgcccCassette.showKmgLook") private var showKmgLook: Bool = false
     @Environment(\.displayScale) private var displayScale
@@ -459,7 +454,7 @@ private struct CassetteArtwork: View, Equatable {
     }
 
     static func == (lhs: CassetteArtwork, rhs: CassetteArtwork) -> Bool {
-        lhs.isolatedPart == rhs.isolatedPart
+        lhs.fitsFrame == rhs.fitsFrame
             && lhs.showKmgLook == rhs.showKmgLook
             && lhs.normalVisualizerMode == rhs.normalVisualizerMode
             && lhs.fullscreenVisualizerMode == rhs.fullscreenVisualizerMode
@@ -482,22 +477,29 @@ private struct CassetteArtwork: View, Equatable {
             normalVisualizerMode: normalVisualizerMode,
             fullscreenVisualizerMode: fullscreenVisualizerMode
         )
-        let size = metrics.size
+        let size: CGSize = {
+            guard fitsFrame else { return metrics.size }
+            let aspect = CassetteLayout.tapeAspectRatio()
+            let maxW = max(1, context.contentSize.width)
+            let maxH = max(1, context.contentSize.height)
+            var w = maxW
+            var h = w / aspect
+            if h > maxH {
+                h = maxH
+                w = h * aspect
+            }
+            return CGSize(width: w, height: h)
+        }()
         let themeImages = cassetteThemeImages(for: size)
-        let horizontalOffset = metrics.horizontalOffset
-        let centeredYOffset = metrics.centeredYOffset
+        let horizontalOffset = fitsFrame ? 0 : metrics.horizontalOffset
+        let centeredYOffset = fitsFrame ? 0 : metrics.centeredYOffset
 
         ZStack {
-          if isolatedPart == nil || isolatedPart == "shell" {
             cassetteThemeImage(themeImages?.shell)
                 .resizable()
                 .aspectRatio(contentMode: .fit)
                 .frame(width: size.width, height: size.height)
-          }
-          if isolatedPart == nil || isolatedPart == "label" {
             maskedArtwork(size: size, maskImage: themeImages?.mask)
-          }
-          if isolatedPart == nil || isolatedPart == "shell" {
             cassetteThemeImage(themeImages?.gray)
                 .resizable()
                 .aspectRatio(contentMode: .fit)
@@ -515,10 +517,9 @@ private struct CassetteArtwork: View, Equatable {
                 .aspectRatio(contentMode: .fit)
                 .frame(width: size.width, height: size.height)
                 .opacity(context.theme.colorScheme == .dark ? 0.20 : 0.80)
-          }
         }
         .overlay(alignment: .bottomTrailing) {
-            if (isolatedPart == nil && componentConfiguration.boolean("showKmgLook", fallback: showKmgLook)) || isolatedPart == "kmgLook" {
+            if !fitsFrame, componentConfiguration.boolean("showKmgLook", fallback: showKmgLook) {
                 ArtAssetImages.image(
                     named: "kmglook",
                     maxPixel: Int(ceil(kmgLookWidth(for: size) * displayScale * 2))
@@ -532,10 +533,11 @@ private struct CassetteArtwork: View, Equatable {
                     .transition(.opacity.animation(kmgLookTransitionAnimation))
             }
         }
-        .overlay { if isolatedPart == nil || isolatedPart == "reels" { HolesOverlay(context: context, tint: tint) } }
-        .overlay { if isolatedPart == nil || isolatedPart == "waveform" { WaveformCapsulesLayer(context: context).zIndex(999) } }
+        .overlay { HolesOverlay(context: context, tint: tint) }
+        .overlay { WaveformCapsulesLayer(context: context).zIndex(999) }
         .opacity(themeImages == nil ? 0 : 1)
         .frame(width: size.width, height: size.height)
+        .modifier(ArtworkBackdropLayer(insetScale: 0.90))
         .motionArtworkFullscreenSource(
             context: context,
             cornerRadius: 16,
@@ -548,10 +550,10 @@ private struct CassetteArtwork: View, Equatable {
             await loadThemeImages(for: size)
         }
         .onAppear {
-            if isolatedPart == nil || isolatedPart == "label" { scheduleAdjustedArtworkProcessing(targetSize: size) }
+            scheduleAdjustedArtworkProcessing(targetSize: size)
         }
         .onChange(of: artworkProcessingInputKey(for: size)) { _, _ in
-            if isolatedPart == nil || isolatedPart == "label" { scheduleAdjustedArtworkProcessing(targetSize: size) }
+            scheduleAdjustedArtworkProcessing(targetSize: size)
         }
         .onDisappear {
             teardownArtworkState(purgeCaches: true)

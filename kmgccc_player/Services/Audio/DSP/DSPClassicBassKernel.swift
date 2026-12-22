@@ -68,6 +68,29 @@ nonisolated struct DSPQuadratureNetwork: Sendable {
         re = source.re
         im = source.im
     }
+
+    /// Group delay of one allpass branch, in samples. Both branches carry the
+    /// common phase of the analytic pair.
+    static func branchGroupDelaySamples(corners: [Double], frequencyHz: Double,
+                                        sampleRate: Double) -> Double {
+        let omega = 2 * Double.pi * frequencyHz / sampleRate
+        let cosine = cos(omega)
+        var total = 0.0
+        for corner in corners {
+            let t = tan(Double.pi * corner / sampleRate)
+            let c = (t - 1) / (t + 1)
+            total += (1 - c * c) / (1 + 2 * c * cosine + c * c)
+        }
+        return total
+    }
+
+    static func groupDelaySamples(frequencyHz: Double, sampleRate: Double) -> Double {
+        let lag = branchGroupDelaySamples(corners: laggingCorners, frequencyHz: frequencyHz,
+                                          sampleRate: sampleRate)
+        let lead = branchGroupDelaySamples(corners: leadingCorners, frequencyHz: frequencyHz,
+                                           sampleRate: sampleRate)
+        return 0.5 * (lag + lead)
+    }
 }
 
 /// ISO 226:2003 equal-loudness contour calculations.
@@ -222,18 +245,35 @@ nonisolated func solveLinearSystem4x4(A: [[Double]], b: [Double]) -> [Double] {
     return x
 }
 
-/// Classic virtual bass engine using Quadrature Analytic Harmonics
-/// with ISO 226 equal loudness matching and crest-factor normalization.
+/// Classic virtual bass engine using quadrature analytic harmonics
+/// with ISO 226 equal loudness matching.
+///
+/// Only odd orders are generated. A power of the analytic signal expands
+/// into positive integer combinations of the input partials, so it makes
+/// sum tones only; the quadratic term additionally puts f1+f2 straight into
+/// the middle of the harmonic band (45+60 Hz produced a loud 105 Hz note),
+/// while odd orders push every product to k*f1+(k-m)*f2, next to a real
+/// harmonic. The dry path is delayed by the harmonics' own delay so both
+/// paths start together; `latencyFrames` reports that delay.
 nonisolated struct DSPClassicBassKernel: DSPBlockKernel {
-    var latencyFrames: Int { 0 }
-    var stateBytes: Int { MemoryLayout<Self>.stride }
+    /// Bulk delay the dry path adds to meet the harmonics. The renderer
+    /// compensates it from this declaration.
+    let latencyFrames: Int
+    /// Peak this configuration can add on top of a full-scale input, in dB.
+    /// Computed from the actual filter responses instead of a fixed margin.
+    let peakResponseDB: Double
+    var stateBytes: Int {
+        MemoryLayout<Self>.stride + dryDelay.reduce(0) { $0 + $1.storageBytes }
+            + dryChannelIndex.count * MemoryLayout<Int>.stride
+    }
 
     private let selectedChannels: [Int]
+    /// Index of each channel in `selectedChannels`, or -1 when unselected.
+    private let dryChannelIndex: [Int]
     private let sampleRate: Double
     private let retainsRealBass: Bool
     private let amountGain: Double
     private let outGain: Double
-    private let peakCeiling: Double?
 
     // Filters
     private var floorHP: DSPBiquadCascade
@@ -243,6 +283,8 @@ nonisolated struct DSPClassicBassKernel: DSPBlockKernel {
     private var eq: DSPBiquadCascade
     private var postHP: DSPBiquadCascade
     private var postLP: DSPBiquadCascade
+    /// Dry-path delay, one line per channel.
+    private var dryDelay: [DSPIntegerDelay]
 
     // Analytic generator weights and follower
     private let weights: [Double]
@@ -252,14 +294,17 @@ nonisolated struct DSPClassicBassKernel: DSPBlockKernel {
     init?(
         format: DSPAudioFormat,
         selectedChannels mask: [Bool],
-        parameters: DSPClassicBassParameters,
-        outputCeiling: Double? = nil
+        parameters: DSPClassicBassParameters
     ) {
         let fs = format.sampleRate
         guard mask.count == format.channelCount, fs.isFinite, fs > 0 else { return nil }
-        selectedChannels = mask.indices.filter { mask[$0] }
-        guard !selectedChannels.isEmpty else { return nil }
+        let selected = mask.indices.filter { mask[$0] }
+        guard !selected.isEmpty else { return nil }
+        selectedChannels = selected
         self.sampleRate = fs
+        self.dryChannelIndex = (0..<format.channelCount).map { channel in
+            selected.firstIndex(of: channel) ?? -1
+        }
 
         let settings = parameters.resolved()
         let fc = max(40.0, min(160.0, settings.cutoffHz))
@@ -298,37 +343,40 @@ nonisolated struct DSPClassicBassKernel: DSPBlockKernel {
 
         self.quad = DSPQuadratureNetwork(sampleRate: fs)
 
-        // Post-highpass: 6th-order (36 dB/oct, tight6) at 0.95 fc (LR4 + 1st section of BW4)
-        let hpFc = 0.95 * fc
-        guard let php1 = DSPFilterDesign.section(.highPass, frequencyHz: hpFc, sampleRate: fs, q: DSPFilterDesign.butterworthQ),
-              let php2 = DSPFilterDesign.section(.highPass, frequencyHz: hpFc, sampleRate: fs, q: DSPFilterDesign.butterworthQ),
-              let php3 = DSPFilterDesign.section(.highPass, frequencyHz: hpFc, sampleRate: fs, q: DSPFilterDesign.fourthOrderQs[0]) else { return nil }
-        let postHPCoeffs = [php1, php2, php3]
+        // Post-highpass: 4th-order Butterworth at 0.6 fc. The fundamental is
+        // already absent from the polynomial; the old 0.95 fc sixth-order
+        // corner cut a note near fc/2's second harmonic by about 11 dB.
+        let hpFc = 0.6 * fc
+        guard let php1 = DSPFilterDesign.section(.highPass, frequencyHz: hpFc, sampleRate: fs, q: DSPFilterDesign.fourthOrderQs[0]),
+              let php2 = DSPFilterDesign.section(.highPass, frequencyHz: hpFc, sampleRate: fs, q: DSPFilterDesign.fourthOrderQs[1]) else { return nil }
+        let postHPCoeffs = [php1, php2]
         self.postHP = DSPBiquadCascade(postHPCoeffs)
 
-        // Post-lowpass: 4th-order Butterworth tracking min(2 * fc, 320 Hz)
-        let lpFc = min(2.0 * fc, 320.0)
+        // Post-lowpass: 4th-order Butterworth tracking min(3 * fc, 480 Hz)
+        let lpFc = min(3.0 * fc, 480.0)
         guard let plp1 = DSPFilterDesign.section(.lowPass, frequencyHz: lpFc, sampleRate: fs, q: DSPFilterDesign.fourthOrderQs[0]),
               let plp2 = DSPFilterDesign.section(.lowPass, frequencyHz: lpFc, sampleRate: fs, q: DSPFilterDesign.fourthOrderQs[1]) else { return nil }
         let postLPCoeffs = [plp1, plp2]
         self.postLP = DSPBiquadCascade(postLPCoeffs)
 
-        // Harmonic series orders and geometric decay
+        // Odd harmonic series with a geometric order slope, normalized so
+        // the harmonic sum peaks at exactly 1. That makes the added-bass
+        // peak predictable: g * 1 * outGain * amountGain.
         let slopeDB = max(-20.0, min(-8.0, settings.impactDB))
         let rho = pow(10.0, slopeDB / 20.0)
-        let maxK = max(3, min(12, Int(((1.25 * fc) / floorHz).rounded(.up)) + 2))
+        let maxK = max(3, min(11, Int(((1.25 * fc) / floorHz).rounded(.up)) + 2))
         self.K = maxK
 
         var w = Array(repeating: 0.0, count: maxK + 1)
         var sumW = 0.0
-        for k in 2...maxK {
-            w[k] = pow(rho, Double(k - 2))
-            sumW += w[k]
+        var order = 3
+        while order <= maxK {
+            w[order] = pow(rho, Double(order - 3))
+            sumW += w[order]
+            order += 2
         }
-        // Crest-factor normalization
-        let wScale = 1.0 / max(1.0, sumW * 0.72)
-        for k in 2...maxK {
-            w[k] *= wScale
+        if sumW > 0 {
+            for index in w.indices where w[index] > 0 { w[index] /= sumW }
         }
         self.weights = w
 
@@ -340,11 +388,14 @@ nonisolated struct DSPClassicBassKernel: DSPBlockKernel {
         func modelAt(f0: Double) -> (powerDB: Double, targetDB: Double) {
             var pw = 0.0
             var fp = 0.0
-            for k in 2...maxK {
-                let resp = dspBiquadResponse(sections: postCoeffs, frequencyHz: Double(k) * f0, sampleRate: fs)
-                let m = w[k] * hypot(resp.re, resp.im)
+            var order = 3
+            while order <= maxK {
+                let resp = dspBiquadResponse(sections: postCoeffs,
+                                             frequencyHz: Double(order) * f0, sampleRate: fs)
+                let m = w[order] * hypot(resp.re, resp.im)
                 pw += m * m
-                fp += m * m * Double(k) * f0
+                fp += m * m * Double(order) * f0
+                order += 2
             }
             let safePw = max(pw, 1e-30)
             let shift = match * DSPISOLoudness.equalLoudnessShiftDB(f0: max(f0, 20.0), fh: fp / safePw, spl: loudnessRefDB)
@@ -380,7 +431,62 @@ nonisolated struct DSPClassicBassKernel: DSPBlockKernel {
         self.follower = DSPPeakHoldFollower(sampleRate: fs, holdMs: 80,
             releaseMs: 120, smoothMs: 15, nearPeak: 0.9, floor: 1e-9)
 
-        self.peakCeiling = outputCeiling
+        // Dry/wet alignment. The harmonics arrive after the pre-filter and
+        // quadrature delay plus the post-filter phase delay at the dominant
+        // third order; the dry path is pure gain/HP, so it needs that delay
+        // added. The reference is the musical bass range, not the cutoff, so
+        // a 40-70 Hz note lines up where the effect is heard.
+        let referenceHz = max(40.0, min(90.0, 0.75 * fc))
+        let dominantOrder = 3
+        let dryPhase = retainsRealBass
+            ? 0
+            : dspBiquadPhaseDelaySamples(sections: dryHP.first?.sections.map(\.coefficients) ?? [],
+                                         frequencyHz: referenceHz, sampleRate: fs)
+        let prePhase = dspBiquadPhaseDelaySamples(
+            sections: floorHP.sections.map(\.coefficients) + srcLP.sections.map(\.coefficients)
+                + eq.sections.map(\.coefficients),
+            frequencyHz: referenceHz, sampleRate: fs)
+        let postPhase = dspBiquadPhaseDelaySamples(sections: postHPCoeffs + postLPCoeffs,
+                                                   frequencyHz: Double(dominantOrder) * referenceHz,
+                                                   sampleRate: fs)
+        let quadrature = DSPQuadratureNetwork.groupDelaySamples(frequencyHz: referenceHz, sampleRate: fs)
+        let rawDelay = prePhase + quadrature + postPhase - dryPhase
+        let delaySamples = amountGain > 0
+            ? max(0, min(Int(0.2 * fs), Int(rawDelay.rounded())))
+            : 0
+        self.latencyFrames = delaySamples
+        self.dryDelay = (0..<format.channelCount).map { _ in
+            var line = DSPIntegerDelay(maxSamples: max(2, delaySamples + 1))
+            line.setDelay(delaySamples)
+            return line
+        }
+
+        // Static peak: the largest added-bass peak a full-scale sine can
+        // make, from the same filter responses the renderer runs. This
+        // replaces the fixed 0.57 of the amount gain.
+        var wetPeak = 0.0
+        let lowEdge = max(20.0, floorHz)
+        let highEdge = max(lowEdge * 1.01, min(220.0, 2.0 * fc))
+        for index in 0...16 {
+            let f = lowEdge * pow(highEdge / lowEdge, Double(index) / 16)
+            let preGain = dspBiquadMagnitude(
+                sections: floorHP.sections.map(\.coefficients) + srcLP.sections.map(\.coefficients),
+                frequencyHz: f, sampleRate: fs)
+            let eqGain = dspBiquadMagnitude(sections: eq.sections.map(\.coefficients),
+                                            frequencyHz: f, sampleRate: fs)
+            var harmonics = 0.0
+            var order = 3
+            while order <= maxK {
+                harmonics += w[order] * dspBiquadMagnitude(sections: postHPCoeffs + postLPCoeffs,
+                                                           frequencyHz: Double(order) * f,
+                                                           sampleRate: fs)
+                order += 2
+            }
+            wetPeak = max(wetPeak, preGain * eqGain * harmonics * self.outGain * amountGain)
+        }
+        // A half-dB margin covers the filter transient on note starts; the
+        // steady-state bound alone sat 0.04 dB under a hot 50 Hz sine.
+        self.peakResponseDB = max(0, 20 * log10(1 + wetPeak) + 0.5)
     }
 
     mutating func process(_ samples: UnsafeMutablePointer<Double>, frames: Int, channels: Int) {
@@ -428,13 +534,24 @@ nonisolated struct DSPClassicBassKernel: DSPBlockKernel {
             // peak control below supplies the output ceiling.
             let h = postLP.process(postHP.process(g * acc)) * outGain * amountGain
 
-            // 5. Channel mixing with peak control
-            for i in 0..<count {
-                let offset = base + selectedChannels[i]
-                let original = samples[offset]
-                let dry = retainsRealBass ? original : dryHP[i].process(original)
-                let enhanced = dry + h
-                samples[offset] = DSPBassPeakControl.mix(original: original, enhanced: enhanced, ceiling: peakCeiling)
+            // 5. Channel mixing. Every channel takes the node delay; the
+            // selected ones also receive the harmonics. Without delaying the
+            // untouched channels, the renderer's whole-block lookahead would
+            // pull them ahead of the source by one latency.
+            for channel in 0..<channels {
+                let offset = base + channel
+                let index = dryChannelIndex[channel]
+                if index >= 0 {
+                    let original = samples[offset]
+                    let dry = retainsRealBass ? original : dryHP[index].process(original)
+                    // The harmonics arrive after the analysis filters; the dry
+                    // path is delayed by the same amount so the transient keeps
+                    // its shape. latencyFrames reports the delay and the
+                    // renderer reads that far ahead, so the chain stays aligned.
+                    samples[offset] = dryDelay[channel].process(dry) + h
+                } else {
+                    samples[offset] = dryDelay[channel].process(samples[offset])
+                }
             }
         }
     }
@@ -456,6 +573,9 @@ nonisolated struct DSPClassicBassKernel: DSPBlockKernel {
         postHP.copyState(from: source.postHP)
         postLP.copyState(from: source.postLP)
         follower.copyState(from: source.follower)
+        if dryDelay.count == source.dryDelay.count {
+            for index in dryDelay.indices { dryDelay[index].copyState(from: source.dryDelay[index]) }
+        }
     }
 
     mutating func reset() {
@@ -467,13 +587,11 @@ nonisolated struct DSPClassicBassKernel: DSPBlockKernel {
         postHP.reset()
         postLP.reset()
         follower.reset()
+        for index in dryDelay.indices { dryDelay[index].reset() }
     }
 
     mutating func setProgramLevelOffset(dB offsetDB: Double) {
         // Analytic follower dynamically tracks level
     }
 
-    static func staticPeakResponseDB(parameters: DSPClassicBassParameters) -> Double {
-        0.0
-    }
 }

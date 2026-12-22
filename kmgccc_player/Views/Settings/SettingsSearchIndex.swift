@@ -142,7 +142,7 @@ nonisolated enum SettingsSearchIndex {
                 ("歌词与皮肤渲染质量", "清晰度 性能 皮肤 特效"), ("减弱高亮", "逐字 扫光")
             ])
             add(category, 1, "歌词", "lyrics.spring", [
-                ("滚动弹性", "歌词 动画 持续时间 反弹")
+                ("滚动弹性", "歌词 动画 持续时间 反弹 动态切行时长")
             ])
             add(category, 1, "歌词", "lyrics.fonts", [
                 ("歌词字体", "字体 字体名称 中文 英文"),
@@ -158,9 +158,11 @@ nonisolated enum SettingsSearchIndex {
         add(.fullscreen, 1, "歌词", "lyrics.fonts", [
             ("按皮肤单独设置字体", "全屏 字体 皮肤")
         ])
+        add(.fullscreen, 0, "皮肤", "skin.playbackControls", [
+            ("播放控件自动隐藏", "Mini Player 控制栏 常显 隐藏 秒")
+        ])
         add(.fullscreen, 0, "皮肤", "skin.miniplayer", [
-            ("Mini Player 自动隐藏", "控制栏 隐藏 秒"),
-            ("Mini Player 材质", "控制栏 透明 玻璃")
+            ("播放控件材质", "Mini Player 控制栏 透明 玻璃")
         ])
         add(.fullscreen, 0, "皮肤", "skin.visual", [("封面缩放", "封面大小 视觉效果")])
 

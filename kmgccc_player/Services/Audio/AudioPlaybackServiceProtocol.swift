@@ -57,19 +57,26 @@ protocol AudioPlaybackServiceProtocol: AnyObject {
 
     // MARK: - Playback Control
 
-    /// Play a specific track.
-    func play(track: Track)
-
     /// Play multiple tracks starting at an index.
     func playTracks(_ tracks: [Track], startingAt index: Int, startPolicy: PlaybackStartPolicy)
 
     /// Restore a saved session into a paused state: rebuilds the queue and loads
     /// the current track at `positionSeconds` without auto-playing. Used to
     /// restore playback memory at launch. Ends paused; never starts audio.
-    func restorePausedPlayback(_ tracks: [Track], startingAt index: Int, positionSeconds: Double)
+    func restorePausedPlayback(
+        _ tracks: [Track], startingAt index: Int, positionSeconds: Double,
+        queueSnapshot: PlaybackQueueSnapshot?
+    )
 
-    /// Update current playable track set (playlist/filter/import/delete changes).
-    func updateQueueTracks(_ tracks: [Track])
+    /// Replace the displayed order after an explicit queue edit.
+    func updateQueueTracks(_ tracks: [Track], excludingFromRecommendations excludedIDs: Set<UUID>)
+
+    func appendTracksToQueue(_ tracks: [Track])
+    func refreshQueueContext(_ tracks: [Track])
+    func removeTracksFromQueue(_ ids: Set<UUID>)
+    func playbackQueueSnapshot() -> PlaybackQueueSnapshot?
+    var queueContentRevision: Int { get }
+    var nextQueuedTrack: Track? { get }
 
     /// Insert tracks into the current queue after the active play-next block.
     /// Returns the number of tracks accepted into the queue.
@@ -86,7 +93,7 @@ protocol AudioPlaybackServiceProtocol: AnyObject {
     func currentQueueDisplayIndex() -> Int?
 
     /// Jump to a specific track within the current queue without rebuilding it.
-    func playTrackFromQueue(_ track: Track)
+    func playTrackFromQueue(at index: Int, expectedTrackID: UUID)
 
     /// Immediately sync shuffle behavior for the active playback session.
     func setShuffleEnabled(_ enabled: Bool)
@@ -121,6 +128,9 @@ extension AudioPlaybackServiceProtocol {
     var isLyricsClockPlaying: Bool { isPlaying }
 
     var lastPlaybackFailure: String? { nil }
+    var queueContentRevision: Int { 0 }
+    var nextQueuedTrack: Track? { nil }
+    func playbackQueueSnapshot() -> PlaybackQueueSnapshot? { nil }
 }
 
 // MARK: - Convenience Extension

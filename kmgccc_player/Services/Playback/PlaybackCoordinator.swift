@@ -24,6 +24,7 @@ protocol LocalPlaybackControlling: AnyObject {
     var currentPlaybackOrderMode: PlaybackOrderMode { get }
     var volume: Double { get }
     var currentQueueTracks: [Track] { get }
+    var nextQueuedTrack: Track? { get }
     var queueRevision: Int { get }
     var currentQueueDisplayIndex: Int? { get }
 
@@ -43,8 +44,7 @@ protocol LocalPlaybackControlling: AnyObject {
         startPolicy: PlaybackStartPolicy
     )
     func insertTracksAfterCurrent(_ tracks: [Track]) -> Int
-    func play(track: Track)
-    func playTrackFromQueue(_ track: Track)
+    func playTrackFromQueue(at index: Int, expectedTrackID: UUID)
 }
 
 extension PlayerViewModel: LocalPlaybackControlling {}
@@ -93,6 +93,7 @@ final class PlaybackCoordinator {
     private var lastTelemetrySource: PlaybackSource?
     private var lastTelemetryIsPlaying: Bool?
     private var deferredNowPlayingUpdateTask: Task<Void, Never>?
+    private var pendingLocalTrackSeek: Task<Void, Never>?
     private var trackMemoryTrimTask: Task<Void, Never>?
     private var routineTrackMemoryTrimTask: Task<Void, Never>?
     private var switchPreparationTask: Task<Void, Never>?
@@ -228,7 +229,7 @@ final class PlaybackCoordinator {
         }
         AudioVisualizationVisibilityRegistry.shared.setExternalMode(activeSource.isExternal)
         SystemVolumeService.shared.onVolumeChanged = { [weak self] _ in
-            guard let self, self.settings.volumeControlTarget == .system else { return }
+            guard let self, self.usesSystemVolumeControl else { return }
             self.refreshPresentation()
         }
         NotificationCenter.default.addObserver(
@@ -244,6 +245,7 @@ final class PlaybackCoordinator {
 
     func setActiveSource(_ source: PlaybackSource) {
         if source != .local {
+            pendingLocalTrackSeek?.cancel()
             contentSource.reset()
         }
         guard activeSource != source else {
@@ -355,6 +357,7 @@ final class PlaybackCoordinator {
     func close() {
         guard !isClosed else { return }
         isClosed = true
+        pendingLocalTrackSeek?.cancel()
         musicEnrichmentService?.onChange = nil
         contentSource.close()
         presentationTimer?.invalidate()
@@ -393,6 +396,7 @@ final class PlaybackCoordinator {
     }
 
     func stop() {
+        pendingLocalTrackSeek?.cancel()
         recordCrashPlaybackCommand(.stop)
         switch activeSource {
         case .local:
@@ -405,6 +409,7 @@ final class PlaybackCoordinator {
     }
 
     func next() {
+        pendingLocalTrackSeek?.cancel()
         recordCrashPlaybackCommand(.next)
         switch activeSource {
         case .local:
@@ -417,6 +422,7 @@ final class PlaybackCoordinator {
     }
 
     func previous() {
+        pendingLocalTrackSeek?.cancel()
         recordCrashPlaybackCommand(.previous)
         switch activeSource {
         case .local:
@@ -519,13 +525,25 @@ final class PlaybackCoordinator {
             return
         }
 
+        if !currentBaseVolumeControlEnabled {
+            SystemVolumeService.shared.setSystemVolume(volume)
+            refreshPresentation()
+            NowPlayingService.shared.updateNowPlaying(force: true)
+            return
+        }
+
         switch activeSource {
         case .local:
             localPlayback?.setVolume(volume)
         case .appleMusic:
             appleMusicAdapter.setVolume(volume)
         case .systemNowPlaying:
-            guard systemNowPlayingProvider.capabilities.canSetVolume else { return }
+            guard systemNowPlayingProvider.capabilities.canSetVolume else {
+                SystemVolumeService.shared.setSystemVolume(volume)
+                refreshPresentation()
+                NowPlayingService.shared.updateNowPlaying(force: true)
+                return
+            }
             systemNowPlayingProvider.setVolume(volume)
         }
         refreshPresentation()
@@ -583,7 +601,11 @@ final class PlaybackCoordinator {
         NowPlayingService.shared.updateNowPlaying(force: true)
     }
 
-    func checkSystemNowPlayingAvailability() async -> ExternalPlaybackPermissionState {
+    var isReceivingSystemNowPlayingMetadata: Bool {
+        activeSource == .systemNowPlaying && systemNowPlayingProvider.isReceivingMetadata
+    }
+
+    func checkSystemNowPlayingAvailability() async -> SystemNowPlayingAvailability {
         await systemNowPlayingProvider.checkAdapterAvailability()
     }
 
@@ -599,7 +621,9 @@ final class PlaybackCoordinator {
         libraryQueueSource: LibraryQueueSource? = nil,
         startPolicy: PlaybackStartPolicy = .useSavedMode
     ) {
-        recordCrashPlaybackCommand(.playQueue)
+        guard tracks.indices.contains(index) else { return }
+        pendingLocalTrackSeek?.cancel()
+        recordCrashPlaybackCommand(tracks.count == 1 ? .playTrack : .playQueue)
         if activeSource != .local {
             setActiveSource(.local)
         }
@@ -613,23 +637,6 @@ final class PlaybackCoordinator {
         NowPlayingService.shared.updateNowPlaying(force: true)
     }
 
-    func playTracks(
-        _ tracks: [Track],
-        startingAt index: Int = 0,
-        seekTo seconds: Double,
-        libraryQueueSource: LibraryQueueSource? = nil,
-        startPolicy: PlaybackStartPolicy = .useSavedMode
-    ) {
-        guard index >= 0, index < tracks.count else { return }
-        playTracks(
-            tracks,
-            startingAt: index,
-            libraryQueueSource: libraryQueueSource,
-            startPolicy: startPolicy
-        )
-        scheduleSeekAfterLocalTrackLoad(trackID: tracks[index].id, seconds: seconds)
-    }
-
     @discardableResult
     func playDroppedTracks(_ tracks: [Track]) -> Int {
         guard localPlayback != nil else { return 0 }
@@ -638,9 +645,9 @@ final class PlaybackCoordinator {
             currentTrackID: activeSource == .local ? localPlayback?.currentTrack?.id : nil,
             existingQueue: activeSource == .local ? localPlayback?.currentQueueTracks ?? [] : []
         )
-        guard !plan.initialQueue.isEmpty else { return 0 }
-        playTracks(plan.initialQueue, startPolicy: .forceSequentialTemporary)
-        if !plan.playNext.isEmpty { insertTracksAfterCurrent(plan.playNext) }
+        guard let first = plan.initialQueue.first else { return 0 }
+        play(track: first)
+        insertTracksAfterCurrent(plan.playNext + plan.initialQueue.dropFirst())
         return 1 + plan.playNext.count
     }
 
@@ -665,9 +672,10 @@ final class PlaybackCoordinator {
         }
     }
 
-    func playRandomTracks(_ tracks: [Track], libraryQueueSource: LibraryQueueSource? = nil) {
+    @discardableResult
+    func playRandomTracks(_ tracks: [Track], libraryQueueSource: LibraryQueueSource? = nil) -> Track? {
         let queue = WeightedPlaybackSampler.playableUniqueTracks(from: tracks)
-        guard !queue.isEmpty else { return }
+        guard !queue.isEmpty else { return nil }
         let startTrack = WeightedPlaybackSampler.pick(
             from: queue,
             preferenceStatsService: preferenceStatsService
@@ -679,46 +687,27 @@ final class PlaybackCoordinator {
             libraryQueueSource: libraryQueueSource,
             startPolicy: .forceShuffleTemporary
         )
+        return startTrack
     }
 
     func playTrack(
         _ track: Track,
         inQueueFrom tracks: [Track],
+        seekTo seconds: Double? = nil,
         libraryQueueSource: LibraryQueueSource? = nil
     ) {
         let queue = WeightedPlaybackSampler.playableUniqueTracks(from: tracks)
-        guard !queue.isEmpty else { return }
-        let startIndex = queue.firstIndex(where: { $0.id == track.id }) ?? 0
-        playTracks(
-            queue,
-            startingAt: startIndex,
-            libraryQueueSource: libraryQueueSource
-        )
-    }
-
-    func playTrack(
-        _ track: Track,
-        inQueueFrom tracks: [Track],
-        seekTo seconds: Double,
-        libraryQueueSource: LibraryQueueSource? = nil
-    ) {
-        let queue = WeightedPlaybackSampler.playableUniqueTracks(from: tracks)
-        guard !queue.isEmpty else { return }
-        let startIndex = queue.firstIndex(where: { $0.id == track.id }) ?? 0
-        playTracks(
-            queue,
-            startingAt: startIndex,
-            seekTo: seconds,
-            libraryQueueSource: libraryQueueSource
-        )
+        guard let startIndex = queue.firstIndex(where: { $0.id == track.id }) else { return }
+        playTracks(queue, startingAt: startIndex, libraryQueueSource: libraryQueueSource)
+        if let seconds { scheduleSeekAfterLocalTrackLoad(trackID: track.id, seconds: seconds) }
     }
 
     private func scheduleSeekAfterLocalTrackLoad(trackID: UUID, seconds: Double) {
         let targetTime = max(0, seconds - lyricSnippetSeekLeadInSeconds)
-        Task { @MainActor [weak self] in
+        pendingLocalTrackSeek = Task { @MainActor [weak self] in
             for _ in 0..<80 {
-                guard let self else { return }
-                guard self.activeSource == .local else { return }
+                guard let self, !Task.isCancelled,
+                      self.activeSource == .local else { return }
                 guard self.localPlayback?.currentTrack?.id == trackID else {
                     try? await Task.sleep(nanoseconds: 50_000_000)
                     continue
@@ -743,21 +732,16 @@ final class PlaybackCoordinator {
     }
 
     func play(track: Track) {
-        recordCrashPlaybackCommand(.playTrack)
-        if activeSource != .local {
-            setActiveSource(.local)
-        }
-        localPlayback?.play(track: track)
-        refreshPresentation()
-        NowPlayingService.shared.updateNowPlaying(force: true)
+        playTracks([track])
     }
 
-    func playTrackFromQueue(_ track: Track) {
+    func playTrackFromQueue(at index: Int, expectedTrackID: UUID) {
+        pendingLocalTrackSeek?.cancel()
         recordCrashPlaybackCommand(.playTrackFromQueue)
         if activeSource != .local {
             setActiveSource(.local)
         }
-        localPlayback?.playTrackFromQueue(track)
+        localPlayback?.playTrackFromQueue(at: index, expectedTrackID: expectedTrackID)
         refreshPresentation()
         NowPlayingService.shared.updateNowPlaying(force: true)
     }
@@ -780,7 +764,7 @@ final class PlaybackCoordinator {
             newPresentation.externalLyricsDelay = settings.externalLyricsDelay(for: newPresentation.source)
         }
         enrichPresentation(&newPresentation)
-        if settings.volumeControlTarget == .system {
+        if settings.volumeControlTarget == .system || !basePresentation.isVolumeControlEnabled {
             newPresentation.volume = SystemVolumeService.shared.systemVolume
             newPresentation.isVolumeControlEnabled = true
         }
@@ -822,8 +806,7 @@ final class PlaybackCoordinator {
         nextSongLyricsPreloader.update(
             activeSource: activeSource,
             currentTrack: newPresentation.localTrack,
-            queueRevision: localPlayback?.queueRevision ?? 0,
-            queue: localPlayback?.currentQueueTracks ?? []
+            nextTrack: localPlayback?.nextQueuedTrack
         )
         let warmEnd = ProcessInfo.processInfo.systemUptime
 
@@ -951,7 +934,11 @@ final class PlaybackCoordinator {
                 "[TrackSwitch] appearance deadline reached; committing without it",
                 category: .playback
             )
-            if let committed = self.commitTrackSwitch(generation: generation) {
+            self.switchCommitWatchdogTask = nil
+            if let committed = self.commitTrackSwitch(
+                generation: generation,
+                committedByWatchdog: true
+            ) {
                 DebugUIHooks.record(
                     "track-switch commit gen=\(generation) track=\(FirstUseHitchDiagnostics.trackIDPrefix(committed.localTrack?.id)) prepare=watchdog lyrics=\(committed.lyricsText?.count ?? 0)"
                 )
@@ -1039,7 +1026,10 @@ final class PlaybackCoordinator {
     /// Publishes the staged track exactly once. Returns the committed
     /// presentation, or `nil` when playback already moved to another track.
     @discardableResult
-    private func commitTrackSwitch(generation: UInt64) -> NowPlayingPresentation? {
+    private func commitTrackSwitch(
+        generation: UInt64,
+        committedByWatchdog: Bool = false
+    ) -> NowPlayingPresentation? {
         let switchCommitStart = ProcessInfo.processInfo.systemUptime
         guard generation == switchGeneration,
               let pending = pendingSwitch,
@@ -1054,8 +1044,16 @@ final class PlaybackCoordinator {
             return nil
         }
 
-        switchCommitWatchdogTask?.cancel()
-        switchCommitWatchdogTask = nil
+        // The watchdog commits from inside `switchCommitWatchdogTask`. Cancelling
+        // that task here would mark the commit's own task cancelled before the
+        // synchronous presentation callbacks run, so the lyric TTML decode (which
+        // observes Task.isCancelled) would reject the new document and leave the
+        // previous track's lyrics on screen. A watchdog commit lets its task
+        // finish normally; a preparation-task commit still stops the watchdog.
+        if !committedByWatchdog {
+            switchCommitWatchdogTask?.cancel()
+            switchCommitWatchdogTask = nil
+        }
 
         var newPresentation = pending.presentation
         newPresentation.currentTime = playback.currentTime
@@ -1239,6 +1237,19 @@ final class PlaybackCoordinator {
             value.metadataSources["lyrics"] = snapshot.record.lyricsSource ?? "enrichment"
         }
         value.metadataSources["metadata"] = snapshot.record.attributeSources.values.sorted().joined(separator: ",")
+    }
+
+    private var currentBaseVolumeControlEnabled: Bool {
+        switch activeSource {
+        case .local:
+            return true
+        case .appleMusic, .systemNowPlaying:
+            return activeExternalProvider?.presentation.isVolumeControlEnabled ?? false
+        }
+    }
+
+    private var usesSystemVolumeControl: Bool {
+        settings.volumeControlTarget == .system || !currentBaseVolumeControlEnabled
     }
 
     private var activeExternalProvider: (any ExternalPlaybackProvider)? {

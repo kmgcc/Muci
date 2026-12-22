@@ -13,20 +13,27 @@ struct FullscreenBottomBarMetrics {
 }
 
 struct FullscreenBottomBarPresentation {
-    let glassStyle: FullscreenControlsGlassStyle
-    let miniPlayerForegroundProfile: FullscreenMiniPlayerForegroundProfile
-    let primaryColor: Color
-    let iconBlendMode: BlendMode
+    var glassStyle: FullscreenControlsGlassStyle
+    /// Transient overlays (Quick Panel) may use a different material than the
+    /// Mini Player when the skin declares one.
+    var overlayGlassStyle: FullscreenControlsGlassStyle? = nil
+    var miniPlayerForegroundProfile: FullscreenMiniPlayerForegroundProfile
+    var primaryColor: Color { miniPlayerForegroundProfile.primaryColor.opacity(0.96) }
+    var iconBlendMode: BlendMode { miniPlayerForegroundProfile.iconBlendMode }
     let playbackMode: PlaybackOrderMode
     let hasTrack: Bool
     let isShowingLyrics: Bool
     let isVolumeControlEnabled: Bool
-    let usesAdaptiveVolumeForeground: Bool
+    var usesAdaptiveVolumeForeground: Bool
     let showsPlaybackModeRetapTip: Bool
     var isMotionArtworkFullscreenActive: Bool = false
 
     var quickPanelForegroundProfile: FullscreenOverlayForegroundProfile {
         miniPlayerForegroundProfile.quickPanelForegroundProfile
+    }
+
+    var resolvedOverlayGlassStyle: FullscreenControlsGlassStyle {
+        overlayGlassStyle ?? glassStyle
     }
 }
 
@@ -49,6 +56,18 @@ struct FullscreenBottomBarActions {
     let editExternalInfoRequested: () -> Void
     let showDetailRequested: (Track) -> Void
     let dismissPlaybackModeRetapTip: () -> Void
+}
+
+/// Each disjoint capsule owns a glass scope. A shared GlassEffectContainer
+/// resolves one scheme for every child even when their ink differs.
+struct ControlCapsuleGlass<Content: View>: View {
+    let profile: FullscreenMiniPlayerForegroundProfile
+    @ViewBuilder let content: () -> Content
+
+    var body: some View {
+        GlassEffectContainer(spacing: 0) { content() }
+            .environment(\.colorScheme, profile.complementaryGlassColorScheme)
+    }
 }
 
 nonisolated private enum BottomControlGlassID: Hashable, Sendable {
@@ -110,7 +129,6 @@ struct FullscreenBottomBarView: View {
                                 style: .continuous
                             )
                         )
-                        .position(x: scaledCanvasWidth * 0.5, y: controlsCenterY)
                         .onContinuousHover { phase in
                             switch phase {
                             case .active:
@@ -119,6 +137,7 @@ struct FullscreenBottomBarView: View {
                                 actions.hotZoneHoverChanged(false)
                             }
                         }
+                        .position(x: scaledCanvasWidth * 0.5, y: controlsCenterY)
 
                     GlassEffectContainer(spacing: 0) {
                         MiniPlayerCapsuleRowLayout(
@@ -201,15 +220,16 @@ struct FullscreenBottomBarView: View {
             .zIndex(1)
 
             if controls.isQuickAppearancePanelPresented {
-                FullscreenQuickAppearancePanel(
-                    scale: scale,
-                    glassStyle: presentation.glassStyle,
-                    foregroundProfile: presentation.quickPanelForegroundProfile,
-                    onDismiss: { actions.setQuickAppearancePanelPresented(false) }
-                )
+                RegionalForeground(fallback: presentation.quickPanelForegroundProfile) { profile in
+                    FullscreenQuickAppearancePanel(
+                        scale: scale,
+                        glassStyle: presentation.resolvedOverlayGlassStyle.withScheme(profile.colorScheme),
+                        foregroundProfile: profile,
+                        onDismiss: { actions.setQuickAppearancePanelPresented(false) }
+                    )
+                }
                 .frame(width: quickPanelFrame.width, height: quickPanelFrame.height)
                 .skinControlRegion()
-                .position(x: quickPanelFrame.midX, y: quickPanelFrame.midY)
                 .onContinuousHover { phase in
                     switch phase {
                     case .active:
@@ -218,6 +238,7 @@ struct FullscreenBottomBarView: View {
                         actions.appearancePanelHoverChanged(false)
                     }
                 }
+                .position(x: quickPanelFrame.midX, y: quickPanelFrame.midY)
                 // Offset keeps AppKit-backed panel controls at a stable size
                 // during insertion and removal.
                 .transition(.opacity.combined(with: .offset(x: -8, y: 8)))

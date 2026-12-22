@@ -545,7 +545,7 @@ final class ThemeStore: ObservableObject {
         // The factory preserves the old colourful-artwork window path
         // (adjusted average artwork tint) but crushes near-mono OKLCH
         // chroma so grey/black/white covers cannot leak pink/blue/yellow
-        // residue into the AMLL surface.
+        // residue into the lyrics surface.
         if hasArtworkData {
             text = ArtworkColorExtractor.cssRGBA(semantic.lyrics.windowActive, alpha: 0.95)
             active = ArtworkColorExtractor.cssRGBA(semantic.lyrics.windowActive, alpha: 1.0)

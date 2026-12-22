@@ -166,13 +166,15 @@ struct AudioDSPLinearNodeRack: View {
 
     private func inputEndpointView(palette: DSPRackPalette) -> some View {
         endpointCard(title: "输入", systemImage: "waveform", trailing: nil, palette: palette) {
-            DSPRangeSliderRow(
-                title: "输入增益",
-                value: $inputTrimDB,
-                range: -24...24,
-                step: 0.1,
-                onCommit: onCommit
-            )
+            DSPRangeSliderGroup(spacing: 10) {
+                DSPRangeSliderRow(
+                    title: "输入增益",
+                    value: $inputTrimDB,
+                    range: -24...24,
+                    step: 0.1,
+                    onCommit: onCommit
+                )
+            }
         }
     }
 
@@ -185,29 +187,31 @@ struct AudioDSPLinearNodeRack: View {
             } : nil,
             palette: palette
         ) {
-            DSPRangeSliderRow(
-                title: "输出增益",
-                value: $outputTrimDB,
-                range: -24...24,
-                step: 0.1,
-                onCommit: onCommit
-            )
-
-            SettingsSwitchRow(
-                title: "余量保护",
-                isOn: $isHeadroomEnabled,
-                info: "效果提升电平时，相应自动降低输入，为峰值留出余地。"
-            )
-
-            if isHeadroomEnabled {
+            DSPRangeSliderGroup(spacing: 10) {
                 DSPRangeSliderRow(
-                    title: "最大衰减",
-                    value: $maximumAttenuationDB,
-                    range: DSPHeadroomConfiguration.maximumAttenuationRange,
+                    title: "输出增益",
+                    value: $outputTrimDB,
+                    range: -24...24,
                     step: 0.1,
-                    info: "余量保护降低的电平上限，超出部分由安全限幅处理。",
                     onCommit: onCommit
                 )
+
+                SettingsSwitchRow(
+                    title: "余量保护",
+                    isOn: $isHeadroomEnabled,
+                    info: "效果提升电平时，相应自动降低输入，为峰值留出余地。"
+                )
+
+                if isHeadroomEnabled {
+                    DSPRangeSliderRow(
+                        title: "最大衰减",
+                        value: $maximumAttenuationDB,
+                        range: DSPHeadroomConfiguration.maximumAttenuationRange,
+                        step: 0.1,
+                        info: "余量保护降低的电平上限，超出部分由安全限幅处理。",
+                        onCommit: onCommit
+                    )
+                }
             }
         }
     }

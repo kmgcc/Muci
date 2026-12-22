@@ -1,9 +1,10 @@
 import AppKit
+import MelismaControls
 import MotionKit
 import SwiftUI
 
 /// The App's animated play/pause and skip buttons. `size`, `symbolSize`, `color`, `disabledColor`
-/// and `blendMode` shape them; the node's `motion` retunes their MotionKit springs.
+/// and `blendMode` shape them; motion uses the MelismaControls defaults.
 struct SkinAnimatedButtonPart: View {
     let configuration: SkinComponentConfiguration
     let skip: Bool
@@ -15,15 +16,16 @@ struct SkinAnimatedButtonPart: View {
         let color = configuration.color(fallback: .primary)
         let disabled = configuration.color("disabledColor", fallback: .secondary)
         let blend = SkinNodeStyle.blendMode(configuration.text("blendMode", fallback: "normal"))
+        let pressHighlight = configuration.boolean("showsPressHighlight", fallback: false)
         let previous = previous ?? (configuration.text("direction") == "previous")
         Group {
             if skip {
-                AnimatedSkipButton(direction: previous ? .previous : .next, enabled: p.isControlEnabled && p.hasTrack,
+                AnimatedMediaControlButton(kind: .skip(previous ? .previous : .next), enabled: p.isControlEnabled && p.hasTrack,
                     metrics: configuration.mediaControlMetrics(navigation: true), color: color, disabledColor: disabled,
-                    blendMode: blend, action: previous ? actions.previous : actions.next)
+                    blendMode: blend, pressHighlight: pressHighlight, action: previous ? actions.previous : actions.next)
             } else {
-                AnimatedPlayPauseButton(isPlaying: p.isPlaying, enabled: p.isControlEnabled, metrics: configuration.mediaControlMetrics(navigation: false),
-                                        color: color, disabledColor: disabled, blendMode: blend, action: actions.playPause)
+                AnimatedMediaControlButton(kind: .playPause(isPlaying: p.isPlaying), enabled: p.isControlEnabled, metrics: configuration.mediaControlMetrics(navigation: false),
+                                        color: color, disabledColor: disabled, blendMode: blend, pressHighlight: pressHighlight, action: actions.playPause)
             }
         }
         .help(skip ? (previous ? "上一首" : "下一首") : (p.isPlaying ? "暂停" : "播放"))
@@ -73,29 +75,71 @@ struct SkinExpandableVolumePart: View {
     @State private var expanded = false
     @Environment(PlaybackCoordinator.self) private var playback
     @Environment(\.skinSceneActions) private var actions
+    @Environment(\.skinNativeControls) private var native
     var body: some View {
-        ExpandableVolumeControl(volume: Binding(get: { playback.stablePresentation.volume }, set: { actions.setVolume($0) }), isExpanded: $expanded,
-            scale: configuration.number("scale", fallback: 0.65), isEnabled: playback.stablePresentation.isVolumeControlEnabled)
-            .skinControlRegion()
+        let glassStyle = native?.presentation.glassStyle
+        ExpandableVolumeControl(
+            volume: Binding(get: { playback.stablePresentation.volume }, set: { actions.setVolume($0) }),
+            isExpanded: $expanded,
+            scale: configuration.number("scale", fallback: 0.65),
+            materialStyle: glassStyle?.materialStyle ?? .regular,
+            isEnabled: playback.stablePresentation.isVolumeControlEnabled,
+            usesAdaptiveForeground: true,
+            foregroundProfile: native?.presentation.miniPlayerForegroundProfile
+        )
+        .environment(\.colorScheme, glassStyle?.colorScheme ?? .dark)
+        .skinControlRegion()
     }
 }
 
 struct SkinGlassButtonPart: View {
     let configuration: SkinComponentConfiguration
+    @Environment(PlaybackCoordinator.self) private var playback
     @Environment(\.skinSceneActions) private var actions
+    @Environment(\.colorScheme) private var colorScheme
+
     var body: some View {
+        content.skinControlRegion()
+    }
+
+    @ViewBuilder
+    private var content: some View {
+        switch configuration.text("action", fallback: "playPause") {
+        case "previous":
+            transport(.skip(.previous), action: actions.previous)
+        case "next":
+            transport(.skip(.next), action: actions.next)
+        case "lyricsToggle":
+            glassIcon(action: actions.toggleLyrics)
+        case "settings":
+            glassIcon(action: actions.openSettings)
+        case "quickPanel":
+            glassIcon(action: actions.openQuickPanel)
+        default:
+            transport(.playPause(isPlaying: playback.stablePresentation.isPlaying), action: actions.playPause)
+        }
+    }
+
+    /// The three transport actions keep the glass circle and their original
+    /// always-enabled rule, but draw MelismaKit's vector glyphs instead of a
+    /// static SF Symbol.
+    private func transport(_ kind: AnimatedMediaControlButton.Kind, action: @escaping () -> Void) -> some View {
+        let size = configuration.number("size", fallback: 36)
+        let color = configuration.color(fallback: .primary)
+        return AnimatedMediaControlButton(
+            kind: kind, enabled: true,
+            metrics: .symbolButton(fontSize: configuration.number("fontSize", fallback: 16), hitSize: size),
+            color: color, disabledColor: color, action: action
+        )
+        .frame(width: size, height: size)
+        .contentShape(Circle())
+        .liquidGlassCircle(colorScheme: colorScheme, accentColor: nil as Color?)
+    }
+
+    private func glassIcon(action: @escaping () -> Void) -> some View {
         GlassIconButton(systemImage: configuration.text("symbol", fallback: "play.fill"), size: configuration.number("size", fallback: 36),
             iconSize: configuration.number("fontSize", fallback: 16), isPrimary: false,
-            iconColorOverride: configuration.color(fallback: .primary)) {
-                switch configuration.text("action", fallback: "playPause") {
-                case "previous": actions.previous()
-                case "next": actions.next()
-                case "lyricsToggle": actions.toggleLyrics()
-                case "settings": actions.openSettings()
-                case "quickPanel": actions.openQuickPanel()
-                default: actions.playPause()
-                }
-            }.skinControlRegion()
+            iconColorOverride: configuration.color(fallback: .primary), action: action)
     }
 }
 

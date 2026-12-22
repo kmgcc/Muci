@@ -125,7 +125,7 @@ struct AutomationPlaybackHandler {
         case AutomationMethod.queueEnqueue: next = current + added
         case AutomationMethod.queueEnqueueNext:
             if dryRun { return queue(playback, Self.afterEnqueueNext(current.map(\.id), current: playback.playbackCoordinator.presentation.localTrack?.id, ids)) }
-            if playback.playbackCoordinator.insertTracksAfterCurrent(added) == 0 { player.updateQueueTracks(current + added) }
+            if playback.playbackCoordinator.insertTracksAfterCurrent(added) == 0 { player.appendTracksToQueue(added) }
             return queue(playback)
         case AutomationMethod.queueRemove:
             var left = counts(ids)
@@ -141,7 +141,13 @@ struct AutomationPlaybackHandler {
             next = ids.compactMap { byID[$0] }
         }
         if dryRun { return queue(playback, next.map(\.id)) }
-        player.updateQueueTracks(next)
+        switch method {
+        case AutomationMethod.queueEnqueue: player.appendTracksToQueue(added)
+        case AutomationMethod.queueRemove:
+            // A removed song does not come back as a recommendation.
+            player.updateQueueTracks(next, excludingFromRecommendations: Set(current.map(\.id)).subtracting(next.map(\.id)))
+        default: player.updateQueueTracks(next)
+        }
         return queue(playback)
     }
 

@@ -658,6 +658,7 @@ private struct CoverGradientBlurSkinBackgroundBridge: View {
         placement: CoverGradientBlurArtworkPlacement
     ) -> some View {
         let readabilityPlacement: CoverGradientBlurReadabilityPlacement = placement == .leading ? .leading : .centeredSymmetric
+        let isTarget = (placement == .centeredSymmetric) == Self.shouldCenterArtwork(for: context)
         CoverGradientBlurBackgroundView(
             artworkData: context.track?.artworkData,
             artworkImage: context.track?.artworkImage,
@@ -668,6 +669,9 @@ private struct CoverGradientBlurSkinBackgroundBridge: View {
             readabilityPlacement: readabilityPlacement,
             onReadabilitySnapshot: acceptReadability
         )
+        .transformPreference(BackdropLayersKey.self) { layers in
+            if !isTarget { layers.removeAll() }
+        }
         .frame(width: size.width, height: size.height)
         .allowsHitTesting(false)
     }
@@ -1226,27 +1230,21 @@ private struct CoverGradientBlurSettingsView: View {
     }
 
     private var dimmingIntensitySlider: some View {
-        HStack(spacing: presentationStyle.scaled(12)) {
-            Text("背景压暗强度")
-                .font(presentationStyle.rowLabelFont)
-                .foregroundStyle(presentationStyle.settingsPrimaryTextColor(appColors: appColors))
-                .frame(width: presentationStyle.scaled(84), alignment: .leading)
-
-            Slider(value: $fullscreenDimmingIntensity, in: 0.0...0.5, step: 0.05)
-                .tint(presentationStyle.settingsSelectedTextColor(
-                    accentColor: themeStore.accentColor,
-                    appColors: appColors
-                ))
-                .frame(maxWidth: .infinity)
-
-            Text(String(format: "%.0f%%", fullscreenDimmingIntensity * 100))
-                .font(presentationStyle.rowValueFont)
-                .foregroundStyle(presentationStyle.valueTextColor(accentColor: themeStore.accentColor))
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .layoutPriority(1)
-                .frame(minWidth: presentationStyle.scaled(52), alignment: .trailing)
-        }
+        DSPRangeSliderRow(
+            title: "背景压暗强度",
+            value: Binding(
+                get: { fullscreenDimmingIntensity * 100 },
+                set: { fullscreenDimmingIntensity = min(max($0 / 100, 0), 0.5) }
+            ),
+            range: 0...50,
+            step: 5,
+            unit: "%",
+            fractionDigits: 0
+        )
+        .tint(presentationStyle.settingsSelectedTextColor(
+            accentColor: themeStore.accentColor,
+            appColors: appColors
+        ))
     }
 }
 

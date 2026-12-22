@@ -23,7 +23,7 @@ Options:
   --all-refs        Audit every local ref, remote ref, tag, stash, and tool ref.
   --reflogs         Include reflog-only commits for the selected checkout.
   --unreachable     Include unreachable/dangling objects in the local object database.
-  --app <path>      Audit a built .app bundle; repeatable.
+  --app <path>      Audit the final signed .app, including Apple Music access; repeatable.
   -h, --help        Show this help.
 
 Exit status: 0 clean, 1 prohibited material found, 2 invalid invocation or Git error.
@@ -167,6 +167,22 @@ artifact_risk() {
   local path="$1"
   local lower
   lower="$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')"
+
+  # Public bundled skins, feature-discovery artwork and the public MelismaKit
+  # package ship these already-published source-image/Metal resources in the
+  # app bundle. They are not private-material leaks; keep the exception limited
+  # to those public locations.
+  case "$lower" in
+    contents/resources/bundledskins/*.png|\
+    contents/resources/bundledskins/*.jpg|\
+    contents/resources/bundledskins/*/shaders/*.metal|\
+    contents/resources/featurediscovery/*.jpg|\
+    contents/resources/featurediscovery/*.png|\
+    contents/resources/zichao-preview-poster.jpg|\
+    contents/resources/melismakit_*.bundle/contents/resources/shaders/*.metal)
+      return
+      ;;
+  esac
 
   case "$lower" in
     *.metal)
@@ -357,6 +373,9 @@ scan_app_bundles() {
   for app in "${app_paths[@]:-}"; do
     [[ -n "$app" ]] || continue
     [[ -d "$app" ]] || { echo "ERROR: app bundle not found: $app" >&2; exit 2; }
+    if ! "$script_dir/check-apple-music-signature.sh" "$app"; then
+      record_failure 'app-signature' "$app" '-' 'Contents/MacOS' 'apple-music-automation'
+    fi
     while IFS= read -r -d '' path; do
       relative="${path#"$app"/}"
       risk="$(artifact_risk "$relative" || true)"

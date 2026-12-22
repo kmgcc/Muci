@@ -22,7 +22,7 @@
 //       the global default for a single surface only (Home Hero, Cover Gradient
 //       Blur fullscreen controls, queue, and Quick Panel).
 //
-//  Invariant: within one visual group (one Mini Player, one Hero card) there
+//  Invariant: within one visual group (one Mini Player, one Hero button group) there
 //  is exactly one polarity. Colour, blend mode, spectrum depth and glass
 //  material scheme must all derive from that single polarity - never a mix.
 //

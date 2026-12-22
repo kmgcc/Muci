@@ -5,6 +5,7 @@
 //  Presents Music.app playback through the source-neutral now-playing model.
 //
 
+import AppKit
 import Foundation
 import Observation
 
@@ -183,8 +184,12 @@ final class AppleMusicPlaybackAdapter {
     private let processMissingDisconnectThreshold = 3
     private let repeatedPollFailureWarningInterval: TimeInterval = 30
 
+    private let automationAccess = ExternalPlaybackPermissions.appleMusicAccess
     private var pollTimer: Timer?
     private var isPollInFlight = false
+    private var pollGeneration: UInt64 = 0
+    private var nextBlockedPermissionCheck: ContinuousClock.Instant?
+    @ObservationIgnored nonisolated(unsafe) private var activationObserver: (any NSObjectProtocol)?
     private var controlTask: Task<Void, Never>?
     private var volumeWriteTask: Task<Void, Never>?
     private var modeWriteTask: Task<Void, Never>?
@@ -255,9 +260,27 @@ final class AppleMusicPlaybackAdapter {
         )
     }
 
+    deinit {
+        if let activationObserver {
+            NotificationCenter.default.removeObserver(activationObserver)
+        }
+    }
+
     func start() {
-        schedulePoll()
-        guard pollTimer == nil else { return }
+        nextBlockedPermissionCheck = nil
+        guard pollTimer == nil else {
+            schedulePoll()
+            return
+        }
+        activationObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                guard let self, self.pollTimer != nil else { return }
+                self.nextBlockedPermissionCheck = nil
+                self.schedulePoll()
+            }
+        }
         pollTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) {
             [weak self] _ in
             Task { @MainActor [weak self] in
@@ -267,12 +290,18 @@ final class AppleMusicPlaybackAdapter {
         if let pollTimer {
             RunLoop.main.add(pollTimer, forMode: .common)
         }
+        schedulePoll()
     }
 
     func stop() {
         pollTimer?.invalidate()
         pollTimer = nil
+        pollGeneration &+= 1
         isPollInFlight = false
+        if let activationObserver {
+            NotificationCenter.default.removeObserver(activationObserver)
+            self.activationObserver = nil
+        }
         lyricsTask?.cancel()
         lyricsTask = nil
         artworkTask?.cancel()
@@ -335,26 +364,31 @@ final class AppleMusicPlaybackAdapter {
     }
 
     func play() {
+        guard presentation.isControlEnabled else { return }
         setPendingIsPlaying(true)
         enqueueTransport(.play)
     }
 
     func pause() {
+        guard presentation.isControlEnabled else { return }
         setPendingIsPlaying(false)
         enqueueTransport(.pause)
     }
 
     func next() {
+        guard presentation.isControlEnabled else { return }
         clearPendingTransport()
         enqueueTransport(.next)
     }
 
     func previous() {
+        guard presentation.isControlEnabled else { return }
         clearPendingTransport()
         enqueueTransport(.previous)
     }
 
     func seek(to seconds: Double) {
+        guard presentation.isControlEnabled else { return }
         guard seconds.isFinite else { return }
         pendingSeekPosition = max(0, seconds)
         pendingSeekStartedAt = Date()
@@ -363,6 +397,7 @@ final class AppleMusicPlaybackAdapter {
     }
 
     func setVolume(_ volume: Double) {
+        guard presentation.isControlEnabled else { return }
         let clamped = max(0, min(1, volume))
         pendingVolume = clamped
         pendingVolumeStartedAt = Date()
@@ -376,7 +411,7 @@ final class AppleMusicPlaybackAdapter {
             guard !Task.isCancelled else { return }
             let success = await Self.performControl(.volume(clamped), bridge: bridge, on: queue)
             await MainActor.run {
-                guard let self else { return }
+                guard let self, !Task.isCancelled else { return }
                 if !success {
                     self.pendingVolume = nil
                     self.pendingVolumeStartedAt = nil
@@ -392,6 +427,7 @@ final class AppleMusicPlaybackAdapter {
     }
 
     func setAppleMusicPlaybackMode(_ mode: AppleMusicPlaybackMode) {
+        guard presentation.isControlEnabled else { return }
         guard pendingPlaybackMode != mode else { return }
         let actualMode = latestInfo.map {
             AppleMusicPlaybackMode(shuffleEnabled: $0.shuffleEnabled, repeatMode: $0.songRepeat)
@@ -408,7 +444,7 @@ final class AppleMusicPlaybackAdapter {
         modeWriteTask = Task { [weak self] in
             let success = await Self.performControl(.playbackMode(mode), bridge: bridge, on: queue)
             await MainActor.run {
-                guard let self else { return }
+                guard let self, !Task.isCancelled else { return }
                 if !success {
                     self.pendingPlaybackMode = nil
                     self.pendingPlaybackModeStartedAt = nil
@@ -422,26 +458,32 @@ final class AppleMusicPlaybackAdapter {
     // MARK: - Polling (background AppleScript + main-thread state update)
 
     private func schedulePoll() {
-        guard !isPollInFlight else { return }
+        guard pollTimer != nil, !isPollInFlight, !automationAccess.isBusy else { return }
+        if let nextBlockedPermissionCheck, !automationAccess.state.permitsAppleEvents,
+           ContinuousClock().now < nextBlockedPermissionCheck {
+            return
+        }
         isPollInFlight = true
 
         let bridge = self.bridge
+        let generation = pollGeneration
+        let revision = automationAccess.revision
         pollQueue.async { [weak self] in
-            guard let self else { return }
             let result = bridge.fetchFullInfoResult()
-            DispatchQueue.main.async { [weak self] in
-                Task { @MainActor [weak self] in
-                    guard let self else { return }
-                    self.handlePollResult(result)
-                    self.isPollInFlight = false
-                }
+            Task { @MainActor [weak self] in
+                guard let self, self.pollGeneration == generation else { return }
+                self.isPollInFlight = false
+                guard self.automationAccess.revision == revision else { return }
+                self.handlePollResult(result, permissionRevision: revision)
             }
         }
     }
 
-    private func handlePollResult(_ result: AppleMusicBridge.FetchResult) {
+    private func handlePollResult(_ result: AppleMusicBridge.FetchResult, permissionRevision: UInt64) {
         switch result {
         case .success(let info):
+            automationAccess.acceptRuntimeStatus(.allowed, revision: permissionRevision)
+            nextBlockedPermissionCheck = nil
             if let title = info.title, !title.isEmpty {
                 consecutiveFailureCount = 0
                 consecutiveProcessMissingCount = 0
@@ -455,10 +497,18 @@ final class AppleMusicPlaybackAdapter {
         case .failure(let issue):
             switch issue {
             case .appNotRunning:
+                nextBlockedPermissionCheck = nil
                 handleTransientPollFailure(.processNotRunning, snapshot: nil)
+            case .automationUnavailable(let state):
+                automationAccess.acceptRuntimeStatus(state, revision: permissionRevision)
+                // Back off while blocked; the probe is silent, with no AppleScript send.
+                nextBlockedPermissionCheck = ContinuousClock().now.advanced(by: .seconds(5))
+                presentAutomationUnavailable(state)
             case .emptyResponse, .invalidResponse:
                 handleTransientPollFailure(.emptyResponse, snapshot: nil)
             case .noNowPlayingData(let snapshot):
+                automationAccess.acceptRuntimeStatus(.allowed, revision: permissionRevision)
+                nextBlockedPermissionCheck = nil
                 handleTransientPollFailure(.noNowPlayingData, snapshot: snapshot)
             case .busy(let message):
                 handleTransientPollFailure(.busy(message), snapshot: nil)
@@ -534,7 +584,8 @@ final class AppleMusicPlaybackAdapter {
 
     private func shouldTransitionToDisconnected(for reason: PollFailureReason) -> Bool {
         if reason == .processNotRunning {
-            return consecutiveProcessMissingCount >= processMissingDisconnectThreshold
+            return connectionState == .disconnected
+                || consecutiveProcessMissingCount >= processMissingDisconnectThreshold
         }
         return consecutiveFailureCount >= disconnectedFailureThreshold
     }
@@ -558,7 +609,37 @@ final class AppleMusicPlaybackAdapter {
         )
     }
 
-    private func handleDisconnectedPoll(reason: PollFailureReason) {
+    private func presentAutomationUnavailable(_ state: AppleMusicAccessState) {
+        let titleKey = ExternalPlaybackAccessCopy.runtimeTitleKey(state)
+        guard presentation.emptyTitleKey != titleKey
+            || presentation.isControlEnabled
+            || presentation.isVolumeControlEnabled
+            || presentation.isPlaybackModeControlEnabled
+        else { return }
+        resetDisconnectedPlayback()
+        controlTask?.cancel()
+        controlTask = nil
+        volumeWriteTask?.cancel()
+        volumeWriteTask = nil
+        modeWriteTask?.cancel()
+        modeWriteTask = nil
+        queuedTransport.removeAll()
+        isTransportControlInFlight = false
+        pendingVolume = nil
+        pendingVolumeStartedAt = nil
+        pendingPlaybackMode = nil
+        pendingPlaybackModeStartedAt = nil
+        var empty = NowPlayingPresentation.emptyAppleMusic
+        empty.externalConnectionState = .disconnected
+        empty.emptyTitleKey = titleKey
+        empty.isControlEnabled = false
+        empty.isVolumeControlEnabled = false
+        empty.isPlaybackModeControlEnabled = false
+        transitionConnectionState(to: .disconnected, reason: "automation unavailable")
+        updatePresentationIfNeeded(empty)
+    }
+
+    private func resetDisconnectedPlayback() {
         latestInfo = nil
         latestRawMetadata = nil
         resolvedRawMetadata = nil
@@ -576,11 +657,17 @@ final class AppleMusicPlaybackAdapter {
         lyricsTask = nil
         artworkTask?.cancel()
         artworkTask = nil
+        clearPendingTransport()
+    }
 
+    private func handleDisconnectedPoll(reason: PollFailureReason) {
+        resetDisconnectedPlayback()
         var empty = NowPlayingPresentation.emptyAppleMusic
         empty.externalConnectionState = .disconnected
         empty.emptyTitleKey = reason.disconnectedTitleKey
         empty.isControlEnabled = true
+        empty.isVolumeControlEnabled = false
+        empty.isPlaybackModeControlEnabled = false
         transitionConnectionState(to: .disconnected, reason: reason.logDescription)
         updatePresentationIfNeeded(empty)
     }

@@ -285,25 +285,16 @@ final class PlaybackHistoryViewModel {
 
     /// The toolbar's play item (v1): the shown records' songs, each once,
     /// shuffled from a preference-weighted pick.
-    func playRandom(using playbackCoordinator: PlaybackCoordinator, stats preferenceStatsService: PreferenceStatsService) {
+    func playRandom(using playbackCoordinator: PlaybackCoordinator) {
         var seen = Set<UUID>()
         let queue = visibleItems.compactMap { item -> Track? in
             guard let track = tracksByID[item.trackID], track.availability != .missing,
                   seen.insert(track.id).inserted else { return nil }
             return track
         }
-        guard !queue.isEmpty else { return }
-        let startTrack = PlaybackCoordinator.smartRandomPick(
-            from: queue,
-            preferenceStatsService: preferenceStatsService
-        ) ?? queue[0]
-        let startIndex = queue.firstIndex(where: { $0.id == startTrack.id }) ?? 0
+        guard let startTrack = playbackCoordinator.playRandomTracks(
+            queue, libraryQueueSource: .librarySelection("playback-history")
+        ) else { return }
         activeEventID = visibleItems.first(where: { $0.trackID == startTrack.id })?.id
-        playbackCoordinator.playTracks(
-            queue,
-            startingAt: startIndex,
-            libraryQueueSource: .librarySelection("playback-history"),
-            startPolicy: .forceShuffleTemporary
-        )
     }
 }

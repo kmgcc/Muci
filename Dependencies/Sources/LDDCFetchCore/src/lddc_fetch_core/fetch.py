@@ -67,7 +67,7 @@ def fetch_lyrics_bundle(
     *,
     title: str,
     artist: str | None = None,
-    sources: tuple[Source, ...] = (Source.LRCLIB, Source.QM, Source.KG, Source.NE),
+    sources: tuple[Source, ...] = (Source.QM, Source.KG, Source.NE, Source.LRCLIB),
     min_score: float = 55.0,
     max_candidates: int = 8,
     mode: LrcMode = "verbatim",  # Used for ranking
@@ -183,7 +183,7 @@ def fetch_lrc(
     *,
     title: str,
     artist: str | None = None,
-    sources: tuple[Source, ...] = (Source.LRCLIB, Source.QM, Source.KG, Source.NE),
+    sources: tuple[Source, ...] = (Source.QM, Source.KG, Source.NE, Source.LRCLIB),
     min_score: float = 55.0,
     max_candidates: int = 8,
     mode: LrcMode = "verbatim",

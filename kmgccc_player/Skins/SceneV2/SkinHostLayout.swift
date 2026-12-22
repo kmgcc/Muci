@@ -12,6 +12,22 @@ enum SkinHostLayout {
     /// lays out in the area above it, so content centres on what the eye sees as the page.
     static let windowMiniPlayerReserve = Constants.Layout.miniPlayerHeight + 12
 
+    /// The capsule's measured height when the host has one, so a redesign or a
+    /// differently sized player never leaves the page centred on a stale number.
+    static func windowMiniPlayerReserve(measuredHeight: CGFloat?) -> CGFloat {
+        guard let measuredHeight, measuredHeight > 1 else {
+            return Constants.Layout.miniPlayerHeight + 12
+        }
+        // Sanity-bound a bad measurement, but do not cap at the old design
+        // height: a taller capsule still needs its full reserve.
+        return min(max(measuredHeight, 24), 240) + 12
+    }
+
+    /// The per-skin optical adjustment, scaled by the real content height.
+    static func windowContentBias(for descriptor: SkinDescriptor, contentHeight: CGFloat) -> CGFloat {
+        descriptor.windowContentBias * contentHeight / 1000
+    }
+
     struct Frames {
         var scale: CGFloat
         var canvas: CGRect
@@ -28,10 +44,11 @@ enum SkinHostLayout {
     }
 
     static func frames(size: CGSize, surface: SkinSurface, lyricsVisible: Bool,
-                       presentation: SkinPresentationPolicy) -> Frames {
+                       presentation: SkinPresentationPolicy,
+                       miniPlayerReserve: CGFloat = windowMiniPlayerReserve) -> Frames {
         surface == .fullscreen
             ? fullscreen(size: size, lyricsVisible: lyricsVisible, presentation: presentation)
-            : window(size: size, lyricsVisible: lyricsVisible)
+            : window(size: size, lyricsVisible: lyricsVisible, miniPlayerReserve: miniPlayerReserve)
     }
 
     private static func fullscreen(size: CGSize, lyricsVisible: Bool, presentation: SkinPresentationPolicy) -> Frames {
@@ -75,13 +92,14 @@ enum SkinHostLayout {
     }
 
     /// `size` is the area above the App's mini player; the mini player itself lies just below it.
-    private static func window(size: CGSize, lyricsVisible: Bool) -> Frames {
+    private static func window(size: CGSize, lyricsVisible: Bool, miniPlayerReserve: CGFloat) -> Frames {
         let artworkWidth = lyricsVisible ? size.width * 0.56 : size.width
         let artwork = CGRect(x: 0, y: 0, width: artworkWidth, height: size.height)
         let lyrics = CGRect(x: artworkWidth, y: 24, width: max(0, size.width - artworkWidth - 32), height: max(0, size.height - 36))
         let inset = GlassStyleTokens.miniPlayerHorizontalPadding
-        let miniPlayer = CGRect(x: inset, y: size.height, width: max(0, size.width - inset * 2), height: Constants.Layout.miniPlayerHeight)
-        let window = CGRect(x: 0, y: 0, width: size.width, height: size.height + windowMiniPlayerReserve)
+        let miniPlayerHeight = max(1, miniPlayerReserve - 12)
+        let miniPlayer = CGRect(x: inset, y: size.height, width: max(0, size.width - inset * 2), height: miniPlayerHeight)
+        let window = CGRect(x: 0, y: 0, width: size.width, height: size.height + miniPlayerReserve)
         return Frames(scale: 1, canvas: CGRect(origin: .zero, size: size), artwork: artwork, lyrics: lyrics, miniPlayer: miniPlayer, window: window)
     }
 

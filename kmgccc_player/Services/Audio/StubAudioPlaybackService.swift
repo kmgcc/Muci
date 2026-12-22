@@ -51,7 +51,10 @@ final class StubAudioPlaybackService: AudioPlaybackServiceProtocol {
         }
     }
 
-    func restorePausedPlayback(_ tracks: [Track], startingAt index: Int, positionSeconds: Double) {
+    func restorePausedPlayback(
+        _ tracks: [Track], startingAt index: Int, positionSeconds: Double,
+        queueSnapshot: PlaybackQueueSnapshot?
+    ) {
         queue = tracks
         guard index >= 0, index < tracks.count else { return }
         currentIndex = index
@@ -63,7 +66,7 @@ final class StubAudioPlaybackService: AudioPlaybackServiceProtocol {
         isPlaying = false
     }
 
-    func updateQueueTracks(_ tracks: [Track]) {
+    func updateQueueTracks(_ tracks: [Track], excludingFromRecommendations excludedIDs: Set<UUID>) {
         queue = tracks
         playNextInsertionAnchorID = nil
         if let currentID = currentTrack?.id,
@@ -73,6 +76,16 @@ final class StubAudioPlaybackService: AudioPlaybackServiceProtocol {
         } else {
             currentIndex = min(max(currentIndex, 0), max(0, tracks.count - 1))
         }
+    }
+
+    func appendTracksToQueue(_ tracks: [Track]) { queue.append(contentsOf: tracks) }
+
+    func refreshQueueContext(_ tracks: [Track]) {
+        updateQueueTracks(tracks, excludingFromRecommendations: [])
+    }
+
+    func removeTracksFromQueue(_ ids: Set<UUID>) {
+        updateQueueTracks(queue.filter { !ids.contains($0.id) }, excludingFromRecommendations: ids)
     }
 
     @discardableResult
@@ -129,10 +142,11 @@ final class StubAudioPlaybackService: AudioPlaybackServiceProtocol {
         return currentIndex
     }
 
-    func playTrackFromQueue(_ track: Track) {
-        guard let index = queue.firstIndex(where: { $0.id == track.id }) else { return }
+    func playTrackFromQueue(at index: Int, expectedTrackID: UUID) {
+        guard queue.indices.contains(index), queue[index].id == expectedTrackID else { return }
         currentIndex = index
-        play(track: track)
+        playNextInsertionAnchorID = nil
+        play(track: queue[index])
     }
 
     func setShuffleEnabled(_ enabled: Bool) {

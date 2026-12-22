@@ -183,6 +183,46 @@ nonisolated enum DSPEffectKernel {
     }
 }
 
+/// Phase delay of a cascade at `frequencyHz`, in samples. Positive means the
+/// component lags the input.
+///
+/// The phase is integrated from zero rather than read from the wrapped
+/// argument: a fourth-order section can rotate past several turns, and
+/// `atan2` alone would report the delay modulo one period. Group delay is a
+/// derivative of the unwrapped phase, so it is unaffected by the wrapping.
+nonisolated func dspBiquadPhaseDelaySamples(
+    sections: [DSPBiquadCoefficients],
+    frequencyHz: Double,
+    sampleRate: Double
+) -> Double {
+    guard frequencyHz > 0, sampleRate > 0, !sections.isEmpty else { return 0 }
+    let low = min(1.0, frequencyHz)
+    let steps = 128
+    var integral = 0.0
+    var previous = low
+    for index in 1...steps {
+        let next = low * pow(frequencyHz / low, Double(index) / Double(steps))
+        let center = 0.5 * (previous + next)
+        integral += dspBiquadGroupDelay(sections: sections, frequencyHz: center,
+                                        sampleRate: sampleRate) * (next - previous)
+        previous = next
+    }
+    // Integrate group delay (seconds) over Hz to get cycles, then convert
+    // the phase delay back to samples.
+    return integral / frequencyHz * sampleRate
+}
+
+/// Magnitude of a cascade at `frequencyHz`.
+nonisolated func dspBiquadMagnitude(
+    sections: [DSPBiquadCoefficients],
+    frequencyHz: Double,
+    sampleRate: Double
+) -> Double {
+    guard frequencyHz > 0, sampleRate > 0, !sections.isEmpty else { return 1 }
+    let response = dspBiquadResponse(sections: sections, frequencyHz: frequencyHz, sampleRate: sampleRate)
+    return hypot(response.re, response.im)
+}
+
 /// Second-order sections designed once per kernel, shared by every channel.
 nonisolated enum DSPFilterDesign {
     static let butterworthQ = 0.7071067811865476
@@ -246,22 +286,3 @@ nonisolated struct DSPBiquad {
     }
 }
 
-/// Compress only the added bass as it approaches the output's available
-/// peak space. The original signal is not multiplied by a gain envelope.
-/// Below the knee the result is exactly the unprotected enhancement; the
-/// knee has continuous slope and adds no lookahead or release pumping.
-nonisolated enum DSPBassPeakControl {
-    @inline(__always)
-    static func mix(original: Double, enhanced: Double, ceiling: Double?) -> Double {
-        guard let ceiling else { return enhanced }
-        let added = enhanced - original
-        let direction = added < 0 ? -1.0 : 1.0
-        let available = max(0, ceiling - direction * original)
-        let knee = available * 0.75
-        let amount = abs(added)
-        guard amount > knee else { return enhanced }
-        let span = available - knee
-        guard span > 0 else { return original }
-        return original + direction * (knee + span * tanh((amount - knee) / span))
-    }
-}

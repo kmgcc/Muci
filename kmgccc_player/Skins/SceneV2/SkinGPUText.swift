@@ -28,6 +28,9 @@ nonisolated struct SkinGPUPost {
     var pointScale: Float = 1
     /// The `lut` filter's strength in the last pass, 0 to 1.
     var lut: Float = 0
+    /// Encoded display headroom (1.0 in SDR, >1.0 in extended Display P3 HDR).
+    var headroom: Float = 1
+    var postPad: Float = 0
 }
 
 /// The `fov` filter of a GPU layer, in points.
@@ -429,14 +432,14 @@ extension SkinGPULayerModel {
         guard !characters.isEmpty, characters.count <= 512 else { return [] }
         let start = clock.start(for: text + "\u{1F}" + (values["key"]?.textValue ?? ""), now: now)
         var scope = context
-        scope.memo = SkinLetMemo()
-        let glyphMemo = SkinLetMemo()
+        glyphTextMemo.reset()
+        scope.memo = glyphTextMemo
         scope.glyphMemo = glyphMemo
         var result: [GlyphMotion] = []
         result.reserveCapacity(characters.count)
         for (index, character) in characters.enumerated() {
             scope.followSlot = index + 1
-            glyphMemo.values.removeAll(keepingCapacity: true)
+            glyphMemo.reset()
             scope.locals["glyph"] = .record([
                 "index": .number(Double(index)), "count": .number(Double(characters.count)), "char": .text(String(character)),
                 "word": .number(0), "line": .number(0), "start": .number(start), "end": .number(start), "age": .number(now - start),

@@ -669,9 +669,8 @@ final class AppKitMainToolbarController: NSObject,
     @objc
     private func handlePlayFromToolbar(_ sender: NSToolbarItem) {
         if isPlaybackHistoryMode {
-            guard let historyVM = currentHistoryVM, let coordinator = currentPlaybackCoordinator,
-                  let stats = currentSession?.playback?.preferenceStatsService else { return }
-            historyVM.playRandom(using: coordinator, stats: stats)
+            guard let historyVM = currentHistoryVM, let coordinator = currentPlaybackCoordinator else { return }
+            historyVM.playRandom(using: coordinator)
             syncRevealNowPlayingItemPresentation()
             validateCurrentToolbarVisibleItems()
             return

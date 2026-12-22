@@ -83,7 +83,10 @@ struct LibraryEnrichmentSettingsSection: View {
                 VStack(alignment: .leading, spacing: 8) {
                     Button {
                         guard let completionService else { return }
-                        LibraryCompletionDialogPresenter.present(service: completionService) { [dismiss] in
+                        LibraryCompletionDialogPresenter.present(
+                            service: completionService,
+                            appSession: appSession
+                        ) { [dismiss] in
                             dismiss()
                         }
                     } label: {

@@ -1,0 +1,36 @@
+{
+  "type": "shader",
+  "id": "cloudVolume",
+  "visible": "=params.bgStyle == 'cloud' || params.bgStyle == 'cover'",
+  "path": "shaders/cloud.metal",
+  "function": "zichaoCloud",
+  "resolution": "=params.cloudRes",
+  "feedback": false,
+  "spectrum": 0,
+  "waveform": 0,
+  "depth": 1000,
+  "args": [
+    "=[let.scrollX + 0.6 * let.gapBreathX, let.bgScrollY + 0.6 * let.gapBreathY, let.bgZoom * (1 + 0.6 * (let.gapBreathZoom - 1)), let.stageMin]",
+    "=[motion.speed * params.cloudFlow, params.cloudCover, params.cloudDensity, params.cloudShadow]",
+    "=[params.cloudSize, params.cloudDepth, params.cloudSteps, params.cloudLight]",
+    "=withLightness(desaturate(theme.artBackgroundPrimary, 0.55), clamp(0.06 * let.bgK, 0, 0.35))",
+    "=withLightness(desaturate(theme.artBackgroundPrimary, 0.3), clamp(0.13 * let.bgK, 0, 0.45))",
+    "=withLightness(saturate(let.bgZoneColors[0] ?? theme.accent, 1.3), clamp(0.5 * let.bgK, 0, 0.95))",
+    "=withLightness(saturate(let.bgZoneColors[1] ?? let.bgZoneColors[0] ?? theme.accent, 1.3), clamp(0.5 * let.bgK, 0, 0.95))",
+    "=withLightness(saturate(let.bgZoneColors[2] ?? let.bgZoneColors[0] ?? theme.accent, 1.3), clamp(0.5 * let.bgK, 0, 0.95))",
+    "=withLightness(saturate(let.bgZoneColors[3] ?? let.bgZoneColors[0] ?? theme.accent, 1.3), clamp(0.5 * let.bgK, 0, 0.95))",
+    "=[params.bgZoneShare, let.bgZoneSize, params.cloudErosion, params.cloudParallax]",
+    "=[params.cloudSilver, params.cloudHaze, params.cloudWarp, params.cloudDetail]",
+    "=[params.cloudNear, params.cloudFloor, params.cloudDust, params.cloudBright * ((viewport.appIsDark ?? true) ? params.cloudNight : 1)]",
+    "=[(viewport.appIsDark ?? true) ? params.cloudNightDetail : params.cloudDayDetail, 0, 0]",
+    "=[params.cloudRegion, params.cloudContrast, params.cloudDeep, (viewport.appIsDark ?? true) ? params.cloudNightRegion : 0]",
+    "=[params.bgStyle == 'cover' ? params.coverColor : 0, params.coverScale, params.coverDetail, params.coverShape]",
+    "=[params.coverFlow, 0, 0]"
+  ],
+  "frame": {
+    "x": "50%",
+    "y": "50%",
+    "width": "100%",
+    "height": "100%"
+  }
+}

@@ -31,48 +31,62 @@ final class SmartPlaybackController {
     private let playbackHistoryStore: PlaybackHistoryStore
     private let preferenceStatsService: PreferenceStatsService
 
-    /// The active shuffle session.
-    private var shuffleSession: ShuffleSession?
+    private let shuffleSession: ShuffleSession
+    private let recommendationTracks: () -> [Track]
 
     /// Current playback session tracker.
     private var currentSessionTracker: PlaybackSessionTracker?
 
     /// Callbacks for playback control.
-    var onPlayTrack: ((Track) -> Void)?
+    var onPlayTrack: ((Track, Bool) -> Void)?
+    var onQueueChanged: (() -> Void)?
     var onTrackChanged: ((Track?) -> Void)?
 
     /// Whether shuffle mode is enabled.
     private(set) var isShuffleEnabled: Bool = false
 
-    /// The current source pool of tracks.
-    private var sourceTracks: [Track] = [] {
+    private struct QueueEntry {
+        var track: Track
+        var placement: PlaybackQueueSnapshot.Placement = .context
+    }
+
+    /// The ordered collection used when starting or returning to sequence mode.
+    private var sourceTracks: [Track] = []
+    private var queue: [QueueEntry] = [] {
         didSet {
-            sourceTracksByID.removeAll(keepingCapacity: true)
-            sourceTracksByID.reserveCapacity(sourceTracks.count)
-            for track in sourceTracks where sourceTracksByID[track.id] == nil {
-                sourceTracksByID[track.id] = track
-            }
+            queueTracks = queue.map(\.track)
+            onQueueChanged?()
         }
     }
-    private var sourceTracksByID: [UUID: Track] = [:]
-
-    /// Current track index in source array (for non-shuffle mode).
-    private var currentSourceIndex: Int = -1
+    private var queueTracks: [Track] = []
+    private var currentIndex: Int? {
+        didSet {
+            if oldValue != currentIndex { onQueueChanged?() }
+        }
+    }
+    private var recentTracks: [Track] = []
+    private var unavailableTrackIDs: Set<UUID> = []
+    private var removedTrackIDs: Set<UUID> = []
+    private var shouldSampleContext = false
+    private var continuationSuppressed = false
+    private var recommendationTask: Task<Void, Never>?
+    private static let recommendationLookahead = 20
+    private static let recommendationRefillThreshold = 15
 
     /// The durable history write stays out
     /// of the track-switch frame while retaining every event in order.
     private var pendingHistoryRecords: [PendingHistoryRecord] = []
     private var historyWriteTask: Task<Void, Never>?
 
-    /// Last track in the explicit play-next block for sequential queues.
-    private var playNextInsertionAnchorID: UUID?
-
     init(
         playbackHistoryStore: PlaybackHistoryStore,
-        preferenceStatsService: PreferenceStatsService
+        preferenceStatsService: PreferenceStatsService,
+        recommendationTracks: @escaping () -> [Track] = { [] }
     ) {
         self.playbackHistoryStore = playbackHistoryStore
         self.preferenceStatsService = preferenceStatsService
+        self.recommendationTracks = recommendationTracks
+        self.shuffleSession = ShuffleSession(preferenceStatsService: preferenceStatsService)
         setupNotifications()
     }
 
@@ -94,124 +108,261 @@ final class SmartPlaybackController {
 
     // MARK: - Session Management
 
-    /// Start playback with a set of tracks.
-    func startPlayback(tracks: [Track], startingAt index: Int, shuffle: Bool) {
-        guard !tracks.isEmpty, index >= 0, index < tracks.count else { return }
-
+    func startPlayback(
+        tracks: [Track],
+        startingAt index: Int,
+        shuffle: Bool,
+        restoring snapshot: PlaybackQueueSnapshot? = nil
+    ) {
+        guard tracks.indices.contains(index) else { return }
+        let selected = tracks[index]
         finalizeCurrentPlaybackSession(reason: .userJumpToTrack)
 
-        sourceTracks = tracks
+        resetQueue()
         isShuffleEnabled = shuffle
-        currentSourceIndex = index
-        playNextInsertionAnchorID = nil
-
-        if shuffle {
-            // Initialize shuffle session.
-            let session = ShuffleSession(
-                sourceTrackIDs: tracks.map { $0.id },
-                preferenceStatsService: preferenceStatsService
-            )
-            session.start(from: tracks[index].id, tracks: tracks)
-            session.trackLoader = { [weak self] trackID in
-                self?.sourceTracksByID[trackID]
-            }
-            shuffleSession = session
+        if let snapshot, restoreQueue(snapshot, from: tracks, selected: selected) {
+            isShuffleEnabled = snapshot.isShuffle
+            setShuffle(shuffle)
         } else {
-            shuffleSession = nil
+            sourceTracks = tracks
+            queue = shuffle ? [QueueEntry(track: selected)] : tracks.map { QueueEntry(track: $0) }
+            currentIndex = shuffle ? 0 : index
+            shouldSampleContext = shuffle
         }
 
-        // Start playback session for the first track.
-        startTrackSession(track: tracks[index])
-        onPlayTrack?(tracks[index])
+        startTrackSession(track: selected)
+        onPlayTrack?(selected, false)
+        scheduleUpcomingTracks()
     }
 
-    /// Update the queue tracks (e.g., when playlist changes).
-    func updateQueue(tracks: [Track], preservePosition: Bool = true) {
-        let currentTrackID = preservePosition ? currentTrack?.id : nil
+    private func restoreQueue(_ snapshot: PlaybackQueueSnapshot, from tracks: [Track], selected: Track) -> Bool {
+        guard snapshot.entries.indices.contains(snapshot.currentIndex),
+              snapshot.entries[snapshot.currentIndex].trackID == selected.id else { return false }
 
+        let tracksByID = Dictionary(tracks.map { ($0.id, $0) }) { first, _ in first }
+        let restored = snapshot.entries.enumerated().compactMap { index, entry -> (Int, QueueEntry)? in
+            guard let track = tracksByID[entry.trackID] else { return nil }
+            return (index, QueueEntry(track: track, placement: entry.placement))
+        }
+        guard let restoredIndex = restored.firstIndex(where: { $0.0 == snapshot.currentIndex }) else { return false }
+
+        sourceTracks = snapshot.sourceTrackIDs.compactMap { tracksByID[$0] }
+        queue = restored.map { $0.1 }
+        currentIndex = restoredIndex
+        recentTracks = Array(queueTracks.prefix(restoredIndex).suffix(10))
+        removedTrackIDs = snapshot.removedTrackIDs
+        continuationSuppressed = snapshot.continuationSuppressed == true
+        return true
+    }
+
+    /// An explicit queue edit supplies the visible order, including in shuffle mode.
+    func updateQueue(tracks: [Track], excludingFromRecommendations excludedIDs: Set<UUID> = []) {
+        let previousCurrent = currentTrack
+        let previousOccurrence = currentIndex.map { index in
+            queue[..<index].count { $0.track.id == previousCurrent?.id }
+        } ?? 0
+        let matchingIndices = tracks.indices.filter { tracks[$0].id == previousCurrent?.id }
+        let retainedIndex = matchingIndices.dropFirst(previousOccurrence).first ?? matchingIndices.first
+
+        if retainedIndex == nil, previousCurrent != nil {
+            finalizeCurrentPlaybackSession(reason: .userJumpWithinQueue)
+        }
         sourceTracks = tracks
-        playNextInsertionAnchorID = nil
+        removedTrackIDs.formUnion(excludedIDs)
+        removedTrackIDs.subtract(tracks.map(\.id))
+        shouldSampleContext = false
+        continuationSuppressed = false
+        queue = tracks.map { QueueEntry(track: $0, placement: .manual) }
+        currentIndex = retainedIndex
 
-        if isShuffleEnabled, let session = shuffleSession {
-            // Rebuild shuffle session with new tracks.
-            session.rebuild(with: tracks.map { $0.id }, tracks: tracks)
-
-            // Try to maintain current position.
-            if let trackID = currentTrackID,
-               tracks.contains(where: { $0.id == trackID }) {
-                // Current track still in list, session handles position.
-            } else if let firstTrack = tracks.first {
-                // Current track removed, start from beginning.
-                currentSourceIndex = 0
-                startTrackSession(track: firstTrack)
-                onPlayTrack?(firstTrack)
-            }
-        } else {
-            // Update linear index.
-            if let trackID = currentTrackID,
-               let newIndex = tracks.firstIndex(where: { $0.id == trackID }) {
-                currentSourceIndex = newIndex
-            } else {
-                currentSourceIndex = min(currentSourceIndex, max(0, tracks.count - 1))
-            }
+        if retainedIndex == nil, previousCurrent != nil,
+           let firstIndex = queue.firstIndex(where: { isPlayable($0.track) }) {
+            playQueuedTrack(at: firstIndex)
         }
     }
 
-    /// Set shuffle mode.
+    /// Refresh the original library selection without rebuilding the shuffle queue.
+    func refreshQueueContext(_ tracks: [Track]) {
+        sourceTracks = tracks
+        guard !isShuffleEnabled else { return }
+        let selected = currentTrack
+        queue = tracks.map { QueueEntry(track: $0) }
+        currentIndex = selected.flatMap { current in tracks.firstIndex { $0.id == current.id } }
+        if let selected, currentIndex == nil {
+            // Playlist membership may change while this song is still playing.
+            queue.insert(QueueEntry(track: selected), at: 0)
+            currentIndex = 0
+        }
+    }
+
     func setShuffle(_ enabled: Bool) {
         guard enabled != isShuffleEnabled else { return }
-
         isShuffleEnabled = enabled
+        guard let currentIndex, let selected = currentTrack else { return }
 
-        if enabled {
-            // Enable shuffle: create session from current position.
-            let session = ShuffleSession(
-                sourceTrackIDs: sourceTracks.map { $0.id },
-                preferenceStatsService: preferenceStatsService
-            )
-            let currentID = sourceTracks.indices.contains(currentSourceIndex) ? sourceTracks[currentSourceIndex].id : nil
-            session.start(from: currentID, tracks: sourceTracks)
-            session.trackLoader = { [weak self] trackID in
-                self?.sourceTracksByID[trackID]
-            }
-            shuffleSession = session
-        } else {
-            // Disable shuffle: find current track in source array.
-            if let session = shuffleSession,
-               let currentID = session.currentTrackID,
-               let index = sourceTracks.firstIndex(where: { $0.id == currentID }) {
-                currentSourceIndex = index
-            }
-            shuffleSession = nil
+        let manual = queue.dropFirst(currentIndex + 1).filter {
+            $0.placement == .manual || $0.placement == .playNext
         }
-        playNextInsertionAnchorID = nil
+        if enabled {
+            queue = [QueueEntry(track: selected)] + manual
+            self.currentIndex = 0
+            shouldSampleContext = manual.isEmpty
+        } else {
+            let manualIDs = Set(manual.map { $0.track.id })
+            var ordered = sourceTracks.filter { $0.id == selected.id || !manualIDs.contains($0.id) }
+            let position: Int
+            if let selectedIndex = ordered.firstIndex(where: { $0.id == selected.id }) {
+                position = selectedIndex
+            } else {
+                let anchor = recentTracks.reversed().compactMap { recent in
+                    ordered.firstIndex { $0.id == recent.id }
+                }.first
+                position = anchor.map { $0 + 1 } ?? 0
+                ordered.insert(selected, at: position)
+            }
+            queue = ordered.map { QueueEntry(track: $0) }
+            queue.insert(contentsOf: manual, at: position + 1)
+            self.currentIndex = position
+        }
+        if enabled {
+            scheduleUpcomingTracks()
+        } else {
+            recommendationTask?.cancel()
+            recommendationTask = nil
+        }
     }
 
-    /// Insert tracks after the current play-next block without starting playback.
+    func clearUpcomingTracks() {
+        guard let selected = currentTrack else {
+            resetQueue()
+            return
+        }
+        sourceTracks = []
+        queue = [QueueEntry(track: selected)]
+        currentIndex = 0
+        continuationSuppressed = true
+    }
+
+    func appendTracks(_ tracks: [Track]) {
+        continuationSuppressed = false
+        removedTrackIDs.subtract(tracks.map(\.id))
+        unavailableTrackIDs.subtract(tracks.map(\.id))
+        queue.append(contentsOf: tracks.map { QueueEntry(track: $0, placement: .manual) })
+    }
+
     @discardableResult
     func insertTracksAfterCurrent(_ tracks: [Track]) -> Int {
-        guard let currentTrack else { return 0 }
-        let insertionTracks = Self.playableUniqueTracks(from: tracks, excluding: currentTrack.id)
-        guard !insertionTracks.isEmpty else { return 0 }
+        guard let currentIndex, let currentTrack else { return 0 }
+        let inserted = WeightedPlaybackSampler.playableUniqueTracks(from: tracks)
+            .filter { $0.id != currentTrack.id }
+        guard !inserted.isEmpty else { return 0 }
 
-        if isShuffleEnabled, let session = shuffleSession {
-            sourceTracks = Self.replacingOrAppendingTracks(in: sourceTracks, with: insertionTracks)
-            return session.insertTracksAfterCurrent(insertionTracks)
+        let ids = Set(inserted.map(\.id))
+        continuationSuppressed = false
+        removedTrackIDs.subtract(ids)
+        unavailableTrackIDs.subtract(ids)
+        var updated = Array(queue.prefix(currentIndex + 1))
+        let upcoming = queue.dropFirst(currentIndex + 1).filter { !ids.contains($0.track.id) }
+        let existingPlayNext = upcoming.prefix { $0.placement == .playNext }
+        updated.append(contentsOf: existingPlayNext)
+        updated.append(contentsOf: inserted.map { QueueEntry(track: $0, placement: .playNext) })
+        updated.append(contentsOf: upcoming.dropFirst(existingPlayNext.count))
+        queue = updated
+        return inserted.count
+    }
+
+    func removeTracks(_ ids: Set<UUID>) {
+        let removesCurrent = currentTrack.map { ids.contains($0.id) } ?? false
+        if removesCurrent { finalizeCurrentPlaybackSession(reason: .systemInterrupt) }
+        let removedBeforeCurrent = currentIndex.map { index in
+            queue[..<index].count { ids.contains($0.track.id) }
+        } ?? 0
+        removedTrackIDs.formUnion(ids)
+        sourceTracks.removeAll { ids.contains($0.id) }
+        queue.removeAll { ids.contains($0.track.id) }
+        if removesCurrent {
+            currentIndex = nil
+        } else if let currentIndex {
+            self.currentIndex = currentIndex - removedBeforeCurrent
+        }
+        prepareUpcomingTracks()
+    }
+
+    func markUnavailable(_ trackID: UUID) {
+        unavailableTrackIDs.insert(trackID)
+        prepareUpcomingTracks()
+    }
+
+    func markPlayable(_ trackID: UUID) {
+        unavailableTrackIDs.remove(trackID)
+    }
+
+    func skipFailedAdvance() -> Track? {
+        advance(reason: .systemInterrupt)
+    }
+
+    func refreshTracks(_ tracks: [Track]) {
+        let tracksByID = Dictionary(tracks.map { ($0.id, $0) }) { first, _ in first }
+        sourceTracks = sourceTracks.map { tracksByID[$0.id] ?? $0 }
+        queue = queue.map { entry in
+            QueueEntry(track: tracksByID[entry.track.id] ?? entry.track, placement: entry.placement)
+        }
+        unavailableTrackIDs.subtract(tracks.lazy.filter { $0.availability != .missing }.map(\.id))
+    }
+
+    private func scheduleUpcomingTracks() {
+        guard isShuffleEnabled, recommendationTask == nil else { return }
+        recommendationTask = Task { @MainActor [weak self] in
+            guard let self, !Task.isCancelled else { return }
+            self.recommendationTask = nil
+            self.prepareUpcomingTracks()
+        }
+    }
+
+    /// Materialize a rolling lookahead of 15–20 tracks once. Prefetch and both
+    /// advance paths then see the same ordered candidates, even when the initial
+    /// collection was one song.
+    func prepareUpcomingTracks() {
+        guard isShuffleEnabled, !continuationSuppressed, let currentIndex, let currentTrack else { return }
+        let upcoming = queue.dropFirst(currentIndex + 1).lazy.filter { self.isPlayable($0.track) }
+        let upcomingIDs = upcoming.prefix(Self.recommendationLookahead).map { $0.track.id }
+        guard upcomingIDs.count < Self.recommendationRefillThreshold else { return }
+        let count = Self.recommendationLookahead - upcomingIDs.count
+        var additions: [Track] = []
+
+        if shouldSampleContext {
+            shouldSampleContext = false
+            let seed = playableCandidates(from: sourceTracks, excluding: [currentTrack.id])
+            additions = shuffleSession.sample(from: seed, count: 1, recent: recentTracks)
         }
 
-        let insertionIDs = Set(insertionTracks.map(\.id))
-        var queue = sourceTracks.filter { !insertionIDs.contains($0.id) }
-        guard let currentIndex = queue.firstIndex(where: { $0.id == currentTrack.id }) else {
-            return 0
+        let remaining = count - additions.count
+        if remaining > 0 {
+            let scheduledIDs = Set(upcomingIDs + additions.map(\.id))
+            let excluded = scheduledIDs.union([currentTrack.id])
+            let library = playableCandidates(from: recommendationTracks() + sourceTracks, excluding: excluded)
+            let recentIDs = Set(recentTracks.suffix(5).map(\.id))
+            let fresh = library.filter { !recentIDs.contains($0.id) }
+            // Prefer fresh songs. Relax the history window once it is exhausted,
+            // while still excluding the current item and the scheduled lookahead.
+            let pool = fresh.isEmpty ? library : fresh
+            additions += shuffleSession.sample(from: pool, count: remaining, recent: recentTracks)
         }
 
-        let insertionIndex = playNextInsertionIndex(in: queue, currentIndex: currentIndex)
-        queue.insert(contentsOf: insertionTracks, at: insertionIndex)
+        if !additions.isEmpty {
+            queue.append(contentsOf: additions.map { QueueEntry(track: $0, placement: .recommendation) })
+        }
+    }
 
-        sourceTracks = queue
-        currentSourceIndex = sourceTracks.firstIndex(where: { $0.id == currentTrack.id }) ?? currentIndex
-        playNextInsertionAnchorID = insertionTracks.last?.id
-        return insertionTracks.count
+    private func playableCandidates(from tracks: [Track], excluding excluded: Set<UUID>) -> [Track] {
+        var seen = excluded
+        return tracks.filter { isPlayable($0) && seen.insert($0.id).inserted }
+    }
+
+    private func isPlayable(_ track: Track) -> Bool {
+        track.availability != .missing
+            && !unavailableTrackIDs.contains(track.id)
+            && !removedTrackIDs.contains(track.id)
     }
 
     /// Mark the currently active playback session so its already-started stats will be dropped once.
@@ -226,176 +377,75 @@ final class SmartPlaybackController {
 
     // MARK: - Navigation
 
-    /// Get the current track.
     var currentTrack: Track? {
-        if isShuffleEnabled, let session = shuffleSession,
-           let trackID = session.currentTrackID {
-            return sourceTracksByID[trackID]
-        }
-        guard currentSourceIndex >= 0, currentSourceIndex < sourceTracks.count else { return nil }
-        return sourceTracks[currentSourceIndex]
+        guard let currentIndex else { return nil }
+        return queue[currentIndex].track
     }
 
-    /// Go to next track (user-initiated).
-    func nextTrack() {
-        finalizeCurrentPlaybackSession(reason: .userNext)
-
-        let nextTrack: Track?
-
-        if isShuffleEnabled, let session = shuffleSession {
-            guard let nextID = session.next() else { return }
-            nextTrack = sourceTracksByID[nextID]
-        } else {
-            let nextIndex = currentSourceIndex + 1
-            if nextIndex < sourceTracks.count {
-                currentSourceIndex = nextIndex
-                nextTrack = sourceTracks[nextIndex]
-            } else {
-                // End of queue - wrap if repeat all.
-                if sourceTracks.isEmpty {
-                    return
-                }
-                currentSourceIndex = 0
-                nextTrack = sourceTracks[0]
-            }
-        }
-
-        if let track = nextTrack {
-            startTrackSession(track: track)
-            onPlayTrack?(track)
-        }
+    @discardableResult
+    func nextTrack() -> Track? {
+        advance(reason: .userNext, wrap: !isShuffleEnabled)
     }
 
-    /// Go to previous track (user-initiated).
-    func previousTrack() {
-        if isShuffleEnabled, let session = shuffleSession, session.getCurrentIndexInSequence() <= 0 {
-            return
-        }
-
-        finalizeCurrentPlaybackSession(reason: .userPrevious)
-
-        let prevTrack: Track?
-
-        if isShuffleEnabled, let session = shuffleSession {
-            guard let prevID = session.previous() else { return }
-            prevTrack = sourceTracksByID[prevID]
-        } else {
-            let prevIndex = currentSourceIndex - 1
-            if prevIndex >= 0 {
-                currentSourceIndex = prevIndex
-                prevTrack = sourceTracks[prevIndex]
-            } else {
-                // Start of queue - wrap to end.
-                if sourceTracks.isEmpty {
-                    return
-                }
-                currentSourceIndex = sourceTracks.count - 1
-                prevTrack = sourceTracks[currentSourceIndex]
-            }
-        }
-
-        if let track = prevTrack {
-            startTrackSession(track: track)
-            onPlayTrack?(track)
-        }
-    }
-
-    /// Auto-advance to next track (playback completed naturally).
     func autoAdvance() -> Track? {
-        finalizeCurrentPlaybackSession(reason: .naturalCompletion)
-
-        let nextTrack: Track?
-
-        if isShuffleEnabled, let session = shuffleSession {
-            guard let nextID = session.next() else { return nil }
-            nextTrack = sourceTracksByID[nextID]
-        } else {
-            let nextIndex = currentSourceIndex + 1
-            if nextIndex < sourceTracks.count {
-                currentSourceIndex = nextIndex
-                nextTrack = sourceTracks[nextIndex]
-            } else {
-                return nil
-            }
-        }
-
-        if let track = nextTrack {
-            startTrackSession(track: track)
-            onPlayTrack?(track)
-        }
-
-        return nextTrack
+        advance(reason: .naturalCompletion)
     }
 
-    /// The track a *natural* auto-advance would play next, computed WITHOUT any
-    /// mutation or session side effects. Used by gapless scheduling to prefetch
-    /// the upcoming track and to validate a boundary before committing it.
-    /// Returns nil at the end of the queue — matching `autoAdvance`, which stops
-    /// rather than wraps on natural completion.
     func peekNextForGapless() -> Track? {
-        if isShuffleEnabled, let session = shuffleSession {
-            guard let nextID = session.peekNext(count: 1).first else { return nil }
-            return sourceTracksByID[nextID]
-        }
-        let nextIndex = currentSourceIndex + 1
-        guard nextIndex >= 0, nextIndex < sourceTracks.count else { return nil }
-        return sourceTracks[nextIndex]
+        nextIndex().map { queue[$0].track }
     }
 
-    /// Commit a natural advance whose audio is ALREADY scheduled and playing on
-    /// the renderer timeline (gapless transition). Mirrors `autoAdvance()` EXCEPT it
-    /// never calls `onPlayTrack` — there is no audio to (re)start. It determines
-    /// the next track first (no side effects), and only if one exists does it
-    /// finalize the current session as a natural completion, advance the
-    /// index/shuffle position, start the next session, and notify
-    /// `onTrackChanged` (which updates `currentTrack`). Returns the advanced-to
-    /// track, or nil when there is no next track (no state is mutated in that
-    /// case). The returned track equals `peekNextForGapless()` by construction.
     func commitGaplessAdvance() -> Track? {
-        let nextTrack: Track?
-        if isShuffleEnabled, let session = shuffleSession {
-            nextTrack = session.peekNext(count: 1).first.flatMap { id in
-                sourceTracksByID[id]
-            }
-        } else {
-            let nextIndex = currentSourceIndex + 1
-            nextTrack = (nextIndex >= 0 && nextIndex < sourceTracks.count)
-                ? sourceTracks[nextIndex]
-                : nil
-        }
-
-        guard let track = nextTrack else { return nil }
-
-        finalizeCurrentPlaybackSession(reason: .naturalCompletion)
-
-        if isShuffleEnabled, let session = shuffleSession {
-            // Advances currentIndex to the same id that peekNext returned.
-            _ = session.next()
-        } else {
-            currentSourceIndex += 1
-        }
-
-        // Fires onTrackChanged → currentTrack = track. Deliberately NO onPlayTrack:
-        // the audio for this track is already queued on the renderer timeline.
-        startTrackSession(track: track)
-        return track
+        advance(reason: .naturalCompletion, audioAlreadyScheduled: true)
     }
 
-    /// Jump to a specific track.
-    func jumpToTrack(_ track: Track) {
-        finalizeCurrentPlaybackSession(reason: .userJumpToTrack)
-
-        if let index = sourceTracks.firstIndex(where: { $0.id == track.id }) {
-            currentSourceIndex = index
+    private func nextIndex(wrap: Bool = false) -> Int? {
+        let start = (currentIndex ?? -1) + 1
+        if let next = queue.indices.dropFirst(start).first(where: { isPlayable(queue[$0].track) }) {
+            return next
         }
+        guard wrap, !continuationSuppressed else { return nil }
+        return queue.indices.prefix(start).first { isPlayable(queue[$0].track) }
+    }
 
-        if isShuffleEnabled, let session = shuffleSession {
-            // Reset session to start from this track.
-            session.start(from: track.id, tracks: sourceTracks)
+    private func advance(
+        reason: PlaybackSessionEndReason,
+        wrap: Bool = false,
+        audioAlreadyScheduled: Bool = false
+    ) -> Track? {
+        if !audioAlreadyScheduled, peekNextForGapless() == nil { prepareUpcomingTracks() }
+        guard let index = nextIndex(wrap: wrap) else {
+            if reason == .naturalCompletion, !audioAlreadyScheduled {
+                finalizeCurrentPlaybackSession(reason: reason)
+            }
+            return nil
         }
+        finalizeCurrentPlaybackSession(reason: reason)
+        return playQueuedTrack(at: index, audioAlreadyScheduled: audioAlreadyScheduled, skipOnFailure: true)
+    }
 
+    func previousTrack() {
+        guard let currentIndex else { return }
+        let previous = queue.indices.prefix(currentIndex).last { isPlayable(queue[$0].track) }
+        let wrapped = isShuffleEnabled || continuationSuppressed
+            ? nil : queue.indices.last { isPlayable(queue[$0].track) }
+        guard let index = previous ?? wrapped else { return }
+        finalizeCurrentPlaybackSession(reason: .userPrevious)
+        playQueuedTrack(at: index)
+    }
+
+    @discardableResult
+    private func playQueuedTrack(
+        at index: Int,
+        audioAlreadyScheduled: Bool = false,
+        skipOnFailure: Bool = false
+    ) -> Track {
+        currentIndex = index
+        let track = queue[index].track
         startTrackSession(track: track)
-        onPlayTrack?(track)
+        if !audioAlreadyScheduled { onPlayTrack?(track, skipOnFailure) }
+        scheduleUpcomingTracks()
+        return track
     }
 
     // MARK: - Playback Session Tracking
@@ -410,6 +460,8 @@ final class SmartPlaybackController {
 
         // Create new tracker.
         currentSessionTracker = PlaybackSessionTracker(track: track)
+        recentTracks.append(track)
+        if recentTracks.count > 10 { recentTracks.removeFirst() }
         Log.debug("[PlaybackSession] Started new session for: \(track.title) (ID: \(track.id.uuidString.prefix(8)))", category: .playback)
 
         // Notify about track change.
@@ -517,7 +569,7 @@ final class SmartPlaybackController {
         let updatedStats = preferenceStatsService.getStats(for: trackID)
 
         if didChangeStats {
-            shuffleSession?.updateWeight(for: trackID, weight: updatedStats.effectiveWeightCache)
+            shuffleSession.updateWeight(for: trackID, weight: updatedStats.effectiveWeightCache)
         }
 
         // Single-line summary
@@ -643,16 +695,28 @@ final class SmartPlaybackController {
         guard let track = currentTrack else { return }
         finalizeCurrentPlaybackSession(reason: .repeatOneReplay)
         startTrackSession(track: track)
-        onPlayTrack?(track)
+        onPlayTrack?(track, false)
     }
 
     /// Stop playback completely.
     func stop() {
         finalizeCurrentPlaybackSession(reason: .systemInterrupt)
         currentSessionTracker = nil
-        shuffleSession = nil
+        resetQueue()
+    }
+
+    private func resetQueue() {
+        recommendationTask?.cancel()
+        recommendationTask = nil
+        shuffleSession.reset()
+        queue.removeAll()
         sourceTracks.removeAll()
-        currentSourceIndex = -1
+        currentIndex = nil
+        recentTracks.removeAll()
+        unavailableTrackIDs.removeAll()
+        removedTrackIDs.removeAll()
+        shouldSampleContext = false
+        continuationSuppressed = false
     }
 
     // MARK: - Notifications
@@ -668,112 +732,29 @@ final class SmartPlaybackController {
 
     // MARK: - Queue Information
 
-    /// Get all tracks in current playback order (for Fullscreen Queue View).
-    /// For shuffle mode, returns the full generated sequence including played, current, and upcoming.
-    func getCurrentQueue() -> [Track] {
-        guard isShuffleEnabled, let session = shuffleSession else {
-            // Sequential mode: return all tracks
-            return sourceTracks
-        }
-        
-        // The source index changes with the queue, rather than being rebuilt
-        // by every presentation, prefetch and queue-display query.
-        let sequenceIDs = session.getFullSequence()
-        return sequenceIDs.compactMap { sourceTracksByID[$0] }
+    func getCurrentQueue() -> [Track] { queueTracks }
+
+    /// The list playback started from; shuffle queues only part of it.
+    var contextTracks: [Track] { sourceTracks }
+
+    func getCurrentQueueIndex() -> Int? { currentIndex }
+
+    func queueSnapshot(temporaryMode: PlaybackOrderMode?) -> PlaybackQueueSnapshot? {
+        guard let currentIndex else { return nil }
+        return PlaybackQueueSnapshot(
+            sourceTrackIDs: sourceTracks.map(\.id),
+            entries: queue.map { .init(trackID: $0.track.id, placement: $0.placement) },
+            currentIndex: currentIndex,
+            isShuffle: isShuffleEnabled,
+            temporaryMode: temporaryMode?.rawValue,
+            removedTrackIDs: removedTrackIDs,
+            continuationSuppressed: continuationSuppressed ? true : nil
+        )
     }
-    
-    /// Get the current track's index in the queue display order.
-    func getCurrentQueueIndex() -> Int? {
-        guard currentTrack != nil else { return nil }
-        
-        if isShuffleEnabled, let session = shuffleSession {
-            return session.getCurrentIndexInSequence()
-        } else {
-            return currentSourceIndex
-        }
-    }
-    
-    /// Jump to a specific track in the queue without reshuffling.
-    /// For shuffle mode, maintains the session stability.
-    func jumpToTrackInQueue(_ track: Track) {
-        guard sourceTracksByID[track.id] != nil else { return }
-        
+
+    func jumpToTrackInQueue(at index: Int, expectedTrackID: UUID) {
+        guard queue.indices.contains(index), queue[index].track.id == expectedTrackID else { return }
         finalizeCurrentPlaybackSession(reason: .userJumpWithinQueue)
-        
-        if isShuffleEnabled, let session = shuffleSession {
-            // Jump to this track in the shuffle session without reshuffling
-            session.jumpTo(trackID: track.id)
-        } else {
-            // Sequential mode: update index
-            if let index = sourceTracks.firstIndex(where: { $0.id == track.id }) {
-                currentSourceIndex = index
-            }
-        }
-        playNextInsertionAnchorID = nil
-        
-        startTrackSession(track: track)
-        onPlayTrack?(track)
-    }
-
-    /// Get upcoming tracks (for UI preview).
-    func getUpcomingTracks(count: Int) -> [Track] {
-        guard isShuffleEnabled, let session = shuffleSession else {
-            // Linear mode: return next N tracks.
-            let startIndex = currentSourceIndex + 1
-            let endIndex = min(startIndex + count, sourceTracks.count)
-            guard startIndex < endIndex else { return [] }
-            return Array(sourceTracks[startIndex..<endIndex])
-        }
-
-        // Shuffle mode: use session's peek.
-        let upcomingIDs = session.peekNext(count: count)
-        return upcomingIDs.compactMap { sourceTracksByID[$0] }
-    }
-
-    /// Get previous tracks (for UI history).
-    func getPreviousTracks(count: Int) -> [Track] {
-        guard isShuffleEnabled, let session = shuffleSession else {
-            // Linear mode: return previous N tracks.
-            let endIndex = currentSourceIndex
-            let startIndex = max(0, endIndex - count)
-            guard startIndex < endIndex else { return [] }
-            return Array(sourceTracks[startIndex..<endIndex])
-        }
-
-        // Shuffle mode: use session's peek.
-        let previousIDs = session.peekPrevious(count: count)
-        return previousIDs.compactMap { sourceTracksByID[$0] }
-    }
-
-    private func playNextInsertionIndex(in queue: [Track], currentIndex: Int) -> Int {
-        if let anchorID = playNextInsertionAnchorID,
-           let anchorIndex = queue.firstIndex(where: { $0.id == anchorID }),
-           anchorIndex >= currentIndex {
-            return min(anchorIndex + 1, queue.count)
-        }
-        return min(currentIndex + 1, queue.count)
-    }
-
-    private static func playableUniqueTracks(from tracks: [Track], excluding excludedID: UUID?) -> [Track] {
-        var seenIDs = Set<UUID>()
-        return tracks.filter { track in
-            guard track.id != excludedID else { return false }
-            guard track.availability != .missing else { return false }
-            return seenIDs.insert(track.id).inserted
-        }
-    }
-
-    private static func replacingOrAppendingTracks(in sourceTracks: [Track], with replacements: [Track]) -> [Track] {
-        guard !replacements.isEmpty else { return sourceTracks }
-
-        let replacementByID = Dictionary(uniqueKeysWithValues: replacements.map { ($0.id, $0) })
-        var merged = sourceTracks.map { replacementByID[$0.id] ?? $0 }
-        var existingIDs = Set(merged.map(\.id))
-
-        for track in replacements where existingIDs.insert(track.id).inserted {
-            merged.append(track)
-        }
-
-        return merged
+        playQueuedTrack(at: index)
     }
 }

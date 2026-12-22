@@ -1,0 +1,149 @@
+{
+  "type": "scroll",
+  "style": "pageScroll",
+  "children": [
+    {
+      "type": "column",
+      "style": "pageColumn",
+      "children": [
+        {
+          "type": "row",
+          "style": "wrapRow",
+          "justify": "between",
+          "spacing": 12,
+          "frame": { "fillWidth": true },
+          "children": [
+            { "type": "text", "style": "sectionTitle", "text": "内置整层组件（5 套 × 3 层 = 15 个）" },
+            {
+              "type": "row",
+              "style": "wrapRow",
+              "children": [
+                {
+                  "type": "text", "style": "subChip", "text": "coverLed",
+                  "background": "=state.builtinSkin == 'coverLed' ? theme.accent : self.surface",
+                  "color": "=state.builtinSkin == 'coverLed' ? contrast(theme.accent) : self.foreground",
+                  "on": { "tap": { "do": "state.set", "key": "builtinSkin", "value": "coverLed" } }
+                },
+                {
+                  "type": "text", "style": "subChip", "text": "appleStyle",
+                  "background": "=state.builtinSkin == 'appleStyle' ? theme.accent : self.surface",
+                  "color": "=state.builtinSkin == 'appleStyle' ? contrast(theme.accent) : self.foreground",
+                  "on": { "tap": { "do": "state.set", "key": "builtinSkin", "value": "appleStyle" } }
+                },
+                {
+                  "type": "text", "style": "subChip", "text": "rotatingCover",
+                  "background": "=state.builtinSkin == 'rotatingCover' ? theme.accent : self.surface",
+                  "color": "=state.builtinSkin == 'rotatingCover' ? contrast(theme.accent) : self.foreground",
+                  "on": { "tap": { "do": "state.set", "key": "builtinSkin", "value": "rotatingCover" } }
+                },
+                {
+                  "type": "text", "style": "subChip", "text": "kmgccc.cassette",
+                  "background": "=state.builtinSkin == 'kmgccc.cassette' ? theme.accent : self.surface",
+                  "color": "=state.builtinSkin == 'kmgccc.cassette' ? contrast(theme.accent) : self.foreground",
+                  "on": { "tap": { "do": "state.set", "key": "builtinSkin", "value": "kmgccc.cassette" } }
+                },
+                {
+                  "type": "text", "style": "subChip", "text": "coverGradientBlur",
+                  "background": "=state.builtinSkin == 'fullscreen.coverGradientBlur' ? theme.accent : self.surface",
+                  "color": "=state.builtinSkin == 'fullscreen.coverGradientBlur' ? contrast(theme.accent) : self.foreground",
+                  "on": { "tap": { "do": "state.set", "key": "builtinSkin", "value": "fullscreen.coverGradientBlur" } }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "switch",
+          "frame": { "fillWidth": true },
+          "cases": [
+            {
+              "type": "grid", "when": "=state.builtinSkin == 'appleStyle'", "minColumnWidth": 300, "columnSpacing": 16, "rowSpacing": 16, "frame": { "fillWidth": true },
+              "children": [
+                { "type": "column", "style": "cardTight", "children": [
+                  { "type": "text", "style": "monoLabel", "text": "builtin.appleStyle.background" },
+                  { "type": "component", "component": "builtin.appleStyle.background", "frame": { "fillWidth": true, "height": 260 }, "cornerRadius": 10, "clip": true }
+                ]},
+                { "type": "column", "style": "cardTight", "children": [
+                  { "type": "text", "style": "monoLabel", "text": "builtin.appleStyle.artwork" },
+                  { "type": "component", "component": "builtin.appleStyle.artwork", "frame": { "fillWidth": true, "height": 260 }, "cornerRadius": 10, "clip": true }
+                ]},
+                { "type": "column", "style": "cardTight", "children": [
+                  { "type": "text", "style": "monoLabel", "text": "builtin.appleStyle.overlay" },
+                  { "type": "component", "component": "builtin.appleStyle.overlay", "frame": { "fillWidth": true, "height": 260 }, "cornerRadius": 10, "clip": true }
+                ]}
+              ]
+            },
+            {
+              "type": "grid", "when": "=state.builtinSkin == 'rotatingCover'", "minColumnWidth": 300, "columnSpacing": 16, "rowSpacing": 16, "frame": { "fillWidth": true },
+              "children": [
+                { "type": "column", "style": "cardTight", "children": [
+                  { "type": "text", "style": "monoLabel", "text": "builtin.rotatingCover.background" },
+                  { "type": "component", "component": "builtin.rotatingCover.background", "frame": { "fillWidth": true, "height": 260 }, "cornerRadius": 10, "clip": true }
+                ]},
+                { "type": "column", "style": "cardTight", "children": [
+                  { "type": "text", "style": "monoLabel", "text": "builtin.rotatingCover.artwork" },
+                  { "type": "component", "component": "builtin.rotatingCover.artwork", "frame": { "fillWidth": true, "height": 260 }, "cornerRadius": 10, "clip": true }
+                ]},
+                { "type": "column", "style": "cardTight", "children": [
+                  { "type": "text", "style": "monoLabel", "text": "builtin.rotatingCover.overlay" },
+                  { "type": "component", "component": "builtin.rotatingCover.overlay", "frame": { "fillWidth": true, "height": 260 }, "cornerRadius": 10, "clip": true }
+                ]}
+              ]
+            },
+            {
+              "type": "grid", "when": "=state.builtinSkin == 'kmgccc.cassette'", "minColumnWidth": 300, "columnSpacing": 16, "rowSpacing": 16, "frame": { "fillWidth": true },
+              "children": [
+                { "type": "column", "style": "cardTight", "children": [
+                  { "type": "text", "style": "monoLabel", "text": "builtin.kmgccc.cassette.background" },
+                  { "type": "component", "component": "builtin.kmgccc.cassette.background", "frame": { "fillWidth": true, "height": 260 }, "cornerRadius": 10, "clip": true }
+                ]},
+                { "type": "column", "style": "cardTight", "children": [
+                  { "type": "text", "style": "monoLabel", "text": "builtin.kmgccc.cassette.artwork" },
+                  { "type": "component", "component": "builtin.kmgccc.cassette.artwork", "frame": { "fillWidth": true, "height": 260 }, "cornerRadius": 10, "clip": true }
+                ]},
+                { "type": "column", "style": "cardTight", "children": [
+                  { "type": "text", "style": "monoLabel", "text": "builtin.kmgccc.cassette.overlay" },
+                  { "type": "component", "component": "builtin.kmgccc.cassette.overlay", "frame": { "fillWidth": true, "height": 260 }, "cornerRadius": 10, "clip": true }
+                ]}
+              ]
+            },
+            {
+              "type": "grid", "when": "=state.builtinSkin == 'fullscreen.coverGradientBlur'", "minColumnWidth": 300, "columnSpacing": 16, "rowSpacing": 16, "frame": { "fillWidth": true },
+              "children": [
+                { "type": "column", "style": "cardTight", "children": [
+                  { "type": "text", "style": "monoLabel", "fontSize": 10, "text": "builtin.fullscreen.coverGradientBlur.background" },
+                  { "type": "component", "component": "builtin.fullscreen.coverGradientBlur.background", "frame": { "fillWidth": true, "height": 260 }, "cornerRadius": 10, "clip": true }
+                ]},
+                { "type": "column", "style": "cardTight", "children": [
+                  { "type": "text", "style": "monoLabel", "fontSize": 10, "text": "builtin.fullscreen.coverGradientBlur.artwork" },
+                  { "type": "component", "component": "builtin.fullscreen.coverGradientBlur.artwork", "frame": { "fillWidth": true, "height": 260 }, "cornerRadius": 10, "clip": true }
+                ]},
+                { "type": "column", "style": "cardTight", "children": [
+                  { "type": "text", "style": "monoLabel", "fontSize": 10, "text": "builtin.fullscreen.coverGradientBlur.overlay" },
+                  { "type": "component", "component": "builtin.fullscreen.coverGradientBlur.overlay", "frame": { "fillWidth": true, "height": 260 }, "cornerRadius": 10, "clip": true }
+                ]}
+              ]
+            }
+          ],
+          "default": {
+            "type": "grid", "minColumnWidth": 300, "columnSpacing": 16, "rowSpacing": 16, "frame": { "fillWidth": true },
+            "children": [
+              { "type": "column", "style": "cardTight", "children": [
+                { "type": "text", "style": "monoLabel", "text": "builtin.coverLed.background" },
+                { "type": "component", "component": "builtin.coverLed.background", "frame": { "fillWidth": true, "height": 260 }, "cornerRadius": 10, "clip": true }
+              ]},
+              { "type": "column", "style": "cardTight", "children": [
+                { "type": "text", "style": "monoLabel", "text": "builtin.coverLed.artwork" },
+                { "type": "component", "component": "builtin.coverLed.artwork", "frame": { "fillWidth": true, "height": 260 }, "cornerRadius": 10, "clip": true }
+              ]},
+              { "type": "column", "style": "cardTight", "children": [
+                { "type": "text", "style": "monoLabel", "text": "builtin.coverLed.overlay" },
+                { "type": "component", "component": "builtin.coverLed.overlay", "frame": { "fillWidth": true, "height": 260 }, "cornerRadius": 10, "clip": true }
+              ]}
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

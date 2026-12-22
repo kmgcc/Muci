@@ -26,9 +26,11 @@ struct SkinSceneControlHost<Content: View>: View {
     @Environment(UIStateViewModel.self) private var uiState
     @Environment(PlayerViewModel.self) private var player
     @EnvironmentObject private var theme: ThemeStore
+    @EnvironmentObject private var appSession: AppSessionHost
     @Environment(\.motionArtworkFullscreenCoordinator) private var motionFullscreen
     @Environment(\.motionPolicy) private var motionPolicy
     @Environment(\.motionTokens) private var motionTokens
+    @Environment(\.skinResolvedFullscreenGlass) private var resolvedGlass
     @State private var controls = FullscreenBottomControlsCoordinator()
     @State private var providedControls: Set<SkinSceneControl> = []
     @State private var hitRegions = SkinSceneHitRegions()
@@ -44,7 +46,7 @@ struct SkinSceneControlHost<Content: View>: View {
     @State private var volumeHUDHideTask: Task<Void, Never>?
 
     private var nativeContext: SkinNativeControlsContext {
-        let material: LiquidGlassPillMaterialStyle = settings.fullscreenMiniPlayerGlassMaterial == .normal ? .normal : .clear
+        let material = resolvedGlass.controls
         let profile = FullscreenMiniPlayerForegroundStrategy.resolve(
             palette: theme.semanticPalette, localArtworkPolarity: nil,
             hasArtworkThemeColor: theme.palette != nil, controlForeground: controlForeground,
@@ -53,8 +55,12 @@ struct SkinSceneControlHost<Content: View>: View {
         return .init(
             presentation: .init(
                 glassStyle: .init(colorScheme: profile.complementaryGlassColorScheme, accentColor: theme.accentColor, materialStyle: material),
+                overlayGlassStyle: .init(
+                    colorScheme: profile.complementaryGlassColorScheme,
+                    accentColor: theme.accentColor,
+                    materialStyle: resolvedGlass.overlays
+                ),
                 miniPlayerForegroundProfile: profile,
-                primaryColor: Color(nsColor: profile.primary), iconBlendMode: profile.iconBlendMode,
                 playbackMode: playback.stablePresentation.localPlaybackOrderMode ?? settings.playbackOrderMode,
                 hasTrack: playback.stablePresentation.hasTrack, isShowingLyrics: lyricsVisible,
                 isVolumeControlEnabled: playback.stablePresentation.isVolumeControlEnabled,
@@ -86,6 +92,7 @@ struct SkinSceneControlHost<Content: View>: View {
     var body: some View {
         let native = nativeContext
         let sceneDetail = trackDetailPresentation == .scene ? detailTrack : nil
+        let topTrailingControlsWidth = SkinSceneTopTrailingControls.width(surface: surface, providedControls: providedControls)
         content()
             .environment(\.skinNativeControls, native)
             .environment(\.skinSceneHitRegions, hitRegions)
@@ -94,13 +101,14 @@ struct SkinSceneControlHost<Content: View>: View {
                 quickPanelVisible: controls.isQuickAppearancePanelPresented, track: sceneDetail,
                 detail: sceneDetail.map(trackActions.detail)
             ))
+            .environment(\.skinSceneTopTrailingControlsWidth, topTrailingControlsWidth)
             .onPreferenceChange(SkinSceneControlsKey.self) { providedControls = $0 }
             .overlay {
                 if scrollVolume { volumeLayer(native) }
             }
             .overlay(alignment: .topTrailing) {
                 if surface == .fullscreen {
-                    HStack(spacing: 12) {
+                    HStack(spacing: SkinSceneTopTrailingControls.spacing) {
                         if !providedControls.contains(.fullscreen) { SkinActionButton(reportsControls: false, kind: .fullscreen, configuration: .init()) }
                         if !providedControls.contains(.lyricsToggle) { SkinActionButton(reportsControls: false, kind: .lyricsToggle, configuration: .init()) }
                         if !providedControls.contains(.quickPanel) { SkinActionButton(reportsControls: false, kind: .quickPanel, configuration: .init()) }
@@ -108,7 +116,7 @@ struct SkinSceneControlHost<Content: View>: View {
                     .environment(\.skinNativeControls, native)
                     .environment(\.skinSceneSurface, surface)
                     .environment(\.skinSceneActions, actions)
-                    .padding(12)
+                    .padding(SkinSceneTopTrailingControls.padding)
                 }
             }
             .overlay {
@@ -120,11 +128,13 @@ struct SkinSceneControlHost<Content: View>: View {
                         Color.clear.contentShape(Rectangle())
                             .onTapGesture { controls.isQuickAppearancePanelPresented = false }
                             .skinControlRegion()
-                        FullscreenQuickAppearancePanel(
-                            scale: scale, glassStyle: native.presentation.glassStyle,
-                            foregroundProfile: native.presentation.quickPanelForegroundProfile,
-                            onDismiss: { controls.isQuickAppearancePanelPresented = false }
-                        )
+                        RegionalForeground(fallback: native.presentation.quickPanelForegroundProfile) { profile in
+                            FullscreenQuickAppearancePanel(
+                                scale: scale, glassStyle: native.presentation.resolvedOverlayGlassStyle.withScheme(profile.colorScheme),
+                                foregroundProfile: profile,
+                                onDismiss: { controls.isQuickAppearancePanelPresented = false }
+                            )
+                        }
                         .frame(width: size.width, height: size.height)
                         .skinControlRegion()
                         .position(x: panelCenterX(width: proxy.size.width, panelWidth: size.width, margin: margin), y: proxy.size.height / 2)
@@ -145,11 +155,12 @@ struct SkinSceneControlHost<Content: View>: View {
                             .onTapGesture { detailTrack = nil }
                             .skinControlRegion()
                             .transition(.opacity)
-                        FullscreenDetailReaderPanel(
-                            title: detail.subtitle, attributionNote: detail.attributionNote, text: detail.text,
-                            scale: scale, foregroundProfile: native.presentation.quickPanelForegroundProfile,
-                            onDismiss: { detailTrack = nil }
-                        )
+                        RegionalForeground(fallback: native.presentation.quickPanelForegroundProfile) { profile in
+                            FullscreenDetailReaderPanel(
+                                title: detail.subtitle, attributionNote: detail.attributionNote, text: detail.text,
+                                scale: scale, foregroundProfile: profile, onDismiss: { detailTrack = nil }
+                            )
+                        }
                         .skinControlRegion()
                         .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
                         .transition(.opacity.combined(with: .offset(x: 0, y: 8)))
@@ -162,6 +173,10 @@ struct SkinSceneControlHost<Content: View>: View {
                     SkinSceneHitRegionBridge(regions: hitRegions, rectangles: anchors.map { proxy[$0] })
                         .allowsHitTesting(false)
                 }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: DebugUIHooks.fullscreenQuickPanelToggleNotification)) { _ in
+                guard surface == .fullscreen else { return }
+                controls.isQuickAppearancePanelPresented.toggle()
             }
             .sheet(item: $editingTrack) { track in
                 if let editor = trackActions.editor { editor(track.id).environmentObject(theme) }
@@ -185,7 +200,9 @@ struct SkinSceneControlHost<Content: View>: View {
             .sheet(isPresented: $showingSettings, onDismiss: {
                 AppPromptCoordinator.shared.setObstruction(.settingsSheet, active: false)
             }) {
-                SettingsView(hasActiveLibrarySession: true).environmentObject(theme)
+                SettingsView(hasActiveLibrarySession: true)
+                    .environmentObject(appSession)
+                    .environmentObject(theme)
             }
             .onExitCommand(perform: detailTrack == nil ? nil : { detailTrack = nil })
             // In fullscreen, Esc reaches the fullscreen manager first; it asks transient
@@ -227,12 +244,12 @@ struct SkinSceneControlHost<Content: View>: View {
                     }
                 )
                 if volumeHUDVisible {
-                    VolumeScrollHUD(
-                        volume: volumeHUDValue, scale: scale, foregroundProfile: profile,
-                        glassStyle: .init(colorScheme: profile.complementaryGlassColorScheme,
-                                          accentColor: native.presentation.glassStyle.accentColor,
-                                          materialStyle: native.presentation.glassStyle.materialStyle)
-                    )
+                    RegionalForeground(fallback: profile) { ink in
+                        VolumeScrollHUD(
+                            volume: volumeHUDValue, scale: scale, foregroundProfile: ink,
+                            glassStyle: native.presentation.resolvedOverlayGlassStyle.withScheme(ink.complementaryGlassColorScheme)
+                        )
+                    }
                     .transition(motionPolicy != .full ? .opacity : .opacity.combined(with: .scale(scale: 0.92)))
                 }
             }
@@ -313,7 +330,7 @@ struct SkinSceneControlHost<Content: View>: View {
             stop: { playback.stop() },
             playQueueIndex: { index in
                 guard player.currentQueueTracks.indices.contains(index) else { return }
-                playback.playTrackFromQueue(player.currentQueueTracks[index])
+                playback.playTrackFromQueue(at: index, expectedTrackID: player.currentQueueTracks[index].id)
             },
             openTrackDetail: { detailTrack = playback.stablePresentation.localTrack },
             closeTrackDetail: { detailTrack = nil },
@@ -362,4 +379,22 @@ struct SkinSceneControlHost<Content: View>: View {
         if surface == .fullscreen { onExit() }
         body(track)
     }
+}
+
+enum SkinSceneTopTrailingControls {
+    static let types: [SkinSceneControl] = [.fullscreen, .lyricsToggle, .quickPanel]
+    static let buttonSize: CGFloat = 32
+    static let spacing: CGFloat = 12
+    static let padding: CGFloat = 12
+
+    static func width(surface: SkinSurface, providedControls: Set<SkinSceneControl>) -> Double {
+        guard surface == .fullscreen else { return 0 }
+        let count = types.filter { !providedControls.contains($0) }.count
+        guard count > 0 else { return 0 }
+        return Double(CGFloat(count) * buttonSize + CGFloat(count - 1) * spacing + padding)
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var skinSceneTopTrailingControlsWidth: Double = 0
 }

@@ -3,7 +3,7 @@
 //  myPlayer2
 //
 //  kmgccc_player - Settings View (Refactored)
-//  Provides user-configurable settings including LED meter, Appearance, and AMLL.
+//  Provides user-configurable settings including LED meter and Appearance.
 //
 
 import AppKit
@@ -164,6 +164,19 @@ struct SettingsView: View {
         .onChange(of: appSession.libraryUpgrade.requestCount) { _, _ in
             dismiss()
         }
+        .onChange(of: appSession.uiState.pendingSettingsNavigation) { _, request in
+            guard let request else { return }
+            appSession.uiState.pendingSettingsNavigation = nil
+            selection = request.category
+            subpagePath = []
+            if let anchor = request.anchor {
+                searchRequest = SettingsSearchRequest(
+                    category: request.category,
+                    tab: nil,
+                    anchor: anchor
+                )
+            }
+        }
         .onChange(of: searchText) { _, value in
             selectedSearchResultID = nil
             if value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -282,8 +295,7 @@ struct SettingsView: View {
         guard !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
         let windowSkin = SkinRegistry.skin(for: settings.selectedNowPlayingSkinID)
         let fullscreenSkin = SkinRegistry.fullscreenSkin(for: settings.fullscreen.skinID)
-        let hasFullscreenMiniPlayer = fullscreenSkin.scene == nil
-            || fullscreenSkin.sceneComponents.contains("control.miniPlayer")
+        let hasFullscreenMiniPlayer = fullscreenSkin.usesBuiltInMiniPlayer
         let usesReferencedLibrary = hasActiveLibrarySession
             && appSession.activeLibraryMode == .referenced
 
@@ -291,6 +303,8 @@ struct SettingsView: View {
             switch entry.anchor {
             case "skin.miniplayer" where entry.category == .fullscreen:
                 return hasFullscreenMiniPlayer
+            case "skin.playbackControls":
+                return fullscreenSkin.supportsFullscreenPlaybackControlsAutoHide
             case "skin.visual":
                 return FullscreenSkinTabView.supportsArtworkScaleControl(for: settings.fullscreen.skinID)
             case "library.sources", "library.deletion", "library.missing":
@@ -347,9 +361,10 @@ struct SettingsView: View {
 
         let hasMiniPlayer = surface == .window
             ? skin.scene == nil
-            : skin.scene == nil || skin.sceneComponents.contains("control.miniPlayer")
+            : skin.usesBuiltInMiniPlayer
         if hasMiniPlayer {
-            result.append(entry("Mini Player 音频可视化", anchor: "skin.miniplayer", keywords: "频谱 LED 电平"))
+            let title = surface == .fullscreen ? "播放控件音频可视化" : "Mini Player 音频可视化"
+            result.append(entry(title, anchor: "skin.miniplayer", keywords: "频谱 LED 电平"))
         }
 
         if SkinRegistry.customizationEnabled {

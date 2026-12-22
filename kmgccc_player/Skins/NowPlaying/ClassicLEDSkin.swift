@@ -183,6 +183,7 @@ struct ClassicArtworkCoverContainer: View {
     var body: some View {
         classicCoverContent
             .frame(width: size, height: size)
+            .modifier(ArtworkBackdropLayer())
             .motionArtworkFullscreenSource(
                 context: context,
                 cornerRadius: cornerRadius,
@@ -428,6 +429,7 @@ private struct AppleStyleArtworkCoverContainer: View {
             }
         }
         .frame(width: size, height: size)
+        .modifier(ArtworkBackdropLayer())
         .motionArtworkFullscreenSource(
             context: context,
             cornerRadius: cornerRadius,

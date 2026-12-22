@@ -34,7 +34,7 @@ struct AudioDSPNativeEffectEditor: View, Equatable {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        DSPRangeSliderGroup(spacing: 10) {
             switch node.typeID {
             case DSPNodeConfiguration.classicBassTypeID:
                 readable(DSPClassicBassParameters.self) { classicBassEditor($0) }

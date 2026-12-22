@@ -12,7 +12,7 @@ struct SkinVolumeComponent: View {
         VolumeSlider(
             volume: Binding(
                 get: { playback.stablePresentation.volume },
-                set: setVolume
+                set: { value in setVolume(value) }
             ),
             markerColor: theme.accentColor.opacity(0.85), hidesMarkerAtDefault: true
         )

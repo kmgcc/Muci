@@ -993,16 +993,13 @@ struct BatchTrackEditSheet: View {
         let normalizedLyrics = LyricsFormatSupport.normalizedTTMLText(lyricsText) ?? ""
         let playbackState = batchPreviewPlaybackState(for: snapshot?.id)
 
-        if let themePalette {
-            NativeLyricsSurfaceManager.shared.applyPalette(themePalette, for: .batchPreview)
-        }
-
-        let previewConfig = BatchNativeLyricsPreviewPanel.previewConfigJSON(
+        let previewConfig = NativeLyricsConfigurationMapper.makeBatchPreviewConfiguration(
             settings: settings,
             colorScheme: colorScheme,
+            palette: themePalette,
             lyricsTimeOffsetMs: lyricsTimeOffsetMs
         )
-        NativeLyricsSurfaceManager.shared.applyConfigurationJSON(
+        NativeLyricsSurfaceManager.shared.applyConfiguration(
             previewConfig,
             for: .batchPreview
         )
@@ -1011,7 +1008,8 @@ struct BatchTrackEditSheet: View {
             trackID: snapshot?.id,
             ttml: normalizedLyrics,
             currentTime: playbackState.currentTime,
-            isPlaying: playbackState.isPlaying
+            isPlaying: playbackState.isPlaying,
+            mediaDuration: currentTrack?.id == snapshot?.id ? currentTrack?.duration : nil
         )
         surface.setCurrentTime(playbackState.currentTime)
         surface.setPlaying(playbackState.isPlaying)
@@ -1169,80 +1167,6 @@ private struct BatchNativeLyricsPreviewPanel: View, Equatable {
             && lhs.isDarkMode == rhs.isDarkMode
             && lhs.secondaryTextColor.isEqual(rhs.secondaryTextColor)
             && lhs.reloadToken == rhs.reloadToken
-    }
-
-    static func previewConfigJSON(
-        settings: AppSettings,
-        colorScheme: ColorScheme,
-        lyricsTimeOffsetMs: Double
-    ) -> String {
-        let themeName = colorScheme == .dark ? "dark" : "light"
-        let role = LyricsSurfaceRole.batchPreview
-        let overlay = LyricsRuntimeOverlayResolver.overlay(
-            context: .mainPanel,
-            playbackSource: .local
-        )
-        let clampedWeight = max(
-            100,
-            min(900, colorScheme == .dark ? settings.lyricsFontWeightDark : settings.lyricsFontWeightLight)
-        )
-        let clampedTranslationWeight = max(
-            100,
-            min(
-                900,
-                colorScheme == .dark
-                    ? settings.lyricsTranslationFontWeightDark
-                    : settings.lyricsTranslationFontWeightLight
-            )
-        )
-        let effectiveGlobalAdvanceMs = max(
-            -5000,
-            min(5000, settings.lyricsGlobalAdvanceMs + overlay.globalAdvanceDeltaMs)
-        )
-        let combinedOffsetMs = max(
-            -20000,
-            min(20000, lyricsTimeOffsetMs - effectiveGlobalAdvanceMs)
-        )
-        let springSettings = settings.lyricSpringUserSettings
-        let payload: [String: Any] = [
-            "theme": themeName,
-            "fontSize": settings.lyricsFontSize + overlay.mainFontSizeDeltaPx,
-            "fontWeight": clampedWeight,
-            "fontFamilyMain": LyricsFontResolver.cssMainFontFamily(
-                english: settings.lyricsFontNameEn,
-                chinese: settings.lyricsFontNameZh
-            ),
-            "fontFamilyLatin": settings.lyricsFontNameEn,
-            "fontFamilyCJK": settings.lyricsFontNameZh,
-            "fontFamilyTranslation": LyricsFontResolver.cssFontFamily([
-                settings.lyricsTranslationFontName
-            ]),
-            "translationFontSize": settings.lyricsTranslationFontSize + overlay.translationFontSizeDeltaPx,
-            "translationFontWeight": clampedTranslationWeight,
-            "leadInMs": max(0, settings.lyricsLeadInMs),
-            "nearSwitchGapMs": max(0, min(500, settings.lyricsNearSwitchGapMs)),
-            "timeOffsetMs": combinedOffsetMs,
-            "seekTimeOffsetMs": max(-15000, min(15000, lyricsTimeOffsetMs)),
-            "renderScale": role.renderScale,
-            "enableBlur": role.enableBlur,
-            "enableSpring": role.enableSpring && springSettings.enabled,
-            "springDuration": springSettings.duration,
-            "springBounce": springSettings.bounce,
-            "fpsCap": role.fpsCap,
-            "overscanPx": role.overscanPx,
-            "wordFadeWidth": role.wordFadeWidth,
-            "wordHighlightMode": settings.amllDiscreteWordHighlightEnabled ? "discrete" : "smooth",
-            "lineHeight": 1.5,
-            "activeScale": role.activeScale,
-        ]
-        if let data = try? JSONSerialization.data(withJSONObject: payload, options: []),
-           let json = String(data: data, encoding: .utf8)
-        {
-            return json
-        }
-        return colorScheme == .dark
-            ? "{\"theme\":\"dark\"}"
-            : "{\"theme\":\"light\"}"
     }
 
     private var backgroundColor: Color {

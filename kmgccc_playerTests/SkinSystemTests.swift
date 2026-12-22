@@ -1,3 +1,5 @@
+import MelismaKit
+import MelismaModel
 import Foundation
 import SwiftUI
 import XCTest
@@ -173,15 +175,41 @@ final class SkinSystemTests: XCTestCase {
     }
 
     @MainActor
-    func testV2LyricClockAndSeekOffsetHaveDifferentSemantics() {
+    func testV2LyricClockAndSeekOffsetHaveDifferentSemantics() throws {
         let data = SkinSceneData()
-        data.clock.seekOffset = 0.4
         data.clock.lyricsOffset = 0.15
         data.clock.update(position: 10, isPlaying: true, duration: 100, now: 20)
         data.clock.updateLyrics(position: 9.85, isPlaying: false, now: 20)
         XCTAssertEqual(data.clock.position(at: 21), 11, accuracy: 0.0001)
         XCTAssertEqual(data.clock.lyricsTime(at: 21), 9.85, accuracy: 0.0001)
-        XCTAssertEqual(data.clock.seekOffset, 0.4)
+        let doc = LyricsDocument(groups: [.init(main: .init(range: .init(4, 6), text: "原始起点"))])
+        let expression = try SkinExpressionCompiler.compile(
+            source: "lyricTime(0)", expected: .number, environment: SkinCompileEnvironment()
+        )
+        for offset in [0.4, -0.2] {
+            var config = LyricsConfiguration()
+            config.behavior.timing = .init(trackOffset: 0.15, seekOffset: offset)
+            let input = SkinLyricsCueInput(ttml: "fixture", configuration: config, mediaDuration: nil)
+            let cues = LyricsCueSheet(document: doc, configuration: config)
+            data.lyricsTimeline.load(cues, document: doc, input: input)
+            data.set(.lyrics, ["lyrics.lines": .list(data.lyricsTimeline.lines)])
+            let target = expression.evaluate(SkinEvaluationContext(data: data)).number()
+            XCTAssertEqual(target, 4 + offset, accuracy: 0.0001)
+            XCTAssertEqual(data.lyricsTimeline.seekTime(index: 0), target)
+        }
+    }
+
+    @MainActor
+    func testV2ConstantSeekActionsRequestLyricsWithoutMountingARenderer() throws {
+        for json in [
+            #"{"root":{"type":"layer","on":{"tap":{"do":"seekToLyric","value":1}}}}"#,
+            #"{"root":{"type":"layer"},"events":{"playbackStart":{"do":"seekToLyric","value":1}}}"#
+        ] {
+            let document = try JSONDecoder().decode(SkinSceneV2Document.self, from: Data(json.utf8))
+            let program = try SkinSceneCompiler.compile(document)
+            XCTAssertTrue(program.domains.contains(.lyricsTimeline))
+            XCTAssertTrue(program.domains.contains(.lyrics))
+        }
     }
 
     @MainActor
@@ -297,6 +325,9 @@ final class SkinSystemTests: XCTestCase {
         // `heat` belongs to GPU layers too, and at no strength it asks for nothing.
         XCTAssertNoThrow(try node(#"{"type":"layer","render":"gpu","filter":[{"type":"heat","amount":0.5,"blur":12},{"type":"grain"}],"children":[{"type":"shape"}]}"#))
         XCTAssertThrowsError(try node(#"{"type":"text","text":"a","filter":{"type":"heat"}}"#))
+        // A package shader can draw inside a GPU layer, so the layer's filters reach it.
+        XCTAssertNoThrow(try node(#"{"type":"layer","render":"gpu","filter":[{"type":"lut","file":"a.cube"},{"type":"grain"}],"children":[{"type":"shader","path":"s.metal","function":"f","feedback":true,"resolution":0.5,"args":[1],"depth":3,"blendMode":"plusLighter"}]}"#))
+        XCTAssertThrowsError(try node(#"{"type":"layer","render":"gpu","children":[{"type":"shader","path":"s.metal","blur":4}]}"#))
         XCTAssertNil(SkinGPUHeat(.record(["amount": .number(0)])))
         XCTAssertNil(SkinGPUHeat(.record(["distortion": .number(0), "blur": .number(0)])))
         XCTAssertNotNil(SkinGPUHeat(.record(["amount": .number(0.5)])))
@@ -426,7 +457,15 @@ final class SkinSystemTests: XCTestCase {
         context.now += 0.1
         let midway = site.evaluate(context).number()
         XCTAssertTrue(midway > 1 && midway < 100)
+        // A long gap must not teleport the spring; it integrates a capped step
+        // and keeps moving smoothly.
         context.now += 3
+        let afterGap = site.evaluate(context).number()
+        XCTAssertLessThan(afterGap, 100)
+        for _ in 0..<24 {
+            context.now += 0.25
+            _ = site.evaluate(context)
+        }
         XCTAssertEqual(site.evaluate(context).number(), 100, accuracy: 0.001)
         XCTAssertEqual(site.tier, .frame)
         XCTAssertTrue(site.domains.contains(.follow))
@@ -490,6 +529,20 @@ final class SkinSystemTests: XCTestCase {
         XCTAssertEqual(window.window.height, content.height + SkinHostLayout.windowMiniPlayerReserve, accuracy: 0.001)
         XCTAssertLessThanOrEqual(window.miniPlayer.maxY, window.window.maxY)
 
+        // The reserve follows the measured capsule and falls back to the design
+        // height before the first measurement. The optical bias scales with the
+        // content height, so every window size keeps the same relative nudge.
+        XCTAssertEqual(SkinHostLayout.windowMiniPlayerReserve(measuredHeight: nil), 62, accuracy: 0.001)
+        XCTAssertEqual(SkinHostLayout.windowMiniPlayerReserve(measuredHeight: 50), 62, accuracy: 0.001)
+        XCTAssertEqual(SkinHostLayout.windowMiniPlayerReserve(measuredHeight: 60), 72, accuracy: 0.001)
+        XCTAssertEqual(SkinHostLayout.windowMiniPlayerReserve(measuredHeight: 140), 152, accuracy: 0.001)
+        let cassette = SkinRegistry.descriptor(for: "kmgccc.cassette")
+        XCTAssertEqual(
+            SkinHostLayout.windowContentBias(for: cassette, contentHeight: 800),
+            cassette.windowContentBias * 0.8,
+            accuracy: 0.001
+        )
+
         let metrics = FullscreenMiniPlayerLayoutMetrics(scale: 1)
         XCTAssertEqual(metrics.containerWidth(for: .all), metrics.minimumExpandedContainerWidth, accuracy: 0.001)
         XCTAssertLessThan(metrics.containerWidth(for: [.trackInfo, .transport]), metrics.containerWidth(for: .all))
@@ -516,21 +569,28 @@ final class SkinSystemTests: XCTestCase {
         XCTAssertTrue(try XCTUnwrap(SkinBuiltinSceneTemplates.program("coverGradientBlur")).root.readsBackdrop)
 
         var configuration = NativeLyricsConfigurationMapper.base(role: .fullscreen)
-        configuration.fontSize = 50
-        configuration.highlightMode = .discrete
+        configuration.typography.fontSize = 50
+        configuration.effects.highlightMode = .discrete
         NativeLyricsConfigurationMapper.apply(
             ["userSettings": "none", "activeColor": "#FFFFFF", "hierarchy": "opacity", "inactiveLevel": 0.4],
             to: &configuration, role: .fullscreen
         )
-        XCTAssertEqual(configuration.fontSize, 32)
-        XCTAssertEqual(configuration.highlightMode, .smooth)
-        XCTAssertEqual(configuration.palette.mainInactive.alpha, 0.4, accuracy: 0.001)
-        XCTAssertEqual(configuration.palette.mainInactive.red, 1, accuracy: 0.001)
+        XCTAssertEqual(configuration.typography.fontSize, 32)
+        XCTAssertEqual(configuration.effects.highlightMode, .smooth)
+        let opacity = try XCTUnwrap(configuration.appearance.palette)
+        XCTAssertEqual(opacity.mainInactive.alpha, 0.4, accuracy: 0.001)
+        XCTAssertEqual(opacity.mainInactive.red, 1, accuracy: 0.001)
+        XCTAssertLessThan(opacity.backgroundKaraokeOpacity, 0.65)
+        XCTAssertEqual(opacity.backgroundKaraoke.red, 1, accuracy: 0.001)
 
         NativeLyricsConfigurationMapper.apply(["activeColor": "#FFFFFF", "hierarchy": "brightness", "inactiveLevel": 0.4],
                                               to: &configuration, role: .fullscreen)
-        XCTAssertEqual(configuration.palette.mainInactive.alpha, 1, accuracy: 0.001)
-        XCTAssertEqual(configuration.palette.mainInactive.red, 0.4, accuracy: 0.001)
+        let brightness = try XCTUnwrap(configuration.appearance.palette)
+        XCTAssertEqual(brightness.mainInactive.alpha, 1, accuracy: 0.001)
+        XCTAssertEqual(brightness.mainInactive.red, 0.4, accuracy: 0.001)
+        XCTAssertEqual(brightness.backgroundKaraokeOpacity, 1, accuracy: 0.001)
+        XCTAssertLessThan(brightness.backgroundKaraoke.red, 0.85)
+        XCTAssertGreaterThan(brightness.backgroundKaraoke.red, brightness.mainInactive.red)
     }
 
     @MainActor
@@ -641,6 +701,37 @@ final class SkinSystemTests: XCTestCase {
     }
 
     @MainActor
+    func testFullscreenPlaybackControlsDetectNativeAndAuthoredAutoHide() throws {
+        func compile(_ json: String, lets: [String: String] = [:]) throws -> SkinCompiledSceneNode {
+            let document = try JSONDecoder().decode(SkinSceneV2Document.self, from: Data(json.utf8))
+            return try SkinSceneCompiler.compile(document, lets: lets).root
+        }
+
+        let native = try compile(#"{"root":{"type":"component","component":"control.miniPlayer"}}"#)
+        XCTAssertTrue(native.hasUnmanagedMiniPlayer)
+
+        let managed = try compile("""
+        {"root":{"type":"component","component":"behavior.autoHide",
+          "props":{"delay":3},"children":[{"type":"component","component":"control.miniPlayer"}]}}
+        """)
+        XCTAssertFalse(managed.hasUnmanagedMiniPlayer)
+        XCTAssertFalse(managed.readsPlaybackControlsAutoHide)
+
+        let legacy = try compile("""
+        {"root":{"type":"component","component":"behavior.autoHide",
+          "props":{"delay":"=prefs.miniPlayerAutoHide"},"children":[{"type":"component","component":"control.miniPlayer"}]}}
+        """)
+        XCTAssertTrue(legacy.readsPlaybackControlsAutoHide)
+
+        let authored = try compile(
+            #"{"root":{"type":"layer","visible":"=let.showControls"}}"#,
+            lets: ["showControls": "=!host.playbackControlsIdle"]
+        )
+        XCTAssertTrue(authored.readsPlaybackControlsAutoHide)
+        XCTAssertEqual(authored.tier, .change)
+    }
+
+    @MainActor
     func testUnsupportedVisualizationKeepsAuthorsSelectedSkin() {
         let id = "test.skin." + UUID().uuidString
         var descriptor = SkinDescriptor(id: id, name: "Custom", detail: "", systemImage: "paintpalette")
@@ -700,9 +791,9 @@ final class SkinSystemTests: XCTestCase {
         manager.setSceneConfigurationOverride("{\"fontSize\":44}", for: role, owner: old)
         manager.setSceneConfigurationOverride("{\"fontSize\":70}", for: role, owner: current)
         manager.clearSceneConfigurationOverride(for: role, owner: old)
-        XCTAssertEqual(manager.configurationForConsumers(role: role).fontSize, 70)
+        XCTAssertEqual(manager.configurationForConsumers(role: role).typography.fontSize, 70)
         manager.clearSceneConfigurationOverride(for: role, owner: current)
-        XCTAssertEqual(manager.configurationForConsumers(role: role).fontSize, baseline.fontSize)
+        XCTAssertEqual(manager.configurationForConsumers(role: role).typography.fontSize, baseline.typography.fontSize)
     }
 
     func testCoverVideoControlsDefaultToHostAndCanBeHidden() throws {
@@ -715,6 +806,211 @@ final class SkinSystemTests: XCTestCase {
         XCTAssertEqual(hidden.motionArtworkControls, .hidden)
         let roundTrip = try decoder.decode(SkinPresentationPolicy.self, from: JSONEncoder().encode(hidden))
         XCTAssertEqual(roundTrip.motionArtworkControls, .hidden)
+    }
+
+    @MainActor
+    func testV2SchemaMatchesCompilerAndComponentContract() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let schemaURL = repoRoot.appendingPathComponent("docs/skin-package-v2.schema.json")
+        guard FileManager.default.fileExists(atPath: schemaURL.path) else {
+            throw XCTSkip("docs/skin-package-v2.schema.json not accessible from test bundle")
+        }
+        let data = try Data(contentsOf: schemaURL)
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let topProperties = try XCTUnwrap(root["properties"] as? [String: Any])
+        XCTAssertNotNil(topProperties["styles"])
+
+        let defs = try XCTUnwrap(root["$defs"] as? [String: Any])
+        let sceneDef = try XCTUnwrap(defs["scene"] as? [String: Any])
+        let sceneProperties = try XCTUnwrap(sceneDef["properties"] as? [String: Any])
+        XCTAssertNotNil(sceneProperties["styles"])
+
+        let nodeDef = try XCTUnwrap(defs["node"] as? [String: Any])
+        let nodeProperties = try XCTUnwrap(nodeDef["properties"] as? [String: Any])
+        let schemaPropertyKeys = Set(nodeProperties.keys)
+        let compilerPropertyKeys = SkinSceneCompiler.propertyNames.union(SkinSceneCompiler.structuralKeys)
+        XCTAssertEqual(
+            schemaPropertyKeys,
+            compilerPropertyKeys,
+            "missing: \(compilerPropertyKeys.subtracting(schemaPropertyKeys).sorted()), extra: \(schemaPropertyKeys.subtracting(compilerPropertyKeys).sorted())"
+        )
+
+        let typeDef = try XCTUnwrap(nodeProperties["type"] as? [String: Any])
+        let schemaNodeTypes = Set(try XCTUnwrap(typeDef["enum"] as? [String]))
+        XCTAssertEqual(
+            schemaNodeTypes,
+            SkinSceneCompiler.nodeTypes,
+            "missing: \(SkinSceneCompiler.nodeTypes.subtracting(schemaNodeTypes).sorted()), extra: \(schemaNodeTypes.subtracting(SkinSceneCompiler.nodeTypes).sorted())"
+        )
+
+        let componentDef = try XCTUnwrap(nodeProperties["component"] as? [String: Any])
+        let schemaComponents = Set(try XCTUnwrap(componentDef["enum"] as? [String]))
+        let contractComponents = SkinComponentContract.ids.union(SkinComponentContract.presetParts)
+        XCTAssertEqual(
+            schemaComponents,
+            contractComponents,
+            "missing: \(contractComponents.subtracting(schemaComponents).sorted()), extra: \(schemaComponents.subtracting(contractComponents).sorted())"
+        )
+    }
+
+    @MainActor
+    func testV2Phase1LayoutPrimitivesCompileAndTypeCheck() throws {
+        func compile(_ root: String) throws -> SkinSceneProgram {
+            try SkinSceneCompiler.compile(JSONDecoder().decode(SkinSceneV2Document.self, from: Data("{\"root\":\(root)}".utf8)))
+        }
+        let valid = """
+        {"type":"row","align":"stretch","justify":"between","wrap":true,"spacing":8,
+         "frame":{"margin":{"horizontal":16,"bottom":8},"inset":12,"flex":1,"fillWidth":true,"fillHeight":false},
+         "children":[{"type":"text","text":"a","frame":{"margin":4,"flex":2}}]}
+        """
+        XCTAssertNoThrow(try compile(valid))
+        XCTAssertNoThrow(try compile(#"{"type":"row","wrap":"=viewport.width < 900","children":[]}"#))
+        XCTAssertThrowsError(try compile(#"{"type":"row","wrap":"yes","children":[]}"#))
+    }
+
+    @MainActor
+    func testV2Phase2ResponsiveGridScrollAndSafeInsets() throws {
+        func compile(_ root: String) throws -> SkinSceneProgram {
+            try SkinSceneCompiler.compile(JSONDecoder().decode(SkinSceneV2Document.self, from: Data("{\"root\":\(root)}".utf8)))
+        }
+        let valid = """
+        {"type":"scroll","axis":"horizontal","showsIndicators":false,
+         "children":[{"type":"grid","minColumnWidth":220,"maxColumnWidth":360,"columnSpacing":12,"rowSpacing":16,
+          "frame":{"padding":{"trailing":"=max(24, host.safeInsets.topTrailingControlsWidth + 16)"}},
+          "children":[{"type":"text","text":"a"}]}]}
+        """
+        let program = try compile(valid)
+        XCTAssertTrue(program.domains.contains(.host))
+        XCTAssertNoThrow(try compile(#"{"type":"scroll","edgeFade":{"top":20,"bottom":36},"children":[]}"#))
+        XCTAssertNoThrow(try compile(#"{"type":"scroll","edgeFade":24,"children":[]}"#))
+        XCTAssertNoThrow(try compile(#"{"type":"scroll","edgeFade":true,"children":[]}"#))
+        XCTAssertThrowsError(try compile(#"{"type":"grid","minColumnWidth":"wide","children":[]}"#))
+        XCTAssertThrowsError(try compile(#"{"type":"scroll","showsIndicators":"no","children":[]}"#))
+
+        let lookup = try XCTUnwrap(SkinDataSchema.field(for: ["host", "safeInsets", "topTrailingControlsWidth"]))
+        XCTAssertEqual(lookup.field.domain, .host)
+        XCTAssertEqual(lookup.field.tier, .change)
+        XCTAssertEqual(lookup.field.capability, "host@1")
+        XCTAssertEqual(lookup.remainder, ["topTrailingControlsWidth"])
+
+        XCTAssertEqual(SkinSceneTopTrailingControls.width(surface: .window, providedControls: []), 0)
+        XCTAssertEqual(SkinSceneTopTrailingControls.width(surface: .fullscreen, providedControls: []), 132)
+        XCTAssertEqual(SkinSceneTopTrailingControls.width(surface: .fullscreen, providedControls: [.fullscreen]), 88)
+        XCTAssertEqual(
+            SkinSceneTopTrailingControls.width(surface: .fullscreen, providedControls: [.fullscreen, .lyricsToggle, .quickPanel]),
+            0
+        )
+    }
+
+    @MainActor
+    func testV2Phase3StylesMergeInheritanceErrorsAndBackdropSurface() throws {
+        XCTAssertTrue(SkinHostCapabilities.all.contains("styles@1"))
+
+        let manifestStyles = try JSONDecoder().decode([String: SkinParameterValue].self, from: Data("""
+        {
+          "base": {"cornerRadius": 12, "frame": {"padding": 12, "margin": 4}, "props": {"a": 1, "b": 2},
+                   "variants": [{"when": "=self.hovered", "opacity": 0.9}]},
+          "card": {"extends": "base", "cornerRadius": 16, "frame": {"padding": 16}, "props": {"b": 20},
+                   "variants": [{"when": "=playback.isPlaying", "scale": 1.02}]},
+          "accent": {"opacity": 0.8}
+        }
+        """.utf8))
+        let document = try JSONDecoder().decode(SkinSceneV2Document.self, from: Data("""
+        {
+          "styles": {"accent": {"opacity": 0.65, "zIndex": 2}},
+          "root": {"type": "layer", "style": ["card", "accent"], "cornerRadius": 20, "frame": {"margin": 8}, "props": {"c": 3}}
+        }
+        """.utf8))
+        let program = try SkinSceneCompiler.compile(document, requires: ["styles@1"], styles: manifestStyles)
+        let root = program.root
+        let context = SkinEvaluationContext(data: SkinSceneData())
+        XCTAssertEqual(root.properties["cornerRadius"]?.evaluate(context).number(), 20)
+        XCTAssertEqual(root.properties["opacity"]?.evaluate(context).number(), 0.65)
+        XCTAssertEqual(root.properties["zIndex"]?.evaluate(context).number(), 2)
+        XCTAssertEqual(root.properties["frame"]?.evaluate(context)[member: "padding"].number(), 16)
+        XCTAssertEqual(root.properties["frame"]?.evaluate(context)[member: "margin"].number(), 8)
+        XCTAssertEqual(root.properties["props"]?.evaluate(context)[member: "a"].number(), 1)
+        XCTAssertEqual(root.properties["props"]?.evaluate(context)[member: "b"].number(), 20)
+        XCTAssertEqual(root.properties["props"]?.evaluate(context)[member: "c"].number(), 3)
+        XCTAssertEqual(root.variants.count, 2)
+
+        let unknownStyleDoc = try JSONDecoder().decode(SkinSceneV2Document.self, from: Data("""
+        {"styles": {"card": {"cornerRadius": 16}}, "root": {"type": "layer", "style": "crad"}}
+        """.utf8))
+        XCTAssertThrowsError(try SkinSceneCompiler.compile(unknownStyleDoc)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("未知样式 crad"))
+            XCTAssertTrue(error.localizedDescription.contains("card"))
+        }
+
+        let cyclicDoc = try JSONDecoder().decode(SkinSceneV2Document.self, from: Data("""
+        {"styles": {"a": {"extends": "b"}, "b": {"extends": "a"}}, "root": {"type": "layer", "style": "a"}}
+        """.utf8))
+        XCTAssertThrowsError(try SkinSceneCompiler.compile(cyclicDoc)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("循环引用"))
+        }
+
+        let reading = SkinBackdropReading(
+            usesDarkForeground: false,
+            primaryColor: OKLCHColor.white.nsColor,
+            secondaryColor: OKLCHColor.black.nsColor
+        )
+        let readingValue = reading.value
+        guard case .color(let surface) = readingValue[member: "surface"],
+              case .color(let surfaceHover) = readingValue[member: "surfaceHover"] else {
+            return XCTFail("Expected surface and surfaceHover color entries")
+        }
+        XCTAssertEqual(surface.alpha, 0.07, accuracy: 0.01)
+        XCTAssertEqual(surfaceHover.alpha, 0.14, accuracy: 0.01)
+    }
+
+    @MainActor
+    func testV2Phase4FrontendHabitCompilerHints() throws {
+        func compile(_ json: String) throws -> SkinSceneProgram {
+            try SkinSceneCompiler.compile(JSONDecoder().decode(SkinSceneV2Document.self, from: Data(json.utf8)))
+        }
+
+        let aliasCases: [(String, String)] = [
+            ("gap", "spacing"),
+            ("rowGap", "rowSpacing"),
+            ("columnGap", "columnSpacing"),
+            ("alignItems", "align"),
+            ("justifyContent", "justify"),
+            ("flexWrap", "wrap"),
+            ("borderRadius", "cornerRadius"),
+            ("className", "style"),
+            ("class", "style"),
+        ]
+        for (wrong, expected) in aliasCases {
+            XCTAssertThrowsError(try compile("{\"root\":{\"type\":\"row\",\"\(wrong)\":1}}")) { error in
+                XCTAssertTrue(error.localizedDescription.contains("是否指 \(expected)"), "Expected \(expected) hint for \(wrong), got: \(error.localizedDescription)")
+            }
+        }
+
+        for frameKey in ["padding", "margin", "height", "flex"] {
+            XCTAssertThrowsError(try compile("{\"root\":{\"type\":\"row\",\"\(frameKey)\":8}}")) { error in
+                XCTAssertTrue(error.localizedDescription.contains("请写在 frame 中"), "Expected frame hint for \(frameKey), got: \(error.localizedDescription)")
+            }
+        }
+
+        XCTAssertThrowsError(try compile(#"{"styles":{"base":{"opacity":1},"child":{"style":"base"}},"root":{"type":"layer"}}"#)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("是否指 extends"))
+        }
+        XCTAssertThrowsError(try compile(#"{"styles":{"base":{"opacity":1},"child":{"className":"base"}},"root":{"type":"layer"}}"#)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("是否指 extends"))
+        }
+        XCTAssertThrowsError(try compile(#"{"root":{"type":"row","variants":[{"when":true,"gap":8}]}}"#)) { error in
+            XCTAssertTrue(error.localizedDescription.contains("是否指 spacing"))
+        }
+
+        for expr in ["={'foo' + track.title}", "={track.title}"] {
+            XCTAssertThrowsError(try compile("{\"root\":{\"type\":\"text\",\"text\":\"\(expr)\"}}")) { error in
+                XCTAssertTrue(error.localizedDescription.contains("字符串表达式无需外层花括号"), "Unexpected error for \(expr): \(error.localizedDescription)")
+            }
+        }
+        XCTAssertNoThrow(try SkinExpressionCompiler.compile(source: "{a: 1}", expected: .record, environment: SkinCompileEnvironment()))
+        XCTAssertNoThrow(try SkinExpressionCompiler.compile(source: "{}", expected: .record, environment: SkinCompileEnvironment()))
     }
 
     @MainActor
@@ -780,5 +1076,185 @@ final class SkinColorLUTTests: XCTestCase {
         let short = try write("LUT_3D_SIZE 2\n0 0 0\n")
         defer { try? FileManager.default.removeItem(at: short) }
         XCTAssertThrowsError(try SkinCubeLUT(contentsOf: short))
+    }
+}
+
+@MainActor
+final class SkinFullscreenCapabilityTests: XCTestCase {
+    func testBuiltInFollowsPreferenceAndKeepsPicker() {
+        for preference in [AppSettings.FullscreenMiniPlayerGlassMaterial.clear, .normal] {
+            let resolved = FullscreenGlassResolver.resolve(
+                isBuiltIn: true,
+                usesNativeMiniPlayer: true,
+                capabilities: nil,
+                preference: preference
+            )
+            XCTAssertEqual(resolved.controls, preference == .normal ? .normal : .clear)
+            XCTAssertEqual(resolved.overlays, resolved.controls)
+            XCTAssertTrue(resolved.showsMaterialPicker)
+            XCTAssertTrue(resolved.usesNativeMiniPlayer)
+        }
+    }
+
+    func testSceneWithoutMiniPlayerIgnoresGlobalPreference() {
+        for preference in [AppSettings.FullscreenMiniPlayerGlassMaterial.clear, .normal] {
+            let resolved = FullscreenGlassResolver.resolve(
+                isBuiltIn: false,
+                usesNativeMiniPlayer: false,
+                capabilities: nil,
+                preference: preference
+            )
+            XCTAssertEqual(resolved.controls, .regular)
+            XCTAssertEqual(resolved.overlays, .regular)
+            XCTAssertFalse(resolved.showsMaterialPicker)
+            XCTAssertFalse(resolved.usesNativeMiniPlayer)
+        }
+    }
+
+    func testDeclaredNoneOverridesAWindowOnlyMiniPlayer() throws {
+        let resolved = FullscreenGlassResolver.resolve(
+            isBuiltIn: false,
+            usesNativeMiniPlayer: true,
+            capabilities: try decode(#"{"miniPlayer":"none"}"#),
+            preference: .normal
+        )
+        XCTAssertEqual(resolved.controls, .regular)
+        XCTAssertEqual(resolved.overlays, .regular)
+        XCTAssertFalse(resolved.showsMaterialPicker)
+    }
+
+    func testUndeclaredSceneWithMiniPlayerGetsFixedRegular() {
+        let resolved = FullscreenGlassResolver.resolve(
+            isBuiltIn: false,
+            usesNativeMiniPlayer: true,
+            capabilities: nil,
+            preference: .normal
+        )
+        XCTAssertEqual(resolved.controls, .regular)
+        XCTAssertEqual(resolved.overlays, .regular)
+        XCTAssertFalse(resolved.showsMaterialPicker)
+        XCTAssertTrue(resolved.usesNativeMiniPlayer)
+    }
+
+    func testDeclaredUserSelectableFollowsPreference() throws {
+        let capabilities = try decode(#"{"miniPlayer":"native","miniPlayerGlass":"userSelectable"}"#)
+        let resolved = FullscreenGlassResolver.resolve(
+            isBuiltIn: false,
+            usesNativeMiniPlayer: true,
+            capabilities: capabilities,
+            preference: .normal
+        )
+        XCTAssertEqual(resolved.controls, .normal)
+        XCTAssertEqual(resolved.overlays, .normal)
+        XCTAssertTrue(resolved.showsMaterialPicker)
+    }
+
+    func testDeclaredFixedPinsMaterialAndHidesPicker() throws {
+        let capabilities = try decode(#"{"miniPlayer":"native","miniPlayerGlass":"fixed","pinnedGlass":"clear"}"#)
+        let resolved = FullscreenGlassResolver.resolve(
+            isBuiltIn: false,
+            usesNativeMiniPlayer: true,
+            capabilities: capabilities,
+            preference: .normal
+        )
+        XCTAssertEqual(resolved.controls, .clear)
+        XCTAssertEqual(resolved.overlays, .clear)
+        XCTAssertFalse(resolved.showsMaterialPicker)
+    }
+
+    func testDeclaredMiniPlayerIsAuthoritativeWhenSceneDoesNotMountIt() throws {
+        let capabilities = try decode(#"{"miniPlayer":"native","miniPlayerGlass":"userSelectable"}"#)
+        let resolved = FullscreenGlassResolver.resolve(
+            isBuiltIn: false,
+            usesNativeMiniPlayer: false,
+            capabilities: capabilities,
+            preference: .clear
+        )
+        XCTAssertTrue(resolved.usesNativeMiniPlayer)
+        XCTAssertTrue(resolved.showsMaterialPicker)
+        XCTAssertEqual(resolved.controls, .clear)
+    }
+
+    func testPartialDeclarationDecodesWithoutLosingDefaults() throws {
+        let capabilities = try decode(#"{"miniPlayerGlass":"fixed"}"#)
+        XCTAssertNil(capabilities.miniPlayer)
+        XCTAssertEqual(capabilities.miniPlayerGlass, .fixed)
+        XCTAssertNil(capabilities.pinnedGlass)
+        XCTAssertTrue(capabilities.isDeclared)
+    }
+
+    func testDescriptorWithoutCapabilitiesStillDecodes() throws {
+        let json = """
+        {"id":"test.scene","name":"Test","detail":"","systemImage":"paintpalette","surfaces":["fullscreen"]}
+        """
+        let descriptor = try JSONDecoder().decode(SkinDescriptor.self, from: Data(json.utf8))
+        XCTAssertNil(descriptor.capabilities)
+    }
+
+    func testNowPlayingMenuCapabilitiesFollowSourceAndData() {
+        XCTAssertFalse(NowPlayingMenuCapabilities(
+            source: .local, externalStableKey: "external-key", hasMusicEnrichment: false
+        ).showsExternalOverride)
+        XCTAssertTrue(NowPlayingMenuCapabilities(
+            source: .appleMusic, externalStableKey: "external-key", hasMusicEnrichment: false
+        ).showsExternalOverride)
+        XCTAssertFalse(NowPlayingMenuCapabilities(
+            source: .appleMusic, externalStableKey: nil, hasMusicEnrichment: false
+        ).showsExternalOverride)
+        XCTAssertTrue(NowPlayingMenuCapabilities(
+            source: .local, externalStableKey: nil, hasMusicEnrichment: true
+        ).showsMusicEnrichment)
+    }
+
+    @MainActor
+    func testSceneIdleTimerRearmsWithAnUnchangedDelay() async throws {
+        let data = SkinSceneData()
+        data.setPlaybackControlsIdleDelay(0.05)
+        XCTAssertEqual(data.host["host.playbackControlsIdle"]?.isTruthy, false)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(data.host["host.playbackControlsIdle"]?.isTruthy, true)
+
+        // The first-entry bug: a rebuilt scene reported the same persisted delay
+        // again and the old change-only guard refused to arm a new timer.
+        data.setPlaybackControlsIdleDelay(0.05)
+        XCTAssertEqual(data.host["host.playbackControlsIdle"]?.isTruthy, false)
+        try await Task.sleep(for: .milliseconds(150))
+        XCTAssertEqual(data.host["host.playbackControlsIdle"]?.isTruthy, true)
+    }
+
+    @MainActor
+    func testParameterMigrationKeepsNonExperimentalZichaoSettings() throws {
+        let suiteName = "SkinParameterMigration.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let oldKey = "skin.authorParameters.user.zichao.fullscreen"
+        let old: [String: SkinParameterValue] = [
+            "font": .text("songti"),
+            "tempo": .number(0.8),
+            "dynPace": .boolean(false),
+            "dynCamFastDur": .number(2.2),
+        ]
+        defaults.set(try JSONEncoder().encode(old), forKey: oldKey)
+
+        let store = SkinParameterStore(defaults: defaults)
+        let definitions = [
+            SkinParameterDefinition(
+                id: "font", title: "字体", defaultValue: .text("yisong"),
+                control: .choice([.init(id: "songti", title: "宋体"), .init(id: "yisong", title: "意宋")])
+            ),
+            SkinParameterDefinition(id: "tempo", title: "节奏", defaultValue: .number(0.5), control: .range(min: 0, max: 1, step: 0.05)),
+            SkinParameterDefinition(id: "dynPace", title: "动态换行时长", defaultValue: .boolean(true), control: .toggle),
+            SkinParameterDefinition(id: "dynCamFastDur", title: "快行镜头时长", defaultValue: .number(1.1), control: .range(min: 0.4, max: 2, step: 0.05)),
+        ]
+        let values = store.values(skinID: "user.zichao", surface: .fullscreen, definitions: definitions)
+        XCTAssertEqual(values["font"], .text("songti"))
+        XCTAssertEqual(values["tempo"], .number(0.8))
+        XCTAssertEqual(values["dynPace"], .boolean(false))
+        XCTAssertEqual(values["dynCamFastDur"], .number(1.1), "experimental values retire with the migration")
+        XCTAssertNil(defaults.data(forKey: oldKey))
+    }
+
+    private func decode(_ json: String) throws -> SkinFullscreenCapabilities {
+        try JSONDecoder().decode(SkinFullscreenCapabilities.self, from: Data(json.utf8))
     }
 }

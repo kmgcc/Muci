@@ -49,16 +49,17 @@ static float3 skinBokehEncode(float3 v) {
 }
 
 static float3 skinBokehDecode(float3 v) {
-    v = clamp(v, float3(0), float3(1));
+    v = max(v, float3(0));
     return select(pow((v + 0.055) / 1.055, float3(2.4)), v / 12.92, v <= 0.04045);
 }
 
 /// An encoded premultiplied texel as premultiplied scene light: the colour is scaled by
-/// 1 / (1 - lift * m), m its brightest channel, so only what is near white is lifted much.
+/// 1 / (1 - lift * m), m its brightest channel (clamped to 1 for extended HDR light), so only
+/// what is near white is lifted much while super-white light stays finite and invertible.
 static float4 skinBokehSource(float4 c, float lift) {
     if (c.a <= 1e-4) { return float4(0); }
     float3 light = skinBokehDecode(c.rgb / c.a);
-    float m = max(light.r, max(light.g, light.b));
+    float m = min(max(light.r, max(light.g, light.b)), 1.0);
     return float4(light * (c.a / (1.0 - lift * m)), c.a);
 }
 
@@ -137,9 +138,9 @@ fragment float4 skinGPUBokehCompositeFragment(SkinBokehOut in [[stage_in]],
     float4 encoded = float4(0);
     if (alpha > 1e-4) {
         float3 light = max(soft.rgb, float3(0)) / max(soft.a, 1e-4);
-        light /= 1.0 + post.lift * max(light.r, max(light.g, light.b));
-        // Light past white keeps its hue: the colour is scaled back as a whole.
-        light /= max(1.0, max(light.r, max(light.g, light.b)));
+        float m = max(light.r, max(light.g, light.b));
+        float scale = (m * (1.0 - post.lift) <= 1.0) ? (1.0 / (1.0 + post.lift * m)) : (1.0 - post.lift);
+        light *= scale;
         encoded = float4(skinBokehEncode(light) * alpha, alpha);
     }
     return mix(sharp, encoded, post.weight);

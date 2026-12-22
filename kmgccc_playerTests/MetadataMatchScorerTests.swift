@@ -156,6 +156,68 @@ final class MetadataMatchScorerTests: XCTestCase {
     }
 
     @MainActor
+    func testAutoLyricsRankingPrefersAMLLDBThenDomesticThenLRCLIBWithScoreFallback() {
+        let amlldbHigh = LDDCCandidate(source: "AMLLDB", songId: "a1", score: 0.85, title: "Colors",
+            artist: "Artist", album: nil, durationMs: nil, extra: nil)
+        let qmHigh = LDDCCandidate(source: "QM", songId: "q1", score: 86, title: "Colors",
+            artist: "Artist", album: nil, durationMs: nil, extra: nil)
+        let neHigh = LDDCCandidate(source: "NE", songId: "n1", score: 92, title: "Colors",
+            artist: "Artist", album: nil, durationMs: nil, extra: nil)
+        let lrclibPerfect = LDDCCandidate(source: "LRCLIB", songId: "l1", score: 100, title: "Colors",
+            artist: "Artist", album: nil, durationMs: nil, extra: nil)
+        let kgLow = LDDCCandidate(source: "KG", songId: "k1", score: 68, title: "Colors (Cover)",
+            artist: "Other", album: nil, durationMs: nil, extra: nil)
+
+        // High-confidence AMLLDB > high-confidence domestic (sorted by score) > LRCLIB > low-confidence domestic
+        let tiered = LyricsSearchHelper.mergeAndSortResults(
+            amlldb: [amlldbHigh],
+            lddc: [lrclibPerfect, kgLow, qmHigh, neHigh]
+        )
+        XCTAssertEqual(tiered.map(\.id), [amlldbHigh.id, neHigh.id, qmHigh.id, lrclibPerfect.id, kgLow.id])
+
+        // When domestic sources only have low-confidence matches, a strong LRCLIB match still wins
+        let fallback = LyricsSearchHelper.mergeAndSortResults(
+            amlldb: [],
+            lddc: [kgLow, lrclibPerfect]
+        )
+        XCTAssertEqual(fallback.map(\.id), [lrclibPerfect.id, kgLow.id])
+
+        // Equal-score ties below the high-confidence threshold still break AMLLDB > domestic > LRCLIB
+        let amlldbTie = LDDCCandidate(source: "AMLLDB", songId: "a2", score: 0.72, title: "Colors",
+            artist: "Artist", album: nil, durationMs: nil, extra: nil)
+        let qmTie = LDDCCandidate(source: "QM", songId: "q2", score: 72, title: "Colors",
+            artist: "Artist", album: nil, durationMs: nil, extra: nil)
+        let lrclibTie = LDDCCandidate(source: "LRCLIB", songId: "l2", score: 72, title: "Colors",
+            artist: "Artist", album: nil, durationMs: nil, extra: nil)
+        let tieBreak = LyricsSearchHelper.mergeAndSortResults(
+            amlldb: [amlldbTie],
+            lddc: [lrclibTie, qmTie]
+        )
+        XCTAssertEqual(tieBreak.map(\.id), [amlldbTie.id, qmTie.id, lrclibTie.id])
+    }
+
+    @MainActor
+    func testManualLyricsSuggestionsDemoteLRCLIBBehindHighConfidenceDomestic() {
+        let amlldbExact = LDDCCandidate(source: "AMLLDB", songId: "a1", score: 0.9, title: "Colors",
+            artist: "Artist", album: "Album", durationMs: nil, extra: nil)
+        let neExact = LDDCCandidate(source: "NE", songId: "n1", score: 85, title: "Colors",
+            artist: "Artist", album: "Unrelated", durationMs: nil, extra: nil)
+        let lrclibExact = LDDCCandidate(source: "LRCLIB", songId: "l1", score: 100, title: "Colors",
+            artist: "Artist", album: "Album", durationMs: nil, extra: nil)
+        let qmWrongArtist = LDDCCandidate(source: "QM", songId: "q1", score: 100, title: "Colors",
+            artist: "Zzz", album: "Xxx", durationMs: nil, extra: nil)
+
+        let results = LyricsSearchHelper.mergeManualSuggestions(
+            amlldb: [amlldbExact],
+            lddc: [lrclibExact, qmWrongArtist, neExact],
+            title: "Colors",
+            artist: "Artist",
+            album: "Album"
+        )
+        XCTAssertEqual(results.map(\.id), [amlldbExact.id, neExact.id, lrclibExact.id, qmWrongArtist.id])
+    }
+
+    @MainActor
     func testAMLLDBOneCharacterToleranceIsManualOnly() {
         let entry = AMLLDBRawIndexEntry(titles: ["Colours"], artists: ["Artist"], albums: [],
             ncmMusicId: nil, qqMusicId: nil, appleMusicId: nil, spotifyId: nil,

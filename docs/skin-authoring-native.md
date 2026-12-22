@@ -15,7 +15,7 @@
 | `requires` | 包用到的能力，每项写成“名称@主版本”，例如 `scene@2`、`lyrics.document@1`、`control.miniPlayer@1` |
 | `version` | 皮肤包自身的版本，由作者维护，默认 `1.0.0` |
 
-`formatVersion` 与 `hostAPIVersion` 须同为 2，否则包无法载入。`requires` 中有宿主未提供的能力时，编译报错并指出该项。数据字段、读取数据的函数、节点与组件各属一项能力：数据与函数的能力见[数据与表达式](#数据与表达式)，宿主组件的能力是组件名加 `@1`，例如 `panel.queue@1`；节点与通用写法的能力有 `scene@2`、`layout@1`、`scroll@1`、`text@1`、`image@1`、`shape@1`、`gradient@1`、`symbol@1`、`repeat@1`、`lyricLine@1`、`visualizer.spectrum@1`、`visualizer.waveform@1`、`visualizer.meter@1`、`material@1`、`glass@1`、`blend@1`、`mask@1`、`filters@1`、`effects@1`、`shader@1`、`particles@1`、`fog@1`、`video@1`、`fonts@1`、`camera@1`、`stroke@1`、`glyphMotion@1`、`animation@1`、`keyframes@1`、`state@1`、`events@1`、`gestures@1`、`actions@1`、`components@1`、`templates@1` 与 `lyrics.native@1`。以下几项各对应一种写法：`scripts@1` 对应包内 `scripts/*.js` 与 `script()`，`comet@1` 对应 `comet` 节点，`render.gpu@1` 对应 `render: "gpu"` 图层，`filters.lut@1`、`filters.bokeh@1`、`filters.fov@1`、`filters.heat@1` 分别对应 `lut`、`bokeh`、`fov`、`heat` 滤镜，用到时一并写入 `requires`。`skin.capabilities` 列出当前 App 提供的全部能力，表达式中 `has("queue.items@1")` 判断宿主是否提供某项能力。
+`formatVersion` 与 `hostAPIVersion` 须同为 2，否则包无法载入。`requires` 中有宿主未提供的能力时，编译报错并指出该项。数据字段、读取数据的函数、节点与组件各属一项能力：数据与函数的能力见[数据与表达式](#数据与表达式)，宿主组件的能力是组件名加 `@1`，例如 `panel.queue@1`；节点与通用写法的能力有 `scene@2`、`layout@1`、`scroll@1`、`text@1`、`image@1`、`shape@1`、`gradient@1`、`symbol@1`、`repeat@1`、`lyricLine@1`、`visualizer.spectrum@1`、`visualizer.waveform@1`、`visualizer.meter@1`、`material@1`、`glass@1`、`blend@1`、`mask@1`、`filters@1`、`effects@1`、`shader@1`、`particles@1`、`fog@1`、`video@1`、`fonts@1`、`camera@1`、`stroke@1`、`glyphMotion@1`、`animation@1`、`keyframes@1`、`state@1`、`events@1`、`gestures@1`、`actions@1`、`components@1`、`templates@1`、`styles@1` 与 `lyrics.native@1`。以下几项各对应一种写法：`scripts@1` 对应包内 `scripts/*.js` 与 `script()`，`comet@1` 对应 `comet` 节点，`render.gpu@1` 对应 `render: "gpu"` 图层，`render.gpu.shader@1` 对应其中的 `shader` 子节点，`filters.lut@1`、`filters.bokeh@1`、`filters.fov@1`、`filters.heat@1` 分别对应 `lut`、`bokeh`、`fov`、`heat` 滤镜，用到时一并写入 `requires`。`skin.capabilities` 列出当前 App 提供的全部能力，表达式中 `has("queue.items@1")` 判断宿主是否提供某项能力。
 
 兼容约定：同一能力在 1.x 之内只增加字段、参数与取值；含义改变时主版本加一，例如 `@2`，旧版本至少提前一个发布版本标记为弃用。Beta 期间仍可能出现不兼容的改动，届时在发布说明中列出。
 
@@ -24,6 +24,30 @@
 ## 包结构
 
 包的根目录包含 `manifest.json`。场景可直接写在 manifest 的 `scene` 中，也可写成包内 JSON 相对路径；`scenes.window` 和 `scenes.fullscreen` 可以提供各自布局。两个模式的选择与参数独立保存。`descriptor.surfaces` 列出皮肤出现在哪些模式的列表中，取 `window` 与 `fullscreen`，默认两者都有。
+
+### 全屏能力声明
+
+`descriptor.capabilities` 声明皮肤与全屏宿主共用哪些部件。字段都可省略，旧包无需修改。
+
+| 字段 | 取值 | 作用 |
+| --- | --- | --- |
+| `miniPlayer` | `native` / `none` | 场景是否挂载内置播放条。省略时按场景中的 `control.miniPlayer` 判断。 |
+| `miniPlayerGlass` | `userSelectable` / `fixed` | 是否允许用户调整播放条材质。省略时按 `fixed` 处理。 |
+| `pinnedGlass` | `clear` / `regular` / `normal` | `fixed` 时使用的材质，省略为 `regular`。 |
+| `playbackControlsVisibility` | `userSetting` / `alwaysVisible` | `alwaysVisible` 让底部播放控件常显，设置中不出现自动隐藏项。省略时按场景读取的控件与自动隐藏能力判断。 |
+
+没有挂载内置播放条的皮肤，快速面板与队列始终使用 `regular` 材质，不读取播放条材质设置。挂载内置播放条并声明 `userSelectable` 时，快速面板与播放条共用用户设置；声明 `fixed` 时设置项隐藏，材质由 `pinnedGlass` 决定。
+
+```json
+"descriptor": {
+  "id": "example.reading",
+  "name": "示例",
+  "capabilities": {
+    "miniPlayer": "native",
+    "miniPlayerGlass": "userSelectable"
+  }
+}
+```
 
 | 路径 | 内容 |
 | --- | --- |
@@ -94,13 +118,72 @@
 
 场景展开后最多 2000 个节点，嵌套最多 64 层；`shader`、`particles` 与 `fog` 各最多 4 个，`video` 最多 2 个。同级节点的 `id` 不能重复。
 
-任一节点写上 `"adaptive": true`，宿主就读取它所在位置下方的背景明暗，为整棵子树选择可读的前景：未写颜色的文字、符号和形状随之变色，系统材质与配色方案随之翻转，`control.miniPlayer` 等原生控件改用相应的前景与玻璃。节点表达式可读 `self.backdrop`（`light` 或 `dark`）、`self.foreground` 与 `self.secondaryForeground`。判断以封面铺满视口为背景估计，并计入 `background.host` 与 `background.dimming` 的压暗；只在节点移动、封面或压暗变化时重算。文字可设 `font`、`fontSize`、`weight`、`design`（rounded、serif、monospaced）、`italic`、`tracking`、`lineSpacing`、`lineLimit`、`alignment` 与 `minScale`。`gradient` 的 `mode` 为 linear、radial、elliptical、angular 或 light；`stops` 写成 `{"color": …, "at": 0.4}` 的数组，未写时 `colors` 均匀分布；径向渐变以 `start` 为中心，`radius` 为相对节点长边的半径，在非正方形的框里会被短边截断；椭圆渐变随框拉伸，`radius` 为 0.5 时恰好在框边缘收尽，适合宽幅光晕。light 是一点光源，亮度随距离按平方反比衰减，颜色取第一个色标，`radius` 为光核占半个框的比例（默认 0.08）；光随框拉伸并在框边缘柔和收尽，扁长的框便是一道横向光芒；渐变带抖动，长距离的过渡保持平滑。形状支持矩形、圆、椭圆、胶囊和单位正方形坐标内的路径。路径命令使用大写 M/L/C/Q/H/V/Z，坐标为绝对值。
+任一节点写上 `"adaptive": true`，宿主就读取它所在位置下方的背景明暗，为整棵子树选择可读的前景：未写颜色的文字、符号和形状随之变色，系统材质与配色方案随之翻转，`control.miniPlayer` 等原生控件改用相应的前景与玻璃。节点表达式可读 `self.backdrop`（`light` 或 `dark`）、`self.foreground` 与 `self.secondaryForeground`。需要分别判断的标题和按钮各自写 `"adaptive": true`。一个节点内的文字、图标和玻璃共用一套配色，`control.miniPlayer` 的三个胶囊还会各自判断，并在悬停展开时保持稳定。
+
+例如，下列两个节点放在同一背景上，各自根据所在位置选色。
+
+```json
+[
+  {"type":"text","text":"正在播放","adaptive":true,"frame":{"x":"72%","y":"20%","width":180,"height":32}},
+  {"type":"component","component":"control.playPause","adaptive":true,"frame":{"x":"72%","y":"80%","width":52,"height":52}}
+]
+```
+
+全景预设和 `background.coverGradientBlur` 直接复用静态渲染结果，包含边缘延展、渐变和裁切。`background.artworkBlur` 按缩略图估算模糊，封面组件按实际布局映射。宿主按绘制顺序选取覆盖节点中心的背景，并计入上方的 `background.dimming` 和宿主压暗层。其他背景默认用封面铺满视口估算。动态画面、遮罩、装饰和任意叠加滤镜可能与估算有差异。显式指定的颜色仍然优先。
+
+文字可设 `font`、`fontSize`、`weight`、`design`（rounded、serif、monospaced）、`italic`、`tracking`、`lineSpacing`、`lineLimit`、`alignment` 与 `minScale`。`gradient` 的 `mode` 为 linear、radial、elliptical、angular 或 light；`stops` 写成 `{"color": …, "at": 0.4}` 的数组，未写时 `colors` 均匀分布；径向渐变以 `start` 为中心，`radius` 为相对节点长边的半径，在非正方形的框里会被短边截断；椭圆渐变随框拉伸，`radius` 为 0.5 时恰好在框边缘收尽，适合宽幅光晕。light 是一点光源，亮度随距离按平方反比衰减，颜色取第一个色标，`radius` 为光核占半个框的比例（默认 0.08）；光随框拉伸并在框边缘柔和收尽，扁长的框便是一道横向光芒；渐变带抖动，长距离的过渡保持平滑。形状支持矩形、圆、椭圆、胶囊和单位正方形坐标内的路径。路径命令使用大写 M/L/C/Q/H/V/Z，坐标为绝对值。
 
 `component` 通过 `component` 名称调用宿主组件，`props` 传参数。`lyrics` 是 `lyrics.native` 的简写。原生歌词（含 `lyrics.panel`）每个可实现布局最多一份，不能放入 repeat；自绘歌词没有这个限制。
 
 作者模板放在场景的 `components` 字典或包内 `components/*.json`，通过 `use` 的 `name` 和 `props` 调用。模板不能循环引用。
 
 编译错误给出文件与 JSON 路径；拼错的节点、属性、组件、操作或事件名会附上最接近的正确名称。
+
+### 排版原语、安全区与样式复用
+
+常规卡片、流式列表与响应式窗口布局优先使用以下原语，减少手算像素与重复声明。
+
+- **盒模型**：`frame.padding` 采用 `border-box` 语义，计入 `width`/`height` 与背景内侧；`frame.margin` 位于背景、圆角、边框与手势外侧。两者均支持数字或 `{horizontal, vertical, top, leading, bottom, trailing}`。
+- **四边内缩**：`layer` 的子节点支持 `frame.inset`（数字、单位字符串或四边/双向对象）。同时声明相对边（如 `leading` 与 `trailing`）时自动推导宽高；只声明单侧边时建议搭配显式 `width` 或 `height`。
+- **Flex 与自动换行**：`row`、`column` 与 `stack` 支持 `align`（`start`、`center`、`end`、`stretch`，也接受 `leading`、`top`、`trailing`、`bottom`）、`justify`（`start`、`center`、`end`、`between`、`around`、`evenly`）、`wrap` 与 `lineSpacing`；子节点在 `frame` 中写 `flex`（正数权重）或 `fillWidth` / `fillHeight` 即可分配剩余主轴空间或单向撑满。
+- **自适应网格**：`grid` 支持 `minColumnWidth`、可选 `maxColumnWidth`，以及独立的 `columnSpacing` 与 `rowSpacing`（省略时沿用 `spacing`），窗口缩放时自动增减列数。
+- **多向滚动**：`scroll` 支持 `axis`（`vertical`、`horizontal`、`both`）、`showsIndicators`（默认 `true`）、`align` 与 `edgeFade`（数字、布尔值或 `{top, bottom}`，仅在该侧仍有可滚动内容时羽化淡出）。纵向 `scroll` 设 `"align": "center"` 并放入带 `maxWidth` 与 `fillWidth: true` 的容器，即可得到宽屏居中、窄屏贴边的页面列。
+- **宿主安全区**：声明 `host@1` 后可读取 `host.safeInsets`（`top`、`bottom`、`leading`、`trailing` 与 `topTrailingControlsWidth`）。`topTrailingControlsWidth` 为全屏右上角未接管宿主按钮的实际占位宽度，窗口模式或全部接管时为 `0`。顶栏尾距可写 `"=max(20, host.safeInsets.topTrailingControlsWidth + 16)"`。
+- **样式复用（`styles@1`）**：在 `manifest.json` 或场景顶层的 `styles` 中定义命名样式（同名时场景定义覆盖清单定义），节点通过 `"style": "card"` 或 `"style": ["card", "hoverSurface"]` 引用。样式在编译期静态展开，支持 `extends` 继承（单个名称或名称数组，并检测循环引用）；合并时 `frame` 与 `props` 做一级浅合并，`variants` 按顺序拼接，节点自身属性优先。在 `adaptive: true` 的子树内，可直接用 `self.surface` 与 `self.surfaceHover` 作为语义表面底色。
+
+```json
+{
+  "requires": ["scene@2", "layout@1", "styles@1", "host@1"],
+  "styles": {
+    "pageScroll": { "axis": "vertical", "align": "center", "frame": { "fill": true } },
+    "pageColumn": { "spacing": 20, "align": "start", "frame": { "fillWidth": true, "maxWidth": 1240, "padding": { "horizontal": 28, "vertical": 24 } } },
+    "card": { "spacing": 8, "cornerRadius": 14, "background": "=self.surface", "frame": { "fillWidth": true, "padding": 14 } },
+    "hoverSurface": { "variants": [{ "when": "=self.hovered", "background": "=self.surfaceHover" }] }
+  }
+}
+```
+
+#### CSS → Scene v2 排版速查表
+
+| 前端 CSS 写法 | Scene v2 写法 |
+| --- | --- |
+| `display: flex; flex-direction: row` | `"type": "row"`（纵向用 `"column"`） |
+| `justify-content: space-between` | `"justify": "between"`（另支持 `start` / `center` / `end` / `around` / `evenly`） |
+| `align-items: center` | `"align": "center"`（另支持 `start` / `end` / `stretch`） |
+| `flex-wrap: wrap; row-gap: 8px; column-gap: 8px` | `"wrap": true, "spacing": 8, "lineSpacing": 8` |
+| `flex: 1` | `"frame": { "flex": 1 }` |
+| `width: 100%; height: 100%` | `"frame": { "fillWidth": true }` / `"fillHeight": true` / `"fill": true` |
+| `padding: 12px 16px`（`box-sizing: border-box`） | `"frame": { "padding": { "horizontal": 16, "vertical": 12 } }` |
+| `margin-top: 8px` | `"frame": { "margin": { "top": 8 } }` |
+| `position: absolute; inset: 56px 0 0 0` | `layer` 子节点 `"frame": { "inset": { "top": 56, "leading": 0, "trailing": 0, "bottom": 0 } }` |
+| `max-width: 1240px; margin: 0 auto` | 外层 `scroll` 设 `"align": "center"`，内层 `"frame": { "fillWidth": true, "maxWidth": 1240 }` |
+| `grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 16px` | `"type": "grid", "minColumnWidth": 260, "columnSpacing": 16, "rowSpacing": 16` |
+| `overflow-x: auto; scrollbar-width: none` | `"type": "scroll", "axis": "horizontal", "showsIndicators": false` |
+| `border-radius: 12px` | `"cornerRadius": 12` |
+| `class="card hoverSurface"` | `"style": ["card", "hoverSurface"]`（在 `manifest.styles` 或 `scene.styles` 中定义） |
+| `env(safe-area-inset-right)` | `host.safeInsets.trailing` / `host.safeInsets.topTrailingControlsWidth` |
+
+常见前端属性名误写（如 `gap`、`rowGap`、`columnGap`、`alignItems`、`justifyContent`、`flexWrap`、`borderRadius`、`className` / `class`）在编译报错时会直接给出对应键名提示。
 
 ## 宿主组件
 
@@ -109,9 +192,8 @@
 | 分组 | 组件 |
 | --- | --- |
 | 歌词 | `lyrics.native`、`lyrics.panel` |
-| 封面 | `artwork.basic`、`artwork.classicFrame`、`artwork.appleStyle`、`artwork.rotatingDisc`、`artwork.coverGradientBlur` |
-| 磁带 | `cassette.shell`、`cassette.label`、`cassette.reels`、`cassette.waveform`、`cassette.kmgLook`、`cassette.overlay` |
-| 背景 | `background.host`、`background.unifiedMesh`、`background.amllMesh`、`background.coverGradientBlur`、`background.art`、`background.artworkBlur`、`background.dimming`、`transition.bokeh` |
+| 封面 | `artwork.basic`、`artwork.classicFrame`、`artwork.appleStyle`、`artwork.rotatingDisc`、`artwork.coverGradientBlur`、`artwork.cassette`（完整磁带整体，不拆件） |
+| 背景 | `background.host`、`background.unifiedMesh`、`background.melismaMesh`、`background.coverGradientBlur`、`background.art`、`background.artworkBlur`、`background.dimming`、`transition.bokeh` |
 | 可视化 | `visualizer.capsuleSpectrum`、`visualizer.pillSpectrum`、`visualizer.led`、`visualizer.waveform`、`visualizer.progressSpectrum` |
 | 控制 | `control.miniPlayer`、`control.leadingCapsule`、`control.volumeCapsule`、`control.transport`、`control.playPause`、`control.skip`、`control.previous`、`control.next`、`control.progress`、`control.volume`、`control.expandableVolume`、`control.playbackMode`、`control.like`、`control.dislike`、`control.outputDevice`、`control.queue`、`control.lyricsToggle`、`control.fullscreen`、`control.settings`、`control.quickPanel`、`control.actionButton`、`control.glassButton`、`control.glassTriplePill`、`control.progressLine`、`control.actionStack`、`control.playbackModeStack` |
 | 文字 | `text.trackInfo`、`text.trackDescription`、`text.marquee` |
@@ -133,17 +215,23 @@
 
 `control.miniPlayer` 默认与全屏播放条等长，并在节点 `frame` 内居中。`props` 可调：`width` 为 1 倍尺寸下的总长度，`align` 为 leading、center 或 trailing；`showsLeading`、`showsVolume`、`showsTrackInfo`、`showsTransport`、`showsPlaybackMode`、`showsProgress` 与 `showsLyricsButton` 控制各部分显隐。隐去进度后，播放条按内容收紧。
 
+全屏的 `control.miniPlayer` 使用当前皮肤的自动隐藏设置。若外层有 `behavior.autoHide`，由外层控制显隐。将该行为的 `delay` 绑定到 `=prefs.playbackControlsAutoHide`，即可沿用用户设置。
+
 `background.host` 绘制宿主在该皮肤后方的背景：用户开启艺术背景且皮肤不自带背景时显示艺术背景，否则显示 `preset` 指定内置皮肤的背景，并沿用全屏压暗。`background.art` 直接调用艺术背景。
 
-`control.leadingCapsule` 与 `control.volumeCapsule` 须在同一布局中成对出现。行为组件包住 `children`：`behavior.autoHide` 在指针静止 `delay` 秒（默认 3）后隐藏内容，`delay` 为 0 时常显；`behavior.scrollVolume` 让滚轮调节音量，`step` 为每点滚动的音量变化（默认 0.0025）；`behavior.windowDrag` 让拖动内容即可移动窗口；`behavior.lyricsEndAutoHide` 在播放中最后一行歌词结束 `delay` 秒（默认 3）后收起歌词。
+`control.leadingCapsule` 与 `control.volumeCapsule` 须在同一布局中成对出现。
+
+`control.*` 宿主控件默认自动检测其所在位置下方的背景明暗并调整前景色与玻璃外观；若作者希望自行固定颜色，可在节点上写 `"adaptive": false`。
+
+`panel.queue` 默认带有一层适配主题与明暗的玻璃卡片背景；作者可通过 `props` 里的 `card: false` 关闭默认卡片背景，或用 `cornerRadius`、`glass`（`clear` / `regular` / `normal`）与 `background` 自定义外观；也可在节点 `controls` 中声明 `queue` 接管宿主队列并完全自绘。行为组件包住 `children`：`behavior.autoHide` 在指针静止 `delay` 秒（默认 3）后隐藏内容，`delay` 为 0 时常显；`behavior.scrollVolume` 让滚轮调节音量，`step` 为每点滚动的音量变化（默认 0.0025）；`behavior.windowDrag` 让拖动内容即可移动窗口；`behavior.lyricsEndAutoHide` 在播放中最后一个有可靠结束时间的声部结束 `delay` 秒（默认 3）后收起歌词。
 
 全屏时，宿主在右上角放置全屏、歌词与快速面板三个按钮。场景自己绘制其中某个时，在节点的 `controls` 中列出它，宿主便省去对应按钮；可列出 `fullscreen`、`lyricsToggle`、`quickPanel`、`playPause`、`previous`、`next` 与 `queue`。`control.fullscreen` 等宿主按钮、`control.actionStack` 与带歌词按钮的 `control.miniPlayer` 会自行登记。
 
 `menu.player` 给 `children` 附上迷你播放器的完整菜单，分为 `info`（音乐资料）、`track`（喜欢与不喜欢、添加到播放列表、查看详情、编辑歌曲信息、查看艺人与专辑、从资料库删除）、`external`（外部播放覆盖信息）、`order`（四种播放顺序）、`view`（播放队列、歌词、快速外观与全屏）和 `output`（输出设备）。`include` 选出其中几段；`trigger` 为 `click` 时单击即弹出，适合“更多”按钮，默认为右键。`menu.trackContext` 是同一菜单，默认只含前三段。全屏中不显示查看艺人与专辑。
 
-`control.playPause`、`control.previous` 与 `control.next` 是迷你播放器中带动画的按钮，可分开摆放：`size` 为点击区域边长（默认 26），`symbolSize` 为图标大小，`color` 与 `disabledColor` 为可用与禁用时的颜色，`blendMode` 为混合方式。`control.transport` 把三者排成一行，另有 `spacing` 与 `navSymbolSize`。按钮动画读取 MotionKit token，所在节点写上 `motion` 即可调节。`control.playbackMode` 是播放顺序滑块胶囊，可调 `scale`、`iconSize`、`color` 与 `expanded`。
+`control.playPause`、`control.previous` 与 `control.next` 是迷你播放器中带动画的按钮，可分开摆放：`size` 为点击区域边长（默认 26），`symbolSize` 为图标大小，`color` 与 `disabledColor` 为可用与禁用时的颜色，`blendMode` 为混合方式，`showsPressHighlight` 为按压时在图标后显示半透明着色圆形背景（默认关闭）。`control.transport` 把三者排成一行，另有 `spacing` 与 `navSymbolSize`。按钮动画使用 MelismaControls 自带的默认弹簧参数。`control.actionButton` 的 `playPause`、`previous`、`next`，`control.glassButton` 以这三个值作为 `action` 时，以及 `control.glassTriplePill`，也使用同一组矢量播控，并沿用各自的 `fontSize`、`size`、`color`、禁用规则与玻璃外观；这三个 `action` 的图标由播放状态与方向决定。`control.actionButton` 的其余 `kind` 与 `control.glassButton` 的其余 `action` 仍使用单色符号按钮。`control.playbackMode` 是播放顺序滑块胶囊，可调 `scale`、`iconSize`、`color` 与 `expanded`。
 
-`visualizer.led` 是迷你播放器的 LED 频谱：`count` 为灯数（1 至 64），`levels` 为亮度级数（2 至 16），`color` 为灯色，`tone` 为 `light`、`standard`、`bright` 或 `miniPlayer`，`scheme` 为 `dark` 或 `light`，`bright` 提亮灯色，`direction` 为 `leftToRight` 时从左侧点亮（默认自中间向两侧），另有 `dotSize`、`spacing`、`tint`、`pill`、`statusLight`、`paddingX` 与 `paddingY`。`visualizer.capsuleSpectrum` 的 `count` 为胶囊数，`color` 为主色，`artworkColors` 为 false 时不取封面色，`darkForeground` 改用深色，`scale` 缩放，`paused` 为 `dots` 时暂停后只留圆点。
+`visualizer.led` 是迷你播放器的 LED 频谱：`count` 为灯数（1 至 64），`levels` 为亮度级数（2 至 16），`color` 为灯色，`tone` 为 `light`、`standard`、`bright` 或 `miniPlayer`，`scheme` 为 `dark` 或 `light`，`bright` 提亮灯色，`direction` 为 `leftToRight` 时从左侧点亮（默认自中间向两侧），另有 `dotSize`、`spacing`、`tint`、`pill`、`statusLight`、`paddingX` 与 `paddingY`。`visualizer.capsuleSpectrum` 的 `count` 为胶囊数，`color` 为主色，`artworkColors` 为 false 时不取封面色，`darkForeground` 改用深色，`scale` 缩放，`brightness` 为亮度倍率（1 为原样，按 OKLCH 明度缩放并保留色相，用于在明亮背景上提亮），`paused` 为 `dots` 时暂停后只留圆点。
 
 `control.progressLine` 是一条细进度线：指针移上时轨道与已播部分一同加粗，下方左右两端以迷你播放器的数字过渡显示已播时间与总时长；拖动时预览，松手跳转。`height` 与 `hoverHeight` 为平时与悬停时的粗细（默认 2.5 与 6），`hitHeight` 为响应指针的高度，`color`、`trackOpacity`、`timeSize` 与 `timeGap` 调整颜色与时间。节点 `frame` 的顶部放进度线，下方留出时间的高度。
 
@@ -163,7 +251,9 @@
 
 这些属性都可以绑定 `params`，配合 `isUserVisible` 的参数就能出现在快速面板里。
 
-完全自绘时不放 `lyrics.native`，改用 `lyrics` 数据域：`lyrics.lines` 是全文与逐词时间，`lyrics.current`、`lyrics.lineProgress`、`lyrics.wordIndex` 与 `lyrics.wordProgress` 逐帧更新。当前行与原生歌词一样提前进入，换行不落后于演唱；首个词晚于行起点的行（例如与上一行共用起点的行）在首个词开唱时才成为当前行。`lyricLine` 节点显示相对当前行第 `index` 行的文字，`mode` 为 `translation` 或 `romanization` 时显示译文或罗马音；写上 `highlightColor` 后，已唱部分自左向右染色，按逐词时间推进，适合单行显示；`highlightStyle` 为 `word` 时改为逐词由 `color` 过渡到 `highlightColor`，换行也准确。
+完全自绘时不放 `lyrics.native`，改用 `lyrics` 数据域：`lyrics.lines` 是全文与逐词时间，`lyrics.current`、`lyrics.lineProgress`、`lyrics.wordIndex` 与 `lyrics.wordProgress` 逐帧更新。当前行为准备后已进入的最后一组，第一组之前索引为 -1。背景人声可能先于主行进入。`lyrics.duration` 优先取有效播放时长，否则取文档时长，都未知时为 0。`lyrics.cueRevision` 在行数据、曲长或译文显隐改变时更新，可用于刷新自绘缓存；不随播放时钟或仅字体、配色变化而更新。`lyrics.isInterlude` 表示无人唱的长间隔，也包括长前奏的标记；仅需曲中间奏时同时判断 `lyrics.currentIndex >= 0`。整句只有一个时间 span 时不伪造逐词边界，逐字动效仍可自行插值。`lyricLine` 节点显示相对当前行第 `index` 行的文字，`mode` 为 `translation` 或 `romanization` 时显示译文或罗马音；写上 `highlightColor` 后，已唱部分自左向右染色，按逐词时间推进，适合单行显示；`highlightStyle` 为 `word` 时改为逐词由 `color` 过渡到 `highlightColor`，换行也准确。
+
+`background.melismaMesh` 是网格背景组件，实际由 `MelismaBackground` 渲染。`lyrics.native` 的统一混合请使用 `mixBlendMode`：`normal`、`multiply`、`screen`、`overlay`、`darken`、`lighten`、`color-dodge`、`color-burn`、`soft-light`、`hard-light`、`difference`、`exclusion`、`hue`、`saturation`、`color`、`luminosity`、`plus-lighter`、`plus-darker`、`destination-out`，也可写对应的 camelCase 名称。混合模式直接作用于歌词渲染表面。MelismaKit 1.1.1 不能分别渲染不同的 `inactiveBlendMode`、`currentBlendMode`、`highlightBlendMode`，也不能只隐藏活动主行（`coverBlurHideActiveMainLine`）。这些旧键仍可读取，但不能依赖其实现分层效果；需要独立合成时使用自绘层。
 
 ## 数据与表达式
 
@@ -202,8 +292,8 @@ manifest 顶层的 `let` 为反复出现的表达式命名，例如 `"let": {"he
 | `lyrics` | `lyrics.document@1`、`lyrics.derived@1`、`lyrics.prefs@1`、`lyrics.source@1` | 全文、逐词时间、翻译、罗马音、背景人声；当前行与间奏；用户的歌词设置；TTML 源文本 |
 | `theme` | `theme@1`、`theme.foreground@1`、`theme.analysis@1` | ThemeStore 的语义角色；各控件前景策略下的颜色；封面分析结果 |
 | `audio` | `audio.raw@1`、`audio.bands@1`、`audio.led@1`、`audio.spectrum@1` | 共享 PCM、FFT、RMS、峰值与可用状态；分频能量与鼓点；LED；`spectrum()` |
-| `viewport`、`motion` | `viewport@1`、`motion@1` | 实际视口、显示比例、可访问性；按用户动画速度换算的 token 时长 |
-| `host`、`prefs` | `host@1`、`host.pointer@1`、`prefs@1` | 宿主状态与布局、指针；用户设置 |
+| `viewport`、`motion` | `viewport@1`、`motion@1` | 实际视口、显示比例、深浅外观、可访问性；按用户动画速度换算的 token 时长 |
+| `host`、`prefs` | `host@1`、`host.pointer@1`、`prefs@1`、`playbackControls.autoHide@1` | 宿主状态与布局、指针；用户设置与播放控件显隐 |
 | `like`、`library` | `like@1`、`like.state@1`、`library.playlists@1` | 喜欢状态（`like.state` 为 none、liked 或 disliked）、播放列表 |
 | `output` | `output@1` | 当前输出设备的名称与图标、是否跟随系统、可选设备列表 |
 | `queue` | `queue@1`、`queue.items@1` | 播放队列：数量、位置、接下来的曲目；完整队列 |
@@ -223,7 +313,11 @@ manifest 顶层的 `let` 为反复出现的表达式命名，例如 `"let": {"he
 
 `host.layout` 给出内置宿主为皮肤安排的位置，单位为视口点：`artwork`、`lyrics`、`miniPlayer`、`canvas` 与 `window` 各含 x、y、width、height、midX、midY，`scale` 为宿主缩放。歌词显隐时随之更新。
 
-窗口里的视口是 App 播放条上方的区域：`50%`、`vh` 与 `viewport.height` 都按这块区域计算，内容居中时便以播放条之上的高度为准，与内置皮肤一致。`host.layout.miniPlayer` 是播放条在视口下方的位置，`host.layout.window` 是从视口原点到窗口底边的整块区域；背景要铺到播放条下面时，把 `frame` 写成 `{"x": 0, "y": 0, "anchor": "topLeading", "width": "100%", "height": "=host.layout.window.height"}`。全屏时 `window` 与视口相同。把节点 `frame` 写成 `"x": "=host.layout.lyrics.x"` 并配 `"anchor": "topLeading"`，即可与内置皮肤对齐。`prefs.artBackgroundEnabled`、`prefs.artworkScale` 与 `prefs.miniPlayerAutoHide` 按当前界面读取用户设置。
+窗口里的视口是 App 播放条上方的区域：`50%`、`vh` 与 `viewport.height` 都按这块区域计算，内容居中时便以播放条之上的高度为准，与内置皮肤一致。`descriptor.windowContentBias` 可以在这块可用区域里做一次视觉补偿，单位是内容高度 1000 点时的点值，正数向下；只影响内置预设的普通窗口，场景皮肤自行布局，全屏不受影响。`host.layout.miniPlayer` 是播放条在视口下方的位置，`host.layout.window` 是从视口原点到窗口底边的整块区域；背景要铺到播放条下面时，把 `frame` 写成 `{"x": 0, "y": 0, "anchor": "topLeading", "width": "100%", "height": "=host.layout.window.height"}`。全屏时 `window` 与视口相同。把节点 `frame` 写成 `"x": "=host.layout.lyrics.x"` 并配 `"anchor": "topLeading"`，即可与内置皮肤对齐。`prefs.artBackgroundEnabled` 与 `prefs.artworkScale` 按当前界面读取用户设置。
+
+全屏自绘播放控件可在 `requires` 声明 `playbackControls.autoHide@1`，并给控件组设置 `"visible": "=!host.playbackControlsIdle"`。指针静止达到当前皮肤设置的秒数时，`host.playbackControlsIdle` 变为真，移动时恢复为假。这个字段按状态变化更新，可以用于整组控件。若需要在暂停、拖动进度或打开队列时继续显示，可在显隐表达式中加入相应条件。
+
+`prefs.playbackControlsAutoHide` 返回当前皮肤设置的秒数。常显和窗口场景的值为 0，此时 `host.playbackControlsIdle` 恒为假。已有皮肤使用的 `prefs.miniPlayerAutoHide` 返回同一个值。
 
 播放队列可以完全由皮肤绘制。声明 `queue.items@1` 后，`queue.items` 是队列中每首曲目的记录（id、index、title、artist、album、duration、isCurrent），`queue.currentIndex` 为当前曲目的序号，`queue.title` 为队列名称，`queue.available` 表示当前来源有本地队列。用 `scroll` 包住 `repeat`，`scrollTo` 绑定 `queue.currentIndex`，只绘制可见的行；`artwork` 写上 `"track": "=item.id"` 即显示该曲目的缩略图；点击行时执行 `{"do": "queue.play", "value": "=item.index"}`。面板随 `host.queueVisible` 显隐，宽高、背景与排版都由皮肤决定。根节点的 `controls` 列出 `queue` 后，宿主不再叠加自己的队列面板。
 
@@ -231,7 +325,7 @@ manifest 顶层的 `let` 为反复出现的表达式命名，例如 `"let": {"he
 
 颜色提供 sRGB、Display P3 与 OKLCH 成员。`contrastRatio(a, b)` 给出 WCAG 对比度；`readable(背景, 候选1, 候选2)` 返回在背景上更易读的候选色，候选默认为白与黑，适合自绘面板上的文字。外部播放源没有本地 PCM 时，`audio.availability` 为 `externalAudioUnavailable`。只在可见节点引用音频时租用共享分析。
 
-`clock.position` 是音频进度；`clock.lyrics` 是含视觉偏移的歌词文档时间。点击歌词使用 `seekToLyric` 或 `lyricTime(index)`，避免把视觉提前量带进跳转。
+`clock.position` 是音频进度；`clock.lyrics` 是含视觉偏移的歌词文档时间。点击歌词使用 `seekToLyric` 或 `lyricTime(index)`，仅接受非负整数行号。前奏的 -1、越界或非有限源起点没有跳转目标；优先直接用 `seekToLyric`。对 `lyricTime` 做算术前先判空，避免把空目标变为 0，也不要把视觉提前量带进跳转。
 
 常量在编译时折叠；曲目、主题和参数按变化更新；只有引用时钟、音频或逐帧效果的节点进入显示时间线。进入时间线的节点每帧只重算逐帧的属性，其余属性保留到数据变化；但它每帧重建自身与全部子节点，所以逐帧的值应写在叶子节点上，不要写在包着控件的图层上。`camera`、`filter` 与 `bloom` 各自带时间线，只逐帧改变几何与着色，不重建子树，因此镜头漂移可以放心写在根图层上。`host.pointerIdle` 只在指针停下或再次移动时变化，可以放心用来隐藏整组控件；`host.pointerIdleTime` 逐帧更新。`host.pointerY` 是指针在视口中的纵坐标，按视口高度的 1/24 取整，只在跨过一格时变化；与 `host.pointerInside` 一起，可以让控件只在指针靠近时出现。`host.popoutOpen` 在弹出式控件栈展开时为真，可让控件在指针移到上方弹出的按钮时保持显示。时间线跟随显示器，不另设帧率上限。节点的时间线在它读到的输入全部静止后歇下：只依赖时钟、歌词或音频的节点在暂停的一刻停下；读 `time` 的节点随播放流缓缓停稳后停下；`follow()` 落定后停下；关键帧、`host.pointerIdleTime` 与 `time.free` 一直运行。
 
@@ -258,7 +352,7 @@ manifest 顶层的 `let` 为反复出现的表达式命名，例如 `"let": {"he
 
 `scene.events` 让场景在宿主事件发生时执行操作，写法与 `on` 相同：`trackChange`、`artworkChange`、`motionArtworkReady`、`playbackStart`、`playbackPause`、`seek`、`volumeChange`、`orderChange`、`lyricsChange`、`lyricLineChange`、`interludeStart`、`interludeEnd`、`themeChange`、`viewportChange`、`visibilityChange`、`fullscreenHostChange`、`lyricsVisibilityChange` 与 `audioAvailabilityChange`。场景不可见时只响应 `visibilityChange`。
 
-`transition` 让节点随 `visible` 淡入淡出，可用 `+` 叠加 `scale`、`blur`、`fromTop`、`fromBottom`、`fromLeading`、`fromTrailing`，例如 `"transition": "fade+fromBottom"`；写成记录时可加 token、duration、bounce、distance、scale 与 blur。`glyphs` 用于文字：进入时每个字各自从模糊中显现，先后错落，`stagger` 为 0 到 1，越大越分散；离开时按其余写法整体退场，例如 `"glyphs+blur"` 让旧行整体模糊淡出。带 transition 的节点隐藏后仍保留，不接收点击；减弱动态效果时只保留淡入淡出。
+`transition` 让节点随 `visible` 淡入淡出，可用 `+` 叠加 `scale`、`blur`、`fromTop`、`fromBottom`、`fromLeading`、`fromTrailing`，例如 `"transition": "fade+fromBottom"`；写成记录时可加 token、duration、bounce、distance、scale 与 blur；`delay` 与 `exitDelay` 分别延迟出现与退场（秒，默认 0）。`glyphs` 用于文字：进入时每个字各自从模糊中显现，先后错落，`stagger` 为 0 到 1，越大越分散；离开时按其余写法整体退场，例如 `"glyphs+blur"` 让旧行整体模糊淡出。带 transition 的节点隐藏后仍保留，不接收点击；减弱动态效果时只保留淡入淡出。
 
 `key` 的值变化时，旧内容按 `transition` 离开、新内容进入，未写 transition 时淡入淡出；离开的一份朝反方向移动。把歌词行写成 `"key": "=lyrics.currentIndex"`，换行时上一行就会被新行推走。离开的一份默认只用一半时长，可在 transition 中以 `leaveDuration` 指定。
 
@@ -326,7 +420,7 @@ token 可以是名称，也可以是与 `animation` 相同的记录。`spring` �
 }}
 ```
 
-`easeIn`、`easeOut`、`easeInOut` 与 `backOut` 把 0 到 1 的进度映射为缓动曲线，`backOut` 带回弹。表达式里的时长宜写成 MotionKit token 的倍数：声明 `motion@1` 后，`motion.emphasis`、`motion.contentReplacement` 等给出各 token 按用户动画速度换算后的秒数，`motion.speed` 为相对标准速度的倍率；上例的 0.5 可写作 `motion.emphasis`。颜色同理取自 `theme.*`，皮肤便随歌曲换色。`presentation.controlForeground` 为 `fixedLight` 的皮肤画在暗场上，`theme.*` 与 `viewport.isDark` 始终按深色外观给出，日间模式下也取夜间配色。逐字运动与 `glyphs` 过渡可以叠加；`outline` 为每个字描边，写成宽度，或 `{width, color, hollow}`，`hollow` 只留外圈，适合做空心衬底大字；宽度为 0 时不描边。`extrude` 为每个字加上实心的厚度，写成深度，或 `{depth, angle, color, endColor}`，颜色由近及远渐变。glyphMotion 另有 `split`（红蓝错开的点数，逐字色散）与 `smearX`/`smearY`（沿位移方向的拖影）。`glow` 写成 `{radius, color, core}`，给每个字加上贴合字形的辉光：一层模糊副本取半径的七分之一（模糊最多 16 点），贴着字形形成亮边；更远的光是一团以字为中心、随距离近似平方衰减的圆形光晕，伸到字外约 1.5 倍半径，不用模糊，所以大半径也不拖慢渲染；这些都以加亮叠在字上，`core`（0 到 1）同时把字本身提亮到接近白色；亮度由 glyphMotion 的 `glow` 逐字决定（0 不亮，1 全亮，大于 1 是更亮的一闪），光随字一起运动；半径为 0 时不发光。在 `render: "gpu"` 图层里，辉光是真实的泛光：发光的字先画进一组逐级减半的高动态范围画面，各级按倍频程等权叠加，得到光在空气与镜头中散射的平方反比衰减，近处贴合字形，远处化作一层宽阔的薄晕，`radius` 即这层薄晕所及的距离。`strength`（默认 2.5）为曝光，`haze`（默认 1.4）加厚最外两级的薄晕，`saturation`（0 到 2，默认 1）调节光色浓淡，0 为无色的白光；光越淡，颜色越饱和，色相按色系偏移：淡黄偏向橙红，红偏向紫，绿与青偏向蓝。每个字的辉光取自己的颜色，同一画面最多分三组光色，更多颜色并入最接近的一组。减弱动态效果时逐字运动停止，描边与厚度保留。
+`easeIn`、`easeOut`、`easeInOut` 与 `backOut` 把 0 到 1 的进度映射为缓动曲线，`backOut` 带回弹。表达式里的时长宜写成 MotionKit token 的倍数：声明 `motion@1` 后，`motion.emphasis`、`motion.contentReplacement` 等给出各 token 按用户动画速度换算后的秒数，`motion.speed` 为相对标准速度的倍率；上例的 0.5 可写作 `motion.emphasis`。颜色同理取自 `theme.*`，皮肤便随歌曲换色。`presentation.controlForeground` 为 `fixedLight` 的皮肤画在暗场上，`theme.*` 与 `viewport.isDark` 始终按深色外观给出，日间模式下也取夜间配色；App 自身的深浅外观由 `viewport.appIsDark` 与 `viewport.appColorScheme`（`"dark"` 或 `"light"`）给出，任何皮肤读到的都是实际外观，可据此在日间调亮场景。逐字运动与 `glyphs` 过渡可以叠加；`outline` 为每个字描边，写成宽度，或 `{width, color, hollow}`，`hollow` 只留外圈，适合做空心衬底大字；宽度为 0 时不描边。`extrude` 为每个字加上实心的厚度，写成深度，或 `{depth, angle, color, endColor}`，颜色由近及远渐变。glyphMotion 另有 `split`（红蓝错开的点数，逐字色散）与 `smearX`/`smearY`（沿位移方向的拖影）。`glow` 写成 `{radius, color, core}`，给每个字加上贴合字形的辉光：一层模糊副本取半径的七分之一（模糊最多 16 点），贴着字形形成亮边；更远的光是一团以字为中心、随距离近似平方衰减的圆形光晕，伸到字外约 1.5 倍半径，不用模糊，所以大半径也不拖慢渲染；这些都以加亮叠在字上，`core`（0 到 1）同时把字本身提亮到接近白色；亮度由 glyphMotion 的 `glow` 逐字决定（0 不亮，1 全亮，大于 1 是更亮的一闪），光随字一起运动；半径为 0 时不发光。在 `render: "gpu"` 图层里，辉光是真实的泛光：发光的字先画进一组逐级减半的高动态范围画面，各级按倍频程等权叠加，得到光在空气与镜头中散射的平方反比衰减，近处贴合字形，远处化作一层宽阔的薄晕，`radius` 即这层薄晕所及的距离。`strength`（默认 2.5）为曝光，`haze`（默认 1.4）加厚最外两级的薄晕，`saturation`（0 到 2，默认 1）调节光色浓淡，0 为无色的白光；光越淡，颜色越饱和，色相按色系偏移：淡黄偏向橙红，红偏向紫，绿与青偏向蓝。每个字的辉光取自己的颜色，同一画面最多分三组光色，更多颜色并入最接近的一组。减弱动态效果时逐字运动停止，描边与厚度保留。
 
 文字默认按像素栅格绘制，缓慢缩放或平移时会一格一格地跳。`text` 写上 `"subpixel": true` 后，每个字按字形轮廓填充，位置与字号连续变化，适合镜头缓推和逐字慢移的大字；表情符号等没有轮廓的字仍按原方式绘制。
 
@@ -452,7 +546,9 @@ declare const host: {
 
 节点的 `resolution`（0.25 至 1）让其内容以更低分辨率绘制后放大，再乘以渲染质量，适合雾、渐变等柔和的背景；节点自身的滤镜与泛光随后按常规分辨率叠加，颗粒依旧清晰。
 
-整屏画面可在 layer 上写 `render: "gpu"`，其子节点合进一张 Metal 画面，按自己的显示时钟绘制，画面静止时随之停歇。子节点可用 `shape`（矩形、圆、椭圆与 `path`，可带 `stroke`、`trimStart`、`trimEnd`、`rotation`、`blur`，`path` 还可带 angular `gradient` 遮罩）、`gradient`、`fog`、`particles`、`comet` 与 `text`，也可嵌套 `layer`（可带 `offsetX`、`offsetY`）与 `layout: "free"` 的 `repeat`；属性与表达式照常书写，粒子可带 `motionBlur`，嵌套节点各按自己的 `depth` 取镜头视差，未写时随父层。画面空无一物时随之隐去。`text` 取字体、字号、字距、行距、对齐、行数、颜色、旋转、缩放、偏移、`blur`、`glow` 与 `glyphMotion`，字形经 Core Text 排版后按字号缓存，在 GPU 上逐字绘制，适合整屏逐字运动的歌词。图层的镜头取 `x`、`y`、`zoom`、`perspective`、`rotation`、`rotationX` 与 `rotationY`，倾斜与同一镜头下的其他图层重合；滤镜取 `grain`、`fov`、`bokeh`、`heat` 与 `lut`，热浪、虚焦、畸变、光谱色散和边缘模糊依次在这张画面上完成，放大时依次叠加调色与颗粒；`resolution` 决定这张画面的分辨率。
+整屏画面可在 layer 上写 `render: "gpu"`，其子节点合进一张 Metal 画面，按自己的显示时钟绘制，画面静止时随之停歇。子节点可用 `shape`（矩形、圆、椭圆与 `path`，可带 `stroke`、`trimStart`、`trimEnd`、`rotation`、`blur`，`path` 还可带 angular `gradient` 遮罩）、`gradient`、`fog`、`particles`、`comet`、`text` 与 `shader`，也可嵌套 `layer`（可带 `offsetX`、`offsetY`）与 `layout: "free"` 的 `repeat`；属性与表达式照常书写，粒子可带 `motionBlur`，嵌套节点各按自己的 `depth` 取镜头视差，未写时随父层。画面空无一物时随之隐去。`text` 取字体、字号、字距、行距、对齐、行数、颜色、旋转、缩放、偏移、`blur`、`glow` 与 `glyphMotion`，字形经 Core Text 排版后按字号缓存，在 GPU 上逐字绘制，适合整屏逐字运动的歌词。图层的镜头取 `x`、`y`、`zoom`、`perspective`、`rotation`、`rotationX` 与 `rotationY`，倾斜与同一镜头下的其他图层重合；滤镜取 `grain`、`fov`、`bokeh`、`heat` 与 `lut`，热浪、虚焦、畸变、光谱色散和边缘模糊依次在这张画面上完成，放大时依次叠加调色与颗粒；`resolution` 决定这张画面的分辨率。
+
+`shader` 放进 `render: "gpu"` 图层后，先画进一张自己的画面，再像其他子节点一样按 `frame`、`depth` 与镜头摆上图层，图层的滤镜因此也作用于它；混合方式可写 `blendMode: "plusLighter"`。它的 `resolution` 是图层画面分辨率的份额，画面大小按 `frame` 计、不随镜头推拉改变，`feedback` 的上一帧因此不会被镜头清空。图层若定格绘制（`frameRate`），着色器随之定格，`deltaTime` 为两次绘制之间的秒数，指针输入不可用。用到时在 `requires` 写入 `render.gpu.shader@1`。
 
 `motionBlur` 让整张画面按一帧的位移留下拖尾，写成 0 到 2 的份额，0 关闭。位移是镜头运镜与元素自身运动之和：镜头平移、推拉时，画面里的字、粒子、圆环一起拖；镜头静止时，逐字入场、粒子飞行仍有自己的拖尾。每个字、每颗粒子、每个圆环只在自己的像素上沿自身轨迹积分，采样数随位移长度自适应，静止时不足半像素即跳过，因此没有额外的一遍全屏处理，字的拖尾也不会被相邻的元素拖出色边。悬浮控件不在 `render: "gpu"` 图层里，保持清晰。
 
@@ -502,7 +598,7 @@ float4 skinFragment(float2 uv, constant SkinUniforms& u, texture2d<float> artwor
 
 `in.position` 为像素坐标；`skinLinear` 与 `skinRepeat` 是两种现成的采样器。节点的 `resolution`（0.25 至 1）决定着色器画面的分辨率，柔和的背景用 0.5 至 0.75 足够。输出按预乘 alpha 与下层叠加，写 1 即为不透明。
 
-编译异步进行，错误显示在该节点。源码至多 1 MB；图片与封面按长边至多 2048 像素解码并生成 mip；GPU 上至多排队两帧，较慢的着色器只降低自己的帧率；GPU 耗时连续 60 帧超过每帧 25 毫秒时，节点停用并显示原因。请从[流彩样例](examples/skins/shader/shaders/flow.metal)开始。
+编译异步进行，错误显示在该节点。源码至多 1 MB；图片与封面按长边至多 2048 像素解码并生成 mip；GPU 上至多排队两帧，较慢的着色器只降低自己的帧率；GPU 耗时连续 60 帧超过每帧 25 毫秒时，节点停用并显示原因；在 `render: "gpu"` 图层里只计着色器自己的耗时，停用后不再绘制。请从[流彩样例](examples/skins/shader/shaders/flow.metal)开始。
 
 ## 参数、安装和开发
 
@@ -515,7 +611,7 @@ float4 skinFragment(float2 uv, constant SkinUniforms& u, texture2d<float> artwor
 ]
 ```
 
-`isUserVisible` 为 true 的参数出现在设置的皮肤选项与全屏快速面板中，只为少量重要选项开启。`visibleWhen` 可以引用其他 params，支持参数联动。相邻且 `section` 相同的参数归在同一小标题下。普通用户不编辑位置。场景用到 `control.miniPlayer` 时，快速面板同时列出播放条的可视化、自动隐藏与材质；用到 `background.host` 时，窗口设置列出艺术背景开关。每个参数占一行：名称在左，range 为定宽滑块，数值在滑块末尾。
+`tier` 为 `developer` 的参数只在运行时提供默认值，不出现在设置的皮肤选项、快速面板或任何调试开关中；作者的调参过程记在这里，用户看到的只有产品化后的那一项。`info` 给出参数标题旁信息标记的短说明。`isUserVisible` 为 true 的参数出现在设置的皮肤选项与全屏快速面板中，只为少量重要选项开启。`visibleWhen` 可以引用其他 params，支持参数联动。相邻且 `section` 相同的参数归在同一小标题下。普通用户不编辑位置。场景用到 `control.miniPlayer` 时，快速面板同时列出播放条的可视化、自动隐藏与材质；用到 `background.host` 时，窗口设置列出艺术背景开关。每个参数占一行：名称在左，range 为定宽滑块，数值在滑块末尾。
 
 参数默认立即生效。皮肤只在换行时读取某个值（例如把字体或节奏写进整行的版面）时，给该参数加 `"applies": "nextLine"`；用户调整这些参数后，设置与快速面板的参数列表底部会临时出现一行小字，列出刚调整的参数，提示从下一行歌词起生效；几秒后淡出。立即生效的参数省略该字段。
 
@@ -529,7 +625,7 @@ float4 skinFragment(float2 uv, constant SkinUniforms& u, texture2d<float> artwor
 
 场景的右键菜单列出当前歌曲的喜欢、添加到播放列表、查看详情、编辑歌曲信息与从资料库删除；从某个播放列表开始播放时，另有从该播放列表移除。支持自定义皮肤的版本在菜单末尾另有刷新皮肤与恢复默认皮肤。
 
-`lyricsLead` 是宿主识别的保留参数，单位为秒。声明后，它只把该皮肤的歌词时钟提前对应秒数，不改变原生歌词与其他皮肤；`clock.lyrics`、`lyrics.current` 与逐词进度都会一起前移。正值提前，默认 0.4 表示提前 400 毫秒。
+`lyricsLead` 是宿主识别的参数，单位为秒，取值限制在 -1 至 2。声明后，自绘时间表不再叠加原生的提前入场，`clock.lyrics`、`lyrics.current` 与逐词进度一起平移；正值提前，字潮默认为 0.2 秒。原生歌词、音频进度与其他皮肤不变。行记录的 `start` 用于显示，`seekTime` 是按源主行校准后的播放秒数。使用 `seekToLyric` 跳转，避免把显示提前量带入播放。
 
 “导入皮肤包”接受 ZIP。安装前，App 列出包里用到的脚本、着色器、字体与视频，确认后才安装。脚本与着色器在 App 内运行，只安装来源可信的包。“关联目录”供作者开发使用，登记时不经确认。
 
@@ -558,6 +654,7 @@ skin.capabilities 列出格式与接口版本、全部能力、节点、组件�
 
 ## 样例
 
+- [组件检阅台](examples/skins/component-lab/manifest.json)：开发者参考包，分组展示全部 83 个内置宿主组件、`styles` 样式复用、Flex/自适应网格、横向滚动、`host.safeInsets`、JS 脚本与 Metal 着色器。在 App 皮肤设置中选择「关联目录」指向 `docs/examples/skins/component-lab` 即可载入并实时对照调试（仅作开发参考，不随 App 内置打包）。
 - [唱片](examples/skins/vinyl/manifest.json)：自绘控件、旋转封面与音频绑定。
 - [浮光](examples/skins/glass/manifest.json)：可切换的艺术背景、随背景明暗变化的播放条、可调长度与显隐，以及在快速面板切换歌词高亮与层次。
 - [字里行间](examples/skins/poster/manifest.json)：全文歌词自绘、当前行逐词染色、滚动和点击跳转，控件在指针静止后淡出。

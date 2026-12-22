@@ -1,9 +1,16 @@
+import MelismaControls
 import SwiftUI
 
 /// Single official controls for authors who compose their own transport layout.
 struct SkinActionButton: View {
     enum Kind: String, CaseIterable {
         case playPause, previous, next, lyricsToggle, fullscreen, settings, quickPanel
+        var isTransport: Bool {
+            switch self {
+            case .playPause, .previous, .next: true
+            case .lyricsToggle, .fullscreen, .settings, .quickPanel: false
+            }
+        }
         var symbol: String {
             switch self {
             case .playPause: "play.fill"
@@ -25,6 +32,50 @@ struct SkinActionButton: View {
     @Environment(\.skinNativeControls) private var native
 
     var body: some View {
+        Group {
+            if kind.isTransport {
+                transportButton
+            } else {
+                plainButton
+            }
+        }
+        .disabled(disabled)
+        .skinControlRegion()
+        .skinProvidesControls(reportsControls ? (SkinSceneControl(rawValue: kind.rawValue).map { [$0] } ?? []) : [])
+    }
+
+    /// Transport kinds use the same MelismaKit controls as the mini players,
+    /// keeping this button's geometry, color and enable rules. The remaining
+    /// kinds stay plain symbol buttons.
+    @ViewBuilder
+    private var transportButton: some View {
+        let p = playback.stablePresentation
+        let metrics = ControlMetrics.symbolButton(
+            fontSize: configuration.number("fontSize", fallback: 20)
+        )
+        let color = configuration.color(fallback: .primary)
+        switch kind {
+        case .playPause:
+            AnimatedMediaControlButton(
+                kind: .playPause(isPlaying: p.isPlaying), enabled: !disabled,
+                metrics: metrics, color: color, disabledColor: color, action: actions.playPause
+            )
+        case .previous:
+            AnimatedMediaControlButton(
+                kind: .skip(.previous), enabled: !disabled,
+                metrics: metrics, color: color, disabledColor: color, action: actions.previous
+            )
+        case .next:
+            AnimatedMediaControlButton(
+                kind: .skip(.next), enabled: !disabled,
+                metrics: metrics, color: color, disabledColor: color, action: actions.next
+            )
+        default:
+            EmptyView()
+        }
+    }
+
+    private var plainButton: some View {
         Button(action: invoke) {
             Image(systemName: symbol)
                 .font(.system(size: configuration.number("fontSize", fallback: 20), weight: .semibold))
@@ -33,10 +84,7 @@ struct SkinActionButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(disabled)
         .accessibilityLabel(label)
-        .skinControlRegion()
-        .skinProvidesControls(reportsControls ? (SkinSceneControl(rawValue: kind.rawValue).map { [$0] } ?? []) : [])
     }
 
     private var symbol: String {

@@ -18,7 +18,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--translation", choices=["none", "provider", "openai", "auto"], default="none")
     p.add_argument("--offset-ms", type=int, default=0)
     p.add_argument("--ms-digits", type=int, choices=[2, 3], default=3)
-    p.add_argument("--sources", default="LRCLIB,QM,KG,NE", help="Comma-separated: LRCLIB,QM,KG,NE")
+    p.add_argument("--sources", default="QM,KG,NE,LRCLIB", help="Comma-separated: QM,KG,NE,LRCLIB")
 
     p.add_argument("--openai-base-url", default="")
     p.add_argument("--openai-api-key", default="")

@@ -101,9 +101,9 @@ struct StoreTrackListView: View {
                 page.summary.refresh()
             }
         } else if let page, let ids = page.ids {
-            if ids.isEmpty, page.isSearching, !hasHeader {
+            if ids.isEmpty, page.isSearching, page.moreIDs.isEmpty, !hasHeader {
                 noResultsView(page.searchText)
-            } else if ids.isEmpty, !hasHeader {
+            } else if ids.isEmpty, !page.isSearching, !hasHeader {
                 LibraryNoSongsView(onImport: session.importer.map { importer in
                     { Task { await importer.importFromPicker() } }
                 })
@@ -181,16 +181,34 @@ struct StoreTrackListView: View {
                             .padding(.bottom, 8)
                             .transaction { $0.animation = nil }
                     }
+                    // Selecting is for the list's own songs.
+                    let more = page.multiselect.isActive ? [] : page.moreIDs
                     if ids.isEmpty, page.isSearching {
-                        noResultsSection
-                            .transaction { $0.animation = nil }
+                        if more.isEmpty {
+                            noResultsSection
+                                .transaction { $0.animation = nil }
+                        }
                     } else {
                         StoreTrackRows(page: page, ids: ids, onEdit: { editRequest = TrackEditRequest(ids: $0) },
-                                       onDelete: { deletionRequest = $0 })
+                                       onDelete: { deletionRequest = $0 }, endsList: more.isEmpty)
                             .padding(.horizontal, Constants.Layout.listHorizontalPadding)
                             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.contentSpace)).minY } action: {
                                 rowsTop = $0
                             }
+                            .transaction { $0.animation = nil }
+                    }
+                    if !more.isEmpty {
+                        Text("更多结果")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, Constants.Layout.listHorizontalPadding)
+                            .padding(.top, 20)
+                            .padding(.bottom, 6)
+                            .transaction { $0.animation = nil }
+                        StoreTrackRows(page: page, ids: more, isMore: true, onEdit: { editRequest = TrackEditRequest(ids: $0) },
+                                       onDelete: { deletionRequest = $0 })
+                            .padding(.horizontal, Constants.Layout.listHorizontalPadding)
                             .transaction { $0.animation = nil }
                     }
                 }
@@ -284,8 +302,11 @@ private struct StoreTrackRowItem: Identifiable {
 private struct StoreTrackRows: View {
     let page: StoreTrackListPage
     let ids: [String]
+    /// 「更多结果」: songs from outside the list.
+    var isMore = false
     let onEdit: ([UUID]) -> Void
     let onDelete: (TrackDeletionConfirmationRequest) -> Void
+    var endsList = true
 
     @Environment(\.storeLibrarySession) private var session
     @Environment(\.libraryTrackActions) private var trackActions
@@ -297,7 +318,7 @@ private struct StoreTrackRows: View {
     @Environment(\.motionTokens) private var motionTokens
     @Environment(\.motionPolicy) private var motionPolicy
 
-    private let bottomSpacerHeight: CGFloat = 160
+    private var bottomSpacerHeight: CGFloat { endsList ? 160 : 0 }
 
     var body: some View {
         let palette = themeStore.appForegroundPalette
@@ -314,7 +335,7 @@ private struct StoreTrackRows: View {
             artworkTintMode: settings.artworkTintMode
         )
         Group {
-            if page.multiselect.isActive {
+            if page.multiselect.isActive, !isMore {
                 selectionRows(presentation: presentation)
                     .transition(.identity)
             } else {
@@ -340,10 +361,10 @@ private struct StoreTrackRows: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .frame(height: page.rowHeight(ids[index]), alignment: .leading)
             },
-            onRowPrepared: { page.prepareRows(around: $0) }
+            onRowPrepared: { page.prepareRows(around: $0, in: ids) }
         )
         .frame(maxWidth: .infinity)
-        .frame(height: page.rowsHeight + bottomSpacerHeight, alignment: .top)
+        .frame(height: page.rowsHeight(ids) + bottomSpacerHeight, alignment: .top)
     }
 
     private func selectionRows(presentation: StoreTrackRowsPresentation) -> some View {
@@ -394,8 +415,8 @@ private struct StoreTrackRows: View {
                     isSelected: isSelected,
                     selectionContinuity: continuity,
                     showsSelectionBackground: false,
-                    leadingIndexText: page.leadingIndexText(for: id, at: index),
-                    showsArtwork: page.showsArtwork,
+                    leadingIndexText: isMore ? nil : page.leadingIndexText(for: id, at: index),
+                    showsArtwork: isMore || page.showsArtwork,
                     onTap: { extending in tap(model.id, extending: extending) },
                     onLyricSnippetTap: model.lyricSnippetStartTime.map { time in { play(from: id, at: time) } },
                     rowPrimaryColor: presentation.primaryColor,
@@ -418,8 +439,8 @@ private struct StoreTrackRows: View {
                 ) {
                     LibraryTrackDragPayload(
                         sessionID: trackActions.dragSessionID,
-                        sourceSelectionIdentity: page.selection.queueIdentity,
-                        trackIDs: LibraryTrackDragPayload.draggedIDs(
+                        sourceSelectionIdentity: isMore ? "search" : page.selection.queueIdentity,
+                        trackIDs: isMore ? [model.id] : LibraryTrackDragPayload.draggedIDs(
                             startingAt: model.id, selectedIDs: page.multiselect.selectedIDs, orderedIDs: page.orderedUUIDs)
                     )
                 }
@@ -440,8 +461,8 @@ private struct StoreTrackRows: View {
                     isPlaying: presentation.currentTrackID == model.id,
                     isSelected: true,
                     enableSecondaryInteractions: false,
-                    leadingIndexText: page.leadingIndexText(for: id, at: index),
-                    showsArtwork: page.showsArtwork,
+                    leadingIndexText: isMore ? nil : page.leadingIndexText(for: id, at: index),
+                    showsArtwork: isMore || page.showsArtwork,
                     onTap: { _ in },
                     rowPrimaryColor: presentation.primaryColor,
                     rowSecondaryColor: presentation.secondaryColor,
@@ -463,7 +484,7 @@ private struct StoreTrackRows: View {
     // MARK: Menus (v1 `PlaylistDetailView.trackMenu`)
 
     private var removeFromCurrentPlaylist: ((UUID) -> Void)? {
-        guard let playlistID = page.playlistID, let remove = trackActions.removeFromPlaylist else { return nil }
+        guard !isMore, let playlistID = page.playlistID, let remove = trackActions.removeFromPlaylist else { return nil }
         return { id in
             Task<Void, Never> { await remove([id], playlistID) }
         }
@@ -471,14 +492,14 @@ private struct StoreTrackRows: View {
 
     @ViewBuilder
     private func menu(for model: TrackRowModel) -> some View {
-        if page.multiselect.isActive, page.multiselect.selectedIDs.contains(model.id) {
+        if !isMore, page.multiselect.isActive, page.multiselect.selectedIDs.contains(model.id) {
             selectionMenu
         } else {
             TrackActionMenuContent(
                 subject: TrackMenuSubject(id: model.id, isPlayable: !model.isMissing,
                                           canRelocate: page.list.row(model.id.uuidString)?.canRelocate == true),
                 canSelectMultiple: !page.isSearching,
-                selectedPlaylistID: page.playlistID,
+                selectedPlaylistID: isMore ? nil : page.playlistID,
                 onSelectMultiple: { page.multiselect.begin(at: model.id) },
                 onPlay: { play(from: model.id.uuidString) },
                 onPlayNext: playbackCoordinator.canInsertTracksAfterCurrent ? { playNext([model.id]); return 0 } : nil,
@@ -568,6 +589,10 @@ private struct StoreTrackRows: View {
     // MARK: Actions
 
     private func tap(_ id: UUID, extending: Bool) {
+        if isMore {
+            play(from: id.uuidString)
+            return
+        }
         if LibraryRowInput.selectionModifiersHeld {
             page.multiselect.updateModifiers(held: true, isAllowed: !ids.isEmpty)
         }
@@ -589,7 +614,11 @@ private struct StoreTrackRows: View {
     private func play(from id: String, at time: Double? = nil) {
         Task {
             do {
-                try await page.play(from: id, at: time)
+                if isMore {
+                    try await page.playMore(from: id, at: time)
+                } else {
+                    try await page.play(from: id, at: time)
+                }
             } catch {
                 Log.error("[StoreTrackList] play failed: \(error)", category: .audio)
             }

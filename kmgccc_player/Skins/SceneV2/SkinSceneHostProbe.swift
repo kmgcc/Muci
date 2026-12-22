@@ -17,7 +17,9 @@ struct SkinSceneHostProbe: NSViewRepresentable {
             for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didChangeScreenNotification] {
                 NotificationCenter.default.addObserver(self, selector: #selector(changed), name: name, object: window)
             }
-            NotificationCenter.default.addObserver(self, selector: #selector(changed), name: SkinHoverLatch.presenceChanged, object: nil)
+            for name in [NSApplication.didBecomeActiveNotification, NSApplication.didResignActiveNotification, SkinHoverLatch.presenceChanged] {
+                NotificationCenter.default.addObserver(self, selector: #selector(changed), name: name, object: nil)
+            }
             updateTrackingAreas(); publish()
         }
         override func updateTrackingAreas() {
@@ -27,10 +29,10 @@ struct SkinSceneHostProbe: NSViewRepresentable {
             addTrackingArea(area); tracking = area
         }
         override func mouseEntered(with event: NSEvent) { data?.updateHostFacts(["host.pointerInside": .boolean(true)]); moved(event) }
-        override func mouseExited(with event: NSEvent) { data?.updateHostFacts(["host.pointerInside": .boolean(false)]); moved(nil) }
+        override func mouseExited(with event: NSEvent) { data?.updateHostFacts(["host.pointerInside": .boolean(false)]) }
         override func mouseMoved(with event: NSEvent) { moved(event) }
         private func moved(_ event: NSEvent?) {
-            data?.pointerMoved()
+            data?.pointerMoved(restartsPlaybackControlsIdle: true)
             guard let event, bounds.height > 0 else { return }
             // A pointer already inside when the probe appears reports itself only by moving.
             let point = convert(event.locationInWindow, from: nil)
@@ -44,8 +46,23 @@ struct SkinSceneHostProbe: NSViewRepresentable {
         @objc private func changed() { publish() }
         func publish() {
             guard let window, let data else { return }
-            data.updateHostFacts(["host.isKeyWindow": .boolean(window.isKeyWindow),
-                                  "host.popoutOpen": .boolean(SkinHoverLatch.isExclusiveOpen)])
+            var hostFacts: [String: SkinValue] = [
+                "host.isKeyWindow": .boolean(window.isKeyWindow),
+                "host.popoutOpen": .boolean(SkinHoverLatch.isExclusiveOpen),
+            ]
+            if !window.isKeyWindow || !NSApp.isActive {
+                hostFacts["host.pointerInside"] = .boolean(false)
+            } else if bounds.height > 0 {
+                let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
+                if !bounds.contains(point) {
+                    hostFacts["host.pointerInside"] = .boolean(false)
+                } else if data.host["host.pointerInside"]?.isTruthy == true {
+                    let y = isFlipped ? point.y : bounds.height - point.y
+                    let step = bounds.height / 24
+                    hostFacts["host.pointerY"] = .number(Double((y / step).rounded(.down) * step))
+                }
+            }
+            data.updateHostFacts(hostFacts)
             let inset = safeAreaInsets
             data.updateViewportFacts([
                 "viewport.maximumRefreshRate": .number(Double(window.screen?.maximumFramesPerSecond ?? 60)),

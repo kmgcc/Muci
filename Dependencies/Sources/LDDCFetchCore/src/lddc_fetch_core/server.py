@@ -175,7 +175,7 @@ class Handler(BaseHTTPRequestHandler):
             return
 
         artist = req.get("artist", "").strip() or None
-        source_names = req.get("sources", ["LRCLIB", "QM", "KG", "NE"])
+        source_names = req.get("sources", ["QM", "KG", "NE", "LRCLIB"])
         limit_per_source = int(req.get("limit_per_source", 20))
 
         # Parse sources
@@ -295,7 +295,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle_fetch(self, req: dict) -> None:
         """Handle legacy POST /fetch."""
-        sources = tuple(Source[s] for s in req.get("sources", ["LRCLIB", "QM", "KG", "NE"]))
+        sources = tuple(Source[s] for s in req.get("sources", ["QM", "KG", "NE", "LRCLIB"]))
         offset_ms = int(req.get("offset_ms", 0))
         ms_digits = int(req.get("ms_digits", 3))
 
@@ -320,7 +320,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _handle_fetch_separate(self, req: dict) -> None:
         """Handle legacy POST /fetch_separate."""
-        sources = tuple(Source[s] for s in req.get("sources", ["LRCLIB", "QM", "KG", "NE"]))
+        sources = tuple(Source[s] for s in req.get("sources", ["QM", "KG", "NE", "LRCLIB"]))
         offset_ms = int(req.get("offset_ms", 0))
         ms_digits = int(req.get("ms_digits", 3))
 

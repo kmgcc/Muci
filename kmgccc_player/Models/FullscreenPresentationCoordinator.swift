@@ -125,6 +125,8 @@ public final class FullscreenPresentationCoordinator {
         static let skinID = "fullscreenSkin"
         static let miniPlayerSpectrumEnabled = "miniPlayerSpectrumEnabled"
         static let userExplicitlyDisabledMiniPlayerSpectrum = "userExplicitlyDisabledMiniPlayerSpectrum_v1"
+        static let playbackControlsAutoHideBySkin = "fullscreenPlaybackControlsAutoHideBySkin"
+        static let legacyPlaybackControlsAutoHide = "fullscreenMiniPlayerAutoHideSeconds"
     }
 
     @ObservationIgnored
@@ -158,6 +160,22 @@ public final class FullscreenPresentationCoordinator {
     public var isMiniPlayerLEDEnabled: Bool { configuration.isMiniPlayerLEDEnabled }
     public var miniPlayerVisualization: AudioVisualizationKind { configuration.miniPlayerVisualization }
     public var isSkinVisualizerEnabled: Bool { configuration.isSkinVisualizerEnabled }
+
+    private var playbackControlsAutoHideBySkin = UserDefaults.standard.dictionary(
+        forKey: Keys.playbackControlsAutoHideBySkin
+    ) as? [String: Double] ?? [:]
+
+    func playbackControlsAutoHideSeconds(for skinID: String) -> Double {
+        // The old value is a read-only starting point for skins with no saved choice.
+        playbackControlsAutoHideBySkin[skinID]
+            ?? UserDefaults.standard.object(forKey: Keys.legacyPlaybackControlsAutoHide) as? Double
+            ?? 4
+    }
+
+    func setPlaybackControlsAutoHideSeconds(_ seconds: Double, for skinID: String) {
+        playbackControlsAutoHideBySkin[skinID] = seconds
+        UserDefaults.standard.set(playbackControlsAutoHideBySkin, forKey: Keys.playbackControlsAutoHideBySkin)
+    }
 
     private init() {
         migrateAndNormalize()

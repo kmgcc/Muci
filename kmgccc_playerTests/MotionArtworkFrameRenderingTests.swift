@@ -1,5 +1,6 @@
 import AppKit
 import CoreImage
+import CoreVideo
 import QuartzCore
 import XCTest
 @testable import kmgccc_player
@@ -181,6 +182,68 @@ final class MotionArtworkFrameRenderingTests: XCTestCase {
             let expectedImage = try XCTUnwrap(context.createCGImage(expected, from: expected.extent))
             XCTAssertEqual(try rgbaBytes(from: actualImage), try rgbaBytes(from: expectedImage), "\(orientation)")
         }
+    }
+
+    func testOrientationIdentityCheckDistinguishesUprightFromRotatedTransforms() {
+        XCTAssertTrue(MotionArtworkFrameOrientation.isIdentity(.identity))
+        XCTAssertTrue(MotionArtworkFrameOrientation.isIdentity(CGAffineTransform(translationX: 16, y: 8)))
+        XCTAssertFalse(MotionArtworkFrameOrientation.isIdentity(CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 4, ty: 0)))
+        XCTAssertFalse(MotionArtworkFrameOrientation.isIdentity(CGAffineTransform(a: 0, b: -1, c: 1, d: 0, tx: 0, ty: 8)))
+        XCTAssertFalse(MotionArtworkFrameOrientation.isIdentity(CGAffineTransform(a: -1, b: 0, c: 0, d: -1, tx: 8, ty: 4)))
+    }
+
+    func testPixelBufferDecoderZeroCopyUprightAndRotatedFallback() throws {
+        var pixelBuffer: CVPixelBuffer?
+        let attributes: [String: Any] = [
+            kCVPixelBufferIOSurfacePropertiesKey as String: [:] as [String: Any]
+        ]
+        let status = CVPixelBufferCreate(
+            kCFAllocatorDefault,
+            8,
+            4,
+            kCVPixelFormatType_32BGRA,
+            attributes as CFDictionary,
+            &pixelBuffer
+        )
+        XCTAssertEqual(status, kCVReturnSuccess)
+        let buffer = try XCTUnwrap(pixelBuffer)
+
+        CVPixelBufferLockBaseAddress(buffer, [])
+        if let base = CVPixelBufferGetBaseAddress(buffer)?.assumingMemoryBound(to: UInt8.self) {
+            let bytesPerRow = CVPixelBufferGetBytesPerRow(buffer)
+            for y in 0..<4 {
+                for x in 0..<8 {
+                    let offset = y * bytesPerRow + x * 4
+                    base[offset + 0] = 0                          // B
+                    base[offset + 1] = UInt8(y * 80)              // G
+                    base[offset + 2] = UInt8(x * 32)              // R
+                    base[offset + 3] = 255                        // A
+                }
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+
+        let fallbackSpace = try XCTUnwrap(CGColorSpace(name: CGColorSpace.itur_709))
+        let context = CIContext(options: nil)
+
+        let upright = try XCTUnwrap(MotionArtworkPixelBufferDecoder.decode(
+            buffer,
+            preferredTransform: .identity,
+            colorSpace: fallbackSpace,
+            imageContext: context
+        ))
+        XCTAssertEqual(upright.width, 8)
+        XCTAssertEqual(upright.height, 4)
+        XCTAssertEqual(upright.colorSpace?.name, fallbackSpace.name)
+
+        let rotated = try XCTUnwrap(MotionArtworkPixelBufferDecoder.decode(
+            buffer,
+            preferredTransform: CGAffineTransform(a: 0, b: 1, c: -1, d: 0, tx: 4, ty: 0),
+            colorSpace: fallbackSpace,
+            imageContext: context
+        ))
+        XCTAssertEqual(rotated.width, 4)
+        XCTAssertEqual(rotated.height, 8)
     }
 
     func testCenterSquareCropKeepsTheMiddleOfWideAndTallFrames() throws {

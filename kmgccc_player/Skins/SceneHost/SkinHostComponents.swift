@@ -40,12 +40,10 @@ extension SkinComponentContract {
         catalog.register("artwork.appleStyle") { snapshot, config in SkinClassicCoverPart(snapshot: snapshot, configuration: config, appleStyle: true) }
         catalog.register("artwork.rotatingDisc") { snapshot, config in SkinRotatingDiscPart(snapshot: snapshot, configuration: config) }
         catalog.register("artwork.coverGradientBlur") { snapshot, _ in SkinCoverGradientBlurArtworkPart(snapshot: snapshot) }
-        for part in ["shell", "label", "reels", "waveform", "overlay", "kmgLook"] {
-            catalog.register("cassette." + part) { snapshot, config in SkinCassettePart(snapshot: snapshot, part: part, configuration: config) }
-        }
+        catalog.register("artwork.cassette") { snapshot, _ in SkinCassettePart(snapshot: snapshot) }
         catalog.register("background.host") { snapshot, config in SkinHostBackgroundPart(snapshot: snapshot, configuration: config) }
         catalog.register("background.unifiedMesh") { snapshot, _ in UnifiedNowPlayingBackground(context: snapshot.context) }
-        catalog.register("background.amllMesh") { snapshot, config in SkinAppleMeshPart(snapshot: snapshot, configuration: config) }
+        catalog.register("background.melismaMesh") { snapshot, config in SkinAppleMeshPart(snapshot: snapshot, configuration: config) }
         catalog.register("background.coverGradientBlur") { snapshot, config in SkinCoverBlurPart(snapshot: snapshot, configuration: config) }
         catalog.register("background.art") { snapshot, _ in SkinArtBackgroundPart(snapshot: snapshot) }
         catalog.register("background.artworkBlur") { snapshot, config in
@@ -56,7 +54,7 @@ extension SkinComponentContract {
             SeamlessMarqueeText(text: config.text("text", fallback: snapshot.track?.title ?? ""), style: .custom(fontSize: config.number("fontSize", fallback: 24)), fontWeight: .regular, color: config.color(fallback: snapshot.theme.accentColor), speed: config.number("speed", fallback: 24))
         }
         catalog.register("text.trackDescription", isInteractive: true) { _, config in SkinTrackDescriptionComponent(configuration: config) }
-        catalog.register("panel.queue", isInteractive: true) { _, _ in SkinSceneQueuePanel() }
+        catalog.register("panel.queue", isInteractive: true) { _, config in SkinSceneQueuePanel(configuration: config) }
         for (id, action) in [("panel.quickAppearance", "quickPanel"), ("panel.trackDetail", "detail"), ("sheet.trackEdit", "edit"), ("sheet.externalInfo", "external"), ("sheet.settings", "settings")] {
             catalog.register(id, isInteractive: true) { _, config in SkinPanelLauncher(action: action, configuration: config) }
         }
@@ -89,10 +87,9 @@ struct SkinArtBackgroundPart: View {
 /// A black veil; adaptive nodes account for it when they read the backdrop.
 private struct SkinDimmingPart: View {
     let intensity: Double
-    @Environment(\.skinBackdropReadability) private var backdrop
     var body: some View {
         Color.black.opacity(intensity).allowsHitTesting(false)
-            .onChange(of: intensity, initial: true) { _, value in backdrop?.setDimming(value) }
+            .backdropLayer(.dimming(intensity))
     }
 }
 

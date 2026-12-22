@@ -7,6 +7,28 @@
 
 import Foundation
 
+nonisolated struct PlaybackQueueSnapshot: Codable, Equatable, Sendable {
+    enum Placement: String, Codable, Equatable, Sendable {
+        case context
+        case recommendation
+        case manual
+        case playNext
+    }
+
+    struct Entry: Codable, Equatable, Sendable {
+        let trackID: UUID
+        let placement: Placement
+    }
+
+    let sourceTrackIDs: [UUID]
+    let entries: [Entry]
+    let currentIndex: Int
+    let isShuffle: Bool
+    let temporaryMode: String?
+    let removedTrackIDs: Set<UUID>
+    let continuationSuppressed: Bool?
+}
+
 nonisolated struct PlaybackMemory: Codable, Equatable, Sendable {
     let savedAt: Date
     let trackID: UUID
@@ -14,6 +36,7 @@ nonisolated struct PlaybackMemory: Codable, Equatable, Sendable {
     let duration: Double
     var queueTrackIDs: [UUID]?
     var playbackOrderMode: String?
+    var queueSnapshot: PlaybackQueueSnapshot?
 }
 
 nonisolated struct PlaybackMemoryStore {

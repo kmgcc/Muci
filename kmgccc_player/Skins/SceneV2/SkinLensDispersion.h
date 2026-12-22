@@ -24,7 +24,7 @@ static inline float4 skinLensDispersion(float4 red, float4 yellow, float4 centre
     float neutral = min(rgb.r, min(rgb.g, rgb.b));
     float sourceNeutral = min(centre.r, min(centre.g, centre.b));
     float spill = 0.65 * max(neutral - sourceNeutral, neutral * separation);
-    rgb -= spill;
+    rgb = max(rgb - spill, float3(0));
 
     // Fade any matching spill in coverage too, while keeping coverage through the original shape.
     shared -= min(spill, max(0.0, shared - centre.a));

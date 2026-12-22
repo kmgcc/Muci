@@ -75,13 +75,21 @@ struct SkinDescriptor: Codable, Identifiable {
     var fullscreenTypography: FullscreenLyricsTypography = .defaultValue
     var fullscreenDimming: Double = AppSettings.FullscreenDefaults.dimmingIntensity
     var fullscreenOrder: Int = 500
+    /// Window Now Playing only: optical adjustment in points at a 1000 pt content
+    /// height, positive moves the skin's artwork down. Fullscreen ignores it.
+    var windowContentBias: CGFloat = 0
+    /// Fullscreen host integration declared by a package author. Nil for built-in
+    /// renderers and for packages that predate the declaration; runtime resolution
+    /// stays conservative for those.
+    var capabilities: SkinFullscreenCapabilities?
     var legacy: SkinLegacySettings?
 
     func withIdentity(id: String, name: String) -> Self {
         Self(id: id, name: name, detail: detail, systemImage: systemImage,
              surfaces: surfaces, presentation: presentation, audio: audio,
              artwork: artwork, fullscreenTypography: fullscreenTypography,
-             fullscreenDimming: fullscreenDimming, fullscreenOrder: fullscreenOrder, legacy: legacy)
+             fullscreenDimming: fullscreenDimming, fullscreenOrder: fullscreenOrder,
+             windowContentBias: windowContentBias, capabilities: capabilities, legacy: legacy)
     }
 
     static var coverTypography: FullscreenLyricsTypography {
@@ -91,15 +99,17 @@ struct SkinDescriptor: Codable, Identifiable {
             translationFontName: LyricsFontDefaults.skinTranslation,
             mainFontWeight: 600,
             translationFontWeight: 600,
-            mainFontSize: 64,
-            translationFontSize: 24
+            mainFontSize: 46,
+            translationFontSize: 19
         )
     }
 
     static var backdropTypography: FullscreenLyricsTypography {
         var typography = FullscreenLyricsTypography.defaultValue
         typography.mainFontWeight = 100
-        typography.translationFontWeight = 300
+        typography.translationFontWeight = 100
+        typography.mainFontSize = 45
+        typography.translationFontSize = 22
         return typography
     }
 }

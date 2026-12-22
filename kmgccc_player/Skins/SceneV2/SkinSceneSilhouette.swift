@@ -86,6 +86,7 @@ struct SkinSceneSilhouetteExtractor {
         data.set(.viewport, live.facts.merging([
             "viewport.surface": .text(surface.rawValue), "viewport.isFullscreen": .boolean(surface == .fullscreen),
             "viewport.isDark": .boolean(true), "viewport.colorScheme": .text("dark"),
+            "viewport.appIsDark": .boolean(true), "viewport.appColorScheme": .text("dark"),
         ]) { _, new in new })
         data.set(.track, [
             "track.hasTrack": .boolean(true), "track.title": .text("夜航"), "track.artist": .text("样例歌手"),

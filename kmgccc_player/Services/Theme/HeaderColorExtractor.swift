@@ -58,6 +58,9 @@ private struct CodableColor: Codable {
 /// Results are cached in memory keyed by artwork identity + data checksum.
 @MainActor
 final class HeaderColorExtractor {
+    // Unlike artwork snapshots, headers persist the resolved UI accent.
+    private static let cacheVersion = "\(ArtworkColorExtractor.cacheVersion)-ui-accent-v2"
+
     private let persistentCacheDirectory: URL
     private let cache = NSCache<NSString, HeaderColorCacheEntry>()
     private let latestByIdentityCache = NSCache<NSString, HeaderColorCacheEntry>()
@@ -207,7 +210,7 @@ final class HeaderColorExtractor {
         let url = persistentFileURL(artworkIdentity: artworkIdentity, isDark: isDark)
         guard let data = try? Data(contentsOf: url),
               let record = try? JSONDecoder().decode(HeaderColorPersistentEntry.self, from: data),
-              record.cacheVersion == ArtworkColorExtractor.cacheVersion,
+              record.cacheVersion == Self.cacheVersion,
               record.artworkIdentity == artworkIdentity,
               record.isDark == isDark
         else {
@@ -228,7 +231,7 @@ final class HeaderColorExtractor {
         let foreground = entry.foregroundPalette ?? entry.semanticPalette?.appForeground
         guard let foreground else { return }
         let record = HeaderColorPersistentEntry(
-            cacheVersion: ArtworkColorExtractor.cacheVersion,
+            cacheVersion: Self.cacheVersion,
             artworkIdentity: artworkIdentity,
             isDark: isDark,
             checksum: entry.checksum,
@@ -272,7 +275,7 @@ final class HeaderColorExtractor {
     }
 
     private func persistentFileURL(artworkIdentity: String, isDark: Bool) -> URL {
-        let key = "\(ArtworkColorExtractor.cacheVersion)|\(artworkIdentity)|\(isDark ? "dark" : "light")"
+        let key = "\(Self.cacheVersion)|\(artworkIdentity)|\(isDark ? "dark" : "light")"
         return persistentCacheDirectory.appendingPathComponent("\(stableDigest(key)).json")
     }
 

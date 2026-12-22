@@ -265,7 +265,7 @@ struct TrackRowView<MenuContent: View>: View {
                         SeamlessMarqueeText(
                             text: model.title,
                             fontSize: Constants.Layout.TrackRow.titleFontSize,
-                            fontWeight: isPlaying ? .semibold : .regular,
+                            fontWeight: .regular,
                             color: textPrimaryColor,
                             shouldAnimate: true
                         )
@@ -273,7 +273,7 @@ struct TrackRowView<MenuContent: View>: View {
                         .layoutPriority(1)
                     } else {
                         Text(model.title)
-                            .font(.system(size: Constants.Layout.TrackRow.titleFontSize, weight: isPlaying ? .semibold : .regular))
+                            .font(.system(size: Constants.Layout.TrackRow.titleFontSize, weight: .regular))
                             .foregroundStyle(textPrimaryColor)
                             .lineLimit(1)
                             .truncationMode(.tail)
@@ -361,24 +361,24 @@ struct TrackRowView<MenuContent: View>: View {
             )
         )
         .frame(height: rowHeight)
-        .background(rowBackground)
+        // Place the row tap handler on the background layer behind the content
+        // so foreground controls (the lyric snippet Button and trailing Menu)
+        // win hit-testing cleanly without ancestor GestureMask interference or
+        // racing the row tap against a lyric seek.
+        .background {
+            rowBackground
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    if !model.isMissing || allowsMissingRowTap {
+                        onTap(Self.isShiftPressed)
+                    }
+                }
+        }
         .contentShape(Rectangle())
         .onHover { hover in
             guard enableSecondaryInteractions else { return }
             isHovering = hover
         }
-        // Keep the row action on this view only. The lyric snippet is a real
-        // child Button; including subview gestures here lets a snippet tap
-        // bubble into the row action as well, which starts the track again at
-        // zero and races the lyric seek.
-        .gesture(
-            TapGesture().onEnded {
-                if !model.isMissing || allowsMissingRowTap {
-                    onTap(Self.isShiftPressed)
-                }
-            },
-            including: .gesture
-        )
         .contextMenuWithVisibleIcons {
             if enableSecondaryInteractions {
                 menuContent()
@@ -514,7 +514,7 @@ struct TrackRowView<MenuContent: View>: View {
     }
 
     private var canJumpToLyricSnippet: Bool {
-        onLyricSnippetTap != nil && model.lyricSnippetStartTime != nil
+        !model.isMissing && onLyricSnippetTap != nil && model.lyricSnippetStartTime != nil
     }
 
     private var lyricSnippetPlainText: String {

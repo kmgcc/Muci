@@ -429,7 +429,7 @@ nonisolated final class AudioVisualizationService: @unchecked Sendable {
         // that follows the music has to see the renderer's own buffers, which
         // arrive at 60Hz -- half the cadence means every attack is quantized to
         // 33ms and the tuned chain's three-tick reference stretches to 100ms.
-        // The tap carries the same newest-2048-samples window, unthrottled.
+        // The tap carries the newest PCM window at the source rate, unthrottled.
         hub.setTimedSampleTap { [weak self] samples, rate, stamp in
             self?.enqueueSamples(samples, sampleRate: rate, stamp: stamp)
         }

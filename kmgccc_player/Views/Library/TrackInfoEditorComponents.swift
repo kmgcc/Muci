@@ -515,24 +515,24 @@ struct TrackInfoLyricsEditorSection: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.fullscreenSettingsPresentationStyle) private var presentationStyle
 
-    private static let amllDbURL = URL(string: "https://github.com/amll-dev/amll-ttml-db")!
+    private static let ttmlDatabaseURL = URL(string: "https://github.com/amll-dev/amll-ttml-db")!
     private static let ttmlToolURL = URL(string: "https://amll-ttml-tool.stevexmh.net/")!
 
     var body: some View {
         SettingsSection(
             "edit.track.lyrics",
-            info: "AMLL DB 的 TTML 歌词为 AMLL 设计，支持对唱与背景人声；网络转换的歌词只作缺失时的备选。也可以用 AMLL TTML Tool 制作歌词，自用或贡献给 AMLL DB。",
+            info: "公共 TTML 歌词库支持对唱与背景人声；网络转换的歌词只作缺失时的备选。也可以用 TTML 歌词工具制作歌词，自用或贡献给歌词库。",
             headerTrailing: {
                 HStack(spacing: 6) {
                     Button {
-                        openURL(Self.amllDbURL)
+                        openURL(Self.ttmlDatabaseURL)
                     } label: {
-                        Label("AMLL DB", systemImage: "arrow.up.right.square")
+                        Label("公共 TTML 歌词库", systemImage: "arrow.up.right.square")
                     }
                     Button {
                         openURL(Self.ttmlToolURL)
                     } label: {
-                        Label("TTML Tool", systemImage: "hammer.fill")
+                        Label("TTML 歌词工具", systemImage: "arrow.up.right.square")
                     }
                 }
                 .buttonStyle(AppPanelButtonStyle())
@@ -579,19 +579,20 @@ struct TrackInfoLyricsOffsetSection: View {
     private static let freeRange: ClosedRange<Double> = -15...15
 
     var body: some View {
-        SettingsSection("edit.track.offset", info: NSLocalizedString("edit.track.offset_desc", comment: "")) {
+        SettingsSection {
             HStack(spacing: 12) {
-                Slider(value: sliderSeconds, in: Self.sliderRange)
-                ScrubbableNumberField(
+                DSPRangeSliderRow(
+                    title: NSLocalizedString("edit.track.offset", comment: ""),
                     value: seconds,
                     range: Self.sliderRange,
                     step: 0.05,
                     unit: "s",
                     fractionDigits: 2,
-                    freeRange: Self.freeRange
+                    freeRange: Self.freeRange,
+                    info: NSLocalizedString("edit.track.offset_desc", comment: "")
                 )
-                .frame(width: DSPRangeSliderRow.valueWidth + 8, alignment: .trailing)
-                .accessibilityLabel(Text("edit.track.offset"))
+                .frame(maxWidth: .infinity)
+
                 Button(LocalizedStringKey("edit.track.reset")) {
                     offsetMs = 0
                 }
@@ -604,13 +605,5 @@ struct TrackInfoLyricsOffsetSection: View {
 
     private var seconds: Binding<Double> {
         Binding(get: { offsetMs / 1000 }, set: { offsetMs = ($0 * 1000).rounded() })
-    }
-
-    /// Snaps to 0.1 s; a value beyond the slider shows at its end without being clamped.
-    private var sliderSeconds: Binding<Double> {
-        Binding(
-            get: { min(max(offsetMs / 1000, Self.sliderRange.lowerBound), Self.sliderRange.upperBound) },
-            set: { offsetMs = ($0 * 10).rounded() * 100 }
-        )
     }
 }

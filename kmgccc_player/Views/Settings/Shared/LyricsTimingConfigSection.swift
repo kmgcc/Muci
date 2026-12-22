@@ -22,7 +22,6 @@ struct LyricsTimingConfigSection: View {
 
     @Environment(AppSettings.self) private var settings
     @Environment(LyricsViewModel.self) private var lyricsVM
-    @EnvironmentObject private var themeStore: ThemeStore
     @Environment(\.fullscreenSettingsPresentationStyle) private var presentationStyle
     @Environment(\.settingsAppForegroundColors) private var appColors
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -47,13 +46,15 @@ struct LyricsTimingConfigSection: View {
                     .settingsDescriptionStyle()
 
                 if isExpanded {
-                    if showsLineSwitchTiming {
-                        leadInSection
-                        Divider().padding(.vertical, presentationStyle.dividerVerticalPadding)
-                        nearSwitchGapSection
-                        Divider().padding(.vertical, presentationStyle.dividerVerticalPadding)
+                    DSPRangeSliderGroup(spacing: presentationStyle.groupSpacing) {
+                        if showsLineSwitchTiming {
+                            leadInSection
+                            Divider().padding(.vertical, presentationStyle.dividerVerticalPadding)
+                            nearSwitchGapSection
+                            Divider().padding(.vertical, presentationStyle.dividerVerticalPadding)
+                        }
+                        globalAdvanceSection
                     }
-                    globalAdvanceSection
                 }
             }
             .padding(
@@ -113,21 +114,15 @@ struct LyricsTimingConfigSection: View {
     }
 
     private var leadInSection: some View {
-        VStack(alignment: .leading, spacing: presentationStyle.sliderBlockSpacing) {
-            HStack {
-                    Text("settings.lyrics.leadin")
-                        .font(.system(size: presentationStyle.rowFontSize, weight: .medium))
-                        .foregroundStyle(presentationStyle.settingsPrimaryTextColor(appColors: appColors))
-                Spacer()
-                Text("\(Int(leadInMs)) ms")
-                    .foregroundStyle(presentationStyle.valueTextColor(accentColor: themeStore.accentColor))
-                    .font(.system(size: presentationStyle.rowValueFontSize, weight: .medium, design: .monospaced))
-            }
-            Slider(value: $leadInMs, in: 0...1200, step: 20)
-                .frame(height: presentationStyle.tabHeight)
-            Text("settings.lyrics.leadin_desc")
-                .settingsDescriptionStyle()
-        }
+        DSPRangeSliderRow(
+            title: NSLocalizedString("settings.lyrics.leadin", comment: ""),
+            value: $leadInMs,
+            range: 0...1200,
+            step: 20,
+            unit: "ms",
+            fractionDigits: 0,
+            info: NSLocalizedString("settings.lyrics.leadin_desc", comment: "")
+        )
     }
 
     /// Resets only the rows on screen; hidden ones still serve the window lyrics.
@@ -141,39 +136,27 @@ struct LyricsTimingConfigSection: View {
     }
 
     private var nearSwitchGapSection: some View {
-        VStack(alignment: .leading, spacing: presentationStyle.sliderBlockSpacing) {
-            HStack {
-                    Text("settings.lyrics.near_switch_gap")
-                        .font(.system(size: presentationStyle.rowFontSize, weight: .medium))
-                        .foregroundStyle(presentationStyle.settingsPrimaryTextColor(appColors: appColors))
-                Spacer()
-                Text("\(Int(nearSwitchGapMs)) ms")
-                    .foregroundStyle(presentationStyle.valueTextColor(accentColor: themeStore.accentColor))
-                    .font(.system(size: presentationStyle.rowValueFontSize, weight: .medium, design: .monospaced))
-            }
-            Slider(value: $nearSwitchGapMs, in: 0...500, step: 5)
-                .frame(height: presentationStyle.tabHeight)
-            Text("settings.lyrics.near_switch_gap_desc")
-                .settingsDescriptionStyle()
-        }
+        DSPRangeSliderRow(
+            title: NSLocalizedString("settings.lyrics.near_switch_gap", comment: ""),
+            value: $nearSwitchGapMs,
+            range: 0...500,
+            step: 5,
+            unit: "ms",
+            fractionDigits: 0,
+            info: NSLocalizedString("settings.lyrics.near_switch_gap_desc", comment: "")
+        )
     }
 
     private var globalAdvanceSection: some View {
-        VStack(alignment: .leading, spacing: presentationStyle.sliderBlockSpacing) {
-            HStack {
-                    Text("歌词整体提前量")
-                        .font(.system(size: presentationStyle.rowFontSize, weight: .medium))
-                        .foregroundStyle(presentationStyle.settingsPrimaryTextColor(appColors: appColors))
-                Spacer()
-                Text("\(Int(globalAdvanceMs)) ms")
-                    .foregroundStyle(presentationStyle.valueTextColor(accentColor: themeStore.accentColor))
-                    .font(.system(size: presentationStyle.rowValueFontSize, weight: .medium, design: .monospaced))
-            }
-            Slider(value: $globalAdvanceMs, in: -1000...1000, step: 10)
-                .frame(height: presentationStyle.tabHeight)
-            Text("全曲歌词统一提前显示：正值更早，负值更晚，与单曲时间偏移叠加生效。")
-                .settingsDescriptionStyle()
-        }
+        DSPRangeSliderRow(
+            title: "歌词整体提前量",
+            value: $globalAdvanceMs,
+            range: -1000...1000,
+            step: 10,
+            unit: "ms",
+            fractionDigits: 0,
+            info: "全曲歌词统一提前显示：正值更早，负值更晚，与单曲时间偏移叠加生效。"
+        )
     }
 
     private func syncToSettings() {

@@ -19,12 +19,16 @@ nonisolated final class TTMLConverter: @unchecked Sendable {
     func convertToTTML(
         rawLyrics: String,
         stripMetadata: Bool = true,
-        fixTimingIssues: Bool = true
+        fixTimingIssues: Bool = true,
+        inferBackgroundVocals: Bool = false,
+        inferDuetVocals: Bool = false
     ) async throws -> String {
         return try await LRCConverterService.shared.convertToTTML(
             lrcContent: rawLyrics,
             stripMetadata: stripMetadata,
-            fixTimingIssues: fixTimingIssues
+            fixTimingIssues: fixTimingIssues,
+            inferBackgroundVocals: inferBackgroundVocals,
+            inferDuetVocals: inferDuetVocals
         )
     }
 
@@ -33,13 +37,17 @@ nonisolated final class TTMLConverter: @unchecked Sendable {
         origLyrics: String,
         transLyrics: String,
         stripMetadata: Bool = true,
-        fixTimingIssues: Bool = true
+        fixTimingIssues: Bool = true,
+        inferBackgroundVocals: Bool = false,
+        inferDuetVocals: Bool = false
     ) async throws -> String {
         return try await LRCConverterService.shared.convertToTTMLWithTranslation(
             origContent: origLyrics,
             transContent: transLyrics,
             stripMetadata: stripMetadata,
-            fixTimingIssues: fixTimingIssues
+            fixTimingIssues: fixTimingIssues,
+            inferBackgroundVocals: inferBackgroundVocals,
+            inferDuetVocals: inferDuetVocals
         )
     }
 }

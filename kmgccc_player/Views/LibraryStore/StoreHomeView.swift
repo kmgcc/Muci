@@ -23,7 +23,9 @@ struct StoreHomeView: View {
 
     var body: some View {
         let content = home.content(collections: collections)
-        HomePage(content: content, isPreparing: home.isPreparing)
+        HomePage(content: content, isPreparing: home.isPreparing,
+                 // The source is read only while the library is empty.
+                 isExternalEmptyState: content.stats.totalTrackCount == 0 && playbackCoordinator.activeSource.isExternal)
             .environment(\.homeActions, actions)
             .onAppear { home.show() }
             .onDisappear { home.hide() }

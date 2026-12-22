@@ -17,6 +17,8 @@ struct SkinPackageManifest: Codable {
     var fonts: [String] = []
     /// Named expressions shared by every scene, used as `let.name`.
     var lets: [String: String] = [:]
+    /// Named style definitions shared by every scene and applied via node `style`.
+    var styles: [String: SkinParameterValue] = [:]
     /// The author's display name; shown only when `sidebar.showsAuthor` asks for it.
     var author: String?
     /// The side strip on this skin's selection card; absent means no strip.
@@ -153,6 +155,13 @@ struct PackagedSkin: NowPlayingSkin {
     /// Components the compiled scenes mount; settings show the host options these rely on.
     var sceneComponents: Set<String> {
         programs.values.reduce(into: Set<String>()) { $0.formUnion($1.root.componentNames) }
+    }
+    /// Components of the fullscreen program only. `sceneComponents` unions
+    /// every surface, so a window-only Mini Player must not enable fullscreen
+    /// material or auto-hide options.
+    var fullscreenSceneComponents: Set<String> {
+        guard let program = programs[SkinSurface.fullscreen.rawValue] ?? programs["default"] else { return [] }
+        return program.root.componentNames
     }
     var lyricsUserSettings: Set<String>? {
         programs.values.lazy.compactMap(\.root.lyricsUserSettings).first

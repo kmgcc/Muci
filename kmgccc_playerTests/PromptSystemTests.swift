@@ -602,3 +602,189 @@ final class OnboardingTests: XCTestCase {
         XCTAssertEqual(settings([.local, .appleMusic, .otherPlayers]), [true, true])
     }
 }
+
+// MARK: - External Audio Capture Guide
+
+@MainActor
+final class ExternalAudioCaptureGuideTests: XCTestCase {
+    private var suiteName: String!
+    private var defaults: UserDefaults!
+
+    override func setUp() {
+        super.setUp()
+        suiteName = "kmgccc.test.externalAudioGuide.\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suiteName)!
+    }
+
+    override func tearDown() {
+        defaults.removePersistentDomain(forName: suiteName)
+        defaults = nil
+        suiteName = nil
+        super.tearDown()
+    }
+
+    private func makeHarness(
+        isSupportedOS: Bool = true,
+        isCaptureEnabled: Bool = false
+    ) -> (
+        guide: ExternalAudioCaptureGuideCoordinator,
+        uiState: UIStateViewModel,
+        setCaptureEnabled: (Bool) -> Void,
+        openedSettingsCount: () -> Int
+    ) {
+        let uiState = UIStateViewModel()
+        var captureEnabled = isCaptureEnabled
+        var settingsOpens = 0
+        let store = ContextualFeatureGuideStore(defaults: defaults)
+
+        let guide = ExternalAudioCaptureGuideCoordinator(
+            store: store,
+            environment: .init(
+                isSupportedOS: { isSupportedOS },
+                isCaptureEnabled: { captureEnabled },
+                isNoticeVisible: { uiState.hasSidebarNotice(key: ExternalAudioCaptureGuideCoordinator.noticeKey) },
+                showNotice: { onAction, onDismiss in
+                    uiState.showSidebarNotice(
+                        ExternalAudioCaptureGuideCoordinator.Copy.title,
+                        detail: ExternalAudioCaptureGuideCoordinator.Copy.detail,
+                        style: .feature,
+                        systemImage: ExternalAudioCaptureGuideCoordinator.Copy.systemImage,
+                        actionTitle: ExternalAudioCaptureGuideCoordinator.Copy.actionTitle,
+                        isSticky: true,
+                        noticeKey: ExternalAudioCaptureGuideCoordinator.noticeKey,
+                        onAction: onAction,
+                        onDismiss: onDismiss
+                    )
+                },
+                dismissNotice: { userInitiated in
+                    uiState.dismissSidebarNotice(
+                        key: ExternalAudioCaptureGuideCoordinator.noticeKey,
+                        userInitiated: userInitiated
+                    )
+                },
+                openExternalAudioCaptureSettings: {
+                    settingsOpens += 1
+                }
+            )
+        )
+        return (guide, uiState, { captureEnabled = $0 }, { settingsOpens })
+    }
+
+    func testLocalLaunchShowsNothingAndDoesNotOpenSettings() {
+        let h = makeHarness()
+        h.guide.start(currentSource: .local)
+        XCTAssertNil(h.uiState.sidebarNotice)
+        XCTAssertEqual(h.guide.state, .undiscovered)
+        XCTAssertEqual(h.openedSettingsCount(), 0)
+    }
+
+    func testSwitchingToAppleMusicAndOtherPlayersDeduplicatesAndExitsOnLocal() {
+        let h = makeHarness()
+        h.guide.start(currentSource: .local)
+
+        h.guide.handlePlaybackSourceChanged(.appleMusic)
+        let firstNoticeID = h.uiState.sidebarNotice?.id
+        XCTAssertNotNil(firstNoticeID)
+        XCTAssertEqual(h.uiState.sidebarNotice?.message, ExternalAudioCaptureGuideCoordinator.Copy.title)
+        XCTAssertEqual(h.uiState.sidebarNotice?.detail, ExternalAudioCaptureGuideCoordinator.Copy.detail)
+        XCTAssertEqual(h.uiState.sidebarNotice?.actionTitle, ExternalAudioCaptureGuideCoordinator.Copy.actionTitle)
+        XCTAssertEqual(h.guide.state, .presented)
+
+        // Switching between external players must not duplicate or replace the notice.
+        h.guide.handlePlaybackSourceChanged(.systemNowPlaying)
+        XCTAssertEqual(h.uiState.sidebarNotice?.id, firstNoticeID)
+        h.guide.handlePlaybackSourceChanged(.appleMusic)
+        XCTAssertEqual(h.uiState.sidebarNotice?.id, firstNoticeID)
+
+        // Switching back to local exits naturally without marking user-dismissed.
+        h.guide.handlePlaybackSourceChanged(.local)
+        XCTAssertNil(h.uiState.sidebarNotice)
+        XCTAssertEqual(h.guide.state, .undiscovered)
+
+        // Same launch avoids repeating the guide immediately.
+        h.guide.handlePlaybackSourceChanged(.appleMusic)
+        XCTAssertNil(h.uiState.sidebarNotice)
+
+        // On a subsequent launch, user can still discover the feature.
+        let relaunched = makeHarness()
+        relaunched.guide.start(currentSource: .systemNowPlaying)
+        XCTAssertNotNil(relaunched.uiState.sidebarNotice)
+        XCTAssertEqual(relaunched.guide.state, .presented)
+    }
+
+    func testUserDismissPersistsAcrossLaunches() {
+        let h = makeHarness()
+        h.guide.start(currentSource: .appleMusic)
+        XCTAssertNotNil(h.uiState.sidebarNotice)
+
+        h.uiState.dismissSidebarNotice(userInitiated: true)
+        XCTAssertNil(h.uiState.sidebarNotice)
+        XCTAssertEqual(h.guide.state, .dismissed)
+
+        let relaunched = makeHarness()
+        relaunched.guide.start(currentSource: .appleMusic)
+        XCTAssertNil(relaunched.uiState.sidebarNotice)
+        XCTAssertEqual(relaunched.guide.state, .dismissed)
+    }
+
+    func testStartConfigurationAndSuccessfulCompletionPersistsEvenAfterDisable() {
+        let h = makeHarness()
+        h.guide.start(currentSource: .appleMusic)
+        guard let notice = h.uiState.sidebarNotice else {
+            return XCTFail("Expected guide notice")
+        }
+
+        XCTAssertTrue(h.uiState.triggerSidebarNoticeAction(notice))
+        XCTAssertNil(h.uiState.sidebarNotice)
+        XCTAssertEqual(h.openedSettingsCount(), 1)
+        XCTAssertEqual(h.guide.state, .configuring)
+
+        // Simulate successful capture enablement.
+        h.setCaptureEnabled(true)
+        h.guide.handleCaptureSettingChanged(enabled: true, captureState: .capturingLive, isAuthorizationProbing: false)
+        XCTAssertEqual(h.guide.state, .configured)
+
+        // Disabling capture later keeps `.configured` so user is not re-guided.
+        h.setCaptureEnabled(false)
+        h.guide.handleCaptureSettingChanged(enabled: false, captureState: .disabled, isAuthorizationProbing: false)
+        XCTAssertEqual(h.guide.state, .configured)
+
+        let relaunched = makeHarness(isCaptureEnabled: false)
+        relaunched.guide.start(currentSource: .appleMusic)
+        XCTAssertNil(relaunched.uiState.sidebarNotice)
+        XCTAssertEqual(relaunched.guide.state, .configured)
+    }
+
+    func testDeniedAuthorizationDoesNotMarkConfigured() {
+        let h = makeHarness()
+        h.guide.start(currentSource: .appleMusic)
+        guard let notice = h.uiState.sidebarNotice else {
+            return XCTFail("Expected guide notice")
+        }
+        _ = h.uiState.triggerSidebarNoticeAction(notice)
+
+        h.setCaptureEnabled(true)
+        h.guide.handleCaptureSettingChanged(enabled: true, captureState: .permissionNeeded, isAuthorizationProbing: false)
+        XCTAssertEqual(h.guide.state, .configuring)
+
+        // Turning off after denial leaves state non-terminal for future launches,
+        // without nagging again during the current launch.
+        h.setCaptureEnabled(false)
+        h.guide.handleCaptureSettingChanged(enabled: false, captureState: .disabled, isAuthorizationProbing: false)
+        XCTAssertEqual(h.guide.state, .undiscovered)
+        h.guide.handlePlaybackSourceChanged(.appleMusic)
+        XCTAssertNil(h.uiState.sidebarNotice)
+    }
+
+    func testExistingEnabledUserIsMarkedConfiguredAtLaunch() {
+        let h = makeHarness(isCaptureEnabled: true)
+        h.guide.start(currentSource: .appleMusic)
+        XCTAssertNil(h.uiState.sidebarNotice)
+        XCTAssertEqual(h.guide.state, .configured)
+
+        let relaunchedDisabled = makeHarness(isCaptureEnabled: false)
+        relaunchedDisabled.guide.start(currentSource: .appleMusic)
+        XCTAssertNil(relaunchedDisabled.uiState.sidebarNotice)
+        XCTAssertEqual(relaunchedDisabled.guide.state, .configured)
+    }
+}

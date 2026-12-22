@@ -278,6 +278,13 @@ extension LibraryStore {
         }
     }
 
+    /// Playable songs picked at random, in random order.
+    public func randomTrackIDs(limit: Int) throws -> [String] {
+        try pool.read { db in
+            try String.fetchAll(db, sql: "SELECT id FROM track WHERE availability = 'available' ORDER BY random() LIMIT ?", arguments: [limit])
+        }
+    }
+
     public func hasTracks() throws -> Bool {
         try pool.read { try Bool.fetchOne($0, sql: "SELECT EXISTS (SELECT 1 FROM track)") ?? false }
     }

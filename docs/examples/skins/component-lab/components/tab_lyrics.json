@@ -1,0 +1,146 @@
+{
+  "type": "scroll",
+  "style": "pageScroll",
+  "children": [
+    {
+      "type": "column",
+      "style": "pageColumn",
+      "children": [
+        {
+          "type": "grid",
+          "minColumnWidth": 400,
+          "columnSpacing": 16,
+          "rowSpacing": 16,
+          "frame": { "fillWidth": true },
+          "children": [
+            {
+              "type": "column",
+              "spacing": 12,
+              "align": "start",
+              "frame": { "fillWidth": true },
+              "children": [
+                {
+                  "type": "column", "style": "cardCompact", "spacing": 6,
+                  "children": [
+                    { "type": "text", "style": "monoLabel", "text": "text.trackInfo" },
+                    { "type": "component", "component": "text.trackInfo", "props": { "fontSize": 20, "artistFontSize": 13, "alignment": "leading" } }
+                  ]
+                },
+                {
+                  "type": "column", "style": "cardCompact", "spacing": 6,
+                  "children": [
+                    { "type": "text", "style": "monoLabel", "text": "text.marquee（跑马灯）" },
+                    { "type": "component", "component": "text.marquee", "frame": { "fillWidth": true, "height": 28 }, "clip": true, "props": { "text": "=track.title + ' — ' + track.artist + ' / ' + track.album", "fontSize": 16, "speed": 30 } }
+                  ]
+                },
+                {
+                  "type": "column", "style": "cardCompact", "spacing": 6,
+                  "children": [
+                    { "type": "text", "style": "monoLabel", "text": "text.trackDescription（可滚动介绍）" },
+                    { "type": "component", "component": "text.trackDescription", "frame": { "fillWidth": true, "height": 110 }, "props": { "fontSize": 13, "alignment": "leading" } }
+                  ]
+                },
+                {
+                  "type": "column", "style": "cardCompact",
+                  "children": [
+                    { "type": "text", "style": "monoLabel", "text": "lyricLine（sweep / word / translation / romanization）" },
+                    { "type": "lyricLine", "index": 0, "fontSize": 18, "weight": "semibold", "color": "=alpha(self.foreground, 0.45)", "highlightColor": "=theme.accent", "highlightStyle": "sweep" },
+                    { "type": "lyricLine", "index": 0, "fontSize": 16, "weight": "medium", "color": "=alpha(self.foreground, 0.4)", "highlightColor": "=params.accentOverride", "highlightStyle": "word" },
+                    { "type": "lyricLine", "index": 0, "mode": "translation", "fontSize": 13, "color": "=self.secondaryForeground" },
+                    { "type": "lyricLine", "index": 0, "mode": "romanization", "fontSize": 12, "color": "=alpha(self.secondaryForeground, 0.8)" }
+                  ]
+                },
+                {
+                  "type": "column", "style": "cardCompact",
+                  "children": [
+                    { "type": "text", "style": "monoLabel", "text": "glyphMotion + outline + extrude + key" },
+                    {
+                      "type": "text",
+                      "key": "=lyrics.currentIndex",
+                      "transition": "fade+fromBottom",
+                      "text": "=default(lyrics.current.text, track.title)",
+                      "fontSize": 22,
+                      "weight": "bold",
+                      "color": "=self.foreground",
+                      "outline": { "width": 1, "color": "=alpha(theme.accent, 0.65)" },
+                      "extrude": { "depth": 3, "angle": 135, "color": "=alpha(theme.accent, 0.25)" },
+                      "glyphMotion": {
+                        "y": "=mix(14, 0, spring('emphasis', glyph.age))",
+                        "opacity": "=clamp(glyph.age * 5, 0, 1)",
+                        "scale": "=mix(0.85, 1, spring('emphasis', glyph.age))"
+                      }
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "type": "column",
+              "style": "card",
+              "spacing": 10,
+              "frame": { "height": 540 },
+              "children": [
+                {
+                  "type": "row",
+                  "style": "wrapRow",
+                  "justify": "between",
+                  "frame": { "fillWidth": true },
+                  "children": [
+                    { "type": "text", "text": "原生歌词组件（单分支限 1 个）", "fontSize": 12, "color": "=self.secondaryForeground" },
+                    {
+                      "type": "row",
+                      "spacing": 6,
+                      "children": [
+                        {
+                          "type": "text", "style": "subChip", "text": "lyrics.native",
+                          "weight": "=state.lyricsMode == 'native' ? 'semibold' : 'medium'",
+                          "background": "=state.lyricsMode == 'native' ? theme.accent : self.surface",
+                          "color": "=state.lyricsMode == 'native' ? contrast(theme.accent) : self.foreground",
+                          "on": { "tap": { "do": "state.set", "key": "lyricsMode", "value": "native" } }
+                        },
+                        {
+                          "type": "text", "style": "subChip", "text": "lyrics.panel",
+                          "weight": "=state.lyricsMode == 'panel' ? 'semibold' : 'medium'",
+                          "background": "=state.lyricsMode == 'panel' ? theme.accent : self.surface",
+                          "color": "=state.lyricsMode == 'panel' ? contrast(theme.accent) : self.foreground",
+                          "on": { "tap": { "do": "state.set", "key": "lyricsMode", "value": "panel" } }
+                        }
+                      ]
+                    }
+                  ]
+                },
+                {
+                  "type": "switch",
+                  "frame": { "flex": 1, "fillWidth": true },
+                  "cases": [
+                    {
+                      "type": "component",
+                      "component": "lyrics.panel",
+                      "when": "=state.lyricsMode == 'panel'",
+                      "frame": { "fill": true },
+                      "props": {
+                        "highlight": "=params.lyricsHighlight",
+                        "hierarchy": "=params.lyricsHierarchy"
+                      }
+                    }
+                  ],
+                  "default": {
+                    "type": "component",
+                    "component": "lyrics.native",
+                    "frame": { "fill": true },
+                    "props": {
+                      "userSettings": ["font", "spring"],
+                      "highlight": "=params.lyricsHighlight",
+                      "hierarchy": "=params.lyricsHierarchy",
+                      "alignPosition": 0.42
+                    }
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

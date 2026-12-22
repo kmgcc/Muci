@@ -37,6 +37,8 @@ struct SkinGPUPost {
     float time;
     float pointScale;   // surface pixels per point
     float lut;          // colour lookup strength, last pass only
+    float headroom;     // encoded display headroom (1.0 in SDR, >1.0 in HDR)
+    float postPad;
 };
 
 struct SkinGPUQuad {
@@ -561,6 +563,23 @@ vertex SkinPresentOut skinGPUPresentVertex(uint vid [[vertex_id]]) {
 /// layer has grain): three uniform draws summed come close to the Gaussian spread of silver
 /// grains, with no clumps to coarsen it. Highlights and glows keep about half of it, as film
 /// keeps grain in its bright areas; the surface's alpha lets the ground beneath show its own grain.
+/// Compresses premultiplied RGB values above SDR white (`color.a`) smoothly toward
+/// `color.a * ceiling` while preserving hue and leaving SDR values [0, color.a] untouched.
+static float4 skinGPUSoftHeadroom(float4 color, float ceiling) {
+    if (ceiling <= 1.001) { return color; }
+    float a = clamp(color.a, 0.0, 1.0);
+    if (a <= 1e-4) { return float4(max(color.rgb, float3(0)), a); }
+    float3 rgb = max(color.rgb, float3(0));
+    float peak = max(rgb.r, max(rgb.g, rgb.b));
+    if (peak > a) {
+        float over = peak - a;
+        float span = a * (ceiling - 1.0);
+        float mapped = a + span * (over / (over + span));
+        rgb *= mapped / peak;
+    }
+    return float4(rgb, a);
+}
+
 static float4 skinGPUGrain(float4 color, float2 position, constant SkinGPUPost &post) {
     if (post.grain <= 0) { return color; }
     float2 pixel = floor(position);
@@ -569,7 +588,8 @@ static float4 skinGPUGrain(float4 color, float2 position, constant SkinGPUPost &
                    + skinGPUHash(pixel + float2(17.3, 5.9) + seed * 1.37) - 1.5) * 0.55;
     float luma = clamp(dot(color.rgb, float3(0.299, 0.587, 0.114)) / max(color.a, 0.001), 0.0, 1.0);
     float weight = mix(1.0, 0.5, smoothstep(0.35, 1.0, luma));
-    color.rgb = clamp(color.rgb + grain * post.grain * weight * color.a, float3(0), float3(color.a));
+    float ceiling = max(1.0, post.headroom);
+    color.rgb = clamp(color.rgb + grain * post.grain * weight * color.a, float3(0), float3(color.a * ceiling));
     return color;
 }
 
@@ -584,7 +604,8 @@ fragment float4 skinGPUPresentFragment(SkinPresentOut in [[stage_in]],
                                        constant SkinGPUPost &post [[buffer(0)]],
                                        texture2d<float> scene [[texture(0)]],
                                        sampler linear [[sampler(0)]]) {
-    return skinGPUGrain(scene.sample(linear, in.uv), in.position.xy, post);
+    float4 color = skinGPUSoftHeadroom(scene.sample(linear, in.uv), max(1.0, post.headroom));
+    return skinGPUGrain(color, in.position.xy, post);
 }
 
 /// Composites a half-resolution fog layer onto the surface, optionally smearing along its
@@ -605,6 +626,25 @@ fragment float4 skinGPUFogCompositeFragment(SkinPresentOut in [[stage_in]],
     return sum / float(taps);
 }
 
+/// A package shader's frame (premultiplied sRGB, in its own half-float texture) placed over its
+/// quad, in the surface's Display P3. Values out of range or not finite are clamped away, so a
+/// shader's mistake never spreads through the layer's later passes.
+fragment float4 skinGPUShaderFragment(SkinQuadOut in [[stage_in]],
+                                      constant SkinGPUQuad &quad [[buffer(1)]],
+                                      texture2d<float> frame [[texture(0)]],
+                                      sampler linear [[sampler(0)]]) {
+    float4 c = frame.sample(linear, in.local / max(quad.localSize, float2(1e-3)));
+    c = select(c, float4(0), isnan(c));
+    c = clamp(c, float4(0), float4(1));
+    if (c.a <= 0.0005) { return float4(0); }
+    float3 encoded = clamp(c.rgb / c.a, float3(0), float3(1));
+    float3 light = select(pow((encoded + 0.055) / 1.055, float3(2.4)), encoded / 12.92, encoded <= 0.04045);
+    // sRGB to Display P3, in linear light, by columns.
+    float3x3 toP3 = float3x3(float3(0.8225, 0.0332, 0.0171), float3(0.1774, 0.9669, 0.0724), float3(0.0, 0.0, 0.9108));
+    float alpha = c.a * quad.opacity;
+    return float4(skinGPUEncode(toP3 * light) * alpha, alpha);
+}
+
 /// The last pass with the `lut` filter: the finished surface through a 3D colour lookup (already
 /// baked for the drawable's Display P3 encoding), mixed in by `post.lut`, then grain.
 /// Dither at the final 8-bit write.
@@ -615,15 +655,32 @@ fragment float4 skinGPUPresentGradedFragment(SkinPresentOut in [[stage_in]],
                                              sampler linear [[sampler(0)]]) {
     constexpr sampler cube(filter::linear, address::clamp_to_edge);
     float4 color = scene.sample(linear, in.uv);
+    float ceiling = max(1.0, post.headroom);
+    color.a = clamp(color.a, 0.0, 1.0);
     if (color.a > 0.0005) {
-        float3 rgb = clamp(color.rgb / color.a, float3(0), float3(1));
+        float3 raw = max(color.rgb / color.a, float3(0));
+        float peak = ceiling > 1.001 ? max(1.0, max(raw.r, max(raw.g, raw.b))) : 1.0;
+        float3 base = clamp(raw / peak, float3(0), float3(1));
         float n = float(lut.get_width());
-        float3 graded = lut.sample(cube, rgb * ((n - 1.0) / n) + 0.5 / n).rgb;
-        color.rgb = mix(rgb, graded, post.lut) * color.a;
+        float3 graded = lut.sample(cube, base * ((n - 1.0) / n) + 0.5 / n).rgb;
+        if (ceiling > 1.001 && peak > 1.0) {
+            // Keep the LUT's colour cast in HDR highlights without letting a film LUT's SDR white
+            // roll-off dim super-white bloom and glowing glyphs.
+            float basePeak = max(base.r, max(base.g, base.b));
+            float gradedPeak = max(graded.r, max(graded.g, graded.b));
+            if (gradedPeak > 1e-4 && basePeak > gradedPeak) {
+                float restore = smoothstep(1.0, ceiling, peak);
+                graded *= mix(1.0, basePeak / gradedPeak, restore);
+            }
+        }
+        color.rgb = mix(base, graded, post.lut) * peak * color.a;
     }
+    color = skinGPUSoftHeadroom(color, ceiling);
     color = skinGPUGrain(color, in.position.xy, post);
-    float dither = skinGPUDither(floor(in.position.xy)) * color.a;
-    color.rgb = clamp(color.rgb + dither, float3(0), float3(color.a));
+    if (ceiling <= 1.001) {
+        float dither = skinGPUDither(floor(in.position.xy)) * color.a;
+        color.rgb = clamp(color.rgb + dither, float3(0), float3(color.a));
+    }
     return color;
 }
 
@@ -833,6 +890,14 @@ fragment float4 skinGPUBloomCompositeFragment(SkinPresentOut in [[stage_in]],
     float3 color = skinGPUEncode(light);
     float peak = max(color.r, max(color.g, color.b));
     if (peak < 0.5 / 255.0) { return float4(0); }
-    color = clamp(color + skinGPUDither(in.position.xy), float3(0), float3(1));
+    float ceiling = max(1.0, pass.pad.x);
+    if (ceiling <= 1.001) {
+        color = clamp(color + skinGPUDither(in.position.xy), float3(0), float3(1));
+    } else {
+        // In HDR, keep outer haze slightly lighter so the glow stays airy, while letting the
+        // inner halo carry super-white energy smoothly into the final headroom roll-off.
+        float outerTrim = mix(0.8, 1.0, smoothstep(0.15, 0.95, peak));
+        color = max(color * outerTrim, float3(0));
+    }
     return float4(color, min(1.0, max(color.r, max(color.g, color.b))));
 }

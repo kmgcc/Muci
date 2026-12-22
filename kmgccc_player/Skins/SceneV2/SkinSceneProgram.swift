@@ -9,13 +9,15 @@ struct SkinSceneV2Document: Codable, Equatable {
     var events: [String: SkinParameterValue] = [:]
     /// `pause`, `flow` and the skin's own `tokens`; see `SkinSceneMotion`.
     var motion: [String: SkinParameterValue] = [:]
+    /// Named style definitions applied at compile time via node `style`.
+    var styles: [String: SkinParameterValue] = [:]
 
-    private enum CodingKeys: String, CodingKey { case root, state, components, events, motion }
+    private enum CodingKeys: String, CodingKey { case root, state, components, events, motion, styles }
 
     init(root: SkinParameterValue, state: [String: SkinParameterValue] = [:],
          components: [String: SkinParameterValue] = [:], events: [String: SkinParameterValue] = [:],
-         motion: [String: SkinParameterValue] = [:]) {
-        self.root = root; self.state = state; self.components = components; self.events = events; self.motion = motion
+         motion: [String: SkinParameterValue] = [:], styles: [String: SkinParameterValue] = [:]) {
+        self.root = root; self.state = state; self.components = components; self.events = events; self.motion = motion; self.styles = styles
     }
 
     init(from decoder: any Decoder) throws {
@@ -25,6 +27,7 @@ struct SkinSceneV2Document: Codable, Equatable {
         components = try keys.decodeIfPresent([String: SkinParameterValue].self, forKey: .components) ?? [:]
         events = try keys.decodeIfPresent([String: SkinParameterValue].self, forKey: .events) ?? [:]
         motion = try keys.decodeIfPresent([String: SkinParameterValue].self, forKey: .motion) ?? [:]
+        styles = try keys.decodeIfPresent([String: SkinParameterValue].self, forKey: .styles) ?? [:]
     }
 }
 
@@ -62,6 +65,13 @@ indirect enum SkinCompiledProperty {
         case .object(let values): values.values.flatMap(\.sources)
         }
     }
+    func reads(_ capability: String) -> Bool {
+        switch self {
+        case .expression(let value): value.capabilities.contains(capability)
+        case .array(let values): values.contains { $0.reads(capability) }
+        case .object(let values): values.values.contains { $0.reads(capability) }
+        }
+    }
     var tier: SkinDataTier {
         switch self {
         case .expression(let value): value.tier
@@ -83,6 +93,13 @@ struct SkinCompiledAction {
     var value: SkinCompiledProperty?
     var key: String?
     var condition: SkinCompiledExpression?
+
+    var domains: Set<SkinDataDomain> {
+        var result = (value?.domains ?? []).union(condition?.domains ?? [])
+        // An action may use a constant index without drawing any lyric node.
+        if name == "seekToLyric" { result.formUnion([.lyrics, .lyricsTimeline]) }
+        return result
+    }
 }
 
 struct SkinCompiledVariant {
@@ -132,6 +149,8 @@ final class SkinCompiledSceneNode: Identifiable {
     let tier: SkinDataTier
     let ownDomains: Set<SkinDataDomain>
     let domains: Set<SkinDataDomain>
+    let readsPlaybackControlsAutoHide: Bool
+    let hasUnmanagedMiniPlayer: Bool
     /// Hover state is tracked only for nodes that read `self` or handle hover events.
     let tracksPointer: Bool
     /// True when `visible` alone decides whether the node draws: no transition keeps it mounted and
@@ -165,12 +184,12 @@ final class SkinCompiledSceneNode: Identifiable {
             for value in variant.properties.values { result.formUnion(value.domains) }
         }
         for commands in actions.values {
-            for command in commands {
-                result.formUnion(command.value?.domains ?? [])
-                result.formUnion(command.condition?.domains ?? [])
-            }
+            for command in commands { result.formUnion(command.domains) }
         }
-        for watch in watches { result.formUnion(watch.value.domains) }
+        for watch in watches {
+            result.formUnion(watch.value.domains)
+            for command in watch.actions { result.formUnion(command.domains) }
+        }
         if ["spectrum", "waveform", "meter", "particles", "shader"].contains(type) { result.insert(.audio) }
         if ["particles", "shader", "fog"].contains(type) { result.insert(.time) }
         if type == "lyricLine" { result.formUnion([.clock, .lyricsTimeline]) }
@@ -194,6 +213,17 @@ final class SkinCompiledSceneNode: Identifiable {
         for child in children { all.formUnion(child.domains) }
         if let mask { all.formUnion(mask.domains) }
         domains = all
+        let autoHide = "playbackControls.autoHide@1"
+        readsPlaybackControlsAutoHide = children.contains(where: \.readsPlaybackControlsAutoHide)
+            || mask?.readsPlaybackControlsAutoHide == true
+            || properties.values.contains { $0.reads(autoHide) }
+            || variants.contains { variant in
+                variant.condition.capabilities.contains(autoHide)
+                    || variant.properties.values.contains { $0.reads(autoHide) }
+            }
+            || watches.contains { $0.value.reads(autoHide) }
+        hasUnmanagedMiniPlayer = component == "control.miniPlayer"
+            || (component != "behavior.autoHide" && children.contains(where: \.hasUnmanagedMiniPlayer))
         let sources = properties.values.flatMap(\.sources) + variants.flatMap { [$0.condition.source] + $0.properties.values.flatMap(\.sources) }
         tracksPointer = actions["hoverStart"] != nil || actions["hoverEnd"] != nil || sources.contains { $0.contains("self.") }
         let setsAnyProperty = properties["effects"] != nil || properties["keyframes"] != nil
@@ -308,7 +338,11 @@ final class SkinCompiledSceneNode: Identifiable {
     /// Whether any node asks for `adaptive` ink, so the scene only maps the backdrop when needed.
     var readsBackdrop: Bool {
         var own = false
-        if case .expression(let value)? = properties["adaptive"] { own = value.constantValue?.isTruthy != false }
+        if case .expression(let value)? = properties["adaptive"] {
+            own = value.constantValue?.isTruthy != false
+        } else if let component, component.hasPrefix("control.") {
+            own = true
+        }
         return own || children.contains(where: \.readsBackdrop) || mask?.readsBackdrop == true
     }
 
@@ -379,7 +413,7 @@ struct SkinSceneProgram {
         if events["artworkChange"] != nil || events["motionArtworkReady"] != nil { result.insert(.artwork) }
         if events["themeChange"] != nil { result.insert(.theme) }
         if events["lyricsChange"] != nil || events["lyricLineChange"] != nil || events["interludeStart"] != nil || events["interludeEnd"] != nil { result.formUnion([.lyrics, .lyricsTimeline]) }
-        for commands in events.values { for command in commands { result.formUnion(command.value?.domains ?? []); result.formUnion(command.condition?.domains ?? []) } }
+        for commands in events.values { for command in commands { result.formUnion(command.domains) } }
         return result
     }
     var scene: SkinScene {

@@ -1244,10 +1244,36 @@ func playlistMutationResultRoundTripsOpaqueRevision() throws {
     #expect(decoded.playlist?.revision == "v1-abc")
 }
 
+// Keep AF_UNIX paths short. Never place the credential in, or clean up,
+// the process-wide temporary directory. Each test owns one private folder.
+private func makeIPCFixtureDirectory() throws -> URL {
+    let directory = URL(fileURLWithPath: "/tmp", isDirectory: true)
+        .appendingPathComponent("pa-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(
+        at: directory,
+        withIntermediateDirectories: false,
+        attributes: [.posixPermissions: 0o700]
+    )
+    return directory
+}
+
+// The listener handles requests on MainActor. Do not block its executor (or
+// a cooperative worker needed by the listener) on a synchronous round trip.
+private func sendOnIPCWorker(
+    _ client: AutomationIPCClient, _ request: AutomationRequest
+) async throws -> AutomationResponse {
+    try await withCheckedThrowingContinuation { continuation in
+        DispatchQueue.global().async {
+            continuation.resume(with: Result { try client.send(request) })
+        }
+    }
+}
+
 @Test
 func unixSocketListenerRoundTripsARequest() async throws {
-    let socketURL = FileManager.default.temporaryDirectory
-        .appendingPathComponent("player-automation-\(UUID().uuidString)", isDirectory: false)
+    let directory = try makeIPCFixtureDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let socketURL = directory.appendingPathComponent("automation.sock")
     let configuration = try AutomationIPCConfiguration(
         maximumFrameBytes: 4_096,
         maximumConcurrentConnections: 2,
@@ -1274,7 +1300,7 @@ func unixSocketListenerRoundTripsARequest() async throws {
         configuration: configuration
     )
     let request = AutomationRequest(method: AutomationMethod.systemPing)
-    let response = try client.send(request)
+    let response = try await sendOnIPCWorker(client, request)
     #expect(response.requestID == request.requestID)
     #expect(response.error == nil)
     #expect(response.result == .object(["echo": .string(AutomationMethod.systemPing)]))
@@ -1282,8 +1308,9 @@ func unixSocketListenerRoundTripsARequest() async throws {
 
 @Test
 func unixSocketHandshakeRejectsWrongSecretAndAcceptsCorrectSecret() async throws {
-    let socketURL = FileManager.default.temporaryDirectory
-        .appendingPathComponent("pa-secret-\(UUID().uuidString.prefix(12))", isDirectory: false)
+    let directory = try makeIPCFixtureDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let socketURL = directory.appendingPathComponent("automation.sock")
     let secret = Data("test-install-secret".utf8)
     let configuration = try AutomationIPCConfiguration(
         maximumFrameBytes: 4_096,
@@ -1311,27 +1338,27 @@ func unixSocketHandshakeRejectsWrongSecretAndAcceptsCorrectSecret() async throws
         ioTimeout: 2,
         sharedSecret: Data("wrong-secret".utf8)
     )
-    let wrongResponse = try AutomationIPCClient(
+    let wrongClient = try AutomationIPCClient(
         socketPath: socketURL.path,
         configuration: wrongConfiguration
-    ).send(AutomationRequest(method: AutomationMethod.systemPing))
+    )
+    let wrongResponse = try await sendOnIPCWorker(wrongClient, AutomationRequest(method: AutomationMethod.systemPing))
     #expect(wrongResponse.error?.code == .authorizationRequired)
 
-    let response = try AutomationIPCClient(
+    let client = try AutomationIPCClient(
         socketPath: socketURL.path,
         configuration: configuration
-    ).send(AutomationRequest(method: AutomationMethod.systemPing))
+    )
+    let response = try await sendOnIPCWorker(client, AutomationRequest(method: AutomationMethod.systemPing))
     #expect(response.error == nil)
     #expect(response.result == .object(["echo": .string(AutomationMethod.systemPing)]))
 }
 
 @Test
 func secretStoreCreatesPrivateStableCredential() throws {
-    let socketURL = FileManager.default.temporaryDirectory
-        .appendingPathComponent("pa-store-\(UUID().uuidString.prefix(12))", isDirectory: false)
-    defer {
-        try? FileManager.default.removeItem(at: socketURL.deletingLastPathComponent())
-    }
+    let directory = try makeIPCFixtureDirectory()
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let socketURL = directory.appendingPathComponent("automation.sock")
 
     let first = try AutomationIPCSecretStore.loadOrCreate(forSocketPath: socketURL.path)
     let second = try AutomationIPCSecretStore.load(forSocketPath: socketURL.path)

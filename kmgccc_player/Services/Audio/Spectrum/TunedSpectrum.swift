@@ -36,6 +36,7 @@
 //  number of FFT bins it actually contains.
 //
 
+import Accelerate
 import Foundation
 
 // MARK: - Chain constants
@@ -179,9 +180,74 @@ nonisolated final class TunedSpectrumChain {
 
 // MARK: - Streaming engine
 
-/// Owns the two analysis windows and the per-count chains. The service feeds it
-/// the latest PCM window; it advances on the tuned hop (2048 samples) no matter
-/// what cadence the caller uses, so the chain's timing constants stay true.
+/// Keeps the FFT window long enough to resolve bass at high source rates.
+/// Only the visualization queue applies the filter, once per analyzed frame.
+nonisolated struct TunedSpectrumInput {
+    static let windowSize = 2048
+    private static let maximumDecimation = 16
+    static let maximumSampleCount = sampleCount(decimation: maximumDecimation)
+
+    let decimation: Int
+    private let filter: [Float]
+    private var output: [Float]
+
+    init(decimation: Int) {
+        self.decimation = decimation
+        guard decimation > 1 else {
+            filter = []
+            output = []
+            return
+        }
+
+        // A Hann-windowed sinc at the reduced Nyquist frequency. Compute only
+        // the samples the FFT will use, and normalize for unity gain at DC.
+        let length = Self.filterLength(decimation: decimation)
+        let center = length / 2
+        let weights = (0..<length).map { index -> Double in
+            let phase = Double.pi * Double(index - center) / Double(decimation)
+            let sinc = index == center ? 1.0 : sin(phase) / phase
+            let hann = 0.5 - 0.5 * cos(2 * .pi * Double(index) / Double(length - 1))
+            return sinc * hann
+        }
+        let sum = weights.reduce(0, +)
+        filter = weights.map { Float($0 / sum) }
+        output = [Float](repeating: 0, count: Self.windowSize)
+    }
+
+    static func decimation(for sampleRate: Double) -> Int {
+        // A 2048-point window already resolves bass up to 64 kHz. Above that,
+        // use integer decimation and cover source rates through 768 kHz.
+        guard sampleRate > 64_000 else { return 1 }
+        return Int(min(Double(maximumDecimation), (sampleRate / 48_000).rounded(.up)))
+    }
+
+    static func sampleCount(at sampleRate: Double) -> Int {
+        sampleCount(decimation: decimation(for: sampleRate))
+    }
+
+    private static func sampleCount(decimation: Int) -> Int {
+        (windowSize - 1) * decimation + filterLength(decimation: decimation)
+    }
+
+    private static func filterLength(decimation: Int) -> Int {
+        decimation == 1 ? 1 : 8 * decimation + 1
+    }
+
+    mutating func samples(from input: [Float]) -> [Float] {
+        guard decimation > 1 else { return input }
+        let count = Self.sampleCount(decimation: decimation)
+        guard input.count >= count else { return [] }
+        let filterLength = vDSP_Length(filter.count)
+        input.withUnsafeBufferPointer { source in
+            let tail = source.baseAddress!.advanced(by: source.count - count)
+            vDSP_desamp(tail, vDSP_Stride(decimation), filter, &output,
+                        vDSP_Length(Self.windowSize), filterLength)
+        }
+        return output
+    }
+}
+
+/// Analyzes each incoming PCM window once and shares the FFT across all counts.
 nonisolated final class TunedSpectrumEngine: @unchecked Sendable {
     static let shared = TunedSpectrumEngine()
 
@@ -191,13 +257,6 @@ nonisolated final class TunedSpectrumEngine: @unchecked Sendable {
     static let baselineBandCount = 6
     static let cassetteBandCount = 9
     static let detailedBandCount = 36
-
-    /// One analysis window for every band count: 2048 points, 23.4 Hz per bin at
-    /// 48 kHz. The six-band path is calibrated back onto the 1024-point numbers
-    /// it was fitted on (see `TunedSpectrumParameters.windowCalibration`), and
-    /// every wider layout sums the *same* spectrum over its own edges — there is
-    /// no second window and no second scale.
-    private static let windowSize = 2048
 
     /// Level trim for sub-bands that are a slice of an Apple band. A slice holds
     /// the band's energy in fewer bins, so on real music it reads hotter than the
@@ -210,15 +269,18 @@ nonisolated final class TunedSpectrumEngine: @unchecked Sendable {
     /// Counts beyond the fixed three that a surface asked for (skin spectrum).
     /// Only touched from the service's processing queue.
     private var extraCounts: Set<Int> = []
-    private var sampleRate: Double = 48_000
-    private var layoutBinWidth: Double = 48_000.0 / 1024.0
-    private let fftWorkspace = BandAnalyzer.FFTWorkspace(fftSize: TunedSpectrumEngine.windowSize)
+    private var sourceSampleRate: Double = 48_000
+    private var analysisInput = TunedSpectrumInput(decimation: 1)
+    private var binWidth: Double {
+        sourceSampleRate / Double(analysisInput.decimation * TunedSpectrumInput.windowSize)
+    }
+    private let fftWorkspace = BandAnalyzer.FFTWorkspace(fftSize: TunedSpectrumInput.windowSize)
     private let appleLayout = BandLayout(edges: BandLayout.appleEdges)
 
     private var lastPCM: [Float] = []
     private var elapsedSinceTick: Double = 0
 
-    private init() {}
+    init() {}
 
     // MARK: Ingest
 
@@ -226,10 +288,16 @@ nonisolated final class TunedSpectrumEngine: @unchecked Sendable {
     /// oldest sample first.
     func ingest(pcm: [Float], sampleRate: Double) {
         guard !pcm.isEmpty, sampleRate > 0 else { return }
-        if abs(sampleRate - self.sampleRate) > 0.5 {
-            self.sampleRate = sampleRate
-            self.layoutBinWidth = sampleRate / Double(Self.windowSize)
-            chains.removeAll()   // layouts depend on the bin width
+        // A fraction of a hertz is drift, not a format change; rebuilding the
+        // chains for it would reset their attack on every buffer.
+        if abs(sampleRate - sourceSampleRate) > 0.5 {
+            let previousBinWidth = binWidth
+            sourceSampleRate = sampleRate
+            let decimation = TunedSpectrumInput.decimation(for: sampleRate)
+            if decimation != analysisInput.decimation {
+                analysisInput = TunedSpectrumInput(decimation: decimation)
+            }
+            if binWidth != previousBinWidth { chains.removeAll() }
         }
         lastPCM = pcm
     }
@@ -315,16 +383,12 @@ nonisolated final class TunedSpectrumEngine: @unchecked Sendable {
     // MARK: Analysis
 
     private func processTick(dt: Double) {
-        let size = Self.windowSize
-        guard lastPCM.count >= size else { return }
-
-        ensureChains()
-
         // One reused FFT workspace. Every layout below is a summation of this same
         // magnitude spectrum, so 6, 9 and 36 bars can never disagree about the signal.
-        let mags = fftWorkspace.magnitudes(fromTailOf: lastPCM)
+        let mags = fftWorkspace.magnitudes(fromTailOf: analysisInput.samples(from: lastPCM))
         guard !mags.isEmpty else { return }
-        let binWidth = sampleRate / Double(size)
+        let binWidth = self.binWidth
+        ensureChains(binWidth: binWidth)
 
         // Apple's own six bands, on the same spectrum, scaled back to the
         // 1024-point numbers. A sub-band that turns out to be exactly one whole
@@ -374,11 +438,11 @@ nonisolated final class TunedSpectrumEngine: @unchecked Sendable {
             && abs(layout.edges[index + 1] - edges[parent + 1]) < 0.01
     }
 
-    private func ensureChains() {
+    private func ensureChains(binWidth: Double) {
         let needed = [Self.baselineBandCount, Self.cassetteBandCount, Self.detailedBandCount]
             + extraCounts.sorted()
         for count in needed where chains[count] == nil {
-            chains[count] = TunedSpectrumChain(bandCount: count, binWidth: layoutBinWidth)
+            chains[count] = TunedSpectrumChain(bandCount: count, binWidth: binWidth)
         }
     }
 }

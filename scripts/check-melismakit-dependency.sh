@@ -140,8 +140,22 @@ if [[ -n "$BUILD_LOG" ]]; then
     fi
 fi
 
-if [[ -n "$resolved_pin" ]]; then
-    printf 'DEPENDENCY-PASS: remote MelismaKit resolution:\n%s\n' "$resolved_pin"
-else
-    printf 'DEPENDENCY-PASS: remote MelismaKit reference. Xcode manages package resolution during the build.\n'
-fi
+[[ -f "$RESOLVED_FILE" ]] || fail "MelismaKit requires the committed Package.resolved"
+python3 - "$PROJECT_FILE" "$RESOLVED_FILE" <<'PY_CHECK'
+import json, pathlib, re, sys
+project, lock = map(pathlib.Path, sys.argv[1:])
+url = "https://github.com/kmgcc/melismakit.git"
+version = "1.1.1"
+revision = "a0b4b5179996b005983c28f46f18afc4f77cdaf6"
+reference = (
+    r'isa\s*=\s*XCRemoteSwiftPackageReference;\s*repositoryURL\s*=\s*"' + re.escape(url) +
+    r'";\s*requirement\s*=\s*\{\s*kind\s*=\s*exactVersion;\s*version\s*=\s*' + re.escape(version) + r';\s*\};'
+)
+if len(re.findall(reference, project.read_text())) != 1:
+    sys.exit(f"DEPENDENCY-FAIL: Xcode must require {url} at exactly {version}")
+pins = [p for p in json.loads(lock.read_text())["pins"] if p["identity"] == "melismakit"]
+if (len(pins) != 1 or pins[0]["kind"] != "remoteSourceControl" or pins[0]["location"] != url
+        or pins[0]["state"] != {"version": version, "revision": revision}):
+    sys.exit(f"DEPENDENCY-FAIL: Expected {url} at {version} ({revision}), got {pins!r}")
+print(f"DEPENDENCY-PASS: remote MelismaKit {version} ({revision})")
+PY_CHECK

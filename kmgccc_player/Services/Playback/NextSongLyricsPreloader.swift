@@ -16,7 +16,7 @@ final class NextSongLyricsPreloader {
     private weak var contentSource: (any NowPlayingContentSource)?
     private var owner: BackgroundWorkOwner = .app
     private var handle: BackgroundTaskHandle?
-    private var current: (track: UUID, queueRevision: Int)?
+    private var current: (track: UUID, next: UUID?)?
 
     init(contentSource: any NowPlayingContentSource) {
         self.contentSource = contentSource
@@ -28,28 +28,23 @@ final class NextSongLyricsPreloader {
         reset()
     }
 
-    /// Called with each presentation update; work happens only when the
-    /// current song or the queue changed.
+    /// Refresh the preload when playback advances or the queue selects a new successor.
     func update(
         activeSource: PlaybackSource,
         currentTrack: Track?,
-        queueRevision: Int,
-        queue: @autoclosure () -> [Track]
+        nextTrack: @autoclosure () -> Track?
     ) {
         guard activeSource == .local, let currentTrack, let scheduler else {
             reset()
             return
         }
-        guard current?.track != currentTrack.id || current?.queueRevision != queueRevision else { return }
-        current = (currentTrack.id, queueRevision)
+        let next = nextTrack()
+        guard current?.track != currentTrack.id || current?.next != next?.id else { return }
+        current = (currentTrack.id, next?.id)
         handle?.cancel()
         handle = nil
 
-        let queue = queue()
-        guard let index = queue.firstIndex(where: { $0.id == currentTrack.id }),
-              queue.indices.contains(index + 1) else { return }
-        let next = queue[index + 1]
-        guard next.id != currentTrack.id else { return }
+        guard let next, next.id != currentTrack.id else { return }
         handle = scheduler.submitWork(
             owner: owner,
             domain: .nextSongLyrics,

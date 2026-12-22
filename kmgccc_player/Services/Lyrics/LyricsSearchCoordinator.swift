@@ -214,7 +214,7 @@ final class LyricsSearchCoordinator {
 
         if !status.hasIndexData {
             continuation.yield(.amlldbStatus(
-                message: "正在初始化 AMLLDB 索引...",
+                message: "正在准备歌词索引...",
                 isUpdating: true
             ))
 
@@ -224,12 +224,12 @@ final class LyricsSearchCoordinator {
             status = service.getIndexStatus()
             if ready && status.hasIndexData {
                 continuation.yield(.amlldbStatus(
-                    message: "AMLLDB 索引已就绪（\(status.entryCount) 条）",
+                    message: "歌词索引已就绪（\(status.entryCount) 条）",
                     isUpdating: false
                 ))
             } else {
                 continuation.yield(.amlldbFailure(
-                    service.lastError ?? "AMLLDB 索引初始化失败"
+                    service.lastError ?? "歌词索引初始化失败"
                 ))
                 return
             }

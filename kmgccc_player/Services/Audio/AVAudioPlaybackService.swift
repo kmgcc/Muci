@@ -201,9 +201,11 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
     private var scheduleGeneration: UInt64 = 0
     /// The in-flight gapless prefetch of the upcoming track.
     private var prefetchTask: Task<Void, Never>?
-    /// Whether a prefetch has already been attempted for the current committed
-    /// item (regardless of outcome). Prevents re-spamming prefetch every progress
-    /// tick after a fallback. Reset whenever the committed current item changes.
+    private var prefetchedTrackID: UUID?
+    private var skipUnavailableOnPrepare = false
+    private(set) var queueContentRevision = 0
+    /// Whether the current next candidate has already been considered for prefetch.
+    /// A queue edit or unavailable candidate can invalidate that choice.
     private var prefetchAttemptedForCurrentItem = false
     /// Security-scope owner for the prefetched-but-not-yet-current item. This is
     /// the ONLY scope owner besides `currentFileLease` (which owns the committed
@@ -305,8 +307,11 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
     // MARK: - Setup
 
     private func setupSmartController() {
-        smartController.onPlayTrack = { [weak self] track in
-            self?.playInternal(track: track)
+        smartController.onPlayTrack = { [weak self] track, skipOnFailure in
+            self?.playInternal(track: track, skipOnFailure: skipOnFailure)
+        }
+        smartController.onQueueChanged = { [weak self] in
+            self?.queueContentRevision &+= 1
         }
         smartController.onTrackChanged = { [weak self] track in
             self?.currentTrack = track
@@ -696,6 +701,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         prefetchTask?.cancel()
         prefetchTask = nil
         prefetchAttemptedForCurrentItem = false
+        prefetchedTrackID = nil
         let discardedResource = prefetchedResource
         prefetchedResource = nil
         if let discardedResource {
@@ -766,12 +772,6 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
 
     // MARK: - Playback Control
 
-    func play(track: Track) {
-        Log.debug("play(track:) called for: \(track.title)", category: .audio)
-        let mode = applyPlaybackStartPolicy(.useSavedMode)
-        smartController.startPlayback(tracks: [track], startingAt: 0, shuffle: mode == .shuffle)
-    }
-
     func playTracks(_ tracks: [Track], startingAt index: Int, startPolicy: PlaybackStartPolicy) {
         guard index >= 0, index < tracks.count else { return }
         let mode = applyPlaybackStartPolicy(startPolicy)
@@ -784,9 +784,18 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
     /// the current track at `positionSeconds`. The user must press play to begin from the
     /// restored position. This is the playback-memory restore path; it deliberately
     /// does not auto-play (the launch auto-play chain stays disabled).
-    func restorePausedPlayback(_ tracks: [Track], startingAt index: Int, positionSeconds: Double) {
-        guard index >= 0, index < tracks.count else { return }
-        let mode = applyPlaybackStartPolicy(.useSavedMode)
+    func restorePausedPlayback(
+        _ tracks: [Track], startingAt index: Int, positionSeconds: Double,
+        queueSnapshot: PlaybackQueueSnapshot?
+    ) {
+        guard tracks.indices.contains(index) else { return }
+        let policy: PlaybackStartPolicy
+        switch queueSnapshot?.temporaryMode.flatMap(PlaybackOrderMode.init(rawValue:)) {
+        case .sequence: policy = .forceSequentialTemporary
+        case .shuffle: policy = .forceShuffleTemporary
+        default: policy = .useSavedMode
+        }
+        let mode = applyPlaybackStartPolicy(policy)
 
         Log.info(
             "[PlaybackPipeline] restorePausedPlayback queueCount=\(tracks.count) startIndex=\(index) position=\(String(format: "%.1f", positionSeconds)) mode=\(mode.rawValue)",
@@ -798,7 +807,9 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         // the prep task), so once it returns, playGeneration identifies exactly
         // this load. Arm the restore intent AFTER it returns — arming before
         // would be wiped by stopPlayback. finishStart consumes these.
-        smartController.startPlayback(tracks: tracks, startingAt: index, shuffle: mode == .shuffle)
+        smartController.startPlayback(
+            tracks: tracks, startingAt: index, shuffle: mode == .shuffle, restoring: queueSnapshot
+        )
         restorePausedGeneration = playGeneration
         pendingRestorePositionSeconds = max(0, positionSeconds)
     }
@@ -828,7 +839,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         )
     }
 
-    private func playInternal(track: Track) {
+    private func playInternal(track: Track, skipOnFailure: Bool) {
         Log.info(
             "[PlaybackPipeline] load item requested track=\(track.id.uuidString) title=\(track.title)",
             category: .audio
@@ -844,6 +855,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         let stopStart = ProcessInfo.processInfo.systemUptime
         stopPlayback(clearQueue: false, keepPlayingState: shouldKeepPlaying)
         lastPlaybackFailure = nil
+        skipUnavailableOnPrepare = skipOnFailure
         openFailureRetryGeneration = nil
         DebugUIHooks.record(String(
             format: "switch-timing stop-playback=%.1fms",
@@ -941,6 +953,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         currentTime = 0
 
         track.availability = resource.newAvailability
+        smartController.markPlayable(track.id)
         if let refreshed = resource.refreshedLocator {
             track.mediaLocator = refreshed
             onAudioLocatorResolved?(track.id, refreshed, resource.newAvailability)
@@ -1039,8 +1052,8 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
 
     /// MainActor: failure handling for a prepare that belongs to the current
     /// generation. Preserves the original behavior — mark availability, log,
-    /// stop on this track (no auto-skip). Cancelled / superseded prepares are
-    /// dropped silently.
+    /// stop on explicitly selected tracks. A failed queue advance can continue
+    /// to another candidate. Superseded prepares are dropped silently.
     private func handlePrepareFailureIfCurrent(
         _ error: Error,
         trackID: UUID,
@@ -1077,6 +1090,9 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         lastPlaybackFailure = error.localizedDescription
         stopAccessingCurrentFile()
         pendingRetryPositionSeconds = nil
+        let shouldContinue = skipUnavailableOnPrepare && isPlaying
+        smartController.markUnavailable(trackID)
+        if shouldContinue, smartController.skipFailedAdvance() != nil { return }
         isPlaying = false
     }
 
@@ -1139,6 +1155,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         prefetchTask = nil
         scheduleGeneration &+= 1
         prefetchAttemptedForCurrentItem = false
+        prefetchedTrackID = nil
 
         cancelPendingCompletion()
         activeTimelineToken = UUID()
@@ -1228,6 +1245,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
     private func retryCurrentTrackAtSavedPosition(_ track: Track) {
         let position = max(0, min(currentTime, duration))
         pendingRetryPositionSeconds = position
+        skipUnavailableOnPrepare = false
         isPlaying = true
         invalidatePreparation()
         let generation = playGeneration
@@ -1396,18 +1414,50 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
 
     // MARK: - Queue Management
 
-    func updateQueueTracks(_ tracks: [Track]) {
-        smartController.updateQueue(tracks: tracks, preservePosition: true)
+    func updateQueueTracks(_ tracks: [Track], excludingFromRecommendations excludedIDs: Set<UUID>) {
+        if tracks.isEmpty {
+            smartController.clearUpcomingTracks()
+        } else {
+            smartController.updateQueue(tracks: tracks, excludingFromRecommendations: excludedIDs)
+        }
+        reconcileGaplessQueue()
+    }
+
+    func appendTracksToQueue(_ tracks: [Track]) {
+        smartController.appendTracks(tracks)
+        reconcileGaplessQueue()
+    }
+
+    func refreshQueueContext(_ tracks: [Track]) {
+        smartController.refreshQueueContext(tracks)
+        reconcileGaplessQueue()
+    }
+
+    func removeTracksFromQueue(_ ids: Set<UUID>) {
+        if let currentTrack, ids.contains(currentTrack.id) {
+            stop()
+            return
+        }
+        smartController.removeTracks(ids)
+        reconcileGaplessQueue()
+    }
+
+    func playbackQueueSnapshot() -> PlaybackQueueSnapshot? {
+        smartController.queueSnapshot(temporaryMode: activePlaybackOrderModeOverride)
     }
 
     @discardableResult
     func insertTracksAfterCurrent(_ tracks: [Track]) -> Int {
-        smartController.insertTracksAfterCurrent(tracks)
+        let inserted = smartController.insertTracksAfterCurrent(tracks)
+        if inserted > 0 { reconcileGaplessQueue() }
+        return inserted
     }
 
     func refreshTracks(_ tracks: [Track]) {
         let refreshedByID = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0) })
         guard !refreshedByID.isEmpty else { return }
+        smartController.refreshTracks(tracks)
+        reconcileGaplessQueue()
 
         // Update current track if it was refreshed
         if let currentID = currentTrack?.id, let refreshedTrack = refreshedByID[currentID] {
@@ -1441,6 +1491,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
 
         lastKnownShuffleEnabled = enabled
         smartController.setShuffle(enabled)
+        reconcileGaplessQueue()
     }
 
     // MARK: - Progress Timer
@@ -1525,17 +1576,15 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
     /// Decide whether to prefetch the upcoming track for a seamless join. Called
     /// every progress tick; the guards make it fire at most once per current item.
     private func maybeTriggerGaplessPrefetch() {
+        syncShuffleStateIfNeeded()
         guard gaplessEnabled else { return }
         guard isPlaying else { return }
+        if prefetchedTrackID != nil { reconcileGaplessQueue() }
         guard !prefetchAttemptedForCurrentItem, prefetchTask == nil else { return }
         guard spatialPendingBoundary == nil else { return }
         guard duration > 0 else { return }
 
-        // Next track must be deterministic. Repeat-one and stop-after-track do not
-        // advance to a different track, so never prefetch in those modes.
-        let playbackOrderMode = effectivePlaybackOrderMode
-        if playbackOrderMode == .stopAfterTrack { return }
-        if playbackOrderMode == .repeatOne { return }
+        guard canPrefetchNextTrack else { return }
 
         let remaining = duration - currentTime
         guard remaining <= Self.gaplessPrefetchLeadSeconds else { return }
@@ -1543,14 +1592,31 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         triggerGaplessPrefetch()
     }
 
+    private var canPrefetchNextTrack: Bool {
+        effectivePlaybackOrderMode == .sequence || effectivePlaybackOrderMode == .shuffle
+    }
+
+    var nextQueuedTrack: Track? {
+        canPrefetchNextTrack ? smartController.peekNextForGapless() : nil
+    }
+
+    private func reconcileGaplessQueue() {
+        guard prefetchAttemptedForCurrentItem else { return }
+        let nextID = nextQueuedTrack?.id
+        guard prefetchedTrackID != nextID else { return }
+        _ = resetGaplessSchedulingState(reason: "queue changed")
+    }
+
     private func triggerGaplessPrefetch() {
         prefetchAttemptedForCurrentItem = true
+        if smartController.peekNextForGapless() == nil { smartController.prepareUpcomingTracks() }
 
-        guard let nextTrack = smartController.peekNextForGapless() else {
+        guard let nextTrack = nextQueuedTrack else {
             logGaplessFallback(.noNext, context: "prefetch")
             return
         }
 
+        prefetchedTrackID = nextTrack.id
         let generation = scheduleGeneration
         let request = makePrepRequest(for: nextTrack)
 
@@ -1579,7 +1645,10 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
             return
         }
         prefetchTask = nil
-        guard gaplessEnabled, isPlaying, spatialPendingBoundary == nil else {
+        guard gaplessEnabled, isPlaying, spatialPendingBoundary == nil,
+              nextQueuedTrack?.id == resource.trackID else {
+            prefetchAttemptedForCurrentItem = false
+            prefetchedTrackID = nil
             logGaplessFallback(.stateChanged, context: "prepared track=\(resource.trackID.uuidString.prefix(8))")
             releaseSecurityScope(for: resource)
             return
@@ -1631,7 +1700,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
             frameCount: frameCount
         )
 
-        let nextTrack = currentQueueTracks().first { $0.id == resource.trackID }
+        let nextTrack = smartController.peekNextForGapless()
         let loudness = nextTrack.map { makeLoudnessPlan(track: $0, url: resource.resolvedURL) }
         guard let loadSegmentID = rendererLoadSegmentID,
               let descriptor = rendererPipeline.append(
@@ -1670,7 +1739,11 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         if error is CancellationError { return }
         if case AudioFilePreparationActor.PrepError.cancelled = error { return }
         logGaplessFallback(.prefetchFailed, context: "track=\(trackID.uuidString.prefix(8)) error=\(error)")
-        // A failed prepare never returns a resource, so there is no scope to free.
+        // A failed prepare never returns a resource. Let the next progress tick
+        // prepare the replacement chosen by the same queue used at completion.
+        smartController.markUnavailable(trackID)
+        prefetchAttemptedForCurrentItem = false
+        prefetchedTrackID = nil
     }
 
     // MARK: - Playback Completion
@@ -1701,6 +1774,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         rendererPipeline.pause()
         AudioAnalysisHub.shared.setPlaying(false)
 
+        syncShuffleStateIfNeeded()
         let playbackOrderMode = effectivePlaybackOrderMode
 
         if playbackOrderMode == .stopAfterTrack {
@@ -1774,6 +1848,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         spatialPendingBoundary = nil
         activeTimelineToken = pending.token
         prefetchAttemptedForCurrentItem = false
+        prefetchedTrackID = nil
         currentTime = max(0, min(spatialClockTime - spatialCurrentLogicalStart, duration))
 
         guard let advancedTrack = smartController.commitGaplessAdvance() else {
@@ -1866,8 +1941,8 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         return smartController.getCurrentQueueIndex()
     }
 
-    func playTrackFromQueue(_ track: Track) {
-        smartController.jumpToTrackInQueue(track)
+    func playTrackFromQueue(at index: Int, expectedTrackID: UUID) {
+        smartController.jumpToTrackInQueue(at: index, expectedTrackID: expectedTrackID)
     }
 
     func setShuffleEnabled(_ enabled: Bool) {
@@ -1875,6 +1950,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         AppSettings.shared.shuffleEnabled = enabled
         lastKnownShuffleEnabled = enabled
         smartController.setShuffle(enabled)
+        reconcileGaplessQueue()
     }
 
     func discardCurrentPlaybackSessionStatsOnce() {

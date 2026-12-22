@@ -1,6 +1,6 @@
 # 色彩系统
 
-kmgccc_player 从封面提取颜色，但界面不直接消费采样结果。图像分析先生成稳定的统计模型，再由 `SemanticPaletteFactory` 映射为按用途命名的语义色。主要原生界面与纯原生 `MelismaKit` 歌词引擎直接消费原生颜色；保留的 AMLL 资源只由网格背景桥接层消费，不承载歌词渲染。
+kmgccc_player 从封面提取颜色，但界面不直接消费采样结果。图像分析先生成稳定的统计模型，再由 `SemanticPaletteFactory` 映射为按用途命名的语义色。主要原生界面与纯原生 `MelismaKit` 歌词引擎直接消费原生颜色；流体背景直接接收封面纹理，不是新的界面语义色来源。
 
 ```mermaid
 flowchart LR
@@ -8,7 +8,7 @@ flowchart LR
     Analysis --> Palette["SemanticPaletteFactory"]
     Palette --> Adapter["ColorRenderingAdapter"]
     Adapter --> Native["主要原生界面与 MelismaKit (Display P3)"]
-    Adapter --> Background["AMLL 网格背景配置"]
+    Artwork --> Background["MelismaBackground 封面纹理"]
     Palette --> Store["ThemeStore"]
     Store --> Consumers["皮肤、全屏、频谱与原生歌词"]
 ```
@@ -42,6 +42,16 @@ flowchart LR
 
 候选色不能只看像素占比。小面积但显著的颜色可能是封面的视觉重点；系统会结合面积、彩度、亮度分布和色相一致性判断候选是否可信。没有可信色相时，语义色进入中性路径，而不是从低彩噪声中放大一个随机色相。
 
+## 全局强调色
+
+启用封面取色后，侧栏、按钮、进度条等控件共用一个强调色。选色参考了 [Material Color Utilities 的评分思路](https://github.com/material-foundation/material-color-utilities/blob/main/typescript/score/score.ts)，沿用播放器的 OKLCH 色彩空间和封面分析结果。
+
+- 将相邻色相的面积合并计分，结合彩度挑选代表色。大面积灰底上的一小块亮色可以成为强调色，零散的杂色则较难盖过成片的颜色。没有可信色相时保留灰阶。
+- 深浅外观沿用同一色相。鲜黄略向金色偏移，减轻压暗后偏橄榄绿的现象。浅色外观限制亮度上限，深色外观保留足够亮度。
+- 在色域映射后，以深灰（`#383838`）和浅灰（`#EEEEEE`）为参考底色，实心强调色的目标对比度为 4.5∶1 以上。透明叠层、玻璃和动态背景的实际对比度取决于合成结果。
+
+关闭封面取色后，全局强调色沿用手动设置。艺术背景和歌词保留各自的选色规则。
+
 ## 语义色生成
 
 `SemanticPaletteFactory` 从同一份分析模型生成各组角色。常见规则包括：
@@ -61,7 +71,7 @@ flowchart LR
 
 颜色系统因此同时生成浅色输出和暗色输出两组 `PlusBlendTextPalette` 候选。浅色输出使用中等明度、低彩度的前置色配 `plusLighter`；暗色输出使用偏中高明度、低彩度的前置色配 `plusDarker`。主次层级同时受源明度和 alpha 约束，近黑白封面会把彩度压到零。视图只选择已经判定好的前景极性，不自行计算前置色。
 
-当前接入范围包括窗口 Mini Player 与全屏 Mini Player 的歌名、歌手文字，以及 Home 顶部 Hero 横幅中的标题、歌手/专辑、歌曲介绍、统计信息和“播放”按钮文字。Mini Player 与 Hero 都按各自局部前景极性选择 `plusLighter` 或 `plusDarker`；Hero 与同卡片图标共用局部极性，标题和“播放”文字使用 primary，歌手、专辑和歌曲介绍使用 secondary，分隔符与统计信息使用 tertiary。播放控制图标仍沿用原有可读性前景，进度、播放队列和 Quick Panel 尚未接入 Plus 混合；后续扩展仍应按各自真实背景区域决定策略，不能直接复制 Mini Player 或 Hero 的局部结论。
+当前接入范围包括窗口 Mini Player 与全屏 Mini Player 的歌名、歌手文字，以及 Home 顶部 Hero 横幅中的标题、歌手/专辑、歌曲介绍、统计信息和“播放”按钮文字。Mini Player 与 Hero 都按各自局部前景极性选择 `plusLighter` 或 `plusDarker`；标题和“播放”文字使用 primary，歌手、专辑和歌曲介绍使用 secondary，分隔符与统计信息使用 tertiary。播放控制图标仍沿用原有可读性前景，进度、播放队列和 Quick Panel 尚未接入 Plus 混合；后续扩展仍应按各自真实背景区域决定策略，不能直接复制 Mini Player 或 Hero 的局部结论。
 
 ## Display P3 与 sRGB
 
@@ -69,7 +79,7 @@ flowchart LR
 
 色域映射策略以保持角色顺序为目标。例如频谱中心色通常应比边缘色更亮、更有彩度，歌词活动色应保留对非活动色的层级。若某个高彩颜色先撞到色域边界再被简单裁剪，多个角色可能收敛；当前实现会在输出前按色相和目标色域收紧彩度，并由 SelfCheck、Golden baseline 和人工视觉检查共同验证这些不变量。
 
-原生 `MelismaKit` 引擎直接通过 `NativeLyricsConfigurationMapper` 获取原生 `NSColor` 调色板，获得与桌面视窗一致的颜色呈现。AMLL 网格背景只接收背景动画所需的主题配置；Swift 负责决定角色颜色和透明度，背景脚本不从 RGB 值反推新的语义角色。
+`NativeLyricsConfigurationMapper` 将语义色映射到 `LyricsConfiguration.appearance.palette`。流体背景使用封面缩略图与音频能量；不能从背景帧反推新的前景角色。
 
 ## 主题发布与切歌稳定性
 
@@ -77,11 +87,17 @@ flowchart LR
 
 这条规则避免切歌时出现短暂的默认色闪烁，也防止多个界面在不同时间看到不一致的主题。语义色发布本身不做隐式插值，具体动画由消费界面根据角色和场景决定。
 
-封面渐变模糊全屏的局部前景也遵循同一原则：leading、centered 与 transition 三张亮度图全部就绪后，底部控制、播放队列和 Quick Panel 的区域结论一次性提交，不消费半成品判断。
+全景皮肤按需渲染背景。歌词和队列只在封面靠左时出现，使用当前封面的 leading 亮度图。底栏和 Quick Panel 跨布局显示，综合 leading 和已生成的居中、过渡背景。控件等渲染更新稳定后一起提交，歌词可在 leading 就绪时独立更新。
 
 ## 局部可读性
 
 整张封面的平均亮度不能代表文字下方的真实背景。Home Hero 和封面渐变模糊全屏会为最终渲染背景生成亮度图，再在文字或控件实际占用的矩形内评估深色前景和浅色前景。全屏播放队列采样右侧延展区，Quick Panel 采样自己的实际面板矩形，不借用底部 Mini Player 的结果。
+
+Hero 在卡片坐标系内分别测量歌曲信息、操作按钮组和统计信息。三组共用背景亮度图，各自选择前景明暗。播放、更多和切换按钮共用按钮组的判断，图标、播放文字的混合方向和玻璃外观同步变化。窗口缩放时，采样位置跟随画面中保留的背景和右侧填充区。
+
+全景歌词与绘制共用同一个布局矩形，取面板展开时的可见区域，排除顶部遮罩和额外渲染区。背景渲染器在生成静态背景时一并生成最长边 192 像素的亮度图。新增元素可用 `BackdropReadabilityQuery` 传入这张图、元素矩形和视口尺寸，按自己的位置异步查询。普通前景传入深浅候选色。Plus 混合比较向黑、白两端能取得的对比度，据此选择 `plusDarker` 或 `plusLighter`，并同步选择歌词调色板。色相仍取自封面。缺少有效区域样本时沿用整图判断。
+
+这项估计针对静态背景。视频、实时材质和过渡中的瞬时画面可能与亮度图不同。同一块文字横跨明暗两端时，单一混合方向也无法保证每个字都清晰。
 
 全屏底部控制组会把折叠、左侧展开、音量展开和两侧同时展开四种布局一次性纳入同一组可读性采样。鼠标 hover 只改变几何布局，不重新选择前景极性；布局动画也通过独立 transaction 与文字、图标、系统控件的颜色解析隔离。
 

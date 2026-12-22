@@ -19,6 +19,8 @@ private struct LyricSegment {
 
 private struct LyricLine {
     var segments: [LyricSegment]
+    var isDuet: Bool = false
+    var backgroundSegments: [LyricSegment] = []
 }
 
 private struct TranslationLine {
@@ -75,13 +77,15 @@ actor LRCConverterService {
         "Recording:", "Mixing:", "Mastering:", "Engineer:", "Publisher:",
         "Promotion:", "Coordinator:", "Supervisor:", "Commissioner:",
         "版权", "未经许可", "不得翻唱", "不得使用",
-        "文曲大模型", "歌词翻译由", "翻译由",
+        "文曲大模型", "歌词翻译由", "翻译由", "翻译水平有限",
+        "授权网易云", "授权QQ音乐", "授权酷狗",
         "TME", "QQ音乐", "网易云音乐", "酷狗", "酷我", "LDDC", "lddc", "tool:",
         "TME享有本翻译作品的著作权"
     ]
 
     private let conservativeSongInfoKeywords: [String] = [
         "版权", "未经许可", "不得翻唱", "不得使用",
+        "翻译水平有限", "授权网易云", "授权QQ音乐", "授权酷狗",
         "TME", "QQ音乐", "网易云音乐", "酷狗", "酷我", "LDDC", "lddc", "tool:"
     ]
 
@@ -92,19 +96,35 @@ actor LRCConverterService {
     ]
 
     private let infoFieldNames: [String] = [
-        "Dario", "吉他", "钢弦吉他", "贝斯", "出品", "制作", "发行", "OP", "SP", "词", "曲",
-        "作词", "作曲", "编曲", "录音", "录音室", "录音工程师", "配唱", "混音", "母带",
-        "监制", "总监制", "制作人", "和声", "和声编写", "统筹", "企划", "封面", "封面视觉",
-        "推广", "总策划", "出品人", "弦乐", "弦乐编写", "弦乐团", "第一小提琴", "第二小提琴",
-        "中提琴", "大提琴", "童声", "童声编写", "音频编辑", "无缝播放",
-        "Lyrics", "Music", "Composer", "Composition", "Arrangement", "Arranger",
-        "Producer", "Recording", "Recording Studios", "Recording Engineers",
-        "Mixing", "Mastering", "Engineer", "Publisher", "Studio", "Label", "Records",
-        "Steel Guitar", "Bass Guitar", "Strings", "First Violin", "Second Violin",
-        "Viola", "Cello", "Choir", "Vocal Production", "Background Vocals",
-        "Background Vocal Arrangement", "Additional Engineering", "Gapless Playback",
-        "Cover Visual", "Associate Producer", "Commissioner", "Promotion",
-        "Coordinator", "Supervisor", "Lyrics by", "Composed by"
+        "Dario", "吉他", "木吉他", "电吉他", "钢弦吉他", "贝斯", "贝司", "鼓", "鼓组", "架子鼓", "打击乐",
+        "键盘", "钢琴", "电钢琴", "合成器", "笛子", "箫", "古筝", "二胡", "琵琶", "唢呐", "萨克斯", "小号", "长笛", "手风琴", "口琴",
+        "出品", "出品人", "出品方", "制作", "制作人", "制作公司", "执行制作人", "配唱制作人", "联合制作人", "音乐制作", "制作团队",
+        "发行", "发行方", "OP", "SP", "词", "曲", "词曲", "作词", "作曲", "编曲",
+        "原唱", "翻唱", "演唱", "演唱者", "演奏", "程序", "编程",
+        "录音", "录音师", "录音室", "录音棚", "录音工程", "录音工程师", "监棚", "配唱",
+        "人声", "人声录制", "人声编辑", "修音",
+        "混音", "混音师", "混音室", "母带", "母带师", "母带工程", "母带处理", "母带后期", "工作室", "音频编辑",
+        "监制", "总监制", "音乐总监", "总策划", "策划", "统筹", "项目统筹", "企划", "宣传", "宣发", "推广",
+        "封面", "封面视觉", "视觉", "设计", "文案", "版权", "特别鸣谢", "鸣谢", "歌词翻译", "翻译",
+        "和声", "和声编写", "合声", "和音", "伴唱", "合音", "合唱团",
+        "弦乐", "弦乐编写", "弦乐团", "管弦乐", "第一小提琴", "第二小提琴", "小提琴", "中提琴", "大提琴",
+        "童声", "童声编写", "无缝播放",
+        "Lyrics", "Lyrics by", "Lyricist", "Music", "Music by", "Composer", "Composed by", "Composition", "Written by", "Songwriter",
+        "Artist", "Production",
+        "Arrangement", "Arranger", "Arranged by",
+        "Producer", "Produced by", "Executive Producer", "Co-Producer", "Associate Producer", "Vocal Producer", "Vocal Production",
+        "Vocal", "Vocals", "Lead Vocals", "Backing Vocals", "Background Vocals", "Background Vocal Arrangement",
+        "Operatic Vocals", "Additional Vocals", "Vocal Arrangement", "Choir", "Chorus",
+        "Recording", "Recorded by", "Recording Studio", "Recording Studios", "Recording Engineer", "Recording Engineers",
+        "Mixing", "Mixed by", "Mixing Engineer", "Mixing Studio",
+        "Mastering", "Mastered by", "Mastering Engineer", "Mastering Studio",
+        "Engineer", "Engineered by", "Additional Engineering", "Assistant Engineer",
+        "Programmer", "Programming", "Synthesizer", "Synth", "Keyboards", "Keyboard", "Piano", "Rhodes Piano", "Organ",
+        "Guitar", "Acoustic Guitar", "Electric Guitar", "Steel Guitar", "Bass", "Bass Guitar", "Drums", "Drum Set", "Percussion",
+        "Strings", "String Arrangement", "String Arrangements", "First Violin", "Second Violin", "Violin", "Viola", "Cello",
+        "Harp", "Flute", "Saxophone", "Trumpet", "Lyricon", "Emulator",
+        "Publisher", "Studio", "Label", "Records", "Cover Visual", "Artwork",
+        "Commissioner", "Promotion", "Coordinator", "Supervisor", "Gapless Playback"
     ]
 
     private let strictInfoSymbols: [String] = ["@", "Studio", "Records", "Label", "Copyright", "©"]
@@ -119,7 +139,9 @@ actor LRCConverterService {
         lrcContent: String,
         stripMetadata: Bool = true,
         fixTimingIssues: Bool = true,
-        applyOffsetTag: Bool = false
+        applyOffsetTag: Bool = false,
+        inferBackgroundVocals: Bool = false,
+        inferDuetVocals: Bool = false
     ) throws -> String {
         let lines = lrcContent.components(separatedBy: .newlines)
         
@@ -151,7 +173,7 @@ actor LRCConverterService {
 
         var processedLyricsData = lyricsData
         if stripMetadata {
-            processedLyricsData = filterSongInfoLines(processedLyricsData)
+            processedLyricsData = filterSongInfoLines(processedLyricsData, metadata: metadata)
         }
         
         guard !processedLyricsData.isEmpty else {
@@ -160,6 +182,14 @@ actor LRCConverterService {
 
         guard !isInstrumentalPlaceholderLyrics(processedLyricsData) else {
             throw LRCConversionError.instrumentalPlaceholderLyrics
+        }
+
+        if inferDuetVocals {
+            processedLyricsData = applySpeakerRoleInference(processedLyricsData)
+        }
+
+        guard !processedLyricsData.isEmpty else {
+            throw LRCConversionError.noValidLyricsData
         }
         
         let lyricType = detectLyricType(processedLyricsData)
@@ -172,8 +202,20 @@ actor LRCConverterService {
                 let nextLineStart = index + 1 < processedLyricsData.count
                     ? processedLyricsData[index + 1].segments.first?.time
                     : nil
-                return LyricLine(segments: calculateSegmentEndTimes(line.segments, nextLineStart: nextLineStart))
+                return LyricLine(
+                    segments: calculateSegmentEndTimes(line.segments, nextLineStart: nextLineStart),
+                    isDuet: line.isDuet,
+                    backgroundSegments: line.backgroundSegments
+                )
             }
+        }
+
+        if inferBackgroundVocals || inferDuetVocals {
+            processedLyricsData = applyBracketRoleInference(
+                processedLyricsData,
+                inferBackgroundVocals: inferBackgroundVocals,
+                inferDuetVocals: inferDuetVocals
+            )
         }
         
         return createTTMLStructure(metadata: metadata, lyricsData: processedLyricsData)
@@ -185,7 +227,9 @@ actor LRCConverterService {
         transContent: String,
         stripMetadata: Bool = true,
         fixTimingIssues: Bool = true,
-        applyOffsetTag: Bool = false
+        applyOffsetTag: Bool = false,
+        inferBackgroundVocals: Bool = false,
+        inferDuetVocals: Bool = false
     ) throws -> String {
         // Parse original
         let origLines = origContent.components(separatedBy: .newlines)
@@ -217,7 +261,7 @@ actor LRCConverterService {
         }
 
         if stripMetadata {
-            lyricsData = filterSongInfoLines(lyricsData)
+            lyricsData = filterSongInfoLines(lyricsData, metadata: metadata)
         }
         
         guard !lyricsData.isEmpty else {
@@ -226,6 +270,14 @@ actor LRCConverterService {
 
         guard !isInstrumentalPlaceholderLyrics(lyricsData) else {
             throw LRCConversionError.instrumentalPlaceholderLyrics
+        }
+
+        if inferDuetVocals {
+            lyricsData = applySpeakerRoleInference(lyricsData)
+        }
+
+        guard !lyricsData.isEmpty else {
+            throw LRCConversionError.noValidLyricsData
         }
         
         // Parse translation
@@ -246,8 +298,20 @@ actor LRCConverterService {
                 let nextLineStart = index + 1 < lyricsData.count
                     ? lyricsData[index + 1].segments.first?.time
                     : nil
-                return LyricLine(segments: calculateSegmentEndTimes(line.segments, nextLineStart: nextLineStart))
+                return LyricLine(
+                    segments: calculateSegmentEndTimes(line.segments, nextLineStart: nextLineStart),
+                    isDuet: line.isDuet,
+                    backgroundSegments: line.backgroundSegments
+                )
             }
+        }
+
+        if inferBackgroundVocals || inferDuetVocals {
+            lyricsData = applyBracketRoleInference(
+                lyricsData,
+                inferBackgroundVocals: inferBackgroundVocals,
+                inferDuetVocals: inferDuetVocals
+            )
         }
         
         return createTTMLStructureWithTranslation(metadata: metadata, lyricsData: lyricsData, translations: translations)
@@ -478,42 +542,105 @@ actor LRCConverterService {
         return false
     }
 
-    private func isLikelyIntroTitleCreditLine(_ lineData: LyricLine, lineIndex: Int) -> Bool {
-        guard lineIndex < 3, lineData.segments.count >= 3 else { return false }
-        let combined = lineData.segments.map(\.text).joined(separator: " ")
-        guard let separator = ["-", "—", "–"].first(where: { combined.contains($0) }) else {
+    private func reconstructedLineText(_ lineData: LyricLine) -> String {
+        var result = ""
+        for (index, segment) in lineData.segments.enumerated() {
+            if index > 0 && !segment.leadingSpace.isEmpty && !result.hasSuffix(" ") {
+                result += segment.leadingSpace
+            }
+            result += segment.text
+            if index < lineData.segments.count - 1 && !segment.trailingSpace.isEmpty && !result.hasSuffix(" ") {
+                result += segment.trailingSpace
+            }
+        }
+        return result.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func isLikelyIntroTitleCreditLine(
+        _ lineData: LyricLine,
+        lineIndex: Int,
+        metadata: [String: String]
+    ) -> Bool {
+        guard lineIndex < 3 else { return false }
+
+        let reconstructed = reconstructedLineText(lineData)
+        let spaced = lineData.segments.map(\.text).joined(separator: " ")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let candidateText = reconstructed.contains("-") || reconstructed.contains("—") || reconstructed.contains("–")
+            ? reconstructed
+            : spaced
+
+        let dashParts: [String]
+        if let separator = [" - ", " — ", " – ", "—", "–"].first(where: { candidateText.contains($0) }) {
+            dashParts = candidateText.components(separatedBy: separator)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        } else if lineData.segments.count >= 3, candidateText.contains("-") {
+            dashParts = candidateText.components(separatedBy: "-")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        } else {
             return false
         }
-        guard combined.components(separatedBy: separator).count == 2 else { return false }
 
-        let lyricWords = ["can", "we", "the", "let", "all", "of", "my", "your", "and", "is", "are", "i", "you"]
-        let lowercased = combined.lowercased()
-        if lyricWords.contains(where: { lowercased.split(separator: " ").contains(Substring($0)) }) {
+        guard dashParts.count == 2 else { return false }
+        let left = dashParts[0]
+        let right = dashParts[1]
+        let compactLeft = compactInfoText(left)
+        let compactRight = compactInfoText(right)
+        guard !compactLeft.isEmpty, !compactRight.isEmpty, compactLeft != compactRight else {
             return false
         }
 
-        let parts = combined
-            .components(separatedBy: separator)
-            .map { compactInfoText($0) }
-            .filter { !$0.isEmpty }
-        guard parts.count == 2, parts[0] != parts[1] else { return false }
-
-        return lineData.segments.allSatisfy { segment in
-            let text = segment.text.trimmingCharacters(in: .whitespacesAndNewlines)
-            return !text.isEmpty && text.allSatisfy { $0.isLetter || $0.isNumber || $0.isPunctuation || $0.isSymbol }
+        // Exact metadata match against [ti:] / [ar:] tags is always an intro header
+        let metaTitle = compactInfoText(metadata["title"] ?? "")
+        let metaArtist = compactInfoText(metadata["artist"] ?? "")
+        if (!metaTitle.isEmpty && (compactLeft == metaTitle || compactRight == metaTitle))
+            || (!metaArtist.isEmpty && (compactLeft == metaArtist || compactRight == metaArtist)) {
+            return true
         }
+
+        // Heuristic fallback for title - artist lines without [ti:]/[ar:] tags (e.g. "Animal Soul - AURORA")
+        guard lineIndex < 2, candidateText.count <= 80, left.count <= 50, right.count <= 50 else {
+            return false
+        }
+
+        let strippedParens = candidateText.replacingOccurrences(
+            of: #"[（\(][^）\)]*[）\)]"#,
+            with: "",
+            options: .regularExpression
+        )
+        let forbiddenSentencePunctuation = CharacterSet(charactersIn: ",，。?？!！")
+        if strippedParens.rangeOfCharacter(from: forbiddenSentencePunctuation) != nil {
+            return false
+        }
+
+        let rightWords = right.lowercased().split { $0.isWhitespace }.map(String.init)
+        guard rightWords.count <= 6 else { return false }
+
+        let sentenceVerbs: Set<String> = [
+            "am", "is", "are", "was", "were", "be", "been", "have", "has", "had",
+            "do", "does", "did", "can", "could", "will", "would", "should",
+            "don't", "can't", "won't", "didn't", "never", "because"
+        ]
+        if rightWords.contains(where: { sentenceVerbs.contains($0) }) {
+            return false
+        }
+
+        return true
     }
     
-    private func filterSongInfoLines(_ lyricsData: [LyricLine]) -> [LyricLine] {
-        lyricsData.enumerated().compactMap { index, lineData in
-            if isWholeLineSongInfo(lineData, lineIndex: index) {
+    private func filterSongInfoLines(_ lyricsData: [LyricLine], metadata: [String: String]) -> [LyricLine] {
+        var inLeadingCreditsBlock = true
+        return lyricsData.enumerated().compactMap { index, lineData in
+            if isLikelyIntroTitleCreditLine(lineData, lineIndex: index, metadata: metadata) {
                 return nil
             }
 
-            if isLikelyIntroTitleCreditLine(lineData, lineIndex: index) {
+            let effectiveIndex = (inLeadingCreditsBlock && index < 25) ? min(index, 9) : index
+            if isWholeLineSongInfo(lineData, lineIndex: effectiveIndex) {
                 return nil
             }
 
+            inLeadingCreditsBlock = false
             return lineData
         }
     }
@@ -797,6 +924,16 @@ actor LRCConverterService {
                 continue
             }
             
+            // A mostly line-timed file can still contain inline word timing.
+            // Never collapse those rows to their first word (including ad-libs).
+            if lineData.segments.count > 1 {
+                let next = i + 1 < count ? lyricsData[i + 1].segments.first?.time : nil
+                var timed = lineData
+                timed.segments = calculateSegmentEndTimes(lineData.segments, nextLineStart: next)
+                result.append(timed)
+                continue
+            }
+
             var segment = lineData.segments[0]
             
             if let explicitEnd = segment.nextLineStart {
@@ -837,7 +974,11 @@ actor LRCConverterService {
                 segment.endTime = segment.time + duration
             }
             
-            result.append(LyricLine(segments: [segment]))
+            result.append(LyricLine(
+                segments: [segment],
+                isDuet: lineData.isDuet,
+                backgroundSegments: lineData.backgroundSegments
+            ))
         }
         
         return result
@@ -874,6 +1015,463 @@ actor LRCConverterService {
         return result
     }
     
+    // MARK: - Role Inference (Background & Duet)
+
+    private struct SpeakerPrefixMatch {
+        let key: String
+        let isChorus: Bool
+        let isStandalone: Bool
+    }
+
+    private func isCreditSpeakerLabel(_ label: String) -> Bool {
+        let trimmed = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return true }
+        if matchesInfoFieldLine("\(trimmed):") || isStrictSongInfoLine("\(trimmed):", allowShortSymbolOnly: false) {
+            return true
+        }
+
+        let lower = trimmed.lowercased()
+        let creditSubstrings = [
+            "词", "曲", "编", "录", "混", "母带", "监制", "制作", "发行", "出品",
+            "和声", "合声", "和音", "伴唱", "吉他", "钢琴", "贝斯", "贝司", "鼓", "弦乐",
+            "键盘", "合成器", "翻译", "版权", "鸣谢", "统筹", "企划", "宣传", "封面",
+            "studio", "record", "mix", "master", "vocal", "guitar", "bass", "drum",
+            "piano", "synth", "prod", "arrang", "lyric", "music", "compos", "engineer",
+            "program", "credit", "copyright", "label", "publish", "chorus", "artist"
+        ]
+        if creditSubstrings.contains(where: { lower.contains($0) }) {
+            return true
+        }
+
+        let proseVerbs: Set<Character> = ["说", "问", "唱", "想", "道", "喊", "叫", "叹"]
+        if trimmed.count >= 2, let last = trimmed.last, proseVerbs.contains(last) {
+            return true
+        }
+
+        return false
+    }
+
+    private func parseSpeakerPrefix(from lineData: LyricLine) -> SpeakerPrefixMatch? {
+        let fullText = reconstructedLineText(lineData)
+        guard let colonIndex = fullText.firstIndex(where: { $0 == ":" || $0 == "：" }) else {
+            return nil
+        }
+
+        let rawLabel = String(fullText[..<colonIndex]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (1...12).contains(rawLabel.count) else { return nil }
+
+        let invalidLabelChars = CharacterSet(charactersIn: ",，。?？!！、/@()（）[]【】「」『』《》\"'")
+        guard rawLabel.rangeOfCharacter(from: invalidLabelChars) == nil else { return nil }
+        guard !rawLabel.allSatisfy({ $0.isNumber }) else { return nil }
+        guard !isCreditSpeakerLabel(rawLabel) else { return nil }
+
+        let afterColon = fullText[fullText.index(after: colonIndex)...]
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let key = rawLabel.lowercased()
+        let chorusLabels: Set<String> = ["合", "合唱", "齐唱", "众", "all", "both", "chorus", "together"]
+
+        return SpeakerPrefixMatch(
+            key: key,
+            isChorus: chorusLabels.contains(key),
+            isStandalone: afterColon.isEmpty
+        )
+    }
+
+    private func strippingSpeakerPrefix(from segments: [LyricSegment]) -> [LyricSegment] {
+        var result: [LyricSegment] = []
+        var foundColon = false
+
+        for segment in segments {
+            if !foundColon {
+                if let colonIndex = segment.text.firstIndex(where: { $0 == ":" || $0 == "：" }) {
+                    foundColon = true
+                    let remainder = String(segment.text[segment.text.index(after: colonIndex)...])
+                        .trimmingCharacters(in: .whitespaces)
+                    if !remainder.isEmpty {
+                        var updated = segment
+                        updated.text = remainder
+                        updated.leadingSpace = ""
+                        result.append(updated)
+                    }
+                }
+            } else {
+                var updated = segment
+                if result.isEmpty {
+                    updated.leadingSpace = ""
+                }
+                result.append(updated)
+            }
+        }
+
+        return result
+    }
+
+    /// Detects multi-speaker duet annotations (`男：/女：/合：`, `Jay：/aMEI：`) and maps them to `v1`/`v2`.
+    /// Requires at least 2 distinct valid speaker labels across the song so credits or lone colons never false-trigger.
+    private func applySpeakerRoleInference(_ lyricsData: [LyricLine]) -> [LyricLine] {
+        let matches = lyricsData.map { parseSpeakerPrefix(from: $0) }
+        let distinctKeys = Set(matches.compactMap { $0?.key })
+        guard distinctKeys.count >= 2 else { return lyricsData }
+
+        var soloSpeakerOrder: [String] = []
+        var currentIsDuet = false
+        var output: [LyricLine] = []
+
+        for (index, line) in lyricsData.enumerated() {
+            if let match = matches[index] {
+                if match.isChorus {
+                    currentIsDuet = false
+                } else {
+                    if let existingIndex = soloSpeakerOrder.firstIndex(of: match.key) {
+                        currentIsDuet = (existingIndex % 2 == 1)
+                    } else {
+                        let newIndex = soloSpeakerOrder.count
+                        soloSpeakerOrder.append(match.key)
+                        currentIsDuet = (newIndex % 2 == 1)
+                    }
+                }
+
+                if match.isStandalone {
+                    continue
+                }
+
+                let stripped = strippingSpeakerPrefix(from: line.segments)
+                guard !stripped.isEmpty else { continue }
+                var updated = line
+                updated.segments = stripped
+                updated.isDuet = currentIsDuet
+                output.append(updated)
+            } else {
+                var updated = line
+                updated.isDuet = currentIsDuet
+                output.append(updated)
+            }
+        }
+
+        return output.isEmpty ? lyricsData : output
+    }
+
+    private func isOpeningRoundBracket(_ ch: Character) -> Bool {
+        ch == "(" || ch == "（"
+    }
+
+    private func isClosingRoundBracket(_ ch: Character) -> Bool {
+        ch == ")" || ch == "）"
+    }
+
+    private func isWholeLineRoundBracketed(_ text: String) -> Bool {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed.count >= 3,
+              let first = trimmed.first, isOpeningRoundBracket(first),
+              let last = trimmed.last, isClosingRoundBracket(last) else {
+            return false
+        }
+
+        var depth = 0
+        for (offset, ch) in trimmed.enumerated() {
+            if isOpeningRoundBracket(ch) {
+                depth += 1
+            } else if isClosingRoundBracket(ch) {
+                depth -= 1
+                if depth == 0 && offset < trimmed.count - 1 {
+                    return false
+                }
+                if depth < 0 {
+                    return false
+                }
+            }
+        }
+        return depth == 0
+    }
+
+    private func isNonVocalBracketNote(_ innerText: String) -> Bool {
+        let normalized = innerText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let nonVocalNotes: Set<String> = [
+            "间奏", "前奏", "尾奏", "过门", "音乐", "纯音乐",
+            "music", "instrumental", "interlude", "intro", "outro", "solo"
+        ]
+        return nonVocalNotes.contains(normalized)
+    }
+
+    private func isSingleCJKCharacter(_ text: String) -> Bool {
+        guard text.count == 1, let scalar = text.unicodeScalars.first else { return false }
+        let v = scalar.value
+        return (0x4E00...0x9FFF).contains(v)
+            || (0x3400...0x4DBF).contains(v)
+            || (0x3040...0x30FF).contains(v)
+    }
+
+    private func strippingOuterRoundBrackets(from segments: [LyricSegment]) -> [LyricSegment] {
+        var result = segments
+        // Strip first opening bracket
+        for index in result.indices {
+            let trimmed = result[index].text.trimmingCharacters(in: .whitespaces)
+            if let first = trimmed.first, isOpeningRoundBracket(first) {
+                let remaining = String(trimmed.dropFirst()).trimmingCharacters(in: .whitespaces)
+                if remaining.isEmpty {
+                    result.remove(at: index)
+                } else {
+                    result[index].text = remaining
+                    result[index].leadingSpace = ""
+                }
+                break
+            }
+        }
+        // Strip last closing bracket
+        for index in result.indices.reversed() {
+            let trimmed = result[index].text.trimmingCharacters(in: .whitespaces)
+            if let last = trimmed.last, isClosingRoundBracket(last) {
+                let remaining = String(trimmed.dropLast()).trimmingCharacters(in: .whitespaces)
+                if remaining.isEmpty {
+                    result.remove(at: index)
+                } else {
+                    result[index].text = remaining
+                    result[index].trailingSpace = ""
+                }
+                break
+            }
+        }
+        if !result.isEmpty {
+            result[0].leadingSpace = ""
+            result[result.count - 1].trailingSpace = ""
+        }
+        return result
+    }
+
+    private enum BracketToken {
+        case open(LyricSegment, Character)
+        case close(LyricSegment, Character)
+        case text(LyricSegment)
+    }
+
+    private func tokenizeBrackets(in segments: [LyricSegment]) -> [BracketToken] {
+        var tokens: [BracketToken] = []
+        for segment in segments {
+            var buffer = ""
+            var isFirstPiece = true
+
+            func flushBuffer(hasFollowing: Bool) {
+                guard !buffer.isEmpty else { return }
+                let trimmed = buffer.trimmingCharacters(in: .whitespaces)
+                if !trimmed.isEmpty {
+                    var piece = segment
+                    piece.text = trimmed
+                    piece.leadingSpace = isFirstPiece
+                        ? (segment.leadingSpace.isEmpty ? leadingWhitespace(in: buffer) : segment.leadingSpace)
+                        : leadingWhitespace(in: buffer)
+                    piece.trailingSpace = hasFollowing
+                        ? trailingWhitespace(in: buffer)
+                        : (segment.trailingSpace.isEmpty ? trailingWhitespace(in: buffer) : segment.trailingSpace)
+                    tokens.append(.text(piece))
+                }
+                buffer = ""
+                isFirstPiece = false
+            }
+
+            for ch in segment.text {
+                if isOpeningRoundBracket(ch) {
+                    flushBuffer(hasFollowing: true)
+                    tokens.append(.open(segment, ch))
+                    isFirstPiece = false
+                } else if isClosingRoundBracket(ch) {
+                    flushBuffer(hasFollowing: true)
+                    tokens.append(.close(segment, ch))
+                    isFirstPiece = false
+                } else {
+                    buffer.append(ch)
+                }
+            }
+            flushBuffer(hasFollowing: false)
+        }
+        return tokens
+    }
+
+    private func normalizeBoundarySpaces(_ segments: [LyricSegment]) -> [LyricSegment] {
+        var result = segments.filter { !$0.text.trimmingCharacters(in: .whitespaces).isEmpty }
+        guard !result.isEmpty else { return [] }
+        result[0].leadingSpace = ""
+        result[result.count - 1].trailingSpace = ""
+        for i in 0..<(result.count - 1) {
+            if !result[i].trailingSpace.isEmpty && !result[i + 1].leadingSpace.isEmpty {
+                result[i + 1].leadingSpace = ""
+            }
+        }
+        return result
+    }
+
+    private func applyBracketRoleInference(
+        _ lyricsData: [LyricLine],
+        inferBackgroundVocals: Bool,
+        inferDuetVocals: Bool
+    ) -> [LyricLine] {
+        lyricsData.map { line in
+            let fullText = reconstructedLineText(line)
+            guard !fullText.isEmpty else { return line }
+
+            // 1. Whole-line round brackets -> duet (v2)
+            if isWholeLineRoundBracketed(fullText) {
+                guard inferDuetVocals else { return line }
+                let inner = String(fullText.dropFirst().dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !inner.isEmpty, !isNonVocalBracketNote(inner) else { return line }
+
+                let stripped = strippingOuterRoundBrackets(from: line.segments)
+                guard !stripped.isEmpty else { return line }
+                var updated = line
+                updated.segments = stripped
+                updated.isDuet = true
+                return updated
+            }
+
+            // 2. Inline round brackets -> background vocals (x-bg)
+            guard inferBackgroundVocals,
+                  fullText.contains(where: isOpeningRoundBracket),
+                  fullText.contains(where: isClosingRoundBracket) else {
+                return line
+            }
+
+            let tokens = tokenizeBrackets(in: line.segments)
+            var mainSegments: [LyricSegment] = []
+            var bgGroups: [[LyricSegment]] = []
+            var pendingOpen: (segment: LyricSegment, char: Character)?
+            var pendingInner: [LyricSegment] = []
+
+            func restorePendingToMain() {
+                if let open = pendingOpen {
+                    var openSeg = open.segment
+                    openSeg.text = String(open.char)
+                    mainSegments.append(openSeg)
+                }
+                mainSegments.append(contentsOf: pendingInner)
+                pendingOpen = nil
+                pendingInner = []
+            }
+
+            for token in tokens {
+                switch token {
+                case .open(let seg, let ch):
+                    if pendingOpen != nil {
+                        restorePendingToMain()
+                    }
+                    pendingOpen = (seg, ch)
+                    pendingInner = []
+                case .close(let seg, let ch):
+                    guard let open = pendingOpen else {
+                        var closeSeg = seg
+                        closeSeg.text = String(ch)
+                        mainSegments.append(closeSeg)
+                        continue
+                    }
+                    let innerText = pendingInner.map(\.text).joined(separator: " ")
+                        .trimmingCharacters(in: .whitespacesAndNewlines)
+                    if innerText.isEmpty || isSingleCJKCharacter(innerText) || isNonVocalBracketNote(innerText) {
+                        var openSeg = open.segment
+                        openSeg.text = String(open.char)
+                        var closeSeg = seg
+                        closeSeg.text = String(ch)
+                        mainSegments.append(openSeg)
+                        mainSegments.append(contentsOf: pendingInner)
+                        mainSegments.append(closeSeg)
+                    } else {
+                        bgGroups.append(normalizeBoundarySpaces(pendingInner))
+                        // Preserve word separation if surrounding text was separated by the removed parenthetical
+                        if !mainSegments.isEmpty && mainSegments[mainSegments.count - 1].trailingSpace.isEmpty {
+                            mainSegments[mainSegments.count - 1].trailingSpace = " "
+                        }
+                    }
+                    pendingOpen = nil
+                    pendingInner = []
+                case .text(let seg):
+                    if pendingOpen != nil {
+                        pendingInner.append(seg)
+                    } else {
+                        mainSegments.append(seg)
+                    }
+                }
+            }
+
+            if pendingOpen != nil {
+                restorePendingToMain()
+            }
+
+            let cleanedMain = normalizeBoundarySpaces(mainSegments)
+            guard !cleanedMain.isEmpty, !bgGroups.isEmpty else { return line }
+
+            var flattenedBG: [LyricSegment] = []
+            for (groupIndex, group) in bgGroups.enumerated() {
+                var groupCopy = group
+                if groupIndex > 0, !groupCopy.isEmpty {
+                    groupCopy[0].leadingSpace = " "
+                }
+                flattenedBG.append(contentsOf: groupCopy)
+            }
+
+            var updated = line
+            updated.segments = cleanedMain
+            updated.backgroundSegments = normalizeBoundarySpaces(flattenedBG)
+            return updated
+        }
+    }
+
+    private func splitTrailingParentheticalTranslation(_ translation: String) -> (main: String, background: String?) {
+        let trimmed = translation.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let last = trimmed.last, isClosingRoundBracket(last) else {
+            return (trimmed, nil)
+        }
+
+        var depth = 0
+        var openIndex: String.Index?
+        for idx in trimmed.indices.reversed() {
+            let ch = trimmed[idx]
+            if isClosingRoundBracket(ch) {
+                depth += 1
+            } else if isOpeningRoundBracket(ch) {
+                depth -= 1
+                if depth == 0 {
+                    openIndex = idx
+                    break
+                }
+            }
+        }
+
+        guard let openIndex, openIndex > trimmed.startIndex else {
+            return (trimmed, nil)
+        }
+
+        let mainPart = String(trimmed[..<openIndex]).trimmingCharacters(in: .whitespacesAndNewlines)
+        let bgStart = trimmed.index(after: openIndex)
+        let bgEnd = trimmed.index(before: trimmed.endIndex)
+        let bgPart = String(trimmed[bgStart..<bgEnd]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !mainPart.isEmpty, !bgPart.isEmpty else {
+            return (trimmed, nil)
+        }
+        return (mainPart, bgPart)
+    }
+
+    private func renderSegmentsXML(_ segments: [LyricSegment]) -> String {
+        var xml = ""
+        for (segIndex, segment) in segments.enumerated() {
+            let begin = formatTimeForTTML(segment.time)
+            let end = formatTimeForTTML(segment.endTime ?? segment.time + 0.5)
+            let text = escapeXML(segment.text)
+
+            if segIndex > 0 && !segment.leadingSpace.isEmpty {
+                xml += escapeXML(segment.leadingSpace)
+            }
+            xml += "<span begin=\"\(begin)\" end=\"\(end)\">\(text)</span>"
+            if segIndex < segments.count - 1 && !segment.trailingSpace.isEmpty {
+                xml += escapeXML(segment.trailingSpace)
+            }
+        }
+        return xml
+    }
+
+    private func lineTimeRange(for lineData: LyricLine) -> (start: Double, end: Double) {
+        let all = lineData.segments + lineData.backgroundSegments
+        let start = all.map(\.time).min() ?? lineData.segments[0].time
+        let end = all.map { $0.endTime ?? ($0.time + 1.0) }.max() ?? (start + 1.0)
+        return (start, max(start, end))
+    }
+
     private func createTTMLStructure(metadata: [String: String], lyricsData: [LyricLine]) -> String {
         var xmlParts: [String] = []
         
@@ -887,10 +1485,9 @@ actor LRCConverterService {
         xmlParts.append("</head>")
         
         var bodyAttrs: [String] = []
-        let allSegments = lyricsData.flatMap { $0.segments }
-        if let lastSegment = allSegments.last {
-            let lastTime = lastSegment.endTime ?? lastSegment.time
-            bodyAttrs.append("dur=\"" + formatTimeForTTML(lastTime) + "\"")
+        let allSegments = lyricsData.flatMap { $0.segments + $0.backgroundSegments }
+        if let maxEnd = allSegments.map({ $0.endTime ?? $0.time }).max() {
+            bodyAttrs.append("dur=\"" + formatTimeForTTML(maxEnd) + "\"")
         }
         
         xmlParts.append("<body" + (bodyAttrs.isEmpty ? "" : " " + bodyAttrs.joined(separator: " ")) + ">")
@@ -907,27 +1504,16 @@ actor LRCConverterService {
         for (i, lineData) in lyricsData.enumerated() {
             guard !lineData.segments.isEmpty else { continue }
             
-            let lineStart = lineData.segments[0].time
-            let lineEnd = lineData.segments.last?.endTime ?? lineData.segments.last!.time + 1.0
+            let range = lineTimeRange(for: lineData)
+            let agent = lineData.isDuet ? "v2" : "v1"
             
-            xmlParts.append("<p ttm:agent=\"v1\" itunes:key=\"L\(i + 1)\" begin=\"" + formatTimeForTTML(lineStart) + "\" end=\"" + formatTimeForTTML(lineEnd) + "\">")
+            xmlParts.append("<p ttm:agent=\"\(agent)\" itunes:key=\"L\(i + 1)\" begin=\"" + formatTimeForTTML(range.start) + "\" end=\"" + formatTimeForTTML(range.end) + "\">")
+            xmlParts.append(renderSegmentsXML(lineData.segments))
             
-            let segments = lineData.segments
-            for (segIndex, segment) in segments.enumerated() {
-                let begin = formatTimeForTTML(segment.time)
-                let end = formatTimeForTTML(segment.endTime ?? segment.time + 0.5)
-                let text = escapeXML(segment.text)
-                
-                var span = ""
-                if segIndex > 0 && !segment.leadingSpace.isEmpty {
-                    span += escapeXML(segment.leadingSpace)
-                }
-                span += "<span begin=\"\(begin)\" end=\"\(end)\">\(text)</span>"
-                if segIndex < segments.count - 1 && !segment.trailingSpace.isEmpty {
-                    span += escapeXML(segment.trailingSpace)
-                }
-                
-                xmlParts.append(span)
+            if !lineData.backgroundSegments.isEmpty {
+                xmlParts.append("<span ttm:role=\"x-bg\">")
+                xmlParts.append(renderSegmentsXML(lineData.backgroundSegments))
+                xmlParts.append("</span>")
             }
             
             xmlParts.append("</p>")
@@ -952,14 +1538,14 @@ actor LRCConverterService {
         xmlParts.append("<head>")
         xmlParts.append("<metadata>")
         xmlParts.append("<ttm:agent type=\"person\" xml:id=\"v1\" />")
+        xmlParts.append("<ttm:agent type=\"other\" xml:id=\"v2\" />")
         xmlParts.append("</metadata>")
         xmlParts.append("</head>")
         
         var bodyAttrs: [String] = []
-        let allSegments = lyricsData.flatMap { $0.segments }
-        if let lastSegment = allSegments.last {
-            let lastTime = lastSegment.endTime ?? lastSegment.time
-            bodyAttrs.append("dur=\"" + formatTimeForTTML(lastTime) + "\"")
+        let allSegments = lyricsData.flatMap { $0.segments + $0.backgroundSegments }
+        if let maxEnd = allSegments.map({ $0.endTime ?? $0.time }).max() {
+            bodyAttrs.append("dur=\"" + formatTimeForTTML(maxEnd) + "\"")
         }
         
         xmlParts.append("<body" + (bodyAttrs.isEmpty ? "" : " " + bodyAttrs.joined(separator: " ")) + ">")
@@ -978,31 +1564,30 @@ actor LRCConverterService {
         for (i, lineData) in lyricsData.enumerated() {
             guard !lineData.segments.isEmpty else { continue }
             
-            let lineStart = lineData.segments[0].time
-            let lineEnd = lineData.segments.last?.endTime ?? lineData.segments.last!.time + 1.0
+            let range = lineTimeRange(for: lineData)
+            let agent = lineData.isDuet ? "v2" : "v1"
             
-            xmlParts.append("<p begin=\"" + formatTimeForTTML(lineStart) + "\" end=\"" + formatTimeForTTML(lineEnd) + "\" ttm:agent=\"v1\" itunes:key=\"L\(i + 1)\">")
-            
-            let segments = lineData.segments
-            for (segIndex, segment) in segments.enumerated() {
-                let begin = formatTimeForTTML(segment.time)
-                let end = formatTimeForTTML(segment.endTime ?? segment.time + 0.5)
-                let text = escapeXML(segment.text)
-                
-                var span = ""
-                if segIndex > 0 && !segment.leadingSpace.isEmpty {
-                    span += escapeXML(segment.leadingSpace)
+            xmlParts.append("<p begin=\"" + formatTimeForTTML(range.start) + "\" end=\"" + formatTimeForTTML(range.end) + "\" ttm:agent=\"\(agent)\" itunes:key=\"L\(i + 1)\">")
+            xmlParts.append(renderSegmentsXML(lineData.segments))
+
+            let splitTranslation: (main: String, background: String?)? = matchedTranslations[i].map { trans in
+                if !lineData.backgroundSegments.isEmpty {
+                    return splitTrailingParentheticalTranslation(trans)
                 }
-                span += "<span begin=\"\(begin)\" end=\"\(end)\">\(text)</span>"
-                if segIndex < segments.count - 1 && !segment.trailingSpace.isEmpty {
-                    span += escapeXML(segment.trailingSpace)
+                return (trans, nil)
+            }
+
+            if !lineData.backgroundSegments.isEmpty {
+                xmlParts.append("<span ttm:role=\"x-bg\">")
+                xmlParts.append(renderSegmentsXML(lineData.backgroundSegments))
+                if let bgTrans = splitTranslation?.background {
+                    xmlParts.append("<span ttm:role=\"x-translation\" xml:lang=\"zh-CN\">\(escapeXML(bgTrans))</span>")
                 }
-                
-                xmlParts.append(span)
+                xmlParts.append("</span>")
             }
             
-            if let translation = matchedTranslations[i] {
-                let transSpan = "<span ttm:role=\"x-translation\" xml:lang=\"zh-CN\">\(escapeXML(translation))</span>"
+            if let mainTrans = splitTranslation?.main, !mainTrans.isEmpty {
+                let transSpan = "<span ttm:role=\"x-translation\" xml:lang=\"zh-CN\">\(escapeXML(mainTrans))</span>"
                 xmlParts.append(transSpan)
             }
             

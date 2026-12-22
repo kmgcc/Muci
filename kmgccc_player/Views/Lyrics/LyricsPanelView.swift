@@ -188,7 +188,7 @@ struct LyricsPanelView: View {
                         surface: NativeLyricsSurfaceManager.shared.surface(for: .main)
                     )
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .padding(.horizontal, 24)
+                        .padding(.horizontal, 16)
                 }
 
                 if playbackCoordinator.stablePresentation.hasTrack,
@@ -379,8 +379,8 @@ struct WindowPlaybackQueuePanelView: View {
         playerVM.currentQueueTracks
     }
 
-    private var currentTrackID: UUID? {
-        playerVM.currentTrack?.id
+    private var currentQueueIndex: Int? {
+        playerVM.currentQueueDisplayIndex
     }
 
     private var playbackMode: PlaybackOrderMode {
@@ -448,41 +448,34 @@ struct WindowPlaybackQueuePanelView: View {
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: true) {
                 LazyVStack(spacing: 4) {
-                    Color.clear
-                        .frame(height: 8)
-                        .accessibilityHidden(true)
-
-                    ForEach(tracks) { track in
+                    ForEach(tracks.indices, id: \.self) { index in
+                        let track = tracks[index]
                         WindowPlaybackQueueRow(
                             track: track,
-                            isPlaying: track.id == currentTrackID,
+                            isPlaying: index == currentQueueIndex,
                             primaryColor: primaryForegroundColor,
                             secondaryColor: secondaryForegroundColor,
                             tertiaryColor: tertiaryForegroundColor,
                             hoverFillColor: hoverFillColor
                         )
-                        .id(track.id)
+                        .id(index)
                         .onTapGesture {
-                            playbackCoordinator.playTrackFromQueue(track)
+                            playbackCoordinator.playTrackFromQueue(at: index, expectedTrackID: track.id)
                         }
                         .libraryTrackDrag(title: track.title, cards: { _ in [TrackRowModel(dragCard: track)] }) {
                             LibraryTrackDragPayload(sessionID: trackActions.dragSessionID, trackIDs: [track.id])
                         }
                     }
-
-                    Color.clear
-                        .frame(height: 8)
-                        .accessibilityHidden(true)
                 }
             }
-            .mask(queueListMask)
+            .modifier(ScrollEdgeFadeTrackingMask(topFadeHeight: 16, bottomFadeHeight: 20))
             .onAppear {
                 revealCurrentTrack(using: proxy, animated: false)
                 hasPerformedInitialScroll = true
             }
-            .onChange(of: currentTrackID) { _, newTrackID in
-                guard hasPerformedInitialScroll, let newTrackID else { return }
-                scrollToTrack(newTrackID, using: proxy, animated: true)
+            .onChange(of: currentQueueIndex) { _, _ in
+                guard hasPerformedInitialScroll else { return }
+                revealCurrentTrack(using: proxy, animated: true)
             }
             .onChange(of: tracks.map(\.id)) { _, _ in
                 guard hasPerformedInitialScroll else { return }
@@ -503,16 +496,6 @@ struct WindowPlaybackQueuePanelView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         .padding(.bottom, 30)
-    }
-
-    private var queueListMask: some View {
-        VStack(spacing: 0) {
-            LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom)
-                .frame(height: 14)
-            Rectangle().fill(.black)
-            LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                .frame(height: 18)
-        }
     }
 
     private var titleText: String {
@@ -565,19 +548,19 @@ struct WindowPlaybackQueuePanelView: View {
     }
 
     private func revealCurrentTrack(using proxy: ScrollViewProxy, animated: Bool) {
-        guard let currentTrackID, tracks.contains(where: { $0.id == currentTrackID }) else { return }
-        scrollToTrack(currentTrackID, using: proxy, animated: animated)
+        guard let currentQueueIndex else { return }
+        scrollToTrack(currentQueueIndex, using: proxy, animated: animated)
     }
 
-    private func scrollToTrack(_ trackID: UUID, using proxy: ScrollViewProxy, animated: Bool) {
+    private func scrollToTrack(_ index: Int, using proxy: ScrollViewProxy, animated: Bool) {
         DispatchQueue.main.async {
-            guard tracks.contains(where: { $0.id == trackID }) else { return }
+            guard tracks.indices.contains(index) else { return }
             if animated {
                 withAnimation(queueScrollAnimation) {
-                    proxy.scrollTo(trackID, anchor: UnitPoint(x: 0.5, y: 0.16))
+                    proxy.scrollTo(index, anchor: UnitPoint(x: 0.5, y: 0.16))
                 }
             } else {
-                proxy.scrollTo(trackID, anchor: UnitPoint(x: 0.5, y: 0.16))
+                proxy.scrollTo(index, anchor: UnitPoint(x: 0.5, y: 0.16))
             }
         }
     }

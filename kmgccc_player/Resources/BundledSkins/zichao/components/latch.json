@@ -6,18 +6,18 @@
   "frame": { "x": 0, "y": 0, "width": 1, "height": 1 },
   "watch": [
     {
-      "value": "=(track.id + '') + '|' + str(lyrics.currentIndex) + '|' + (lyrics.current.text ?? '')",
+      "value": "=(track.id + '') + '|' + str(lyrics.cueRevision) + '|' + str(lyrics.currentIndex) + '|' + (lyrics.current.text ?? '')",
       "initial": true,
       "do": [
         {
           "do": "state.set", "key": "line",
-          "value": "=script('nextLine', state.line, { index: lyrics.currentIndex, line: lyrics.current, next: lyrics.next, before: lyrics.previous, after: lyrics.upcoming[1], duet: lyrics.hasDuet, now: clock.lyrics, track: track.id + '', title: track.title ?? '', duration: track.duration ?? 0, width: let.stageTargetW, height: let.stageTargetH, min: let.stageTargetMin, translate: lyrics.prefs.showTranslation, hidden: !host.lyricsVisible, fonts: { latin: let.fontLatin, cjk: let.fontCJK, weight: let.fontWeight, tr: let.fontCaption, trw: let.fontCaptionWeight, trk: let.captionK }, params: { size: let.size, font: params.font, layout: params.layout, accent: let.accentEnergy, comets: params.comets, bounce: params.bounce, entry: let.entryTime, entryMin: let.entryMin, spinChance: params.spinChance, spinAngle: params.spinAngle, defocus: params.defocus } }) ?? state.line"
+          "value": "=script('nextLine', state.line, { revision: lyrics.cueRevision, index: lyrics.currentIndex, line: lyrics.current, next: lyrics.next, before: lyrics.previous, after: lyrics.upcoming[1], duet: lyrics.hasDuet, now: clock.lyrics, track: track.id + '', title: track.title ?? '', duration: lyrics.duration ?? track.duration ?? 0, width: let.stageTargetW, height: let.stageTargetH, min: let.stageTargetMin, translate: lyrics.prefs.showTranslation, hidden: !host.lyricsVisible, fonts: { latin: let.fontLatin, cjk: let.fontCJK, weight: let.fontWeight, tr: let.fontCaption, trw: let.fontCaptionWeight, trk: let.captionK }, params: { size: let.size, font: params.font, layout: params.layout, accent: let.accentEnergy, comets: params.comets, bounce: params.bounce, entry: let.entryTime, entryMin: let.entryMin, spinChance: params.spinChance, spinAngle: params.spinAngle, defocus: params.defocus, edgeBlur: let.edgeBlur, edgeStart: let.edgeStart, dynPace: params.dynPace, dynCurve: params.dynCurve, dynCamFastDist: params.dynCamFastDist } }) ?? state.line"
         },
         { "do": "state.set", "key": "slots", "value": "=script('placeSlots', { slots: state.slots, line: state.line }) ?? state.slots" }
       ]
     },
     {
-      "value": "=str(state.line.index) + '|' + str(let.wordIndex)",
+      "value": "=str(state.line.revision) + '|' + str(state.line.index) + '|' + str(let.wordIndex)",
       "initial": true,
       "do": [
         { "do": "state.set", "key": "word", "value": "=state.line.items[let.wordIndex] ?? { x: 0, y: 0, w: 0, h: 0 }" }

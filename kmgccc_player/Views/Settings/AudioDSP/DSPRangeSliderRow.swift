@@ -2,13 +2,14 @@
 //  DSPRangeSliderRow.swift
 //  myPlayer2
 //
-//  Unified slider and scrubbable numeric row for DSP and audio settings.
-//  Left: parameter title. Right: fixed-width slider and scrubbable number, so
-//  the controls of consecutive rows share one column.
+//  Shared parameter row. The slider fills the space between the label and value.
 //
 
+import Foundation
 import SwiftUI
 
+/// Shared parameter row. The slider fills the space between the label and value.
+/// Wrap related rows in `DSPRangeSliderGroup` so their labels share one column.
 struct DSPRangeSliderRow: View {
     let title: String
     @Binding var value: Double
@@ -22,38 +23,86 @@ struct DSPRangeSliderRow: View {
     /// Supplementary note shown from an info mark beside the title.
     var info: String? = nil
     var onCommit: (() -> Void)? = nil
+    /// Optional display formatter for signed or otherwise specialized numbers.
+    var numberFormatter: ((Double) -> String)? = nil
+    /// Overrides the slider's coarse step without changing the number field's
+    /// fine step. `nil` derives a coarse step from the range; pass 0 to keep
+    /// the slider continuous.
+    var sliderStep: Double? = nil
+    /// Replaces the row's clamped slider binding, for custom detents or haptics.
+    var customSliderBinding: Binding<Double>? = nil
+    /// `nil` keeps the existing default of `step * 0.75`.
+    var defaultSnapDistance: Double? = nil
+    var snapsDefaultOnlyWhileEditing: Bool = true
+    /// Optional marks or scale drawn directly below the slider track.
+    var sliderDecoration: AnyView? = nil
 
     @Environment(\.fullscreenSettingsPresentationStyle) private var presentationStyle
-
-    static let sliderWidth: CGFloat = 168
-    static let valueWidth: CGFloat = 58
+    @Environment(\.dspRangeSliderLabelColumnWidth) private var labelColumnWidth
+    @Environment(\.dspRangeTrailingColumnWidth) private var trailingColumnWidth
 
     var body: some View {
         HStack(spacing: presentationStyle.scaled(12)) {
-            Text(title)
-                .settingsRowLabelStyle()
-                .lineLimit(1)
-                .truncationMode(.tail)
-                .help(title)
-                .settingsInfoHint(info)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            label
 
-            slider
-                .frame(width: presentationStyle.scaled(Self.sliderWidth))
-                .accessibilityLabel(title)
-
-            ScrubbableNumberField(
-                value: $value,
-                range: range,
-                step: step,
-                unit: unit,
-                fractionDigits: fractionDigits,
-                alignment: .trailing,
-                freeRange: freeRange,
-                onCommit: onCommit
+            DSPRangeTrackColumn(
+                track: slider
+                    .frame(minWidth: presentationStyle.scaled(72), maxWidth: .infinity)
+                    .accessibilityLabel(title)
+                    .accessibilityValue(Text(accessibilityValue)),
+                scale: sliderDecoration ?? AnyView(EmptyView()),
+                spacing: presentationStyle.scaled(3)
             )
-            .frame(width: presentationStyle.scaled(Self.valueWidth + (freeRange == nil ? 0 : 8)), alignment: .trailing)
-            .accessibilityLabel(title)
+
+            trailingField
+        }
+    }
+
+    private var naturalTrailingField: some View {
+        ScrubbableNumberField(
+            value: $value,
+            range: range,
+            step: step,
+            unit: unit,
+            fractionDigits: fractionDigits,
+            alignment: .trailing,
+            freeRange: freeRange,
+            onCommit: onCommit,
+            numberFormatter: numberFormatter
+        )
+        .fixedSize(horizontal: true, vertical: false)
+        .layoutPriority(2)
+        .accessibilityLabel(title)
+        .background(
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: DSPRangeTrailingWidthKey.self,
+                    value: proxy.size.width.rounded(.up)
+                )
+            }
+        )
+    }
+
+    @ViewBuilder
+    private var trailingField: some View {
+        if let trailingColumnWidth {
+            naturalTrailingField.frame(width: trailingColumnWidth, alignment: .trailing)
+        } else {
+            naturalTrailingField
+        }
+    }
+
+    private var naturalLabel: some View {
+        DSPRangeSliderLabel(title: title, info: info)
+            .background(DSPRangeSliderLabelWidthProbe(title: title, info: info))
+    }
+
+    @ViewBuilder
+    private var label: some View {
+        if let labelColumnWidth {
+            naturalLabel.frame(width: labelColumnWidth, alignment: .leading)
+        } else {
+            naturalLabel
         }
     }
 
@@ -61,18 +110,69 @@ struct DSPRangeSliderRow: View {
     private var slider: some View {
         if let defaultValue {
             DefaultSnappingSlider(
-                value: sliderBinding,
+                value: effectiveSliderBinding,
                 range: range,
                 defaultValue: defaultValue,
                 markerColor: defaultMarkerColor,
                 // Keep the neighboring steps reachable when dragging slowly past the default.
-                maxSnapDistance: step * 0.75,
-                snapsOnlyWhileEditing: true,
-                editingChanged: sliderEditingChanged
+                maxSnapDistance: defaultSnapDistance ?? step * 0.75,
+                snapsOnlyWhileEditing: snapsDefaultOnlyWhileEditing,
+                editingChanged: sliderEditingChanged,
+                step: resolvedSliderStep > 0 ? resolvedSliderStep : nil
+            )
+        } else if resolvedSliderStep > 0 {
+            Slider(
+                value: effectiveSliderBinding,
+                in: range,
+                step: resolvedSliderStep,
+                onEditingChanged: sliderEditingChanged
             )
         } else {
-            Slider(value: sliderBinding, in: range, onEditingChanged: sliderEditingChanged)
+            Slider(value: effectiveSliderBinding, in: range, onEditingChanged: sliderEditingChanged)
         }
+    }
+
+    private var resolvedSliderStep: Double {
+        sliderStep ?? Self.defaultSliderStep(for: range, fieldStep: step)
+    }
+
+    /// Parameter sliders are coarse controls; the scrubbable number field keeps
+    /// the caller's fine step. Aim for roughly two dozen positions and round to
+    /// a familiar 1/2/5 × 10ⁿ step so the ticks stay readable.
+    private static func defaultSliderStep(
+        for range: ClosedRange<Double>,
+        fieldStep: Double
+    ) -> Double {
+        let span = range.upperBound - range.lowerBound
+        guard span.isFinite, span > 0,
+              fieldStep.isFinite, fieldStep > 0 else { return fieldStep }
+
+        let target = span / 24
+        let magnitude = pow(10, floor(log10(target)))
+        let normalized = target / magnitude
+        let multiplier: Double
+        if normalized <= 1 {
+            multiplier = 1
+        } else if normalized <= 2 {
+            multiplier = 2
+        } else if normalized <= 5 {
+            multiplier = 5
+        } else {
+            multiplier = 10
+        }
+        return max(multiplier * magnitude, fieldStep)
+    }
+
+    private var effectiveSliderBinding: Binding<Double> {
+        customSliderBinding ?? sliderBinding
+    }
+
+    private var accessibilityValue: String {
+        let displayed = min(max(value, range.lowerBound), range.upperBound)
+        let number = numberFormatter?(displayed) ?? displayed.formatted(
+            .number.grouping(.never).precision(.fractionLength(fractionDigits))
+        )
+        return unit.isEmpty ? number : "\(number) \(unit)"
     }
 
     private func sliderEditingChanged(_ isEditing: Bool) {
@@ -83,15 +183,62 @@ struct DSPRangeSliderRow: View {
         Binding(
             get: { min(max(value, range.lowerBound), range.upperBound) },
             set: { raw in
-                // A declared default can fall between regular steps.
-                let next = raw == defaultValue ? raw : ScrubbableNumberField.quantize(
-                    raw,
-                    range: range,
-                    step: step,
-                    fractionDigits: fractionDigits
-                )
+                let next: Double
+                if raw == defaultValue {
+                    // A declared default can fall between regular steps.
+                    next = raw
+                } else if resolvedSliderStep == 0 {
+                    next = min(max(raw, range.lowerBound), range.upperBound)
+                } else {
+                    next = ScrubbableNumberField.quantize(
+                        raw,
+                        range: range,
+                        step: resolvedSliderStep,
+                        fractionDigits: fractionDigits
+                    )
+                }
                 if next != value { value = next }
             }
         )
+    }
+}
+
+/// Title and optional info mark rendered together so the group measures the
+/// exact leading block that the row lays out.
+struct DSPRangeSliderLabel: View {
+    let title: String
+    let info: String?
+
+    var body: some View {
+        Text(title)
+            .settingsRowLabelStyle()
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .help(title)
+            .settingsInfoHint(info)
+    }
+}
+
+/// Hidden copy used only for measuring the label's natural, unconstrained
+/// width. It sits in the row label's background, so it never occupies layout
+/// space or receives input.
+struct DSPRangeSliderLabelWidthProbe: View {
+    let title: String
+    let info: String?
+
+    var body: some View {
+        DSPRangeSliderLabel(title: title, info: info)
+            .fixedSize(horizontal: true, vertical: false)
+            .hidden()
+            .accessibilityHidden(true)
+            .allowsHitTesting(false)
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(
+                        key: DSPRangeSliderLabelWidthKey.self,
+                        value: proxy.size.width.rounded(.up)
+                    )
+                }
+            )
     }
 }

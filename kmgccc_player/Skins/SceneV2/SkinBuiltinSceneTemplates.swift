@@ -48,7 +48,7 @@ enum SkinBuiltinSceneTemplates {
         // Over cover blur the host reads the backdrop beneath the controls; `adaptive` does the same.
         // A window keeps the App's own mini player, so the scene's capsule is fullscreen only.
         children.append(component("behavior.autoHide", frame: hostFrame("miniPlayer"),
-            props: ["delay": .text("=prefs.miniPlayerAutoHide")],
+            props: ["delay": .text("=prefs.playbackControlsAutoHide")],
             extra: ["children": .array([component("control.miniPlayer", frame: frame("50%", "50%", "100%", "100%"))]),
                     "adaptive": .boolean(artworkIsBackdrop), "visible": .text("=viewport.isFullscreen")]))
         return .init(root: .object(["type": .text("layer"), "children": .array(children)]))

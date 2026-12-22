@@ -1,4 +1,5 @@
 import AppKit
+import MelismaControls
 import MotionKit
 import SwiftUI
 
@@ -27,7 +28,7 @@ enum NativeSkinComponents {
         catalog.register("native.actionsCapsule", isInteractive: true) { _, config in SkinFullscreenOnly { SkinLeadingCapsule(configuration: config) } }
         catalog.register("native.volumeCapsule", isInteractive: true) { _, config in SkinFullscreenOnly { SkinVolumeCapsule(configuration: config) } }
         for control in SkinActionButton.Kind.allCases {
-            catalog.register("native." + control.rawValue) { _, config in SkinActionButton(kind: control, configuration: config) }
+            catalog.register("native." + control.rawValue, isInteractive: true) { _, config in SkinActionButton(kind: control, configuration: config) }
         }
         catalog.register("native.miniPlayer", isInteractive: true) { snapshot, config in
             SkinFullscreenOnly { SkinMiniPlayerComponent(snapshot: snapshot, configuration: config) }
@@ -69,13 +70,14 @@ extension SkinComponentConfiguration {
     }
 
     /// The App's animated media controls, sized by `size` (hit target) and `symbolSize`.
-    func mediaControlMetrics(navigation: Bool) -> AnimatedMediaControlMetrics {
-        let size = number("size", fallback: AnimatedMediaControlMetrics.windowMiniPlayer.hitSize)
-        let scale = size / AnimatedMediaControlMetrics.windowMiniPlayer.hitSize
-        return AnimatedMediaControlMetrics(
+    func mediaControlMetrics(navigation: Bool) -> ControlMetrics {
+        let compact = ControlMetrics.compact
+        let size = number("size", fallback: compact.hitSize)
+        let scale = size / compact.hitSize
+        return ControlMetrics(
             hitSize: size,
-            playSymbolSize: number("symbolSize", fallback: AnimatedMediaControlMetrics.windowMiniPlayer.playSymbolSize * scale),
-            navSymbolSize: number(navigation ? "symbolSize" : "navSymbolSize", fallback: AnimatedMediaControlMetrics.windowMiniPlayer.navSymbolSize * scale)
+            playSymbolSize: number("symbolSize", fallback: compact.playSymbolSize * scale),
+            skipSymbolSize: number(navigation ? "symbolSize" : "navSymbolSize", fallback: compact.skipSymbolSize * scale)
         )
     }
 
@@ -146,7 +148,8 @@ private struct SkinSpectrumComponent: View {
     @Environment(\.skinSceneIsActive) private var isActive
 
     var body: some View {
-        // `count` capsules; `artworkColors` false keeps them in `color`; `paused` "dots" shrinks them while paused.
+        // `count` capsules; `artworkColors` false keeps them in `color`; `paused` "dots" shrinks them while paused;
+        // `brightness` scales their OKLCH lightness so a skin can lift them over a bright background.
         GeometryReader { proxy in
             let count = max(1, min(64, Int(configuration.number("count", fallback: Double(TunedSpectrumEngine.baselineBandCount)))))
             // A capsule is 6 points wide with 4 between, times `scale`; a row wider than the
@@ -161,7 +164,8 @@ private struct SkinSpectrumComponent: View {
                 scale: CGFloat(max(0.1, min(configuration.number("scale", fallback: 1), fits))), isHovered: false,
                 pausedBehavior: configuration.text("paused") == "dots" ? .minimalDots : .default,
                 capsuleCount: count,
-                preferredWidth: proxy.size.width, preferredHeight: proxy.size.height
+                preferredWidth: proxy.size.width, preferredHeight: proxy.size.height,
+                brightness: CGFloat(max(0.2, min(3, configuration.number("brightness", fallback: 1))))
             )
         }
     }

@@ -41,7 +41,11 @@ struct SkinPlaybackFlow {
         guard let start = integratedAt else { integratedAt = now; return integrated }
         // Nodes evaluated a moment before the latest frame read slightly earlier time.
         guard now > start else { return max(0, integrated - (start - now) * value(at: start)) }
-        let span = now - start
+        // A long occlusion, debugger pause, or sleep must not advance the
+        // cloud by the whole gap in one frame. Match the spring's 0.25 s cap
+        // so camera and evolution clocks stay on the same visual step.
+        let rawSpan = now - start
+        let span = rawSpan > 1.0 ? 0.25 : rawSpan
         let steps = spring?.isAnimating == true ? min(240, max(1, Int((span * 120).rounded(.up)))) : 1
         let step = span / Double(steps)
         for index in 0..<steps { integrated += step * value(at: start + step * (Double(index) + 0.5)) }
@@ -93,10 +97,12 @@ struct SkinFollowSpring {
     }
 
     mutating func advance(to now: Double, spec: MotionSpec, ease: Double) {
-        let elapsed = now - time
+        // Cap a long gap and keep integrating instead of snapping: a debugger
+        // pause, an occluded window or a sleeping display must not teleport a
+        // camera or the cloud scroll.
+        let elapsed = min(max(0, now - time), 0.25)
         guard moving, elapsed > 0 else { time = max(time, now); return }
         time = now
-        guard elapsed < 2 else { snap(); return }
         let spring = spec.spring
         let omega = (spring.stiffness / max(0.0001, spring.mass)).squareRoot()
         let zeta = spring.damping / (2 * (spring.stiffness * max(0.0001, spring.mass)).squareRoot())

@@ -1,0 +1,99 @@
+{
+  "type": "scroll",
+  "style": "pageScroll",
+  "children": [
+    {
+      "type": "column",
+      "style": "pageColumn",
+      "children": [
+        {
+          "type": "row",
+          "style": ["cardCompact", "wrapRow"],
+          "justify": "between",
+          "children": [
+            { "type": "text", "text": "='音频可用性: ' + audio.availability", "fontSize": 12, "design": "monospaced", "color": "=self.foreground" },
+            { "type": "text", "style": "monoLabel", "text": "='Level ' + format(audio.level, 2) + ' | Bass ' + format(audio.bass, 2) + ' | Mid ' + format(audio.mid, 2) + ' | Treble ' + format(audio.treble, 2) + ' | Beat ' + format(audio.beat, 2)" }
+          ]
+        },
+        { "type": "text", "style": "sectionTitle", "text": "一、宿主可视化组件（5 个）" },
+        {
+          "type": "grid",
+          "minColumnWidth": 400,
+          "columnSpacing": 16,
+          "rowSpacing": 16,
+          "frame": { "fillWidth": true },
+          "children": [
+            {
+              "type": "column", "style": "cardCompact", "frame": { "height": 120 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "visualizer.capsuleSpectrum" },
+                { "type": "component", "component": "visualizer.capsuleSpectrum", "frame": { "fillWidth": true, "height": 68 }, "props": { "count": 20, "artworkColors": true, "paused": "dots", "brightness": 1.1 } }
+              ]
+            },
+            {
+              "type": "column", "style": "cardCompact", "frame": { "height": 120 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "visualizer.pillSpectrum" },
+                { "type": "component", "component": "visualizer.pillSpectrum", "frame": { "fillWidth": true, "height": 68 } }
+              ]
+            },
+            {
+              "type": "column", "style": "cardCompact", "frame": { "height": 120 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "visualizer.led（centerOut + statusLight）" },
+                { "type": "row", "justify": "center", "align": "center", "frame": { "fillWidth": true, "flex": 1 }, "children": [
+                  { "type": "component", "component": "visualizer.led", "props": { "count": 15, "levels": 6, "dotSize": 11, "spacing": 6, "tone": "bright", "statusLight": true, "pill": true } }
+                ]}
+              ]
+            },
+            {
+              "type": "column", "style": "cardCompact", "frame": { "height": 120 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "visualizer.waveform（宿主 PCM 波形）" },
+                { "type": "component", "component": "visualizer.waveform", "frame": { "fillWidth": true, "height": 68 }, "props": { "gain": 1.2, "lineWidth": 2, "color": "=theme.accent" } }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "column", "style": "cardCompact", "frame": { "height": 112 },
+          "children": [
+            { "type": "text", "style": "monoLabel", "text": "visualizer.progressSpectrum（可拖动跳转）" },
+            { "type": "component", "component": "visualizer.progressSpectrum", "frame": { "fillWidth": true, "height": 60 }, "props": { "mode": "spectrum", "scale": 1 } }
+          ]
+        },
+        { "type": "text", "style": "sectionTitle", "text": "二、原生场景音频节点（spectrum / waveform / meter）" },
+        {
+          "type": "grid",
+          "minColumnWidth": 300,
+          "columnSpacing": 16,
+          "rowSpacing": 16,
+          "frame": { "fillWidth": true },
+          "children": [
+            {
+              "type": "column", "style": "cardCompact", "frame": { "height": 116 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "node: spectrum (count: 32)" },
+                { "type": "spectrum", "count": 32, "gain": 1.2, "color": "=params.accentOverride", "frame": { "fillWidth": true, "height": 64 } }
+              ]
+            },
+            {
+              "type": "column", "style": "cardCompact", "frame": { "height": 116 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "node: waveform (lineWidth: 2)" },
+                { "type": "waveform", "count": 128, "gain": 1.1, "lineWidth": 2, "color": "=params.accentOverride", "frame": { "fillWidth": true, "height": 64 } }
+              ]
+            },
+            {
+              "type": "column", "style": "cardCompact", "frame": { "height": 116 },
+              "children": [
+                { "type": "text", "style": "monoLabel", "text": "node: meter (count: 16)" },
+                { "type": "meter", "count": 16, "gain": 1.1, "color": "=params.accentOverride", "frame": { "fillWidth": true, "height": 64 } }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

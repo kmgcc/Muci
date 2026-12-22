@@ -22,7 +22,7 @@ struct HomeHeroView: View {
     @Environment(AppSettings.self) private var appSettings
 
     @State private var coverImage: NSImage?
-    @State private var heroBackdropImage: CGImage?
+    @State private var heroBackdrop: HomeHeroBackdropArtifact?
     @State private var heroBackdropLayoutSize: CGSize = .zero
     /// The card size the backdrop renders for. It follows the layout size at
     /// most every `heroBackdropResizeInterval` and never while a render is in
@@ -36,12 +36,8 @@ struct HomeHeroView: View {
     @State private var heroAnalysis: ArtworkColorAnalysis?
     @State private var isHovering = false
 
-    /// Local rendered-region polarity for this Hero's text and action icons.
-    /// The same decision selects both the ordinary icon foreground and the
-    /// adaptive Plus Lighter / Plus Darker text profile.
-    @State private var heroLocalPolarity: ArtworkForegroundPolarity?
-    @State private var heroNormalReadabilityMap: RenderedBackdropReadabilityMap?
-    @State private var heroLocalDecision: LocalForegroundDecision?
+    @State private var regionFrames: [HomeHeroRegion: CGRect] = [:]
+    @State private var regionDecisions: [HomeHeroRegion: LocalForegroundDecision] = [:]
 
     /// Cached hero palette. Invariant: equals `Self.makeHeroPalette(...)` for
     /// the most recent observed inputs. Recomputed only via the `.onChange`
@@ -84,29 +80,16 @@ struct HomeHeroView: View {
         )
     }
 
-    /// Foreground polarity applied consistently to Hero text and action icons.
-    /// Until the local rendered-region map is ready, light ink avoids an
-    /// initial dark flash.
-    private var heroResolvedPolarity: ArtworkForegroundPolarity {
-        heroLocalPolarity ?? .lightOnDarkBackground
+    private func polarity(for region: HomeHeroRegion) -> ArtworkForegroundPolarity {
+        regionDecisions[region]?.polarity ?? .lightOnDarkBackground
     }
 
-    /// Readability profile variant for adaptive action icons. Both variants are
-    /// precomputed in `readabilityCandidates`.
-    private var heroResolvedReadabilityProfile: ArtworkReadabilityProfile {
-        heroPalette.readabilityCandidates.profile(for: heroResolvedPolarity)
+    private func textProfile(for region: HomeHeroRegion) -> PlusBlendTextForegroundProfile {
+        heroPalette.plusBlendText.profile(for: polarity(for: region))
     }
 
-    /// Hero text follows the same local polarity as the action icons, selecting
-    /// Plus Lighter over dark regions and Plus Darker over light regions. The
-    /// colours come from this Hero track's own palette rather than current
-    /// playback.
-    private var heroPlusBlendTextProfile: PlusBlendTextForegroundProfile {
-        heroPalette.plusBlendText.profile(for: heroResolvedPolarity)
-    }
-
-    private var artworkTextPrimary: Color {
-        ColorRenderingAdapter.makeSwiftUIColor(heroResolvedReadabilityProfile.foregroundPrimary)
+    private var heroButtonForeground: Color {
+        heroPalette.readabilityCandidates.profile(for: polarity(for: .actions)).iconForegroundColor
     }
 
     private var artworkDominantColor: NSColor {
@@ -274,7 +257,7 @@ struct HomeHeroView: View {
             heroContent
                 .zIndex(1)
             HomeHeroCoverPreview(
-                image: heroBackdropImage == nil ? nil : coverImage,
+                image: heroBackdrop == nil ? nil : coverImage,
                 side: artworkLeadingWidth
             )
             .zIndex(2)
@@ -320,107 +303,40 @@ struct HomeHeroView: View {
         .onChange(of: colorScheme) { _, _ in recomputeHeroPalette() }
         .onChange(of: appSettings.accentColor) { _, _ in recomputeHeroPalette() }
         .onChange(of: appSettings.globalArtworkTintEnabled) { _, _ in recomputeHeroPalette() }
-        // Local polarity depends on the rendered backdrop maps AND on the
-        // candidate foreground colours (which live in the palette), plus the
-        // layout that defines the sampling rectangles. None of these are
-        // per-frame signals (playback time, spectrum, mouse), so re-scoring
-        // here stays cheap.
-        .onChange(of: heroPaletteCache) { _, _ in updateHeroLocalPolarity() }
-        .onChange(of: containerWidth) { _, _ in updateHeroLocalPolarity() }
-        .onChange(of: mode) { _, _ in updateHeroLocalPolarity() }
-        .onChange(of: artworkLeadingWidth) { _, _ in updateHeroLocalPolarity() }
+        .task(id: readabilityInput) { await updateReadability() }
         .overlay { heroReadabilityDebugOverlay }
     }
 
     // MARK: - Local rendered-region readability
 
-    /// Three view-space sampling rectangles covering where the Hero's adaptive
-    /// foreground actually renders (track info, action buttons and stats),
-    /// expanded by `regionExpansionPoints` and mapped through the backdrop's
-    /// leading-aligned aspect-fill into normalized image regions.
-    private var heroReadabilityRegions: [NormalizedReadabilityRegion] {
-        let viewSize = CGSize(width: heroLayoutWidth, height: heroHeight)
-        let imageSize = heroBackdropTargetSize
-        let expansion = ColorSystemTokens.ReadabilityForeground.regionExpansionPoints
-        var regions: [NormalizedReadabilityRegion] = []
-
-        func expandAndMap(_ rect: CGRect) {
-            guard rect.width > 0, rect.height > 0 else { return }
-            let expanded = rect.insetBy(dx: -expansion, dy: -expansion)
-            if let mapped = AspectFillReadabilityMapping.map(
-                viewRect: expanded,
-                viewSize: viewSize,
-                imageSize: imageSize,
-                horizontalAlignment: .leading,
-                verticalAlignment: .center
-            ) {
-                regions.append(mapped)
-            }
-        }
-
-        // trackInfo: title (≤2 lines) + artist/album line + description scroll.
-        let trackLeading = heroPadding + artworkLeadingWidth
-        let trackWidth = max(0, heroLayoutWidth - trackLeading - heroPadding)
-        let titleHeight = ceil(titleFontSize * 1.2) * 2
-        let artistHeight = ceil(14 * 1.3)
-        let trackHeight = titleHeight + 6 + artistHeight + 6 + descriptionScrollHeight + 4
-        expandAndMap(CGRect(x: trackLeading, y: heroTopPadding, width: trackWidth, height: trackHeight))
-
-        // actions: bottom-leading button group (play + more + switch).
-        let actionBottom = heroHeight - (heroPadding + actionBottomPadding)
-        let playWidth = heroButtonIconSize + 6 + 28 + 2 * heroButtonHorizontalPadding
-        let actionWidth = playWidth + heroButtonHeight * 2 + 20
-        expandAndMap(CGRect(x: trackLeading, y: actionBottom - heroButtonHeight, width: actionWidth, height: heroButtonHeight))
-
-        // stats: bottom-trailing caption (duration + play count).
-        let statsWidth: CGFloat = 112
-        let statsHeight: CGFloat = 16
-        let statsRight = heroLayoutWidth - statsTrailingPadding
-        let statsBottom = heroHeight - statsBottomPadding
-        expandAndMap(CGRect(x: statsRight - statsWidth, y: statsBottom - statsHeight, width: statsWidth, height: statsHeight))
-
-        return regions
+    private struct ReadabilityInput: Equatable {
+        let trackID: UUID
+        let image: ObjectIdentifier
+        let viewport: CGSize
+        let frames: [HomeHeroRegion: CGRect]
+        let candidates: ArtworkReadabilityCandidates
     }
 
-    /// View-space rects (pre-mapping) for the DEBUG overlay.
-    private var heroReadabilityDebugViewRects: [CGRect] {
-        let expansion = ColorSystemTokens.ReadabilityForeground.regionExpansionPoints
-        let trackLeading = heroPadding + artworkLeadingWidth
-        let trackWidth = max(0, heroLayoutWidth - trackLeading - heroPadding)
-        let titleHeight = ceil(titleFontSize * 1.2) * 2
-        let artistHeight = ceil(14 * 1.3)
-        let trackHeight = titleHeight + 6 + artistHeight + 6 + descriptionScrollHeight + 4
-        let actionBottom = heroHeight - (heroPadding + actionBottomPadding)
-        let playWidth = heroButtonIconSize + 6 + 28 + 2 * heroButtonHorizontalPadding
-        let actionWidth = playWidth + heroButtonHeight * 2 + 20
-        let statsWidth: CGFloat = 112
-        let statsHeight: CGFloat = 16
-        let statsRight = heroLayoutWidth - statsTrailingPadding
-        let statsBottom = heroHeight - statsBottomPadding
-        return [
-            CGRect(x: trackLeading, y: heroTopPadding, width: trackWidth, height: trackHeight),
-            CGRect(x: trackLeading, y: actionBottom - heroButtonHeight, width: actionWidth, height: heroButtonHeight),
-            CGRect(x: statsRight - statsWidth, y: statsBottom - statsHeight, width: statsWidth, height: statsHeight)
-        ].map { $0.insetBy(dx: -expansion, dy: -expansion) }
-    }
-
-    /// Re-score the local polarity from the current backdrop map, candidate
-    /// colours and layout. No-op until the normal map exists.
-    private func updateHeroLocalPolarity() {
-        guard let normalMap = heroNormalReadabilityMap else { return }
-        let regions = heroReadabilityRegions
-        guard !regions.isEmpty else { return }
-        let candidates = heroPalette.readabilityCandidates
-        let decision = RenderedBackdropReadability.decide(
-            darkForeground: candidates.darkOnLightBackground.foregroundPrimary,
-            lightForeground: candidates.lightOnDarkBackground.foregroundPrimary,
-            samples: [(normalMap, regions)]
+    private var readabilityInput: ReadabilityInput? {
+        guard let heroBackdrop, heroBackdrop.readabilityMap != nil else { return nil }
+        return ReadabilityInput(
+            trackID: track.id, image: ObjectIdentifier(heroBackdrop.image), viewport: heroBackdropLayoutSize,
+            frames: regionFrames, candidates: heroPalette.readabilityCandidates
         )
-        heroLocalDecision = decision
-        // Disable implicit animation so blend-mode/colour tiers don't
-        // interpolate through a grey middle state on the switch.
+    }
+
+    private func updateReadability() async {
+        guard !Task.isCancelled else { return }
+        guard let input = readabilityInput, let heroBackdrop, let map = heroBackdrop.readabilityMap else {
+            regionDecisions = [:]
+            return
+        }
+        let layout = HomeHeroBackdropLayout(viewport: input.viewport, image: heroBackdrop.image)
+        let decisions = await layout.decisions(map: map, frames: input.frames, candidates: input.candidates)
+        guard !Task.isCancelled, input == readabilityInput else { return }
+        // Commit all groups together, without interpolating through grey.
         withTransaction(Transaction(animation: nil)) {
-            heroLocalPolarity = decision.polarity
+            regionDecisions = decisions
         }
     }
 
@@ -430,24 +346,29 @@ struct HomeHeroView: View {
         if ProcessInfo.processInfo.environment["READABILITY_REGION_DEBUG"] == "1" {
             GeometryReader { _ in
                 ZStack(alignment: .topLeading) {
-                    ForEach(Array(heroReadabilityDebugViewRects.enumerated()), id: \.offset) { _, rect in
-                        RoundedRectangle(cornerRadius: 4, style: .continuous)
-                            .stroke(Color.green.opacity(0.9), lineWidth: 1.5)
-                            .frame(width: rect.width, height: rect.height)
-                            .position(x: rect.midX, y: rect.midY)
+                    ForEach(HomeHeroRegion.allCases, id: \.self) { region in
+                        if let rect = regionFrames[region] {
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .fill(Color.green.opacity(0.15))
+                                .frame(width: rect.width, height: rect.height)
+                                .position(x: rect.midX, y: rect.midY)
+                        }
                     }
-                    let polarity = heroLocalPolarity?.rawValue ?? "pending(light)"
-                    let src = heroLocalPolarity == nil ? "fallback-light" : "hero-local"
-                    let darkC = heroLocalDecision?.darkForegroundRobustContrast ?? 0
-                    let lightC = heroLocalDecision?.lightForegroundRobustContrast ?? 0
-                    let n = heroLocalDecision?.reason.rawValue ?? "-"
-                    Text("\(src) \(polarity)\ndark=\(String(format: "%.2f", darkC)) light=\(String(format: "%.2f", lightC))\n\(n) cs=\(String(heroArtworkChecksum & 0xFFFF, radix: 16))")
-                        .font(.system(size: 9, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.green)
-                        .padding(4)
-                        .background(Color.black.opacity(0.55))
-                        .cornerRadius(4)
-                        .padding(6)
+                    VStack(alignment: .leading) {
+                        ForEach(HomeHeroRegion.allCases, id: \.self) { region in
+                            let decision = regionDecisions[region]
+                            let dark = decision?.darkForegroundRobustContrast ?? 0
+                            let light = decision?.lightForegroundRobustContrast ?? 0
+                            Text("\(region.rawValue) \(decision?.polarity.rawValue ?? "pending") dark=\(String(format: "%.2f", dark)) light=\(String(format: "%.2f", light)) \(decision?.reason.rawValue ?? "-")")
+                        }
+                        Text("cs=\(String(heroArtworkChecksum & 0xFFFF, radix: 16))")
+                    }
+                    .font(.system(size: 9, weight: .medium, design: .monospaced))
+                    .foregroundStyle(.green)
+                    .padding(4)
+                    .background(Color.black.opacity(0.55))
+                    .cornerRadius(4)
+                    .padding(6)
                 }
             }
             .allowsHitTesting(false)
@@ -564,8 +485,8 @@ struct HomeHeroView: View {
     private var backdropView: some View {
         GeometryReader { geometry in
             Group {
-                if let heroBackdropImage {
-                    heroBackdropLayer(heroBackdropImage, geometry: geometry)
+                if let heroBackdrop {
+                    heroBackdropLayer(heroBackdrop.image, geometry: geometry)
                 } else {
                     RoundedRectangle(cornerRadius: 22, style: .continuous)
                         .fill(
@@ -599,7 +520,7 @@ struct HomeHeroView: View {
         // the next size renders. Beneath it the same composite fills the card;
         // only its blurred right side shows, where stretching reads as nothing.
         let height = max(1, geometry.size.height)
-        let fittedWidth = height * CGFloat(image.width) / CGFloat(max(1, image.height))
+        let fittedWidth = HomeHeroBackdropLayout(viewport: geometry.size, image: image).fittedWidth
         return ZStack(alignment: .leading) {
             Image(decorative: image, scale: 1, orientation: .up)
                 .resizable()
@@ -617,17 +538,19 @@ struct HomeHeroView: View {
     private var heroContent: some View {
         ZStack(alignment: .topLeading) {
             trackInfoView
+                .heroRegion(.info, frames: $regionFrames)
                 .padding(.top, heroTopPadding)
                 .padding(.leading, heroPadding + artworkLeadingWidth)
                 .padding(.trailing, heroPadding)
                 .padding(.bottom, heroPadding)
                 .contentShape(Rectangle())
                 .onTapGesture {
-                    playHeroTrackInHomeQueue()
+                    playHeroTrack()
                 }
                 .zIndex(1)
 
             statsLine
+                .heroRegion(.stats, frames: $regionFrames)
                 .padding(.trailing, statsTrailingPadding)
                 .padding(.bottom, statsBottomPadding)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
@@ -643,6 +566,7 @@ struct HomeHeroView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .layoutPriority(1)
+        .coordinateSpace(name: HomeHeroRegion.space)
     }
 
     @ViewBuilder
@@ -652,8 +576,8 @@ struct HomeHeroView: View {
                 .font(.system(size: titleFontSize, weight: .semibold))
                 .tracking(0)
                 .lineLimit(2)
-                .foregroundStyle(heroPlusBlendTextProfile.primaryColor)
-                .blendMode(heroPlusBlendTextProfile.blendMode)
+                .foregroundStyle(textProfile(for: .info).primaryColor)
+                .blendMode(textProfile(for: .info).blendMode)
 
             artistAlbumLine
             descriptionLine
@@ -675,23 +599,25 @@ struct HomeHeroView: View {
                 moreButton
                 switchTrackButton
             }
+            .heroRegion(.actions, frames: $regionFrames)
         }
+        .environment(\.colorScheme, polarity(for: .actions).usesDarkForeground ? .light : .dark)
     }
 
     @ViewBuilder
     private var artistAlbumLine: some View {
         HStack(spacing: 0) {
             Text(track.artist)
-                .foregroundStyle(heroPlusBlendTextProfile.secondaryColor)
-                .blendMode(heroPlusBlendTextProfile.blendMode)
+                .foregroundStyle(textProfile(for: .info).secondaryColor)
+                .blendMode(textProfile(for: .info).blendMode)
             let albumTitle = LibraryNormalization.displayAlbum(track.album)
             if !LibraryNormalization.isUnknownAlbum(track.album), !albumTitle.isEmpty {
                 Text(" - ")
-                    .foregroundStyle(heroPlusBlendTextProfile.tertiaryColor)
-                    .blendMode(heroPlusBlendTextProfile.blendMode)
+                    .foregroundStyle(textProfile(for: .info).tertiaryColor)
+                    .blendMode(textProfile(for: .info).blendMode)
                 Text(albumTitle)
-                    .foregroundStyle(heroPlusBlendTextProfile.secondaryColor)
-                    .blendMode(heroPlusBlendTextProfile.blendMode)
+                    .foregroundStyle(textProfile(for: .info).secondaryColor)
+                    .blendMode(textProfile(for: .info).blendMode)
             }
         }
         .font(.system(size: mode == .narrow ? 12 : 14, weight: .medium))
@@ -705,14 +631,14 @@ struct HomeHeroView: View {
             AppKitFullTextScrollView(
                 text: description,
                 font: NSFont.systemFont(ofSize: descriptionFontSize, weight: .ultraLight),
-                textColor: NSColor(heroPlusBlendTextProfile.secondaryColor),
+                textColor: NSColor(textProfile(for: .info).secondaryColor),
                 lineSpacing: 1.5,
                 showsVerticalScroller: false,
                 onClick: { isShowingDescriptionReader = true }
             )
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(height: descriptionScrollHeight, alignment: .top)
-            .blendMode(heroPlusBlendTextProfile.blendMode)
+            .blendMode(textProfile(for: .info).blendMode)
             .clipped()
             .layoutPriority(1)
             .padding(.top, 4)
@@ -732,13 +658,13 @@ struct HomeHeroView: View {
             }
         }
         .font(.caption)
-        .foregroundStyle(heroPlusBlendTextProfile.tertiaryColor)
-        .blendMode(heroPlusBlendTextProfile.blendMode)
+        .foregroundStyle(textProfile(for: .stats).tertiaryColor)
+        .blendMode(textProfile(for: .stats).blendMode)
     }
 
     private var playButton: some View {
         Button {
-            playHeroTrackInHomeQueue()
+            playHeroTrack()
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "play.fill")
@@ -746,15 +672,15 @@ struct HomeHeroView: View {
                     .foregroundStyle(heroButtonForeground)
                 Text("播放")
                     .font(.system(size: heroButtonTextSize, weight: .medium))
-                    .foregroundStyle(heroPlusBlendTextProfile.primaryColor)
-                    .blendMode(heroPlusBlendTextProfile.blendMode)
+                    .foregroundStyle(textProfile(for: .actions).primaryColor)
+                    .blendMode(textProfile(for: .actions).blendMode)
             }
             .padding(.horizontal, heroButtonHorizontalPadding)
             .frame(height: heroButtonHeight)
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .homeHeroHeaderGlassCapsule(colorScheme: colorScheme)
+        .modifier(HomeHeroHeaderGlassModifier(shape: Capsule()))
         .transaction { transaction in
             transaction.animation = nil
         }
@@ -762,7 +688,7 @@ struct HomeHeroView: View {
 
     private var moreButton: some View {
         Menu {
-            HomeTrackMenu(id: track.id, play: playHeroTrackInHomeQueue)
+            HomeTrackMenu(id: track.id, play: playHeroTrack)
         } label: {
             ZStack {
                 Circle()
@@ -785,7 +711,7 @@ struct HomeHeroView: View {
             }
             .frame(width: heroButtonHeight, height: heroButtonHeight, alignment: .center)
             .contentShape(Circle())
-            .homeHeroHeaderGlassCircle(colorScheme: colorScheme)
+            .modifier(HomeHeroHeaderGlassModifier(shape: Circle()))
         }
         .labelStyle(.titleAndIcon)
         .buttonStyle(.plain)
@@ -811,20 +737,12 @@ struct HomeHeroView: View {
                     .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .homeHeroHeaderGlassCircle(colorScheme: colorScheme)
+            .modifier(HomeHeroHeaderGlassModifier(shape: Circle()))
             .help("切换顶部横幅歌曲")
             .transaction { transaction in
                 transaction.animation = nil
             }
         }
-    }
-
-    private var heroButtonForeground: Color {
-        heroPrimaryForeground
-    }
-
-    private var heroPrimaryForeground: Color {
-        artworkTextPrimary
     }
 
     private var formattedDuration: String {
@@ -833,21 +751,17 @@ struct HomeHeroView: View {
         return String(format: "%d:%02d", minutes, seconds)
     }
 
-    private func playHeroTrackInHomeQueue() {
+    private func playHeroTrack() {
         actions.playTrack(track.id, .library)
     }
 
     private func loadCoverImage() async {
         let artworkCacheKey = HomeArtworkMemoryStore.heroCoverKey(identity: track.artworkIdentity)
         coverImage = HomeArtworkMemoryStore.shared.cachedImage(for: artworkCacheKey)
-        heroBackdropImage = nil
+        heroBackdrop = nil
         heroArtworkChecksum = 0
         heroAnalysis = nil
-        // New track: clear the previous track's local decision and maps so a
-        // stale polarity cannot bleed into the new card.
-        heroLocalPolarity = nil
-        heroLocalDecision = nil
-        heroNormalReadabilityMap = nil
+        regionDecisions = [:]
 
         // Home uses a LazyVStack, so scrolling away and back can rematerialize
         // this card without changing the track. Keep the raw artwork metadata together;
@@ -967,9 +881,7 @@ struct HomeHeroView: View {
                 heroArtworkChecksum == initialChecksum,
                 heroBackdropRequestID == initialRequestID
             else { return }
-            heroBackdropImage = cached.image
-            heroNormalReadabilityMap = cached.readabilityMap
-            updateHeroLocalPolarity()
+            heroBackdrop = cached
             return
         }
 
@@ -992,9 +904,7 @@ struct HomeHeroView: View {
             let backdrop
         else { return }
 
-        heroBackdropImage = backdrop.image
-        heroNormalReadabilityMap = backdrop.readabilityMap
-        updateHeroLocalPolarity()
+        heroBackdrop = backdrop
     }
 
     private func renderHeroBackdrop(
@@ -1203,21 +1113,76 @@ func clearHomeHeroArtworkMemoryCaches() {
     HomeHeroBackdropCache.shared.clearMemory()
 }
 
-private extension View {
-    @ViewBuilder
-    func homeHeroHeaderGlassCapsule(colorScheme: ColorScheme) -> some View {
-        self.modifier(HomeHeroHeaderGlassModifier(shape: Capsule(), colorScheme: colorScheme))
+nonisolated enum HomeHeroRegion: String, CaseIterable, Hashable, Sendable {
+    case info, actions, stats
+
+    static let space = "HomeHeroContent"
+}
+
+/// The top image fits the card height and is leading-aligned. During a live
+/// resize, a wider card exposes the stretched copy beneath its trailing edge.
+struct HomeHeroBackdropLayout {
+    let viewport: CGSize
+    let fittedWidth: CGFloat
+
+    init(viewport: CGSize, image: CGImage) {
+        self.viewport = viewport
+        fittedWidth = max(1, viewport.height) * CGFloat(image.width) / CGFloat(max(1, image.height))
     }
 
-    @ViewBuilder
-    func homeHeroHeaderGlassCircle(colorScheme: ColorScheme) -> some View {
-        self.modifier(HomeHeroHeaderGlassModifier(shape: Circle(), colorScheme: colorScheme))
+    func regions(behind frame: CGRect) -> [NormalizedReadabilityRegion] {
+        let visible = frame.intersection(CGRect(origin: .zero, size: viewport))
+        guard !visible.isEmpty else { return [] }
+        let fitted = CGSize(width: fittedWidth, height: viewport.height)
+        let top = visible.intersection(CGRect(origin: .zero, size: fitted))
+        var regions: [NormalizedReadabilityRegion] = []
+        if !top.isEmpty { regions.append(.from(rect: top, canvasSize: fitted)) }
+        if visible.maxX > fittedWidth {
+            let x = max(visible.minX, fittedWidth)
+            let tail = CGRect(x: x, y: visible.minY, width: visible.maxX - x, height: visible.height)
+            regions.append(.from(rect: tail, canvasSize: viewport))
+        }
+        return regions
+    }
+
+    func decisions(
+        map: RenderedBackdropReadabilityMap, frames: [HomeHeroRegion: CGRect],
+        candidates: ArtworkReadabilityCandidates
+    ) async -> [HomeHeroRegion: LocalForegroundDecision] {
+        var result: [HomeHeroRegion: LocalForegroundDecision] = [:]
+        for (region, frame) in frames {
+            guard !Task.isCancelled else { return [:] }
+            let query = BackdropReadabilityQuery(samples: [(map, regions(behind: frame))])
+            switch region {
+            case .actions:
+                // The label and the glass follow the same decision as the icons.
+                result[region] = await query.decision(
+                    dark: candidates.darkOnLightBackground.iconForeground,
+                    light: candidates.lightOnDarkBackground.iconForeground
+                )
+            case .info, .stats:
+                result[region] = await query.plusBlendDecision()
+            }
+        }
+        return result
+    }
+}
+
+private extension View {
+    func heroRegion(_ region: HomeHeroRegion, frames: Binding<[HomeHeroRegion: CGRect]>) -> some View {
+        onGeometryChange(for: CGRect.self) { proxy in
+            let frame = proxy.frame(in: .named(HomeHeroRegion.space))
+            let expansion = ColorSystemTokens.ReadabilityForeground.regionExpansionPoints
+            return frame.isEmpty ? .zero : frame.insetBy(dx: -expansion, dy: -expansion).integral
+        } action: { frame in
+            frames.wrappedValue[region] = frame
+        }
     }
 }
 
 private struct HomeHeroHeaderGlassModifier<S: InsettableShape>: ViewModifier {
     let shape: S
-    let colorScheme: ColorScheme
+    @Environment(\.colorScheme) private var colorScheme
 
     func body(content: Content) -> some View {
         content

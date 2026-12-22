@@ -78,7 +78,7 @@ struct LDDCCandidate: Identifiable, Codable, Equatable, Sendable {
 
     /// Get normalized score in 0-100 range for display.
     /// AMLLDB raw scores are 0-1, LDDC raw scores are already 0-100.
-    func normalizedScore() -> Double {
+    nonisolated func normalizedScore() -> Double {
         // AMLLDB scores are 0-1, multiply by 100
         if source == "AMLLDB" {
             return min(100.0, max(0.0, score * 100.0))

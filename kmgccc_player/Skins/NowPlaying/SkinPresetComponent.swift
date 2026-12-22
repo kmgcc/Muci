@@ -138,7 +138,6 @@ struct SkinHostBackgroundPart: View {
     @Environment(\.colorScheme) private var colorScheme
     @Environment(AppSettings.self) private var settings
     @Environment(PlaybackCoordinator.self) private var playback
-    @Environment(\.skinBackdropReadability) private var backdrop
     // Read the stored switches directly, as the skins' own settings rows write them.
     @AppStorage("fullscreenArtBackgroundEnabled") private var fullscreenArtBackgroundEnabled = true
     @AppStorage("nowPlayingArtBackgroundEnabled") private var nowPlayingArtBackgroundEnabled = true
@@ -161,10 +160,9 @@ struct SkinHostBackgroundPart: View {
             } else {
                 UnifiedNowPlayingBackground(context: snapshot.context)
             }
-            if veil > 0 { Color.black.opacity(veil) }
+            if veil > 0 { Color.black.opacity(veil).backdropLayer(.dimming(veil)) }
         }
         .allowsHitTesting(false)
-        .onChange(of: veil, initial: true) { _, value in backdrop?.setDimming(value) }
     }
 
     private func usesArtBackground(_ presentation: SkinPresentationPolicy) -> Bool {

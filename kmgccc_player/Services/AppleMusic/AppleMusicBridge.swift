@@ -11,6 +11,7 @@ import Foundation
 final class AppleMusicBridge: @unchecked Sendable {
     enum FetchIssue: Sendable {
         case appNotRunning
+        case automationUnavailable(AppleMusicAccessState)
         case emptyResponse
         case invalidResponse(itemCount: Int)
         case noNowPlayingData(snapshot: NowPlayingInfo)
@@ -101,6 +102,9 @@ final class AppleMusicBridge: @unchecked Sendable {
         guard isMusicAppRunning() else {
             return NowPlayingInfo(state: .stopped)
         }
+        guard ExternalPlaybackPermissions.appleMusicAutomationStatus().permitsAppleEvents else {
+            return NowPlayingInfo(state: .unknown)
+        }
         prepareScriptsIfNeeded()
         guard let descriptor = execute(fetchPositionScript, lock: pollingScriptLock),
               descriptor.numberOfItems >= 2 else {
@@ -122,16 +126,16 @@ final class AppleMusicBridge: @unchecked Sendable {
                 return NowPlayingInfo(state: .stopped)
             case .noNowPlayingData(let snapshot):
                 return snapshot
-            case .emptyResponse, .invalidResponse, .busy, .timeout, .scriptError:
+            case .automationUnavailable, .emptyResponse, .invalidResponse, .busy, .timeout, .scriptError:
                 return NowPlayingInfo(state: .unknown)
             }
         }
     }
 
     nonisolated func fetchFullInfoResult() -> FetchResult {
-        guard isMusicAppRunning() else {
-            return .failure(.appNotRunning)
-        }
+        let authorization = ExternalPlaybackPermissions.appleMusicAutomationStatus()
+        guard authorization != .musicNotRunning else { return .failure(.appNotRunning) }
+        guard authorization.permitsAppleEvents else { return .failure(.automationUnavailable(authorization)) }
         prepareScriptsIfNeeded()
 
         let execution = executeDetailed(fetchFullScript, lock: pollingScriptLock)
@@ -224,7 +228,7 @@ final class AppleMusicBridge: @unchecked Sendable {
     }
 
     nonisolated func fetchCurrentArtworkSnapshot() -> ArtworkSnapshot? {
-        guard isMusicAppRunning() else { return nil }
+        guard ExternalPlaybackPermissions.appleMusicAutomationStatus().permitsAppleEvents else { return nil }
 
         let tempURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("kmgccc_player-am-artwork-\(UUID().uuidString)")
@@ -299,32 +303,27 @@ final class AppleMusicBridge: @unchecked Sendable {
 
     @discardableResult
     nonisolated func playPause() -> Bool {
-        prepareScriptsIfNeeded()
-        return execute(controlScripts[.playPause], lock: controlScriptLock) != nil
+        runCachedControl(.playPause)
     }
 
     @discardableResult
     nonisolated func play() -> Bool {
-        prepareScriptsIfNeeded()
-        return execute(controlScripts[.play], lock: controlScriptLock) != nil
+        runCachedControl(.play)
     }
 
     @discardableResult
     nonisolated func pause() -> Bool {
-        prepareScriptsIfNeeded()
-        return execute(controlScripts[.pause], lock: controlScriptLock) != nil
+        runCachedControl(.pause)
     }
 
     @discardableResult
     nonisolated func nextTrack() -> Bool {
-        prepareScriptsIfNeeded()
-        return execute(controlScripts[.nextTrack], lock: controlScriptLock) != nil
+        runCachedControl(.nextTrack)
     }
 
     @discardableResult
     nonisolated func previousTrack() -> Bool {
-        prepareScriptsIfNeeded()
-        return execute(controlScripts[.previousTrack], lock: controlScriptLock) != nil
+        runCachedControl(.previousTrack)
     }
 
     @discardableResult
@@ -457,8 +456,15 @@ final class AppleMusicBridge: @unchecked Sendable {
         )
     }
 
+    private nonisolated func runCachedControl(_ command: ControlScript) -> Bool {
+        guard ExternalPlaybackPermissions.appleMusicAutomationStatus().permitsAppleEvents else { return false }
+        prepareScriptsIfNeeded()
+        return execute(controlScripts[command], lock: controlScriptLock) != nil
+    }
+
     private nonisolated func runMusicCommand(_ command: String) -> Bool {
-        execute(compileMusicCommand(command), lock: controlScriptLock) != nil
+        guard ExternalPlaybackPermissions.appleMusicAutomationStatus().permitsAppleEvents else { return false }
+        return execute(compileMusicCommand(command), lock: controlScriptLock) != nil
     }
 
     private nonisolated func compile(_ source: String) -> NSAppleScript? {
@@ -523,6 +529,7 @@ final class AppleMusicBridge: @unchecked Sendable {
     }
 
     private nonisolated func classifyExecutionError(number: Int?, message: String?) -> FetchIssue? {
+        if let issue = classifyAuthorizationError(number) { return issue }
         if isTimeoutError(number: number, message: message) {
             return .timeout(message: formattedError(number: number, message: message))
         }
@@ -538,6 +545,7 @@ final class AppleMusicBridge: @unchecked Sendable {
         message: String?,
         snapshot: NowPlayingInfo
     ) -> FetchIssue? {
+        if let issue = classifyAuthorizationError(number) { return issue }
         if isTimeoutError(number: number, message: message) {
             return .timeout(message: formattedError(number: number, message: message))
         }
@@ -548,6 +556,14 @@ final class AppleMusicBridge: @unchecked Sendable {
             return .noNowPlayingData(snapshot: snapshot)
         }
         return nil
+    }
+
+    private nonisolated func classifyAuthorizationError(_ number: Int?) -> FetchIssue? {
+        switch number {
+        case -1743: return .automationUnavailable(.denied)
+        case -1744: return .automationUnavailable(.needsConsent)
+        default: return nil
+        }
     }
 
     private nonisolated func isTimeoutError(number: Int?, message: String?) -> Bool {

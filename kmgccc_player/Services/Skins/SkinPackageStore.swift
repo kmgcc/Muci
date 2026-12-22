@@ -247,11 +247,11 @@ final class SkinPackageStore {
         var programs: [String: SkinSceneProgram] = [:]
         if let document = manifest.sceneV2 {
             programs["default"] = try SkinSceneCompiler.compile(document, parameters: manifest.parameters, requires: manifest.requires, file: manifest.scenePath ?? "manifest.json",
-                                                                lets: manifest.lets, scripts: scripts)
+                                                                lets: manifest.lets, scripts: scripts, styles: manifest.styles)
         }
         for (surface, document) in manifest.scenes {
             guard SkinSurface(rawValue: surface) != nil else { throw SkinPackageError.invalidManifest("显示模式无效：\(surface)") }
-            programs[surface] = try SkinSceneCompiler.compile(document, parameters: manifest.parameters, requires: manifest.requires, lets: manifest.lets, scripts: scripts)
+            programs[surface] = try SkinSceneCompiler.compile(document, parameters: manifest.parameters, requires: manifest.requires, lets: manifest.lets, scripts: scripts, styles: manifest.styles)
         }
         guard renderer != nil || manifest.descriptor.surfaces.allSatisfy({ programs[$0.rawValue] != nil || programs["default"] != nil }) else {
             throw SkinPackageError.invalidManifest("缺少显示模式的场景")
