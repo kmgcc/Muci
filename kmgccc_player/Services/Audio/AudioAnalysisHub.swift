@@ -392,6 +392,11 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
         scheduleEventDrivenProcessIfNeeded()
     }
 
+    /// Streaming players level songs to a quieter target than most local files are mastered
+    /// at. This brings captured audio up to the levels the visualizers see in local playback
+    /// (+6 dB). It affects analysis only, never what is heard.
+    private nonisolated static let externalTapGain: Float = 2
+
     /// Feeds mono Float32 PCM captured by `CoreAudioProcessTapEngine` directly
     /// into the shared ring buffer without intermediate `CanonicalPCM` allocation.
     nonisolated func enqueueExternalTapMonoPCM(
@@ -430,31 +435,34 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
 
         updateInputSampleRateLocked(incomingRate)
         let capacity = ringBuffer.count
+        var gain = Self.externalTapGain
         ringBuffer.withUnsafeMutableBufferPointer { destination in
             guard let destinationBase = destination.baseAddress else { return }
             if count > capacity {
                 let sourceOffset = count - capacity
                 let finalWriteIndex = (writeIndex + count) % capacity
                 let firstCount = min(capacity - finalWriteIndex, capacity)
-                destinationBase
-                    .advanced(by: finalWriteIndex)
-                    .update(from: samples.advanced(by: sourceOffset), count: firstCount)
+                vDSP_vsmul(
+                    samples + sourceOffset, 1, &gain,
+                    destinationBase + finalWriteIndex, 1, vDSP_Length(firstCount)
+                )
                 if firstCount < capacity {
-                    destinationBase.update(
-                        from: samples.advanced(by: sourceOffset + firstCount),
-                        count: capacity - firstCount
+                    vDSP_vsmul(
+                        samples + sourceOffset + firstCount, 1, &gain,
+                        destinationBase, 1, vDSP_Length(capacity - firstCount)
                     )
                 }
                 writeIndex = finalWriteIndex
             } else {
                 let firstCount = min(count, capacity - writeIndex)
-                destinationBase
-                    .advanced(by: writeIndex)
-                    .update(from: samples, count: firstCount)
+                vDSP_vsmul(
+                    samples, 1, &gain,
+                    destinationBase + writeIndex, 1, vDSP_Length(firstCount)
+                )
                 if firstCount < count {
-                    destinationBase.update(
-                        from: samples.advanced(by: firstCount),
-                        count: count - firstCount
+                    vDSP_vsmul(
+                        samples + firstCount, 1, &gain,
+                        destinationBase, 1, vDSP_Length(count - firstCount)
                     )
                 }
                 writeIndex = (writeIndex + count) % capacity

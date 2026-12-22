@@ -2435,6 +2435,7 @@ final class AppSessionHost: ObservableObject {
         lyricsPlaybackPipeline.start()
         playbackCoordinator.onPlaybackProgressChanged = { [weak lyricsPlaybackPipeline] presentation in
             lyricsPlaybackPipeline?.syncProgressOnly(presentation)
+            AppDelegate.shared?.menuBarController.handlePlaybackProgressChanged(presentation)
         }
 
         playbackCoordinator.onActiveSourceChanged = { [weak self, weak ledMeterProvider, weak lyricsVM, weak audioDSPController, weak audioProcessingGlobalsController] source in
@@ -2491,6 +2492,7 @@ final class AppSessionHost: ObservableObject {
             uiState: uiState
         )
         AppDelegate.shared?.configureDockPlayback(playbackCoordinator: playbackCoordinator)
+        AppDelegate.shared?.configureMenuBar(appSession: self)
         UpdateCoordinator.shared.terminationPreparationHandler = { [weak self] completion in
             guard let self else {
                 completion()
@@ -2556,6 +2558,7 @@ final class AppSessionHost: ObservableObject {
         lyricsPlaybackPipeline = nil
         playbackCoordinator?.onPlaybackProgressChanged = nil
         PreferenceStatsLifecycleHandler.shared.releaseLibrarySession()
+        AppDelegate.shared?.releaseMenuBarSession()
         await FullscreenWindowManager.shared.releaseLibrarySession()
         AppKitMainSplitWindowController.releaseActiveLibraryReferences()
         unbindLibraryTaskStatePush(of: activeLibraryBinding.activeSession)

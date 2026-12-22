@@ -32,6 +32,7 @@ struct SeamlessMarqueeText: View {
     var pauseDuration: TimeInterval = 5.0
     var shouldAnimate: Bool = true
     var enablesContentTransition: Bool = false
+    var blendMode: BlendMode? = nil
 
 
     @State private var textWidth: CGFloat = 0
@@ -82,6 +83,7 @@ struct SeamlessMarqueeText: View {
                     text: text, style: style, fontWeight: fontWeight, color: color,
                     textWidth: textWidth, lineHeight: height, gap: gap,
                     enablesContentTransition: enablesContentTransition,
+                    blendMode: blendMode,
                     colorScheme: colorScheme, motionTokens: motionTokens, motionPolicy: motionPolicy
                 ),
                 configuration: MarqueeLayoutConfiguration(
@@ -89,8 +91,15 @@ struct SeamlessMarqueeText: View {
                 )
             )
         } else {
-            textLabel
-                .truncationMode(.tail)
+            if let blendMode {
+                textLabel
+                    .truncationMode(.tail)
+                    .compositingGroup()
+                    .blendMode(blendMode)
+            } else {
+                textLabel
+                    .truncationMode(.tail)
+            }
         }
     }
 
@@ -231,6 +240,7 @@ private struct MarqueeContentRevision: Equatable {
     let lineHeight: CGFloat
     let gap: CGFloat
     let enablesContentTransition: Bool
+    let blendMode: BlendMode?
     let colorScheme: ColorScheme
     let motionTokens: MotionTokens
     let motionPolicy: MotionPolicy
@@ -292,6 +302,7 @@ private final class MarqueeLayerView<Content: View>: NSView {
         wantsLayer = true
         layer?.masksToBounds = true
         layer?.mask = edgeMask
+        layer?.compositingFilter = Self.compositingFilter(for: revision.blendMode)
         edgeMask.startPoint = CGPoint(x: 0, y: 0.5)
         edgeMask.endPoint = CGPoint(x: 1, y: 0.5)
         edgeMask.colors = restingColors
@@ -312,6 +323,7 @@ private final class MarqueeLayerView<Content: View>: NSView {
             needsRestart = needsRestart || revision.text != newRevision.text
                 || revision.style != newRevision.style || revision.fontWeight != newRevision.fontWeight
             revision = newRevision
+            layer?.compositingFilter = Self.compositingFilter(for: newRevision.blendMode)
             hostingView.rootView = content
         }
         if configuration != newConfiguration {
@@ -388,6 +400,17 @@ private final class MarqueeLayerView<Content: View>: NSView {
         CATransaction.commit()
         needsRestart = true
     }
+
+    private static func compositingFilter(for blendMode: BlendMode?) -> Any? {
+        switch blendMode {
+        case .plusLighter:
+            return "plusL"
+        case .plusDarker:
+            return "plusD"
+        default:
+            return nil
+        }
+    }
 }
 
 private struct MarqueeTextWidthPreferenceKey: PreferenceKey {
@@ -411,7 +434,8 @@ extension SeamlessMarqueeText {
         speed: CGFloat = 24,
         pauseDuration: TimeInterval = 5,
         shouldAnimate: Bool = true,
-        enablesContentTransition: Bool = false
+        enablesContentTransition: Bool = false,
+        blendMode: BlendMode? = nil
     ) {
         self.text = text
         self.style = .custom(fontSize: fontSize)
@@ -422,6 +446,7 @@ extension SeamlessMarqueeText {
         self.pauseDuration = pauseDuration
         self.shouldAnimate = shouldAnimate
         self.enablesContentTransition = enablesContentTransition
+        self.blendMode = blendMode
     }
 }
 

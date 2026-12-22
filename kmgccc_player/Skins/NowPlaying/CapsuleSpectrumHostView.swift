@@ -224,7 +224,11 @@ final class CapsuleSpectrumHostView: NSView {
 
     private let service = AudioVisualizationService.shared
     private let rootLayer = CALayer()
+    private var artworkFillLayer: CALayer?
+    private var hiddenReleaseTask: Task<Void, Never>?
     private var capsuleLayers: [CALayer] = []
+
+    private var usesArtworkMask: Bool { artworkFillLayer != nil }
 
     private var configuration: CapsuleSpectrumConfiguration
     private var motionBackend: CapsuleSpectrumMotionBackend
@@ -250,6 +254,21 @@ final class CapsuleSpectrumHostView: NSView {
     /// unchanged - only the spring interpolation/render rate rises. Tune down
     /// (e.g. 60) to halve Core Animation commits on battery.
     private var maxFrameRate: Float = 120
+
+    /// Caps the display-link refresh rate for power-sensitive surfaces (such as
+    /// the always-visible menu bar icon).
+    func setPreferredMaxFrameRate(_ fps: Float) {
+        let clamped = max(30, min(120, fps))
+        guard clamped != maxFrameRate else { return }
+        maxFrameRate = clamped
+        if let link = frameLink {
+            link.preferredFrameRateRange = CAFrameRateRange(
+                minimum: min(60, maxFrameRate),
+                maximum: maxFrameRate,
+                preferred: maxFrameRate
+            )
+        }
+    }
     /// Per-bar position values committed in the last `renderHeights` pass. Used
     /// to skip sub-pixel renders: at 120Hz the dominant per-frame cost is the
     /// CATransaction commit, so when no bar moved enough to change its on-screen
@@ -364,6 +383,48 @@ final class CapsuleSpectrumHostView: NSView {
         applyColors()
     }
 
+    /// Masks a pre-baked static image (e.g. a blurred album cover) through the
+    /// live capsule layers purely on the GPU with zero real-time blur cost.
+    func setArtworkFillImage(_ image: CGImage?) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+
+        if let image {
+            let fillLayer: CALayer
+            if let existing = artworkFillLayer {
+                fillLayer = existing
+            } else {
+                let created = CALayer()
+                created.contentsGravity = .resize
+                created.masksToBounds = true
+                created.actions = [
+                    "bounds": NSNull(),
+                    "position": NSNull(),
+                    "frame": NSNull(),
+                    "contents": NSNull(),
+                    "mask": NSNull(),
+                ]
+                artworkFillLayer = created
+                rootLayer.removeFromSuperlayer()
+                created.mask = rootLayer
+                layer?.addSublayer(created)
+                fillLayer = created
+            }
+            fillLayer.contents = image
+            fillLayer.frame = bounds
+            rootLayer.frame = bounds
+        } else if let existing = artworkFillLayer {
+            existing.mask = nil
+            existing.removeFromSuperlayer()
+            artworkFillLayer = nil
+            layer?.addSublayer(rootLayer)
+            rootLayer.frame = bounds
+        }
+
+        CATransaction.commit()
+        applyColors()
+    }
+
     // MARK: Lease / lifecycle
 
     /// Used by surfaces that gate the lease on visibility (MiniPlayer).
@@ -397,6 +458,8 @@ final class CapsuleSpectrumHostView: NSView {
     }
 
     private func releaseConsumerIfNeeded(resetWave: Bool) {
+        hiddenReleaseTask?.cancel()
+        hiddenReleaseTask = nil
         if let consumerID {
             service.removeConsumer(consumerID)
             self.consumerID = nil
@@ -414,9 +477,27 @@ final class CapsuleSpectrumHostView: NSView {
 
     private func reconcileVisibleConsumer() {
         if requestedActive && isActuallyVisible {
+            hiddenReleaseTask?.cancel()
+            hiddenReleaseTask = nil
             acquireConsumerIfNeeded()
+        } else if requestedActive && consumerID != nil {
+            scheduleHiddenRelease()
         } else {
             releaseConsumerIfNeeded(resetWave: true)
+        }
+    }
+
+    /// Moving to another window looks like being hidden for a moment. Releasing at once
+    /// would drop the bars and restart system audio capture, which takes about a second.
+    private func scheduleHiddenRelease() {
+        guard hiddenReleaseTask == nil else { return }
+        hiddenReleaseTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, let self else { return }
+            self.hiddenReleaseTask = nil
+            if !(self.requestedActive && self.isActuallyVisible) {
+                self.releaseConsumerIfNeeded(resetWave: true)
+            }
         }
     }
 
@@ -802,7 +883,7 @@ final class CapsuleSpectrumHostView: NSView {
         // clamped by the screen's own refresh rate. The 30Hz upstream sampling
         // is untouched; only the render/interpolation rate rises.
         link.preferredFrameRateRange = CAFrameRateRange(
-            minimum: 60,
+            minimum: min(60, maxFrameRate),
             maximum: maxFrameRate,
             preferred: maxFrameRate
         )
@@ -961,9 +1042,15 @@ final class CapsuleSpectrumHostView: NSView {
 
     private func applyColors() {
         guard !capsuleLayers.isEmpty else { return }
+        let maskColor = CGColor(gray: 1, alpha: 1)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for (index, layer) in capsuleLayers.enumerated() {
+            if usesArtworkMask {
+                layer.backgroundColor = maskColor
+                layer.borderColor = maskColor
+                continue
+            }
             if index < fillColors.count {
                 layer.backgroundColor = fillColors[index]
             }
@@ -985,6 +1072,7 @@ final class CapsuleSpectrumHostView: NSView {
             return
         }
         let metrics = configuration.metrics(bounds, count)
+        artworkFillLayer?.frame = bounds
         guard metrics != cachedMetrics else { return }
         cachedMetrics = metrics
         rootLayer.frame = bounds

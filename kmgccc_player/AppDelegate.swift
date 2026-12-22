@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private let dockController = DockController()
+    let menuBarController = MenuBarController()
     private weak var playbackCoordinator: PlaybackCoordinator?
     private var keyboardPlaybackMonitor: Any?
     private var seekAcceleration = PlaybackSeekAcceleration()
@@ -45,6 +46,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         configureMainMenu()
         installKeyboardPlaybackMonitor()
         dockController.installDockTile()
+        menuBarController.start()
         DispatchQueue.main.async {
             Log.debug("[AppDelegate] launchMainWindowHandler.invoke", category: .ui)
             Self.showMainWindow()
@@ -53,16 +55,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         PaneLayoutTrace.log("AppDelegate.applicationWillTerminate")
+        menuBarController.shutdown()
         Self.applicationWillTerminateHandler?()
     }
 
-    #if DEBUG
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
-        // XCTest suppresses the main window and closes fixture windows between
-        // tests. SwiftUI must keep that host alive until the test run finishes.
-        !KmgcccPlayerApp.isRunningTests
+        // Keep the app alive whenever the macOS menu bar item is active (or under XCTest).
+        if KmgcccPlayerApp.isRunningTests || AppSettings.shared.menuBarEnabled {
+            return false
+        }
+        #if DEBUG
+        return true
+        #else
+        return false
+        #endif
     }
-    #endif
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if UpdateCoordinator.shared.prepareUpdateForOrdinaryTermination() {
@@ -102,6 +109,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         dockController.configure(playbackCoordinator: playbackCoordinator)
     }
 
+    func configureMenuBar(appSession: AppSessionHost) {
+        menuBarController.configure(appSession: appSession)
+    }
+
+    func releaseMenuBarSession() {
+        menuBarController.releaseLibrarySession()
+    }
+
+    func refreshDockTileAfterBecomingRegular() {
+        dockController.installDockTile()
+    }
+
     func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
         dockController.makeDockMenu()
     }
@@ -124,6 +143,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 if AppSettings.shared.followSystemAppearance {
                     AppSettings.shared.applyAppearanceToAppAndWindows()
                 }
+            }
+        }
+        // Because NSApp.appearance stays nil to preserve macOS's wallpaper-driven menu bar,
+        // ensure any newly presented Muci app window/sheet inherits the manual app appearance.
+        NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification,
+            object: nil,
+            queue: .main
+        ) { notification in
+            guard let window = notification.object as? NSWindow else { return }
+            Task { @MainActor in
+                AppSettings.shared.applyAppearance(to: window)
             }
         }
     }

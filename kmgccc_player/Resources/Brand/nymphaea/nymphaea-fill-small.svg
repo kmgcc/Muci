@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="14 22 224 224" fill="none" role="img" aria-label="Muci">
+  <!-- Small filled brand mark (optical enlarged dot, monochrome) -->
+  <path id="lily-leaf" d="M136.5 40C53.5 40 -10 141 64 204.5C138 268 236 208.5 217 106.5C216 101.2 213.2 96.5 208.8 96.2C187.5 94.8 145 117.5 129.5 130.8C147.8 107.8 154.5 78.5 152.2 58.2C151.1 48.8 146.8 40 136.5 40Z" fill="currentColor"/>
+  <circle id="accent-dot" cx="198" cy="55" r="21" fill="currentColor"/>
+</svg>
