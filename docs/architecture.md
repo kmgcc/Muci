@@ -26,7 +26,7 @@ flowchart TD
 
 `KmgcccPlayerApp` 是进程入口。启动时先读取全局资料库 registry，并从 bookmark 与 `library.json` 解析初始 `LibraryContext`；没有可达资料库时保留 placeholder container，直接进入资料库创建/重连界面。真实 SwiftData `ModelContainer` 由 active `LibrarySession` 按资料库 root 创建，不是进程期固定单例。
 
-`AppSessionHost.setupDependencies()` 是应用级组合根。它建立 registry、session controller 和进程生命周期服务；`LibrarySessionFactory` 为当前 context 建立资料库级 owner：
+`AppSessionHost` 是应用级组合根，启动入口为 `setupIfNeeded()`。它建立 registry、session controller 和进程生命周期服务；`LibrarySessionFactory` 为当前 context 建立资料库级 owner：
 
 - `SwiftDataLibraryRepository`、`LocalLibraryService`、`LibraryViewModel`、history 和 search index；
 - `FileImportService`、managed/referenced backend、source reconciler 与单一 `LibraryChangeMonitor`；
