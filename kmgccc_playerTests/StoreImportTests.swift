@@ -31,8 +31,8 @@ final class StoreImportTests: XCTestCase {
         try? FileManager.default.removeItem(at: root)
     }
 
-    private func open(mode: String) async throws -> LibraryStore {
-        let library = root.appendingPathComponent("Library", isDirectory: true)
+    private func open(mode: String, at parent: URL? = nil) async throws -> LibraryStore {
+        let library = (parent ?? root).appendingPathComponent("Library", isDirectory: true)
         let created = try LibraryStore.create(at: library, name: "L", mode: mode)
         let id = try XCTUnwrap(UUID(uuidString: try created.libraryInfo().id))
         try created.close()
@@ -231,6 +231,69 @@ final class StoreImportTests: XCTestCase {
         await session.sync?.scanAll()
         XCTAssertEqual(uiState.sidebarNotice?.message, "新增 2 首歌曲")
         XCTAssertEqual(try strings("SELECT title FROM track ORDER BY title"), ["a", "b", "c", "d"])
+    }
+
+    private func shell(_ script: String) throws {
+        // The app's own changes are left out of the disk's events.
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", script]
+        process.currentDirectoryURL = root
+        process.standardOutput = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0, script)
+    }
+
+    private func waitForSource(_ status: String) async throws {
+        for _ in 0..<150 where try strings("SELECT status FROM source") != [status] { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(try strings("SELECT status FROM source"), [status])
+    }
+
+    /// A folder put back where it was plays again by itself: told by the
+    /// disk, or found when the listener returns to the app.
+    func testAFolderPutBackIsAvailableAgain() async throws {
+        _ = try await open(mode: "referenced")
+        try audio("Album/Song.wav")
+        try await importFiles([music.appendingPathComponent("Album")])
+        try shell("mkdir .Trash")
+        for followsDisk in [true, false] {
+            try await session.sync?.setAutomatic(true)
+            try shell("mv Music/Album .Trash/Album")
+            try await waitForSource("offline")
+            try await session.sync?.setAutomatic(followsDisk)
+            try await Task.sleep(for: .seconds(2))
+            try shell("mv .Trash/Album Music/Album")
+            if !followsDisk { NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp) }
+            try await waitForSource("available")
+            XCTAssertNil(uiState.sidebarNotice)
+        }
+    }
+
+    /// The notice stays, and the job says that the import stopped.
+    func testAFullDiskIsSaidUntilTheNextImport() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["VOLUME_TESTS"] == "1", "VOLUME_TESTS=1 makes a disk image")
+        let mount = root.appendingPathComponent("Small", isDirectory: true)
+        try shell("hdiutil create -size 90m -fs APFS -volname MuciSmall small.dmg && mkdir Small && hdiutil attach small.dmg -nobrowse -mountpoint Small")
+        addTeardownBlock { [root] in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+            process.arguments = ["detach", "-force", mount.path]
+            try process.run()
+            process.waitUntilExit()
+            try? FileManager.default.removeItem(at: root!)
+        }
+        for i in 0..<12 { try audio("Many/\(i).wav", seconds: 20, tone: 0.1 + Float(i) * 0.01) }
+        _ = try await open(mode: "managed", at: mount)
+        let summary = try await importFiles([music.appendingPathComponent("Many")])
+        XCTAssertNotNil(summary.stoppedBy)
+        XCTAssertLessThan(summary.newTracks, 12)
+        try await Task.sleep(for: .seconds(9))
+        XCTAssertEqual(uiState.sidebarNotice?.message, "磁盘空间不足，导入已停止")
+        let job = try XCTUnwrap((session.operations.taskDescriptors + session.operations.recentTaskDescriptors).first { $0.kind == .importFiles })
+        XCTAssertEqual(job.state, .partialFailure)
+        XCTAssertEqual(job.completedCount, summary.imported + summary.duplicates)
+        await session.close()
     }
 
     func testOtherPlayersFindTheirSongInTheLibrary() async throws {

@@ -255,14 +255,14 @@ final class AppSessionHost: ObservableObject {
         backgroundWorkScheduler.setHold(.libraryWrite, active: isWriting)
     }
 
-    /// Said once each time; idle work waits until the library can be
-    /// written again.
+    /// Said for as long as it lasts; idle work waits until the library can
+    /// be written again.
     private func storageProblemChanged(_ problem: StoreLibrarySession.StorageProblem?) {
         backgroundWorkScheduler.setHold(.storage, active: problem != nil)
         switch problem {
-        case .noSpace: uiState.showSidebarNotice("磁盘空间不足，资料库暂时无法保存改动。", detail: "腾出空间后会继续。", style: .warning, noticeKey: "library.storage")
-        case .damaged: uiState.showSidebarNotice("资料库文件已损坏。", detail: "请在“设置”的“存储与维护”中恢复备份。", style: .warning, isSticky: true, noticeKey: "library.storage")
-        case nil: break
+        case .noSpace: uiState.showSidebarNotice("磁盘空间不足，资料库暂时无法保存改动。", detail: "腾出空间后会继续。", style: .warning, isSticky: true, noticeKey: StoreLibrarySession.storageNoticeKey)
+        case .damaged: uiState.showSidebarNotice("资料库文件已损坏。", detail: "请在“设置”的“存储与维护”中恢复备份。", style: .warning, isSticky: true, noticeKey: StoreLibrarySession.storageNoticeKey)
+        case nil: uiState.dismissSidebarNotice(key: StoreLibrarySession.storageNoticeKey)
         }
     }
 

@@ -60,6 +60,8 @@ final class StoreSyncService {
     /// Paths as events spell them.
     @ObservationIgnored private var watchedRoots: [DeviceVolume: [(unit: Unit, path: String)]] = [:]
     @ObservationIgnored private var looseFolders: [String: String] = [:]
+    /// Where unreachable source folders were last.
+    @ObservationIgnored private var lostFolders: Set<String> = []
     @ObservationIgnored private var pending: [Unit: DirtyFolders] = [:]
     @ObservationIgnored private var firstNoted: [Unit: TimeInterval] = [:]
     @ObservationIgnored private var delays: [Unit: Task<Void, Never>] = [:]
@@ -70,6 +72,7 @@ final class StoreSyncService {
     /// when they change.
     @ObservationIgnored private var refusedFiles: [String: ImportFileStat] = [:]
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
+    @ObservationIgnored private var appObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var followers: [Task<Void, Never>] = []
     @ObservationIgnored private let events = AsyncStream.makeStream(of: (DeviceVolume, VolumeEventStream.Batch).self)
     @ObservationIgnored private var isStopped = false
@@ -115,6 +118,9 @@ final class StoreSyncService {
                 MainActor.assumeIsolated { self?.volumesChanged() }
             })
         }
+        appObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.lookForLostFolders() }
+        }
         if isAutomatic { await beginWatching() }
     }
 
@@ -123,6 +129,8 @@ final class StoreSyncService {
         isStopped = true
         observers.forEach { NSWorkspace.shared.notificationCenter.removeObserver($0) }
         observers = []
+        if let appObserver { NotificationCenter.default.removeObserver(appObserver) }
+        appObserver = nil
         endWatching()
         events.continuation.finish()
         let tasks = followers + running.values
@@ -168,6 +176,18 @@ final class StoreSyncService {
             guard isAutomatic, !isStopped else { return }
             await beginWatching()
             note(.looseFiles, .all)
+        }
+    }
+
+    /// The listener comes back to the app, maybe after putting a folder back
+    /// or allowing access. Only its last place is asked about: a bookmark
+    /// could connect to a server.
+    private func lookForLostFolders() {
+        let paths = sources.filter { $0.isFolder && roots[$0.id] == nil }.compactMap(\.path)
+        guard !paths.isEmpty else { return }
+        Task {
+            let isBack = await Task.detached(priority: .utility) { paths.contains { (try? FileManager.default.contentsOfDirectory(atPath: $0)) != nil } }.value
+            if isBack, !isStopped { volumesChanged() }
         }
     }
 
@@ -229,9 +249,11 @@ final class StoreSyncService {
             var roots: [DeviceVolume: [(unit: Unit, path: String)]] = [:]
             var folders: [DeviceVolume: Set<String>] = [:]
             var loose: [String: String] = [:]
+            var lost: Set<String> = []
             var media: (eventID: UInt64?, historyUUID: String?, checkedAt: Int64?)?
         }
         let folders = sources.filter { $0.isFolder && $0.monitorPolicy != "off" }.compactMap { source in roots[source.id].map { (source.id, $0) } }
+        let lost = sources.filter { $0.isFolder && $0.monitorPolicy != "off" && roots[$0.id] == nil }.compactMap(\.path)
         let mediaRoot = isManaged ? session?.context.rootURL.appendingPathComponent("Media", isDirectory: true) : nil
         let plan = await Task.detached(priority: .utility) { () -> Plan in
             var plan = Plan()
@@ -241,6 +263,14 @@ final class StoreSyncService {
                 plan.folders[volume, default: []].insert(path)
             }
             for (id, url) in folders { add(.source(id), url) }
+            for path in lost {
+                // The folder is not there to be asked; the one it was in is.
+                let url = URL(fileURLWithPath: path), parent = url.deletingLastPathComponent()
+                guard let volume = DeviceVolume(containing: parent), let above = DeviceVolume.path(of: parent) else { continue }
+                let place = (above as NSString).appendingPathComponent(url.lastPathComponent)
+                plan.lost.insert(place)
+                plan.folders[volume, default: []].insert(place)
+            }
             for folder in (try? store.looseFileFolders()) ?? [] {
                 guard let volume = DeviceVolume(containing: URL(fileURLWithPath: folder)), let path = DeviceVolume.path(of: URL(fileURLWithPath: folder)) else { continue }
                 plan.loose[path] = folder
@@ -255,6 +285,7 @@ final class StoreSyncService {
         guard !isStopped, isAutomatic else { return }
         watchedRoots = plan.roots
         looseFolders = plan.loose
+        lostFolders = plan.lost
         let isFirst = watches.isEmpty
 
         for (volume, watch) in watches where plan.folders[volume] == nil {
@@ -315,7 +346,7 @@ final class StoreSyncService {
         var dirty: [Unit: DirtyFolders] = [:]
         var rootMoved = false
         for event in batch.events {
-            rootMoved = rootMoved || event.rootChanged
+            rootMoved = rootMoved || event.rootChanged || (event.concernsTree && lostFolders.contains(event.path))
             for (unit, path) in watchedRoots[volume] ?? [] { dirty[unit, default: DirtyFolders()].note(event, root: path) }
             if event.lostEvents {
                 dirty[.looseFiles] = .all
@@ -665,7 +696,7 @@ final class StoreSyncService {
     }
 
     private func choose(isFolder: Bool, for name: String?) async -> URL? {
-        guard let window = NSApp.keyWindow ?? NSApp.mainWindow else { return nil }
+        guard let window = NSApp.windowForDialogs else { return nil }
         let panel = NSOpenPanel()
         panel.title = isFolder ? "重新连接来源" : "选择音频文件"
         panel.message = name.map { "选择“\($0)”现在的位置。" } ?? "选择这首歌曲现在的音频文件。"
@@ -678,7 +709,7 @@ final class StoreSyncService {
     }
 
     private func confirm(_ title: String, _ message: String, action: String) async -> Bool {
-        guard let window = NSApp.keyWindow ?? NSApp.mainWindow else { return false }
+        guard let window = NSApp.windowForDialogs else { return false }
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message

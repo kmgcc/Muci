@@ -255,6 +255,32 @@ private final class Fixture {
         #expect(try f.store.syncSources().first?.lastEventID == 43)
     }
 
+    /// A folder that is not there can be waited for.
+    @Test func aFolderPutBackIsReported() async throws {
+        let f = try await Fixture(["a/1.flac"])
+        let volume = try #require(DeviceVolume(containing: f.folder))
+        let root = try #require(DeviceVolume.path(of: f.folder))
+        guard volume.historyUUID != nil else { return }
+        func shell(_ script: String) throws {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = ["-c", script]
+            process.currentDirectoryURL = f.folder
+            try process.run(); process.waitUntilExit()
+        }
+        try shell("mkdir away; mv a away/a")
+        try await Task.sleep(for: .seconds(1))
+        let isBack = Mutex(false)
+        let stream = try #require(VolumeEventStream(volume: volume, folders: [root + "/a"], since: nil, latency: 0.1) { batch in
+            if batch.events.contains(where: { $0.path == root + "/a" && $0.concernsTree }) { isBack.withLock { $0 = true } }
+        })
+        defer { stream.stop() }
+        try await Task.sleep(for: .milliseconds(300))
+        try shell("touch away/other; mv away/a a")
+        for _ in 0..<300 where !isBack.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(100)) }
+        #expect(isBack.withLock { $0 })
+    }
+
     /// Another process edits the folder; events name the folders to look
     /// at, and a stream from a saved ID replays them.
     @Test func volumeEventsNameTheFolders() async throws {

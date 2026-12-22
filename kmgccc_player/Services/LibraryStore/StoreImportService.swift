@@ -29,6 +29,7 @@ final class StoreImportService {
     /// Songs waiting for approval to be split, by proposal.
     @ObservationIgnored private var splits: [UUID: PendingProgramSplit] = [:]
     @ObservationIgnored private var isReviewingSplits = false
+    static let stoppedNoticeKey = "library.import.stopped"
 
     init(session: StoreLibrarySession, uiState: UIStateViewModel) {
         self.session = session
@@ -67,7 +68,7 @@ final class StoreImportService {
     }
 
     static func pickFiles() async -> [URL]? {
-        guard let window = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first(where: \.isVisible) else { return nil }
+        guard let window = NSApp.windowForDialogs else { return nil }
         let panel = NSOpenPanel()
         panel.title = "选择要导入的音乐文件"
         panel.message = "可选择音乐文件，或包含音乐文件的文件夹。"
@@ -107,6 +108,7 @@ final class StoreImportService {
         return await run(.importFiles, notice: "未能完成导入", origin: origin) { operations in
             let outcome = try await self.take(urls, to: target, isManaged: isManaged, isInteractive: true, store: store, session: session, operations: operations)
             self.report(outcome.summary, failures: outcome.failures, splits: outcome.splits, target: target, origin: origin)
+            Self.recordFailures(outcome.allFailures, of: outcome.summary, in: operations)
             if waitsForEnrichment { await self.waitForEnrichment(operations) }
             return outcome.summary
         }
@@ -116,12 +118,25 @@ final class StoreImportService {
         var summary: ImportSummary
         var failures: [ImportInputFailure]
         var splits: [PendingProgramSplit]
+
+        var allFailures: [ImportInputFailure] { failures + summary.failures.map { ImportInputFailure(url: $0.url, message: $0.message) } }
+    }
+
+    /// What the job says about files that did not come in.
+    static func recordFailures(_ failures: [ImportInputFailure], of summary: ImportSummary, in operations: LibraryOperationCoordinator) {
+        for failure in failures.prefix(50) { operations.recordPartialFailure("\(failure.url.path): \(failure.message)") }
+        guard let error = summary.stoppedBy else { return }
+        // Files prepared after the last saved batch did not come in.
+        let done = summary.imported + summary.duplicates
+        operations.recordProgress(completedCount: done, totalCount: max(summary.scanned, done))
+        operations.recordPartialFailure("Import stopped, the remaining files were not looked at: \(error)")
     }
 
     /// Reads chosen files and folders into the library.
     private func take(_ urls: [URL], to target: Target, isManaged: Bool, isInteractive: Bool, looksUp: Bool = true, store: LibraryStore,
                       session: StoreLibrarySession, operations: LibraryOperationCoordinator) async throws -> Taken {
         operations.recordCheckpoint("正在扫描所选文件和文件夹中的音频文件")
+        uiState?.dismissSidebarNotice(key: Self.stoppedNoticeKey)
         let plan = try await StoreImportPlan.make(urls, in: store, isManaged: isManaged)
         session.openSources(plan.newSources.map { ($0.id, $0.url) }, closing: plan.mergedSources)
 
@@ -155,8 +170,7 @@ final class StoreImportService {
         let outcome = try await take(urls, to: target, isManaged: session.isManaged, isInteractive: false, looksUp: looksUp, store: store, session: session,
                                      operations: session.operations)
         report(outcome.summary, failures: outcome.failures, splits: outcome.splits, target: target, origin: .automation)
-        let failures = outcome.failures + outcome.summary.failures.map { ImportInputFailure(url: $0.url, message: $0.message) }
-        return UnattendedResult(summary: outcome.summary, failures: failures, newTrackIDs: await enriching?.value ?? [])
+        return UnattendedResult(summary: outcome.summary, failures: outcome.allFailures, newTrackIDs: await enriching?.value ?? [])
     }
 
     /// New files the file sync found. Nothing is asked; what could not come
@@ -318,11 +332,12 @@ final class StoreImportService {
     private func report(_ summary: ImportSummary, failures: [ImportInputFailure], splits: [PendingProgramSplit], target: Target, origin: LibraryImportOrigin) {
         record(summary, failures: failures, splits: splits, origin: origin)
         guard let uiState else { return }
+        // Chosen files are not looked at again by themselves: this stays until
+        // it is closed or the next import starts.
         if let error = summary.stoppedBy, LibraryStoreError.isOutOfSpace(error) {
-            // Chosen files are not looked at again by themselves.
-            uiState.dismissSidebarNotice(key: "library.storage")
+            uiState.dismissSidebarNotice(key: StoreLibrarySession.storageNoticeKey)
             uiState.showSidebarNotice("磁盘空间不足，导入已停止", detail: "已导入 \(summary.newTracks) 首。腾出空间后，请重新导入其余歌曲。",
-                                      style: .warning, noticeKey: "library.storage")
+                                      style: .warning, isSticky: true, noticeKey: Self.stoppedNoticeKey)
         }
         guard summary.isComplete else { return }
         if summary.newTracks > 0 {
@@ -390,6 +405,12 @@ final class StoreImportService {
         if uiState.pendingAudioExpansions.isEmpty { uiState.dismissSidebarNotice(tag: .audioPrograms) }
         uiState.showSidebarNotice("已整理 \(summary.newTracks) 首歌曲")
     }
+}
+
+extension NSApplication {
+    /// The window a panel or question of the library belongs to, also while
+    /// another app is in front.
+    var windowForDialogs: NSWindow? { keyWindow ?? mainWindow ?? windows.first { $0.isVisible && $0.canBecomeMain } }
 }
 
 /// Files done, from any thread; read a few times a second for the sidebar.

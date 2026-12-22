@@ -234,6 +234,7 @@ final class StoreLibrarySession {
         didSet { if storageProblem != oldValue { onStorageProblem?(storageProblem) } }
     }
     var onStorageProblem: ((StorageProblem?) -> Void)?
+    nonisolated static let storageNoticeKey = "library.storage"
 
     /// What must be free again before background work goes on.
     private nonisolated static let resumeBytes: Int64 = 256 << 20
