@@ -243,12 +243,6 @@
 			path = kmgccc_player/Rendering;
 			sourceTree = "<group>";
 		};
-		D01000000000000000000004 /* Repositories */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			name = Repositories;
-			path = kmgccc_player/Repositories;
-			sourceTree = "<group>";
-		};
 		D01000000000000000000005 /* Services */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			name = Services;
@@ -322,7 +316,6 @@
 				D01000000000000000000001 /* AppKit */,
 				D01000000000000000000002 /* Models */,
 				D01000000000000000000003 /* Rendering */,
-				D01000000000000000000004 /* Repositories */,
 				D01000000000000000000005 /* Services */,
 				D01000000000000000000006 /* Skins */,
 				D01000000000000000000007 /* Utilities */,
@@ -513,7 +506,6 @@
 				D01000000000000000000001 /* AppKit */,
 				D01000000000000000000002 /* Models */,
 				D01000000000000000000003 /* Rendering */,
-				D01000000000000000000004 /* Repositories */,
 				D01000000000000000000005 /* Services */,
 				D01000000000000000000006 /* Skins */,
 				D01000000000000000000007 /* Utilities */,
