@@ -267,7 +267,7 @@ struct StoreDetailHeaderView: View {
             }
             Spacer().frame(height: 2)
             if isEditing {
-                TextHuggingField(placeholder: "添加描述…", text: $editDescription, lines: 2...5)
+                TextHuggingField(placeholder: "添加描述…", text: $editDescription, lines: 2...5, takesNewlines: true)
                     .font(.callout)
                     .foregroundStyle(palette.secondaryColor)
             } else if !header.description.isEmpty {
@@ -429,17 +429,39 @@ private struct TextHuggingField: View {
     var placeholder = ""
     @Binding var text: String
     let lines: ClosedRange<Int>
+    /// Return starts a new line; a text field would submit and select
+    /// everything, and the next line would replace it.
+    var takesNewlines = false
 
     var body: some View {
-        Text(text.isEmpty ? (placeholder.isEmpty ? " " : placeholder) : text)
+        // A last line without text has no height of its own.
+        Text(text.isEmpty ? (placeholder.isEmpty ? " " : placeholder) : text.hasSuffix("\n") ? text + " " : text)
             .lineLimit(lines)
             // Room for the insertion point, and never narrower than the field's own wrapping.
             .padding(.trailing, 8)
             .hidden()
             .overlay(alignment: .topLeading) {
-                TextField(placeholder, text: $text, axis: .vertical)
-                    .textFieldStyle(.plain)
-                    .lineLimit(lines)
+                if takesNewlines { editor } else {
+                    TextField(placeholder, text: $text, axis: .vertical)
+                        .textFieldStyle(.plain)
+                        .lineLimit(lines)
+                }
             }
+    }
+
+    private var editor: some View {
+        ZStack(alignment: .topLeading) {
+            TextEditor(text: $text)
+                .scrollContentBackground(.hidden)
+                .scrollIndicators(.never)
+                .scrollBounceBehavior(.basedOnSize)
+                // The text view's own margin beside its lines.
+                .padding(.horizontal, -5)
+            if text.isEmpty {
+                Text(placeholder)
+                    .foregroundStyle(.tertiary)
+                    .allowsHitTesting(false)
+            }
+        }
     }
 }
