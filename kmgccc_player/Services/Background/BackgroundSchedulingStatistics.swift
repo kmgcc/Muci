@@ -39,6 +39,7 @@ extension BackgroundWaitReason {
         case .memoryPressure: "memory_pressure"
         case .systemBusy: "system_busy"
         case .confirmingIdle: "confirming_idle"
+        case .storage: "storage"
         case .libraryBusy: "library_busy"
         case .importing: "importing"
         case .userActive: "user_active"

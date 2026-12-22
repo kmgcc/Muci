@@ -1029,6 +1029,8 @@ final class BackgroundWorkScheduler {
             reason = .thermal
         } else if memory == .critical || recentMemoryEvent {
             reason = .memoryPressure
+        } else if holdRegistry.isHeld(.storage) {
+            reason = .storage
         } else if holdRegistry.isHeld(.libraryWrite) {
             reason = .libraryBusy
         } else if holdRegistry.isHeld(.importing) {
@@ -1050,6 +1052,7 @@ final class BackgroundWorkScheduler {
             if conditions.isLowPowerModeEnabled { observedConditions.insert("low_power_mode") }
             if thermal >= .serious { observedConditions.insert("thermal") }
             if memory == .critical || recentMemoryEvent { observedConditions.insert("memory_pressure") }
+            if holdRegistry.isHeld(.storage) { observedConditions.insert("storage") }
             if holdRegistry.isHeld(.libraryWrite) { observedConditions.insert("library_busy") }
             if holdRegistry.isHeld(.importing) { observedConditions.insert("importing") }
             if userActive || holdRegistry.isHeld(.fullscreen) { observedConditions.insert("user_active") }

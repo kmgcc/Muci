@@ -15,6 +15,7 @@ extension LibraryStore {
     /// 3. refuse an unfinished migration. Copy detection (§16.3) and file
     /// operation compensation (§10) follow in the session.
     public static func open(at root: URL) throws -> LibraryStore {
+        if hasLostItsDatabase(root) { throw LibraryStoreError.damaged }
         guard FileManager.default.fileExists(atPath: root.appendingPathComponent("Library.sqlite").path) else {
             throw LibraryOpenError.noLibrary(root)
         }

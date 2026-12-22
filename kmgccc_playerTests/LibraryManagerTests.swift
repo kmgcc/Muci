@@ -276,6 +276,47 @@ final class LibraryManagerTests: XCTestCase {
         XCTAssertEqual(manager.session?.context.id, id)
     }
 
+    /// Damaged while the App was away: the launch says so and names the
+    /// backup; taking it opens the library again.
+    func testADamagedLibraryComesBackFromItsBackup() async throws {
+        let first = manager()
+        let session = try await made(first, "A"), id = session.context.id, place = session.context.rootURL
+        _ = try await session.write { try await $0.createPlaylist(name: "Before") }
+        _ = try await session.read { try $0.createBackup(named: "point") }
+        _ = try await session.write { try await $0.createPlaylist(name: "Later") }
+        await quit(first)
+        for name in ["Library.sqlite", "Library.sqlite-wal"] where FileManager.default.fileExists(atPath: place.appendingPathComponent(name).path) {
+            try Data(repeating: 0xA5, count: 100_000).write(to: place.appendingPathComponent(name))
+        }
+
+        let second = manager()
+        guard case .failed(let error) = await second.openAtLaunch() else { return XCTFail("The file is broken") }
+        guard case .damaged? = error as? LibraryManagerError else { return XCTFail("\(error)") }
+        let damaged = try XCTUnwrap(second.damaged)
+        XCTAssertEqual(damaged.id, id)
+        XCTAssertEqual(damaged.backup?.name, "point")
+        try await second.recoverDamaged(damaged)
+        XCTAssertNil(second.damaged)
+        XCTAssertEqual(second.session?.context.id, id)
+        let names = try await XCTUnwrap(second.session).read { try $0.playlistRecords().value.map(\.name) }
+        XCTAssertEqual(names, ["Before"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: place.appendingPathComponent("Damaged").path))
+    }
+
+    /// Told once; idle work waits until there is room again.
+    func testNoRoomAndDamageAreToldOnce() async throws {
+        let session = try await made(manager(), "A")
+        var told: [StoreLibrarySession.StorageProblem?] = []
+        session.onStorageProblem = { told.append($0) }
+        for _ in 0..<2 {
+            do { try await session.write { _ in throw CocoaError(.fileWriteOutOfSpace) } } catch {}
+        }
+        XCTAssertEqual(told, [.noSpace])
+        do { _ = try await session.read { _ -> Int in throw LibraryStoreError.damaged } } catch {}
+        do { try await session.write { _ in throw CocoaError(.fileWriteOutOfSpace) } } catch {}
+        XCTAssertEqual(told, [.noSpace, .damaged])
+    }
+
     func testRestoringABackupKeepsTheStateBeforeIt() async throws {
         let manager = manager()
         let id = try await made(manager, "A").context.id

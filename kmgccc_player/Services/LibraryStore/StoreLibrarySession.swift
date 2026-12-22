@@ -205,13 +205,57 @@ final class StoreLibrarySession {
     /// ended, so a late caller never reads a closed pool.
     func read<T: Sendable>(_ body: @escaping @Sendable (LibraryStore) throws -> T) async throws -> T {
         guard let store, !isClosed else { throw StoreLibrarySessionError.closed }
-        return try await store.reading(body)
+        do { return try await store.reading(body) } catch {
+            noteStorageFailure(error)
+            throw error
+        }
     }
 
     /// Runs a command. Commands run on the store's writer, not the caller's thread.
     func write<T: Sendable>(_ body: @escaping @Sendable (LibraryStore) async throws -> T) async throws -> T {
         guard let store, !isClosed else { throw StoreLibrarySessionError.closed }
-        return try await body(store)
+        do { return try await body(store) } catch {
+            noteStorageFailure(error)
+            throw error
+        }
+    }
+
+    // MARK: Storage failures (design §11.2)
+
+    enum StorageProblem: Equatable {
+        /// No room on the library's disk; ends by itself once there is some.
+        case noSpace
+        /// The database file is broken: only a backup helps.
+        case damaged
+    }
+
+    /// While set, background work of this library waits.
+    private(set) var storageProblem: StorageProblem? {
+        didSet { if storageProblem != oldValue { onStorageProblem?(storageProblem) } }
+    }
+    var onStorageProblem: ((StorageProblem?) -> Void)?
+
+    /// What must be free again before background work goes on.
+    private nonisolated static let resumeBytes: Int64 = 256 << 20
+
+    func noteStorageFailure(_ error: any Error) {
+        guard !isClosing, storageProblem != .damaged else { return }
+        if LibraryStoreError.isDamage(error) {
+            Log.error("[StoreSession] database damaged: \(error)", category: .library)
+            storageProblem = .damaged
+        } else if storageProblem == nil, LibraryStoreError.isOutOfSpace(error) {
+            Log.error("[StoreSession] no space left: \(error)", category: .library)
+            storageProblem = .noSpace
+            track(Task { [weak self, root = context.rootURL] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(30))
+                    guard !Task.isCancelled, let self, self.storageProblem == .noSpace else { return }
+                    guard await LibraryManager.offMainValue({ LibraryStore.availableBytes(at: root) }) >= Self.resumeBytes else { continue }
+                    self.storageProblem = nil
+                    return
+                }
+            })
+        }
     }
 
     /// A list's tracks as the player queues them (playback snapshots).

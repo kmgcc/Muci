@@ -95,6 +95,8 @@ extension Schema {
 public enum LibraryStoreError: Error, Equatable {
     /// Not a SQLite file Muci wrote.
     case notAMuciLibrary
+    /// The database cannot be read any more, or is gone while its backups are there.
+    case damaged
     /// Written by a newer Muci; this build would not understand it.
     case newerSchema(found: Int32, supported: Int32)
 }

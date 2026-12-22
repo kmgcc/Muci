@@ -123,12 +123,15 @@ extension LibraryStore {
     }
 
     /// Newest first.
-    public func backups() throws -> [BackupFile] {
+    public func backups() throws -> [BackupFile] { Self.backups(at: rootURL) }
+
+    /// Also for a library that does not open.
+    public static func backups(at root: URL) -> [BackupFile] {
         let keys: Set<URLResourceKey> = [.contentModificationDateKey, .fileSizeKey]
-        return try ((try? FileManager.default.contentsOfDirectory(at: backupsURL, includingPropertiesForKeys: Array(keys))) ?? [])
+        return ((try? FileManager.default.contentsOfDirectory(at: root.appendingPathComponent("Backups"), includingPropertiesForKeys: Array(keys))) ?? [])
             .filter { $0.pathExtension == "sqlite" }
-            .map { url in
-                let values = try url.resourceValues(forKeys: keys)
+            .compactMap { url in
+                guard let values = try? url.resourceValues(forKeys: keys) else { return nil }
                 return BackupFile(name: url.deletingPathExtension().lastPathComponent, url: url, createdAt: values.contentModificationDate ?? .distantPast, bytes: Int64(values.fileSize ?? 0))
             }
             .sorted { ($0.createdAt, $0.name) > ($1.createdAt, $1.name) }

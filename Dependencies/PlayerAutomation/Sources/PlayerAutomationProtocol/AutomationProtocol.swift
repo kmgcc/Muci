@@ -5063,7 +5063,7 @@ public enum AutomationToolCatalog {
         AutomationToolDescriptor(
             name: AutomationMethod.storageBackupsList,
             title: "List Library Backups",
-            description: "List the Library's database backups, newest first.",
+            description: "List the Library's database backups, newest first. Also answers for a Library that does not open because its database is damaged.",
             readOnly: true,
             scopes: [.storageRead],
             risk: .low,
@@ -5083,7 +5083,7 @@ public enum AutomationToolCatalog {
         AutomationToolDescriptor(
             name: AutomationMethod.storageRestore,
             title: "Restore Library Backup",
-            description: "Put the Library database back to a backup. The present state is backed up first, playback stops and the Library reopens. Requires foreground confirmation.",
+            description: "Put the Library database back to a backup. The present state is backed up first, playback stops and the Library reopens. A damaged database is replaced instead and kept in the Library's Damaged folder. Requires foreground confirmation.",
             readOnly: false,
             requiresConfirmation: true,
             scopes: [.storageRead, .storageWrite, .diagnosticsRepair],

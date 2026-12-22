@@ -8,6 +8,7 @@ struct MusicSettingsView: View {
     @EnvironmentObject private var themeStore: ThemeStore
     @State private var errorMessage: String?
     @State private var isUpdatingScanPreference = false
+    @State private var pendingRecovery: LibraryManager.DamagedLibrary?
     @State private var pendingLibraryRemoval: LibraryManager.Entry?
     @State private var pendingLegacyRemoval: LegacyLibrary?
     private var flow: LibrarySetupViewModel { appSession.librarySetupFlow }
@@ -62,6 +63,12 @@ struct MusicSettingsView: View {
         .onChange(of: flow.presentation) { _, presentation in
             guard presentation != .none else { return }
             LibrarySetupPanelPresenter.present(appSession: appSession)
+        }
+        .alert("恢复备份？", isPresented: Binding(get: { pendingRecovery != nil }, set: { if !$0 { pendingRecovery = nil } }), presenting: pendingRecovery) { damaged in
+            Button("取消", role: .cancel) {}
+            Button("恢复") { run { try await libraries.recoverDamaged(damaged) } }
+        } message: { damaged in
+            Text(LibraryManager.message(for: damaged))
         }
         .confirmationDialog(
             "移到废纸篓？",
@@ -191,6 +198,11 @@ struct MusicSettingsView: View {
     private func open(_ library: LibraryManager.Entry) {
         guard !isOpen(library), let id = library.uuid else { return }
         run { try await libraries.open(id) } failure: { error in
+            if case LibraryManagerError.damaged = error, let damaged = libraries.damaged, damaged.backup != nil {
+                flow.finishOperation()
+                pendingRecovery = damaged
+                return false
+            }
             guard case LibraryManagerError.missing = error else { return true }
             flow.present(.reconnectRequired(libraryID: id, mode: library.libraryMode ?? .referenced))
             return false

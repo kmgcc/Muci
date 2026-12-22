@@ -17,6 +17,12 @@ struct AutomationSessionAccess {
         return session
     }
 
+    /// The library last found damaged, if the request means that one.
+    func damagedLibrary(for request: AutomationRequest) -> LibraryManager.DamagedLibrary? {
+        guard let damaged = appSession?.libraries.damaged, request.context.libraryID == nil || request.context.libraryID == damaged.id else { return nil }
+        return damaged
+    }
+
     func noActiveLibraryResponse(for request: AutomationRequest) -> AutomationResponse {
         .failure(
             for: request,

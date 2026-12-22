@@ -67,11 +67,12 @@ public enum LibraryFolder: Equatable, Sendable {
     case empty
     case other
 
-    /// Throws `LibraryStoreError` for a file that is no library or comes
-    /// from a newer Muci.
+    /// Throws `LibraryStoreError` for a file that is no library, is damaged
+    /// or comes from a newer Muci.
     public static func inspect(_ root: URL) throws -> LibraryFolder {
         let files = FileManager.default
         let database = root.appendingPathComponent("Library.sqlite")
+        if LibraryStore.hasLostItsDatabase(root) { throw LibraryStoreError.damaged }
         if files.fileExists(atPath: database.path) {
             var configuration = Configuration()
             configuration.readonly = true

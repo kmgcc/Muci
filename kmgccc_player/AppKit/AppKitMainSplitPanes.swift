@@ -150,7 +150,7 @@ private struct NoLibraryContentPane: View {
             Text("资料库暂时无法打开")
                 .font(.title3.weight(.semibold))
 
-            Text(openFailureMessage ?? appSession.libraryStartupFailureMessage ?? "重试，或打开一个已有资料库。")
+            Text(openFailureMessage ?? damagedMessage ?? appSession.libraryStartupFailureMessage ?? "重试，或打开一个已有资料库。")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -166,6 +166,11 @@ private struct NoLibraryContentPane: View {
                 .padding(.top, 10)
             } else {
                 HStack(spacing: 10) {
+                    if let damaged = appSession.libraries.damaged, damaged.backup != nil {
+                        Button("恢复备份") { recover(damaged) }
+                            .buttonStyle(AppDialogGlassButtonStyle(kind: .primary, tint: ThemeStore.shared.accentColor))
+                    }
+
                     Button("重试") {
                         Task { await appSession.retryLibraryStartup() }
                     }
@@ -182,6 +187,19 @@ private struct NoLibraryContentPane: View {
             }
         }
         .padding(32)
+    }
+
+    private var damagedMessage: String? {
+        appSession.libraries.damaged.map(LibraryManager.message(for:))
+    }
+
+    private func recover(_ damaged: LibraryManager.DamagedLibrary) {
+        openFailureMessage = nil
+        Task {
+            do { try await appSession.libraries.recoverDamaged(damaged) } catch {
+                openFailureMessage = "未能恢复备份，资料库保持原样。"
+            }
+        }
     }
 
     private func openLibraryPanel() {

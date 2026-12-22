@@ -13,7 +13,13 @@ struct AutomationStorageHandler {
     }
 
     func handle(_ request: AutomationRequest) async -> AutomationResponse {
-        await sessionAccess.respond(request) { call in
+        if [AutomationMethod.storageBackupsList, AutomationMethod.storageRestore].contains(request.method),
+           sessionAccess.activeSession(for: request) == nil, let damaged = sessionAccess.damagedLibrary(for: request) {
+            return await sessionAccess.respondWithoutLibrary(request) { appSession, parameters in
+                try await answer(request.method, damaged, appSession, parameters)
+            }
+        }
+        return await sessionAccess.respond(request) { call in
             switch request.method {
             case AutomationMethod.diagnosticsHealth: try await health(call)
             case AutomationMethod.storageInspect: try await inspect(call)
@@ -235,6 +241,33 @@ struct AutomationStorageHandler {
             text: "此后的编辑、歌单改动和播放记录会退回到当时的状态。恢复前会先备份现在的资料库，播放将停止。")
         let previous = try await appSession.libraries.restore(libraryID, backup: backup.name)
         return result(previous: previous, applied: true, "The Library was restored and reopened.")
+    }
+
+    /// A library that does not open because its database is damaged: its
+    /// backups can still be listed and put in its place.
+    private func answer(_ method: String, _ library: LibraryManager.DamagedLibrary, _ appSession: AppSessionHost,
+                        _ parameters: AutomationParameters) async throws -> any Encodable & Sendable {
+        guard let id = library.id else { throw LibraryManagerError.damaged(library.root) }
+        let root = library.root
+        let files = await LibraryManager.offMainValue { LibraryStore.backups(at: root) }
+        if method == AutomationMethod.storageBackupsList {
+            return AutomationStorageBackupsResult(libraryID: id, backups: files.map(Self.backup), message: "The Library is damaged and does not open. storage.restore puts one of its backups in its place.")
+        }
+        let name = try parameters.string("name", required: true)!
+        guard let backup = files.first(where: { $0.name == name }) else {
+            throw AutomationFailure(.invalidRequest, "No backup has this name. Use storage.backups.list.", details: .object(["name": .string(name)]))
+        }
+        guard try !parameters.boolean("dryRun", default: false) else {
+            return AutomationStorageRestoreResult(libraryID: id, restored: Self.backup(backup), previous: nil, applied: false, dryRun: true,
+                                                  message: "Preview only. The backup would take the place of the damaged database, which is kept in the Library folder.")
+        }
+        guard try parameters.boolean("confirm", default: false) else { throw AutomationFailure.confirmationRequired(details: nil) }
+        guard await AutomationInteraction.confirmDestructiveOperation(
+            title: "将资料库恢复到 \(Self.day(backup.createdAt))？", message: "此后的编辑、歌单改动和播放记录会退回到当时的状态。损坏的文件会留在资料库文件夹里。"
+        ) else { throw AutomationFailure.interactionCancelled }
+        try await appSession.libraries.recoverDamaged(library, backup: name)
+        return AutomationStorageRestoreResult(libraryID: id, restored: Self.backup(backup), previous: nil, applied: true, dryRun: false,
+                                              message: "The Library was restored and opened. The damaged files are kept in its Damaged folder.")
     }
 
     private static func day(_ date: Date) -> String { date.formatted(date: .long, time: .shortened) }

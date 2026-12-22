@@ -255,6 +255,17 @@ final class AppSessionHost: ObservableObject {
         backgroundWorkScheduler.setHold(.libraryWrite, active: isWriting)
     }
 
+    /// Said once each time; idle work waits until the library can be
+    /// written again.
+    private func storageProblemChanged(_ problem: StoreLibrarySession.StorageProblem?) {
+        backgroundWorkScheduler.setHold(.storage, active: problem != nil)
+        switch problem {
+        case .noSpace: uiState.showSidebarNotice("磁盘空间不足，资料库暂时无法保存改动。", detail: "腾出空间后会继续。", style: .warning, noticeKey: "library.storage")
+        case .damaged: uiState.showSidebarNotice("资料库文件已损坏。", detail: "请在“设置”的“存储与维护”中恢复备份。", style: .warning, isSticky: true, noticeKey: "library.storage")
+        case nil: break
+        }
+    }
+
     func automationAudioSettings() -> (
         gaplessSchedulingEnabled: Bool,
         aacGaplessTrimEnabled: Bool,
@@ -639,6 +650,8 @@ final class AppSessionHost: ObservableObject {
         session.attach(uiState: uiState, scheduler: backgroundWorkScheduler,
                        loudnessEnabled: audioProcessingGlobalsController.configuration.loudness.enabled, looksUpOnline: looksUpOnline)
         followTasks(of: session)
+        session.onStorageProblem = { [weak self] in self?.storageProblemChanged($0) }
+        storageProblemChanged(session.storageProblem)
         trackActions = .store(session, uiState: uiState)
         storeSession = session
         libraryStartupFailureMessage = nil
@@ -658,6 +671,8 @@ final class AppSessionHost: ObservableObject {
         savePlaybackMemory()
         storeSession?.operations.onTasksDidChange = nil
         storeSession?.operations.onSlowQuiescence = nil
+        storeSession?.onStorageProblem = nil
+        storageProblemChanged(nil)
         storeSession = nil
         trackActions = .inert
         audioDSPController.detachPlayback()
@@ -665,6 +680,7 @@ final class AppSessionHost: ObservableObject {
         playbackMemoryTimer?.invalidate()
         playbackMemoryTimer = nil
         lastPlaybackMemoryWrite = nil
+        lastSavedQueue = nil
         firstUsePrewarmTask?.cancel()
         firstUsePrewarmTask = nil
         lyricsPlaybackPipeline = nil

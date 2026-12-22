@@ -17,6 +17,8 @@ nonisolated enum LibraryManagerError: LocalizedError, Equatable {
     /// In the old JSON format, or begun to be upgraded and not finished.
     case needsMigration(URL)
     case unreadable
+    /// The database file is broken; a backup brings the library back.
+    case damaged(URL)
     case newerFormat
     /// Registered, but gone from where it was.
     case missing(String)
@@ -43,6 +45,7 @@ nonisolated enum LibraryManagerError: LocalizedError, Equatable {
         case .noLibrary: "所选位置没有资料库。"
         case .needsMigration: "这是旧版资料库，升级后即可打开。"
         case .unreadable: "资料库文件无法读取或格式不兼容。"
+        case .damaged: "资料库文件已损坏，需要从备份恢复。"
         case .newerFormat: "资料库由较新版本的 Muci 写入，请更新后打开。"
         case .missing: "找不到资料库，请重新选择位置。"
         case .notRegistered: "资料库列表已变化，请重新选择。"
@@ -67,6 +70,7 @@ nonisolated enum LibraryManagerError: LocalizedError, Equatable {
         switch error {
         case LibraryLeaseError.inUse: LibraryManagerError.inUse
         case LibraryStoreError.newerSchema: LibraryManagerError.newerFormat
+        case _ where LibraryStoreError.isDamage(error): root.map(LibraryManagerError.damaged) ?? .unreadable
         case is LibraryStoreError, is LibraryLeaseError: LibraryManagerError.unreadable
         case LibraryOpenError.noLibrary: LibraryManagerError.noLibrary
         case LibraryOpenError.migrationNotFinished: LibraryManagerError.needsMigration(root ?? URL(fileURLWithPath: "/"))
@@ -118,6 +122,8 @@ final class LibraryManager {
     private(set) var session: StoreLibrarySession?
     /// One library is closing or another one is being put together.
     private(set) var isTransitioning = false
+    /// The library last found damaged, until it is open again.
+    private(set) var damaged: DamagedLibrary?
     /// Libraries in the old JSON format found on this Mac, the one last used first.
     var legacyLibraries: [LegacyLibrary] = []
     /// Operations running or waiting.
@@ -166,6 +172,18 @@ final class LibraryManager {
     var libraries: [Entry] { registry.entries }
     var isBusy: Bool { pendingOperations > 0 }
     func library(_ id: UUID) -> Entry? { registry.entries.first { $0.uuid == id } }
+
+    static func message(for library: DamagedLibrary) -> String {
+        guard let backup = library.backup else { return "资料库文件已损坏，也没有可用的备份。" }
+        return "资料库文件已损坏，可以恢复到 \(backup.createdAt.formatted(date: .long, time: .shortened)) 的备份。损坏的文件会留在资料库文件夹里。"
+    }
+
+    struct DamagedLibrary: Equatable {
+        let id: UUID?
+        let root: URL
+        /// The newest one that can be read.
+        let backup: LibraryStore.BackupFile?
+    }
 
     // MARK: Launch
 
@@ -374,16 +392,50 @@ final class LibraryManager {
             await closeSession()
             let result = await Result {
                 try await offMain { () -> LibraryStore.BackupFile? in
-                    let store = try LibraryStore.open(at: root)
-                    defer { try? store.close() }
-                    let forced = try store.restore(from: store.backup(named: name).url).forced
-                    return try store.backups().first { $0.url.lastPathComponent == forced.url.lastPathComponent }
+                    do {
+                        let store = try LibraryStore.open(at: root)
+                        defer { try? store.close() }
+                        guard try store.integrityProblems().isEmpty else { throw LibraryStoreError.damaged }
+                        let forced = try store.restore(from: store.backup(named: name).url).forced
+                        return try store.backups().first { $0.url.lastPathComponent == forced.url.lastPathComponent }
+                    } catch where LibraryStoreError.isDamage(error) {
+                        // Nothing can be copied into it, and a copy of it is no backup.
+                        try Self.replaceDamaged(root, id: id, backup: name)
+                        return nil
+                    }
                 }
             }
             if case .failure(let error) = result { Log.error("[LibraryManager] backup \(name) not restored: \(error)", category: .library) }
             try await performOpen(at: root, expecting: id)
             return try result.get()
         }
+    }
+
+    /// Brings back a library that no longer opens because its database is
+    /// damaged. The damaged files stay in the library's `Damaged` folder.
+    func recoverDamaged(_ library: DamagedLibrary, backup name: String? = nil) async throws {
+        try await exclusively { [self] in
+            guard let name = name ?? library.backup?.name else { throw LibraryManagerError.damaged(library.root) }
+            do {
+                try await offMain { try Self.replaceDamaged(library.root, id: library.id, backup: name) }
+            } catch {
+                Log.error("[LibraryManager] damaged library not recovered: \(error)", category: .library)
+                throw error
+            }
+            try await performOpen(at: library.root, expecting: library.id)
+        }
+    }
+
+    private nonisolated static func replaceDamaged(_ root: URL, id: UUID?, backup name: String) throws {
+        guard let backup = LibraryStore.backups(at: root).first(where: { $0.name == name }) else { throw CommandError.notFound(name) }
+        let kept = try LibraryStore.replaceDamagedDatabase(at: root, with: backup.url, of: id?.uuidString)
+        Log.info("[LibraryManager] damaged database replaced with backup \(name), kept at \(kept.lastPathComponent)", category: .library)
+    }
+
+    private func noteDamage(of error: any Error, expecting id: UUID?) async {
+        guard case LibraryManagerError.damaged(let root) = error else { return }
+        let backup = await Self.offMainValue { LibraryStore.newestUsableBackup(at: root, of: id?.uuidString) }
+        damaged = DamagedLibrary(id: id, root: root, backup: backup)
     }
 
     /// Follows libraries moved in Finder and drops those in the Trash.
@@ -475,6 +527,17 @@ final class LibraryManager {
 
     @discardableResult
     func performOpen(at url: URL, expecting expected: UUID?) async throws -> StoreLibrarySession {
+        do {
+            let opened = try await openWithoutNotingDamage(at: url, expecting: expected)
+            if damaged?.root.standardizedFileURL == opened.context.rootURL.standardizedFileURL { damaged = nil }
+            return opened
+        } catch {
+            await noteDamage(of: error, expecting: expected)
+            throw error
+        }
+    }
+
+    private func openWithoutNotingDamage(at url: URL, expecting expected: UUID?) async throws -> StoreLibrarySession {
         let (root, info): (URL, LibraryInfo)
         do { (root, info) = try await offMain { try Self.library(at: url) } } catch { throw LibraryManagerError.of(error, at: url) }
         guard let id = UUID(uuidString: info.id), let mode = MusicLibraryMode(rawValue: info.mode) else { throw LibraryManagerError.unreadable }
@@ -618,7 +681,7 @@ final class LibraryManager {
         await offMainValue {
             let root = entry.rootURL
             if isInTrash(root) { return .trashed }
-            if FileManager.default.fileExists(atPath: root.appendingPathComponent("Library.sqlite").path) {
+            if FileManager.default.fileExists(atPath: root.appendingPathComponent("Library.sqlite").path) || !LibraryStore.backups(at: root).isEmpty {
                 // Unreadable is for opening to tell.
                 guard case .library(let info)? = try? LibraryFolder.inspect(root), info.id != entry.id else { return .here(root) }
             }
@@ -650,7 +713,9 @@ final class LibraryManager {
     private nonisolated static func library(at url: URL) throws -> (URL, LibraryInfo) {
         var legacy: URL?
         for root in [url, url.appendingPathComponent(LibraryPaths.rootDirectoryName), url.appendingPathComponent(LibraryPaths.legacyRootDirectoryName)] {
-            switch try LibraryFolder.inspect(root) {
+            let found: LibraryFolder
+            do { found = try LibraryFolder.inspect(root) } catch { throw LibraryManagerError.of(error, at: root.standardizedFileURL) }
+            switch found {
             case .library(let info): return (root.standardizedFileURL, info)
             case .legacy: legacy = legacy ?? root.standardizedFileURL
             case .empty, .other: break
