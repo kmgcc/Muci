@@ -1,4 +1,5 @@
 import AudioToolbox
+import AVFoundation
 import MuciLibraryStore
 import XCTest
 @testable import kmgccc_player
@@ -109,6 +110,48 @@ final class StorePlaybackTests: XCTestCase {
     }
 
     // MARK: - Fixtures
+
+    /// The last session's song is missing at launch: its position stays, and
+    /// the next song asked for plays at once.
+    func testASongPlaysAfterTheLastSessionsSongCouldNotBeOpened() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("engine-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        try silence(at: root.appendingPathComponent("here.wav"), seconds: 20)
+        func track(_ file: String) -> Track {
+            Track(title: file, duration: 20, mediaLocator: .managed(libraryRelativePath: file), libraryRootSnapshot: root.path)
+        }
+        let service = AVAudioPlaybackService(smartController: SmartPlaybackController(playbackHistoryStore: .inMemory(), preferenceStatsService: PreferenceStatsService()), libraryPaths: LibraryPaths(rootURL: root))
+        defer { service.stop() }
+
+        service.restorePausedPlayback([track("gone.wav")], startingAt: 0, positionSeconds: 7, queueSnapshot: nil)
+        try await wait { service.lastPlaybackFailure != nil }
+        XCTAssertFalse(service.isPlaying)
+        XCTAssertEqual(service.currentTime, 7, accuracy: 0.001)
+
+        let here = track("here.wav")
+        service.playTracks([here], startingAt: 0, startPolicy: .forceSequentialTemporary)
+        try await wait { service.currentTime > 0.05 }
+        XCTAssertTrue(service.isPlaying)
+        XCTAssertEqual(service.currentTrack?.id, here.id)
+
+        // A restore that works still waits for the listener.
+        service.restorePausedPlayback([here], startingAt: 0, positionSeconds: 7, queueSnapshot: nil)
+        try await wait { !service.isPlaying }
+        XCTAssertEqual(service.currentTime, 7, accuracy: 0.001)
+    }
+
+    private func wait(_ condition: () -> Bool) async throws {
+        for _ in 0..<200 where !condition() { try await Task.sleep(for: .milliseconds(25)) }
+        XCTAssertTrue(condition())
+    }
+
+    private func silence(at url: URL, seconds: Double) throws {
+        let format = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 2)!
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(44_100 * seconds))!
+        buffer.frameLength = buffer.frameCapacity
+        try AVAudioFile(forWriting: url, settings: format.settings).write(from: buffer)
+    }
 
     private func record(_ id: UUID, lufs: Double) -> LoudnessTrackRecord {
         LoudnessTrackRecord(

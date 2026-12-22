@@ -844,15 +844,12 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
             category: .audio
         )
 
-        let isRestoringPaused = (restorePausedGeneration != nil)
-        let shouldKeepPlaying = isPlaying || !isRestoringPaused
-
         // Stop current audio immediately (matches "switch track = stop now").
         // stopPlayback runs invalidatePreparation() — bumping playGeneration and
         // cancelling any in-flight prepare — and clears currentTrack/audioFile +
         // releases the old file's security scope.
         let stopStart = ProcessInfo.processInfo.systemUptime
-        stopPlayback(clearQueue: false, keepPlayingState: shouldKeepPlaying)
+        stopPlayback(clearQueue: false, keepPlayingState: true)
         lastPlaybackFailure = nil
         skipUnavailableOnPrepare = skipOnFailure
         openFailureRetryGeneration = nil
@@ -861,9 +858,9 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
             (ProcessInfo.processInfo.systemUptime - stopStart) * 1000
         ))
 
-        if shouldKeepPlaying {
-            isPlaying = true
-        }
+        // Every load plays. A restore is armed after this returns and settles
+        // into pause in startSpatialRenderer.
+        isPlaying = true
 
         // Adopt the generation stopPlayback just bumped. There is NO second bump
         // here on purpose (see invalidatePreparation()): this request owns the
@@ -1089,6 +1086,12 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         lastPlaybackFailure = error.localizedDescription
         stopAccessingCurrentFile()
         pendingRetryPositionSeconds = nil
+        if restorePausedGeneration == generation {
+            // The saved position stays for when the file is back.
+            currentTime = max(0, min(pendingRestorePositionSeconds ?? 0, duration))
+            restorePausedGeneration = nil
+            pendingRestorePositionSeconds = nil
+        }
         let shouldContinue = skipUnavailableOnPrepare && isPlaying
         smartController.markUnavailable(trackID)
         if shouldContinue, smartController.skipFailedAdvance() != nil { return }
