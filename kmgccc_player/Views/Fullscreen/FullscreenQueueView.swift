@@ -8,6 +8,7 @@
 //
 
 import MotionKit
+import PopupKit
 import SwiftUI
 
 // MARK: - Fullscreen Queue View
@@ -140,6 +141,9 @@ struct FullscreenQueueView: View {
     /// Soft alpha fade height applied dynamically at scrolled edges
     private var listEdgeFadeHeight: CGFloat { 18 * scale }
 
+    /// The scroller sits in the panel's own margin.
+    private var scrollbarGutter: CGFloat { min(ScrollbarGutter.width, contentPadding) }
+
     // MARK: - Track List
 
     private var trackList: some View {
@@ -165,6 +169,7 @@ struct FullscreenQueueView: View {
                         }
                     }
                 }
+                .scrollbarContentInset(scrollbarGutter)
             }
             .coordinateSpace(name: Self.scrollCoordinateSpaceName)
             .modifier(
@@ -173,6 +178,7 @@ struct FullscreenQueueView: View {
                     bottomFadeHeight: listEdgeFadeHeight
                 )
             )
+            .scrollbarViewport(outset: scrollbarGutter)
             .onAppear {
                 revealCurrentTrack(using: proxy, animated: false)
                 hasPerformedInitialScroll = true

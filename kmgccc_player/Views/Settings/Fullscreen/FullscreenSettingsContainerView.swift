@@ -5,6 +5,7 @@
 //  kmgccc_player - Fullscreen Playback Settings with Tab Navigation
 //
 
+import PopupKit
 import SwiftUI
 
 struct FullscreenSettingsPresentationStyle: Equatable {
@@ -384,6 +385,11 @@ struct FullscreenSettingsContainerView: View {
         }
     }
 
+    /// The scroller sits in the panel's own margin.
+    private var scrollbarGutter: CGFloat {
+        min(ScrollbarGutter.width, presentationStyle.panelContentPadding)
+    }
+
     private var containerBody: some View {
         VStack(alignment: .leading, spacing: presentationStyle.containerSpacing) {
             SettingsHeaderLabel("全屏播放", systemImage: "arrow.up.left.and.arrow.down.right")
@@ -391,10 +397,12 @@ struct FullscreenSettingsContainerView: View {
             SettingsTabSelector(tabs: tabs, selectedTab: $selectedTab, fillsWidth: true)
 
             if embedsScrollView {
-                ScrollView(.vertical, showsIndicators: false) {
+                ScrollView(.vertical) {
                     tabContent
                         .padding(.bottom, presentationStyle.scrollContentBottomPadding)
+                        .scrollbarContentInset(scrollbarGutter)
                 }
+                .scrollbarViewport(outset: scrollbarGutter)
             } else {
                 tabContent
             }

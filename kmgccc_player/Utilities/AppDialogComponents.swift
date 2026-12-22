@@ -650,7 +650,7 @@ struct AppDialogOptionMenu<Value: Hashable>: View {
         }
         .buttonStyle(AppPanelButtonStyle())
         .popover(isPresented: $isOpen, arrowEdge: .bottom) {
-            AppPopupScrollRegion {
+            AppPopupScrollRegion(scrollbarGutter: 0) {
                 LazyVStack(spacing: PopupStyle().rowSpacing) {
                     ForEach(options) { option in
                         optionRow(option)
