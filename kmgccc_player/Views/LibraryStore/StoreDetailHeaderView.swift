@@ -248,10 +248,8 @@ struct StoreDetailHeaderView: View {
         VStack(alignment: .leading, spacing: 5) {
             Group {
                 if isEditing {
-                    TextField("", text: $editTitle, axis: .vertical)
+                    TextHuggingField(text: $editTitle, lines: 1...2)
                         .font(.title.weight(.bold))
-                        .textFieldStyle(.plain)
-                        .lineLimit(1...2)
                         .onSubmit { commitEdits() }
                 } else {
                     Text(header.title)
@@ -269,12 +267,9 @@ struct StoreDetailHeaderView: View {
             }
             Spacer().frame(height: 2)
             if isEditing {
-                TextField("添加描述…", text: $editDescription, axis: .vertical)
+                TextHuggingField(placeholder: "添加描述…", text: $editDescription, lines: 2...5)
                     .font(.callout)
-                    .textFieldStyle(.plain)
                     .foregroundStyle(palette.secondaryColor)
-                    .lineLimit(2...5)
-                    .frame(maxWidth: .infinity, alignment: .leading)
             } else if !header.description.isEmpty {
                 description
             }
@@ -425,5 +420,26 @@ struct DetailScrollOffsetSensor: View {
         lastReportedOffset = offset
         lastReportUptime = now
         onChange(offset)
+    }
+}
+
+/// A plain field as wide as its text: the space beside it is blank space,
+/// where a click ends editing.
+private struct TextHuggingField: View {
+    var placeholder = ""
+    @Binding var text: String
+    let lines: ClosedRange<Int>
+
+    var body: some View {
+        Text(text.isEmpty ? (placeholder.isEmpty ? " " : placeholder) : text)
+            .lineLimit(lines)
+            // Room for the insertion point, and never narrower than the field's own wrapping.
+            .padding(.trailing, 8)
+            .hidden()
+            .overlay(alignment: .topLeading) {
+                TextField(placeholder, text: $text, axis: .vertical)
+                    .textFieldStyle(.plain)
+                    .lineLimit(lines)
+            }
     }
 }

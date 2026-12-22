@@ -166,22 +166,18 @@ private struct NoLibraryContentPane: View {
                 .padding(.top, 10)
             } else {
                 HStack(spacing: 10) {
-                    if let damaged = appSession.libraries.damaged, damaged.backup != nil {
+                    let damaged = appSession.libraries.damaged.flatMap { $0.backup == nil ? nil : $0 }
+                    let tint = ThemeStore.shared.accentColor
+                    if let damaged {
                         Button("恢复备份") { recover(damaged) }
-                            .buttonStyle(AppDialogGlassButtonStyle(kind: .primary, tint: ThemeStore.shared.accentColor))
+                            .buttonStyle(AppDialogGlassButtonStyle(kind: .primary, tint: tint))
                     }
-
-                    Button("重试") {
-                        Task { await appSession.retryLibraryStartup() }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .buttonBorderShape(.capsule)
-
+                    Button("重试") { Task { await appSession.retryLibraryStartup() } }
+                        .buttonStyle(AppDialogGlassButtonStyle(kind: damaged == nil ? .primary : .secondary, tint: tint))
                     Button("新建资料库…", action: presentLibrarySetup)
-                    .audioDSPCapsuleButtonStyle()
-
+                        .buttonStyle(AppDialogGlassButtonStyle(tint: tint))
                     Button("打开资料库…") { openLibraryPanel() }
-                        .audioDSPCapsuleButtonStyle()
+                        .buttonStyle(AppDialogGlassButtonStyle(tint: tint))
                 }
                 .padding(.top, 10)
             }
