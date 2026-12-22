@@ -219,7 +219,7 @@ struct AutomationLibraryLifecycleHandler {
                           "Library moved to the macOS Trash; the App selected the next active library.")
         }
 
-        // MARK: Upgrading a library from before 2.5
+        // MARK: Upgrading a library in the old JSON format
 
         private var migration: LibraryMigrationController { appSession.libraryUpgrade.migration }
 
@@ -232,7 +232,7 @@ struct AutomationLibraryLifecycleHandler {
             let waiting = migration.waiting.count
             return AutomationLibraryMigrationResult(
                 libraries: found, run: run(), applied: applied, dryRun: dryRun,
-                message: message ?? (waiting == 0 ? "No library waits to be upgraded." : "\(waiting) library(ies) from before 2.5 can be upgraded with library.migration.start."))
+                message: message ?? (waiting == 0 ? "No library waits to be upgraded." : "\(waiting) library(ies) in the old JSON format can be upgraded with library.migration.start."))
         }
 
         private func run() -> AutomationLibraryMigrationResult.Run? {

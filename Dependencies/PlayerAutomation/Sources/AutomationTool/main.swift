@@ -1115,6 +1115,18 @@ private struct AutomationCLI {
                 }
                 method = AutomationMethod.metadataPatch
                 params = .object(values)
+            case "release-retained":
+                var values = entityTargetValues(from: options)
+                guard values["playlistID"] == nil, args.isEmpty || values.isEmpty else {
+                    writeDiagnostic("usage error: metadata release-retained takes Track IDs, --artist-id, --album-key or nothing for the whole Library")
+                    return .usage
+                }
+                if !args.isEmpty { values["trackIDs"] = .array(args.map { .string($0) }) }
+                if values.isEmpty { values["library"] = .boolean(true) }
+                values["dryRun"] = .boolean(options.dryRun)
+                values["confirm"] = .boolean(options.confirm)
+                method = AutomationMethod.metadataReleaseRetained
+                params = .object(values)
             default: writeDiagnostic("usage error: unknown metadata action \(action)"); return .usage
             }
         case "artwork":
@@ -2083,7 +2095,7 @@ private struct AutomationCLI {
                                   with --album-key, {"useCatalog":true} follows the online album
           library migration status Old libraries and the upgrade in progress
           library migration start [id]
-                                   Upgrade a library from before 2.5
+                                   Upgrade a library in the old JSON format
           library migration report [id]
                                    Report of a finished or failed upgrade
           playlist list            List playlists and revisions
@@ -2139,6 +2151,8 @@ private struct AutomationCLI {
           metadata apply-candidate <track-id> <candidate-id> [--dry-run]
           metadata patch <track-id>... --params-json '{"title":"..."}'
                                   or an entity target flag
+          metadata release-retained [<track-id>...] [--dry-run] [--confirm]
+                                  or --artist-id/--album-key; no target means the whole Library
           artwork search <track-id> | --track-id/--artist-id/--album-key
           artwork get <track-id>... | an entity target flag
           artwork apply <track-id>... | an entity target flag

@@ -27,6 +27,7 @@ struct AutomationMetadataHandler {
             case AutomationMethod.metadataSearch: try await search(call)
             case AutomationMethod.metadataApplyCandidate: try await applyCandidate(call)
             case AutomationMethod.metadataPatch: try await patch(call)
+            case AutomationMethod.metadataReleaseRetained: try await releaseRetained(call)
             default: throw AutomationFailure(.methodNotFound, "Unsupported automation method: \(request.method).")
             }
         }
@@ -532,5 +533,39 @@ struct AutomationMetadataHandler {
         return AutomationMetadataMutationResult(
             applied: !outcome.updated.isEmpty, dryRun: false, updatedTrackIDs: outcome.updated, skippedTrackIDs: skipped, conflictedTrackIDs: conflicts,
             message: conflicts.isEmpty ? "App metadata updated; original file tags were not changed." : "Some Tracks changed after the query and were left untouched.")
+    }
+
+    // MARK: Retained values
+
+    /// Lets go of what an upgraded library shows only because the old one
+    /// did. The user's own values are kept.
+    private func releaseRetained(_ call: AutomationCall) async throws -> AutomationMetadataReleaseResult {
+        let parameters = call.parameters, session = call.session
+        var ids = try parameters.uuidArray("trackIDs")
+        if let id = try parameters.uuid("trackID") { ids.append(id) }
+        let entity = try await call.entity(tracks: false), isLibrary = try parameters.boolean("library", default: false)
+        guard [!ids.isEmpty, entity != nil, isLibrary].count(where: { $0 }) == 1 else {
+            throw AutomationParameterError.missing("exactly one of trackIDs, artistID, albumKey or library:true")
+        }
+        let scope: LegacyScope
+        switch entity {
+        case .artist(let artist)?: scope = .artists([artist.id])
+        case .album(let album)?: scope = .albums([album.id])
+        case .track?, .playlist?: throw AutomationParameterError.invalidValue("playlistID")
+        case nil: scope = isLibrary ? .library : .tracks(try await call.records(ids).map(\.id))
+        }
+        let (count, total) = try await session.read { (try $0.legacyValueCount(scope), try $0.legacyValueCount()) }
+        guard try !call.dryRun() else {
+            return AutomationMetadataReleaseResult(applied: false, dryRun: true, releasedCount: count, remainingCount: total,
+                                                   message: "Preview only. These fields would show the file's tags or a provider's value.")
+        }
+        if count > 0, isLibrary || ids.count >= 10 {
+            try await call.confirmed(title: "改用文件标签与联网信息？", text: "\(count) 项从旧资料库沿用的信息会换成文件标签或联网查到的内容，亲自修改过的保持原样。")
+        }
+        guard let store = session.store else { throw StoreLibrarySessionError.closed }
+        let changed = try await store.releaseLegacyValues(scope) != nil
+        let left = try await session.read { try $0.legacyValueCount() }
+        return AutomationMetadataReleaseResult(applied: changed, dryRun: false, releasedCount: total - left, remainingCount: left,
+                                               message: changed ? "Retained values were released." : "Nothing here is retained from an old Library.")
     }
 }

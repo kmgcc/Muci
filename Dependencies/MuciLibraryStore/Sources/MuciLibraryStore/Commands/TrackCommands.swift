@@ -28,7 +28,7 @@ extension LibraryStore {
                         touched.insert(field.rawValue)
                         context.trackUpdated(id, [.sources])
                     }
-                    // v1: editing the artist string drops structured credits (fallback credit).
+                    // Editing the artist string drops structured credits (fallback credit).
                     if field == .artist, source.userSelected {
                         try db.execute(sql: "DELETE FROM metadata_value WHERE entity_type = 'track' AND entity_id = ? AND field = 'artistCredits' AND selected_by = 'user'",
                                        arguments: [id])
@@ -67,14 +67,21 @@ extension LibraryStore {
         }
     }
 
-    /// How many fields still show a value kept from v1 (D7, storage page).
-    public func legacyValueCount() throws -> Int {
-        try pool.read { db in
+    /// How many fields still show a value kept from v1 (D7).
+    public func legacyValueCount(_ scope: LegacyScope = .library) throws -> Int {
+        let target: (type: String, ids: [String])? = switch scope {
+        case .tracks(let ids): ("track", ids)
+        case .albums(let ids): ("album", ids)
+        case .artists(let ids): ("artist", ids)
+        case .library: nil
+        }
+        return try pool.read { db in
             try Int.fetchOne(db, sql: """
                 SELECT count(*) FROM metadata_value m WHERE origin = 'legacy'
+                  \(target == nil ? "" : "AND entity_type = ? AND entity_id IN (SELECT value FROM json_each(?))")
                   AND NOT EXISTS (SELECT 1 FROM metadata_value u WHERE u.entity_type = m.entity_type AND u.entity_id = m.entity_id
                                   AND u.field = m.field AND u.selected_by = 'user')
-                """) ?? 0
+                """, arguments: target.map { [$0.type, EffectiveMetadata.jsonArray($0.ids)] } ?? []) ?? 0
         }
     }
 

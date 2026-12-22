@@ -60,6 +60,29 @@ import Testing
         #expect(try f.column("SELECT title FROM track WHERE id = ?", [id]) == "file-name")
     }
 
+    @Test func retainedValuesAreCountedAndReleased() async throws {
+        let f = try Fixture()
+        let kept = try await f.track("Embedded A"), edited = try await f.track("Embedded B")
+        try await f.store.setTrackMetadata([edited], ["title": .text("Typed")], source: .user(at: 2))
+        try await f.store.pool.write { db in
+            for id in [kept, edited] {
+                try db.execute(sql: """
+                    INSERT INTO metadata_value (entity_type, entity_id, field, value, origin, selected_by, recorded_at)
+                    VALUES ('track', ?, 'title', 'Old', 'legacy', 'auto', 1)
+                    """, arguments: [id])
+            }
+        }
+        // The edited song shows the user's title, so nothing is retained there.
+        #expect(try f.store.legacyValueCount() == 1)
+        #expect(try f.store.legacyValueCount(.tracks([kept])) == 1)
+        #expect(try f.store.legacyValueCount(.tracks([edited])) == 0)
+        #expect(try f.store.legacyValueCount(.albums([kept])) == 0)
+        try await f.store.releaseLegacyValues(.library)
+        #expect(try f.store.legacyValueCount() == 0)
+        #expect(try f.column("SELECT title FROM track WHERE id = ?", [kept]) == "Embedded A")
+        #expect(try f.column("SELECT title FROM track WHERE id = ?", [edited]) == "Typed")
+    }
+
     @Test func networkRowsRankByConfidence() async throws {
         let f = try Fixture()
         let id = try await f.track("T", album: "")

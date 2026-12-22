@@ -6,7 +6,7 @@ import PlayerAutomationProtocol
 import XCTest
 @testable import kmgccc_player
 
-/// design §19: the control interface on a v2 library, asked over its real
+/// design §19: the control interface on a library, asked over its real
 /// socket.
 @MainActor
 final class AutomationLibraryTests: XCTestCase {
@@ -545,6 +545,16 @@ final class AutomationLibraryTests: XCTestCase {
         let cover = try await ask(AutomationMethod.artworkGet, ["playlistID": playlist])
         XCTAssertEqual((cover["artworks"] as? [[String: Any]])?.first?["available"] as? Bool, true, "\(cover)")
         try await refused(.invalidRequest, AutomationMethod.artworkApply, ["trackID": dawn, "generate": true, "confirm": true])
+    }
+
+    func testNothingIsRetainedInANewLibrary() async throws {
+        let songs = try await library(), dawn = try XCTUnwrap(songs["Dawn"])
+        let preview = try await ask(AutomationMethod.metadataReleaseRetained, ["library": true, "dryRun": true])
+        XCTAssertEqual(preview["releasedCount"] as? Int, 0, "\(preview)")
+        try await refused(.invalidRequest, AutomationMethod.metadataReleaseRetained, ["trackID": dawn, "library": true])
+        try await refused(.invalidRequest, AutomationMethod.metadataReleaseRetained)
+        let released = try await ask(AutomationMethod.metadataReleaseRetained, ["trackID": dawn])
+        XCTAssertEqual(released["applied"] as? Bool, false, "\(released)")
     }
 
     func testBackupsRestoreTheLibrary() async throws {

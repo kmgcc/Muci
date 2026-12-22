@@ -85,6 +85,6 @@ final class AutomationSelectionStore {
     }
 }
 
-/// The App-owned automation endpoint. It exposes DTOs only; no repository or
-/// sidecar parser crosses the process boundary. CLI, MCP and future in-process
+/// The App-owned automation endpoint. It exposes DTOs only; no store or
+/// record crosses the process boundary. CLI, MCP and future in-process
 /// AI callers all reach the same App-owned capability handler.

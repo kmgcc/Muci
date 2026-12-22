@@ -418,7 +418,8 @@ final class AutomationIPCServer {
              AutomationMethod.metadataImport,
              AutomationMethod.metadataSearch,
              AutomationMethod.metadataApplyCandidate,
-             AutomationMethod.metadataPatch:
+             AutomationMethod.metadataPatch,
+             AutomationMethod.metadataReleaseRetained:
             return await AutomationMetadataHandler(appSession: appSession).handle(request, grantedScopes: grantedScopes)
 
         case AutomationMethod.lyricsGet,
@@ -994,7 +995,8 @@ final class AutomationIPCServer {
              AutomationMethod.metadataEmbeddedPatch,
              AutomationMethod.metadataSearch,
              AutomationMethod.metadataApplyCandidate,
-             AutomationMethod.metadataPatch: return "metadata"
+             AutomationMethod.metadataPatch,
+             AutomationMethod.metadataReleaseRetained: return "metadata"
         case AutomationMethod.artworkSearch,
              AutomationMethod.artworkGet,
              AutomationMethod.artworkApply,
