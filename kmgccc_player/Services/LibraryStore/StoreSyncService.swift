@@ -424,7 +424,9 @@ final class StoreSyncService {
                 let summary = try await session.importer?.importFound(files, operations: session.operations)
                 outcome.newTracks = summary?.newTracks ?? 0
                 for failure in summary?.failures ?? [] { refusedFiles[failure.url.path] = ImportFileStat.of(failure.url) }
-                if summary?.wasCancelled != true, let cursor { try await store.saveSyncCursor(cursor) }
+                // Files that did not get their turn come again.
+                if summary?.isComplete == true, let cursor { try await store.saveSyncCursor(cursor) }
+                if let error = summary?.stoppedBy { throw error }
                 if summary?.failed ?? 0 > 0, summary?.newTracks == 0 {
                     Log.info("[StoreSync] \(summary?.failed ?? 0) file(s) of \(id) not imported", category: .library)
                 }
@@ -445,6 +447,7 @@ final class StoreSyncService {
             }
         } catch {
             outcome.failed = true
+            session.noteStorageFailure(error)
             if case .source(let id) = unit { failed.insert(id) }
             Log.error("[StoreSync] \(unit) not looked at: \(error)", category: .library)
         }

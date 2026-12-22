@@ -123,6 +123,7 @@ extension StoreLibrarySession {
         reporter.recordProgress(completedCount: summary.imported + summary.duplicates, totalCount: max(summary.scanned, summary.imported + summary.duplicates),
                                 phase: policy == .migration ? "import complete" : "import enrichment")
         for failure in outcome.failures.prefix(50) { reporter.recordFailure("\(failure.url.path): \(failure.message)") }
+        if let error = summary.stoppedBy { return reporter.recordFailure("Import stopped, the remaining files were not looked at: \(error)") }
         guard !Task.isCancelled, !summary.wasCancelled else { return }
         guard policy == .standard, let enrichment = work?.enrichment else { return reporter.recordCheckpoint("Import complete without online enrichment") }
 

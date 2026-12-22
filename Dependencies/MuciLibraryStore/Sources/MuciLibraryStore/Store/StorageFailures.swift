@@ -19,6 +19,11 @@ extension LibraryStoreError {
     }
 }
 
+extension LibraryStoreError {
+    /// Nothing else can be written either, so going on is pointless.
+    static func stopsWriting(_ error: any Error) -> Bool { isOutOfSpace(error) || isDamage(error) }
+}
+
 extension LibraryStore {
     public static func availableBytes(at root: URL) -> Int64 { HashFileArea.availableBytes(root) }
 

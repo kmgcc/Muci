@@ -294,6 +294,11 @@ public struct ImportSummary: Sendable {
     public var playlistAdditions = 0
     public var playlistMembers = 0
     public var wasCancelled = false
+    /// The disk is full or the database damaged: the import ended there.
+    /// What was committed stays; the other files are not failures.
+    public var stoppedBy: (any Error)?
+    /// Every file was looked at.
+    public var isComplete: Bool { !wasCancelled && stoppedBy == nil }
     /// The first failures, for the report; every one is in the job's items.
     public var failures: [ImportFailure] = []
 

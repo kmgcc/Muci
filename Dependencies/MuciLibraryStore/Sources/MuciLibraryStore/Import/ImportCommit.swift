@@ -22,6 +22,8 @@ struct ImportCommitOutcome: Sendable {
     var reusedTracks: [String] = []
     var playlistAdditions = 0
     var playlistMembers = 0
+    /// Why nothing more can be written.
+    var stoppedBy: (any Error)?
 
     mutating func add(_ other: ImportCommitOutcome) {
         seq = other.seq ?? seq
@@ -33,6 +35,7 @@ struct ImportCommitOutcome: Sendable {
         reusedTracks += other.reusedTracks
         playlistAdditions += other.playlistAdditions
         playlistMembers += other.playlistMembers
+        stoppedBy = stoppedBy ?? other.stoppedBy
     }
 }
 
@@ -53,23 +56,27 @@ extension LibraryStore {
 
     /// One batch, one transaction, one change batch (design §9.5). When the
     /// batch is refused, its files are committed one by one, so one bad
-    /// file costs only itself.
+    /// file costs only itself. A full disk or a damaged database stops it.
     func commitImport(_ items: [ImportCommitItem], to destination: ImportDestination, jobID: String, firstSeq: Int, queuesEnrichment: Bool = false) async -> ImportCommitOutcome {
         do {
             return try await commitBatch(items, to: destination, jobID: jobID, firstSeq: firstSeq, queuesEnrichment: queuesEnrichment)
+        } catch where LibraryStoreError.stopsWriting(error) {
+            items.forEach(abandon)
+            return ImportCommitOutcome(stoppedBy: error)
         } catch {
             guard items.count == 1 else {
                 var outcome = ImportCommitOutcome()
                 for (offset, item) in items.enumerated() {
+                    guard outcome.stoppedBy == nil else {
+                        abandon(item)
+                        continue
+                    }
                     outcome.add(await commitImport([item], to: destination, jobID: jobID, firstSeq: firstSeq + offset, queuesEnrichment: queuesEnrichment))
                 }
                 return outcome
             }
             var item = items[0]
-            switch item.result {
-            case .media(let media), .extend(let media, _): abandonImport(media)
-            case .reuse, .skipped, .failed: break
-            }
+            abandon(item)
             let message = String(describing: error)
             item.result = .failed(message)
             let record = item

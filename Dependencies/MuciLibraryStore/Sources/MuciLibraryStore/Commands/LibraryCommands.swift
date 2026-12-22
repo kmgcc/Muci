@@ -239,6 +239,16 @@ extension LibraryStore {
         }
     }
 
+    /// Which of these sources no song comes from.
+    public func sourcesWithoutSongs(_ ids: [String]) throws -> [String] {
+        try pool.read { db in
+            try String.fetchAll(db, sql: """
+                SELECT id FROM source s WHERE id IN (SELECT value FROM json_each(?))
+                  AND NOT EXISTS (SELECT 1 FROM media_location ml WHERE ml.source_id = s.id)
+                """, arguments: [EffectiveMetadata.jsonArray(ids)])
+        }
+    }
+
     /// After an import: single-file sources whose file did not come in.
     public func removeEmptyFileSources(_ ids: [String]) async throws {
         guard !ids.isEmpty else { return }

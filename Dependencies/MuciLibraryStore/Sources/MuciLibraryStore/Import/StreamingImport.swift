@@ -117,6 +117,7 @@ extension LibraryStore {
             summary.playlistAdditions += outcome.playlistAdditions
             summary.playlistMembers += outcome.playlistMembers
             summary.batches += 1
+            summary.stoppedBy = summary.stoppedBy ?? outcome.stoppedBy
             onBatchCommitted(CommittedBatch(seq: outcome.seq, insertedTrackIDs: outcome.newTracks, summary: summary))
         }
 
@@ -132,11 +133,13 @@ extension LibraryStore {
                     (ImportRequest(file: files[index], match: lookup.matches[index], isManual: destination.isManual, startedAt: startedAt),
                      !destination.isManual && lookup.ignored.contains(index))
                 }
-                let prepared = await prepare(requests, preparer: preparer, budget: budget, options: options, onFileFinished: onFileFinished)
+                let (prepared, stop) = await prepare(requests, preparer: preparer, budget: budget, options: options, onFileFinished: onFileFinished)
                 // At most one commit is in flight while the next batch is prepared.
                 if let running = committing { await settle(running); committing = nil }
-                if Task.isCancelled {
+                summary.stoppedBy = summary.stoppedBy ?? stop
+                if Task.isCancelled || summary.stoppedBy != nil {
                     prepared.forEach(abandon)
+                    if summary.stoppedBy != nil { break }
                     throw CancellationError()
                 }
                 let first = itemSeq
@@ -152,7 +155,8 @@ extension LibraryStore {
             throw error
         }
         if let running = committing { await settle(running) }
-        await finishImport(summary, state: summary.wasCancelled ? "cancelled" : "succeeded", error: nil)
+        await finishImport(summary, state: summary.stoppedBy != nil ? "failed" : summary.wasCancelled ? "cancelled" : "succeeded",
+                           error: summary.stoppedBy.map { String(describing: $0) })
         return summary
     }
 
@@ -195,7 +199,7 @@ extension LibraryStore {
         }
     }
 
-    private func abandon(_ item: ImportCommitItem) {
+    func abandon(_ item: ImportCommitItem) {
         switch item.result {
         case .media(let media), .extend(let media, _): abandonImport(media)
         case .reuse, .skipped, .failed: break
@@ -203,38 +207,43 @@ extension LibraryStore {
     }
 
     private func prepare(_ requests: [(ImportRequest, ignored: Bool)], preparer: some ImportPreparer, budget: ByteBudget, options: ImportOptions,
-                         onFileFinished: @escaping @Sendable (ScannedFile) -> Void) async -> [ImportCommitItem] {
-        await withTaskGroup(of: (Int, ImportCommitItem?).self) { group in
+                         onFileFinished: @escaping @Sendable (ScannedFile) -> Void) async -> ([ImportCommitItem], stoppedBy: (any Error)?) {
+        await withTaskGroup(of: (Int, ImportCommitItem?, (any Error)?).self) { group in
+            var stoppedBy: (any Error)?
             var results = [ImportCommitItem?](repeating: nil, count: requests.count)
             var next = 0
             func addNext() {
-                guard next < requests.count, !Task.isCancelled else { return }
+                guard next < requests.count, !Task.isCancelled, stoppedBy == nil else { return }
                 let index = next
                 let (request, ignored) = requests[index]
                 next += 1
                 group.addTask {
-                    if ignored { return (index, ImportCommitItem(file: request.file, result: .skipped("ignored"))) }
+                    if ignored { return (index, ImportCommitItem(file: request.file, result: .skipped("ignored")), nil) }
                     let reservation = max(1, min(request.file.size, options.perFileReservationCap))
                     await budget.acquire(reservation)
                     let item: ImportCommitItem?
+                    var stop: (any Error)?
                     do {
                         item = ImportCommitItem(file: request.file, result: try await preparer.prepare(request, in: self))
                     } catch is CancellationError {
                         item = nil
+                    } catch where LibraryStoreError.stopsWriting(error) {
+                        (item, stop) = (nil, error)
                     } catch {
                         item = ImportCommitItem(file: request.file, result: .failed((error as? any LocalizedError)?.errorDescription ?? String(describing: error)))
                     }
                     await budget.release(reservation)
                     onFileFinished(request.file)
-                    return (index, item)
+                    return (index, item, stop)
                 }
             }
             for _ in 0..<min(options.maxConcurrentReads, requests.count) { addNext() }
-            while let (index, item) = await group.next() {
+            while let (index, item, stop) = await group.next() {
                 results[index] = item
+                stoppedBy = stoppedBy ?? stop
                 addNext()
             }
-            return results.compactMap { $0 }
+            return (results.compactMap { $0 }, stoppedBy)
         }
     }
 

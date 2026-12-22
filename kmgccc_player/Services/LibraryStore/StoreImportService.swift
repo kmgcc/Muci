@@ -253,7 +253,14 @@ final class StoreImportService {
                                                onFileFinished: { _ in progress.advance() }, onBatchCommitted: { added.yield($0.insertedTrackIDs) })
         }
         preparer.questions.onDismiss = { importing.cancel() }
-        return try await withTaskCancellationHandler { try await importing.value } onCancel: { importing.cancel() }
+        do {
+            let summary = try await withTaskCancellationHandler { try await importing.value } onCancel: { importing.cancel() }
+            if let error = summary.stoppedBy { session?.noteStorageFailure(error) }
+            return summary
+        } catch {
+            session?.noteStorageFailure(error)
+            throw error
+        }
     }
 
     /// Unless it may go on in the background, the import ends when its new
@@ -287,16 +294,16 @@ final class StoreImportService {
         return nil
     }
 
-    /// Sources recorded for files that did not come in.
+    /// Sources recorded for files that did not come in. A folder some songs
+    /// came from stays, however the import ended.
     private func dropUnused(_ plan: StoreImportPlan, summary: ImportSummary?, in store: LibraryStore, session: StoreLibrarySession) async {
         let files = plan.newSources.filter { !$0.isFolder }.map(\.id)
         // Out of a cancelled import, whose writes would not run.
         await Task {
             do {
                 try await store.removeEmptyFileSources(files)
-                let stopped = summary.map { $0.wasCancelled && $0.imported + $0.duplicates == 0 } ?? true
-                if stopped, plan.mergedSources.isEmpty {
-                    for source in plan.newSources where source.isFolder { try await store.removeSource(source.id) }
+                if summary?.isComplete != true, plan.mergedSources.isEmpty {
+                    for id in try store.sourcesWithoutSongs(plan.newSources.filter(\.isFolder).map(\.id)) { try await store.removeSource(id) }
                 }
                 let left = Set(try store.sources().value.map(\.id))
                 session.openSources([], closing: plan.newSources.map(\.id).filter { !left.contains($0) })
@@ -310,7 +317,7 @@ final class StoreImportService {
 
     private func report(_ summary: ImportSummary, failures: [ImportInputFailure], splits: [PendingProgramSplit], target: Target, origin: LibraryImportOrigin) {
         record(summary, failures: failures, splits: splits, origin: origin)
-        guard !summary.wasCancelled, let uiState else { return }
+        guard summary.isComplete, let uiState else { return }
         if summary.newTracks > 0 {
             uiState.showSidebarNotice("已导入 \(summary.newTracks) 首歌曲")
         } else if summary.playlistAdditions > 0 {
@@ -326,7 +333,8 @@ final class StoreImportService {
 
     private func record(_ summary: ImportSummary, failures: [ImportInputFailure], splits: [PendingProgramSplit], origin: LibraryImportOrigin) {
         Log.info("[StoreImport] job=\(summary.jobID) scanned=\(summary.scanned) new=\(summary.newTracks) known=\(summary.duplicates) "
-                 + "skipped=\(summary.skipped) failed=\(summary.failed) cancelled=\(summary.wasCancelled)", category: .import)
+                 + "skipped=\(summary.skipped) failed=\(summary.failed) cancelled=\(summary.wasCancelled)"
+                 + (summary.stoppedBy.map { " stopped by \($0)" } ?? ""), category: .import)
         uiState?.recordLibraryImportFailures(failures + summary.failures.map { ImportInputFailure(url: $0.url, message: $0.message) }, origin: origin)
         for split in splits { self.splits[split.proposal.id] = split }
         uiState?.recordAudioProgramProposals(splits.map(\.proposal))
@@ -366,7 +374,7 @@ final class StoreImportService {
             let roots = pending.flatMap(\.files).map { ImportRoot(url: $0.url, sourceID: $0.sourceID, basePath: $0.relativePath) }
             return try await self.read(roots, to: ImportDestination(isManual: true), with: preparer, store: store, operations: operations)
         }
-        guard let summary, !summary.wasCancelled, let uiState else { return }
+        guard let summary, summary.isComplete, let uiState else { return }
         uiState.recordLibraryImportFailures(summary.failures.map { ImportInputFailure(url: $0.url, message: $0.message) }, origin: .toolbar)
         guard summary.failed == 0 else { return }
         let done = Set(pending.map(\.proposal.id))

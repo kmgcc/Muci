@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import Synchronization
 import Testing
 @testable import MuciLibraryStore
 
@@ -51,6 +52,52 @@ import Testing
         _ = try await store.createPlaylist(name: "After")
         #expect(try names(store) == kept.union(["After"]))
         #expect(try store.changeSeq() == keptSeq + 1)
+    }
+
+    /// One full disk is one answer, not a failure for every file left.
+    @Test(arguments: [true, false]) func aFullDiskEndsAnImportAndKeepsWhatCameIn(whileCopying: Bool) async throws {
+        let lib = try ImportTests.Library()
+        for index in 0..<60 { try lib.file(String(format: "%02d.flac", index)) }
+        let source = try await lib.source()
+        let files = DirectoryBatchSequence(roots: [ImportRoot(url: lib.music, sourceID: source)], batchSize: 10)
+        let committed = Mutex(0)
+        let summary = try await lib.store.importFiles(from: files, to: ImportDestination(isManual: true),
+                                                      preparer: FullDisk(isFull: { whileCopying && committed.withLock { $0 } > 0 }),
+                                                      onBatchCommitted: { batch in
+            committed.withLock { $0 += batch.insertedTrackIDs.count }
+            guard !whileCopying else { return }
+            try? lib.store.pool.writeWithoutTransaction { db in
+                let pages = try Int.fetchOne(db, sql: "PRAGMA page_count")!
+                try db.execute(sql: "PRAGMA max_page_count = \(pages)")
+            }
+        })
+        #expect(LibraryStoreError.isOutOfSpace(try #require(summary.stoppedBy)))
+        #expect(!summary.isComplete && summary.failed == 0)
+        #expect(summary.imported > 0 && summary.imported < 60)
+        #expect(try lib.store.trackCount() == summary.newTracks)
+        #expect(try lib.store.sourcesWithoutSongs([source]).isEmpty)
+
+        // Room again: the rest comes in, nothing twice.
+        try await lib.store.pool.writeWithoutTransaction { db in try db.execute(sql: "PRAGMA max_page_count = 1000000") }
+        let rest = try await lib.scan(source)
+        #expect(rest.isComplete && rest.failed == 0)
+        #expect(try lib.store.trackCount() == 60)
+        #expect(try lib.store.integrityProblems(full: true).isEmpty)
+    }
+
+    private struct FullDisk: ImportPreparer {
+        var isFull: @Sendable () -> Bool
+
+        func prepare(_ request: ImportRequest, in store: LibraryStore) async throws -> PreparedImport {
+            if isFull() { throw CocoaError(.fileWriteOutOfSpace) }
+            var prepared = try await ImportTests.TestPreparer().prepare(request, in: store)
+            // Enough text that a page runs out soon.
+            if case .media(var media) = prepared {
+                media.originalFileName += String(repeating: "长", count: 2_000)
+                prepared = .media(media)
+            }
+            return prepared
+        }
     }
 
     @Test func aForeignWriterIsWaitedForAndThenReported() async throws {
