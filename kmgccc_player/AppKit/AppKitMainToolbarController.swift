@@ -511,6 +511,15 @@ final class AppKitMainToolbarController: NSObject,
         } else {
             guard let multiselect = currentListMultiselect else { return }
             multiselect.toggle(isAllowed: canSelectInCurrentTrackPage)
+            if multiselect.isActive {
+                let generation = attachmentGeneration
+                DispatchQueue.main.async { [weak self] in
+                    guard let self, self.isCurrentAttachment(generation) else { return }
+                    self.showShiftRangeSelectionTipIfNeeded()
+                }
+            } else {
+                closeFeatureTipPopover()
+            }
         }
         syncMultiselectItemPresentation()
         syncHistoryDeleteItemPresentation()
@@ -682,12 +691,12 @@ final class AppKitMainToolbarController: NSObject,
         Task { @MainActor in
             do {
                 if let page, page.selection == selection, page.multiselect.isActive, !page.multiselect.selectedIDs.isEmpty {
-                    // v1: the selection plays in list order.
+                    // The selection plays in list order.
                     try await page.playSelection()
                 } else if selection.trackScope != nil, let page, page.selection == selection {
                     try await page.playAll()
                 } else {
-                    // Home and the collection pages shuffle the whole library (v1).
+                    // Home and the collection pages shuffle the whole library.
                     try await StoreTrackListPage.shuffle(
                         .all, source: .librarySelection(selection.queueIdentity), session: session,
                         playback: .session(session))
@@ -726,7 +735,7 @@ final class AppKitMainToolbarController: NSObject,
     }
 
     /// The page the playing queue came from when it is a track list,
-    /// else All Songs (v1).
+    /// else All Songs.
     static func revealTarget(for source: LibraryQueueSource?) -> BrowseSelection {
         guard case .librarySelection(let identity)? = source else { return .allSongs }
         for (prefix, make) in [("playlist-", BrowseSelection.playlist), ("album-", BrowseSelection.album),

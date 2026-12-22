@@ -2,9 +2,9 @@
 //  StorePlaybackStack.swift
 //  kmgccc_player
 //
-//  The playback objects of a v2 library session: the same engine, player,
-//  coordinator, meter and lyrics model a v1 session builds, fed by playback
-//  snapshots instead of the library's full track list (design §8.5).
+//  The playback objects of a library session: engine, player, coordinator,
+//  meter and lyrics model, fed by playback snapshots instead of the
+//  library's full track list (design §8.5).
 //
 //  Play counts, likes and history go to the library (`StorePlaybackRecords`).
 //
@@ -280,7 +280,7 @@ final class StorePlaybackStack {
             + [playerViewModel.currentTrack].compactMap { $0 } + recommendations.tracks
     }
 
-    /// Deleted songs leave playback; the playing one stops it (v1).
+    /// Deleted songs leave playback; the playing one stops it.
     private func remove(_ ids: Set<String>) {
         let ids = Set(ids.compactMap(UUID.init(uuidString:)))
         loudness.forget(ids)
@@ -326,6 +326,9 @@ final class StorePlaybackStack {
     /// reads, system Now Playing), then the caches.
     func close() async {
         recommendations.close()
+        // The controllers outlive the library; the next stack binds to them.
+        playbackService.unbindAudioProcessingGlobals()
+        playbackService.unbindAudioDSPDevices()
         playerViewModel.stop()
         playerViewModel.stopLevelMeter()
         // Stopping settles the playing song's statistics; they land first.
