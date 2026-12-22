@@ -5,10 +5,16 @@ import Foundation
 /// Preferences, Application Support, caches and permissions follow the bundle
 /// identifier, so it starts as a separate installation next to the daily one.
 /// The few locations that do not follow it consult this type.
+///
+/// `kmgccc.player.dev.<name>` is a further separate installation, so a branch
+/// can be tried while another development build keeps running.
 nonisolated enum DevelopmentIdentity {
-    static let bundleIdentifier = "kmgccc.player.dev"
+    private static let baseIdentifier = "kmgccc.player.dev"
 
-    static let isActive = Bundle.main.bundleIdentifier == bundleIdentifier
+    private static let bundleIdentifier = Bundle.main.bundleIdentifier ?? ""
+
+    static let isActive = bundleIdentifier == baseIdentifier
+        || bundleIdentifier.hasPrefix(baseIdentifier + ".")
 
     /// Application Support folder of data shared by every library.
     static var sharedSupportDirectoryName: String {
@@ -16,5 +22,7 @@ nonisolated enum DevelopmentIdentity {
     }
 
     /// Folder inside Music that holds the default library.
-    static let musicDirectoryName = "Muci Dev"
+    static let musicDirectoryName = bundleIdentifier.hasPrefix(baseIdentifier + ".")
+        ? "Muci Dev " + bundleIdentifier.dropFirst(baseIdentifier.count + 1)
+        : "Muci Dev"
 }
