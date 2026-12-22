@@ -221,6 +221,15 @@ public final class AutomationIPCClient: @unchecked Sendable {
         do {
             try writeAll(requestFrame, to: fd, deadline: operationDeadline)
         } catch let error as AutomationIPCError {
+            // The App refuses a stale credential and closes at once, which can
+            // break this write; its answer is still there to be read.
+            if case .writeFailed = error,
+               let answer = try? readFrame(from: fd, codec: codec, deadline: operationDeadline),
+               let response = try? AutomationWireCoding.decoder().decode(AutomationResponse.self, from: answer),
+               refusesCredential(response, of: request) {
+                refreshSharedSecretFromStore()
+                throw AutomationIPCRequestError.notSent(.invalidSharedSecret)
+            }
             throw AutomationIPCRequestError.outcomeUnknown(error)
         }
         if cancellation?.isCancelled == true { throw CancellationError() }
@@ -237,7 +246,7 @@ public final class AutomationIPCClient: @unchecked Sendable {
                 from: responseData
             )
             guard response.requestID == request.requestID else {
-                if response.error?.code == .authorizationRequired {
+                if refusesCredential(response, of: request) {
                     refreshSharedSecretFromStore()
                     throw AutomationIPCRequestError.notSent(.invalidSharedSecret)
                 }
@@ -253,6 +262,12 @@ public final class AutomationIPCClient: @unchecked Sendable {
                 .malformedResponse(String(describing: error))
             )
         }
+    }
+
+    /// The refusal is written before the request is read, so it carries an ID
+    /// of its own.
+    private func refusesCredential(_ response: AutomationResponse, of request: AutomationRequest) -> Bool {
+        response.requestID != request.requestID && response.error?.code == .authorizationRequired
     }
 
     private func activeSharedSecret() -> Data? {
