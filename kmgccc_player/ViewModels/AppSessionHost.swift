@@ -115,6 +115,14 @@ final class AppSessionHost: ObservableObject {
     private var playbackMemoryTimer: Timer?
     /// The last autosave or clear for the active library.
     private var lastPlaybackMemoryWrite: (libraryID: UUID, memory: PlaybackMemory?)?
+    /// The queue as last written; the file is left alone until it changes.
+    private var lastSavedQueue: SavedQueue?
+
+    private struct SavedQueue: Equatable {
+        let libraryID: UUID
+        let revision: Int
+        let playbackOrderMode: PlaybackOrderMode
+    }
     private var memoryPressureObserverToken: UUID?
     private let mainThreadStallMonitor = MainThreadStallMonitor()
     private var firstUsePrewarmTask: Task<Void, Never>?
@@ -985,23 +993,27 @@ final class AppSessionHost: ObservableObject {
         guard playbackCoordinator?.activeSource == .local,
               let playerVM, let currentTrack = playerVM.currentTrack else {
             if onlyIfChanged, let lastWrite, lastWrite.memory == nil { return }
-            PlaybackMemoryStore.clear(libraryID: libraryID)
+            PlaybackMemoryStore().clear(libraryID: libraryID)
             lastPlaybackMemoryWrite = (libraryID, nil)
+            lastSavedQueue = nil
             return
         }
 
         let currentTime = playerVM.currentTime.isFinite ? max(0, playerVM.currentTime) : 0
         let duration = playerVM.duration.isFinite ? max(0, playerVM.duration) : 0
         let playbackOrderMode = playerVM.currentPlaybackOrderMode
-        let queueSnapshot = playerVM.playbackQueueSnapshot()
+        let queue = SavedQueue(libraryID: libraryID, revision: playerVM.queueRevision, playbackOrderMode: playbackOrderMode)
+        if queue != lastSavedQueue {
+            PlaybackMemoryStore().queueFile(for: libraryID).save(playerVM.playbackQueueSnapshot(), wait: !onlyIfChanged)
+            lastSavedQueue = queue
+        }
 
         let memory = PlaybackMemory(
             savedAt: Date(),
             trackID: currentTrack.id,
             currentTime: currentTime,
             duration: duration,
-            playbackOrderMode: playbackOrderMode.rawValue,
-            queueSnapshot: queueSnapshot
+            playbackOrderMode: playbackOrderMode.rawValue
         )
         // Keep long-paused sessions recoverable after an unexpected exit.
         // Explicit saves always renew the timestamp.
@@ -1010,11 +1022,10 @@ final class AppSessionHost: ObservableObject {
            last.trackID == memory.trackID,
            last.currentTime == memory.currentTime,
            last.duration == memory.duration,
-           last.queueSnapshot == memory.queueSnapshot,
            last.playbackOrderMode == memory.playbackOrderMode {
             return
         }
-        PlaybackMemoryStore.save(memory, libraryID: libraryID)
+        PlaybackMemoryStore().save(memory, libraryID: libraryID)
         lastPlaybackMemoryWrite = (libraryID, memory)
     }
 
@@ -1022,8 +1033,9 @@ final class AppSessionHost: ObservableObject {
     /// is prepared at the saved position and waits for the listener. The
     /// saved memory stays, so repeated launches keep working.
     private func restorePlaybackMemory(_ session: StoreLibrarySession) async {
+        let libraryID = session.context.id
         guard DebugLaunchScenario.current == nil, let playback = session.playback, let playerVM,
-              let memory = PlaybackMemoryStore.loadValid(libraryID: session.context.id) else { return }
+              let memory = await LibraryManager.offMainValue({ PlaybackMemoryStore().loadValid(libraryID: libraryID) }) else { return }
         let savedMode = memory.playbackOrderMode.flatMap(PlaybackOrderMode.init(rawValue:))
         let useWholeLibrary = savedMode == .shuffle || AppSettings.shared.playbackOrderMode == .shuffle
         let savedIDs = (memory.queueTrackIDs ?? []).map(\.uuidString)
@@ -1049,7 +1061,7 @@ final class AppSessionHost: ObservableObject {
         }
         guard storeSession === session, !restoredQueue.isEmpty else { return }
         guard let startIndex = restoredQueue.firstIndex(where: { $0.id == memory.trackID }) else {
-            PlaybackMemoryStore.clear(libraryID: session.context.id)
+            PlaybackMemoryStore().clear(libraryID: libraryID)
             return
         }
         let restorableTime = PlaybackMemoryStore.restorableTime(from: memory)
