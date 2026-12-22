@@ -1,187 +1,254 @@
 # 资料库存储实现
 
 > [!NOTE]
-> 本文记录资料库底层的目录规格、安全作用域书签与持久化存储实现细节。关于多资料库架构、原位引用模式与双轴浏览的宏观设计哲学，请参阅 [现代本地音乐资料库体系](library-system.md)。
+> 本文说明资料库在磁盘上的样子：目录、数据库结构与数据字典、备份，以及开放格式导出。想读取、备份或迁出自己数据的用户，和参与开发的贡献者，都可以从这里开始。两种资料库模式与双轴浏览的设计取舍见 [现代本地音乐资料库体系](library-system.md)。
 
-Muci 把用户资料库、可重建索引、派生缓存和系统缓存分开管理。每个资料库有稳定身份并固定为托管或原位模式；曲目、历史、统计、索引和 App 可控缓存都由当前资料库拥有。清理操作首先判断数据能否从其他权威来源完整重建；不能重建或带有用户选择的数据，一律不按缓存处理。
+一个资料库是一个文件夹。文字信息与它们之间的关系存放在 SQLite 数据库 `Library.sqlite` 中，音频、封面原图与动态封面以普通文件存放。数据库没有加密，任何 SQLite 工具都能读取。
 
-## 资料库身份与模式
+2.5 之前的资料库由一组 JSON 文件构成，App 会在用户确认后把它升级成一个新的资料库，旧资料库保持原样。
 
-`library.json` 是资料库的权威入口，保存资料库 UUID、显示名、schema 和固定模式。全局 `LibraryRegistry.json` 只保存资料库 bookmark、最后已知路径、模式投影、当前资料库 ID，以及两种模式各自最近使用的资料库；打开和重连仍以 `library.json` 为准。
-
-- **托管模式（managed）**：独立歌曲存放于 `Tracks/<trackUUID>/audio.<ext>`，整轨与 SACD 原文件存放于 `MediaAssets/`，多个逻辑曲目引用同一物理媒体。删除单轨释放该轨资料，最后一个有效引用释放后清理共享媒体。
-- **原位模式（referenced）**：音频留在外部来源，Track sidecar 保存 bookmark、来源 membership、physical identity 和 fingerprint。资料库只保存 App 元数据与派生数据。
-
-同一资料库不能混合两种 locator。模式在创建后不可修改；切换模式实际是切换到该模式最近使用的另一资料库，或进入创建流程。
-
-首次启动由新手引导创建第一个资料库，存储位置预填为 `~/Music`；使用该位置时文件夹为 `~/Music/Muci Library`，显示名保存在 `library.json`。跳过这一步则在同一路径创建默认资料库。该路径已有资料库时，启动后直接打开。之后新建资料库时，在所选存储目录下创建 `Muci Library - <资料库名称>` 文件夹。向导遇到同名文件夹时依次追加 ` 2`、` 3`，因此同一存储目录可容纳多个资料库。目录名中的路径分隔符与控制字符替换为 `-`，名称较长时截短目录名；`library.json` 保留完整显示名。旧资料库继续使用已记录的路径与身份，改显示名也不改变现有文件夹名；旧默认目录 `~/Music/kmgccc_player Library` 仍可直接打开。
+## 目录
 
 ```text
 Muci Library - <资料库名称>/
-  library.json
-  Settings/
-    library-settings.json
-  Tracks/<trackUUID>/
-    meta.json
-    audio.<ext>                 # 仅托管模式
-    artwork.jpg
-    lyrics.ttml
-  MediaAssets/<programUUID>/<physicalVersion>/
-    <originalAudioFile>
-    <cueOrCorrectionFile>
-  Recovery/
-    AudioProgramImports/
-    AudioExpansions/
-  Sources/                     # 原位来源与权威事务记录
-    <sourceUUID>/source.json
-    ignored-items.json
-    ncm-conversions.json
-  Playlists/
-  Artists/
-  Albums/
-  PlaybackHistory/PlaybackHistory.sqlite*
-  Index/
-    TrackIndex.sqlite*
-    LibrarySearch.sqlite*
-  Cache/
-    Artwork/
-    Lyrics/
-    Colors/
-    Home/
-    ExternalPlayback/
-    ImportStaging/
-    Loudness/
-    LibraryScan/manifest.json
-    SourceScan/<sourceUUID>.json
+  Library.sqlite                          # 数据库；使用中另有 -wal 与 -shm
+  Media/                                  # 仅托管模式：音频、CUE、WavPack 校正文件
+  Artwork/<前两位>/<sha256>.<ext>          # 封面原图
+  Motion/<前两位>/<sha256>.<ext>           # 动态封面
+  Backups/<时间>.sqlite                    # 数据库备份
+  Staging/                                # 写入中的临时文件
 ```
 
-首次写入分轨或共享媒体时，资料库 schema 从 1 升至 2，并在 Recovery 保留旧 manifest。Track sidecar schema 10 增加媒体选择和解码参数，来源扫描 manifest 2 为一个物理文件记录多个 Track ID。新版本继续读取旧记录。
+封面与动态封面按内容哈希命名，相同的文件只存一份，写入后不再改动。没有任何引用的文件先等待 24 小时，确认备份也不再需要后才删除。
 
-分轨组先暂存原文件与逐轨资料，再通过组提交记录决定可见性。中断后未完整提交的组进入资料库检查流程，原始媒体和可恢复资料保留。已有整轨展开时保存原条目、用户资料及歌单位置，可从资料库检查页恢复。
+可以随时重建的数据放在资料库之外，资料库文件夹因此只含需要保留的内容：
 
-## 数据平面
+| 位置 | 内容 |
+| --- | --- |
+| `~/Library/Application Support/<App>/Libraries/<资料库 ID>/<实例 ID>/` | 搜索索引 `Search.sqlite` |
+| `~/Library/Caches/<App>/Libraries/<实例 ID>/` | 封面派生图、联网结果、主题色等缓存 |
+| `~/Library/Application Support/<App>/Global/` | 外部播放的修正，以及库外专辑的动态封面选择，与具体资料库无关 |
 
-| 数据平面 | 内容 | 权威来源 | 清理方式 |
-| --- | --- | --- | --- |
-| 用户资料库 | manifest、曲目 sidecar、歌词、封面、播放列表、歌手与专辑资料、source、ignore 和 NCM 关联 | 资料库文件 | 明确的删除或编辑操作 |
-| 用户行为数据 | 播放历史、播放次数、喜欢状态和偏好分数 | 事件日志与 sidecar | 单独的历史删除或统计重置 |
-| 可重建索引 | 曲目索引、全文搜索索引 | 用户资料库 | 独立的索引清理，随后重建 |
-| App 派生缓存 | 封面派生图、颜色分析、在线候选、首页快照、导入暂存 | 用户资料库或网络结果 | 普通缓存清理 |
-| 系统缓存 | WebKit、URLSession、Cookie、LocalStorage、IndexedDB | Apple 框架 | 使用框架 API 管理 |
+实例 ID 区分同一资料库的不同复制品：复制或恢复出来的资料库会得到新的实例 ID，各自使用自己的索引和缓存。
 
-播放历史采用事件日志，但它记录用户行为，不是缓存。普通缓存清理不得删除播放历史、统计或偏好分数。
+## 两种模式
 
-歌曲拖入播放列表复用资料库的成员事务，按拖拽顺序追加并跳过已有歌曲。拖入艺人或专辑通过
-meta-only 路径保存用户修正，原音频文件的内嵌标签保持原样。明确的专辑归属保存在可选的
-`userMetadataOverride.albumGroupKey`，优先于同名专辑的自动分组；旧 sidecar 缺少此字段时继续
-沿用自动分组。修改专辑名称会更新或清除这份归属，艺人更名时同步迁移受影响的专辑键。
+- **托管（`managed`）**：音频复制到 `Media/`，资料库自成一体。
+- **原位（`referenced`）**：音频留在原处，数据库记录它属于哪个来源、相对路径是什么、文件身份如何。来源文件夹通过 macOS 安全作用域书签取得读取权限。
 
-## Session 与切换边界
+模式在创建时确定，写在 `library.mode` 中，数据库会拒绝与模式不符的文件位置。
 
-`LibraryContext` 在 session 建立时固定资料库 ID、模式、root、bookmark、generation 和全部路径。repository、scanner、索引、history、cache store 及 detached task 都捕获该 context，业务过程中不读取一个会变化的全局 active path。
+资料库必须放在本机磁盘或直接连接的外置磁盘上。网络位置和云端同步文件夹会破坏 SQLite 的写入保证，App 会拒绝在那里创建或打开。同一时间只有一个 App 能写入一个资料库。
 
-切换资料库按固定顺序执行：准备候选 session；flush 旧统计；停止旧播放、导入、补全和 FSEvents；关闭索引与 cache owner；释放 root/source scope；再加载并原子发布新 session。旧 generation 的异步结果不得提交到新资料库。
+## 读取数据库
 
-每个 active session 只持有一个 `LibraryChangeMonitor`。托管库监听资料库 root，但只接受 `Tracks`、`Playlists`、`Artists` 和 `Albums` 的权威变化；原位库在同一 stream 中同时监听这些目录和全部 source roots。`Cache`、扫描 manifest、历史/索引 SQLite 及 WAL/SHM 不触发 reload。FSEvent burst 经 debounce 后，托管数据走 `LibraryDiskScanner.scanIncremental()`，source 数据走 diff/reconcile。挂载和卸载事件触发补扫，文件监听正常时 App 回到前台会跳过补扫。资料库设置中的「自动扫描资料库」默认开启，可按库关闭。关闭后仍可在侧栏自定义按钮中添加「扫描资料库」，手动更新当前资料库。
+App 运行时可以用只读方式打开数据库。请只读取：写入会绕过 App 维护的排序键、关联数据和变更序号。需要修改时使用 App 或 [自动化接口](automation-cli-reference.md)。
 
-## 资料库文件
+```sh
+sqlite3 -readonly "$HOME/Music/Muci Library/Library.sqlite" \
+  "SELECT title, artist_display, album_title FROM track ORDER BY added_at DESC LIMIT 10;"
+```
 
-曲目数据按窄职责写入。元数据、歌词和封面分别有对应的持久化入口，只修改元数据时不重写歌词与封面 sidecar；只有确实需要同时更新多类资产时才调用覆盖范围更大的写入方法。
+单独复制 `Library.sqlite` 时，仍在 `-wal` 文件中的修改不会一起带走。需要副本时使用「设置 › 存储与维护 › 存储空间」中的立即备份，或 `muci-automation storage backup`。
 
-这种分层减少不必要的 I/O，也降低部分写入失败时破坏其他用户数据的风险。导入、元数据编辑、歌词编辑和删除最终都汇聚到资料库仓库，由仓库负责更新 sidecar、SwiftData 索引和搜索索引。
+约定：
 
-## 原位来源与删除
+- `application_id` 为 `0x4D554349`（`MUCI`），`user_version` 是结构版本，当前为 2。App 打开较旧的版本时先备份再升级；遇到比自己新的版本会拒绝打开。
+- 名为 `*_at` 的时间是 Unix 毫秒，`*_ms` 是毫秒，`mtime_ns` 是纳秒。
+- 主键是大写 UUID 文本，封面、歌词与动态封面的主键是内容的 SHA-256。
+- `*_sort` 与 `sort_name` 是按资料库排序语言生成的二进制排序键，供排序使用。
+- `updated_seq` 是最后一次改动该行的变更序号，对应 `library.change_seq`。
 
-目录来源以 security-scoped root bookmark 持久化。session 持有 root lease，单文件读取只在实际打开期间持有 file lease；bookmark stale refresh 通过 repository 窄写回 sidecar。来源递归扫描跳过隐藏项、package 内部和越界符号链接，并按 physical identity 合并重叠来源或硬链接。
+## 数据字典
 
-scanner 只生成 immutable diff，reconciler 用持久化 intent 提交 sidecar、runtime、playlist 和派生索引。临时离线、权限失败或文件缺失只更新 availability，不自动删除 Track。
+### 资料库
 
-原位曲目有两种删除策略：
+| 表 | 内容 | 主要列 |
+| --- | --- | --- |
+| `library` | 只有一行，资料库的身份 | `id`；`instance_id` 实例 ID；`display_name`；`mode`；`change_seq` 每次改动加一；`migrated_from` 升级前的资料库 |
+| `library_setting` | 随资料库保存的设置 | `key`、`value`，例如 `automaticScanEnabled`、`automaticBackupEnabled`、`referencedTrackDeletePolicy`、`collation.locale` |
 
-- `仅从资料库移除` 先写 physical-identity ignore tombstone，再删除 App authority；自动扫描不会复活，手动重新导入会解除 tombstone。
-- `将原文件移到废纸篓` 先回收外部文件；失败时保留 App track、播放列表和索引。
+### 歌曲、专辑与艺人
 
-移除 source 只删除 membership 和该来源独有的 App track，不删除外部音频；仍属于重叠来源的 Track 保留同一 UUID。移除整个原位资料库也不删除外部音频。
+| 表 | 内容 | 主要列 |
+| --- | --- | --- |
+| `track` | 一首歌曲。各列是当前显示的值 | `title`、`artist_display`、`album_title`、`album_artist_display`；`album_id`；`track_number`、`disc_number`、`year`、`release_date`、`genre`；`duration_ms`；`availability`；`added_at`、`imported_at`；`lyrics_offset_ms`；`media_asset_id` |
+| `album` | 专辑 | `canonical_key` 归组键；`display_title`、`artist_display`、`year`；`loudness_unified` 专辑内响度统一，空值为自动判断 |
+| `artist` | 艺人 | `canonical_name` 归并键；`display_name`；`disambiguation` 区分同名艺人 |
+| `track_artist` | 歌曲的署名 | `role`、`position`、`artist_id`；`credited_name` 是这首歌上写的名字 |
+| `metadata_value` | 每个字段的全部已知值及其出处 | `entity_type`（`track`、`album`、`artist`）、`entity_id`、`field`、`value`，加上出处列 |
+| `album_track_number` | 联网整理得到的专辑内轨号 | `album_id`、`track_id`、`number` |
+| `track_external_id`、`entity_external_id` | 在线服务中的编号 | `provider`（如 `qqmusic`）、`value` |
+| `track_stats` | 播放统计 | `play_count`、`complete_play_count`、`skip_count`、`total_played_ms`、`last_played_at`；`like_state` 为 `none`、`liked` 或 `disliked`；`preference_score` |
 
-删除原位歌曲时，不再贡献任何歌曲的单文件来源随这次删除一并移除，来源列表不会留下空条目；目录来源始终保留。
+一首分轨歌曲只占音频文件的一段：`segment_index` 是分轨序号，`segment_start` 与 `segment_length` 除以 `segment_timescale` 得到秒数。
 
-NCM 转换在来源目录使用 reservation 和唯一输出名，绝不覆盖或删除原 NCM。`Sources/ncm-conversions.json` 保存 pending/success/removed 关联；ignore 同时阻止已删除的 NCM 或转换输出被自动重新导入。只有用户手动选择 NCM 才会解除相应屏蔽并重试。
+#### 出处列
 
-视频容器（MP4、M4V、MOV）在导入时规范化为只含音轨的 M4A：托管库存入曲目目录，原位库发布在视频旁并使用唯一文件名。提取出的音频带有来源标记，来源扫描因此不会把它当成第二首歌；重新导入同一视频会复用这个名字，不堆叠副本。画面单独提取为首帧 JPEG 封面与无声动态封面，动态封面与其他资产一样存放在资料库的曲目目录。原视频不修改；删除该歌曲时，提取出的音频随之移除。
+`metadata_value`、`resource_link` 与 `motion_link` 用同一组列记录每个值从哪里来：
 
-## 派生缓存
+| 列 | 含义 |
+| --- | --- |
+| `origin` | `user` 用户填写；`user_file` 用户选择的文件；`embedded` 文件内标签；`local_file` 音频旁的文件；`network` 联网结果；`inferred` 由文件名等推断；`generated` App 生成；`legacy` 升级时保留的旧值；`unknown` 出处不明 |
+| `selected_by` | `user` 为用户的选择，自动补全和重新扫描都不会替换它；`auto` 为自动选择 |
+| `provider`、`provider_item_id`、`source_url` | 联网结果的服务、条目与地址 |
+| `confidence`、`match_kind` | 匹配的可信度与方式 |
+| `recorded_at` | 记录时间 |
 
-App 自管缓存集中在当前资料库的 `Cache` 下，包括：
+同一字段有多个值时，显示的顺序是：用户的选择、升级保留的旧值、文件内标签、联网结果、推断值。
 
-- 曲目原始封面缓存和常用尺寸派生图；
-- 播放列表封面派生图；
-- 在线封面候选与元数据缓存；
-- 歌词索引下载缓存；
-- 主题色与首屏快照；
-- 导入会话暂存目录。
+### 音频文件与来源
 
-`LibraryCacheArea` 是 `Cache/` 下全部目录的唯一登记表：每个区域写明路径、所属的存储类别（`StorageCategory`）、大小上限和清理方式。用量统计、空闲整理、手动清理和“数据”设置中的“存储空间”标签页都只读这张表，新增缓存只需登记一处；不属于任何区域的条目在清理“其他缓存”时一并移除。
+| 表 | 内容 | 主要列 |
+| --- | --- | --- |
+| `media_asset` | 一份音频。整轨文件的多首分轨共用一份 | `kind`（`file`、`program`）；`original_file_name`；`format`、`codec`、`bitrate`、`sample_rate`、`bit_depth`、`channels`、`is_lossless`；`byte_size` |
+| `media_location` | 音频文件的位置 | 托管：`managed_path`，从 `Media/` 算起；原位：`source_id` 与 `relative_path`，另有 `last_known_path`；`is_primary`；`availability`；`volume_uuid`、`file_id`、`size`、`mtime_ns` 用来认出被移动或改名的文件 |
+| `media_companion` | 配套文件 | `role` 为 `cue` 或 `wvc` |
+| `track_segment_state` | 用户移除的分轨，再次扫描时跳过 | `segment_index` |
+| `source` | 原位来源 | `kind`（`directory`、`file`）；`display_name`；`last_known_path`；`monitor_policy`（`off` 为只手动扫描）；`status` |
+| `source_excluded_path` | 来源中排除的子文件夹 | `relative_path` |
+| `ignore_rule` | 从资料库移除、但文件仍在原处的歌曲，扫描时跳过 | 文件身份与 `last_known_path` |
+| `conversion_record` | NCM 文件与转换结果的对应关系 | `source_path`、`output_media_asset_id`、`state` |
 
-各类别的清理方式分三档：用户数据不进入清理；索引、扫描记录和响度测量可以由资料库重建，但代价明显，只提供单独的“重建”；封面、联网结果、主题色和首屏快照等随手可清。响度测量随曲库增长，不设上限，歌曲移出资料库后由维护清掉对应记录。
+`availability` 的取值为 `available`、`missing`（文件不在）、`volumeUnavailable`（磁盘未连接）、`permissionDenied`（没有读取权限）。文件不在时歌曲仍保留，放回原处即可恢复。
 
-`LibraryStorageMaintenance` 在资料库打开时以及之后每隔六小时向后台调度器提交一次空闲任务：按登记表修剪各区域、清理过期导入暂存、删除旧版本留下的文件，并修剪响度记录、收拢搜索索引的预写日志。缓存的生产者写入时也按同样的上限修剪，维护只处理会话结束后遗留的部分。
+### 播放列表与排序
 
-新增缓存时应由统一的存储位置服务提供 URL，并在登记表中写明清理语义。业务代码不自行拼接目录，也不把用户数据写进可整体删除的缓存根目录。
+| 表 | 内容 | 主要列 |
+| --- | --- | --- |
+| `playlist` | 播放列表 | `name`、`description`；`artwork_mode` 为 `custom`、`generated` 或 `none` |
+| `playlist_entry` | 列表中的歌曲 | `position`；`added_at`；`manual` 为 1 时由用户加入 |
+| `playlist_source_binding` | 播放列表跟随的来源 | `source_id`；`relative_path` 是来源中的子文件夹，空值为整个来源 |
+| `playlist_entry_source` | 歌曲因哪一项跟随关系而在列表中 | `binding_id` |
+| `binding_exclusion`、`playlist_exclusion` | 用户从跟随的列表中移除的歌曲，之后的扫描不再加回 | `track_id` |
+| `collection_order` | 各列表的排序方式 | `scope_type`（`allSongs`、`allAlbums`、`allArtists`、`allPlaylists`、`playlist`、`album`、`artist`）、`sort_key`、`sort_order` |
+| `collection_custom_position` | 手动排列的顺序 | `item_id`、`position` |
 
-## 封面缓存
+解除跟随时，只因这项跟随关系而在列表中的歌曲默认随之离开列表，也可以选择保留；歌曲始终留在资料库中。只有明确选择的文件夹才会成为播放列表的跟随来源，单独挑选的文件只加入列表。
 
-封面缓存分为原始字节和显示派生图。缓存键使用曲目 identity、文件名、大小、修改时间和算法版本，不绑定设备上的资料库位置；用户移动资料库时，只要封面内容没有变化，缓存仍可复用。
+### 封面、歌词与动态封面
 
-同一来源和尺寸的并发请求会合并。播放队列变化后，系统以低优先级预热当前曲目、后续曲目和上一首的常用尺寸，但预热不阻塞播放或界面更新。
+| 表 | 内容 | 主要列 |
+| --- | --- | --- |
+| `resource` | 一份封面或歌词 | `hash`；`kind`（`image`、`lyrics`）；`storage` 为 `file` 时在 `Artwork/`，为 `inline` 时在 `resource_data`；`ext`、`width`、`height` |
+| `resource_data` | 歌词文本 | `data` |
+| `resource_link` | 谁在使用它 | `owner_type`、`owner_id`；`role` 为 `artwork`、`playlist.custom`、`playlist.generated`、`lyrics.ttml`、`lyrics.lrc` 或 `lyrics.text`；加上出处列。`resource_hash` 为空表示用户选择不使用 |
+| `resource_variant`、`artwork_color` | 缩略图与主题色，可重建 | `variant`、`colors` |
+| `motion_artwork` | 一份动态封面，文件在 `Motion/` | `hash`、`ext`、`width`、`height`、`duration_ms` |
+| `motion_link` | 歌曲或专辑使用的动态封面 | `variant`（`square`、`tall`）；`loop_start_ms`、`loop_duration_ms`；加上出处列 |
 
-切歌时，播放界面保留旧封面，等新封面准备好后原子替换。目标在磁盘缓存中时，不应进入网络式“加载中”状态；只有确认没有来源或加载失败后才显示占位图。
+### 播放记录与分析
 
-## 外部播放数据
+| 表 | 内容 | 主要列 |
+| --- | --- | --- |
+| `playback_event` | 每次播放 | `played_at`、`played_ms`、`duration_ms`、`outcome`；`title`、`artist`、`album` 保留当时的名称，歌曲删除后记录仍可读 |
+| `audio_analysis` | 响度等分析结果，可重新计算 | `kind`、`algorithm_version`、`values` |
+| `motion_alignment` | 动态封面与音频的对齐 | `offset_ms`、`matched` |
+| `enrichment_record` | 联网查询的完整结果 | `payload`（JSON） |
 
-外部播放的自动结果与用户选择分开保存。自动匹配、自动歌词和自动下载的封面按资料库存入 `Cache/ExternalPlayback`，可以随当前资料库缓存清理；手动匹配与手动歌词保留在全局偏好中，切库后仍然有效。手动封面、来源优先级与禁用项同样属于用户数据，普通缓存清理必须保留。
+### 运行状态
 
-若产品需要“重置外部播放手动数据”，应提供独立的破坏性操作和明确确认，不能把它混入普通缓存清理。
+这些表服务于 App 自身，内容会被定期清理：`background_job` 与 `background_job_item`（任务与逐项结果）、`pending_file_operation`（写到一半的文件操作，下次打开时补完或撤销）、`change_tombstone`（供搜索索引跟进的删除记录）、`migration_state` 与 `migration_source_item`（升级过程）、`grdb_migrations`。
 
-## 播放历史与统计
+## 写入与变更
 
-播放统计由历史事件和曲目聚合字段共同支持。一次有效播放写入历史事件，再更新曲目的播放次数、最近播放时间和偏好统计。删除单条历史事件时，要重新计算受影响曲目的聚合值，不能只删表中一行而留下不一致的统计。
+所有修改经由 `MuciLibraryStore` 包中的命令执行。一个命令是一个事务：要么全部写入，要么什么都没有改变，随后发布一份变更说明，界面、播放队列与搜索索引只更新受影响的部分。
 
-事件身份应稳定且可去重。来自系统通知、进度轮询或来源切换的重复信号不能生成多条等价记录；界面高亮也应绑定稳定事件 ID，而不是依赖会变化的数组位置。
+涉及文件的操作先把意图记入 `pending_file_operation`，再移动文件、提交数据库。App 中途退出后，下次打开会按记录补完或撤销。
 
-重置播放统计属于明确的数据操作，需要同时清除历史事件与曲目聚合字段。切换资料库时，历史数据库和统计 owner 也要随资料库上下文切换，不能继续引用旧资料库。
+导入按批读取与提交，占用的内存与文件总数无关。取消导入时，已经提交的歌曲保留，正在写入的一批会写完。
 
-## 搜索与曲目索引
+## 来源与扫描
 
-SwiftData 曲目索引和 SQLite 搜索索引都可以从资料库 sidecar 重建，因此可以由独立设置项清除。普通缓存清理不删除它们，以免用户只想释放封面缓存时触发大型索引重建。
+App 通过 FSEvents 得知来源中的变化，只读取变化过的文件夹；关闭期间的变化在下次打开时补看。文件按卷、文件编号、大小与修改时间识别，因此移动或改名后仍是同一首歌，歌曲信息、统计与播放列表都会保留。「自动扫描资料库」可以按库关闭，之后由用户手动扫描。
 
-搜索索引用 `user_version` 记录存储格式；版本落后时清空并在下一次同步中重建。n-gram 表以 `WITHOUT ROWID` 聚簇在 `(track_id, field, gram)` 上，只另建按 `gram` 查询的索引。预写日志设有大小上限，全量重建后立即截断。
+原位歌曲的删除有两种方式：
 
-搜索索引保存规范化元数据、歌词纯文本与文件指纹。歌词文件没有变化时，增量更新复用已提取的纯文本；删除曲目时同步删除索引行。具体算法见 [曲库搜索](search.md)。
+- **仅从资料库移除**：文件留在原处并记入 `ignore_rule`，自动扫描不会把它加回；手动重新导入会解除这条记录。
+- **将原文件移到废纸篓**：先移动文件，失败时歌曲保留。
 
-## 导入暂存
+移除来源会移除只属于它的歌曲，外部文件不受影响。
 
-每次导入使用独立会话目录。启动和手动缓存清理可以删除空会话与过期会话，但必须先确认当前没有活动导入；非空目录只有超过设定时效才可清理。
+NCM 文件转换后的音频写在来源文件夹中并使用新文件名，原文件保持不变。视频容器（MP4、M4V、MOV）导入时提取音轨，画面用作封面与动态封面，原视频保持不变。
 
-导入暂存的失败清理不应阻断 App 启动。反过来，导入过程中也不能因为定时清理而删除正在写入的文件，因此活动导入快照是删除前的必要条件。
+## 备份与恢复
 
-## 系统管理缓存
+备份是数据库的完整副本，保存在 `Backups/`，写入后会校验。它包含歌曲信息、播放列表、统计、播放记录与歌词；封面与动态封面的文件在备份保留期内不会被清理。**备份不含音频**，托管资料库的音频请另行备份整个文件夹。
 
-WebKit 和 URLSession 数据由 Apple 框架管理。应用不硬编码删除系统网络或 WebView 存储目录，也不在资料库缓存清理中删除 Cookie、LocalStorage 或 IndexedDB。
+- **自动备份**：资料库有改动时每天最多一次，在空闲时进行。磁盘空间不足时跳过，并在设置中提示。默认开启，可按库关闭。
+- **强制备份**：升级数据库结构和恢复备份之前。
+- **保留**：最多 5 份，总大小不超过数据库的 6 倍，至少留下 1 份。
 
-日志、崩溃报告、更新包，以及 macOS 强制管理的 WebKit/URLSession 容器也不迁入资料库。它们是资料库自包含规则的明确系统例外。
+恢复会先为当前状态再做一份备份，然后用所选备份替换数据库内容。备份之后才加入 `Media/` 的音频不会被删除，可以重新导入。
 
-若以后提供网络数据清理，应调用框架 API，并在界面上与资料库缓存分开命名，让用户能够判断操作范围。
+## 开放格式导出
 
-## 清理操作的设计
+`library bundle-export` 把整个资料库写成一个普通文件夹，不依赖 Muci 就能读取：
 
-一个清理入口应同时回答两件事：会删除什么，以及明确不会删除什么。实现前可以用下面的判断顺序：
+```sh
+muci-automation library bundle-export --dry-run --json
+muci-automation library bundle-export --confirm --json
+```
+
+```text
+library.json
+tracks.jsonl
+albums.jsonl
+artists.jsonl
+playlists.json
+history.jsonl
+resources/<hash>.<ext>      # 封面与歌词
+motion/<hash>.<ext>         # 动态封面
+audio/<音频 ID>.<ext>        # includeAudio 为 false 时没有
+```
+
+`.jsonl` 每行是一个 JSON 对象。时间为 ISO 8601，时长与偏移以秒计，没有值的字段会省略。文件引用一律是从导出文件夹算起的路径。导出先写入隐藏的临时文件夹，完整后才改为正式名称。
+
+| 文件 | 内容 |
+| --- | --- |
+| `library.json` | `format` 为 `muci-library`，`version` 为格式版本（当前 1）；`id`、`name`、`mode`、`exportedAt`、`includesAudio`；`sources` 列出来源的 `id`、`name`、`kind` |
+| `tracks.jsonl` | `id`、`title`、`artist`、`album`、`albumID`、`albumArtist`、`trackNumber`、`discNumber`、`releaseDate`、`genreTags`、`language`、`labelOrCompany`、`description`、`duration`、`addedAt`、`importedAt`、`lyricsOffset`、`qqMusicSongMid`、`musicBrainzReleaseID`、`availability`、`playlistIDs`，以及下表各项 |
+| `albums.jsonl` | `id`、`title`、`artist`、`year`、`releaseDate`、`type`、`description`、`genreTags`、`language`、`labelOrCompany`、`qqMusicAlbumMid`、`artwork`、`loudnessUnified` |
+| `artists.jsonl` | `id`、`name`、`canonicalName`、`foreignName`、`region`、`description`、`genreTags`、`qqMusicSingerMid`、`artwork` |
+| `playlists.json` | 数组，每项有 `id`、`name`、`description`、`createdAt`、`artwork` 与按顺序排列的 `trackIDs` |
+| `history.jsonl` | `id`、`trackID`、`playedAt`、`playedSeconds`、`duration`、`title`、`artist`、`album`、`outcome` |
+
+`tracks.jsonl` 中的嵌套对象：
+
+| 字段 | 内容 |
+| --- | --- |
+| `audio` | `id`、`fileName`、`format`、`codec`、`bitrateKbps`、`sampleRate`、`bitDepth`、`channels`、`isLossless`、`bytes`；`file` 是导出的音频，没有导出时省略 |
+| `segment` | 分轨歌曲在音频中的位置：`index`、`start`、`duration`、`area` |
+| `locations` | 音频在资料库中的位置：`path`、`sourceID` |
+| `credits` | `artistID`、`name`、`role` |
+| `artwork`、`lyrics`、`motion` | 封面路径；歌词的 `format`、`file`、`source`；动态封面的 `variant`、`file`、`loopStart`、`loopDuration` |
+| `stats` | `like`、`playCount`、`completePlayCount`、`skipCount`、`quickSkipCount`、`playedSeconds`、`lastPlayedAt`、`lastCompletedAt`、`lastSkippedAt` |
+| `values` | 每个字段的全部已知值：`field`、`value`、`origin`、`provider`、`chosenByUser` |
+
+只需要部分歌曲的文件时使用 `files export`，可以选择音频、歌词、封面与动态封面。
+
+## 缓存与清理
+
+「设置 › 存储与维护 › 存储空间」按类别列出占用，并分别给出文件大小与实际占用的磁盘空间：APFS 克隆的文件共用同一份数据，删除其中一份未必能腾出空间。
+
+| 类别 | 清理方式 |
+| --- | --- |
+| 音频、资料库内容、备份、App 数据 | 只有明确的删除操作才会移除 |
+| 搜索索引 | 单独重建 |
+| 封面缓存、联网结果、其他缓存 | 可以随时清理 |
+
+`LibraryCacheArea` 登记每个缓存目录的路径、类别、大小上限和清理方式，新增缓存只需登记一处。判断一份数据属于哪一类时，先看它能否完整重建，再看其中有没有用户的选择：
 
 ```text
 数据能否完整重建？
-  ├─ 否 → 用户数据，不进入普通缓存清理
+  ├─ 否 → 用户数据，不进入缓存清理
   └─ 是 → 是否包含用户手动选择？
            ├─ 是 → 单独的重置操作
-           └─ 否 → 可以登记为派生缓存
+           └─ 否 → 登记为缓存
 ```
 
-这条边界比具体目录名更重要。目录会迁移，数据语义不能随之改变。
+外部播放的自动匹配结果属于缓存；用户的手动匹配、手动歌词与手动封面属于用户数据，存放在全局位置，切换资料库后仍然有效。
+
+切歌时，播放界面保留旧封面，新封面准备好后再替换，只有确认没有封面或加载失败后才显示占位图。
+
+搜索索引的结构与算法见 [曲库搜索](search.md)。

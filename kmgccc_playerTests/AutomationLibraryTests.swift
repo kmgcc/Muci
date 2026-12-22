@@ -412,6 +412,141 @@ final class AutomationLibraryTests: XCTestCase {
         XCTAssertTrue(left.isEmpty, "\(left)")
     }
 
+    func testAPlaylistFollowsAndLeavesASource() async throws {
+        try audio("Set/Cat - Night.wav", tone: 0.4)
+        let songs = try await library(), dawn = try XCTUnwrap(songs["Dawn"]), night = try XCTUnwrap(songs["Night"])
+        let sources = try await ask(AutomationMethod.sourceList)
+        let source = try XCTUnwrap((sources["sources"] as? [[String: Any]])?.first?["id"] as? String)
+        let created = try await ask(AutomationMethod.playlistCreate, ["name": "P"])
+        let playlist = try XCTUnwrap((created["playlist"] as? [String: Any])?["id"] as? String, "\(created)")
+        try await ask(AutomationMethod.playlistAddTracks, ["playlistID": playlist, "trackIDs": [dawn]])
+        func shown() async throws -> (tracks: Set<String>, bindings: [[String: Any]]) {
+            let answer = try await ask(AutomationMethod.playlistGet, ["playlistID": playlist])
+            return (Set(try XCTUnwrap(answer["trackIDs"] as? [String])), try XCTUnwrap(answer["bindings"] as? [[String: Any]]))
+        }
+
+        // One folder of the source.
+        let folder: [String: Any] = ["sourceID": source, "playlistID": playlist, "relativePath": "Set"]
+        let preview = try await ask(AutomationMethod.sourceBindPlaylist, folder.merging(["dryRun": true]) { $1 })
+        XCTAssertTrue((preview["message"] as? String)?.contains("1 Track(s) would join") == true, "\(preview)")
+        try await ask(AutomationMethod.sourceBindPlaylist, folder)
+        var now = try await shown()
+        XCTAssertEqual(now.tracks, [dawn, night])
+        XCTAssertEqual(now.bindings.first?["relativePath"] as? String, "Set")
+        XCTAssertEqual(now.bindings.first?["sourceID"] as? String, source)
+        let leaving = try await ask(AutomationMethod.sourceUnbindPlaylist, folder.merging(["dryRun": true]) { $1 })
+        XCTAssertTrue((leaving["message"] as? String)?.contains("1 Track(s) only") == true, "\(leaving)")
+        try await ask(AutomationMethod.sourceUnbindPlaylist, folder)
+        now = try await shown()
+        XCTAssertEqual(now.tracks, [dawn])
+        XCTAssertTrue(now.bindings.isEmpty)
+
+        // The whole source, and its songs stay.
+        try await ask(AutomationMethod.sourceBindPlaylist, ["sourceID": source, "playlistID": playlist])
+        now = try await shown()
+        XCTAssertEqual(now.tracks, Set(songs.values))
+        try await ask(AutomationMethod.sourceUnbindPlaylist, ["bindingID": try XCTUnwrap(now.bindings.first?["id"] as? String), "keepTracks": true])
+        now = try await shown()
+        XCTAssertEqual(now.tracks, Set(songs.values))
+        XCTAssertTrue(now.bindings.isEmpty)
+        try await refused(.invalidRequest, AutomationMethod.sourceUnbindPlaylist, ["sourceID": source, "playlistID": playlist])
+    }
+
+    func testAMovedFolderIsReconnected() async throws {
+        let songs = try await library()
+        let sources = try await ask(AutomationMethod.sourceList)
+        let source = try XCTUnwrap((sources["sources"] as? [[String: Any]])?.first?["id"] as? String)
+        try requireConfirmations()
+        let moved = root.appendingPathComponent("Moved", isDirectory: true)
+        try FileManager.default.moveItem(at: music, to: moved)
+        try await ask(AutomationMethod.sourceReconnect, ["sourceID": source, "path": moved.path, "dryRun": true])
+        try await ask(AutomationMethod.sourceReconnect, ["sourceID": source, "path": moved.path])
+        let after = try await tracks(["filter": ["availability": "available"]])
+        XCTAssertEqual(after, songs)
+        let empty = root.appendingPathComponent("Empty", isDirectory: true)
+        try FileManager.default.createDirectory(at: empty, withIntermediateDirectories: true)
+        try await refused(.authorizationRequired, AutomationMethod.sourceReconnect, ["sourceID": source, "path": empty.path])
+        try FileManager.default.moveItem(at: moved, to: music)
+    }
+
+    func testASongIsPointedAtItsFile() async throws {
+        let songs = try await library(), dawn = try XCTUnwrap(songs["Dawn"])
+        let file = try XCTUnwrap(FileManager.default.contentsOfDirectory(at: music, includingPropertiesForKeys: nil).first { $0.lastPathComponent.contains("Dawn") })
+        try requireConfirmations()
+        try await ask(AutomationMethod.metadataPatch, ["trackID": dawn, "patch": ["title": "Mine", "trackNumber": 3, "discNumber": 2]])
+        try await refused(.invalidRequest, AutomationMethod.metadataPatch, ["trackID": dawn, "patch": ["trackNumber": 1.5]])
+        let away = root.appendingPathComponent("Away", isDirectory: true)
+        try FileManager.default.createDirectory(at: away, withIntermediateDirectories: true)
+        let moved = away.appendingPathComponent("Elsewhere.wav")
+        try FileManager.default.moveItem(at: file, to: moved)
+        try await ask(AutomationMethod.filesRelocate, ["trackID": dawn, "path": moved.path, "dryRun": true])
+        try await refused(.conflict, AutomationMethod.filesRelocate, ["trackID": dawn, "path": moved.path, "expectedRevision": "v1-0"])
+        try await ask(AutomationMethod.filesRelocate, ["trackID": dawn, "path": moved.path])
+        let facts = try await ask(AutomationMethod.filesInspect, ["trackIDs": [dawn]])
+        XCTAssertTrue(String(describing: facts).contains("Elsewhere.wav"), "\(facts)")
+        let page = try await ask(AutomationMethod.libraryTracks, ["filter": ["ids": [dawn]]])
+        let track = try XCTUnwrap((page["tracks"] as? [[String: Any]])?.first { $0["id"] as? String == dawn }, "\(page)")
+        XCTAssertEqual(track["title"] as? String, "Mine")
+        XCTAssertEqual(track["trackNumber"] as? Int, 3)
+        XCTAssertEqual(track["discNumber"] as? Int, 2)
+        XCTAssertEqual(track["availability"] as? String, "available")
+    }
+
+    func testListsAreSortedFromOutside() async throws {
+        let songs = try await library(), dawn = try XCTUnwrap(songs["Dawn"]), noon = try XCTUnwrap(songs["Noon"]), dusk = try XCTUnwrap(songs["Dusk"])
+        try await ask(AutomationMethod.libraryOrderSet, ["scope": "allSongs", "sortKey": "title", "direction": "ascending"])
+        var order = try await ask(AutomationMethod.libraryOrderGet, ["scope": "allSongs"])
+        XCTAssertEqual(order["sortKey"] as? String, "title")
+        XCTAssertEqual(order["direction"] as? String, "ascending")
+        try await refused(.invalidRequest, AutomationMethod.libraryOrderSet, ["scope": "allSongs", "itemIDs": [dawn]])
+        try await refused(.invalidRequest, AutomationMethod.libraryOrderSet, ["scope": "allAlbums", "sortKey": "nothing"])
+        try await refused(.invalidRequest, AutomationMethod.libraryOrderSet, ["scope": "allAlbums", "useCatalog": true])
+
+        let created = try await ask(AutomationMethod.playlistCreate, ["name": "P"])
+        let playlist = try XCTUnwrap((created["playlist"] as? [String: Any])?["id"] as? String)
+        try await ask(AutomationMethod.playlistAddTracks, ["playlistID": playlist, "trackIDs": [dawn, noon, dusk]])
+        let before = try await ask(AutomationMethod.libraryOrderGet, ["playlistID": playlist])
+        try await refused(.invalidRequest, AutomationMethod.libraryOrderSet, ["playlistID": playlist, "itemIDs": [dusk]])
+        try await ask(AutomationMethod.libraryOrderSet, ["playlistID": playlist, "itemIDs": [dusk, dawn, noon], "expectedRevision": try XCTUnwrap(before["revision"] as? String)])
+        order = try await ask(AutomationMethod.libraryOrderGet, ["playlistID": playlist])
+        XCTAssertEqual(order["sortKey"] as? String, "custom")
+        XCTAssertEqual(order["itemIDs"] as? [String], [dusk, dawn, noon])
+        try await refused(.conflict, AutomationMethod.libraryOrderSet, ["playlistID": playlist, "sortKey": "title", "expectedRevision": try XCTUnwrap(before["revision"] as? String)])
+
+        // The window follows.
+        let browse = try XCTUnwrap(host.storeSession?.browse)
+        try await ask(AutomationMethod.libraryOrderSet, ["scope": "allPlaylists", "itemIDs": [playlist]])
+        XCTAssertEqual(browse.collectionOrders.playlists.sort, .custom)
+        try await ask(AutomationMethod.libraryOrderSet, ["scope": "allArtists", "sortKey": "trackCount", "direction": "descending"])
+        XCTAssertEqual(browse.collectionOrders.artists, CollectionOrder(sort: .trackCount, ascending: false))
+    }
+
+    func testTheLibrarysOwnSwitches() async throws {
+        _ = try await library()
+        let session = try XCTUnwrap(host.storeSession)
+        try await ask(AutomationMethod.settingsPatch, ["values": ["automaticScanEnabled": false, "automaticBackupEnabled": false]])
+        XCTAssertEqual(session.sync?.isAutomatic, false)
+        let state = try await session.read { try $0.automaticBackup() }
+        XCTAssertEqual(state, .off)
+        let answer = try await ask(AutomationMethod.settingsGet)
+        XCTAssertEqual((answer["values"] as? [String: Any])?["automaticBackupEnabled"] as? Bool, false, "\(answer)")
+        try await ask(AutomationMethod.settingsPatch, ["values": ["automaticScanEnabled": true, "automaticBackupEnabled": true]])
+        XCTAssertEqual(session.sync?.isAutomatic, true)
+        try await refused(.invalidRequest, AutomationMethod.settingsPatch, ["values": ["automaticBackupEnabled": "yes"]])
+    }
+
+    func testAPlaylistCoverIsDrawnOnRequest() async throws {
+        let songs = try await library(), dawn = try XCTUnwrap(songs["Dawn"])
+        try await ask(AutomationMethod.artworkApply, ["trackID": dawn, "imageBase64": try image(128, red: 0.9), "confirm": true])
+        let created = try await ask(AutomationMethod.playlistCreate, ["name": "P"])
+        let playlist = try XCTUnwrap((created["playlist"] as? [String: Any])?["id"] as? String)
+        try await ask(AutomationMethod.playlistAddTracks, ["playlistID": playlist, "trackIDs": [dawn]])
+        try await ask(AutomationMethod.artworkApply, ["playlistID": playlist, "generate": true, "confirm": true])
+        let cover = try await ask(AutomationMethod.artworkGet, ["playlistID": playlist])
+        XCTAssertEqual((cover["artworks"] as? [[String: Any]])?.first?["available"] as? Bool, true, "\(cover)")
+        try await refused(.invalidRequest, AutomationMethod.artworkApply, ["trackID": dawn, "generate": true, "confirm": true])
+    }
+
     func testBackupsRestoreTheLibrary() async throws {
         let songs = try await library(), dawn = try XCTUnwrap(songs["Dawn"])
         try requireConfirmations()

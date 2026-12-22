@@ -43,6 +43,15 @@ artwork or distinct metadata through `operations.batch`; shared values continue 
 `metadata.patch(trackIDs, ...)`, `artwork.apply(trackIDs, ...)` or `lyrics.refresh(trackIDs)` tools.
 `source.refresh` reconciles Source location and availability and does not overwrite saved metadata.
 
+A Playlist can follow a Source or a folder inside it: `bindings` in `playlist.get` and `source.get` list
+what it follows, `source.bindPlaylist` adds a binding, and `source.unbindPlaylist` removes one (its songs
+leave the Playlist unless `keepTracks:true`; they stay in the Library). When a Playlist holds songs nobody
+added, read `bindings` first. After a Source folder moved use `source.reconnect`, after one song's file moved
+use `files.relocate`; re-importing would lose statistics, edits and Playlist positions.
+
+`library.order.get`/`library.order.set` read and change how any list is sorted, including custom orders
+(`itemIDs`) and, for an album, the online catalog's order (`useCatalog:true`).
+
 ## Required semantics
 
 - Track, File, Library membership, Playlist membership and Source membership are different.

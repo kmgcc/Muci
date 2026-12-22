@@ -293,9 +293,15 @@ final class LibraryBrowseModel {
         trackOrder = TrackOrder(sort: .custom, ascending: true)
     }
 
-    private func readTrackOrder() {
+    /// Sort choices were changed outside the window.
+    func ordersChanged() async {
+        await loadOrders()
+        readTrackOrder(keepsShown: true)
+    }
+
+    private func readTrackOrder(keepsShown: Bool = false) {
         trackOrderRead?.cancel()
-        trackOrder = nil
+        if !keepsShown { trackOrder = nil }
         guard let scope = selection.trackScope else { return }
         let target = selection
         trackOrderRead = Task { [storage] in

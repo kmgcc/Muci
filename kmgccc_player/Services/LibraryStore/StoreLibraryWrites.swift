@@ -146,17 +146,17 @@ final class StoreLibraryWrites {
 
     // MARK: Source bindings
 
-    func bind(_ source: String, to playlist: String) async {
+    func bind(_ source: String, folder: String = "", to playlist: String) async {
         guard let session else { return }
         _ = await attempt("未能绑定播放列表") {
-            try await session.write { try await $0.bindPlaylist(playlist, toSource: source) }
+            try await session.write { try await $0.bindPlaylist(playlist, toSource: source, folder: folder) }
         }
     }
 
-    func unbind(_ binding: String) async {
+    func unbind(_ binding: String, keepingTracks: Bool = false) async {
         guard let session else { return }
         _ = await attempt("未能解除播放列表关系") {
-            try await session.write { try await $0.unbindPlaylist(binding) }
+            try await session.write { try await $0.unbindPlaylist(binding, keepingTracks: keepingTracks) }
         }
     }
 

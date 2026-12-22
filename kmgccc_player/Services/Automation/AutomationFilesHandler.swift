@@ -23,6 +23,7 @@ struct AutomationFilesHandler {
             case AutomationMethod.filesReveal: try await reveal(call)
             case AutomationMethod.filesExport: try await export(call)
             case AutomationMethod.filesRename, AutomationMethod.filesMove: try await move(call)
+            case AutomationMethod.filesRelocate: try await relocate(call)
             case AutomationMethod.filesDelete: try await delete(call)
             default: throw AutomationFailure(.methodNotFound, "Unsupported automation method: \(request.method).")
             }
@@ -222,6 +223,33 @@ struct AutomationFilesHandler {
             operation: method, applied: true, dryRun: false, confirmed: plans.count > 1, affectedTrackIDs: ids,
             files: plans.map { access.summary(now[$0.track.id] ?? $0.track, url: $0.destination) }, failures: failures,
             message: "File operation applied; the Tracks play from their new locations.")
+    }
+
+    /// The file was moved or replaced outside the App: the song plays from
+    /// where it is now.
+    private func relocate(_ call: AutomationCall) async throws -> AutomationFileOperationResult {
+        let method = call.request.method, session = call.session, parameters = call.parameters
+        try requireInPlace(session)
+        let id = try parameters.uuid("trackID", required: true)!, track = try await call.record(id)
+        try call.expect(try parameters.string("expectedRevision"), is: AutomationRevision.token(track.revision))
+        let path = AutomationInteraction.expandPath(try parameters.string("path", required: true)!.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !path.isEmpty, let sync = session.sync else { throw AutomationParameterError.invalidValue("path") }
+        let access = AutomationFileAccess(session)
+        if try call.dryRun() {
+            return AutomationFileOperationResult(operation: method, applied: false, dryRun: true, affectedTrackIDs: [id], files: [access.summary(track)],
+                                                 message: "Preview only. The Track would play from \(path); the App asks for access when it has none.")
+        }
+        let url = try await call.place(path, .file), plan = try await sync.relocation(of: track.id, to: url)
+        if plan.foundCount == 0 {
+            try await call.confirmed(details: .object(["trackID": .string(track.id), "path": .string(url.path), "sameRecording": .boolean(false)]),
+                                     title: StoreSyncService.otherLengthTitle(url), text: StoreSyncService.otherLengthMessage)
+        }
+        try await sync.apply(plan)
+        // Songs cut from one file move together.
+        let affected = try await session.read { store in try store.trackRecords(try store.trackIDs(sharing: [track.assetID])).value }
+        return AutomationFileOperationResult(
+            operation: method, applied: true, dryRun: false, confirmed: plan.foundCount == 0, affectedTrackIDs: affected.map { AutomationLibraryQueries.uuid($0.id) },
+            files: affected.map { access.summary($0, url: url) }, message: "The Track plays from its new file.")
     }
 
     // MARK: Trash

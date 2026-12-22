@@ -197,4 +197,46 @@ extension LibraryStore {
         try pool.releaseMemory()
         return (forced, info.changeSeq, Date().timeIntervalSince(start) * 1000)
     }
+
+    // MARK: Backups on their own
+
+    public enum AutomaticBackup: Sendable, Equatable {
+        /// Switched off by the listener.
+        case off
+        /// Nothing changed since the newest backup, or it is less than a day old.
+        case current
+        case due
+        /// Due, but the disk could not hold it. Older backups are not
+        /// deleted to make room.
+        case noSpace(required: Int64, available: Int64)
+    }
+
+    public static let automaticBackupKey = "automaticBackupEnabled"
+    static let automaticBackupIntervalMs: Int64 = 24 * 3600 * 1000
+    /// What stays free on the disk after a backup.
+    static let backupReserveBytes: Int64 = 1 << 30
+
+    /// §15.2: at most one a day, and only when the library changed since the
+    /// newest backup, whoever made that one.
+    public func automaticBackup(now: Int64 = LibraryStore.nowMs(), availableBytes: Int64? = nil) throws -> AutomaticBackup {
+        if try setting(Self.automaticBackupKey) == .integer(0) { return .off }
+        let seq = try changeSeq()
+        guard seq > 0 else { return .current }
+        if let newest = try backups().first {
+            if now - Int64(newest.createdAt.timeIntervalSince1970 * 1000) < Self.automaticBackupIntervalMs { return .current }
+            // One that cannot be read is no backup.
+            if (try? Self.changeSeq(ofBackup: newest.url)) == seq { return .current }
+        }
+        let size = ["Library.sqlite", "Library.sqlite-wal"].reduce(into: Int64(0)) { $0 += Self.measure(rootURL.appendingPathComponent($1)).logical }
+        let required = size + Self.backupReserveBytes, available = availableBytes ?? HashFileArea.availableBytes(rootURL)
+        return available < required ? .noSpace(required: required, available: available) : .due
+    }
+
+    private static func changeSeq(ofBackup url: URL) throws -> Int64? {
+        var config = Configuration()
+        config.readonly = true
+        let queue = try DatabaseQueue(path: url.path, configuration: config)
+        defer { try? queue.close() }
+        return try queue.read { try Int64.fetchOne($0, sql: "SELECT change_seq FROM library") }
+    }
 }

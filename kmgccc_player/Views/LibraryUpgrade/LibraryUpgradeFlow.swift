@@ -31,10 +31,11 @@ final class LibraryUpgradeFlow {
         migration = LibraryMigrationController(libraries: libraries)
     }
 
-    /// The given library, or the first that waits. It appears once nothing
-    /// else is asking for attention.
+    /// The given library, else the one whose upgrade stopped midway, else the
+    /// first that waits. It appears once nothing else is asking for attention.
     func request(_ library: LegacyLibrary? = nil) {
-        guard let library = library ?? migration.waiting.first else { return }
+        let waiting = migration.waiting
+        guard let library = library ?? waiting.first(where: { $0.started != nil }) ?? waiting.first else { return }
         requestCount += 1
         migration.select(library)
         coordinator.submit(AppPromptRequest(id: .libraryUpgrade, tier: .blocking) { [weak self] in self?.present() ?? false })

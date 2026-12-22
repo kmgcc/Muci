@@ -26,11 +26,13 @@ struct AppKitMainSidebarPaneRoot: View {
             Color.clear
         } else if appSession.hasCompletedInitialSetup, appSession.awaitsLibraryUpgrade {
             LibraryUpgradeSidebarPane()
+                .modifier(NoLibrarySettingsHost(appSession: appSession))
         } else if appSession.hasCompletedInitialSetup {
             // Setup finished without an active library: keep the sidebar and
             // content pane in the same explicit recovery state instead of
             // leaving one half of the window blank.
             LibraryStartupRecoverySidebarPane(appSession: appSession)
+                .modifier(NoLibrarySettingsHost(appSession: appSession))
         } else {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -199,6 +201,30 @@ private struct NoLibraryContentPane: View {
                 }
             }
         }
+    }
+}
+
+/// Opens Settings from the menu while no library is open, when the sidebar
+/// that does it otherwise is absent. Pages that need a library say so.
+private struct NoLibrarySettingsHost: ViewModifier {
+    let appSession: AppSessionHost
+    @State private var isPresented = false
+
+    func body(content: Content) -> some View {
+        content
+            .onReceive(NotificationCenter.default.publisher(for: .presentSettingsFromMenu)) { _ in
+                AppPromptCoordinator.shared.setObstruction(.settingsSheet, active: true)
+                isPresented = true
+            }
+            .sheet(isPresented: $isPresented, onDismiss: {
+                AppPromptCoordinator.shared.setObstruction(.settingsSheet, active: false)
+            }) {
+                SettingsView()
+                    .environment(AppSettings.shared)
+                    .environment(appSession.uiState)
+                    .environmentObject(appSession)
+                    .environmentObject(ThemeStore.shared)
+            }
     }
 }
 

@@ -29,6 +29,8 @@ struct AutomationLibraryHandler {
             case AutomationMethod.libraryStats: try await stats(call)
             case AutomationMethod.libraryReport: try await report(call)
             case AutomationMethod.libraryBundleExport: try await exportBundle(call)
+            case AutomationMethod.libraryOrderGet: try await AutomationOrderHandler().get(call)
+            case AutomationMethod.libraryOrderSet: try await AutomationOrderHandler().set(call)
             case AutomationMethod.librarySelectionList: try await listSelections(call)
             case AutomationMethod.librarySelectionCreate: try await createSelection(call)
             case AutomationMethod.librarySelectionGet: try await selection(call)

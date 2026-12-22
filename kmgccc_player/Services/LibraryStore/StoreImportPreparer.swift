@@ -96,6 +96,9 @@ nonisolated struct StoreImportPreparer: ImportPreparer {
         }
         if !match.isProgram || moved {
             guard approvedSplits.contains(match.assetID) else {
+                // Only a chosen file asks. A scan that listed the folder while
+                // an import was writing meets songs it took for new ones.
+                guard request.isManual else { return .reuse(reuse(match, at: place)) }
                 splits.add(file, match: match, tracks: program.tracks, sheet: program.sheet)
                 return .skipped("waiting for split approval")
             }

@@ -30,6 +30,8 @@ public struct SourceBinding: Sendable, Equatable, Identifiable {
     public var playlistName: String
     /// Empty: the whole source.
     public var relativePath: String
+    /// "on", "off" (new songs stay out) or "inherit".
+    public var monitorPolicy: String
 }
 
 /// One folder of a source's tree.
@@ -76,10 +78,11 @@ extension LibraryStore {
             let excluded = Dictionary(grouping: try Row.fetchAll(db, sql: "SELECT source_id, relative_path FROM source_excluded_path ORDER BY relative_path"),
                                       by: { $0["source_id"] as String }).mapValues { $0.map { $0["relative_path"] as String } }
             let bindings = Dictionary(grouping: try Row.fetchAll(db, sql: """
-                SELECT b.id, b.source_id, b.playlist_id, b.relative_path, p.name FROM playlist_source_binding b
+                SELECT b.id, b.source_id, b.playlist_id, b.relative_path, b.monitor_policy, p.name FROM playlist_source_binding b
                 JOIN playlist p ON p.id = b.playlist_id ORDER BY b.created_at, b.id
                 """), by: { $0["source_id"] as String }).mapValues { rows in
-                rows.map { SourceBinding(id: $0["id"], playlistID: $0["playlist_id"], playlistName: $0["name"], relativePath: $0["relative_path"]) }
+                rows.map { SourceBinding(id: $0["id"], playlistID: $0["playlist_id"], playlistName: $0["name"], relativePath: $0["relative_path"],
+                                         monitorPolicy: $0["monitor_policy"]) }
             }
             return try Row.fetchAll(db, sql: """
                 SELECT id, kind, display_name, last_known_path, root_bookmark, status, monitor_policy, last_reconciled_at FROM source ORDER BY created_at, id

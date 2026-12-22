@@ -28,6 +28,8 @@ struct AutomationSourceHandler {
             case AutomationMethod.sourceRefresh: try await refresh(call)
             case AutomationMethod.sourceCreate: try await create(call)
             case AutomationMethod.sourceBindPlaylist: try await bind(call)
+            case AutomationMethod.sourceUnbindPlaylist: try await unbind(call)
+            case AutomationMethod.sourceReconnect: try await reconnect(call)
             case AutomationMethod.sourceSetExcludedPath: try await exclude(call)
             case AutomationMethod.sourceSetMonitorPolicy: try await monitor(call)
             case AutomationMethod.sourceRemove: try await remove(call)
@@ -51,7 +53,7 @@ struct AutomationSourceHandler {
             id: AutomationLibraryQueries.uuid(source.id), mode: source.kind.rawValue, displayName: source.displayName, path: source.lastKnownPath,
             status: source.status, lastScan: source.lastCheckedAt.map(AutomationLibraryQueries.date),
             playlistIDs: source.bindings.map { AutomationLibraryQueries.uuid($0.playlistID) }, excludedRelativePaths: source.excludedPaths,
-            monitorPolicy: source.monitorPolicy)
+            monitorPolicy: source.monitorPolicy, bindings: AutomationLibraryQueries.bindings(source))
     }
 
     /// What a change left, as `source.*` writes answer.
@@ -204,19 +206,7 @@ struct AutomationSourceHandler {
                 message: "The requested Source already exists; no duplicate Source was created" + (playlistID == nil ? "." : " and the Playlist binding was applied."))
         }
 
-        // A place the library may read already needs no picker.
-        var selected: URL?
-        if let path {
-            let url = URL(fileURLWithPath: path, isDirectory: mode == .directory), roots = Array(AutomationFileAccess(session).sourceRoots.values)
-            let trusted = await session.trustedAudioRoot()
-            let isOpen = try await offMain {
-                FileManager.default.fileExists(atPath: path) && AutomationFileAccess.isDirectory(url) == (mode == .directory)
-                    && (roots.filter(AutomationFileAccess.isDirectory) + [trusted].compactMap { $0 }).contains { AutomationFileAccess.isAuthorized(url, inside: $0) }
-            }
-            if isOpen { selected = url }
-        }
-        if selected == nil { selected = try await AutomationInteraction.requestSourceURL(mode: mode, requestedPath: path) }
-        guard let selected else { throw AutomationFailure.interactionCancelled }
+        let selected = try await call.place(path, mode)
         let selection = LibraryInitialImportSelection(urls: [selected])
         defer { selection.release() }
         guard selection.hasUsableAccess else { throw AutomationFailure.sourceNotAuthorized(path: selected.path) }
@@ -226,17 +216,66 @@ struct AutomationSourceHandler {
             message: "Source authorization accepted; import started as a Job" + (playlistID == nil ? "." : ", and the Playlist will follow the Source."))
     }
 
+    /// A moved folder keeps its songs, their information and its playlists.
+    private func reconnect(_ call: AutomationCall) async throws -> AutomationSourceCreateResult {
+        let source = try await source(call), session = call.session
+        let path = AutomationInteraction.expandPath(try call.parameters.string("path", required: true)!.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard source.kind == .directory else {
+            throw AutomationFailure(.invalidRequest, "Only folder Sources can be reconnected; use files.relocate for a song's own file.", details: .object(["sourceID": .string(source.id)]))
+        }
+        guard !path.isEmpty, let sync = session.sync else { throw AutomationParameterError.invalidValue("path") }
+        if try call.dryRun() {
+            return AutomationSourceCreateResult(applied: false, source: Self.summary(source), selectedPath: path,
+                                                message: "Preview only. The Source would read its files from this folder; the App asks for access when it has none.")
+        }
+        let url = try await call.place(path, .directory)
+        do {
+            if try await sync.lacksSongs(of: source.id, at: url) {
+                try await call.confirmed(
+                    details: .object(["sourceID": .string(source.id), "path": .string(url.path), "foundTrackCount": .number(0)]),
+                    title: "这个文件夹里没有“\(source.displayName)”的歌曲", text: StoreSyncService.emptyFolderMessage)
+            }
+            try await sync.reconnect(source.id, to: url)
+        } catch StoreSyncService.ReconnectError.overlaps(let name) {
+            throw AutomationFailure(.invalidRequest, "This folder overlaps the Source \(name).", details: .object(["path": .string(url.path)]))
+        }
+        return try await changed(source, call, "Source reconnected and scanned.")
+    }
+
     private func bind(_ call: AutomationCall) async throws -> AutomationSourceCreateResult {
         let playlistID = try call.parameters.uuid("playlistID", required: true)!
         let folder = try call.parameters.string("relativePath")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         _ = try await call.playlist(playlistID)
         let source = try await source(call)
         guard folder.isEmpty || TrackMediaLocator.isSafeRelativePath(folder) else { throw AutomationParameterError.invalidValue("relativePath") }
+        let joining = try await call.session.read { try $0.tracksJoining(playlist: playlistID.uuidString, source: source.id, folder: folder) }
         if try call.dryRun() {
-            return AutomationSourceCreateResult(applied: false, source: Self.summary(source), message: "Preview only. The Source-to-Playlist binding will be persisted.")
+            return AutomationSourceCreateResult(applied: false, source: Self.summary(source), message: "Preview only. \(joining) Track(s) would join the Playlist now, and later ones as scans find them.")
         }
         _ = try await call.session.write { try await $0.bindPlaylist(playlistID.uuidString, toSource: source.id, folder: folder) }
-        return try await changed(source, call, "Source-to-Playlist binding updated.")
+        return try await changed(source, call, "Source-to-Playlist binding updated; \(joining) Track(s) joined the Playlist.")
+    }
+
+    private func unbind(_ call: AutomationCall) async throws -> AutomationSourceCreateResult {
+        let parameters = call.parameters, keeps = try parameters.boolean("keepTracks", default: false), all = try await sources(call)
+        let match: (SourceRow, SourceBinding)?
+        if let id = try parameters.uuid("bindingID") {
+            guard parameters.values.keys.allSatisfy({ !["sourceID", "playlistID", "relativePath"].contains($0) }) else { throw AutomationParameterError.invalidValue("bindingID") }
+            match = all.lazy.compactMap { source in source.bindings.first { $0.id == id.uuidString }.map { (source, $0) } }.first
+        } else {
+            let source = try await source(call), playlistID = try parameters.uuid("playlistID", required: true)!
+            let folder = try parameters.string("relativePath")?.trimmingCharacters(in: CharacterSet(charactersIn: "/").union(.whitespacesAndNewlines)) ?? ""
+            match = source.bindings.first { $0.playlistID == playlistID.uuidString && $0.relativePath == folder }.map { (source, $0) }
+        }
+        guard let (source, binding) = match else { throw AutomationParameterError.missingResource("bindingID, or sourceID with playlistID and relativePath") }
+        if try call.dryRun() {
+            let held = try await call.session.read { try $0.tracksOnlyHeld(byBinding: binding.id) }
+            return AutomationSourceCreateResult(applied: false, source: Self.summary(source), message: keeps
+                ? "Preview only. The Playlist would stop following the Source and keep its Tracks."
+                : "Preview only. \(held) Track(s) only this binding holds would leave the Playlist; they stay in the Library.")
+        }
+        let left = try await call.session.write { try await $0.unbindPlaylist(binding.id, keepingTracks: keeps) }
+        return try await changed(source, call, "The Playlist no longer follows the Source; \(left) Track(s) left the Playlist.")
     }
 
     private func exclude(_ call: AutomationCall) async throws -> AutomationSourceCreateResult {
@@ -284,5 +323,23 @@ struct AutomationSourceHandler {
             text: "要从资料库移除“\(source.displayName)”和其中的 \(leaving) 首歌曲吗？磁盘上的文件会保留。")
         try await session.removeSource(source.id)
         return AutomationSourceCreateResult(applied: true, selectedPath: source.lastKnownPath, message: "Source removed; physical files were retained.")
+    }
+}
+
+extension AutomationCall {
+    /// The folder or file a client names. A place the library may read
+    /// already needs no picker.
+    func place(_ path: String?, _ mode: ReferencedSourceMode) async throws -> URL {
+        if let path {
+            let url = URL(fileURLWithPath: path, isDirectory: mode == .directory), roots = Array(AutomationFileAccess(session).sourceRoots.values)
+            let trusted = await session.trustedAudioRoot()
+            let isOpen = try await offMain {
+                FileManager.default.fileExists(atPath: path) && AutomationFileAccess.isDirectory(url) == (mode == .directory)
+                    && (roots.filter(AutomationFileAccess.isDirectory) + [trusted].compactMap { $0 }).contains { AutomationFileAccess.isAuthorized(url, inside: $0) }
+            }
+            if isOpen { return url }
+        }
+        guard let url = try await AutomationInteraction.requestSourceURL(mode: mode, requestedPath: path) else { throw AutomationFailure.interactionCancelled }
+        return url
     }
 }

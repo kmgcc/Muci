@@ -48,4 +48,29 @@ import Testing
         let usage = try f.store.storageUsage()
         #expect(usage.artwork.count == 1 && usage.artwork.logical == 5000 && usage.database.logical > 0)
     }
+
+    @Test func backsUpOnceADayAndOnlyAfterChanges() async throws {
+        let f = try Fixture()
+        let plenty = Int64.max
+        #expect(try f.store.automaticBackup(availableBytes: plenty) == (try f.store.changeSeq() > 0 ? .due : .current))
+        let id = try await f.track("A")
+        #expect(try f.store.automaticBackup(availableBytes: plenty) == .due)
+        guard case .noSpace(let required, 5) = try f.store.automaticBackup(availableBytes: 5) else { Issue.record("space not checked"); return }
+        #expect(required > LibraryStore.backupReserveBytes)
+
+        try f.store.createBackup()
+        let tomorrow = LibraryStore.nowMs() + Self.day + 60_000
+        #expect(try f.store.automaticBackup(now: tomorrow, availableBytes: plenty) == .current)
+        try await f.store.removeTracks([id])
+        #expect(try f.store.automaticBackup(availableBytes: plenty) == .current)
+        #expect(try f.store.automaticBackup(now: tomorrow, availableBytes: plenty) == .due)
+
+        // Upkeep is no change of the listener's.
+        try f.store.createBackup()
+        _ = try f.store.runMaintenance(searchSyncedSeq: nil)
+        #expect(try f.store.automaticBackup(now: tomorrow, availableBytes: plenty) == .current)
+
+        _ = try await f.store.setSetting(LibraryStore.automaticBackupKey, .integer(0))
+        #expect(try f.store.automaticBackup(now: tomorrow, availableBytes: plenty) == .off)
+    }
 }

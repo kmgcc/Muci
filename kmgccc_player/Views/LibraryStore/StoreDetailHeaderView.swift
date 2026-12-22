@@ -5,7 +5,8 @@
 //  The header of a v2 playlist, album or artist page: cover, title, the album's
 //  artist (opens their page), metadata, the description (opens the
 //  reader), the play button and the edit button. v1's layout and type:
-//  a playlist edits its name, description and cover in place; an album
+//  a playlist edits its name, description, cover and the folders it
+//  follows in place; an album
 //  or artist opens its information editor.
 //
 
@@ -232,6 +233,10 @@ struct StoreDetailHeaderView: View {
                     HeaderEditButton(isEditing: isEditing, colorScheme: colorScheme, buttonHeight: buttonHeight,
                                      symbolName: "pencil", action: edit)
                         .help(header.kind == .playlist ? (isEditing ? "保存" : "编辑") : "编辑信息")
+                }
+                if case .playlist(let id) = selection, let session, !session.isManaged {
+                    PlaylistSourceButton(session: session, playlistID: id, playlistName: header.title, isEditing: isEditing, buttonHeight: buttonHeight)
+                        .id(id)
                 }
             }
         }

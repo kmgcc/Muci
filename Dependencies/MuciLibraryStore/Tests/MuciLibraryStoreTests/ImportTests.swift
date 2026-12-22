@@ -284,6 +284,48 @@ import Testing
         #expect(try lib.count("SELECT count(*) FROM track") == 4)
     }
 
+    /// Files picked inside a followed or unfollowed folder are the user's
+    /// own additions: the folder is not put on the playlist, and they stay
+    /// when the playlist stops following it.
+    @Test func filesPickedInsideASourceNeverBindIt() async throws {
+        let lib = try Library()
+        for name in ["in/a", "in/b", "out/c"] { try lib.file("\(name).flac") }
+        let source = try await lib.source()
+        _ = try await lib.scan(source)
+        let playlist = try await lib.store.createPlaylist(name: "P")
+        let a = lib.music.appendingPathComponent("in/a.flac")
+        #expect(try await lib.pick([a], playlist: playlist).playlistAdditions == 1)
+        #expect(try lib.count("SELECT count(*) FROM playlist_source_binding") == 0)
+        try lib.file("in/d.flac")
+        _ = try await lib.scan(source)
+        #expect(try lib.titles(in: playlist) == ["a"])
+
+        #expect(try lib.store.tracksJoining(playlist: playlist, source: source, folder: "in") == 2)
+        let binding = try await lib.store.bindPlaylist(playlist, toSource: source, folder: "in")
+        #expect(try lib.titles(in: playlist) == ["a", "b", "d"])
+        #expect(try lib.store.tracksJoining(playlist: playlist, source: source) == 1)
+        let e = try lib.file("in/e.flac")
+        #expect(try await lib.pick([lib.music.appendingPathComponent("in/b.flac"), e], playlist: playlist).playlistAdditions == 1)
+        #expect(try lib.store.tracksOnlyHeld(byBinding: binding) == 1)
+        #expect(try await lib.store.unbindPlaylist(binding) == 1)
+        #expect(try lib.titles(in: playlist) == ["a", "b", "e"])
+    }
+
+    @Test func unbindingCanKeepTheSongs() async throws {
+        let lib = try Library()
+        for name in ["a", "b"] { try lib.file("\(name).flac") }
+        let source = try await lib.source()
+        _ = try await lib.scan(source)
+        let playlist = try await lib.store.createPlaylist(name: "P")
+        let binding = try await lib.store.bindPlaylist(playlist, toSource: source)
+        #expect(try await lib.store.unbindPlaylist(binding, keepingTracks: true) == 0)
+        #expect(try lib.titles(in: playlist) == ["a", "b"])
+        #expect(try lib.count("SELECT count(*) FROM playlist_entry WHERE manual = 0") == 0)
+        try lib.file("c.flac")
+        _ = try await lib.scan(source)
+        #expect(try lib.titles(in: playlist) == ["a", "b"])
+    }
+
     @Test func missingPlaylistStopsTheImportFirst() async throws {
         let lib = try Library()
         let url = try lib.file("a.flac")

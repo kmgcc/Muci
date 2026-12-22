@@ -45,7 +45,10 @@ struct AutomationPlaylistHandler {
 
     private func get(_ call: AutomationCall) async throws -> AutomationPlaylistDetailResult {
         let playlist = try await playlist(call)
-        return AutomationPlaylistDetailResult(playlist: Queries.summary(playlist), trackIDs: try await members(of: playlist, call))
+        let sources = try await call.session.read { try $0.sources().value }
+        return AutomationPlaylistDetailResult(
+            playlist: Queries.summary(playlist), trackIDs: try await members(of: playlist, call),
+            bindings: sources.flatMap(Queries.bindings).filter { $0.playlistID == Queries.uuid(playlist.id) })
     }
 
     private func diff(_ call: AutomationCall) async throws -> AutomationPlaylistDiffResult {

@@ -258,7 +258,7 @@ private struct AutomationCLI {
             params = nil
         case "library":
             guard let action = args.first else {
-                writeDiagnostic("usage error: library requires list, get, tracks, stats, report, bundle-export, selection-list, selection-create, selection-get, selection-delete, import, create, open, switch, rename, relocate, remove or migration")
+                writeDiagnostic("usage error: library requires list, get, tracks, stats, report, bundle-export, selection-list, selection-create, selection-get, selection-delete, import, create, open, switch, rename, relocate, remove, order, sort or migration")
                 return .usage
             }
             args.removeFirst()
@@ -469,6 +469,28 @@ private struct AutomationCLI {
                     "dryRun": .boolean(options.dryRun),
                     "confirm": .boolean(options.confirm)
                 ])
+            case "order", "sort":
+                // A list by name, or one Playlist, artist or album by its flag.
+                var values = entityTargetValues(from: options)
+                if let scope = args.first {
+                    guard values.isEmpty else { writeDiagnostic("usage error: library \(action) takes a list name or one target flag"); return .usage }
+                    values["scope"] = .string(scope)
+                }
+                guard args.count <= 1, !values.isEmpty else {
+                    writeDiagnostic("usage error: library \(action) requires allSongs, allAlbums, allArtists, allPlaylists or one target flag")
+                    return .usage
+                }
+                if action == "sort" {
+                    guard case .object(let extra)? = options.paramsJSON else {
+                        writeDiagnostic("usage error: library sort requires --params-json with sortKey and direction, or itemIDs")
+                        return .usage
+                    }
+                    values.merge(extra) { target, _ in target }
+                    values["dryRun"] = .boolean(options.dryRun)
+                    if let expectedRevision = options.expectedRevision { values["expectedRevision"] = .string(expectedRevision) }
+                }
+                method = action == "sort" ? AutomationMethod.libraryOrderSet : AutomationMethod.libraryOrderGet
+                params = .object(values)
             case "migration":
                 let verb = args.first ?? ""
                 args = Array(args.dropFirst())
@@ -645,7 +667,7 @@ private struct AutomationCLI {
             }
         case "source":
             guard let action = args.first else {
-                writeDiagnostic("usage error: source requires list, get, config-export, config-import, rename, refresh, create, bind, exclude, include, watch, unwatch or remove")
+                writeDiagnostic("usage error: source requires list, get, config-export, config-import, rename, refresh, create, bind, unbind, reconnect, exclude, include, watch, unwatch or remove")
                 return .usage
             }
             args.removeFirst()
@@ -728,6 +750,41 @@ private struct AutomationCLI {
                 if args.count == 3 { values["relativePath"] = .string(args[2]) }
                 method = AutomationMethod.sourceBindPlaylist
                 params = .object(values)
+            case "unbind":
+                guard (1...3).contains(args.count) else {
+                    writeDiagnostic("usage error: source unbind requires a binding ID, or a source ID, playlist ID and optional relative path")
+                    return .usage
+                }
+                var values: [String: AutomationJSONValue] = [:]
+                if let paramsJSON = options.paramsJSON {
+                    guard case .object(let extra) = paramsJSON else {
+                        writeDiagnostic("usage error: source unbind --params-json must be an object")
+                        return .usage
+                    }
+                    values = extra
+                }
+                if args.count == 1 {
+                    values["bindingID"] = .string(args[0])
+                } else {
+                    values["sourceID"] = .string(args[0])
+                    values["playlistID"] = .string(args[1])
+                    if args.count == 3 { values["relativePath"] = .string(args[2]) }
+                }
+                values["dryRun"] = .boolean(options.dryRun)
+                method = AutomationMethod.sourceUnbindPlaylist
+                params = .object(values)
+            case "reconnect":
+                guard args.count == 2 else {
+                    writeDiagnostic("usage error: source reconnect requires a source ID and the folder it is in now")
+                    return .usage
+                }
+                method = AutomationMethod.sourceReconnect
+                params = .object([
+                    "sourceID": .string(args[0]),
+                    "path": .string(args[1]),
+                    "dryRun": .boolean(options.dryRun),
+                    "confirm": .boolean(options.confirm)
+                ])
             case "exclude", "include":
                 guard args.count == 2 else {
                     writeDiagnostic("usage error: source \(action) requires a source ID and relative path")
@@ -767,11 +824,25 @@ private struct AutomationCLI {
                 return .usage
             }
         case "files":
-            guard let action = args.first, action == "reveal" || action == "export" else {
-                writeDiagnostic("usage error: files supports reveal or export")
+            guard let action = args.first, ["reveal", "export", "relocate"].contains(action) else {
+                writeDiagnostic("usage error: files supports reveal, export or relocate")
                 return .usage
             }
             args.removeFirst()
+            if action == "relocate" {
+                guard args.count == 2 else {
+                    writeDiagnostic("usage error: files relocate requires a Track ID and the audio file it plays from now")
+                    return .usage
+                }
+                var values: [String: AutomationJSONValue] = [
+                    "trackID": .string(args[0]), "path": .string(args[1]),
+                    "dryRun": .boolean(options.dryRun), "confirm": .boolean(options.confirm)
+                ]
+                if let expectedRevision = options.expectedRevision { values["expectedRevision"] = .string(expectedRevision) }
+                method = AutomationMethod.filesRelocate
+                params = .object(values)
+                break
+            }
             let maximum = action == "reveal" ? 50 : 500
             guard (1...maximum).contains(args.count) else {
                 writeDiagnostic("usage error: files \(action) requires 1 to \(maximum) Track IDs")
@@ -2004,6 +2075,12 @@ private struct AutomationCLI {
           library relocate <id> [parent]
                                    Move a library to a new parent folder
           library remove <id>     Move a library to macOS Trash
+          library order <list> | --playlist-id/--artist-id/--album-key <id>
+                                  Read how allSongs, allAlbums, allArtists, allPlaylists
+                                  or one Playlist, artist or album is sorted
+          library sort <list> | a target flag --params-json '{"sortKey":"title","direction":"ascending"}'
+                                  Change the sorting; itemIDs saves a custom order;
+                                  with --album-key, {"useCatalog":true} follows the online album
           library migration status Old libraries and the upgrade in progress
           library migration start [id]
                                    Upgrade a library from before 2.5
@@ -2036,11 +2113,17 @@ private struct AutomationCLI {
           source refresh <id>      Refresh one authorized source (use --dry-run to preview)
           source create [path]     Request a folder/file Source through the App picker
           source bind <source-id> <playlist-id> [relative-path]
+          source unbind <binding-id> | <source-id> <playlist-id> [relative-path]
+                                   Stop following; --params-json '{"keepTracks":true}' keeps its songs
+          source reconnect <source-id> <folder>
+                                   Point a moved folder Source at its new place
           source exclude|include <source-id> <relative-path>
           source watch|unwatch <source-id>
           source remove <id>       Remove a Source (App confirmation required)
           files reveal <track-id>... Reveal authorized files in Finder
           files export <track-id>... Copy audio through an App folder picker
+          files relocate <track-id> <file>
+                                  Point a Track at the audio file it plays from now
           playback state|play|play-playlist|toggle|pause|next|previous|seek|volume|mode
           queue get|upcoming|replace|enqueue|enqueue-next|remove|reorder|clear
           history list|stats|clear Read, aggregate or clear listening history

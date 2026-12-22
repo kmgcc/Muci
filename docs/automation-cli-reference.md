@@ -34,10 +34,10 @@ muci-automation history list --track-id 00000000-0000-0000-0000-000000000001 \
 ```text
 system ping|info
 automation tools|describe <method>|capabilities|scopes|call <method>
-library list|get|tracks|stats|report|bundle-export|selection-list|selection-create|selection-get|selection-delete|import|create|open|switch|rename|relocate|remove
+library list|get|tracks|stats|report|order|sort|bundle-export|selection-list|selection-create|selection-get|selection-delete|import|create|open|switch|rename|relocate|remove
 playlist list|get|create|rename|delete|add|add-selection|remove|replace|reorder|diff|import|export
-source list|get|config-export|config-import|rename|create|bind|exclude|include|watch|unwatch|remove|refresh
-files reveal|export
+source list|get|config-export|config-import|rename|create|bind|unbind|reconnect|exclude|include|watch|unwatch|remove|refresh
+files reveal|export|relocate
 metadata get|export|import|search|apply-candidate|patch
 artwork search|get|apply|apply-candidate
 lyrics get|search|candidates|compare|apply|refresh
@@ -242,6 +242,7 @@ muci-automation library migration report --json
 
 `source exclude/include <source-id> <relative-path>` 修改 Source 的目录排除规则，只影响
 未来扫描，不删除已经存在的 Track。`settings patch` 支持 `referencedTrackDeletePolicy`、
+`automaticScanEnabled`、`automaticBackupEnabled`、`motionArtworkFetchEnabled`、
 `deferImportEnrichment`、`globalArtworkTintEnabled`、`audioVisualizationHDREnabled`、
 `dockProgressVisible` 和 `appearanceMode`；`settings schema` 返回适用范围与默认值，
 `settings validate` 无副作用，`settings reset` 恢复支持项默认值。启用 `recycleSource` 仍需
@@ -249,6 +250,35 @@ muci-automation library migration report --json
 `storage backups` 列出备份，`storage restore <name> --confirm` 恢复其中一份，恢复前的状态会另存一份备份；
 `storage backup-delete <name> --confirm` 删除一份。`storage orphans` 列出没有记录的文件，
 `storage repair` 重建搜索索引与缩略图。
+
+Playlist 可以跟随一个来源或来源中的子文件夹，之后扫描到的歌曲会自动加入。`source get` 与
+`playlist get` 的 `bindings` 列出每一项跟随关系及其 ID：
+
+```sh
+muci-automation source bind SOURCE-ID PLAYLIST-ID --dry-run --json
+muci-automation source unbind BINDING-ID --dry-run --json
+muci-automation source unbind SOURCE-ID PLAYLIST-ID "Albums/Live" --params-json '{"keepTracks":true}' --json
+muci-automation source reconnect SOURCE-ID "/Volumes/Music/Library" --json
+muci-automation files relocate TRACK-ID "/Volumes/Music/Song.flac" --json
+```
+
+解除跟随后，只因这项关系而在 Playlist 中的歌曲会离开 Playlist，`keepTracks` 把它们留下；歌曲始终保留在资料库中。
+`source reconnect` 用于整个来源文件夹被移动之后，`files relocate` 用于单首歌曲的文件被移动或替换之后，
+两者都保留歌曲信息、统计与 Playlist。App 尚无权限的位置会打开选择面板；所选文件夹里没有该来源的歌曲，
+或所选文件与原歌曲时长不同时，需要 `--confirm` 与 App 前台确认。
+
+`library order` 读取列表的排序方式，`library sort` 修改它。列表可以是 `allSongs`、`allAlbums`、`allArtists`、
+`allPlaylists`，也可以用 `--playlist-id`、`--artist-id` 或 `--album-key` 指定一个：
+
+```sh
+muci-automation library order allAlbums --json
+muci-automation library sort allSongs --params-json '{"sortKey":"title","direction":"ascending"}' --json
+muci-automation library sort --playlist-id PLAYLIST-ID --params-json '{"itemIDs":["TRACK-2","TRACK-1"]}' --json
+muci-automation library sort --album-key 'artist::album' --params-json '{"useCatalog":true}' --json
+```
+
+`itemIDs` 保存手动顺序并立即采用；Playlist 须列出全部歌曲，其他列表中未列出的排在后面。`allSongs` 没有手动顺序。
+`useCatalog` 按联网曲序整理专辑，`catalogAlbumID` 可指定所依据的 QQ 音乐专辑。
 
 `source get <id>` 读取来源策略、排除项、歌单绑定与扫描状态；`source rename <id> <name>`
 只更改显示名。`source refresh <id>` 在授权 Source 上立即返回 `sourceScan` Job；`source create [path]`

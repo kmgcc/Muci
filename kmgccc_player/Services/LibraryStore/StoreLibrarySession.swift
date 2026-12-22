@@ -257,6 +257,15 @@ final class StoreLibrarySession {
         return ReferencedTrackDeletePolicy(rawValue: value) ?? .onlyLibrary
     }
 
+    func backsUpAutomatically() async throws -> Bool {
+        try await read { try $0.setting(LibraryStore.automaticBackupKey) != .integer(0) }
+    }
+
+    func setBacksUpAutomatically(_ enabled: Bool) async throws {
+        _ = try await write { try await $0.setSetting(LibraryStore.automaticBackupKey, .integer(enabled ? 1 : 0)) }
+        work?.backupSettingChanged()
+    }
+
     func setDeletePolicy(_ policy: ReferencedTrackDeletePolicy) async throws {
         _ = try await write { try await $0.setSetting("referencedTrackDeletePolicy", .text(policy.rawValue)) }
     }

@@ -146,6 +146,14 @@ nonisolated enum AutomationLibraryQueries {
         digest("selection-v1-", Data(([libraryID.uuidString] + trackIDs.map(\.uuidString)).joined(separator: "\n").utf8))
     }
 
+    /// The playlists that follow a source.
+    static func bindings(_ source: SourceRow) -> [AutomationSourceBinding] {
+        source.bindings.map { binding in
+            AutomationSourceBinding(id: uuid(binding.id), sourceID: uuid(source.id), sourceName: source.displayName, playlistID: uuid(binding.playlistID),
+                                    playlistName: binding.playlistName, relativePath: binding.relativePath, monitorPolicy: binding.monitorPolicy)
+        }
+    }
+
     static func digest(_ prefix: String, _ data: Data) -> String {
         prefix + SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
@@ -207,6 +215,8 @@ nonisolated enum AutomationLibraryQueries {
             language: track.language,
             labelOrCompany: track.labelOrCompany,
             releaseDate: track.releaseDate.flatMap(releaseDate),
+            trackNumber: track.trackNumber,
+            discNumber: track.discNumber,
             qqMusicSongMid: track.qqMusicSongMid,
             metadataSource: track.metadataSource,
             metadataFetchedAt: track.metadataFetchedAt.flatMap { TrackEditValues.date($0) },
@@ -297,6 +307,7 @@ nonisolated enum AutomationLibraryQueries {
     static func document(_ track: TrackRecord) -> AutomationMetadataDocumentTrack {
         func text(_ value: String?) -> AutomationJSONValue { value.map(AutomationJSONValue.string) ?? .null }
         func day(_ value: Date?) -> AutomationJSONValue { value.map { .string(ISO8601DateFormatter().string(from: $0)) } ?? .null }
+        func number(_ value: Int?) -> AutomationJSONValue { value.map { .number(Double($0)) } ?? .null }
         return AutomationMetadataDocumentTrack(
             id: uuid(track.id), revision: AutomationRevision.token(track.revision), title: track.title, artist: track.artist, album: track.album,
             duration: Double(track.durationMs) / 1000,
@@ -310,6 +321,8 @@ nonisolated enum AutomationLibraryQueries {
                 "language": .string(track.language),
                 "labelOrCompany": .string(track.labelOrCompany),
                 "releaseDate": day(track.releaseDate.flatMap(releaseDate)),
+                "trackNumber": number(track.trackNumber),
+                "discNumber": number(track.discNumber),
                 "qqMusicSongMid": text(track.qqMusicSongMid),
                 "metadataSource": text(track.metadataSource),
                 "metadataFetchedAt": day(track.metadataFetchedAt.flatMap { TrackEditValues.date($0) }),

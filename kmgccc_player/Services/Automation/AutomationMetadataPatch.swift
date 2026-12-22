@@ -28,7 +28,7 @@ nonisolated struct AutomationMetadataPatch: Sendable {
     private static let trackRules = bookkeeping.merging([
         "title": .text, "artist": .text, "album": .text, "albumArtist": .text, "description": .text, "genreTags": .list, "language": .text,
         "labelOrCompany": .text, "releaseDate": .day, "qqMusicSongMid": .text, "musicBrainzReleaseID": .text,
-        "lyricsTimeOffsetMs": .number(-120_000...120_000), "artistCredits": .credits,
+        "trackNumber": .integer(0...9999), "discNumber": .integer(0...999), "lyricsTimeOffsetMs": .number(-120_000...120_000), "artistCredits": .credits,
     ]) { $1 }
     private static let artistRules = bookkeeping.merging([
         "displayName": .text, "description": .text, "genreTags": .list, "region": .text, "foreignName": .text, "qqMusicSingerMid": .text,

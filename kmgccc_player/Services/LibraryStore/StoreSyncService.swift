@@ -534,9 +534,45 @@ final class StoreSyncService {
         }
     }
 
+    enum ReconnectError: Error {
+        /// The folder is inside another source, or holds one.
+        case overlaps(String)
+    }
+
+    static let emptyFolderMessage = "继续使用它，原来的歌曲会显示为缺失，文件夹里的歌曲会作为新歌曲加入。"
+
+    /// Whether a folder that is to stand in for a source's has none of the
+    /// source's songs. Throws when it overlaps another source.
+    func lacksSongs(of id: String, at url: URL) async throws -> Bool {
+        guard let store, let session else { throw StoreLibrarySessionError.closed }
+        let overlap = try await session.read { try $0.sourceOverlap(path: url.path) }
+        let taken: [String] = switch overlap {
+        case .inside(let other): other == id ? [] : [other]
+        case .contains(let others): others.filter { $0 != id }
+        case .none: []
+        }
+        if let name = sources.first(where: { taken.contains($0.id) })?.displayName { throw ReconnectError.overlaps(name) }
+        let questions = StoreImportQuestions(uiState: nil, isInteractive: false)
+        let reader = StoreSyncReader(preparer: StoreImportPreparer(isManaged: false, questions: questions))
+        let plan = try await store.planSync(source: id, roots: roots.merging([id: url]) { _, new in new }, reader: reader)
+        return plan.foundCount == 0 && plan.knownCount > 0
+    }
+
+    /// Points a folder source at `url` and scans it.
+    func reconnect(_ id: String, to url: URL) async throws {
+        guard let store, let session else { throw StoreLibrarySessionError.closed }
+        try await store.setSourceRoot(id, url: url, bookmark: try? SystemBookmarkResolver().refreshBookmark(for: url))
+        roots[id] = url
+        session.openSources([(id, url)], closing: [])
+        if let notice = UUID(uuidString: id) { uiState?.dismissSidebarNotice(sourceID: notice) }
+        await reloadSources()
+        await scan(id)
+        if isAutomatic { await beginWatching() }
+    }
+
     /// Points a source at the place its files are now.
     func reconnect(_ id: String) async {
-        guard let store, let session, let source = sources.first(where: { $0.id == id }) else { return }
+        guard let session, let source = sources.first(where: { $0.id == id }) else { return }
         guard let url = await choose(isFolder: source.isFolder, for: source.displayName) else { return }
         do {
             guard source.isFolder else {
@@ -544,31 +580,12 @@ final class StoreSyncService {
                 if let track { _ = await relocate(track, to: url) }
                 return
             }
-            let overlap = try await session.read { try $0.sourceOverlap(path: url.path) }
-            let taken: [String] = switch overlap {
-            case .inside(let other): other == id ? [] : [other]
-            case .contains(let others): others.filter { $0 != id }
-            case .none: []
+            if try await lacksSongs(of: id, at: url) {
+                guard await confirm("这个文件夹里没有“\(source.displayName)”的歌曲", Self.emptyFolderMessage, action: "仍然使用") else { return }
             }
-            if let name = sources.first(where: { taken.contains($0.id) })?.displayName {
-                uiState?.showSidebarNotice("这个文件夹和来源“\(name)”重叠，请选择另一个文件夹", style: .warning)
-                return
-            }
-            let questions = StoreImportQuestions(uiState: nil, isInteractive: false)
-            let reader = StoreSyncReader(preparer: StoreImportPreparer(isManaged: false, questions: questions))
-            let candidates = roots.merging([id: url]) { _, new in new }
-            let plan = try await store.planSync(source: id, roots: candidates, reader: reader)
-            if plan.foundCount == 0, plan.missingCount > 0 {
-                guard await confirm("这个文件夹里没有“\(source.displayName)”的歌曲",
-                                    "继续使用它，原来的歌曲会显示为缺失，文件夹里的歌曲会作为新歌曲加入。", action: "仍然使用") else { return }
-            }
-            try await store.setSourceRoot(id, url: url, bookmark: try? SystemBookmarkResolver().refreshBookmark(for: url))
-            roots[id] = url
-            session.openSources([(id, url)], closing: [])
-            if let notice = UUID(uuidString: id) { uiState?.dismissSidebarNotice(sourceID: notice) }
-            await reloadSources()
-            await scan(id)
-            if isAutomatic { await beginWatching() }
+            try await reconnect(id, to: url)
+        } catch ReconnectError.overlaps(let name) {
+            uiState?.showSidebarNotice("这个文件夹和来源“\(name)”重叠，请选择另一个文件夹", style: .warning)
         } catch {
             Log.error("[StoreSync] source not reconnected: \(error)", category: .library)
             uiState?.showSidebarNotice("未能重新连接“\(source.displayName)”", style: .warning)
@@ -581,11 +598,26 @@ final class StoreSyncService {
         await relocate(id, to: url)
     }
 
+    static func otherLengthTitle(_ url: URL) -> String { "“\(url.lastPathComponent)”和原来的歌曲时长不同" }
+    static let otherLengthMessage = "继续使用它，歌曲信息、喜欢和播放次数都会保留。"
+
+    /// What playing a song from `url` changes. `foundCount` is 0 for a file
+    /// of another length: ask first.
+    func relocation(of track: String, to url: URL) async throws -> SyncPlan {
+        guard let store else { throw StoreLibrarySessionError.closed }
+        let questions = StoreImportQuestions(uiState: nil, isInteractive: false)
+        let reader = StoreSyncReader(preparer: StoreImportPreparer(isManaged: false, questions: questions))
+        return try await store.planRelocation(track: track, to: url, roots: roots, reader: reader)
+    }
+
+    func apply(_ plan: SyncPlan) async throws {
+        guard let store else { throw StoreLibrarySessionError.closed }
+        try await store.applySync(plan)
+    }
+
     /// A client moved a song's file inside its sources: it plays from there.
     func follow(_ track: String, to url: URL) async throws {
-        guard let store else { throw StoreLibrarySessionError.closed }
-        let reader = StoreSyncReader(preparer: StoreImportPreparer(isManaged: false, questions: StoreImportQuestions(uiState: nil, isInteractive: false)))
-        try await store.applySync(await store.planRelocation(track: track, to: url, roots: roots, reader: reader))
+        try await apply(await relocation(of: track, to: url))
     }
 
     /// Looks at the files directly inside these folders, by source, without
@@ -598,15 +630,12 @@ final class StoreSyncService {
 
     @discardableResult
     private func relocate(_ track: String, to url: URL) async -> Bool {
-        guard let store else { return false }
-        let questions = StoreImportQuestions(uiState: nil, isInteractive: false)
-        let reader = StoreSyncReader(preparer: StoreImportPreparer(isManaged: false, questions: questions))
         do {
-            let plan = try await store.planRelocation(track: track, to: url, roots: roots, reader: reader)
+            let plan = try await relocation(of: track, to: url)
             if plan.foundCount == 0 {
-                guard await confirm("“\(url.lastPathComponent)”和原来的歌曲时长不同", "继续使用它，歌曲信息、喜欢和播放次数都会保留。", action: "仍然使用") else { return false }
+                guard await confirm(Self.otherLengthTitle(url), Self.otherLengthMessage, action: "仍然使用") else { return false }
             }
-            try await store.applySync(plan)
+            try await apply(plan)
             uiState?.showSidebarNotice("已重新定位歌曲")
             return true
         } catch {

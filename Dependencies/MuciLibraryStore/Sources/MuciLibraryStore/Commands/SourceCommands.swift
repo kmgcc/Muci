@@ -77,15 +77,36 @@ extension LibraryStore {
         let result = Mutex("")
         _ = try await perform { db, context in
             let id = try self.bind(db, playlist: playlist, source: source, folder: folder, context: &context)
-            let tracks = try String.fetchAll(db, sql: """
-                SELECT t.id FROM media_location ml JOIN track t ON t.media_asset_id = ml.media_asset_id
-                WHERE ml.source_id = ?1 AND (?2 = '' OR substr(ml.relative_path, 1, length(?2) + 1) = ?2 || '/')
-                GROUP BY t.id ORDER BY min(ml.relative_path), t.segment_index, t.id
-                """, arguments: [source, folder])
-            _ = try self.applyBindings(db, tracks, context: &context)
+            _ = try self.applyBindings(db, try Self.tracks(db, inSource: source, folder: folder), context: &context)
             result.withLock { $0 = id }
         }
         return result.withLock { $0 }
+    }
+
+    private static func tracks(_ db: Database, inSource source: String, folder: String) throws -> [String] {
+        try String.fetchAll(db, sql: """
+            SELECT t.id FROM media_location ml JOIN track t ON t.media_asset_id = ml.media_asset_id
+            WHERE ml.source_id = ?1 AND (?2 = '' OR substr(ml.relative_path, 1, length(?2) + 1) = ?2 || '/')
+            GROUP BY t.id ORDER BY min(ml.relative_path), t.segment_index, t.id
+            """, arguments: [source, folder])
+    }
+
+    /// How many songs would join the playlist at once if it followed this
+    /// source or folder. What the user took out of it stays out.
+    public func tracksJoining(playlist: String, source: String, folder: String = "") throws -> Int {
+        try pool.read { db in
+            let tracks = try Self.tracks(db, inSource: source, folder: folder)
+            return try Int.fetchOne(db, sql: """
+                SELECT count(*) FROM json_each(?1) ids
+                WHERE NOT EXISTS (SELECT 1 FROM playlist_entry e WHERE e.playlist_id = ?2 AND e.track_id = ids.value)
+                  AND NOT EXISTS (SELECT 1 FROM playlist_exclusion x WHERE x.playlist_id = ?2 AND x.track_id = ids.value)
+                """, arguments: [EffectiveMetadata.jsonArray(tracks), playlist]) ?? 0
+        }
+    }
+
+    /// How many songs `unbindPlaylist` takes out of the playlist.
+    public func tracksOnlyHeld(byBinding binding: String) throws -> Int {
+        try pool.read { db in try Self.onlyHeld(db, by: [binding]).count }
     }
 
     func bind(_ db: Database, playlist: String, source: String, folder: String = "", context: inout CommandContext) throws -> String {
@@ -103,12 +124,19 @@ extension LibraryStore {
     }
 
     /// The playlist stops following: songs only this binding brought leave
-    /// the playlist (v1 `unbindSourceFromPlaylist`). Returns how many left.
+    /// the playlist (v1 `unbindSourceFromPlaylist`), or stay as if added by
+    /// hand. Returns how many left.
     @discardableResult
-    public func unbindPlaylist(_ binding: String) async throws -> Int {
+    public func unbindPlaylist(_ binding: String, keepingTracks: Bool = false) async throws -> Int {
         let count = Mutex(0)
         _ = try await perform { db, context in
             guard let row = try Row.fetchOne(db, sql: "SELECT playlist_id, source_id FROM playlist_source_binding WHERE id = ?", arguments: [binding]) else { return }
+            if keepingTracks {
+                try db.execute(sql: """
+                    UPDATE playlist_entry SET manual = 1 WHERE playlist_id = ?1 AND manual = 0
+                      AND track_id IN (SELECT track_id FROM playlist_entry_source WHERE playlist_id = ?1 AND binding_id = ?2)
+                    """, arguments: [row["playlist_id"] as String, binding])
+            }
             let left = try self.dropContribution(db, bindings: [binding], context: &context)
             try db.execute(sql: "DELETE FROM playlist_source_binding WHERE id = ?", arguments: [binding])
             context.batch.sources.insert(row["source_id"])
@@ -117,16 +145,21 @@ extension LibraryStore {
         return count.withLock { $0 }
     }
 
-    private func dropContribution(_ db: Database, bindings: [String], context: inout CommandContext) throws -> Int {
-        let json = EffectiveMetadata.jsonArray(bindings)
-        let leaving = try Row.fetchAll(db, sql: """
+    /// Entries no one but these bindings put there.
+    private static func onlyHeld(_ db: Database, by bindings: [String]) throws -> [Row] {
+        try Row.fetchAll(db, sql: """
             SELECT e.playlist_id, e.track_id FROM playlist_entry e
             WHERE e.manual = 0
               AND EXISTS (SELECT 1 FROM playlist_entry_source s WHERE s.playlist_id = e.playlist_id AND s.track_id = e.track_id
                           AND s.binding_id IN (SELECT value FROM json_each(?1)))
               AND NOT EXISTS (SELECT 1 FROM playlist_entry_source s WHERE s.playlist_id = e.playlist_id AND s.track_id = e.track_id
                               AND s.binding_id NOT IN (SELECT value FROM json_each(?1)))
-            """, arguments: [json])
+            """, arguments: [EffectiveMetadata.jsonArray(bindings)])
+    }
+
+    private func dropContribution(_ db: Database, bindings: [String], context: inout CommandContext) throws -> Int {
+        let json = EffectiveMetadata.jsonArray(bindings)
+        let leaving = try Self.onlyHeld(db, by: bindings)
         for row in leaving {
             try db.execute(sql: "DELETE FROM playlist_entry WHERE playlist_id = ? AND track_id = ?",
                            arguments: [row["playlist_id"] as String, row["track_id"] as String])

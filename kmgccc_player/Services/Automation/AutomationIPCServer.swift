@@ -306,6 +306,8 @@ final class AutomationIPCServer {
              AutomationMethod.libraryStats,
              AutomationMethod.libraryReport,
              AutomationMethod.libraryBundleExport,
+             AutomationMethod.libraryOrderGet,
+             AutomationMethod.libraryOrderSet,
              AutomationMethod.librarySelectionList,
              AutomationMethod.librarySelectionCreate,
              AutomationMethod.librarySelectionGet,
@@ -335,6 +337,8 @@ final class AutomationIPCServer {
              AutomationMethod.sourceRefresh,
              AutomationMethod.sourceCreate,
              AutomationMethod.sourceBindPlaylist,
+             AutomationMethod.sourceUnbindPlaylist,
+             AutomationMethod.sourceReconnect,
              AutomationMethod.sourceSetExcludedPath,
              AutomationMethod.sourceSetMonitorPolicy,
              AutomationMethod.sourceRemove:
@@ -345,6 +349,7 @@ final class AutomationIPCServer {
              AutomationMethod.filesExport,
              AutomationMethod.filesRename,
              AutomationMethod.filesMove,
+             AutomationMethod.filesRelocate,
              AutomationMethod.filesDelete:
             return await filesHandler.handle(request)
 
@@ -932,6 +937,8 @@ final class AutomationIPCServer {
              AutomationMethod.libraryMigrationReport,
              AutomationMethod.libraryImport,
              AutomationMethod.libraryBundleExport,
+             AutomationMethod.libraryOrderGet,
+             AutomationMethod.libraryOrderSet,
              AutomationMethod.libraryReport: return "library"
         case AutomationMethod.libraryTracks,
              AutomationMethod.libraryStats,
@@ -951,6 +958,8 @@ final class AutomationIPCServer {
              AutomationMethod.sourceRename,
              AutomationMethod.sourceRefresh,
              AutomationMethod.sourceBindPlaylist,
+             AutomationMethod.sourceUnbindPlaylist,
+             AutomationMethod.sourceReconnect,
              AutomationMethod.sourceSetExcludedPath,
              AutomationMethod.sourceSetMonitorPolicy,
              AutomationMethod.sourceRemove: return "source"
@@ -959,6 +968,7 @@ final class AutomationIPCServer {
              AutomationMethod.filesExport,
              AutomationMethod.filesRename,
              AutomationMethod.filesMove,
+             AutomationMethod.filesRelocate,
              AutomationMethod.filesDelete: return "files"
         case AutomationMethod.enrichmentList,
              AutomationMethod.enrichmentGet,

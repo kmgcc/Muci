@@ -49,9 +49,12 @@ struct LibraryUpgradeView: View {
         .accessibilityAddTraits(.isModal)
         .confirmationDialog("取消升级？", isPresented: $asksToDiscard) {
             Button("取消升级", role: .destructive) { Task { await migration.discard() } }
-            Button("返回", role: .cancel) {}
+            Button("返回", role: .cancel) { migration.release() }
         } message: {
             Text("已完成的部分会删除，旧资料库保持原样。")
+        }
+        .onChange(of: pageIdentity) { _, page in
+            if page == Self.finishedPage { asksToDiscard = false }
         }
         .confirmationDialog("将旧资料库移到废纸篓？", isPresented: $asksToRemoveLegacy) {
             Button("移到废纸篓", role: .destructive) { Task { await migration.removeLegacy() } }
@@ -63,12 +66,14 @@ struct LibraryUpgradeView: View {
 
     // MARK: - Pages
 
+    private static let finishedPage = 3
+
     private var pageIdentity: Int {
         switch migration.phase {
         case .checking, .ready: 0
         case .running, .stopping, .paused: 1
         case .failed: 2
-        case .finished: 3
+        case .finished: Self.finishedPage
         }
     }
 
@@ -127,7 +132,7 @@ struct LibraryUpgradeView: View {
     }
 
     private func targetRow(_ assessment: MigrationAssessment) -> some View {
-        row(symbol: "sparkles.rectangle.stack", title: assessment.space.map(LibraryUpgradeText.space) ?? "新资料库",
+        row(symbol: "sparkles.rectangle.stack", title: targetTitle(assessment),
             detail: migration.plan?.finalPath ?? "") {
             if !migration.isResuming {
                 Button("更改位置…", action: chooseLocation)
@@ -136,6 +141,12 @@ struct LibraryUpgradeView: View {
                     .fixedSize()
             }
         }
+    }
+
+    /// Midway, most of it is there already and what is left is not worth a number.
+    private func targetTitle(_ assessment: MigrationAssessment) -> String {
+        guard !migration.isResuming, let space = assessment.space else { return "新资料库" }
+        return LibraryUpgradeText.space(space)
     }
 
     private var running: some View {
@@ -327,7 +338,10 @@ struct LibraryUpgradeView: View {
                     button("重新检查", .primary) { migration.check() }
                 }
             case .running:
-                button("取消升级…") { asksToDiscard = true }
+                button("取消升级…") {
+                    migration.hold()
+                    asksToDiscard = true
+                }
                 Spacer()
                 button("暂停") { migration.pause() }
             case .stopping:

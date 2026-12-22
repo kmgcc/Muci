@@ -81,6 +81,8 @@ final class LibraryMigrationController {
     @ObservationIgnored private var control: MigrationControl?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var checkID = 0
+    /// Stopped only while the listener is asked about cancelling.
+    @ObservationIgnored private var isHeld = false
 
     init(libraries: LibraryManager) {
         self.libraries = libraries
@@ -174,9 +176,29 @@ final class LibraryMigrationController {
         control?.cancel()
     }
 
+    /// Stands still while the listener is asked about cancelling.
+    func hold() {
+        guard case .running = phase else { return }
+        isHeld = true
+        pause()
+    }
+
+    /// The answer was no: goes on if the question is what stopped it.
+    func release() {
+        guard isHeld else { return }
+        isHeld = false
+        Task {
+            await task?.value
+            if case .paused = phase { start() }
+        }
+    }
+
     /// Stops and deletes what was written.
     func discard() async {
+        isHeld = false
         guard let library, let plan else { return }
+        // It was faster than the question.
+        if case .finished = phase { return }
         if isRunning {
             phase = .stopping
             control?.cancel()

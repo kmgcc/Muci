@@ -65,7 +65,7 @@ import Testing
         #expect(sources[0].kind == .directory)
         #expect(sources[0].status == "offline")
         #expect(sources[0].excludedPaths == ["skip/deep"])
-        #expect(sources[0].bindings == [SourceBinding(id: "B", playlistID: "P", playlistName: "Bound", relativePath: "a")])
+        #expect(sources[0].bindings == [SourceBinding(id: "B", playlistID: "P", playlistName: "Bound", relativePath: "a", monitorPolicy: "on")])
 
         let tree = try store.folderTree(source: "S").value
         #expect(tree.map(\.path) == ["a", "a/b", "a/b/c", "a2", "a10", "skip", "skip/deep"])

@@ -61,6 +61,7 @@ private struct StoreFolderContent: View {
     /// without one follow v1: top-level folders open.
     @State private var folderExpansionOverrides: [String: Bool] = [:]
     @State private var layout = HomeWindowLayoutState.shared
+    @State private var bindingQuestion: PlaylistBindingQuestion?
 
     private static let stackedLayoutBreakpoint: CGFloat = 780
     private static let sourceActionControlSize: CGFloat = 36
@@ -556,8 +557,7 @@ private struct StoreFolderContent: View {
                     } else {
                         ForEach(candidates) { playlist in
                             Button(playlist.name) {
-                                let writes = StoreLibraryWrites(session: session, uiState: uiState)
-                                Task { await writes.bind(source.id, to: playlist.id) }
+                                Task { bindingQuestion = await .follow(source, playlist: playlist.id, named: playlist.name, in: session) }
                             }
                         }
                     }
@@ -585,8 +585,10 @@ private struct StoreFolderContent: View {
                         }
                         Spacer(minLength: 8)
                         Button("解除关系", role: .destructive) {
-                            let writes = StoreLibraryWrites(session: session, uiState: uiState)
-                            Task { await writes.unbind(binding.id) }
+                            Task {
+                                bindingQuestion = await .unfollow(binding, of: source, in: session)
+                                if bindingQuestion == nil { await StoreLibraryWrites(session: session, uiState: uiState).unbind(binding.id) }
+                            }
                         }
                         .buttonStyle(.borderless)
                         .foregroundStyle(.red)
@@ -596,6 +598,7 @@ private struct StoreFolderContent: View {
             }
         }
         .padding(.top, 4)
+        .playlistBindingQuestion($bindingQuestion) { StoreLibraryWrites(session: session, uiState: uiState) }
     }
 
     private var selectionTitle: String {

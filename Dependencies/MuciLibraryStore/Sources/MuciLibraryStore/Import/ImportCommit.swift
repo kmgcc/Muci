@@ -488,8 +488,9 @@ extension LibraryStore {
     // MARK: Playlists
 
     /// New and known tracks join the playlists that follow their sources,
-    /// then the destination playlist: through its source where the user put
-    /// that source on it, by hand otherwise.
+    /// then the destination playlist: through its source where the user chose
+    /// that folder for it, by hand otherwise. Files chosen one by one are the
+    /// user's own additions even in a playlist that follows their folder.
     private func join(_ db: Database, _ tracks: [String], destination: ImportDestination, outcome: inout ImportCommitOutcome,
                       context: inout CommandContext) throws {
         var seen: Set<String> = []
@@ -503,10 +504,21 @@ extension LibraryStore {
         let before = Set(try String.fetchAll(db, sql: "SELECT track_id FROM playlist_entry WHERE playlist_id = ?", arguments: [playlist]))
         if destination.isManual { try forgetExclusions(db, playlist: playlist, tracks: tracks) }
         let followed = try applyBindings(db, tracks, context: &context)[playlist] ?? []
-        let byHand = tracks.filter { !followed.contains($0) }
+        let chosenFolders = destination.isManual ? try tracksUnder(db, destination.boundFolders, among: tracks) : followed
+        let byHand = tracks.filter { !followed.contains($0) || !chosenFolders.contains($0) }
         if !byHand.isEmpty { _ = try insertEntries(db, playlist: playlist, trackIDs: byHand, at: nil, context: &context) }
         let added = tracks.filter { !before.contains($0) }.count
         outcome.playlistAdditions += added
         outcome.playlistMembers += tracks.count - added
+    }
+
+    private func tracksUnder(_ db: Database, _ folders: [ImportDestination.Folder], among tracks: [String]) throws -> Set<String> {
+        let ids = EffectiveMetadata.jsonArray(tracks)
+        return try folders.reduce(into: []) { found, folder in
+            found.formUnion(try String.fetchAll(db, sql: """
+                SELECT DISTINCT t.id FROM json_each(?1) ids JOIN track t ON t.id = ids.value JOIN media_location ml ON ml.media_asset_id = t.media_asset_id
+                WHERE ml.source_id = ?2 AND (?3 = '' OR substr(ml.relative_path, 1, length(?3) + 1) = ?3 || '/')
+                """, arguments: [ids, folder.sourceID, folder.path]))
+        }
     }
 }

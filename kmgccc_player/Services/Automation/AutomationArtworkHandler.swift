@@ -165,11 +165,12 @@ final class AutomationArtworkHandler {
     // MARK: Choosing
 
     private enum Input {
-        case clear, base64(String), path(String), picker
+        case clear, generate, base64(String), path(String), picker
 
         var name: String {
             switch self {
             case .clear: "clear"
+            case .generate: "generate"
             case .base64: "imageBase64"
             case .path: "imagePath"
             case .picker: "picker"
@@ -187,6 +188,10 @@ final class AutomationArtworkHandler {
         if try call.parameters.boolean("clear", default: false) {
             guard path == nil, base64 == nil else { throw AutomationParameterError.invalidValue("clear") }
             return .clear
+        }
+        if try call.parameters.boolean("generate", default: false) {
+            guard path == nil, base64 == nil else { throw AutomationParameterError.invalidValue("generate") }
+            return .generate
         }
         guard path == nil || base64 == nil else { throw AutomationParameterError.invalidValue("imagePath/imageBase64") }
         return base64.map(Input.base64) ?? path.map(Input.path) ?? .picker
@@ -206,7 +211,7 @@ final class AutomationArtworkHandler {
     private func data(_ input: Input) async throws -> Data? {
         var path: String?
         switch input {
-        case .clear: return nil
+        case .clear, .generate: return nil
         case .base64(let text): return try await offMain { try Self.decoded(text) }
         case .picker: break
         case .path(let text):
@@ -237,6 +242,14 @@ final class AutomationArtworkHandler {
         var early = AutomationWriteOutcome(), open: [AutomationEntity] = []
         for entity in entities {
             if let token = expected[entity.id], token != entity.token { early.conflicted.append(entity.id) } else { open.append(entity) }
+        }
+        if case .generate = input {
+            guard case .playlist(let playlist)? = entities.first else { throw AutomationParameterError.invalidValue("generate") }
+            guard !dryRun, !open.isEmpty else { return result(entities, .init(updated: open.map(\.id), conflicted: early.conflicted), input: input.name, dryRun: dryRun) }
+            guard try await StoreDerivedArtwork.drawCover(of: playlist.id, in: call.session, variation: Int.random(in: 0...Int.max)) else {
+                throw AutomationFailure(.invalidRequest, "The Playlist has no Track cover to draw from.")
+            }
+            return result(entities, .init(updated: open.map(\.id)), input: input.name, dryRun: false)
         }
         if case .clear = input {
             early.skipped = open.filter { !Self.canClear($0) }.map(\.id)

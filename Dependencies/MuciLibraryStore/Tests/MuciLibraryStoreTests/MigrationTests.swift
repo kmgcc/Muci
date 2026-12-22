@@ -40,7 +40,8 @@ import Testing
     private func makeLegacyLibrary() throws -> URL {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("legacy-\(UUID().uuidString)")
         try write(root, "library.json", ["schemaVersion": 1, "libraryID": "LIB-1", "mode": "referenced", "displayName": "Old"])
-        try write(root, "Sources/S1/source.json", ["id": "S1", "mode": "directory", "displayName": "Music", "lastKnownPath": "/music", "playlistBindings": []])
+        try write(root, "Sources/S1/source.json", ["id": "S1", "mode": "directory", "displayName": "Music", "lastKnownPath": "/music",
+                                                "playlistBindings": [["id": "B1", "playlistID": "P1", "relativePath": "Folder/Deep", "monitorPolicy": "on"]]])
         try write(root, "Artists/A1/meta.json", ["id": "A1", "canonicalName": "artist a", "displayName": "Artist A",
                                                   "metadataSource": "qqmusic", "description": "Bio", "manuallyEditedFields": ["description"]])
         try write(root, "Albums/AL1/meta.json", ["id": "AL1", "canonicalKey": "album one", "displayTitle": "Album One", "primaryArtistCanonicalName": "artist a"])
@@ -163,6 +164,8 @@ import Testing
             func link(_ owner: String, _ role: String) throws -> Row? {
                 try Row.fetchOne(db, sql: "SELECT * FROM resource_link WHERE owner_id = ? AND role = ?", arguments: [owner, role])
             }
+            // A playlist that followed one folder does not follow the whole source.
+            #expect(try String.fetchOne(db, sql: "SELECT relative_path FROM playlist_source_binding WHERE id = 'B1'") == "Folder/Deep")
             // Layers of one field side by side.
             #expect(try meta("T1", "title", "embedded")?["value"] == "Song (tag)")
             // D7: v1 values the user did not set are kept as `legacy`, with the reason.

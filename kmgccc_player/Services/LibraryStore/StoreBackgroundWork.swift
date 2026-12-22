@@ -21,9 +21,15 @@ final class StoreBackgroundWork {
     let artwork: StoreDerivedArtwork
     let renovation: StoreArtworkRenovation
     @ObservationIgnored private let maintenance: StoreWorkSource
+    @ObservationIgnored private let backup: StoreWorkSource
     @ObservationIgnored private let session: StoreLibrarySession
     @ObservationIgnored private let playback: StorePlaybackStack
     @ObservationIgnored private var following: Task<Void, Never>?
+
+    /// How often upkeep is looked at, and how long it rests after a failure.
+    private static let upkeepIntervalMs: Int64 = 6 * 3600 * 1000
+
+    private final class LastFailure { var at: Int64 = 0 }
 
     init(session: StoreLibrarySession, playback: StorePlaybackStack, owner: BackgroundWorkOwner, scheduler: BackgroundWorkScheduler,
          habits: ListeningHabitForecast, looksUpOnline: Bool) {
@@ -42,13 +48,26 @@ final class StoreBackgroundWork {
         alignment = StoreMotionAlignment(session: session, playback: playback, libraryID: id, owner: owner, scheduler: scheduler)
         artwork = StoreDerivedArtwork(session: session, libraryID: id, owner: owner, scheduler: scheduler)
         renovation = StoreArtworkRenovation(session: session, services: services, libraryID: id, owner: owner, scheduler: scheduler)
-        maintenance = StoreWorkSource(.init(
-            name: "maintenance", domain: .libraryMaintenance, resources: [.disk],
-            load: { try await session.read { try $0.maintenanceDue() ? Backlog(items: ["library"], remaining: 1) : Backlog() } },
-            nextRetry: { LibraryStore.nowMs() + 6 * 3600 * 1000 },
-            follows: { _ in false },
-            work: { _, _, _ in await Self.maintain(session) }
-        ), libraryID: id, owner: owner, scheduler: scheduler)
+        func upkeep(_ name: String, due: @escaping @Sendable (LibraryStore) throws -> Bool,
+                    work: @escaping @MainActor () async -> BackgroundWorkOutcome) -> StoreWorkSource {
+            let failure = LastFailure()
+            return StoreWorkSource(.init(
+                name: name, domain: .libraryMaintenance, resources: [.disk],
+                load: {
+                    guard LibraryStore.nowMs() - failure.at >= Self.upkeepIntervalMs, try await session.read(due) else { return Backlog() }
+                    return Backlog(items: ["library"], remaining: 1)
+                },
+                nextRetry: { LibraryStore.nowMs() + Self.upkeepIntervalMs },
+                follows: { _ in false },
+                work: { _, _, _ in
+                    let outcome = await work()
+                    if case .failed = outcome { failure.at = LibraryStore.nowMs() }
+                    return outcome
+                }
+            ), libraryID: id, owner: owner, scheduler: scheduler)
+        }
+        maintenance = upkeep("maintenance", due: { try $0.maintenanceDue() }, work: { await Self.maintain(session) })
+        backup = upkeep("backup", due: { try $0.automaticBackup() == .due }, work: { await Self.backUp(session) })
 
         playback.playbackService.onLoudnessEnabledChanged = { [weak loudness] in loudness?.setEnabled($0) }
         playback.playbackService.onListeningStarted = { [weak loudness, weak habits] in
@@ -74,6 +93,7 @@ final class StoreBackgroundWork {
         alignment.start()
         renovation.start()
         maintenance.start()
+        backup.start()
         loudness.start(enabled: loudnessEnabled)
         await catalog.start()
         await enrichment.start()
@@ -103,6 +123,7 @@ final class StoreBackgroundWork {
         following?.cancel()
         for source in artwork.sources { source.close() }
         maintenance.close()
+        backup.close()
         alignment.close()
         renovation.close()
         loudness.close()
@@ -113,6 +134,25 @@ final class StoreBackgroundWork {
     }
 
     // MARK: Maintenance
+
+    func backupSettingChanged() { backup.reload() }
+
+    /// §15.2, while the library is idle.
+    private static func backUp(_ session: StoreLibrarySession) async -> BackgroundWorkOutcome {
+        do {
+            let made = try await session.read { store in
+                let made = try store.createBackup()
+                _ = try store.pruneBackups()
+                return made
+            }
+            Log.info("[StoreWork] library backed up: \(made.bytes) bytes in \(Int(made.totalMs)) ms", category: .library)
+            return .completed
+        } catch {
+            if error is StoreLibrarySessionError { return .cancelled }
+            Log.error("[StoreWork] library not backed up: \(error)", category: .library)
+            return .failed(error.localizedDescription)
+        }
+    }
 
     private static func maintain(_ session: StoreLibrarySession) async -> BackgroundWorkOutcome {
         do {

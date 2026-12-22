@@ -644,6 +644,28 @@ func automationToolCatalogIsStableAndMarksMutationsExplicitly() throws {
 }
 
 @Test
+func sourceBindingsAndListOrdersHaveTheirMethods() throws {
+    for method in [AutomationMethod.sourceUnbindPlaylist, AutomationMethod.sourceReconnect, AutomationMethod.libraryOrderSet, AutomationMethod.filesRelocate] {
+        let descriptor = try #require(AutomationToolCatalog.descriptor(for: method))
+        #expect(!descriptor.readOnly)
+        #expect(descriptor.supportsDryRun)
+    }
+    #expect(AutomationToolCatalog.descriptor(for: AutomationMethod.libraryOrderGet)?.readOnly == true)
+    #expect(AutomationToolCatalog.unknownParameterKeys(for: AutomationMethod.libraryOrderGet, params: .object(["scope": .string("allSongs"), "itemIDs": .array([])])) == ["itemIDs"])
+
+    let binding = AutomationSourceBinding(id: UUID(), sourceID: UUID(), sourceName: "Music", playlistID: UUID(), playlistName: "P", relativePath: "a/b")
+    let source = AutomationSourceSummary(id: binding.sourceID, mode: "directory", displayName: "Music", path: "/m", status: "available", lastScan: nil,
+                                         playlistIDs: [binding.playlistID], bindings: [binding])
+    let data = try AutomationWireCoding.encoder().encode(source)
+    #expect(try AutomationWireCoding.decoder().decode(AutomationSourceSummary.self, from: data) == source)
+    // An App from before bindings were reported.
+    var older = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    older["bindings"] = nil
+    let decoded = try AutomationWireCoding.decoder().decode(AutomationSourceSummary.self, from: JSONSerialization.data(withJSONObject: older))
+    #expect(decoded.bindings.isEmpty)
+}
+
+@Test
 func libraryBundleExportResultRoundTripsJobAndPreview() throws {
     let job = AutomationJobSummary(
         id: UUID(),

@@ -6,11 +6,16 @@
 //
 
 import Foundation
+import MuciLibraryStore
 
 nonisolated struct StorageUsageReport: Sendable, Equatable {
     var bytes: [StorageCategory: Int64] = [:]
     /// Free space on the volume that holds the library.
     var volumeAvailableBytes: Int64?
+    /// What the files in the library folder add up to, by their sizes.
+    var libraryLogicalBytes: Int64 = 0
+    /// What they take on the disk.
+    var libraryAllocatedBytes: Int64 = 0
 
     func bytes(for category: StorageCategory) -> Int64 { bytes[category] ?? 0 }
 
@@ -47,7 +52,12 @@ nonisolated enum StorageUsageScanner {
         report.bytes = measureCaches(areas.caches)
         let music = allocatedSize(of: areas.library.appendingPathComponent("Media", isDirectory: true))
         report.bytes[.music, default: 0] += music
-        report.bytes[.libraryContent, default: 0] += max(0, allocatedSize(of: areas.library) - music)
+        let backups = allocatedSize(of: areas.library.appendingPathComponent("Backups", isDirectory: true))
+        report.bytes[.backups] = backups
+        let library = LibraryStore.measure(areas.library)
+        report.libraryLogicalBytes = library.logical
+        report.libraryAllocatedBytes = library.allocated
+        report.bytes[.libraryContent, default: 0] += max(0, library.allocated - music - backups)
         report.bytes[.indexes, default: 0] += allocatedSize(of: areas.derived)
         report.bytes[.externalMusic] = areas.externalAudioBytes
         report.bytes[.onlineCache, default: 0] += sizeOutsideLibraries(of: AppStorageLocations.networkCacheURL)

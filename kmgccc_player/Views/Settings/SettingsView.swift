@@ -222,6 +222,8 @@ struct SettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     switch selection {
+                    case _ where selection.needsLibrary && !hasActiveLibrarySession:
+                        unavailableLibrarySettings
                     case .general:
                         GeneralSettingsView()
                     case .appearance:
@@ -233,23 +235,11 @@ struct SettingsView: View {
                     case .audio:
                         AudioSettingsView()
                     case .externalPlayback:
-                        if hasActiveLibrarySession {
-                            ExternalPlaybackSettingsView()
-                        } else {
-                            unavailableLibrarySettings
-                        }
+                        ExternalPlaybackSettingsView()
                     case .library:
-                        if hasActiveLibrarySession {
-                            LibrarySettingsView()
-                        } else {
-                            unavailableLibrarySettings
-                        }
+                        LibrarySettingsView()
                     case .data:
-                        if hasActiveLibrarySession {
-                            DataManagementSettingsView()
-                        } else {
-                            unavailableLibrarySettings
-                        }
+                        DataManagementSettingsView()
                     case .automation:
                         AutomationSettingsView()
                     case .about:
@@ -379,11 +369,10 @@ struct SettingsView: View {
         subpagePath = []
         selection = result.category
         selectedSearchResultID = result.id
-        let needsLibrary = [.externalPlayback, .library, .data].contains(result.category)
         searchRequest = SettingsSearchRequest(
             category: result.category,
             tab: result.tab,
-            anchor: needsLibrary && !hasActiveLibrarySession ? nil : result.anchor
+            anchor: result.category.needsLibrary && !hasActiveLibrarySession ? nil : result.anchor
         )
     }
 

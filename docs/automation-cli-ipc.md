@@ -51,6 +51,10 @@ App 会按生命周期事务切换，并要求调用方确认和前台交互。
 | library tracks | library.tracks | 按组合 predicate、Source/Playlist membership、日期、技术字段和状态查询 Track |
 | playlist list | playlist.list | 返回 Playlist、统计值和不透明 revision |
 | source list | source.list | 返回原位来源、路径、绑定 Playlist 和扫描状态 |
+| source bind/unbind | source.bindPlaylist/unbindPlaylist | 让 Playlist 跟随来源或其中的子文件夹，或解除跟随 |
+| source reconnect | source.reconnect | 让来源指向移动后的文件夹，歌曲信息与 Playlist 保留 |
+| files relocate | files.relocate | 让一首原位歌曲改用移动或替换后的音频文件 |
+| library order/sort | library.order.get/set | 读取或修改列表的排序方式与手动顺序 |
 | source refresh | source.refresh | 预览或刷新已授权来源，只导入尚未入库的文件 |
 | playlist create | playlist.create | 预览或创建 Playlist |
 | playlist add | playlist.addTracks | 预览或加入已有 Library Track，不重新导入文件 |

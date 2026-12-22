@@ -128,6 +128,14 @@ Track 变成 missing。只有用户明确要求 strict mirror 或移除 Library 
 `source watch`/`source unwatch`）区分自动监听和手动刷新；`off` 不会删除现有状态，仍可
 显式调用 `source.refresh`。
 
+要让 Playlist 跟随来源或其中的子文件夹，使用 `source.bindPlaylist`；它会把现有和之后扫描到的歌曲都加入
+Playlist，先 dry-run 查看会加入多少首。用户说“这个歌单里多了不该有的歌”时，先读 `playlist.get` 的 `bindings`，
+再用 `source.unbindPlaylist` 解除跟随：默认移走只因跟随而加入的歌曲，`keepTracks:true` 保留它们。只导入几个文件时
+使用 `library.import`，不要为此绑定整个来源。
+
+来源文件夹整体移动后使用 `source.reconnect`，单首歌曲的文件移动后使用 `files.relocate`；不要删除后重新导入，
+那样会失去统计、Playlist 位置与用户修改。
+
 `source.config.export`/`source.config.import` 可在两套已授权的 Referenced Library 之间迁移来源策略。
 先导出并 preview；导入不会创建 Source，跨库时必须把每个导出 Source ID 映射到目标库已有 Source。
 本机路径、bookmark、扫描状态和 Playlist 绑定留在各自资料库中；不要把配置文档当成目录授权。

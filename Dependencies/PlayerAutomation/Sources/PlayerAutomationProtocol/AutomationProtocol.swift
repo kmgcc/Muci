@@ -274,6 +274,8 @@ public enum AutomationMethod {
     public static let libraryStats = "library.stats"
     public static let libraryReport = "library.report"
     public static let libraryBundleExport = "library.bundle.export"
+    public static let libraryOrderGet = "library.order.get"
+    public static let libraryOrderSet = "library.order.set"
     public static let librarySelectionList = "library.selection.list"
     public static let librarySelectionCreate = "library.selection.create"
     public static let librarySelectionGet = "library.selection.get"
@@ -291,6 +293,8 @@ public enum AutomationMethod {
     public static let sourceRefresh = "source.refresh"
     public static let sourceCreate = "source.create"
     public static let sourceBindPlaylist = "source.bindPlaylist"
+    public static let sourceUnbindPlaylist = "source.unbindPlaylist"
+    public static let sourceReconnect = "source.reconnect"
     public static let sourceSetExcludedPath = "source.setExcludedPath"
     public static let sourceSetMonitorPolicy = "source.setMonitorPolicy"
     public static let sourceRemove = "source.remove"
@@ -299,6 +303,7 @@ public enum AutomationMethod {
     public static let filesExport = "files.export"
     public static let filesRename = "files.rename"
     public static let filesMove = "files.move"
+    public static let filesRelocate = "files.relocate"
     public static let filesDelete = "files.delete"
     public static let playlistGet = "playlist.get"
     public static let playlistRename = "playlist.rename"
@@ -754,6 +759,8 @@ public struct AutomationTrackSummary: Codable, Equatable, Sendable, Identifiable
     public let language: String
     public let labelOrCompany: String
     public let releaseDate: Date?
+    public let trackNumber: Int?
+    public let discNumber: Int?
     public let qqMusicSongMid: String?
     public let metadataSource: String?
     public let metadataFetchedAt: Date?
@@ -792,6 +799,8 @@ public struct AutomationTrackSummary: Codable, Equatable, Sendable, Identifiable
         language: String = "",
         labelOrCompany: String = "",
         releaseDate: Date? = nil,
+        trackNumber: Int? = nil,
+        discNumber: Int? = nil,
         qqMusicSongMid: String? = nil,
         metadataSource: String? = nil,
         metadataFetchedAt: Date? = nil,
@@ -829,6 +838,8 @@ public struct AutomationTrackSummary: Codable, Equatable, Sendable, Identifiable
         self.language = language
         self.labelOrCompany = labelOrCompany
         self.releaseDate = releaseDate
+        self.trackNumber = trackNumber
+        self.discNumber = discNumber
         self.qqMusicSongMid = qqMusicSongMid
         self.metadataSource = metadataSource
         self.metadataFetchedAt = metadataFetchedAt
@@ -854,7 +865,7 @@ public struct AutomationTrackSummary: Codable, Equatable, Sendable, Identifiable
         case id, title, artist, album, duration, availability, addedAt, importedAt
         case embeddedMetadataSnapshot
         case sourceMemberships, artistCredits, albumArtist, userDescription
-        case genreTags, language, labelOrCompany, releaseDate, qqMusicSongMid
+        case genreTags, language, labelOrCompany, releaseDate, trackNumber, discNumber, qqMusicSongMid
         case metadataSource, metadataFetchedAt, metadataConfidence, musicBrainzReleaseID
         case lyricsTimeOffsetMs, lyricsStatus, artworkAvailable, artworkFileName
         case motionArtworkAvailable, motionArtworkUserSelected
@@ -890,6 +901,8 @@ public struct AutomationTrackSummary: Codable, Equatable, Sendable, Identifiable
         language = try container.decodeIfPresent(String.self, forKey: .language) ?? ""
         labelOrCompany = try container.decodeIfPresent(String.self, forKey: .labelOrCompany) ?? ""
         releaseDate = try container.decodeIfPresent(Date.self, forKey: .releaseDate)
+        trackNumber = try container.decodeIfPresent(Int.self, forKey: .trackNumber)
+        discNumber = try container.decodeIfPresent(Int.self, forKey: .discNumber)
         qqMusicSongMid = try container.decodeIfPresent(String.self, forKey: .qqMusicSongMid)
         metadataSource = try container.decodeIfPresent(String.self, forKey: .metadataSource)
         metadataFetchedAt = try container.decodeIfPresent(Date.self, forKey: .metadataFetchedAt)
@@ -1513,6 +1526,65 @@ public struct AutomationPlaylistMutationResult: Codable, Equatable, Sendable {
     }
 }
 
+/// A Playlist that follows a Source, or one folder of it.
+public struct AutomationSourceBinding: Codable, Equatable, Sendable, Identifiable {
+    public let id: UUID
+    public let sourceID: UUID
+    public let sourceName: String
+    public let playlistID: UUID
+    public let playlistName: String
+    /// Empty for the whole Source.
+    public let relativePath: String
+    public let monitorPolicy: String
+
+    public init(id: UUID, sourceID: UUID, sourceName: String, playlistID: UUID, playlistName: String, relativePath: String = "", monitorPolicy: String = "on") {
+        self.id = id
+        self.sourceID = sourceID
+        self.sourceName = sourceName
+        self.playlistID = playlistID
+        self.playlistName = playlistName
+        self.relativePath = relativePath
+        self.monitorPolicy = monitorPolicy
+    }
+}
+
+/// How one list of the Library is sorted, and its hand-made order.
+public struct AutomationLibraryOrderResult: Codable, Equatable, Sendable {
+    public let libraryID: UUID
+    /// allSongs, allAlbums, allArtists, allPlaylists, playlist, album or artist.
+    public let scope: String
+    public let targetID: String?
+    public let sortKey: String
+    public let direction: String
+    public let allowedSortKeys: [String]
+    /// The saved custom order: Track, Artist or Playlist IDs, or album keys.
+    public let itemIDs: [String]
+    /// An album only: each Track's number in the catalog's order.
+    public let catalogTrackNumbers: [String: Int]?
+    public let revision: String
+    public let applied: Bool
+    public let dryRun: Bool
+    public let message: String?
+
+    public init(
+        libraryID: UUID, scope: String, targetID: String? = nil, sortKey: String, direction: String, allowedSortKeys: [String],
+        itemIDs: [String] = [], catalogTrackNumbers: [String: Int]? = nil, revision: String, applied: Bool = false, dryRun: Bool = false, message: String? = nil
+    ) {
+        self.libraryID = libraryID
+        self.scope = scope
+        self.targetID = targetID
+        self.sortKey = sortKey
+        self.direction = direction
+        self.allowedSortKeys = allowedSortKeys
+        self.itemIDs = itemIDs
+        self.catalogTrackNumbers = catalogTrackNumbers
+        self.revision = revision
+        self.applied = applied
+        self.dryRun = dryRun
+        self.message = message
+    }
+}
+
 public struct AutomationSourceSummary: Codable, Equatable, Sendable, Identifiable {
     public let id: UUID
     public let mode: String
@@ -1523,6 +1595,7 @@ public struct AutomationSourceSummary: Codable, Equatable, Sendable, Identifiabl
     public let playlistIDs: [UUID]
     public let excludedRelativePaths: [String]
     public let monitorPolicy: String
+    public let bindings: [AutomationSourceBinding]
 
     public init(
         id: UUID,
@@ -1533,7 +1606,8 @@ public struct AutomationSourceSummary: Codable, Equatable, Sendable, Identifiabl
         lastScan: Date?,
         playlistIDs: [UUID],
         excludedRelativePaths: [String] = [],
-        monitorPolicy: String = "on"
+        monitorPolicy: String = "on",
+        bindings: [AutomationSourceBinding] = []
     ) {
         self.id = id
         self.mode = mode
@@ -1544,11 +1618,12 @@ public struct AutomationSourceSummary: Codable, Equatable, Sendable, Identifiabl
         self.playlistIDs = playlistIDs
         self.excludedRelativePaths = excludedRelativePaths.sorted()
         self.monitorPolicy = monitorPolicy
+        self.bindings = bindings
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, mode, displayName, path, status, lastScan, playlistIDs
-        case excludedRelativePaths, monitorPolicy
+        case excludedRelativePaths, monitorPolicy, bindings
     }
 
     public init(from decoder: Decoder) throws {
@@ -1568,7 +1643,8 @@ public struct AutomationSourceSummary: Codable, Equatable, Sendable, Identifiabl
             monitorPolicy: try container.decodeIfPresent(
                 String.self,
                 forKey: .monitorPolicy
-            ) ?? "on"
+            ) ?? "on",
+            bindings: try container.decodeIfPresent([AutomationSourceBinding].self, forKey: .bindings) ?? []
         )
     }
 }
@@ -1810,10 +1886,22 @@ public struct AutomationSourceCreateResult: Codable, Equatable, Sendable {
 public struct AutomationPlaylistDetailResult: Codable, Equatable, Sendable {
     public let playlist: AutomationPlaylistSummary
     public let trackIDs: [UUID]
+    /// The Sources this Playlist follows.
+    public let bindings: [AutomationSourceBinding]
 
-    public init(playlist: AutomationPlaylistSummary, trackIDs: [UUID]) {
+    public init(playlist: AutomationPlaylistSummary, trackIDs: [UUID], bindings: [AutomationSourceBinding] = []) {
         self.playlist = playlist
         self.trackIDs = trackIDs
+        self.bindings = bindings
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            playlist: try container.decode(AutomationPlaylistSummary.self, forKey: .playlist),
+            trackIDs: try container.decode([UUID].self, forKey: .trackIDs),
+            bindings: try container.decodeIfPresent([AutomationSourceBinding].self, forKey: .bindings) ?? []
+        )
     }
 }
 
@@ -4210,12 +4298,51 @@ public enum AutomationToolCatalog {
         AutomationToolDescriptor(
             name: AutomationMethod.sourceBindPlaylist,
             title: "Bind Source to Playlist",
-            description: "Bind an authorized Source to an existing Playlist; source scans then keep that Playlist synchronized under its configured policy.",
+            description: "Make an existing Playlist follow a Source, or the folder relativePath names. Its Tracks join at once and later ones as scans find them; dryRun reports how many join now.",
             readOnly: false,
             scopes: [.sourceWrite, .playlistWrite],
             risk: .low,
             supportsDryRun: true,
             inputSchema: sourceBindPlaylistInputSchema
+        ),
+        AutomationToolDescriptor(
+            name: AutomationMethod.sourceUnbindPlaylist,
+            title: "Unbind Source from Playlist",
+            description: "Stop a Playlist from following a Source or one of its folders. Name the binding by bindingID, or by sourceID, playlistID and the relativePath it was bound with. Tracks only this binding holds leave the Playlist unless keepTracks is true; they stay in the Library. dryRun reports how many.",
+            readOnly: false,
+            scopes: [.sourceWrite, .playlistWrite],
+            risk: .medium,
+            supportsDryRun: true,
+            inputSchema: sourceUnbindPlaylistInputSchema
+        ),
+        AutomationToolDescriptor(
+            name: AutomationMethod.sourceReconnect,
+            title: "Reconnect Source",
+            description: "Point a directory Source at the folder its files are in now, keeping its Tracks, metadata and Playlist bindings, then scan it. The App asks for folder access when it has none, and asks for confirmation when none of the Source's Tracks are found there.",
+            readOnly: false,
+            scopes: [.sourceWrite, .libraryWrite],
+            risk: .medium,
+            supportsDryRun: true,
+            inputSchema: sourceReconnectInputSchema
+        ),
+        AutomationToolDescriptor(
+            name: AutomationMethod.libraryOrderGet,
+            title: "Get List Order",
+            description: "Read how a list is sorted and its saved custom order. Name a scope (allSongs, allAlbums, allArtists, allPlaylists) or exactly one of playlistID, artistID or albumKey.",
+            readOnly: true,
+            scopes: [.libraryRead],
+            risk: .low,
+            inputSchema: libraryOrderInputSchema(writes: false)
+        ),
+        AutomationToolDescriptor(
+            name: AutomationMethod.libraryOrderSet,
+            title: "Set List Order",
+            description: "Change how a list is sorted: sortKey and direction, or itemIDs to save a custom order and switch to it. itemIDs are Track IDs inside a Playlist, artist or album, Playlist or Artist IDs in their lists, and album keys in allAlbums. A Playlist's itemIDs must list every member once; elsewhere items left out follow the listed ones. allSongs has no custom order. An album can also take the order and track numbers of the online catalog with useCatalog=true; catalogAlbumID names the QQ Music album to follow.",
+            readOnly: false,
+            scopes: [.libraryRead, .libraryWrite],
+            risk: .low,
+            supportsDryRun: true,
+            inputSchema: libraryOrderInputSchema(writes: true)
         ),
         AutomationToolDescriptor(
             name: AutomationMethod.sourceSetExcludedPath,
@@ -4298,6 +4425,16 @@ public enum AutomationToolCatalog {
             supportsJobs: true,
             supportsTasks: true,
             inputSchema: fileMoveInputSchema
+        ),
+        AutomationToolDescriptor(
+            name: AutomationMethod.filesRelocate,
+            title: "Relocate a Track's File",
+            description: "Point one Track of a referenced Library at the audio file it plays from now, keeping its metadata, statistics and Playlists. The file itself is not touched. The App asks for access when it has none, and asks before a file of another length replaces the old one (confirm=true).",
+            readOnly: false,
+            scopes: [.filesRead, .libraryRead, .libraryWrite],
+            risk: .medium,
+            supportsDryRun: true,
+            inputSchema: fileRelocateInputSchema
         ),
         AutomationToolDescriptor(
             name: AutomationMethod.filesDelete,
@@ -4613,7 +4750,7 @@ public enum AutomationToolCatalog {
         AutomationToolDescriptor(
             name: AutomationMethod.artworkApply,
             title: "Apply Artwork",
-            description: "Replace or clear App-owned Track, Artist, Album or Playlist artwork using an App-owned picker, an image path hint or base64 data. Track batches of 10 or more require foreground confirmation; original audio-file tags are not changed.",
+            description: "Replace or clear App-owned Track, Artist, Album or Playlist artwork using an App-owned picker, an image path hint or base64 data; generate draws a Playlist cover from its Tracks. Track batches of 10 or more require foreground confirmation; original audio-file tags are not changed.",
             readOnly: false,
             requiresConfirmation: true,
             scopes: [.artworkWrite, .libraryRead],
@@ -4781,7 +4918,7 @@ public enum AutomationToolCatalog {
         AutomationToolDescriptor(
             name: AutomationMethod.settingsGet,
             title: "Get Automation Settings",
-            description: "Read supported persistent App and Library settings, including import enrichment timing, appearance and referenced-track deletion policy.",
+            description: "Read supported persistent App and Library settings, including automatic scanning and backups, import enrichment timing, motion artwork lookup, appearance and referenced-track deletion policy.",
             readOnly: true,
             scopes: [.settingsRead],
             risk: .low,
@@ -5596,6 +5733,10 @@ public enum AutomationToolCatalog {
             "imagePath": .object(["type": .string("string")]),
             "imageBase64": .object(["type": .string("string")]),
             "clear": .object(["type": .string("boolean")]),
+            "generate": .object([
+                "type": .string("boolean"),
+                "description": .string("Playlist only: draw a cover from the colours of its Tracks.")
+            ]),
             "expectedRevisions": .object(["type": .string("object")]),
             "expectedRevision": .object(["type": .string("string")]),
             "dryRun": .object(["type": .string("boolean")]),
@@ -5879,6 +6020,50 @@ public enum AutomationToolCatalog {
         ])
     ])
 
+    private static let sourceUnbindPlaylistInputSchema: AutomationJSONValue = .object([
+        "type": .string("object"),
+        "additionalProperties": .boolean(false),
+        "properties": .object([
+            "bindingID": .object(["type": .string("string")]),
+            "sourceID": .object(["type": .string("string")]),
+            "playlistID": .object(["type": .string("string")]),
+            "relativePath": .object(["type": .string("string")]),
+            "keepTracks": .object(["type": .string("boolean")]),
+            "dryRun": .object(["type": .string("boolean")])
+        ])
+    ])
+
+    private static let sourceReconnectInputSchema: AutomationJSONValue = .object([
+        "type": .string("object"),
+        "additionalProperties": .boolean(false),
+        "required": .array([.string("sourceID"), .string("path")]),
+        "properties": .object([
+            "sourceID": .object(["type": .string("string")]),
+            "path": .object(["type": .string("string"), "minLength": .number(1)]),
+            "dryRun": .object(["type": .string("boolean")]),
+            "confirm": .object(["type": .string("boolean")])
+        ])
+    ])
+
+    private static func libraryOrderInputSchema(writes: Bool) -> AutomationJSONValue {
+        var properties: [String: AutomationJSONValue] = [
+            "scope": .object(["type": .string("string"), "enum": .array(["allSongs", "allAlbums", "allArtists", "allPlaylists"].map(AutomationJSONValue.string))]),
+            "playlistID": .object(["type": .string("string")]),
+            "artistID": .object(["type": .string("string")]),
+            "albumKey": .object(["type": .string("string")])
+        ]
+        if writes {
+            properties["sortKey"] = .object(["type": .string("string"), "description": .string("One of allowedSortKeys from library.order.get.")])
+            properties["direction"] = .object(["type": .string("string"), "enum": .array([.string("ascending"), .string("descending")])])
+            properties["itemIDs"] = .object(["type": .string("array"), "minItems": .number(1), "items": .object(["type": .string("string")])])
+            properties["useCatalog"] = .object(["type": .string("boolean")])
+            properties["catalogAlbumID"] = .object(["type": .string("string"), "minLength": .number(1)])
+            properties["expectedRevision"] = .object(["type": .string("string")])
+            properties["dryRun"] = .object(["type": .string("boolean")])
+        }
+        return .object(["type": .string("object"), "additionalProperties": .boolean(false), "properties": .object(properties)])
+    }
+
     private static let sourceExcludedPathInputSchema: AutomationJSONValue = .object([
         "type": .string("object"),
         "additionalProperties": .boolean(false),
@@ -6002,6 +6187,19 @@ public enum AutomationToolCatalog {
         ])
     ])
 
+    private static let fileRelocateInputSchema: AutomationJSONValue = .object([
+        "type": .string("object"),
+        "additionalProperties": .boolean(false),
+        "required": .array([.string("trackID"), .string("path")]),
+        "properties": .object([
+            "trackID": .object(["type": .string("string")]),
+            "path": .object(["type": .string("string"), "minLength": .number(1)]),
+            "expectedRevision": .object(["type": .string("string")]),
+            "dryRun": .object(["type": .string("boolean")]),
+            "confirm": .object(["type": .string("boolean")])
+        ])
+    ])
+
     private static let fileDeleteInputSchema: AutomationJSONValue = .object([
         "type": .string("object"),
         "additionalProperties": .boolean(false),
@@ -6025,7 +6223,7 @@ public enum AutomationToolCatalog {
         "properties": .object([
             "values": .object([
                 "type": .string("object"),
-                "description": .string("Supported keys: referencedTrackDeletePolicy, deferImportEnrichment, globalArtworkTintEnabled, audioVisualizationHDREnabled, dockProgressVisible, appearanceMode.")
+                "description": .string("Supported keys: referencedTrackDeletePolicy, automaticScanEnabled, automaticBackupEnabled, deferImportEnrichment, motionArtworkFetchEnabled, globalArtworkTintEnabled, audioVisualizationHDREnabled, dockProgressVisible, appearanceMode.")
             ]),
             "expectedRevision": .object(["type": .string("string")]),
             "dryRun": .object(["type": .string("boolean")]),

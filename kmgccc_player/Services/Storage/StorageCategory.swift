@@ -27,6 +27,8 @@ nonisolated enum StorageCategory: String, CaseIterable, Sendable, Identifiable {
     case externalMusic
     /// Song, playlist, artist and album records, covers, lyrics and history.
     case libraryContent
+    /// Copies of the library database, automatic and made by hand.
+    case backups
     /// The search index and what else is made from the library.
     case indexes
     case artworkCache
@@ -41,7 +43,7 @@ nonisolated enum StorageCategory: String, CaseIterable, Sendable, Identifiable {
 
     var clearance: StorageClearance {
         switch self {
-        case .music, .externalMusic, .libraryContent, .appData: .none
+        case .music, .externalMusic, .libraryContent, .backups, .appData: .none
         case .indexes: .rebuild
         case .artworkCache, .onlineCache, .otherCache: .cache
         }

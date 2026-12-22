@@ -1158,8 +1158,9 @@ public final class LegacyMigrator {
             count("playlists")
             let ownBindings = bindings.filter { $0.playlistID == id }
             for binding in ownBindings {
-                ops.add("INSERT INTO playlist_source_binding (id, playlist_id, source_id, monitor_policy, created_at) VALUES (?, ?, ?, ?, ?)",
-                        [binding.id, id, binding.sourceID, binding.json["monitorPolicy"].string ?? "inherit", binding.json["createdAt"].isoMs])
+                ops.add("INSERT INTO playlist_source_binding (id, playlist_id, source_id, relative_path, monitor_policy, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                        [binding.id, id, binding.sourceID, (binding.json["relativePath"].string ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/")),
+                         binding.json["monitorPolicy"].string ?? "inherit", binding.json["createdAt"].isoMs])
                 for track in binding.json["excludedTrackIDs"].strings where tracks.contains(track) {
                     ops.add("INSERT OR IGNORE INTO binding_exclusion (binding_id, track_id) VALUES (?, ?)", [binding.id, track])
                 }

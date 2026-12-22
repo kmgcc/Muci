@@ -71,6 +71,8 @@ public struct SyncPlan: Sendable {
     public var missingCount: Int { changes.count { if case .missing = $0 { true } else { false } } }
     /// Songs of the source found at the folder looked at.
     public internal(set) var foundCount = 0
+    /// Songs the source has.
+    public internal(set) var knownCount = 0
 }
 
 public enum FileBookmark {
@@ -246,7 +248,10 @@ extension LibraryStore {
         var plan = SyncPlan()
         let changes = try await SyncClassifier.classify(listing: listing, known: known, unreadable: unreadable, environment: environment(map, reader: reader))
         try sort(changes, into: &plan, source: id, map: map)
-        plan.foundCount = listing.count { knownPaths.contains($0.relativePath) } + plan.changes.count { if case .moved = $0 { true } else { false } }
+        plan.foundCount = listing.count { knownPaths.contains($0.relativePath) } + plan.changes.count {
+            if case .moved(_, let place, _) = $0 { place.sourceID == id } else { false }
+        }
+        plan.knownCount = known.count
         try await finish(&plan, source: id, map: map, dirty: dirty, reader: reader)
         return plan
     }

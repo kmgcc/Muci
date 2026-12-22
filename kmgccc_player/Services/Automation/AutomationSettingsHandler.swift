@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import MuciLibraryStore
 import PlayerAutomationProtocol
 
 /// Settings a client may read and change, and how audio is played.
@@ -39,9 +40,20 @@ struct AutomationSettingsHandler {
     // MARK: Settings
 
     private static let policyKey = "referencedTrackDeletePolicy"
+    private static let scanKey = StoreSyncService.automaticKey
+    private static let backupKey = LibraryStore.automaticBackupKey
 
     private func values(_ call: AutomationCall) async throws -> [String: AutomationJSONValue] {
-        automationSettingsValues(try await call.session.deletePolicy())
+        var values = automationSettingsValues(try await call.session.deletePolicy())
+        values[Self.scanKey] = .boolean(call.session.sync?.isAutomatic ?? true)
+        values[Self.backupKey] = .boolean(try await call.session.backsUpAutomatically())
+        return values
+    }
+
+    /// The library's own switches.
+    private func applyLibrarySettings(_ values: [String: AutomationJSONValue], _ session: StoreLibrarySession) async throws {
+        if case .boolean(let enabled)? = values[Self.scanKey] { try await session.sync?.setAutomatic(enabled) }
+        if case .boolean(let enabled)? = values[Self.backupKey] { try await session.setBacksUpAutomatically(enabled) }
     }
 
     /// The settings as the client saw them.
@@ -67,6 +79,7 @@ struct AutomationSettingsHandler {
                 }
                 try await call.session.setDeletePolicy(policy)
             }
+            try await applyLibrarySettings(normalized.values, call.session)
             applyGlobalAutomationSettings(normalized.values)
         }
         return AutomationSettingsResult(libraryID: call.libraryID, values: next, revision: automationSettingsRevision(next), applied: !dryRun, dryRun: dryRun,
@@ -86,8 +99,11 @@ struct AutomationSettingsHandler {
         let current = try await expected(call), dryRun = try call.dryRun()
         var next = defaultAutomationGlobalSettings
         next[Self.policyKey] = call.session.isManaged ? current[Self.policyKey] : .string(ReferencedTrackDeletePolicy.onlyLibrary.rawValue)
+        next[Self.scanKey] = call.session.isManaged ? current[Self.scanKey] : .boolean(true)
+        next[Self.backupKey] = .boolean(true)
         if !dryRun {
             if !call.session.isManaged { try await call.session.setDeletePolicy(.onlyLibrary) }
+            try await applyLibrarySettings(next, call.session)
             applyGlobalAutomationSettings(defaultAutomationGlobalSettings)
         }
         return AutomationSettingsResult(
@@ -109,6 +125,24 @@ struct AutomationSettingsHandler {
                     "default": .string(ReferencedTrackDeletePolicy.onlyLibrary.rawValue),
                     "appliesTo": .string("referenced library"),
                     "risk": .string("recycleSource may move original files to Trash when tracks are deleted")
+                ]),
+                Self.scanKey: .object([
+                    "type": .string("boolean"),
+                    "default": .boolean(true),
+                    "appliesTo": .string("referenced library"),
+                    "description": .string("Follow the Library's Sources and pick up new, moved and removed files. source.setMonitorPolicy decides for one Source.")
+                ]),
+                Self.backupKey: .object([
+                    "type": .string("boolean"),
+                    "default": .boolean(true),
+                    "appliesTo": .string("library"),
+                    "description": .string("Back up the Library database at most once a day while idle, and only after changes.")
+                ]),
+                "motionArtworkFetchEnabled": .object([
+                    "type": .string("boolean"),
+                    "default": .boolean(true),
+                    "appliesTo": .string("app"),
+                    "description": .string("Look up and download motion artwork automatically. Saved motion artwork stays either way.")
                 ]),
                 "deferImportEnrichment": .object([
                     "type": .string("boolean"),
@@ -284,6 +318,7 @@ struct AutomationSettingsHandler {
     private var defaultAutomationGlobalSettings: [String: AutomationJSONValue] {
         [
             "deferImportEnrichment": .boolean(true),
+            "motionArtworkFetchEnabled": .boolean(true),
             "globalArtworkTintEnabled": .boolean(true),
             "audioVisualizationHDREnabled": .boolean(true),
             "dockProgressVisible": .boolean(true),
@@ -298,6 +333,7 @@ struct AutomationSettingsHandler {
         return [
             "referencedTrackDeletePolicy": .string(policy.rawValue),
             "deferImportEnrichment": .boolean(appSettings.deferImportEnrichment),
+            "motionArtworkFetchEnabled": .boolean(appSettings.motionArtworkFetchEnabled),
             "globalArtworkTintEnabled": .boolean(appSettings.globalArtworkTintEnabled),
             "audioVisualizationHDREnabled": .boolean(appSettings.audioVisualizationHDREnabled),
             "dockProgressVisible": .boolean(appSettings.dockProgressVisible),
@@ -310,8 +346,11 @@ struct AutomationSettingsHandler {
         referencedLibrary: Bool
     ) -> (values: [String: AutomationJSONValue], issues: [String]) {
         let supported = Set([
-            "referencedTrackDeletePolicy",
+            Self.policyKey,
+            Self.scanKey,
+            Self.backupKey,
             "deferImportEnrichment",
+            "motionArtworkFetchEnabled",
             "globalArtworkTintEnabled",
             "audioVisualizationHDREnabled",
             "dockProgressVisible",
@@ -339,7 +378,10 @@ struct AutomationSettingsHandler {
                 } else {
                     issues.append("referencedTrackDeletePolicy must be onlyLibrary or recycleSource.")
                 }
-            case "deferImportEnrichment", "globalArtworkTintEnabled",
+            case Self.scanKey where !referencedLibrary:
+                issues.append("\(key) applies only to a referenced library.")
+            case Self.scanKey, Self.backupKey, "motionArtworkFetchEnabled",
+                 "deferImportEnrichment", "globalArtworkTintEnabled",
                  "audioVisualizationHDREnabled", "dockProgressVisible":
                 if case .boolean = value {
                     normalized[key] = value
@@ -366,6 +408,8 @@ struct AutomationSettingsHandler {
             switch (key, value) {
             case ("deferImportEnrichment", .boolean(let enabled)):
                 settings.deferImportEnrichment = enabled
+            case ("motionArtworkFetchEnabled", .boolean(let enabled)):
+                settings.motionArtworkFetchEnabled = enabled
             case ("globalArtworkTintEnabled", .boolean(let enabled)):
                 settings.globalArtworkTintEnabled = enabled
             case ("audioVisualizationHDREnabled", .boolean(let enabled)):
