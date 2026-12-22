@@ -31,12 +31,13 @@ final class AutomationTrackPreferenceQueryTests: XCTestCase {
         stats.lastPlayedAt = 1_750_000_000_000
         stats.like = .liked
         stats.preferenceScore = 0.7
-        let encoded = try AutomationWireCoding.encoder().encode(AutomationTrackPreferenceQuery.summary(stats))
+        let encoded = try AutomationWireCoding.encoder().encode(AutomationTrackPreferenceQuery.summary(stats, shuffleWeight: 1.5))
         let decoded = try AutomationWireCoding.decoder().decode(AutomationTrackPreferenceSummary.self, from: encoded)
         XCTAssertEqual(decoded.playCount, 7)
         XCTAssertEqual(decoded.totalPlayedSeconds, 2_880)
         XCTAssertEqual(decoded.lastPlayedAt, Date(timeIntervalSince1970: 1_750_000_000))
         XCTAssertEqual(decoded.likeState, "liked")
         XCTAssertEqual(decoded.preferenceScore, 0.7)
+        XCTAssertEqual(decoded.effectiveWeight, 1.5)
     }
 }

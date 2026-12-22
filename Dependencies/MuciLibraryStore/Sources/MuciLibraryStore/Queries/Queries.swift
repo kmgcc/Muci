@@ -321,7 +321,7 @@ extension LibraryStore {
                 WHERE s.play_count > 0 GROUP BY ar.id ORDER BY plays DESC LIMIT 10
                 """).map { (id: $0["id"] as String, name: $0["display_name"] as String, plays: $0["plays"] as Int) }
             let perDay = try Row.fetchAll(db, sql: """
-                SELECT played_at / 86400000 AS day, count(*) AS n FROM playback_event WHERE played_at >= ? GROUP BY day ORDER BY day
+                SELECT played_at / 86400000 AS day, count(*) AS n FROM playback_event WHERE played_at >= ? AND \(Self.isPlay) GROUP BY day ORDER BY day
                 """, arguments: [since]).map { (day: $0["day"] as Int64, plays: $0["n"] as Int) }
             return StatsSummary(tracks: totals["n"], durationMs: totals["d"], plays: totals["plays"], playedMs: totals["played"],
                                 topArtists: top, playsPerDay: perDay)

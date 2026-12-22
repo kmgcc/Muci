@@ -140,7 +140,9 @@ Album；Playlist 没有联网搜索语义，但支持 `artwork.get/apply`。每�
 
 `library.tracks` 与 `library.report` 可以通过 `includePreferenceStats:true` 读取每首歌的播放／
 完成／跳过次数、总聆听时间、最近播放时间、手动 like 状态和偏好分数。此时结果 revision
-也纳入这些值，保证跨页读取期间的播放偏好变化会触发 `conflict`。CLI 可用
+也纳入这些值，保证跨页读取期间的播放偏好变化会触发 `conflict`。`preferenceScore` 是由播放历史
+计算的非负分数，`effectiveWeight` 是在整个资料库内随机时的权重，1 约为播放过的歌曲的平均水平，
+算法见 [偏好随机播放与偏好排行](smart-shuffle.md)。CLI 可用
 `library tracks --params-json '{"includePreferenceStats":true}'` 或在 `library report` 使用同一字段。
 
 响应包含 `total`、`offset`、`limit`、`nextOffset`、`revision` 和每首歌的

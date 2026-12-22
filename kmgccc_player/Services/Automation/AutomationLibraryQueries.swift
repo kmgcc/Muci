@@ -194,7 +194,8 @@ nonisolated enum AutomationLibraryQueries {
 
     // MARK: Results
 
-    static func summary(_ track: TrackRecord, root: URL, includesPath: Bool = true, includesStats: Bool = false) -> AutomationTrackSummary {
+    /// `shuffleWeights` (of `AutomationTrackPreferenceQuery`) adds the statistics.
+    static func summary(_ track: TrackRecord, root: URL, includesPath: Bool = true, shuffleWeights: [String: Double]? = nil) -> AutomationTrackSummary {
         AutomationTrackSummary(
             id: uuid(track.id),
             title: track.title,
@@ -235,7 +236,7 @@ nonisolated enum AutomationLibraryQueries {
             channelCount: track.channels,
             filePath: includesPath ? path(track, root: root) : nil,
             playlistIDs: track.playlistIDs.map(uuid).sorted { $0.uuidString < $1.uuidString },
-            preferenceStats: includesStats ? AutomationTrackPreferenceQuery.summary(track.stats) : nil
+            preferenceStats: shuffleWeights.map { AutomationTrackPreferenceQuery.summary(track.stats, shuffleWeight: $0[track.id] ?? 1) }
         )
     }
 

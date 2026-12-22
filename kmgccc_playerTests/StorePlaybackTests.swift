@@ -130,7 +130,7 @@ final class StorePlaybackTests: XCTestCase {
         XCTAssertEqual(service.currentTime, 7, accuracy: 0.001)
 
         let here = track("here.wav")
-        service.playTracks([here], startingAt: 0, startPolicy: .forceSequentialTemporary)
+        service.playTracks([here], startingAt: 0, source: nil, startPolicy: .forceSequentialTemporary)
         try await wait { service.currentTime > 0.05 }
         XCTAssertTrue(service.isPlaying)
         XCTAssertEqual(service.currentTrack?.id, here.id)

@@ -150,23 +150,21 @@ final class StoreHomeModel {
     private func pickHero(excluding current: String?) {
         guard let session else { return }
         Task { [weak self] in
-            let candidates: [HomeHeroCandidate]
+            let candidates: [ShuffleCandidate]
             do {
                 candidates = try await session.read { try $0.homeHeroCandidates().value }
             } catch {
                 Log.error("[StoreHome] featured candidates unreadable: \(error)", category: .library)
                 return
             }
-            let weights = Dictionary(candidates.compactMap { candidate in
-                UUID(uuidString: candidate.id).map { ($0, candidate.weight) }
-            }, uniquingKeysWith: { first, _ in first })
+            let others = candidates.filter { $0.id != current }
+            var generator = SystemRandomNumberGenerator()
             let pick = WeightedRandomSampler.sample(
-                from: Array(weights.keys).sorted { $0.uuidString < $1.uuidString },
-                weights: weights,
-                exclude: current.flatMap(UUID.init(uuidString:))
-            )
+                weights: ShuffleAffinity.weights(for: others.map(ShuffleAffinity.Candidate.init), now: Date()),
+                count: 1, using: &generator
+            ).first
             // A library with one cover keeps it when switching.
-            self?.setHero(pick?.uuidString ?? current)
+            self?.setHero(pick.map { others[$0].id } ?? current)
         }
     }
 

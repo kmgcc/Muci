@@ -396,7 +396,7 @@ extension LegacyMigrator {
     }
 
     /// Every v1 `preferenceStats` key against its column. Returns the number
-    /// of fields compared.
+    /// of fields compared. v1's two cached scores have no counterpart.
     private func verifyStats(id: String, stats: LJ, problems: inout [String]) throws -> Int {
         let row = try store.pool.read { db in try Row.fetchOne(db, sql: "SELECT * FROM track_stats WHERE track_id = ?", arguments: [id]) }
         guard stats.exists else {
@@ -419,8 +419,6 @@ extension LegacyMigrator {
             same(column, old == nil ? new == nil : new.map { abs($0.timeIntervalSince(old!)) < 0.001 } == true)
         }
         same("like_state", row["like_state"] == (stats["manualLikeState"].string ?? "none"))
-        same("preference_score", (row["preference_score"] as Double?) == stats["preferenceScoreCache"].double)
-        same("effective_weight", (row["effective_weight"] as Double?) == stats["effectiveWeightCache"].double)
         return mapped.count
     }
 

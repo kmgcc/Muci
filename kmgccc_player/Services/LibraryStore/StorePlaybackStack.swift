@@ -54,8 +54,8 @@ final class StorePlaybackStack {
             LibraryMusicEnrichmentStore(library: store, cache: $0)
         }
         let statsWriter = StoreStatsWriter(store: store)
-        let preferenceStatsService = PreferenceStatsService { [weak statsWriter] id, duration, update in
-            statsWriter?.write(id, duration: duration, update: update)
+        let preferenceStatsService = PreferenceStatsService { [weak statsWriter] id, update in
+            statsWriter?.write(id, update: update)
         }
         statsWriter.cache = preferenceStatsService
         let playbackHistoryStore = PlaybackHistoryStore(backend: StorePlaybackHistory(store: store))

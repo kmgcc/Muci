@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import MuciLibraryStore
 import Observation
 
 nonisolated struct PlaybackHistoryItem: Identifiable, Equatable, Sendable {
@@ -20,7 +21,8 @@ nonisolated struct PlaybackHistoryItem: Identifiable, Equatable, Sendable {
     let playedSeconds: Double
 }
 
-/// One finished play to append.
+/// One finished play to append, with everything known about it. Songs that
+/// were only touched are kept too (`PlaybackEventInput.tooShort`).
 nonisolated struct PlaybackHistoryEntry: Sendable {
     let trackID: UUID
     let playedAt: Date
@@ -29,6 +31,8 @@ nonisolated struct PlaybackHistoryEntry: Sendable {
     let album: String
     let duration: Double
     let playedSeconds: Double
+    var outcome: String?
+    var details = PlaybackEventDetails()
 }
 
 /// Storage of history events. Reads are newest first.
@@ -60,27 +64,16 @@ final class PlaybackHistoryStore {
         PlaybackHistoryStore(backend: MemoryPlaybackHistory())
     }
 
-    func record(track: Track, playedAt: Date, playedSeconds: Double) {
-        record(trackID: track.id, playedAt: playedAt, title: track.title, artist: track.artist,
-               album: track.album, duration: track.duration, playedSeconds: playedSeconds)
-    }
-
     /// Synchronous path for termination flushes and tests. It waits behind
     /// any in-flight background write so ordering stays intact.
-    func record(trackID: UUID, playedAt: Date, title: String, artist: String, album: String,
-                duration: Double, playedSeconds: Double) {
-        let entry = PlaybackHistoryEntry(trackID: trackID, playedAt: playedAt, title: title, artist: artist,
-                                         album: album, duration: duration, playedSeconds: playedSeconds)
+    func record(_ entry: PlaybackHistoryEntry) {
         guard backend.appendAndWait(entry) else { return }
         noteChanged()
     }
 
     /// Appends without blocking a track switch on I/O. Observers are
     /// notified on the main actor after the row is durable.
-    func recordInBackground(trackID: UUID, playedAt: Date, title: String, artist: String, album: String,
-                            duration: Double, playedSeconds: Double) async {
-        let entry = PlaybackHistoryEntry(trackID: trackID, playedAt: playedAt, title: title, artist: artist,
-                                         album: album, duration: duration, playedSeconds: playedSeconds)
+    func recordInBackground(_ entry: PlaybackHistoryEntry) async {
         guard await backend.append(entry) else { return }
         noteChanged()
     }
@@ -138,10 +131,14 @@ final class PlaybackHistoryStore {
 @MainActor
 final class MemoryPlaybackHistory: PlaybackHistoryBackend {
     private var items: [PlaybackHistoryItem] = []
+    /// Every entry as it was handed over, touched songs included.
+    private(set) var entries: [PlaybackHistoryEntry] = []
 
     func append(_ entry: PlaybackHistoryEntry) async -> Bool { appendAndWait(entry) }
 
     func appendAndWait(_ entry: PlaybackHistoryEntry) -> Bool {
+        entries.append(entry)
+        guard entry.outcome != PlaybackEventInput.tooShort else { return true }
         let item = PlaybackHistoryItem(id: UUID(), trackID: entry.trackID, playedAt: entry.playedAt, title: entry.title, artist: entry.artist,
                                        album: entry.album, duration: entry.duration, playedSeconds: entry.playedSeconds)
         items.insert(item, at: items.firstIndex { $0.playedAt <= entry.playedAt } ?? items.endIndex)

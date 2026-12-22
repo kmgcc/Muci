@@ -6,8 +6,8 @@ public enum LikeState: String, Sendable, Hashable, CaseIterable {
 }
 
 /// One track's playback statistics (`track_stats`). The App owns how a
-/// playback outcome maps to these numbers and how scores are computed;
-/// the store keeps them atomic and durable.
+/// playback outcome maps to these numbers; the store keeps them atomic and
+/// durable, and derives the preference score from the play history.
 public struct TrackStats: Sendable, Equatable {
     public var playCount = 0
     public var completePlayCount = 0
@@ -18,8 +18,10 @@ public struct TrackStats: Sendable, Equatable {
     public var lastCompletedAt: Int64?
     public var lastSkippedAt: Int64?
     public var like: LikeState = .none
+    /// See `ListeningScore`; changes made through `updateStats` are ignored.
     public var preferenceScore: Double?
-    public var effectiveWeight: Double?
+    /// Set by a reset: plays before it no longer count toward the score.
+    var countedFrom: Int64?
 
     public init() {}
 
@@ -34,7 +36,42 @@ public struct TrackStats: Sendable, Equatable {
         lastSkippedAt = row["last_skipped_at"]
         like = LikeState(rawValue: row["like_state"]) ?? .none
         preferenceScore = row["preference_score"]
-        effectiveWeight = row["effective_weight"]
+        countedFrom = row["counted_from"]
+    }
+}
+
+/// How a play came about and ended, as it happened. Rows written before
+/// these were recorded have none of it.
+public struct PlaybackEventDetails: Sendable, Equatable {
+    /// What started the song: chosen, next, previous, automatic, …
+    public var startReason: String?
+    public var endReason: String?
+    public var orderMode: String?
+    /// How the song got into the queue: from the list, drawn, added by hand.
+    public var placement: String?
+    /// The list or page the queue was started from.
+    public var queueSource: String?
+    public var endedAt: Int64?
+    /// Position in the song when it ended, and the furthest one reached.
+    public var endPositionMs: Int64?
+    public var furthestMs: Int64?
+    public var seeked: Bool?
+    /// The listener's time zone, for the local day of the play.
+    public var utcOffsetSeconds: Int?
+
+    public init() {}
+
+    init(row: Row) {
+        startReason = row["start_reason"]
+        endReason = row["end_reason"]
+        orderMode = row["order_mode"]
+        placement = row["placement"]
+        queueSource = row["queue_source"]
+        endedAt = row["ended_at"]
+        endPositionMs = row["end_position_ms"]
+        furthestMs = row["furthest_ms"]
+        seeked = row["seeked"]
+        utcOffsetSeconds = row["utc_offset_s"]
     }
 }
 
@@ -46,15 +83,22 @@ public struct PlaybackEventInput: Sendable, Equatable {
     public var playedMs: Int64?
     public var durationMs: Int64?
     public var outcome: String?
+    public var details: PlaybackEventDetails
     /// Makes a retried write a no-op.
     public var eventUUID: String?
 
-    public init(trackID: String, playedAt: Int64, playedMs: Int64?, durationMs: Int64?, outcome: String?, eventUUID: String? = UUID().uuidString) {
+    /// The outcome of a song that was only touched: its row is kept, and
+    /// left out of everything that lists or counts plays.
+    public static let tooShort = "too_short"
+
+    public init(trackID: String, playedAt: Int64, playedMs: Int64?, durationMs: Int64?, outcome: String?,
+                details: PlaybackEventDetails = PlaybackEventDetails(), eventUUID: String? = UUID().uuidString) {
         self.trackID = trackID
         self.playedAt = playedAt
         self.playedMs = playedMs
         self.durationMs = durationMs
         self.outcome = outcome
+        self.details = details
         self.eventUUID = eventUUID
     }
 }
@@ -69,6 +113,7 @@ public struct PlaybackEvent: Sendable, Equatable {
     public var artist: String?
     public var album: String?
     public var outcome: String?
+    public var details: PlaybackEventDetails
     /// Stable identity across retries and migration (v1 record UUID).
     public var eventUUID: String?
 }
@@ -84,6 +129,7 @@ extension LibraryStore {
                             _ update: @escaping @Sendable (String, inout TrackStats) -> Void) async throws -> LibraryChangeBatch? {
         try await perform { db, context in
             let known = try self.existingTracks(db, trackIDs)
+            var reset: [String] = []
             for id in trackIDs where known.contains(id) {
                 let old = try Row.fetchOne(db, sql: "SELECT * FROM track_stats WHERE track_id = ?", arguments: [id]).map(TrackStats.init(row:))
                 var stats = old ?? TrackStats()
@@ -91,13 +137,15 @@ extension LibraryStore {
                 guard stats != (old ?? TrackStats()) else { continue }
                 try db.execute(sql: """
                     INSERT OR REPLACE INTO track_stats (track_id, play_count, complete_play_count, skip_count, quick_skip_count, total_played_ms,
-                      last_played_at, last_completed_at, last_skipped_at, like_state, preference_score, effective_weight)
+                      last_played_at, last_completed_at, last_skipped_at, like_state, preference_score, counted_from)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """, arguments: [id, stats.playCount, stats.completePlayCount, stats.skipCount, stats.quickSkipCount, stats.totalPlayedMs,
                                      stats.lastPlayedAt, stats.lastCompletedAt, stats.lastSkippedAt, stats.like.rawValue,
-                                     stats.preferenceScore, stats.effectiveWeight])
+                                     old?.preferenceScore, stats.countedFrom])
                 context.batch.stats.insert(id)
+                if stats.countedFrom != old?.countedFrom { reset.append(id) }
             }
+            if !reset.isEmpty { try ListeningScore.refresh(db, reset) }
             // A track removed while it played still leaves its history row.
             if let event { try self.insertEvent(db, event, context: &context) }
         }
@@ -114,31 +162,36 @@ extension LibraryStore {
            try Bool.fetchOne(db, sql: "SELECT 1 FROM playback_event WHERE event_uuid = ?", arguments: [uuid]) == true { return }
         let snapshot = try Row.fetchOne(db, sql: "SELECT title, artist_display, album_title FROM track WHERE id = ?", arguments: [event.trackID])
         try db.execute(sql: """
-            INSERT INTO playback_event (track_id, played_at, played_ms, duration_ms, title, artist, album, outcome, event_uuid)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO playback_event (track_id, played_at, played_ms, duration_ms, title, artist, album, outcome, event_uuid,
+              start_reason, end_reason, order_mode, placement, queue_source, ended_at, end_position_ms, furthest_ms, seeked, utc_offset_s)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, arguments: [snapshot == nil ? nil : event.trackID, event.playedAt, event.playedMs, event.durationMs,
                              snapshot?["title"] as String?, snapshot?["artist_display"] as String?, snapshot?["album_title"] as String?,
-                             event.outcome, event.eventUUID])
+                             event.outcome, event.eventUUID, event.details.startReason, event.details.endReason, event.details.orderMode,
+                             event.details.placement, event.details.queueSource, event.details.endedAt, event.details.endPositionMs,
+                             event.details.furthestMs, event.details.seeked, event.details.utcOffsetSeconds])
         context.batch.history = true
-    }
-
-    /// Sets like / dislike; `rescore` recomputes the cached scores with the
-    /// App's scorer in the same transaction.
-    @discardableResult
-    public func setLike(_ trackIDs: [String], _ state: LikeState,
-                        rescore: @escaping @Sendable (inout TrackStats) -> Void = { _ in }) async throws -> LibraryChangeBatch? {
-        try await updateStats(trackIDs) { _, stats in
-            stats.like = state
-            rescore(&stats)
+        if snapshot != nil, event.outcome != PlaybackEventInput.tooShort {
+            context.batch.stats.formUnion(try ListeningScore.refresh(db, [event.trackID]))
         }
     }
 
+    /// Sets like / dislike.
+    @discardableResult
+    public func setLike(_ trackIDs: [String], _ state: LikeState) async throws -> LibraryChangeBatch? {
+        try await updateStats(trackIDs) { _, stats in stats.like = state }
+    }
+
     /// Clears statistics of these tracks; likes survive unless `likes` is set.
+    /// The history keeps its rows, which stop counting toward the score.
     @discardableResult
     public func resetStats(_ trackIDs: [String], likes: Bool = false) async throws -> LibraryChangeBatch? {
-        try await updateStats(trackIDs) { _, stats in
-            let like = stats.like
+        let now = Self.nowMs()
+        return try await updateStats(trackIDs) { _, stats in
+            let like = stats.like, played = stats.playCount > 0 || stats.totalPlayedMs > 0
+            let countedFrom = played ? now : stats.countedFrom
             stats = TrackStats()
+            stats.countedFrom = countedFrom
             if !likes { stats.like = like }
         }
     }
@@ -163,7 +216,9 @@ extension LibraryStore {
                 try db.execute(sql: "DELETE FROM playback_event WHERE played_at < ?", arguments: [before])
                 removed += db.changesCount
             }
-            if removed > 0 { context.batch.history = true }
+            guard removed > 0 else { return }
+            context.batch.history = true
+            context.batch.stats.formUnion(try ListeningScore.refresh(db, nil))
         }
     }
 
@@ -177,6 +232,9 @@ extension LibraryStore {
         }
     }
 
+    /// Rows that are plays, not merely touched songs.
+    static let isPlay = "outcome IS NOT '\(PlaybackEventInput.tooShort)'"
+
     /// Newest first.
     public func playbackHistory(limit: Int = 200, before: Int64? = nil) throws -> [PlaybackEvent] {
         try playbackHistory(from: nil, to: before, limit: limit)
@@ -186,12 +244,12 @@ extension LibraryStore {
     public func playbackHistory(from: Int64?, to: Int64?, limit: Int?) throws -> [PlaybackEvent] {
         try pool.read { db in
             try Row.fetchAll(db, sql: """
-                SELECT * FROM playback_event WHERE played_at >= ? AND played_at < ?
+                SELECT * FROM playback_event WHERE played_at >= ? AND played_at < ? AND \(Self.isPlay)
                 ORDER BY played_at DESC, id DESC LIMIT ?
                 """, arguments: [from ?? Int64.min, to ?? Int64.max, limit ?? -1]).map {
                 PlaybackEvent(id: $0["id"], trackID: $0["track_id"], playedAt: $0["played_at"], playedMs: $0["played_ms"],
                               durationMs: $0["duration_ms"], title: $0["title"], artist: $0["artist"], album: $0["album"],
-                              outcome: $0["outcome"], eventUUID: $0["event_uuid"])
+                              outcome: $0["outcome"], details: PlaybackEventDetails(row: $0), eventUUID: $0["event_uuid"])
             }
         }
     }
@@ -206,7 +264,7 @@ extension LibraryStore {
 
     public func playbackHistoryCount(before: Int64) throws -> Int {
         try pool.read { db in
-            try Int.fetchOne(db, sql: "SELECT count(*) FROM playback_event WHERE played_at < ?", arguments: [before]) ?? 0
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM playback_event WHERE played_at < ? AND \(Self.isPlay)", arguments: [before]) ?? 0
         }
     }
 }

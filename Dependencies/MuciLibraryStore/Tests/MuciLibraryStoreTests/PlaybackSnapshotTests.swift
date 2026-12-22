@@ -19,7 +19,7 @@ import Testing
                 """, arguments: [asset])
             try db.execute(sql: "INSERT INTO media_companion (media_asset_id, role, managed_path) VALUES (?, 'wvc', 'ab/x.wvc')", arguments: [asset])
             try db.execute(sql: """
-                INSERT INTO track_stats (track_id, play_count, skip_count, like_state, effective_weight, last_played_at)
+                INSERT INTO track_stats (track_id, play_count, skip_count, like_state, preference_score, last_played_at)
                 VALUES (?, 4, 1, 'liked', 2.5, 99)
                 """, arguments: [id])
         }
@@ -31,7 +31,7 @@ import Testing
         #expect(item.locations.map(\.managedPath) == ["ab/x.wv"] && item.locations[0].isManaged)
         #expect(item.companions.map(\.role) == ["wvc"])
         #expect(item.stats.playCount == 4 && item.stats.skipCount == 1 && item.stats.likeState == "liked")
-        #expect(item.stats.effectiveWeight == 2.5 && item.stats.lastPlayedAt == 99)
+        #expect(item.stats.preferenceScore == 2.5 && item.stats.lastPlayedAt == 99)
         #expect(f.store.managedMediaURL("ab/x.wv").path.hasSuffix("/Media/ab/x.wv"))
     }
 

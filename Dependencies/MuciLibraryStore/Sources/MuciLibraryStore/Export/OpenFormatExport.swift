@@ -360,6 +360,8 @@ enum OpenFormat {
 
     struct Event: Encodable {
         var id: String?, trackID: String?, playedAt: Date, playedSeconds: Double?, duration: Double?, title: String?, artist: String?, album: String?, outcome: String?
+        var endedAt: Date?, startReason: String?, endReason: String?, orderMode: String?, placement: String?, queueSource: String?
+        var endPosition: Double?, furthestPosition: Double?, seeked: Bool?, utcOffsetSeconds: Int?
 
         init(_ row: Row) {
             (id, trackID) = (row["event_uuid"], row["track_id"])
@@ -367,6 +369,13 @@ enum OpenFormat {
             playedSeconds = (row["played_ms"] as Int64?).map { Double($0) / 1000 }
             duration = (row["duration_ms"] as Int64?).map { Double($0) / 1000 }
             (title, artist, album, outcome) = (row["title"], row["artist"], row["album"], row["outcome"])
+            let details = PlaybackEventDetails(row: row)
+            endedAt = details.endedAt.map { OpenFormat.date($0) }
+            (startReason, endReason, orderMode) = (details.startReason, details.endReason, details.orderMode)
+            (placement, queueSource) = (details.placement, details.queueSource)
+            endPosition = details.endPositionMs.map { Double($0) / 1000 }
+            furthestPosition = details.furthestMs.map { Double($0) / 1000 }
+            (seeked, utcOffsetSeconds) = (details.seeked, details.utcOffsetSeconds)
         }
     }
 

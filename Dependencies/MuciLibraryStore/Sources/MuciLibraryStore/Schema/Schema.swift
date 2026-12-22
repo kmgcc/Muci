@@ -21,7 +21,24 @@ enum Schema {
 
     /// Schema steps in order. Each step's number is the `user_version` it
     /// leaves behind; the stamp is written in the step's own transaction.
-    static let steps: [SchemaStep] = [SchemaStep(version: 1, apply: createV1), SchemaStep(version: 2, apply: addEnrichmentScans)]
+    static let steps: [SchemaStep] = [SchemaStep(version: 1, apply: createV1), SchemaStep(version: 2, apply: addEnrichmentScans),
+                                      SchemaStep(version: 3, apply: recordRawPlays)]
+
+    /// v3 (2026-12-22): a play keeps everything known about it, so figures
+    /// derived from the history can be computed anew; the preference score
+    /// is one of them. Shuffle weighs songs against the others it draws
+    /// from, so no weight is stored.
+    private static func recordRawPlays(_ db: Database) throws {
+        for column in ["start_reason TEXT", "end_reason TEXT", "order_mode TEXT", "placement TEXT", "queue_source TEXT",
+                       "ended_at INTEGER", "end_position_ms INTEGER", "furthest_ms INTEGER", "seeked INTEGER", "utc_offset_s INTEGER"] {
+            try db.execute(sql: "ALTER TABLE playback_event ADD COLUMN \(column)")
+        }
+        try db.execute(sql: """
+            ALTER TABLE track_stats ADD COLUMN counted_from INTEGER;
+            ALTER TABLE track_stats DROP COLUMN effective_weight;
+            """)
+        try ListeningScore.refresh(db, nil)
+    }
 
     /// v2 (2026-12-13): which song a completed catalog lookup was for, so the
     /// backlog is a query; records and queued work leave with their track.

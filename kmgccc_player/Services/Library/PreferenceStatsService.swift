@@ -11,7 +11,7 @@ import Foundation
 
 @MainActor
 final class PreferenceStatsService {
-    typealias Write = @MainActor (_ trackID: UUID, _ duration: Double, _ update: @escaping @Sendable (inout TrackPreferenceStats) -> Void) -> Void
+    typealias Write = @MainActor (_ trackID: UUID, _ update: @escaping @Sendable (inout TrackPreferenceStats) -> Void) -> Void
 
     private var statsCache: [UUID: TrackPreferenceStats] = [:]
     private let write: Write?
@@ -61,25 +61,23 @@ final class PreferenceStatsService {
     // MARK: - Stats Updates
 
     @discardableResult
-    func updateStats(for trackID: UUID, duration: Double = 0,
-                     update: @escaping @Sendable (inout TrackPreferenceStats) -> Void) -> Bool {
+    func updateStats(for trackID: UUID, update: @escaping @Sendable (inout TrackPreferenceStats) -> Void) -> Bool {
         let originalStats = statsCache[trackID] ?? TrackPreferenceStats()
         var stats = originalStats
         update(&stats)
-        _ = PreferenceScorerV2.updateCachedScores(stats: &stats, duration: duration)
         guard stats != originalStats else { return false }
         statsCache[trackID] = stats
-        write?(trackID, duration, update)
+        write?(trackID, update)
         return true
     }
 
     /// Apply a playback session outcome to a track's stats.
     ///
     /// This is the single authoritative runtime mapping from playback outcome to stats:
-    /// play counts, complete/skip/quick-skip counts, played seconds, timestamps, and
-    /// cached V2 preference scores all flow through this method.
+    /// play counts, complete/skip/quick-skip counts, played seconds and timestamps
+    /// all flow through this method.
     @discardableResult
-    func applyPlaybackOutcome(trackID: UUID, outcome: PlaybackSessionOutcome, trackDuration: Double) -> Bool {
+    func applyPlaybackOutcome(trackID: UUID, outcome: PlaybackSessionOutcome) -> Bool {
         switch outcome {
         case .tooShort:
             return false
@@ -98,7 +96,7 @@ final class PreferenceStatsService {
             isBrowsingBurst = false
         }
 
-        return updateStats(for: trackID, duration: trackDuration) { stats in
+        return updateStats(for: trackID) { stats in
             stats.apply(outcome, at: finalizedAt, browsingBurst: isBrowsingBurst)
         }
     }

@@ -340,7 +340,9 @@ final class StoreTrackListPage {
         let ids = multiselect.selected(in: orderedUUIDs).map(\.uuidString)
         let tracks = try await playback.tracks(ids)
         guard !tracks.isEmpty else { return }
-        playback.play(tracks, playsInOrder ? .inOrder(0) : .shuffled, queueSource)
+        // Songs picked out of the whole library are a list of their own.
+        playback.play(tracks, playsInOrder ? .inOrder(0) : .shuffled,
+                      selection == .allSongs ? .librarySelection("allSongs-selection") : queueSource)
     }
 
     /// The header's play button: an album from its first song in order,

@@ -126,8 +126,6 @@ nonisolated enum StorePlaybackTracks {
         result.lastCompletedAt = date(stats.lastCompletedAt)
         result.lastSkippedAt = date(stats.lastSkippedAt)
         result.manualLikeState = ManualLikeState(rawValue: stats.likeState) ?? .none
-        result.preferenceScoreCache = stats.preferenceScore ?? 0
-        result.effectiveWeightCache = stats.effectiveWeight ?? 1
         return result
     }
 

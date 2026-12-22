@@ -89,7 +89,7 @@ struct SearchRanking {
 
     /// Plays, taste and how recently it was played.
     static func habit(playCount: Int, preference: Double, lastPlayedAt: Int64?, now: Int64) -> Double {
-        var score = min(16, log(Double(max(playCount, 0)) + 1) * 3) + max(-8, min(8, preference * 2))
+        var score = min(16, log(Double(max(playCount, 0)) + 1) * 3) + min(2, max(0, preference) / 5)
         if let lastPlayedAt { score += max(0, 5 - min(5, Double(max(0, now - lastPlayedAt)) / 86_400_000 / 14)) }
         return score
     }

@@ -94,8 +94,9 @@ struct AutomationLibraryHandler {
             let ids = try store.trackIDs(matching: predicate, orderedBy: ordering).value
             let page = try store.trackRecords(Array(ids.dropFirst(offset).prefix(limit))).value
             let end = min(offset, ids.count) + page.count
+            let weights = includesStats ? try AutomationTrackPreferenceQuery.shuffleWeights(page, in: store) : nil
             return AutomationLibraryTracksResult(
-                tracks: page.map { Queries.summary($0, root: root, includesPath: includesPath, includesStats: includesStats) },
+                tracks: page.map { Queries.summary($0, root: root, includesPath: includesPath, shuffleWeights: weights) },
                 total: ids.count, offset: offset, limit: limit, nextOffset: end < ids.count ? end : nil, revision: revision)
         }
     }
@@ -140,9 +141,10 @@ struct AutomationLibraryHandler {
             let playlists = try store.playlistRecords().value
             let page = playlists.dropFirst(playlistOffset).prefix(playlistLimit)
             let end = min(offset, ids.count) + tracks.count, playlistEnd = min(playlistOffset, playlists.count) + page.count
+            let weights = includesStats ? try AutomationTrackPreferenceQuery.shuffleWeights(tracks, in: store) : nil
             return AutomationLibraryReportResult(
                 stats: try Self.stats(store, libraryID: id, mode: mode, revision: revision),
-                tracks: tracks.map { Queries.summary($0, root: root, includesPath: includesPath, includesStats: includesStats) },
+                tracks: tracks.map { Queries.summary($0, root: root, includesPath: includesPath, shuffleWeights: weights) },
                 playlists: page.map(Queries.summary), offset: offset, limit: limit, nextOffset: end < ids.count ? end : nil,
                 playlistOffset: playlistOffset, playlistLimit: playlistLimit, nextPlaylistOffset: playlistEnd < playlists.count ? playlistEnd : nil, revision: revision)
         }

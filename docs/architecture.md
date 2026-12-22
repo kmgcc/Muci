@@ -173,4 +173,4 @@ App 依赖四个外部运行组件，都由 `bootstrap.sh` 构建，产物通过
 - [色彩系统](color-system.md)
 - [资料库存储](library-storage.md)
 - [曲库搜索](search.md)
-- [偏好随机播放](smart-shuffle.md)
+- [偏好随机播放与偏好排行](smart-shuffle.md)

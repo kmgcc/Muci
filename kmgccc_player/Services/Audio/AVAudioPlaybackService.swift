@@ -771,12 +771,15 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
 
     // MARK: - Playback Control
 
-    func playTracks(_ tracks: [Track], startingAt index: Int, startPolicy: PlaybackStartPolicy) {
+    func playTracks(_ tracks: [Track], startingAt index: Int, source: LibraryQueueSource?, startPolicy: PlaybackStartPolicy) {
         guard index >= 0, index < tracks.count else { return }
         let mode = applyPlaybackStartPolicy(startPolicy)
 
         // Pass to smart controller
-        smartController.startPlayback(tracks: tracks, startingAt: index, shuffle: mode == .shuffle)
+        smartController.startPlayback(
+            tracks: tracks, startingAt: index, shuffle: mode == .shuffle, source: source,
+            startReason: startPolicy == .forceShuffleTemporary ? .drawn : .chosen
+        )
     }
 
     /// Restore a saved session into a paused state: rebuilds the queue and loads
@@ -807,7 +810,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         // this load. Arm the restore intent AFTER it returns — arming before
         // would be wiped by stopPlayback. finishStart consumes these.
         smartController.startPlayback(
-            tracks: tracks, startingAt: index, shuffle: mode == .shuffle, restoring: queueSnapshot
+            tracks: tracks, startingAt: index, shuffle: mode == .shuffle, startReason: .restored, restoring: queueSnapshot
         )
         restorePausedGeneration = playGeneration
         pendingRestorePositionSeconds = max(0, positionSeconds)

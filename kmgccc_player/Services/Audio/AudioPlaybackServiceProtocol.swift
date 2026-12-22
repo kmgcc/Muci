@@ -57,8 +57,9 @@ protocol AudioPlaybackServiceProtocol: AnyObject {
 
     // MARK: - Playback Control
 
-    /// Play multiple tracks starting at an index.
-    func playTracks(_ tracks: [Track], startingAt index: Int, startPolicy: PlaybackStartPolicy)
+    /// Play multiple tracks starting at an index. `source` tells how far
+    /// shuffle may go beyond them.
+    func playTracks(_ tracks: [Track], startingAt index: Int, source: LibraryQueueSource?, startPolicy: PlaybackStartPolicy)
 
     /// Restore a saved session into a paused state: rebuilds the queue and loads
     /// the current track at `positionSeconds` without auto-playing. Used to

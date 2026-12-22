@@ -720,22 +720,17 @@ private struct HomeRankArtworkView: View {
     }
 }
 
+/// Bars are in proportion to the first song's score, so half a bar is half
+/// as much listening.
 private struct HomePreferenceScoreRange {
-    private let lowerBound: Double
-    private let upperBound: Double
+    private let highest: Double
 
     init(items: [HomeTrackItem]) {
-        let scores = items.map(\.preferenceScore)
-        lowerBound = scores.min() ?? 0
-        upperBound = scores.max() ?? 0
+        highest = items.map(\.preferenceScore).max() ?? 0
     }
 
     func barRatio(for score: Double) -> Double {
-        let range = upperBound - lowerBound
-        guard range > 0.0001 else { return 0.72 }
-
-        let normalized = max(0, min(1, (score - lowerBound) / range))
-        return 0.18 + pow(normalized, 1.25) * 0.74
+        highest > 0 ? max(0, min(1, score / highest)) : 0
     }
 }
 

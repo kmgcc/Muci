@@ -45,7 +45,17 @@ nonisolated enum AutomationTrackPreferenceQuery {
         }
     }
 
-    static func summary(_ stats: TrackStats) -> AutomationTrackPreferenceSummary {
+    /// Each song's shuffle weight in a draw from the whole library: 1 is an
+    /// average played song.
+    static func shuffleWeights(_ tracks: [TrackRecord], in store: LibraryStore, now: Date = Date()) throws -> [String: Double] {
+        let average = ShuffleAffinity.averageScore(of: try store.playedShuffleCandidates().map(ShuffleAffinity.Candidate.init))
+        return Dictionary(tracks.map { track in
+            let candidate = ShuffleAffinity.Candidate(stats: TrackPreferenceStats(track.stats), duration: Double(track.durationMs) / 1000)
+            return (track.id, ShuffleAffinity.weight(of: candidate, average: average, now: now))
+        }) { first, _ in first }
+    }
+
+    static func summary(_ stats: TrackStats, shuffleWeight: Double) -> AutomationTrackPreferenceSummary {
         func date(_ ms: Int64?) -> Date? { ms.map { Date(timeIntervalSince1970: Double($0) / 1000) } }
         return AutomationTrackPreferenceSummary(
             playCount: stats.playCount,
@@ -58,7 +68,7 @@ nonisolated enum AutomationTrackPreferenceQuery {
             lastSkippedAt: date(stats.lastSkippedAt),
             likeState: stats.like.rawValue,
             preferenceScore: stats.preferenceScore ?? 0,
-            effectiveWeight: stats.effectiveWeight ?? 1
+            effectiveWeight: shuffleWeight
         )
     }
 }

@@ -26,22 +26,22 @@ public struct HomeHeroTrack: Sendable, Equatable {
     public var artwork: ArtworkFile?
 }
 
-/// A track the featured card may show, with its shuffle weight.
-public struct HomeHeroCandidate: Sendable, Equatable {
+/// What shuffle weighs of one song.
+public struct ShuffleCandidate: Sendable, Equatable {
     public var id: String
-    public var weight: Double
+    public var durationMs: Int64
+    public var stats: TrackStats
 }
 
-/// The listening footprint with v1 semantics: weekly figures count the
-/// totals of tracks last played this week; the favourite artist is the
-/// track artist as displayed.
+/// The listening footprint. Weekly figures come from the week's plays; the
+/// favourite artist is the one listened to longest, as displayed.
 public struct HomeListening: Sendable, Equatable {
     public var trackCount: Int
     public var weeklyPlayCount: Int
     public var weeklyPlayedMs: Int64
     public var weeklyFavoriteArtist: String?
     public var weeklyFavoriteArtistPlays: Int
-    /// Played tracks by preference score, highest first.
+    /// Tracks by listening score, highest first, without disliked ones.
     public var ranking: [HomeTrack]
     /// Plays per local day (start of day). From the play history; a
     /// library without history counts each track's plays on its last day.
@@ -55,40 +55,49 @@ extension LibraryStore {
         return try snapshot { db in
             let trackCount = try Int.fetchOne(db, sql: "SELECT count(*) FROM track") ?? 0
             let weekly = try Row.fetchOne(db, sql: """
-                SELECT coalesce(sum(play_count), 0) AS plays, coalesce(sum(total_played_ms), 0) AS played
-                FROM track_stats WHERE last_played_at >= ? AND last_played_at < ?
+                SELECT count(*) AS plays, coalesce(sum(played_ms), 0) AS played
+                FROM playback_event WHERE played_at >= ? AND played_at < ? AND \(Self.isPlay)
                 """, arguments: [weekStart, weekEnd])!
             let favorite = try Row.fetchOne(db, sql: """
-                SELECT t.artist_display AS artist, sum(s.play_count) AS plays
-                FROM track_stats s JOIN track t ON t.id = s.track_id
-                WHERE s.last_played_at >= ? AND s.last_played_at < ?
-                GROUP BY t.artist_display ORDER BY plays DESC, t.artist_display LIMIT 1
+                SELECT coalesce(t.artist_display, e.artist) AS name, count(*) AS plays
+                FROM playback_event e LEFT JOIN track t ON t.id = e.track_id
+                WHERE e.played_at >= ? AND e.played_at < ? AND e.\(Self.isPlay) AND coalesce(t.artist_display, e.artist, '') != ''
+                GROUP BY name ORDER BY sum(e.played_ms) DESC, name LIMIT 1
                 """, arguments: [weekStart, weekEnd])
             let ranking = try Row.fetchAll(db, sql: """
                 SELECT \(Self.homeTrackColumns)
                 FROM track_stats s JOIN track t ON t.id = s.track_id
                 LEFT JOIN resource_link rl ON rl.owner_type = 'track' AND rl.owner_id = t.id AND rl.role = 'artwork'
-                WHERE s.play_count > 0
-                ORDER BY coalesce(s.preference_score, 0) DESC, t.id LIMIT ?
+                WHERE s.preference_score > 0 AND s.like_state != 'disliked'
+                ORDER BY s.preference_score DESC, t.id LIMIT ?
                 """, arguments: [rankingLimit]).map(Self.homeTrack)
             return HomeListening(
                 trackCount: trackCount,
                 weeklyPlayCount: weekly["plays"], weeklyPlayedMs: weekly["played"],
-                weeklyFavoriteArtist: favorite?["artist"], weeklyFavoriteArtistPlays: favorite?["plays"] ?? 0,
+                weeklyFavoriteArtist: favorite?["name"], weeklyFavoriteArtistPlays: favorite?["plays"] ?? 0,
                 ranking: ranking,
                 dailyPlays: try Self.dailyPlays(db, calendar: calendar))
         }
     }
 
-    /// Available tracks with a cover, weighted like a shuffle pick.
-    public func homeHeroCandidates() throws -> Snapshot<[HomeHeroCandidate]> {
-        try snapshot { db in
-            try Row.fetchAll(db, sql: """
-                SELECT t.id, coalesce(s.effective_weight, 1.0) AS w
-                FROM track t LEFT JOIN track_stats s ON s.track_id = t.id
-                WHERE t.availability = 'available' AND t.has_artwork
-                ORDER BY t.id
-                """).map { HomeHeroCandidate(id: $0["id"], weight: $0["w"]) }
+    /// Available tracks with a cover, for a pick weighted like shuffle.
+    public func homeHeroCandidates() throws -> Snapshot<[ShuffleCandidate]> {
+        try snapshot { db in try Self.shuffleCandidates(db, where: "t.availability = 'available' AND t.has_artwork") }
+    }
+
+    /// Every played song: what a single shuffle weight is measured against.
+    public func playedShuffleCandidates() throws -> [ShuffleCandidate] {
+        try pool.read { db in try Self.shuffleCandidates(db, where: "s.play_count > 0") }
+    }
+
+    private static func shuffleCandidates(_ db: Database, where condition: String) throws -> [ShuffleCandidate] {
+        try Row.fetchAll(db, sql: """
+            SELECT t.id, t.duration_ms, s.*
+            FROM track t LEFT JOIN track_stats s ON s.track_id = t.id
+            WHERE \(condition) ORDER BY t.id
+            """).map { row in
+            ShuffleCandidate(id: row["id"], durationMs: row["duration_ms"],
+                             stats: (row["track_id"] as String?) == nil ? TrackStats() : TrackStats(row: row))
         }
     }
 
@@ -152,7 +161,7 @@ extension LibraryStore {
     private static func dailyPlays(_ db: Database, calendar: Calendar) throws -> [Date: Int] {
         let quarter: Int64 = 15 * 60 * 1000
         var events = try Row.fetchAll(db, sql: """
-            SELECT played_at / ? AS q, count(*) AS n FROM playback_event GROUP BY q
+            SELECT played_at / ? AS q, count(*) AS n FROM playback_event WHERE \(Self.isPlay) GROUP BY q
             """, arguments: [quarter])
         if events.isEmpty {
             events = try Row.fetchAll(db, sql: """

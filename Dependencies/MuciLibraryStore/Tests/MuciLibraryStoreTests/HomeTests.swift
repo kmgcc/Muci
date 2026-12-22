@@ -29,11 +29,11 @@ import Testing
                 try db.execute(sql: "INSERT INTO resource_link (owner_type, owner_id, role, resource_hash, origin, selected_by) VALUES ('track', ?, 'artwork', ?, 'embedded', 'auto')",
                                arguments: [track, hash])
             }
-            for (track, plays, score, at, weight) in [("T0", 10, 5.0, inWeek, 2.0), ("T1", 3, 9.0, inWeek, 1.0), ("T2", 4, 1.0, lastWeek, 0.5)] {
+            for (track, plays, score, at) in [("T0", 10, 5.0, inWeek), ("T1", 3, 9.0, inWeek), ("T2", 4, 1.0, lastWeek)] {
                 try db.execute(sql: """
-                    INSERT INTO track_stats (track_id, play_count, total_played_ms, last_played_at, preference_score, effective_weight)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                    """, arguments: [track, plays, plays * 1000, at, score, weight])
+                    INSERT INTO track_stats (track_id, play_count, total_played_ms, last_played_at, preference_score)
+                    VALUES (?, ?, ?, ?, ?)
+                    """, arguments: [track, plays, plays * 1000, at, score])
             }
             try db.execute(sql: "INSERT INTO metadata_value (entity_type, entity_id, field, value, origin, selected_by) VALUES ('album', 'AL', 'description', 'About the album', 'legacy', 'auto')")
             try db.execute(sql: "INSERT INTO metadata_value (entity_type, entity_id, field, value, origin, selected_by) VALUES ('track', 'T2', 'description', ' Own words ', 'legacy', 'auto')")
@@ -45,7 +45,7 @@ import Testing
         return store
     }
 
-    @Test func listeningFootprintFollowsV1Rules() throws {
+    @Test func theListeningFootprintComesFromThePlays() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("home-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         var calendar = Calendar(identifier: .gregorian)
@@ -56,11 +56,8 @@ import Testing
 
         let listening = try store.homeListening(week: week, calendar: calendar).value
         #expect(listening.trackCount == 4)
-        // Totals of the tracks last played this week.
-        #expect(listening.weeklyPlayCount == 13)
-        #expect(listening.weeklyPlayedMs == 13_000)
-        #expect(listening.weeklyFavoriteArtist == "A")
-        #expect(listening.weeklyFavoriteArtistPlays == 13)
+        // Lifetime totals say nothing about this week.
+        #expect(listening.weeklyPlayCount == 0 && listening.weeklyPlayedMs == 0 && listening.weeklyFavoriteArtist == nil)
         #expect(listening.ranking.map(\.id) == ["T1", "T0", "T2"])
         #expect(listening.ranking.first?.playCount == 3)
         #expect(listening.ranking.map(\.artworkHash) == [nil, "h0", "h2"])
@@ -73,13 +70,25 @@ import Testing
         // With history, days come from the events in local time.
         let lateEvening = calendar.date(bySettingHour: 23, minute: 50, second: 0, of: firstDay)!
         _ = try store.command { db, _ in
-            for at in [lateEvening, lateEvening.addingTimeInterval(20 * 60)] {
-                try db.execute(sql: "INSERT INTO playback_event (track_id, played_at) VALUES ('T0', ?)",
-                               arguments: [Int64(at.timeIntervalSince1970 * 1000)])
+            // Two short plays of A, a long one of B, one only touched, one last week.
+            let plays: [(String, Date, Int, String?)] = [
+                ("T0", lateEvening, 200, nil), ("T0", lateEvening.addingTimeInterval(20 * 60), 300, "skipped"),
+                ("T2", lateEvening, 900, "completed"), ("T1", lateEvening, 100, "too_short"),
+                ("T1", week.start.addingTimeInterval(-3600), 1000, "completed")
+            ]
+            for (track, at, played, outcome) in plays {
+                try db.execute(sql: "INSERT INTO playback_event (track_id, played_at, played_ms, duration_ms, outcome) VALUES (?, ?, ?, 1000, ?)",
+                               arguments: [track, Int64(at.timeIntervalSince1970 * 1000), played, outcome])
             }
         }
-        let days = try store.homeListening(week: week, calendar: calendar).value.dailyPlays
-        #expect(days == [firstDay: 1, calendar.date(byAdding: .day, value: 1, to: firstDay)!: 1])
+        let played = try store.homeListening(week: week, calendar: calendar).value
+        #expect(played.dailyPlays == [firstDay: 2, calendar.date(byAdding: .day, value: 1, to: firstDay)!: 1,
+                                      calendar.date(byAdding: .day, value: -1, to: firstDay)!: 1])
+        #expect(played.weeklyPlayCount == 3 && played.weeklyPlayedMs == 1400)
+        #expect(played.weeklyFavoriteArtist == "B" && played.weeklyFavoriteArtistPlays == 1)
+
+        _ = try store.command { db, _ in try db.execute(sql: "UPDATE track_stats SET like_state = 'disliked' WHERE track_id = 'T1'") }
+        #expect(try store.homeListening(week: week, calendar: calendar).value.ranking.map(\.id) == ["T0", "T2"])
     }
 
     @Test func featuredTrackAndPlaylistPreviews() throws {
@@ -88,7 +97,8 @@ import Testing
         let store = try makeStore(root, calendar: .current, now: Date())
 
         let candidates = try store.homeHeroCandidates().value
-        #expect(candidates == [HomeHeroCandidate(id: "T0", weight: 2.0), HomeHeroCandidate(id: "T2", weight: 0.5)])
+        #expect(candidates.map(\.id) == ["T0", "T2"] && candidates.map(\.stats.playCount) == [10, 4] && candidates[0].durationMs == 1000)
+        #expect(try store.playedShuffleCandidates().map(\.id) == ["T0", "T1", "T2"])
 
         let hero = try #require(try store.homeHero("T0").value)
         #expect(hero.track.title == "t0")

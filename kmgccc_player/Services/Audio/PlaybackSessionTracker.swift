@@ -7,19 +7,36 @@
 //
 
 import Foundation
+import MuciLibraryStore
+
+/// What made a song start. The raw values are stored with the play history.
+nonisolated enum PlaybackSessionStartReason: String, Sendable {
+    /// Picked by the listener from a list, a card or a menu.
+    case chosen
+    /// The first song of a list started in shuffle: drawn, not picked.
+    case drawn
+    case next
+    case previous
+    case queueJump = "queue_jump"
+    /// The song before it ended, failed or left the queue.
+    case automatic
+    case repeatOne = "repeat_one"
+    case restored
+}
 
 /// Why a playback session ended.
 /// This is intentionally more specific than "user initiated" because stats semantics differ.
-nonisolated enum PlaybackSessionEndReason: Equatable, Sendable {
-    case naturalCompletion
-    case userNext
-    case userPrevious
-    case userJumpToTrack
-    case userJumpWithinQueue
-    case systemInterrupt
-    case appTermination
-    case repeatOneReplay
-    case stopAfterTrack
+/// The raw values are stored with the play history.
+nonisolated enum PlaybackSessionEndReason: String, Equatable, Sendable {
+    case naturalCompletion = "finished"
+    case userNext = "next"
+    case userPrevious = "previous"
+    case userJumpToTrack = "other_chosen"
+    case userJumpWithinQueue = "queue_jump"
+    case systemInterrupt = "interrupted"
+    case appTermination = "app_quit"
+    case repeatOneReplay = "repeat_one"
+    case stopAfterTrack = "stop_after_track"
 
     var isUserInitiatedTrackChange: Bool {
         switch self {
@@ -53,6 +70,16 @@ nonisolated enum PlaybackSessionOutcome: Equatable, Sendable {
 
     /// Playback was very short (< 2 seconds), doesn't count as a play.
     case tooShort(reason: PlaybackSessionEndReason, playedSeconds: Double)
+
+    /// The name stored with the play history.
+    var recordName: String {
+        switch self {
+        case .completed: "completed"
+        case .skipped: "skipped"
+        case .interrupted: "interrupted"
+        case .tooShort: PlaybackEventInput.tooShort
+        }
+    }
 }
 
 /// Tracks a single playback session with detailed metrics.
@@ -95,10 +122,12 @@ final class PlaybackSessionTracker {
 
     private let track: Track
     private let trackDuration: Double
+    /// When the song was first heard: a restored song waits, paused, until
+    /// the listener goes on.
     private(set) var startedAt: Date
 
-    private var lastProgressTime: Double = 0
-    private var maxProgressReached: Double = 0
+    private(set) var lastProgressTime: Double = 0
+    private(set) var maxProgressReached: Double = 0
     private var hasReachedMinPlayThreshold: Bool = false
     private var endReason: PlaybackSessionEndReason = .systemInterrupt
     private var isExplicitlySeeking: Bool = false
@@ -162,6 +191,7 @@ final class PlaybackSessionTracker {
         }
 
         if progressDelta > 0 {
+            if totalPlayedSeconds == 0 { startedAt = Date().addingTimeInterval(-progressDelta) }
             totalPlayedSeconds += progressDelta
         }
     }

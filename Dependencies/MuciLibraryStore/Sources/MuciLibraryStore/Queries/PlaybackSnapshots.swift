@@ -51,7 +51,6 @@ public struct PlaybackStats: Sendable, Equatable {
     public var lastSkippedAt: Int64?
     public var likeState: String
     public var preferenceScore: Double?
-    public var effectiveWeight: Double?
 }
 
 /// What playback needs of one track, read in one snapshot (design §8.5):
@@ -116,7 +115,7 @@ extension LibraryStore {
                        t.has_motion OR EXISTS (SELECT 1 FROM motion_link WHERE owner_type = 'album' AND owner_id = t.album_id AND motion_hash IS NOT NULL) AS any_motion,
                        (SELECT resource_hash FROM resource_link WHERE owner_type = 'track' AND owner_id = t.id AND role = 'artwork') AS artwork_hash,
                        s.track_id AS stats_id, s.play_count, s.complete_play_count, s.skip_count, s.quick_skip_count, s.total_played_ms,
-                       s.last_played_at, s.last_completed_at, s.last_skipped_at, s.like_state, s.preference_score, s.effective_weight
+                       s.last_played_at, s.last_completed_at, s.last_skipped_at, s.like_state, s.preference_score
                 FROM track t
                 JOIN media_asset a ON a.id = t.media_asset_id
                 LEFT JOIN track_stats s ON s.track_id = t.id
@@ -139,8 +138,7 @@ extension LibraryStore {
                     skipCount: hasStats ? row["skip_count"] : 0, quickSkipCount: hasStats ? row["quick_skip_count"] : 0,
                     totalPlayedMs: hasStats ? row["total_played_ms"] : 0, lastPlayedAt: row["last_played_at"],
                     lastCompletedAt: row["last_completed_at"], lastSkippedAt: row["last_skipped_at"],
-                    likeState: (row["like_state"] as String?) ?? "none", preferenceScore: row["preference_score"],
-                    effectiveWeight: row["effective_weight"])
+                    likeState: (row["like_state"] as String?) ?? "none", preferenceScore: row["preference_score"])
                 byID[id] = PlaybackSnapshot(
                     id: id, title: row["title"], artist: row["artist_display"], album: row["album_title"],
                     albumArtist: row["album_artist_display"], albumID: row["album_id"], trackNumber: row["track_number"],

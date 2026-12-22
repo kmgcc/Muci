@@ -27,6 +27,9 @@ nonisolated struct PlaybackQueueSnapshot: Codable, Equatable, Sendable {
     let temporaryMode: String?
     let removedTrackIDs: Set<UUID>
     let continuationSuppressed: Bool?
+    /// Where the queue was started from, and whether shuffle stays in it.
+    var queueSource: String? = nil
+    var staysInCollection: Bool? = nil
 }
 
 nonisolated struct PlaybackMemory: Codable, Equatable, Sendable {
@@ -54,6 +57,8 @@ nonisolated struct PlaybackQueueFile {
         let isShuffle: Bool
         let temporaryMode: String?
         let continuationSuppressed: Bool?
+        let queueSource: String?
+        let staysInCollection: Bool?
     }
 
     private static let placements: [PlaybackQueueSnapshot.Placement] = [.context, .recommendation, .manual, .playNext]
@@ -96,7 +101,8 @@ nonisolated struct PlaybackQueueFile {
             placements: Data(snapshot.entries.map { UInt8(placements.firstIndex(of: $0.placement) ?? 0) }),
             removed: bytes(Array(snapshot.removedTrackIDs)),
             currentIndex: snapshot.currentIndex, isShuffle: snapshot.isShuffle,
-            temporaryMode: snapshot.temporaryMode, continuationSuppressed: snapshot.continuationSuppressed
+            temporaryMode: snapshot.temporaryMode, continuationSuppressed: snapshot.continuationSuppressed,
+            queueSource: snapshot.queueSource, staysInCollection: snapshot.staysInCollection
         ))
     }
 
@@ -108,7 +114,8 @@ nonisolated struct PlaybackQueueFile {
             sourceTrackIDs: ids(contents.source),
             entries: zip(entries, kinds).map { .init(trackID: $0, placement: placements[Int($1)]) },
             currentIndex: contents.currentIndex, isShuffle: contents.isShuffle, temporaryMode: contents.temporaryMode,
-            removedTrackIDs: Set(ids(contents.removed)), continuationSuppressed: contents.continuationSuppressed
+            removedTrackIDs: Set(ids(contents.removed)), continuationSuppressed: contents.continuationSuppressed,
+            queueSource: contents.queueSource, staysInCollection: contents.staysInCollection
         )
     }
 

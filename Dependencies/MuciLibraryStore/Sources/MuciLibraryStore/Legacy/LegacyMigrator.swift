@@ -758,12 +758,12 @@ public final class LegacyMigrator {
         if stats.exists {
             ops.add("""
                 INSERT INTO track_stats (track_id, play_count, complete_play_count, skip_count, quick_skip_count, total_played_ms,
-                                         last_played_at, last_completed_at, last_skipped_at, like_state, preference_score, effective_weight)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                         last_played_at, last_completed_at, last_skipped_at, like_state)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """, [id, stats["playCount"].int ?? 0, stats["completePlayCount"].int ?? 0, stats["skipCount"].int ?? 0,
                       stats["quickSkipCount"].int ?? 0, Int64((stats["totalPlayedSeconds"].double ?? 0) * 1000),
                       stats["lastPlayedAt"].isoMs, stats["lastCompletedAt"].isoMs, stats["lastSkippedAt"].isoMs,
-                      stats["manualLikeState"].string ?? "none", stats["preferenceScoreCache"].double, stats["effectiveWeightCache"].double])
+                      stats["manualLikeState"].string ?? "none"])
         }
         if meta["ncmConversionAssociation"].exists {
             let association = meta["ncmConversionAssociation"]
@@ -1294,7 +1294,13 @@ public final class LegacyMigrator {
     /// The v1 history is a SwiftData store in WAL mode. Even a read-only
     /// SQLite open maps and may write its `-shm`, so the three files are
     /// copied into Staging first and read there (old library stays untouched).
+    /// v1's scores are not carried over: the history gives new ones.
     func migrateHistory() throws {
+        try importHistory()
+        try store.pool.write { db in _ = try ListeningScore.refresh(db, nil) }
+    }
+
+    private func importHistory() throws {
         let source = url("PlaybackHistory/PlaybackHistory.sqlite")
         guard FileManager.default.fileExists(atPath: source.path) else { return }
         let copy = target.appendingPathComponent("Staging/legacy-history", isDirectory: true)

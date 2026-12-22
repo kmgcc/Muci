@@ -104,7 +104,11 @@ final class PlaybackHistoryViewModel {
     var hasVisibleItems: Bool { !visibleItems.isEmpty }
     var hasSelectedEvents: Bool { !selectedEventIDs.isEmpty }
 
+    private static let displayLimit = 10_000
+
     func load(using store: PlaybackHistoryStore, filterDate: Date?) {
+        // The library keeps every play; the page shows the newest ones.
+        let limit = Self.displayLimit
         isLoading = true
         self.filterDate = filterDate.map { Calendar.current.startOfDay(for: $0) }
 
@@ -113,9 +117,9 @@ final class PlaybackHistoryViewModel {
             olderItemCount = 0
         } else if olderItemsLoaded || hasActiveSearch || searchRange != .all {
             if let lowerBound = searchRange.lowerBound() {
-                items = store.fetchItems(from: lowerBound)
+                items = store.fetchItems(from: lowerBound, limit: limit)
             } else {
-                items = store.fetchItems()
+                items = store.fetchItems(limit: limit)
             }
             olderItemCount = 0
         } else {
@@ -130,7 +134,7 @@ final class PlaybackHistoryViewModel {
             items = store.fetchItems(from: previousWeekStart)
             olderItemCount = store.countItems(before: previousWeekStart)
             if items.isEmpty, olderItemCount > 0 {
-                items = store.fetchItems()
+                items = store.fetchItems(limit: limit)
                 olderItemCount = 0
             }
         }

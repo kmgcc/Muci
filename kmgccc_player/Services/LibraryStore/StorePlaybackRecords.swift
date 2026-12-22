@@ -24,13 +24,11 @@ extension TrackPreferenceStats {
         lastCompletedAt = date(stored.lastCompletedAt)
         lastSkippedAt = date(stored.lastSkippedAt)
         manualLikeState = ManualLikeState(rawValue: stored.like.rawValue) ?? .none
-        preferenceScoreCache = stored.preferenceScore ?? 0
-        effectiveWeightCache = stored.effectiveWeight ?? 1
     }
 
-    nonisolated var storeStats: TrackStats {
+    /// Changes only what playback counts; the rest of `stats` is the store's.
+    nonisolated func write(to stats: inout TrackStats) {
         func ms(_ date: Date?) -> Int64? { date.map { Int64(($0.timeIntervalSince1970 * 1000).rounded()) } }
-        var stats = TrackStats()
         stats.playCount = playCount
         stats.completePlayCount = completePlayCount
         stats.skipCount = skipCount
@@ -40,9 +38,12 @@ extension TrackPreferenceStats {
         stats.lastCompletedAt = ms(lastCompletedAt)
         stats.lastSkippedAt = ms(lastSkippedAt)
         stats.like = LikeState(rawValue: manualLikeState.rawValue) ?? .none
-        stats.preferenceScore = preferenceScoreCache
-        stats.effectiveWeight = effectiveWeightCache
-        return stats
+    }
+}
+
+extension ShuffleAffinity.Candidate {
+    nonisolated init(_ stored: ShuffleCandidate) {
+        self.init(stats: TrackPreferenceStats(stored.stats), duration: Double(stored.durationMs) / 1000)
     }
 }
 
@@ -60,7 +61,7 @@ final class StoreStatsWriter {
         self.store = store
     }
 
-    func write(_ trackID: UUID, duration: Double, update: @escaping @Sendable (inout TrackPreferenceStats) -> Void) {
+    func write(_ trackID: UUID, update: @escaping @Sendable (inout TrackPreferenceStats) -> Void) {
         let previous = tail
         let store = store
         waiting[trackID, default: 0] += 1
@@ -72,8 +73,7 @@ final class StoreStatsWriter {
                 try await store.updateStats([key]) { _, stats in
                     var value = TrackPreferenceStats(stats)
                     update(&value)
-                    _ = PreferenceScorerV2.updateCachedScores(stats: &value, duration: duration)
-                    stats = value.storeStats
+                    value.write(to: &stats)
                 }
                 stored = try await store.reading { try $0.trackStats([key])[key] }
             } catch {
@@ -229,7 +229,8 @@ final class StorePlaybackHistory: PlaybackHistoryBackend {
             playedAt: ms(entry.playedAt),
             playedMs: Int64((max(0, entry.playedSeconds) * 1000).rounded()),
             durationMs: Int64((max(0, entry.duration) * 1000).rounded()),
-            outcome: nil
+            outcome: entry.outcome,
+            details: entry.details
         )
     }
 }

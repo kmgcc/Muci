@@ -53,7 +53,7 @@ sqlite3 -readonly "$HOME/Music/Muci Library/Library.sqlite" \
 
 约定：
 
-- `application_id` 为 `0x4D554349`（`MUCI`），`user_version` 是结构版本，当前为 2。App 打开较旧的版本时先备份再升级；遇到比自己新的版本会拒绝打开。
+- `application_id` 为 `0x4D554349`（`MUCI`），`user_version` 是结构版本，当前为 3。App 打开较旧的版本时先备份再升级；遇到比自己新的版本会拒绝打开。
 - 名为 `*_at` 的时间是 Unix 毫秒，`*_ms` 是毫秒，`mtime_ns` 是纳秒。
 - 主键是大写 UUID 文本，封面、歌词与动态封面的主键是内容的 SHA-256。
 - `*_sort` 与 `sort_name` 是按资料库排序语言生成的二进制排序键，供排序使用。
@@ -66,7 +66,7 @@ sqlite3 -readonly "$HOME/Music/Muci Library/Library.sqlite" \
 | 表 | 内容 | 主要列 |
 | --- | --- | --- |
 | `library` | 只有一行，资料库的身份 | `id`；`instance_id` 实例 ID；`display_name`；`mode`；`change_seq` 每次改动加一；`migrated_from` 升级前的资料库 |
-| `library_setting` | 随资料库保存的设置 | `key`、`value`，例如 `automaticScanEnabled`、`automaticBackupEnabled`、`referencedTrackDeletePolicy`、`collation.locale` |
+| `library_setting` | 随资料库保存的设置 | `key`、`value`，例如 `automaticScanEnabled`、`automaticBackupEnabled`、`referencedTrackDeletePolicy`、`collation.locale`；`preference.day` 是偏好分数最近一次全库重算的日期 |
 
 ### 歌曲、专辑与艺人
 
@@ -79,7 +79,7 @@ sqlite3 -readonly "$HOME/Music/Muci Library/Library.sqlite" \
 | `metadata_value` | 每个字段的全部已知值及其出处 | `entity_type`（`track`、`album`、`artist`）、`entity_id`、`field`、`value`，加上出处列 |
 | `album_track_number` | 联网整理得到的专辑内轨号 | `album_id`、`track_id`、`number` |
 | `track_external_id`、`entity_external_id` | 在线服务中的编号 | `provider`（如 `qqmusic`）、`value` |
-| `track_stats` | 播放统计 | `play_count`、`complete_play_count`、`skip_count`、`total_played_ms`、`last_played_at`；`like_state` 为 `none`、`liked` 或 `disliked`；`preference_score` |
+| `track_stats` | 播放统计 | `play_count`、`complete_play_count`、`skip_count`、`total_played_ms`、`last_played_at`；`like_state` 为 `none`、`liked` 或 `disliked`；`preference_score` 由 `playback_event` 算出，可以重算；`counted_from` 是重置统计的时间，此前的播放不再计分 |
 
 一首分轨歌曲只占音频文件的一段：`segment_index` 是分轨序号，`segment_start` 与 `segment_length` 除以 `segment_timescale` 得到秒数。
 
@@ -141,7 +141,7 @@ sqlite3 -readonly "$HOME/Music/Muci Library/Library.sqlite" \
 
 | 表 | 内容 | 主要列 |
 | --- | --- | --- |
-| `playback_event` | 每次播放 | `played_at`、`played_ms`、`duration_ms`、`outcome`；`title`、`artist`、`album` 保留当时的名称，歌曲删除后记录仍可读 |
+| `playback_event` | 每次播放，数量没有上限 | `played_at`、`played_ms`、`duration_ms`；`outcome` 为 `completed`、`skipped`、`interrupted` 或 `too_short`（不足两秒，不计播放次数）；`start_reason`、`end_reason`、`order_mode`、`placement`、`queue_source` 记录播放如何开始、结束、来自哪里；`ended_at`、`end_position_ms`、`furthest_ms`、`seeked`、`utc_offset_s`；升级前的记录在新增字段上为空；`title`、`artist`、`album` 保留当时的名称，歌曲删除后记录仍可读 |
 | `audio_analysis` | 响度等分析结果，可重新计算 | `kind`、`algorithm_version`、`values` |
 | `motion_alignment` | 动态封面与音频的对齐 | `offset_ms`、`matched` |
 | `enrichment_record` | 联网查询的完整结果 | `payload`（JSON） |
@@ -211,7 +211,7 @@ audio/<音频 ID>.<ext>        # includeAudio 为 false 时没有
 | `albums.jsonl` | `id`、`title`、`artist`、`year`、`releaseDate`、`type`、`description`、`genreTags`、`language`、`labelOrCompany`、`qqMusicAlbumMid`、`artwork`、`loudnessUnified` |
 | `artists.jsonl` | `id`、`name`、`canonicalName`、`foreignName`、`region`、`description`、`genreTags`、`qqMusicSingerMid`、`artwork` |
 | `playlists.json` | 数组，每项有 `id`、`name`、`description`、`createdAt`、`artwork` 与按顺序排列的 `trackIDs` |
-| `history.jsonl` | `id`、`trackID`、`playedAt`、`playedSeconds`、`duration`、`title`、`artist`、`album`、`outcome` |
+| `history.jsonl` | `id`、`trackID`、`playedAt`、`playedSeconds`、`duration`、`title`、`artist`、`album`、`outcome`、`startReason`、`endReason`、`orderMode`、`placement`、`queueSource`、`endedAt`、`endPosition`、`furthestPosition`、`seeked`、`utcOffsetSeconds`；含不足两秒的播放（`outcome` 为 `too_short`） |
 
 `tracks.jsonl` 中的嵌套对象：
 
