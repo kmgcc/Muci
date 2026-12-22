@@ -335,6 +335,18 @@ final class AutomationLibraryTests: XCTestCase {
         try await refused(.invalidRequest, AutomationMethod.playlistAddTracks, ["playlistID": one, "trackIDs": [UUID().uuidString]])
     }
 
+    /// Two songs of the queue can be separate objects of one song: a change to
+    /// it once stopped the App.
+    func testASongQueuedAsTwoObjectsIsRefreshed() async throws {
+        let songs = try await library(), dawn = try XCTUnwrap(songs["Dawn"])
+        let session = try XCTUnwrap(host.storeSession), playback = try XCTUnwrap(session.playback)
+        let first = try await playback.tracks([dawn], session: session), second = try await playback.tracks([dawn], session: session)
+        playback.playerViewModel.updateQueueTracks(first + second)
+        try await ask(AutomationMethod.metadataPatch, ["trackID": dawn, "patch": ["title": "Daybreak"], "expectedRevision": try await revision(dawn)])
+        for _ in 0..<100 where (first + second).contains(where: { $0.title != "Daybreak" }) { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertEqual((first + second).map(\.title), ["Daybreak", "Daybreak"])
+    }
+
     func testTheQueueFollowsItsRevision() async throws {
         let songs = try await library(), dawn = try XCTUnwrap(songs["Dawn"]), noon = try XCTUnwrap(songs["Noon"]), dusk = try XCTUnwrap(songs["Dusk"])
         try await ask(AutomationMethod.queueReplace, ["trackIDs": [dawn, noon]])

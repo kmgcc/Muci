@@ -39,6 +39,7 @@ struct StoreTrackListView: View {
                     .allowsHitTesting(false)
             )
             .frame(minWidth: 320)
+            .dismissTextEditingOnOutsideClick()
             .task(id: PageKey(generation: session.generation, selection: selection)) {
                 page?.stop()
                 let page = StoreTrackListPage(session: session, selection: selection, playback: .session(session))
