@@ -252,6 +252,7 @@ final class StoreLibrarySession {
                     guard !Task.isCancelled, let self, self.storageProblem == .noSpace else { return }
                     guard await LibraryManager.offMainValue({ LibraryStore.availableBytes(at: root) }) >= Self.resumeBytes else { continue }
                     self.storageProblem = nil
+                    self.sync?.resumeUnfinished()
                     return
                 }
             })

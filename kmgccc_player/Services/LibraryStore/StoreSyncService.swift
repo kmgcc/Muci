@@ -366,6 +366,19 @@ final class StoreSyncService {
         }
     }
 
+    /// Looks again at what an unfinished look left, e.g. once the disk has
+    /// room again.
+    func resumeUnfinished() {
+        for unit in Array(pending.keys) where delays[unit] == nil && !queue.contains(unit) { enqueue(unit) }
+    }
+
+    /// An unfinished look keeps its folders: no other source on the disk
+    /// moves the saved position past them, and the next look takes them.
+    private func keep(_ unit: Unit, _ dirty: DirtyFolders) {
+        guard !isStopped else { return }
+        pending[unit, default: DirtyFolders()].merge(dirty)
+    }
+
     private func enqueue(_ unit: Unit) {
         delays[unit]?.cancel()
         delays[unit] = nil
@@ -427,6 +440,7 @@ final class StoreSyncService {
                 // Files that did not get their turn come again.
                 if summary?.isComplete == true, let cursor { try await store.saveSyncCursor(cursor) }
                 if let error = summary?.stoppedBy { throw error }
+                if summary?.isComplete != true { keep(unit, dirty) }
                 if summary?.failed ?? 0 > 0, summary?.newTracks == 0 {
                     Log.info("[StoreSync] \(summary?.failed ?? 0) file(s) of \(id) not imported", category: .library)
                 }
@@ -439,6 +453,7 @@ final class StoreSyncService {
             if !isRequested { announce(outcome, of: unit) }
         } catch is CancellationError {
             outcome.failed = true
+            keep(unit, dirty)
         } catch let error as SyncError {
             outcome.failed = true
             if case .source(let id) = unit, let source = sources.first(where: { $0.id == id }) {
@@ -447,6 +462,7 @@ final class StoreSyncService {
             }
         } catch {
             outcome.failed = true
+            keep(unit, dirty)
             session.noteStorageFailure(error)
             if case .source(let id) = unit { failed.insert(id) }
             Log.error("[StoreSync] \(unit) not looked at: \(error)", category: .library)
