@@ -104,6 +104,7 @@ func bench() throws {
         for start in stride(from: 0, to: ids.count, by: 60) { n += try store.trackRows(Array(ids[start..<min(ids.count, start + 60)])).count }
         return n
     })
+    line("playback.snapshots (all)", try measure(3) { try store.playbackSnapshots(ids).value.count })
     line("counts.all", try measure { try store.counts(scope: .all).value.count })
     line("albums.title", try measure { try store.albums(sortedBy: .title, ascending: true).value.count })
     line("albums.playCount", try measure { try store.albums(sortedBy: .playCountTotal, ascending: false).value.count })
