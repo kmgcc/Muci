@@ -204,7 +204,7 @@ private struct NoLibraryContentPane: View {
 }
 
 /// Opens Settings from the menu while no library is open, when the sidebar
-/// that does it otherwise is absent. Pages that need a library say so.
+/// that does it otherwise is absent. Pages about a library are left out.
 private struct NoLibrarySettingsHost: ViewModifier {
     let appSession: AppSessionHost
     @State private var isPresented = false

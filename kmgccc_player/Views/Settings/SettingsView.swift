@@ -49,7 +49,13 @@ struct SettingsView: View {
         self.hasActiveLibrarySession = hasActiveLibrarySession
         self.initialCategory = initialCategory
         self.initialAnchor = initialAnchor
-        _selection = State(initialValue: initialCategory ?? .general)
+        let categories = Self.categories(hasLibrary: hasActiveLibrarySession)
+        _selection = State(initialValue: initialCategory.flatMap { categories.contains($0) ? $0 : nil } ?? .general)
+    }
+
+    /// Without an open library the pages about it are left out.
+    private static func categories(hasLibrary: Bool) -> [SettingsCategory] {
+        SettingsCategory.allCases.filter { hasLibrary || !$0.needsLibrary }
     }
 
     private var currentSubpage: SettingsSubpage? { subpagePath.last }
@@ -76,6 +82,7 @@ struct SettingsView: View {
             SettingsSidebarView(
                 selection: $selection,
                 searchText: $searchText,
+                categories: Self.categories(hasLibrary: hasActiveLibrarySession),
                 results: searchResults,
                 selectedResultID: selectedSearchResultID,
                 selectResult: selectSearchResult
@@ -235,8 +242,6 @@ struct SettingsView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 24) {
                     switch selection {
-                    case _ where selection.needsLibrary && !hasActiveLibrarySession:
-                        unavailableLibrarySettings
                     case .general:
                         GeneralSettingsView()
                     case .appearance:
@@ -282,15 +287,6 @@ struct SettingsView: View {
         .dismissTextEditingOnOutsideClick()
     }
 
-    private var unavailableLibrarySettings: some View {
-        ContentUnavailableView(
-            "找不到资料库",
-            systemImage: "externaldrive.badge.exclamationmark",
-            description: Text("请先打开资料库。")
-        )
-        .frame(maxWidth: .infinity, minHeight: 360)
-    }
-
     private var searchResults: [SettingsSearchEntry] {
         guard !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
         let windowSkin = SkinRegistry.skin(for: settings.selectedNowPlayingSkinID)
@@ -323,7 +319,8 @@ struct SettingsView: View {
                 anchor: "background.task.source-sync", keywords: "文件夹 扫描 来源"
             ))
         }
-        return SettingsSearchIndex.results(for: searchText, entries: availableEntries + liveEntries)
+        let entries = (availableEntries + liveEntries).filter { hasActiveLibrarySession || !$0.category.needsLibrary }
+        return SettingsSearchIndex.results(for: searchText, entries: entries)
     }
 
     private func skinSearchEntries(
@@ -387,7 +384,7 @@ struct SettingsView: View {
         searchRequest = SettingsSearchRequest(
             category: result.category,
             tab: result.tab,
-            anchor: result.category.needsLibrary && !hasActiveLibrarySession ? nil : result.anchor
+            anchor: result.anchor
         )
     }
 

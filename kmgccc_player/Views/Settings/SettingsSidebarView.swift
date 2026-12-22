@@ -11,6 +11,7 @@ import SwiftUI
 struct SettingsSidebarView: View {
     @Binding var selection: SettingsCategory
     @Binding var searchText: String
+    let categories: [SettingsCategory]
     let results: [SettingsSearchEntry]
     let selectedResultID: String?
     let selectResult: (SettingsSearchEntry) -> Void
@@ -127,7 +128,7 @@ struct SettingsSidebarView: View {
     }
 
     private var categoryList: some View {
-        List(SettingsCategory.allCases) { category in
+        List(categories) { category in
             Button {
                 selection = category
             } label: {
