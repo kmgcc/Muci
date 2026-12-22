@@ -29,7 +29,7 @@ managed or referenced libraries, including NCM. The default `enrichmentPolicy:"s
 the App's normal import and enrichment behavior. For a cross-Library migration, use
 `enrichmentPolicy:"migration"` to read embedded tags/lyrics and skip online enrichment. Poll
 `jobs.wait` for a bounded interval, then use `jobs.get` for the terminal result, failures and
-`fileTrackMappings` from each original input path to its final Track ID. Do not handcraft sidecars, copy Tracks
+`fileTrackMappings` from each original input path to its final Track ID. Do not write `Library.sqlite` directly, copy `Media`
 folders, externally decrypt NCM, or substitute `playlist.addTracks` for new-file import.
 After an interrupted import, `jobs.retry` preserves the original target Playlist but requires
 fresh `filePaths` so the App can reacquire access; the retry specification never persists paths
@@ -93,8 +93,8 @@ When the Agent does not yet know an Artist ID, Album canonical key or Playlist I
 Use `artwork.search` for ranked cover candidates with inline `imageBase64` when the target is a Track,
 Artist or Album. Playlist artwork has no provider search, but can still be read/applied/cleared. Then
 use `metadata.patch` or `artwork.apply` with that target's returned revision. Metadata patch covers
-Track fields plus Artist, Album and Playlist sidecar fields; artwork apply accepts App picker, an image
-path hint, base64 image data, or `clear`. These operations write App-owned sidecars, not embedded tags
+Track fields plus Artist, Album and Playlist fields; artwork apply accepts App picker, an image
+path hint, base64 image data, or `clear`. These operations write the App-owned Library, not embedded tags
 in the original audio file. Embedded tags have separate tools: `metadata.embedded.get` reads the
 authorized file, and `metadata.embedded.patch` currently writes MP3 ID3v2.3/v2.4 after per-Track
 revision checks, preview, `confirm=true`, and App foreground confirmation. It returns a Job; check

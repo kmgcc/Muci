@@ -1,17 +1,17 @@
 # 应用架构
 
-kmgccc_player 使用 SwiftUI 构建场景和大部分内容视图，主窗口、歌词宿主和部分桌面行为由 AppKit 补足。进程级播放展示与资料库级存储由独立 owner 管理：`AppSessionHost` 组合长期服务，`LibrarySessionController` 串行切换一套 active `LibrarySession`。
+kmgccc_player 使用 SwiftUI 构建场景和大部分内容视图，主窗口、歌词宿主和部分桌面行为由 AppKit 补足。进程级播放展示与资料库级存储由独立 owner 管理：`AppSessionHost` 组合长期服务，`LibraryManager` 串行地打开、切换和关闭资料库，打开的资料库由一个 `StoreLibrarySession` 持有。
 
 核心设计原则：控制命令进入 `PlaybackCoordinator`，当前播放内容由 `NowPlayingPresentation` 统一向外发布。歌词、皮肤、主题和频谱消费这个稳定表示，不各自猜测当前播放来源。
 
 ```mermaid
 flowchart TD
     App["KmgcccPlayerApp"] --> Host["AppSessionHost"]
-    Host --> Registry["MusicLibraryRegistryStore"]
-    Registry --> Controller["LibrarySessionController"]
-    Controller --> Session["Active LibrarySession"]
-    Session --> Library["Repository / Search / History / Cache"]
-    Session --> Playback["PlaybackCoordinator"]
+    Host --> Manager["LibraryManager"]
+    Manager --> Session["StoreLibrarySession"]
+    Session --> Library["LibraryStore（SQLite）/ Search / Sync / Jobs"]
+    Session --> Stack["StorePlaybackStack"]
+    Stack --> Playback["PlaybackCoordinator"]
     Playback --> Presentation["NowPlayingPresentation"]
     Presentation --> UI["界面与皮肤"]
     Presentation --> Lyrics["歌词管线"]
@@ -24,37 +24,40 @@ flowchart TD
 
 ## 应用启动
 
-`KmgcccPlayerApp` 是进程入口。启动时先读取全局资料库 registry，并从 bookmark 与 `library.json` 解析初始 `LibraryContext`；没有可达资料库时保留 placeholder container，直接进入资料库创建/重连界面。真实 SwiftData `ModelContainer` 由 active `LibrarySession` 按资料库 root 创建，不是进程期固定单例。
+`KmgcccPlayerApp` 是进程入口，`AppSessionHost.setupIfNeeded()` 是应用级组合根。它启动系统状态监视、后台调度等进程期服务，再由 `LibraryManager` 按资料库列表打开上次使用的资料库；没有可用资料库时进入创建或重连界面，旧 JSON 格式的资料库则进入升级流程。
 
-`AppSessionHost.setupDependencies()` 是应用级组合根。它建立 registry、session controller 和进程生命周期服务；`LibrarySessionFactory` 为当前 context 建立资料库级 owner：
+打开的资料库由 `StoreLibrarySession` 持有：
 
-- `SwiftDataLibraryRepository`、`LocalLibraryService`、`LibraryViewModel`、history 和 search index；
-- `FileImportService`、managed/referenced backend、source reconciler 与单一 `LibraryChangeMonitor`；
-- 当前资料库的 cache services、`AVAudioPlaybackService`、`PlayerViewModel` 和 queue；
-- 两个外部播放 provider、`PlaybackCoordinator`、`LyricsViewModel` 和 `LyricsPlaybackPipeline`；
-- `LEDMeterServiceProvider`、`SkinManager`、`FullscreenWindowManager` 以及遥测和生命周期回调。
+- `LibraryStore`：`MuciLibraryStore` 包的入口，包含数据库、命令、查询与变更通知；
+- 浏览状态与各页面的模型、缩略图和 `LibrarySearch`；
+- `StoreImportService`、`StoreSyncService` 与 `StoreBackgroundWork`，分别负责导入、跟随来源文件和空闲时的后台工作；
+- `StorePlaybackStack`：缓存服务、`AVAudioPlaybackService`、`PlayerViewModel`、`PlaybackCoordinator`、`LyricsViewModel` 和 `LEDMeterServiceProvider`。
+
+session 就绪后，`AppSessionHost` 把播放、歌词、主题与窗口接到它上面；`SkinManager`、`FullscreenWindowManager`、遥测和生命周期回调属于进程期。
 
 视图不应自行创建第二套播放、歌词或主题服务——否则窗口和全屏会各自持有一份状态，导致切换时出现不一致。
 
 ### 资料库 session
 
-一个资料库由不可变 `LibraryContext` 定位。`library.json` 固定 managed/referenced 模式；全局 registry 只保存入口和 recent 指针，不保存曲目数据。切库先准备候选 session，再 flush、quiesce、解绑并 close 旧 session，最后加载和原子发布新 session。repository、scanner、索引和 cache task 都捕获 generation，过期结果不得跨 root 提交。
+一个资料库由不可变的 `LibraryContext` 定位，模式在创建时写入数据库，之后固定。全局的资料库列表只保存位置和最近使用的记录。切换时先打开新资料库并取得写入租约，打不开则当前资料库保持原样；随后停止旧资料库的播放、查询和后台任务，释放来源权限并关闭数据库，再装入新资料库。每个 session 带有代际标识，旧 session 的迟到结果会被丢弃。
 
-托管 backend 把音频提交到资料库；原位 backend 只持久化 `TrackMediaLocator.referenced` 和外部 bookmark。播放及辅助文件读取统一经 locator resolver，不从 UI 或 repository 拼接裸路径。原位 source scanner 生成 diff，reconciler 通过 durable intent 更新 sidecar、runtime、playlist 和派生索引；FSEvents callback 本身不修改 Track。
+界面与播放只通过两条路径接触数据库。读取经 `session.read` 在主线程之外执行查询，页面先取得有序的 ID，再按需读取可见的行；写入经 `LibraryStore` 的命令执行，一个命令对应一个事务，提交后发布变更说明，页面、播放队列与搜索索引只更新受影响的部分。磁盘结构与数据字典见[资料库存储实现](library-storage.md)。
+
+托管资料库的音频复制到 `Media/`；原位资料库只记录来源、相对路径和文件身份，并通过来源的安全作用域书签取得读取权限。FSEvents 只指出哪里有变化，`StoreSyncService` 读取变化过的文件夹，与数据库比较后用命令提交。涉及文件的操作先记入 `pending_file_operation`，中途退出后在下次打开时补完或撤销。
 
 ## 播放
 
 ### 本地播放
 
-本地播放的命令入口是 `PlaybackCoordinator`。界面调用它的 play、pause、seek、next、previous 等方法，当来源不是本地时，播放某个曲目会先切回 `.local`。协调器把具体操作交给 `PlayerViewModel`，后者持有当前曲目、队列、播放顺序、进度、音量和播放态，并调用 `AVAudioPlaybackService`。服务通过唯一的 `RendererPlaybackPipeline` 驱动 `AVSampleBufferAudioRenderer` 和 `AVSampleBufferRenderSynchronizer`；解码、segment、PTS、输出设备切换与恢复在管线串行队列执行。managed locator 由 captured `LibraryPaths` 解析；referenced locator 通过 source/file bookmark 和成对的 scope lease 解析。
+本地播放的命令入口是 `PlaybackCoordinator`。界面调用它的 play、pause、seek、next、previous 等方法，当来源不是本地时，播放某个曲目会先切回 `.local`。协调器把具体操作交给 `PlayerViewModel`，后者持有当前曲目、队列、播放顺序、进度、音量和播放态，并调用 `AVAudioPlaybackService`。服务通过唯一的 `RendererPlaybackPipeline` 驱动 `AVSampleBufferAudioRenderer` 和 `AVSampleBufferRenderSynchronizer`；解码、segment、PTS、输出设备切换与恢复在管线串行队列执行。播放使用的 `Track` 由播放快照按 ID 生成，只为队列中的歌曲存在；托管音频从资料库目录解析，原位音频通过来源书签和成对的权限租约解析。
 
 `AudioDecoderFactory` 统一播放、导入探测、波形和响度读取。系统音频经 Core Audio，新编码经随 App 打包的 FFmpeg、WavPack 和 SACD 薄接口，输出统一 `RendererPCMProvider`。DSD 使用 176.4 kHz Float32 PCM，技术属性分别保存源采样率与解码采样率。
 
-`AudioMediaSelection` 以整数时间基保存 CUE 范围或 SACD 区域内曲目。逻辑曲目的 provider 从零计时，连续分轨复用物理 decoder 的游标和滤波状态。seek 重建 DSD 转换状态并预解码到目标位置。每轨的元数据与歌词查询使用该轨标题、署名和时长，来源专辑通过现有 AlbumEntry 共享资料与封面。
+`AudioMediaSelection` 以整数时间基保存 CUE 范围或 SACD 区域内曲目。逻辑曲目的 provider 从零计时，连续分轨复用物理 decoder 的游标和滤波状态。seek 重建 DSD 转换状态并预解码到目标位置。每轨的元数据与歌词查询使用该轨标题、署名和时长，来源专辑共享资料与封面。
 
 Renderer 保持源采样率与声道数，并向系统声明可用的空间化格式。输出设备 UID 绑定设备时钟；HAL 延迟只用于诊断。可视化延迟开关通过时间线保留零或固定 180 ms lead。无缝播放追加下一 segment，正常边界不重建输出对象。Renderer 连续故障只尝试一次重建；无法恢复或源读取失败时停止该请求，保留曲目与位置供用户重试。DSP 效果链由可编程节点接入渲染管线，脚本语言见 [DSP 脚本语言](audio-dsp-script-language.md)，当前输出统一阶段不包含效果处理。
 
-未来远程 catalog 不复用本地 bookmark/locator 伪装网络流。它应使用独立媒体表示、backend 与 playback adapter；当前 session/backend factory 和统一展示模型是预留边界，不包含未实现的远程 API 或行为承诺。
+未来远程 catalog 不复用本地 bookmark/locator 伪装网络流。它应使用独立媒体表示、backend 与 playback adapter；当前的 session 和统一展示模型是预留边界，不包含未实现的远程 API 或行为承诺。
 
 `PlaybackCoordinator` 不复制播放状态。它在 `refreshPresentation()` 中读取快照，生成新的 `NowPlayingPresentation`，在内容确实变化时通知下游。删除曲目、恢复队列和切换播放顺序也要经过现有 owner——直接从视图修改队列或音频引擎，容易让 Now Playing、歌词和频谱仍停在旧状态。
 
@@ -160,9 +163,9 @@ App 依赖四个外部运行组件，都由 `bootstrap.sh` 构建，产物通过
 - **外部 helper**：所有 helper 路径从 bundle 解析。QQ Music API 只能经 bundled helper 调用，不要在 Swift 中直接调用第三方 API。
 - **主题颜色**：`ThemeStore` 是唯一的状态 owner。界面消费 `SemanticPalette`，不要各自执行颜色分析。
 - **频谱**：所有可视化视图共享 `LEDMeterServiceProvider` 和 `AudioAnalysisHub` 的 PCM 分析结果，不各自创建音频输出或分析管线。
-- **曲库持久化**：Track 和 Playlist 的持久化路径有多个方法（meta only、meta+lyrics、meta+artwork、全部），匹配方法到改动范围，不要为只改元数据而重写封面和歌词 sidecar。
-- **资料库 session**：磁盘服务只使用创建时捕获的 `LibraryContext`。新增长期任务时要在 quiesce/close 取消，并验证旧 generation 不会写入新库。
-- **原位来源**：scanner 只产生 diff；删除、ignore、NCM reservation 和 source removal 通过现有事务服务处理，不从视图或 FSEvents callback 直接改 Track。
+- **曲库持久化**：所有修改都经 `MuciLibraryStore` 的命令写入，不在 App 中拼接 SQL 或另开连接。新增写入时说明值的出处（`ValueSource`），用户的选择不被自动流程替换；改动表结构时增加新的迁移步骤。
+- **资料库 session**：查询和命令都经当前 `StoreLibrarySession`。新增长期任务时登记到 session，关闭时取消，并验证旧代际不会写入新库。
+- **原位来源**：扫描只比较差异；删除、忽略、NCM 转换记录和来源移除通过现有命令处理，不从视图或 FSEvents 回调直接修改歌曲。
 
 ## 相关文档
 

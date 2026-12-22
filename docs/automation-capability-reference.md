@@ -1,8 +1,8 @@
 # Automation Capability Reference
 
 `Muci` 的 CLI、MCP stdio 和未来 Built-in Agent 共用同一个 App-owned
-Automation contract。适配器只负责 transport、参数解析和结果渲染；LibrarySession、
-PlaybackCoordinator、Repository、Source reconciler 和 Job coordinator 仍然是唯一的
+Automation contract。适配器只负责 transport、参数解析和结果渲染；StoreLibrarySession、
+PlaybackCoordinator、LibraryStore、StoreSyncService 和 Job coordinator 仍然是唯一的
 业务 owner。
 
 仓库：<https://github.com/kmgcc/Muci>
@@ -28,13 +28,13 @@ PlaybackCoordinator、Repository、Source reconciler 和 Job coordinator 仍然�
 | Domain | Methods | Notes |
 | --- | --- | --- |
 | System | `system.ping`, `system.info` | 不切换 active Library |
-| Library / Lifecycle / Query | `library.list/get`, `library.create/open/switch/rename/relocate/remove`, `library.migration.status/start/report`, `library.tracks/stats/report/import`, `library.bundle.export`, `library.order.get/set`, `library.selection.list/create/get/delete` | 资料库可由 App-owned 生命周期事务创建、打开、切换、重命名、迁移和移入废纸篓；2.5 之前的资料库经前台确认升级，进度与报告可查询；Track 查询支持结构化过滤、排序、分页和 revision；`library.report` 提供版本化分页 machine JSON；`library.bundle.export` 以 Job 把完整资料库写成开放文件：JSON 格式的曲目、专辑、艺人、Playlist 与播放记录，加上封面、歌词、动态封面，音频由 `includeAudio` 决定（默认包含）；有序 selection snapshot 可持久保存并复用；`library.order` 读取和修改各列表的排序方式与手动顺序，专辑可按联网曲序整理 |
+| Library / Lifecycle / Query | `library.list/get`, `library.create/open/switch/rename/relocate/remove`, `library.migration.status/start/report`, `library.tracks/stats/report/import`, `library.bundle.export`, `library.order.get/set`, `library.selection.list/create/get/delete` | 资料库可由 App-owned 生命周期事务创建、打开、切换、重命名、迁移和移入废纸篓；旧 JSON 格式的资料库经前台确认升级，进度与报告可查询；Track 查询支持结构化过滤、排序、分页和 revision；`library.report` 提供版本化分页 machine JSON；`library.bundle.export` 以 Job 把完整资料库写成开放文件：JSON 格式的曲目、专辑、艺人、Playlist 与播放记录，加上封面、歌词、动态封面，音频由 `includeAudio` 决定（默认包含）；有序 selection snapshot 可持久保存并复用；`library.order` 读取和修改各列表的排序方式与手动顺序，专辑可按联网曲序整理 |
 | Playlist | `playlist.list/get/create/rename/delete/addTracks/addSelection/removeTracks/replaceTracks/reorder/diff/import/export` | Track identity 先解析；membership mutation 不删文件；`addSelection` 复用持久快照；`diff` 支持保序 union/intersection/difference 与分页；M3U8 exchange 保留顺序并报告未匹配项 |
 | Source | `source.list/get/config.export/config.import/create/rename/bindPlaylist/unbindPlaylist/reconnect/setExcludedPath/setMonitorPolicy/remove/refresh` | 新 Source 由 App picker 创建 security-scoped bookmark；授权后的 create/import 与 refresh 返回 Job；配置交换只迁移已存在 Source 的显示名、监听策略和排除路径，不携带路径、bookmark、扫描状态或 Playlist 绑定；`source.get` 与 `playlist.get` 的 `bindings` 列出 Playlist 跟随的来源和子文件夹，`unbindPlaylist` 解除跟随，`reconnect` 让来源指向移动后的文件夹；导入支持 dry-run、revision 和 App 前台确认 |
 | Playback | `playback.state/play/playPlaylist/toggle/pause/next/previous/seek/setVolume/setMode` | 统一进入 PlaybackCoordinator；Playlist 播放保留当前排序 |
 | Queue | `queue.get/upcoming/replace/enqueue/enqueueNext/remove/reorder/clear` | 返回 opaque queue revision；重排保留重复项语义，清空队列保留当前正在播放的音频 |
 | History | `history.list/stats/clear` | `history.list` 支持时间窗、文本／Track／Artist／Album 筛选、limit/offset 分页和 revision 冲突检测；`history.stats` 可按 Track／Artist／Album 汇总播放次数与聆听时长；清空 History 是 App confirmation 的高风险操作 |
-| Metadata | `metadata.get/export/import/search/applyCandidate/patch`、`metadata.embedded.get/patch` | App metadata 与文件内标签分开读写；文件标签读取使用当前授权音频文件，MP3 写入支持 ID3v2.3/v2.4、逐首原子替换和 Job；其他格式可读的字段由 AVFoundation 提供但当前不可写；跨库 Track 文档分页、QQMusic + MusicBrainz 候选排序和 revision 冲突保护继续复用 App owner |
+| Metadata | `metadata.get/export/import/search/applyCandidate/patch/releaseRetained`、`metadata.embedded.get/patch` | App metadata 与文件内标签分开读写；文件标签读取使用当前授权音频文件，MP3 写入支持 ID3v2.3/v2.4、逐首原子替换和 Job；其他格式可读的字段由 AVFoundation 提供但当前不可写；跨库 Track 文档分页、QQMusic + MusicBrainz 候选排序和 revision 冲突保护继续复用 App owner |
 | Artwork | `artwork.search/get/apply/applyCandidate` | Track、Artist、Album 可搜索候选并以绑定 Library/目标/revision 的候选 ID 直接预览或应用；候选提供跨 provider `matchQuality`、provider 原始 `confidence`、图片分辨率和匹配字段；Track、Artist、Album、Playlist 都可读写 App-owned artwork。支持 App 选图、路径提示、base64 或 `clear`，Playlist 还可用 `generate` 生成封面；Track 批量 10 首及以上需 `confirm` 与 App 前台确认 |
 | Extended music data | `metadata.enrichment.list/get/refresh/patch`、`artwork.motion.get/search/applyCandidate/import/clear`、`metadata.completion.status/control` | 资料库拥有扩展字段、完整来源记录、歌词与动态文件；自动封面按专辑复用，单曲可覆盖或导入20分钟以内视频；本地歌曲和外部身份均可操作；后台补齐复用空闲调度；查询和写入与编辑器共用服务 |
 | Lyrics | `lyrics.get/search/candidates/compare/apply/refresh` | 候选可比较和明确应用；`lyrics.apply` 也可直接写入校验过的 `ttmlText`；refresh 返回 App-owned Job，逐字优先 |
@@ -76,8 +76,13 @@ Agent 需要发现实体时，可用 `metadata.get` 的 `entityType`（`artist`�
 实际写入要求 metadataWrite scope、`confirm:true` 和 App 前台确认。默认仅填空字段，覆盖需显式设置；
 同库导入使用逐曲目 revision 检查，所有写入仍经 App-owned metadata persistence。
 `metadata.applyCandidate` 返回实际 `previewPatch`；默认只补空字段，只有显式设置
-`overwriteExistingFields:true` 才覆盖现有值。Dry-run 不写 sidecar；应用会用查询开始时的 Track
-revision 检查并发修改，并经 LibraryViewModel persistence owner 落盘。它不写原音频 embedded tags。
+`overwriteExistingFields:true` 才覆盖现有值。Dry-run 不写入；应用会用查询开始时的 Track
+revision 检查并发修改，再由 App 写入资料库。它不写原音频 embedded tags。
+
+从旧 JSON 格式升级的资料库沿用旧库显示的值，它们优先于文件标签和联网结果。
+`metadata.releaseRetained` 释放这些保留值，字段随即改用文件标签或联网结果，用户自己的修改保持不变。
+范围为 `trackIDs`、`artistID`、`albumKey` 或 `library:true` 之一；`dryRun` 返回会受影响的字段数，
+整个资料库或 10 首及以上需要 `confirm` 与 App 前台确认。
 
 `metadata.embedded.get` 实时读取活动音频文件标签；其他容器使用 AVFoundation 可提取字段，响应会
 明确标记 `supportedForWrite=false`。`metadata.embedded.patch` 当前只写 MP3 ID3v2.3/v2.4，接受
@@ -96,8 +101,8 @@ Album；Playlist 没有联网搜索语义，但支持 `artwork.get/apply`。每�
 `artwork.applyCandidate` 直接预览或应用，不必回传图片字节。候选在内存中保留 15 分钟，绑定
 资料库、目标与封面 revision；过期、切库或并发修改会拒绝写入。为适应本地 IPC frame 上限，
 过大的候选会生成受限尺寸的 inline JPEG，并在
-`originalByteCount` 保留 provider 原始大小提示。所有 apply 都写入资料库 App-owned artwork
-sidecar；它不会改写音频文件内部的 embedded artwork/tag。
+`originalByteCount` 保留 provider 原始大小提示。所有 apply 都写入资料库的 `Artwork/`；
+它不会改写音频文件内部的 embedded artwork/tag。
 
 ## Query / Selection
 
@@ -215,7 +220,7 @@ Lyrics 候选查询和批量维护共用现有 provider/ranking owner。`lyrics.
 `diagnostics.health` 与 `storage.validate` 的 `issues` 和 `mediaIssues` 分开分页，各自使用
 对应的 count/hasMore 字段。媒体项检查每个已知路径的存在性/可读性；任一已记录位置可读即算可用，
 失败说明当前路径可能离线或无权访问，并不证明永久删除。该检查不解码音频；媒体状态也不会并入
-sidecar、manifest、索引或 SQLite 一致性失败。
+数据库、封面文件或索引的一致性失败。
 
 ## Jobs
 

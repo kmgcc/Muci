@@ -121,7 +121,7 @@ Agent 需要先发现 Artist、Album 或 Playlist 时，可调用 `metadata.get`
 `artwork.search` 同样接受 Track、Artist 或 Album 目标，复用 App 的多 provider 搜索并返回带
 `imageBase64` 的候选；Playlist 没有 provider search，但四类目标都可用 `artwork.get` 读取摘要，
 并用 `artwork.apply` 接受 App picker、`imagePath` 路径提示、`imageBase64` 或 `clear`。这些操作
-`metadata.patch` 与 Artwork sidecar mutation 不改写原始音频标签。要读写文件内标签，请使用
+`metadata.patch` 与 Artwork 写入都不改写原始音频标签。要读写文件内标签，请使用
 `metadata.embedded.get/patch`；写入限 MP3 ID3v2.3/v2.4，需逐首 revision、dry-run、`confirm=true`
 和 App 前台确认，并以 Job 报告逐首结果。其他格式只提供系统可读取的标签投影。
 过大的搜索图片会被压缩为受本地 IPC frame 限制的 inline JPEG，候选仍会保留原始大小提示。

@@ -5,7 +5,7 @@
 
 一个资料库是一个文件夹。文字信息与它们之间的关系存放在 SQLite 数据库 `Library.sqlite` 中，音频、封面原图与动态封面以普通文件存放。数据库没有加密，任何 SQLite 工具都能读取。
 
-2.5 之前的资料库由一组 JSON 文件构成，App 会在用户确认后把它升级成一个新的资料库，旧资料库保持原样。
+旧版本的资料库由一组 JSON 文件构成，App 会在用户确认后把它升级成一个新的资料库，旧资料库保持原样。
 
 ## 目录
 
@@ -95,7 +95,7 @@ sqlite3 -readonly "$HOME/Music/Muci Library/Library.sqlite" \
 | `confidence`、`match_kind` | 匹配的可信度与方式 |
 | `recorded_at` | 记录时间 |
 
-同一字段有多个值时，显示的顺序是：用户的选择、升级保留的旧值、文件内标签、联网结果、推断值。
+同一字段有多个值时，显示的顺序是：用户的选择、升级保留的旧值、文件内标签、联网结果、推断值。升级保留的旧值可以用 `muci-automation metadata release-retained` 释放。
 
 ### 音频文件与来源
 
@@ -148,7 +148,7 @@ sqlite3 -readonly "$HOME/Music/Muci Library/Library.sqlite" \
 
 ### 运行状态
 
-这些表服务于 App 自身，内容会被定期清理：`background_job` 与 `background_job_item`（任务与逐项结果）、`pending_file_operation`（写到一半的文件操作，下次打开时补完或撤销）、`change_tombstone`（供搜索索引跟进的删除记录）、`migration_state` 与 `migration_source_item`（升级过程）、`grdb_migrations`。
+这些表服务于 App 自身，内容会被定期清理：`background_job` 与 `background_job_item`（任务与逐项结果）、`pending_file_operation`（写到一半的文件操作，下次打开时补完或撤销）、`change_tombstone`（供搜索索引跟进的删除记录）、`migration_state` 与 `migration_source_item`（升级过程；启用后只保留 `phase` 与升级报告 `report`）、`grdb_migrations`。
 
 ## 写入与变更
 

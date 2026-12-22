@@ -139,10 +139,10 @@ Agent 调用”冒充成“已经提供内置聊天/后台智能”。
 ## 边界
 
 - CLI 和 MCP adapter 共用 PlayerAutomationProtocol 与 PlayerAutomationIPC，
-  不解析 Track/Playlist sidecar。
+  不读写资料库的数据库。
 - 每条连接先完成本安装 secret 握手，再读取一个请求；错误 secret 只返回结构化
   `authorizationRequired`，不会进入业务 handler。
-- App 进程拥有当前 LibrarySession；本阶段不会因为查询非 active 资料库而切换 UI。
+- App 进程拥有当前打开的资料库；本阶段不会因为查询非 active 资料库而切换 UI。
 - mcp-stdio 已提供本地 stdio adapter；Streamable HTTP、远程授权和 MCP Tasks 映射仍留在
   后续阶段。
 - 实际文件的 reveal/copy/export 还没有独立 capability；需要文件改名、移动或删除时使用

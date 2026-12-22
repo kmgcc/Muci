@@ -84,7 +84,7 @@ App 前台确认；`files.delete` 始终是高风险操作，真实 apply 所需
 
 `files.reveal/export` 需要 `files.read`。referenced 文件必须属于当前获准 Source；export
 的目标目录由 App picker 授权，批次部分失败会分别返回每首歌结果。export 只复制音频文件，
-不会导出 sidecar，也不会改动原件。
+不包含歌曲信息，也不会改动原件。
 
 `library report` 输出版本化分页 JSON，包含资料库统计、Track metadata 和 Playlist 摘要；Track 与
 Playlist 可独立分页（`--limit/--offset` 及 `--params-json` 中的 `playlistLimit/playlistOffset`），
@@ -173,7 +173,7 @@ muci-automation metadata get --entity-type playlist --json
 `metadata.get` 返回目标的完整 App-owned 投影：Artist/Album 还包含 canonical key、统计量、
 创建/更新时间和 artwork 状态；Track 另含导入时捕获的 `embeddedMetadataSnapshot` 文件标签快照，
 不是实时文件读取，外部修改后可能过期；Playlist 返回名称、描述、membership 统计和 artwork 状态。
-`metadata.patch` 对 Artist/Album 修改 sidecar 元数据，对 Playlist 修改名称/描述；canonical
+`metadata.patch` 对 Artist/Album 修改资料库中的元数据，对 Playlist 修改名称/描述；canonical
 ID、统计量和时间戳是只读字段。`artwork.search` 只对 Track、Artist、Album 有联网 provider
 语义，Playlist 使用 `artwork.get/apply` 管理已有或 Agent 提供的封面。
 
@@ -235,7 +235,7 @@ muci-automation library migration report --json
 移入 macOS 废纸篓。所有会改变 active Library 或磁盘位置的操作都应先 preview，再用
 `--yes`/`confirm=true` 请求 App 前台确认。
 
-`library migration` 处理 2.5 之前的资料库：`status` 列出旧库（`required`、`unfinished`、
+`library migration` 处理旧 JSON 格式的资料库：`status` 列出旧库（`required`、`unfinished`、
 `finished`）与正在进行或最近一次升级的阶段和进度；`start --dry-run` 只检查兼容性和空间；
 `start --yes` 经前台确认后在 App 窗口中开始升级并立即返回，旧库保持原样，完成后打开新库；
 `report` 返回保存在新资料库中的升级报告。
@@ -319,8 +319,20 @@ muci-automation metadata apply-candidate TRACK-ID CANDIDATE-ID \
 候选按 provider-neutral 的标题、艺人、专辑和时长匹配分数排序，响应分别保留 provider
 `confidence` 与 `matchQuality`，并列出不可用 provider 的错误。MusicBrainz 候选 ID 以
 `musicbrainz:` 开头。候选结果包含 Track revision。默认只补空字段；覆盖现有值需要显式设置
-`overwriteExistingFields:true`。`--dry-run` 返回实际待写字段，不写 sidecar；应用时 App 会再次
-确认候选、检查并发 revision，并通过 Metadata persistence owner 保存。该工作流不改原音频 embedded tags。
+`overwriteExistingFields:true`。`--dry-run` 只返回实际待写字段；应用时 App 会再次
+确认候选、检查并发 revision，再写入资料库。该工作流不改原音频 embedded tags。
+
+升级自旧 JSON 格式的资料库会沿用旧库显示的值。需要改用文件标签或联网结果时，先预览再释放：
+
+```sh
+muci-automation metadata release-retained --dry-run --json
+muci-automation metadata release-retained TRACK-ID --json
+muci-automation metadata release-retained --album-key ALBUM-KEY --json
+muci-automation metadata release-retained --confirm --json
+```
+
+省略目标时作用于整个资料库。`releasedCount` 是受影响的字段数，`remainingCount` 是仍在沿用的字段数；
+用户自己的修改保持不变。整个资料库或 10 首及以上需要 App 前台确认。
 
 `metadata export/import` 交换版本化的 Track metadata JSON，不包含媒体、封面、歌词正文或本机授权。
 每次最多导出或导入 100 首；用 `--limit/--offset` 分页，并保留同一导出响应中的 document：

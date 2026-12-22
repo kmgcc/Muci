@@ -25,8 +25,8 @@ library.import(filePaths, targetPlaylistID?)
 ```
 
 导入与在线补全可能超过一次请求时限；收到 Job 不代表全部完成。按 App 设置自动补全
-歌词、封面、曲目／歌手／专辑信息，provider 无结果应报告缺失项。不要为导入手写
-`meta.json`、复制 Tracks 目录或外部解密 NCM。取消或重启中断后的导入需要重新调用
+歌词、封面、曲目／歌手／专辑信息，provider 无结果应报告缺失项。不要为导入直接写
+`Library.sqlite`、复制 `Media` 目录或外部解密 NCM。取消或重启中断后的导入需要重新调用
 `library.import`，使用新 idempotency key，并核验已有 Track 与歌单关系。
 MCP modern 请求如声明 Tasks 扩展，会获得绑定 Library 与 Job 的 Task ID；切换资料库后查询前
 先切回创建任务的资料库。CLI 与未声明 Tasks 的 MCP 客户端继续使用 `jobs.get`。
@@ -37,7 +37,7 @@ MCP modern 请求如声明 Tasks 扩展，会获得绑定 Library 与 Job 的 Ta
 若输入路径来自 bundle manifest 的 `tracks[].audioPath`，先相对 bundle 根目录解析路径，再按路径连接映射；
 据此构造来源 Track ID 到目标 Track ID 的完整 `trackIDMap`，逐页调用已有 `metadata.import`。
 最后用 `operations.batch` 按目标 Track 分别应用歌词或封面。不要把源 Track ID 当成目标 ID，
-也不要为迁移另写 sidecar。普通 `source.refresh` 只协调来源位置与可用状态，不会覆盖已保存的 Metadata。
+也不要为迁移直接写数据库。普通 `source.refresh` 只协调来源位置与可用状态，不会覆盖已保存的 Metadata。
 
 ## 主 App 启动与实测前置
 
@@ -174,8 +174,8 @@ source.list / source.refresh
 
 ## File operations
 
-文件操作只应针对 `files.*` capability，不应通过修改 Playlist、Track sidecar 或任意
-Storage JSON 来间接实现。推荐顺序是：
+文件操作只应针对 `files.*` capability，不应通过修改 Playlist 或直接改动资料库
+文件夹来间接实现。推荐顺序是：
 
 ```text
 files.inspect
@@ -214,7 +214,7 @@ Metadata、History 和 Playlist membership 不会被静默删除。
   专辑及时长计算 provider-neutral `matchQuality`。provider 的 `confidence` 保留原值，不跨来源比较；
   逐 provider 失败会随结果返回。先比较候选和 Track revision，再用 `metadata.applyCandidate` 预览、
   应用；默认只补空字段，`overwriteExistingFields:true` 才覆盖已有值。候选应用会重新验证来源记录，
-  并通过 App metadata persistence owner 写 sidecar，不改原音频 embedded tags。
+  并由 App 写入资料库，不改原音频 embedded tags。
 - 写文件标签前先读取 `metadata.embedded.get` 与 Track revision，再运行
   `metadata.embedded.patch` 的 `dryRun`。写入必须显式 `confirm=true` 并经 App 前台确认，
   每首歌曲作为独立原子替换处理；批次 Job 完成后查询逐首结果。非 MP3 或无法安全保留的
@@ -232,7 +232,7 @@ Metadata、History 和 Playlist membership 不会被静默删除。
   revision，15 分钟后过期。Playlist 没有联网搜索，但可用 `artwork.get/apply` 维护 Playlist artwork。
   `artwork.get` 只返回 App-owned 封面的存在、文件名、大小、SHA-256 和目标 revision；不把当前
   已写入图片字节塞入查询响应。`artwork.apply` 可使用 App picker、`imagePath`（仅作 picker
-  初始位置）、`imageBase64` 或 `clear`，并写入资料库 artwork sidecar。
+  初始位置）、`imageBase64` 或 `clear`，并写入资料库的 `Artwork/`。
 - `lyrics.apply` 的 `candidate` 和 `ttmlText` 必须二选一。候选遵循质量门槛；`ttmlText`
   适合 Agent 在中间台完成翻译/时间轴微调后直接写回，App 会先验证 TTML 再经现有歌词
   persistence owner 持久化。
