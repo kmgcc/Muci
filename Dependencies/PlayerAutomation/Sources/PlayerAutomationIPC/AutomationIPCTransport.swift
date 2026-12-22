@@ -344,32 +344,28 @@ private enum AutomationIPCConnectionOutcome: Sendable {
     case peerDisconnected
 }
 
-private func waitForPeerDisconnect(_ fd: Int32) async -> Bool {
-    while !Task.isCancelled {
-        var descriptor = pollfd(
-            fd: fd,
-            events: Int16(POLLIN | POLLHUP | POLLERR),
-            revents: 0
-        )
-        let pollResult = Darwin.poll(&descriptor, 1, 100)
-        guard pollResult >= 0 else {
-            if errno == EINTR { continue }
-            return true
-        }
-        guard pollResult > 0 else { continue }
-        if descriptor.revents & Int16(POLLHUP | POLLERR | POLLNVAL) != 0 {
-            return true
-        }
-        if descriptor.revents & Int16(POLLIN) != 0 {
-            var byte: UInt8 = 0
-            let readCount = Darwin.recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT)
-            if readCount <= 0 { return true }
-            // This IPC contract is one request per connection. Additional
-            // client data means the peer no longer follows that response flow.
-            return true
+/// Notices a client that leaves before it has its answer. The system reports
+/// it, so an open connection takes no thread while its request runs.
+private final class PeerDisconnectWatch: @unchecked Sendable {
+    private let source: any DispatchSourceRead
+
+    /// This IPC contract is one request per connection: anything readable
+    /// after the request is the end of the connection, or a peer that no
+    /// longer follows the response flow.
+    init(_ fd: Int32, onDisconnect: @escaping @Sendable () -> Void) {
+        source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .global(qos: .utility))
+        source.setEventHandler(handler: onDisconnect)
+        source.activate()
+    }
+
+    /// Returns when nothing more will be reported; only then may the answer
+    /// be written, or the descriptor be closed.
+    func stop() async {
+        await withCheckedContinuation { continuation in
+            source.setCancelHandler { continuation.resume() }
+            source.cancel()
         }
     }
-    return false
 }
 
 fileprivate func prepareSocketPath(_ path: String) throws {
@@ -590,15 +586,17 @@ public actor AutomationIPCListener {
                                 let response = await handler(request, cancellation)
                                 outcomeContinuation.yield(.response(response))
                             }
-                            let disconnectTask = Task.detached(priority: .utility) {
-                                guard await waitForPeerDisconnect(clientFD) else { return }
+                            let disconnect = PeerDisconnectWatch(clientFD) {
                                 cancellation.cancel()
                                 outcomeContinuation.yield(.peerDisconnected)
                             }
                             var iterator = outcomes.makeAsyncIterator()
-                            if let outcome = await iterator.next() {
+                            let outcome = await iterator.next()
+                            // A client that has its answer closes the
+                            // connection; that is no longer giving up.
+                            await disconnect.stop()
+                            if let outcome {
                                 handlerTask.cancel()
-                                disconnectTask.cancel()
                                 outcomeContinuation.finish()
                                 if case .response(let response) = outcome {
                                     do {
