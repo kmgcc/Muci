@@ -34,7 +34,7 @@ expected = next(p["state"] for p in pins if p["identity"] == "melismakit")
 actual = subprocess.check_output(["git", "-C", kit, "rev-parse", "HEAD"], text=True).strip()
 if actual != expected["revision"]:
     sys.exit(f"Unexpected MelismaKit checkout {actual}, expected {expected!r}")
-print("MelismaKit", expected["version"], actual)
+print("MelismaKit", expected.get("version", "revision"), actual)
 PY
     ;;
   Debug|Release)
