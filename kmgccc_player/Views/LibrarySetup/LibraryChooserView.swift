@@ -1,3 +1,4 @@
+import PopupKit
 import SwiftUI
 
 struct LibraryChooserView: View {
@@ -56,8 +57,9 @@ struct LibraryChooserView: View {
                     }
                 }
             }
-            .padding(.horizontal, 2)
+            .scrollbarContentInset()
         }
+        .scrollbarViewport(outset: ScrollbarGutter.width)
         .frame(maxHeight: 220)
     }
 }

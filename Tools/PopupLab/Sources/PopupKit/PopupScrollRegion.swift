@@ -3,6 +3,7 @@ import SwiftUI
 /// A scrolling viewport with edge-aware fading and an optional, compact action overlay.
 public struct PopupScrollRegion<Content: View, Actions: View>: View {
     private let height: CGFloat?
+    private let scrollbarGutter: CGFloat?
     private let hasActions: Bool
     private let content: Content
     private let actions: Actions
@@ -13,19 +14,29 @@ public struct PopupScrollRegion<Content: View, Actions: View>: View {
     @State private var actionsRect = CGRect.zero
     @State private var viewportHeight: CGFloat = 0
 
+    /// `scrollbarGutter` is how far the scroller moves out into the margin around
+    /// the region. It defaults to the popup's own content inset; pass 0 where the
+    /// region already reaches the edge of its surface and pads its rows itself.
     public init(
         height: CGFloat? = nil,
+        scrollbarGutter: CGFloat? = nil,
         @ViewBuilder content: () -> Content,
         @ViewBuilder actions: () -> Actions
     ) {
         self.height = height
+        self.scrollbarGutter = scrollbarGutter
         self.content = content()
         self.actions = actions()
         self.hasActions = true
     }
 
-    public init(height: CGFloat? = nil, @ViewBuilder content: () -> Content) where Actions == EmptyView {
+    public init(
+        height: CGFloat? = nil,
+        scrollbarGutter: CGFloat? = nil,
+        @ViewBuilder content: () -> Content
+    ) where Actions == EmptyView {
         self.height = height
+        self.scrollbarGutter = scrollbarGutter
         self.content = content()
         self.actions = EmptyView()
         self.hasActions = false
@@ -38,7 +49,10 @@ public struct PopupScrollRegion<Content: View, Actions: View>: View {
                 .padding(.top, 2)
                 // This is end-of-document scroll room, rather than a reserved footer row.
                 .padding(.bottom, scrollRoom)
+                .scrollbarContentInset(gutter)
         }
+        // The scroller ends above floating actions instead of running under them.
+        .contentMargins(.bottom, floatsActions ? scrollRoom : 0, for: .scrollIndicators)
         .onScrollGeometryChange(for: ScrollDistances.self) { geometry in
             ScrollDistances(
                 top: max(0, geometry.contentOffset.y + geometry.contentInsets.top),
@@ -54,11 +68,12 @@ public struct PopupScrollRegion<Content: View, Actions: View>: View {
             PopupScrollMask(
                 topDistance: distances.top,
                 bottomDistance: distances.bottom,
-                actionsRect: style.floatsFooter && hasActions ? actionsRect : .zero
+                actionsRect: floatsActions ? actionsRect : .zero
             )
         }
+        .scrollbarViewport(outset: gutter)
         .overlay {
-            if style.floatsFooter && hasActions {
+            if floatsActions {
                 PopupFloatingActionLayout(
                     contentInset: style.padding,
                     alignment: style.actionAlignment,
@@ -79,8 +94,14 @@ public struct PopupScrollRegion<Content: View, Actions: View>: View {
         .coordinateSpace(name: coordinateSpace)
     }
 
+    private var floatsActions: Bool { style.floatsFooter && hasActions }
+
+    private var gutter: CGFloat {
+        scrollbarGutter ?? min(ScrollbarGutter.width, style.padding)
+    }
+
     private var scrollRoom: CGFloat {
-        guard style.floatsFooter && hasActions else { return 2 }
+        guard floatsActions else { return 2 }
         let overlap =
             actionsRect.isEmpty
             ? style.buttonHeight + style.buttonMarginBottom - style.padding

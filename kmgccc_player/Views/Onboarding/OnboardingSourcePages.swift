@@ -6,6 +6,7 @@
 //
 
 import MotionKit
+import PopupKit
 import SwiftUI
 
 // MARK: - Sources
@@ -195,8 +196,10 @@ struct OnboardingLocalMusicPage: View {
                     row(for: url)
                 }
             }
+            .scrollbarContentInset()
         }
         .scrollIndicators(.automatic)
+        .scrollbarViewport(outset: ScrollbarGutter.width)
         .frame(height: model.importsIntoOpenLibrary
             ? nil : min(CGFloat(model.musicURLs.count) * 40 - 6, Self.listHeight))
     }

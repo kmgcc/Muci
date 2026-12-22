@@ -327,6 +327,7 @@ struct PlaylistDetailView: View {
                 .padding(.bottom, listBottomPadding)
                 .padding(.horizontal, Constants.Layout.listHorizontalPadding)
             }
+            .contentMargins(.top, scrollFadeTopChromeInset, for: .scrollIndicators)
             .frame(width: proxy.size.width, height: proxy.size.height + scrollFadeTopChromeInset, alignment: .topLeading)
             .background(PlaylistLayoutPassProbe(key: "PlaylistDetailView.trackList"))
             .modifier(
@@ -376,6 +377,7 @@ struct PlaylistDetailView: View {
                     }
                 }
             }
+            .contentMargins(.top, scrollFadeTopChromeInset, for: .scrollIndicators)
             .frame(width: proxy.size.width, height: proxy.size.height + scrollFadeTopChromeInset, alignment: .topLeading)
             .background(PlaylistLayoutPassProbe(key: "PlaylistDetailView.detailScroll"))
             .modifier(

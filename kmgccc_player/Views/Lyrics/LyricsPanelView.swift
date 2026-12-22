@@ -9,6 +9,7 @@
 
 import MelismaKit
 import MotionKit
+import PopupKit
 import SwiftUI
 
 /// Right-side lyrics panel with the native layer-backed lyrics surface.
@@ -412,7 +413,7 @@ struct WindowPlaybackQueuePanelView: View {
                         emptyQueueView
                     } else {
                         queueList
-                            .padding(.horizontal, 14)
+                            .padding(.horizontal, Self.queueHorizontalPadding)
                             .padding(.bottom, 18)
                     }
                 }
@@ -456,6 +457,8 @@ struct WindowPlaybackQueuePanelView: View {
         }
     }
 
+    private static let queueHorizontalPadding: CGFloat = 14
+
     private var queueList: some View {
         ScrollViewReader { proxy in
             ScrollView(.vertical, showsIndicators: true) {
@@ -479,8 +482,10 @@ struct WindowPlaybackQueuePanelView: View {
                         }
                     }
                 }
+                .scrollbarContentInset(Self.queueHorizontalPadding)
             }
             .modifier(ScrollEdgeFadeTrackingMask(topFadeHeight: 16, bottomFadeHeight: 20))
+            .scrollbarViewport(outset: Self.queueHorizontalPadding)
             .onAppear {
                 revealCurrentTrack(using: proxy, animated: false)
                 hasPerformedInitialScroll = true
