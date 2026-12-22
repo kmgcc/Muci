@@ -153,13 +153,6 @@ final class HeaderColorExtractor {
         latestByIdentityCache.removeAllObjects()
     }
 
-    /// Compatibility hook for callers that cancel their own extraction tasks.
-    func cancelPending() {
-        // Cancellation is owned by each header's extraction task. Keeping
-        // this method as a no-op preserves call-site intent without letting one
-        // header invalidate another header's extraction result globally.
-    }
-
     // MARK: - Private
 
     private func extractInBackground(

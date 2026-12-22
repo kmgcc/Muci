@@ -156,7 +156,7 @@ extension LibraryStore {
         }
     }
 
-    /// The order a track list opens in (v1 `applySortPreferenceForCurrentSelection`):
+    /// The order a track list opens in:
     /// the list's saved choice, else the All Songs choice (never custom),
     /// else imported, newest first. A saved custom order counts only where
     /// one exists: a playlist always has its entry order, an album or artist
@@ -278,7 +278,7 @@ extension LibraryStore {
     }
 
     /// Replaces the source's excluded folders. Songs below a newly excluded
-    /// folder, and nowhere else, stay in the library as missing (v1): their
+    /// folder, and nowhere else, stay in the library as missing: their
     /// likes and statistics are there when the folder is taken back in and
     /// scanned.
     @discardableResult

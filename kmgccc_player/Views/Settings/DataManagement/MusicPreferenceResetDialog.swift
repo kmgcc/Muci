@@ -100,7 +100,7 @@ private final class MusicPreferenceResetDialogViewModel {
         Task {
             // Counts and preference go back to zero in one transaction; likes
             // stay. The history timeline goes with them so no old play
-            // contradicts the zeroed counts (v1).
+            // contradicts the zeroed counts.
             let count = await playback.statsWriter.resetAll()
             let cleared = count != nil ? await playback.playbackHistoryStore.clearAll() : false
             guard !Task.isCancelled else { return }

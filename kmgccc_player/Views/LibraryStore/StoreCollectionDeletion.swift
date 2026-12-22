@@ -3,7 +3,7 @@
 //  kmgccc_player
 //
 //  Deleting an album or artist deletes its songs. Home, the sidebar and
-//  the All Albums and All Artists pages ask the same question first (v1).
+//  the All Albums and All Artists pages ask the same question first.
 //
 
 import SwiftUI

@@ -2,7 +2,7 @@
 //  StoreTrackListPage.swift
 //  kmgccc_player
 //
-//  One track list page of a v2 library (design §8.1 B): the ordered IDs
+//  One track list page of a library (design §8.1 B): the ordered IDs
 //  stay current, rows arrive for the visible window, and the count and
 //  total length are a debounced aggregate. Playing from a row queues the
 //  list's playable songs in the order shown. Album pages number their
@@ -124,7 +124,7 @@ final class StoreTrackListPage {
         return uuidIDs.ids
     }
 
-    /// Playlists, albums and artists keep a custom order; All Songs does not (v1).
+    /// Playlists, albums and artists keep a custom order; All Songs does not.
     var canReorder: Bool {
         switch selection {
         case .playlist, .album, .artist: true
@@ -263,7 +263,7 @@ final class StoreTrackListPage {
         }
     }
 
-    /// Equal scores keep the list's order (v1).
+    /// Equal scores keep the list's order.
     nonisolated static func matches(_ found: SearchResults, in ids: [String]) -> Matches {
         let positions = Dictionary(ids.enumerated().map { ($0.element, $0.offset) }) { first, _ in first }
         let hits = found.hits.compactMap { hit in positions[hit.id].map { (hit: hit, position: $0) } }
@@ -284,7 +284,7 @@ final class StoreTrackListPage {
         return Self.albumNumberText(id: id, index: index, order: order, catalog: trackNumbers.value)
     }
 
-    /// v1: in the album's own order, a catalog lookup's positions ("–" for
+    /// In the album's own order, a catalog lookup's positions ("–" for
     /// a song it did not match); otherwise 1…n as shown.
     nonisolated static func albumNumberText(id: String, index: Int, order: TrackOrder?, catalog: [String: Int]?) -> String {
         if order?.sort == .custom, let catalog, !catalog.isEmpty {
@@ -294,7 +294,7 @@ final class StoreTrackListPage {
     }
 
     /// Plays the list's playable songs in its order, from `id`; while
-    /// searching the whole list still follows (v1). `time`: from the line
+    /// searching the whole list still follows. `time`: from the line
     /// that matched.
     func play(from id: String, at time: Double? = nil) async throws {
         guard let tracks = try await playableTracks(),
@@ -316,7 +316,7 @@ final class StoreTrackListPage {
     }
 
     /// Songs added, removed or reordered here reach the queue this list
-    /// started (v1).
+    /// started.
     private func refreshQueue() {
         queueTask?.cancel()
         guard playback.isQueued(queueSource) else { return }
@@ -334,7 +334,7 @@ final class StoreTrackListPage {
         return playback.playNext(tracks)
     }
 
-    /// The toolbar's play item in selection mode (v1): an album's selected
+    /// The toolbar's play item in selection mode: an album's selected
     /// songs in order, other pages' shuffled.
     func playSelection() async throws {
         let ids = multiselect.selected(in: orderedUUIDs).map(\.uuidString)

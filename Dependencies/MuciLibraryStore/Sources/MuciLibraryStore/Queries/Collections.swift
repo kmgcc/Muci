@@ -20,7 +20,7 @@ public enum PlaylistSort: String, Sendable, CaseIterable {
 }
 
 extension AlbumSort {
-    /// v1 `LibraryViewModel.init` when nothing is saved.
+    /// The order when nothing is saved.
     public static let defaultOrder = CollectionOrder<AlbumSort>(sort: .updatedAt, ascending: false)
 }
 
@@ -40,7 +40,7 @@ extension OrderScope {
     public static let allPlaylists = OrderScope(type: "allPlaylists")
 }
 
-/// A total over a collection's tracks (v1 `LibraryAggregateStats.Metric`):
+/// A total over a collection's tracks:
 /// a collection with data ranks above one without, then by value.
 public struct AggregateMetric: Sendable, Equatable, Comparable {
     public var value: Double
@@ -95,13 +95,13 @@ public struct PlaylistRow: Sendable, Equatable, Identifiable {
     public var trackCount: Int
     public var durationMs: Int64
     public var createdAt: Int64?
-    /// The artwork the playlist's mode shows, falling back to the other one (v1).
+    /// The artwork the playlist's mode shows, falling back to the other one.
     public var artworkHash: String?
     public var plays: AggregateMetric
     public var preference: AggregateMetric
 }
 
-/// A playlist page's header (v1 `LibraryDetailHeaderView`).
+/// A playlist page's header.
 public struct PlaylistDetail: Sendable, Equatable {
     public var id: String
     public var name: String
@@ -112,7 +112,7 @@ public struct PlaylistDetail: Sendable, Equatable {
     public var artwork: ArtworkFile?
 }
 
-/// An album page's header (v1 `LibraryDetailHeaderView`).
+/// An album page's header.
 public struct AlbumDetail: Sendable, Equatable {
     public var id: String
     public var title: String
@@ -282,7 +282,7 @@ extension LibraryStore {
         (SELECT resource_hash FROM resource_link WHERE owner_type = 'playlist' AND owner_id = p.id AND role = 'playlist.generated') AS generated
         """
 
-    /// The cover the playlist's mode shows, falling back to the other one (v1).
+    /// The cover the playlist's mode shows, falling back to the other one.
     private static func playlistArtwork(_ row: Row) -> String? {
         let custom: String? = row["custom"]
         let generated: String? = row["generated"]
@@ -368,7 +368,7 @@ extension LibraryStore {
     // MARK: Shared
 
     /// Track count, duration and the play and preference totals over `t` / `s`.
-    /// A track has preference data when it was played, scored or liked (v1).
+    /// A track has preference data when it was played, scored or liked.
     private static let aggregateColumns = """
         count(t.id) AS n, coalesce(sum(t.duration_ms), 0) AS d,
         coalesce(sum(max(coalesce(s.play_count, 0), 0)), 0) AS plays,

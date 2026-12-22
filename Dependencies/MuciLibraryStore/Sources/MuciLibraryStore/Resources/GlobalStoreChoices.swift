@@ -127,7 +127,7 @@ extension GlobalStore {
         try pool.write { db in try Self.remove(db, key: key) }
     }
 
-    /// Overrides kept elsewhere before 2.5; the newer choice for a key stays.
+    /// Overrides older versions kept elsewhere; the newer choice for a key stays.
     public func importOverrides(_ overrides: [String: ExternalOverride]) throws {
         var ops = Ops()
         for (key, override) in overrides where !override.isEmpty {

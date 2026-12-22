@@ -32,7 +32,6 @@ func runImport(_ arguments: [String]) async throws {
     }
     let start = Date()
     let lap = Lap()
-    var firstVisible: TimeInterval?
     let summary: ImportSummary
     let source = try await store.addSource(SourceInput(kind: .directory, displayName: sourceURL.lastPathComponent, bookmark: nil, path: sourceURL.path))
     let destination = ImportDestination(isManual: true)

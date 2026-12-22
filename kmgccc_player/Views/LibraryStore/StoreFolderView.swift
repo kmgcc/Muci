@@ -2,7 +2,7 @@
 //  StoreFolderView.swift
 //  kmgccc_player
 //
-//  The folders page of a v2 library: v1's source tree and detail pane
+//  The folders page of a library: the source tree and detail pane
 //  over `StoreFolderPage`. Songs play, drag to playlists, albums and
 //  artists, and pick in selection mode. Sources rescan, leave folders out
 //  and feed playlists.
@@ -723,7 +723,7 @@ private struct StoreFolderContent: View {
         return selectable.multiselect.selectedIDs.contains(id)
     }
 
-    /// v1: a click plays from the song, or picks it in selection mode.
+    /// A click plays from the song, or picks it in selection mode.
     private func tap(_ track: FolderTrackRow) {
         let multiselect = selectable.multiselect
         if LibraryRowInput.selectionModifiersHeld {
@@ -763,7 +763,7 @@ private struct StoreFolderContent: View {
         }
     }
 
-    // MARK: Source status (v1 wording)
+    // MARK: Source status
 
     private static func statusTitle(_ source: SourceRow) -> String {
         switch source.status {

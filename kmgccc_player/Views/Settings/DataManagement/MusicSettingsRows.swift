@@ -90,7 +90,7 @@ struct MusicLibrarySettingsRow: View {
     }
 }
 
-/// A library from before 2.5: waiting for its upgrade, or left beside the
+/// A library in the old JSON format: waiting for its upgrade, or left beside the
 /// library made from it.
 struct LegacyLibrarySettingsRow: View {
     let library: LegacyLibrary

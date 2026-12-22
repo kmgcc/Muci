@@ -13,7 +13,7 @@ import MuciLibraryStore
 @MainActor
 final class ExternalPlaybackChoices {
     private enum Keys {
-        /// Where Muci kept overrides before 2.5; an older build still reads it.
+        /// Where older versions kept overrides; an older build still reads it.
         nonisolated static let overrides = "externalPlayback.matchOverrides.v1"
         nonisolated static let imported = "externalPlayback.matchOverrides.v1.imported"
     }
@@ -76,7 +76,7 @@ final class ExternalPlaybackChoices {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         guard let stored = try? decoder.decode([String: ExternalPlaybackMatchOverride].self, from: data) else {
-            Log.error("[ExternalPlayback] overrides from before 2.5 are unreadable", category: .library)
+            Log.error("[ExternalPlayback] overrides of older versions are unreadable", category: .library)
             return [:]
         }
         return stored.mapValues(\.stored)

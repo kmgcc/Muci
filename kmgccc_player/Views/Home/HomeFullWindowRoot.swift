@@ -4,7 +4,7 @@
 //
 //  SwiftUI root mounted in the AppKit window's full-window Home host (a
 //  sibling layer between the art background and the split view). It only
-//  renders Home (`HomeView` for a v1 library, `StoreHomeView` for v2) when
+//  renders Home (`StoreHomeView`) when
 //  the active library selection is `.home` and content mode is
 //  `.library`; otherwise it returns an empty
 //  `Color.clear` that yields hit-testing entirely so clicks/scrolls fall
@@ -17,7 +17,6 @@
 //
 
 import MotionKit
-import SwiftData
 import SwiftUI
 
 struct HomeFullWindowRoot: View {

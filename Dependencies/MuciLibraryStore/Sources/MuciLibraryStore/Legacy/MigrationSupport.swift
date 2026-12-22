@@ -74,7 +74,6 @@ public struct MigrationReport: Codable, Sendable {
     public var files = FileStats()
     /// 旧库已有异常 (design §14.4): reported with how they were handled.
     public var anomalies: [String: Anomaly] = [:]
-    public var notMigrated: [String] = []
     /// 迁移引入的差异: any entry fails the migration (design §14.5).
     public var failures: [String] = []
     /// Tracks rebuilt by old ID after the old library changed (§14.4).

@@ -2,14 +2,14 @@
 //  LegacyLibraryList.swift
 //  kmgccc_player
 //
-//  The libraries of an App before 2.5. Only read: they wait to be upgraded,
+//  The libraries an older Muci kept as JSON files. Only read: they wait to be upgraded,
 //  and the list stays theirs.
 //
 
 import Foundation
 import MuciLibraryStore
 
-/// A library from before 2.5 that is still where it was.
+/// A library in the old JSON format that is still where it was.
 nonisolated struct LegacyLibrary: Identifiable, Equatable, Sendable {
     /// Its own ID, which the upgraded library keeps; its path when it is too
     /// old to have one.

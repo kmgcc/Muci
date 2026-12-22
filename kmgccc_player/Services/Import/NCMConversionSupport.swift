@@ -189,24 +189,6 @@ nonisolated enum NCMGeneratedOutputMarkerStore {
         return nil
     }
 
-    /// Source scanning uses this to hide generated products while their NCM
-    /// input remains the canonical manifest entry. A user can still import the
-    /// visible MP3 directly by selecting that file instead of its folder.
-    static func isGeneratedOutput(
-        _ outputURL: URL,
-        fingerprint: ReferencedFileFingerprint,
-        fileManager: FileManager = .default
-    ) -> Bool {
-        guard let file = try? load(
-            in: outputURL.deletingLastPathComponent(),
-            fileManager: fileManager
-        ) else { return false }
-        return file.records.contains { record in
-            let pathMatches = canonicalPath(record.outputPath) == canonicalPath(outputURL.path)
-            return pathMatches && record.outputFingerprint.isUnchanged(from: fingerprint)
-        }
-    }
-
     static func record(
         forOutputPath outputURL: URL,
         fileManager: FileManager = .default
@@ -250,7 +232,7 @@ nonisolated enum NCMGeneratedOutputMarkerStore {
 }
 
 /// What `media_companion.payload` keeps of an NCM file and the song
-/// converted from it, in the form libraries before 2.5 wrote.
+/// converted from it, in the form libraries in the old JSON format used.
 nonisolated struct NCMConversionAssociation: Codable, Sendable, Equatable {
     let operationID: UUID
     let sourceIdentity: ReferencedFileIdentity?

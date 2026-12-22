@@ -38,7 +38,7 @@ public struct EntityEditOutcome: Sendable, Equatable {
 /// the new name as their own user value, so a later rescan keeps it.
 extension LibraryStore {
     /// Renames the artist when `name` differs, then applies `edit` to the
-    /// artist it now is. An empty name keeps the old one (v1).
+    /// artist it now is. An empty name keeps the old one.
     @discardableResult
     public func applyArtistEdit(_ id: String, name: String? = nil, _ edit: EntityEdit = EntityEdit(),
                                 at time: Int64 = LibraryStore.nowMs()) async throws -> EntityEditOutcome {
@@ -73,7 +73,7 @@ extension LibraryStore {
         return outcome.withLock { $0 }
     }
 
-    /// The catalog's order for an album (v1 `organizeAlbumTrackOrder`): its
+    /// The catalog's order for an album: its
     /// custom order, made the album's sort, and the catalog positions the
     /// rows show. Tracks outside the album are ignored.
     @discardableResult
@@ -162,7 +162,7 @@ extension LibraryStore {
         }
         context.batch.artists.insert(destination)
 
-        // Albums the artist leads follow the new name (v1 `renamedArtistAlbumKey`).
+        // Albums the artist leads follow the new name.
         for album in try Row.fetchAll(db, sql: "SELECT id, canonical_key, artist_display FROM album WHERE primary_artist_canonical_name = ?",
                                       arguments: [oldKey]) {
             let albumID: String = album["id"]

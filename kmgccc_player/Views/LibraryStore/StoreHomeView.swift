@@ -2,7 +2,7 @@
 //  StoreHomeView.swift
 //  kmgccc_player
 //
-//  Home on a v2 library: the shared `HomePage` over `StoreHomeModel`.
+//  Home on a library: the shared `HomePage` over `StoreHomeModel`.
 //  Mounted by `HomeFullWindowRoot`; the content pane leaves a transparent
 //  passthrough while Home shows.
 //

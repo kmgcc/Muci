@@ -68,7 +68,6 @@ final class LyricsSurfaceManager {
     private var baseThemePalette: ThemePalette?
 
     var currentPlaybackTime: Double { currentPlaybackSnapshot.currentTime }
-    var currentPlaybackIsPlaying: Bool { currentPlaybackSnapshot.isPlaying }
     /// Whether the current track's lyric document has content, for local and
     /// external playback alike.
     var hasPlaybackLyrics: Bool { !currentPlaybackSnapshot.lyricsTTML.isEmpty }

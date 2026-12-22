@@ -14,7 +14,7 @@ import Observation
 
 nonisolated enum LibraryManagerError: LocalizedError, Equatable {
     case noLibrary
-    /// From before 2.5, or begun to be upgraded and not finished.
+    /// In the old JSON format, or begun to be upgraded and not finished.
     case needsMigration(URL)
     case unreadable
     case newerFormat
@@ -97,7 +97,7 @@ final class LibraryManager {
         case opened
         /// Nothing anywhere: the first library is to be made.
         case noLibrary
-        /// Only libraries from before 2.5.
+        /// Only libraries in the old JSON format.
         case needsMigration
         case failed(any Error)
     }
@@ -118,7 +118,7 @@ final class LibraryManager {
     private(set) var session: StoreLibrarySession?
     /// One library is closing or another one is being put together.
     private(set) var isTransitioning = false
-    /// Libraries from before 2.5 found on this Mac, the one last used first.
+    /// Libraries in the old JSON format found on this Mac, the one last used first.
     var legacyLibraries: [LegacyLibrary] = []
     /// Operations running or waiting.
     private(set) var pendingOperations = 0

@@ -2,7 +2,7 @@
 //  StoreExternalMatching.swift
 //  kmgccc_player
 //
-//  External playback matched against a v2 library, by ID and on demand.
+//  External playback matched against a library, by ID and on demand.
 //
 
 import Foundation

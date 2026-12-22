@@ -30,7 +30,7 @@ nonisolated struct DiskCacheBudget: Sendable, Equatable {
     }
 
     /// Track artwork originals cache: 64 MB.
-    /// Only inline artwork (without an on-disk sidecar/track file) is cached here.
+    /// Only inline artwork (without a file of its own) is cached here.
     static let trackOriginals = DiskCacheBudget(
         maxBytes: 64 * 1024 * 1024,
         targetFraction: 0.80,

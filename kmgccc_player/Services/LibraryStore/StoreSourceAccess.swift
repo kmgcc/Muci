@@ -2,7 +2,7 @@
 //  StoreSourceAccess.swift
 //  kmgccc_player
 //
-//  Where the sources of an in-place v2 library are now (design §17). Roots
+//  Where the sources of an in-place library are now (design §17). Roots
 //  are resolved when the library opens and when a disk comes or goes, and
 //  held open so playback and the file sync can read below them.
 //

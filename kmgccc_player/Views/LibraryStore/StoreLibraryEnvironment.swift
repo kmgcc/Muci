@@ -2,7 +2,7 @@
 //  StoreLibraryEnvironment.swift
 //  kmgccc_player
 //
-//  The v2 library session a window shows, for views that run its
+//  The library session a window shows, for views that run its
 //  queries or play its lists.
 //
 

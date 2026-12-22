@@ -4,7 +4,7 @@ import GRDB
 import XCTest
 @testable import kmgccc_player
 
-/// design §9.5, §10.5, §12.3: the app's side of importing into a v2 library
+/// design §9.5, §10.5, §12.3: the app's side of importing into a library
 /// and deleting from it, on real audio files.
 @MainActor
 final class StoreImportTests: XCTestCase {
@@ -40,7 +40,7 @@ final class StoreImportTests: XCTestCase {
             id: id, mode: .referenced, rootURL: library, generation: 1))
         try await session.open(registry: LibraryRegistryV2())
         await session.load()
-        session.attach(uiState: uiState, scheduler: scheduler, habits: ListeningHabitForecast(), loudnessEnabled: false, looksUpOnline: false)
+        session.attach(uiState: uiState, scheduler: scheduler, loudnessEnabled: false, looksUpOnline: false)
         return try XCTUnwrap(session.store)
     }
 

@@ -24,42 +24,44 @@ import Testing
         try store.pool.read { db in try String.fetchAll(db, sql: "SELECT kind || ':' || state FROM pending_file_operation ORDER BY kind") }
     }
 
-    func insertAsset(_ db: Database, _ pending: LibraryStore.PendingImport) throws {
+    func insertAsset(_ db: Database, _ pending: PlacedMedia) throws {
         try db.execute(sql: "INSERT INTO media_asset (id, kind, original_file_name, byte_size) VALUES (?, 'file', 'a.flac', 5)", arguments: [pending.assetID])
         try db.execute(sql: "INSERT INTO media_location (id, media_asset_id, kind, managed_path, is_primary, availability) VALUES (?, ?, 'managed', ?, 1, 'available')",
-                       arguments: [UUID().uuidString, pending.assetID, pending.managedPath])
+                       arguments: [UUID().uuidString, pending.assetID, pending.main.managedPath])
     }
 
     @Test func importConfirmedOrUndone() throws {
         let (store, outside) = try setup()
         let source = try file(outside, "a.flac", "audio")
 
-        // Normal: intent, place, confirm.
-        let ok = try store.beginImportMedia(ext: "flac")
-        try store.placeImportMedia(ok, from: source)
-        try store.finishImportMedia(ok) { db in try insertAsset(db, ok) }
+        // Normal: placed, then confirmed.
+        let ok = try store.placeManagedMedia(source)
+        try store.pool.write { db in try insertAsset(db, ok) }
+        try store.finishOperation(ok.operationID)
         #expect(try operations(store).isEmpty)
 
         // Crash after the rename, before confirmation: the copy goes, the source stays.
-        let lost = try store.beginImportMedia(ext: "flac")
-        try store.placeImportMedia(lost, from: source)
+        let lost = try store.placeManagedMedia(source)
         // Crash with only a staging file.
-        let staged = try store.beginImportMedia(ext: "flac")
-        try FileManager.default.createDirectory(at: staged.stagingURL.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("partial".utf8).write(to: staged.stagingURL)
+        let staged = UUID().uuidString, stagingURL = store.rootURL.appendingPathComponent("Staging/import-\(staged)")
+        try store.pool.write { db in
+            try store.insertOperation(db, id: staged, kind: "import_media",
+                                      payload: LibraryStore.ImportMediaPayload(assetID: "x", managedPath: "xx/x.flac", staging: "import-\(staged)"))
+        }
+        try FileManager.default.createDirectory(at: stagingURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("partial".utf8).write(to: stagingURL)
         // Crash after confirming rows but before the row delete cannot happen
         // (one transaction); simulate rows present with the op still there.
-        let confirmed = try store.beginImportMedia(ext: "flac")
-        try store.placeImportMedia(confirmed, from: source)
+        let confirmed = try store.placeManagedMedia(source)
         try store.pool.write { db in try insertAsset(db, confirmed) }
 
         let result = try store.compensateFileOperations()
-        #expect(Set(result.failed) == [lost.operationID, staged.operationID])
+        #expect(Set(result.failed) == [lost.operationID, staged])
         #expect(result.completed == [confirmed.operationID])
-        #expect(!FileManager.default.fileExists(atPath: store.media.url(lost.managedPath).path))
-        #expect(!FileManager.default.fileExists(atPath: staged.stagingURL.path))
-        #expect(FileManager.default.fileExists(atPath: store.media.url(ok.managedPath).path))
-        #expect(FileManager.default.fileExists(atPath: store.media.url(confirmed.managedPath).path))
+        #expect(!FileManager.default.fileExists(atPath: store.media.url(lost.main.managedPath).path))
+        #expect(!FileManager.default.fileExists(atPath: stagingURL.path))
+        #expect(FileManager.default.fileExists(atPath: store.media.url(ok.main.managedPath).path))
+        #expect(FileManager.default.fileExists(atPath: store.media.url(confirmed.main.managedPath).path))
         #expect(FileManager.default.fileExists(atPath: source.path))
         #expect(try operations(store) == ["import_media:failed", "import_media:failed"])
     }
@@ -69,9 +71,8 @@ import Testing
         let source = try file(outside, "b.flac", "bytes")
         var paths: [String] = []
         for _ in 0..<3 {
-            let pending = try store.beginImportMedia(ext: "flac")
-            try store.placeImportMedia(pending, from: source)
-            paths.append(pending.managedPath)
+            let pending = try store.placeManagedMedia(source)
+            paths.append(pending.main.managedPath)
             try store.finishOperation(pending.operationID)
         }
         let queued = paths

@@ -233,7 +233,7 @@ extension LibraryStore {
         }
     }
 
-    /// Playlists that follow a folder follow its files (v1): a song moved
+    /// Playlists that follow a folder follow its files: a song moved
     /// out of the folder leaves, one moved in joins. A song that left every
     /// source stays, as if the user had put it there.
     private func followMoves(_ db: Database, _ tracks: [String], context: inout CommandContext) throws {

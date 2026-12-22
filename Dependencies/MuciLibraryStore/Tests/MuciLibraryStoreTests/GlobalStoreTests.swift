@@ -114,17 +114,6 @@ import Testing
         #expect(try store.collectGarbage(now: now + GlobalStore.gcGraceMs + 1).deleted == [orphan])
     }
 
-    @Test func cacheIsSeparateAndClearable() throws {
-        let caches = FileManager.default.temporaryDirectory.appendingPathComponent("caches-\(UUID().uuidString)")
-        let cache = ExternalPlaybackCache(bundleIdentifier: "app.test", cachesURL: caches)
-        #expect(cache.rootURL.path.hasSuffix("app.test/ExternalPlayback"))
-        try Data(count: 10).write(to: try cache.url(for: "match.json"))
-        #expect(cache.byteSize() == 10)
-        try cache.clear()
-        #expect(cache.byteSize() == 0)
-        try cache.clear()
-    }
-
     @Test func playerChoicesRoundTrip() throws {
         let store = try makeStore()
         let item = ExternalItem(key: "k", title: "Raw", artist: "A", lastSeenAt: 9)

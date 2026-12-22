@@ -51,7 +51,7 @@ nonisolated struct AlbumEditOriginal: Sendable {
     var draft: AlbumEditDraft
     let artist: String
     let trackIDs: [UUID]
-    /// Shown, not saved, while the album has no artwork of its own (v1).
+    /// Shown, not saved, while the album has no artwork of its own.
     let fallbackArtworkURL: URL?
     /// The stored switch; nil follows `automaticallyUnified`.
     let storedLoudnessUnified: Bool?
@@ -179,7 +179,7 @@ final class StoreEntityEditor {
         Self.putExternalID(&edit, draft.qqMusicAlbumMid, old: old.qqMusicAlbumMid)
         if draft.loudnessUnified != old.loudnessUnified {
             // Matching the automatic judgement stores no choice, so a later
-            // change of the album's facts is still followed (v1).
+            // change of the album's facts is still followed.
             let automatic = Self.automaticallyUnified(draft, original)
             edit.loudnessUnified = .some(draft.loudnessUnified == automatic ? nil : draft.loudnessUnified)
         }
@@ -196,7 +196,7 @@ final class StoreEntityEditor {
         return outcome.id
     }
 
-    /// The first track's own cover (v1 "使用歌曲封面").
+    /// The first track's own cover.
     func firstTrackArtwork(of original: AlbumEditOriginal) async -> Data? {
         guard let session, let first = original.trackIDs.first?.uuidString else { return nil }
         return try? await session.read { store -> Data? in

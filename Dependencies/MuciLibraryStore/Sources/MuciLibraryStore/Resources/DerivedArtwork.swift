@@ -69,7 +69,7 @@ extension LibraryStore {
     // MARK: Playlist covers
 
     /// Playlists with songs and no cover of either kind. Once drawn a cover
-    /// stays, whatever happens to the songs (v1).
+    /// stays, whatever happens to the songs.
     public func playlistsWithoutCover() throws -> [String] {
         try pool.read { db in
             try String.fetchAll(db, sql: """

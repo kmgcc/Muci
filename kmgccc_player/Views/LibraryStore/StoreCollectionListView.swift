@@ -2,7 +2,7 @@
 //  StoreCollectionListView.swift
 //  kmgccc_player
 //
-//  The All Playlists, All Albums and All Artists pages of a v2 library
+//  The All Playlists, All Albums and All Artists pages of a library
 //  (design §8.1 F, G): the shared collection lists in the sort the toolbar
 //  chose, v1's rows, covers from the thumbnail store. A row opens its
 //  page; a drag reorders the list into its custom order, selection mode
@@ -71,7 +71,7 @@ struct StoreCollectionListView: View {
         }
     }
 
-    // The toolbar's field filters the list by name (v1).
+    // The toolbar's field filters the list by name.
     private var searchText: String { browse.searchText.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
     private var playlists: [PlaylistRow] { matching(collections.playlists.value) { [$0.name, $0.description] } }
     private var albums: [AlbumRow] { matching(collections.albums.value) { [$0.title, $0.artist] } }

@@ -21,7 +21,7 @@ public struct HomeTrack: Sendable, Equatable, Identifiable {
 /// original cover for the backdrop.
 public struct HomeHeroTrack: Sendable, Equatable {
     public var track: HomeTrack
-    /// The track's own description, else its album's (v1 rule).
+    /// The track's own description, else its album's.
     public var description: String
     public var artwork: ArtworkFile?
 }

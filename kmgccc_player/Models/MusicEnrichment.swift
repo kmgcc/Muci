@@ -240,8 +240,8 @@ extension MusicEnrichmentRecord {
     }
 }
 
-/// A compact track-sidecar reference, while full provider responses remain in
-/// the library enrichment record. Media files move with the track directory.
+/// The motion artwork a song shows. Full provider responses stay in the
+/// library's enrichment records.
 nonisolated struct TrackMotionArtwork: Codable, Equatable, Sendable {
     var assets: [StoredMotionArtwork]
     var isUserSelected: Bool

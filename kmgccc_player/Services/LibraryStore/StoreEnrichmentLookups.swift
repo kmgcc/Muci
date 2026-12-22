@@ -25,7 +25,7 @@ struct StoreEnrichmentLookups {
     let session: StoreLibrarySession
     let services: LibraryCacheServices
 
-    /// v1: only matches at least this sure are written.
+    /// Only matches at least this sure are written.
     nonisolated static let minimumConfidence = 0.70
     /// Covers smaller than this are looked up again.
     nonisolated static let preferredCoverSide = 800
@@ -113,7 +113,7 @@ struct StoreEnrichmentLookups {
 
     func artwork(_ entity: EnrichmentEntity) async throws -> Outcome {
         let isAlbum = entity.target.type == "album"
-        // An artist's picture is not looked up again for its size (v1).
+        // An artist's picture is not looked up again for its size.
         guard isAlbum ? Self.wantsCover(entity.artwork, cleared: entity.artworkCleared) : entity.artwork == nil && !entity.artworkCleared
         else { return .unneeded }
         let data: Data

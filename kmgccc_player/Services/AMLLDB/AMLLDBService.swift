@@ -8,7 +8,6 @@
 //
 
 import Foundation
-import SwiftData
 import Combine
 import os.log
 
@@ -64,7 +63,7 @@ final class AMLLDBService: ObservableObject {
 
     // MARK: - Index Availability
 
-    /// Check if index is available (either from cache or SwiftData)
+    /// Check if index is available (from the cache)
     func getIndexStatus() -> AMLLDBIndexStatus {
         let hasCache = cache.hasLocalCache()
         let cacheReady = cache.isReady

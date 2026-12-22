@@ -8,7 +8,6 @@
 
 import AppKit
 import MotionKit
-import SwiftData
 import SwiftUI
 
 struct AppKitMainSidebarPaneRoot: View {

@@ -25,7 +25,7 @@ struct HomeTrackItem: Identifiable, Equatable {
 }
 
 struct HomeAlbumItem: Identifiable, Equatable {
-    /// The album page's key: v1 canonical key, v2 album ID.
+    /// The album's ID.
     let id: String
     var title: String
     var artist: String
@@ -33,7 +33,7 @@ struct HomeAlbumItem: Identifiable, Equatable {
 }
 
 struct HomeArtistItem: Identifiable, Equatable {
-    /// The artist page's key: v1 canonical name, v2 artist ID.
+    /// The artist's ID.
     let id: String
     var name: String
     var trackCount: Int

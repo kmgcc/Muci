@@ -1256,16 +1256,6 @@ final class PlaybackCoordinator {
         externalProvider(for: activeSource)
     }
 
-    static func smartRandomPick(
-        from tracks: [Track],
-        preferenceStatsService: PreferenceStatsService
-    ) -> Track? {
-        WeightedPlaybackSampler.pick(
-            from: tracks,
-            preferenceStatsService: preferenceStatsService
-        )
-    }
-
     private func externalProvider(for source: PlaybackSource) -> (any ExternalPlaybackProvider)? {
         switch source {
         case .local:

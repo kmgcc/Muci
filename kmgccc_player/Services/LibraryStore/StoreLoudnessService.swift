@@ -2,7 +2,7 @@
 //  StoreLoudnessService.swift
 //  kmgccc_player
 //
-//  Measures the loudness of a v2 library's songs (design §18, D11): what
+//  Measures the loudness of a library's songs (design §18, D11): what
 //  the listener asks for, what plays soon, then the rest while the app is
 //  idle. What is still to measure is a database query; each shared file, or
 //  each song of a disc image, is measured once.

@@ -2,7 +2,7 @@
 //  StoreSyncReader.swift
 //  kmgccc_player
 //
-//  What the file sync of a v2 library reads from audio files, with the
+//  What the file sync of a library reads from audio files, with the
 //  import's own readers (design §12.4).
 //
 

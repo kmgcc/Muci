@@ -283,7 +283,7 @@ final class PlaybackHistoryViewModel {
         visibleItems.contains { tracksByID[$0.trackID].map { $0.availability != .missing } ?? false }
     }
 
-    /// The toolbar's play item (v1): the shown records' songs, each once,
+    /// The toolbar's play item: the shown records' songs, each once,
     /// shuffled from a preference-weighted pick.
     func playRandom(using playbackCoordinator: PlaybackCoordinator) {
         var seen = Set<UUID>()

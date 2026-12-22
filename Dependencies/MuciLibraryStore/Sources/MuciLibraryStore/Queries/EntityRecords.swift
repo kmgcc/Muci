@@ -91,7 +91,7 @@ extension LibraryStore {
         try snapshot { db in try self.albums(db, ids) }
     }
 
-    /// The album with this canonical key (v1 `AlbumEntry.canonicalKey`).
+    /// The album with this canonical key.
     public func albumID(canonicalKey: String) throws -> String? {
         try pool.read { db in try String.fetchOne(db, sql: "SELECT id FROM album WHERE canonical_key = ?", arguments: [canonicalKey]) }
     }

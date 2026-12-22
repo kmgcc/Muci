@@ -2,7 +2,7 @@
 //  LibraryThumbnails.swift
 //  kmgccc_player
 //
-//  List thumbnails of a v2 library (design §6.2): stored in the database
+//  List thumbnails of a library (design §6.2): stored in the database
 //  as small variants, made from the original on first need, decoded off
 //  the main thread. Rows name artwork by hash, so a changed cover is a new
 //  key and nothing needs invalidating.

@@ -328,7 +328,7 @@ extension LibraryStore {
 
     /// Audio and the music video its track shows (its own, else its
     /// album's) with no alignment or a stale one. A short loop has nothing
-    /// to align with: only a video about as long as the song counts (v1).
+    /// to align with: only a video about as long as the song counts.
     public func alignmentBacklog(currentVersion: Int, limit: Int, now: Int64 = LibraryStore.nowMs()) throws -> Backlog<AlignmentWork> {
         try pool.read { db in
             let length = "coalesce(m.duration_ms, shown.loop_ms, 0)"

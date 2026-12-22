@@ -67,13 +67,6 @@ extension LibraryStore {
         var digest: String?
     }
 
-    public struct PendingImport: Sendable {
-        public let operationID: String
-        public let assetID: String
-        public let managedPath: String
-        let stagingURL: URL
-    }
-
     func insertOperation(_ db: Database, id: String, kind: String, state: String = "prepared", payload: some Encodable, notBefore: Int64? = nil) throws {
         let text = String(decoding: try JSONEncoder().encode(payload), as: UTF8.self)
         try db.execute(sql: "INSERT INTO pending_file_operation (id, kind, state, payload, not_before, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -81,37 +74,6 @@ extension LibraryStore {
     }
 
     // MARK: import_media
-
-    /// Intent: allocates the asset ID and its `Media/` path.
-    public func beginImportMedia(ext: String, assetID: String = UUID().uuidString) throws -> PendingImport {
-        let id = UUID().uuidString
-        let managedPath = ManagedMediaArea.relativePath(assetID: assetID, ext: ext)
-        let staging = "import-\(id)"
-        try pool.write { db in
-            try insertOperation(db, id: id, kind: "import_media", payload: ImportMediaPayload(assetID: assetID, managedPath: managedPath, staging: staging))
-        }
-        return PendingImport(operationID: id, assetID: assetID, managedPath: managedPath,
-                             stagingURL: rootURL.appendingPathComponent("Staging").appendingPathComponent(staging))
-    }
-
-    /// File work: clone or verified copy into `Staging/<op>`, then rename
-    /// into `Media/`. Same rules as the migration (D5).
-    @discardableResult
-    public func placeImportMedia(_ pending: PendingImport, from source: URL) throws -> FileIdentity {
-        let area = ManagedMediaArea(root: rootURL.appendingPathComponent("Media"), staging: pending.stagingURL)
-        let placed = try area.place(from: source, at: pending.managedPath)
-        try? FileManager.default.removeItem(at: pending.stagingURL)
-        return FileIdentity(fileID: placed.fileID, size: placed.bytes, volumeUUID: placed.volumeUUID)
-    }
-
-    /// Confirmation: the caller's rows (asset, location, track) and the
-    /// operation row go in one transaction.
-    public func finishImportMedia(_ pending: PendingImport, rows: (Database) throws -> Void) throws {
-        try pool.write { db in
-            try rows(db)
-            try db.execute(sql: "DELETE FROM pending_file_operation WHERE id = ?", arguments: [pending.operationID])
-        }
-    }
 
     /// A managed copy of `source` and its companions, in `Media/` and
     /// waiting for its rows: intent, then file work. The confirming

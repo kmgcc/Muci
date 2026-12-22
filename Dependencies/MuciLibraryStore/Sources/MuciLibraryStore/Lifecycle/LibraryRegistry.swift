@@ -60,7 +60,7 @@ public enum LibraryLocation {
 /// What a folder holds, read without opening a session.
 public enum LibraryFolder: Equatable, Sendable {
     case library(LibraryInfo)
-    /// A library from before 2.5: it has to be migrated. Those from before
+    /// A library in the old JSON format: it has to be migrated. Those from before
     /// 2.3 have no `library.json`; the assessment tells them apart.
     case legacy
     /// Missing, empty, or left over from a creation that never finished.

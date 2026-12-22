@@ -159,7 +159,7 @@ struct TrackDetailContent {
 
 enum TrackDetailResolver {
     /// The track's description, else its album's, else its primary
-    /// artist's, as the library resolved it (v1 rule).
+    /// artist's, as the library resolved it.
     static func resolve(for track: Track, description: TrackDescription) -> TrackDetailContent {
         let title = "歌曲详情"
         let subtitle: String

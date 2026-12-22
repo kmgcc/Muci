@@ -2,7 +2,7 @@
 import XCTest
 @testable import kmgccc_player
 
-/// design §14: upgrading a library from before 2.5 from the App, and what
+/// design §14: upgrading a library in the old JSON format from the App, and what
 /// is left of the old one.
 @MainActor
 final class LibraryMigrationTests: XCTestCase {

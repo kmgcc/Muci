@@ -21,7 +21,7 @@ struct TrackRowModel: Identifiable, Equatable {
     let artworkData: Data?
     let artworkFileURL: URL?
     let artworkIdentity: String
-    /// A v2 library's cover, read from its thumbnails; `artworkData` and
+    /// A library song's cover, read from the thumbnails; `artworkData` and
     /// `artworkFileURL` are then nil.
     let artworkHash: String?
     let isMissing: Bool

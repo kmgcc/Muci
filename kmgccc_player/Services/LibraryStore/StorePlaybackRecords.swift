@@ -2,7 +2,7 @@
 //  StorePlaybackRecords.swift
 //  kmgccc_player
 //
-//  What playback leaves behind in a v2 library: track statistics and the
+//  What playback leaves behind in a library: track statistics and the
 //  history timeline (design §9.4). Statistics are re-applied inside the
 //  store's transaction to the stored value, so a concurrent writer never
 //  loses a count; history rows are appended off the main thread.
@@ -91,7 +91,7 @@ final class StoreStatsWriter {
     }
 
     /// Settings' "重置播放统计数据": every track's counts and preference go
-    /// back to zero, likes stay (v1). Runs after the queued writes; returns
+    /// back to zero, likes stay. Runs after the queued writes; returns
     /// the number of tracks, nil when the store refused.
     func resetAll() async -> Int? {
         let previous = tail
@@ -122,7 +122,7 @@ final class StoreStatsWriter {
     }
 }
 
-/// A v2 library's history: `playback_event` rows. Removing a track keeps
+/// A library's history: `playback_event` rows. Removing a track keeps
 /// its rows (the title, artist and album are a snapshot).
 @MainActor
 final class StorePlaybackHistory: PlaybackHistoryBackend {

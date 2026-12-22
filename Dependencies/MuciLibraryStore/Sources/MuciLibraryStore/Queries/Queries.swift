@@ -224,7 +224,7 @@ extension LibraryStore {
         case .custom:
             switch scope {
             case .album(let id), .artist(let id), .playlist(let id):
-                // v1: tracks in the saved order first, the rest in library order.
+                // Tracks in the saved order first, the rest in library order.
                 joins += " LEFT JOIN collection_custom_position cp ON cp.scope_type = ? AND cp.scope_id = ? AND cp.item_id = t.id"
                 joinArguments.append(scope.orderScopeType); joinArguments.append(id)
                 // A playlist without a saved order keeps its entry order.

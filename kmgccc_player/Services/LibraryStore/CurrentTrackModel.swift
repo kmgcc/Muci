@@ -2,7 +2,7 @@
 //  CurrentTrackModel.swift
 //  kmgccc_player
 //
-//  The playing track of a v2 library as every Now Playing surface shows it
+//  The playing track of a library as every Now Playing surface shows it
 //  (design §8.2 "当前曲目"): one database snapshot of the current ID, read
 //  again only for batches that touch that track or its album.
 //
@@ -21,7 +21,7 @@ final class CurrentTrackModel: NowPlayingContentSource {
     /// the track is gone.
     private(set) var track: NowPlayingTrack?
     /// The TTML document surfaces show: the track's TTML, else its LRC (or
-    /// legacy text) converted, as v1 shows it.
+    /// legacy text) converted.
     private(set) var lyricsDocument: String?
 
     @ObservationIgnored var onContentChanged: (@MainActor (UUID) -> Void)?

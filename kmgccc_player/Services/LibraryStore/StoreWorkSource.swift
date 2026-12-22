@@ -2,7 +2,7 @@
 //  StoreWorkSource.swift
 //  kmgccc_player
 //
-//  A backlog of a v2 library for the app's background scheduler (design
+//  A backlog of a library for the app's background scheduler (design
 //  §18). What is outstanding is a database query, so the scheduler, which
 //  asks on the main thread, looks at the last answer: it is read again when
 //  it runs out, when the library changes, and when a failed item is due.

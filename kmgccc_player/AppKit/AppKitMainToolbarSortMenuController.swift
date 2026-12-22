@@ -186,7 +186,7 @@ final class AppKitMainToolbarSortMenuController: NSObject, NSMenuDelegate {
     }
 }
 
-// MARK: - Titles (v1 wording)
+// MARK: - Titles
 
 extension TrackSort {
     var title: String {

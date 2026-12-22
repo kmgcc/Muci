@@ -2,7 +2,7 @@
 //  StoreImportPreparer.swift
 //  kmgccc_player
 //
-//  Turns one chosen or found file into what a v2 library stores (design
+//  Turns one chosen or found file into what a library stores (design
 //  §9.5): reads tags, lyrics and cover with the v1 readers, splits CUE and
 //  SACD programs, takes the sound and picture out of a movie, decrypts NCM,
 //  and decides whether the library already has the file. The package looks
@@ -13,7 +13,7 @@ import Foundation
 import MuciLibraryStore
 
 nonisolated struct StoreImportPreparer: ImportPreparer {
-    /// What the page the import started from says about every song (v1): an
+    /// What the page the import started from says about every song: an
     /// artist's page sets the artist, an album's page the album.
     struct Override: Sendable, Equatable {
         var artist: String?
@@ -82,7 +82,7 @@ nonisolated struct StoreImportPreparer: ImportPreparer {
     }
 
     /// The library has this file. A whole file that now reads as separate
-    /// tracks, or tracks whose bounds moved, wait for approval (v1).
+    /// tracks, or tracks whose bounds moved, wait for approval.
     private func known(_ request: ImportRequest, match: ImportMatch, program: Program?, in store: LibraryStore) async throws -> PreparedImport {
         let file = request.file
         let place = match.reason == .location && !isManaged ? location(file) : nil
@@ -174,7 +174,7 @@ nonisolated struct StoreImportPreparer: ImportPreparer {
     private static let tagFields: Set<MetadataField> = [.title, .artist, .album, .albumArtist, .musicBrainzReleaseID, .releaseYear, .compilation]
 
     /// The songs of a file that changed outside the app. A program's tracks
-    /// keep their bounds: new ones wait for an import, which asks (v1).
+    /// keep their bounds: new ones wait for an import, which asks.
     func read(_ request: SyncReadRequest, in store: LibraryStore) async throws -> SyncReading? {
         guard let file = ScannedFile(url: request.url) else { throw CocoaError(.fileReadNoSuchFile) }
         let segments = request.tracks.compactMap { track in track.segment.map { (id: track.id, segment: $0) } }
@@ -296,7 +296,7 @@ nonisolated struct StoreImportPreparer: ImportPreparer {
         let embedded = await ImportMetadataExtractor.extractArtwork(from: file.url)
         var track = try await wholeTrack(values: Self.values(tags.tagFields, fileName: file.url), seconds: movie.duration, lyricsBeside: file.url,
                                          embeddedLyrics: tags.lyrics, artwork: movie.artworkData ?? embedded, in: store)
-        // The movie's own picture stays; online covers do not replace it (v1).
+        // The movie's own picture stays; online covers do not replace it.
         if movie.artworkData != nil { track.artworkSource = .userFile(path: file.url.path, at: now) }
         if let motion = movie.motionURL {
             let durationMs = Int64(((movie.motionDuration ?? movie.duration) * 1000).rounded())
@@ -456,7 +456,7 @@ nonisolated struct StoreImportPreparer: ImportPreparer {
         return try store.stageArtwork(image, ext: TrackEditValues.imageExtension(image))
     }
 
-    /// Tag values, then the file name where the tags say nothing (v1): an
+    /// Tag values, then the file name where the tags say nothing: an
     /// `artist - title` name fills a file with neither tag.
     static func values(_ tags: ImportMetadataExtractor.ExtractedMetadataFields, fileName url: URL) -> [ImportedValue] {
         let now = LibraryStore.nowMs()
@@ -493,7 +493,7 @@ nonisolated struct StoreImportPreparer: ImportPreparer {
                              isLossless: read.isLossless)
     }
 
-    /// A file still being copied fails once and reads a moment later (v1).
+    /// A file still being copied fails once and reads a moment later.
     private func checkDecodable(_ url: URL, seconds: Double, selection: AudioMediaSelection? = nil) async throws {
         do {
             try ImportAudioFile.ensureAudioIsDecodable(url, knownDuration: seconds, selection: selection)

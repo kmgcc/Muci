@@ -104,7 +104,7 @@ enum LibraryText {
         return normalizedNonUnknownArtist(simplified)
     }
 
-    // MARK: Artist credits (v1 `artistComponents(_:)`)
+    // MARK: Artist credits
 
     /// Compiled once. "&", "+" and "/" are deliberately absent: v1 never
     /// splits them without the user confirming. The word boundary comes

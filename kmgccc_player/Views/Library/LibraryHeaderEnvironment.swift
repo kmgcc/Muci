@@ -194,7 +194,7 @@ struct HeaderEditButton: View {
     }
 }
 
-/// A picked header cover: a centered square, 512 pixels, PNG (v1).
+/// A picked header cover: a centered square, 512 pixels, PNG.
 nonisolated enum HeaderArtworkImport {
     nonisolated static func normalizedPNGData(from url: URL) -> Data? {
         autoreleasepool {

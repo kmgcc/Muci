@@ -25,7 +25,7 @@ struct HomePage: View {
     let isPreparing: Bool
     /// The library is empty and another player's song is shown.
     var isExternalEmptyState = false
-    /// Warms the covers the layout shows first (v1).
+    /// Warms the covers the layout shows first.
     var warmArtwork: ((HomeLayoutMode, [HomeSection]) -> Void)?
 
     @Environment(\.homeActions) private var actions

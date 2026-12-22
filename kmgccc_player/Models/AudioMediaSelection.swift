@@ -18,7 +18,6 @@ nonisolated struct AudioMediaSelection: Codable, Hashable, Sendable {
     var albumResourceID: UUID? = nil
 
     var duration: Double { Double(length) / Double(timeScale) }
-    var startSeconds: Double { Double(start) / Double(timeScale) }
     var logicalKey: String { "\(groupID.uuidString):\(area ?? -1):\(trackNumber)" }
 
     func decodedRange(sampleRate: Double, totalFrames: Int64) throws -> Range<Int64> {

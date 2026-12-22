@@ -9,7 +9,6 @@
 
 import AppKit
 import Foundation
-import SwiftData
 
 /// Controller that manages smart playback with preference-based shuffle.
 /// Coordinates between the shuffle session, playback tracking, and stats persistence.
@@ -639,7 +638,7 @@ final class SmartPlaybackController {
         historyWriteTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 // The control relay animation is 580 ms. Leave a little room
-                // after it before touching the main-actor SwiftData context.
+                // after it before writing.
                 try? await Task.sleep(for: .milliseconds(700))
                 guard !Task.isCancelled, let self else { return }
                 guard !self.pendingHistoryRecords.isEmpty else {

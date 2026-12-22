@@ -2,10 +2,8 @@
 //  ImportMetadataExtractor.swift
 //  kmgccc_player
 //
-//  §16 extraction: metadata/artwork reading moved verbatim out of
-//  FileImportService. Pure static surface so the planner (candidate
-//  preparation) and the per-file import task can share one implementation.
-//  Wave-4 will extend `metadataFields`; keep this API shape stable.
+//  Reads tags and embedded artwork from audio files, for imports and for
+//  the source sync.
 //
 
 import AVFoundation

@@ -342,14 +342,6 @@ extension LibraryStore {
         }
     }
 
-    public func hasDueJob(_ kinds: [JobKind], minimumPriority: Int = .min, now: Int64 = LibraryStore.nowMs()) throws -> Bool {
-        try pool.read { db in
-            try Bool.fetchOne(db, sql: """
-                SELECT 1 FROM background_job WHERE state = 'queued' AND kind IN (SELECT value FROM json_each(?)) AND priority >= ? AND coalesce(next_attempt_at, 0) <= ? LIMIT 1
-                """, arguments: [Self.kindList(kinds), minimumPriority, now]) == true
-        }
-    }
-
     /// When the earliest job waiting for another try becomes due.
     public func nextJobRetry(_ kinds: [JobKind]) throws -> Int64? {
         try pool.read { db in

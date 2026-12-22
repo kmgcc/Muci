@@ -9,7 +9,6 @@
 
 import AVFoundation
 import Foundation
-import SwiftData
 import SwiftUI
 
 /// Local audio playback service using the sample-buffer renderer pipeline.
@@ -879,7 +878,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         currentTime = 0
         pendingRetryPositionSeconds = nil
 
-        // Cheap MainActor snapshot of the @Model fields the actor needs. Only
+        // Cheap MainActor snapshot of the fields the actor needs. Only
         // this Sendable value crosses into the actor — never the Track itself.
         let request = makePrepRequest(for: track)
 

@@ -2,7 +2,7 @@
 //  StoreLibrarySession.swift
 //  kmgccc_player
 //
-//  A v2 library session: one open `LibraryStore` (design §1.3, §11.4, §16.2).
+//  A library session: one open `LibraryStore` (design §1.3, §11.4, §16.2).
 //
 
 import Foundation
@@ -80,7 +80,7 @@ final class StoreLibrarySession {
 
     /// The window is there to show questions and results, and the app's
     /// scheduler to admit background work.
-    func attach(uiState: UIStateViewModel, scheduler: BackgroundWorkScheduler, habits: ListeningHabitForecast, loudnessEnabled: Bool,
+    func attach(uiState: UIStateViewModel, scheduler: BackgroundWorkScheduler, loudnessEnabled: Bool,
                 looksUpOnline: Bool = true) {
         uiState.clearLibraryImportFailureReports()
         uiState.clearAlbumOrderingFailures()
@@ -95,7 +95,7 @@ final class StoreLibrarySession {
         sourceAccess = StoreSourceAccess()
         track(Task { await sync.start(access) })
         guard let playback else { return }
-        let work = StoreBackgroundWork(session: self, playback: playback, owner: owner, scheduler: scheduler, habits: habits,
+        let work = StoreBackgroundWork(session: self, playback: playback, owner: owner, scheduler: scheduler,
                                        looksUpOnline: looksUpOnline)
         work.enrichment.onAlbumOrdering = { [weak uiState] in uiState?.applyAlbumOrderingOutcome($0) }
         self.work = work

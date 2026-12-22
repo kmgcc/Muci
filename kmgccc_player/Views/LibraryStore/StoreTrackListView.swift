@@ -2,7 +2,7 @@
 //  StoreTrackListView.swift
 //  kmgccc_player
 //
-//  A v2 library's track list page: All Songs, and playlist, album and
+//  A library's track list page: All Songs, and playlist, album and
 //  artist pages with their header on top. The rows are the
 //  library's shared row view in the shared AppKit table; only the visible
 //  ones are read.
@@ -298,7 +298,7 @@ private struct StoreTrackRowItem: Identifiable {
 
 /// The rows: the shared AppKit table, or in selection mode the shared
 /// multiselect list, which also reorders lists that keep a custom order
-/// (v1 `PlaylistTrackRowsSection`).
+///.
 private struct StoreTrackRows: View {
     let page: StoreTrackListPage
     let ids: [String]
@@ -481,7 +481,7 @@ private struct StoreTrackRows: View {
                                             presentation: presentation, motionTokens: motionTokens, motionPolicy: motionPolicy))
     }
 
-    // MARK: Menus (v1 `PlaylistDetailView.trackMenu`)
+    // MARK: Menus
 
     private var removeFromCurrentPlaylist: ((UUID) -> Void)? {
         guard !isMore, let playlistID = page.playlistID, let remove = trackActions.removeFromPlaylist else { return nil }
@@ -603,7 +603,7 @@ private struct StoreTrackRows: View {
         }
     }
 
-    /// Runs a selection action, then leaves selection mode (v1).
+    /// Runs a selection action, then leaves selection mode.
     private func finish(_ action: @escaping () async -> Void) {
         Task {
             await action()

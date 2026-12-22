@@ -17,7 +17,7 @@ nonisolated enum ManualLikeState: String, Codable, CaseIterable, Sendable {
 }
 
 /// Comprehensive playback statistics for a track.
-/// Stored in meta.json sidecar and used for preference scoring.
+/// Stored in the library and used for preference scoring.
 nonisolated struct TrackPreferenceStats: Codable, Equatable, Sendable {
     // MARK: - Basic Counts
 
@@ -108,24 +108,6 @@ nonisolated struct TrackPreferenceStats: Codable, Equatable, Sendable {
     }
 
     // MARK: - Computed Properties
-
-    /// Average completion ratio across all plays.
-    var averageCompletionRatio: Double {
-        guard playCount > 0 else { return 0 }
-        return Double(completePlayCount) / Double(playCount)
-    }
-
-    /// Skip ratio (lower is better).
-    var skipRatio: Double {
-        guard playCount > 0 else { return 0 }
-        return Double(skipCount) / Double(playCount)
-    }
-
-    /// Quick skip ratio (lower is better, high indicates strong dislike).
-    var quickSkipRatio: Double {
-        guard playCount > 0 else { return 0 }
-        return Double(quickSkipCount) / Double(playCount)
-    }
 
     /// Whether this track has enough data for reliable scoring.
     var hasReliableData: Bool {

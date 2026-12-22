@@ -2,7 +2,7 @@
 //  StoreBackgroundWork.swift
 //  kmgccc_player
 //
-//  The deferrable work of a v2 library (design §18): one place that starts
+//  The deferrable work of a library (design §18): one place that starts
 //  it with the session, tells it about changes, and ends it.
 //
 
@@ -32,7 +32,7 @@ final class StoreBackgroundWork {
     private final class LastFailure { var at: Int64 = 0 }
 
     init(session: StoreLibrarySession, playback: StorePlaybackStack, owner: BackgroundWorkOwner, scheduler: BackgroundWorkScheduler,
-         habits: ListeningHabitForecast, looksUpOnline: Bool) {
+         looksUpOnline: Bool) {
         self.session = session
         self.playback = playback
         let services = playback.cacheServices
@@ -70,10 +70,7 @@ final class StoreBackgroundWork {
         backup = upkeep("backup", due: { try $0.automaticBackup() == .due }, work: { await Self.backUp(session) })
 
         playback.playbackService.onLoudnessEnabledChanged = { [weak loudness] in loudness?.setEnabled($0) }
-        playback.playbackService.onListeningStarted = { [weak loudness, weak habits] in
-            habits?.recordListeningStart()
-            loudness?.prepareUpcoming()
-        }
+        playback.playbackService.onListeningStarted = { [weak loudness] in loudness?.prepareUpcoming() }
         playback.playbackService.onAudioSupplyShortfall = { [weak scheduler] in scheduler?.noteAudioSupplyShortfall() }
         MotionArtworkSongClock.shared.alignment = alignment
     }

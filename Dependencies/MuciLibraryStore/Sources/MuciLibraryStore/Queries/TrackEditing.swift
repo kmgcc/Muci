@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-/// What the track editor shows (v1 `TrackEditSheet`): every editable field
+/// What the track editor shows: every editable field
 /// at its effective value, the track's own artwork and lyrics, and the
 /// album's description the editor offers when the track has none.
 public struct TrackEditFields: Sendable, Equatable, Identifiable {

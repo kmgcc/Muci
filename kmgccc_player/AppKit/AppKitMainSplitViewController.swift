@@ -9,7 +9,6 @@
 import AppKit
 import MelismaKit
 import MotionKit
-import SwiftData
 import SwiftUI
 
 @MainActor

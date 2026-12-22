@@ -124,7 +124,7 @@ extension LibraryStore {
     }
 
     /// The playlist stops following: songs only this binding brought leave
-    /// the playlist (v1 `unbindSourceFromPlaylist`), or stay as if added by
+    /// the playlist, or stay as if added by
     /// hand. Returns how many left.
     @discardableResult
     public func unbindPlaylist(_ binding: String, keepingTracks: Bool = false) async throws -> Int {

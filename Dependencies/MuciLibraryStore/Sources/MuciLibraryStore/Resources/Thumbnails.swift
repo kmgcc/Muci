@@ -41,7 +41,6 @@ public final class ThumbnailService: @unchecked Sendable {
     }
 
     public var stats: Stats { lock.lock(); defer { lock.unlock() }; return _stats }
-    public func dropCache() { cache.removeAllObjects() }
 
     /// Thumbnails for one screen: cache, then one read transaction for all
     /// stored variants, then generation for the rest.

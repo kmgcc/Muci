@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-/// What the artist editor shows (v1 `ArtistInfoEditSheet`).
+/// What the artist editor shows.
 public struct ArtistEditFields: Sendable, Equatable, Identifiable {
     public var id: String
     public var name: String
@@ -16,7 +16,7 @@ public struct ArtistEditFields: Sendable, Equatable, Identifiable {
     public var artwork: ArtworkFile?
 }
 
-/// What the album editor shows (v1 `AlbumInfoEditSheet`).
+/// What the album editor shows.
 public struct AlbumEditFields: Sendable, Equatable, Identifiable {
     public var id: String
     public var title: String

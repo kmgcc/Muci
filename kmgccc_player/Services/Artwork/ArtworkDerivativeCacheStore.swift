@@ -195,19 +195,6 @@ actor ArtworkDerivativeCacheStore {
         return decoded
     }
 
-    /// Whether the derivative already sits on disk, checked without decoding it.
-    func hasDiskDerivative(for cacheKey: String) -> Bool {
-        fileManager.fileExists(atPath: fileURL(for: cacheKey).path)
-    }
-
-    /// Whether the disk cache is below `fraction` of its budget. Preparation
-    /// ahead of use stops above it, so it never pushes out derivatives the
-    /// listener has seen recently.
-    func hasDiskRoom(belowFraction fraction: Double = 0.8) -> Bool {
-        let used = DiskCacheRetention.directorySize(at: diskRootURL, fileManager: fileManager).bytes
-        return Double(used) < Double(maxDiskBytes) * fraction
-    }
-
     func clearAll() {
         memoryGeneration &+= 1
         memoryCache.removeAllObjects()
@@ -252,15 +239,6 @@ actor ArtworkDerivativeCacheStore {
         // Those files remain disposable cache and age out through normal trimming.
         let digest = stableDigest("source-thumbnail-v2|\(cacheKey)")
         return diskRootURL.appendingPathComponent("\(digest).png")
-    }
-
-    /// Decodes a derivative already on disk, on the caller's thread and without
-    /// entering the actor. Bulk warmups read hundreds of row covers this way in
-    /// a fraction of a second; the actor path costs a queue hop per cover.
-    nonisolated func cachedDiskImage(for cacheKey: String, maxPixelSize: Int) -> NSImage? {
-        guard !Task.isCancelled else { return nil }
-        let image = Self.decodeCachedImage(at: fileURL(for: cacheKey), maxPixelSize: maxPixelSize)
-        return Task.isCancelled ? nil : image
     }
 
     private nonisolated static func decodeCachedImage(at url: URL, maxPixelSize: Int) -> NSImage? {

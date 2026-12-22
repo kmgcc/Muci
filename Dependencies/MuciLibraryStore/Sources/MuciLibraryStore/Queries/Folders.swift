@@ -98,7 +98,7 @@ extension LibraryStore {
     }
 
     /// Every folder that holds songs (at any depth) or is excluded, with
-    /// the songs below it, in Finder's order (v1).
+    /// the songs below it, in Finder's order.
     public func folderTree(source: String) throws -> Snapshot<[FolderEntry]> {
         try snapshot { db in
             var tracksByFolder: [String: Set<String>] = [:]
@@ -129,7 +129,7 @@ extension LibraryStore {
         }
     }
 
-    /// The songs of `scope`, by path then title (v1).
+    /// The songs of `scope`, by path then title.
     public func folderTracks(_ scope: FolderScope) throws -> Snapshot<[FolderTrackRow]> {
         try snapshot { db in
             let rows: [Row]

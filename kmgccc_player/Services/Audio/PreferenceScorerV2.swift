@@ -14,7 +14,6 @@
 //
 
 import Foundation
-import SwiftData
 
 // MARK: - Algorithm Constants
 
@@ -181,7 +180,7 @@ nonisolated struct PreferenceScoreResult {
 // MARK: - Preference Scorer V2
 
 /// 温和、可恢复、抗误判的偏好评分器
-/// Pure arithmetic: a v2 library also runs it inside the store transaction.
+/// Pure arithmetic: a library also runs it inside the store transaction.
 nonisolated final class PreferenceScorerV2 {
 
     // MARK: - Core Scoring

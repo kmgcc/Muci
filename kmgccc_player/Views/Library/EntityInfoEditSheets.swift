@@ -834,7 +834,7 @@ private func readonlyMetadataBlock(rows: [(String, String)]) -> some View {
     }
 }
 
-/// A picked image, cropped to a centered 512-point square PNG (v1).
+/// A picked image, cropped to a centered 512-point square PNG.
 func importedArtwork(_ result: Result<[URL], Error>) -> Data? {
     guard case .success(let urls) = result, let url = urls.first else { return nil }
     let didStartAccess = url.startAccessingSecurityScopedResource()

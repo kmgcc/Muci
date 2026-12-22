@@ -7,7 +7,6 @@
 //
 
 import Foundation
-import SwiftData
 
 /// Why a playback session ended.
 /// This is intentionally more specific than "user initiated" because stats semantics differ.

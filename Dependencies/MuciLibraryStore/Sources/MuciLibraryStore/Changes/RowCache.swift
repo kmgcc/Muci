@@ -26,7 +26,6 @@ public struct RowCache<Row: Identifiable & Sendable>: Sendable where Row.ID == S
     }
 
     public var count: Int { entries.count }
-    public var pendingCount: Int { pending.count }
 
     public func row(_ id: String) -> Row? { entries[id]?.row }
 

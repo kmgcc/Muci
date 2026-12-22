@@ -23,11 +23,6 @@ nonisolated enum TrackMediaLocator: Sendable, Equatable {
         }
     }
 
-    var managedLibraryRelativePath: String? {
-        guard case let .managed(path) = self else { return nil }
-        return path
-    }
-
     var referencedFile: ReferencedFileLocator? {
         guard case let .referenced(locator) = self else { return nil }
         return locator

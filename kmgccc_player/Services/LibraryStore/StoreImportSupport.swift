@@ -2,7 +2,7 @@
 //  StoreImportSupport.swift
 //  kmgccc_player
 //
-//  What importing into a v2 library needs around each file: the CUE sheets
+//  What importing into a library needs around each file: the CUE sheets
 //  of a folder, audio the app made itself, questions for the listener, and
 //  songs waiting for approval before they are split into tracks.
 //
@@ -64,7 +64,7 @@ nonisolated final class GeneratedAudioFilter: Sendable {
 }
 
 /// A file the library plays whole (or with other bounds) that now reads as
-/// separate tracks. Nothing changes until the listener approves (v1).
+/// separate tracks. Nothing changes until the listener approves.
 nonisolated struct PendingProgramSplit: Sendable {
     var proposal: AudioProgramExpansionProposal
     var files: [ScannedFile]
@@ -108,7 +108,7 @@ final class StoreImportQuestions {
     /// Folders asked about in this import, the refused ones included: one
     /// answer holds for every file in the folder.
     private var folders: [String: NCMParentDirectoryAuthorization?] = [:]
-    /// Leaving a question unanswered ends the import, as in v1.
+    /// Leaving a question unanswered ends the import.
     var onDismiss: () -> Void = {}
 
     init(uiState: UIStateViewModel?, isInteractive: Bool) {

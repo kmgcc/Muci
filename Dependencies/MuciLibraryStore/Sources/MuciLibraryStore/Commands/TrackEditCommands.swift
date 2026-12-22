@@ -14,7 +14,7 @@ public struct CreditInput: Codable, Sendable, Equatable {
     }
 }
 
-/// One save of the track editor (v1 `saveTrackEdits`): metadata, lyrics,
+/// One save of the track editor: metadata, lyrics,
 /// artwork and lookup IDs, all the user's. Artwork content is stored first
 /// (`storeArtwork`, design §7.2); the edit only links it.
 public struct TrackEdit: Sendable {

@@ -93,7 +93,7 @@ struct TrackEditSheet: View {
 
     // MARK: Metadata lookup
 
-    /// The best match fills the empty fields (v1 "查找元数据").
+    /// The best match fills the empty fields.
     private func fillMissingMetadata(duration: Double) async -> Bool {
         let mid = TrackEditValues.trimmed(draft.qqMusicSongMid)
         guard let detail = await TrackMetadataLookup.detail(

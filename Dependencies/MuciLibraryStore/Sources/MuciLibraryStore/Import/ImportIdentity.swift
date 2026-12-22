@@ -212,7 +212,7 @@ extension LibraryStore {
     }
 
     /// Tracks that look like the same recording: same title and artist, and
-    /// a length within `toleranceMs` (v1 `classifyMetadataSimilarity`).
+    /// a length within `toleranceMs`.
     public func similarTracks(title: String, artist: String, durationMs: Int64, toleranceMs: Int64, before time: Int64) throws -> [(trackID: String, assetID: String)] {
         guard durationMs > 0 else { return [] }
         let titleKey = LibraryText.normalize(title, fallback: ""), artistKey = LibraryText.normalizeArtist(artist)

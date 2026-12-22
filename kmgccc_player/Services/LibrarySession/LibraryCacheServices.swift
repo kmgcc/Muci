@@ -29,12 +29,7 @@ final class LibraryCacheServices {
     let artworkDerivativeStore: ArtworkDerivativeCacheStore
     let playlistArtworkPipeline: PlaylistArtworkPipeline
 
-    @ObservationIgnored
-    private weak var backgroundScheduler: BackgroundWorkScheduler?
-    @ObservationIgnored
-    private var backgroundOwner: BackgroundWorkOwner = .app
-
-    /// `enrichmentStore` takes the place of plain files for a v2 library's
+    /// `enrichmentStore` takes the place of plain files for a library's
     /// songs; it gets the file store for everything else.
     init(paths: LibraryPaths, choices: ExternalPlaybackChoices = ExternalPlaybackChoices(),
          enrichmentStore: (MusicEnrichmentStore) -> any MusicEnrichmentStoring = { $0 }) {
@@ -73,26 +68,6 @@ final class LibraryCacheServices {
     /// Connects the library's caches to the App scheduler, so prefetches run as
     /// upcoming work owned by this library session.
     func bindBackgroundWork(scheduler: BackgroundWorkScheduler, owner: BackgroundWorkOwner) {
-        backgroundScheduler = scheduler
-        backgroundOwner = owner
         amllDBRawIndexCache.bindBackgroundWork(scheduler: scheduler, owner: owner)
-    }
-
-    /// Runs a cover prefetch as upcoming work. Nil when the library is not
-    /// bound to a scheduler yet, in which case the cover loads when it is shown.
-    @discardableResult
-    func submitArtworkPrefetch(
-        domain: BackgroundWorkDomain,
-        resources: BackgroundWorkResources = [.compute],
-        operation: @escaping @Sendable (BackgroundWorkContext) async -> Void
-    ) -> BackgroundTaskHandle? {
-        guard let scheduler = backgroundScheduler else { return nil }
-        return scheduler.submitWork(
-            owner: backgroundOwner,
-            domain: domain,
-            priority: .upcoming,
-            resources: resources,
-            operation: operation
-        )
     }
 }

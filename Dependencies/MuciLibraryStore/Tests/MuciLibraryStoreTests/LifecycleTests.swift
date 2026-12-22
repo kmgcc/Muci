@@ -15,6 +15,11 @@ import Testing
         let migrating = parent.appendingPathComponent("\(name).muci-migrating")
         let store = try LibraryStore.create(at: migrating, name: name)
         try store.pool.write { db in try db.execute(sql: "INSERT INTO migration_state (key, value) VALUES ('phase', 'verified')") }
+        try store.pool.write { db in
+            try db.execute(sql: "INSERT INTO migration_state (key, value) VALUES ('report', '{}'), ('stage.tracks', 'done'), ('tracks.cursor', 'x'), (?, 'y')",
+                           arguments: ["vote\u{1}i\u{1}a\u{1}t"])
+            try db.execute(sql: "INSERT INTO migration_source_item (relative_path, size, mtime_ns, file_id) VALUES ('library.json', 1, 1, 1)")
+        }
         let id = try store.pool.read { db in try String.fetchOne(db, sql: "SELECT id FROM library")! }
         try store.pool.close()
         return (migrating, parent.appendingPathComponent(name), id)
@@ -31,6 +36,10 @@ import Testing
         #expect(!FileManager.default.fileExists(atPath: migrating.path))
         #expect(try phase(final) == "committed")
         #expect(try MigrationCommit.recover(registryURL: registry) == .nothingPending)
+        // Only the outcome and the report of the upgrade are kept.
+        let store = try LibraryStore(rootURL: final)
+        #expect(try store.pool.read { db in try String.fetchAll(db, sql: "SELECT key FROM migration_state ORDER BY key") } == ["phase", "report"])
+        #expect(try store.pool.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM migration_source_item") } == 0)
     }
 
     @Test func crashAfterEachStepRecovers() throws {

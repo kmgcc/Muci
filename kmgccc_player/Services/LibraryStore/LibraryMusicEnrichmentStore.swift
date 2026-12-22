@@ -2,7 +2,7 @@
 //  LibraryMusicEnrichmentStore.swift
 //  kmgccc_player
 //
-//  Catalog records and motion artwork of a v2 library's songs (design §6.3,
+//  Catalog records and motion artwork of a library's songs (design §6.3,
 //  §7, §18). What providers said is kept as one JSON record per song; which
 //  motion artwork a song shows is read from its links every time, so a
 //  choice made anywhere else is seen at once. Keys of other apps' songs go

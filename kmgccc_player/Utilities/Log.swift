@@ -888,21 +888,6 @@ nonisolated enum LyricsRuntimeProfile {
         currentSession = session
     }
 
-    nonisolated static func recordFrameWrite(
-        key: String,
-        previous: CGRect,
-        next: CGRect
-    ) {
-        guard enabled else { return }
-        increment("\(key).count")
-        if nearlyEqual(previous: previous, next: next) {
-            increment("\(key).same")
-        } else {
-            increment("\(key).changed")
-            setMetadata("\(key).last", value: formatRect(next))
-        }
-    }
-
     nonisolated static func recordFlagChange(
         key: String,
         previous: Bool,
@@ -1003,17 +988,6 @@ nonisolated enum LyricsRuntimeProfile {
             return String(describing: object)
         }
         return string
-    }
-
-    private nonisolated static func nearlyEqual(previous: CGRect, next: CGRect) -> Bool {
-        abs(previous.origin.x - next.origin.x) < 0.5
-            && abs(previous.origin.y - next.origin.y) < 0.5
-            && abs(previous.size.width - next.size.width) < 0.5
-            && abs(previous.size.height - next.size.height) < 0.5
-    }
-
-    private nonisolated static func formatRect(_ rect: CGRect) -> String {
-        "x=\(Int(rect.origin.x.rounded())) y=\(Int(rect.origin.y.rounded())) w=\(Int(rect.size.width.rounded())) h=\(Int(rect.size.height.rounded()))"
     }
 }
 

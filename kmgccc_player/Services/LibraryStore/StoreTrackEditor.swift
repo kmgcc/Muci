@@ -158,7 +158,7 @@ final class StoreTrackEditor {
             edit.externalIDs["qqmusic"] = mid.isEmpty ? .some(nil) : mid
         }
 
-        // Lyrics: one TTML document, or none (v1 `TrackLyricsDraft`).
+        // Lyrics: one TTML document, or none.
         let ttml = TrackLyricsDraft.storage(from: draft.lyricsText).ttmlText
         if draft.lyricsText != old.lyricsText, ttml != TrackLyricsDraft.storage(from: old.lyricsText).ttmlText {
             edit.lyrics[.ttml] = .some(ttml)

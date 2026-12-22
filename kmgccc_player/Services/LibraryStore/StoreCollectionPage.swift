@@ -5,8 +5,7 @@
 //  A page of selectable rows that is not a track list, for the toolbar:
 //  All Playlists, All Albums, All Artists (selected rows move together
 //  when dragged; the drop saves the list's custom order) and the folders
-//  page (selected songs drag together). v1 `PlaylistPageController`'s
-//  collection part.
+//  page (selected songs drag together).
 //
 
 import Foundation

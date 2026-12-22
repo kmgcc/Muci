@@ -2,7 +2,7 @@
 //  StoreSyncService.swift
 //  kmgccc_player
 //
-//  Keeps a v2 library in step with its files (design §12). Disks tell what
+//  Keeps a library in step with its files (design §12). Disks tell what
 //  changed through FSEvents; only those folders are looked at again. With
 //  nothing changing there is no timer and no disk access.
 //

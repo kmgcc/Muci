@@ -2,7 +2,7 @@
 //  LibraryMigrationController.swift
 //  kmgccc_player
 //
-//  Upgrades one library from before 2.5 at a time (design §14): checks it,
+//  Upgrades one library in the old JSON format at a time (design §14): checks it,
 //  writes a new library beside it, verifies and opens that one. The old
 //  library is only read. What was done survives a pause, a quit and a crash.
 //

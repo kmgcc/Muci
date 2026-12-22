@@ -196,7 +196,7 @@ enum Schema {
         ) STRICT;
         CREATE INDEX track_album ON track(album_id, disc_number, track_number);
         CREATE INDEX track_added ON track(added_at, title_sort, id);
-        -- v1 ties: title, then ID (LibraryViewModel.sortTrack).
+        -- Ties: title, then ID.
         -- availability last: "playable only" stays a covering scan.
         CREATE INDEX track_title_sort ON track(title_sort, id, availability);
         CREATE INDEX track_artist_sort ON track(artist_sort, title_sort, id, availability);

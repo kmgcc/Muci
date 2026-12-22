@@ -73,9 +73,6 @@ nonisolated enum Constants {
         /// Brightness levels per LED
         static let brightnessLevels: Int = 6
 
-        /// Total steps (columns × levels)
-        static let totalSteps: Int = columnCount * brightnessLevels  // 54
-
         /// LED size
         static let ledSize: CGFloat = 12
 
@@ -84,11 +81,4 @@ nonisolated enum Constants {
     }
 
     // MARK: - File Types
-
-    enum FileTypes {
-        /// Audio extensions the app can decode/play. Single source of truth lives
-        /// in `AudioFormatSupport`; this alias is kept for existing call sites.
-        static let supportedAudioExtensions = Array(AudioFormatSupport.playableExtensions)
-        static let lyricsExtensions = ["ttml"]
-    }
 }

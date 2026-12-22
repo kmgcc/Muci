@@ -293,5 +293,4 @@ final class AudioLocatorResolutionTests: XCTestCase {
         resource.lease.release()
     }
 
-    // Narrow sidecar writes are covered through LocalLibraryService in the app target.
 }

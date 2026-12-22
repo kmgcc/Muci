@@ -57,7 +57,7 @@ final class AppSessionHost: ObservableObject {
     /// The one slot for prompts the App shows on its own initiative.
     let promptCoordinator = AppPromptCoordinator.shared
     private(set) lazy var onboarding = OnboardingController(appSession: self)
-    /// Upgrades libraries from before 2.5, one at a time.
+    /// Upgrades libraries in the old JSON format, one at a time.
     private(set) lazy var libraryUpgrade = LibraryUpgradeFlow(libraries: libraries, coordinator: promptCoordinator)
     /// Feature discovery for this App process; created when launch setup
     /// records the install history, started once launch prompts are queued.
@@ -74,7 +74,6 @@ final class AppSessionHost: ObservableObject {
     let systemConditions: SystemConditionMonitor
     /// App-level admission for deferrable work (loudness, artwork, indexes).
     let backgroundWorkScheduler: BackgroundWorkScheduler
-    let listeningHabitForecast = ListeningHabitForecast()
     /// Routed-device system volume and per-device calibration for the
     /// equal-loudness node.
     let equalLoudnessController = EqualLoudnessController()
@@ -629,7 +628,7 @@ final class AppSessionHost: ObservableObject {
         CrashReportService.shared.bindLibraryRoot(root)
         uiState.resetLibraryNotices()
         playbackHistoryViewModel = PlaybackHistoryViewModel()
-        session.attach(uiState: uiState, scheduler: backgroundWorkScheduler, habits: listeningHabitForecast,
+        session.attach(uiState: uiState, scheduler: backgroundWorkScheduler,
                        loudnessEnabled: audioProcessingGlobalsController.configuration.loudness.enabled, looksUpOnline: looksUpOnline)
         followTasks(of: session)
         trackActions = .store(session, uiState: uiState)

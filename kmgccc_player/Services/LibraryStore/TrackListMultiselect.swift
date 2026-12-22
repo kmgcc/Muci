@@ -2,8 +2,7 @@
 //  TrackListMultiselect.swift
 //  kmgccc_player
 //
-//  A track list's selection mode (v1 `PlaylistPageController`'s
-//  multiselect part): the toolbar button or held Command / Shift turns it
+//  A track list's selection mode: the toolbar button or held Command / Shift turns it
 //  on, clicks pick rows, Shift picks a range. The list owns the IDs.
 //
 

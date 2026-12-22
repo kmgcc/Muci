@@ -11,7 +11,7 @@ public struct LibraryRegistryV2: Codable, Equatable, Sendable {
         /// Where it was last; `bookmark` finds it again after a move.
         public var path: String
         public var format: String
-        /// "managed" or "referenced"; missing in lists written before 2.5.
+        /// "managed" or "referenced"; missing in lists of older versions.
         public var mode: String?
         public var bookmark: Data?
         /// Unix milliseconds; the next library after a removal is the most recent one.
@@ -165,6 +165,7 @@ public enum MigrationCommit {
     }
 
     /// Step 3, the commit point, then `migration_state.phase = committed`.
+    /// What the upgrade noted to resume from goes; its report stays.
     static func finishRegistry(_ registryURL: URL, final: URL, _ identity: Identity) throws {
         var registry = try LibraryRegistryV2.load(registryURL)
         registry.upsert(.init(id: identity.id, instanceID: identity.instance, displayName: identity.name, path: final.path,
@@ -177,6 +178,8 @@ public enum MigrationCommit {
         defer { try? store.close() }
         _ = try store.durableWrite { db in
             try db.execute(sql: "INSERT OR REPLACE INTO migration_state (key, value) VALUES ('phase', 'committed')")
+            try db.execute(sql: "DELETE FROM migration_state WHERE key NOT IN ('phase', 'report')")
+            try db.execute(sql: "DELETE FROM migration_source_item")
         }
         try store.recordFileIdentity()
     }

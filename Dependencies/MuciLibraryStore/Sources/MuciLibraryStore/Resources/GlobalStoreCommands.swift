@@ -40,7 +40,7 @@ public struct ExternalSelection: Sendable, Equatable {
 }
 
 /// The user's choices for external playback (D8). It keeps user rows only:
-/// automatic matches belong in `ExternalPlaybackCache` and are refused
+/// automatic matches are caches kept elsewhere and are refused
 /// here. One process writes it (the app); reads may come from anywhere.
 ///
 /// Files are stored first, then a command links them, as in a library.
@@ -468,36 +468,5 @@ extension GlobalStore {
             }
         }
         return queued
-    }
-}
-
-/// Automatic matches for external playback (D8): a plain cache under
-/// `Caches/<bundle>/ExternalPlayback/` the system or the user may clear.
-/// Nothing in it is a user choice, so clearing it loses nothing.
-public struct ExternalPlaybackCache: Sendable {
-    public let rootURL: URL
-
-    public init(bundleIdentifier: String, cachesURL: URL? = nil) {
-        let caches = cachesURL ?? FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-        rootURL = caches.appendingPathComponent(bundleIdentifier, isDirectory: true)
-            .appendingPathComponent("ExternalPlayback", isDirectory: true)
-    }
-
-    /// A file in the cache; creates the folder on first use.
-    public func url(for name: String) throws -> URL {
-        try FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
-        return rootURL.appendingPathComponent(name)
-    }
-
-    public func byteSize() -> Int64 {
-        guard let enumerator = FileManager.default.enumerator(at: rootURL, includingPropertiesForKeys: [.fileSizeKey]) else { return 0 }
-        var total: Int64 = 0
-        for case let file as URL in enumerator { total += Int64((try? file.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0) }
-        return total
-    }
-
-    public func clear() throws {
-        guard FileManager.default.fileExists(atPath: rootURL.path) else { return }
-        try FileManager.default.removeItem(at: rootURL)
     }
 }

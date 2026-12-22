@@ -15,7 +15,7 @@ enum EffectiveMetadata {
     /// The effective value: a user row wins even when empty (the user
     /// cleared the field); then legacy (D7), embedded, network by confidence
     /// then time, inferred by confidence. Automatic rows with no text do not
-    /// count (v1 `firstNonEmpty`). `nil`: no source has a value.
+    /// count. `nil`: no source has a value.
     static func choose(_ rows: [Candidate]) -> DatabaseValue? {
         chooseIndex(rows).map { rows[$0].value }
     }

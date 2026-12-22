@@ -164,20 +164,15 @@
 		C0200000000000000000001D /* kmgccc_playerTests/UpdatePolicyTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/UpdatePolicyTests.swift; sourceTree = "<group>"; };
 		C0200000000000000000001E /* UpdatePolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = UpdatePolicy.swift; path = kmgccc_player/Services/UpdateCheck/UpdatePolicy.swift; sourceTree = "<group>"; };
 		C03000000000000000000012 /* kmgccc_playerTests/LibraryPathsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/LibraryPathsTests.swift; sourceTree = "<group>"; };
-		C03000000000000000000014 /* MusicLibraryManifest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MusicLibraryManifest.swift; path = kmgccc_player/Models/MusicLibraryManifest.swift; sourceTree = "<group>"; };
-		C03000000000000000000015 /* MusicLibraryRegistryStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = MusicLibraryRegistryStore.swift; path = kmgccc_player/Services/LibrarySession/MusicLibraryRegistryStore.swift; sourceTree = "<group>"; };
 		C03000000000000000000016 /* LibraryContext.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LibraryContext.swift; path = kmgccc_player/Services/LibrarySession/LibraryContext.swift; sourceTree = "<group>"; };
 		C03000000000000000000017 /* LibraryPaths.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LibraryPaths.swift; path = kmgccc_player/Services/LibrarySession/LibraryPaths.swift; sourceTree = "<group>"; };
-		C03000000000000000000018 /* LibraryBootstrap.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LibraryBootstrap.swift; path = kmgccc_player/Services/LibrarySession/LibraryBootstrap.swift; sourceTree = "<group>"; };
 		C0300000000000000000001A /* LibraryLocationStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LibraryLocationStore.swift; path = kmgccc_player/Utilities/LibraryLocationStore.swift; sourceTree = "<group>"; };
-		C0300000000000000000001C /* LibrarySessionController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = LibrarySessionController.swift; path = kmgccc_player/Services/LibrarySession/LibrarySessionController.swift; sourceTree = "<group>"; };
 		C04000000000000000000012 /* kmgccc_playerTests/AudioLocatorResolutionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/AudioLocatorResolutionTests.swift; sourceTree = "<group>"; };
 		C04000000000000000000013 /* kmgccc_player/Models/ReferencedFileIdentity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_player/Models/ReferencedFileIdentity.swift; sourceTree = "<group>"; };
 		C04000000000000000000014 /* kmgccc_player/Models/TrackMediaLocator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_player/Models/TrackMediaLocator.swift; sourceTree = "<group>"; };
 		C04000000000000000000015 /* kmgccc_player/Models/TrackAvailability.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_player/Models/TrackAvailability.swift; sourceTree = "<group>"; };
 		C04000000000000000000016 /* kmgccc_player/Services/Audio/AudioLocatorResolution.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_player/Services/Audio/AudioLocatorResolution.swift; sourceTree = "<group>"; };
 		C04000000000000000000017 /* kmgccc_player/Models/TrackPreferenceStats.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_player/Models/TrackPreferenceStats.swift; sourceTree = "<group>"; };
-		C04000000000000000000018 /* kmgccc_player/Services/Library/LibrarySidecars.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_player/Services/Library/LibrarySidecars.swift; sourceTree = "<group>"; };
 		C09000000000000000000011 /* kmgccc_playerTests/MusicSettingsStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/MusicSettingsStateTests.swift; sourceTree = "<group>"; };
 		C0D000000000000000000011 /* Log.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Log.swift; path = kmgccc_player/Utilities/Log.swift; sourceTree = "<group>"; };
 		C0E000000000000000000011 /* TrackCredit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TrackCredit.swift; path = kmgccc_player/Models/TrackCredit.swift; sourceTree = "<group>"; };
@@ -434,20 +429,15 @@
 				C0200000000000000000001D /* kmgccc_playerTests/UpdatePolicyTests.swift */,
 				C0200000000000000000001E /* UpdatePolicy.swift */,
 				C03000000000000000000012 /* kmgccc_playerTests/LibraryPathsTests.swift */,
-				C03000000000000000000014 /* MusicLibraryManifest.swift */,
-				C03000000000000000000015 /* MusicLibraryRegistryStore.swift */,
 				C03000000000000000000016 /* LibraryContext.swift */,
 				C03000000000000000000017 /* LibraryPaths.swift */,
-				C03000000000000000000018 /* LibraryBootstrap.swift */,
 				C0300000000000000000001A /* LibraryLocationStore.swift */,
-				C0300000000000000000001C /* LibrarySessionController.swift */,
 				C04000000000000000000012 /* kmgccc_playerTests/AudioLocatorResolutionTests.swift */,
 				C04000000000000000000013 /* kmgccc_player/Models/ReferencedFileIdentity.swift */,
 				C04000000000000000000014 /* kmgccc_player/Models/TrackMediaLocator.swift */,
 				C04000000000000000000015 /* kmgccc_player/Models/TrackAvailability.swift */,
 				C04000000000000000000016 /* kmgccc_player/Services/Audio/AudioLocatorResolution.swift */,
 				C04000000000000000000017 /* kmgccc_player/Models/TrackPreferenceStats.swift */,
-				C04000000000000000000018 /* kmgccc_player/Services/Library/LibrarySidecars.swift */,
 				C09000000000000000000011 /* kmgccc_playerTests/MusicSettingsStateTests.swift */,
 				C19000000000000000000011 /* kmgccc_playerTests/LibraryListInteractionTests.swift */,
 				C3F000000000000000000101 /* PlaybackOutputGainControllerTests.swift */,

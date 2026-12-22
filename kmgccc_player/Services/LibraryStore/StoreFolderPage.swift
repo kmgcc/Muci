@@ -2,7 +2,7 @@
 //  StoreFolderPage.swift
 //  kmgccc_player
 //
-//  The folders page of a v2 library (design §8.1 J): the sources, the
+//  The folders page of a library (design §8.1 J): the sources, the
 //  chosen source's folder tree and the songs of the chosen folder, each a
 //  live query.
 //
@@ -161,7 +161,7 @@ final class StoreFolderPage {
         _ = playback.playNext(tracks)
     }
 
-    /// v1: keep the chosen source while it exists, else take the first.
+    /// Keep the chosen source while it exists, else take the first.
     private func sourcesChanged() {
         guard selection != .standalone else { return }
         let directories = directorySources

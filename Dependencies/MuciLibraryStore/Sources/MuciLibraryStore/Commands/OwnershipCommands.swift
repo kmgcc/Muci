@@ -17,7 +17,7 @@ public struct AssignmentOutcome: Sendable, Equatable {
     }
 }
 
-/// Drag assignment (v1 `applyTrackDrop`): the user moves tracks to an
+/// Drag assignment: the user moves tracks to an
 /// album or an artist. Both are user metadata, so a rescan keeps them.
 extension LibraryStore {
     /// Puts tracks in this album: its title and album artist become theirs,

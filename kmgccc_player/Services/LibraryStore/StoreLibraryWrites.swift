@@ -23,7 +23,7 @@ final class StoreLibraryWrites {
 
     // MARK: Playlists
 
-    /// Creates a playlist and opens it (v1). `name` nil numbers a new one.
+    /// Creates a playlist and opens it. `name` nil numbers a new one.
     @discardableResult
     func createPlaylist(name: String? = nil, description: String? = nil, adding ids: [UUID] = [],
                         opens: Bool = true) async -> String? {
@@ -65,7 +65,7 @@ final class StoreLibraryWrites {
         }
     }
 
-    /// Removes the playlist, never its tracks. Its page closes (v1).
+    /// Removes the playlist, never its tracks. Its page closes.
     func deletePlaylist(_ id: String) async {
         guard let session else { return }
         let done = await attempt("未能删除播放列表") {
@@ -84,7 +84,7 @@ final class StoreLibraryWrites {
         }
     }
 
-    /// v1: a new numbered playlist with these tracks, opened.
+    /// A new numbered playlist with these tracks, opened.
     func addToNewPlaylist(_ ids: [UUID]) async {
         await createPlaylist(adding: ids)
     }
@@ -101,7 +101,7 @@ final class StoreLibraryWrites {
 
     /// A drag on All Playlists, All Albums or All Artists: these IDs, every
     /// one of the list's, become its custom order and the list switches to
-    /// it (v1 `commitManualCollectionOrder`).
+    /// it.
     func saveCollectionOrder(_ ids: [String], for selection: BrowseSelection) async {
         guard let session, !ids.isEmpty else { return }
         let scope: OrderScope
@@ -168,7 +168,7 @@ final class StoreLibraryWrites {
         await delete { _ in ids.map(\.uuidString) }
     }
 
-    /// v1: deleting an album or artist deletes its songs; its page closes.
+    /// Deleting an album or artist deletes its songs; its page closes.
     func deleteAlbum(_ id: String) async {
         await delete { try $0.trackIDs(albums: [id]) }
         await leavePage(ofEmpty: [.album(id)])
@@ -230,7 +230,7 @@ final class StoreLibraryWrites {
     }
 
     /// In place, the library's setting decides what happens to the files. A
-    /// file holding several tracks is asked about once (v1).
+    /// file holding several tracks is asked about once.
     private func plan(deleting ids: [String], in session: StoreLibrarySession) async throws -> DeletionPlan {
         guard let playback = session.playback else { throw StoreLibrarySessionError.closed }
         let recycles = try await session.deletePolicy() == .recycleSource
@@ -309,7 +309,7 @@ final class StoreLibraryWrites {
 
     // MARK: Drops
 
-    /// A track drop (v1 `LibraryTrackDropActions`): play now, add to a
+    /// A track drop: play now, add to a
     /// playlist, or move to an album or artist.
     func drop(_ payload: LibraryTrackDragPayload, on target: LibraryTrackDropTarget, sessionID: UUID) async -> Bool {
         guard payload.sessionID == sessionID, let session, !payload.trackIDs.isEmpty else { return false }

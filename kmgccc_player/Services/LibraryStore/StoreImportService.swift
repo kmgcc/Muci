@@ -2,7 +2,7 @@
 //  StoreImportService.swift
 //  kmgccc_player
 //
-//  Importing into a v2 library from the window: the chosen files and
+//  Importing into a library from the window: the chosen files and
 //  folders, where the songs go, progress in the sidebar, and what could not
 //  come in. One import at a time, owned by the session (design §9.5).
 //
@@ -37,7 +37,7 @@ final class StoreImportService {
 
     // MARK: Choosing
 
-    /// v1: a playlist page takes the songs, an artist's or album's page
+    /// A playlist page takes the songs, an artist's or album's page
     /// names them, every other page only adds to the library.
     func currentTarget() async -> Target {
         guard let session, uiState?.contentMode == .library, let selection = session.browse?.selection else { return Target() }

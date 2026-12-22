@@ -34,7 +34,7 @@ import Testing
         #expect(Set(try store.trackIDs(scope: .folder(source: "S", prefix: "a"), sort: .title).value) == ["T1", "T2", "T3", "T6"])
     }
 
-    /// The folders page (v1 `ReferencedFolderView`): every folder with the
+    /// The folders page: every folder with the
     /// songs below it, excluded folders marked, songs by path then title,
     /// and songs added alone listed apart from folder sources.
     @Test func foldersPageTreeAndSongs() throws {

@@ -16,9 +16,6 @@ nonisolated enum ArtworkDataNormalizer {
     // artwork is never resized or re-encoded; only derivatives have budgets.
     static let importMaxPixelSize = 2_560
     static let storedMaxPixelSize = 2_560
-    /// Imported files below this resolution are treated as an unusable local
-    /// cover; import asks providers for a replacement instead of keeping it.
-    static let preferredArtworkPixelSize = 800
 
     static func normalizedJPEGData(
         from data: Data,
@@ -72,11 +69,6 @@ nonisolated enum ArtworkDataNormalizer {
         pixelDimensions(of: data).map { max($0.width, $0.height) }
     }
 
-    /// The square area available without upscaling or distorting the cover.
-    static func minPixelSize(of data: Data) -> Int? {
-        pixelDimensions(of: data).map { min($0.width, $0.height) }
-    }
-
     private static func pixelDimensions(of data: Data) -> (width: Int, height: Int)? {
         guard !data.isEmpty else { return nil }
         return autoreleasepool {
@@ -91,24 +83,6 @@ nonisolated enum ArtworkDataNormalizer {
             else { return nil }
             return (width.intValue, height.intValue)
         }
-    }
-
-    /// True when the image is decodable and its shorter edge is below the
-    /// preferred import resolution.
-    static func isBelowPreferredResolution(_ data: Data) -> Bool {
-        guard let pixelSize = minPixelSize(of: data) else { return false }
-        return pixelSize < preferredArtworkPixelSize
-    }
-
-    /// Whether a provider cover should replace the current one. A missing
-    /// current cover always qualifies; otherwise the candidate must carry more
-    /// pixels so a low-resolution online result cannot downgrade a local cover.
-    static func isHigherResolution(_ candidate: Data, than current: Data?) -> Bool {
-        guard let candidatePixelSize = minPixelSize(of: candidate) else { return false }
-        guard let current, let currentPixelSize = minPixelSize(of: current) else {
-            return true
-        }
-        return candidatePixelSize > currentPixelSize
     }
 
     /// Compresses artwork derivatives: 85% quality JPEG for opaque artwork, PNG for images with alpha.

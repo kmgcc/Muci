@@ -49,7 +49,6 @@ protocol PlaybackHistoryBackend: AnyObject {
 @MainActor
 final class PlaybackHistoryStore {
     @ObservationIgnored private let backend: PlaybackHistoryBackend
-    @ObservationIgnored private var dailyCountsCache: [Date: Int]?
     private(set) var revision: Int = 0
 
     init(backend: PlaybackHistoryBackend) {
@@ -93,9 +92,6 @@ final class PlaybackHistoryStore {
 
     /// History changed, here or by another writer of the library.
     func noteChanged() {
-        // A trim can remove records from the same day as the new event, so
-        // invalidate rather than incrementing a potentially stale aggregate.
-        dailyCountsCache = nil
         revision &+= 1
     }
 
@@ -136,16 +132,6 @@ final class PlaybackHistoryStore {
         guard await backend.deleteAll() else { return false }
         noteChanged()
         return true
-    }
-
-    func dailyPlayCounts() -> [Date: Int] {
-        if let dailyCountsCache { return dailyCountsCache }
-        var counts: [Date: Int] = [:]
-        for item in fetchItems() {
-            counts[Calendar.current.startOfDay(for: item.playedAt), default: 0] += 1
-        }
-        dailyCountsCache = counts
-        return counts
     }
 }
 

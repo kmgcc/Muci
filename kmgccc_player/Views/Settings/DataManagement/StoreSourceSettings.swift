@@ -2,7 +2,7 @@
 //  StoreSourceSettings.swift
 //  kmgccc_player
 //
-//  The music sources of a v2 library that plays songs in place, and what
+//  The music sources of a library that plays songs in place, and what
 //  deleting a song does with its file.
 //
 
@@ -23,7 +23,7 @@ struct StoreSourceSettings: View {
     @State private var pendingRemoval: SourceRow?
     @State private var isExpanded = false
 
-    /// Long source lists collapse to this many rows until expanded (v1).
+    /// Long source lists collapse to this many rows until expanded.
     private static let collapsedCount = 6
 
     private var rows: [SourceRow] { sources.value ?? [] }

@@ -2,7 +2,7 @@
 //  LibraryBrowseModel.swift
 //  kmgccc_player
 //
-//  What the main window shows from a v2 library and how its lists are
+//  What the main window shows from a library and how its lists are
 //  sorted (design §8): the selected page, the Home drill-down history,
 //  the folder page's search scope and the saved sort choices. One per
 //  library session; pages and the sidebar read it, nothing else owns it.

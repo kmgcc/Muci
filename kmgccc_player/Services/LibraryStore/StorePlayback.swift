@@ -2,8 +2,8 @@
 //  StorePlayback.swift
 //  kmgccc_player
 //
-//  4a playback on a v2 library (design §8.5). The playback engine still
-//  works on `Track`; for a v2 library a `Track` exists only for what is
+//  Playback on a library (design §8.5). The playback engine still
+//  works on `Track`; for a library a `Track` exists only for what is
 //  queued, built from a playback snapshot read by ID. Nothing loads the
 //  whole library.
 //
@@ -150,7 +150,7 @@ nonisolated enum StorePlaybackTracks {
     }
 }
 
-/// Loudness playback uses for a v2 library: the stored measurements
+/// Loudness playback uses for a library: the stored measurements
 /// (`audio_analysis`, D11) of the queued songs and their albums, judged by
 /// the v1 rules. Songs without a current one are measured soon.
 @MainActor
@@ -256,7 +256,7 @@ final class StoreLoudnessPlanner {
             if let memberRecord = currentRecord(id, trimEnabled: trimEnabled) {
                 if let measurement = memberRecord.measurement, measurement.isUsable { measurements.append(measurement) }
             } else if isUndecodable(id) {
-                // Measured, but the file could not be decoded: left out, as in v1.
+                // Measured, but the file could not be decoded: left out.
                 continue
             } else {
                 isComplete = false

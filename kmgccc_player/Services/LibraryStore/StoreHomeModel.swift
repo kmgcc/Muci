@@ -2,9 +2,9 @@
 //  StoreHomeModel.swift
 //  kmgccc_player
 //
-//  Home on a v2 library (design §8.1 A). The rails are the collection
+//  Home on a library (design §8.1 A). The rails are the collection
 //  lists in their All-page order; the listening footprint is a snapshot
-//  taken each time Home shows, as in v1, so a play never rebuilds the page
+//  taken each time Home shows, so a play never rebuilds the page
 //  while it is open; the featured track is a weighted pick kept for six
 //  hours or until it is switched or deleted.
 //

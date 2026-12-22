@@ -4,7 +4,7 @@ import XCTest
 @testable import kmgccc_player
 
 /// design §8 browse state: the selected page, the Home drill-down, the
-/// folder search and the saved sort choices of a v2 library.
+/// folder search and the saved sort choices of a library.
 @MainActor
 final class LibraryBrowseModelTests: XCTestCase {
     /// Answers sort reads from a table and records saves in order.
