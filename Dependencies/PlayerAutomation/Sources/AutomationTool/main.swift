@@ -33,7 +33,18 @@ private struct CLIOptions {
     var ids: [String] = []
     var filterJSON: AutomationJSONValue?
     var sortJSON: AutomationJSONValue?
-    var paramsJSON: AutomationJSONValue?
+    /// A command that never reads them must not run as if it had.
+    var paramsJSON: AutomationJSONValue? {
+        get {
+            paramsUse.isRead = true
+            return storedParams
+        }
+        set { storedParams = newValue }
+    }
+    var hasUnreadParams: Bool { storedParams != nil && !paramsUse.isRead }
+    private var storedParams: AutomationJSONValue?
+    private final class ParamsUse { var isRead = false }
+    private let paramsUse = ParamsUse()
     var limit: Int?
     var offset: Int?
     var from: String?
@@ -874,13 +885,17 @@ private struct AutomationCLI {
             switch action {
             case "state": method = AutomationMethod.playbackState; params = nil
             case "play":
-                if args.isEmpty {
-                    params = nil
-                } else {
-                    let trackIDs = args
-                    args.removeAll()
-                    params = .object(["trackIDs": .array(trackIDs.map { .string($0) })])
+                var values: [String: AutomationJSONValue] = [:]
+                if !args.isEmpty { values["trackIDs"] = .array(args.map { .string($0) }) }
+                args.removeAll()
+                if let paramsJSON = options.paramsJSON {
+                    guard case .object(let extra) = paramsJSON else {
+                        writeDiagnostic("usage error: playback play --params-json must be an object")
+                        return .usage
+                    }
+                    values.merge(extra) { _, incoming in incoming }
                 }
+                params = values.isEmpty ? nil : .object(values)
                 method = AutomationMethod.playbackPlay
             case "play-playlist":
                 guard args.count == 1 || args.count == 2 else { writeDiagnostic("usage error: playback play-playlist requires a playlist ID and optional start index"); return .usage }
@@ -1518,6 +1533,11 @@ private struct AutomationCLI {
             }
         default:
             writeDiagnostic("usage error: unknown command \(command)")
+            return .usage
+        }
+
+        guard !options.hasUnreadParams else {
+            writeDiagnostic("usage error: \(command) does not take --params-json or --params-file here; use automation call \(method) --params-json")
             return .usage
         }
 
