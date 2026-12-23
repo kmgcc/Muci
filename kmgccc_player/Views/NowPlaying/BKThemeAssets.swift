@@ -406,17 +406,6 @@ final class BKThemeAssets: @unchecked Sendable {
     }
 
     private static func resolveBundle() -> Bundle? {
-        let candidateIdentifiers = [
-            "kmgccc.bkMask",
-            "kmgccc.BKArt",
-        ]
-
-        for identifier in candidateIdentifiers {
-            if let bundle = Bundle(identifier: identifier) {
-                return bundle
-            }
-        }
-
         let candidateNames = ["BKArt", "bkArt", "bkMask"]
         let candidateHosts = [Bundle.main, Bundle(for: BKThemeAssets.self)]
         for host in candidateHosts {
@@ -427,6 +416,12 @@ final class BKThemeAssets: @unchecked Sendable {
                     return bundle
                 }
             }
+        }
+
+        // After the known places: a miss reads the Info.plist of every loaded
+        // framework, some tens of megabytes of short-lived allocations at launch.
+        for identifier in ["kmgccc.bkMask", "kmgccc.BKArt"] {
+            if let bundle = Bundle(identifier: identifier) { return bundle }
         }
 
         if ArtAssetLoader.shared.assetURL(logicalName: "BKThemes/Backgrounds/bk1", in: Bundle.main)

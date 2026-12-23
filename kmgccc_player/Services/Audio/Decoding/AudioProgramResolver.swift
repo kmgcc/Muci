@@ -59,10 +59,20 @@ nonisolated enum AudioProgramResolver {
         return files
     }
 
+    static func cueFiles(in folder: URL) throws -> [URL] {
+        try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+            .filter { $0.pathExtension.lowercased() == "cue" }
+    }
+
     static func externalCues(for audioURL: URL) throws -> [URL] {
+        externalCues(for: audioURL, among: try cueFiles(in: audioURL.deletingLastPathComponent()))
+    }
+
+    /// `cueFiles` are the CUE files beside the audio file. A caller that goes
+    /// through a whole folder lists them once.
+    static func externalCues(for audioURL: URL, among cueFiles: [URL]) -> [URL] {
         let parent = audioURL.deletingLastPathComponent()
-        let files = try FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)
-        return files.filter { $0.pathExtension.lowercased() == "cue" }.filter { cue in
+        return cueFiles.filter { cue in
             guard let data = try? Data(contentsOf: cue), data.count <= 4 * 1024 * 1024,
                   let text = try? decodeCue(data, relativeTo: cue.deletingLastPathComponent()) else { return false }
             return referencedPaths(in: text).contains { path in

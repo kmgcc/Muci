@@ -476,6 +476,29 @@ final class ReferencedNCMConversionTests: XCTestCase {
         XCTAssertEqual(record?.state, .committed)
     }
 
+    func testRepeatedLookupsSeeChangesFromAnotherRegistry() async throws {
+        let fixture = try Fixture(convert: { source, directory in
+            try Fixture.makeResult(source: source, directory: directory)
+        })
+        defer { fixture.cleanup() }
+        let output = try await fixture.service.convert(try fixture.input())
+        let reader = NCMConversionRegistry(paths: fixture.paths)
+        for _ in 0..<2 {
+            let record = try await reader.record(operationID: output.operationID)
+            XCTAssertEqual(record?.state, .outputReady)
+        }
+        try await fixture.service.markCommitted(operationID: output.operationID, trackID: fixture.trackID)
+        for _ in 0..<2 {
+            let record = try await reader.record(operationID: output.operationID)
+            XCTAssertEqual(record?.state, .committed)
+        }
+        let first = try await reader.record(operationID: output.operationID)
+        _ = try await reader.markRemoved(operationID: output.operationID)
+        let removed = try await reader.record(operationID: output.operationID)
+        XCTAssertEqual(removed?.state, .removed)
+        XCTAssertEqual(removed?.id, first?.id)
+    }
+
     func testRecoveryCommitsMatchingLoadedTrackAssociation() async throws {
         let fixture = try Fixture(convert: { source, directory in
             try Fixture.makeResult(source: source, directory: directory)

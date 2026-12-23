@@ -170,7 +170,13 @@ actor ReferencedSourceScanner {
                 return ([], [.init(relativePath: root.lastPathComponent, fingerprint: fingerprint)], [])
             }
             return (
-                [try makeEntry(url: root, relativePath: root.lastPathComponent, fingerprint: fingerprint, generation: generation)],
+                [try makeEntry(
+                    url: root,
+                    relativePath: root.lastPathComponent,
+                    fingerprint: fingerprint,
+                    generation: generation,
+                    cueFiles: try AudioProgramResolver.cueFiles(in: root.deletingLastPathComponent())
+                )],
                 [],
                 []
             )
@@ -195,6 +201,7 @@ actor ReferencedSourceScanner {
         var entries: [ReferencedSourceScanEntry] = []
         var ignored: [ReferencedSourceIgnoredFile] = []
         var failures: [ReferencedSourceScanFailure] = []
+        var cueFilesByFolder: [URL: [URL]] = [:]
         let keys: Set<URLResourceKey> = [.isDirectoryKey, .isRegularFileKey, .isPackageKey, .isHiddenKey, .isSymbolicLinkKey, .fileResourceIdentifierKey, .volumeUUIDStringKey, .fileSizeKey, .contentModificationDateKey]
 
         while let directory = pending.popLast() {
@@ -243,7 +250,10 @@ actor ReferencedSourceScanner {
                         ignored.append(.init(relativePath: relative, fingerprint: fingerprint))
                         continue
                     }
-                    entries.append(try makeEntry(url: resolved, relativePath: relative, fingerprint: fingerprint, generation: generation))
+                    let folder = resolved.deletingLastPathComponent()
+                    let cueFiles = try cueFilesByFolder[folder] ?? AudioProgramResolver.cueFiles(in: folder)
+                    cueFilesByFolder[folder] = cueFiles
+                    entries.append(try makeEntry(url: resolved, relativePath: relative, fingerprint: fingerprint, generation: generation, cueFiles: cueFiles))
                 } catch {
                     failures.append(.init(relativePath: relativePath(child, root: root), summary: String(describing: error).prefixString(256)))
                 }
@@ -255,11 +265,11 @@ actor ReferencedSourceScanner {
     }
 
     private func makeEntry(url: URL, relativePath: String, fingerprint: ReferencedFileFingerprint,
-        generation: UInt64) throws -> ReferencedSourceScanEntry {
+        generation: UInt64, cueFiles: [URL]) throws -> ReferencedSourceScanEntry {
         var entry = ReferencedSourceScanEntry(relativePath: relativePath, identity: fingerprint.identity,
             fingerprint: fingerprint, trackID: nil, availability: .available, lastSeenGeneration: generation)
         if url.pathExtension.lowercased() != "cue" && url.pathExtension.lowercased() != "iso" {
-            let descriptors = try AudioProgramResolver.externalCues(for: url)
+            let descriptors = AudioProgramResolver.externalCues(for: url, among: cueFiles)
             let saved = try AudioProgramSourcePreferences.cues(paths: paths)[AudioMediaSelection.groupID(for: url)]
             if let selected = descriptors.first(where: { $0.lastPathComponent == saved }) ?? (descriptors.count == 1 ? descriptors.first : nil) {
                 entry.programFingerprint = try fingerprintProvider(selected)

@@ -101,7 +101,28 @@ nonisolated enum LibraryNormalization {
         display(value, fallback: unknownArtist)
     }
 
+    private final class ArtistComponentsBox {
+        let components: [(canonicalName: String, displayName: String)]
+        init(_ components: [(canonicalName: String, displayName: String)]) { self.components = components }
+    }
+
+    /// Artist lookups go through the whole library once per artist, so the same
+    /// credit strings are split over and over. NSCache is thread-safe.
+    private nonisolated(unsafe) static let artistComponentsCache: NSCache<NSString, ArtistComponentsBox> = {
+        let cache = NSCache<NSString, ArtistComponentsBox>()
+        cache.countLimit = 4096
+        return cache
+    }()
+
     static func artistComponents(_ value: String?) -> [(canonicalName: String, displayName: String)] {
+        let key = (value ?? "") as NSString
+        if let cached = artistComponentsCache.object(forKey: key) { return cached.components }
+        let components = parsedArtistComponents(value)
+        artistComponentsCache.setObject(ArtistComponentsBox(components), forKey: key)
+        return components
+    }
+
+    private static func parsedArtistComponents(_ value: String?) -> [(canonicalName: String, displayName: String)] {
         let displayName = displayArtist(value)
         let unknownKey = normalizeArtist(nil)
         guard normalizeArtist(displayName) != unknownKey else {

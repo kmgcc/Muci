@@ -283,6 +283,7 @@ nonisolated enum NCMConversionRegistryError: Error, LocalizedError, Equatable {
 actor NCMConversionRegistry {
     private let url: URL
     private let fileManager = FileManager.default
+    /// The decoded form of `loadedBytes`, or nil when it has to be decoded.
     private var journal: NCMConversionJournal?
     private var loadedBytes: Data?
     private var stalePendingRecoveryIDs: [UUID] = []
@@ -299,6 +300,10 @@ actor NCMConversionRegistry {
             stalePendingRecoveryIDs = []
             return empty
         }
+        // Every lookup loads the journal, and a launch makes one per recorded
+        // conversion. Unchanged bytes decode to the same journal.
+        if let journal, data == loadedBytes { return journal }
+        journal = nil
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         var decoded = try decoder.decode(NCMConversionJournal.self, from: data)
@@ -688,7 +693,9 @@ actor NCMConversionRegistry {
         } else {
             try fileManager.moveItem(at: temporaryURL, to: url)
         }
-        journal = value
+        // Dates lose their fraction on disk, so the next load decodes what was
+        // written instead of keeping `value`.
+        journal = nil
         loadedBytes = data
     }
 
