@@ -74,7 +74,7 @@ struct AutomationStorageHandler {
 
     private func health(_ call: AutomationCall) async throws -> AutomationDiagnosticsResult {
         let (offset, limit) = try page(call), session = call.session, libraryID = call.libraryID
-        let jobs = session.operations.recentTaskDescriptors, state = session.search?.state, access = AutomationFileAccess(session)
+        let jobs = session.operations.knownTaskDescriptors, state = session.search?.state, access = AutomationFileAccess(session)
         let root = session.context.rootURL
         return try await session.read { store in
             func issue(_ id: String, _ code: String, track: TrackRecord? = nil, source: SourceRow? = nil, path: String? = nil, _ reason: String) -> AutomationDiagnosticIssue {

@@ -411,6 +411,13 @@ final class LibraryOperationCoordinator {
     /// A bounded history makes a completed Job observable after its operation
     /// has retired; with `keepRecords(in:)` it survives an App restart.
     private(set) var recentTaskDescriptors: [LibraryOperationTaskDescriptor] = []
+
+    /// What runs now and what ended lately. A task is briefly in both lists
+    /// while it retires.
+    var knownTaskDescriptors: [LibraryOperationTaskDescriptor] {
+        let ended = Set(recentTaskDescriptors.map(\.id))
+        return taskDescriptors.filter { !ended.contains($0.id) } + recentTaskDescriptors
+    }
     private let recentTaskLimit = 100
 
     /// Invoked on the MainActor after every task-state mutation. Observers

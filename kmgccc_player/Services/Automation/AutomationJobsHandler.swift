@@ -15,7 +15,7 @@ struct AutomationJobsHandler {
     func handle(_ request: AutomationRequest, cancellation: AutomationIPCCancellationToken?) async -> AutomationResponse {
         await sessionAccess.respond(request) { call in
             switch request.method {
-            case AutomationMethod.jobsList: AutomationJobListResult(jobs: call.session.operations.recentTaskDescriptors.map(AutomationJobProjection.makeJobSummary))
+            case AutomationMethod.jobsList: AutomationJobListResult(jobs: call.session.operations.knownTaskDescriptors.map(AutomationJobProjection.makeJobSummary))
             case AutomationMethod.jobsGet: AutomationJobProjection.makeJobSummary(try job(call))
             case AutomationMethod.jobsItems: try await items(call)
             case AutomationMethod.jobsWait: try await wait(call, cancellation)

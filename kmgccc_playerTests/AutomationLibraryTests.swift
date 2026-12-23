@@ -197,6 +197,34 @@ final class AutomationLibraryTests: XCTestCase {
         XCTAssertEqual(after, songs)
     }
 
+    func testARunningJobIsListedUntilAfterItEnds() async throws {
+        _ = try await library()
+        let (gate, open) = AsyncStream<Void>.makeStream()
+        let job = try XCTUnwrap(host.storeSession?.startJob { reporter in
+            reporter.recordProgress(completedCount: 1, totalCount: 2, phase: "half way")
+            for await _ in gate { break }
+        })
+        func listed() async throws -> [[String: Any]] {
+            let answer = try await ask(AutomationMethod.jobsList)
+            return try XCTUnwrap(answer["jobs"] as? [[String: Any]]).filter { ($0["id"] ?? $0["jobID"]) as? String == job.id.uuidString }
+        }
+        var found: [[String: Any]] = []
+        for _ in 0..<50 {
+            found = try await listed()
+            if found.first?["completedCount"] as? Int == 1 { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(found.count, 1)
+        XCTAssertEqual(found.first?["completedCount"] as? Int, 1, "\(found)")
+        let health = try await ask(AutomationMethod.diagnosticsHealth)
+        XCTAssertEqual((health["checks"] as? [String: Any])?["jobs"] as? String, "running")
+
+        open.finish()
+        try await finished(["job": ["id": job.id.uuidString]])
+        found = try await listed()
+        XCTAssertEqual(found.count, 1, "listed once after it ended")
+    }
+
     func testFiltersAndOrder() async throws {
         let songs = try await library()
         let amy = try await tracks(["filter": ["artistContains": "amy"]])

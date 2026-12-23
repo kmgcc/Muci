@@ -4872,7 +4872,7 @@ public enum AutomationToolCatalog {
         AutomationToolDescriptor(
             name: AutomationMethod.jobsList,
             title: "List Jobs",
-            description: "Read active long-running library operations and their checkpoints.",
+            description: "Read the active and recently finished long-running library operations, with their progress and checkpoints.",
             readOnly: true,
             scopes: [.diagnosticsRead],
             risk: .low,
