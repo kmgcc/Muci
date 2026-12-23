@@ -63,6 +63,7 @@ final class StoreSyncService {
     @ObservationIgnored private var watches: [DeviceVolume: Watch] = [:]
     /// Whether a disk gives no events, and when its folders were last looked at.
     @ObservationIgnored private var hasUnwatched = false
+    @ObservationIgnored private var watchingRound = 0
     @ObservationIgnored private var unwatchedLookedAt: TimeInterval = 0
     /// Paths as events spell them.
     @ObservationIgnored private var watchedRoots: [DeviceVolume: [(unit: Unit, path: String)]] = [:]
@@ -104,16 +105,21 @@ final class StoreSyncService {
 
     func start(_ access: StoreSourceAccess) async {
         guard let store else { return }
+        // Before the sources are read: one added meanwhile is told of.
+        let subscription = store.changes.subscribe()
         isAutomatic = (try? await session?.read { try $0.setting(Self.automaticKey) }) != .integer(0)
         await reloadSources()
         await take(access)
-        guard !isStopped else { return }
+        guard !isStopped else {
+            subscription.cancel()
+            store.changes.unsubscribe(subscription)
+            return
+        }
 
         let stream = events.stream
         followers.append(Task { [weak self] in
             for await (volume, batch) in stream { self?.receive(batch, from: volume) }
         })
-        let subscription = store.changes.subscribe()
         followers.append(Task { [weak self] in
             await withTaskCancellationHandler {
                 while let event = await subscription.next() {
@@ -285,7 +291,12 @@ final class StoreSyncService {
             var loose: [String: String] = [:]
             var lost: Set<String> = []
             var media: (eventID: UInt64?, historyUUID: String?, checkedAt: Int64?)?
+            var isGone = false
         }
+        // Before any folder is asked about: what changes from here on arrives.
+        let current = FSEventsGetCurrentEventId()
+        watchingRound += 1
+        let round = watchingRound
         let folders = sources.filter { $0.isFolder && $0.monitorPolicy != "off" }.compactMap { source in roots[source.id].map { (source.id, $0) } }
         let lost = sources.filter { $0.isFolder && $0.monitorPolicy != "off" && roots[$0.id] == nil }.compactMap(\.path)
         let mediaRoot = isManaged ? session?.context.rootURL.appendingPathComponent("Media", isDirectory: true) : nil
@@ -296,7 +307,10 @@ final class StoreSyncService {
                 plan.roots[volume, default: []].append((unit, path))
                 plan.folders[volume, default: []].insert(path)
             }
-            for (id, url) in folders { add(.source(id), url) }
+            for (id, url) in folders {
+                if DeviceVolume(containing: url) == nil { plan.isGone = true }
+                add(.source(id), url)
+            }
             for path in lost {
                 // The folder is not there to be asked; the one it was in is.
                 let url = URL(fileURLWithPath: path), parent = url.deletingLastPathComponent()
@@ -316,7 +330,8 @@ final class StoreSyncService {
             }
             return plan
         }.value
-        guard !isStopped, isAutomatic else { return }
+        // A later call knows the sources better.
+        guard !isStopped, isAutomatic, round == watchingRound else { return }
         watchedRoots = plan.roots
         looseFolders = plan.loose
         lostFolders = plan.lost
@@ -333,7 +348,10 @@ final class StoreSyncService {
             if let watch = watches[volume], watch.folders == top { continue }
             var since = watches[volume]?.lastEventID
             for (unit, _) in plan.roots[volume] ?? [] {
-                if case .source(let id) = unit, added.contains(id) { continue }
+                if case .source(let id) = unit, added.contains(id) {
+                    since = min(since ?? current, current)
+                    continue
+                }
                 guard let start = position(of: unit, media: plan.media, on: volume) else {
                     note(unit, .all, now: true)
                     continue
@@ -355,9 +373,11 @@ final class StoreSyncService {
                 if !isFirst { note(.looseFiles, .all, now: true) }
                 continue
             }
-            watches[volume] = Watch(stream: stream, folders: top, lastEventID: since ?? FSEventsGetCurrentEventId())
+            watches[volume] = Watch(stream: stream, folders: top, lastEventID: since ?? current)
         }
         if isFirst { note(.looseFiles, .all, now: true) }
+        // A folder left since it was found: look where it is now.
+        if plan.isGone { volumesChanged() }
     }
 
     private func endWatching() {
@@ -543,6 +563,8 @@ final class StoreSyncService {
             if case .source(let id) = unit, let source = sources.first(where: { $0.id == id }) {
                 await lose(source, isDenied: error == .rootUnreadable)
                 await reloadSources()
+                // Its last place is watched for its return.
+                if isAutomatic, !isStopped { await beginWatching() }
             }
         } catch {
             outcome.failed = true
