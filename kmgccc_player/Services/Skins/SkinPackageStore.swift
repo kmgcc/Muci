@@ -244,18 +244,32 @@ final class SkinPackageStore {
             do { scripts = try SkinScripts.load(from: packageDirectory) }
             catch { throw SkinPackageError.invalidManifest(error.localizedDescription) }
         }
-        var programs: [String: SkinSceneProgram] = [:]
-        if let document = manifest.sceneV2 {
-            programs["default"] = try SkinSceneCompiler.compile(document, parameters: manifest.parameters, requires: manifest.requires, file: manifest.scenePath ?? "manifest.json",
-                                                                lets: manifest.lets, scripts: scripts, styles: manifest.styles)
+        var documents = manifest.scenes
+        if let document = manifest.sceneV2 { documents["default"] = document }
+        for surface in manifest.scenes.keys where SkinSurface(rawValue: surface) == nil {
+            throw SkinPackageError.invalidManifest("显示模式无效：\(surface)")
         }
-        for (surface, document) in manifest.scenes {
-            guard SkinSurface(rawValue: surface) != nil else { throw SkinPackageError.invalidManifest("显示模式无效：\(surface)") }
-            programs[surface] = try SkinSceneCompiler.compile(document, parameters: manifest.parameters, requires: manifest.requires, lets: manifest.lets, scripts: scripts, styles: manifest.styles)
-        }
-        guard renderer != nil || manifest.descriptor.surfaces.allSatisfy({ programs[$0.rawValue] != nil || programs["default"] != nil }) else {
+        guard renderer != nil || manifest.descriptor.surfaces.allSatisfy({ documents[$0.rawValue] != nil || documents["default"] != nil }) else {
             throw SkinPackageError.invalidManifest("缺少显示模式的场景")
         }
+        let compile = { [scripts] (key: String, document: SkinSceneV2Document) throws -> SkinSceneProgram in
+            try SkinSceneCompiler.compile(document, parameters: manifest.parameters, requires: manifest.requires,
+                                          file: key == "default" ? manifest.scenePath ?? "manifest.json" : "skin.json",
+                                          lets: manifest.lets, scripts: scripts, styles: manifest.styles)
+        }
+        // Shipped packages are signed with the App and compiled by its tests, so a scene waits
+        // until it is shown: most launches use one skin per surface.
+        if origin.isShippedPackage {
+            return PackagedSkin(manifest: manifest, origin: origin, renderer: renderer, scenes: SkinPrograms(keys: Set(documents.keys)) { key in
+                do { return try documents[key].map { try compile(key, $0) } }
+                catch {
+                    Log.error("Shipped skin scene failed: \(manifest.descriptor.id)/\(key): \(error.localizedDescription)", category: .ui)
+                    return nil
+                }
+            })
+        }
+        var programs: [String: SkinSceneProgram] = [:]
+        for (key, document) in documents { programs[key] = try compile(key, document) }
         if let resourceRoot {
             try validateResources(in: resourceRoot, fonts: manifest.fonts)
             for path in manifest.preview?.paths ?? [] {

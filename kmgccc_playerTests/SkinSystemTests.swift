@@ -1039,6 +1039,72 @@ final class SkinSystemTests: XCTestCase {
         XCTAssertEqual(process.terminationStatus, 0)
         return archive
     }
+
+    /// Expanding a let at every use doubled the closures at each step of a chain like this one.
+    @MainActor
+    func testLetsCompileOncePerScene() throws {
+        var environment = SkinCompileEnvironment(state: ["x": .number])
+        environment.lets["l0"] = try SkinExpressionParser.parse("state.x + 1")
+        for level in 1...12 {
+            environment.lets["l\(level)"] = try SkinExpressionParser.parse("let.l\(level - 1) + let.l\(level - 1)")
+        }
+        let first = try SkinExpressionCompiler.compile(source: "let.l12", expected: .number, environment: environment)
+        let second = try SkinExpressionCompiler.compile(source: "let.l12 * 2", expected: .number, environment: environment)
+        XCTAssertEqual(environment.compiledLets.count, 13)
+
+        let data = SkinSceneData()
+        data.setState("x", .number(2))
+        XCTAssertEqual(first.evaluate(SkinEvaluationContext(data: data)).number(), 3 * 4096)
+        var memoized = SkinEvaluationContext(data: data)
+        memoized.memo = SkinLetMemo()
+        XCTAssertEqual(second.evaluate(memoized).number(), 3 * 8192)
+    }
+
+    @MainActor
+    func testSharedLetsKeepTheirOwnSpringsPropsAndLocals() throws {
+        // Each use of a let with `follow()` has its own spring: the one first drawn after the
+        // change starts on the new target while the other is still on its way.
+        var environment = SkinCompileEnvironment(state: ["x": .number])
+        environment.lets["spring"] = try SkinExpressionParser.parse(#"follow(state.x, "control")"#)
+        environment.lets["wrapped"] = try SkinExpressionParser.parse("let.spring + 0")
+        let early = try SkinExpressionCompiler.compile(source: "let.wrapped", expected: .number, environment: environment)
+        let late = try SkinExpressionCompiler.compile(source: "let.wrapped", expected: .number, environment: environment)
+        let data = SkinSceneData()
+        let followers = SkinFollowers()
+        var context = SkinEvaluationContext(data: data)
+        context.followers = followers
+        context.memo = SkinLetMemo()
+        context.now = Date.timeIntervalSinceReferenceDate
+        data.setState("x", .number(0))
+        XCTAssertEqual(early.evaluate(context).number(), 0)
+        data.setState("x", .number(100))
+        XCTAssertLessThan(early.evaluate(context).number(), 50)
+        XCTAssertEqual(late.evaluate(context).number(), 100)
+
+        // A let reads the props of the place that uses it, through other lets too.
+        environment.lets["base"] = try SkinExpressionParser.parse("props.size + state.x")
+        environment.lets["doubled"] = try SkinExpressionParser.parse("let.base * 2")
+        func use(_ scope: String, size: Double) throws -> SkinCompiledExpression {
+            var place = environment
+            place.scope = scope
+            place.props = ["size": .constant(.number(size))]
+            return try SkinExpressionCompiler.compile(source: "let.doubled", expected: .number, environment: place)
+        }
+        let small = try use("a", size: 1), large = try use("b", size: 10)
+        XCTAssertEqual(small.evaluate(context).number(), 202)
+        XCTAssertEqual(large.evaluate(context).number(), 220)
+
+        // Compiled inside a `repeat`, a let that reads `item` still fails outside one.
+        environment.lets["cell"] = try SkinExpressionParser.parse("item.title")
+        var inside = environment
+        inside.locals.formUnion(["item", "index", "count"])
+        XCTAssertNoThrow(try SkinExpressionCompiler.compile(source: "let.cell", expected: .any, environment: inside))
+        XCTAssertThrowsError(try SkinExpressionCompiler.compile(source: "let.cell", expected: .any, environment: environment))
+
+        environment.lets["ping"] = try SkinExpressionParser.parse("let.pong")
+        environment.lets["pong"] = try SkinExpressionParser.parse("let.ping")
+        XCTAssertThrowsError(try SkinExpressionCompiler.compile(source: "let.ping", expected: .any, environment: environment))
+    }
 }
 
 final class SkinColorLUTTests: XCTestCase {
