@@ -433,7 +433,8 @@ final class DetailHeaderArtworkResolver {
 
             let placeholderImage = ArtistArtworkGenerator.placeholderArtwork(
                 artistName: entry.displayName,
-                trackSources: tracks.map { $0.artistArtworkSource() }
+                trackSources: tracks.map { $0.artistArtworkSource() },
+                pixelSide: ArtistArtworkGenerator.headerPixelSide
             )
             return ResolvedHeaderArtwork(
                 selectionIdentity: selectionIdentity,
@@ -555,6 +556,12 @@ final class DetailHeaderArtworkResolver {
                 image: image,
                 signature: signature
             )
+
+            // Hand back the saved file like any later visit. The image just drawn is full size, and
+            // a page of cards holding it kept several megabytes for each one.
+            if let persisted = resolvePersistedFile(playlistID: playlistID, selectionIdentity: selectionIdentity) {
+                return persisted
+            }
 
             let generatedURL = paths.playlistGeneratedArtworkURL(for: playlistID)
             return ResolvedHeaderArtwork(

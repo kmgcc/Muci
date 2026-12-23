@@ -929,7 +929,8 @@ struct LibraryDetailHeaderView: View {
                 let artistTrackSources = artistTracks.map { $0.artistArtworkSource() }
                 guard let generatedArtwork = await ArtistArtworkGenerator.shared.generateArtwork(
                     artistName: entry.displayName,
-                    trackSources: artistTrackSources
+                    trackSources: artistTrackSources,
+                    pixelSide: ArtistArtworkGenerator.headerPixelSide
                 ) else {
                     await MainActor.run { isArtworkActionInFlight = false }
                     return
@@ -1181,7 +1182,8 @@ struct ArtistInfoEditSheet: View {
             let trackSources = artistTracks.map { $0.artistArtworkSource() }
             let image = await ArtistArtworkGenerator.shared.generateArtwork(
                 artistName: entry.displayName,
-                trackSources: trackSources
+                trackSources: trackSources,
+                pixelSide: ArtistArtworkGenerator.headerPixelSide
             )
             await MainActor.run {
                 isArtworkGenerationInFlight = false

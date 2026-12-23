@@ -47,6 +47,8 @@ actor ArtistArtworkGenerator {
 
     private nonisolated static let placeholderCache = PlaceholderCacheBox()
     private nonisolated static let defaultPlaceholderPixelSide = 256
+    /// The detail header shows its cover at 220 points, and saves it to a file.
+    nonisolated static let headerPixelSide = 512
 
     nonisolated func clearMemory() {
         Self.placeholderCache.cache.removeAllObjects()
@@ -116,9 +118,20 @@ actor ArtistArtworkGenerator {
         let canvasSize = CGSize(width: side, height: side)
         let gradient = resolveGradientSpec(artistName: artistName, trackSources: trackSources)
 
-        let image = NSImage(size: canvasSize)
-        image.lockFocus()
-        defer { image.unlockFocus() }
+        // `lockFocus` draws at the display's scale and depth, eight times the
+        // bytes of the requested size on a 2x wide-gamut display.
+        guard let context = CGContext(
+            data: nil,
+            width: Int(side),
+            height: Int(side),
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
 
         let canvasRect = CGRect(origin: .zero, size: canvasSize)
         if let backgroundGradient = NSGradient(colors: [gradient.startColor, gradient.endColor]) {
@@ -170,7 +183,7 @@ actor ArtistArtworkGenerator {
             with: textRect,
             options: [.usesLineFragmentOrigin, .usesFontLeading]
         )
-        return image
+        return context.makeImage().map { NSImage(cgImage: $0, size: canvasSize) }
     }
 
     private nonisolated static func placeholderCacheKey(
