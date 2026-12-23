@@ -23,6 +23,12 @@ final class AutomationLibraryTests: XCTestCase {
         _ = AutomationUnattended.isActive
     }
 
+    /// The test host is the regular App binary; it opts into unattended
+    /// confirmations in `setUp` above so the scope prompts never block a run.
+    func testUnattendedConfirmationsAreOnInTheTestHost() {
+        XCTAssertTrue(AutomationUnattended.isActive)
+    }
+
     override func setUp() async throws {
         // Socket paths are short.
         root = URL(fileURLWithPath: "/private/tmp/muci-\(UUID().uuidString.prefix(8))", isDirectory: true)
