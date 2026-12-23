@@ -148,7 +148,7 @@ func bench() throws {
 /// Multiplies a migrated library's tracks (assets, locations, stats,
 /// metadata, links; albums too) by `factor` for 20K-scale measurements.
 func scale(_ destination: URL, factor: Int) throws {
-    try? FileManager.default.removeItem(at: destination)
+    guard !FileManager.default.fileExists(atPath: destination.path) else { print("\(destination.path) exists"); exit(2) }
     try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
     let source = try DatabaseQueue(path: root.appendingPathComponent("Library.sqlite").path)
     try source.inDatabase { db in try db.execute(sql: "VACUUM INTO ?", arguments: [destination.appendingPathComponent("Library.sqlite").path]) }

@@ -10,7 +10,12 @@ func backupBench(_ root: URL) throws {
     func pct(_ values: [Double], _ p: Double) -> Double { let s = values.sorted(); return s.isEmpty ? 0 : s[min(Int(Double(s.count) * p), s.count - 1)] }
     let dbURL = root.appendingPathComponent("Library.sqlite")
     func size(_ url: URL) -> Int64 { ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? NSNumber)?.int64Value ?? 0 }
-    try? FileManager.default.removeItem(at: store.backupsURL)
+    // It writes to the library and clears its backups afterwards.
+    guard LibraryStore.backups(at: root).isEmpty else {
+        try store.close()
+        print("this library has backups; measure a copy without them")
+        exit(2)
+    }
     try store.pool.write { db in try db.execute(sql: "INSERT OR REPLACE INTO library_setting (key, value) VALUES ('bench.counter', 0), ('bench.durable', 0)") }
     try store.pool.writeWithoutTransaction { db in _ = try db.checkpoint(.truncate) }
     print(String(format: "database %.1f MB", Double(size(dbURL)) / 1_048_576))
