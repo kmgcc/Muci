@@ -175,3 +175,35 @@ final class MelismaBackdropAndControlTests: XCTestCase {
         return try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
     }
 }
+
+final class MetalLayerDrawablesTests: XCTestCase {
+    @MainActor
+    func testReleasedLayerStartsOverAtTheNextSize() throws {
+        let layer = CAMetalLayer()
+        layer.device = try XCTUnwrap(MTLCreateSystemDefaultDevice())
+        layer.pixelFormat = .rgba16Float
+        layer.drawableSize = CGSize(width: 1024, height: 1024)
+        weak var first: MTLTexture?
+        autoreleasepool {
+            let drawable = layer.nextDrawable()
+            first = drawable?.texture
+            drawable?.present()
+        }
+        XCTAssertNotNil(first, "The layer should still hold the drawable it presented")
+
+        layer.releaseDrawables()
+        XCTAssertEqual(layer.drawableSize, CGSize(width: 1, height: 1))
+        RunLoop.main.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertNil(first)
+
+        layer.drawableSize = CGSize(width: 640, height: 360)
+        XCTAssertEqual(layer.nextDrawable()?.texture.width, 640)
+    }
+
+    @MainActor
+    func testBackdropDrawsHalfTheBackingResolution() {
+        let size = MelismaMeshBackdropView.Coordinator.drawableSize(for: CGSize(width: 3372, height: 1921))
+        XCTAssertEqual(size, CGSize(width: 1686, height: 961))
+        XCTAssertEqual(MelismaMeshBackdropView.Coordinator.drawableSize(for: .zero), CGSize(width: 1, height: 1))
+    }
+}

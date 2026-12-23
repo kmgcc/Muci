@@ -9,6 +9,7 @@
 import AppKit
 import ImageIO
 import MelismaBackground
+import MetalKit
 import SwiftUI
 
 enum AppleMeshBackgroundSpeed: String, CaseIterable, Identifiable {
@@ -228,6 +229,12 @@ struct MelismaMeshBackdropView: NSViewRepresentable {
         private var consumer: UUID?
         private var energy = BackdropAudioEnergy.zero
 
+        /// Share of the backing resolution the backdrop is drawn at. It is a blurred
+        /// gradient composed at a quarter of the resolution, so half the pixels per
+        /// side, scaled up in half-float, look the same (within 2/255 of a
+        /// full-resolution frame) and take a quarter of the memory and fill.
+        private static let drawableShare = 0.5
+
         fileprivate func attach(to host: AppleMeshHostView) {
             self.host = host
             host.onVisibilityChanged = { [weak self] in self?.reconcile() }
@@ -278,6 +285,7 @@ struct MelismaMeshBackdropView: NSViewRepresentable {
                 view.frame = host.bounds
                 host.addSubview(view)
             }
+            sizeDrawable(of: view, in: host)
 
             if animated {
                 startSampling()
@@ -302,6 +310,24 @@ struct MelismaMeshBackdropView: NSViewRepresentable {
             backdrop.removeFromSuperview()
             backdrop.isPlaying = false
             backdrop.releaseRenderingResources()
+            (Self.metalView(of: backdrop)?.layer as? CAMetalLayer)?.releaseDrawables()
+        }
+
+        /// The Kit's Metal view, which follows the backing resolution on its own.
+        private static func metalView(of backdrop: FluidBackdropView) -> MTKView? {
+            backdrop.subviews.lazy.compactMap { $0 as? MTKView }.first
+        }
+
+        private func sizeDrawable(of backdrop: FluidBackdropView, in host: NSView) {
+            guard let metal = Self.metalView(of: backdrop) else { return }
+            metal.autoResizeDrawable = false
+            let size = Self.drawableSize(for: host.convertToBacking(host.bounds).size)
+            if metal.drawableSize != size { metal.drawableSize = size }
+        }
+
+        static func drawableSize(for backing: CGSize) -> CGSize {
+            CGSize(width: max(1, (backing.width * drawableShare).rounded()),
+                   height: max(1, (backing.height * drawableShare).rounded()))
         }
 
         private func startSampling() {
@@ -357,6 +383,11 @@ private final class AppleMeshHostView: NSView {
 
     override func viewDidUnhide() {
         super.viewDidUnhide()
+        onVisibilityChanged?()
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
         onVisibilityChanged?()
     }
 
