@@ -164,6 +164,7 @@ struct DebugAutomationHandler {
             "contentCenterY": .number(Double(geometry.centerMinYInWindow + contentHeight / 2)),
             "opticalBias": .number(Double(bias)),
         ])
+        payload["pane"] = .object(AppKitMainSplitWindowController.debugPaneDiagnostics().mapValues { Self.jsonValue($0) })
         if let presentation {
             payload["playback"] = .object([
                 "title": .string(presentation.title),
@@ -209,6 +210,16 @@ struct DebugAutomationHandler {
 
     private static func fullscreenKeyWindow() -> NSWindow? {
         NSApp.windows.first { $0.isVisible && $0.title.contains("Fullscreen") }
+    }
+
+    private static func jsonValue(_ value: Any) -> AutomationJSONValue {
+        switch value {
+        case let flag as Bool: return .boolean(flag)
+        case let number as Int: return .number(Double(number))
+        case let number as Double: return .number(number)
+        case let text as String: return .string(text)
+        default: return .string(String(describing: value))
+        }
     }
 
     // MARK: - Actions
@@ -448,6 +459,19 @@ struct DebugAutomationHandler {
             )
             return state(appSession: appSession)
 
+        case "lyrics.set":
+            let visible = params["visible"]?.boolValue ?? true
+            AppKitMainSplitWindowController.setLyricsVisible(visible, animated: params["animated"]?.boolValue ?? true)
+            return state(appSession: appSession)
+
+        case "lyrics.toggleCustom":
+            AppKitMainSplitWindowController.toggleLyricsVisibility(animated: params["animated"]?.boolValue ?? true)
+            return state(appSession: appSession)
+
+        case "lyrics.toggleAppKit":
+            AppKitMainSplitWindowController.toggleInspector(appSession: appSession)
+            return state(appSession: appSession)
+
         case "wait":
             let seconds = min(max(params["seconds"]?.numberValue ?? 0.3, 0), 10)
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
@@ -487,6 +511,14 @@ private extension AutomationJSONValue {
     var numberValue: Double? {
         if case .number(let value) = self { return value }
         return nil
+    }
+
+    var boolValue: Bool? {
+        switch self {
+        case .boolean(let value): return value
+        case .number(let value): return value != 0
+        default: return nil
+        }
     }
 }
 
