@@ -3,8 +3,9 @@
 //  kmgccc_player
 //
 
-import Foundation
+import CryptoKit
 import Darwin
+import Foundation
 
 private nonisolated enum NCMFileReading {
     static func readIfPresent(_ url: URL) throws -> Data? {
@@ -283,9 +284,10 @@ nonisolated enum NCMConversionRegistryError: Error, LocalizedError, Equatable {
 actor NCMConversionRegistry {
     private let url: URL
     private let fileManager = FileManager.default
-    /// The decoded form of `loadedBytes`, or nil when it has to be decoded.
+    /// The decoded form of the file `loadedDigest` was taken from, or nil when
+    /// it has to be decoded. The file itself can be several megabytes.
     private var journal: NCMConversionJournal?
-    private var loadedBytes: Data?
+    private var loadedDigest: SHA256.Digest?
     private var stalePendingRecoveryIDs: [UUID] = []
 
     init(paths: LibraryPaths) {
@@ -296,18 +298,19 @@ actor NCMConversionRegistry {
         guard let data = try NCMFileReading.readIfPresent(url) else {
             let empty = NCMConversionJournal()
             journal = empty
-            loadedBytes = nil
+            loadedDigest = nil
             stalePendingRecoveryIDs = []
             return empty
         }
         // Every lookup loads the journal, and a launch makes one per recorded
         // conversion. Unchanged bytes decode to the same journal.
-        if let journal, data == loadedBytes { return journal }
+        let digest = SHA256.hash(data: data)
+        if let journal, digest == loadedDigest { return journal }
         journal = nil
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         var decoded = try decoder.decode(NCMConversionJournal.self, from: data)
-        loadedBytes = data
+        loadedDigest = digest
         guard decoded.schemaVersion == NCMConversionJournal.currentSchemaVersion else {
             throw NCMConversionRegistryError.unsupportedSchema(decoded.schemaVersion)
         }
@@ -677,7 +680,7 @@ actor NCMConversionRegistry {
         }
         defer { _ = kmgccc_flock(fd, LOCK_UN) }
         let diskBytes = try NCMFileReading.readIfPresent(url)
-        guard diskBytes == loadedBytes else {
+        guard diskBytes.map({ SHA256.hash(data: $0) }) == loadedDigest else {
             journal = nil
             throw NCMConversionRegistryError.concurrentUpdate
         }
@@ -696,7 +699,7 @@ actor NCMConversionRegistry {
         // Dates lose their fraction on disk, so the next load decodes what was
         // written instead of keeping `value`.
         journal = nil
-        loadedBytes = data
+        loadedDigest = SHA256.hash(data: data)
     }
 
     private static func sameSource(_ lhs: NCMConversionRecord, _ rhs: NCMConversionRecord) -> Bool {
