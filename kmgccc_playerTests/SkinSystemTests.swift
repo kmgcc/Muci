@@ -1353,3 +1353,161 @@ final class SkinFullscreenCapabilityTests: XCTestCase {
         try JSONDecoder().decode(SkinFullscreenCapabilities.self, from: Data(json.utf8))
     }
 }
+
+final class SkinGPUCanvasTests: XCTestCase {
+    @MainActor
+    private func compile(_ children: String) throws -> SkinCompiledSceneNode {
+        let document = try JSONDecoder().decode(SkinSceneV2Document.self, from: Data("{\"root\":{\"type\":\"layer\",\"children\":[\(children)]}}".utf8))
+        return try SkinSceneCompiler.compile(document).root
+    }
+
+    private static let gpu = ##""type":"layer","render":"gpu","children":[{"type":"shape","color":"#FFFFFF"}]"##
+
+    @MainActor
+    private static var context: SkinContext {
+        SkinContext(
+            track: nil, playback: .init(isPlaying: false),
+            theme: .init(accentColor: .red, colorScheme: .light, artworkAccentColor: nil, artworkPalette: [],
+                         artworkAverageColor: nil, artBackgroundIsUltraDark: false, spectrumArtworkColors: [], spectrumUsesDarkForeground: false),
+            motionTokens: .standard, motionPolicy: .full, windowSize: .zero, contentBounds: .zero,
+            fullscreenScale: 1, lyricsVisible: false, presentationMode: .nowPlaying, fullscreenHostMode: .none)
+    }
+
+    /// 字潮's backdrop, vignette, accents and lyrics are one group, past the watcher between them.
+    @MainActor
+    func testShippedLyricSkinSharesOneCanvas() throws {
+        let catalog = SkinCatalog(skins: [])
+        NativeSkinComponents.register(in: catalog.components)
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        SkinPackageStore(catalog: catalog, root: root).loadShipped()
+        let skin = try XCTUnwrap(catalog.registeredSkin(for: "user.zichao") as? PackagedSkin)
+        for scene in skin.programs.values {
+            let entries = scene.root.canvasPlan.entries.sorted { $0.key < $1.key }.map(\.value)
+            XCTAssertEqual(entries.compactMap { $0.node.id.split(separator: ":").last.map(String.init) }, ["backdrop", "vignette", "accents", "lyrics"])
+            XCTAssertEqual(entries.map(\.wrapsShape), [false, true, false, false])
+            XCTAssertEqual(entries.map(\.order), [0, 1, 2, 3])
+            XCTAssertEqual(Set(entries.map(\.group)), [0])
+        }
+    }
+
+    @MainActor
+    func testOnlyLayersTheCanvasCanDrawAreShared() throws {
+        let a = "{\"id\":\"a\",\(Self.gpu)}", b = "{\"id\":\"b\",\(Self.gpu)}"
+        func shared(_ children: String) throws -> Int { try compile(children).canvasPlan.entries.count }
+        XCTAssertEqual(try shared("\(a),\(b)"), 2)
+        XCTAssertEqual(try shared(a), 0)
+        // Something SwiftUI draws between them keeps its place in the order.
+        XCTAssertEqual(try shared("\(a),{\"type\":\"text\",\"text\":\"x\"},\(b)"), 0)
+        // What SwiftUI does to a layer's view would miss a canvas elsewhere.
+        XCTAssertEqual(try shared("\(a),{\"id\":\"b\",\"blendMode\":\"screen\",\(Self.gpu)}"), 0)
+        XCTAssertEqual(try shared("\(a),{\"id\":\"b\",\"zIndex\":2,\(Self.gpu)}"), 0)
+        XCTAssertEqual(try shared("\(a),{\"id\":\"b\",\"enter\":{\"type\":\"fade+scale\"},\(Self.gpu)}"), 0)
+        // A gradient with nothing above it stays SwiftUI's.
+        XCTAssertEqual(try shared("\(a),\(b),{\"type\":\"gradient\",\"hitTesting\":false,\"colors\":[\"#000000\",\"#FFFFFF\"]}"), 2)
+    }
+
+    /// Drawing the layers into one target gives what the window server made of separate ones.
+    @MainActor
+    func testSharedPassMatchesSeparateLayers() throws {
+        let renderer = try XCTUnwrap(SkinGPURenderer.shared), presenter = renderer.makePresenter()
+        let width = 96, height = 64
+        func surface(_ seed: UInt64, opaque: Bool, scale: Int) throws -> MTLTexture {
+            let w = width / scale, h = height / scale
+            let texture = try target(renderer.device, width: w, height: h)
+            var state = seed
+            var bytes = [UInt8](repeating: 0, count: w * h * 4)
+            for pixel in 0..<(w * h) {
+                state = state &* 6364136223846793005 &+ 1442695040888963407
+                let alpha = opaque ? 255 : Int(state >> 56)
+                for c in 0..<3 { bytes[pixel * 4 + c] = UInt8(Int((state >> (20 + 9 * UInt64(c))) & 255) * alpha / 255) }
+                bytes[pixel * 4 + 3] = UInt8(alpha)
+            }
+            texture.replace(region: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, withBytes: bytes, bytesPerRow: w * 4)
+            return texture
+        }
+        let part = CGRect(x: 0.25, y: 0.25, width: 0.5, height: 0.5)
+        var frames = [
+            SkinGPUPresentation(surface: try surface(1, opaque: true, scale: 2), grain: 0.08, time: 3),
+            SkinGPUPresentation(surface: try surface(2, opaque: false, scale: 2), viewport: part),
+            SkinGPUPresentation(surface: try surface(3, opaque: false, scale: 1), grain: 0.05, time: 3),
+        ]
+        var expected = [Double](repeating: 0, count: width * height * 4)
+        for frame in frames {
+            let single = try pixels([frame], shared: false, presenter: presenter, device: renderer.device, width: width, height: height)
+            for pixel in 0..<(width * height) {
+                let alpha = Double(single[pixel * 4 + 3]) / 255
+                for c in 0..<4 { expected[pixel * 4 + c] = Double(single[pixel * 4 + c]) + expected[pixel * 4 + c] * (1 - alpha) }
+            }
+        }
+        let shared = try pixels(frames, shared: true, presenter: presenter, device: renderer.device, width: width, height: height)
+        let worst = zip(shared, expected).map { abs(Double($0) - $1) }.max() ?? 255
+        XCTAssertLessThanOrEqual(worst, 2)
+
+        // A layer still fading in counts for its share.
+        frames = [SkinGPUPresentation(surface: try surface(1, opaque: true, scale: 1), opacity: 0.5)]
+        let faded = try pixels(frames, shared: true, presenter: presenter, device: renderer.device, width: width, height: height)
+        XCTAssertEqual(Double(faded[3]), 127.5, accuracy: 1)
+    }
+
+    /// The vignette drawn as a GPU layer looks like the SwiftUI gradient it stands in for, at the
+    /// size its frame was written for.
+    @MainActor
+    func testWrappedGradientMatchesSwiftUI() throws {
+        let root = try compile("""
+        {"id":"a","frame":{"x":0,"y":0,"anchor":"topLeading","width":"100%","height":"100%"},\(Self.gpu)},
+        {"id":"v","type":"gradient","mode":"elliptical","hitTesting":false,"radius":0.71,"opacity":0.8,
+         "frame":{"x":"50%","y":"50%","width":"100%","height":"100%"},
+         "stops":[{"color":"#00000000","at":0},{"color":"=alpha(#000000, 0.23)","at":0.48},{"color":"=alpha(#000000, 0.86)","at":1}]},
+        {"id":"b",\(Self.gpu)}
+        """)
+        let entry = try XCTUnwrap(root.canvasPlan.entries[1])
+        XCTAssertTrue(entry.wrapsShape)
+        let renderer = try XCTUnwrap(SkinGPURenderer.shared)
+        let content = CGSize(width: 320, height: 180), size = CGSize(width: 320, height: 200)
+        let data = SkinSceneData()
+        let snapshot = SkinSceneSnapshot(context: Self.context)
+        let model = SkinGPULayerModel()
+        model.inputs = SkinGPULayerInputs(
+            node: entry.node, data: data, size: size, locals: [:], live: nil, motionTokens: .standard, moves: true, playing: false, active: true,
+            renderScale: 1, resolution: 0.5, frameRate: 0, grain: 0, grainRate: 24, cameraStill: { _, _ in true }, contentSize: content,
+            metricsID: "test", snapshot: snapshot)
+        let frame = try XCTUnwrap(model.frame(at: 1, size: size, pointScale: 1, camera: nil))
+        let scene = model.scene(at: 1, size: size, camera: nil, pixelsPerPoint: 0.5)
+        XCTAssertEqual(scene.items.count, 1)
+        let drawn = try XCTUnwrap(renderer.draw(scene, frame: frame, lens: nil,
+                                                targets: .init(surface: try target(renderer.device, width: 160, height: 100), scratch: [])))
+        let pixels = try pixels([SkinGPUPresentation(surface: drawn)], shared: true, presenter: renderer.makePresenter(), device: renderer.device,
+                                width: 320, height: 200)
+        let view = EllipticalGradient(stops: [.init(color: .black.opacity(0), location: 0), .init(color: .black.opacity(0.23), location: 0.48),
+                                              .init(color: .black.opacity(0.86), location: 1)],
+                                      center: .center, startRadiusFraction: 0, endRadiusFraction: 0.71)
+            .opacity(0.8).frame(width: content.width, height: content.height)
+        let image = NSBitmapImageRep(cgImage: try XCTUnwrap(ImageRenderer(content: view).cgImage))
+        for (x, y) in [(160, 90), (20, 90), (160, 8), (300, 170), (80, 40), (4, 4)] {
+            let gpu = Double(pixels[(y * 320 + x) * 4 + 3]) / 255
+            let swiftUI = Double(try XCTUnwrap(image.colorAt(x: x, y: y)).alphaComponent)
+            XCTAssertEqual(gpu, swiftUI, accuracy: 0.012, "at \(x), \(y)")
+        }
+        XCTAssertEqual(pixels[(195 * 320 + 160) * 4 + 3], 0, "Nothing below the gradient's own frame")
+    }
+
+    private func target(_ device: MTLDevice, width: Int, height: Int) throws -> MTLTexture {
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm, width: width, height: height, mipmapped: false)
+        descriptor.usage = [.renderTarget, .shaderRead]
+        descriptor.storageMode = .shared
+        return try XCTUnwrap(device.makeTexture(descriptor: descriptor))
+    }
+
+    @MainActor
+    private func pixels(_ frames: [SkinGPUPresentation], shared: Bool, presenter: SkinGPUPresenter, device: MTLDevice, width: Int, height: Int) throws -> [UInt8] {
+        let output = try target(device, width: width, height: height)
+        let buffer = try XCTUnwrap(presenter.makeCommandBuffer())
+        presenter.encode(frames, shared: shared, into: output, buffer: buffer)
+        buffer.commit()
+        buffer.waitUntilCompleted()
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        output.getBytes(&bytes, bytesPerRow: width * 4, from: MTLRegionMake2D(0, 0, width, height), mipmapLevel: 0)
+        return bytes
+    }
+}

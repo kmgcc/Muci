@@ -30,7 +30,8 @@ nonisolated struct SkinGPUPost {
     var lut: Float = 0
     /// Encoded display headroom (1.0 in SDR, >1.0 in extended Display P3 HDR).
     var headroom: Float = 1
-    var postPad: Float = 0
+    /// The layer's share on a canvas it shares, last pass only.
+    var opacity: Float = 1
 }
 
 /// The `fov` filter of a GPU layer, in points.
