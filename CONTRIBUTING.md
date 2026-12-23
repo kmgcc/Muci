@@ -25,7 +25,7 @@ git switch -c your-branch-name
 
 - macOS 26.0 或更新版本（Apple Silicon Mac）
 - Xcode 26.2 或更新版本（Swift 6）
-- ARM64 Python 3.12
+- ARM64 Python 3.12（须支持 macOS 26，见 [外部组件](docs/dependencies.md#准备环境)）
 - CMake 3.15 或更新版本
 - Git、Git LFS、curl 和 Xcode Command Line Tools
 

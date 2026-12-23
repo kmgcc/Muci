@@ -7,10 +7,11 @@ LDDC_BUILD_DIR="$WORK_DIR/lddc"
 LDDC_PYINSTALLER_VERSION="6.21.0"
 
 lddc_stamp_value() {
-  printf 'source=%s\npython=%s\npyinstaller=%s\narch=arm64' \
+  printf 'source=%s\npython=%s\npyinstaller=%s\narch=arm64\nminimum-macos=%s' \
     "$(hash_inputs "$LDDC_SOURCE/src" "$LDDC_SOURCE/pyproject.toml" "$LDDC_SOURCE/lddc_server_entry.py" "$LDDC_SOURCE/build_pyinstaller.sh")" \
-    "$($PYTHON_BIN --version 2>&1)" \
-    "$LDDC_PYINSTALLER_VERSION"
+    "$("$PYTHON_BIN" --version 2>&1) for macOS $(python_minimum_macos "$PYTHON_BIN")" \
+    "$LDDC_PYINSTALLER_VERSION" \
+    "$MINIMUM_MACOS"
 }
 
 lddc_ready() {
@@ -39,6 +40,8 @@ lddc_prepare() {
       LDDC_BUILD_DIR="$LDDC_BUILD_DIR" \
       LDDC_OUTPUT_DIR="$LDDC_PRODUCT" \
       "$LDDC_SOURCE/build_pyinstaller.sh"
+  runs_on_minimum_macos "$LDDC_PRODUCT" \
+    || bootstrap_fail "$LDDC_COMPONENT" "Some binaries need a macOS newer than $MINIMUM_MACOS: $(binaries_needing_newer_macos "$LDDC_PRODUCT" | /usr/bin/head -n 3)" "Run: uv python install 3.12"
   write_stamp "$LDDC_PRODUCT" "$(lddc_stamp_value)"
   lddc_ready \
     || bootstrap_fail "$LDDC_COMPONENT" "ARM64 product failed validation." "Run ./scripts/bootstrap.sh --force --component lddc"

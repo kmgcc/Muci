@@ -58,8 +58,28 @@ source "$ROOT/scripts/lib/common.sh"
 trap bootstrap_cleanup EXIT
 trap 'bootstrap_cleanup; exit 130' INT TERM
 
-PYTHON_BIN="${KMGCCC_ARM_PYTHON:-${LDDC_ARM_PYTHON:-${QQMUSIC_HELPER_ARM_PYTHON:-$(command -v python3.12 || true)}}}"
+python_minimum_macos() {
+  "$1" -c 'import sysconfig; print(sysconfig.get_config_var("MACOSX_DEPLOYMENT_TARGET") or "")' 2>/dev/null || true
+}
+
+# The Python that builds a helper is packed into it. Homebrew's runs only on
+# the macOS it was installed on, so uv's portable build steps in there.
+find_python() {
+  local candidate="${KMGCCC_ARM_PYTHON:-${LDDC_ARM_PYTHON:-${QQMUSIC_HELPER_ARM_PYTHON:-}}}"
+  if [[ -n "$candidate" ]]; then printf '%s' "$candidate"; return; fi
+  candidate="$(command -v python3.12 || true)"
+  if [[ -n "$candidate" ]] && version_at_most "$(python_minimum_macos "$candidate")" "$MINIMUM_MACOS"; then
+    printf '%s' "$candidate"; return
+  fi
+  if command -v uv >/dev/null 2>&1; then
+    candidate="$(uv python find --managed-python 3.12 2>/dev/null || true)"
+  fi
+  printf '%s' "$candidate"
+}
+
+PYTHON_BIN="$(find_python)"
 export PYTHON_BIN
+export MACOSX_DEPLOYMENT_TARGET="$MINIMUM_MACOS"
 
 component_selected() {
   [[ -z "$SELECTED_COMPONENT" || "$SELECTED_COMPONENT" == "$1" ]]
@@ -80,6 +100,9 @@ check_environment() {
       || bootstrap_fail Environment "Python must run as arm64: $PYTHON_BIN" "Set KMGCCC_ARM_PYTHON to an ARM64 Python 3.12 executable."
     [[ "$($PYTHON_BIN -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')" == "3.12" ]] \
       || bootstrap_fail Environment "Python 3.12 is required: $PYTHON_BIN"
+    version_at_most "$(python_minimum_macos "$PYTHON_BIN")" "$MINIMUM_MACOS" \
+      || bootstrap_fail Environment "This Python needs macOS $(python_minimum_macos "$PYTHON_BIN"); the App supports macOS $MINIMUM_MACOS: $PYTHON_BIN" \
+        "Run: uv python install 3.12"
   fi
   if component_selected mediaremote; then
     require_command cmake "Install CMake 3.15 or newer."
