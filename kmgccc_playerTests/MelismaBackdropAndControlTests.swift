@@ -3,6 +3,7 @@ import MelismaBackground
 import MelismaControls
 import MotionKit
 import SwiftUI
+import CoreImage
 import XCTest
 
 @testable import kmgccc_player
@@ -244,6 +245,97 @@ final class SurfaceBackedImageTests: XCTestCase {
     func testSmallImageStaysAsItIs() throws {
         let source = try image(side: 256, space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)))
         XCTAssertTrue(SurfaceBackedImage.make(from: source) === source)
+    }
+}
+
+/// The drawn tints replace Core Image filters and have to look the same.
+final class PaperTintRendererTests: XCTestCase {
+    private let side = 128
+
+    private func source(_ name: CFString) throws -> CGImage {
+        var bytes = [UInt8](repeating: 255, count: side * side * 4)
+        for y in 0..<side {
+            for x in 0..<side {
+                let alpha = x < side / 2 ? 255 : 255 - y
+                let color = [x * 2, y * 2, (x * 7 + y * 3) % 256]
+                for channel in 0..<3 { bytes[(y * side + x) * 4 + channel] = UInt8(color[channel] * alpha / 255) }
+                bytes[(y * side + x) * 4 + 3] = UInt8(alpha)
+            }
+        }
+        let context = try XCTUnwrap(CGContext(
+            data: &bytes, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+            space: try XCTUnwrap(CGColorSpace(name: name)), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        return try XCTUnwrap(context.makeImage())
+    }
+
+    private func pixels(_ image: CGImage) throws -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: side * side * 4)
+        let context = try XCTUnwrap(CGContext(
+            data: &bytes, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+            space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3)),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setBlendMode(.copy)
+        context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+        return bytes
+    }
+
+    private func controls(_ image: CIImage, _ saturation: Double, _ contrast: Double, _ brightness: Double) -> CIImage {
+        image.applyingFilter("CIColorControls", parameters: [
+            kCIInputSaturationKey: saturation, kCIInputContrastKey: contrast, kCIInputBrightnessKey: brightness,
+        ])
+    }
+
+    private func assertSame(_ filtered: CIImage, _ drawn: CGImage?, line: UInt = #line) throws {
+        let expected = try XCTUnwrap(SharedCoreImageContext.context.createCGImage(
+            filtered, from: CGRect(x: 0, y: 0, width: side, height: side), format: .RGBA8,
+            colorSpace: CGColorSpace(name: CGColorSpace.displayP3)))
+        let difference = zip(try pixels(expected), try pixels(XCTUnwrap(drawn))).map { abs(Int($0) - Int($1)) }.max()
+        XCTAssertLessThanOrEqual(try XCTUnwrap(difference), 2, line: line)
+    }
+
+    func testPaperMatchesTheFilters() throws {
+        let renderer = try XCTUnwrap(PaperTintRenderer.shared)
+        let dark = SIMD3<Float>(0.35, 0.12, 0.2), light = SIMD3<Float>(0.98, 0.9, 0.85)
+        let gradient = CIImage(cgImage: try XCTUnwrap({
+            var bytes = [UInt8](repeating: 255, count: 256 * 4)
+            for x in 0..<256 {
+                let color = dark + (light - dark) * Float(x) / 255
+                for channel in 0..<3 { bytes[x * 4 + channel] = UInt8((color[channel] * 255).rounded()) }
+            }
+            return CGContext(
+                data: &bytes, width: 256, height: 1, bitsPerComponent: 8, bytesPerRow: 1024,
+                space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
+        }()))
+        for name in [CGColorSpace.sRGB, CGColorSpace.displayP3] {
+            for isDark in [false, true] {
+                let image = try source(name), input = CIImage(cgImage: image)
+                let mapped = controls(input, 0, 1.08, 0)
+                    .applyingFilter("CIColorMap", parameters: ["inputGradientImage": gradient])
+                    .applyingFilter("CIColorMatrix", parameters: ["inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0.78)])
+                    .applyingFilter("CISourceOverCompositing", parameters: [
+                        kCIInputBackgroundImageKey: controls(input, 0.2, 1.10, 0),
+                    ])
+                let filtered = controls(controls(mapped, 1.1, 1.02, 0), 1, isDark ? 1.010 : 1.015, isDark ? 0.004 : 0.032)
+                try assertSame(filtered, renderer.render(image, paper: .init(
+                    gradient: [dark, light], mapAlpha: 0.78, originalSaturation: 0.2, saturationBoost: 1.1, isDark: isDark)))
+            }
+        }
+    }
+
+    func testCircleMatchesTheFilters() throws {
+        let renderer = try XCTUnwrap(PaperTintRenderer.shared)
+        let image = try source(CGColorSpace.sRGB)
+        let filtered = controls(CIImage(cgImage: image), 0, 1.24, -0.44).applyingFilter("CIColorMatrix", parameters: [
+            "inputRVector": CIVector(x: 0.3, y: 0, z: 0, w: 0),
+            "inputGVector": CIVector(x: 0, y: 0.6, z: 0, w: 0),
+            "inputBVector": CIVector(x: 0, y: 0, z: 0.65, w: 0),
+            "inputAVector": CIVector(x: 0, y: 0, z: 0, w: 0.8),
+            "inputBiasVector": CIVector(x: 0.7, y: 0.4, z: 0.35, w: 0),
+        ])
+        try assertSame(filtered, renderer.render(image, circle: .init(
+            saturation: 0, contrast: 1.24, brightness: -0.44, alpha: 0.8,
+            scale: SIMD3(0.3, 0.6, 0.65), bias: SIMD3(0.7, 0.4, 0.35))))
     }
 }
 

@@ -2,7 +2,7 @@
 //  SurfaceBackedImage.swift
 //  myPlayer2
 //
-//  kmgccc_player - Large covers that are shown without a second copy
+//  kmgccc_player - Pictures that are shown without a second copy
 //
 
 import CoreGraphics
@@ -19,14 +19,9 @@ nonisolated enum SurfaceBackedImage {
     /// Returns the image itself if it is small, not 8-bit RGB, or on failure.
     static func make(from image: CGImage) -> CGImage {
         guard image.width * image.height >= minimumPixels, image.bitsPerComponent == 8,
-              let colorSpace = image.colorSpace, colorSpace.model == .rgb else { return image }
-        let attributes = [
-            kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
-            kCVPixelBufferCGImageCompatibilityKey: true,
-        ] as CFDictionary
-        var created: CVPixelBuffer?
-        CVPixelBufferCreate(nil, image.width, image.height, kCVPixelFormatType_32BGRA, attributes, &created)
-        guard let buffer = created else { return image }
+              let colorSpace = image.colorSpace, colorSpace.model == .rgb,
+              let buffer = makeBuffer(width: image.width, height: image.height, colorSpace: colorSpace)
+        else { return image }
         CVPixelBufferLockBaseAddress(buffer, [])
         let context = CGContext(
             data: CVPixelBufferGetBaseAddress(buffer), width: image.width, height: image.height,
@@ -37,9 +32,25 @@ nonisolated enum SurfaceBackedImage {
         context?.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         CVPixelBufferUnlockBaseAddress(buffer, [])
         guard context != nil else { return image }
-        CVBufferSetAttachment(buffer, kCVImageBufferCGColorSpaceKey, colorSpace, .shouldPropagate)
-        var result: CGImage?
-        VTCreateCGImageFromCVPixelBuffer(buffer, options: nil, imageOut: &result)
-        return result ?? image
+        return self.image(showing: buffer) ?? image
+    }
+
+    /// A premultiplied 8-bit BGRA buffer that Metal can draw into.
+    static func makeBuffer(width: Int, height: Int, colorSpace: CGColorSpace) -> CVPixelBuffer? {
+        let attributes = [
+            kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
+            kCVPixelBufferCGImageCompatibilityKey: true,
+            kCVPixelBufferMetalCompatibilityKey: true,
+        ] as CFDictionary
+        var buffer: CVPixelBuffer?
+        CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, attributes, &buffer)
+        if let buffer { CVBufferSetAttachment(buffer, kCVImageBufferCGColorSpaceKey, colorSpace, .shouldPropagate) }
+        return buffer
+    }
+
+    static func image(showing buffer: CVPixelBuffer) -> CGImage? {
+        var image: CGImage?
+        VTCreateCGImageFromCVPixelBuffer(buffer, options: nil, imageOut: &image)
+        return image
     }
 }
