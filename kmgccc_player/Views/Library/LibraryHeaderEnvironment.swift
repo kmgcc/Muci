@@ -40,6 +40,9 @@ extension EnvironmentValues {
     }
 }
 
+// The rims drawn over these buttons leave clicks to them: on macOS 26 a
+// stroked shape in front of a button takes every click inside it.
+
 struct HeaderPlayButton: View {
     @Environment(\.libraryPresentedAccentColor) private var presentedAccentColor
 
@@ -78,6 +81,7 @@ struct HeaderPlayButton: View {
         .overlay {
             Capsule()
                 .strokeBorder(Color.white.opacity(0.15), lineWidth: 0.5)
+                .allowsHitTesting(false)
         }
         .clipShape(Capsule())
         .transaction { transaction in
@@ -138,6 +142,7 @@ struct HeaderArtworkActionButton: View {
         .overlay {
             Circle()
                 .strokeBorder(Color.white.opacity(0.18), lineWidth: 0.5)
+                .allowsHitTesting(false)
         }
         .clipShape(Circle())
         .shadow(color: .black.opacity(0.2), radius: 3, x: 0, y: 1)
@@ -186,6 +191,7 @@ struct HeaderEditButton: View {
         .overlay {
             Circle()
                 .strokeBorder(Color.white.opacity(0.15), lineWidth: 0.5)
+                .allowsHitTesting(false)
         }
         .clipShape(Circle())
         .transaction { transaction in
