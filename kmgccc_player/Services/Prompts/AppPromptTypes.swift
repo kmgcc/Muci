@@ -77,5 +77,7 @@ enum AppPromptObstruction: Hashable, Sendable {
 struct AppPromptRequest {
     let id: AppPromptID
     let tier: AppPromptTier
+    /// Set for a prompt the user opened themself, which test mode still shows.
+    var isUserInitiated = false
     let present: @MainActor () -> Bool
 }

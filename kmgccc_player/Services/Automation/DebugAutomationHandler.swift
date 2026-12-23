@@ -7,9 +7,9 @@
 //  Requests arrive through the normal Automation IPC listener, so they use the
 //  same socket, installation secret and peer checks as every other automation
 //  call. The handler is compiled only into Debug builds and only answers while
-//  the App runs with `KMGCCC_DEBUG_UI_HOOKS=1`. It calls the same entry points
-//  as the sidebar, toolbar, menu commands and fullscreen manager; it never
-//  writes the resulting state directly.
+//  the App runs with `KMGCCC_DEBUG_UI_HOOKS=1` or `KMGCCC_TEST_MODE=1`. It calls
+//  the same entry points as the sidebar, toolbar, menu commands and fullscreen
+//  manager; it never writes the resulting state directly.
 //
 
 #if DEBUG
@@ -431,7 +431,13 @@ struct DebugAutomationHandler {
             return state(appSession: appSession)
 
         case "guide.reset":
-            appSession.externalAudioCaptureGuide?.resetForDebugging()
+            if let guide = appSession.externalAudioCaptureGuide {
+                // Test mode does not start the guide at launch; asking for it does.
+                if !guide.isStarted {
+                    guide.start(currentSource: appSession.playbackCoordinator?.activeSource ?? .local)
+                }
+                guide.resetForDebugging()
+            }
             return state(appSession: appSession)
 
         case "capture.setEnabled":

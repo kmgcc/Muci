@@ -1539,7 +1539,8 @@ final class AppSessionHost: ObservableObject {
             if persistedLibraryRecoveryState != nil {
                 Log.info("[LibrarySession] no active library; persisted recovery state defers default creation", category: .library)
             } else if let defaultContext = await ensureFactoryDefaultLibraryIfNeeded(
-                defersFirstLibraryToSetup: true
+                // Test mode shows no setup, so the library is created here.
+                defersFirstLibraryToSetup: !promptCoordinator.holdsBackUnsolicitedPrompts
             ) {
                 // The default-library path is either opened or created by the
                 // lifecycle service. Both paths activate the session before
@@ -2270,8 +2271,10 @@ final class AppSessionHost: ObservableObject {
             autoPresentLibrarySetupIfNeeded()
         }
         promptCoordinator.endLaunchSequence()
-        featureDiscovery?.start()
-        externalAudioCaptureGuide?.start(currentSource: playbackCoordinator?.activeSource ?? .local)
+        if !promptCoordinator.holdsBackUnsolicitedPrompts {
+            featureDiscovery?.start()
+            externalAudioCaptureGuide?.start(currentSource: playbackCoordinator?.activeSource ?? .local)
+        }
         Log.debug("[Lifecycle] launch prompts queued", category: .ui)
 
         UpdateCoordinator.shared.bindBackgroundWork(scheduler: backgroundWorkScheduler)

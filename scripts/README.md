@@ -34,9 +34,12 @@ CONFIGURATION=Release ./scripts/build_and_run.sh
 ./scripts/build_and_run.sh --dev      # 沿用上次的开发数据
 ./scripts/build_and_run.sh --fresh    # 开发数据移入废纸篓，按全新安装启动
 ./scripts/build_and_run.sh --upgrade-from 26   # 按从 Build 26 升级后的首次启动运行
+./scripts/build_and_run.sh --dev --test-mode   # 自动化测试：启用调试钩子，收起主动出现的提示
 ```
 
 `--upgrade-from` 沿用开发资料库，每次启动都重放升级后的首次启动，并缩短提示的等待时间。
+
+`--test-mode` 等同于设置 `KMGCCC_TEST_MODE=1`，仅用于 Debug 构建。新手引导、更新公告、功能提示、自动更新检查与季节装饰保持收起，提示状态写入独立的临时偏好域；首次启动直接建立默认资料库。从设置中打开引导、`--upgrade-from` 或季节装饰启动参数等明确要求的内容照常显示。
 
 默认资料库位于 `~/Music/Muci Dev/`，构建产物位于 `build/DerivedData-dev/`。启动前仍会结束正在运行的 Muci。
 

@@ -622,6 +622,117 @@ final class OnboardingTests: XCTestCase {
     }
 }
 
+// MARK: - Test mode
+
+#if DEBUG
+@MainActor
+final class AppTestModeTests: XCTestCase {
+    private static let testMode = ["KMGCCC_TEST_MODE": "1"]
+    private var presented: [String] = []
+
+    private func options(_ extra: [String: String] = [:]) -> PromptDebugLaunchOptions {
+        PromptDebugLaunchOptions(environment: Self.testMode.merging(extra) { $1 })
+    }
+
+    func testSwitchAlsoTurnsOnTheHooks() {
+        XCTAssertTrue(DebugUIHooks.isRequested(in: Self.testMode))
+        XCTAssertTrue(DebugUIHooks.isRequested(in: ["KMGCCC_DEBUG_UI_HOOKS": "1"]))
+        XCTAssertFalse(DebugUIHooks.isRequested(in: [:]))
+        XCTAssertFalse(DebugUIHooks.isRequested(in: ["KMGCCC_TEST_MODE": "0"]))
+    }
+
+    func testHooksAloneLeavePromptsAlone() {
+        let environment = ["KMGCCC_DEBUG_UI_HOOKS": "1"]
+        let options = PromptDebugLaunchOptions(environment: environment)
+        XCTAssertFalse(AppTestMode.isRequested(in: environment))
+        XCTAssertFalse(options.holdsBackUnsolicitedPrompts)
+        XCTAssertNil(options.sandboxSuiteName)
+    }
+
+    func testPromptSwitchesWinOverTestMode() {
+        XCTAssertTrue(options().holdsBackUnsolicitedPrompts)
+        XCTAssertTrue(options(["KMGCCC_DEBUG_PROMPTS_SANDBOX": "demo"]).holdsBackUnsolicitedPrompts)
+        XCTAssertFalse(options(["KMGCCC_DEBUG_INSTALL_HISTORY": "fresh"]).holdsBackUnsolicitedPrompts)
+        XCTAssertFalse(options(["KMGCCC_DEBUG_COHORT": "upgraded"]).holdsBackUnsolicitedPrompts)
+        XCTAssertFalse(options(["KMGCCC_DEBUG_PROMPTS_FAST": "1"]).holdsBackUnsolicitedPrompts)
+    }
+
+    func testPromptStateGoesToAScratchDomainUnlessOneIsNamed() {
+        XCTAssertNotNil(options().sandboxSuiteName)
+        XCTAssertTrue(options().copiesPromptState)
+
+        let named = options(["KMGCCC_DEBUG_PROMPTS_SANDBOX": "demo"])
+        XCTAssertEqual(named.sandboxSuiteName, "kmgccc.player.debug.prompts.demo")
+        XCTAssertFalse(named.copiesPromptState)
+    }
+
+    func testCoordinatorDropsOnlyUnsolicitedPrompts() {
+        let coordinator = AppPromptCoordinator(holdsBackUnsolicitedPrompts: true)
+        for tier in AppPromptTier.allCases {
+            coordinator.submit(AppPromptRequest(id: AppPromptID("unsolicited.\(tier)"), tier: tier) { [unowned self] in
+                self.presented.append("unsolicited")
+                return true
+            })
+        }
+        coordinator.submit(AppPromptRequest(id: .onboarding, tier: .blocking, isUserInitiated: true) { [unowned self] in
+            self.presented.append("requested")
+            return true
+        })
+        coordinator.endLaunchSequence()
+        XCTAssertEqual(presented, ["requested"])
+
+        coordinator.finish(.onboarding)
+        XCTAssertNil(coordinator.activePrompt)
+        XCTAssertEqual(presented, ["requested"])
+    }
+
+    func testScratchDomainStartsAsACopyAndLeavesTheSourceAlone() throws {
+        let sourceName = "AppTestModeTests.source.\(UUID().uuidString)"
+        let scratchName = "AppTestModeTests.scratch.\(UUID().uuidString)"
+        let source = try XCTUnwrap(UserDefaults(suiteName: sourceName))
+        let scratch = try XCTUnwrap(UserDefaults(suiteName: scratchName))
+        defer {
+            source.removePersistentDomain(forName: sourceName)
+            scratch.removePersistentDomain(forName: scratchName)
+        }
+        AppInstallHistory(defaults: source).recordLaunch(currentBuild: AppBuild(21))
+        source.set(true, forKey: "kmgccc_player.onboarding.pending")
+        source.set("other", forKey: "unrelated")
+        scratch.set(true, forKey: "kmgccc_player.leftover")
+
+        PromptDebugLaunchOptions.copyPromptState(from: source, to: scratch, suiteName: scratchName)
+        XCTAssertTrue(scratch.bool(forKey: "kmgccc_player.onboarding.pending"))
+        XCTAssertNil(scratch.object(forKey: "unrelated"))
+        XCTAssertNil(scratch.object(forKey: "kmgccc_player.leftover"))
+
+        // The test run sees the upgrade; the next normal launch sees it again.
+        let testRun = AppInstallHistory(defaults: scratch).recordLaunch(currentBuild: AppBuild(23))
+        XCTAssertEqual(testRun.upgradedFromBuild, AppBuild(21))
+        scratch.removeObject(forKey: "kmgccc_player.onboarding.pending")
+
+        XCTAssertTrue(source.bool(forKey: "kmgccc_player.onboarding.pending"))
+        let nextLaunch = AppInstallHistory(defaults: source).recordLaunch(currentBuild: AppBuild(23))
+        XCTAssertEqual(nextLaunch.upgradedFromBuild, AppBuild(21))
+    }
+
+    func testSeasonalDecorationAppearsOnlyOnRequest() {
+        func mode(
+            enabled: Bool = true, forced: Bool = false, launch: ChristmasMode = .automatic, heldBack: Bool = true
+        ) -> ChristmasMode {
+            SeasonalEffects.windowMode(isEnabled: enabled, isForced: forced, launchMode: launch, isHeldBack: heldBack)
+        }
+        XCTAssertEqual(mode(), .off)
+        XCTAssertEqual(mode(forced: true), .automatic)
+        XCTAssertEqual(mode(launch: .night), .night)
+
+        // Outside test mode the decision is unchanged.
+        XCTAssertEqual(mode(heldBack: false), .automatic)
+        XCTAssertEqual(mode(enabled: false, heldBack: false), .off)
+        XCTAssertEqual(mode(enabled: false, forced: true, heldBack: false), .automatic)
+    }
+}
+#endif
+
 // MARK: - External Audio Capture Guide
 
 @MainActor
