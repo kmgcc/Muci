@@ -208,6 +208,45 @@ final class MetalLayerDrawablesTests: XCTestCase {
     }
 }
 
+final class SurfaceBackedImageTests: XCTestCase {
+    private func image(side: Int, space: CGColorSpace) throws -> CGImage {
+        let context = try XCTUnwrap(CGContext(
+            data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0, space: space,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        for index in 0..<64 {
+            context.setFillColor(red: CGFloat(index % 8) / 7, green: CGFloat(index / 8) / 7, blue: 0.35, alpha: index % 5 == 0 ? 0.5 : 1)
+            context.fill(CGRect(x: index % 8 * side / 8, y: index / 8 * side / 8, width: side / 8, height: side / 8))
+        }
+        return try XCTUnwrap(context.makeImage())
+    }
+
+    private func pixels(_ image: CGImage) throws -> [UInt8] {
+        var bytes = [UInt8](repeating: 0, count: image.width * image.height * 4)
+        let context = try XCTUnwrap(CGContext(
+            data: &bytes, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
+            space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.setBlendMode(.copy)
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        return bytes
+    }
+
+    func testLargeImageKeepsItsPixelsAndColorSpace() throws {
+        for name in [CGColorSpace.sRGB, CGColorSpace.displayP3] {
+            let source = try image(side: 1024, space: try XCTUnwrap(CGColorSpace(name: name)))
+            let result = SurfaceBackedImage.make(from: source)
+            XCTAssertFalse(result === source)
+            XCTAssertEqual(result.colorSpace?.name, name)
+            let difference = zip(try pixels(source), try pixels(result)).map { abs(Int($0) - Int($1)) }.max()
+            XCTAssertLessThanOrEqual(try XCTUnwrap(difference), 1)
+        }
+    }
+
+    func testSmallImageStaysAsItIs() throws {
+        let source = try image(side: 256, space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)))
+        XCTAssertTrue(SurfaceBackedImage.make(from: source) === source)
+    }
+}
+
 final class TintedBackgroundListTests: XCTestCase {
     private typealias Background = TintedBackground
 
