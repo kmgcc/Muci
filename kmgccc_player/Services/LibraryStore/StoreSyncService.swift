@@ -50,6 +50,8 @@ final class StoreSyncService {
     private static let debounce: TimeInterval = 1.5
     private static let longestWait: TimeInterval = 10
     private static let maxRunning = 2
+    /// Between two looks at folders whose events do not arrive.
+    private static let unwatchedInterval: TimeInterval = 30
     /// Older event histories may have lost their start.
     private static let cursorLifetimeMs: Int64 = 7 * 24 * 3600 * 1000
 
@@ -59,9 +61,16 @@ final class StoreSyncService {
     @ObservationIgnored private var sources: [SyncSource] = []
     @ObservationIgnored private var roots: [String: URL] = [:]
     @ObservationIgnored private var watches: [DeviceVolume: Watch] = [:]
+    /// Whether a disk gives no events, and when its folders were last looked at.
+    @ObservationIgnored private var hasUnwatched = false
+    @ObservationIgnored private var unwatchedLookedAt: TimeInterval = 0
     /// Paths as events spell them.
     @ObservationIgnored private var watchedRoots: [DeviceVolume: [(unit: Unit, path: String)]] = [:]
     @ObservationIgnored private var looseFolders: [String: String] = [:]
+    /// Sources that came in while the library was open. Their import reads
+    /// them, so only later changes are looked at; a cancelled import does not
+    /// go on by itself. They are looked at whole when the library opens next.
+    @ObservationIgnored private var added: Set<String> = []
     /// Where unreachable source folders were last.
     @ObservationIgnored private var lostFolders: Set<String> = []
     @ObservationIgnored private var pending: [Unit: DirtyFolders] = [:]
@@ -124,7 +133,10 @@ final class StoreSyncService {
             })
         }
         appObserver = NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.lookForLostFolders() }
+            MainActor.assumeIsolated {
+                self?.lookForLostFolders()
+                self?.lookWithoutEvents()
+            }
         }
         if isAutomatic { await beginWatching() }
     }
@@ -150,6 +162,7 @@ final class StoreSyncService {
         guard enabled != isAutomatic, let session else { return }
         _ = try await session.write { try await $0.setSetting(Self.automaticKey, .integer(enabled ? 1 : 0)) }
         isAutomatic = enabled
+        added = []
         if enabled { await beginWatching() } else { endWatching() }
     }
 
@@ -168,8 +181,15 @@ final class StoreSyncService {
         let known = Set(sources.map(\.id))
         roots = roots.filter { known.contains($0.key) }
         for source in sources where source.isFolder && roots[source.id] == nil {
-            if let url = session?.sourceURL(source.id) { roots[source.id] = url }
+            if let url = session?.sourceURL(source.id) {
+                roots[source.id] = url
+            } else if source.status == "available", let path = source.path {
+                // An import records a source before it opens its folder.
+                roots[source.id] = URL(fileURLWithPath: path, isDirectory: true)
+            }
+            if source.lastCheckedAt == nil { added.insert(source.id) }
         }
+        added.formIntersection(known)
         if isAutomatic { await beginWatching() }
     }
 
@@ -194,6 +214,15 @@ final class StoreSyncService {
             let isBack = await Task.detached(priority: .utility) { paths.contains { (try? FileManager.default.contentsOfDirectory(atPath: $0)) != nil } }.value
             if isBack, !isStopped { volumesChanged() }
         }
+    }
+
+    /// Folders without events are looked at when the listener comes back,
+    /// maybe from adding or removing files; events are asked for again too.
+    private func lookWithoutEvents() {
+        guard hasUnwatched, isAutomatic, !isStopped,
+              ProcessInfo.processInfo.systemUptime - unwatchedLookedAt >= Self.unwatchedInterval else { return }
+        unwatchedLookedAt = ProcessInfo.processInfo.systemUptime
+        Task { await beginWatching() }
     }
 
     /// Looks for every source's folder again.
@@ -291,6 +320,7 @@ final class StoreSyncService {
         watchedRoots = plan.roots
         looseFolders = plan.loose
         lostFolders = plan.lost
+        hasUnwatched = false
         let isFirst = watches.isEmpty
 
         for (volume, watch) in watches where plan.folders[volume] == nil {
@@ -303,6 +333,7 @@ final class StoreSyncService {
             if let watch = watches[volume], watch.folders == top { continue }
             var since = watches[volume]?.lastEventID
             for (unit, _) in plan.roots[volume] ?? [] {
+                if case .source(let id) = unit, added.contains(id) { continue }
                 guard let start = position(of: unit, media: plan.media, on: volume) else {
                     note(unit, .all, now: true)
                     continue
@@ -313,7 +344,15 @@ final class StoreSyncService {
             watches[volume] = nil
             let continuation = events.continuation
             guard let stream = VolumeEventStream(volume: volume, folders: top, since: since, handler: { continuation.yield((volume, $0)) }) else {
-                Log.info("[StoreSync] no events on \(volume.mountPoint); looked at when opened and when mounted", category: .library)
+                if volume.historyUUID == nil {
+                    Log.info("[StoreSync] \(volume.mountPoint) gives no events", category: .library)
+                } else {
+                    Log.error("[StoreSync] events of \(top.count) folder(s) on \(volume.mountPoint) refused", category: .library)
+                }
+                hasUnwatched = true
+                unwatchedLookedAt = ProcessInfo.processInfo.systemUptime
+                for (unit, _) in plan.roots[volume] ?? [] { note(unit, .all, now: true) }
+                if !isFirst { note(.looseFiles, .all, now: true) }
                 continue
             }
             watches[volume] = Watch(stream: stream, folders: top, lastEventID: since ?? FSEventsGetCurrentEventId())
@@ -324,6 +363,7 @@ final class StoreSyncService {
     private func endWatching() {
         for watch in watches.values { watch.stream.stop() }
         watches = [:]
+        hasUnwatched = false
         delays.values.forEach { $0.cancel() }
         delays = [:]
         firstNoted = [:]
@@ -372,7 +412,7 @@ final class StoreSyncService {
     /// nothing left to look at.
     private func cursor(for source: String?, on volume: DeviceVolume) -> SyncCursor {
         let settled = (watchedRoots[volume] ?? []).compactMap { entry -> String? in
-            guard case .source(let id) = entry.unit else { return nil }
+            guard case .source(let id) = entry.unit, !added.contains(id) else { return nil }
             return id == source || (pending[entry.unit] == nil && running[entry.unit] == nil) ? id : nil
         }
         return SyncCursor(sourceIDs: settled, eventID: watches[volume]?.lastEventID, historyUUID: volume.historyUUID)
@@ -464,6 +504,7 @@ final class StoreSyncService {
             let files = plan.newFiles.filter { isRequested || refusedFiles[$0.url.path] != $0.stat }
             var cursor: SyncCursor?
             if case .source(let id) = unit, let volume {
+                if dirty.isAll { added.remove(id) }
                 cursor = self.cursor(for: id, on: volume)
                 cursor?.eventID = position
             }

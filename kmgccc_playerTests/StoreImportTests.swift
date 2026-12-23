@@ -370,6 +370,32 @@ final class StoreImportTests: XCTestCase {
     }
 
     /// The notice stays, and the job says that the import stopped.
+    /// Two sources on one disk, as most libraries have: nothing is refreshed
+    /// by hand here.
+    func testFilesAddedToAndRemovedFromTwoSourcesAreNoticed() async throws {
+        _ = try await open(mode: "referenced")
+        try audio("One/first.wav")
+        try audio("Two/second.wav", tone: 0.2)
+        try audio("Spare/third.wav", tone: 0.3)
+        try audio("Spare/fourth.wav", tone: 0.4)
+        for folder in ["One", "Two"] { _ = try await importFiles([music.appendingPathComponent(folder)]) }
+        XCTAssertEqual(try strings("SELECT kind FROM source"), ["directory", "directory"])
+        // The system has begun to report both folders.
+        try await Task.sleep(for: .seconds(2))
+
+        func wait(_ sql: String, _ expected: [String], _ line: UInt = #line) async throws {
+            for _ in 0..<200 where try strings(sql) != expected { try await Task.sleep(for: .milliseconds(100)) }
+            XCTAssertEqual(try strings(sql), expected, line: line)
+        }
+        try shell("cd Music && mv Spare/third.wav One/ && mv Spare/fourth.wav Two/")
+        try await wait("SELECT title FROM track ORDER BY title", ["first", "fourth", "second", "third"])
+        try shell("cd Music && rm One/first.wav Two/second.wav")
+        try await wait("SELECT title FROM track WHERE availability = 'missing' ORDER BY title", ["first", "second"])
+        // Looked at whole once, they go on from the disk's position.
+        await session.sync?.scanAll()
+        try await wait("SELECT CASE WHEN fsevents_last_event_id IS NULL THEN 'none' ELSE 'kept' END FROM source", ["kept", "kept"])
+    }
+
     func testAFullDiskIsSaidUntilTheNextImport() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["VOLUME_TESTS"] == "1", "VOLUME_TESTS=1 makes a disk image")
         let mount = root.appendingPathComponent("Small", isDirectory: true)

@@ -65,11 +65,13 @@ public struct DeviceVolume: Sendable, Hashable {
 
 /// FSEvents of one volume below some folders (design §12.1), from a saved
 /// event ID on. The app's own writes are left out; its commands update the
-/// database themselves.
+/// database themselves. Each folder has a system stream of its own: macOS 27.3
+/// refuses a stream of one device that names several folders.
 public final class VolumeEventStream: @unchecked Sendable {
     public struct Batch: Sendable {
         public var events: [VolumeEvent]
-        /// The newest event ID so far.
+        /// The newest event ID so far; 0 while a folder still replays its
+        /// history, as older events may follow.
         public var lastEventID: UInt64
         /// Everything that happened before the stream started has arrived.
         public var historyDone: Bool
@@ -78,15 +80,19 @@ public final class VolumeEventStream: @unchecked Sendable {
     public let volume: DeviceVolume
     private let queue = DispatchQueue(label: "muci.library.fsevents", qos: .utility)
     private let handler: @Sendable (Batch) -> Void
-    private var stream: FSEventStreamRef?
+    // On `queue`.
+    private var streams: [FSEventStreamRef] = []
+    private var replaying: Int
+    private var reached: UInt64 = 0
 
-    /// `nil` when the system refuses the stream. `folders` are absolute, as
-    /// `DeviceVolume.path(of:)` gives them.
+    /// `nil` when the system refuses one of the folders. `folders` are
+    /// absolute, as `DeviceVolume.path(of:)` gives them.
     public init?(volume: DeviceVolume, folders: [String], since: UInt64?, latency: TimeInterval = 1, handler: @escaping @Sendable (Batch) -> Void) {
         self.volume = volume
         self.handler = handler
+        replaying = since == nil ? 0 : folders.count
         guard volume.historyUUID != nil, !folders.isEmpty else { return nil }
-        // The stream keeps this object alive until `stop`.
+        // The streams keep this object alive until `stop`.
         var context = FSEventStreamContext(version: 0, info: Unmanaged.passUnretained(self).toOpaque(), retain: { pointer in
             guard let pointer else { return nil }
             return UnsafeRawPointer(Unmanaged<VolumeEventStream>.fromOpaque(pointer).retain().toOpaque())
@@ -101,28 +107,33 @@ public final class VolumeEventStream: @unchecked Sendable {
                          ids: UnsafeBufferPointer(start: ids, count: count))
         }
         let options = kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagWatchRoot | kFSEventStreamCreateFlagIgnoreSelf | kFSEventStreamCreateFlagUseCFTypes
-        let created = withExtendedLifetime(self) {
-            FSEventStreamCreateRelativeToDevice(nil, callback, &context, volume.device, folders.map(volume.relative) as CFArray,
-                                                since ?? FSEventStreamEventId(kFSEventStreamEventIdSinceNow), latency, UInt32(options))
+        let isComplete = queue.sync {
+            for folder in folders {
+                guard let stream = FSEventStreamCreateRelativeToDevice(
+                    nil, callback, &context, volume.device, [volume.relative(folder)] as CFArray,
+                    since ?? FSEventStreamEventId(kFSEventStreamEventIdSinceNow), latency, UInt32(options)) else { return false }
+                FSEventStreamSetDispatchQueue(stream, queue)
+                guard FSEventStreamStart(stream) else {
+                    FSEventStreamInvalidate(stream)
+                    FSEventStreamRelease(stream)
+                    return false
+                }
+                streams.append(stream)
+            }
+            return true
         }
-        guard let created else { return nil }
-        FSEventStreamSetDispatchQueue(created, queue)
-        guard FSEventStreamStart(created) else {
-            FSEventStreamInvalidate(created)
-            FSEventStreamRelease(created)
-            return nil
-        }
-        stream = created
+        guard isComplete else { stop(); return nil }
     }
 
     /// No batch arrives after this returns. Not from the handler.
     public func stop() {
         queue.sync {
-            guard let stream else { return }
-            self.stream = nil
-            FSEventStreamStop(stream)
-            FSEventStreamInvalidate(stream)
-            FSEventStreamRelease(stream)
+            for stream in streams {
+                FSEventStreamStop(stream)
+                FSEventStreamInvalidate(stream)
+                FSEventStreamRelease(stream)
+            }
+            streams = []
         }
     }
 
@@ -131,8 +142,14 @@ public final class VolumeEventStream: @unchecked Sendable {
         var batch = Batch(events: [], lastEventID: 0, historyDone: false)
         for index in 0..<min(paths.count, flags.count) {
             let flag = flags[index]
-            if has(flag, kFSEventStreamEventFlagHistoryDone) { batch.historyDone = true; continue }
-            if ids[index] != FSEventStreamEventId(kFSEventStreamEventIdSinceNow) { batch.lastEventID = max(batch.lastEventID, ids[index]) }
+            if has(flag, kFSEventStreamEventFlagHistoryDone) {
+                if replaying > 0 {
+                    replaying -= 1
+                    batch.historyDone = replaying == 0
+                }
+                continue
+            }
+            if ids[index] != FSEventStreamEventId(kFSEventStreamEventIdSinceNow) { reached = max(reached, ids[index]) }
             let isFolder = has(flag, kFSEventStreamEventFlagItemIsDir)
             let tree = kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemRemoved | kFSEventStreamEventFlagItemRenamed
                 | kFSEventStreamEventFlagItemInodeMetaMod | kFSEventStreamEventFlagItemChangeOwner
@@ -142,6 +159,7 @@ public final class VolumeEventStream: @unchecked Sendable {
                     | kFSEventStreamEventFlagKernelDropped | kFSEventStreamEventFlagEventIdsWrapped),
                 rootChanged: has(flag, kFSEventStreamEventFlagRootChanged)))
         }
+        if replaying == 0 { batch.lastEventID = reached }
         handler(batch)
     }
 }

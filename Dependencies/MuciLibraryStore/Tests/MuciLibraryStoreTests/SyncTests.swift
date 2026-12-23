@@ -358,4 +358,50 @@ private final class Fixture {
         try await wait(replayed) { $0.folders.contains("a") && $0.trees.contains("c") }
         #expect(replayed.state.withLock { $0.dirty.folders.contains("a") && $0.dirty.trees.contains("c") })
     }
+
+    /// Several folders of one disk: each is heard live, and what happened in
+    /// any of them meanwhile is replayed before the position moves on.
+    @Test func everyFolderOfADiskIsWatched() async throws {
+        let f = try await Fixture(["a/1.flac", "b/2.flac", "c/3.flac"])
+        let volume = try #require(DeviceVolume(containing: f.folder))
+        let root = try #require(DeviceVolume.path(of: f.folder))
+        guard volume.historyUUID != nil else { return }
+        let folders = ["a", "b", "c"].map { root + "/" + $0 }
+
+        final class Seen: Sendable { let state = Mutex((paths: Set<String>(), early: UInt64(0), last: UInt64(0), done: 0)) }
+        func watch(since: UInt64?) throws -> (VolumeEventStream, Seen) {
+            let seen = Seen()
+            let stream = try #require(VolumeEventStream(volume: volume, folders: folders, since: since, latency: 0.1) { batch in
+                seen.state.withLock { state in
+                    state.paths.formUnion(batch.events.map(\.path))
+                    if batch.historyDone { state.done += 1 }
+                    if since != nil, state.done == 0 { state.early = max(state.early, batch.lastEventID) }
+                    state.last = max(state.last, batch.lastEventID)
+                }
+            })
+            return (stream, seen)
+        }
+        func wait(_ seen: Seen, until: ((paths: Set<String>, early: UInt64, last: UInt64, done: Int)) -> Bool) async throws {
+            for _ in 0..<100 where !seen.state.withLock({ until($0) }) { try await Task.sleep(for: .milliseconds(100)) }
+        }
+        let new = Set(folders.map { $0 + "/new.flac" })
+        let start = FSEventsGetCurrentEventId()
+        let (live, seen) = try watch(since: nil)
+        defer { live.stop() }
+        try await Task.sleep(for: .milliseconds(300))
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", "for d in a b c; do cp $d/*.flac $d/new.flac; done"]
+        process.currentDirectoryURL = f.folder
+        try process.run(); process.waitUntilExit()
+        try await wait(seen) { $0.paths.isSuperset(of: new) }
+        #expect(seen.state.withLock { $0.paths.isSuperset(of: new) && $0.last > start })
+
+        let (replay, replayed) = try watch(since: start)
+        defer { replay.stop() }
+        try await wait(replayed) { $0.paths.isSuperset(of: new) && $0.done > 0 }
+        let state = replayed.state.withLock { $0 }
+        #expect(state.paths.isSuperset(of: new))
+        #expect(state.done == 1 && state.early == 0 && state.last > start)
+    }
 }
