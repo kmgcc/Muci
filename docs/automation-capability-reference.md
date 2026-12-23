@@ -1,8 +1,8 @@
 # Automation Capability Reference
 
 `Muci` 的 CLI、MCP stdio 和未来 Built-in Agent 共用同一个 App-owned
-Automation contract。适配器只负责 transport、参数解析和结果渲染；LibrarySession、
-PlaybackCoordinator、Repository、Source reconciler 和 Job coordinator 仍然是唯一的
+Automation contract。适配器只负责 transport、参数解析和结果渲染；StoreLibrarySession、
+PlaybackCoordinator、LibraryStore、StoreSyncService 和 Job coordinator 仍然是唯一的
 业务 owner。
 
 仓库：<https://github.com/kmgcc/Muci>
@@ -28,24 +28,24 @@ PlaybackCoordinator、Repository、Source reconciler 和 Job coordinator 仍然�
 | Domain | Methods | Notes |
 | --- | --- | --- |
 | System | `system.ping`, `system.info` | 不切换 active Library |
-| Library / Lifecycle / Query | `library.list/get`, `library.create/open/switch/rename/relocate/remove`, `library.tracks/stats/report/import`, `library.bundle.export`, `library.selection.list/create/get/delete` | 资料库可由 App-owned 生命周期事务创建、打开、切换、重命名、迁移和移入废纸篓；Track 查询支持结构化过滤、排序、分页和 revision；`library.report` 提供版本化分页 machine JSON；`library.bundle.export` 以 Job 打包 path-free metadata、Playlist membership、可用媒体、封面和歌词；有序 selection snapshot 可持久保存并复用 |
+| Library / Lifecycle / Query | `library.list/get`, `library.create/open/switch/rename/relocate/remove`, `library.migration.status/start/report`, `library.tracks/stats/report/import`, `library.bundle.export`, `library.order.get/set`, `library.selection.list/create/get/delete` | 资料库可由 App-owned 生命周期事务创建、打开、切换、重命名、迁移和移入废纸篓；旧 JSON 格式的资料库经前台确认升级，进度与报告可查询；Track 查询支持结构化过滤、排序、分页和 revision；`library.report` 提供版本化分页 machine JSON；`library.bundle.export` 以 Job 把完整资料库写成开放文件：JSON 格式的曲目、专辑、艺人、Playlist 与播放记录，加上封面、歌词、动态封面，音频由 `includeAudio` 决定（默认包含）；有序 selection snapshot 可持久保存并复用；`library.order` 读取和修改各列表的排序方式与手动顺序，专辑可按联网曲序整理 |
 | Playlist | `playlist.list/get/create/rename/delete/addTracks/addSelection/removeTracks/replaceTracks/reorder/diff/import/export` | Track identity 先解析；membership mutation 不删文件；`addSelection` 复用持久快照；`diff` 支持保序 union/intersection/difference 与分页；M3U8 exchange 保留顺序并报告未匹配项 |
-| Source | `source.list/get/config.export/config.import/create/rename/bindPlaylist/setExcludedPath/setMonitorPolicy/remove/refresh` | 新 Source 由 App picker 创建 security-scoped bookmark；授权后的 create/import 与 refresh 返回 Job；配置交换只迁移已存在 Source 的显示名、监听策略和排除路径，不携带路径、bookmark、扫描状态或 Playlist 绑定；导入支持 dry-run、revision 和 App 前台确认 |
+| Source | `source.list/get/config.export/config.import/create/rename/bindPlaylist/unbindPlaylist/reconnect/setExcludedPath/setMonitorPolicy/remove/refresh` | 新 Source 由 App picker 创建 security-scoped bookmark；授权后的 create/import 与 refresh 返回 Job；配置交换只迁移已存在 Source 的显示名、监听策略和排除路径，不携带路径、bookmark、扫描状态或 Playlist 绑定；`source.get` 与 `playlist.get` 的 `bindings` 列出 Playlist 跟随的来源和子文件夹，`unbindPlaylist` 解除跟随，`reconnect` 让来源指向移动后的文件夹；导入支持 dry-run、revision 和 App 前台确认 |
 | Playback | `playback.state/play/playPlaylist/toggle/pause/next/previous/seek/setVolume/setMode` | 统一进入 PlaybackCoordinator；Playlist 播放保留当前排序 |
 | Queue | `queue.get/upcoming/replace/enqueue/enqueueNext/remove/reorder/clear` | 返回 opaque queue revision；重排保留重复项语义，清空队列保留当前正在播放的音频 |
 | History | `history.list/stats/clear` | `history.list` 支持时间窗、文本／Track／Artist／Album 筛选、limit/offset 分页和 revision 冲突检测；`history.stats` 可按 Track／Artist／Album 汇总播放次数与聆听时长；清空 History 是 App confirmation 的高风险操作 |
-| Metadata | `metadata.get/export/import/search/applyCandidate/patch`、`metadata.embedded.get/patch` | App metadata 与文件内标签分开读写；文件标签读取使用当前授权音频文件，MP3 写入支持 ID3v2.3/v2.4、逐首原子替换和 Job；其他格式可读的字段由 AVFoundation 提供但当前不可写；跨库 Track 文档分页、QQMusic + MusicBrainz 候选排序和 revision 冲突保护继续复用 App owner |
-| Artwork | `artwork.search/get/apply/applyCandidate` | Track、Artist、Album 可搜索候选并以绑定 Library/目标/revision 的候选 ID 直接预览或应用；候选提供跨 provider `matchQuality`、provider 原始 `confidence`、图片分辨率和匹配字段；Track、Artist、Album、Playlist 都可读写 App-owned artwork。支持 App 选图、路径提示、base64 或 `clear`；Track 批量 10 首及以上需 `confirm` 与 App 前台确认 |
+| Metadata | `metadata.get/export/import/search/applyCandidate/patch/releaseRetained`、`metadata.embedded.get/patch` | App metadata 与文件内标签分开读写；文件标签读取使用当前授权音频文件，MP3 写入支持 ID3v2.3/v2.4、逐首原子替换和 Job；其他格式可读的字段由 AVFoundation 提供但当前不可写；跨库 Track 文档分页、QQMusic + MusicBrainz 候选排序和 revision 冲突保护继续复用 App owner |
+| Artwork | `artwork.search/get/apply/applyCandidate` | Track、Artist、Album 可搜索候选并以绑定 Library/目标/revision 的候选 ID 直接预览或应用；候选提供跨 provider `matchQuality`、provider 原始 `confidence`、图片分辨率和匹配字段；Track、Artist、Album、Playlist 都可读写 App-owned artwork。支持 App 选图、路径提示、base64 或 `clear`，Playlist 还可用 `generate` 生成封面；Track 批量 10 首及以上需 `confirm` 与 App 前台确认 |
 | Extended music data | `metadata.enrichment.list/get/refresh/patch`、`artwork.motion.get/search/applyCandidate/import/clear`、`metadata.completion.status/control` | 资料库拥有扩展字段、完整来源记录、歌词与动态文件；自动封面按专辑复用，单曲可覆盖或导入20分钟以内视频；本地歌曲和外部身份均可操作；后台补齐复用空闲调度；查询和写入与编辑器共用服务 |
 | Lyrics | `lyrics.get/search/candidates/compare/apply/refresh` | 候选可比较和明确应用；`lyrics.apply` 也可直接写入校验过的 `ttmlText`；refresh 返回 App-owned Job，逐字优先 |
-| Jobs | `jobs.list/get/wait/cancel/retry`；MCP `tasks/get/update/cancel`；Resource `kmgccc://jobs` | 每个资料库保留有界历史；支持可重建的 Lyrics/Source Job 重试；`jobs.wait` 单次最多等待 25 秒；现代 stdio MCP 可订阅 Jobs 资源变化，也可逐请求声明 Tasks 后接收 Task 状态通知、轮询与取消 |
+| Jobs | `jobs.list/get/items/wait/cancel/retry`；MCP `tasks/get/update/cancel`；Resource `kmgccc://jobs` | 每个资料库保留有界历史；`jobs.items` 分页列出一次导入中每个文件的结果；支持可重建的 Lyrics/Source Job 重试；`jobs.wait` 单次最多等待 25 秒；现代 stdio MCP 可订阅 Jobs 资源变化，也可逐请求声明 Tasks 后接收 Task 状态通知、轮询与取消 |
 | Batch | `operations.batch` | 最多 100 项 Metadata/Artwork/Lyrics mutation 依序经现有 App owner 执行；逐项保存完整响应与冲突；dry-run、scope、revision、confirm 和 idempotency 沿用原 handler |
 | Diagnostics | `diagnostics.health` | 返回机器可读的 Library/Source/missing/Job/storage/Playlist-reference 健康报告，并统计缺歌词、缺封面和关键 Metadata 字段覆盖率；一致性 issues 与媒体路径 mediaIssues 分页分开 |
 | DSP | `dsp.schema/state/load/validate/patch/wait`, `dsp.presets.*`, `dsp.impulseResponses.list/import`, `dsp.errors.*`, `dsp.scripts.*`, `dsp.nodes.retry` | App-wide 有序效果链、完整预设与实时切换；处理负载与过载读数；空间音频脉冲响应导入；脚本草稿/编译/fixture Jobs；audio.read/write，测试另需 library.read；状态资源支持变化订阅 |
-| Settings / Audio | `settings.schema/get/patch/validate/reset`, `audio.get/patch` | Settings 覆盖导入补全时序、外观、封面着色、可视化 HDR、Dock 进度及 referenced 删除策略；支持 schema、无副作用校验、revision 和默认值 reset；Audio 读取 gapless scheduling/AAC trim、可用输出设备及系统／App 路由状态，并控制 gapless scheduling/AAC trim 和 App 输出设备选择 |
+| Settings / Audio | `settings.schema/get/patch/validate/reset`, `audio.get/patch` | Settings 覆盖自动扫描、自动备份、动态封面获取、导入补全时序、外观、封面着色、可视化 HDR、Dock 进度及 referenced 删除策略；支持 schema、无副作用校验、revision 和默认值 reset；Audio 读取 gapless scheduling/AAC trim、可用输出设备及系统／App 路由状态，并控制 gapless scheduling/AAC trim 和 App 输出设备选择 |
 | Skin | `skin.capabilities/check/reload/runtime` | 面向皮肤作者：capabilities 列出场景 v2 已实现的节点、组件、操作、数据字段与函数；check 编译本地作者目录，不安装、不选用、不编译 Metal；reload 重新编译已安装或关联的皮肤，失败时保留上一版；runtime 返回活动场景的节点数、逐帧求值次数与音频读取者，只是运行计数，不代替性能工具 |
-| Storage | `storage.inspect/validate/orphans/backup/diff/reload/repair` | inspect/validate/orphans/diff 只读；backup 只复制 JSON/sidecar/enrichment 文件；reload 重新载入当前存储；repair 仅补齐 App-owned scaffolding，不改 domain data |
-| Files | `files.inspect/reveal/export/rename/move/delete` | reveal 使用已授权路径；export 经 App folder picker 把音频拷贝到用户选择的目录并保留原件；rename/move 遵守 Source 授权和路径 containment，批量需 preview/App confirmation；delete 默认 scope 拒绝且始终前台确认 |
+| Storage | `storage.inspect/validate/orphans/repair/backup/restore`、`storage.backups.list/delete` | inspect/validate/orphans/backups.list 只读；backup 复制数据库并校验；restore 与 backups.delete 需 App 前台确认；repair 重建搜索索引与缩略图、清理中断导入的残留，歌曲、歌单、封面和音频保持原样 |
+| Files | `files.inspect/reveal/export/rename/move/relocate/delete` | reveal 使用已授权路径；export 经 App folder picker 把文件拷贝到用户选择的目录并保留原件，`include` 可选 `audio`（默认）、`lyrics`、`artwork`、`motion`；rename/move 遵守 Source 授权和路径 containment，批量需 preview/App confirmation；`relocate` 让一首歌曲改用移动或替换后的音频文件，文件本身保持不变；delete 默认 scope 拒绝且始终前台确认 |
 | Policy | `automation.capabilities/scopes/grantScope/revokeScope` | scope 状态由 App 持久化并执行 |
 
 `library.tracks` 仍返回 Track 的 `artworkAvailable` 和 `artworkFileName`，而 `artwork.get`
@@ -53,7 +53,7 @@ PlaybackCoordinator、Repository、Source reconciler 和 Job coordinator 仍然�
 `trackID`、`artistID`、`albumKey` 或 `playlistID`；批量 Track 仍使用 `trackIDs`。目标不能混用。
 
 `metadata.get`/`metadata.patch` 的字段边界与当前 App 模型一致：Track 包括标题、艺人/credits、
-专辑、专辑艺人、描述、流派、语言、厂牌、发行日期、provider IDs、置信度、抓取时间、
+专辑、专辑艺人、描述、流派、语言、厂牌、发行日期、轨号与碟号、provider IDs、置信度、抓取时间、
 MusicBrainz release ID 和歌词偏移；Artist 包括显示名、介绍、标签、地区、外文名、QQMusic MID、
 来源、抓取时间和置信度；Album 包括显示名、介绍、年份/发行日期、类型、标签、语言、厂牌、
 QQMusic MID、来源、抓取时间和置信度；Playlist 包括名称和描述。实体的 canonical ID、统计量、
@@ -76,8 +76,13 @@ Agent 需要发现实体时，可用 `metadata.get` 的 `entityType`（`artist`�
 实际写入要求 metadataWrite scope、`confirm:true` 和 App 前台确认。默认仅填空字段，覆盖需显式设置；
 同库导入使用逐曲目 revision 检查，所有写入仍经 App-owned metadata persistence。
 `metadata.applyCandidate` 返回实际 `previewPatch`；默认只补空字段，只有显式设置
-`overwriteExistingFields:true` 才覆盖现有值。Dry-run 不写 sidecar；应用会用查询开始时的 Track
-revision 检查并发修改，并经 LibraryViewModel persistence owner 落盘。它不写原音频 embedded tags。
+`overwriteExistingFields:true` 才覆盖现有值。Dry-run 不写入；应用会用查询开始时的 Track
+revision 检查并发修改，再由 App 写入资料库。它不写原音频 embedded tags。
+
+从旧 JSON 格式升级的资料库沿用旧库显示的值，它们优先于文件标签和联网结果。
+`metadata.releaseRetained` 释放这些保留值，字段随即改用文件标签或联网结果，用户自己的修改保持不变。
+范围为 `trackIDs`、`artistID`、`albumKey` 或 `library:true` 之一；`dryRun` 返回会受影响的字段数，
+整个资料库或 10 首及以上需要 `confirm` 与 App 前台确认。
 
 `metadata.embedded.get` 实时读取活动音频文件标签；其他容器使用 AVFoundation 可提取字段，响应会
 明确标记 `supportedForWrite=false`。`metadata.embedded.patch` 当前只写 MP3 ID3v2.3/v2.4，接受
@@ -96,8 +101,8 @@ Album；Playlist 没有联网搜索语义，但支持 `artwork.get/apply`。每�
 `artwork.applyCandidate` 直接预览或应用，不必回传图片字节。候选在内存中保留 15 分钟，绑定
 资料库、目标与封面 revision；过期、切库或并发修改会拒绝写入。为适应本地 IPC frame 上限，
 过大的候选会生成受限尺寸的 inline JPEG，并在
-`originalByteCount` 保留 provider 原始大小提示。所有 apply 都写入资料库 App-owned artwork
-sidecar；它不会改写音频文件内部的 embedded artwork/tag。
+`originalByteCount` 保留 provider 原始大小提示。所有 apply 都写入资料库的 `Artwork/`；
+它不会改写音频文件内部的 embedded artwork/tag。
 
 ## Query / Selection
 
@@ -135,7 +140,9 @@ sidecar；它不会改写音频文件内部的 embedded artwork/tag。
 
 `library.tracks` 与 `library.report` 可以通过 `includePreferenceStats:true` 读取每首歌的播放／
 完成／跳过次数、总聆听时间、最近播放时间、手动 like 状态和偏好分数。此时结果 revision
-也纳入这些值，保证跨页读取期间的播放偏好变化会触发 `conflict`。CLI 可用
+也纳入这些值，保证跨页读取期间的播放偏好变化会触发 `conflict`。`preferenceScore` 是由播放历史
+计算的非负分数，`effectiveWeight` 是在整个资料库内随机时的权重，1 约为播放过的歌曲的平均水平，
+算法见 [偏好随机播放与偏好排行](smart-shuffle.md)。CLI 可用
 `library tracks --params-json '{"includePreferenceStats":true}'` 或在 `library report` 使用同一字段。
 
 响应包含 `total`、`offset`、`limit`、`nextOffset`、`revision` 和每首歌的
@@ -182,7 +189,8 @@ App 前台确认。以下动作不能用 Agent 自己的一句“确定”替代
 
 Library query、Playlist、Queue、Metadata patch 和 Artwork apply 支持 opaque
 `expectedRevision`（Track 批量还可按 Track ID 提供 `expectedRevisions`）。`metadata.get` 与
-`artwork.get` 返回的实体 revision 可直接用于对应实体的下一次写入；查询后若 UI 先修改，
+`artwork.get` 查询单个对象时返回的 revision 可直接用于该对象的下一次写入，多首曲目各自的 revision
+由 `metadata.export` 给出；查询后若 UI 先修改，
 返回 conflict 或 mutation result 中的 conflicted IDs，调用方必须重新查询。重复 membership
 加入是集合语义；需要跨进程重试的 mutation 可在 request context 里提供 `idempotencyKey`。
 相同 key 配不同参数会被拒绝；MCP 若未显式提供 key，会使用同一个 JSON-RPC request id 生成
@@ -214,7 +222,7 @@ Lyrics 候选查询和批量维护共用现有 provider/ranking owner。`lyrics.
 `diagnostics.health` 与 `storage.validate` 的 `issues` 和 `mediaIssues` 分开分页，各自使用
 对应的 count/hasMore 字段。媒体项检查每个已知路径的存在性/可读性；任一已记录位置可读即算可用，
 失败说明当前路径可能离线或无权访问，并不证明永久删除。该检查不解码音频；媒体状态也不会并入
-sidecar、manifest、索引或 SQLite 一致性失败。
+数据库、封面文件或索引的一致性失败。
 
 ## Jobs
 
@@ -229,14 +237,15 @@ timestamps、failure entries、`failedItemIDs` 和 `retryable`。
 包括 `partialFailure`、`failed` 和 `cancelled`；是否成功以 `job.state` 为准。等待超时、被取消或资料库切换
 只结束等待，不会取消仍在运行的 Job。`jobs.get` 可继续读取终态及持久化结果。
 
-每个资料库的有界 Job 历史写在其 `Settings/automation-jobs.json`。App 重启时，未到达终态
+每个资料库的有界 Job 历史保存在其数据库中，最多 30 天。App 重启时，未到达终态
 的旧 Job 会恢复为带 recovery failure 的 `failed` 记录；已经到达终态的记录可以继续由
 `jobs.list/get` 观察。`jobs.cancel` 是协作式取消，已提交的 domain data 不会回滚；对带有
 安全 retry spec 的失败、部分失败或取消 Job，`jobs.retry` 会创建新的 Job。歌词批处理优先
 使用原 Job 的 `failedItemIDs`；Source refresh 使用原 Source ID。导入重试保留目标 Playlist ID，
 但 retry spec 不保存输入路径或 security-scoped bookmark。跨重启后，调用方必须用
 `jobs.retry` 重新提供 `filePaths`，由 App 重新取得必要的系统授权；导入身份去重避免重复建 Track。
-Job 的逐文件失败结果仍可能包含失败文件路径，供调用方诊断。
+导入结束后，`jobs.items(jobID, state?, offset?, limit?)` 逐个列出读取的文件：`succeeded`、`skipped`
+或 `failed`，对应的 Track ID，以及失败原因。文件路径只在这里和 Job 的失败结果中出现，供调用方诊断。
 Source 授权 UI 本身仍属于前台交互，只有用户完成授权后才会返回 `completed:false` 的
 import Job。
 
@@ -253,20 +262,23 @@ MCP 2026-07-28 clients 可在每个 `tools/call` 的 `_meta.io.modelcontextproto
 Settings，以及远程 HTTP/XPC transport。远程 transport 按真实需求评估，不属于当前 stdio 阶段承诺。
 这里保留的是明确的计划边界，不能据此推断当前能力不可用。Artist/Album 可逐实体处理；Playlist
 联网 artwork search 暂无 provider。
-Storage backup 是 metadata-only：它不复制
-音频、缓存、索引或 live SQLite；`storage.diff` 只接受本 App 为当前资料库创建的 backup 路径。
-高级 Agent 可按 [Agent Behavior Guide](agent-behavior-guide.md) 使用诊断、backup/diff 和
-validate/reload 进行受控 fallback；普通操作不需要本地源码 checkout。
+高级 Agent 可按 [Agent Behavior Guide](agent-behavior-guide.md) 使用诊断、备份和校验处理故障；
+普通操作不需要本地源码 checkout。
 
 ## Storage fallback surface
 
-`storage.orphans` 会列出 Playlist sidecar 中指向不存在 Track sidecar 的 membership，且不会
-自动删除历史关系。`storage.backup` 将当前资料库的 JSON、歌词/封面等 App-owned sidecar 复制到
-本机 App Support 的资料库专属备份目录，并返回绝对路径及 SHA-256 manifest；真实音频文件和
-运行时 SQLite 不在备份范围内。每个资料库只保留最近一次 backup；再次执行后，旧 backup
-目录会被回收，因此需要在同一次调用结果中保存新的 `backupPath`。`storage.diff` 比较当前可观测文件与该 manifest，`storage.reload`
-在受控底层修改后重新载入 App-owned Library。底层 JSON write 仍不是普通 Tool；只有正式接口无法解决
-具体故障时才查阅官方源码中必要的当前版本细节，修改前备份，修改后 validate/reload，并立即清理临时 checkout。
+资料库的信息保存在 `Library.sqlite`，音频、封面和动态封面是旁边的独立文件。
+
+- `storage.validate` 检查数据库完整性、记录之间的引用、缺失的封面与动态封面文件、搜索索引状态。
+- `storage.orphans` 列出资料库文件夹里没有记录的文件，例如恢复备份后多出来的音频，只报告，不删除。
+- `storage.backup` 把数据库复制到资料库的 `Backups` 文件夹并校验副本，保留最近 5 份。音频、封面和动态封面
+  是独立文件，不在备份内；需要完整副本时使用 `library.bundle.export`。
+- `storage.backups.list` 按时间列出备份，`storage.backups.delete` 按名称删除一份。
+- `storage.restore` 按名称恢复一份备份：先为当前状态留一份备份，停止播放，恢复后重新打开资料库。
+- `storage.repair` 重建搜索索引与列表缩略图，并清理中断导入留下的临时文件。
+
+`storage.restore` 与 `storage.backups.delete` 需要 `confirm=true` 和 App 前台确认。数据库由 App 独占写入，
+外部工具不应直接修改；正式接口无法解决具体故障时，先备份并报告依据。
 
 ## Audio import
 

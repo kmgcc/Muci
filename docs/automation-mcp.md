@@ -121,7 +121,7 @@ Agent 需要先发现 Artist、Album 或 Playlist 时，可调用 `metadata.get`
 `artwork.search` 同样接受 Track、Artist 或 Album 目标，复用 App 的多 provider 搜索并返回带
 `imageBase64` 的候选；Playlist 没有 provider search，但四类目标都可用 `artwork.get` 读取摘要，
 并用 `artwork.apply` 接受 App picker、`imagePath` 路径提示、`imageBase64` 或 `clear`。这些操作
-`metadata.patch` 与 Artwork sidecar mutation 不改写原始音频标签。要读写文件内标签，请使用
+`metadata.patch` 与 Artwork 写入都不改写原始音频标签。要读写文件内标签，请使用
 `metadata.embedded.get/patch`；写入限 MP3 ID3v2.3/v2.4，需逐首 revision、dry-run、`confirm=true`
 和 App 前台确认，并以 Job 报告逐首结果。其他格式只提供系统可读取的标签投影。
 过大的搜索图片会被压缩为受本地 IPC frame 限制的 inline JPEG，候选仍会保留原始大小提示。
@@ -137,7 +137,7 @@ App-owned lyrics repository 直接持久化，仍支持 `dryRun` 与 `expectedRe
 返回包含 Job ID 的结构化结果；调用方应使用 `jobs.get` 轮询并在 Job 完成后重新查询
 Source/Track 状态。这个项目扩展与 MCP Tasks 是两个不同层次的能力。
 
-当前内部 Job abstraction 通过 `jobs.list/get/cancel/retry` 暴露。2026-07-28 MCP 客户端
+当前内部 Job abstraction 通过 `jobs.list/get/items/cancel/retry` 暴露。2026-07-28 MCP 客户端
 可逐请求声明 Tasks capability，长 Job Tool 会返回映射到 App-owned Job 的 Task；未声明时
 仍返回原 Job 结果。Job 历史按资料库持久化。歌词和 Source retry 使用原 Job 的稳定输入，
 导入 retry 需调用方重新传入 `filePaths`，由 App 重新取得文件授权；retry spec 不保存外部路径或书签，
@@ -157,9 +157,9 @@ stdio 的 `notifications/cancelled` 会终止对应在途请求并关闭其 App 
 `activeOutput.available` 为 `false`，配置仍保留，设备恢复后可继续使用。该接口不会改变 macOS 系统默认输出。
 
 当前 catalog 也包含 Source 排除规则、受限持久设置以及
-`storage.inspect`/`storage.validate`/`storage.orphans`/`storage.backup`/`storage.diff`/
-`storage.reload`/`storage.repair`。Storage backup 是 metadata-only，diff 只接受当前资料库
-由 App 创建的 backup 路径，repair 只处理 App-owned scaffolding；这些都不是任意 JSON 写入通道。
+`storage.inspect`/`storage.validate`/`storage.orphans`/`storage.repair`/`storage.backup`/
+`storage.backups.list`/`storage.backups.delete`/`storage.restore`。备份是资料库数据库的副本，按名称恢复或
+删除，需要 `confirm=true` 和 App 前台确认；repair 重建搜索索引与缩略图。这些都不是任意数据写入通道。
 
 ## Transport boundary
 
@@ -331,7 +331,7 @@ refresh、动态封面 search/applyCandidate/import 支持 `background:true` 和
 结果沿用 `jobs.get/wait`。`metadata.completion.status` 读取空闲补齐队列；
 `metadata.completion.control` 的 action 可为 enqueue、pause、resume、retry，enqueue 可传
 `trackIDs`，省略则遍历全库；force 要求再次检查。该队列按偏好优先、逐首执行并保存进度。
-`storage.backup` 包含扩展记录与下载的视频，`library.bundle.export` 携带所选 Track 的动态资源。
+`storage.backup` 包含扩展记录，下载的动态封面是独立文件，由 `library.bundle.export` 一并导出。
 
 `lyrics.search` 和 `lyrics.candidates` 可用 `sources` 限定来源：`AMLLDB`、`QM`（QQ 音乐）、
 `KG`（酷狗）、`NE`（网易云）、`LRCLIB`。省略时使用全部来源，数组至少包含一项。

@@ -42,7 +42,7 @@ final class StubAudioPlaybackService: AudioPlaybackServiceProtocol {
         print("▶️ [Stub] Playing: \(track.title)")
     }
 
-    func playTracks(_ tracks: [Track], startingAt index: Int, startPolicy: PlaybackStartPolicy) {
+    func playTracks(_ tracks: [Track], startingAt index: Int, source: LibraryQueueSource?, startPolicy: PlaybackStartPolicy) {
         queue = tracks
         currentIndex = index
         playNextInsertionAnchorID = nil

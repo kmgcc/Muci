@@ -18,12 +18,13 @@ extension View {
         onSinkDropCompleted: (() -> Void)? = nil,
         previewContent: AnyView? = nil,
         previewHeight: CGFloat? = nil,
+        cards: (([UUID]) -> [TrackRowModel])? = nil,
         payload: @escaping () -> LibraryTrackDragPayload
     ) -> some View {
         modifier(LibraryTrackDragModifier(
-            isEnabled: isEnabled, onSessionChanged: onSessionChanged,
+            isEnabled: isEnabled, title: title, onSessionChanged: onSessionChanged,
             onSinkDropCompleted: onSinkDropCompleted,
-            previewContent: previewContent, previewHeight: previewHeight, payload: payload
+            previewContent: previewContent, previewHeight: previewHeight, cards: cards, payload: payload
         ))
     }
 
@@ -48,12 +49,16 @@ extension View {
 /// gesture here only claims the drag so the row's tap does not fire on release.
 private struct LibraryTrackDragModifier: ViewModifier {
     let isEnabled: Bool
+    let title: String
     let onSessionChanged: ((Bool) -> Void)?
     let onSinkDropCompleted: (() -> Void)?
     let previewContent: AnyView?
     let previewHeight: CGFloat?
+    /// The dragged tracks' rows, in order; without them the cards show the
+    /// title alone.
+    let cards: (([UUID]) -> [TrackRowModel])?
     let payload: () -> LibraryTrackDragPayload
-    @Environment(LibraryViewModel.self) private var libraryVM
+    @Environment(\.libraryTrackActions) private var trackActions
     @Environment(LibraryCacheServices.self) private var cacheServices
     @Environment(AppSettings.self) private var settings
     @EnvironmentObject private var themeStore: ThemeStore
@@ -64,7 +69,7 @@ private struct LibraryTrackDragModifier: ViewModifier {
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if isEnabled {
+        if isEnabled, trackActions.canDragTracks {
             content
                 .background(LibraryTrackDragSourceAnchor(makeStart: makeStart))
                 .highPriorityGesture(DragGesture(minimumDistance: 4))
@@ -75,22 +80,24 @@ private struct LibraryTrackDragModifier: ViewModifier {
 
     private func makeStart() -> LibraryTrackDragStart? {
         let payload = payload()
-        let tracks = libraryVM.tracks(forDragPayload: payload)
-        guard !tracks.isEmpty else { return nil }
+        let ids = payload.trackIDs
+        guard let first = ids.first else { return nil }
+        var rows = cards?(ids) ?? []
+        if rows.isEmpty { rows = [TrackRowModel(titleOnly: title, id: first)] }
         let cardHeight = previewHeight ?? Constants.Layout.TrackRow.height
         // The row's own card describes a single-track drag exactly; a
         // selection is drawn from the dragged tracks in list order.
         let cards: [AnyView]
-        if let previewContent, tracks.count == 1 {
+        if let previewContent, ids.count == 1 {
             cards = [themed(previewContent)]
         } else {
-            cards = tracks.prefix(LibraryTrackDragPileView.maxVisibleCards).map { themed(AnyView(rowCard($0))) }
+            cards = rows.prefix(LibraryTrackDragPileView.maxVisibleCards).map { themed(AnyView(rowCard($0))) }
         }
         let policy = configuredMotionPolicy.resolving(accessibilityReduceMotion: reduceMotion)
         return LibraryTrackDragStart(
             payload: payload,
             cards: cards,
-            count: tracks.count,
+            count: ids.count,
             cardHeight: cardHeight,
             accentColor: themeStore.accentColor,
             backgroundColor: themeStore.backgroundColor,
@@ -105,9 +112,9 @@ private struct LibraryTrackDragModifier: ViewModifier {
         )
     }
 
-    private func rowCard(_ track: Track) -> some View {
+    private func rowCard(_ model: TrackRowModel) -> some View {
         TrackRowView(
-            model: Self.rowModel(track), isPlaying: false, isSelected: true,
+            model: model, isPlaying: false, isSelected: true,
             enableSecondaryInteractions: false, onTap: { _ in },
             rowPrimaryColor: themeStore.appForegroundPalette.primaryColor,
             rowSecondaryColor: themeStore.appForegroundPalette.secondaryColor,
@@ -129,19 +136,27 @@ private struct LibraryTrackDragModifier: ViewModifier {
             .environment(\.motionTokens, motionTokens)
             .environment(\.motionPolicy, configuredMotionPolicy))
     }
+}
 
-    private static func rowModel(_ track: Track) -> TrackRowModel {
-        let artworkURL = track.existingArtworkURL()
-        let artworkData = artworkURL == nil ? track.artworkData : nil
+extension TrackRowModel {
+    /// A drag card for a track the caller holds.
+    init(dragCard track: Track) {
         let seconds = track.duration.isFinite ? Int(max(0, track.duration)) : 0
-        return TrackRowModel(
+        self.init(
             id: track.id, title: track.title, artist: track.artist,
             lyricSnippetLine: nil, lyricSnippetStartTime: nil, lyricHighlightRanges: [],
             durationText: String(format: "%d:%02d", seconds / 60, seconds % 60),
-            artworkData: artworkData, artworkFileURL: artworkURL,
-            artworkIdentity: PlaylistArtworkPipeline.rowSourceIdentity(
-                trackID: track.id, artworkData: artworkData, artworkFileURL: artworkURL
-            ), isMissing: track.availability == .missing
+            artworkData: nil, artworkFileURL: nil,
+            artworkIdentity: track.artworkHash ?? "none:\(track.id.uuidString)", artworkHash: track.artworkHash, isMissing: track.availability == .missing
+        )
+    }
+
+    /// A card that knows only the title.
+    init(titleOnly title: String, id: UUID) {
+        self.init(
+            id: id, title: title, artist: "", lyricSnippetLine: nil, lyricSnippetStartTime: nil,
+            lyricHighlightRanges: [], durationText: "", artworkData: nil, artworkFileURL: nil,
+            artworkIdentity: "none:\(id.uuidString)", isMissing: false
         )
     }
 }
@@ -181,9 +196,7 @@ private struct LibraryTrackDropModifier: ViewModifier {
     let cornerRadius: CGFloat
     let highlight: LibraryTrackDropHighlight
     let sinkAnchor: LibraryTrackDropSinkAnchor
-    @Environment(LibraryViewModel.self) private var libraryVM
-    @Environment(PlaybackCoordinator.self) private var playbackCoordinator
-    @Environment(UIStateViewModel.self) private var uiState
+    @Environment(\.libraryTrackActions) private var trackActions
     @EnvironmentObject private var themeStore: ThemeStore
     @Environment(\.colorScheme) private var colorScheme
     @State private var isTargeted = false
@@ -194,9 +207,21 @@ private struct LibraryTrackDropModifier: ViewModifier {
         return .center
     }
 
+    @ViewBuilder
     func body(content: Content) -> some View {
+        if let drop = trackActions.drop {
+            dropTarget(content, drop: drop)
+        } else {
+            content
+        }
+    }
+
+    private func dropTarget(
+        _ content: Content,
+        drop: @escaping (LibraryTrackDragPayload, LibraryTrackDropTarget) async -> Bool
+    ) -> some View {
         let shape = RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-        content
+        return content
             .background {
                 if highlight == .underlay {
                     shape
@@ -219,49 +244,10 @@ private struct LibraryTrackDropModifier: ViewModifier {
                 cornerRadius: cornerRadius,
                 setTargeted: { isTargeted = $0 }
             ) { payload in
-                await LibraryTrackDropActions.perform(
-                    payload, target: target, libraryVM: libraryVM,
-                    playbackCoordinator: playbackCoordinator, uiState: uiState
-                )
+                await drop(payload, target)
             })
     }
 
     private var underlayOpacity: Double { colorScheme == .dark ? 0.34 : 0.26 }
     private var overlayOpacity: Double { colorScheme == .dark ? 0.24 : 0.18 }
-}
-
-@MainActor
-enum LibraryTrackDropActions {
-    static func perform(
-        _ payload: LibraryTrackDragPayload,
-        target: LibraryTrackDropTarget,
-        libraryVM: LibraryViewModel,
-        playbackCoordinator: PlaybackCoordinator,
-        uiState: UIStateViewModel
-    ) async -> Bool {
-        if target == .playNow {
-            let tracks = libraryVM.tracks(forDragPayload: payload)
-            guard playbackCoordinator.playDroppedTracks(tracks) > 0 else {
-                uiState.showSidebarNotice("没有可播放的歌曲", style: .warning)
-                return false
-            }
-            return true
-        }
-        guard let result = await libraryVM.applyTrackDrop(payload, to: target) else {
-            uiState.showSidebarNotice("未能完成拖放操作", style: .warning)
-            return false
-        }
-        if result.failedCount > 0 {
-            uiState.showSidebarNotice("\(result.failedCount) 首歌曲未能保存", style: .warning)
-            return false
-        }
-        if case .playlist = target {
-            uiState.showSidebarNotice(result.changedCount > 0
-                ? "已添加 \(result.changedCount) 首歌曲" : "歌曲已在播放列表中")
-        } else {
-            uiState.showSidebarNotice(result.changedCount > 0
-                ? "已更新 \(result.changedCount) 首歌曲" : "歌曲归属未变")
-        }
-        return true
-    }
 }

@@ -11,15 +11,15 @@ import SwiftUI
 struct TrackLoudnessMetadataSection: View {
     let trackIDs: [UUID]
 
-    @Environment(LibraryViewModel.self) private var libraryVM
+    @Environment(\.storeLibrarySession) private var session
     @EnvironmentObject private var themeStore: ThemeStore
     @State private var records: [UUID: LoudnessTrackRecord] = [:]
 
     var body: some View {
-        if let service = libraryVM.loudnessService, !trackIDs.isEmpty {
+        if let service = session?.work?.loudness, !trackIDs.isEmpty {
             SettingsSection("响度", headerTrailing: {
                 Button {
-                    libraryVM.onRemeasureLoudness?(trackIDs)
+                    service.startMeasuring(trackIDs, force: true)
                 } label: {
                     Label("重新测量", systemImage: "waveform")
                 }
@@ -36,7 +36,7 @@ struct TrackLoudnessMetadataSection: View {
                 }
             }
             .task(id: reloadKey(service)) {
-                records = await service.loadRecordsSnapshot(trackIDs: trackIDs)
+                records = await service.records(trackIDs)
             }
         }
     }
@@ -44,9 +44,9 @@ struct TrackLoudnessMetadataSection: View {
     // MARK: Rows
 
     @ViewBuilder
-    private func singleRows(service: LibraryLoudnessService, trackID: UUID) -> some View {
+    private func singleRows(service: StoreLoudnessService, trackID: UUID) -> some View {
         let measurement = records[trackID]?.measurement
-        row("状态", stateText(service.measurementState(for: trackID)))
+        row("状态", stateText(service.state(of: trackID)))
         row("综合响度", measurement?.integratedLUFS.map { "\(Self.number($0)) LUFS" } ?? "")
         row("真峰值", measurement?.truePeakDBTP.map { "\(Self.number($0)) dBTP" } ?? "")
         row("采样峰值", measurement?.samplePeakDBFS.map { "\(Self.number($0)) dBFS" } ?? "")
@@ -54,12 +54,14 @@ struct TrackLoudnessMetadataSection: View {
     }
 
     @ViewBuilder
-    private func batchRows(service: LibraryLoudnessService) -> some View {
-        let progress = service.libraryProgress(trackIDs: trackIDs)
+    private func batchRows(service: StoreLoudnessService) -> some View {
+        let states = trackIDs.map { service.state(of: $0) }
+        let measured = states.count { $0 == .measured }
+        let failed = states.count { if case .failed = $0 { true } else { false } }
         let values = trackIDs.compactMap { records[$0]?.measurement?.integratedLUFS }
-        row("已测量", "\(progress.measured.formatted()) / \(trackIDs.count.formatted()) 首")
-        if progress.failed > 0 {
-            row("无法测量", "\(progress.failed.formatted()) 首")
+        row("已测量", "\(measured.formatted()) / \(trackIDs.count.formatted()) 首")
+        if failed > 0 {
+            row("无法测量", "\(failed.formatted()) 首")
         }
         if let low = values.min(), let high = values.max() {
             row("综合响度", low == high
@@ -86,9 +88,9 @@ struct TrackLoudnessMetadataSection: View {
         }
     }
 
-    private func isMeasuring(_ service: LibraryLoudnessService) -> Bool {
+    private func isMeasuring(_ service: StoreLoudnessService) -> Bool {
         trackIDs.contains { id in
-            switch service.measurementState(for: id) {
+            switch service.state(of: id) {
             case .waiting(let priority): priority == .userRequested
             case .measuring: true
             default: false
@@ -98,8 +100,8 @@ struct TrackLoudnessMetadataSection: View {
 
     /// Changes whenever one of the songs gets a new result, so the records
     /// shown are reloaded.
-    private func reloadKey(_ service: LibraryLoudnessService) -> [Double] {
-        trackIDs.map { service.index[$0]?.analyzedAt.timeIntervalSince1970 ?? 0 }
+    private func reloadKey(_ service: StoreLoudnessService) -> [Int] {
+        trackIDs.map { service.revision(of: $0) }
     }
 
     private static func number(_ value: Double) -> String {

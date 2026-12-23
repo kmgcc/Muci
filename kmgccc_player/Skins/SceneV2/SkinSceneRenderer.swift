@@ -69,6 +69,8 @@ struct SkinSceneNodeV2View: View {
     /// Main axis of an enclosing `row`/`column`/`stack`, for `frame.flex` and cross-axis `stretch`.
     var flexAxis: SkinLayoutAxis? = nil
     var stretchesCross = false
+    /// A GPU layer's place in the canvas it shares with its neighbours.
+    var canvasSlot: SkinGPUCanvasSlot?
     @Environment(\.skinSceneIsActive) private var active
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -587,7 +589,14 @@ struct SkinSceneNodeV2View: View {
             ?? data.theme["theme.appForeground.primary"]?.colorValue?.swiftUIColor ?? .primary
         switch node.type {
         case "layer" where rendersOnGPU(values):
-            return AnyView(SkinGPULayerSurface(inputs: gpuInputs(values, size: size)).frame(width: size.width, height: size.height))
+            return AnyView(SkinGPULayerSurface(inputs: gpuInputs(values, size: size), slot: canvasSlot)
+                // A surface with its own drawable and one on a shared canvas are different views.
+                .id(canvasSlot.map { ObjectIdentifier($0.canvas) })
+                .frame(width: size.width, height: size.height))
+        case "layer" where !node.canvasPlan.entries.isEmpty && SkinGPURenderer.shared != nil:
+            return AnyView(SkinGPUCanvasStack(node: node, size: size) { element, slot in
+                SkinSceneNodeV2View(node: element, data: data, components: components, size: size, locals: locals, positioned: true, canvasSlot: slot)
+            }.frame(width: size.width, height: size.height))
         case "layer":
             let link = cameraLink(now: now)
             let stack = AnyView(ZStack(alignment: .topLeading) { ForEach(node.children) { child($0, size: size, positioned: true, camera: link) } }.frame(width: size.width, height: size.height))
@@ -893,10 +902,17 @@ struct SkinSceneNodeV2View: View {
         } else {
             placement = .local
         }
-        let view = self
+        // The view's own state holds `cameraSource`, so capturing the view here would keep this
+        // scene, its data and its covers alive for good. Everything the context reads is also read
+        // while drawing, so a change draws again and refreshes it.
+        let inputs = context(now: now)
         cameraSource.inputs = node.cameraInputs
         cameraSource.followers = followers
-        cameraSource.evaluate = { now in SkinSceneCamera(property.evaluate(view.context(now: now))) }
+        cameraSource.evaluate = { now in
+            var context = inputs
+            context.now = now
+            return SkinSceneCamera(property.evaluate(context))
+        }
         return SkinCameraLink(source: cameraSource, steady: nil, placement: placement)
     }
 
@@ -953,7 +969,7 @@ struct SkinSceneNodeV2View: View {
             cameraStill: { playing, timeMoves in
                 node.camera == nil || node.cameraInputs.isStill(playing: playing, timeMoves: timeMoves, following: followers.isMoving || data.sharedFollowers.isMoving)
             },
-            metricsID: metricsID, resources: resources, snapshot: components.snapshot)
+            contentSize: canvasSlot?.contentSize, metricsID: metricsID, resources: resources, snapshot: components.snapshot)
     }
 
     private func perform(_ event: String, now: Double, gesture: SkinValue? = nil) {

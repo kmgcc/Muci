@@ -254,6 +254,10 @@ func automationToolCatalogIsStableAndMarksMutationsExplicitly() throws {
     #expect(names.contains(AutomationMethod.libraryRename))
     #expect(names.contains(AutomationMethod.libraryRelocate))
     #expect(names.contains(AutomationMethod.libraryRemove))
+    #expect(names.contains(AutomationMethod.libraryMigrationStatus))
+    #expect(names.contains(AutomationMethod.libraryMigrationStart))
+    #expect(names.contains(AutomationMethod.libraryMigrationReport))
+    #expect(AutomationToolCatalog.descriptor(for: AutomationMethod.libraryMigrationStart)?.requiresConfirmation == true)
     #expect(names.contains(AutomationMethod.artworkSearch))
     #expect(names.contains(AutomationMethod.artworkGet))
     #expect(names.contains(AutomationMethod.artworkApply))
@@ -637,6 +641,28 @@ func automationToolCatalogIsStableAndMarksMutationsExplicitly() throws {
         }
         #expect(!descriptor.scopes.isEmpty || method == AutomationMethod.settingsGet)
     }
+}
+
+@Test
+func sourceBindingsAndListOrdersHaveTheirMethods() throws {
+    for method in [AutomationMethod.sourceUnbindPlaylist, AutomationMethod.sourceReconnect, AutomationMethod.libraryOrderSet, AutomationMethod.filesRelocate] {
+        let descriptor = try #require(AutomationToolCatalog.descriptor(for: method))
+        #expect(!descriptor.readOnly)
+        #expect(descriptor.supportsDryRun)
+    }
+    #expect(AutomationToolCatalog.descriptor(for: AutomationMethod.libraryOrderGet)?.readOnly == true)
+    #expect(AutomationToolCatalog.unknownParameterKeys(for: AutomationMethod.libraryOrderGet, params: .object(["scope": .string("allSongs"), "itemIDs": .array([])])) == ["itemIDs"])
+
+    let binding = AutomationSourceBinding(id: UUID(), sourceID: UUID(), sourceName: "Music", playlistID: UUID(), playlistName: "P", relativePath: "a/b")
+    let source = AutomationSourceSummary(id: binding.sourceID, mode: "directory", displayName: "Music", path: "/m", status: "available", lastScan: nil,
+                                         playlistIDs: [binding.playlistID], bindings: [binding])
+    let data = try AutomationWireCoding.encoder().encode(source)
+    #expect(try AutomationWireCoding.decoder().decode(AutomationSourceSummary.self, from: data) == source)
+    // An App from before bindings were reported.
+    var older = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+    older["bindings"] = nil
+    let decoded = try AutomationWireCoding.decoder().decode(AutomationSourceSummary.self, from: JSONSerialization.data(withJSONObject: older))
+    #expect(decoded.bindings.isEmpty)
 }
 
 @Test
@@ -1075,8 +1101,10 @@ func storageAutomationContractExposesSafeFallbackOperations() throws {
     for method in [
         AutomationMethod.storageOrphans,
         AutomationMethod.storageBackup,
-        AutomationMethod.storageDiff,
-        AutomationMethod.storageReload
+        AutomationMethod.storageBackupsList,
+        AutomationMethod.storageBackupsDelete,
+        AutomationMethod.storageRestore,
+        AutomationMethod.jobsItems
     ] {
         let descriptor = try #require(AutomationToolCatalog.descriptor(for: method))
         #expect(!descriptor.scopes.isEmpty)
@@ -1087,23 +1115,16 @@ func storageAutomationContractExposesSafeFallbackOperations() throws {
         }
     }
 
-    let issue = AutomationPlaylistReferenceIssue(
-        playlistID: UUID(),
-        playlistName: "Broken references",
-        missingTrackIDs: [UUID()]
-    )
-    let result = AutomationStorageOrphansResult(
-        libraryID: UUID(),
-        playlistReferenceIssues: [issue],
-        message: "inspect"
-    )
+    for method in [AutomationMethod.storageBackupsDelete, AutomationMethod.storageRestore] {
+        #expect(AutomationToolCatalog.descriptor(for: method)?.requiresConfirmation == true)
+    }
+
+    let result = AutomationStorageOrphansResult(libraryID: UUID(), files: (0..<5).map { "Media/\($0).flac" }, offset: 2, limit: 2, message: "inspect")
+    #expect(result.files == ["Media/2.flac", "Media/3.flac"])
+    #expect(result.fileCount == 5)
+    #expect(result.hasMore)
     let data = try AutomationWireCoding.encoder().encode(result)
-    let decoded = try AutomationWireCoding.decoder().decode(
-        AutomationStorageOrphansResult.self,
-        from: data
-    )
-    #expect(decoded == result)
-    #expect(decoded.orphanReferenceCount == 1)
+    #expect(try AutomationWireCoding.decoder().decode(AutomationStorageOrphansResult.self, from: data) == result)
 }
 
 @Test

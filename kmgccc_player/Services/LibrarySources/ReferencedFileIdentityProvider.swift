@@ -51,25 +51,3 @@ nonisolated struct ReferencedFileIdentityProvider: Sendable {
         )
     }
 }
-
-nonisolated struct ReferencedPhysicalIdentityKey: Hashable, Sendable {
-    private enum Storage: Hashable, Sendable {
-        case stable(ReferencedFileIdentity)
-        case fingerprint(Int64, Int64)
-    }
-
-    private let storage: Storage
-
-    init(_ fingerprint: ReferencedFileFingerprint) {
-        if let identity = fingerprint.identity,
-           identity.volumeUUID?.isEmpty == false,
-           identity.resourceIdentifierArchive?.isEmpty == false {
-            storage = .stable(identity)
-        } else {
-            storage = .fingerprint(
-                fingerprint.fileSize,
-                Int64((fingerprint.modifiedAt * 1_000_000).rounded())
-            )
-        }
-    }
-}

@@ -16,6 +16,9 @@ BOOTSTRAP_MODE="${BOOTSTRAP_MODE:-prepare}"
 BOOTSTRAP_FORCE="${BOOTSTRAP_FORCE:-0}"
 BOOTSTRAP_CURRENT_PID=""
 
+# shellcheck source=scripts/lib/minimum-macos.sh
+source "$ROOT/scripts/lib/minimum-macos.sh"
+
 mkdir -p "$DOWNLOADS_DIR" "$SOURCES_DIR" "$WORK_DIR" "$PRODUCTS_DIR" "$LOG_DIR"
 
 component_log() {

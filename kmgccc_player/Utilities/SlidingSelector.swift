@@ -316,11 +316,13 @@ struct SlidingSelector<Selection: Hashable, Background: View, Knob: View, Conten
                     )
                 )
                 releaseInitialVelocity = initialVelocity
+                isDragging = false
+                // A plain click ends here too; writing the old choice back
+                // would make a setting save it before the new one.
                 if target != selection {
                     onDragEnd?(target)
+                    selection = target
                 }
-                isDragging = false
-                selection = target
                 dragOffset = 0
             }
     }

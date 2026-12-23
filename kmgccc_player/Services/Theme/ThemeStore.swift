@@ -152,44 +152,11 @@ final class ThemeStore: ObservableObject {
         }
     }
 
-    /// Legacy entrypoint kept for compatibility with old call sites.
-    func updateArtwork(_ data: Data?) async {
-        await updateThemeFromArtworkData(data, artworkIdentity: nil, assetTrackID: nil)
-    }
-
-    /// Primary entrypoint: update theme based on current track.
-    /// - Uses artwork identity cache to avoid repeated extraction on the same artwork.
-    /// - Falls back to default blue when artwork is missing or extraction fails.
-    /// Artwork theme entrypoint for the currently playing local track.
-    func updateTheme(for track: Track?) async {
-        let trackID = track?.id
-        let loadStart = ProcessInfo.processInfo.systemUptime
-        let artworkData: Data?
-        if let inlineData = track?.artworkData, !inlineData.isEmpty {
-            artworkData = inlineData
-        } else {
-            artworkData = await track?.loadArtworkDataOffMainIfNeeded()
-        }
-        DebugUIHooks.record(String(
-            format: "theme-timing artwork-load=%.1fms bytes=%d",
-            (ProcessInfo.processInfo.systemUptime - loadStart) * 1000,
-            artworkData?.count ?? 0
-        ))
-        // A switch can be superseded while the artwork read is in flight.
-        // Cancelled preparation must not publish a stale palette.
-        guard !Task.isCancelled else { return }
-        await updateThemeFromArtworkData(
-            artworkData,
-            artworkIdentity: trackID?.uuidString,
-            assetTrackID: trackID
-        )
-    }
-
-    /// Source-neutral artwork theme entrypoint.
-    /// Local playback supplies a Track; external playback supplies presentation artwork and identity.
+    /// The artwork on screen gives the app its colours; default blue when
+    /// there is none or extraction fails. The palette is cached by artwork.
     func updateTheme(for presentation: NowPlayingPresentation) async {
         if presentation.source == .local {
-            await updateTheme(for: presentation.localTrack)
+            await updateTheme(forLocal: presentation)
             return
         }
 
@@ -217,6 +184,28 @@ final class ThemeStore: ObservableObject {
             presentation.artworkData,
             artworkIdentity: artworkIdentity,
             assetTrackID: assetTrackID
+        )
+    }
+
+    /// A song of the library: the bytes on screen, else its cover file.
+    private func updateTheme(forLocal presentation: NowPlayingPresentation) async {
+        let loadStart = ProcessInfo.processInfo.systemUptime
+        var artworkData = presentation.artworkData.flatMap { $0.isEmpty ? nil : $0 }
+        if artworkData == nil, let url = presentation.localArtworkSource?.artworkFileURL {
+            artworkData = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: url) }.value
+        }
+        DebugUIHooks.record(String(
+            format: "theme-timing artwork-load=%.1fms bytes=%d",
+            (ProcessInfo.processInfo.systemUptime - loadStart) * 1000,
+            artworkData?.count ?? 0
+        ))
+        // A switch can be superseded while the artwork read is in flight.
+        // Cancelled preparation must not publish a stale palette.
+        guard !Task.isCancelled else { return }
+        await updateThemeFromArtworkData(
+            artworkData,
+            artworkIdentity: presentation.artworkDisplayTrackID?.uuidString,
+            assetTrackID: presentation.artworkDisplayTrackID
         )
     }
 
@@ -583,13 +572,6 @@ final class ThemeStore: ObservableObject {
             accentChanged ? "yes" : "no",
             reason
         ))
-        let paletteSignature = [
-            newPalette.scheme == .dark ? "dark" : "light",
-            newPalette.background,
-            newPalette.text,
-            newPalette.activeLine,
-            newPalette.inactiveLine,
-        ].joined(separator: "|")
         // Complete log tracking before publishing so it cannot suspend between
         // the artwork colors and the corresponding semantic lyric palette.
         // Publish the artwork colours in a plain transaction. Wrapping them in

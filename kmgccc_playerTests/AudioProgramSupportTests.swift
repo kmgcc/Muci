@@ -124,119 +124,6 @@ final class AudioProgramSupportTests: XCTestCase {
         }
     }
 
-    func testProgramCommitVisibilityAndLibraryVersionRemainMonotonic() throws {
-        let fixture = try Fixture(seconds: 1)
-        defer { fixture.remove() }
-        let paths = LibraryPaths(rootURL: fixture.folder.appendingPathComponent("Library"))
-        try paths.createRequiredDirectories()
-        let legacy = MusicLibraryManifest(displayName: "Test", mode: .managed)
-        try legacy.write(to: paths.manifestURL)
-        try SharedMediaAssetStore.enableFormat(at: paths)
-        var renamed = legacy
-        renamed.displayName = "Renamed"
-        try renamed.write(to: paths.manifestURL)
-        XCTAssertEqual(try MusicLibraryManifest.read(from: paths.manifestURL).schemaVersion, 2)
-        let ids: Set<UUID> = [UUID(), UUID()]
-        let transaction = try AudioProgramImportTransaction.begin(groupID: UUID(), trackIDs: ids, paths: paths)
-        XCTAssertEqual(try AudioProgramImportTransaction.pendingTrackIDs(paths: paths), ids)
-        XCTAssertThrowsError(try AudioProgramImportTransaction.begin(groupID: transaction.groupID, trackIDs: ids, paths: paths))
-        try transaction.complete(paths: paths)
-        XCTAssertTrue(try AudioProgramImportTransaction.pendingTrackIDs(paths: paths).isEmpty)
-    }
-
-    func testIncompleteGroupRecoveryRetainsFilesAndAllowsRetry() throws {
-        let fixture = try Fixture(seconds: 1)
-        defer { fixture.remove() }
-        let paths = LibraryPaths(rootURL: fixture.folder.appendingPathComponent("Library"))
-        try paths.createRequiredDirectories()
-        let id = UUID()
-        let folder = paths.trackFolderURL(for: id)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try Data("partial".utf8).write(to: folder.appendingPathComponent("meta.json"))
-        let transaction = try AudioProgramImportTransaction.begin(groupID: UUID(), trackIDs: [id], paths: paths)
-        try transaction.recover(paths: paths)
-        XCTAssertTrue(try AudioProgramImportTransaction.pendingTrackIDs(paths: paths).isEmpty)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path))
-        let saved = paths.recoveryRootURL.appendingPathComponent("IncompleteAudioPrograms/\(transaction.id.uuidString)/\(id.uuidString)/meta.json")
-        XCTAssertEqual(try Data(contentsOf: saved), Data("partial".utf8))
-    }
-
-    func testInvalidTransactionRecordIsQuarantinedAndSkipped() throws {
-        let fixture = try Fixture(seconds: 1)
-        defer { fixture.remove() }
-        let paths = LibraryPaths(rootURL: fixture.folder.appendingPathComponent("Library"))
-        try paths.createRequiredDirectories()
-        let good = try AudioProgramImportTransaction.begin(groupID: UUID(), trackIDs: [UUID()], paths: paths)
-        let root = AudioProgramImportTransaction.root(paths)
-        let invalidURL = root.appendingPathComponent("\(UUID().uuidString).json")
-        try Data("not a transaction".utf8).write(to: invalidURL)
-
-        let loaded = try AudioProgramImportTransaction.load(paths: paths)
-
-        XCTAssertEqual(loaded.map(\.id), [good.id])
-        XCTAssertFalse(FileManager.default.fileExists(atPath: invalidURL.path))
-        let invalidRoot = root.appendingPathComponent("Invalid", isDirectory: true)
-        XCTAssertTrue(FileManager.default.fileExists(
-            atPath: invalidRoot.appendingPathComponent(invalidURL.lastPathComponent).path
-        ))
-        // A later load neither reads nor re-quarantines the isolated record.
-        XCTAssertEqual(try AudioProgramImportTransaction.load(paths: paths).map(\.id), [good.id])
-        XCTAssertTrue(FileManager.default.fileExists(
-            atPath: invalidRoot.appendingPathComponent(invalidURL.lastPathComponent).path
-        ))
-    }
-
-    func testMissingRecoverySnapshotIsQuarantinedAndOtherRecordsStillRecover() throws {
-        let fixture = try Fixture(seconds: 1)
-        defer { fixture.remove() }
-        let paths = LibraryPaths(rootURL: fixture.folder.appendingPathComponent("Library"))
-        try paths.createRequiredDirectories()
-
-        let snapshot = AudioProgramRecoverySnapshot(
-            id: UUID(), createdAt: Date(), oldTracks: [], newTrackIDs: [], playlists: []
-        )
-        try snapshot.write(to: paths)
-        let recoverable = try AudioProgramImportTransaction.begin(
-            groupID: UUID(), trackIDs: [], paths: paths, recoverySnapshotID: snapshot.id
-        )
-        let missingSnapshot = try AudioProgramImportTransaction.begin(
-            groupID: UUID(), trackIDs: [], paths: paths, recoverySnapshotID: UUID()
-        )
-
-        AudioProgramImportTransaction.recoverInterruptedUpdates(paths: paths)
-
-        let root = AudioProgramImportTransaction.root(paths)
-        XCTAssertFalse(FileManager.default.fileExists(
-            atPath: root.appendingPathComponent("\(recoverable.id.uuidString).json").path
-        ))
-        XCTAssertFalse(FileManager.default.fileExists(
-            atPath: root.appendingPathComponent("\(missingSnapshot.id.uuidString).json").path
-        ))
-        let invalidRoot = root.appendingPathComponent("Invalid", isDirectory: true)
-        XCTAssertTrue(FileManager.default.fileExists(
-            atPath: invalidRoot.appendingPathComponent("\(missingSnapshot.id.uuidString).json").path
-        ))
-        XCTAssertTrue(try AudioProgramImportTransaction.load(paths: paths).isEmpty)
-        XCTAssertTrue(try AudioProgramImportTransaction.pendingTrackIDs(paths: paths).isEmpty)
-    }
-
-    func testCommittedTransactionRecordsAreRemovedOnLoad() throws {
-        let fixture = try Fixture(seconds: 1)
-        defer { fixture.remove() }
-        let paths = LibraryPaths(rootURL: fixture.folder.appendingPathComponent("Library"))
-        try paths.createRequiredDirectories()
-        let transaction = try AudioProgramImportTransaction.begin(groupID: UUID(), trackIDs: [UUID()], paths: paths)
-        try transaction.complete(paths: paths)
-        let recordURL = AudioProgramImportTransaction.root(paths)
-            .appendingPathComponent("\(transaction.id.uuidString).json")
-        XCTAssertTrue(FileManager.default.fileExists(atPath: recordURL.path))
-
-        XCTAssertTrue(try AudioProgramImportTransaction.load(paths: paths).isEmpty)
-
-        XCTAssertFalse(FileManager.default.fileExists(atPath: recordURL.path))
-        XCTAssertTrue(try AudioProgramImportTransaction.pendingTrackIDs(paths: paths).isEmpty)
-    }
-
     func testRegistryIncludesNativeFormatsAndDescriptors() {
         XCTAssertTrue(AudioFormatSupport.codecLibraryExtensions.isSubset(of: AudioFormatSupport.playableExtensions))
         XCTAssertTrue(AudioFormatSupport.importableExtensions.isSuperset(of: ["cue", "iso", "w64", "wave", "aifc", "rf64"]))
@@ -255,74 +142,12 @@ final class AudioProgramSupportTests: XCTestCase {
         XCTAssertEqual(tracks.map { $0.selection.duration }, [2, 2])
     }
 
-    func testLogicalRemovalRollbackPreservesEarlierRemovals() throws {
-        let fixture = try Fixture(seconds: 1)
-        defer { fixture.remove() }
-        let paths = LibraryPaths(rootURL: fixture.folder.appendingPathComponent("Library"))
-        try paths.createRequiredDirectories()
-        let group = UUID()
-        let first = AudioMediaSelection(kind: .cue, groupID: group, trackNumber: 1, start: 0, length: 75, timeScale: 75)
-        let second = AudioMediaSelection(kind: .cue, groupID: group, trackNumber: 2, start: 75, length: 75, timeScale: 75)
-        try LogicalAudioTrackTombstones.add(first, paths: paths)
-        let inserted = try LogicalAudioTrackTombstones.add([first, second], paths: paths)
-        XCTAssertEqual(inserted, [second.logicalKey])
-        try LogicalAudioTrackTombstones.remove(inserted, paths: paths)
-        XCTAssertEqual(try LogicalAudioTrackTombstones.load(paths: paths), [first.logicalKey])
-    }
-
-    @MainActor
-    func testProgramAlbumUsesItsSharedCompilationArtist() {
-        let group = UUID()
-        let tracks = ["歌手甲", "歌手乙"].enumerated().map { index, artist in
-            let track = Track(title: "歌曲\(index)", artist: artist, album: "合辑", albumArtist: "群星")
-            var properties = TrackAudioProperties()
-            properties.mediaSelection = AudioMediaSelection(kind: .cue, groupID: group,
-                trackNumber: index + 1, start: Int64(index * 75), length: 75, timeScale: 75,
-                albumTitle: "合辑", albumArtist: "群星")
-            track.audioProperties = properties
-            return track
-        }
-        let sections = LibraryNormalization.buildAlbumGrouping(tracks: tracks).sections
-        XCTAssertEqual(sections.count, 1)
-        XCTAssertEqual(sections.first?.artistName, "群星")
-    }
-
-    @MainActor
-    func testProgramImportProgressSeparatesPhysicalFilesAndLogicalTracks() {
-        var details: [String] = []
-        let controller = BatchImportProgressDialogController(presentsWindow: false, onProgress: { details.append($0) })
-        controller.setMediaCounts(physicalFiles: 1, logicalTracks: 17)
-        controller.update(stage: .scanning, progress: 0.2, detail: "正在读取歌曲", completedCount: 3, totalCount: 17)
-        XCTAssertEqual(details.last, "1 个音频文件，17 首歌曲\n正在读取歌曲")
-        controller.closeNow()
-    }
-
-    @MainActor
-    func testProgramNotificationsUpdatePendingGroupsAndResetWithTheLibrary() {
-        let state = UIStateViewModel()
-        defer { state.resetLibraryNotices() }
-        let id = UUID()
-        let original = AudioProgramExpansionProposal(id: id, sourceURL: URL(fileURLWithPath: "/album.cue"),
-            oldTrackIDs: [UUID()], trackCount: 3)
-        state.recordAudioProgramProposals([original])
-        let updated = AudioProgramExpansionProposal(id: id, sourceURL: original.sourceURL,
-            oldTrackIDs: original.oldTrackIDs, trackCount: 4)
-        state.recordAudioProgramProposals([updated])
-        XCTAssertEqual(state.pendingAudioExpansions, [updated])
-        XCTAssertEqual(state.sidebarNotice?.destination, .audioProgramExpansion)
-        XCTAssertEqual(state.sidebarNotice?.tag, .audioPrograms)
-        state.dismissSidebarNotice(tag: .audioPrograms)
-        XCTAssertNil(state.sidebarNotice)
-        state.resetLibraryNotices()
-        XCTAssertTrue(state.pendingAudioExpansions.isEmpty)
-    }
-
     @MainActor
     func testAlbumOrderingFailuresUseOneActionableSidebarNotice() {
         let state = UIStateViewModel()
         defer { state.resetLibraryNotices() }
         let failures = ["first", "second"].map {
-            AlbumOrderingFailure(albumKey: $0, albumTitle: $0, artist: "艺人",
+            AlbumOrderingFailure(albumID: $0, albumTitle: $0, artist: "艺人",
                 reason: .albumNotFound, detail: "专辑曲序待整理")
         }
         state.applyAlbumOrderingOutcome(AlbumOrderingOutcome(failures: failures))
@@ -333,9 +158,9 @@ final class AudioProgramSupportTests: XCTestCase {
         XCTAssertEqual(state.sidebarNotice?.isSticky, true)
         state.applyAlbumOrderingOutcome(AlbumOrderingOutcome(failures: [failures[0]]))
         XCTAssertEqual(state.albumOrderingFailures.count, 2)
-        state.removeAlbumOrderingFailure(albumKey: "first")
+        state.removeAlbumOrderingFailure(albumID: "first")
         XCTAssertEqual(state.sidebarNotice?.message, "1 张专辑的曲序待整理")
-        state.applyAlbumOrderingOutcome(AlbumOrderingOutcome(updatedAlbumKeys: ["second"]))
+        state.applyAlbumOrderingOutcome(AlbumOrderingOutcome(updatedAlbumIDs: ["second"]))
         XCTAssertTrue(state.albumOrderingFailures.isEmpty)
         XCTAssertNil(state.sidebarNotice)
     }
@@ -347,7 +172,7 @@ final class AudioProgramSupportTests: XCTestCase {
         state.showSidebarNotice("发现可分轨的整轨音频", style: .warning,
             actionTitle: "查看分轨", destination: .audioProgramExpansion,
             isSticky: true, tag: .audioPrograms)
-        let failure = AlbumOrderingFailure(albumKey: "album", albumTitle: "专辑", artist: "艺人",
+        let failure = AlbumOrderingFailure(albumID: "album", albumTitle: "专辑", artist: "艺人",
             reason: .requestFailed, detail: "专辑查询失败")
         state.applyAlbumOrderingOutcome(AlbumOrderingOutcome(failures: [failure]))
         XCTAssertEqual(state.sidebarNotice?.tag, .audioPrograms)
@@ -374,62 +199,6 @@ final class AudioProgramSupportTests: XCTestCase {
         XCTAssertNil(ImportMetadataExtractor.extractProgramFolderArtwork(beside: fixture.audioURL))
     }
 
-    @MainActor
-    func testDeletingOneLogicalTrackRetainsSharedAudioUntilTheLastReference() throws {
-        let fixture = try Fixture(seconds: 2)
-        defer { fixture.remove() }
-        let paths = LibraryPaths(rootURL: fixture.folder.appendingPathComponent("Library"))
-        try paths.createRequiredDirectories()
-        let media = try fixture.makeOwnedMedia(paths: paths)
-        let service = LocalLibraryService(paths: paths, preferenceStatsService: PreferenceStatsService())
-        let tracks = (1...2).map { number in
-            Track(title: "歌曲\(number)", mediaLocator: .managed(libraryRelativePath: media.relativePath),
-                libraryRootSnapshot: paths.rootURL.path)
-        }
-        for track in tracks { XCTAssertTrue(service.writeImportedTrackSidecar(for: track)) }
-        XCTAssertTrue(service.deleteTrackFolder(trackID: tracks[0].id))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: media.url.path))
-        XCTAssertTrue(service.deleteTrackFolder(trackID: tracks[1].id))
-        XCTAssertFalse(FileManager.default.fileExists(atPath: media.url.path))
-    }
-
-    func testActiveImportRetainsItsSharedMediaDuringCollection() throws {
-        let fixture = try Fixture(seconds: 1)
-        defer { fixture.remove() }
-        let paths = LibraryPaths(rootURL: fixture.folder.appendingPathComponent("Library"))
-        try paths.createRequiredDirectories()
-        let media = try fixture.makeOwnedMedia(paths: paths)
-        let release = SharedMediaAssetStore.retainMedia(media.relativePath, paths: paths)
-        try SharedMediaAssetStore.pruneUnreferenced(paths: paths)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: media.url.path))
-        release()
-        try SharedMediaAssetStore.pruneUnreferenced(paths: paths)
-        XCTAssertFalse(FileManager.default.fileExists(atPath: media.url.path))
-    }
-
-    @MainActor
-    func testRecoverySnapshotRetainsSharedAudioAfterLogicalDeletion() throws {
-        let fixture = try Fixture(seconds: 1)
-        defer { fixture.remove() }
-        let paths = LibraryPaths(rootURL: fixture.folder.appendingPathComponent("Library"))
-        try paths.createRequiredDirectories()
-        let media = try fixture.makeOwnedMedia(paths: paths)
-        let service = LocalLibraryService(paths: paths, preferenceStatsService: PreferenceStatsService())
-        let track = Track(title: "恢复记录", mediaLocator: .managed(libraryRelativePath: media.relativePath),
-            libraryRootSnapshot: paths.rootURL.path)
-        XCTAssertTrue(service.writeImportedTrackSidecar(for: track))
-        let saved = AudioProgramRecoverySnapshot.WholeTrack(id: track.id,
-            sidecar: try Data(contentsOf: paths.trackMetaURL(for: track.id)), replacementMediaPath: media.relativePath)
-        let snapshot = AudioProgramRecoverySnapshot(id: UUID(), createdAt: Date(), oldTracks: [saved],
-            newTrackIDs: [], playlists: [])
-        try snapshot.write(to: paths)
-        XCTAssertTrue(service.deleteTrackFolder(trackID: track.id))
-        try SharedMediaAssetStore.pruneUnreferenced(paths: paths)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: media.url.path))
-        try snapshot.restoreTrackFiles(paths: paths)
-        XCTAssertTrue(FileManager.default.fileExists(atPath: paths.trackMetaURL(for: track.id).path))
-    }
-
     private struct Fixture {
         let folder: URL
         var audioURL: URL { folder.appendingPathComponent("album.wav") }
@@ -448,15 +217,6 @@ final class AudioProgramSupportTests: XCTestCase {
             }
             let file = try AVAudioFile(forWriting: audioURL, settings: format.settings)
             try file.write(from: buffer)
-        }
-        func makeOwnedMedia(paths: LibraryPaths) throws -> (relativePath: String, url: URL) {
-            let relativePath = "MediaAssets/\(UUID().uuidString)/version/audio.wav"
-            let url = try XCTUnwrap(paths.libraryURL(from: relativePath))
-            let parent = url.deletingLastPathComponent()
-            try FileManager.default.createDirectory(at: parent, withIntermediateDirectories: true)
-            try FileManager.default.copyItem(at: audioURL, to: url)
-            try SharedMediaAssetStore.markOwnership(folder: parent, audioFileName: url.lastPathComponent)
-            return (relativePath, url)
         }
         func remove() { try? FileManager.default.removeItem(at: folder) }
     }

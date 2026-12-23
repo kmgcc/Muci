@@ -15,7 +15,7 @@ flowchart LR
 开发环境需要：
 
 - Xcode 26.2 或更新版本（Swift 6）
-- ARM64 Python 3.12
+- ARM64 Python 3.12，须支持 macOS 26。Homebrew 在 macOS 27 上安装的版本只能在 macOS 27 运行，这时用 `uv python install 3.12` 安装可移植的版本，bootstrap 会自动选用
 - CMake 3.15 或更新版本
 - Git、Git LFS、curl 和 Xcode Command Line Tools
 
@@ -108,14 +108,14 @@ bootstrap 使用固定的 macOS ARM64 预编译产物并校验归档，不在本
 
 bootstrap 把下载、源码、中间工作目录、最终产品和日志分开保存。Xcode 只复制最终产品，不从下载缓存、虚拟环境或构建中间目录取文件。
 
-组件检查会验证固定版本、校验值、工具链状态、产品结构和 `arm64` 架构。App 运行时只从 `Bundle.main.resourceURL` 解析组件，不扫描仓库路径，不退回系统解释器，也不依赖环境变量寻找替代文件。
+组件检查会验证固定版本、校验值、工具链状态、产品结构、`arm64` 架构和最低系统版本。`check-app-bundle.sh` 逐个检查 App 内的可执行文件与动态库，都必须能在 macOS 26 运行。App 运行时只从 `Bundle.main.resourceURL` 解析组件，不扫描仓库路径，不退回系统解释器，也不依赖环境变量寻找替代文件。
 
 这条边界保证干净 clone、CI 和日常开发使用相同产品布局，也让单个组件失败时能够沿表中的方式独立降级。
 
 ## 常见问题与构建排查
 
 - **Metal 资源缺失**：确认安装与所选 Xcode 配套的 Metal Toolchain，并用 `scripts/check-app-bundle.sh` 检查实际构建的 App。
-- **Python 版本或架构不符**：安装 ARM64 Python 3.12，或用 `KMGCCC_ARM_PYTHON=/path/to/python3.12 ./scripts/bootstrap.sh` 指定解释器路径。
+- **Python 版本、架构或最低系统不符**：运行 `uv python install 3.12`，或用 `KMGCCC_ARM_PYTHON=/path/to/python3.12 ./scripts/bootstrap.sh` 指定解释器路径。
 - **找不到 CMake**：安装 CMake 3.15 或更新版本（MediaRemoteAdapter 构建需要）。
 - **Xcode 报外部组件产物缺失**：回到仓库根目录运行 `./scripts/bootstrap.sh`。
 - **产物被判定为 stale 或单组件构建失败**：使用 `./scripts/bootstrap.sh --force --component <name>` 重建对应组件，并在 `.build/logs/` 查看完整构建日志。

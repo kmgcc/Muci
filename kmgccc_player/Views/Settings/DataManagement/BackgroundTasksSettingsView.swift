@@ -16,6 +16,7 @@ struct BackgroundTasksSettingsView: View {
     @EnvironmentObject private var themeStore: ThemeStore
     @ObservedObject private var updateCoordinator = UpdateCoordinator.shared
 
+    private var work: StoreBackgroundWork? { appSession.storeSession?.work }
     private var scheduler: BackgroundWorkScheduler { appSession.backgroundWorkScheduler }
 
     var body: some View {
@@ -101,11 +102,11 @@ struct BackgroundTasksSettingsView: View {
         result.append(lyricsIndexCard)
         result.append(metadataCompletionCard)
         result.append(motionAlignmentCard)
-        if let source = cacheServices.artworkRenovationSource, source.isVisible {
+        if let source = work?.renovation, source.isVisible {
             result.append(BackgroundTaskCard(
                 id: "artwork-renovation", title: "资料库封面翻新", systemImage: "photo.badge.arrow.down",
                 status: "已检查 \(source.completed)/\(source.total) 首，已翻新 \(source.updated) 首",
-                note: source.lastError ?? (source.isPaused ? "已暂停，下次启动继续" : waitNote(.artworkRenovation, resources: [.network, .disk], hasWork: true)),
+                note: source.isPaused ? "已暂停，下次启动继续" : waitNote(.artworkRenovation, resources: [.network, .disk], hasWork: true),
                 controlledDomains: nil
             ))
         }
@@ -117,7 +118,7 @@ struct BackgroundTasksSettingsView: View {
 
     private func domainBinding(_ domains: [BackgroundWorkDomain]) -> Binding<Bool> {
         Binding(
-            get: { !domains.contains { settings.backgroundDisabledDomains.contains($0) } && !(domains.contains(.metadataCompletion) && cacheServices.metadataCompletionSource?.status.isPaused == true) },
+            get: { !domains.contains { settings.backgroundDisabledDomains.contains($0) } && !(domains.contains(.metadataCompletion) && work?.catalog.status.isPaused == true) },
             set: { enabled in
                 var disabled = settings.backgroundDisabledDomains
                 for domain in domains {
@@ -125,7 +126,7 @@ struct BackgroundTasksSettingsView: View {
                 }
                 settings.backgroundDisabledDomains = disabled
                 if domains.contains(.metadataCompletion) {
-                    cacheServices.metadataCompletionSource?.setPaused(!enabled)
+                    work?.catalog.setPaused(!enabled)
                 }
             }
         )
@@ -145,13 +146,12 @@ struct BackgroundTasksSettingsView: View {
 
     private var loudnessCard: BackgroundTaskCard? {
         guard appSession.audioProcessingGlobalsController.configuration.loudness.enabled,
-              let session = appSession.activeLibraryBinding.activeSession else { return nil }
-        let ids = session.libraryViewModel.allTracks.map(\.id)
-        let progress = session.loudnessService.libraryProgress(trackIDs: ids)
+              let loudness = work?.loudness else { return nil }
+        let progress = loudness.progress
         let status = progress.remaining > 0
             ? "已测量 \(progress.measured.formatted()) 首，剩余 \(progress.remaining.formatted()) 首"
             : "已测量 \(progress.measured.formatted()) 首"
-        let reason = session.loudnessService.isIdleScanPausedByListener && progress.remaining > 0
+        let reason = loudness.isPausedByListener && progress.remaining > 0
             ? "已暂停"
             : waitNote(.loudness, resources: [.compute, .disk], hasWork: progress.remaining > 0)
         return BackgroundTaskCard(
@@ -161,8 +161,8 @@ struct BackgroundTasksSettingsView: View {
     }
 
     private var artworkAndColorsCard: BackgroundTaskCard {
-        let colors = cacheServices.artworkColorSource?.progress ?? .empty
-        let covers = cacheServices.missingPlaylistArtworkSource?.progress ?? .empty
+        let colors = work?.artwork.colors.progress ?? .empty
+        let covers = work?.artwork.covers.progress ?? .empty
         let remaining = colors.remaining + covers.remaining
         let status = remaining > 0
             ? "已准备 \(colors.completed.formatted()) 首，剩余 \(remaining.formatted()) 项"
@@ -176,8 +176,8 @@ struct BackgroundTasksSettingsView: View {
     }
 
     private var metadataCompletionCard: BackgroundTaskCard {
-        let progress = cacheServices.metadataCompletionSource?.progress ?? .empty
-        let paused = cacheServices.metadataCompletionSource?.status.isPaused == true
+        let progress = work?.catalog.source.progress ?? .empty
+        let paused = work?.catalog.status.isPaused == true
         let status = "已检查 \(progress.completed.formatted()) 首，剩余 \(progress.remaining.formatted()) 首"
         let failure = progress.failed > 0 ? "\(progress.failed.formatted()) 首联网失败，稍后自动重试" : nil
         return BackgroundTaskCard(
@@ -189,7 +189,7 @@ struct BackgroundTasksSettingsView: View {
     }
 
     private var motionAlignmentCard: BackgroundTaskCard {
-        let progress = cacheServices.motionAlignmentSource?.progress ?? .empty
+        let progress = work?.alignment.source.progress ?? .empty
         let status = "已检查 \(progress.completed.formatted()) 首，剩余 \(progress.remaining.formatted()) 首"
         return BackgroundTaskCard(
             id: "motion-alignment", title: "MV 时间对齐", systemImage: "waveform",
@@ -202,7 +202,7 @@ struct BackgroundTasksSettingsView: View {
 
     private var thumbnailsCard: BackgroundTaskCard {
         let domains: [BackgroundWorkDomain] = [.homeArtwork, .listArtwork, .pageThumbnails]
-        let prepared = cacheServices.pageThumbnailSource?.progress ?? .empty
+        let prepared = work?.artwork.thumbnails.progress ?? .empty
         let activity = combinedActivity(domains)
         let status: String
         if prepared.remaining > 0 {
@@ -305,10 +305,9 @@ struct BackgroundTasksSettingsView: View {
     }
 
     private var sourceSyncCard: BackgroundTaskCard? {
-        guard let session = appSession.activeLibraryBinding.activeSession,
-              session.context.mode == .referenced else { return nil }
-        let scanning = appSession.referencedSourceScanStatesSnapshot.values.contains(.scanning)
-        let failed = appSession.referencedSourceScanStatesSnapshot.values.filter { $0 == .failed }.count
+        guard let session = appSession.storeSession, !session.isManaged, let sync = session.sync else { return nil }
+        let scanning = !sync.scanning.isEmpty
+        let failed = sync.failed.count
         let status: String
         var note: String? = nil
         if scanning || scheduler.activity(of: .sourceSync).running > 0 {

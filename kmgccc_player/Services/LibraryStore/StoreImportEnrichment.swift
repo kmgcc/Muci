@@ -1,0 +1,359 @@
+//
+//  StoreImportEnrichment.swift
+//  kmgccc_player
+//
+//  Completes imported songs: lyrics, cover and details, then what their
+//  artists and albums lack (design §18). The commit that adds a song queues
+//  its job, so closing the app only postpones the work. The sidebar and the
+//  status window follow the songs of this session; a retry hours later
+//  runs without them.
+//
+
+import Foundation
+import MuciLibraryStore
+import Observation
+
+@MainActor
+@Observable
+final class StoreImportEnrichment {
+    struct Progress: Equatable {
+        var total = 0
+        var completed = 0
+        var failed = 0
+
+        var sidebarText: String { "已补全 \(completed)/\(total)" }
+    }
+
+    private struct Row {
+        var id: String
+        var title: String
+        var artist: String
+        var status = ImportEnrichmentRowStatus.waiting
+        var active: [String] = []
+        var failed: [String] = []
+
+        var isSettled: Bool { status == .completed || status == .failed }
+    }
+
+    private(set) var progress = Progress()
+    private(set) var completionSummary: ImportEnrichmentCompletionSummary?
+    private var items: [String: Row] = [:]
+    private var order: [String] = []
+    /// Albums put in the catalog's order, or why they could not be.
+    @ObservationIgnored var onAlbumOrdering: ((AlbumOrderingOutcome) -> Void)?
+    /// Artists and albums of these songs still waiting.
+    private var entities: Set<String> = []
+    /// The result of this round was shown.
+    @ObservationIgnored private var isReported = false
+
+    @ObservationIgnored private let session: StoreLibrarySession
+    @ObservationIgnored private let lookups: StoreEnrichmentLookups
+    @ObservationIgnored private let lender: BackgroundWorkLender
+    /// Off in tests: the jobs stay queued.
+    @ObservationIgnored private let isOnline: Bool
+    @ObservationIgnored private var workers: [UUID: Task<Void, Never>] = [:]
+    @ObservationIgnored private var isAsked = false
+    @ObservationIgnored private var retry: Task<Void, Never>?
+    @ObservationIgnored private var waiters: [UUID: (ids: Set<String>, resume: CheckedContinuation<Void, Never>)] = [:]
+    @ObservationIgnored private var isClosed = false
+
+    private static let workerCount = 2
+    private static let attemptsPerPart = 2
+    private static let leaseWait: Duration = .seconds(30)
+
+    init(session: StoreLibrarySession, services: LibraryCacheServices, lender: BackgroundWorkLender, isOnline: Bool) {
+        self.session = session
+        self.lender = lender
+        self.isOnline = isOnline
+        lookups = StoreEnrichmentLookups(session: session, services: services)
+    }
+
+    // MARK: Status
+
+    var hasOutstandingWork: Bool { !entities.isEmpty || items.values.contains { !$0.isSettled } }
+
+    var rows: [ImportEnrichmentRowSnapshot] {
+        order.compactMap { items[$0] }.compactMap { row in
+            UUID(uuidString: row.id).map {
+                ImportEnrichmentRowSnapshot(id: $0, title: row.title, artist: row.artist, status: row.status,
+                                            activePartLabels: row.active, failedPartLabels: row.failed)
+            }
+        }
+    }
+
+    func isWorking(on id: UUID) -> Bool { items[id.uuidString].map { !$0.isSettled } ?? false }
+
+    func dismissCompletionSummary() { completionSummary = nil }
+
+    // MARK: Songs
+
+    /// Takes up what an earlier session left queued.
+    func start() async {
+        guard isOnline else { return }
+        let waiting = try? await session.read { try $0.jobs([.enrichTrack], states: [.queued], minimumPriority: JobRequest.importPriority, limit: 5_000) }
+        let due = (waiting ?? []).filter { $0.attempts == 0 }.compactMap { $0.target?.id }
+        if !due.isEmpty { await follow(due) }
+        wake()
+        await planRetry()
+    }
+
+    /// Songs an import just added; their jobs are in the database already.
+    func imported(_ ids: [String]) async {
+        guard isOnline, !isClosed, !ids.isEmpty else { return }
+        await follow(ids)
+        await queueEntities(of: ids)
+        wake()
+    }
+
+    /// Looks these songs up at the listener's request.
+    func request(_ ids: [String]) async throws {
+        try await session.read { _ = try $0.enqueueJobs(ids.map { JobRequest(kind: .enrichTrack, target: .track($0), priority: JobRequest.userPriority) }) }
+        await imported(ids)
+    }
+
+    /// An artist page without a cover was opened: looked up once, with the
+    /// artist's details.
+    func lookUpArtist(_ id: String) async {
+        guard !isClosed else { return }
+        let added = try? await session.read {
+            try $0.enqueueJobs([JobRequest(kind: .enrichArtist, target: .artist(id), priority: JobRequest.userPriority)], unlessRecorded: true)
+        }
+        if let added, added > 0 { wake() }
+    }
+
+    /// Waits until these songs are done, and names what was not found.
+    func wait(for ids: [String]) async -> [String] {
+        let waited = Set(ids.filter { items[$0] != nil })
+        let key = UUID()
+        if waited.contains(where: { items[$0]?.isSettled == false }) {
+            await withTaskCancellationHandler {
+                await withCheckedContinuation { continuation in
+                    guard !Task.isCancelled, !isClosed else { return continuation.resume() }
+                    waiters[key] = (waited, continuation)
+                }
+            } onCancel: {
+                Task { @MainActor [weak self] in self?.waiters.removeValue(forKey: key)?.resume.resume() }
+            }
+        }
+        return ids.compactMap { id in
+            guard let row = items[id], !row.failed.isEmpty else { return nil }
+            return "\(row.title)：\(row.failed.joined(separator: "、"))暂未补全"
+        }
+    }
+
+    func close() async {
+        isClosed = true
+        retry?.cancel()
+        let running = Array(workers.values)
+        running.forEach { $0.cancel() }
+        for task in running { await task.value }
+        for waiter in waiters.values { waiter.resume.resume() }
+        waiters.removeAll()
+    }
+
+    private func follow(_ ids: [String]) async {
+        // A finished round leaves the list when the next one starts.
+        if !hasOutstandingWork {
+            items.removeAll()
+            order.removeAll()
+            completionSummary = nil
+            isReported = false
+        }
+        for start in stride(from: 0, to: ids.count, by: 500) {
+            let chunk = Array(ids[start..<min(start + 500, ids.count)])
+            guard let names = try? await session.read({ try $0.enrichmentTracks(chunk).map { ($0.id, $0.title, $0.artist) } }) else { return }
+            for (id, title, artist) in names where items[id]?.isSettled != false {
+                if items[id] == nil { order.append(id) }
+                items[id] = Row(id: id, title: title, artist: artist)
+            }
+        }
+        publish()
+    }
+
+    private func queueEntities(of ids: [String], inRound: Bool = true) async {
+        do {
+            let targets = try await session.read { store -> [JobTarget] in
+                var targets: Set<JobTarget> = []
+                for start in stride(from: 0, to: ids.count, by: 500) {
+                    targets.formUnion(try store.enrichmentEntities(ofTracks: Array(ids[start..<min(start + 500, ids.count)])))
+                }
+                try store.enqueueJobs(targets.map {
+                    JobRequest(kind: $0.type == "album" ? .enrichAlbum : .enrichArtist, target: $0, priority: JobRequest.importPriority)
+                })
+                return Array(targets)
+            }
+            if inRound { entities.formUnion(targets.map(\.id)) }
+        } catch {
+            Log.error("[ImportEnrichment] artists and albums not queued: \(error)", category: .import)
+        }
+    }
+
+    // MARK: Workers
+
+    private func wake() {
+        guard isOnline, !isClosed else { return }
+        isAsked = true
+        while workers.count < Self.workerCount {
+            let id = UUID()
+            workers[id] = Task(priority: .utility) { [weak self] in
+                await self?.work()
+                self?.ended(id)
+            }
+        }
+    }
+
+    private func ended(_ id: UUID) {
+        workers[id] = nil
+        guard !isClosed else { return }
+        if isAsked { return wake() }
+        if workers.isEmpty { finishRound() }
+    }
+
+    private func work() async {
+        while !isClosed, !Task.isCancelled {
+            isAsked = false
+            let generation = session.jobGeneration
+            let claimed = try? await session.read {
+                try $0.claimJob(JobKind.enrichment, generation: generation, minimumPriority: JobRequest.importPriority)
+            }
+            guard let job = claimed ?? nil, let target = job.target else { return }
+            do {
+                let failure = job.kind == .enrichTrack ? try await complete(track: target.id) : try await complete(entity: target)
+                try await session.read { store in
+                    if let failure { try store.failJob(job.id, generation: generation, error: failure) } else { try store.finishJob(job.id, generation: generation) }
+                }
+                if failure != nil { await planRetry() }
+            } catch {
+                let isStopped = isClosed || Task.isCancelled || error is CancellationError
+                if !isStopped { Log.error("[ImportEnrichment] \(job.kind.rawValue) not completed: \(error)", category: .import) }
+                let message = String(describing: error)
+                // Outside the cancelled task, whose reads may not run.
+                let session = self.session
+                try? await Task {
+                    try await session.read { store in
+                        if isStopped { try store.releaseJob(job.id, generation: generation) } else { try store.failJob(job.id, generation: generation, error: message) }
+                    }
+                }.value
+                if isStopped { return }
+                settle(target.id, failed: job.kind == .enrichTrack ? ["歌曲信息"] : [])
+            }
+        }
+    }
+
+    /// The message of the last lookup that could not be made; nothing found
+    /// is an answer.
+    private func complete(track id: String) async throws -> String? {
+        guard let track = try await session.read({ try $0.enrichmentTrack(id) }) else {
+            forget(id)
+            return nil
+        }
+        // One disc image's songs share their album's cover, looked up once
+        // with the album.
+        let isProgram = track.programScope != nil
+        var failure: String?
+        var missing: [String] = []
+        func part(_ label: String, counts: Bool, _ look: () async throws -> StoreEnrichmentLookups.Outcome) async throws -> StoreEnrichmentLookups.Outcome {
+            items[id]?.status = .running
+            items[id]?.active = [label]
+            let outcome = try await self.attempt(look)
+            switch outcome {
+            case .failed(let message):
+                failure = message
+                if counts { missing.append(label) }
+            case .nothingFound: if counts { missing.append(label) }
+            case .written, .unneeded: break
+            }
+            return outcome
+        }
+        _ = try await part("歌词", counts: true) { try await lookups.lyrics(track) }
+        if !isProgram { _ = try await part("封面", counts: true) { try await lookups.cover(track) } }
+        // Last: it may name the album, after which the song is asked about
+        // with that name.
+        let details = try await part("歌曲信息", counts: isProgram) { try await lookups.metadata(track) }
+        if case .written = details, track.missing.contains(.album) { await queueEntities(of: [id], inRound: items[id] != nil) }
+        settle(id, failed: missing)
+        return failure
+    }
+
+    private func complete(entity target: JobTarget) async throws -> String? {
+        defer { entities.remove(target.id) }
+        guard let entity = try await session.read({ try $0.enrichmentEntity(target) }) else { return nil }
+        var failure: String?
+        for look in [lookups.information, lookups.artwork] {
+            if case .failed(let message) = try await attempt({ try await look(entity) }) { failure = message }
+        }
+        // After the details, which can name the catalog's album.
+        if target.type == "album" {
+            try Task.checkCancellation()
+            let outcome = await StoreAlbumOrdering(session: session).organizeImported(target.id)
+            if !Task.isCancelled { onAlbumOrdering?(outcome) }
+        }
+        return failure
+    }
+
+    /// A failed request is made once more at once; later tries are the queue's.
+    private func attempt(_ look: () async throws -> StoreEnrichmentLookups.Outcome) async throws -> StoreEnrichmentLookups.Outcome {
+        var outcome = StoreEnrichmentLookups.Outcome.unneeded
+        for _ in 0..<Self.attemptsPerPart {
+            try Task.checkCancellation()
+            let lease = await lender.acquireLease(domain: .importEnrichment, priority: .userRequested, resources: [.network], waitTimeout: Self.leaseWait).lease
+            defer { lease?.release() }
+            try Task.checkCancellation()
+            outcome = try await look()
+            guard case .failed = outcome else { return outcome }
+        }
+        return outcome
+    }
+
+    // MARK: Rows
+
+    private func settle(_ id: String, failed: [String]) {
+        guard items[id] != nil else { return }
+        items[id]?.status = failed.isEmpty ? .completed : .failed
+        items[id]?.active = []
+        items[id]?.failed = failed
+        publish()
+    }
+
+    /// The song was removed meanwhile.
+    private func forget(_ id: String) {
+        guard items.removeValue(forKey: id) != nil else { return }
+        order.removeAll { $0 == id }
+        publish()
+    }
+
+    private func publish() {
+        var next = Progress()
+        next.total = items.count
+        for row in items.values where row.isSettled {
+            next.completed += 1
+            if row.status == .failed { next.failed += 1 }
+        }
+        if progress != next { progress = next }
+        for (key, waiter) in waiters where !waiter.ids.contains(where: { items[$0]?.isSettled == false }) {
+            waiters[key] = nil
+            waiter.resume.resume()
+        }
+    }
+
+    private func finishRound() {
+        entities.removeAll()
+        guard !items.isEmpty, !isReported, !items.values.contains(where: { !$0.isSettled }) else { return }
+        isReported = true
+        let failed = order.filter { items[$0]?.status == .failed }
+        completionSummary = ImportEnrichmentCompletionSummary(totalCount: items.count, failedCount: failed.count,
+                                                             failedTrackIDs: failed.compactMap(UUID.init(uuidString:)))
+        Log.info("[ImportEnrichment] done songs=\(items.count) incomplete=\(failed.count)", category: .import)
+    }
+
+    private func planRetry() async {
+        guard !isClosed, let next = (try? await session.read { try $0.nextJobRetry(JobKind.enrichment) }) ?? nil else { return }
+        retry?.cancel()
+        let delay = max(1, Double(next - LibraryStore.nowMs()) / 1000)
+        retry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(delay))
+            guard !Task.isCancelled else { return }
+            self?.wake()
+        }
+    }
+}

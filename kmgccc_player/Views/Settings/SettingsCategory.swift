@@ -23,6 +23,14 @@ nonisolated enum SettingsCategory: String, CaseIterable, Identifiable {
 
     var id: String { rawValue }
 
+    /// Shows or changes what belongs to the open library and its player.
+    var needsLibrary: Bool {
+        switch self {
+        case .nowPlaying, .fullscreen, .externalPlayback, .library, .data: true
+        case .general, .appearance, .menuBar, .audio, .automation, .about: false
+        }
+    }
+
     var title: LocalizedStringKey {
         switch self {
         case .general: return "通用"

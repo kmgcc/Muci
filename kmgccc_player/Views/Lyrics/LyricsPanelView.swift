@@ -28,7 +28,7 @@ struct LyricsPanelView: View {
     }
 
     @Environment(PlaybackCoordinator.self) private var playbackCoordinator
-    @Environment(LibraryViewModel.self) private var libraryVM
+    @Environment(\.libraryTrackActions) private var trackActions
     @Environment(LyricsViewModel.self) private var lyricsVM
     @Environment(UIStateViewModel.self) private var uiState
     @Environment(AppSettings.self) private var settings
@@ -278,7 +278,7 @@ struct LyricsPanelView: View {
     private func handleTrackIdentityChange(_ oldId: String?, _ newId: String?) {
         guard oldId != newId else { return }
         LyricsRuntimeProfile.increment("LyricsPanelView.trackIDChange")
-        switch libraryVM.currentSelection {
+        switch trackActions.selection() ?? .home {
         case .home, .folders, .allPlaylists, .allAlbums, .allArtists:
             LyricsRuntimeProfile.setMetadata("lyrics.selectionKind", value: "home")
         case .allSongs:
@@ -299,23 +299,11 @@ struct LyricsPanelView: View {
         reason: String,
         forceLyricsReload: Bool = false
     ) {
-        let presentation = playbackCoordinator.presentation
-        switch presentation.source {
-        case .local:
-            lyricsVM.ensureLyricsLoaded(
-                track: presentation.localTrack,
-                currentTime: playbackCoordinator.liveLyricsTime,
-                isPlaying: presentation.isPlaying,
-                reason: reason,
-                forceLyricsReload: forceLyricsReload
-            )
-        case .appleMusic, .systemNowPlaying:
-            lyricsVM.ensureExternalLyricsLoaded(
-                presentation: presentation,
-                reason: reason,
-                forceLyricsReload: forceLyricsReload
-            )
-        }
+        lyricsVM.ensureLyricsLoaded(
+            presentation: playbackCoordinator.presentation,
+            reason: reason,
+            forceLyricsReload: forceLyricsReload
+        )
     }
 
     private var emptyStateView: some View {
@@ -376,7 +364,7 @@ struct LyricsPanelView: View {
 struct WindowPlaybackQueuePanelView: View {
     /// Set by a surface whose own background decides the text polarity, such as a skin scene.
     var foreground: FullscreenOverlayForegroundProfile?
-    @Environment(LibraryViewModel.self) private var libraryVM
+    @Environment(\.libraryTrackActions) private var trackActions
     @Environment(PlayerViewModel.self) private var playerVM
     @Environment(PlaybackCoordinator.self) private var playbackCoordinator
     @Environment(UIStateViewModel.self) private var uiState
@@ -477,8 +465,8 @@ struct WindowPlaybackQueuePanelView: View {
                         .onTapGesture {
                             playbackCoordinator.playTrackFromQueue(at: index, expectedTrackID: track.id)
                         }
-                        .libraryTrackDrag(title: track.title) {
-                            LibraryTrackDragPayload(sessionID: libraryVM.trackDragSessionID, trackIDs: [track.id])
+                        .libraryTrackDrag(title: track.title, cards: { _ in [TrackRowModel(dragCard: track)] }) {
+                            LibraryTrackDragPayload(sessionID: trackActions.dragSessionID, trackIDs: [track.id])
                         }
                     }
                 }
@@ -585,8 +573,6 @@ struct WindowPlaybackQueuePanelView: View {
 
 private struct WindowPlaybackQueueRow: View {
     @Environment(AppSettings.self) private var settings
-    @Environment(LibraryCacheServices.self) private var cacheServices
-    @Environment(\.colorScheme) private var colorScheme
     let track: Track
     let isPlaying: Bool
     let primaryColor: Color
@@ -595,19 +581,15 @@ private struct WindowPlaybackQueueRow: View {
     let hoverFillColor: Color
 
     @State private var isHovering = false
-    @State private var artworkImage: NSImage?
 
     private let artworkSize: CGFloat = 38
 
     var body: some View {
-        TrackArtworkTintContent(
-            track: track,
-            tintMode: settings.artworkTintMode,
-            cacheServices: cacheServices,
-            colorScheme: colorScheme
-        ) { artworkTintColor in
+        QueueTrackArtworkContent(
+            trackID: track.id, side: artworkSize, tintMode: settings.artworkTintMode
+        ) { artworkImage, artworkTintColor in
             HStack(spacing: 10) {
-                artworkView(tintColor: artworkTintColor)
+                artworkView(artworkImage, tintColor: artworkTintColor)
                     .frame(width: artworkSize, height: artworkSize)
 
                 VStack(alignment: .leading, spacing: 2) {
@@ -647,14 +629,11 @@ private struct WindowPlaybackQueueRow: View {
             .onHover { hovering in
                 isHovering = hovering
             }
-            .task(id: currentArtworkTaskKey) {
-                await loadArtwork()
-            }
         }
     }
 
     @ViewBuilder
-    private func artworkView(tintColor: Color?) -> some View {
+    private func artworkView(_ artworkImage: NSImage?, tintColor: Color?) -> some View {
         if let artworkImage {
             Image(nsImage: artworkImage)
                 .resizable()
@@ -681,25 +660,6 @@ private struct WindowPlaybackQueueRow: View {
         track.artist.isEmpty ? "未知艺人" : track.artist
     }
 
-    private var currentArtworkTaskKey: String {
-        track.trackArtworkSource()?.sourceKey ?? "none-\(track.id.uuidString)"
-    }
-
-    private func loadArtwork() async {
-        guard let source = track.trackArtworkSource() else {
-            await MainActor.run {
-                artworkImage = nil
-            }
-            return
-        }
-
-        let image = await cacheServices.trackArtworkCache.thumbnail(for: source)
-        guard !Task.isCancelled else { return }
-        await MainActor.run {
-            artworkImage = image
-        }
-    }
-
     private func formatDuration(_ duration: Double) -> String {
         let totalSeconds = max(0, Int(duration))
         let minutes = totalSeconds / 60
@@ -707,41 +667,6 @@ private struct WindowPlaybackQueueRow: View {
         return String(format: "%d:%02d", minutes, seconds)
     }
 }
-
-// MARK: - Preview
-
-#Preview("Lyrics Panel") { @MainActor in
-    let playbackService = StubAudioPlaybackService()
-    let levelMeter = StubAudioLevelMeter()
-    let playerVM = PlayerViewModel(playbackService: playbackService, levelMeter: levelMeter)
-    let libraryVM = LibraryViewModel.preview(repository: StubLibraryRepository())
-    let cacheServices = LibraryCacheServices.preview
-    let appleMusicAdapter = AppleMusicPlaybackAdapter(previewLibraryTracksProvider: { [weak libraryVM] in libraryVM?.allTracks ?? [] })
-    let playbackCoordinator = PlaybackCoordinator(
-        localPlayback: playerVM,
-        appleMusicAdapter: appleMusicAdapter,
-        systemNowPlayingProvider: SystemNowPlayingProvider(previewLibraryTracksProvider: { [weak libraryVM] in libraryVM?.allTracks ?? [] }),
-        artworkCache: cacheServices.trackArtworkCache
-    )
-    let lyricsVM = LyricsViewModel()
-
-    HStack(spacing: 0) {
-        Color.gray.opacity(0.3)
-            .frame(width: 400)
-
-        LyricsPanelView()
-            .environment(playerVM)
-            .environment(playbackCoordinator)
-            .environment(libraryVM)
-            .environment(cacheServices)
-            .environment(lyricsVM)
-            .environmentObject(ThemeStore.shared)
-    }
-    .frame(width: 800, height: 600)
-    .preferredColorScheme(.dark)
-}
-
-
 // MARK: - Settings Observer Modifier
 
 struct LyricsSettingsObserver: ViewModifier {

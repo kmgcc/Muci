@@ -40,9 +40,9 @@ struct SkinEvaluationContext {
 
 typealias SkinEvaluator = @MainActor (SkinEvaluationContext) -> SkinValue
 
-/// A `let` is expanded where it is used, so one used by several properties of a node, or several
-/// times in one expression, would be worked out again at each use. Within one evaluation its
-/// inputs stay the same, so the first result is kept here and reused.
+/// A `let` used by several properties of a node, or several times in one expression, would be
+/// worked out again at each use. Within one evaluation its inputs stay the same, so the first
+/// result is kept here and reused.
 /// A memo lives for one drawing pass of one node instance. A prop expression handed to a component
 /// was compiled where the component is used, so the same let can meet two `props` bindings in one
 /// pass; the key names the binding too.
@@ -122,13 +122,15 @@ struct SkinCompileEnvironment {
     /// Node-scoped namespaces available here (`item` only inside `repeat`, `gesture` only in actions).
     var locals: Set<String> = ["self", "parent"]
     var hostCapabilities: Set<String> = []
-    /// The package's named expressions. `let.name` expands to its expression where it is used,
-    /// so it reads that place's `props` and `item`, and each `follow()` in it springs on its own.
+    /// The package's named expressions. `let.name` reads the `props` and `item` of the place that
+    /// uses it, and each `follow()` in it springs on its own. Set them before the first compile.
     var lets: [String: SkinExpr] = [:]
+    /// Lets compiled so far, shared by every copy of this environment.
+    let compiledLets = SkinCompiledLets()
     /// Functions of the package's `scripts/*.js`; nil when it has none.
     var scriptFunctions: Set<String>?
-    /// Where the current `props` were bound (the `use` node's path), so cached let values are
-    /// shared only where a let reads the same props.
+    /// Where the current `props` were bound (the `use` node's path), so a let that reads `props`
+    /// is shared, compiled or evaluated, only where it reads the same ones.
     var scope = ""
 }
 
@@ -176,6 +178,80 @@ private struct CompiledNode {
 
     static func constant(_ value: SkinValue) -> Self {
         Self(type: value.type, tier: .constant, domains: [], capabilities: [], evaluate: { _ in value })
+    }
+}
+
+/// Compiled lets of one scene. Expanding a let at every use multiplies along chains of lets: a
+/// scene with a few hundred of them grew to millions of closures. One compiled copy serves every
+/// use that reads the same names.
+final class SkinCompiledLets {
+    fileprivate struct Key: Hashable {
+        let name: String
+        /// The `props` binding, empty for a let that reads none.
+        let scope: String
+        /// Names such as `item` are checked while compiling, so a copy serves only places that
+        /// offer the same ones.
+        let locals: Set<String>
+    }
+
+    /// What a let reads, with the lets it uses.
+    fileprivate struct Reads {
+        var glyph = false
+        var props = false
+        /// Calls `follow()` or `followVelocity()` (a spring per call site) or `script()` (which may
+        /// keep its own state), so it is compiled and run at every use.
+        var perUse = false
+
+        mutating func formUnion(_ other: Reads) {
+            glyph = glyph || other.glyph
+            props = props || other.props
+            perUse = perUse || other.perUse
+        }
+    }
+
+    fileprivate var nodes: [Key: CompiledNode] = [:]
+    private var known: [String: Reads] = [:]
+
+    var count: Int { nodes.count }
+
+    fileprivate func reads(of name: String, in lets: [String: SkinExpr]) -> Reads {
+        if let reads = known[name] { return reads }
+        // Ends the walk when lets refer to each other; compiling them reports the error.
+        known[name] = Reads()
+        var result = Reads()
+        if let expression = lets[name] { collect(expression, lets: lets, into: &result) }
+        known[name] = result
+        return result
+    }
+
+    private func collect(_ expression: SkinExpr, lets: [String: SkinExpr], into result: inout Reads) {
+        switch expression {
+        case .literal: break
+        case .path(let components):
+            switch components.first ?? "" {
+            case "glyph": result.glyph = true
+            case "props": result.props = true
+            case "let" where components.count > 1: result.formUnion(reads(of: components[1], in: lets))
+            default: break
+            }
+        case .member(let base, _): collect(base, lets: lets, into: &result)
+        case .index(let base, let index):
+            collect(base, lets: lets, into: &result)
+            collect(index, lets: lets, into: &result)
+        case .call(let name, let arguments):
+            if ["follow", "followVelocity", "script"].contains(name) { result.perUse = true }
+            arguments.forEach { collect($0, lets: lets, into: &result) }
+        case .unary(_, let operand): collect(operand, lets: lets, into: &result)
+        case .binary(_, let lhs, let rhs):
+            collect(lhs, lets: lets, into: &result)
+            collect(rhs, lets: lets, into: &result)
+        case .conditional(let condition, let whenTrue, let whenFalse):
+            collect(condition, lets: lets, into: &result)
+            collect(whenTrue, lets: lets, into: &result)
+            collect(whenFalse, lets: lets, into: &result)
+        case .list(let items): items.forEach { collect($0, lets: lets, into: &result) }
+        case .record(_, let values): values.forEach { collect($0, lets: lets, into: &result) }
+        }
     }
 }
 
@@ -276,8 +352,7 @@ private struct Compiler {
             }
             guard !expanding.contains(name) else { throw typeError("let.\(name) 引用了自己：" + (expanding + [name]).joined(separator: " → ")) }
             do {
-                let node = try Compiler(environment: environment, expanding: expanding + [name]).compile(expression)
-                return applying(memoized(node, name: name, expression: expression), Array(remainder.dropFirst()))
+                return applying(try compiledLet(name, expression), Array(remainder.dropFirst()))
             } catch let error as SkinExpressionError where expanding.isEmpty {
                 throw typeError("let.\(name)：\(error.message)")
             }
@@ -329,11 +404,22 @@ private struct Compiler {
         }
     }
 
-    /// Keeps a let's value for the rest of the evaluation. A let with `follow()` (springs per call
-    /// site) or `script()` (which may keep its own state) runs at every use, as written.
-    private func memoized(_ node: CompiledNode, name: String, expression: SkinExpr) -> CompiledNode {
-        guard node.tier != .constant || node.domains.contains(.local), let readsGlyph = Self.letReads(expression, lets: environment.lets, seen: [name]) else { return node }
-        let key = SkinLetMemo.key(name, scope: environment.scope)
+    private func compiledLet(_ name: String, _ expression: SkinExpr) throws -> CompiledNode {
+        let compiler = Compiler(environment: environment, expanding: expanding + [name])
+        let reads = environment.compiledLets.reads(of: name, in: environment.lets)
+        guard !reads.perUse else { return try compiler.compile(expression) }
+        let scope = reads.props ? environment.scope : ""
+        let key = SkinCompiledLets.Key(name: name, scope: scope, locals: environment.locals)
+        if let node = environment.compiledLets.nodes[key] { return node }
+        let node = memoized(try compiler.compile(expression), name: name, scope: scope, readsGlyph: reads.glyph)
+        environment.compiledLets.nodes[key] = node
+        return node
+    }
+
+    /// Keeps a let's value for the rest of the evaluation.
+    private func memoized(_ node: CompiledNode, name: String, scope: String, readsGlyph: Bool) -> CompiledNode {
+        guard node.tier != .constant || node.domains.contains(.local) else { return node }
+        let key = SkinLetMemo.key(name, scope: scope)
         let isLocal = node.domains.contains(.local)
         let evaluate = node.evaluate
         return CompiledNode(type: node.type, tier: node.tier, domains: node.domains, capabilities: node.capabilities) { context in
@@ -344,38 +430,6 @@ private struct Compiler {
             let value = evaluate(context)
             memo.setValue(value, forKey: key)
             return value
-        }
-    }
-
-    /// Whether the expression, with the lets it uses, reads `glyph`; nil when it calls
-    /// `follow()`, `followVelocity()` or `script()`, so its value must not be reused.
-    private static func letReads(_ expression: SkinExpr, lets: [String: SkinExpr], seen: Set<String>) -> Bool? {
-        func all(_ expressions: [SkinExpr]) -> Bool? {
-            var glyph = false
-            for expression in expressions {
-                guard let reads = letReads(expression, lets: lets, seen: seen) else { return nil }
-                glyph = glyph || reads
-            }
-            return glyph
-        }
-        switch expression {
-        case .literal: return false
-        case .path(let components):
-            if components.first == "glyph" { return true }
-            if components.first == "let", components.count > 1, !seen.contains(components[1]), let inner = lets[components[1]] {
-                return letReads(inner, lets: lets, seen: seen.union([components[1]]))
-            }
-            return false
-        case .member(let base, _): return letReads(base, lets: lets, seen: seen)
-        case .index(let base, let index): return all([base, index])
-        case .call(let name, let arguments):
-            if ["follow", "followVelocity", "script"].contains(name) { return nil }
-            return all(arguments)
-        case .unary(_, let operand): return letReads(operand, lets: lets, seen: seen)
-        case .binary(_, let lhs, let rhs): return all([lhs, rhs])
-        case .conditional(let condition, let whenTrue, let whenFalse): return all([condition, whenTrue, whenFalse])
-        case .list(let items): return all(items)
-        case .record(_, let values): return all(values)
         }
     }
 

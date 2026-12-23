@@ -16,7 +16,7 @@ struct SkinSceneFeeds: View {
     @Environment(LEDMeterServiceProvider.self) private var meter
     @Environment(PlayerViewModel.self) private var player
     @Environment(AppSettings.self) private var settings
-    @Environment(LibraryViewModel.self) private var library
+    @Environment(\.libraryTrackActions) private var trackActions
     @Environment(UIStateViewModel.self) private var ui
     @EnvironmentObject private var theme: ThemeStore
     @Environment(\.displayScale) private var displayScale
@@ -196,8 +196,7 @@ struct SkinSceneFeeds: View {
     private var values: [SkinDataDomain: [String: SkinValue]] {
         let p = playback.stablePresentation
         let track = snapshot.track
-        let _ = library.refreshTrigger
-        let detail = p.source == .local ? p.localTrack.map { TrackDetailResolver.resolve(for: $0, libraryVM: library) } : nil
+        let detail = p.source == .local ? p.localTrack.map(trackActions.detail) : nil
         var result: [SkinDataDomain: [String: SkinValue]] = [:]
         result[.params] = parameters.mapValues(SkinValue.init)
         result[.track] = [
@@ -215,7 +214,7 @@ struct SkinSceneFeeds: View {
             "track.external.lyricsTimeOffset": .number((p.externalLyricsTimeOffsetMs ?? 0) / 1000),
             "track.metadataSources": .record(p.metadataSources.mapValues { .text($0) }),
             "track.hasMusicInfo": .boolean(p.musicEnrichment != nil),
-            "track.audio": Self.audioProperties(p.localTrack?.audioProperties),
+            "track.audio": Self.audioProperties(p.localAudioProperties),
         ]
         let size = track?.artworkImage?.size ?? .zero
         result[.artwork] = [
@@ -312,14 +311,12 @@ struct SkinSceneFeeds: View {
                           "prefs.lyricsRenderQuality": .text(String(settings.lyricsRenderQualityScale)),
                           "prefs.miniPlayerGlass": .text(Self.glassName(resolvedGlass.controls)),
                           "prefs.cassetteKmgLook": .boolean(UserDefaults.standard.bool(forKey: "skin.kmgcccCassette.showKmgLook"))]
-        // Preference writes surface through the library refresh trigger.
-        let _ = library.refreshTrigger
-        let likeState = p.localTrack.map { library.preferenceStats(for: $0.id).manualLikeState } ?? ManualLikeState.none
-        result[.like] = ["like.available": .boolean(p.localTrack != nil),
+        let likeState = p.localTrack.map { trackActions.likeState($0.id) } ?? ManualLikeState.none
+        result[.like] = ["like.available": .boolean(p.localTrack != nil && trackActions.setLikeState != nil),
                          "like.isLiked": .boolean(likeState == .liked), "like.isDisliked": .boolean(likeState == .disliked),
                          "like.state": .text(likeState.rawValue)]
-        result[.library] = ["library.playlists": .list(library.playlists.map { .record(["id": .text($0.id.uuidString), "name": .text($0.name)]) }),
-                            "library.canEditTrack": .boolean(p.localTrack != nil)]
+        result[.library] = ["library.playlists": .list(trackActions.playlists().map { .record(["id": .text($0.id), "name": .text($0.name)]) }),
+                            "library.canEditTrack": .boolean(p.localTrack != nil && trackActions.editor != nil)]
         let route = AudioDSPDeviceController.current
         let current = route?.currentDevice
         result[.output] = ["output.name": .text(current?.name ?? ""), "output.symbol": .text(current?.symbolName ?? "hifispeaker"),

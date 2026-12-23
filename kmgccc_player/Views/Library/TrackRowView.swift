@@ -21,6 +21,9 @@ struct TrackRowModel: Identifiable, Equatable {
     let artworkData: Data?
     let artworkFileURL: URL?
     let artworkIdentity: String
+    /// A library song's cover, read from the thumbnails; `artworkData` and
+    /// `artworkFileURL` are then nil.
+    let artworkHash: String?
     let isMissing: Bool
     /// Row identity can differ from the track identity for event timelines
     /// (for example, two history records for the same song). Artwork requests
@@ -38,6 +41,7 @@ struct TrackRowModel: Identifiable, Equatable {
         artworkData: Data?,
         artworkFileURL: URL?,
         artworkIdentity: String,
+        artworkHash: String? = nil,
         isMissing: Bool,
         artworkTrackID: UUID? = nil
     ) {
@@ -51,6 +55,7 @@ struct TrackRowModel: Identifiable, Equatable {
         self.artworkData = artworkData
         self.artworkFileURL = artworkFileURL
         self.artworkIdentity = artworkIdentity
+        self.artworkHash = artworkHash
         self.isMissing = isMissing
         self.artworkTrackID = artworkTrackID ?? id
     }
@@ -138,6 +143,7 @@ struct TrackRowView<MenuContent: View>: View {
 
     @Environment(\.colorScheme) private var environmentColorScheme
     @Environment(LibraryCacheServices.self) private var cacheServices
+    @Environment(LibraryThumbnails.self) private var libraryThumbnails: LibraryThumbnails?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.motionTokens) private var motionTokens
     @Environment(\.motionPolicy) private var configuredMotionPolicy
@@ -484,12 +490,16 @@ struct TrackRowView<MenuContent: View>: View {
             rowArtworkAccentColor = cached.color
             return
         }
-        // Wait for the cover; this task runs again once it is on the row.
-        guard let artworkImage else { return }
-
-        let accentColor = await Task.detached(priority: .utility) {
-            ArtworkAssetStore.rowAccentColor(fromThumbnail: artworkImage)
-        }.value
+        let accentColor: NSColor?
+        if let hash = model.artworkHash, let libraryThumbnails {
+            accentColor = await libraryThumbnails.accent(for: hash)
+        } else {
+            // Wait for the cover; this task runs again once it is on the row.
+            guard let artworkImage else { return }
+            accentColor = await Task.detached(priority: .utility) {
+                ArtworkAssetStore.rowAccentColor(fromThumbnail: artworkImage)
+            }.value
+        }
         FastArtworkMemoryCache.shared.storeAccent(accentColor, forKey: cacheKey)
         guard !Task.isCancelled, artworkTintMode == .rich else { return }
         rowArtworkAccentColor = accentColor
@@ -727,6 +737,11 @@ struct TrackRowView<MenuContent: View>: View {
         guard enableArtworkLoading else { return }
         if artworkImage != nil { return }
 
+        if let hash = model.artworkHash {
+            await loadLibraryThumbnail(hash)
+            return
+        }
+
         let hasData = model.artworkData != nil && !model.artworkData!.isEmpty
         let hasFileURL = model.artworkFileURL != nil
         guard hasData || hasFileURL else {
@@ -774,6 +789,26 @@ struct TrackRowView<MenuContent: View>: View {
             artworkImage = nil
             isArtworkReady = false
         }
+    }
+}
+
+private extension TrackRowView {
+    /// v2 rows: the library's thumbnail at the row's pixel size, kept in the
+    /// row cover cache under the row's key so a recycled row shows it at once.
+    @MainActor
+    func loadLibraryThumbnail(_ hash: String) async {
+        let scale = NSScreen.main?.backingScaleFactor ?? 2.0
+        let pixelSize = Int((Constants.Layout.artworkSmallSize * scale).rounded(.up))
+        guard let image = await libraryThumbnails?.image(for: hash, pixelSize: pixelSize) else {
+            guard !Task.isCancelled else { return }
+            artworkImage = nil
+            isArtworkReady = false
+            return
+        }
+        FastArtworkMemoryCache.shared.store(image, forKey: model.highArtworkCacheKey)
+        guard !Task.isCancelled else { return }
+        artworkImage = image
+        isArtworkReady = true
     }
 }
 
@@ -856,69 +891,47 @@ extension TrackRowView: Equatable where MenuContent: View {
     }
 }
 
-/// Supplies a lazily resolved per-track tint to row views that do not use
-/// `TrackRowView` directly. The shared artwork store coalesces extraction and
-/// keeps the resolved color available to other list surfaces.
-struct TrackArtworkTintContent<Content: View>: View {
-    let track: Track
+/// The cover of a queued song and the tint the rich row colour takes from it.
+struct QueueTrackArtworkContent<Content: View>: View {
+    let trackID: UUID
+    let side: CGFloat
     let tintMode: AppSettings.ArtworkTintMode
-    let cacheServices: LibraryCacheServices
-    let colorScheme: ColorScheme
-    private let content: (Color?) -> Content
+    @ViewBuilder let content: (NSImage?, Color?) -> Content
 
-    @State private var extractedAccentColor: NSColor?
+    @Environment(LibraryThumbnails.self) private var thumbnails: LibraryThumbnails?
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.displayScale) private var displayScale
+    @State private var image: NSImage?
+    @State private var accent: NSColor?
 
-    init(
-        track: Track,
-        tintMode: AppSettings.ArtworkTintMode,
-        cacheServices: LibraryCacheServices,
-        colorScheme: ColorScheme,
-        @ViewBuilder content: @escaping (Color?) -> Content
-    ) {
-        self.track = track
-        self.tintMode = tintMode
-        self.cacheServices = cacheServices
-        self.colorScheme = colorScheme
-        self.content = content
+    private struct Key: Hashable {
+        let trackID: UUID
+        let revision: Int?
+        let pixelSize: Int
+        let tintMode: AppSettings.ArtworkTintMode
     }
 
     var body: some View {
-        content(artworkTintColor)
-            .task(id: taskIdentity) {
-                await loadArtworkTint()
+        content(image, tint)
+            .task(id: Key(trackID: trackID, revision: thumbnails?.revision, pixelSize: pixelSize, tintMode: tintMode)) {
+                let cover = await thumbnails?.cover(ofTrack: trackID, pixelSize: pixelSize)
+                guard !Task.isCancelled else { return }
+                image = cover?.image
+                guard tintMode == .rich, let hash = cover?.hash else {
+                    accent = nil
+                    return
+                }
+                let color = await thumbnails?.accent(for: hash)
+                if !Task.isCancelled { accent = color }
             }
     }
 
-    private var artworkTintColor: Color? {
-        guard tintMode == .rich, let extractedAccentColor else { return nil }
-        let adjusted = ArtworkColorExtractor.adjustedAccent(
-            from: extractedAccentColor,
-            isDarkMode: colorScheme == .dark
-        )
-        return ColorRenderingAdapter.makeSwiftUIColor(adjusted)
-    }
+    private var pixelSize: Int { max(1, Int((side * displayScale).rounded(.up))) }
 
-    private var taskIdentity: String {
-        guard tintMode == .rich,
-              let source = track.trackArtworkSource()
-        else { return "\(tintMode.rawValue)|none|\(track.id.uuidString)" }
-        return "\(tintMode.rawValue)|\(source.colorCacheIdentity)"
-    }
-
-    @MainActor
-    private func loadArtworkTint() async {
-        extractedAccentColor = nil
-        guard tintMode == .rich,
-              let source = track.trackArtworkSource()
-        else { return }
-
-        let accentColor = await cacheServices.trackArtworkCache.artworkAccentColor(
-            for: source,
-            purpose: "song-row-color",
-            priority: .userInitiated
-        )
-        guard !Task.isCancelled, tintMode == .rich else { return }
-        extractedAccentColor = accentColor
+    private var tint: Color? {
+        guard tintMode == .rich, let accent else { return nil }
+        return ColorRenderingAdapter.makeSwiftUIColor(
+            ArtworkColorExtractor.adjustedAccent(from: accent, isDarkMode: colorScheme == .dark))
     }
 }
 
@@ -970,4 +983,14 @@ struct TrackArtworkTintContent<Content: View>: View {
         }
     }
     .padding()
+}
+
+nonisolated struct SearchHighlightRange: Sendable, Hashable {
+    let location: Int
+    let length: Int
+
+    init(location: Int, length: Int) {
+        self.location = max(0, location)
+        self.length = max(0, length)
+    }
 }

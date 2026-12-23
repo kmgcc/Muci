@@ -29,7 +29,7 @@ managed or referenced libraries, including NCM. The default `enrichmentPolicy:"s
 the App's normal import and enrichment behavior. For a cross-Library migration, use
 `enrichmentPolicy:"migration"` to read embedded tags/lyrics and skip online enrichment. Poll
 `jobs.wait` for a bounded interval, then use `jobs.get` for the terminal result, failures and
-`fileTrackMappings` from each original input path to its final Track ID. Do not handcraft sidecars, copy Tracks
+`fileTrackMappings` from each original input path to its final Track ID. Do not write `Library.sqlite` directly, copy `Media`
 folders, externally decrypt NCM, or substitute `playlist.addTracks` for new-file import.
 After an interrupted import, `jobs.retry` preserves the original target Playlist but requires
 fresh `filePaths` so the App can reacquire access; the retry specification never persists paths
@@ -42,6 +42,15 @@ Track ID → target Track ID `trackIDMap` for the existing `metadata.import` too
 artwork or distinct metadata through `operations.batch`; shared values continue to use the existing
 `metadata.patch(trackIDs, ...)`, `artwork.apply(trackIDs, ...)` or `lyrics.refresh(trackIDs)` tools.
 `source.refresh` reconciles Source location and availability and does not overwrite saved metadata.
+
+A Playlist can follow a Source or a folder inside it: `bindings` in `playlist.get` and `source.get` list
+what it follows, `source.bindPlaylist` adds a binding, and `source.unbindPlaylist` removes one (its songs
+leave the Playlist unless `keepTracks:true`; they stay in the Library). When a Playlist holds songs nobody
+added, read `bindings` first. After a Source folder moved use `source.reconnect`, after one song's file moved
+use `files.relocate`; re-importing would lose statistics, edits and Playlist positions.
+
+`library.order.get`/`library.order.set` read and change how any list is sorted, including custom orders
+(`itemIDs`) and, for an album, the online catalog's order (`useCatalog:true`).
 
 ## Required semantics
 
@@ -61,7 +70,9 @@ artwork or distinct metadata through `operations.batch`; shared values continue 
    query or diagnostics. Reach for `automation capabilities` only when the whole catalog is needed.
 2. For an explicit library-management request, use `library.list` then preview
    `library.create/open/switch/rename/relocate/remove`; paths are picker hints, not authorization.
-   `library.remove` needs the separately granted `library.delete` scope.
+   `library.remove` needs the separately granted `library.delete` scope. A library listed with
+   `migration: required` is upgraded with `library.migration.start` (dry-run, then `confirm=true`),
+   followed with `library.migration.status`.
 3. Compose `library.tracks` predicates (`all`, `any`, `not`, membership, dates, technical fields,
    lyrics/artwork/metadata state), stable sort and pagination.
 4. Save revisions; use `dryRun` for medium/high risk changes and `expectedRevision` for writes.
@@ -82,8 +93,8 @@ When the Agent does not yet know an Artist ID, Album canonical key or Playlist I
 Use `artwork.search` for ranked cover candidates with inline `imageBase64` when the target is a Track,
 Artist or Album. Playlist artwork has no provider search, but can still be read/applied/cleared. Then
 use `metadata.patch` or `artwork.apply` with that target's returned revision. Metadata patch covers
-Track fields plus Artist, Album and Playlist sidecar fields; artwork apply accepts App picker, an image
-path hint, base64 image data, or `clear`. These operations write App-owned sidecars, not embedded tags
+Track fields plus Artist, Album and Playlist fields; artwork apply accepts App picker, an image
+path hint, base64 image data, or `clear`. These operations write the App-owned Library, not embedded tags
 in the original audio file. Embedded tags have separate tools: `metadata.embedded.get` reads the
 authorized file, and `metadata.embedded.patch` currently writes MP3 ID3v2.3/v2.4 after per-Track
 revision checks, preview, `confirm=true`, and App foreground confirmation. It returns a Job; check

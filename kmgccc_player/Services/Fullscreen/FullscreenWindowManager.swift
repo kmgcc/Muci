@@ -53,12 +53,14 @@ final class FullscreenWindowManager: NSObject, NSWindowDelegate, ObservableObjec
 
     // References to shared dependencies configured by the app session.
     weak var playerVM: PlayerViewModel?
+    var trackActions = LibraryTrackActions.inert
     weak var appSession: AppSessionHost?
-    weak var libraryVM: LibraryViewModel?
     weak var playbackCoordinator: PlaybackCoordinator?
     weak var lyricsVM: LyricsViewModel?
     weak var ledMeterProvider: LEDMeterServiceProvider?
     weak var cacheServices: LibraryCacheServices?
+    /// The queue's covers.
+    private weak var thumbnails: LibraryThumbnails?
     weak var skinManager: SkinManager?
     weak var uiState: UIStateViewModel?
     weak var coverDownloadService: CoverDownloadService?
@@ -98,22 +100,24 @@ final class FullscreenWindowManager: NSObject, NSWindowDelegate, ObservableObjec
     /// Configure the manager with shared dependencies.
     func configure(
         appSession: AppSessionHost? = nil,
-        libraryVM: LibraryViewModel,
+        trackActions: LibraryTrackActions,
         playerVM: PlayerViewModel,
         playbackCoordinator: PlaybackCoordinator,
         lyricsVM: LyricsViewModel,
         ledMeterProvider: LEDMeterServiceProvider,
         cacheServices: LibraryCacheServices,
+        thumbnails: LibraryThumbnails?,
         skinManager: SkinManager,
         uiState: UIStateViewModel
     ) {
         self.appSession = appSession
-        self.libraryVM = libraryVM
+        self.trackActions = trackActions
         self.playerVM = playerVM
         self.playbackCoordinator = playbackCoordinator
         self.lyricsVM = lyricsVM
         self.ledMeterProvider = ledMeterProvider
         self.cacheServices = cacheServices
+        self.thumbnails = thumbnails
         self.skinManager = skinManager
         self.uiState = uiState
     }
@@ -142,11 +146,12 @@ final class FullscreenWindowManager: NSObject, NSWindowDelegate, ObservableObjec
 
         fullscreenLyricsVM = nil
         playerVM = nil
-        libraryVM = nil
+        trackActions = .inert
         playbackCoordinator = nil
         lyricsVM = nil
         ledMeterProvider = nil
         cacheServices = nil
+        thumbnails = nil
         coverDownloadService = nil
         netEaseCoverService = nil
     }
@@ -263,6 +268,7 @@ final class FullscreenWindowManager: NSObject, NSWindowDelegate, ObservableObjec
             .environment(AppSettings.shared)
             .environment(skinManager)
             .environmentObject(ThemeStore.shared)
+            .environment(\.libraryTrackActions, trackActions)
             if let appSession {
                 return AnyView(core.environmentObject(appSession))
             }
@@ -270,22 +276,21 @@ final class FullscreenWindowManager: NSObject, NSWindowDelegate, ObservableObjec
         }()
 
         let contentView: AnyView
-        if let libraryVM,
-           let cacheServices,
+        if let cacheServices,
            let coverDownloadService,
            let netEaseCoverService,
            let uiState {
             contentView = AnyView(
                 baseContentView
-                    .environment(libraryVM)
                     .environment(cacheServices)
+                    .environment(thumbnails)
                     .environment(uiState)
                     .environment(coverDownloadService)
                     .environment(netEaseCoverService)
             )
         } else {
             Log.error(
-                "Fullscreen editor dependencies missing: libraryVM=\(libraryVM != nil), cacheServices=\(cacheServices != nil), coverDownloadService=\(coverDownloadService != nil), netEaseCoverService=\(netEaseCoverService != nil), uiState=\(uiState != nil)",
+                "Fullscreen editor dependencies missing: cacheServices=\(cacheServices != nil), coverDownloadService=\(coverDownloadService != nil), netEaseCoverService=\(netEaseCoverService != nil), uiState=\(uiState != nil)",
                 category: .fullscreen
             )
             contentView = AnyView(baseContentView)

@@ -30,6 +30,7 @@ final class OnboardingController {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var model: OnboardingModel?
     @ObservationIgnored private var invitationTask: Task<Void, Never>?
+    @ObservationIgnored private var firstReadyTrack: Track?
 
     init(
         appSession: AppSessionHost,
@@ -60,7 +61,9 @@ final class OnboardingController {
     }
 
     private func request(isFirstLaunch: Bool) {
-        coordinator.submit(AppPromptRequest(id: .onboarding, tier: .blocking) { [weak self] in
+        coordinator.submit(AppPromptRequest(
+            id: .onboarding, tier: .blocking, isUserInitiated: !isFirstLaunch
+        ) { [weak self] in
             self?.present(isFirstLaunch: isFirstLaunch) ?? false
         })
     }
@@ -102,6 +105,7 @@ final class OnboardingController {
         coordinator.finish(.onboarding)
         Task { [appSession] in
             _ = await appSession.ensureLibraryForOnboarding(handsOverOnFailure: true)
+            appSession.offerLibraryUpgradeIfNeeded()
         }
     }
 
@@ -111,24 +115,23 @@ final class OnboardingController {
     /// once lyrics have arrived.
     private func inviteToFirstTrack() {
         invitationTask?.cancel()
+        guard !coordinator.holdsBackUnsolicitedPrompts else { return }
         invitationTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: Self.invitationCheckInterval)
                 guard !Task.isCancelled, let self else { return }
                 // The user got there alone.
                 guard !FullscreenWindowManager.shared.usesFullscreenPlayerUI else { return }
-                guard self.firstReadyTrack != nil else { continue }
+                guard let session = self.appSession.storeSession,
+                      let track = await OnboardingModel.readyTracks(in: session, includesTracksWithoutLyrics: false).first else { continue }
+                guard !Task.isCancelled else { return }
+                self.firstReadyTrack = track
                 if self.coordinator.isActive(.onboardingFirstTrack) { return }
                 self.coordinator.submit(AppPromptRequest(id: .onboardingFirstTrack, tier: .discovery) { [weak self] in
                     self?.presentInvitation() ?? false
                 })
             }
         }
-    }
-
-    private var firstReadyTrack: Track? {
-        guard let libraryVM = appSession.libraryVM else { return nil }
-        return OnboardingModel.readyTracks(in: libraryVM.allTracks, includesTracksWithoutLyrics: false).first
     }
 
     private func presentInvitation() -> Bool {

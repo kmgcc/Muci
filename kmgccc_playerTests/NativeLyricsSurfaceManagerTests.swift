@@ -236,20 +236,23 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
         let track = Track(
             title: "Line click",
             duration: 12,
-            ttmlLyricText: """
+            hasLyrics: true
+        )
+        let content = FixedNowPlayingContent(lyrics: """
             <tt xmlns='http://www.w3.org/ns/ttml'><body><div>
               <p begin='1s' end='4s'>First</p>
               <p begin='4s' end='8s'>Second</p>
               <p begin='8s' end='12s'>Third</p>
             </div></body></tt>
-            """
-        )
+            """)
         let player = PlayerViewModel(playbackService: StubAudioPlaybackService(), levelMeter: StubAudioLevelMeter())
         player.restorePausedPlayback([track], startingAt: 0, positionSeconds: 2)
         let coordinator = PlaybackCoordinator(
             localPlayback: player,
-            appleMusicAdapter: AppleMusicPlaybackAdapter(previewLibraryTracksProvider: { [] }),
-            systemNowPlayingProvider: SystemNowPlayingProvider(previewLibraryTracksProvider: { [] }),
+            contentSource: content,
+            appleMusicAdapter: AppleMusicPlaybackAdapter(),
+            systemNowPlayingProvider: SystemNowPlayingProvider(),
+            preferenceStatsService: PreferenceStatsService(),
             artworkCache: LibraryCacheServices.preview.trackArtworkCache
         )
         let lyrics = LyricsViewModel(settings: AppSettings.shared)
@@ -528,7 +531,7 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
     }
 
     @MainActor
-    func testPendingSidecarLoadCannotReplaceExternalLyricsForTheSameTrack() async throws {
+    func testExternalPresentationReplacesTheLocalDocumentOfTheSameTrack() async throws {
         let nativeManager = NativeLyricsSurfaceManager.shared
         nativeManager.shutdownAll()
         let lyricsViewModel = LyricsViewModel(settings: AppSettings.shared)
@@ -537,30 +540,14 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
             nativeManager.shutdownAll()
         }
 
-        let trackID = UUID()
-        let libraryRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("lyrics-cancel-\(UUID().uuidString)", isDirectory: true)
-        let paths = LibraryPaths(rootURL: libraryRoot)
-        try FileManager.default.createDirectory(
-            at: paths.trackFolderURL(for: trackID),
-            withIntermediateDirectories: true
-        )
-        let lyricsURL = try XCTUnwrap(paths.trackAssetURL(for: trackID, fileName: "legacy.lrc"))
-        try Data("[00:01.000]Local sidecar".utf8).write(to: lyricsURL)
-        defer { try? FileManager.default.removeItem(at: libraryRoot) }
-
-        let track = Track(
-            id: trackID,
-            title: "Matched local track",
-            libraryRootSnapshot: libraryRoot.path,
-            lyricsFileName: "legacy.lrc"
-        )
-        lyricsViewModel.ensureLyricsLoaded(
-            track: track,
-            currentTime: 1,
-            isPlaying: false,
-            reason: "test pending sidecar"
-        )
+        let track = Track(title: "Matched local track")
+        var local = NowPlayingPresentation.emptyLocal
+        local.localTrack = track
+        local.title = track.title
+        local.lyricsText = "<tt xmlns='http://www.w3.org/ns/ttml'><body><div><p begin='1s' end='5s'>Local</p></div></body></tt>"
+        local.lyricsIdentity = track.id.uuidString
+        local.currentTime = 1
+        lyricsViewModel.ensureLyricsLoaded(presentation: local, reason: "test local")
 
         var external = NowPlayingPresentation.emptyAppleMusic
         external.localTrack = track
@@ -571,20 +558,16 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
         external.lyricsCurrentTimeOverride = 3
         external.isPlaying = false
         external.lyricsIsPlaying = false
-        lyricsViewModel.ensureExternalLyricsLoaded(
-            presentation: external,
-            reason: "test source switch"
-        )
+        lyricsViewModel.ensureLyricsLoaded(presentation: external, reason: "test source switch")
 
         try await Task.sleep(for: .milliseconds(100))
 
         XCTAssertTrue(nativeManager.currentTTML.contains("Main"))
         XCTAssertEqual(nativeManager.currentPlaybackTime, 3, accuracy: 0.0001)
-        XCTAssertNil(track.lyricsText, "A cancelled track load must not start its legacy sidecar read")
     }
 
     @MainActor
-    func testPendingLegacyLyricsMigrationCannotReplaceExternalLyricsForTheSameTrack() async throws {
+    func testSwitchToUnreadLyricsClearsThePreviousDocumentUntilTheyArrive() throws {
         let nativeManager = NativeLyricsSurfaceManager.shared
         nativeManager.shutdownAll()
         let lyricsViewModel = LyricsViewModel(settings: AppSettings.shared)
@@ -593,77 +576,10 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
             nativeManager.shutdownAll()
         }
 
-        let track = Track(
-            title: "Matched local track with legacy lyrics",
-            lyricsText: "[00:01.000]Local line\n[00:03.000]Next local line"
-        )
-        lyricsViewModel.applyTrack(track, currentTime: 1, isPlaying: false)
-
-        var external = NowPlayingPresentation.emptyAppleMusic
-        external.localTrack = track
-        external.title = "External playback"
-        external.lyricsText = mainTTML
-        external.lyricsIdentity = "test-external-legacy-race"
-        external.currentTime = 3
-        external.lyricsCurrentTimeOverride = 3
-        external.isPlaying = false
-        external.lyricsIsPlaying = false
-        lyricsViewModel.ensureExternalLyricsLoaded(
-            presentation: external,
-            reason: "test legacy source switch"
-        )
-
-        try await Task.sleep(for: .milliseconds(500))
-
-        XCTAssertTrue(nativeManager.currentTTML.contains("Main"))
-        XCTAssertEqual(nativeManager.currentPlaybackTime, 3, accuracy: 0.0001)
-        XCTAssertNil(track.ttmlLyricText)
-    }
-
-    @MainActor
-    func testPendingSidecarLoadInstallsAtLatestSeekAndPlayingState() async throws {
-        let nativeManager = NativeLyricsSurfaceManager.shared
-        nativeManager.shutdownAll()
-        let lyricsViewModel = LyricsViewModel(settings: AppSettings.shared)
-        defer {
-            lyricsViewModel.clearLyrics()
-            nativeManager.shutdownAll()
-        }
-
-        let track = Track(title: "Pending sidecar seek")
-        lyricsViewModel.syncTime(1, force: true)
-        lyricsViewModel.setPlaying(true)
+        let previous = Track(title: "Previous", duration: 10, hasLyrics: true)
         lyricsViewModel.ensureLyricsLoaded(
-            track: track,
-            currentTime: 1,
-            isPlaying: true,
-            reason: "test pending seek"
-        )
-
-        lyricsViewModel.syncTime(6, force: true)
-        lyricsViewModel.setPlaying(false)
-        try await Task.sleep(for: .milliseconds(100))
-
-        XCTAssertEqual(nativeManager.currentPlaybackTime, 6, accuracy: 0.0001)
-        XCTAssertEqual(LyricsSurfaceManager.shared.currentPlaybackTime, 6, accuracy: 0.0001)
-        XCTAssertFalse(LyricsSurfaceManager.shared.currentPlaybackIsPlaying)
-    }
-
-    @MainActor
-    func testSidecarTrackSwitchClearsPreviousNativeDocumentImmediately() async throws {
-        let nativeManager = NativeLyricsSurfaceManager.shared
-        nativeManager.shutdownAll()
-        let lyricsViewModel = LyricsViewModel(settings: AppSettings.shared)
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("lyrics-switch-\(UUID().uuidString)", isDirectory: true)
-        defer {
-            lyricsViewModel.clearLyrics()
-            nativeManager.shutdownAll()
-            try? FileManager.default.removeItem(at: root)
-        }
-
-        let previous = Track(title: "Previous", duration: 10, ttmlLyricText: mainTTML)
-        lyricsViewModel.applyTrack(previous, currentTime: 2, isPlaying: true)
+            presentation: localPresentation(previous, lyrics: mainTTML, currentTime: 2, isPlaying: true),
+            reason: "test previous")
         nativeManager.activate(role: .main)
         nativeManager.activate(role: .fullscreen)
         let mainSurface = nativeManager.surface(for: .main)
@@ -672,15 +588,12 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
         XCTAssertNotNil(fullscreenSurface.view.document)
 
         let nextTTML = "<tt xmlns='http://www.w3.org/ns/ttml'><body><div><p begin='1s' end='5s'>Next</p></div></body></tt>"
-        let next = try makeSidecarTrack(in: root, title: "Next", ttml: nextTTML, duration: 24)
+        let next = Track(title: "Next", duration: 24, hasLyrics: true)
         let revision = nativeManager.documentPublication.revision
 
         lyricsViewModel.ensureLyricsLoaded(
-            track: next,
-            currentTime: 0.5,
-            isPlaying: true,
-            reason: "test sidecar isolation"
-        )
+            presentation: localPresentation(next, lyrics: nil, currentTime: 0.5, isPlaying: true),
+            reason: "test unread lyrics")
 
         XCTAssertEqual(nativeManager.currentTrackID, next.id)
         XCTAssertEqual(nativeManager.currentTTML, "")
@@ -694,9 +607,11 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
         XCTAssertEqual(nativeManager.currentPlaybackTime, 0.5, accuracy: 0.0001)
         XCTAssertGreaterThan(nativeManager.documentPublication.revision, revision)
 
-        let expected = try XCTUnwrap(LyricsFormatSupport.normalizedTTMLText(nextTTML))
-        await waitForCurrentTTML(expected, in: nativeManager)
+        lyricsViewModel.ensureLyricsLoaded(
+            presentation: localPresentation(next, lyrics: nextTTML, currentTime: 0.6, isPlaying: true),
+            reason: "test lyrics arrived")
 
+        let expected = try XCTUnwrap(LyricsFormatSupport.normalizedTTMLText(nextTTML))
         XCTAssertEqual(nativeManager.currentTrackID, next.id)
         XCTAssertEqual(nativeManager.currentTTML, expected)
         XCTAssertEqual(mainSurface.lastTrackID, next.id)
@@ -707,230 +622,49 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
     }
 
     @MainActor
-    func testRapidSidecarTrackSwitchInstallsOnlyNewestLyrics() async throws {
+    func testUnreadLocalLyricsClearTheMatchedExternalDocument() throws {
         let nativeManager = NativeLyricsSurfaceManager.shared
         nativeManager.shutdownAll()
         let lyricsViewModel = LyricsViewModel(settings: AppSettings.shared)
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("lyrics-switch-\(UUID().uuidString)", isDirectory: true)
         defer {
             lyricsViewModel.clearLyrics()
             nativeManager.shutdownAll()
-            try? FileManager.default.removeItem(at: root)
         }
         nativeManager.activate(role: .main)
         let surface = nativeManager.surface(for: .main)
 
-        let ttmlA = "<tt xmlns='http://www.w3.org/ns/ttml'><body><div><p begin='0s' end='2s'>Alpha</p></div></body></tt>"
-        let ttmlB = "<tt xmlns='http://www.w3.org/ns/ttml'><body><div><p begin='0s' end='2s'>Bravo</p></div></body></tt>"
-        let ttmlC = "<tt xmlns='http://www.w3.org/ns/ttml'><body><div><p begin='0s' end='2s'>Charlie</p></div></body></tt>"
-        let a = try makeSidecarTrack(in: root, title: "A", ttml: ttmlA)
-        let b = try makeSidecarTrack(in: root, title: "B", ttml: ttmlB)
-        let c = try makeSidecarTrack(in: root, title: "C", ttml: ttmlC)
-
-        lyricsViewModel.ensureLyricsLoaded(track: a, currentTime: 0, isPlaying: true, reason: "rapid a")
-        XCTAssertEqual(nativeManager.currentTrackID, a.id)
-        XCTAssertEqual(nativeManager.currentTTML, "")
-        lyricsViewModel.ensureLyricsLoaded(track: b, currentTime: 0, isPlaying: true, reason: "rapid b")
-        XCTAssertEqual(nativeManager.currentTrackID, b.id)
-        XCTAssertEqual(nativeManager.currentTTML, "")
-        lyricsViewModel.ensureLyricsLoaded(track: c, currentTime: 0, isPlaying: true, reason: "rapid c")
-        XCTAssertEqual(nativeManager.currentTrackID, c.id)
-        XCTAssertEqual(nativeManager.currentTTML, "")
-        XCTAssertNil(surface.view.document)
-
-        let expected = try XCTUnwrap(LyricsFormatSupport.normalizedTTMLText(ttmlC))
-        await waitForCurrentTTML(expected, in: nativeManager)
-
-        XCTAssertEqual(nativeManager.currentTrackID, c.id)
-        XCTAssertEqual(nativeManager.currentTTML, expected)
-        XCTAssertEqual(surface.lastTrackID, c.id)
-        XCTAssertEqual(surface.lastTTML, expected)
-        XCTAssertNotNil(surface.view.document)
-        XCTAssertNil(a.ttmlLyricText, "Cancelled reads must not cache the skipped track")
-        XCTAssertNil(b.ttmlLyricText, "Cancelled reads must not cache the skipped track")
-        XCTAssertNotNil(c.ttmlLyricText)
-
-        try await Task.sleep(for: .milliseconds(150))
-        XCTAssertEqual(nativeManager.currentTrackID, c.id)
-        XCTAssertEqual(nativeManager.currentTTML, expected)
-    }
-
-    @MainActor
-    func testSidecarTrackSwitchBackToFirstTrackInstallsItsOwnDocument() async throws {
-        let nativeManager = NativeLyricsSurfaceManager.shared
-        nativeManager.shutdownAll()
-        let lyricsViewModel = LyricsViewModel(settings: AppSettings.shared)
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("lyrics-switch-\(UUID().uuidString)", isDirectory: true)
-        defer {
-            lyricsViewModel.clearLyrics()
-            nativeManager.shutdownAll()
-            try? FileManager.default.removeItem(at: root)
-        }
-        nativeManager.activate(role: .main)
-        let surface = nativeManager.surface(for: .main)
-
-        let ttmlA = "<tt xmlns='http://www.w3.org/ns/ttml'><body><div><p begin='0s' end='2s'>Alpha</p></div></body></tt>"
-        let ttmlB = "<tt xmlns='http://www.w3.org/ns/ttml'><body><div><p begin='0s' end='2s'>Bravo</p></div></body></tt>"
-        let a = try makeSidecarTrack(in: root, title: "A", ttml: ttmlA)
-        let b = try makeSidecarTrack(in: root, title: "B", ttml: ttmlB)
-
-        lyricsViewModel.ensureLyricsLoaded(track: a, currentTime: 0, isPlaying: false, reason: "aba a")
-        lyricsViewModel.ensureLyricsLoaded(track: b, currentTime: 0, isPlaying: false, reason: "aba b")
-        lyricsViewModel.ensureLyricsLoaded(track: a, currentTime: 0, isPlaying: false, reason: "aba a again")
-        XCTAssertEqual(nativeManager.currentTrackID, a.id)
-        XCTAssertEqual(nativeManager.currentTTML, "")
-        XCTAssertNil(surface.view.document)
-
-        let expected = try XCTUnwrap(LyricsFormatSupport.normalizedTTMLText(ttmlA))
-        await waitForCurrentTTML(expected, in: nativeManager)
-
-        XCTAssertEqual(nativeManager.currentTrackID, a.id)
-        XCTAssertEqual(nativeManager.currentTTML, expected)
-        XCTAssertEqual(surface.lastTrackID, a.id)
-        XCTAssertEqual(surface.lastTTML, expected)
-        XCTAssertNotNil(surface.view.document)
-        XCTAssertNil(b.ttmlLyricText)
-
-        try await Task.sleep(for: .milliseconds(150))
-        XCTAssertEqual(nativeManager.currentTTML, expected)
-    }
-
-    @MainActor
-    func testCancelledSidecarLoadCannotOverwriteCachedNextTrack() async throws {
-        let nativeManager = NativeLyricsSurfaceManager.shared
-        nativeManager.shutdownAll()
-        let lyricsViewModel = LyricsViewModel(settings: AppSettings.shared)
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("lyrics-switch-\(UUID().uuidString)", isDirectory: true)
-        defer {
-            lyricsViewModel.clearLyrics()
-            nativeManager.shutdownAll()
-            try? FileManager.default.removeItem(at: root)
-        }
-        nativeManager.activate(role: .main)
-        let surface = nativeManager.surface(for: .main)
-
-        let ttmlA = "<tt xmlns='http://www.w3.org/ns/ttml'><body><div><p begin='0s' end='2s'>Alpha</p></div></body></tt>"
-        let a = try makeSidecarTrack(in: root, title: "A", ttml: ttmlA)
-        let cached = Track(title: "Cached", duration: 12, ttmlLyricText: previewTTML)
-
-        lyricsViewModel.ensureLyricsLoaded(track: a, currentTime: 0, isPlaying: false, reason: "cached a")
-        XCTAssertEqual(nativeManager.currentTrackID, a.id)
-        XCTAssertEqual(nativeManager.currentTTML, "")
-        await Task.yield()
-        lyricsViewModel.ensureLyricsLoaded(track: cached, currentTime: 3, isPlaying: false, reason: "cached b")
-
-        XCTAssertEqual(nativeManager.currentTrackID, cached.id)
-        XCTAssertEqual(nativeManager.currentTTML, previewTTML)
-        XCTAssertEqual(surface.lastTrackID, cached.id)
-        XCTAssertNotNil(surface.view.document)
-        XCTAssertEqual(nativeManager.currentPlaybackTime, 3, accuracy: 0.0001)
-
-        try await Task.sleep(for: .milliseconds(300))
-
-        XCTAssertEqual(nativeManager.currentTrackID, cached.id)
-        XCTAssertEqual(nativeManager.currentTTML, previewTTML)
-        XCTAssertEqual(surface.lastTrackID, cached.id)
-        XCTAssertNil(a.ttmlLyricText, "A cancelled sidecar read must not populate its cache")
-    }
-
-    @MainActor
-    func testSidecarTrackSwitchBackToCachedFirstTrackRestoresImmediately() async throws {
-        let nativeManager = NativeLyricsSurfaceManager.shared
-        nativeManager.shutdownAll()
-        let lyricsViewModel = LyricsViewModel(settings: AppSettings.shared)
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("lyrics-switch-\(UUID().uuidString)", isDirectory: true)
-        defer {
-            lyricsViewModel.clearLyrics()
-            nativeManager.shutdownAll()
-            try? FileManager.default.removeItem(at: root)
-        }
-        nativeManager.activate(role: .main)
-        let surface = nativeManager.surface(for: .main)
-
-        let ttmlA = "<tt xmlns='http://www.w3.org/ns/ttml'><body><div><p begin='0s' end='2s'>Alpha</p></div></body></tt>"
-        let ttmlB = "<tt xmlns='http://www.w3.org/ns/ttml'><body><div><p begin='0s' end='2s'>Bravo</p></div></body></tt>"
-        let a = try makeSidecarTrack(in: root, title: "A", ttml: ttmlA)
-        let b = try makeSidecarTrack(in: root, title: "B", ttml: ttmlB)
-        let expectedA = try XCTUnwrap(LyricsFormatSupport.normalizedTTMLText(ttmlA))
-
-        lyricsViewModel.ensureLyricsLoaded(track: a, currentTime: 0, isPlaying: false, reason: "warm a")
-        await waitForCurrentTTML(expectedA, in: nativeManager)
-        XCTAssertEqual(nativeManager.currentTTML, expectedA)
-
-        lyricsViewModel.ensureLyricsLoaded(track: b, currentTime: 0, isPlaying: false, reason: "aba b")
-        XCTAssertEqual(nativeManager.currentTrackID, b.id)
-        XCTAssertEqual(nativeManager.currentTTML, "")
-        XCTAssertNil(surface.view.document)
-        await Task.yield()
-
-        lyricsViewModel.ensureLyricsLoaded(track: a, currentTime: 0, isPlaying: false, reason: "aba cached a")
-
-        XCTAssertEqual(nativeManager.currentTrackID, a.id)
-        XCTAssertEqual(nativeManager.currentTTML, expectedA)
-        XCTAssertEqual(surface.lastTrackID, a.id)
-        XCTAssertEqual(surface.lastTTML, expectedA)
-        XCTAssertNotNil(surface.view.document)
-
-        try await Task.sleep(for: .milliseconds(300))
-        XCTAssertEqual(nativeManager.currentTrackID, a.id)
-        XCTAssertEqual(nativeManager.currentTTML, expectedA)
-        XCTAssertNil(b.ttmlLyricText)
-    }
-
-    @MainActor
-    func testLocalSidecarSwitchClearsMatchedExternalDocumentImmediately() async throws {
-        let nativeManager = NativeLyricsSurfaceManager.shared
-        nativeManager.shutdownAll()
-        let lyricsViewModel = LyricsViewModel(settings: AppSettings.shared)
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("lyrics-switch-\(UUID().uuidString)", isDirectory: true)
-        defer {
-            lyricsViewModel.clearLyrics()
-            nativeManager.shutdownAll()
-            try? FileManager.default.removeItem(at: root)
-        }
-        nativeManager.activate(role: .main)
-        let surface = nativeManager.surface(for: .main)
-
-        let ttmlB = "<tt xmlns='http://www.w3.org/ns/ttml'><body><div><p begin='0s' end='2s'>Local sidecar</p></div></body></tt>"
-        let track = try makeSidecarTrack(in: root, title: "Matched local", ttml: ttmlB)
+        let track = Track(title: "Matched local", duration: 12, hasLyrics: true)
         var external = NowPlayingPresentation.emptyAppleMusic
         external.localTrack = track
         external.title = "External playback"
         external.lyricsText = mainTTML
-        external.lyricsIdentity = "test-external-local-sidecar"
+        external.lyricsIdentity = "test-external-local-switch"
         external.currentTime = 3
         external.lyricsCurrentTimeOverride = 3
         external.isPlaying = false
         external.lyricsIsPlaying = false
-        lyricsViewModel.ensureExternalLyricsLoaded(presentation: external, reason: "test external source")
-        XCTAssertEqual(nativeManager.currentTrackID, track.id)
+        lyricsViewModel.ensureLyricsLoaded(presentation: external, reason: "test external source")
         XCTAssertNotNil(surface.view.document)
         XCTAssertEqual(nativeManager.currentTTML, mainTTML)
         let revision = nativeManager.documentPublication.revision
 
-        lyricsViewModel.ensureLyricsLoaded(track: track, currentTime: 0, isPlaying: false, reason: "test local source")
+        lyricsViewModel.ensureLyricsLoaded(
+            presentation: localPresentation(track, lyrics: nil), reason: "test local source")
 
         XCTAssertEqual(nativeManager.currentTrackID, track.id)
         XCTAssertEqual(nativeManager.currentTTML, "")
         XCTAssertNil(surface.view.document)
-        XCTAssertEqual(surface.lastTrackID, track.id)
         XCTAssertEqual(surface.lastTTML, "")
         XCTAssertGreaterThan(nativeManager.documentPublication.revision, revision)
 
-        let expected = try XCTUnwrap(LyricsFormatSupport.normalizedTTMLText(ttmlB))
-        await waitForCurrentTTML(expected, in: nativeManager)
-        XCTAssertEqual(nativeManager.currentTrackID, track.id)
-        XCTAssertEqual(nativeManager.currentTTML, expected)
+        lyricsViewModel.ensureLyricsLoaded(
+            presentation: localPresentation(track, lyrics: previewTTML), reason: "test local lyrics arrived")
+        XCTAssertEqual(nativeManager.currentTTML, previewTTML)
         XCTAssertNotNil(surface.view.document)
     }
 
     @MainActor
-    func testCachedTrackSwitchInstallsSynchronouslyWithoutPlaceholder() {
+    func testSwitchWithLyricsReadyInstallsSynchronously() {
         let nativeManager = NativeLyricsSurfaceManager.shared
         nativeManager.shutdownAll()
         let lyricsViewModel = LyricsViewModel(settings: AppSettings.shared)
@@ -939,14 +673,16 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
             nativeManager.shutdownAll()
         }
 
-        let a = Track(title: "Cached A", duration: 10, ttmlLyricText: mainTTML)
-        let b = Track(title: "Cached B", duration: 10, ttmlLyricText: previewTTML)
-        lyricsViewModel.applyTrack(a, currentTime: 1, isPlaying: true)
+        let a = Track(title: "Ready A", duration: 10, hasLyrics: true)
+        let b = Track(title: "Ready B", duration: 10, hasLyrics: true)
+        lyricsViewModel.ensureLyricsLoaded(
+            presentation: localPresentation(a, lyrics: mainTTML, currentTime: 1, isPlaying: true), reason: "test a")
         nativeManager.activate(role: .main)
         let surface = nativeManager.surface(for: .main)
         let revision = nativeManager.documentPublication.revision
 
-        lyricsViewModel.ensureLyricsLoaded(track: b, currentTime: 2, isPlaying: true, reason: "test cached switch")
+        lyricsViewModel.ensureLyricsLoaded(
+            presentation: localPresentation(b, lyrics: previewTTML, currentTime: 2, isPlaying: true), reason: "test b")
 
         XCTAssertEqual(nativeManager.currentTrackID, b.id)
         XCTAssertEqual(nativeManager.currentTTML, previewTTML)
@@ -956,12 +692,8 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
         XCTAssertGreaterThan(nativeManager.documentPublication.revision, revision)
 
         lyricsViewModel.ensureLyricsLoaded(
-            track: b,
-            currentTime: 2.05,
-            isPlaying: true,
-            reason: "test cached force reload",
-            forceLyricsReload: true
-        )
+            presentation: localPresentation(b, lyrics: previewTTML, currentTime: 2.05, isPlaying: true),
+            reason: "test forced reload", forceLyricsReload: true)
 
         XCTAssertEqual(nativeManager.currentTrackID, b.id)
         XCTAssertEqual(nativeManager.currentTTML, previewTTML)
@@ -970,7 +702,7 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
     }
 
     @MainActor
-    func testSwitchingToTrackWithoutLyricsClearsPreviousDocument() async throws {
+    func testSwitchingToTrackWithoutLyricsClearsPreviousDocument() {
         let nativeManager = NativeLyricsSurfaceManager.shared
         nativeManager.shutdownAll()
         let lyricsViewModel = LyricsViewModel(settings: AppSettings.shared)
@@ -979,14 +711,15 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
             nativeManager.shutdownAll()
         }
 
-        let previous = Track(title: "Previous", duration: 10, ttmlLyricText: mainTTML)
-        lyricsViewModel.applyTrack(previous, currentTime: 1, isPlaying: false)
+        let previous = Track(title: "Previous", duration: 10, hasLyrics: true)
+        lyricsViewModel.ensureLyricsLoaded(
+            presentation: localPresentation(previous, lyrics: mainTTML, currentTime: 1), reason: "test previous")
         nativeManager.activate(role: .main)
         let surface = nativeManager.surface(for: .main)
         XCTAssertNotNil(surface.view.document)
 
         let empty = Track(title: "No lyrics", duration: 5)
-        lyricsViewModel.ensureLyricsLoaded(track: empty, currentTime: 0, isPlaying: false, reason: "test no lyrics")
+        lyricsViewModel.ensureLyricsLoaded(presentation: localPresentation(empty, lyrics: nil), reason: "test no lyrics")
 
         XCTAssertEqual(nativeManager.currentTrackID, empty.id)
         XCTAssertEqual(nativeManager.currentTTML, "")
@@ -994,11 +727,6 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
         XCTAssertEqual(surface.lastTrackID, empty.id)
         XCTAssertEqual(surface.lastTTML, "")
         XCTAssertFalse(LyricsSurfaceManager.shared.hasPlaybackLyrics)
-
-        try await Task.sleep(for: .milliseconds(100))
-        XCTAssertEqual(nativeManager.currentTrackID, empty.id)
-        XCTAssertEqual(nativeManager.currentTTML, "")
-        XCTAssertNil(surface.view.document)
     }
 
     @MainActor
@@ -1123,20 +851,23 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
         let track = Track(
             title: "Paused late sample",
             duration: 30,
-            ttmlLyricText: """
+            hasLyrics: true
+        )
+        let content = FixedNowPlayingContent(lyrics: """
             <tt xmlns='http://www.w3.org/ns/ttml'><body><div>
               <p begin='0s' end='4s'>First</p>
               <p begin='4s' end='12s'>Second</p>
               <p begin='12s' end='20s'>Third</p>
             </div></body></tt>
-            """
-        )
+            """)
         let player = PlayerViewModel(playbackService: StubAudioPlaybackService(), levelMeter: StubAudioLevelMeter())
         player.restorePausedPlayback([track], startingAt: 0, positionSeconds: 2)
         let coordinator = PlaybackCoordinator(
             localPlayback: player,
-            appleMusicAdapter: AppleMusicPlaybackAdapter(previewLibraryTracksProvider: { [] }),
-            systemNowPlayingProvider: SystemNowPlayingProvider(previewLibraryTracksProvider: { [] }),
+            contentSource: content,
+            appleMusicAdapter: AppleMusicPlaybackAdapter(),
+            systemNowPlayingProvider: SystemNowPlayingProvider(),
+            preferenceStatsService: PreferenceStatsService(),
             artworkCache: LibraryCacheServices.preview.trackArtworkCache
         )
         let lyrics = LyricsViewModel(settings: AppSettings.shared)
@@ -1709,6 +1440,34 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
         XCTAssertTrue(surface.isRenderingActive)
     }
 
+    /// The mask shows part of a taller surface. The canvas covers that part whether the bottom
+    /// controls are up or not, and the next host of the same view starts from its own rect.
+    @MainActor
+    func testFullscreenCanvasCoversTheMaskInBothStates() throws {
+        let layout = FullscreenNativeLyricsLayoutSnapshot(
+            scale: 1.3, screenWidth: 1920, usesCoverBlurBackdrop: false, isShowingRightPanel: false)
+        let lift: CGFloat = 32, crop: CGFloat = 38, reserve: CGFloat = 72
+        let rect = layout.visibleCanvasRect(topLift: lift, topCrop: crop)
+        for controlsVisible in [true, false] {
+            let visible = layout.visibleFrame.height - (controlsVisible ? reserve : 0) * layout.scale
+            let maskBottom = layout.maskOffset(controlsVisible: controlsVisible, topCrop: crop) + visible - crop * layout.scale
+            XCTAssertGreaterThanOrEqual(rect.maxY + 0.001, maskBottom + lift * layout.scale)
+        }
+        XCTAssertEqual(rect.width, layout.surfaceWidth)
+        XCTAssertLessThan(rect.height, layout.visibleFrame.height + (58 + 420) * layout.scale)
+
+        let native = NativeLyricsSurfaceManager.shared
+        native.shutdownAll()
+        defer { native.shutdownAll() }
+        let view = native.surface(for: .fullscreen).view
+        XCTAssertTrue(view.prefersCompactDrawable)
+        let first = NativeLyricsHostContainer(), second = NativeLyricsHostContainer()
+        first.mount(view, visibleCanvasRect: rect)
+        XCTAssertEqual(view.visibleCanvasRect, rect)
+        second.mount(view)
+        XCTAssertNil(view.visibleCanvasRect)
+    }
+
     @MainActor
     func testFullscreenTranslationRestoresAfterTogglingBackOn() throws {
         let native = NativeLyricsSurfaceManager.shared
@@ -1949,7 +1708,7 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
                 settings: settings,
                 palette: nil,
                 playbackSource: .local,
-                currentTrack: nil
+                lyricsTimeOffsetMs: 0
             )
             XCTAssertEqual(configuration.typography.fontFamily, "SF Pro")
             XCTAssertEqual(configuration.typography.fontWeight, expected)
@@ -2421,38 +2180,42 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(manager.configuration(for: .fullscreen)).content.showsTranslation)
     }
 
+    /// Local playback as the content source publishes it; `nil` lyrics are
+    /// still being read or do not exist.
     @MainActor
-    private func makeSidecarTrack(
-        in root: URL,
-        id: UUID = UUID(),
-        title: String,
-        ttml: String,
-        duration: Double = 30
-    ) throws -> Track {
-        let paths = LibraryPaths(rootURL: root)
-        try FileManager.default.createDirectory(
-            at: paths.trackFolderURL(for: id),
-            withIntermediateDirectories: true
-        )
-        let url = try XCTUnwrap(paths.trackAssetURL(for: id, fileName: "lyrics.ttml"))
-        try Data(ttml.utf8).write(to: url)
-        return Track(
-            id: id,
-            title: title,
-            duration: duration,
-            libraryRootSnapshot: root.path,
-            ttmlLyricsFileName: "lyrics.ttml"
-        )
+    private func localPresentation(
+        _ track: Track, lyrics: String?, currentTime: Double = 0, isPlaying: Bool = false
+    ) -> NowPlayingPresentation {
+        var presentation = NowPlayingPresentation.emptyLocal
+        presentation.localTrack = track
+        presentation.title = track.title
+        presentation.duration = track.duration
+        presentation.lyricsText = lyrics
+        presentation.lyricsIdentity = track.id.uuidString
+        presentation.currentTime = currentTime
+        presentation.isPlaying = isPlaying
+        presentation.lyricsIsPlaying = isPlaying
+        return presentation
+    }
+}
+
+/// Every song has the same lyrics, at once.
+@MainActor
+private final class FixedNowPlayingContent: NowPlayingContentSource {
+    var onContentChanged: (@MainActor (UUID) -> Void)?
+    private let lyrics: String
+
+    init(lyrics: String) { self.lyrics = lyrics }
+
+    func content(for track: Track, startsReads: Bool) -> NowPlayingTrackContent {
+        NowPlayingTrackContent(
+            title: track.title, artist: track.artist, artworkIdentity: track.id.uuidString, isArtworkLoading: false, lyricsText: lyrics,
+            lyricsTimeOffsetMs: 0)
     }
 
-    @MainActor
-    private func waitForCurrentTTML(
-        _ expected: String,
-        in manager: NativeLyricsSurfaceManager
-    ) async {
-        for _ in 0..<100 {
-            if manager.currentTTML == expected { return }
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-    }
+    func prepare(_ track: Track) async -> Bool { true }
+    func retire(_ track: Track, isInUse: @escaping @MainActor (UUID) -> Bool) {}
+    func trim(_ queue: [Track], isInUse: @escaping @MainActor (UUID) -> Bool) async {}
+    func reset() {}
+    func close() {}
 }

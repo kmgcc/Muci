@@ -9,34 +9,25 @@
 
 import AppKit
 import Foundation
-import SwiftData
+import MuciLibraryStore
 
 /// Controller that manages smart playback with preference-based shuffle.
 /// Coordinates between the shuffle session, playback tracking, and stats persistence.
 @MainActor
 final class SmartPlaybackController {
 
-    private struct PendingHistoryRecord: Sendable {
-        let trackID: UUID
-        let playedAt: Date
-        let title: String
-        let artist: String
-        let album: String
-        let duration: Double
-        let playedSeconds: Double
-    }
-
     // MARK: - Components
 
     private let playbackHistoryStore: PlaybackHistoryStore
     private let preferenceStatsService: PreferenceStatsService
-    private let libraryService: LocalLibraryService
 
     private let shuffleSession: ShuffleSession
     private let recommendationTracks: () -> [Track]
 
     /// Current playback session tracker.
     private var currentSessionTracker: PlaybackSessionTracker?
+    /// How the current song came to play, taken when it started.
+    private var currentSessionDetails = PlaybackEventDetails()
 
     /// Callbacks for playback control.
     var onPlayTrack: ((Track, Bool) -> Void)?
@@ -53,6 +44,12 @@ final class SmartPlaybackController {
 
     /// The ordered collection used when starting or returning to sequence mode.
     private var sourceTracks: [Track] = []
+    private var source: LibraryQueueSource?
+    /// Shuffle draws from `sourceTracks` alone.
+    private var staysInCollection = false
+    /// Rounds already played when a song joined the list, so that it does
+    /// not catch up on them.
+    private var missedRounds: [UUID: Int] = [:]
     private var queue: [QueueEntry] = [] {
         didSet {
             queueTracks = queue.map(\.track)
@@ -74,20 +71,18 @@ final class SmartPlaybackController {
     private static let recommendationLookahead = 20
     private static let recommendationRefillThreshold = 15
 
-    /// History uses a main-actor SwiftData context. Keep its durable write out
+    /// The durable history write stays out
     /// of the track-switch frame while retaining every event in order.
-    private var pendingHistoryRecords: [PendingHistoryRecord] = []
+    private var pendingHistoryRecords: [PlaybackHistoryEntry] = []
     private var historyWriteTask: Task<Void, Never>?
 
     init(
         playbackHistoryStore: PlaybackHistoryStore,
         preferenceStatsService: PreferenceStatsService,
-        libraryService: LocalLibraryService,
         recommendationTracks: @escaping () -> [Track] = { [] }
     ) {
         self.playbackHistoryStore = playbackHistoryStore
         self.preferenceStatsService = preferenceStatsService
-        self.libraryService = libraryService
         self.recommendationTracks = recommendationTracks
         self.shuffleSession = ShuffleSession(preferenceStatsService: preferenceStatsService)
         setupNotifications()
@@ -107,14 +102,6 @@ final class SmartPlaybackController {
             name: NSApplication.willTerminateNotification,
             object: nil
         )
-
-        // Listen for save requests.
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(handleSaveRequest),
-            name: .preferenceStatsShouldSave,
-            object: nil
-        )
     }
 
     // MARK: - Session Management
@@ -123,6 +110,8 @@ final class SmartPlaybackController {
         tracks: [Track],
         startingAt index: Int,
         shuffle: Bool,
+        source: LibraryQueueSource? = nil,
+        startReason: PlaybackSessionStartReason = .chosen,
         restoring snapshot: PlaybackQueueSnapshot? = nil
     ) {
         guard tracks.indices.contains(index) else { return }
@@ -136,12 +125,15 @@ final class SmartPlaybackController {
             setShuffle(shuffle)
         } else {
             sourceTracks = tracks
+            self.source = source
+            // A lone song is a starting point, not a list to stay in.
+            staysInCollection = source.map { !$0.continuesInLibrary } ?? (tracks.count > 1 && startReason != .restored)
             queue = shuffle ? [QueueEntry(track: selected)] : tracks.map { QueueEntry(track: $0) }
             currentIndex = shuffle ? 0 : index
             shouldSampleContext = shuffle
         }
 
-        startTrackSession(track: selected)
+        startTrackSession(track: selected, reason: startReason)
         onPlayTrack?(selected, false)
         scheduleUpcomingTracks()
     }
@@ -163,6 +155,8 @@ final class SmartPlaybackController {
         recentTracks = Array(queueTracks.prefix(restoredIndex).suffix(10))
         removedTrackIDs = snapshot.removedTrackIDs
         continuationSuppressed = snapshot.continuationSuppressed == true
+        source = snapshot.queueSource.map(LibraryQueueSource.librarySelection)
+        staysInCollection = snapshot.staysInCollection == true
         return true
     }
 
@@ -178,31 +172,57 @@ final class SmartPlaybackController {
         if retainedIndex == nil, previousCurrent != nil {
             finalizeCurrentPlaybackSession(reason: .userJumpWithinQueue)
         }
-        sourceTracks = tracks
+        let listed = Dictionary(tracks.map { ($0.id, $0) }) { first, _ in first }
+        if isShuffleEnabled, staysInCollection, sourceTracks.contains(where: { listed[$0.id] != nil }) {
+            // The visible queue is a part of the list; shuffle still draws
+            // from all of it.
+            sourceTracks = sourceTracks.map { listed[$0.id] ?? $0 }
+        } else {
+            sourceTracks = tracks
+        }
         removedTrackIDs.formUnion(excludedIDs)
         removedTrackIDs.subtract(tracks.map(\.id))
         shouldSampleContext = false
         continuationSuppressed = false
+        missedRounds = [:]
         queue = tracks.map { QueueEntry(track: $0, placement: .manual) }
         currentIndex = retainedIndex
 
         if retainedIndex == nil, previousCurrent != nil,
            let firstIndex = queue.firstIndex(where: { isPlayable($0.track) }) {
-            playQueuedTrack(at: firstIndex)
+            playQueuedTrack(at: firstIndex, reason: .automatic)
         }
     }
 
     /// Refresh the original library selection without rebuilding the shuffle queue.
     func refreshQueueContext(_ tracks: [Track]) {
+        if isShuffleEnabled, staysInCollection {
+            let rounds = queuedRounds()
+            let before = Set(sourceTracks.map(\.id))
+            let floor = before.map { rounds[$0, default: 0] }.min() ?? 0
+            for track in tracks where !before.contains(track.id) {
+                missedRounds[track.id] = floor - rounds[track.id, default: 0]
+            }
+            // Songs drawn ahead leave with the list.
+            let listed = Set(tracks.map(\.id))
+            if let currentIndex {
+                let waiting = queue.dropFirst(currentIndex + 1).filter {
+                    $0.placement != .recommendation || listed.contains($0.track.id)
+                }
+                queue = Array(queue.prefix(currentIndex + 1)) + waiting
+            }
+        }
         sourceTracks = tracks
-        guard !isShuffleEnabled else { return }
+        guard !isShuffleEnabled else { return scheduleUpcomingTracks() }
         let selected = currentTrack
+        let following = queue.dropFirst((currentIndex ?? -1) + 1).map(\.track.id)
         queue = tracks.map { QueueEntry(track: $0) }
         currentIndex = selected.flatMap { current in tracks.firstIndex { $0.id == current.id } }
         if let selected, currentIndex == nil {
-            // Playlist membership may change while this song is still playing.
-            queue.insert(QueueEntry(track: selected), at: 0)
-            currentIndex = 0
+            // The playing song left the list: the one that came after it is next.
+            let next = following.lazy.compactMap { id in tracks.firstIndex { $0.id == id } }.first ?? tracks.count
+            queue.insert(QueueEntry(track: selected), at: next)
+            currentIndex = next
         }
     }
 
@@ -215,12 +235,15 @@ final class SmartPlaybackController {
             $0.placement == .manual || $0.placement == .playNext
         }
         if enabled {
+            missedRounds = [:]
             queue = [QueueEntry(track: selected)] + manual
             self.currentIndex = 0
             shouldSampleContext = manual.isEmpty
         } else {
             let manualIDs = Set(manual.map { $0.track.id })
-            var ordered = sourceTracks.filter { $0.id == selected.id || !manualIDs.contains($0.id) }
+            var ordered = sourceTracks.filter {
+                $0.id == selected.id || !(manualIDs.contains($0.id) || removedTrackIDs.contains($0.id))
+            }
             let position: Int
             if let selectedIndex = ordered.firstIndex(where: { $0.id == selected.id }) {
                 position = selectedIndex
@@ -249,6 +272,8 @@ final class SmartPlaybackController {
             return
         }
         sourceTracks = []
+        source = nil
+        staysInCollection = false
         queue = [QueueEntry(track: selected)]
         currentIndex = 0
         continuationSuppressed = true
@@ -330,27 +355,55 @@ final class SmartPlaybackController {
         }
     }
 
-    /// Materialize a rolling lookahead of 15–20 tracks once. Prefetch and both
-    /// advance paths then see the same ordered candidates, even when the initial
-    /// collection was one song.
+    /// Materialize a rolling lookahead of 15–20 tracks once, fewer in a short
+    /// list. Prefetch and both advance paths then see the same ordered
+    /// candidates, even when the initial collection was one song.
     func prepareUpcomingTracks() {
         guard isShuffleEnabled, !continuationSuppressed, let currentIndex, let currentTrack else { return }
         let upcoming = queue.dropFirst(currentIndex + 1).lazy.filter { self.isPlayable($0.track) }
-        let upcomingIDs = upcoming.prefix(Self.recommendationLookahead).map { $0.track.id }
+        let upcomingIDs = Array(upcoming.prefix(Self.recommendationLookahead).map { $0.track.id })
         guard upcomingIDs.count < Self.recommendationRefillThreshold else { return }
         let count = Self.recommendationLookahead - upcomingIDs.count
-        var additions: [Track] = []
+        let additions = staysInCollection
+            ? collectionTracks(count, waiting: upcomingIDs, current: currentTrack.id)
+            : libraryTracks(count, waiting: upcomingIDs, current: currentTrack.id)
+        if !additions.isEmpty {
+            queue.append(contentsOf: additions.map { QueueEntry(track: $0, placement: .recommendation) })
+        }
+    }
 
+    /// The list in weighted order, every song once a round. The next round is
+    /// drawn once half a round or less is waiting, so its order is new.
+    private func collectionTracks(_ count: Int, waiting: [UUID], current: UUID) -> [Track] {
+        let songs = playableCandidates(from: sourceTracks, excluding: [])
+        let queued = queuedRounds()
+        let rounds = songs.map { queued[$0.id, default: 0] }
+        guard let round = rounds.min() else { return [] }
+        if round == rounds.max(), waiting.count > songs.count / 2 { return [] }
+
+        let excluded = Set(waiting + [current])
+        let rest = zip(songs, rounds).filter { $1 == round && !excluded.contains($0.id) }.map(\.0)
+        return shuffleSession.sample(from: rest, count: count, recent: recentTracks)
+    }
+
+    /// How many rounds each song has been in so far.
+    private func queuedRounds() -> [UUID: Int] {
+        queue.reduce(into: missedRounds) { $0[$1.track.id, default: 0] += 1 }
+    }
+
+    /// One song from where playback started, then the whole library.
+    private func libraryTracks(_ count: Int, waiting upcomingIDs: [UUID], current: UUID) -> [Track] {
+        var additions: [Track] = []
         if shouldSampleContext {
             shouldSampleContext = false
-            let seed = playableCandidates(from: sourceTracks, excluding: [currentTrack.id])
+            let seed = playableCandidates(from: sourceTracks, excluding: [current])
             additions = shuffleSession.sample(from: seed, count: 1, recent: recentTracks)
         }
 
         let remaining = count - additions.count
         if remaining > 0 {
             let scheduledIDs = Set(upcomingIDs + additions.map(\.id))
-            let excluded = scheduledIDs.union([currentTrack.id])
+            let excluded = scheduledIDs.union([current])
             let library = playableCandidates(from: recommendationTracks() + sourceTracks, excluding: excluded)
             let recentIDs = Set(recentTracks.suffix(5).map(\.id))
             let fresh = library.filter { !recentIDs.contains($0.id) }
@@ -359,10 +412,7 @@ final class SmartPlaybackController {
             let pool = fresh.isEmpty ? library : fresh
             additions += shuffleSession.sample(from: pool, count: remaining, recent: recentTracks)
         }
-
-        if !additions.isEmpty {
-            queue.append(contentsOf: additions.map { QueueEntry(track: $0, placement: .recommendation) })
-        }
+        return additions
     }
 
     private func playableCandidates(from tracks: [Track], excluding excluded: Set<UUID>) -> [Track] {
@@ -432,7 +482,8 @@ final class SmartPlaybackController {
             return nil
         }
         finalizeCurrentPlaybackSession(reason: reason)
-        return playQueuedTrack(at: index, audioAlreadyScheduled: audioAlreadyScheduled, skipOnFailure: true)
+        return playQueuedTrack(at: index, reason: reason == .userNext ? .next : .automatic,
+                               audioAlreadyScheduled: audioAlreadyScheduled, skipOnFailure: true)
     }
 
     func previousTrack() {
@@ -442,18 +493,19 @@ final class SmartPlaybackController {
             ? nil : queue.indices.last { isPlayable(queue[$0].track) }
         guard let index = previous ?? wrapped else { return }
         finalizeCurrentPlaybackSession(reason: .userPrevious)
-        playQueuedTrack(at: index)
+        playQueuedTrack(at: index, reason: .previous)
     }
 
     @discardableResult
     private func playQueuedTrack(
         at index: Int,
+        reason: PlaybackSessionStartReason,
         audioAlreadyScheduled: Bool = false,
         skipOnFailure: Bool = false
     ) -> Track {
         currentIndex = index
         let track = queue[index].track
-        startTrackSession(track: track)
+        startTrackSession(track: track, reason: reason)
         if !audioAlreadyScheduled { onPlayTrack?(track, skipOnFailure) }
         scheduleUpcomingTracks()
         return track
@@ -462,7 +514,7 @@ final class SmartPlaybackController {
     // MARK: - Playback Session Tracking
 
     /// Start tracking a new playback session.
-    private func startTrackSession(track: Track) {
+    private func startTrackSession(track: Track, reason: PlaybackSessionStartReason) {
         // End any existing session (safety net - should have been finalized already).
         if currentSessionTracker != nil {
             Log.warning("[PlaybackSession] startTrackSession called with existing tracker! Finalizing...", category: .playback)
@@ -471,6 +523,11 @@ final class SmartPlaybackController {
 
         // Create new tracker.
         currentSessionTracker = PlaybackSessionTracker(track: track)
+        currentSessionDetails = PlaybackEventDetails()
+        currentSessionDetails.startReason = reason.rawValue
+        currentSessionDetails.orderMode = isShuffleEnabled ? "shuffle" : "sequence"
+        currentSessionDetails.placement = currentIndex.map { queue[$0].placement.rawValue }
+        currentSessionDetails.queueSource = source?.identity
         recentTracks.append(track)
         if recentTracks.count > 10 { recentTracks.removeFirst() }
         Log.debug("[PlaybackSession] Started new session for: \(track.title) (ID: \(track.id.uuidString.prefix(8)))", category: .playback)
@@ -546,25 +603,28 @@ final class SmartPlaybackController {
         let isValidPlay = tracker.isValidPlay
         let isCompleted = tracker.isCompleted
 
-        if case .tooShort = outcome {
-            // Keep the history timeline aligned with the existing effective-play
-            // threshold. Merely opening a track or scrubbing briefly is not a
-            // playback-history event.
-        } else {
-            let startedAt = tracker.startedAt
-            let title = track.title
-            let artist = track.artist
-            let album = track.album
-            let duration = track.duration
+        // Songs passed over count as no play, but their rows are kept: they
+        // tell what was turned down. A restored song never heard tells nothing.
+        if accumulatedSeconds > 0 || currentSessionDetails.startReason != PlaybackSessionStartReason.restored.rawValue {
+            let endedAt = Date()
+            var details = currentSessionDetails
+            details.endReason = reason.rawValue
+            details.endedAt = Int64((endedAt.timeIntervalSince1970 * 1000).rounded())
+            details.endPositionMs = Int64((tracker.lastProgressTime * 1000).rounded())
+            details.furthestMs = Int64((tracker.maxProgressReached * 1000).rounded())
+            details.seeked = tracker.hadSeekActivity
+            details.utcOffsetSeconds = TimeZone.current.secondsFromGMT(for: endedAt)
             enqueuePlaybackHistoryRecord(
-                PendingHistoryRecord(
+                PlaybackHistoryEntry(
                     trackID: trackID,
-                    playedAt: startedAt,
-                    title: title,
-                    artist: artist,
-                    album: album,
-                    duration: duration,
-                    playedSeconds: accumulatedSeconds
+                    playedAt: tracker.startedAt,
+                    title: track.title,
+                    artist: track.artist,
+                    album: track.album,
+                    duration: track.duration,
+                    playedSeconds: accumulatedSeconds,
+                    outcome: outcome.recordName,
+                    details: details
                 )
             )
         }
@@ -572,21 +632,11 @@ final class SmartPlaybackController {
         // Apply to stats
         let didChangeStats = preferenceStatsService.applyPlaybackOutcome(
             trackID: trackID,
-            outcome: outcome,
-            trackDuration: track.duration
+            outcome: outcome
         )
 
         // Get updated stats for logging
         let updatedStats = preferenceStatsService.getStats(for: trackID)
-
-        if didChangeStats {
-            // Write to disk
-            preferenceStatsService.saveStats(for: track)
-        }
-
-        if didChangeStats {
-            shuffleSession.updateWeight(for: trackID, weight: updatedStats.effectiveWeightCache)
-        }
 
         // Single-line summary
         Log.info(
@@ -604,17 +654,6 @@ final class SmartPlaybackController {
             print("   Accumulated Played Seconds: \(String(format: "%.2f", accumulatedSeconds))")
             print("   Is Valid Play (>=2s): \(isValidPlay)")
             print("   Is Completed: \(isCompleted)")
-
-            // Calculate V2 preference score for debugging
-            let scoreResult = PreferenceScorerV2.calculateScore(
-                stats: updatedStats,
-                duration: track.duration,
-                manualLikeState: updatedStats.manualLikeState
-            )
-            print("   📊 V2 Score: conf=\(String(format: "%.2f", scoreResult.features.confidence))")
-            print("               raw=\(String(format: "%.3f", scoreResult.rawPreference))")
-            print("               bounded=\(String(format: "%.3f", scoreResult.boundedPreference))")
-            print("               baseWeight=\(String(format: "%.3f", scoreResult.baseWeight))")
 
             // Log outcome details
             switch outcome {
@@ -642,27 +681,20 @@ final class SmartPlaybackController {
 
             print("   Stats Changed: \(didChangeStats)")
 
-            if didChangeStats {
-                print("   💾 Queueing meta-only sidecar write on background writer...")
-                print("   ✅ Meta write delegated to LocalLibraryService background pipeline")
-            } else {
-                print("   ⏭️ No stats delta, skipping disk write")
-            }
-
             print(String(repeating: "=", count: 60))
         }
 
         currentSessionTracker = nil
     }
 
-    private func enqueuePlaybackHistoryRecord(_ record: PendingHistoryRecord) {
+    private func enqueuePlaybackHistoryRecord(_ record: PlaybackHistoryEntry) {
         pendingHistoryRecords.append(record)
         guard historyWriteTask == nil else { return }
 
         historyWriteTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 // The control relay animation is 580 ms. Leave a little room
-                // after it before touching the main-actor SwiftData context.
+                // after it before writing.
                 try? await Task.sleep(for: .milliseconds(700))
                 guard !Task.isCancelled, let self else { return }
                 guard !self.pendingHistoryRecords.isEmpty else {
@@ -671,15 +703,7 @@ final class SmartPlaybackController {
                 }
 
                 let record = self.pendingHistoryRecords.removeFirst()
-                await self.playbackHistoryStore.recordInBackground(
-                    trackID: record.trackID,
-                    playedAt: record.playedAt,
-                    title: record.title,
-                    artist: record.artist,
-                    album: record.album,
-                    duration: record.duration,
-                    playedSeconds: record.playedSeconds
-                )
+                await self.playbackHistoryStore.recordInBackground(record)
 
                 if self.pendingHistoryRecords.isEmpty {
                     self.historyWriteTask = nil
@@ -697,15 +721,7 @@ final class SmartPlaybackController {
         // A record may already be on the background writer; let it land first.
         playbackHistoryStore.waitForPendingWrites()
         for record in pendingHistoryRecords {
-            playbackHistoryStore.record(
-                trackID: record.trackID,
-                playedAt: record.playedAt,
-                title: record.title,
-                artist: record.artist,
-                album: record.album,
-                duration: record.duration,
-                playedSeconds: record.playedSeconds
-            )
+            playbackHistoryStore.record(record)
         }
         pendingHistoryRecords.removeAll(keepingCapacity: false)
     }
@@ -717,7 +733,7 @@ final class SmartPlaybackController {
     func replayCurrentTrackAfterCompletion() {
         guard let track = currentTrack else { return }
         finalizeCurrentPlaybackSession(reason: .repeatOneReplay)
-        startTrackSession(track: track)
+        startTrackSession(track: track, reason: .repeatOne)
         onPlayTrack?(track, false)
     }
 
@@ -731,9 +747,11 @@ final class SmartPlaybackController {
     private func resetQueue() {
         recommendationTask?.cancel()
         recommendationTask = nil
-        shuffleSession.reset()
         queue.removeAll()
         sourceTracks.removeAll()
+        source = nil
+        staysInCollection = false
+        missedRounds = [:]
         currentIndex = nil
         recentTracks.removeAll()
         unavailableTrackIDs.removeAll()
@@ -751,26 +769,14 @@ final class SmartPlaybackController {
     func prepareForTermination() {
         finalizeCurrentPlaybackSession(reason: .appTermination)
         flushPendingPlaybackHistory()
-        // Capture the latest in-memory values before the process termination
-        // deadline. The bound library session will retry the sidecar writes on
-        // its next lifecycle opportunity.
-        preferenceStatsService.checkpointPendingStats()
-    }
-
-    @objc private func handleSaveRequest(_ notification: Notification) {
-        // Handle save request from stats service.
-        if let trackIDs = notification.userInfo?["trackIDs"] as? [UUID] {
-            for trackID in trackIDs {
-                if let track = queueTracks.first(where: { $0.id == trackID }) {
-                    libraryService.writeMetaOnlyInBackground(for: track, reason: "playbackStats")
-                }
-            }
-        }
     }
 
     // MARK: - Queue Information
 
     func getCurrentQueue() -> [Track] { queueTracks }
+
+    /// The list playback started from; shuffle queues only part of it.
+    var contextTracks: [Track] { sourceTracks }
 
     func getCurrentQueueIndex() -> Int? { currentIndex }
 
@@ -783,13 +789,15 @@ final class SmartPlaybackController {
             isShuffle: isShuffleEnabled,
             temporaryMode: temporaryMode?.rawValue,
             removedTrackIDs: removedTrackIDs,
-            continuationSuppressed: continuationSuppressed ? true : nil
+            continuationSuppressed: continuationSuppressed ? true : nil,
+            queueSource: source?.identity,
+            staysInCollection: staysInCollection ? true : nil
         )
     }
 
     func jumpToTrackInQueue(at index: Int, expectedTrackID: UUID) {
         guard queue.indices.contains(index), queue[index].track.id == expectedTrackID else { return }
         finalizeCurrentPlaybackSession(reason: .userJumpWithinQueue)
-        playQueuedTrack(at: index)
+        playQueuedTrack(at: index, reason: .queueJump)
     }
 }

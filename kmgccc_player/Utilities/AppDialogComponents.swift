@@ -453,29 +453,7 @@ struct AppDialogDropImportOverlay: View {
 // MARK: - Row Background Modifier
 // Apply to any list row view that needs the standard subtle rounded background.
 
-private struct AppDialogRowBackgroundModifier: ViewModifier {
-    @Environment(\.colorScheme) private var colorScheme
-
-    func body(content: Content) -> some View {
-        content
-            .background(
-                RoundedRectangle(
-                    cornerRadius: AppDialogTokens.rowCornerRadius,
-                    style: .continuous
-                )
-                .fill(
-                    colorScheme == .dark
-                        ? Color.white.opacity(AppDialogTokens.rowFillDark)
-                        : Color.black.opacity(AppDialogTokens.rowFillLight)
-                )
-            )
-    }
-}
-
 extension View {
-    func appDialogRowBackground() -> some View {
-        modifier(AppDialogRowBackgroundModifier())
-    }
 }
 
 // MARK: - Styled Divider
@@ -612,99 +590,6 @@ struct AppDialogCapsuleSlider<Selection: Hashable>: View {
 // button that opens a small custom list (rounded rows, scrollable for long
 // option sets). Used by reconnect flows where labels are too long for a
 // capsule slider.
-
-struct AppDialogOption<Value: Hashable>: Identifiable {
-    let value: Value
-    let label: String
-
-    var id: Value { value }
-}
-
-struct AppDialogOptionMenu<Value: Hashable>: View {
-    @Binding var selection: Value
-    let options: [AppDialogOption<Value>]
-
-    @Environment(\.colorScheme) private var colorScheme
-    @EnvironmentObject private var themeStore: ThemeStore
-    @State private var isOpen = false
-    @State private var hoveredValue: Value?
-
-    private var currentLabel: String {
-        options.first { $0.value == selection }?.label ?? "未选择"
-    }
-
-    var body: some View {
-        Button {
-            isOpen.toggle()
-        } label: {
-            HStack(spacing: 8) {
-                Text(currentLabel)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
-                Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .buttonStyle(AppPanelButtonStyle())
-        .popover(isPresented: $isOpen, arrowEdge: .bottom) {
-            AppPopupScrollRegion(scrollbarGutter: 0) {
-                LazyVStack(spacing: PopupStyle().rowSpacing) {
-                    ForEach(options) { option in
-                        optionRow(option)
-                    }
-                }
-                .padding(PopupStyle().rowPadding)
-            }
-            .frame(minWidth: 240, maxWidth: 360, maxHeight: 280)
-            .appPopupAppearance()
-        }
-    }
-
-    private func optionRow(_ option: AppDialogOption<Value>) -> some View {
-        let isSelected = option.value == selection
-        let isHovered = hoveredValue == option.value
-
-        return Button {
-            selection = option.value
-            isOpen = false
-        } label: {
-            HStack(spacing: 8) {
-                Text(option.label)
-                    .font(.system(size: PopupStyle().bodySize))
-                    .foregroundStyle(.primary)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                if isSelected {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(themeStore.accentColor)
-                }
-            }
-            .padding(PopupStyle().rowPadding)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? themeStore.accentColor.opacity(0.12)
-                            : (isHovered
-                                ? (colorScheme == .dark ? Color.white.opacity(0.06) : Color.black.opacity(0.05))
-                                : Color.clear)
-                    )
-            )
-        }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .onHover { hovering in
-            hoveredValue = hovering ? option.value : nil
-        }
-    }
-}
 
 // MARK: - Dialog Option Titles
 

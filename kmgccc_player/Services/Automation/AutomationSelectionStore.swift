@@ -1,14 +1,14 @@
 import Foundation
 import PlayerAutomationProtocol
 
-struct AutomationSelectionSnapshot: Codable, Equatable {
+nonisolated struct AutomationSelectionSnapshot: Codable, Equatable, Sendable {
     let libraryID: UUID
     let summary: AutomationSelectionSummary
     let trackIDs: [UUID]
     let filter: AutomationJSONValue?
 }
 
-private struct AutomationSelectionStoreFile: Codable {
+private nonisolated struct AutomationSelectionStoreFile: Codable {
     let schemaVersion: Int
     let snapshots: [AutomationSelectionSnapshot]
 }
@@ -85,6 +85,6 @@ final class AutomationSelectionStore {
     }
 }
 
-/// The App-owned automation endpoint. It exposes DTOs only; no repository or
-/// sidecar parser crosses the process boundary. CLI, MCP and future in-process
+/// The App-owned automation endpoint. It exposes DTOs only; no store or
+/// record crosses the process boundary. CLI, MCP and future in-process
 /// AI callers all reach the same App-owned capability handler.

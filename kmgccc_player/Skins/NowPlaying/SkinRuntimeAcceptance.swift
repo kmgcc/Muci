@@ -55,7 +55,7 @@ enum SkinRuntimeAcceptance {
         let savedFrame = window.frame
         let savedSceneLyrics = appSession.uiState.skinSceneLyricsVisible
         let initialPlayback = playback.presentation
-        let initialLibrary = appSession.activeLibraryBinding.activeSession
+        let initialLibrary = appSession.storeSession
         var failures: [String] = []
         var samples: [Sample] = []
         var installedID: String?
@@ -208,7 +208,7 @@ enum SkinRuntimeAcceptance {
             && initialPlayback.externalStableKey == finalPlayback.externalStableKey
             && initialPlayback.isPlaying == finalPlayback.isPlaying
             && (initialPlayback.isPlaying || abs(initialPlayback.currentTime - finalPlayback.currentTime) < 0.1)
-        let libraryPreserved = initialLibrary === appSession.activeLibraryBinding.activeSession
+        let libraryPreserved = initialLibrary === appSession.storeSession
         check(playbackPreserved, "skin operations changed playback")
         check(libraryPreserved, "skin operations replaced library session")
         do {

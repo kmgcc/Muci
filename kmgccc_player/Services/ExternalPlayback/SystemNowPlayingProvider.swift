@@ -343,7 +343,7 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
 
     let source: PlaybackSource = .systemNowPlaying
 
-    private let libraryTracksProvider: @MainActor () -> [Track]
+    private let library: (any ExternalLibraryMatching)?
     private let artworkResolver: AppleMusicArtworkResolver
     private let metadataStore: ExternalPlaybackMetadataStore
     private let lyricsSearchCoordinator: LyricsSearchCoordinator
@@ -484,14 +484,14 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
     }
 
     init(
-        libraryTracksProvider: @escaping @MainActor () -> [Track],
+        library: (any ExternalLibraryMatching)?,
         artworkResolver: AppleMusicArtworkResolver = AppleMusicArtworkResolver(),
         metadataStore: ExternalPlaybackMetadataStore,
         lyricsSearchCoordinator: LyricsSearchCoordinator,
         amllDBService: AMLLDBService,
         sourceStore: ExternalPlaybackSourceStore = .shared
     ) {
-        self.libraryTracksProvider = libraryTracksProvider
+        self.library = library
         self.artworkResolver = artworkResolver
         self.metadataStore = metadataStore
         self.lyricsSearchCoordinator = lyricsSearchCoordinator
@@ -511,10 +511,11 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
         sourcePreferenceTask?.cancel()
     }
 
-    convenience init(previewLibraryTracksProvider provider: @escaping @MainActor () -> [Track]) {
+    /// No library; for previews and tests.
+    convenience init() {
         let cacheServices = LibraryCacheServices.preview
         self.init(
-            libraryTracksProvider: provider,
+            library: nil,
             metadataStore: cacheServices.externalPlaybackMetadataStore,
             lyricsSearchCoordinator: cacheServices.lyricsSearchCoordinator,
             amllDBService: cacheServices.amllDBService
@@ -1135,7 +1136,7 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
                         identity: identity,
                         effective: effective,
                         matchedTrack: latestMatchedTrack,
-                        manualOverrideArtwork: metadataStore.cachedArtwork(for: identity, source: "manualOverride"),
+                        manualOverrideArtwork: metadataStore.chosenArtwork(for: identity),
                         cachedNetworkArtwork: metadataStore.cachedNetworkArtwork(for: identity),
                         providerArtwork: providerArtwork
                     )
@@ -2081,10 +2082,10 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
         guard resolutionTask == nil else { return }
 
         let metadataStore = self.metadataStore
-        let libraryTracks = libraryTracksProvider()
+        let library = library
         resolutionTask = Task { [weak self] in
-            let resolution = await metadataStore.resolve(raw: raw, libraryTracks: libraryTracks)
-            let localLyrics = await resolution.matchedTrack?.loadTTMLLyricsOffMainIfNeeded()
+            let resolution = await metadataStore.resolve(raw: raw, library: library)
+            let localLyrics = if let id = resolution.matchedTrack?.id { await library?.lyricsTTML(of: id) } else { String?.none }
             guard !Task.isCancelled else { return }
             await MainActor.run {
                 guard let self else { return }
@@ -2153,7 +2154,7 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
             identity: identity,
             effective: resolution.effective,
             matchedTrack: resolution.matchedTrack,
-            manualOverrideArtwork: metadataStore.cachedArtwork(for: identity, source: "manualOverride"),
+            manualOverrideArtwork: metadataStore.chosenArtwork(for: identity),
             cachedNetworkArtwork: metadataStore.cachedNetworkArtwork(for: identity),
             providerArtwork: currentProviderArtworkData()
         )
@@ -2494,6 +2495,7 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
         artworkTask?.cancel()
         let resolver = artworkResolver
         let metadataStore = metadataStore
+        let library = library
         let matchedTrackID = matchedTrack?.id
         artworkTask = Task { [weak self] in
             guard let self else { return }
@@ -2502,7 +2504,6 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
             if let manualOverrideArtwork, !manualOverrideArtwork.isEmpty {
                 let displayTrackID = NowPlayingPresentation.externalArtworkDisplayUUID(for: identity)
                 await self.prepareAndCommitArtwork(manualOverrideArtwork, source: .manualOverride, identity: identity, displayTrackID: displayTrackID)
-                await MainActor.run { metadataStore.updateArtworkSource("manualOverride", for: identity) }
                 return
             }
 
@@ -2510,7 +2511,7 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
             //    copy is authoritative for their library; auto-fetched network
             //    artwork can be a different crop/release (and was the source of
             //    mismatched cover/color vs. the local track).
-            let localArtwork = await matchedTrack?.loadArtworkDataOffMainIfNeeded()
+            let localArtwork = if let matchedTrackID { await library?.artwork(of: matchedTrackID) } else { Data?.none }
             guard !Task.isCancelled else { return }
             if let localArtwork, !localArtwork.isEmpty {
                 let displayTrackID = matchedTrackID ?? NowPlayingPresentation.externalArtworkDisplayUUID(for: identity)

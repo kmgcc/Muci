@@ -50,10 +50,6 @@ final class AppKitMainToolbarSearchBridge: NSObject, NSSearchFieldDelegate {
     private var debugSearchObserver: NSObjectProtocol?
     #endif
 
-    var currentText: String? {
-        searchField?.stringValue
-    }
-
     func makeToolbarItem(
         isHistoryMode: Bool,
         generation: Int

@@ -7,34 +7,6 @@
 import Foundation
 import Observation
 
-// Keep exact inputs so the presentation timer can compare without rebuilding digests.
-nonisolated struct PlaybackLyricsCacheKey: Equatable, Sendable {
-    let trackID: UUID
-    let lyricsText: String?
-    let ttmlLyricText: String?
-    let lyricsFileName: String?
-    let ttmlLyricsFileName: String?
-}
-
-nonisolated struct PlaybackSidecarHydrationKey: Equatable, Sendable {
-    let trackID: UUID
-    let libraryRoot: String
-    let ttmlURL: URL?
-    let fallbackURL: URL?
-}
-
-nonisolated struct PlaybackSidecarRetryState {
-    private var lastKey: PlaybackSidecarHydrationKey?
-    private var nextAttemptUptime: TimeInterval = 0
-
-    mutating func begin(_ key: PlaybackSidecarHydrationKey, uptime: TimeInterval) -> Bool {
-        guard key != lastKey || uptime >= nextAttemptUptime else { return false }
-        lastKey = key
-        nextAttemptUptime = uptime + 5
-        return true
-    }
-}
-
 /// Narrow local-playback seam (§16): the coordinator issues transport
 /// commands and reads state through this abstraction instead of holding a
 /// view model strongly. `PlayerViewModel` conforms; the session factory
@@ -103,33 +75,27 @@ final class PlaybackCoordinator {
     private let systemNowPlayingProvider: SystemNowPlayingProvider
     private let settings: AppSettings
     private let preferenceStatsService: PreferenceStatsService
-    private let libraryTracksProvider: @MainActor () -> [Track]
+    /// The open library, for a play command that finds the queue empty.
+    struct LibraryPlayback {
+        var hasTracks: @MainActor () -> Bool
+        var tracks: @MainActor () async -> [Track]
+    }
+    var libraryPlayback: LibraryPlayback?
     private let musicEnrichmentService: MusicEnrichmentService?
     private let externalMetadataStore: ExternalPlaybackMetadataStore?
     private let meterProvider: AudioLevelMeterProtocol?
     private var presentationTimer: Timer?
     private var currentPresentationInterval: TimeInterval = 0
-    private var cachedLyricsKey: PlaybackLyricsCacheKey?
-    private var cachedLyricsText: String?
-    // Inline source keys checksum the full payload; reuse while its inputs stay unchanged.
-    private var cachedLocalArtworkSource: TrackArtworkSource?
-    private let localArtworkFileProbe = TrackArtworkFileProbe()
+    private let contentSource: any NowPlayingContentSource
     private var isClosed = false
     private var lastSyncedPlayingState: Bool?
     private var lastMetadataSourceSignature: String?
     private var lastTelemetrySource: PlaybackSource?
     private var lastTelemetryIsPlaying: Bool?
-    private var sidecarHydrationTask: Task<Void, Never>?
-    private var sidecarHydratingTrackID: UUID?
-    private var sidecarHydrationTaskID: UUID?
-    private var sidecarHydrationKey: PlaybackSidecarHydrationKey?
-    private var sidecarRetryState = PlaybackSidecarRetryState()
     private var deferredNowPlayingUpdateTask: Task<Void, Never>?
     private var pendingLocalTrackSeek: Task<Void, Never>?
     private var trackMemoryTrimTask: Task<Void, Never>?
     private var routineTrackMemoryTrimTask: Task<Void, Never>?
-    private var retiredTrackReleaseTask: Task<Void, Never>?
-    private var retiredTracks: [UUID: Track] = [:]
     private var switchPreparationTask: Task<Void, Never>?
     private var switchCommitWatchdogTask: Task<Void, Never>?
     private var pendingSwitch: PendingTrackSwitch?
@@ -223,39 +189,40 @@ final class PlaybackCoordinator {
 
     init(
         localPlayback: any LocalPlaybackControlling,
+        contentSource: any NowPlayingContentSource,
         appleMusicAdapter: AppleMusicPlaybackAdapter,
         systemNowPlayingProvider: SystemNowPlayingProvider,
         settings: AppSettings? = nil,
-        preferenceStatsService: PreferenceStatsService = .shared,
+        preferenceStatsService: PreferenceStatsService,
         artworkCache: TrackArtworkCache,
         meterProvider: AudioLevelMeterProtocol? = nil,
         artworkWarmer: PlaybackArtworkWarmer? = nil,
         musicEnrichmentService: MusicEnrichmentService? = nil,
-        externalMetadataStore: ExternalPlaybackMetadataStore? = nil,
-        libraryTracksProvider: @escaping @MainActor () -> [Track] = { [] }
+        externalMetadataStore: ExternalPlaybackMetadataStore? = nil
     ) {
         self.localPlayback = localPlayback
+        self.contentSource = contentSource
         self.appleMusicAdapter = appleMusicAdapter
         self.systemNowPlayingProvider = systemNowPlayingProvider
         self.settings = settings ?? AppSettings.shared
         self.preferenceStatsService = preferenceStatsService
-        self.libraryTracksProvider = libraryTracksProvider
         self.musicEnrichmentService = musicEnrichmentService
         self.externalMetadataStore = externalMetadataStore
         self.meterProvider = meterProvider
         self.artworkWarmer = artworkWarmer ?? PlaybackArtworkWarmer(
             artworkCache: artworkCache
         )
-        self.nextSongLyricsPreloader = NextSongLyricsPreloader(
-            trackLookup: { [weak localPlayback] id in
-                localPlayback?.currentQueueTracks.first { $0.id == id }
-            }
-        )
+        self.artworkWarmer.contentSource = contentSource
+        self.nextSongLyricsPreloader = NextSongLyricsPreloader(contentSource: contentSource)
         self.activeSource = PlaybackSource(
             rawValue: UserDefaults.standard.string(forKey: Keys.activeSource) ?? ""
         ) ?? .local
         musicEnrichmentService?.onChange = { [weak self] in
             self?.refreshPresentation()
+        }
+        contentSource.onContentChanged = { [weak self] trackID in
+            guard let self, self.localPlayback?.currentTrack?.id == trackID else { return }
+            self.refreshPresentation()
         }
         if activeSource.isExternal {
             externalProvider(for: activeSource)?.start()
@@ -279,13 +246,7 @@ final class PlaybackCoordinator {
     func setActiveSource(_ source: PlaybackSource) {
         if source != .local {
             pendingLocalTrackSeek?.cancel()
-            cachedLocalArtworkSource = nil
-            localArtworkFileProbe.reset()
-            sidecarHydrationTask?.cancel()
-            sidecarHydrationTask = nil
-            sidecarHydratingTrackID = nil
-            sidecarHydrationTaskID = nil
-            sidecarHydrationKey = nil
+            contentSource.reset()
         }
         guard activeSource != source else {
             if source.isExternal {
@@ -311,9 +272,7 @@ final class PlaybackCoordinator {
         trackMemoryTrimTask = nil
         routineTrackMemoryTrimTask?.cancel()
         routineTrackMemoryTrimTask = nil
-        retiredTrackReleaseTask?.cancel()
-        retiredTrackReleaseTask = nil
-        retiredTracks.removeAll()
+        contentSource.reset()
         if previousSource.isExternal, previousSource != source {
             externalProvider(for: previousSource)?.pause()
             externalProvider(for: previousSource)?.stop()
@@ -349,7 +308,7 @@ final class PlaybackCoordinator {
         switch activeSource {
         case .local:
             if localPlayback?.currentTrack == nil {
-                playRandomTracks(libraryTracksProvider(), libraryQueueSource: .librarySelection("allSongs"))
+                playLibrary()
             } else {
                 localPlayback?.togglePlayPause()
             }
@@ -377,7 +336,7 @@ final class PlaybackCoordinator {
         switch activeSource {
         case .local:
             if localPlayback?.currentTrack == nil {
-                playRandomTracks(libraryTracksProvider(), libraryQueueSource: .librarySelection("allSongs"))
+                playLibrary()
             } else {
                 localPlayback?.resume()
             }
@@ -400,22 +359,13 @@ final class PlaybackCoordinator {
         isClosed = true
         pendingLocalTrackSeek?.cancel()
         musicEnrichmentService?.onChange = nil
-        cachedLocalArtworkSource = nil
-        localArtworkFileProbe.reset()
+        contentSource.close()
         presentationTimer?.invalidate()
         presentationTimer = nil
         trackMemoryTrimTask?.cancel()
         trackMemoryTrimTask = nil
         routineTrackMemoryTrimTask?.cancel()
         routineTrackMemoryTrimTask = nil
-        retiredTrackReleaseTask?.cancel()
-        retiredTrackReleaseTask = nil
-        retiredTracks.removeAll()
-        sidecarHydrationTask?.cancel()
-        sidecarHydrationTask = nil
-        sidecarHydratingTrackID = nil
-        sidecarHydrationTaskID = nil
-        sidecarHydrationKey = nil
         deferredNowPlayingUpdateTask?.cancel()
         deferredNowPlayingUpdateTask = nil
         cancelPendingSwitch(reason: "coordinator closed")
@@ -651,13 +601,6 @@ final class PlaybackCoordinator {
         NowPlayingService.shared.updateNowPlaying(force: true)
     }
 
-    func invalidateCachedLyrics(for trackID: UUID) {
-        if cachedLyricsKey?.trackID == trackID {
-            cachedLyricsKey = nil
-            cachedLyricsText = nil
-        }
-    }
-
     var isReceivingSystemNowPlayingMetadata: Bool {
         activeSource == .systemNowPlaying && systemNowPlayingProvider.isReceivingMetadata
     }
@@ -717,6 +660,16 @@ final class PlaybackCoordinator {
         refreshPresentation()
         NowPlayingService.shared.updateNowPlaying(force: true)
         return insertedCount
+    }
+
+    /// The whole library at random, when nothing is queued.
+    private func playLibrary() {
+        guard let libraryPlayback else { return }
+        Task { [weak self] in
+            let tracks = await libraryPlayback.tracks()
+            guard let self, self.activeSource == .local, self.localPlayback?.currentTrack == nil else { return }
+            self.playRandomTracks(tracks, libraryQueueSource: .librarySelection("allSongs"))
+        }
     }
 
     @discardableResult
@@ -1009,15 +962,13 @@ final class PlaybackCoordinator {
         }
 
         let lyricsStart = ProcessInfo.processInfo.systemUptime
-        let lyricsPrepared = await prepareSwitchLyrics(for: target)
+        let contentPrepared = await contentSource.prepare(target)
         let lyricsEnd = ProcessInfo.processInfo.systemUptime
-        guard lyricsPrepared, !Task.isCancelled, generation == switchGeneration else {
+        guard contentPrepared, !Task.isCancelled, generation == switchGeneration,
+              localPlayback?.currentTrack?.id == trackID else {
             releaseTrackLyricsIfAbandoned(target)
             return
         }
-        _ = await localArtworkFileProbe.resolve(for: target)
-        guard !Task.isCancelled, generation == switchGeneration,
-              localPlayback?.currentTrack?.id == trackID else { return }
         if pendingSwitch == nil {
             // The appearance watchdog committed the core switch while the
             // sidecar read was still in flight. Publish the completed
@@ -1060,25 +1011,6 @@ final class PlaybackCoordinator {
             (appearanceEnd - appearanceStart) * 1000,
             (ProcessInfo.processInfo.systemUptime - commitStart) * 1000
         ))
-    }
-
-    /// Loads a local track's sidecar lyrics before its presentation becomes
-    /// visible. The document then installs once, with final content, instead
-    /// of being cleared and replaced when hydration completes later.
-    private func prepareSwitchLyrics(for track: Track) async -> Bool {
-        if track.ttmlLyricText?.isEmpty == false || track.lyricsText?.isEmpty == false {
-            return true
-        }
-        guard track.resolvedTTMLURL() != nil || track.resolvedLyricsURL() != nil else {
-            return true
-        }
-
-        _ = await track.loadTTMLLyricsOffMainIfNeeded()
-        guard !Task.isCancelled else { return false }
-        if track.ttmlLyricText?.isEmpty != false {
-            _ = await track.loadLyricsOffMainIfNeeded()
-        }
-        return !Task.isCancelled
     }
 
     /// Resolves the artwork palette inside the switch task so it can be
@@ -1134,19 +1066,15 @@ final class PlaybackCoordinator {
             : playback.volume
         newPresentation.localPlaybackOrderMode = playback.currentPlaybackOrderMode
         newPresentation.isSeekEnabled = playback.duration > 0
-        newPresentation.lyricsText = preferredLyricsTextSnapshot(for: target)
+        newPresentation.lyricsText = contentSource.content(for: target, startsReads: true).lyricsText
 
         let previousPresentation = presentation
         pendingSwitch = nil
         switchPreparationTask = nil
-        if sidecarHydratingTrackID == target.id {
-            sidecarHydratingTrackID = nil
-        }
         if !newPresentation.isEffectivelyEqualIgnoringCurrentTime(to: stablePresentation) {
             stablePresentation = newPresentation
         }
         let assembleEnd = ProcessInfo.processInfo.systemUptime
-        scheduleSidecarHydrationIfNeeded(for: target)
         playbackProgress = PlaybackProgress(
             currentTime: newPresentation.currentTime,
             duration: newPresentation.duration
@@ -1188,9 +1116,6 @@ final class PlaybackCoordinator {
         switchCommitWatchdogTask = nil
         switchPreparationTask?.cancel()
         switchPreparationTask = nil
-        if sidecarHydratingTrackID == pending.identity.trackID {
-            sidecarHydratingTrackID = nil
-        }
         releaseTrackLyricsIfAbandoned(pending.presentation.localTrack)
         Log.debug(
             "[TrackSwitch] cancelled reason=\(reason) track=\(FirstUseHitchDiagnostics.trackIDPrefix(pending.identity.trackID))",
@@ -1220,20 +1145,8 @@ final class PlaybackCoordinator {
 
     private func releaseTrackResources(for track: Track?) {
         guard !isClosed, let track else { return }
-        retiredTracks[track.id] = track
-        guard retiredTrackReleaseTask == nil else { return }
-        retiredTrackReleaseTask = Task { @MainActor [weak self] in
-            guard let self else { return }
-            while let trackID = self.retiredTracks.keys.first {
-                guard !Task.isCancelled else { return }
-                guard let retired = self.retiredTracks.removeValue(forKey: trackID) else { continue }
-                await retired.releaseFileBackedResourcesAfterCheckingDisk {
-                    self.localPlayback?.currentTrack?.id != trackID
-                        && self.presentation.localTrack?.id != trackID
-                }
-            }
-            guard !Task.isCancelled else { return }
-            self.retiredTrackReleaseTask = nil
+        contentSource.retire(track) { [weak self] trackID in
+            self?.localPlayback?.currentTrack?.id == trackID || self?.presentation.localTrack?.id == trackID
         }
     }
 
@@ -1262,9 +1175,10 @@ final class PlaybackCoordinator {
         if let track = value.localTrack, value.source == .local {
             if let artist = track.albumArtist, !artist.isEmpty { seed["albumArtistName"] = .string(artist) }
             if !track.genreTags.isEmpty { seed["genreNames"] = .array(track.genreTags.map(MusicMetadataValue.string)) }
-            if !track.language.isEmpty { seed["audioLocale"] = .string(track.language) }
-            if !track.labelOrCompany.isEmpty { seed["recordLabel"] = .string(track.labelOrCompany) }
-            if !track.userDescription.isEmpty { seed["description"] = .string(track.userDescription) }
+            let content = contentSource.content(for: track, startsReads: false)
+            if !content.language.isEmpty { seed["audioLocale"] = .string(content.language) }
+            if !content.labelOrCompany.isEmpty { seed["recordLabel"] = .string(content.labelOrCompany) }
+            if !content.description.isEmpty { seed["description"] = .string(content.description) }
         }
         let query = MusicEnrichmentQuery(
             key: key,
@@ -1277,9 +1191,8 @@ final class PlaybackCoordinator {
             storefront: seed["storefront"]?.text,
             isrc: seed["isrc"]?.text,
             seedAttributes: seed.isEmpty ? nil : seed,
-            storedMotionArtwork: value.source == .local ? value.localTrack?.motionArtwork : nil,
             albumArtist: value.localTrack?.albumArtist,
-            sourceAlbumIdentity: value.source == .local ? value.localTrack?.audioProgramLookupScope : nil
+            sourceAlbumIdentity: value.source == .local ? value.localTrack?.programScope : nil
         )
         musicEnrichmentService.update(query: query)
         guard let snapshot = musicEnrichmentService.snapshot(for: key) else { return }
@@ -1304,7 +1217,7 @@ final class PlaybackCoordinator {
                 } else {
                     let artworkSource = TrackArtworkSource(
                         trackID: track.id,
-                        artworkFileName: track.artworkFileName,
+                        artworkFileName: nil,
                         artworkFileURL: nil,
                         inlineArtworkData: artwork
                     )
@@ -1341,16 +1254,6 @@ final class PlaybackCoordinator {
 
     private var activeExternalProvider: (any ExternalPlaybackProvider)? {
         externalProvider(for: activeSource)
-    }
-
-    static func smartRandomPick(
-        from tracks: [Track],
-        preferenceStatsService: PreferenceStatsService
-    ) -> Track? {
-        WeightedPlaybackSampler.pick(
-            from: tracks,
-            preferenceStatsService: preferenceStatsService
-        )
     }
 
     private func externalProvider(for source: PlaybackSource) -> (any ExternalPlaybackProvider)? {
@@ -1431,57 +1334,33 @@ final class PlaybackCoordinator {
         guard let track = playback.currentTrack else {
             releaseEmptyLocalPresentationResources()
             var empty = NowPlayingPresentation.emptyLocal
-            empty.isControlEnabled = libraryTracksProvider().contains { $0.availability != .missing }
+            empty.isControlEnabled = libraryPlayback?.hasTracks() ?? false
             empty.volume = settings.volumeControlTarget == .system
                 ? SystemVolumeService.shared.systemVolume
                 : playback.volume
             return empty
         }
 
-        let artworkData = track.artworkData
-        let artworkFileSnapshot = localArtworkFileProbe.snapshot(for: track)
-        let artworkSource: TrackArtworkSource?
-        if let cachedSource = cachedLocalArtworkSource,
-           cachedSource.matches(
-               trackID: track.id,
-               artworkFileName: track.artworkFileName,
-               artworkFileSnapshot: artworkFileSnapshot,
-               inlineArtworkData: artworkData
-           ) {
-            artworkSource = cachedSource
-        } else {
-            artworkSource = track.trackArtworkSource(
-                fallbackData: artworkData,
-                fileSnapshot: artworkFileSnapshot
-            )
-            cachedLocalArtworkSource = artworkSource
-        }
-        let lyricsText = preferredLyricsTextSnapshot(for: track)
-        let isArtworkLoading = track.artworkData?.isEmpty != false
-            && artworkSource?.artworkFileURL == nil
-            && localArtworkFileProbe.isResolving
         let hasVisibleTrackChange = presentation.localTrack != nil
             && presentation.localTrack?.id != track.id
-        if !hasVisibleTrackChange {
-            // A visible track change is staged first; the switch preparation
-            // owns the sidecar read so the document is complete on its first
-            // install. Other refreshes keep the ordinary hydration safety net.
-            scheduleSidecarHydrationIfNeeded(for: track)
-        }
+        // A visible track change is staged first; the switch preparation owns
+        // the read so the document is complete on its first install. Other
+        // refreshes keep the ordinary read as a safety net.
+        let content = contentSource.content(for: track, startsReads: !hasVisibleTrackChange)
         return NowPlayingPresentation(
             source: .local,
             localTrack: track,
             localPlaybackOrderMode: playback.currentPlaybackOrderMode,
-            title: track.title,
-            artist: track.artist,
-            album: track.album.isEmpty ? nil : track.album,
-            artworkData: artworkData,
-            artworkDataChecksum: artworkSource?.inlineArtworkChecksum,
-            artworkIdentity: artworkIdentity(for: track, artworkData: artworkData),
-            localArtworkSourceKey: artworkSource?.sourceKey,
-            localArtworkFileURL: artworkSource?.artworkFileURL,
+            title: content.title,
+            artist: content.artist,
+            album: content.album,
+            artworkData: content.artworkData,
+            artworkDataChecksum: content.artworkSource?.inlineArtworkChecksum,
+            artworkIdentity: content.artworkIdentity,
+            localArtworkSourceKey: content.artworkSource?.sourceKey,
+            localArtworkFileURL: content.artworkSource?.artworkFileURL,
             artworkDisplayTrackID: track.id,
-            isArtworkLoading: isArtworkLoading,
+            isArtworkLoading: content.isArtworkLoading,
             duration: playback.duration,
             currentTime: playback.currentTime,
             audioOutputDelay: playback.audioOutputDelay,
@@ -1489,7 +1368,7 @@ final class PlaybackCoordinator {
             volume: settings.volumeControlTarget == .system
                 ? SystemVolumeService.shared.systemVolume
                 : playback.volume,
-            lyricsText: lyricsText,
+            lyricsText: content.lyricsText,
             lyricsIdentity: track.id.uuidString,
             appleMusicPlaybackMode: nil,
             externalStableKey: nil,
@@ -1508,17 +1387,19 @@ final class PlaybackCoordinator {
             isSeekEnabled: playback.duration > 0,
             isVolumeControlEnabled: true,
             isPlaybackModeControlEnabled: true,
-            emptyTitleKey: "mini.not_playing"
+            emptyTitleKey: "mini.not_playing",
+            localArtworkSource: content.artworkSource,
+            localMotionArtwork: content.motionArtwork,
+            localTallMotionArtwork: content.tallMotionArtwork,
+            localLyricsTimeOffsetMs: content.lyricsTimeOffsetMs,
+            localAudioProperties: content.audioProperties
         )
     }
 
     private func releaseEmptyLocalPresentationResources() {
-        localArtworkFileProbe.reset()
+        contentSource.reset()
         trackMemoryTrimTask?.cancel()
         trackMemoryTrimTask = nil
-        cachedLocalArtworkSource = nil
-        cachedLyricsKey = nil
-        cachedLyricsText = nil
         // The paused presentation timer also polls an empty queue. Reclaim
         // once when the previous track leaves, rather than on every poll.
         guard let previousTrack = presentation.localTrack else { return }
@@ -1551,106 +1432,13 @@ final class PlaybackCoordinator {
         routineTrackMemoryTrimTask = Task { @MainActor [weak self] in
             guard let self, !Task.isCancelled else { return }
             let queue = self.activeSource == .local ? self.localPlayback?.currentQueueTracks ?? [] : []
-            for (index, track) in queue.enumerated() {
-                guard !Task.isCancelled else { return }
-                await track.releaseFileBackedResourcesAfterCheckingDisk {
-                    self.activeSource == .local && self.localPlayback?.currentTrack?.id != track.id
-                }
-                // Tracks without hydrated media return immediately. A large
-                // queue must still give input and navigation a turn.
-                if index.isMultiple(of: 32) { await Task.yield() }
+            await self.contentSource.trim(queue) { [weak self] trackID in
+                guard let self else { return true }
+                return self.activeSource != .local || self.localPlayback?.currentTrack?.id == trackID
             }
             guard !Task.isCancelled else { return }
             self.routineTrackMemoryTrimTask = nil
             CacheManager.trimRoutinePlaybackMemory()
-        }
-    }
-
-    private func preferredLyricsTextSnapshot(for track: Track) -> String? {
-        let cacheKey = PlaybackLyricsCacheKey(
-            trackID: track.id,
-            lyricsText: track.lyricsText,
-            ttmlLyricText: track.ttmlLyricText,
-            lyricsFileName: track.lyricsFileName,
-            ttmlLyricsFileName: track.ttmlLyricsFileName
-        )
-        if cachedLyricsKey == cacheKey {
-            return cachedLyricsText
-        }
-        if let ttml = LyricsFormatSupport.normalizedTTMLText(track.ttmlLyricText) {
-            cachedLyricsKey = cacheKey
-            cachedLyricsText = ttml
-            return ttml
-        }
-        cachedLyricsKey = cacheKey
-        cachedLyricsText = nil
-        return nil
-    }
-
-    private func artworkIdentity(for track: Track, artworkData: Data?) -> String {
-        [
-            track.id.uuidString,
-            track.artworkFileName ?? "no-file",
-            ArtworkDataFingerprint.sampledString(for: artworkData),
-        ].joined(separator: ":")
-    }
-
-    private func scheduleSidecarHydrationIfNeeded(for track: Track) {
-        guard track.ttmlLyricText?.isEmpty != false else { return }
-        let trackID = track.id
-        let ttmlURL = track.resolvedTTMLURL()
-        let ttmlFallbackURL = track.resolvedLyricsURL().flatMap {
-            $0.lastPathComponent.lowercased().hasSuffix(".ttml") ? $0 : nil
-        }
-        guard ttmlURL != nil || ttmlFallbackURL != nil else { return }
-        let key = PlaybackSidecarHydrationKey(
-            trackID: trackID, libraryRoot: track.libraryRootSnapshot,
-            ttmlURL: ttmlURL, fallbackURL: ttmlFallbackURL
-        )
-        guard sidecarHydrationTask == nil || sidecarHydrationKey != key else { return }
-        guard sidecarRetryState.begin(key, uptime: ProcessInfo.processInfo.systemUptime) else { return }
-
-        sidecarHydrationTask?.cancel()
-        sidecarHydratingTrackID = trackID
-        let taskID = UUID()
-        sidecarHydrationTaskID = taskID
-        sidecarHydrationKey = key
-        sidecarHydrationTask = Task(priority: .utility) { @MainActor [weak self, weak track] in
-            let token = FirstUseHitchDiagnostics.begin(
-                "PlaybackCoordinator.lyricsSidecarHydration",
-                detail: "track=\(trackID.uuidString.prefix(8)) ttml=\(ttmlURL != nil || ttmlFallbackURL != nil)"
-            )
-
-            async let ttmlTask: String? = Task.detached(priority: .utility) { @Sendable in
-                LyricsSidecarReader.loadTTML(ttmlURL: ttmlURL, fallbackURL: ttmlFallbackURL)
-            }.value
-
-            let ttml = await ttmlTask
-
-            defer {
-                FirstUseHitchDiagnostics.end(
-                    token,
-                    detail: "ttmlChars=\(ttml?.count ?? 0)"
-                )
-                if self?.sidecarHydrationTaskID == taskID {
-                    self?.sidecarHydratingTrackID = nil
-                    self?.sidecarHydrationTaskID = nil
-                    self?.sidecarHydrationKey = nil
-                    self?.sidecarHydrationTask = nil
-                }
-            }
-
-            guard !Task.isCancelled, let self, let track, track.id == trackID,
-                  self.sidecarHydrationTaskID == taskID,
-                  track.libraryRootSnapshot == key.libraryRoot,
-                  track.resolvedTTMLURL() == ttmlURL,
-                  track.resolvedLyricsURL().flatMap({ $0.lastPathComponent.lowercased().hasSuffix(".ttml") ? $0 : nil }) == ttmlFallbackURL,
-                  let ttml, track.ttmlLyricText?.isEmpty != false else { return }
-            track.ttmlLyricText = ttml
-            if self.localPlayback?.currentTrack?.id == trackID {
-                self.cachedLyricsKey = nil
-                self.refreshPresentation()
-            }
         }
     }
 }

@@ -4,7 +4,6 @@ import SwiftUI
 @MainActor
 enum LibrarySetupPanelPresenter {
     private static var controller: LibrarySetupPanelController?
-    private static var isPreparing = false
 
     /// `onClose` runs once, when the wizard closes or when it could not open.
     static func present(
@@ -17,32 +16,18 @@ enum LibrarySetupPanelPresenter {
             onClose()
             return
         }
-        guard !isPreparing else {
+        guard appSession.librarySetupFlow.presentation != .none else {
             onClose()
             return
         }
-        isPreparing = true
-        Task {
-            defer { isPreparing = false }
-            let registry = await appSession.musicLibraryRegistrySnapshot()
-            guard appSession.librarySetupFlow.presentation != .none,
-                  self.controller == nil else {
-                onClose()
-                return
-            }
-            let controller = LibrarySetupPanelController(
-                appSession: appSession,
-                registry: registry,
-                onChange: onChange
-            )
-            self.controller = controller
-            controller.onClose = {
-                self.controller = nil
-                onClose()
-                appSession.librarySetupPanelDidClose()
-            }
-            controller.show()
+        let controller = LibrarySetupPanelController(appSession: appSession, onChange: onChange)
+        self.controller = controller
+        controller.onClose = {
+            self.controller = nil
+            onClose()
+            appSession.librarySetupPanelDidClose()
         }
+        controller.show()
     }
 
     static func close() {
@@ -64,15 +49,13 @@ enum LibrarySetupPanelPresenter {
 @MainActor
 private final class LibrarySetupPanelController: NSObject, NSWindowDelegate {
     private let appSession: AppSessionHost
-    private let registry: MusicLibraryRegistry
     private let onChange: @MainActor () async -> Void
     private var panel: NSPanel?
     private var didFinishClosing = false
     var onClose: (() -> Void)?
 
-    init(appSession: AppSessionHost, registry: MusicLibraryRegistry, onChange: @escaping @MainActor () async -> Void) {
+    init(appSession: AppSessionHost, onChange: @escaping @MainActor () async -> Void) {
         self.appSession = appSession
-        self.registry = registry
         self.onChange = onChange
     }
 
@@ -84,7 +67,6 @@ private final class LibrarySetupPanelController: NSObject, NSWindowDelegate {
         panel.delegate = self
         let root = LibrarySetupFlow(
             flow: appSession.librarySetupFlow,
-            registry: registry,
             onChange: { [weak self] in
                 await self?.onChange()
                 if self?.appSession.librarySetupFlow.presentation == LibrarySetupViewModel.Presentation.none {

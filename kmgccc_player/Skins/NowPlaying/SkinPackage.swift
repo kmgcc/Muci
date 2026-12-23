@@ -141,12 +141,64 @@ enum SkinPackageOrigin {
     }
 }
 
+/// A skin's compiled scenes, keyed by surface or `default`. Shipped packages compile a
+/// scene when it is first needed; every other origin compiles while it is validated.
+@MainActor
+final class SkinPrograms {
+    let keys: Set<String>
+    private var compiled: [String: SkinSceneProgram]
+    private let compile: (String) -> SkinSceneProgram?
+
+    init(_ programs: [String: SkinSceneProgram]) {
+        keys = Set(programs.keys)
+        compiled = programs
+        compile = { _ in nil }
+    }
+
+    init(keys: Set<String>, compile: @escaping (String) -> SkinSceneProgram?) {
+        self.keys = keys
+        compiled = [:]
+        self.compile = compile
+    }
+
+    var isCompiled: Bool { !compiled.isEmpty }
+    var all: [String: SkinSceneProgram] {
+        keys.reduce(into: [:]) { $0[$1] = program(key: $1) }
+    }
+
+    func program(for surface: SkinSurface) -> SkinSceneProgram? {
+        program(key: keys.contains(surface.rawValue) ? surface.rawValue : "default")
+    }
+
+    private func program(key: String) -> SkinSceneProgram? {
+        if let program = compiled[key] { return program }
+        guard keys.contains(key), let program = compile(key) else { return nil }
+        compiled[key] = program
+        return program
+    }
+}
+
 /// Built-in and imported definitions use the same adapter; origin only controls management.
 struct PackagedSkin: NowPlayingSkin {
     let manifest: SkinPackageManifest
     let origin: SkinPackageOrigin
     let renderer: (any NowPlayingSkin)?
-    var programs: [String: SkinSceneProgram] = [:]
+    let scenes: SkinPrograms
+
+    init(manifest: SkinPackageManifest, origin: SkinPackageOrigin, renderer: (any NowPlayingSkin)?, scenes: SkinPrograms) {
+        self.manifest = manifest
+        self.origin = origin
+        self.renderer = renderer
+        self.scenes = scenes
+    }
+
+    init(manifest: SkinPackageManifest, origin: SkinPackageOrigin, renderer: (any NowPlayingSkin)?,
+         programs: [String: SkinSceneProgram] = [:]) {
+        self.init(manifest: manifest, origin: origin, renderer: renderer, scenes: SkinPrograms(programs))
+    }
+
+    /// Every scene, compiling the ones not used yet.
+    var programs: [String: SkinSceneProgram] { scenes.all }
 
     /// Package folders (shipped, imported or linked) can be exported, reloaded and revealed.
     var isExportable: Bool { origin.packageDirectory != nil }
@@ -160,7 +212,7 @@ struct PackagedSkin: NowPlayingSkin {
     /// every surface, so a window-only Mini Player must not enable fullscreen
     /// material or auto-hide options.
     var fullscreenSceneComponents: Set<String> {
-        guard let program = programs[SkinSurface.fullscreen.rawValue] ?? programs["default"] else { return [] }
+        guard let program = scenes.program(for: .fullscreen) else { return [] }
         return program.root.componentNames
     }
     var lyricsUserSettings: Set<String>? {
@@ -168,18 +220,18 @@ struct PackagedSkin: NowPlayingSkin {
     }
     /// Whether this surface's compiled scene mounts the native lyric surface; nil without one.
     func sceneMountsNativeLyrics(on surface: SkinSurface) -> Bool? {
-        guard let program = programs[surface.rawValue] ?? programs["default"] else { return nil }
+        guard let program = scenes.program(for: surface) else { return nil }
         return !program.root.componentNames.isDisjoint(with: ["lyrics.native", "lyrics.panel"])
     }
     /// Whether this surface's compiled scene reads the lyric document or timeline; nil without one.
     func sceneReadsLyrics(on surface: SkinSurface) -> Bool? {
-        guard let program = programs[surface.rawValue] ?? programs["default"] else { return nil }
+        guard let program = scenes.program(for: surface) else { return nil }
         return !program.domains.isDisjoint(with: [.lyrics, .lyricsTimeline])
     }
     var scene: SkinScene? {
-        guard !programs.isEmpty else { return manifest.scene?.scene ?? renderer?.scene }
+        guard !scenes.keys.isEmpty else { return manifest.scene?.scene ?? renderer?.scene }
         return SkinScene { snapshot, viewport, components in
-            if let program = programs[viewport.surface.rawValue] ?? programs["default"] {
+            if let program = scenes.program(for: viewport.surface) {
                 SkinSceneV2View(program: program, snapshot: snapshot, viewport: viewport, components: components)
             }
         }

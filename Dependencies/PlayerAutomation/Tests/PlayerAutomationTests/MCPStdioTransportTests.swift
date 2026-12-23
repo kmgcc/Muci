@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import os
 import Testing
 @testable import PlayerAutomationIPC
 import PlayerAutomationProtocol
@@ -581,6 +582,40 @@ private func verifyMCPStdioOneShotEOFDoesNotCancelBackgroundJobRequest() async t
     #expect(service.requests(method: AutomationMethod.metadataSearch).count == 1)
     #expect(service.requests(method: AutomationMethod.jobsCancel).isEmpty)
     #expect(cancellationProbe.wasCancelled == false)
+}
+
+/// A client that has its answer closes the connection. That must not count
+/// as giving up: a Job the answer named would be cancelled. As many clients
+/// at once as there are cores must not wait for each other either.
+@Test
+func closingAfterTheAnswerCancelsNothing() async throws {
+    let paths = try makeSocketDirectory()
+    defer { try? FileManager.default.removeItem(at: paths.directory) }
+    let service = FakeAutomationService()
+    let cancelled = OSAllocatedUnfairLock(initialState: 0)
+    let configuration = try AutomationIPCConfiguration(maximumConcurrentConnections: 16, ioTimeout: 30, sharedSecret: paths.secret)
+    let listener = try AutomationIPCListener(socketPath: paths.socket.path, configuration: configuration)
+    try await listener.start(cancellableHandler: { request, cancellation in
+        cancellation.onCancel { cancelled.withLock { $0 += 1 } }
+        return service.handle(request)
+    })
+    let client = try AutomationIPCClient(socketPath: paths.socket.path, configuration: configuration, clientIDHint: "tests", displayName: "Tests")
+    // The client blocks, so it gets threads of its own.
+    let failures = OSAllocatedUnfairLock(initialState: 0)
+    await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+        DispatchQueue(label: "clients", attributes: .concurrent).async {
+            DispatchQueue.concurrentPerform(iterations: 400) { _ in
+                let request = AutomationRequest(method: AutomationMethod.metadataSearch, params: nil, context: AutomationRequestContext(caller: "test"))
+                let response = try? client.send(request, timeout: 5)
+                if response == nil || response?.error != nil { failures.withLock { $0 += 1 } }
+            }
+            done.resume()
+        }
+    }
+    try await Task.sleep(for: .milliseconds(300))
+    await listener.stop()
+    #expect(failures.withLock { $0 } == 0)
+    #expect(cancelled.withLock { $0 } == 0)
 }
 
 private func verifyMCPStdioHandlesDisconnectedOutput() async throws {

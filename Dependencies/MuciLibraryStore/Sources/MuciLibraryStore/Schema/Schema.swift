@@ -1,0 +1,545 @@
+import GRDB
+
+/// Full schema of design.md §3 (42 tables). Prototype phase: names follow
+/// the design so Phase 3 starts from this file.
+enum Schema {
+    static let applicationID: Int32 = 0x4D55_4349 // "MUCI"
+
+    /// The provenance column group of design §5.5, shared by
+    /// metadata_value, resource_link and motion_link.
+    private static let provenanceColumns = """
+      origin TEXT NOT NULL CHECK (origin IN ('user','user_file','embedded','local_file','network','inferred','generated','legacy','unknown')),
+      selected_by TEXT NOT NULL CHECK (selected_by IN ('user','auto')),
+      provider TEXT NOT NULL DEFAULT '',
+      provider_item_id TEXT,
+      source_url TEXT,
+      confidence REAL,
+      match_kind TEXT,
+      recorded_at INTEGER,
+      raw_source TEXT
+    """
+
+    /// Schema steps in order. Each step's number is the `user_version` it
+    /// leaves behind; the stamp is written in the step's own transaction.
+    static let steps: [SchemaStep] = [SchemaStep(version: 1, apply: createV1), SchemaStep(version: 2, apply: addEnrichmentScans),
+                                      SchemaStep(version: 3, apply: recordRawPlays)]
+
+    /// v3 (2026-12-22): a play keeps everything known about it, so figures
+    /// derived from the history can be computed anew; the preference score
+    /// is one of them. Shuffle weighs songs against the others it draws
+    /// from, so no weight is stored.
+    private static func recordRawPlays(_ db: Database) throws {
+        for column in ["start_reason TEXT", "end_reason TEXT", "order_mode TEXT", "placement TEXT", "queue_source TEXT",
+                       "ended_at INTEGER", "end_position_ms INTEGER", "furthest_ms INTEGER", "seeked INTEGER", "utc_offset_s INTEGER"] {
+            try db.execute(sql: "ALTER TABLE playback_event ADD COLUMN \(column)")
+        }
+        try db.execute(sql: """
+            ALTER TABLE track_stats ADD COLUMN counted_from INTEGER;
+            ALTER TABLE track_stats DROP COLUMN effective_weight;
+            """)
+        try ListeningScore.refresh(db, nil)
+    }
+
+    /// v2 (2026-12-13): which song a completed catalog lookup was for, so the
+    /// backlog is a query; records and queued work leave with their track.
+    private static func addEnrichmentScans(_ db: Database) throws {
+        try db.execute(sql: """
+            ALTER TABLE enrichment_record ADD COLUMN scan_key TEXT;
+            CREATE INDEX background_job_target ON background_job(kind, target_id);
+            CREATE TRIGGER track_delete_enrichment AFTER DELETE ON track BEGIN
+              DELETE FROM enrichment_record WHERE query_key = 'track:' || OLD.id;
+              DELETE FROM background_job WHERE target_type = 'track' AND target_id = OLD.id AND state IN ('queued', 'failed');
+            END;
+            """)
+    }
+
+    private static func createV1(_ db: Database) throws {
+        try db.execute(sql: """
+        -- Library ---------------------------------------------------------
+        CREATE TABLE library (
+          id TEXT PRIMARY KEY,
+          instance_id TEXT NOT NULL,
+          display_name TEXT NOT NULL,
+          mode TEXT NOT NULL CHECK (mode IN ('managed','referenced')),
+          change_seq INTEGER NOT NULL DEFAULT 0,
+          tombstone_floor_seq INTEGER NOT NULL DEFAULT 0,
+          generation TEXT NOT NULL,
+          db_file_identity BLOB,
+          migrated_from TEXT,
+          created_at INTEGER
+        ) STRICT;
+        CREATE TABLE library_setting (key TEXT PRIMARY KEY, value ANY) STRICT;
+
+        -- Media -----------------------------------------------------------
+        CREATE TABLE media_asset (
+          id TEXT PRIMARY KEY,
+          kind TEXT NOT NULL CHECK (kind IN ('file','program')),
+          original_file_name TEXT NOT NULL,
+          format TEXT, codec TEXT, bitrate INTEGER, sample_rate REAL, bit_depth INTEGER,
+          channels INTEGER, decoded_sample_rate REAL, is_lossless INTEGER,
+          byte_size INTEGER NOT NULL,
+          content_digest TEXT,
+          segment_preferences TEXT
+        ) STRICT;
+
+        CREATE TABLE source (
+          id TEXT PRIMARY KEY,
+          kind TEXT NOT NULL CHECK (kind IN ('directory','file')),
+          display_name TEXT NOT NULL,
+          root_bookmark BLOB,
+          last_known_path TEXT,
+          volume_uuid TEXT,
+          monitor_policy TEXT NOT NULL,
+          status TEXT NOT NULL,
+          fsevents_last_event_id INTEGER,
+          fsevents_device_uuid TEXT,
+          last_reconciled_at INTEGER,
+          updated_seq INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER
+        ) STRICT;
+        CREATE TABLE source_excluded_path (
+          source_id TEXT NOT NULL REFERENCES source(id) ON DELETE CASCADE,
+          relative_path TEXT NOT NULL,
+          PRIMARY KEY (source_id, relative_path)
+        ) STRICT, WITHOUT ROWID;
+
+        CREATE TABLE media_location (
+          id TEXT PRIMARY KEY,
+          media_asset_id TEXT NOT NULL REFERENCES media_asset(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL CHECK (kind IN ('managed','referenced')),
+          managed_path TEXT,
+          source_id TEXT REFERENCES source(id) ON DELETE SET NULL,
+          relative_path TEXT,
+          file_bookmark BLOB,
+          last_known_path TEXT,
+          is_primary INTEGER NOT NULL,
+          availability TEXT NOT NULL,
+          availability_checked_at INTEGER,
+          volume_uuid TEXT,
+          file_id INTEGER,
+          size INTEGER NOT NULL DEFAULT 0,
+          mtime_ns INTEGER NOT NULL DEFAULT 0,
+          partial_digest TEXT,
+          content_digest TEXT,
+          video_source TEXT
+        ) STRICT;
+        CREATE UNIQUE INDEX media_location_primary ON media_location(media_asset_id) WHERE is_primary = 1;
+        CREATE UNIQUE INDEX media_location_path ON media_location(source_id, relative_path) WHERE source_id IS NOT NULL;
+        CREATE UNIQUE INDEX media_location_managed ON media_location(managed_path) WHERE managed_path IS NOT NULL;
+        CREATE INDEX media_location_identity ON media_location(volume_uuid, file_id);
+        CREATE INDEX media_location_asset ON media_location(media_asset_id);
+
+        CREATE TABLE media_companion (
+          media_asset_id TEXT NOT NULL REFERENCES media_asset(id) ON DELETE CASCADE,
+          role TEXT NOT NULL,
+          managed_path TEXT,
+          source_id TEXT REFERENCES source(id) ON DELETE SET NULL,
+          relative_path TEXT,
+          file_bookmark BLOB,
+          volume_uuid TEXT, file_id INTEGER, size INTEGER, mtime_ns INTEGER,
+          PRIMARY KEY (media_asset_id, role)
+        ) STRICT, WITHOUT ROWID;
+
+        CREATE TABLE track_segment_state (
+          media_asset_id TEXT NOT NULL REFERENCES media_asset(id) ON DELETE CASCADE,
+          segment_index INTEGER NOT NULL,
+          state TEXT NOT NULL CHECK (state IN ('removed')),
+          PRIMARY KEY (media_asset_id, segment_index)
+        ) STRICT, WITHOUT ROWID;
+
+        -- Entities --------------------------------------------------------
+        CREATE TABLE artist (
+          id TEXT PRIMARY KEY,
+          canonical_name TEXT NOT NULL,
+          disambiguation TEXT NOT NULL DEFAULT '',
+          display_name TEXT NOT NULL,
+          sort_name BLOB NOT NULL,
+          updated_seq INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER,
+          -- Last user change to the entry itself (name, artwork): v1 `updatedAt`, the "recently updated" sort.
+          updated_at INTEGER,
+          UNIQUE (canonical_name, disambiguation)
+        ) STRICT;
+
+        CREATE TABLE album (
+          id TEXT PRIMARY KEY,
+          canonical_key TEXT NOT NULL UNIQUE,
+          display_title TEXT NOT NULL,
+          artist_display TEXT NOT NULL DEFAULT '',
+          primary_artist_canonical_name TEXT NOT NULL DEFAULT '',
+          -- ICU collation keys of the library's collation locale (§8.4).
+          title_sort BLOB NOT NULL DEFAULT x'',
+          artist_sort BLOB NOT NULL DEFAULT x'',
+          year INTEGER,
+          loudness_unified INTEGER,
+          updated_seq INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER,
+          -- As artist.updated_at.
+          updated_at INTEGER
+        ) STRICT;
+
+        CREATE INDEX album_title_sort ON album(title_sort, id);
+        CREATE INDEX album_artist_sort ON album(artist_sort, title_sort, id);
+        CREATE INDEX artist_sort_name ON artist(sort_name, id);
+
+        CREATE TABLE track (
+          id TEXT PRIMARY KEY,
+          media_asset_id TEXT NOT NULL REFERENCES media_asset(id) ON DELETE RESTRICT,
+          segment_index INTEGER, segment_start INTEGER, segment_length INTEGER,
+          segment_timescale INTEGER, segment_area TEXT,
+          album_id TEXT REFERENCES album(id) ON DELETE SET NULL,
+          title TEXT NOT NULL,
+          artist_display TEXT NOT NULL,
+          album_title TEXT NOT NULL,
+          album_artist_display TEXT,
+          title_sort BLOB NOT NULL,
+          artist_sort BLOB NOT NULL DEFAULT x'',
+          album_sort BLOB NOT NULL DEFAULT x'',
+          track_number INTEGER, disc_number INTEGER, year INTEGER,
+          genre TEXT, release_date TEXT,
+          duration_ms INTEGER NOT NULL,
+          availability TEXT NOT NULL,
+          has_lyrics INTEGER NOT NULL DEFAULT 0,
+          has_artwork INTEGER NOT NULL DEFAULT 0,
+          has_motion INTEGER NOT NULL DEFAULT 0,
+          added_at INTEGER NOT NULL,
+          imported_at INTEGER,
+          import_fingerprint TEXT,
+          import_content_digest TEXT,
+          lyrics_offset_ms INTEGER NOT NULL DEFAULT 0,
+          updated_seq INTEGER NOT NULL,
+          search_seq INTEGER NOT NULL,
+          CHECK ((segment_index IS NULL) = (segment_start IS NULL))
+        ) STRICT;
+        CREATE INDEX track_album ON track(album_id, disc_number, track_number);
+        CREATE INDEX track_added ON track(added_at, title_sort, id);
+        -- Ties: title, then ID.
+        -- availability last: "playable only" stays a covering scan.
+        CREATE INDEX track_title_sort ON track(title_sort, id, availability);
+        CREATE INDEX track_artist_sort ON track(artist_sort, title_sort, id, availability);
+        CREATE INDEX track_album_sort ON track(album_sort, title_sort, id);
+        CREATE INDEX track_media ON track(media_asset_id);
+        CREATE INDEX track_search_seq ON track(search_seq);
+        CREATE INDEX track_unavailable ON track(availability) WHERE availability != 'available';
+
+        CREATE TABLE metadata_value (
+          entity_type TEXT NOT NULL CHECK (entity_type IN ('track','artist','album')),
+          entity_id TEXT NOT NULL,
+          field TEXT NOT NULL,
+          value ANY,
+          \(provenanceColumns),
+          PRIMARY KEY (entity_type, entity_id, field, selected_by, origin, provider)
+        ) STRICT, WITHOUT ROWID;
+        CREATE UNIQUE INDEX metadata_value_user ON metadata_value(entity_type, entity_id, field) WHERE selected_by = 'user';
+
+        CREATE TABLE track_artist (
+          track_id TEXT NOT NULL REFERENCES track(id) ON DELETE CASCADE,
+          role TEXT NOT NULL,
+          position INTEGER NOT NULL,
+          artist_id TEXT NOT NULL REFERENCES artist(id) ON DELETE RESTRICT,
+          credited_name TEXT NOT NULL,
+          PRIMARY KEY (track_id, role, position)
+        ) STRICT, WITHOUT ROWID;
+        CREATE INDEX track_artist_artist ON track_artist(artist_id, track_id);
+
+        CREATE TABLE track_external_id (
+          owner_id TEXT NOT NULL REFERENCES track(id) ON DELETE CASCADE,
+          provider TEXT NOT NULL,
+          value TEXT NOT NULL,
+          PRIMARY KEY (owner_id, provider)
+        ) STRICT, WITHOUT ROWID;
+        CREATE TABLE entity_external_id (
+          owner_type TEXT NOT NULL CHECK (owner_type IN ('artist','album')),
+          owner_id TEXT NOT NULL,
+          provider TEXT NOT NULL,
+          value TEXT NOT NULL,
+          PRIMARY KEY (owner_type, owner_id, provider)
+        ) STRICT, WITHOUT ROWID;
+
+        CREATE TABLE track_stats (
+          track_id TEXT PRIMARY KEY REFERENCES track(id) ON DELETE CASCADE,
+          play_count INTEGER NOT NULL DEFAULT 0,
+          complete_play_count INTEGER NOT NULL DEFAULT 0,
+          skip_count INTEGER NOT NULL DEFAULT 0,
+          quick_skip_count INTEGER NOT NULL DEFAULT 0,
+          total_played_ms INTEGER NOT NULL DEFAULT 0,
+          last_played_at INTEGER, last_completed_at INTEGER, last_skipped_at INTEGER,
+          like_state TEXT NOT NULL DEFAULT 'none',
+          preference_score REAL,
+          effective_weight REAL
+        ) STRICT;
+        CREATE INDEX track_stats_last_played ON track_stats(last_played_at);
+        CREATE INDEX track_stats_preference ON track_stats(preference_score);
+
+        CREATE TABLE album_track_number (
+          album_id TEXT NOT NULL REFERENCES album(id) ON DELETE CASCADE,
+          track_id TEXT NOT NULL REFERENCES track(id) ON DELETE CASCADE,
+          number INTEGER NOT NULL,
+          PRIMARY KEY (album_id, track_id)
+        ) STRICT, WITHOUT ROWID;
+
+        -- Playlists and ordering -----------------------------------------
+        CREATE TABLE playlist (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          description TEXT,
+          artwork_mode TEXT NOT NULL CHECK (artwork_mode IN ('custom','generated','none')),
+          generated_artwork_signature TEXT,
+          updated_seq INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER
+        ) STRICT;
+        CREATE TABLE playlist_entry (
+          playlist_id TEXT NOT NULL REFERENCES playlist(id) ON DELETE CASCADE,
+          track_id TEXT NOT NULL REFERENCES track(id) ON DELETE CASCADE,
+          position INTEGER NOT NULL,
+          added_at INTEGER,
+          manual INTEGER NOT NULL,
+          PRIMARY KEY (playlist_id, track_id)
+        ) STRICT, WITHOUT ROWID;
+        CREATE INDEX playlist_entry_position ON playlist_entry(playlist_id, position);
+        CREATE INDEX playlist_entry_track ON playlist_entry(track_id);
+
+        CREATE TABLE playlist_source_binding (
+          id TEXT PRIMARY KEY,
+          playlist_id TEXT NOT NULL REFERENCES playlist(id) ON DELETE CASCADE,
+          source_id TEXT NOT NULL REFERENCES source(id) ON DELETE CASCADE,
+          relative_path TEXT NOT NULL DEFAULT '',
+          monitor_policy TEXT NOT NULL,
+          created_at INTEGER
+        ) STRICT;
+        CREATE TABLE playlist_entry_source (
+          playlist_id TEXT NOT NULL,
+          track_id TEXT NOT NULL,
+          binding_id TEXT NOT NULL REFERENCES playlist_source_binding(id) ON DELETE CASCADE,
+          PRIMARY KEY (playlist_id, track_id, binding_id),
+          FOREIGN KEY (playlist_id, track_id) REFERENCES playlist_entry(playlist_id, track_id) ON DELETE CASCADE
+        ) STRICT, WITHOUT ROWID;
+        CREATE INDEX playlist_entry_source_binding ON playlist_entry_source(binding_id);
+        CREATE TABLE binding_exclusion (
+          binding_id TEXT NOT NULL REFERENCES playlist_source_binding(id) ON DELETE CASCADE,
+          track_id TEXT NOT NULL REFERENCES track(id) ON DELETE CASCADE,
+          PRIMARY KEY (binding_id, track_id)
+        ) STRICT, WITHOUT ROWID;
+        CREATE TABLE playlist_exclusion (
+          playlist_id TEXT NOT NULL REFERENCES playlist(id) ON DELETE CASCADE,
+          track_id TEXT NOT NULL REFERENCES track(id) ON DELETE CASCADE,
+          PRIMARY KEY (playlist_id, track_id)
+        ) STRICT, WITHOUT ROWID;
+
+        CREATE TABLE collection_order (
+          scope_type TEXT NOT NULL,
+          scope_id TEXT NOT NULL DEFAULT '',
+          sort_key TEXT NOT NULL,
+          sort_order TEXT NOT NULL,
+          PRIMARY KEY (scope_type, scope_id)
+        ) STRICT, WITHOUT ROWID;
+        CREATE TABLE collection_custom_position (
+          scope_type TEXT NOT NULL,
+          scope_id TEXT NOT NULL DEFAULT '',
+          item_id TEXT NOT NULL,
+          position INTEGER NOT NULL,
+          PRIMARY KEY (scope_type, scope_id, item_id)
+        ) STRICT, WITHOUT ROWID;
+
+        -- Sync rules ------------------------------------------------------
+        CREATE TABLE ignore_rule (
+          id TEXT PRIMARY KEY,
+          volume_uuid TEXT, file_id INTEGER, partial_digest TEXT,
+          last_known_path TEXT,
+          reason TEXT,
+          created_at INTEGER
+        ) STRICT;
+        CREATE TABLE conversion_record (
+          id TEXT PRIMARY KEY,
+          source_path TEXT,
+          source_identity TEXT,
+          output_media_asset_id TEXT REFERENCES media_asset(id) ON DELETE SET NULL,
+          track_id TEXT REFERENCES track(id) ON DELETE SET NULL,
+          state TEXT NOT NULL,
+          error TEXT,
+          cover_resource TEXT,
+          payload TEXT
+        ) STRICT;
+
+        -- Resources (design §6, §7) ---------------------------------------
+        CREATE TABLE resource (
+          hash TEXT PRIMARY KEY,
+          kind TEXT NOT NULL CHECK (kind IN ('image','lyrics')),
+          storage TEXT NOT NULL CHECK (storage IN ('file','inline')),
+          ext TEXT NOT NULL,
+          mime TEXT,
+          byte_size INTEGER NOT NULL,
+          original_file_name TEXT,
+          width INTEGER, height INTEGER
+        ) STRICT;
+        CREATE TABLE resource_data (
+          hash TEXT PRIMARY KEY REFERENCES resource(hash) ON DELETE CASCADE,
+          data BLOB NOT NULL
+        ) STRICT;
+        CREATE TABLE resource_link (
+          owner_type TEXT NOT NULL CHECK (owner_type IN ('track','artist','album','playlist')),
+          owner_id TEXT NOT NULL,
+          role TEXT NOT NULL,
+          resource_hash TEXT REFERENCES resource(hash) ON DELETE RESTRICT,
+          format TEXT,
+          \(provenanceColumns),
+          PRIMARY KEY (owner_type, owner_id, role),
+          CHECK (resource_hash IS NOT NULL OR selected_by = 'user')
+        ) STRICT, WITHOUT ROWID;
+        CREATE INDEX resource_link_hash ON resource_link(resource_hash);
+        CREATE TABLE resource_variant (
+          hash TEXT NOT NULL REFERENCES resource(hash) ON DELETE CASCADE,
+          variant TEXT NOT NULL,
+          data BLOB NOT NULL,
+          width INTEGER, height INTEGER,
+          PRIMARY KEY (hash, variant)
+        ) STRICT, WITHOUT ROWID;
+        CREATE TABLE artwork_color (
+          hash TEXT PRIMARY KEY REFERENCES resource(hash) ON DELETE CASCADE,
+          colors TEXT NOT NULL
+        ) STRICT;
+
+        CREATE TABLE motion_artwork (
+          hash TEXT PRIMARY KEY,
+          ext TEXT NOT NULL,
+          byte_size INTEGER NOT NULL,
+          width INTEGER, height INTEGER, duration_ms INTEGER,
+          created_at INTEGER
+        ) STRICT;
+        CREATE TABLE motion_link (
+          owner_type TEXT NOT NULL CHECK (owner_type IN ('track','album')),
+          owner_id TEXT NOT NULL,
+          variant TEXT NOT NULL,
+          motion_hash TEXT REFERENCES motion_artwork(hash) ON DELETE RESTRICT,
+          loop_start_ms INTEGER, loop_duration_ms INTEGER,
+          \(provenanceColumns),
+          PRIMARY KEY (owner_type, owner_id, variant),
+          CHECK (motion_hash IS NOT NULL OR selected_by = 'user')
+        ) STRICT, WITHOUT ROWID;
+        CREATE INDEX motion_link_hash ON motion_link(motion_hash);
+
+        -- History and analysis --------------------------------------------
+        CREATE TABLE playback_event (
+          id INTEGER PRIMARY KEY,
+          track_id TEXT REFERENCES track(id) ON DELETE SET NULL,
+          played_at INTEGER NOT NULL,
+          played_ms INTEGER, duration_ms INTEGER,
+          title TEXT, artist TEXT, album TEXT,
+          outcome TEXT,
+          event_uuid TEXT
+        ) STRICT;
+        CREATE UNIQUE INDEX playback_event_uuid ON playback_event(event_uuid) WHERE event_uuid IS NOT NULL;
+        CREATE INDEX playback_event_played ON playback_event(played_at);
+        CREATE INDEX playback_event_track ON playback_event(track_id, played_at);
+        -- D11: analysis and motion alignment are modelled apart.
+        CREATE TABLE audio_analysis (
+          media_asset_id TEXT NOT NULL REFERENCES media_asset(id) ON DELETE CASCADE,
+          segment_key TEXT NOT NULL DEFAULT '',
+          kind TEXT NOT NULL,
+          algorithm_version INTEGER NOT NULL,
+          input_size INTEGER, input_mtime_ns INTEGER, input_digest TEXT,
+          "values" BLOB,
+          analyzed_at INTEGER,
+          PRIMARY KEY (media_asset_id, segment_key, kind)
+        ) STRICT, WITHOUT ROWID;
+        CREATE TABLE motion_alignment (
+          media_asset_id TEXT NOT NULL REFERENCES media_asset(id) ON DELETE CASCADE,
+          segment_key TEXT NOT NULL DEFAULT '',
+          motion_hash TEXT NOT NULL REFERENCES motion_artwork(hash) ON DELETE CASCADE,
+          algorithm_version INTEGER NOT NULL,
+          input_size INTEGER, input_mtime_ns INTEGER, input_digest TEXT,
+          offset_ms INTEGER,
+          matched INTEGER NOT NULL,
+          confidence REAL,
+          analyzed_at INTEGER,
+          PRIMARY KEY (media_asset_id, segment_key, motion_hash)
+        ) STRICT, WITHOUT ROWID;
+        CREATE TABLE enrichment_record (
+          query_key TEXT PRIMARY KEY,
+          entity_type TEXT NOT NULL,
+          payload TEXT NOT NULL,
+          fetched_at INTEGER
+        ) STRICT;
+
+        -- Run state -------------------------------------------------------
+        CREATE TABLE pending_file_operation (
+          id TEXT PRIMARY KEY,
+          kind TEXT NOT NULL,
+          state TEXT NOT NULL,
+          payload TEXT NOT NULL,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          last_error TEXT,
+          not_before INTEGER,
+          created_at INTEGER, updated_at INTEGER
+        ) STRICT;
+        CREATE TABLE background_job (
+          id TEXT PRIMARY KEY,
+          kind TEXT NOT NULL,
+          target_type TEXT, target_id TEXT,
+          state TEXT NOT NULL,
+          priority INTEGER NOT NULL DEFAULT 0,
+          attempts INTEGER NOT NULL DEFAULT 0,
+          next_attempt_at INTEGER,
+          lease_generation TEXT, lease_expires_at INTEGER,
+          input_seq INTEGER,
+          payload TEXT, result TEXT, last_error TEXT,
+          created_at INTEGER NOT NULL, updated_at INTEGER
+        ) STRICT;
+        CREATE INDEX background_job_ready ON background_job(state, next_attempt_at, priority);
+        CREATE UNIQUE INDEX background_job_active ON background_job(kind, target_type, target_id)
+          WHERE state IN ('queued','running') AND target_id IS NOT NULL;
+        CREATE TABLE background_job_item (
+          job_id TEXT NOT NULL REFERENCES background_job(id) ON DELETE CASCADE,
+          seq INTEGER NOT NULL,
+          input TEXT NOT NULL,
+          state TEXT NOT NULL CHECK (state IN ('succeeded','failed','skipped')),
+          track_id TEXT, media_asset_id TEXT,
+          error TEXT,
+          PRIMARY KEY (job_id, seq)
+        ) STRICT, WITHOUT ROWID;
+        CREATE INDEX background_job_item_state ON background_job_item(job_id, state);
+        CREATE TABLE change_tombstone (
+          seq INTEGER NOT NULL,
+          entity_type TEXT NOT NULL,
+          entity_id TEXT NOT NULL
+        ) STRICT;
+        CREATE INDEX change_tombstone_seq ON change_tombstone(seq);
+
+        -- Invariants kept by the database (design §3.5) --------------------
+        CREATE TRIGGER media_location_mode_insert BEFORE INSERT ON media_location
+        WHEN NEW.kind != (SELECT CASE mode WHEN 'managed' THEN 'managed' ELSE 'referenced' END FROM library)
+        BEGIN SELECT RAISE(ABORT, 'location kind does not match library mode'); END;
+        CREATE TRIGGER track_delete_cleanup AFTER DELETE ON track BEGIN
+          DELETE FROM metadata_value WHERE entity_type = 'track' AND entity_id = OLD.id;
+          DELETE FROM resource_link WHERE owner_type = 'track' AND owner_id = OLD.id;
+          DELETE FROM motion_link WHERE owner_type = 'track' AND owner_id = OLD.id;
+        END;
+        CREATE TRIGGER album_delete_cleanup AFTER DELETE ON album BEGIN
+          DELETE FROM metadata_value WHERE entity_type = 'album' AND entity_id = OLD.id;
+          DELETE FROM resource_link WHERE owner_type = 'album' AND owner_id = OLD.id;
+          DELETE FROM motion_link WHERE owner_type = 'album' AND owner_id = OLD.id;
+          DELETE FROM entity_external_id WHERE owner_type = 'album' AND owner_id = OLD.id;
+        END;
+        CREATE TRIGGER artist_delete_cleanup AFTER DELETE ON artist BEGIN
+          DELETE FROM metadata_value WHERE entity_type = 'artist' AND entity_id = OLD.id;
+          DELETE FROM resource_link WHERE owner_type = 'artist' AND owner_id = OLD.id;
+          DELETE FROM entity_external_id WHERE owner_type = 'artist' AND owner_id = OLD.id;
+        END;
+        CREATE TRIGGER playlist_delete_cleanup AFTER DELETE ON playlist BEGIN
+          DELETE FROM resource_link WHERE owner_type = 'playlist' AND owner_id = OLD.id;
+          DELETE FROM collection_order WHERE scope_type = 'playlist' AND scope_id = OLD.id;
+          DELETE FROM collection_custom_position WHERE scope_type = 'playlist' AND scope_id = OLD.id;
+        END;
+
+        -- Migration bookkeeping (dropped after commit, design §14) ---------
+        CREATE TABLE migration_state (
+          key TEXT PRIMARY KEY,
+          value ANY
+        ) STRICT;
+        CREATE TABLE migration_source_item (
+          relative_path TEXT PRIMARY KEY,
+          size INTEGER, mtime_ns INTEGER, file_id INTEGER
+        ) STRICT, WITHOUT ROWID;
+        """)
+    }
+}

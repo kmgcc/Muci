@@ -11,42 +11,13 @@ nonisolated struct LibraryContext: Sendable, Equatable {
     let id: UUID
     let mode: MusicLibraryMode
     let rootURL: URL
-    let rootBookmarkData: Data
+    /// Grows with every library opened in this process.
     let generation: UInt64
-    let paths: LibraryPaths
 
-    init(
-        id: UUID,
-        mode: MusicLibraryMode,
-        rootURL: URL,
-        rootBookmarkData: Data,
-        generation: UInt64
-    ) {
-        let paths = LibraryPaths(rootURL: rootURL)
+    init(id: UUID, mode: MusicLibraryMode, rootURL: URL, generation: UInt64) {
         self.id = id
         self.mode = mode
-        self.rootURL = paths.rootURL
-        self.rootBookmarkData = rootBookmarkData
+        self.rootURL = rootURL.standardizedFileURL
         self.generation = generation
-        self.paths = paths
-    }
-
-    init(
-        manifest: MusicLibraryManifest,
-        rootURL: URL,
-        rootBookmarkData: Data,
-        generation: UInt64
-    ) {
-        self.init(
-            id: manifest.libraryID,
-            mode: manifest.mode,
-            rootURL: rootURL,
-            rootBookmarkData: rootBookmarkData,
-            generation: generation
-        )
-    }
-
-    func isCurrent(generation candidate: UInt64) -> Bool {
-        generation == candidate
     }
 }

@@ -17,12 +17,17 @@ struct SkinNativeLyricsMount: NSViewRepresentable {
             lyrics.removeFromSuperview()
             container.addSubview(lyrics)
         }
+        // The scene's frame is the visible area; another host may have cropped the view.
+        lyrics.visibleCanvasRect = nil
         lyrics.frame = container.bounds
         lyrics.autoresizingMask = [.width, .height]
     }
 
     static func dismantleNSView(_ container: Container, coordinator: ()) {
-        for child in container.subviews { child.removeFromSuperview() }
+        for child in container.subviews {
+            child.removeFromSuperview()
+            NativeLyricsSurfaceManager.shared.viewWasDetached(child)
+        }
     }
 
     final class Container: NSView {

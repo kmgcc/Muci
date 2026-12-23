@@ -159,11 +159,7 @@ struct ExternalPlaybackInfoEditorView: View {
         var saved = metadataStore.saveOverride(override, for: stableKey)
 
         if let artworkData, artworkData != initialArtworkData {
-            saved = metadataStore.storeNetworkArtwork(
-                artworkData,
-                for: stableKey,
-                source: "manualOverride"
-            ) && saved
+            saved = metadataStore.chooseArtwork(artworkData, for: stableKey) && saved
         }
 
         if lyricsText != initialLyricsText {

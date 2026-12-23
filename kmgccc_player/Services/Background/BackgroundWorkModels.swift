@@ -216,6 +216,7 @@ nonisolated enum BackgroundWaitReason: String, CaseIterable, Equatable, Sendable
     case memoryPressure
     case systemBusy
     case confirmingIdle
+    case storage
     case libraryBusy
     case importing
     case userActive
@@ -234,6 +235,7 @@ nonisolated enum BackgroundWaitReason: String, CaseIterable, Equatable, Sendable
         case .memoryPressure: "内存紧张，稍后继续"
         case .systemBusy: "系统负载较高，稍后继续"
         case .confirmingIdle: "等待空闲"
+        case .storage: "资料库暂时无法写入"
         case .libraryBusy: "资料库正在更新"
         case .importing: "正在导入歌曲"
         case .userActive: "正在使用，稍后继续"
@@ -251,6 +253,8 @@ nonisolated enum BackgroundHoldKind: String, CaseIterable, Sendable {
     case libraryWrite
     case importing
     case fullscreen
+    /// The library cannot be written: no room, or its file is damaged.
+    case storage
 }
 
 /// Counts live holds. Releasing from any thread is safe; the scheduler is

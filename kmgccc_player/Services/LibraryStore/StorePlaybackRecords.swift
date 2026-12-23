@@ -1,0 +1,240 @@
+//
+//  StorePlaybackRecords.swift
+//  kmgccc_player
+//
+//  What playback leaves behind in a library: track statistics and the
+//  history timeline (design §9.4). Statistics are re-applied inside the
+//  store's transaction to the stored value, so a concurrent writer never
+//  loses a count; history rows are appended off the main thread.
+//
+
+import Foundation
+import MuciLibraryStore
+
+extension TrackPreferenceStats {
+    nonisolated init(_ stored: TrackStats) {
+        func date(_ ms: Int64?) -> Date? { ms.map { Date(timeIntervalSince1970: Double($0) / 1000) } }
+        self.init()
+        playCount = stored.playCount
+        completePlayCount = stored.completePlayCount
+        skipCount = stored.skipCount
+        quickSkipCount = stored.quickSkipCount
+        totalPlayedSeconds = Double(stored.totalPlayedMs) / 1000
+        lastPlayedAt = date(stored.lastPlayedAt)
+        lastCompletedAt = date(stored.lastCompletedAt)
+        lastSkippedAt = date(stored.lastSkippedAt)
+        manualLikeState = ManualLikeState(rawValue: stored.like.rawValue) ?? .none
+    }
+
+    /// Changes only what playback counts; the rest of `stats` is the store's.
+    nonisolated func write(to stats: inout TrackStats) {
+        func ms(_ date: Date?) -> Int64? { date.map { Int64(($0.timeIntervalSince1970 * 1000).rounded()) } }
+        stats.playCount = playCount
+        stats.completePlayCount = completePlayCount
+        stats.skipCount = skipCount
+        stats.quickSkipCount = quickSkipCount
+        stats.totalPlayedMs = Int64((totalPlayedSeconds * 1000).rounded())
+        stats.lastPlayedAt = ms(lastPlayedAt)
+        stats.lastCompletedAt = ms(lastCompletedAt)
+        stats.lastSkippedAt = ms(lastSkippedAt)
+        stats.like = LikeState(rawValue: manualLikeState.rawValue) ?? .none
+    }
+}
+
+extension ShuffleAffinity.Candidate {
+    nonisolated init(_ stored: ShuffleCandidate) {
+        self.init(stats: TrackPreferenceStats(stored.stats), duration: Double(stored.durationMs) / 1000)
+    }
+}
+
+/// Writes statistics changes in order. Each change runs again on the stored
+/// value and the result is read back into the in-memory cache once no later
+/// change of the same track is waiting.
+@MainActor
+final class StoreStatsWriter {
+    private let store: LibraryStore
+    weak var cache: PreferenceStatsService?
+    private var tail: Task<Void, Never>?
+    private var waiting: [UUID: Int] = [:]
+
+    init(store: LibraryStore) {
+        self.store = store
+    }
+
+    func write(_ trackID: UUID, update: @escaping @Sendable (inout TrackPreferenceStats) -> Void) {
+        let previous = tail
+        let store = store
+        waiting[trackID, default: 0] += 1
+        tail = Task { [weak self] in
+            await previous?.value
+            let key = trackID.uuidString
+            var stored: TrackStats?
+            do {
+                try await store.updateStats([key]) { _, stats in
+                    var value = TrackPreferenceStats(stats)
+                    update(&value)
+                    value.write(to: &stats)
+                }
+                stored = try await store.reading { try $0.trackStats([key])[key] }
+            } catch {
+                Log.error("[StoreStats] write failed track=\(key): \(error)", category: .library)
+            }
+            self?.finish(trackID, stored: stored)
+        }
+    }
+
+    private func finish(_ trackID: UUID, stored: TrackStats?) {
+        let left = (waiting[trackID] ?? 1) - 1
+        waiting[trackID] = left > 0 ? left : nil
+        guard left <= 0, let stored else { return }
+        cache?.replaceStats(for: trackID, with: TrackPreferenceStats(stored))
+    }
+
+    /// Settings' "重置播放统计数据": every track's counts and preference go
+    /// back to zero, likes stay. Runs after the queued writes; returns
+    /// the number of tracks, nil when the store refused.
+    func resetAll() async -> Int? {
+        let previous = tail
+        let store = store
+        let reset = Task { () -> [String: TrackStats]? in
+            await previous?.value
+            do {
+                let ids = try await store.reading { try $0.trackIDs(scope: .all, sort: .title).value }
+                _ = try await store.resetStats(ids, likes: false)
+                return try await store.reading { try $0.trackStats(ids) }
+            } catch {
+                Log.error("[StoreStats] reset failed: \(error)", category: .library)
+                return nil
+            }
+        }
+        tail = Task { _ = await reset.value }
+        guard let stored = await reset.value else { return nil }
+        for (key, stats) in stored {
+            guard let id = UUID(uuidString: key), waiting[id] == nil, cache?.cachedStats(for: id) != nil else { continue }
+            cache?.replaceStats(for: id, with: TrackPreferenceStats(stats))
+        }
+        return stored.count
+    }
+
+    /// Waits for every queued write: before the session closes.
+    func drain() async {
+        await tail?.value
+    }
+}
+
+/// A library's history: `playback_event` rows. Removing a track keeps
+/// its rows (the title, artist and album are a snapshot).
+@MainActor
+final class StorePlaybackHistory: PlaybackHistoryBackend {
+    private let store: LibraryStore
+    /// Row IDs of the items handed out, for deletion by item ID.
+    private var rowIDs: [UUID: Int64] = [:]
+
+    init(store: LibraryStore) {
+        self.store = store
+    }
+
+    func append(_ entry: PlaybackHistoryEntry) async -> Bool {
+        do {
+            try await store.recordPlaybackEvent(Self.input(entry))
+            return true
+        } catch {
+            Log.error("[StoreHistory] append failed: \(error)", category: .library)
+            return false
+        }
+    }
+
+    /// The termination flush blocks the main thread on the store's writer,
+    /// which never needs the main actor.
+    func appendAndWait(_ entry: PlaybackHistoryEntry) -> Bool {
+        let store = store
+        let input = Self.input(entry)
+        let done = DispatchSemaphore(value: 0)
+        let result = StoreWriteResult()
+        Task.detached {
+            do { try await store.recordPlaybackEvent(input); result.succeeded = true } catch {}
+            done.signal()
+        }
+        guard done.wait(timeout: .now() + 2) == .success else { return false }
+        return result.succeeded
+    }
+
+    /// Appends are awaited by their callers; nothing is queued here.
+    func waitForPendingWrites() {}
+
+    func items(from start: Date?, to end: Date?, limit: Int?) -> [PlaybackHistoryItem] {
+        do {
+            let events = try store.playbackHistory(from: start.map(Self.ms), to: end.map(Self.ms), limit: limit)
+            return events.map { event in
+                let item = Self.item(event)
+                rowIDs[item.id] = event.id
+                return item
+            }
+        } catch {
+            Log.warning("[StoreHistory] fetch failed: \(error)", category: .library)
+            return []
+        }
+    }
+
+    func count(before date: Date) -> Int {
+        (try? store.playbackHistoryCount(before: Self.ms(date))) ?? 0
+    }
+
+    func delete(_ ids: Set<UUID>) async -> Bool {
+        let rows = ids.compactMap { rowIDs[$0] }
+        guard !rows.isEmpty else { return true }
+        do {
+            try await store.deletePlaybackHistory(eventIDs: rows)
+            ids.forEach { rowIDs[$0] = nil }
+            return true
+        } catch {
+            Log.error("[StoreHistory] delete failed: \(error)", category: .library)
+            return false
+        }
+    }
+
+    func deleteAll() async -> Bool {
+        do {
+            try await store.deletePlaybackHistory(before: Int64.max)
+            rowIDs.removeAll()
+            return true
+        } catch {
+            Log.error("[StoreHistory] clear failed: \(error)", category: .library)
+            return false
+        }
+    }
+
+    nonisolated static func item(_ event: PlaybackEvent) -> PlaybackHistoryItem {
+        PlaybackHistoryItem(
+            id: event.eventUUID.flatMap(UUID.init(uuidString:)) ?? rowUUID(event.id), trackID: event.trackID.flatMap(UUID.init(uuidString:)) ?? removedTrack,
+            playedAt: Date(timeIntervalSince1970: Double(event.playedAt) / 1000), title: event.title ?? "", artist: event.artist ?? "", album: event.album ?? "",
+            duration: Double(event.durationMs ?? 0) / 1000, playedSeconds: Double(event.playedMs ?? 0) / 1000)
+    }
+
+    /// Rows of removed tracks point nowhere.
+    private nonisolated static let removedTrack = UUID(uuid: (0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))
+
+    /// Only rows written without an event UUID (none so far) need this.
+    private nonisolated static func rowUUID(_ id: Int64) -> UUID {
+        UUID(uuidString: String(format: "00000000-0000-4000-8000-%012llx", id)) ?? removedTrack
+    }
+
+    nonisolated static func ms(_ date: Date) -> Int64 {
+        Int64((date.timeIntervalSince1970 * 1000).rounded())
+    }
+
+    private static func input(_ entry: PlaybackHistoryEntry) -> PlaybackEventInput {
+        PlaybackEventInput(
+            trackID: entry.trackID.uuidString,
+            playedAt: ms(entry.playedAt),
+            playedMs: Int64((max(0, entry.playedSeconds) * 1000).rounded()),
+            durationMs: Int64((max(0, entry.duration) * 1000).rounded()),
+            outcome: entry.outcome,
+            details: entry.details
+        )
+    }
+}
+
+private nonisolated final class StoreWriteResult: @unchecked Sendable {
+    var succeeded = false
+}

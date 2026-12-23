@@ -2,7 +2,7 @@
 //  PlaylistArtworkGenerator.swift
 //  myPlayer2
 //
-//  Deterministic playlist artwork generation plus canonical detail-header artwork resolution.
+//  Deterministic playlist artwork generation.
 //
 
 import AppKit
@@ -11,14 +11,6 @@ struct PlaylistArtworkSnapshot: Sendable {
     let id: UUID
     let artworkData: Data?
     let artworkFileURL: URL?
-
-    @MainActor
-    init(track: Track) {
-        self.id = track.id
-        let artworkFileURL = track.existingArtworkURL()
-        self.artworkData = artworkFileURL == nil ? track.artworkData : nil
-        self.artworkFileURL = artworkFileURL
-    }
 
     nonisolated init(id: UUID, artworkData: Data?, artworkFileURL: URL? = nil) {
         self.id = id
@@ -162,11 +154,6 @@ actor PlaylistArtworkGenerator {
             }
         }
         return result
-    }
-
-    static func contentSignature(tracks: [Track]) -> String {
-        let sortedIDs = tracks.map(\.id.uuidString).sorted().joined()
-        return String(stableHash(for: sortedIDs))
     }
 
     private static nonisolated func luminance(_ color: NSColor) -> CGFloat {
@@ -338,240 +325,5 @@ actor PlaylistArtworkGenerator {
 
     private static nonisolated func logGenerator(_ message: String) {
         print("🎨 [PlaylistArtworkGenerator] \(message)")
-    }
-}
-
-@MainActor
-final class DetailHeaderArtworkResolver {
-    private let libraryService: LocalLibraryService
-    private let paths: LibraryPaths
-    private let generator = PlaylistArtworkGenerator.shared
-
-    init(libraryService: LocalLibraryService) {
-        self.libraryService = libraryService
-        self.paths = libraryService.paths
-    }
-
-    /// Locates a playlist's persisted artwork without decoding it: `image`
-    /// is nil and `fileURL` points at the file. Grids of covers use this and
-    /// decode through `PlaylistArtworkPipeline`, off the main thread.
-    func resolvePersistedFile(playlistID: UUID, selectionIdentity: String) -> ResolvedHeaderArtwork? {
-        guard let file = libraryService.persistedPlaylistArtworkFile(playlistID: playlistID) else {
-            return nil
-        }
-        return ResolvedHeaderArtwork(
-            selectionIdentity: selectionIdentity,
-            selectionType: .playlist,
-            source: file.source == .custom ? .custom : .persistedGenerated,
-            image: nil,
-            fileURL: file.fileURL,
-            generationSignature: nil
-        )
-    }
-
-    func resolveImmediately(for request: DetailHeaderArtworkRequest) -> ResolvedHeaderArtwork? {
-        switch request {
-        case .playlist(let selectionIdentity, let playlistID, _):
-            let record = libraryService.loadPlaylistArtworkRecord(playlistID: playlistID)
-
-            if let custom = record.customArtwork {
-                return ResolvedHeaderArtwork(
-                    selectionIdentity: selectionIdentity,
-                    selectionType: .playlist,
-                    source: .custom,
-                    image: custom.image,
-                    fileURL: custom.fileURL,
-                    generationSignature: nil
-                )
-            }
-
-            // Rule: Once generated artwork exists, it stays stable regardless of content changes.
-            // Only manual user action can change it (import custom or explicit regenerate).
-            if let generated = record.generatedArtwork {
-                return ResolvedHeaderArtwork(
-                    selectionIdentity: selectionIdentity,
-                    selectionType: .playlist,
-                    source: .persistedGenerated,
-                    image: generated.image,
-                    fileURL: generated.fileURL,
-                    generationSignature: nil
-                )
-            }
-
-            return nil
-
-        case .artist(let selectionIdentity, let entry, let tracks):
-            if let data = entry.artworkData,
-               let image = ArtworkLoader.headerPreviewImage(data: data, maxPixelSize: 320)
-            {
-                let fileURL = entry.artworkFileURL ?? entry.artworkFileName.map {
-                    paths.artistFolderURL(for: entry.id).appendingPathComponent($0)
-                }
-                return ResolvedHeaderArtwork(
-                    selectionIdentity: selectionIdentity,
-                    selectionType: .artist,
-                    source: .custom,
-                    image: image,
-                    fileURL: fileURL,
-                    generationSignature: nil
-                )
-            }
-
-            if let fileURL = entry.artworkFileURL ?? entry.artworkFileName.map({
-                paths.artistFolderURL(for: entry.id).appendingPathComponent($0)
-            }),
-               let image = ArtworkLoader.headerPreviewImage(fileURL: fileURL, maxPixelSize: 320) {
-                return ResolvedHeaderArtwork(
-                    selectionIdentity: selectionIdentity,
-                    selectionType: .artist,
-                    source: .custom,
-                    image: image,
-                    fileURL: fileURL,
-                    generationSignature: nil
-                )
-            }
-
-            let placeholderImage = ArtistArtworkGenerator.placeholderArtwork(
-                artistName: entry.displayName,
-                trackSources: tracks.map { $0.artistArtworkSource() }
-            )
-            return ResolvedHeaderArtwork(
-                selectionIdentity: selectionIdentity,
-                selectionType: .artist,
-                source: .placeholder,
-                image: placeholderImage,
-                fileURL: nil,
-                generationSignature: nil
-            )
-
-        case .album(let selectionIdentity, let entry, let fallbackImage):
-            let artworkFileURL = entry.artworkFileURL ?? entry.artworkFileName.map {
-                paths.albumFolderURL(for: entry.id).appendingPathComponent($0)
-            }
-            if let data = entry.artworkData,
-               let image = ArtworkLoader.squareHeaderPreviewImage(data: data, maxPixelSize: 320) {
-                return ResolvedHeaderArtwork(
-                    selectionIdentity: selectionIdentity,
-                    selectionType: .album,
-                    source: .custom,
-                    image: image,
-                    fileURL: artworkFileURL,
-                    generationSignature: nil
-                )
-            }
-            if let artworkFileURL,
-               let image = ArtworkLoader.squareHeaderPreviewImage(
-                fileURL: artworkFileURL,
-                maxPixelSize: 320
-               ) {
-                return ResolvedHeaderArtwork(
-                    selectionIdentity: selectionIdentity,
-                    selectionType: .album,
-                    source: .custom,
-                    image: image,
-                    fileURL: artworkFileURL,
-                    generationSignature: nil
-                )
-            }
-
-            let fallbackPreview = entry.artworkData.flatMap {
-                ArtworkLoader.squareHeaderPreviewImage(data: $0, maxPixelSize: 320)
-            } ?? fallbackImage
-            if let image = fallbackPreview {
-                return ResolvedHeaderArtwork(
-                    selectionIdentity: selectionIdentity,
-                    selectionType: .album,
-                    source: .albumFallback,
-                    image: image,
-                    fileURL: nil,
-                    generationSignature: nil
-                )
-            }
-
-            return ResolvedHeaderArtwork(
-                selectionIdentity: selectionIdentity,
-                selectionType: .album,
-                source: .placeholder,
-                image: nil,
-                fileURL: nil,
-                generationSignature: nil
-            )
-        }
-    }
-
-    /// `priority` is the quality of service of the generation; background
-    /// preparation passes its own so idle work does not run at user level.
-    func resolveDeferredArtwork(
-        for request: DetailHeaderArtworkRequest,
-        priority: TaskPriority = .userInitiated
-    ) async -> ResolvedHeaderArtwork? {
-        switch request {
-        case .playlist(let selectionIdentity, let playlistID, let tracks):
-            // Existing artwork wins (Rule: artwork is stable). Return its file
-            // undecoded; callers already decode from fileURL off the main thread.
-            if let persisted = resolvePersistedFile(playlistID: playlistID, selectionIdentity: selectionIdentity) {
-                return persisted
-            }
-
-            // No artwork exists - generate for first-time initialization only
-            let snapshots = tracks.map { PlaylistArtworkSnapshot(track: $0) }
-
-            guard let image = await generator.generateArtwork(
-                playlistID: playlistID,
-                snapshots: snapshots,
-                priority: priority
-            ) else {
-                logResolver("selectionType=playlist selectionIdentity=\(playlistID) source=first-generation phase=generation-failed")
-                return nil
-            }
-
-            // Double-check if artwork was created while we were generating (race condition)
-            let postGenerationRecord = libraryService.loadPlaylistArtworkRecord(playlistID: playlistID)
-            if let custom = postGenerationRecord.customArtwork {
-                return ResolvedHeaderArtwork(
-                    selectionIdentity: selectionIdentity,
-                    selectionType: .playlist,
-                    source: .custom,
-                    image: custom.image,
-                    fileURL: custom.fileURL,
-                    generationSignature: nil
-                )
-            }
-            if let generated = postGenerationRecord.generatedArtwork {
-                return ResolvedHeaderArtwork(
-                    selectionIdentity: selectionIdentity,
-                    selectionType: .playlist,
-                    source: .persistedGenerated,
-                    image: generated.image,
-                    fileURL: generated.fileURL,
-                    generationSignature: nil
-                )
-            }
-
-            // Save the newly generated artwork
-            let signature = PlaylistArtworkGenerator.contentSignature(tracks: tracks)
-            libraryService.savePlaylistGeneratedArtwork(
-                playlistID: playlistID,
-                image: image,
-                signature: signature
-            )
-
-            let generatedURL = paths.playlistGeneratedArtworkURL(for: playlistID)
-            return ResolvedHeaderArtwork(
-                selectionIdentity: selectionIdentity,
-                selectionType: .playlist,
-                source: .newlyGenerated,
-                image: image,
-                fileURL: generatedURL,
-                generationSignature: nil
-            )
-
-        case .artist, .album:
-            return nil
-        }
-    }
-
-    private func logResolver(_ message: String) {
-        print("🎨 [HeaderArtworkResolver] \(message)")
     }
 }

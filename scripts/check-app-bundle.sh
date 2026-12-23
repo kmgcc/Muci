@@ -35,6 +35,8 @@ else
 fi
 CONTENTS="$APP/Contents"
 RESOURCES="$CONTENTS/Resources"
+# shellcheck source=scripts/lib/minimum-macos.sh
+source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/minimum-macos.sh"
 
 require_directory "$APP" "App bundle"
 require_file "$CONTENTS/Info.plist" "App Info.plist"
@@ -121,6 +123,10 @@ for text_file in \
   fi
 done
 
+newer="$(binaries_needing_newer_macos "$APP")"
+[[ -z "$newer" ]] || fail "$(printf 'Binaries need a macOS newer than %s:\n%s' "$MINIMUM_MACOS" "$newer")"
+
 echo "[OK] Required App bundle components are present."
+echo "[OK] Every binary runs on macOS $MINIMUM_MACOS."
 echo "[OK] Basic forbidden-entry checks passed."
 echo "This presence check is not a functional smoke test or a release audit."

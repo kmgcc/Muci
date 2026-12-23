@@ -2,48 +2,24 @@
 //  NextSongLyricsPreloader.swift
 //  myPlayer2
 //
-//  Reads the next song's lyric sidecar ahead of the track change.
+//  Reads the next song's lyrics ahead of the track change.
 //
 
 import Foundation
 
-/// Reads lyric sidecar files without touching the main actor. Both the
-/// playing song's hydration and the next song's preload use it, so the
-/// normalization rules stay in one place.
-nonisolated enum LyricsSidecarReader {
-    nonisolated static func loadTTML(ttmlURL: URL?, fallbackURL: URL?) -> String? {
-        if let ttmlURL,
-           let text = try? String(contentsOf: ttmlURL, encoding: .utf8),
-           let ttml = LyricsFormatSupport.normalizedTTMLText(text) {
-            return ttml
-        }
-        if let fallbackURL,
-           fallbackURL.lastPathComponent.lowercased().hasSuffix(".ttml"),
-           let text = try? String(contentsOf: fallbackURL, encoding: .utf8),
-           let ttml = LyricsFormatSupport.normalizedTTMLText(text) {
-            return ttml
-        }
-        return nil
-    }
-}
-
-/// Reads and normalizes the next queued song's sidecar lyrics as upcoming
-/// work of the App scheduler, so the lyrics are on the song when it starts.
-/// The result goes to the same place the playing song's hydration writes: the
-/// track's own lyric text, which the presentation reads from. Only local
-/// files are read; nothing is searched online.
+/// Has the next queued song's content, lyrics included, read as upcoming
+/// work of the App scheduler, so it is there when the song starts. Only the
+/// library is read; nothing is searched online.
 @MainActor
 final class NextSongLyricsPreloader {
     private weak var scheduler: BackgroundWorkScheduler?
+    private weak var contentSource: (any NowPlayingContentSource)?
     private var owner: BackgroundWorkOwner = .app
     private var handle: BackgroundTaskHandle?
-    private var lastCurrentTrackID: UUID?
-    private var lastNextTrackID: UUID?
-    private var preloadedTrackID: UUID?
-    private let trackLookup: @MainActor (UUID) -> Track?
+    private var current: (track: UUID, next: UUID?)?
 
-    init(trackLookup: @escaping @MainActor (UUID) -> Track?) {
-        self.trackLookup = trackLookup
+    init(contentSource: any NowPlayingContentSource) {
+        self.contentSource = contentSource
     }
 
     func bind(scheduler: BackgroundWorkScheduler, owner: BackgroundWorkOwner) {
@@ -63,23 +39,12 @@ final class NextSongLyricsPreloader {
             return
         }
         let next = nextTrack()
-        guard currentTrack.id != lastCurrentTrackID || next?.id != lastNextTrackID else { return }
-        lastCurrentTrackID = currentTrack.id
-        lastNextTrackID = next?.id
-        if let oldPreloadedID = preloadedTrackID, oldPreloadedID != currentTrack.id {
-            trackLookup(oldPreloadedID)?.releaseFileBackedLyricsText()
-        }
-        preloadedTrackID = nil
+        guard current?.track != currentTrack.id || current?.next != next?.id else { return }
+        current = (currentTrack.id, next?.id)
         handle?.cancel()
         handle = nil
 
-        guard let next, next.id != currentTrack.id, next.ttmlLyricText?.isEmpty != false else { return }
-        let ttmlURL = next.resolvedTTMLURL()
-        let fallbackURL = next.resolvedLyricsURL()
-        guard ttmlURL != nil || fallbackURL != nil else { return }
-
-        preloadedTrackID = next.id
-        let trackID = next.id
+        guard let next, next.id != currentTrack.id else { return }
         handle = scheduler.submitWork(
             owner: owner,
             domain: .nextSongLyrics,
@@ -87,29 +52,17 @@ final class NextSongLyricsPreloader {
             resources: [.disk]
         ) { [weak self] context in
             guard (try? await context.checkpoint()) != nil else { return }
-            let ttml = await Task.detached(priority: context.taskPriority) {
-                LyricsSidecarReader.loadTTML(ttmlURL: ttmlURL, fallbackURL: fallbackURL)
-            }.value
-            guard let ttml, (try? await context.checkpoint()) != nil else { return }
-            await self?.apply(ttml, toTrack: trackID)
+            await self?.preload(next)
         }
     }
 
-    private func apply(_ ttml: String, toTrack trackID: UUID) {
-        guard preloadedTrackID == trackID,
-              let track = trackLookup(trackID),
-              track.ttmlLyricText?.isEmpty != false else { return }
-        track.ttmlLyricText = ttml
+    private func preload(_ track: Track) async {
+        await contentSource?.preload(track)
     }
 
     func reset() {
         handle?.cancel()
         handle = nil
-        lastCurrentTrackID = nil
-        lastNextTrackID = nil
-        if let preloadedID = preloadedTrackID {
-            trackLookup(preloadedID)?.releaseFileBackedLyricsText()
-        }
-        preloadedTrackID = nil
+        current = nil
     }
 }

@@ -240,7 +240,6 @@ final class AppKitMainSplitWindowController: NSWindowController, NSWindowDelegat
         // The window belongs to the process, while its panes belong to a
         // library. Keep the window alive throughout the asynchronous handoff.
         _ = rebuildState.recordRelease()
-        controller.splitViewController.playlistPageController.releaseForSessionTeardown()
         controller.splitViewController.onToolbarTrackingReady = nil
         if let window = controller.window {
             controller.toolbarController?.detachFromWindow(window)
@@ -549,7 +548,6 @@ private final class AppKitMainRootViewController: NSViewController {
         self.backgroundController = NSHostingController(
             rootView: AppKitMainWindowArtBackgroundLayer(
                 appSession: appSession,
-                playlistPageController: splitViewController.playlistPageController,
                 artBackgroundController: splitViewController.artBackgroundController
             )
         )
@@ -654,7 +652,8 @@ private final class AppKitMainRootViewController: NSViewController {
                 self?.setFileDropOverlayVisible(isActive)
             }
             routingRoot.onImportFileDrop = { [weak self] urls in
-                self?.importDroppedFileURLs(urls)
+                guard !urls.isEmpty, let importer = self?.appSession.storeSession?.importer else { return }
+                Task { await importer.importDropped(urls) }
             }
         }
 
@@ -842,16 +841,6 @@ private final class AppKitMainRootViewController: NSViewController {
         }
     }
 
-    private func importDroppedFileURLs(_ urls: [URL]) {
-        guard !urls.isEmpty else { return }
-        let contentMode = appSession.uiState.contentMode
-        Task { @MainActor in
-            await appSession.libraryVM?.importDroppedURLsToCurrentContext(
-                urls,
-                contentMode: contentMode
-            )
-        }
-    }
 }
 
 // MARK: - Custom zoom window

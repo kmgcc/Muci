@@ -13,7 +13,8 @@ import SwiftUI
 struct PlaylistEditSheet: View {
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(LibraryViewModel.self) private var libraryVM
+
+    let writes: StoreLibraryWrites
 
     // MARK: - Editable State
 
@@ -50,19 +51,8 @@ struct PlaylistEditSheet: View {
         guard !trimmedName.isEmpty else { return }
 
         Task {
-            _ = await libraryVM.createPlaylist(name: trimmedName)
+            _ = await writes.createPlaylist(name: trimmedName)
             dismiss()
         }
     }
-}
-
-// MARK: - Preview
-
-#Preview("New Playlist") {
-    let repository = StubLibraryRepository()
-    let libraryVM = LibraryViewModel.preview(repository: repository)
-
-    PlaylistEditSheet()
-        .environment(libraryVM)
-        .environmentObject(ThemeStore.shared)
 }

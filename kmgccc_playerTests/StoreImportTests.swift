@@ -1,0 +1,445 @@
+import AVFoundation
+import GRDB
+@testable import MuciLibraryStore
+import SwiftUI
+import XCTest
+@testable import kmgccc_player
+
+/// design §9.5, §10.5, §12.3: the app's side of importing into a library
+/// and deleting from it, on real audio files.
+@MainActor
+final class StoreImportTests: XCTestCase {
+    private var root: URL!
+    private var music: URL!
+    private var session: StoreLibrarySession!
+    private let uiState = UIStateViewModel()
+    private let scheduler = BackgroundWorkScheduler(conditions: SystemConditionMonitor())
+
+    override func setUp() async throws {
+        root = FileManager.default.temporaryDirectory.appendingPathComponent("store-import-\(UUID().uuidString)").resolvingSymlinksInPath()
+        music = root.appendingPathComponent("Music", isDirectory: true)
+        try FileManager.default.createDirectory(at: music, withIntermediateDirectories: true)
+        scheduler.start()
+    }
+
+    override func tearDown() async throws {
+        if let session, let store = session.store, let info = try? store.libraryInfo() {
+            await session.close()
+            // The index of this library lives outside it.
+            try? FileManager.default.removeItem(at: LibraryDerivedData.root(libraryID: info.id, instanceID: info.instanceID).deletingLastPathComponent())
+        }
+        session = nil
+        try? FileManager.default.removeItem(at: root)
+    }
+
+    private func open(mode: String, at parent: URL? = nil) async throws -> LibraryStore {
+        let library = (parent ?? root).appendingPathComponent("Library", isDirectory: true)
+        let created = try LibraryStore.create(at: library, name: "L", mode: mode)
+        let id = try XCTUnwrap(UUID(uuidString: try created.libraryInfo().id))
+        try created.close()
+        session = StoreLibrarySession(context: LibraryContext(
+            id: id, mode: .referenced, rootURL: library, generation: 1))
+        try await session.open(registry: LibraryRegistryV2())
+        await session.load()
+        session.attach(uiState: uiState, scheduler: scheduler, loudnessEnabled: false, looksUpOnline: false)
+        return try XCTUnwrap(session.store)
+    }
+
+    @discardableResult
+    private func audio(_ path: String, seconds: Double = 2, tone: Float = 0.1, settings: [String: Any]? = nil) throws -> URL {
+        let url = music.appendingPathComponent(path)
+        try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
+        let file = try AVAudioFile(forWriting: url, settings: settings ?? format.settings)
+        let frames = AVAudioFrameCount(seconds * 44_100)
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames))
+        buffer.frameLength = frames
+        for i in 0..<Int(frames) { buffer.floatChannelData![0][i] = tone * sin(Float(i) * 0.05) }
+        try file.write(from: buffer)
+        return url
+    }
+
+    private func sheet(_ path: String, for audio: String) throws -> URL {
+        let url = music.appendingPathComponent(path)
+        try """
+            PERFORMER "Band"
+            TITLE "Record"
+            FILE "\(audio)" WAVE
+              TRACK 01 AUDIO
+                TITLE "One"
+                INDEX 01 00:00:00
+              TRACK 02 AUDIO
+                TITLE "Two"
+                INDEX 01 00:01:00
+            """.write(to: url, atomically: true, encoding: .utf8)
+        return url
+    }
+
+    private func strings(_ sql: String) throws -> [String] {
+        try XCTUnwrap(session.store).pool.read { try String.fetchAll($0, sql: sql) }
+    }
+
+    private func importFiles(_ urls: [URL], to target: StoreImportService.Target = .init()) async throws -> ImportSummary {
+        let summary = await session.importer?.importFiles(urls, to: target, origin: .menu)
+        return try XCTUnwrap(summary)
+    }
+
+    func testInPlaceImportRecordsSourcesAndPlays() async throws {
+        let store = try await open(mode: "referenced")
+        try audio("Album/Artist - Song.wav")
+        let single = try audio("Elsewhere/Loose.wav", tone: 0.2)
+        let playlist = try await store.createPlaylist(name: "P")
+        let summary = try await importFiles([music.appendingPathComponent("Album"), single], to: .init(playlistID: playlist))
+        XCTAssertEqual(summary.newTracks, 2)
+        XCTAssertEqual(summary.failed, 0, "\(summary.failures)")
+        // No tags: the file name fills title and artist.
+        XCTAssertEqual(try strings("SELECT artist_display || '/' || title FROM track ORDER BY title"), ["/Loose", "Artist/Song"])
+        XCTAssertEqual(try strings("SELECT kind || ':' || display_name FROM source ORDER BY kind"), ["directory:Album", "file:Loose.wav"])
+        XCTAssertEqual(try strings("SELECT relative_path FROM media_location ORDER BY relative_path"), ["Artist - Song.wav", "Loose.wav"])
+        XCTAssertEqual(try strings("SELECT s.display_name FROM playlist_source_binding b JOIN source s ON s.id = b.source_id"), ["Album"])
+        XCTAssertEqual(try store.playlistDetail(playlist).value?.trackCount, 2)
+
+        // Both play through their source, right after the import.
+        let playback = try XCTUnwrap(session.playback)
+        let tracks = try await playback.tracks(try strings("SELECT id FROM track"), session: session)
+        let resolver = LocalAudioResourceResolver(paths: kmgccc_player.LibraryPaths(rootURL: session.context.rootURL),
+                                                  authorizedSourceRoots: playback.sourceRoots.snapshot())
+        for track in tracks { XCTAssertNoThrow(try resolver.resolve(track.mediaLocator)) }
+
+        // The same again adds nothing; the outer folder takes the inner source in.
+        let again = try await importFiles([music.appendingPathComponent("Album"), single])
+        XCTAssertEqual(again.newTracks, 0)
+        XCTAssertEqual(again.duplicates, 2)
+        _ = try await importFiles([music])
+        XCTAssertEqual(try strings("SELECT display_name FROM source WHERE kind = 'directory'"), ["Music"])
+        XCTAssertEqual(try strings("SELECT count(*) FROM track"), ["2"])
+    }
+
+    func testPageNamesTheSongs() async throws {
+        _ = try await open(mode: "managed")
+        let url = try audio("x.wav")
+        _ = try await importFiles([url], to: .init(override: .init(artist: "Zed")))
+        XCTAssertEqual(try strings("SELECT artist_display FROM track"), ["Zed"])
+        XCTAssertEqual(try strings("SELECT origin FROM metadata_value WHERE field = 'artist'"), ["user"])
+    }
+
+    func testManagedCopyLeavesWithItsSong() async throws {
+        _ = try await open(mode: "managed")
+        let original = try audio("a.wav")
+        _ = try await importFiles([original])
+        let path = try XCTUnwrap(strings("SELECT managed_path FROM media_location").first)
+        let copy = session.context.rootURL.appendingPathComponent("Media/" + path)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: copy.path))
+        XCTAssertEqual(try strings("SELECT count(*) FROM source"), ["0"])
+        let id = try XCTUnwrap(strings("SELECT id FROM track").first.flatMap(UUID.init(uuidString:)))
+        await StoreLibraryWrites(session: session, uiState: uiState).deleteTracks([id])
+        XCTAssertEqual(try strings("SELECT count(*) FROM track"), ["0"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: copy.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: original.path))
+    }
+
+    func testDeletingInPlaceKeepsTheFileAndScansPassItOver() async throws {
+        let store = try await open(mode: "referenced")
+        let file = try audio("a.wav")
+        _ = try await importFiles([music])
+        let id = try XCTUnwrap(strings("SELECT id FROM track").first.flatMap(UUID.init(uuidString:)))
+        await StoreLibraryWrites(session: session, uiState: uiState).deleteTracks([id])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+        let source = try XCTUnwrap(store.sources().value.first)
+        try audio("b.wav", tone: 0.3)
+        await session.sync?.scan(source.id)
+        XCTAssertEqual(try strings("SELECT title FROM track"), ["b"])
+        // Choosing it again is a wish to have it.
+        _ = try await importFiles([file])
+        XCTAssertEqual(try strings("SELECT title FROM track ORDER BY title"), ["a", "b"])
+    }
+
+    func testKnownFileIsSplitOnlyAfterApproval() async throws {
+        let store = try await open(mode: "referenced")
+        try audio("disc.wav")
+        _ = try await importFiles([music])
+        let whole = try XCTUnwrap(strings("SELECT id FROM track").first)
+        _ = try await store.setLike([whole], .liked)
+        let cue = try sheet("disc.cue", for: "disc.wav")
+        let source = try XCTUnwrap(store.sources().value.first)
+        // A scan offers the split of a sheet that came later, and so does
+        // choosing the sheet; the song stays whole until then.
+        await session.sync?.scan(source.id)
+        XCTAssertEqual(try strings("SELECT title FROM track"), ["disc"])
+        XCTAssertEqual(uiState.pendingAudioExpansions.map(\.trackCount), [2])
+        _ = try await importFiles([cue])
+        XCTAssertEqual(uiState.pendingAudioExpansions.count, 1)
+        let proposal = try XCTUnwrap(uiState.pendingAudioExpansions.first)
+        XCTAssertEqual(proposal.trackCount, 2)
+        XCTAssertEqual(proposal.oldTrackIDs.map(\.uuidString), [whole])
+
+        let review = Task { await session.importer?.reviewSplits([proposal]) }
+        while uiState.pendingAudioAreaChoice == nil { try await Task.sleep(for: .milliseconds(10)) }
+        uiState.pendingAudioAreaChoice?.finish(0)
+        await review.value
+        XCTAssertEqual(try strings("SELECT title FROM track ORDER BY segment_index"), ["One", "Two"])
+        XCTAssertEqual(try strings("SELECT DISTINCT artist_display || '/' || album_title FROM track"), ["Band/Record"])
+        XCTAssertEqual(try strings("SELECT count(*) FROM media_asset"), ["1"])
+        XCTAssertTrue(uiState.pendingAudioExpansions.isEmpty)
+        await session.sync?.scan(source.id)
+        XCTAssertTrue(uiState.pendingAudioExpansions.isEmpty)
+
+        // One track removed stays out of scans, and comes back by hand.
+        let two = try XCTUnwrap(strings("SELECT id FROM track WHERE title = 'Two'").first.flatMap(UUID.init(uuidString:)))
+        await StoreLibraryWrites(session: session, uiState: uiState).deleteTracks([two])
+        await session.sync?.scan(source.id)
+        XCTAssertEqual(try strings("SELECT title FROM track"), ["One"])
+        _ = try await importFiles([music.appendingPathComponent("disc.cue")])
+        XCTAssertEqual(try strings("SELECT title FROM track ORDER BY segment_index"), ["One", "Two"])
+    }
+
+    /// No page shows the playlist: the queue follows it all the same.
+    func testQueueFollowsItsPlaylistUntilItIsEdited() async throws {
+        let store = try await open(mode: "referenced")
+        for name in ["a", "b", "c", "d"] { try audio("\(name).wav", seconds: 20, tone: 0) }
+        _ = try await importFiles([music])
+        let ids = Dictionary(uniqueKeysWithValues: try strings("SELECT title || ' ' || id FROM track").map { ($0.prefix(1).description, String($0.dropFirst(2))) })
+        let playlist = try await store.createPlaylist(name: "P")
+        _ = try await store.addToPlaylist(playlist, trackIDs: ["a", "b", "c"].map { ids[$0]! })
+        let playback = try XCTUnwrap(session.playback), player = playback.playerViewModel
+        func queue() -> [String] { player.currentQueueTracks.map(\.title) }
+        func expect(_ titles: [String], _ line: UInt = #line) async throws {
+            for _ in 0..<120 where queue() != titles { try await Task.sleep(for: .milliseconds(25)) }
+            XCTAssertEqual(queue(), titles, line: line)
+        }
+        func play(_ source: LibraryQueueSource, _ titles: [String]) async throws {
+            player.playTracks(try await playback.tracks(titles.map { ids[$0]! }, session: session), startingAt: 1,
+                              libraryQueueSource: source, startPolicy: .forceSequentialTemporary)
+        }
+
+        try await play(.playlistInOwnOrder(playlist), ["a", "b", "c"])
+        _ = try await store.addToPlaylist(playlist, trackIDs: [ids["d"]!])
+        try await expect(["a", "b", "c", "d"])
+        _ = try await store.removeFromPlaylist(playlist, trackIDs: [ids["a"]!])
+        try await expect(["b", "c", "d"])
+        // The playing song leaves the list and plays on; the next one stays next.
+        player.next()
+        _ = try await store.removeFromPlaylist(playlist, trackIDs: [ids["c"]!])
+        try await expect(["b", "c", "d"])
+        XCTAssertEqual(player.currentTrack?.title, "c")
+        XCTAssertEqual(player.nextQueuedTrack?.title, "d")
+        XCTAssertEqual(player.playbackQueueSnapshot()?.followsSource, true)
+
+        // Edited by hand, or only a part of the list: it keeps its songs.
+        for edited in [true, false] {
+            try await play(edited ? .playlistInOwnOrder(playlist) : .part(of: .playlist(playlist)), ["a", "b"])
+            if edited { player.appendTracksToQueue(try await playback.tracks([ids["c"]!], session: session)) }
+            let before = queue()
+            _ = try await store.addToPlaylist(playlist, trackIDs: [ids[edited ? "a" : "c"]!])
+            try await Task.sleep(for: .milliseconds(500))
+            XCTAssertEqual(queue(), before)
+        }
+        player.stop()
+    }
+
+    /// All Albums: a search left one album, which was deleted; clearing the
+    /// search shows the others again.
+    func testAlbumsComeBackAfterTheOnlyMatchWasDeleted() async throws {
+        let store = try await open(mode: "referenced")
+        for i in 0..<60 { try audio("song\(i).wav", seconds: 0.2) }
+        _ = try await importFiles([music])
+        try await store.pool.write { db in
+            for (i, id) in try String.fetchAll(db, sql: "SELECT id FROM track").enumerated() {
+                let album = UUID().uuidString
+                try db.execute(sql: "INSERT INTO album (id, canonical_key, display_title) VALUES (?, ?, ?)", arguments: [album, album, "Record \(i) end"])
+                try db.execute(sql: "UPDATE track SET album_id = ? WHERE id = ?", arguments: [album, id])
+            }
+        }
+        let browse = try XCTUnwrap(session.browse), collections = try XCTUnwrap(session.collections)
+        browse.select(.allAlbums)
+        let host = NSHostingView(rootView: StoreCollectionListView(session: session, browse: browse, collections: collections, kind: .albums)
+            .environment(uiState).environmentObject(ThemeStore.shared).environment(\.storeLibrarySession, session))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        func ink() async throws -> Int {
+            for _ in 0..<16 { host.layoutSubtreeIfNeeded(); window.displayIfNeeded(); try await Task.sleep(for: .milliseconds(25)) }
+            let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: image)
+            var colors = Set<String>(), rows = 0
+            for y in stride(from: 0, to: image.pixelsHigh, by: 4) {
+                colors.removeAll()
+                for x in stride(from: 0, to: image.pixelsWide, by: 4) { colors.insert(image.colorAt(x: x, y: y)?.description ?? "") }
+                if colors.count > 2 { rows += 1 }
+            }
+            return rows
+        }
+        let full = try await ink()
+        for offset in [CGFloat(0), 2_000] {
+            func scroll(_ view: NSView) -> NSScrollView? { view as? NSScrollView ?? view.subviews.lazy.compactMap(scroll).first }
+            let list = try XCTUnwrap(scroll(host))
+            list.contentView.scroll(to: NSPoint(x: 0, y: offset)); list.reflectScrolledClipView(list.contentView)
+            _ = try await ink()
+            let name = offset == 0 ? "Record 41 end" : "Record 23 end"
+            for end in 1...name.count { browse.searchText = String(name.prefix(end)); try await Task.sleep(for: .milliseconds(20)) }
+            let one = try await ink()
+            let album = try XCTUnwrap(collections.albums.value?.first { $0.title == name })
+            await StoreLibraryWrites(session: session, uiState: uiState).deleteAlbum(album.id)
+            let none = try await ink()
+            browse.searchText = ""
+            let back = try await ink()
+            XCTAssertGreaterThan(back, full / 2)
+        }
+    }
+
+    func testNCMIsConvertedOnceBesideTheOriginal() async throws {
+        let store = try await open(mode: "referenced")
+        let flac = try audio("plain.flac", settings: [
+            AVFormatIDKey: kAudioFormatFLAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1, AVEncoderBitDepthHintKey: 16
+        ])
+        let metadata = NCMMetadata(musicName: "Night", artist: [["Ann"], ["Bo"]], album: "Disc", albumPic: "", format: "flac",
+                                   bitrate: 900_000, duration: 2_000)
+        let ncm = music.appendingPathComponent("night.ncm")
+        try SyntheticNCM.make(metadata: metadata, audio: Data(contentsOf: flac)).write(to: ncm)
+        try FileManager.default.removeItem(at: flac)
+
+        let summary = try await importFiles([music])
+        XCTAssertEqual(summary.newTracks, 1, "\(summary.failures)")
+        let output = music.appendingPathComponent("NCM 转换/Night.flac")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: output.path))
+        XCTAssertEqual(try strings("SELECT title || '/' || album_title FROM track"), ["Night/Disc"])
+        XCTAssertEqual(try strings("SELECT a.display_name FROM track_artist ta JOIN artist a ON a.id = ta.artist_id ORDER BY a.display_name"), ["Ann", "Bo"])
+        XCTAssertEqual(try strings("SELECT relative_path || '|' || last_known_path FROM media_location"), ["night.ncm|\(try output.resourceValues(forKeys: [.canonicalPathKey]).canonicalPath ?? "")"])
+        XCTAssertEqual(try strings("SELECT count(*) FROM pending_file_operation"), ["0"])
+
+        // The scan neither converts again nor takes the output for a song.
+        let source = try XCTUnwrap(store.sources().value.first)
+        await session.sync?.scan(source.id)
+        XCTAssertEqual(try strings("SELECT count(*) FROM track"), ["1"])
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: output.deletingLastPathComponent().path)
+            .filter { $0.hasSuffix(".flac") }, ["Night.flac"])
+    }
+
+    func testScanningTheLibraryLooksAtEverySourceAndSaysWhatItFound() async throws {
+        _ = try await open(mode: "referenced")
+        try audio("One/a.wav")
+        try audio("Two/b.wav", tone: 0.2)
+        _ = try await importFiles([music.appendingPathComponent("One"), music.appendingPathComponent("Two")])
+        await session.sync?.scanAll()
+        XCTAssertEqual(uiState.sidebarNotice?.message, "没有新歌曲")
+        // Otherwise the folder watch may be first.
+        try await session.sync?.setAutomatic(false)
+        try audio("One/c.wav", tone: 0.3)
+        try audio("Two/d.wav", tone: 0.4)
+        await session.sync?.scanAll()
+        XCTAssertEqual(uiState.sidebarNotice?.message, "新增 2 首歌曲")
+        XCTAssertEqual(try strings("SELECT title FROM track ORDER BY title"), ["a", "b", "c", "d"])
+    }
+
+    private func shell(_ script: String) throws {
+        // The app's own changes are left out of the disk's events.
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = ["-c", script]
+        process.currentDirectoryURL = root
+        process.standardOutput = FileHandle.nullDevice
+        try process.run()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0, script)
+    }
+
+    private func waitForSource(_ status: String) async throws {
+        for _ in 0..<150 where try strings("SELECT status FROM source") != [status] { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(try strings("SELECT status FROM source"), [status])
+    }
+
+    /// A folder put back where it was plays again by itself: told by the
+    /// disk, or found when the listener returns to the app.
+    func testAFolderPutBackIsAvailableAgain() async throws {
+        _ = try await open(mode: "referenced")
+        try audio("Album/Song.wav")
+        try await importFiles([music.appendingPathComponent("Album")])
+        try shell("mkdir .Trash")
+        for followsDisk in [true, false] {
+            try await session.sync?.setAutomatic(true)
+            try shell("mv Music/Album .Trash/Album")
+            try await waitForSource("offline")
+            try await session.sync?.setAutomatic(followsDisk)
+            try await Task.sleep(for: .seconds(2))
+            try shell("mv .Trash/Album Music/Album")
+            if !followsDisk { NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp) }
+            try await waitForSource("available")
+            XCTAssertNil(uiState.sidebarNotice)
+        }
+    }
+
+    /// The notice stays, and the job says that the import stopped.
+    func testAFullDiskIsSaidUntilTheNextImport() async throws {
+        try XCTSkipUnless(ProcessInfo.processInfo.environment["VOLUME_TESTS"] == "1", "VOLUME_TESTS=1 makes a disk image")
+        let mount = root.appendingPathComponent("Small", isDirectory: true)
+        try shell("hdiutil create -size 90m -fs APFS -volname MuciSmall small.dmg && mkdir Small && hdiutil attach small.dmg -nobrowse -mountpoint Small")
+        addTeardownBlock { [root] in
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/usr/bin/hdiutil")
+            process.arguments = ["detach", "-force", mount.path]
+            try process.run()
+            process.waitUntilExit()
+            try? FileManager.default.removeItem(at: root!)
+        }
+        for i in 0..<12 { try audio("Many/\(i).wav", seconds: 20, tone: 0.1 + Float(i) * 0.01) }
+        _ = try await open(mode: "managed", at: mount)
+        let summary = try await importFiles([music.appendingPathComponent("Many")])
+        XCTAssertNotNil(summary.stoppedBy)
+        XCTAssertLessThan(summary.newTracks, 12)
+        try await Task.sleep(for: .seconds(9))
+        XCTAssertEqual(uiState.sidebarNotice?.message, "磁盘空间不足，导入已停止")
+        let job = try XCTUnwrap((session.operations.taskDescriptors + session.operations.recentTaskDescriptors).first { $0.kind == .importFiles })
+        XCTAssertEqual(job.state, .partialFailure)
+        XCTAssertEqual(job.completedCount, summary.imported + summary.duplicates)
+        await session.close()
+    }
+
+    func testOtherPlayersFindTheirSongInTheLibrary() async throws {
+        let store = try await open(mode: "managed")
+        _ = try await importFiles([try audio("Amy - Dawn.wav"), try audio("Ben - Dusk.wav", tone: 0.2)])
+        let id = try XCTUnwrap(strings("SELECT id FROM track WHERE title = 'Dawn'").first.flatMap(UUID.init(uuidString:)))
+        let ttml = "<tt xmlns=\"http://www.w3.org/ns/ttml\"><body><div><p begin=\"00:00.000\" end=\"00:01.000\">Hello</p></div></body></tt>"
+        try await store.setLyrics(id.uuidString, format: .ttml, text: ttml, source: .user(at: 1))
+        let matching = StoreExternalMatching(store: store, libraryRoot: session.context.rootURL)
+        let found = await matching.candidates(title: "Dawn", artist: "Amy")
+        XCTAssertEqual(found.map(\.id), [id])
+        let none = await matching.candidates(title: "Elsewhere", artist: "Amy")
+        XCTAssertFalse(none.contains { $0.title == "Dawn" && $0.artist != "Amy" })
+        let track = await matching.track(id), lyrics = await matching.lyricsTTML(of: id), artwork = await matching.artwork(of: id)
+        XCTAssertEqual(track?.title, "Dawn")
+        XCTAssertEqual(lyrics?.contains("Hello"), true)
+        XCTAssertNil(artwork)
+        // A cached match holds until the library changes; listening is no change.
+        let before = await matching.revision()
+        try await store.updateStats([id.uuidString]) { _, stats in stats.playCount += 1 }
+        let played = await matching.revision()
+        XCTAssertEqual(played, before)
+        try await store.setTrackMetadata([id.uuidString], ["title": .text("Morning")], source: .user(at: 2))
+        let renamed = await matching.revision()
+        XCTAssertNotEqual(renamed, before)
+    }
+
+    func testBrokenFileFailsAloneAndLeavesNoSource() async throws {
+        _ = try await open(mode: "referenced")
+        let good = try audio("good.wav")
+        let bad = music.appendingPathComponent("bad.wav")
+        try Data("not audio".utf8).write(to: bad)
+        let summary = try await importFiles([good, bad])
+        XCTAssertEqual(summary.newTracks, 1)
+        XCTAssertEqual(summary.failures.map(\.url.lastPathComponent), ["bad.wav"])
+        XCTAssertEqual(try strings("SELECT display_name FROM source"), ["good.wav"])
+        XCTAssertEqual(uiState.libraryImportFailureReports.count, 1)
+    }
+
+    func testRemovingASourceKeepsItsFiles() async throws {
+        let store = try await open(mode: "referenced")
+        let file = try audio("a.wav")
+        _ = try await importFiles([music])
+        let source = try XCTUnwrap(store.sources().value.first)
+        await session.importer?.removeSource(source.id)
+        XCTAssertEqual(try strings("SELECT count(*) FROM track"), ["0"])
+        XCTAssertNil(session.sourceURL(source.id))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
+    }
+}

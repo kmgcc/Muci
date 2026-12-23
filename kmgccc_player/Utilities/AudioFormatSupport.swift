@@ -42,8 +42,6 @@ nonisolated enum AudioFormatSupport {
         "mp4",   // MPEG-4 container (audio track)
     ]
 
-    static let physicalMediaExtensions = playableExtensions.union(["iso"])
-
     /// Extensions accepted by the importer. Superset of `playableExtensions`
     /// plus formats converted to a playable file during import.
     static let importableExtensions: Set<String> = playableExtensions.union([

@@ -54,12 +54,6 @@ enum PlaybackHistorySearchRange: String, CaseIterable, Identifiable, Sendable {
 @Observable
 @MainActor
 final class PlaybackHistoryViewModel {
-    private let preferenceStatsService: PreferenceStatsService
-
-    init(preferenceStatsService: PreferenceStatsService = .shared) {
-        self.preferenceStatsService = preferenceStatsService
-    }
-
     var items: [PlaybackHistoryItem] = []
     var olderItemsLoaded = false
     var olderItemCount = 0
@@ -110,7 +104,11 @@ final class PlaybackHistoryViewModel {
     var hasVisibleItems: Bool { !visibleItems.isEmpty }
     var hasSelectedEvents: Bool { !selectedEventIDs.isEmpty }
 
+    private static let displayLimit = 10_000
+
     func load(using store: PlaybackHistoryStore, filterDate: Date?) {
+        // The library keeps every play; the page shows the newest ones.
+        let limit = Self.displayLimit
         isLoading = true
         self.filterDate = filterDate.map { Calendar.current.startOfDay(for: $0) }
 
@@ -119,9 +117,9 @@ final class PlaybackHistoryViewModel {
             olderItemCount = 0
         } else if olderItemsLoaded || hasActiveSearch || searchRange != .all {
             if let lowerBound = searchRange.lowerBound() {
-                items = store.fetchItems(from: lowerBound)
+                items = store.fetchItems(from: lowerBound, limit: limit)
             } else {
-                items = store.fetchItems()
+                items = store.fetchItems(limit: limit)
             }
             olderItemCount = 0
         } else {
@@ -136,7 +134,7 @@ final class PlaybackHistoryViewModel {
             items = store.fetchItems(from: previousWeekStart)
             olderItemCount = store.countItems(before: previousWeekStart)
             if items.isEmpty, olderItemCount > 0 {
-                items = store.fetchItems()
+                items = store.fetchItems(limit: limit)
                 olderItemCount = 0
             }
         }
@@ -209,11 +207,11 @@ final class PlaybackHistoryViewModel {
     }
 
     @discardableResult
-    func delete(eventIDs: some Collection<UUID>, using store: PlaybackHistoryStore) -> Bool {
+    func delete(eventIDs: some Collection<UUID>, using store: PlaybackHistoryStore) async -> Bool {
         let ids = Set(eventIDs)
         guard !ids.isEmpty else { return true }
 
-        let didDelete = store.delete(itemIDs: ids)
+        let didDelete = await store.delete(itemIDs: ids)
         guard didDelete else { return false }
 
         items.removeAll { ids.contains($0.id) }
@@ -231,8 +229,8 @@ final class PlaybackHistoryViewModel {
     }
 
     @discardableResult
-    func delete(eventID: UUID, using store: PlaybackHistoryStore) -> Bool {
-        let didDelete = store.delete(itemID: eventID)
+    func delete(eventID: UUID, using store: PlaybackHistoryStore) async -> Bool {
+        let didDelete = await store.delete(itemID: eventID)
         guard didDelete else { return false }
         selectedEventIDs.remove(eventID)
         if activeEventID == eventID {
@@ -246,10 +244,10 @@ final class PlaybackHistoryViewModel {
     }
 
     @discardableResult
-    func deleteSelected(using store: PlaybackHistoryStore) -> Bool {
+    func deleteSelected(using store: PlaybackHistoryStore) async -> Bool {
         let ids = selectedEventIDs
         guard !ids.isEmpty else { return true }
-        let didDelete = store.delete(itemIDs: ids)
+        let didDelete = await store.delete(itemIDs: ids)
         guard didDelete else { return false }
         items.removeAll { ids.contains($0.id) }
         if let activeEventID, ids.contains(activeEventID) {
@@ -270,29 +268,37 @@ final class PlaybackHistoryViewModel {
         }
     }
 
-    func playRandom(
-        using playbackCoordinator: PlaybackCoordinator,
-        libraryVM: LibraryViewModel
-    ) {
-        let tracksByID = Dictionary(uniqueKeysWithValues: libraryVM.allTracks.map { ($0.id, $0) })
-        let queue = uniquePlayableTracks(from: visibleItems, tracksByID: tracksByID)
+    /// Tracks of the loaded items still in the library, read fresh on each
+    /// load; the previous ones stay shown until the new ones arrive.
+    private(set) var tracksByID: [UUID: Track] = [:]
+    /// Songs looked up so far. A record that just arrived is not yet among
+    /// them: it shows as a normal row, not as missing, until its song is read.
+    private(set) var checkedTrackIDs: Set<UUID> = []
+
+    func resolveTracks(_ resolve: ([UUID]) async -> [Track]) async {
+        let ids = Array(Set(items.map(\.trackID)))
+        let found = await resolve(ids)
+        tracksByID = Dictionary(found.map { ($0.id, $0) }) { first, _ in first }
+        checkedTrackIDs = Set(ids)
+    }
+
+    /// A shown record's song can still play.
+    var canPlayVisibleItems: Bool {
+        visibleItems.contains { tracksByID[$0.trackID].map { $0.availability != .missing } ?? false }
+    }
+
+    /// The toolbar's play item: the shown records' songs, each once,
+    /// shuffled from a preference-weighted pick.
+    func playRandom(using playbackCoordinator: PlaybackCoordinator) {
+        var seen = Set<UUID>()
+        let queue = visibleItems.compactMap { item -> Track? in
+            guard let track = tracksByID[item.trackID], track.availability != .missing,
+                  seen.insert(track.id).inserted else { return nil }
+            return track
+        }
         guard let startTrack = playbackCoordinator.playRandomTracks(
             queue, libraryQueueSource: .librarySelection("playback-history")
         ) else { return }
         activeEventID = visibleItems.first(where: { $0.trackID == startTrack.id })?.id
-    }
-
-    private func uniquePlayableTracks(
-        from items: [PlaybackHistoryItem],
-        tracksByID: [UUID: Track]
-    ) -> [Track] {
-        var seen = Set<UUID>()
-        return items.compactMap { item in
-            guard let track = tracksByID[item.trackID], track.availability != .missing else {
-                return nil
-            }
-            guard seen.insert(track.id).inserted else { return nil }
-            return track
-        }
     }
 }

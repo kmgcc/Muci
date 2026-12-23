@@ -15,7 +15,7 @@ import SwiftUI
 
 /// Queue view for fullscreen player with Liquid Glass styling
 struct FullscreenQueueView: View {
-    @Environment(LibraryViewModel.self) private var libraryVM
+    @Environment(\.libraryTrackActions) private var trackActions
     let tracks: [Track]
     let currentQueueIndex: Int?
     let playbackMode: PlaybackOrderMode
@@ -164,8 +164,8 @@ struct FullscreenQueueView: View {
                         .onTapGesture {
                             onTrackTap(index, track.id)
                         }
-                        .libraryTrackDrag(title: track.title) {
-                            LibraryTrackDragPayload(sessionID: libraryVM.trackDragSessionID, trackIDs: [track.id])
+                        .libraryTrackDrag(title: track.title, cards: { _ in [TrackRowModel(dragCard: track)] }) {
+                            LibraryTrackDragPayload(sessionID: trackActions.dragSessionID, trackIDs: [track.id])
                         }
                     }
                 }
@@ -312,8 +312,6 @@ private struct FullscreenQueueTextPalette {
 
 private struct QueueRow: View {
     @Environment(AppSettings.self) private var settings
-    @Environment(LibraryCacheServices.self) private var cacheServices
-    @Environment(\.colorScheme) private var colorScheme
     let track: Track
     let isPlaying: Bool
     let textPalette: FullscreenQueueTextPalette
@@ -322,18 +320,14 @@ private struct QueueRow: View {
     let rowHeight: CGFloat
 
     @State private var isHovering = false
-    @State private var artworkImage: NSImage?
 
     var body: some View {
-        TrackArtworkTintContent(
-            track: track,
-            tintMode: settings.artworkTintMode,
-            cacheServices: cacheServices,
-            colorScheme: colorScheme
-        ) { artworkTintColor in
+        QueueTrackArtworkContent(
+            trackID: track.id, side: artworkSize, tintMode: settings.artworkTintMode
+        ) { artworkImage, artworkTintColor in
             HStack(spacing: 12 * scale) {
                 // Artwork
-                artworkView(tintColor: artworkTintColor)
+                artworkView(artworkImage, tintColor: artworkTintColor)
                     .frame(width: artworkSize, height: artworkSize)
 
                 // Track info
@@ -377,16 +371,13 @@ private struct QueueRow: View {
             .onHover { hovering in
                 isHovering = hovering
             }
-            .task(id: currentArtworkTaskKey) {
-                await loadArtwork()
-            }
         }
     }
 
     // MARK: - Artwork View
 
     @ViewBuilder
-    private func artworkView(tintColor: Color?) -> some View {
+    private func artworkView(_ artworkImage: NSImage?, tintColor: Color?) -> some View {
         if let artworkImage {
             Image(nsImage: artworkImage)
                 .resizable()
@@ -429,31 +420,6 @@ private struct QueueRow: View {
         let seconds = totalSeconds % 60
         return String(format: "%d:%02d", minutes, seconds)
     }
-
-    // MARK: - Load Artwork
-
-    private var currentArtworkTaskKey: String {
-        track.trackArtworkSource()?.sourceKey ?? "none-\(track.id.uuidString)"
-    }
-
-    private func loadArtwork() async {
-        guard let source = track.trackArtworkSource() else {
-            await MainActor.run {
-                artworkImage = nil
-            }
-            return
-        }
-
-        let image = await cacheServices.trackArtworkCache.thumbnail(for: source)
-        guard !Task.isCancelled else { return }
-        await MainActor.run {
-            if let image {
-                artworkImage = image
-            } else {
-                artworkImage = nil
-            }
-        }
-    }
 }
 
 extension FullscreenQueueView: Equatable {
@@ -473,13 +439,13 @@ extension FullscreenQueueView: Equatable {
 
 #Preview("Fullscreen Queue View - Fixed Dark") {
     let tracks = [
-        Track(title: "Blinding Lights", artist: "The Weeknd", album: "After Hours", duration: 200, fileBookmarkData: Data()),
-        Track(title: "Save Your Tears", artist: "The Weeknd", album: "After Hours", duration: 215, fileBookmarkData: Data()),
-        Track(title: "Levitating", artist: "Dua Lipa", album: "Future Nostalgia", duration: 203, fileBookmarkData: Data()),
-        Track(title: "Peaches", artist: "Justin Bieber", album: "Justice", duration: 198, fileBookmarkData: Data()),
-        Track(title: "Good 4 U", artist: "Olivia Rodrigo", album: "SOUR", duration: 178, fileBookmarkData: Data()),
-        Track(title: "Montero", artist: "Lil Nas X", album: "Montero", duration: 137, fileBookmarkData: Data()),
-        Track(title: "Kiss Me More", artist: "Doja Cat", album: "Planet Her", duration: 208, fileBookmarkData: Data()),
+        Track(title: "Blinding Lights", artist: "The Weeknd", album: "After Hours", duration: 200),
+        Track(title: "Save Your Tears", artist: "The Weeknd", album: "After Hours", duration: 215),
+        Track(title: "Levitating", artist: "Dua Lipa", album: "Future Nostalgia", duration: 203),
+        Track(title: "Peaches", artist: "Justin Bieber", album: "Justice", duration: 198),
+        Track(title: "Good 4 U", artist: "Olivia Rodrigo", album: "SOUR", duration: 178),
+        Track(title: "Montero", artist: "Lil Nas X", album: "Montero", duration: 137),
+        Track(title: "Kiss Me More", artist: "Doja Cat", album: "Planet Her", duration: 208),
     ]
 
     FullscreenQueueView(

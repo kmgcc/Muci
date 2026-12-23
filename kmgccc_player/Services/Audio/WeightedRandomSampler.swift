@@ -7,98 +7,53 @@
 
 import Foundation
 
-/// Performs weighted random sampling for shuffle selection.
-@MainActor
-struct WeightedRandomSampler {
-
-    /// Select a random track ID based on weights using weighted selection.
-    /// - Parameters:
-    ///   - candidates: Array of candidate track IDs.
-    ///   - weights: Dictionary of track ID to weight.
-    ///   - exclude: Track ID to exclude from selection (optional).
-    /// - Returns: Selected track ID or nil if no valid candidates.
+nonisolated enum WeightedRandomSampler {
+    /// Draws up to `count` distinct indices, each in proportion to its weight.
+    ///
+    /// `acceptance` returns 0...1 for a drawn index given the picks made so far.
+    /// Redrawing on rejection is equivalent to multiplying that index's weight,
+    /// without rescoring every candidate for every pick.
     static func sample(
-        from candidates: [UUID],
-        weights: [UUID: Double],
-        exclude: UUID? = nil
-    ) -> UUID? {
-        let validCandidates = candidates.filter { $0 != exclude }
-        guard !validCandidates.isEmpty else { return nil }
+        weights: [Double],
+        count: Int,
+        using generator: inout some RandomNumberGenerator,
+        acceptance: (_ index: Int, _ picked: [Int]) -> Double = { _, _ in 1 }
+    ) -> [Int] {
+        var remaining = weights.map { $0.isFinite && $0 > 0 ? $0 : 0 }
+        var picked: [Int] = []
 
-        // Calculate total weight.
-        let totalWeight = validCandidates.reduce(0) { sum, trackID in
-            sum + (weights[trackID] ?? 1.0)
-        }
-
-        guard totalWeight > 0 else {
-            // Fallback to uniform random if all weights are zero.
-            return validCandidates.randomElement()
-        }
-
-        // Weighted random selection.
-        var randomValue = Double.random(in: 0..<totalWeight)
-
-        for trackID in validCandidates {
-            let weight = weights[trackID] ?? 1.0
-            randomValue -= weight
-            if randomValue <= 0 {
-                return trackID
+        while picked.count < count {
+            let total = remaining.reduce(0, +)
+            guard total > 0 else { break }
+            var choice: Int?
+            // Bounded so a pool made only of near neighbours still yields a song.
+            for _ in 0..<maximumDraws {
+                guard let index = draw(from: remaining, total: total, using: &generator) else { break }
+                choice = index
+                if Double.random(in: 0..<1, using: &generator) < acceptance(index, picked) { break }
             }
+            guard let choice else { break }
+            picked.append(choice)
+            remaining[choice] = 0
         }
-
-        // Fallback (should rarely happen due to floating point).
-        return validCandidates.last
+        return picked
     }
 
-    /// Generate multiple weighted random samples without replacement.
-    /// Used for pre-generating the shuffle queue.
-    static func sampleMultiple(
-        from candidates: [UUID],
-        weights: [UUID: Double],
-        count: Int,
-        exclude: UUID? = nil
-    ) -> [UUID] {
-        var availableCandidates = candidates.filter { $0 != exclude }
-        var result: [UUID] = []
+    private static let maximumDraws = 16
 
-        let targetCount = min(count, availableCandidates.count)
-
-        for _ in 0..<targetCount {
-            guard !availableCandidates.isEmpty else { break }
-
-            // Recalculate total weight for remaining candidates.
-            let totalWeight = availableCandidates.reduce(0) { sum, trackID in
-                sum + (weights[trackID] ?? 1.0)
-            }
-
-            guard totalWeight > 0 else {
-                // Uniform random fallback.
-                if let selected = availableCandidates.randomElement() {
-                    result.append(selected)
-                    availableCandidates.removeAll { $0 == selected }
-                }
-                continue
-            }
-
-            // Weighted selection.
-            var randomValue = Double.random(in: 0..<totalWeight)
-            var selected: UUID?
-
-            for trackID in availableCandidates {
-                let weight = weights[trackID] ?? 1.0
-                randomValue -= weight
-                if randomValue <= 0 {
-                    selected = trackID
-                    break
-                }
-            }
-
-            if let selected = selected ?? availableCandidates.last {
-                result.append(selected)
-                availableCandidates.removeAll { $0 == selected }
-            }
+    private static func draw(
+        from weights: [Double],
+        total: Double,
+        using generator: inout some RandomNumberGenerator
+    ) -> Int? {
+        var target = Double.random(in: 0..<total, using: &generator)
+        var last: Int?
+        for (index, weight) in weights.enumerated() where weight > 0 {
+            if target < weight { return index }
+            target -= weight
+            last = index
         }
-
-        return result
+        // Rounding can leave a sliver past the final weight.
+        return last
     }
 }

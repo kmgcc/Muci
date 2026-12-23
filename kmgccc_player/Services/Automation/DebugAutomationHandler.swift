@@ -7,15 +7,16 @@
 //  Requests arrive through the normal Automation IPC listener, so they use the
 //  same socket, installation secret and peer checks as every other automation
 //  call. The handler is compiled only into Debug builds and only answers while
-//  the App runs with `KMGCCC_DEBUG_UI_HOOKS=1`. It calls the same entry points
-//  as the sidebar, toolbar, menu commands and fullscreen manager; it never
-//  writes the resulting state directly.
+//  the App runs with `KMGCCC_DEBUG_UI_HOOKS=1` or `KMGCCC_TEST_MODE=1`. It calls
+//  the same entry points as the sidebar, toolbar, menu commands and fullscreen
+//  manager; it never writes the resulting state directly.
 //
 
 #if DEBUG
 
 import AppKit
 import Foundation
+import MuciLibraryStore
 import PlayerAutomationProtocol
 
 @MainActor
@@ -85,7 +86,6 @@ struct DebugAutomationHandler {
     static func state(appSession: AppSessionHost) -> AutomationJSONValue {
         let uiState = appSession.uiState
         let presentation = appSession.playbackCoordinator?.presentation
-        let library = appSession.libraryVM
         let settings = AppSettings.shared
         let fullscreen = FullscreenWindowManager.shared
 
@@ -103,7 +103,7 @@ struct DebugAutomationHandler {
         case .embeddedInWindow: fullscreenMode = "embedded"
         }
 
-        let selection = library.map { $0.currentSelection.selectionIdentity(in: $0) } ?? "nil"
+        let selection = appSession.storeSession?.browse?.selection.queueIdentity ?? "nil"
         let windows: [AutomationJSONValue] = NSApp.windows
             .filter { $0.isVisible || $0 === fullscreenKeyWindow() }
             .map { window in
@@ -135,8 +135,8 @@ struct DebugAutomationHandler {
             "windowSkins": .array(SkinRegistry.nowPlayingOptions.map(skinOption)),
             "fullscreenSkins": .array(SkinRegistry.fullscreenOptions.map(skinOption)),
             "windows": .array(windows),
-            "trackCount": .number(Double(library?.allTracks.count ?? 0)),
-            "playlistCount": .number(Double(library?.playlists.count ?? 0)),
+            "trackCount": .number(Double((try? appSession.storeSession?.store?.counts(scope: .all).value.count) ?? 0)),
+            "playlistCount": .number(Double(appSession.storeSession?.collections?.playlists.value?.count ?? 0)),
         ]
         // Layout facts a visual reviewer needs: the usable page above the mini
         // player, the reserve the Now Playing host subtracts, and the optical
@@ -222,10 +222,17 @@ struct DebugAutomationHandler {
         switch action {
         case "route":
             let target = params["selection"]?.stringValue ?? "allSongs"
-            guard let libraryVM = appSession.libraryVM else {
+            guard let session = appSession.storeSession, let browse = session.browse else {
                 throw DebugActionError("The active library is not ready.")
             }
-            let selection: LibrarySelection
+            func named(_ make: (String) -> BrowseSelection) async throws -> BrowseSelection {
+                guard let id = params["id"]?.stringValue, let scope = make(id).trackScope,
+                      try await session.read({ try $0.counts(scope: scope).value.count }) > 0 else {
+                    throw DebugActionError("No songs under this \(target) id.")
+                }
+                return make(id)
+            }
+            let selection: BrowseSelection
             switch target {
             case "home": selection = .home
             case "allSongs": selection = .allSongs
@@ -233,30 +240,14 @@ struct DebugAutomationHandler {
             case "allPlaylists": selection = .allPlaylists
             case "allAlbums": selection = .allAlbums
             case "allArtists": selection = .allArtists
-            case "playlist":
-                guard let raw = params["id"]?.stringValue,
-                      let id = UUID(uuidString: raw),
-                      libraryVM.playlists.contains(where: { $0.id == id }) else {
-                    throw DebugActionError("Unknown playlist id.")
-                }
-                selection = .playlist(id)
-            case "artist":
-                guard let key = params["key"]?.stringValue,
-                      libraryVM.artistEntries.contains(where: { $0.canonicalName == key }) else {
-                    throw DebugActionError("Unknown artist key.")
-                }
-                selection = .artist(key)
-            case "album":
-                guard let key = params["key"]?.stringValue,
-                      libraryVM.albumEntries.contains(where: { $0.canonicalKey == key }) else {
-                    throw DebugActionError("Unknown album key.")
-                }
-                selection = .album(key)
+            case "playlist": selection = try await named(BrowseSelection.playlist)
+            case "artist": selection = try await named(BrowseSelection.artist)
+            case "album": selection = try await named(BrowseSelection.album)
             default:
                 throw DebugActionError("Unknown route selection \(target).")
             }
-            uiState.clearHomeNavigationContext()
-            libraryVM.selectOrResetCurrentSelection(selection)
+            browse.clearHistory()
+            browse.select(selection)
             uiState.showLibrary()
             return state(appSession: appSession)
 
@@ -389,8 +380,7 @@ struct DebugAutomationHandler {
         case "playback.playTrack":
             guard let raw = params["trackID"]?.stringValue,
                   let id = UUID(uuidString: raw),
-                  let libraryVM = appSession.libraryVM,
-                  let track = libraryVM.allTracks.first(where: { $0.id == id }) else {
+                  let track = await appSession.trackActions.tracks([id]).first else {
                 throw DebugActionError("Unknown track id.")
             }
             appSession.playbackCoordinator?.play(track: track)
@@ -431,7 +421,13 @@ struct DebugAutomationHandler {
             return state(appSession: appSession)
 
         case "guide.reset":
-            appSession.externalAudioCaptureGuide?.resetForDebugging()
+            if let guide = appSession.externalAudioCaptureGuide {
+                // Test mode does not start the guide at launch; asking for it does.
+                if !guide.isStarted {
+                    guide.start(currentSource: appSession.playbackCoordinator?.activeSource ?? .local)
+                }
+                guide.resetForDebugging()
+            }
             return state(appSession: appSession)
 
         case "capture.setEnabled":

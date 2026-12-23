@@ -9,7 +9,7 @@
 import CommonCrypto
 import Foundation
 
-final class NCMConverter: @unchecked Sendable {
+nonisolated final class NCMConverter: @unchecked Sendable {
 
     private static let maximumKeyLength = 1 * 1024 * 1024
     private static let maximumMetadataLength = 4 * 1024 * 1024
@@ -34,7 +34,7 @@ final class NCMConverter: @unchecked Sendable {
     private var format: NCMFormat = .mp3
     private var filePath: String = ""
     
-    nonisolated init() {}
+    init() {}
 
     /// Reads the NCM header, key and metadata only. This deliberately stops
     /// before decrypting audio so an existing product can be adopted without

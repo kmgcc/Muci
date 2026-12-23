@@ -8,7 +8,6 @@
 import AppKit
 import MotionKit
 import PopupKit
-import SwiftData
 import SwiftUI
 
 @MainActor
@@ -16,12 +15,11 @@ enum LibraryCompletionDialogPresenter {
     private static var activeController: LibraryCompletionDialogController?
 
     static func present(
-        session: LibrarySession,
-        uiState: UIStateViewModel,
+        service: StoreLibraryCompletion,
+        appSession: AppSessionHost,
         onBackgrounded: (() -> Void)? = nil
     ) {
-        let service = session.libraryCompletionService
-        guard !service.isClosed else { return }
+        guard !service.isClosed, let environment = WindowLibraryEnvironment(appSession) else { return }
         if let activeController, activeController.service === service {
             if let onBackgrounded { activeController.onBackgrounded = onBackgrounded }
             activeController.bringToFront()
@@ -35,7 +33,7 @@ enum LibraryCompletionDialogPresenter {
         controller.onClose = { [weak controller] in
             if activeController === controller { activeController = nil }
         }
-        controller.show(session: session, uiState: uiState)
+        controller.show(environment)
     }
 }
 
@@ -43,16 +41,16 @@ enum LibraryCompletionDialogPresenter {
 private final class LibraryCompletionDialogController: NSObject, NSWindowDelegate {
     private var panel: NSPanel?
     private var dismissalID: UUID?
-    let service: LibraryCompletionService
+    let service: StoreLibraryCompletion
     var onBackgrounded: (() -> Void)?
     var onClose: (() -> Void)?
 
-    init(service: LibraryCompletionService) {
+    init(service: StoreLibraryCompletion) {
         self.service = service
         super.init()
     }
 
-    func show(session: LibrarySession, uiState: UIStateViewModel) {
+    func show(_ environment: WindowLibraryEnvironment) {
         guard panel == nil else {
             bringToFront()
             return
@@ -80,19 +78,7 @@ private final class LibraryCompletionDialogController: NSObject, NSWindowDelegat
             onContinueInBackground: { [weak self] in self?.continueInBackground() },
             onSessionClosed: { [weak self] in self?.closeImmediately() }
         )
-        .environment(AppSettings.shared)
-        .environment(uiState)
-        .environment(session.libraryViewModel)
-        .environment(session.playerViewModel)
-        .environment(session.playbackCoordinator)
-        .environment(session.lyricsViewModel)
-        .environment(session.cacheServices)
-        .environment(session.cacheServices.coverDownloadService)
-        .environment(session.cacheServices.netEaseCoverService)
-        .environmentObject(ThemeStore.shared)
-        .modelContainer(session.modelContainer)
-        .tint(ThemeStore.shared.accentColor)
-        .accentColor(ThemeStore.shared.accentColor)
+        .windowLibraryEnvironment(environment)
         .motionEnvironment()
         .frame(width: windowSize.width, height: windowSize.height)
         .padding(AppDialogTokens.panelShadowInset)
@@ -176,10 +162,10 @@ private final class LibraryCompletionDialogController: NSObject, NSWindowDelegat
 private struct LibraryCompletionDialogView: View {
     private struct BatchEditRequest: Identifiable {
         let id = UUID()
-        let tracks: [Track]
+        let trackIDs: [UUID]
     }
 
-    let service: LibraryCompletionService
+    let service: StoreLibraryCompletion
     let onClose: () -> Void
     let onContinueInBackground: () -> Void
     let onSessionClosed: () -> Void
@@ -187,7 +173,7 @@ private struct LibraryCompletionDialogView: View {
     @State private var options = LibraryCompletionOptions()
     @State private var batchEditRequest: BatchEditRequest?
 
-    @Environment(LibraryViewModel.self) private var libraryVM
+    @Environment(\.libraryTrackActions) private var trackActions
     @EnvironmentObject private var themeStore: ThemeStore
 
     var body: some View {
@@ -204,7 +190,7 @@ private struct LibraryCompletionDialogView: View {
             footerView
         }
         .sheet(item: $batchEditRequest) { request in
-            BatchTrackEditSheet(tracks: request.tracks)
+            trackActions.batchEditor?(request.trackIDs)
         }
         .onChange(of: service.isClosed) { _, isClosed in
             if isClosed { onSessionClosed() }
@@ -410,8 +396,7 @@ private struct LibraryCompletionDialogView: View {
                 }
 
                 if !result.failures.isEmpty {
-                    let failedTrackIDs = Set(result.failures.flatMap(\.trackIDs))
-                    let failedTracks = libraryVM.allTracks.filter { failedTrackIDs.contains($0.id) }
+                    let failedTrackIDs = result.failures.flatMap(\.trackIDs)
 
                     LazyVStack(alignment: .leading, spacing: 4) {
                         Text("未补全项目")
@@ -419,7 +404,7 @@ private struct LibraryCompletionDialogView: View {
                             .foregroundStyle(themeStore.appForegroundPalette.primaryColor)
 
                         ForEach(result.failures) { failure in
-                            failureRow(failure, tracks: failedTracks)
+                            failureRow(failure, trackIDs: failedTrackIDs)
                         }
                     }
                 }
@@ -428,10 +413,10 @@ private struct LibraryCompletionDialogView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
-    private func failureRow(_ failure: LibraryCompletionFailure, tracks: [Track]) -> some View {
+    private func failureRow(_ failure: LibraryCompletionFailure, trackIDs: [UUID]) -> some View {
         Button {
-            guard !tracks.isEmpty, !service.isClosed else { return }
-            batchEditRequest = BatchEditRequest(tracks: tracks)
+            guard !trackIDs.isEmpty, !service.isClosed else { return }
+            batchEditRequest = BatchEditRequest(trackIDs: trackIDs)
         } label: {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -447,7 +432,7 @@ private struct LibraryCompletionDialogView: View {
 
                 Spacer(minLength: 0)
 
-                if !tracks.isEmpty {
+                if !trackIDs.isEmpty {
                     Image(systemName: "chevron.right")
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(themeStore.accentColor)
@@ -459,7 +444,7 @@ private struct LibraryCompletionDialogView: View {
         }
         .buttonStyle(.plain)
         .help("批量编辑未补全歌曲")
-        .disabled(tracks.isEmpty)
+        .disabled(trackIDs.isEmpty || trackActions.batchEditor == nil)
     }
 
     private var footerView: some View {

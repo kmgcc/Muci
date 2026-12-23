@@ -319,12 +319,23 @@ actor LRCConverterService {
     
     // MARK: - Private Methods
     
+    /// Every line of every song runs through the same few rules, and compiling
+    /// one costs far more than matching it.
+    private var expressions: [String: NSRegularExpression] = [:]
+
+    private func expression(_ pattern: String) -> NSRegularExpression? {
+        if let known = expressions[pattern] { return known }
+        let compiled = try? NSRegularExpression(pattern: pattern)
+        expressions[pattern] = compiled
+        return compiled
+    }
+
     private func parseLRCMetadata(_ line: String) -> [String: String] {
         var metadata: [String: String] = [:]
         
         for (tag, key) in metadataPatterns {
             let pattern = "\\[\(tag):([^\\]]*)\\]"
-            if let regex = try? NSRegularExpression(pattern: pattern, options: []),
+            if let regex = expression(pattern),
                let match = regex.firstMatch(in: line, options: [], range: NSRange(line.startIndex..., in: line)) {
                 let valueRange = Range(match.range(at: 1), in: line)!
                 metadata[key] = String(line[valueRange]).trimmingCharacters(in: .whitespaces)
@@ -336,7 +347,7 @@ actor LRCConverterService {
     
     private func parseTimeToSeconds(_ timeStr: String) -> Double? {
         let pattern = "^(\\d+):(\\d{1,2})(?:[\\.,](\\d{1,3}))?$"
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: []),
+        guard let regex = expression(pattern),
               let match = regex.firstMatch(in: timeStr, options: [], range: NSRange(timeStr.startIndex..., in: timeStr)) else {
             return nil
         }
@@ -437,27 +448,25 @@ actor LRCConverterService {
 
         let escapedKeyword = NSRegularExpression.escapedPattern(for: trimmedKeyword)
         let pattern = "(?i)(?<![A-Z0-9])\(escapedKeyword)(?![A-Z0-9])"
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
+        guard let regex = expression(pattern) else {
             return false
         }
 
         return regex.firstMatch(in: text, options: [], range: NSRange(text.startIndex..., in: text)) != nil
     }
 
+    private lazy var infoFieldPattern: String = {
+        let fields = infoFieldNames.map { NSRegularExpression.escapedPattern(for: $0) }.joined(separator: "|")
+        return "(?i)^\\s*(?:\(fields))\\s*[:：]"
+    }()
+
+    private lazy var compactInfoFields = infoFieldNames.map(compactInfoText).filter { $0.count > 1 }
+
     private func matchesInfoFieldLine(_ trimmedText: String) -> Bool {
         let normalizedText = trimmedText.replacingOccurrences(of: "：", with: ":")
-        let escapedFields = infoFieldNames.map { NSRegularExpression.escapedPattern(for: $0) }
-        let fieldAlternation = escapedFields.joined(separator: "|")
-        let colonPatterns = [
-            "^\\s*(?:\(fieldAlternation))\\s*[:：]",
-            "^\\s*(?:\(fieldAlternation))\\s*[:：].*$"
-        ]
-
-        for pattern in colonPatterns {
-            if let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
-               regex.firstMatch(in: normalizedText, options: [], range: NSRange(normalizedText.startIndex..., in: normalizedText)) != nil {
-                return true
-            }
+        if let regex = expression(infoFieldPattern),
+           regex.firstMatch(in: normalizedText, options: [], range: NSRange(normalizedText.startIndex..., in: normalizedText)) != nil {
+            return true
         }
 
         guard let colonIndex = normalizedText.firstIndex(of: ":") else {
@@ -467,14 +476,7 @@ actor LRCConverterService {
         let compactPrefix = compactInfoText(String(normalizedText[..<colonIndex]))
         if compactPrefix.isEmpty { return false }
 
-        let compactFields = infoFieldNames
-            .map(compactInfoText)
-            .filter { !$0.isEmpty }
-
-        if compactFields.contains(where: { field in
-            guard field.count > 1 else { return false }
-            return compactPrefix == field || compactPrefix.contains(field)
-        }) {
+        if compactInfoFields.contains(where: { compactPrefix.contains($0) }) {
             return true
         }
 
@@ -675,7 +677,7 @@ actor LRCConverterService {
     
     private func parseLRCLine(_ line: String) -> [LyricLine] {
         let pattern = "\\[(\\d+:\\d{1,2}(?:[\\.,]\\d{1,3})?)\\]([^\\[]*)"
-        guard let regex = try? NSRegularExpression(pattern: pattern, options: []) else {
+        guard let regex = expression(pattern) else {
             return []
         }
         
@@ -756,7 +758,7 @@ actor LRCConverterService {
                 continue
             }
             
-            guard let regex = try? NSRegularExpression(pattern: timestampPattern, options: []) else {
+            guard let regex = expression(timestampPattern) else {
                 continue
             }
 

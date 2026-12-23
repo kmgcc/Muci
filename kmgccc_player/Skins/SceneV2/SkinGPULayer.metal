@@ -38,7 +38,7 @@ struct SkinGPUPost {
     float pointScale;   // surface pixels per point
     float lut;          // colour lookup strength, last pass only
     float headroom;     // encoded display headroom (1.0 in SDR, >1.0 in HDR)
-    float postPad;
+    float opacity;      // the layer's share on a shared canvas, last pass only
 };
 
 struct SkinGPUQuad {
@@ -605,7 +605,7 @@ fragment float4 skinGPUPresentFragment(SkinPresentOut in [[stage_in]],
                                        texture2d<float> scene [[texture(0)]],
                                        sampler linear [[sampler(0)]]) {
     float4 color = skinGPUSoftHeadroom(scene.sample(linear, in.uv), max(1.0, post.headroom));
-    return skinGPUGrain(color, in.position.xy, post);
+    return skinGPUGrain(color, in.position.xy, post) * post.opacity;
 }
 
 /// Composites a half-resolution fog layer onto the surface, optionally smearing along its
@@ -681,7 +681,7 @@ fragment float4 skinGPUPresentGradedFragment(SkinPresentOut in [[stage_in]],
         float dither = skinGPUDither(floor(in.position.xy)) * color.a;
         color.rgb = clamp(color.rgb + dither, float3(0), float3(color.a));
     }
-    return color;
+    return color * post.opacity;
 }
 
 // MARK: Glyphs

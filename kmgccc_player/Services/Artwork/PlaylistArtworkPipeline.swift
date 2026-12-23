@@ -11,9 +11,6 @@ import Foundation
 enum PlaylistArtworkVariant: String, Sendable {
     case rowLow
     case rowHigh
-    case header
-    case haloSeed
-    case cover
 }
 
 struct PlaylistArtworkRequest: Sendable {
@@ -56,14 +53,6 @@ actor PlaylistArtworkPipeline {
         self.derivativeStore = derivativeStore
         memoryCache.countLimit = 32
         memoryCache.totalCostLimit = 2 * 1024 * 1024
-    }
-
-    func preheat(requests: [PlaylistArtworkRequest]) async {
-        for request in requests {
-            guard !Task.isCancelled else { return }
-            if cachedImage(for: request) != nil { continue }
-            _ = await load(request)
-        }
     }
 
     func cachedImage(for request: PlaylistArtworkRequest) -> NSImage? {
@@ -343,52 +332,6 @@ extension PlaylistArtworkPipeline {
             variant: .rowHigh,
             artworkData: artworkData,
             fileURL: artworkFileURL,
-            pixelSize: CGSize(width: side, height: side)
-        )
-    }
-
-    nonisolated static func headerRequest(
-        artworkIdentity: String,
-        artworkData: Data?,
-        fileURL: URL?
-    ) -> PlaylistArtworkRequest {
-        PlaylistArtworkRequest(
-            sourceIdentity: "header-\(artworkIdentity)",
-            variant: .header,
-            artworkData: artworkData,
-            fileURL: fileURL,
-            pixelSize: CGSize(width: 640, height: 640)
-        )
-    }
-
-    /// A playlist cover tile for Home cards and the playlist grid, decoded at
-    /// the size those tiles draw.
-    nonisolated static func coverRequest(
-        artworkIdentity: String,
-        fileURL: URL?,
-        pixelSide: Int = 320
-    ) -> PlaylistArtworkRequest {
-        PlaylistArtworkRequest(
-            sourceIdentity: "cover-\(artworkIdentity)",
-            variant: .cover,
-            artworkData: nil,
-            fileURL: fileURL,
-            pixelSize: CGSize(width: pixelSide, height: pixelSide)
-        )
-    }
-
-    nonisolated static func haloSeedRequest(
-        artworkIdentity: String,
-        artworkData: Data?,
-        fileURL: URL?,
-        pixelSide: Int = 192
-    ) -> PlaylistArtworkRequest {
-        let side = max(96, pixelSide)
-        return PlaylistArtworkRequest(
-            sourceIdentity: "halo-\(artworkIdentity)",
-            variant: .haloSeed,
-            artworkData: artworkData,
-            fileURL: fileURL,
             pixelSize: CGSize(width: side, height: side)
         )
     }

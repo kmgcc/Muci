@@ -51,9 +51,6 @@ enum PlaylistPerfDiagnostics {
     private static var decodeCount = 0
     private static var decodeMainThreadWarnings = 0
     private static var accumulatedDecodeMs: Double = 0
-    private static var listRebuildCount = 0
-    private static var accumulatedListRebuildMs: Double = 0
-    private static var lastRebuildReason = ""
     private static var lastDumpUptime = ProcessInfo.processInfo.systemUptime
     private static let signposter = OSSignposter(
         subsystem: "kmg.myplayer2",
@@ -92,35 +89,18 @@ enum PlaylistPerfDiagnostics {
         #endif
     }
 
-    static func markListRebuild(reason: String, trackCount: Int, durationMs: Double) {
-        #if DEBUG
-            guard LogConfig.perfDebugEnabled else { return }
-            lock.lock()
-            listRebuildCount += 1
-            accumulatedListRebuildMs += durationMs
-            lastRebuildReason = "\(reason):\(trackCount)"
-            dumpIfNeededLocked()
-            lock.unlock()
-        #endif
-    }
-
     private static func dumpIfNeededLocked() {
         let now = ProcessInfo.processInfo.systemUptime
         guard now - lastDumpUptime >= 1.2 else { return }
         let avgDecode = decodeCount > 0 ? (accumulatedDecodeMs / Double(decodeCount)) : 0
-        let avgRebuild =
-            listRebuildCount > 0 ? (accumulatedListRebuildMs / Double(listRebuildCount)) : 0
         Log.debug(
-            "rowBody/s=\(rowBodyRecomputeCount), decode/s=\(decodeCount), decodeAvgMs=\(String(format: "%.2f", avgDecode)), decodeOnMain=\(decodeMainThreadWarnings), listRebuild/s=\(listRebuildCount), listRebuildAvgMs=\(String(format: "%.2f", avgRebuild)), last=\(lastRebuildReason)",
+            "rowBody/s=\(rowBodyRecomputeCount), decode/s=\(decodeCount), decodeAvgMs=\(String(format: "%.2f", avgDecode)), decodeOnMain=\(decodeMainThreadWarnings)",
             category: .perf
         )
         rowBodyRecomputeCount = 0
         decodeCount = 0
         decodeMainThreadWarnings = 0
         accumulatedDecodeMs = 0
-        listRebuildCount = 0
-        accumulatedListRebuildMs = 0
-        lastRebuildReason = ""
         lastDumpUptime = now
     }
 }

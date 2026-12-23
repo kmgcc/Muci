@@ -2,10 +2,8 @@
 //  ImportMetadataExtractor.swift
 //  kmgccc_player
 //
-//  §16 extraction: metadata/artwork reading moved verbatim out of
-//  FileImportService. Pure static surface so the planner (candidate
-//  preparation) and the per-file import task can share one implementation.
-//  Wave-4 will extend `metadataFields`; keep this API shape stable.
+//  Reads tags and embedded artwork from audio files, for imports and for
+//  the source sync.
 //
 
 import AVFoundation
@@ -79,7 +77,11 @@ nonisolated enum ImportMetadataExtractor {
             if let mdItem = MDItemCreateWithURL(kCFAllocatorDefault, url as CFURL) {
                 // Title
                 if fields.title == nil {
-                    if let mdTitle = MDItemCopyAttribute(mdItem, kMDItemTitle) as? String {
+                    // Spotlight names an untagged file after itself; that is
+                    // no tag, and would hide an "artist - title" file name.
+                    if let mdTitle = MDItemCopyAttribute(mdItem, kMDItemTitle) as? String,
+                       mdTitle != url.lastPathComponent
+                    {
                         fields.title = mdTitle
                     }
                 }

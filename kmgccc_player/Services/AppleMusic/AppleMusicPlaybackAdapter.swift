@@ -170,7 +170,7 @@ final class AppleMusicPlaybackAdapter {
     }
 
     private let bridge: AppleMusicBridge
-    private let libraryTracksProvider: @MainActor () -> [Track]
+    private let library: (any ExternalLibraryMatching)?
     private let artworkResolver: AppleMusicArtworkResolver
     private let metadataStore: ExternalPlaybackMetadataStore
     private let lyricsSearchCoordinator: LyricsSearchCoordinator
@@ -235,24 +235,25 @@ final class AppleMusicPlaybackAdapter {
 
     init(
         bridge: AppleMusicBridge? = nil,
-        libraryTracksProvider: @escaping @MainActor () -> [Track],
+        library: (any ExternalLibraryMatching)?,
         artworkResolver: AppleMusicArtworkResolver = AppleMusicArtworkResolver(),
         metadataStore: ExternalPlaybackMetadataStore,
         lyricsSearchCoordinator: LyricsSearchCoordinator,
         amllDBService: AMLLDBService
     ) {
         self.bridge = bridge ?? AppleMusicBridge()
-        self.libraryTracksProvider = libraryTracksProvider
+        self.library = library
         self.artworkResolver = artworkResolver
         self.metadataStore = metadataStore
         self.lyricsSearchCoordinator = lyricsSearchCoordinator
         self.amllDBService = amllDBService
     }
 
-    convenience init(previewLibraryTracksProvider provider: @escaping @MainActor () -> [Track]) {
+    /// No library; for previews and tests.
+    convenience init() {
         let cacheServices = LibraryCacheServices.preview
         self.init(
-            libraryTracksProvider: provider,
+            library: nil,
             metadataStore: cacheServices.externalPlaybackMetadataStore,
             lyricsSearchCoordinator: cacheServices.lyricsSearchCoordinator,
             amllDBService: cacheServices.amllDBService
@@ -717,9 +718,9 @@ final class AppleMusicPlaybackAdapter {
         guard resolutionTask == nil, lyricsTask == nil else { return }
 
         let metadataStore = self.metadataStore
-        let libraryTracks = libraryTracksProvider()
+        let library = library
         resolutionTask = Task { [weak self] in
-            let resolution = await metadataStore.resolve(raw: raw, libraryTracks: libraryTracks)
+            let resolution = await metadataStore.resolve(raw: raw, library: library)
             let preferredLyrics: (text: String, source: String)?
             if metadataStore.hasManualLyricsDecision(for: identity) {
                 preferredLyrics = nil
@@ -731,7 +732,7 @@ final class AppleMusicPlaybackAdapter {
                     preferredLyrics = nil
                     Log.debug("[AMAdapter] skipping line-timed Music.app lyrics", category: .lyrics)
                 case .missing:
-                    let text = await resolution.matchedTrack?.loadTTMLLyricsOffMainIfNeeded()
+                    let text = if let id = resolution.matchedTrack?.id { await library?.lyricsTTML(of: id) } else { String?.none }
                     preferredLyrics = LyricsFormatSupport.normalizedTTMLText(text).map { ($0, "localLibrary") }
                 }
             }
@@ -811,7 +812,7 @@ final class AppleMusicPlaybackAdapter {
                 identity: identity,
                 effective: resolution.effective,
                 matchedTrack: resolution.matchedTrack,
-                manualOverrideArtwork: metadataStore.cachedArtwork(for: identity, source: "manualOverride"),
+                manualOverrideArtwork: metadataStore.chosenArtwork(for: identity),
                 cachedNetworkArtwork: metadataStore.cachedNetworkArtwork(for: identity)
             )
         }
@@ -1059,6 +1060,7 @@ final class AppleMusicPlaybackAdapter {
         let bridge = self.bridge
         let resolver = self.artworkResolver
         let metadataStore = self.metadataStore
+        let library = self.library
         let matchedTrackID = matchedTrack?.id
         let localMatchedTrackID = matchedTrack?.id
 
@@ -1084,17 +1086,12 @@ final class AppleMusicPlaybackAdapter {
 
             if let manualOverrideArtwork, !manualOverrideArtwork.isEmpty {
                 let displayTrackID = NowPlayingPresentation.externalArtworkDisplayUUID(for: identity)
-                let didCommit = await self.prepareAndCommitArtwork(
+                _ = await self.prepareAndCommitArtwork(
                     manualOverrideArtwork,
                     source: .manualOverride,
                     identity: identity,
                     displayTrackID: displayTrackID
                 )
-                if didCommit {
-                    await MainActor.run {
-                        metadataStore.updateArtworkSource("manualOverride", for: identity)
-                    }
-                }
                 return
             }
 
@@ -1135,7 +1132,7 @@ final class AppleMusicPlaybackAdapter {
                 category: .playback
             )
 
-            let localArtwork = await matchedTrack?.loadArtworkDataOffMainIfNeeded()
+            let localArtwork = if let matchedTrackID { await library?.artwork(of: matchedTrackID) } else { Data?.none }
             guard !Task.isCancelled else { return }
             if let localArtwork, !localArtwork.isEmpty {
                 let displayTrackID = matchedTrackID ?? NowPlayingPresentation.externalArtworkDisplayUUID(for: identity)

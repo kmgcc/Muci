@@ -125,6 +125,34 @@ report_matches() {
         matches="$(printf '%s\n' "$matches" | grep -vF '.shadow(color: .black.opacity(0.28), radius: 36, y: 14)' || true)"
       fi
       ;;
+    kmgccc_player/Views/Library/CollectionListRows.swift)
+      # List covers, moved unchanged from the album, artist and playlist pages.
+      if [[ "$label" == "shadow or glow is not allowed on app-owned UI" ]]; then
+        matches="$(printf '%s\n' "$matches" | while IFS= read -r match; do
+          local_line="${match%%:*}"
+          if [[ "${match#*:}" =~ ^[[:space:]]*\.shadow\($ ]] \
+            && printf '%s\n' "$content" | sed -n "$((local_line + 1))p" \
+              | grep -qF 'color: .black.opacity(colorScheme == .dark ? 0.3 : 0.1),'; then
+            continue
+          fi
+          printf '%s\n' "$match"
+        done)"
+      fi
+      ;;
+    kmgccc_player/Views/Library/LibraryHeaderEnvironment.swift)
+      # Glass buttons over header artwork, moved unchanged from the detail header.
+      if [[ "$label" == "shadow or glow is not allowed on app-owned UI" ]]; then
+        matches="$(printf '%s\n' "$matches" | grep -vF '.shadow(color: .black.opacity(0.2), radius: 3, x: 0, y: 1)' || true)"
+      elif [[ "$label" == "stroke is not a default hierarchy treatment" ]]; then
+        matches="$(printf '%s\n' "$matches" | grep -vE '\.strokeBorder\(Color\.white\.opacity\(0\.1[58]\), lineWidth: 0\.5\)' || true)"
+      fi
+      ;;
+    kmgccc_player/Views/Library/LibraryPageStateViews.swift)
+      # The one action of an empty page, moved unchanged from the library pages.
+      if [[ "$label" == "system bordered button style must use the shared capsule style" ]]; then
+        matches="$(printf '%s\n' "$matches" | grep -vF '.buttonStyle(.borderedProminent)' || true)"
+      fi
+      ;;
     kmgccc_player/Views/Settings/Appearance/SidebarSetBarEditorGeometry.swift)
       # Explicitly requested, transient drag/drop target; not permanent UI hierarchy.
       if [[ "$label" == "stroke is not a default hierarchy treatment" ]]; then

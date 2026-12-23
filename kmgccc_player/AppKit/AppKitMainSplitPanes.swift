@@ -8,52 +8,30 @@
 
 import AppKit
 import MotionKit
-import SwiftData
 import SwiftUI
 
 struct AppKitMainSidebarPaneRoot: View {
     @ObservedObject var appSession: AppSessionHost
 
     var body: some View {
-        if let libraryVM = appSession.libraryVM,
-           let playerVM = appSession.playerVM,
-           let playbackCoordinator = appSession.playbackCoordinator,
-           let lyricsVM = appSession.lyricsVM,
-           let ledMeterProvider = appSession.ledMeterProvider,
-           let importEnrichmentService = appSession.importEnrichmentService,
-           let cacheServices = appSession.cacheServices,
-            let skinManager = appSession.skinManager {
+        if let environment = WindowLibraryEnvironment(appSession) {
             SidebarView()
                 .motionEnvironment()
-                .environment(AppSettings.shared)
-                .environment(appSession.uiState)
-                .environment(libraryVM)
-                .environment(playerVM)
-               .environment(playbackCoordinator)
-               .environment(lyricsVM)
-               .environment(ledMeterProvider)
-               .environment(importEnrichmentService)
-
-               .environment(cacheServices)
-               .environment(skinManager)
-               .environment(cacheServices.coverDownloadService)
-               .environment(cacheServices.netEaseCoverService)
-               .environmentObject(appSession)
-               .environmentObject(ThemeStore.shared)
-                .environment(\.libraryPresentedAccentColor, ThemeStore.shared.accentColor)
-                .modelContainer(appSession.sharedModelContainer)
-                .tint(ThemeStore.shared.accentColor)
-                .accentColor(ThemeStore.shared.accentColor)
+                .windowLibraryEnvironment(environment)
                 .preferredColorScheme(AppSettings.shared.colorScheme)
-        } else if appSession.isLibraryTransitioning {
+        } else if appSession.libraries.isTransitioning {
             LibraryLoadingIndicator()
         } else if appSession.isAwaitingFirstRunLibrarySetup {
             Color.clear
+        } else if appSession.hasCompletedInitialSetup, appSession.awaitsLibraryUpgrade {
+            LibraryUpgradeSidebarPane()
+                .modifier(NoLibrarySettingsHost(appSession: appSession))
         } else if appSession.hasCompletedInitialSetup {
             // Setup finished without an active library: keep the sidebar and
             // content pane in the same explicit recovery state instead of
             // leaving one half of the window blank.
             LibraryStartupRecoverySidebarPane(appSession: appSession)
+                .modifier(NoLibrarySettingsHost(appSession: appSession))
         } else {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -80,10 +58,12 @@ private struct NoLibraryContentPane: View {
     var body: some View {
         ZStack {
             ThemedBaseBackgroundColorView()
-            if appSession.isLibraryTransitioning {
+            if appSession.libraries.isTransitioning {
                 LibraryLoadingIndicator()
             } else if appSession.hasCompletedInitialSetup, appSession.isAwaitingFirstRunLibrarySetup {
                 firstRunState
+            } else if appSession.hasCompletedInitialSetup, appSession.awaitsLibraryUpgrade {
+                upgradeState
             } else if appSession.hasCompletedInitialSetup {
                 recoveryState
             } else {
@@ -122,6 +102,41 @@ private struct NoLibraryContentPane: View {
         .padding(32)
     }
 
+    private var upgradeState: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "externaldrive")
+                .font(.system(size: 44, weight: .light))
+                .foregroundStyle(.secondary)
+
+            Text("升级资料库")
+                .font(.title3.weight(.semibold))
+
+            Text(openFailureMessage ?? "旧版资料库升级后即可打开，原来的资料库保持原样。")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: 460)
+
+            HStack(spacing: 10) {
+                Button("升级资料库…") { appSession.libraryUpgrade.request() }
+                    .buttonStyle(AppDialogGlassButtonStyle(kind: .primary, tint: ThemeStore.shared.accentColor))
+
+                Button("新建资料库…", action: presentLibrarySetup)
+                    .buttonStyle(AppDialogGlassButtonStyle(kind: .secondary))
+
+                Button("打开资料库…") { openLibraryPanel() }
+                    .buttonStyle(AppDialogGlassButtonStyle(kind: .secondary))
+            }
+            .padding(.top, 10)
+        }
+        .padding(32)
+    }
+
+    private func presentLibrarySetup() {
+        appSession.librarySetupFlow.present(.setup(.referenced))
+        LibrarySetupPanelPresenter.present(appSession: appSession)
+    }
+
     /// Laid out explicitly rather than with `ContentUnavailableView`: the
     /// failure reason is the only explanation the user gets for a library that
     /// could not open, so it has to render in every appearance and system
@@ -135,7 +150,7 @@ private struct NoLibraryContentPane: View {
             Text("资料库暂时无法打开")
                 .font(.title3.weight(.semibold))
 
-            Text(openFailureMessage ?? appSession.libraryStartupFailureMessage ?? "重试，或打开一个已有资料库。")
+            Text(openFailureMessage ?? damagedMessage ?? appSession.libraryStartupFailureMessage ?? "重试，或打开一个已有资料库。")
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -151,24 +166,36 @@ private struct NoLibraryContentPane: View {
                 .padding(.top, 10)
             } else {
                 HStack(spacing: 10) {
-                    Button("重试") {
-                        Task { await appSession.retryLibraryStartup() }
+                    let damaged = appSession.libraries.damaged.flatMap { $0.backup == nil ? nil : $0 }
+                    let tint = ThemeStore.shared.accentColor
+                    if let damaged {
+                        Button("恢复备份") { recover(damaged) }
+                            .buttonStyle(AppDialogGlassButtonStyle(kind: .primary, tint: tint))
                     }
-                    .buttonStyle(.borderedProminent)
-                    .buttonBorderShape(.capsule)
-
-                    Button("检查资料库") {
-                        appSession.presentLibraryRepair()
-                    }
-                    .audioDSPCapsuleButtonStyle()
-
+                    Button("重试") { Task { await appSession.retryLibraryStartup() } }
+                        .buttonStyle(AppDialogGlassButtonStyle(kind: damaged == nil ? .primary : .secondary, tint: tint))
+                    Button("新建资料库…", action: presentLibrarySetup)
+                        .buttonStyle(AppDialogGlassButtonStyle(tint: tint))
                     Button("打开资料库…") { openLibraryPanel() }
-                        .audioDSPCapsuleButtonStyle()
+                        .buttonStyle(AppDialogGlassButtonStyle(tint: tint))
                 }
                 .padding(.top, 10)
             }
         }
         .padding(32)
+    }
+
+    private var damagedMessage: String? {
+        appSession.libraries.damaged.map(LibraryManager.message(for:))
+    }
+
+    private func recover(_ damaged: LibraryManager.DamagedLibrary) {
+        openFailureMessage = nil
+        Task {
+            do { try await appSession.libraries.recoverDamaged(damaged) } catch {
+                openFailureMessage = "未能恢复备份，资料库保持原样。"
+            }
+        }
     }
 
     private func openLibraryPanel() {
@@ -181,18 +208,52 @@ private struct NoLibraryContentPane: View {
         panel.begin { result in
             guard result == .OK, let url = panel.url else { return }
             openFailureMessage = nil
-            let access = LibraryInitialImportSelection(urls: [url])
-            Task { @MainActor in
-                defer { access.release() }
-                do {
-                    _ = try await appSession.openMusicLibrary(at: url)
-                } catch is CancellationError {
-                    return
-                } catch {
-                    openFailureMessage = LibraryOpenFailure.message(for: error)
+            Task {
+                do { try await appSession.libraries.openChosen(at: url) } catch {
+                    openFailureMessage = LibraryManagerError.message(for: error)
                 }
             }
         }
+    }
+}
+
+/// Opens Settings from the menu while no library is open, when the sidebar
+/// that does it otherwise is absent. Pages about a library are left out.
+private struct NoLibrarySettingsHost: ViewModifier {
+    let appSession: AppSessionHost
+    @State private var isPresented = false
+
+    func body(content: Content) -> some View {
+        content
+            .onReceive(NotificationCenter.default.publisher(for: .presentSettingsFromMenu)) { _ in
+                AppPromptCoordinator.shared.setObstruction(.settingsSheet, active: true)
+                isPresented = true
+            }
+            .sheet(isPresented: $isPresented, onDismiss: {
+                AppPromptCoordinator.shared.setObstruction(.settingsSheet, active: false)
+            }) {
+                SettingsView()
+                    .environment(AppSettings.shared)
+                    .environment(appSession.uiState)
+                    .environmentObject(appSession)
+                    .environmentObject(ThemeStore.shared)
+            }
+    }
+}
+
+/// The sidebar while only an old library is there.
+private struct LibraryUpgradeSidebarPane: View {
+    var body: some View {
+        VStack(spacing: 10) {
+            Image(systemName: "externaldrive")
+                .font(.system(size: 22, weight: .medium))
+                .foregroundStyle(.secondary)
+            Text("资料库等待升级")
+                .font(.callout.weight(.medium))
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .preferredColorScheme(AppSettings.shared.colorScheme)
     }
 }
 
@@ -215,7 +276,7 @@ private struct LibraryStartupRecoverySidebarPane: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             } else {
-                Text("在右侧重试，或检查资料库。")
+                Text("在右侧重试，或打开其他资料库。")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -263,105 +324,70 @@ struct AppKitMainContentPaneRoot: View {
     @State private var hasPresentedNowPlayingArtBackground = false
     @Environment(\.colorScheme) private var swiftUIColorScheme
 
-    let pageController: PlaylistPageController
-
     var body: some View {
-        let uiState = appSession.uiState
         Group {
-            if let libraryVM = appSession.libraryVM,
-               let playerVM = appSession.playerVM,
-               let playbackCoordinator = appSession.playbackCoordinator,
-               let lyricsVM = appSession.lyricsVM,
-               let ledMeterProvider = appSession.ledMeterProvider,
-               let importEnrichmentService = appSession.importEnrichmentService,
-               let cacheServices = appSession.cacheServices,
-               let skinManager = appSession.skinManager {
-                contentView(
-                    uiState: uiState,
-                    libraryVM: libraryVM,
-                    playerVM: playerVM,
-                    playbackCoordinator: playbackCoordinator,
-                    lyricsVM: lyricsVM,
-                    ledMeterProvider: ledMeterProvider,
-                    importEnrichmentService: importEnrichmentService,
-                    cacheServices: cacheServices,
-                    skinManager: skinManager
-                )
+            if let environment = WindowLibraryEnvironment(appSession) {
+                contentView(environment)
             } else {
                 NoLibraryContentPane(appSession: appSession)
             }
         }
-        .sheet(isPresented: $appSession.isLibraryRepairPresented) {
-            LibraryRepairSheet(appSession: appSession)
-                .environmentObject(themeStore)
+    }
+
+    /// True when the browse selection is `.home` and content mode is
+    /// `.library`. The center pane renders a transparent placeholder in that
+    /// case (the real Home lives in the full-window Home host) and the
+    /// passthrough hosting view forwards clicks to the host below.
+    private func isHomeMode(uiState: UIStateViewModel, browse: LibraryBrowseModel) -> Bool {
+        uiState.contentMode == .library && browse.selection == .home
+    }
+
+    private func pageDestinationIdentity(uiState: UIStateViewModel, browse: LibraryBrowseModel) -> String {
+        switch uiState.contentMode {
+        case .playbackHistory: "playback-history"
+        case .nowPlaying: "now-playing"
+        case .library: "library-\(browse.selection.queueIdentity)\(browse.selection == .home && browse.isSearching ? "-search" : "")"
         }
     }
 
-    /// True when the active library selection is `.home` and content mode is
-    /// `.library`. The center pane renders a transparent placeholder in that
-    /// case (the real `HomeView` lives in the full-window Home host) and the
-    /// passthrough hosting view forwards clicks to the host below.
-    private func isHomeMode(uiState: UIStateViewModel, libraryVM: LibraryViewModel) -> Bool {
-        uiState.contentMode == .library && libraryVM.currentSelection == .home
-    }
-
-    private func pageDestinationIdentity(
-        uiState: UIStateViewModel,
-        libraryVM: LibraryViewModel,
-        homeSearchActive: Bool
-    ) -> String {
-        switch uiState.contentMode {
-        case .playbackHistory:
-            return "playback-history"
-        case .nowPlaying:
-            return "now-playing"
-        case .library:
-            switch libraryVM.currentSelection {
-            case .home:
-                return homeSearchActive ? "home-search" : "home"
-            case .allPlaylists:
-                return "all-playlists"
+    @ViewBuilder
+    private func libraryPage(_ environment: WindowLibraryEnvironment, browse: LibraryBrowseModel) -> some View {
+        let session = environment.session
+        if let collections = session.collections {
+            switch browse.selection {
+            case .allSongs, .playlist, .album, .artist:
+                StoreTrackListView(session: session, browse: browse, selection: browse.selection)
             case .allAlbums:
-                return "all-albums"
+                StoreCollectionListView(session: session, browse: browse, collections: collections, kind: .albums)
             case .allArtists:
-                return "all-artists"
+                StoreCollectionListView(session: session, browse: browse, collections: collections, kind: .artists)
+            case .allPlaylists:
+                StoreCollectionListView(session: session, browse: browse, collections: collections, kind: .playlists)
             case .folders:
-                return "folders"
-            case .allSongs, .playlist, .artist, .album:
-                // These pages share one stateful detail host. Selection changes
-                // are handled by PlaylistDetailView without rebuilding its owner.
-                return "library-detail"
+                StoreFolderView(session: session, browse: browse)
+            case .home:
+                if browse.isSearching {
+                    // Home's search shows matches among all songs.
+                    StoreTrackListView(session: session, browse: browse, selection: .home)
+                } else {
+                    // The real Home is rendered by HomeFullWindowRoot in the
+                    // window's full-window host; hits and scrolls fall through.
+                    Color.clear
+                        .allowsHitTesting(false)
+                }
             }
         }
     }
 
-    private func contentView(
-        uiState: UIStateViewModel,
-        libraryVM: LibraryViewModel,
-        playerVM: PlayerViewModel,
-        playbackCoordinator: PlaybackCoordinator,
-        lyricsVM: LyricsViewModel,
-        ledMeterProvider: LEDMeterServiceProvider,
-        importEnrichmentService: ImportEnrichmentService,
-        cacheServices: LibraryCacheServices,
-        skinManager: SkinManager
-    ) -> some View {
-        let homeMode = isHomeMode(uiState: uiState, libraryVM: libraryVM)
-        let homeSearchActive = homeMode
-            && !pageController.searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        let destinationIdentity = pageDestinationIdentity(
-            uiState: uiState,
-            libraryVM: libraryVM,
-            homeSearchActive: homeSearchActive
-        )
-        let selectionIdentity = libraryVM.currentSelection.selectionIdentity(in: libraryVM)
-        let detailReady = pageController.page?.selection == libraryVM.currentSelection
-            && !pageController.isSelectionTransitioning
-        let isDetail = destinationIdentity == "library-detail" || homeSearchActive
-        let readiness = isDetail
-            ? (detailReady || libraryVM.loadingPhase.isFailed)
-            : (uiState.contentMode != .playbackHistory || !appSession.playbackHistoryViewModel.isLoading)
-        let presentationRevision = "\(destinationIdentity)-\(selectionIdentity)"
+    private func contentView(_ environment: WindowLibraryEnvironment) -> some View {
+        let uiState = environment.uiState
+        let browse = environment.browse
+        let playerVM = environment.playback.playerViewModel
+        let playbackCoordinator = environment.playback.playbackCoordinator
+        let homeMode = isHomeMode(uiState: uiState, browse: browse)
+        let homeSearchActive = homeMode && browse.isSearching
+        let destinationIdentity = pageDestinationIdentity(uiState: uiState, browse: browse)
+        let readiness = uiState.contentMode != .playbackHistory || !appSession.playbackHistoryViewModel.isLoading
 
         let base = ZStack(alignment: .bottomLeading) {
             // Transparent center-rect probe. Reports the center pane's
@@ -373,7 +399,7 @@ struct AppKitMainContentPaneRoot: View {
                 .allowsHitTesting(false)
 
             PagePresentation(
-                revision: presentationRevision,
+                revision: destinationIdentity,
                 colorScheme: themeStore.colorScheme,
                 accentColor: themeStore.accentColor,
                 isPresented: (!homeMode || homeSearchActive) && readiness
@@ -381,43 +407,8 @@ struct AppKitMainContentPaneRoot: View {
               Group {
                 switch uiState.contentMode {
                 case .library:
-                    switch libraryVM.currentSelection {
-                    case .home:
-                        if homeSearchActive {
-                            PlaylistDetailView(pageController: pageController)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                                .id("appkit-main-home-search")
-                        } else {
-                            // The real HomeView is rendered by
-                            // HomeFullWindowRoot in the AppKit window's
-                            // full-window Home host. The center pane only
-                            // contributes a transparent passthrough here so
-                            // hits/scrolls fall through to that host below.
-                            Color.clear
-                                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                                .allowsHitTesting(false)
-                                .id("appkit-main-home")
-                        }
-                    case .allPlaylists:
-                        AllPlaylistsView(pageController: pageController)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                            .id("appkit-main-all-playlists")
-                    case .allAlbums:
-                        AllAlbumsView(pageController: pageController)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                            .id("appkit-main-all-albums")
-                    case .allArtists:
-                        AllArtistsView(pageController: pageController)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                            .id("appkit-main-all-artists")
-                    case .folders:
-                        ReferencedFolderView(appSession: appSession, pageController: pageController)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                            .id("appkit-main-referenced-folders")
-                    case .allSongs, .playlist, .artist, .album:
-                        PlaylistDetailView(pageController: pageController)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    }
+                    libraryPage(environment, browse: browse)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 case .playbackHistory:
                     PlaybackHistoryView()
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -437,9 +428,7 @@ struct AppKitMainContentPaneRoot: View {
                 }
               }
             } placeholder: {
-                if destinationIdentity == "library-detail" || homeSearchActive {
-                    PlaylistDetailSkeletonView(showHeader: libraryVM.currentSelection != .allSongs && !homeSearchActive)
-                }
+                EmptyView()
             }
 
             // The window mini player is fixed: author scenes lay out above it and never replace it.
@@ -494,24 +483,7 @@ struct AppKitMainContentPaneRoot: View {
                     FullscreenPlayerView(hostContext: .embeddedWindow) {
                         fullscreenWindowManager.closeFullscreenPlayerInWindow()
                     }
-                    .environment(AppSettings.shared)
-                    .environment(appSession.uiState)
-                    .environment(libraryVM)
-                    .environment(playerVM)
-                    .environment(playbackCoordinator)
-                    .environment(lyricsVM)
-                    .environment(ledMeterProvider)
-                    .environment(importEnrichmentService)
-                    .environment(cacheServices)
-                    .environment(skinManager)
-                    .environment(cacheServices.coverDownloadService)
-                    .environment(cacheServices.netEaseCoverService)
-                    .environmentObject(appSession)
-                    .environmentObject(themeStore)
-                    .environment(\.libraryPresentedAccentColor, themeStore.accentColor)
-                    .modelContainer(appSession.sharedModelContainer)
-                    .tint(themeStore.accentColor)
-                    .accentColor(themeStore.accentColor)
+                    .windowLibraryEnvironment(environment)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .zIndex(1)
@@ -538,9 +510,6 @@ struct AppKitMainContentPaneRoot: View {
             .onChange(of: homeSearchActive) { _, newValue in
                 HomeWindowLayoutState.shared.setHomeSearchActive(newValue)
             }
-            .onChange(of: libraryVM.searchResetTrigger) { _, _ in
-                pageController.clearSearchAndRebuildIfNeeded(reason: "search-reset")
-            }
 
         let withSettingsChanges: some View = withAppear
             .onChange(of: settings.followSystemAppearance) { (_: Bool, _: Bool) in
@@ -556,41 +525,14 @@ struct AppKitMainContentPaneRoot: View {
             }
 
         let withTasks: some View = withSettingsChanges
-            .task(id: libraryVM.state) {
-                guard libraryVM.state == .loading else { return }
-                // Avoid double-reload when reloadLibrary() is already in progress.
-                guard libraryVM.loadingPhase.isIdle || libraryVM.loadingPhase.isFailed else { return }
-                await libraryVM.load()
-            }
-            .onChange(of: libraryVM.lastLoadingError, initial: true) { _, message in
-                guard let message else {
-                    uiState.dismissSidebarNotice(tag: .libraryScan)
-                    return
-                }
-                uiState.showSidebarNotice(
-                    message,
-                    style: .warning,
-                    actionTitle: "检查资料库",
-                    destination: .libraryRepair,
-                    isSticky: true,
-                    tag: .libraryScan
-                )
-            }
             .onChange(of: swiftUIColorScheme) { (_: ColorScheme, newScheme: ColorScheme) in
                 syncThemeStoreWithSwiftUIColorScheme(newScheme)
             }
-            .onReceive(NotificationCenter.default.publisher(for: .libraryTrackDidUpdate)) { notification in
-                guard let trackID = notification.userInfo?["trackID"] as? UUID else { return }
-                guard let refreshedTrack = libraryVM.visibleTrack(id: trackID) else {
-                    return
-                }
-                playerVM.refreshTracks([refreshedTrack])
-            }
             // Theme/artwork updates depend on playbackCoordinator.presentation, which the
             // 0.25s presentationTimer reassigns during playback. Subscribing to it here
-            // would invalidate this body every 0.25s, reinstantiating PlaylistDetailView
-            // and tearing down the open contextMenu's hover state. Isolate it in a tiny
-            // child view so only that child re-renders on presentation ticks.
+            // would invalidate this body every 0.25s and tear down an open
+            // contextMenu's hover state. Isolate it in a tiny child view so only
+            // that child re-renders on presentation ticks.
             .background(PlaybackThemeArtworkWatcher())
 
         let withEvents: some View = withTasks
@@ -619,28 +561,11 @@ struct AppKitMainContentPaneRoot: View {
                 }
             }
 
+        _ = playerVM
         return withEvents
+            .windowLibraryEnvironment(environment)
             .environment(AppSettings.shared)
-            .environment(appSession.uiState)
-            .environment(appSession.homeVM)
-            .environment(appSession.playbackHistoryStore)
-            .environment(appSession.playbackHistoryViewModel)
-            .environment(libraryVM)
-            .environment(playerVM)
-            .environment(playbackCoordinator)
-            .environment(lyricsVM)
-            .environment(ledMeterProvider)
-            .environment(importEnrichmentService)
-
-            .environment(cacheServices)
-            .environment(skinManager)
-            .environment(cacheServices.coverDownloadService)
-            .environment(cacheServices.netEaseCoverService)
             .environmentObject(themeStore)
-            .environment(\.libraryPresentedAccentColor, themeStore.accentColor)
-            .modelContainer(appSession.sharedModelContainer)
-            .tint(themeStore.accentColor)
-            .accentColor(themeStore.accentColor)
             .preferredColorScheme(settings.colorScheme)
             .motionEnvironment()
             .sheet(item: crashPromptBinding) { _ in
@@ -785,37 +710,15 @@ struct AppKitMainLyricsPaneRoot: View {
     @ObservedObject var appSession: AppSessionHost
 
     var body: some View {
-        if let libraryVM = appSession.libraryVM,
-           let playerVM = appSession.playerVM,
-           let playbackCoordinator = appSession.playbackCoordinator,
-           let lyricsVM = appSession.lyricsVM,
-           let ledMeterProvider = appSession.ledMeterProvider,
-           let importEnrichmentService = appSession.importEnrichmentService,
-           let cacheServices = appSession.cacheServices,
-           let skinManager = appSession.skinManager {
+        if let environment = WindowLibraryEnvironment(appSession) {
             LyricsPanelView(hostContainer: .appKitInspector)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 // Let the inspector pane content visually extend under the unified titlebar/toolbar glass,
                 // matching the system split+inspector pattern (avoids a “fake” blank strip at the top).
                 .ignoresSafeArea(.container, edges: .top)
-            .environment(AppSettings.shared)
-            .environment(appSession.uiState)
-            .environment(libraryVM)
-            .environment(playerVM)
-            .environment(playbackCoordinator)
-            .environment(lyricsVM)
-            .environment(ledMeterProvider)
-            .environment(importEnrichmentService)
-
-            .environment(cacheServices)
-            .environment(skinManager)
-            .environmentObject(ThemeStore.shared)
-            .environment(\.libraryPresentedAccentColor, ThemeStore.shared.accentColor)
-            .modelContainer(appSession.sharedModelContainer)
-            .tint(ThemeStore.shared.accentColor)
-            .accentColor(ThemeStore.shared.accentColor)
-            .preferredColorScheme(AppSettings.shared.colorScheme)
-            .motionEnvironment()
+                .windowLibraryEnvironment(environment)
+                .preferredColorScheme(AppSettings.shared.colorScheme)
+                .motionEnvironment()
         } else {
             ProgressView()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -825,7 +728,6 @@ struct AppKitMainLyricsPaneRoot: View {
 
 struct AppKitMainWindowArtBackgroundLayer: View {
     @ObservedObject var appSession: AppSessionHost
-    let playlistPageController: PlaylistPageController
     @ObservedObject var artBackgroundController: BKArtBackgroundController
     @ObservedObject private var fullscreenWindowManager = FullscreenWindowManager.shared
     @StateObject private var themeStore = ThemeStore.shared
@@ -843,14 +745,12 @@ struct AppKitMainWindowArtBackgroundLayer: View {
             ZStack {
                 ThemedBaseBackgroundColorView()
 
-                if shouldShowPlaylistHeaderBackground {
+                if let header = shownDetailHeader {
                     HeaderFullWindowBackgroundView(
-                        state: playlistPageController.haloState,
-                        currentSource: playlistPageController.haloCurrentImage,
-                        incomingSource: playlistPageController.haloIncomingImage,
-                        sourceBlendOpacity: playlistPageController.haloSourceBlendOpacity,
-                        presentationOpacity: playlistPageController.haloPresentationOpacity,
-                        xOffset: playlistHeaderBackgroundXOffset,
+                        state: header.halo,
+                        source: header.haloImage,
+                        presentationOpacity: header.haloOpacity,
+                        xOffset: detailHeaderBackgroundXOffset,
                         yOffset: 32
                     )
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -878,7 +778,7 @@ struct AppKitMainWindowArtBackgroundLayer: View {
                         artworkData: renderingArtworkData(playbackCoordinator: playbackCoordinator),
                         isPlaying: playbackCoordinator.stablePresentation.isPlaying,
                         artworkFileURL: playbackCoordinator.stablePresentation.source == .local
-                            ? playbackCoordinator.stablePresentation.localTrack?.existingArtworkURL()
+                            ? playbackCoordinator.stablePresentation.localArtworkFileURL
                             : nil,
                         animationEnabled: appSession.uiState.contentMode == .nowPlaying
                             && !fullscreenWindowManager.usesFullscreenPlayerUI,
@@ -900,24 +800,13 @@ struct AppKitMainWindowArtBackgroundLayer: View {
         .motionEnvironment()
     }
 
-    private var shouldShowPlaylistHeaderBackground: Bool {
-        let selection = appSession.libraryVM?.currentSelection ?? .allSongs
-        let isPlaylistContext: Bool
-        switch selection {
-        case .home, .folders, .allPlaylists, .allAlbums, .allArtists:
-            isPlaylistContext = false
-        case .allSongs, .playlist, .artist, .album:
-            isPlaylistContext = true
-        }
-        return appSession.uiState.contentMode == .library
-            && isPlaylistContext
-            && playlistPageController.rendersHeaderBackgroundInWindowLayer
-            && playlistPageController.isHeaderEffectsEnabled
-            && (playlistPageController.haloCurrentImage != nil || playlistPageController.haloIncomingImage != nil)
-            && !fullscreenWindowManager.usesFullscreenPlayerUI
+    private var shownDetailHeader: DetailHeaderAppearance? {
+        guard appSession.uiState.contentMode == .library, !fullscreenWindowManager.usesFullscreenPlayerUI,
+              let header = appSession.storeSession?.browse?.header, header.haloImage != nil else { return nil }
+        return header
     }
 
-    private var playlistHeaderBackgroundXOffset: CGFloat {
+    private var detailHeaderBackgroundXOffset: CGFloat {
         guard appSession.uiState.sidebarVisible else { return 0 }
         return max(appSession.uiState.sidebarLastWidth, Constants.Layout.sidebarMinWidth)
     }
@@ -965,7 +854,7 @@ struct AppKitMainWindowArtBackgroundLayer: View {
         }
         // A file-backed cover is a real source even when its inline bytes were
         // released. Let BKArt resolve that file instead of coloring a fallback.
-        if presentation.source == .local, presentation.localTrack?.existingArtworkURL() != nil {
+        if presentation.source == .local, presentation.localArtworkFileURL != nil {
             return nil
         }
         guard ArtworkRenderingFallback.shouldUse(
@@ -999,7 +888,7 @@ struct AppKitMainWindowArtBackgroundLayer: View {
                 artworkData: effectiveArtworkData,
                 artworkFileURL: presentation.source == .local
                     && presentation.artworkData?.isEmpty != false
-                    ? presentation.localTrack?.existingArtworkURL()
+                    ? presentation.localArtworkFileURL
                     : nil,
                 artworkImage: nil,
                 displayedArtworkID: nil,
@@ -1188,22 +1077,10 @@ struct LyricsFlatDriverView: View {
     }
 
     private func reloadLyrics(reason: String, forceLyricsReload: Bool = false) {
-        let presentation = playbackCoordinator.presentation
-        switch presentation.source {
-        case .local:
-            lyricsVM.ensureLyricsLoaded(
-                track: presentation.localTrack,
-                currentTime: playbackCoordinator.liveLyricsTime,
-                isPlaying: presentation.isPlaying,
-                reason: reason,
-                forceLyricsReload: forceLyricsReload
-            )
-        case .appleMusic, .systemNowPlaying:
-            lyricsVM.ensureExternalLyricsLoaded(
-                presentation: presentation,
-                reason: reason,
-                forceLyricsReload: forceLyricsReload
-            )
-        }
+        lyricsVM.ensureLyricsLoaded(
+            presentation: playbackCoordinator.presentation,
+            reason: reason,
+            forceLyricsReload: forceLyricsReload
+        )
     }
 }

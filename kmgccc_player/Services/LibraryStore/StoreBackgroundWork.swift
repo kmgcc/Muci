@@ -1,0 +1,172 @@
+//
+//  StoreBackgroundWork.swift
+//  kmgccc_player
+//
+//  The deferrable work of a library (design §18): one place that starts
+//  it with the session, tells it about changes, and ends it.
+//
+
+import Foundation
+import MuciLibraryStore
+import Observation
+
+@MainActor
+@Observable
+final class StoreBackgroundWork {
+    let enrichment: StoreImportEnrichment
+    let catalog: StoreCatalogCompletion
+    let completion: StoreLibraryCompletion
+    let loudness: StoreLoudnessService
+    let alignment: StoreMotionAlignment
+    let artwork: StoreDerivedArtwork
+    let renovation: StoreArtworkRenovation
+    @ObservationIgnored private let maintenance: StoreWorkSource
+    @ObservationIgnored private let backup: StoreWorkSource
+    @ObservationIgnored private let session: StoreLibrarySession
+    @ObservationIgnored private let playback: StorePlaybackStack
+    @ObservationIgnored private var following: Task<Void, Never>?
+
+    /// How often upkeep is looked at, and how long it rests after a failure.
+    private static let upkeepIntervalMs: Int64 = 6 * 3600 * 1000
+
+    private final class LastFailure { var at: Int64 = 0 }
+
+    init(session: StoreLibrarySession, playback: StorePlaybackStack, owner: BackgroundWorkOwner, scheduler: BackgroundWorkScheduler,
+         looksUpOnline: Bool) {
+        self.session = session
+        self.playback = playback
+        let services = playback.cacheServices
+        let id = session.context.id
+        services.bindBackgroundWork(scheduler: scheduler, owner: owner)
+        playback.playbackCoordinator.bindBackgroundWork(scheduler: scheduler, owner: owner)
+        let lender = scheduler.lender(owner: owner)
+        services.coverDownloadService.bindBackgroundWork(lender: lender)
+        enrichment = StoreImportEnrichment(session: session, services: services, lender: lender, isOnline: looksUpOnline)
+        catalog = StoreCatalogCompletion(session: session, service: services.musicEnrichmentService, libraryID: id, owner: owner, scheduler: scheduler)
+        completion = StoreLibraryCompletion(session: session, services: services, enrichment: enrichment)
+        loudness = StoreLoudnessService(session: session, playback: playback, libraryID: id, owner: owner, scheduler: scheduler)
+        alignment = StoreMotionAlignment(session: session, playback: playback, libraryID: id, owner: owner, scheduler: scheduler)
+        artwork = StoreDerivedArtwork(session: session, libraryID: id, owner: owner, scheduler: scheduler)
+        renovation = StoreArtworkRenovation(session: session, services: services, libraryID: id, owner: owner, scheduler: scheduler)
+        func upkeep(_ name: String, due: @escaping @Sendable (LibraryStore) throws -> Bool,
+                    work: @escaping @MainActor () async -> BackgroundWorkOutcome) -> StoreWorkSource {
+            let failure = LastFailure()
+            return StoreWorkSource(.init(
+                name: name, domain: .libraryMaintenance, resources: [.disk],
+                load: {
+                    guard LibraryStore.nowMs() - failure.at >= Self.upkeepIntervalMs, try await session.read(due) else { return Backlog() }
+                    return Backlog(items: ["library"], remaining: 1)
+                },
+                nextRetry: { LibraryStore.nowMs() + Self.upkeepIntervalMs },
+                follows: { _ in false },
+                work: { _, _, _ in
+                    let outcome = await work()
+                    if case .failed = outcome { failure.at = LibraryStore.nowMs() }
+                    return outcome
+                }
+            ), libraryID: id, owner: owner, scheduler: scheduler)
+        }
+        maintenance = upkeep("maintenance", due: { try $0.maintenanceDue() }, work: { await Self.maintain(session) })
+        backup = upkeep("backup", due: { try $0.automaticBackup() == .due }, work: { await Self.backUp(session) })
+
+        playback.playbackService.onLoudnessEnabledChanged = { [weak loudness] in loudness?.setEnabled($0) }
+        playback.playbackService.onListeningStarted = { [weak loudness] in loudness?.prepareUpcoming() }
+        playback.playbackService.onAudioSupplyShortfall = { [weak scheduler] in scheduler?.noteAudioSupplyShortfall() }
+        MotionArtworkSongClock.shared.alignment = alignment
+    }
+
+    func start(loudnessEnabled: Bool) async {
+        let generation = session.jobGeneration
+        do {
+            let cutOff = try await session.read { try $0.recoverJobs(generation: generation) }
+            if cutOff > 0 { Log.info("[StoreWork] \(cutOff) job(s) were cut off and run again", category: .library) }
+        } catch {
+            if error is StoreLibrarySessionError { return }
+            Log.error("[StoreWork] jobs not recovered: \(error)", category: .library)
+        }
+        guard let store = session.store else { return }
+        follow(store)
+        for source in artwork.sources { source.start() }
+        alignment.start()
+        renovation.start()
+        maintenance.start()
+        backup.start()
+        loudness.start(enabled: loudnessEnabled)
+        await catalog.start()
+        await enrichment.start()
+    }
+
+    private func follow(_ store: LibraryStore) {
+        let changes = store.changes.subscribe()
+        following = Task { [weak self] in
+            await withTaskCancellationHandler {
+                while let event = await changes.next() {
+                    guard let self else { break }
+                    self.alignment.apply(event)
+                    if case .batch(let batch) = event, batch.resources.isEmpty {} else { self.session.thumbnails?.coversChanged() }
+                    for source in [self.catalog.source!, self.loudness.source!, self.renovation.source!] + self.artwork.sources { source.apply(event) }
+                }
+            } onCancel: { changes.cancel() }
+            store.changes.unsubscribe(changes)
+        }
+    }
+
+    func stop() async {
+        let service = playback.playbackService
+        service.onLoudnessEnabledChanged = nil
+        service.onListeningStarted = nil
+        service.onAudioSupplyShortfall = nil
+        if MotionArtworkSongClock.shared.alignment === alignment { MotionArtworkSongClock.shared.alignment = nil }
+        following?.cancel()
+        for source in artwork.sources { source.close() }
+        maintenance.close()
+        backup.close()
+        alignment.close()
+        renovation.close()
+        loudness.close()
+        catalog.close()
+        await completion.close()
+        await enrichment.close()
+        await following?.value
+    }
+
+    // MARK: Maintenance
+
+    func backupSettingChanged() { backup.reload() }
+
+    /// §15.2, while the library is idle.
+    private static func backUp(_ session: StoreLibrarySession) async -> BackgroundWorkOutcome {
+        do {
+            let made = try await session.read { store in
+                let made = try store.createBackup()
+                _ = try store.pruneBackups()
+                return made
+            }
+            Log.info("[StoreWork] library backed up: \(made.bytes) bytes in \(Int(made.totalMs)) ms", category: .library)
+            return .completed
+        } catch {
+            if error is StoreLibrarySessionError { return .cancelled }
+            Log.error("[StoreWork] library not backed up: \(error)", category: .library)
+            return .failed(error.localizedDescription)
+        }
+    }
+
+    private static func maintain(_ session: StoreLibrarySession) async -> BackgroundWorkOutcome {
+        do {
+            let synced = session.search?.syncedSeq()
+            let inUse = InUseRegistry()
+            if let hash = session.playback?.currentTrack.track?.artwork?.hash { inUse.acquire(hash) }
+            let report = try await session.read { try $0.runMaintenance(inUse: inUse, searchSyncedSeq: synced) }
+            await session.search?.verify()
+            // What an interrupted import left behind.
+            try await session.read { _ = try $0.clearStaging(before: Date().addingTimeInterval(-24 * 3600)) }
+            if let caches = session.playback?.cacheServices.storageLocations { await CacheManager.trimAllDiskCaches(storage: caches) }
+            Log.info("[StoreWork] maintenance done: \(report)", category: .library)
+            return .completed
+        } catch {
+            if error is StoreLibrarySessionError { return .cancelled }
+            Log.error("[StoreWork] maintenance failed: \(error)", category: .library)
+            return .failed(error.localizedDescription)
+        }
+    }
+}

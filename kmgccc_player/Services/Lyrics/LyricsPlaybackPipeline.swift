@@ -14,10 +14,6 @@ final class LyricsPlaybackPipeline {
         let trackID: UUID?
         let lyricsIdentity: String?
         let presentationLyricsText: String?
-        let trackTTMLText: String?
-        let trackLyricsText: String?
-        let ttmlFileName: String?
-        let lyricsFileName: String?
         let externalStableKey: String?
         let externalStatusMessage: String?
     }
@@ -102,22 +98,11 @@ final class LyricsPlaybackPipeline {
         guard let lyricsVM else { return }
         let contentState = contentState(for: presentation)
 
-        switch presentation.source {
-        case .local:
-            lyricsVM.ensureLyricsLoaded(
-                track: presentation.localTrack,
-                currentTime: presentation.lyricsCurrentTime,
-                isPlaying: presentation.effectiveLyricsIsPlaying,
-                reason: "pipeline \(reason)",
-                forceLyricsReload: forceLyricsReload
-            )
-        case .appleMusic, .systemNowPlaying:
-            lyricsVM.ensureExternalLyricsLoaded(
-                presentation: presentation,
-                reason: "pipeline \(reason)",
-                forceLyricsReload: forceLyricsReload
-            )
-        }
+        lyricsVM.ensureLyricsLoaded(
+            presentation: presentation,
+            reason: "pipeline \(reason)",
+            forceLyricsReload: forceLyricsReload
+        )
 
         remember(presentation: presentation, contentState: contentState)
     }
@@ -133,13 +118,10 @@ final class LyricsPlaybackPipeline {
     private func syncPlaybackState(_ presentation: NowPlayingPresentation) {
         guard let lyricsVM else { return }
 
-        // An offset-only change (e.g. user edited the external override) does not
-        // alter the lyrics content signature, so it would otherwise be treated as
-        // a plain sync and never re-push renderer config. Reconcile the external
-        // offset here so offset edits refresh the lyrics config immediately.
-        if presentation.source.isExternal {
-            lyricsVM.applyExternalLyricsOffset(presentation.externalLyricsTimeOffsetMs ?? 0)
-        }
+        // An offset-only change (an edited track offset or external override)
+        // does not alter the lyrics content signature, so it would otherwise be
+        // treated as a plain sync and never re-push renderer config.
+        lyricsVM.applyLyricsOffset(of: presentation)
 
         let currentTime = presentation.lyricsCurrentTime
         let seekRevision = playbackCoordinator?.lyricsSeekRevision
@@ -213,34 +195,13 @@ final class LyricsPlaybackPipeline {
     }
 
     private func contentState(for presentation: NowPlayingPresentation) -> ContentState {
-        switch presentation.source {
-        case .local:
-            let track = presentation.localTrack
-            return ContentState(
-                source: presentation.source,
-                trackID: track?.id,
-                lyricsIdentity: presentation.lyricsIdentity,
-                presentationLyricsText: presentation.lyricsText,
-                trackTTMLText: track?.ttmlLyricText,
-                trackLyricsText: track?.lyricsText,
-                ttmlFileName: track?.ttmlLyricsFileName,
-                lyricsFileName: track?.lyricsFileName,
-                externalStableKey: nil,
-                externalStatusMessage: nil
-            )
-        case .appleMusic, .systemNowPlaying:
-            return ContentState(
-                source: presentation.source,
-                trackID: nil,
-                lyricsIdentity: presentation.lyricsIdentity,
-                presentationLyricsText: presentation.lyricsText,
-                trackTTMLText: nil,
-                trackLyricsText: nil,
-                ttmlFileName: nil,
-                lyricsFileName: nil,
-                externalStableKey: presentation.externalStableKey,
-                externalStatusMessage: presentation.externalLyricsStatusMessage
-            )
-        }
+        ContentState(
+            source: presentation.source,
+            trackID: presentation.localTrack?.id,
+            lyricsIdentity: presentation.lyricsIdentity,
+            presentationLyricsText: presentation.lyricsText,
+            externalStableKey: presentation.source.isExternal ? presentation.externalStableKey : nil,
+            externalStatusMessage: presentation.source.isExternal ? presentation.externalLyricsStatusMessage : nil
+        )
     }
 }

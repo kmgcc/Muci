@@ -332,7 +332,7 @@ struct SkinTrackMenuComponent: View {
     @Environment(PlaybackCoordinator.self) private var playback
     @Environment(AppSettings.self) private var settings
     @Environment(UIStateViewModel.self) private var uiState
-    @Environment(LibraryViewModel.self) private var library
+    @Environment(\.libraryTrackActions) private var trackActions
     @Environment(PlayerViewModel.self) private var player
 
     var body: some View {
@@ -347,7 +347,7 @@ struct SkinTrackMenuComponent: View {
             surface: surface, lyricsVisible: lyricsVisible, actions: actions
         )
         .labelStyle(.titleAndIcon)
-        .environment(playback).environment(settings).environment(uiState).environment(library).environment(player)
+        .environment(playback).environment(settings).environment(uiState).environment(\.libraryTrackActions, trackActions).environment(player)
         content.overlay {
             SkinMenuAnchor(opensOnClick: configuration.text("trigger", fallback: "secondaryClick") == "click") {
                 NSHostingMenu(rootView: items)

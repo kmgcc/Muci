@@ -1,327 +1,110 @@
 import Foundation
+import MuciLibraryStore
 import PlayerAutomationIPC
 import PlayerAutomationProtocol
 
+/// The long operations of the open library.
 @MainActor
 struct AutomationJobsHandler {
-    private weak var appSession: AppSessionHost?
-    private var sessionAccess: AutomationSessionAccess { AutomationSessionAccess(appSession: appSession) }
+    private let sessionAccess: AutomationSessionAccess
 
     init(appSession: AppSessionHost?) {
-        self.appSession = appSession
+        sessionAccess = AutomationSessionAccess(appSession: appSession)
     }
 
-    func handle(
-        _ request: AutomationRequest,
-        cancellation: AutomationIPCCancellationToken?
-    ) async -> AutomationResponse {
-        switch request.method {
-        case AutomationMethod.jobsList:
-            guard let appSession else {
-                return .failure(
-                    for: request,
-                    error: AutomationError(
-                        code: .serverUnavailable,
-                        message: "The player App is no longer available.",
-                        retryable: true
-                    )
-                )
+    func handle(_ request: AutomationRequest, cancellation: AutomationIPCCancellationToken?) async -> AutomationResponse {
+        await sessionAccess.respond(request) { call in
+            switch request.method {
+            case AutomationMethod.jobsList: AutomationJobListResult(jobs: call.session.operations.knownTaskDescriptors.map(AutomationJobProjection.makeJobSummary))
+            case AutomationMethod.jobsGet: AutomationJobProjection.makeJobSummary(try job(call))
+            case AutomationMethod.jobsItems: try await items(call)
+            case AutomationMethod.jobsWait: try await wait(call, cancellation)
+            case AutomationMethod.jobsCancel: try cancel(call)
+            case AutomationMethod.jobsRetry: try await retry(call)
+            default: throw AutomationFailure(.methodNotFound, "Unsupported automation method: \(request.method).")
             }
-            guard sessionAccess.activeSession(for: request) != nil else {
-                return sessionAccess.noActiveLibraryResponse(for: request)
-            }
-            guard request.params == nil || request.params == .null || AutomationResponseSupport.isObject(request.params) else {
-                return AutomationResponseSupport.invalidParameters(for: request)
-            }
-            return AutomationResponseSupport.encodeResult(
-                AutomationJobListResult(
-                    jobs: appSession.libraryJobDescriptors().map(AutomationJobProjection.makeJobSummary)
-                ),
-                for: request
-            )
-
-        case AutomationMethod.jobsGet:
-            guard let appSession else {
-                return .failure(
-                    for: request,
-                    error: AutomationError(
-                        code: .serverUnavailable,
-                        message: "The player App is no longer available.",
-                        retryable: true
-                    )
-                )
-            }
-            guard sessionAccess.activeSession(for: request) != nil else {
-                return sessionAccess.noActiveLibraryResponse(for: request)
-            }
-            do {
-                let parameters = try AutomationParameters(request)
-                let jobID = try parameters.uuid("jobID", required: true)!
-                guard let job = appSession.libraryJobDescriptors().first(where: { $0.id == jobID }) else {
-                    throw AutomationParameterError.missingResource("jobID")
-                }
-                return AutomationResponseSupport.encodeResult(AutomationJobProjection.makeJobSummary(job), for: request)
-            } catch {
-                return AutomationResponseSupport.invalidParameters(for: request, error: error)
-            }
-
-        case AutomationMethod.jobsWait:
-            guard let session = sessionAccess.activeSession(for: request) else {
-                return sessionAccess.noActiveLibraryResponse(for: request)
-            }
-            guard let appSession else {
-                return .failure(
-                    for: request,
-                    error: AutomationError(
-                        code: .serverUnavailable,
-                        message: "The player App is no longer available.",
-                        retryable: true
-                    )
-                )
-            }
-            do {
-                let parameters = try AutomationParameters(request)
-                let jobID = try parameters.uuid("jobID", required: true)!
-                let timeoutMs = try parameters.integer("timeoutMs", default: 20_000)
-                guard (0...25_000).contains(timeoutMs) else {
-                    throw AutomationParameterError.outOfRange("timeoutMs")
-                }
-                let startedAt = Date()
-                let requestedDeadline = startedAt.addingTimeInterval(Double(timeoutMs) / 1_000)
-                let requestDeadline = request.context.deadline
-                let deadline = min(requestedDeadline, requestDeadline ?? requestedDeadline)
-                let contextDeadlineIsEarlier = requestDeadline.map { $0 < requestedDeadline } ?? false
-
-                while true {
-                    if cancellation?.isCancelled == true {
-                        return .failure(
-                            for: request,
-                            error: AutomationError(
-                                code: .serverUnavailable,
-                                message: "The Job wait was cancelled. The Job continues running.",
-                                retryable: true,
-                                details: .object(["jobID": .string(jobID.uuidString)])
-                            )
-                        )
-                    }
-                    guard appSession.activeLibraryBinding.activeSession === session else {
-                        return sessionAccess.noActiveLibraryResponse(for: request)
-                    }
-                    guard let descriptor = session.libraryJobDescriptorsSnapshot().first(where: {
-                        $0.id == jobID
-                    }) else {
-                        throw AutomationParameterError.missingResource("jobID")
-                    }
-                    let job = AutomationJobProjection.makeJobSummary(descriptor)
-                    let completed: Bool
-                    switch job.state {
-                    case .completed, .partialFailure, .failed, .cancelled:
-                        completed = true
-                    case .queued, .running, .checkpointed:
-                        completed = false
-                    }
-                    if completed {
-                        return AutomationResponseSupport.encodeResult(
-                            AutomationJobWaitResult(
-                                job: job,
-                                completed: true,
-                                timedOut: false,
-                                waitedMs: Int(Date().timeIntervalSince(startedAt) * 1_000)
-                            ),
-                            for: request
-                        )
-                    }
-
-                    let remaining = deadline.timeIntervalSinceNow
-                    if remaining <= 0 {
-                        return AutomationResponseSupport.encodeResult(
-                            AutomationJobWaitResult(
-                                job: job,
-                                completed: false,
-                                timedOut: true,
-                                deadlineReached: contextDeadlineIsEarlier,
-                                waitedMs: Int(Date().timeIntervalSince(startedAt) * 1_000)
-                            ),
-                            for: request
-                        )
-                    }
-                    let sleepMs = min(200, max(1, Int(remaining * 1_000)))
-                    try await Task.sleep(for: .milliseconds(sleepMs))
-                }
-            } catch is CancellationError {
-                return .failure(
-                    for: request,
-                    error: AutomationError(
-                        code: .serverUnavailable,
-                        message: "The Job wait was cancelled. The Job continues running.",
-                        retryable: true
-                    )
-                )
-            } catch {
-                return AutomationResponseSupport.invalidParameters(for: request, error: error)
-            }
-
-        case AutomationMethod.jobsCancel:
-            guard let appSession else {
-                return .failure(
-                    for: request,
-                    error: AutomationError(
-                        code: .serverUnavailable,
-                        message: "The player App is no longer available.",
-                        retryable: true
-                    )
-                )
-            }
-            guard sessionAccess.activeSession(for: request) != nil else {
-                return sessionAccess.noActiveLibraryResponse(for: request)
-            }
-            do {
-                let parameters = try AutomationParameters(request)
-                let jobID = try parameters.uuid("jobID", required: true)!
-                guard appSession.cancelLibraryJob(
-                    id: jobID,
-                    libraryID: request.context.libraryID
-                ) else {
-                    throw AutomationParameterError.missingResource("jobID")
-                }
-                return AutomationResponseSupport.encodeResult(
-                    AutomationJSONValue.object([
-                        "jobID": .string(jobID.uuidString),
-                        "cancelRequested": .boolean(true)
-                    ]),
-                    for: request
-                )
-            } catch {
-                return AutomationResponseSupport.invalidParameters(for: request, error: error)
-            }
-
-        case AutomationMethod.jobsRetry:
-            guard let appSession else {
-                return .failure(
-                    for: request,
-                    error: AutomationError(
-                        code: .serverUnavailable,
-                        message: "The player App is no longer available.",
-                        retryable: true
-                    )
-                )
-            }
-            guard let session = sessionAccess.activeSession(for: request) else {
-                return sessionAccess.noActiveLibraryResponse(for: request)
-            }
-            do {
-                let parameters = try AutomationParameters(request)
-                let jobID = try parameters.uuid("jobID", required: true)!
-                guard let descriptor = appSession.libraryJobDescriptors()
-                    .first(where: { $0.id == jobID }) else {
-                    throw AutomationParameterError.missingResource("jobID")
-                }
-                guard descriptor.retrySpec != nil else {
-                    throw AutomationParameterError.invalidValue("jobID")
-                }
-                guard descriptor.state == .failed
-                    || descriptor.state == .partialFailure
-                    || descriptor.state == .cancelled else {
-                    throw AutomationParameterError.invalidValue("jobID")
-                }
-                if descriptor.retrySpec?.kind == .dspScriptTest {
-                    guard parameters.values["filePaths"] == nil,
-                          let job = try await AutomationDSPScriptsHandler(appSession: appSession)
-                            .retryTestJob(descriptor, session: session) else {
-                        throw AutomationParameterError.invalidValue("jobID")
-                    }
-                    return AutomationResponseSupport.encodeResult(AutomationJobRetryResult(
-                        originalJobID: jobID, accepted: true, job: AutomationJobProjection.makeJobSummary(job),
-                        message: "Script fixture retry accepted for the unchanged source revision."), for: request)
-                }
-                let importSelection: LibraryInitialImportSelection?
-                if descriptor.retrySpec?.kind == .libraryImport {
-                    if let playlistID = descriptor.retrySpec?.targetPlaylistID,
-                       !session.libraryViewModel.playlists.contains(where: { $0.id == playlistID }) {
-                        throw AutomationParameterError.missingResource("targetPlaylistID")
-                    }
-                    guard case .array(let paths)? = parameters.values["filePaths"],
-                          !paths.isEmpty, paths.count <= 5_000 else {
-                        throw AutomationParameterError.invalidValue("filePaths")
-                    }
-                    var urls: [URL] = []
-                    var seen = Set<String>()
-                    for value in paths {
-                        guard case .string(let rawPath) = value,
-                              !rawPath.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-                              (rawPath as NSString).expandingTildeInPath.hasPrefix("/") else {
-                            throw AutomationParameterError.invalidValue("filePaths")
-                        }
-                        let url = URL(fileURLWithPath: AutomationInteraction.expandPath(rawPath))
-                        if seen.insert(url.resolvingSymlinksInPath().path).inserted {
-                            urls.append(url)
-                        }
-                    }
-                    let inaccessible = urls.filter {
-                        FileManager.default.fileExists(atPath: $0.path)
-                            && !FileManager.default.isReadableFile(atPath: $0.path)
-                    }
-                    var selectedURLs = urls
-                    if !inaccessible.isEmpty {
-                        guard let picked = await session.fileImportService.pickImportURLs(
-                            triggeredAt: Date()
-                        ) else {
-                            return AutomationResponseSupport.interactionCancelled(for: request)
-                        }
-                        let pickedPaths = Set(picked.map {
-                            $0.resolvingSymlinksInPath().standardizedFileURL.path
-                        })
-                        guard inaccessible.allSatisfy({
-                            pickedPaths.contains($0.resolvingSymlinksInPath().path)
-                        }) else {
-                            return AutomationResponseSupport.permissionDenied(for: request, path: inaccessible[0].path)
-                        }
-                        selectedURLs = urls.map { url in
-                            picked.first {
-                                $0.resolvingSymlinksInPath().path
-                                    == url.resolvingSymlinksInPath().path
-                            } ?? url
-                        }
-                    }
-                    if let denied = selectedURLs.first(where: {
-                        FileManager.default.fileExists(atPath: $0.path)
-                            && !FileManager.default.isReadableFile(atPath: $0.path)
-                    }) {
-                        return AutomationResponseSupport.permissionDenied(for: request, path: denied.path)
-                    }
-                    importSelection = LibraryInitialImportSelection(urls: selectedURLs)
-                } else {
-                    guard parameters.values["filePaths"] == nil else {
-                        throw AutomationParameterError.invalidValue("filePaths")
-                    }
-                    importSelection = nil
-                }
-                defer { importSelection?.release() }
-                guard let retryJob = appSession.retryLibraryJob(
-                    id: jobID,
-                    libraryID: request.context.libraryID,
-                    importSelection: importSelection
-                ) else {
-                    throw AutomationParameterError.invalidValue("jobID")
-                }
-                return AutomationResponseSupport.encodeResult(
-                    AutomationJobRetryResult(
-                        originalJobID: jobID,
-                        accepted: true,
-                        job: AutomationJobProjection.makeJobSummary(retryJob),
-                        message: descriptor.retrySpec?.kind == .libraryImport
-                            ? "Import retry accepted with the caller-supplied file paths; query jobs.get for the new Job's progress."
-                            : "Job retry accepted; query jobs.get for the new Job's progress."
-                    ),
-                    for: request
-                )
-            } catch {
-                return AutomationResponseSupport.invalidParameters(for: request, error: error)
-            }
-
-        default:
-            return AutomationResponseSupport.unsupportedMethod(for: request)
         }
     }
 
+    private func job(_ call: AutomationCall) throws -> LibraryOperationTaskDescriptor {
+        guard let job = call.session.operations.taskDescriptor(operationID: try call.parameters.uuid("jobID", required: true)!) else {
+            throw AutomationParameterError.missingResource("jobID")
+        }
+        return job
+    }
+
+    /// An import's files. The library keeps them longer than the list of
+    /// recent jobs, so the import's own ID works as well.
+    private func items(_ call: AutomationCall) async throws -> AutomationJobItemsResult {
+        let parameters = call.parameters, id = try parameters.uuid("jobID", required: true)!, state = try parameters.string("state")
+        let offset = try parameters.integer("offset", default: 0), limit = try parameters.integer("limit", default: 200)
+        guard offset >= 0, (1...500).contains(limit) else { throw AutomationParameterError.outOfRange("offset/limit") }
+        if let state, !["succeeded", "skipped", "failed"].contains(state) { throw AutomationParameterError.invalidValue("state") }
+        var key = id.uuidString
+        if let job = call.session.operations.taskDescriptor(operationID: id) {
+            guard case .object(let result)? = job.result, case .string(let importID)? = result["importID"] else {
+                guard job.kind == .importFiles, !job.state.isTerminal else { throw AutomationFailure(.invalidRequest, "This Job has no list of files.") }
+                throw AutomationFailure(.conflict, "The import is still running; its files are listed once it has finished.", retryable: true)
+            }
+            key = importID
+        }
+        guard let page = try await call.session.read({ [key] in try $0.jobItems(key, state: state, offset: offset, limit: limit) }) else {
+            throw AutomationParameterError.missingResource("jobID")
+        }
+        return AutomationJobItemsResult(
+            jobID: id,
+            items: page.items.map {
+                AutomationJobItem(index: $0.seq, filePath: $0.path, state: $0.state, trackIDs: $0.trackIDs.map(AutomationLibraryQueries.uuid), message: $0.error)
+            },
+            total: page.total, offset: offset, limit: limit)
+    }
+
+    private func wait(_ call: AutomationCall, _ cancellation: AutomationIPCCancellationToken?) async throws -> AutomationJobWaitResult {
+        let timeout = try call.parameters.integer("timeoutMs", default: 20_000), started = Date()
+        guard (0...25_000).contains(timeout) else { throw AutomationParameterError.outOfRange("timeoutMs") }
+        let asked = started.addingTimeInterval(Double(timeout) / 1000), limit = call.request.context.deadline, deadline = min(asked, limit ?? asked)
+        while true {
+            guard cancellation?.isCancelled != true, !Task.isCancelled else {
+                throw AutomationFailure(.serverUnavailable, "The Job wait was cancelled. The Job continues running.", retryable: true)
+            }
+            guard call.session.isOpen else { throw StoreLibrarySessionError.closed }
+            let job = try job(call), left = deadline.timeIntervalSinceNow
+            if job.state.isTerminal || left <= 0 {
+                return AutomationJobWaitResult(
+                    job: AutomationJobProjection.makeJobSummary(job), completed: job.state.isTerminal, timedOut: !job.state.isTerminal,
+                    deadlineReached: !job.state.isTerminal && (limit.map { $0 < asked } ?? false), waitedMs: Int(Date().timeIntervalSince(started) * 1000))
+            }
+            try? await Task.sleep(for: .milliseconds(min(200, max(1, Int(left * 1000)))))
+        }
+    }
+
+    private func cancel(_ call: AutomationCall) throws -> AutomationJSONValue {
+        let job = try job(call)
+        guard call.session.operations.cancel(operationID: job.id) else { throw AutomationParameterError.missingResource("jobID") }
+        return .object(["jobID": .string(job.id.uuidString), "cancelRequested": .boolean(true)])
+    }
+
+    private func retry(_ call: AutomationCall) async throws -> AutomationJobRetryResult {
+        let old = try job(call), session = call.session, hasFiles = call.parameters.values["filePaths"] != nil
+        guard let spec = old.retrySpec, [.failed, .partialFailure, .cancelled].contains(old.state) else { throw AutomationParameterError.invalidValue("jobID") }
+        guard hasFiles == (spec.kind == .libraryImport) else { throw AutomationParameterError.invalidValue("filePaths") }
+        let job: LibraryOperationTaskDescriptor?
+        let message: String
+        switch spec.kind {
+        case .dspScriptTest:
+            job = try await AutomationDSPScriptsHandler(appSession: call.appSession).retryTestJob(old, session: session)
+            message = "Script fixture retry accepted for the unchanged source revision."
+        case .libraryImport:
+            if let playlist = spec.targetPlaylistID { _ = try await call.playlist(playlist) }
+            let selection = LibraryInitialImportSelection(urls: try await call.readable(try call.importFiles()))
+            defer { selection.release() }
+            job = await session.retryJob(old.id, selection: selection)
+            message = "Import retry accepted with the caller-supplied file paths; query jobs.get for the new Job's progress."
+        default:
+            job = await session.retryJob(old.id)
+            message = "Job retry accepted; query jobs.get for the new Job's progress."
+        }
+        guard let job else { throw AutomationFailure.jobNotAccepted }
+        return AutomationJobRetryResult(originalJobID: old.id, accepted: true, job: AutomationJobProjection.makeJobSummary(job), message: message)
+    }
 }

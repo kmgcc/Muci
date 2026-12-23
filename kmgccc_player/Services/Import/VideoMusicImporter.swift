@@ -25,19 +25,6 @@ nonisolated struct ImportedVideoMusic: Sendable {
     let motionDuration: Double?
     let width: Int?
     let height: Int?
-
-    func motionArtwork(trackID: UUID) -> TrackMotionArtwork? {
-        guard let motionURL else { return nil }
-        let assets = ["square", "tall"].map { kind in
-            StoredMotionArtwork(
-                kind: kind,
-                relativePath: "Tracks/\(trackID.uuidString)/motion-imported.\(motionURL.pathExtension)",
-                sourceURL: "importedVideo:\(trackID.uuidString)",
-                startTime: 0, duration: motionDuration ?? duration, width: width, height: height
-            )
-        }
-        return TrackMotionArtwork(importedAssets: assets)
-    }
 }
 
 /// Converts containers before they reach the ordinary audio import/decoder.
@@ -69,13 +56,13 @@ nonisolated enum VideoMusicImporter {
         // use the system M4A encoder so the result stays a compact music file.
         do {
             try await export(audioComposition, preset: AVAssetExportPresetPassthrough, to: audioURL, type: .m4a, token: cancellationToken)
-            try PerAudioFileImportTask.ensureAudioIsDecodable(audioURL, knownDuration: 0)
+            try ImportAudioFile.ensureAudioIsDecodable(audioURL, knownDuration: 0)
         } catch {
             try await cancellationToken.checkCancellation()
             try? FileManager.default.removeItem(at: audioURL)
             try await export(audioComposition, preset: AVAssetExportPresetAppleM4A, to: audioURL, type: .m4a, token: cancellationToken)
         }
-        try PerAudioFileImportTask.ensureAudioIsDecodable(audioURL, knownDuration: 0)
+        try ImportAudioFile.ensureAudioIsDecodable(audioURL, knownDuration: 0)
         let decodedAudio = try AVAudioFile(forReading: audioURL)
         let duration = Double(decodedAudio.length) / decodedAudio.processingFormat.sampleRate
 
@@ -225,7 +212,7 @@ nonisolated enum VideoMusicImporter {
             // Replacing the movie at its recorded path does not turn its
             // already extracted audio into a second, unrelated import.
             return candidate.standardizedFileURL.path == URL(fileURLWithPath: source.path).standardizedFileURL.path
-                || TrackIdentityResolver.samePhysicalIdentity(source.fingerprint, current)
+                || source.fingerprint.isSameFile(as: current)
         }
     }
 }

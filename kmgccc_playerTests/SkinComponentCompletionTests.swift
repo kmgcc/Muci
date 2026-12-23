@@ -1,33 +1,25 @@
 import Foundation
 import SwiftUI
+import MuciLibraryStore
 import XCTest
 @testable import kmgccc_player
 
 @MainActor
 final class SkinComponentCompletionTests: XCTestCase {
-    func testTrackDescriptionInheritsAlbumThenFirstArtist() {
-        let track = Track(title: "Song", artist: "Artist", userDescription: "  Song text\n", albumGroupKey: "album")
-        let now = Date()
-        var album = AlbumEntry(id: UUID(), canonicalKey: "album", displayTitle: "Album",
-                               primaryArtistCanonicalName: "artist", primaryArtistDisplayName: "Artist",
-                               description: "Album text", createdAt: now, updatedAt: now,
-                               trackCount: 1, totalDuration: 0, isOrphaned: false)
-        let artistKey = LibraryNormalization.artistComponents(for: track).first!.canonicalName
-        let artist = ArtistEntry(id: UUID(), canonicalName: artistKey, displayName: "Artist",
-                                 description: "Artist text", createdAt: now, updatedAt: now,
-                                 trackCount: 1, albumCount: 1, totalDuration: 0, isOrphaned: false)
-        func detail() -> TrackDetailContent { TrackDetailResolver.resolve(for: track, albums: [album], artists: [artist]) }
+    func testTrackDetailShowsWhereTheDescriptionCameFrom() {
+        let track = Track(title: "Song", artist: "Artist")
+        func detail(_ origin: TrackDescription.Origin?, _ text: String = "Text") -> TrackDetailContent {
+            TrackDetailResolver.resolve(for: track, description: TrackDescription(text: text, origin: origin))
+        }
 
-        XCTAssertEqual(detail().text, "Song text")
-        XCTAssertEqual(detail().source, "track")
-        track.userDescription = " \n "
-        XCTAssertEqual(detail().text, "Album text")
-        XCTAssertEqual(detail().source, "album")
-        XCTAssertEqual(detail().attributionNote, "来自 Album")
-        album.description = " \n "
-        XCTAssertEqual(detail().text, "Artist text")
-        XCTAssertEqual(detail().source, "artist")
-        let empty = TrackDetailResolver.resolve(for: track, albums: [album], artists: [])
+        XCTAssertEqual(detail(.track).subtitle, "Song - Artist")
+        XCTAssertEqual(detail(.track).source, "track")
+        XCTAssertNil(detail(.track).attributionNote)
+        XCTAssertEqual(detail(.album(title: "Album")).attributionNote, "来自 Album")
+        XCTAssertEqual(detail(.album(title: "Album")).source, "album")
+        XCTAssertEqual(detail(.artist(name: "Artist")).attributionNote, "来自 Artist")
+        XCTAssertEqual(detail(.artist(name: "Artist")).source, "artist")
+        let empty = detail(nil, "")
         XCTAssertEqual(empty.text, "")
         XCTAssertEqual(empty.source, "")
         XCTAssertNil(empty.attributionNote)

@@ -41,7 +41,7 @@ struct OnboardingFirstTrackPage: View {
                     ForEach(model.readyTracks, id: \.id) { track in
                         OnboardingTrackRow(
                             track: track,
-                            artworkCache: model.artworkCache,
+                            thumbnails: model.thumbnails,
                             isChosen: model.chosenTrackID == track.id
                         ) {
                             model.play(track)
@@ -84,13 +84,12 @@ struct OnboardingFirstTrackPage: View {
 
 private struct OnboardingTrackRow: View {
     let track: Track
-    let artworkCache: TrackArtworkCache?
+    let thumbnails: LibraryThumbnails?
     let isChosen: Bool
     let action: () -> Void
 
     @EnvironmentObject private var themeStore: ThemeStore
     @State private var artwork: NSImage?
-    @State private var artworkProbe = TrackArtworkFileProbe()
 
     private static let artworkSide: CGFloat = 36
 
@@ -140,15 +139,13 @@ private struct OnboardingTrackRow: View {
     /// Covers arrive while the list is already up, and tracks do not announce
     /// them.
     private func followArtwork() async {
-        guard let artworkCache else { return }
-        var shownKey: String?
+        guard let thumbnails else { return }
+        let side = Int(Self.artworkSide * 2)
+        var shown: String?
         while !Task.isCancelled {
-            let file = await artworkProbe.resolve(for: track)
-            if let source = track.trackArtworkSource(fallbackData: nil, fileSnapshot: file),
-               source.sourceKey != shownKey,
-               let image = await artworkCache.thumbnail(for: source) {
-                artwork = image
-                shownKey = source.sourceKey
+            if let cover = await thumbnails.cover(ofTrack: track.id, pixelSize: side), cover.hash != shown {
+                artwork = cover.image
+                shown = cover.hash
             }
             try? await Task.sleep(for: .seconds(1))
         }

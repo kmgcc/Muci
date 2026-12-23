@@ -7,20 +7,36 @@
 //
 
 import Foundation
-import SwiftData
+import MuciLibraryStore
+
+/// What made a song start. The raw values are stored with the play history.
+nonisolated enum PlaybackSessionStartReason: String, Sendable {
+    /// Picked by the listener from a list, a card or a menu.
+    case chosen
+    /// The first song of a list started in shuffle: drawn, not picked.
+    case drawn
+    case next
+    case previous
+    case queueJump = "queue_jump"
+    /// The song before it ended, failed or left the queue.
+    case automatic
+    case repeatOne = "repeat_one"
+    case restored
+}
 
 /// Why a playback session ended.
 /// This is intentionally more specific than "user initiated" because stats semantics differ.
-enum PlaybackSessionEndReason: Equatable {
-    case naturalCompletion
-    case userNext
-    case userPrevious
-    case userJumpToTrack
-    case userJumpWithinQueue
-    case systemInterrupt
-    case appTermination
-    case repeatOneReplay
-    case stopAfterTrack
+/// The raw values are stored with the play history.
+nonisolated enum PlaybackSessionEndReason: String, Equatable, Sendable {
+    case naturalCompletion = "finished"
+    case userNext = "next"
+    case userPrevious = "previous"
+    case userJumpToTrack = "other_chosen"
+    case userJumpWithinQueue = "queue_jump"
+    case systemInterrupt = "interrupted"
+    case appTermination = "app_quit"
+    case repeatOneReplay = "repeat_one"
+    case stopAfterTrack = "stop_after_track"
 
     var isUserInitiatedTrackChange: Bool {
         switch self {
@@ -42,7 +58,7 @@ enum PlaybackSessionEndReason: Equatable {
 }
 
 /// Represents the outcome of a playback session.
-enum PlaybackSessionOutcome: Equatable {
+nonisolated enum PlaybackSessionOutcome: Equatable, Sendable {
     /// Playback completed naturally (reached end).
     case completed(reason: PlaybackSessionEndReason, progress: Double, playedSeconds: Double)
 
@@ -54,6 +70,16 @@ enum PlaybackSessionOutcome: Equatable {
 
     /// Playback was very short (< 2 seconds), doesn't count as a play.
     case tooShort(reason: PlaybackSessionEndReason, playedSeconds: Double)
+
+    /// The name stored with the play history.
+    var recordName: String {
+        switch self {
+        case .completed: "completed"
+        case .skipped: "skipped"
+        case .interrupted: "interrupted"
+        case .tooShort: PlaybackEventInput.tooShort
+        }
+    }
 }
 
 /// Tracks a single playback session with detailed metrics.
@@ -73,18 +99,18 @@ final class PlaybackSessionTracker {
     static let completePlayRemainingSeconds: Double = 12.0
 
     /// Threshold for quick skip: < 12 seconds played.
-    static let quickSkipDuration: Double = 12.0
+    nonisolated static let quickSkipDuration: Double = 12.0
 
     /// Threshold for quick skip: < 8% played.
-    static let quickSkipPercentage: Double = 0.08
+    nonisolated static let quickSkipPercentage: Double = 0.08
 
     /// Quick skip via the duration rule also requires low proportion, so short
     /// songs are judged by how much of the song played, not a fixed second count.
-    static let quickSkipMaxProgress: Double = 0.30
+    nonisolated static let quickSkipMaxProgress: Double = 0.30
 
     /// Skips after this much of the track has played are treated as engaged
     /// listening: they count as a play but carry no skip / quick-skip penalty.
-    static let substantialPlayPercentage: Double = 0.50
+    nonisolated static let substantialPlayPercentage: Double = 0.50
 
     /// Progress jumps above this are treated as seeks/position changes, not listening time.
     private static let maxContinuousProgressDelta: Double = 2.0
@@ -96,10 +122,12 @@ final class PlaybackSessionTracker {
 
     private let track: Track
     private let trackDuration: Double
+    /// When the song was first heard: a restored song waits, paused, until
+    /// the listener goes on.
     private(set) var startedAt: Date
 
-    private var lastProgressTime: Double = 0
-    private var maxProgressReached: Double = 0
+    private(set) var lastProgressTime: Double = 0
+    private(set) var maxProgressReached: Double = 0
     private var hasReachedMinPlayThreshold: Bool = false
     private var endReason: PlaybackSessionEndReason = .systemInterrupt
     private var isExplicitlySeeking: Bool = false
@@ -163,6 +191,7 @@ final class PlaybackSessionTracker {
         }
 
         if progressDelta > 0 {
+            if totalPlayedSeconds == 0 { startedAt = Date().addingTimeInterval(-progressDelta) }
             totalPlayedSeconds += progressDelta
         }
     }

@@ -17,7 +17,7 @@ final class EnrichmentStatusDialogPresenter: NSObject, NSWindowDelegate {
 
     private static var activePresenter: EnrichmentStatusDialogPresenter?
 
-    static func present(service: ImportEnrichmentService) {
+    static func present(service: StoreImportEnrichment) {
         if let activePresenter, let panel = activePresenter.panel {
             panel.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
@@ -58,12 +58,12 @@ final class EnrichmentStatusDialogPresenter: NSObject, NSWindowDelegate {
 }
 
 private struct EnrichmentStatusDialogView: View {
-    let service: ImportEnrichmentService
+    let service: StoreImportEnrichment
     let onClose: () -> Void
 
     @EnvironmentObject private var themeStore: ThemeStore
 
-    private var progress: ImportEnrichmentProgressSnapshot { service.progress }
+    private var progress: StoreImportEnrichment.Progress { service.progress }
 
     var body: some View {
         SettingsTaskDialog(
@@ -76,7 +76,7 @@ private struct EnrichmentStatusDialogView: View {
         ) {
             VStack(alignment: .leading, spacing: 12) {
                 progressSummary
-                if service.enrichmentRows.isEmpty {
+                if service.rows.isEmpty {
                     emptyView
                 } else {
                     rowList
@@ -89,17 +89,17 @@ private struct EnrichmentStatusDialogView: View {
     }
 
     private var progressSubtitle: String {
-        guard progress.totalEnqueued > 0 else { return "后台补全" }
-        if progress.failedCount > 0 {
-            return "已补全 \(progress.completedCount)/\(progress.totalEnqueued)，失败 \(progress.failedCount)"
+        guard progress.total > 0 else { return "后台补全" }
+        if progress.failed > 0 {
+            return "已补全 \(progress.completed)/\(progress.total)，失败 \(progress.failed)"
         }
-        return "已补全 \(progress.completedCount)/\(progress.totalEnqueued)"
+        return "已补全 \(progress.completed)/\(progress.total)"
     }
 
     private var progressSummary: some View {
         Group {
-            if progress.totalEnqueued > 0 {
-                ProgressView(value: Double(progress.completedCount) / Double(progress.totalEnqueued))
+            if progress.total > 0 {
+                ProgressView(value: Double(progress.completed) / Double(progress.total))
                     .progressViewStyle(.linear)
                     .controlSize(.small)
                     .tint(themeStore.accentColor)
@@ -119,7 +119,7 @@ private struct EnrichmentStatusDialogView: View {
     private var rowList: some View {
         VStack(alignment: .leading, spacing: 0) {
             LazyVStack(spacing: AppPopupStyle().rowSpacing) {
-                ForEach(service.enrichmentRows) { row in
+                ForEach(service.rows) { row in
                     EnrichmentStatusRowView(row: row)
                 }
             }

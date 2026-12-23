@@ -17,7 +17,7 @@ import MotionKit
 import SwiftUI
 
 struct HomeAlbumsSection: View {
-    let albums: [AlbumEntry]
+    let albums: [HomeAlbumItem]
     var mode: HomeLayoutMode = .wide
     /// Distance from the window's left edge to where the first card should
     /// sit (sidebar width + horizontal padding inside the center column).
@@ -28,11 +28,7 @@ struct HomeAlbumsSection: View {
     var titleColor: Color = Color.primary
     var subtitleColor: Color = Color.secondary
 
-    @Environment(LibraryViewModel.self) private var libraryVM
-    @Environment(UIStateViewModel.self) private var uiState
-    @Environment(PlaybackCoordinator.self) private var playbackCoordinator
-    @State private var deletionRequest: HomeAlbumDeletionRequest?
-    @State private var editingAlbum: AlbumEntry?
+    @Environment(\.homeActions) private var actions
 
     private let cardCornerRadius: CGFloat = 16
 
@@ -42,39 +38,6 @@ struct HomeAlbumsSection: View {
                 .padding(.leading, centerLeftPad)
                 .padding(.trailing, centerRightPad)
             carousel
-        }
-        .alert(
-            NSLocalizedString("sidebar.delete_album_confirm_title", comment: ""),
-            isPresented: Binding(
-                get: { deletionRequest != nil },
-                set: { if !$0 { deletionRequest = nil } }
-            ),
-            presenting: deletionRequest
-        ) { request in
-            Button(
-                NSLocalizedString("sidebar.delete_album", comment: ""),
-                role: .destructive
-            ) {
-                let entry = request.entry
-                deletionRequest = nil
-                Task { await libraryVM.deleteAlbum(entry) }
-            }
-            Button(
-                NSLocalizedString("edit.track.cancel", comment: ""),
-                role: .cancel
-            ) { deletionRequest = nil }
-        } message: { request in
-            Text(
-                String(
-                    format: NSLocalizedString("sidebar.delete_album_confirm_message", comment: ""),
-                    request.entry.displayTitle,
-                    request.trackCount
-                )
-            )
-        }
-        .sheet(item: $editingAlbum) { entry in
-            AlbumInfoEditSheet(entry: entry) {}
-                .presentationSizing(.page)
         }
     }
 
@@ -99,10 +62,10 @@ struct HomeAlbumsSection: View {
                     mode: mode,
                     titleColor: titleColor,
                     subtitleColor: subtitleColor,
-                    onOpen: { open(album) },
-                    onPlay: { play(album) },
-                    onEdit: { editingAlbum = album },
-                    onDelete: { requestDelete(album) }
+                    onOpen: { actions.open(.album(album.id)) },
+                    onPlay: { actions.playAlbum(album.id) },
+                    onEdit: actions.editAlbum.map { edit in { edit(album.id) } },
+                    onDelete: actions.deleteAlbum.map { delete in { delete(album.id) } }
                 )
             }
         }
@@ -138,10 +101,7 @@ struct HomeAlbumsSection: View {
 
     private var viewAllButton: some View {
         Button {
-            uiState.pushSelectionInHomeContext(
-                .allAlbums,
-                libraryVM: libraryVM
-            )
+            actions.open(.allAlbums)
         } label: {
             HStack(spacing: 2) {
                 Text("查看全部")
@@ -153,65 +113,33 @@ struct HomeAlbumsSection: View {
         }
         .buttonStyle(.plain)
     }
-
-    private func open(_ album: AlbumEntry) {
-        libraryVM.selectedAlbumName = album.displayTitle
-        uiState.navigateFromHome(
-            to: .album(album.canonicalKey),
-            libraryVM: libraryVM
-        )
-    }
-
-    private func play(_ album: AlbumEntry) {
-        let tracks = libraryVM.tracksForAlbumInDisplayOrder(album.canonicalKey)
-        playbackCoordinator.playTracks(
-            tracks,
-            startingAt: 0,
-            libraryQueueSource: .librarySelection("home-album-\(album.canonicalKey)"),
-            startPolicy: .forceSequentialTemporary
-        )
-    }
-
-    private func requestDelete(_ album: AlbumEntry) {
-        deletionRequest = HomeAlbumDeletionRequest(
-            entry: album,
-            trackCount: album.trackCount
-        )
-    }
-}
-
-private struct HomeAlbumDeletionRequest: Identifiable {
-    let entry: AlbumEntry
-    let trackCount: Int
-    var id: UUID { entry.id }
 }
 
 // MARK: - Album card
 
 private struct HomeAlbumCard: View {
-    let album: AlbumEntry
+    let album: HomeAlbumItem
     let mode: HomeLayoutMode
     var titleColor: Color = Color.primary
     var subtitleColor: Color = Color.secondary
     let onOpen: () -> Void
     let onPlay: () -> Void
-    let onEdit: () -> Void
-    let onDelete: () -> Void
+    let onEdit: (() -> Void)?
+    let onDelete: (() -> Void)?
 
-    @Environment(LibraryViewModel.self) private var libraryVM
-    @Environment(LibraryCacheServices.self) private var cacheServices
+    @Environment(\.homeActions) private var actions
     @State private var image: NSImage?
     @Environment(\.colorScheme) private var colorScheme
 
     init(
-        album: AlbumEntry,
+        album: HomeAlbumItem,
         mode: HomeLayoutMode,
         titleColor: Color = Color.primary,
         subtitleColor: Color = Color.secondary,
         onOpen: @escaping () -> Void,
         onPlay: @escaping () -> Void,
-        onEdit: @escaping () -> Void,
-        onDelete: @escaping () -> Void
+        onEdit: (() -> Void)?,
+        onDelete: (() -> Void)?
     ) {
         self.album = album
         self.mode = mode
@@ -224,7 +152,7 @@ private struct HomeAlbumCard: View {
         _image = State(
             initialValue: HomeArtworkMemoryStore.shared.cachedImage(
                 for: HomeArtworkMemoryStore.albumKey(
-                    for: album,
+                    identity: album.artworkIdentity,
                     pixelSide: mode.homeAlbumRailPixelSide
                 )
             )
@@ -279,13 +207,13 @@ private struct HomeAlbumCard: View {
             .clipShape(RoundedRectangle(cornerRadius: coverCornerRadius, style: .continuous))
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(album.displayTitle)
+                Text(album.title)
                     .font(.system(size: titleFontSize, weight: .semibold))
                     .lineLimit(1)
                     .truncationMode(.tail)
                     .foregroundStyle(titleColor)
 
-                Text(album.presentationArtistDisplayName)
+                Text(album.artist)
                     .font(.caption)
                     .foregroundStyle(subtitleColor)
                     .lineLimit(1)
@@ -309,96 +237,39 @@ private struct HomeAlbumCard: View {
             Button(action: onOpen) {
                 Label("打开专辑", systemImage: "square.stack")
             }
-            Button(action: onEdit) {
-                Label("编辑专辑", systemImage: "info.circle")
+            if let onEdit {
+                Button(action: onEdit) {
+                    Label("编辑专辑", systemImage: "info.circle")
+                }
             }
 
-            Divider()
+            if let onDelete {
+                Divider()
 
-            Button(role: .destructive, action: onDelete) {
-                Label("删除专辑", systemImage: "trash")
-                    .labelStyle(.titleOnly)
+                Button(role: .destructive, action: onDelete) {
+                    Label("删除专辑", systemImage: "trash")
+                        .labelStyle(.titleOnly)
+                }
             }
         }
-        .task {
-            if image != nil { return }
+        .task(id: artworkKey) {
+            if let cached = HomeArtworkMemoryStore.shared.cachedImage(for: artworkKey) {
+                image = cached
+                return
+            }
             await loadImage()
         }
     }
 
-    private func loadImage() async {
-        let pixelSide = mode.homeAlbumRailPixelSide
-        let targetSize = CGSize(width: pixelSide, height: pixelSide)
-        let loaded: NSImage?
-        if let artworkData = album.artworkData, !artworkData.isEmpty {
-            let checksum = ArtworkLoader.checksum(for: artworkData)
-            let key = ArtworkLoader.cacheKey(
-                trackID: album.id,
-                checksum: checksum,
-                targetPixelSize: targetSize
-            )
-            loaded = await ArtworkLoader.loadImage(
-                artworkData: artworkData,
-                cacheKey: key,
-                targetPixelSize: targetSize,
-                derivativeStore: cacheServices.artworkDerivativeStore
-            )
-        } else {
-            let fileImage: NSImage?
-            if let artworkFileURL = album.artworkFileURL {
-                let key = ArtworkLoader.fileCacheKey(
-                    fileURL: artworkFileURL,
-                    targetPixelSize: targetSize
-                )
-                fileImage = await ArtworkLoader.loadImage(
-                    fileURL: artworkFileURL,
-                    cacheKey: key,
-                    targetPixelSize: targetSize,
-                    derivativeStore: cacheServices.artworkDerivativeStore
-                )
-            } else {
-                fileImage = nil
-            }
+    private var artworkKey: String {
+        HomeArtworkMemoryStore.albumKey(identity: album.artworkIdentity, pixelSide: mode.homeAlbumRailPixelSide)
+    }
 
-            if let fileImage {
-                loaded = fileImage
-            } else if let firstTrack = libraryVM.firstTrack(forAlbumGroupKey: album.canonicalKey),
-                      let trackArtworkURL = firstTrack.existingArtworkURL() {
-                let key = ArtworkLoader.fileCacheKey(
-                    fileURL: trackArtworkURL,
-                    targetPixelSize: targetSize
-                )
-                loaded = await ArtworkLoader.loadImage(
-                    fileURL: trackArtworkURL,
-                    cacheKey: key,
-                    targetPixelSize: targetSize,
-                    derivativeStore: cacheServices.artworkDerivativeStore
-                )
-            } else if let firstTrack = libraryVM.firstTrack(forAlbumGroupKey: album.canonicalKey),
-                      let artworkData = await firstTrack.loadArtworkDataOffMainIfNeeded(),
-                      !artworkData.isEmpty {
-                let checksum = ArtworkLoader.checksum(for: artworkData)
-                let key = ArtworkLoader.cacheKey(
-                    trackID: album.id,
-                    checksum: checksum,
-                    targetPixelSize: targetSize
-                )
-                loaded = await ArtworkLoader.loadImage(
-                    artworkData: artworkData,
-                    cacheKey: key,
-                    targetPixelSize: targetSize,
-                    derivativeStore: cacheServices.artworkDerivativeStore
-                )
-            } else {
-                return
-            }
-        }
-        if let loaded {
-            HomeArtworkMemoryStore.shared.store(
-                loaded,
-                for: HomeArtworkMemoryStore.albumKey(for: album, pixelSide: pixelSide)
-            )
-        }
+    private func loadImage() async {
+        let key = artworkKey
+        guard let loaded = await actions.artwork(.album(album.id), mode.homeAlbumRailPixelSide) else { return }
+        HomeArtworkMemoryStore.shared.store(loaded, for: key)
+        guard key == artworkKey else { return }
         image = loaded
     }
 }

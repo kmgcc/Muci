@@ -82,7 +82,7 @@ final class HeaderColorExtractor {
     }
 
     /// Return the most recent cached palette for this artwork identity.
-    /// `DetailHeaderConfig.artworkIdentity` includes the playlist/artist/album
+    /// `artworkIdentity` includes the playlist/artist/album
     /// artwork revision, so this is safe as an instant first-paint hint.
     func cachedResult(
         artworkIdentity: String,
@@ -103,7 +103,7 @@ final class HeaderColorExtractor {
     /// Extract a header-specific accent color and semantic palette from artwork data.
     /// - Parameters:
     ///   - data: The artwork image data.
-    ///   - artworkIdentity: A stable identity string for this header artwork (e.g. DetailHeaderConfig.artworkIdentity).
+    ///   - artworkIdentity: A stable identity string for this header artwork.
     ///   - isDark: Override the color scheme lookup.
     /// - Returns: A tuple of (accentColor, semanticPalette) suitable for header UI controls.
     func extract(
@@ -151,13 +151,6 @@ final class HeaderColorExtractor {
     func clearMemory() {
         cache.removeAllObjects()
         latestByIdentityCache.removeAllObjects()
-    }
-
-    /// Compatibility hook for callers that cancel their own extraction tasks.
-    func cancelPending() {
-        // Cancellation is owned by each PlaylistPageController task. Keeping
-        // this method as a no-op preserves call-site intent without letting one
-        // header invalidate another header's extraction result globally.
     }
 
     // MARK: - Private

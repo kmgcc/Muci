@@ -10,7 +10,6 @@
 
 import AppKit
 import Combine
-import CoreImage
 import MotionKit
 import QuartzCore
 import SwiftUI
@@ -509,6 +508,33 @@ private struct BKArtBackgroundRepresentable: NSViewRepresentable {
     }
 }
 
+/// A paper background in one of the palette's tones.
+nonisolated struct TintedBackground: Hashable {
+    let source: Int
+    let variant: Int
+
+    /// What the containers on screen show in this phase and the next, then, while
+    /// `capacity` allows, the other variants of the current source.
+    static func wanted(
+        sources: [Int],
+        phase: Int,
+        visibleVariants: [Int],
+        variantCount: Int,
+        capacity: Int
+    ) -> [TintedBackground] {
+        guard !sources.isEmpty, variantCount > 0 else { return [] }
+        let visible = Set(visibleVariants.map { min(max(0, $0), variantCount - 1) }).sorted()
+        let current = sources[phase % sources.count]
+        let next = sources[(phase + 1) % sources.count]
+        var wanted = visible.map { TintedBackground(source: current, variant: $0) }
+        if next != current {
+            wanted += visible.map { TintedBackground(source: next, variant: $0) }
+        }
+        let spare = (0..<variantCount).filter { !visible.contains($0) }
+        return wanted + spare.prefix(max(0, capacity - wanted.count)).map { TintedBackground(source: current, variant: $0) }
+    }
+}
+
 @MainActor
 private final class BKArtBackgroundLayerView: NSView {
     #if DEBUG
@@ -746,7 +772,8 @@ private final class BKArtBackgroundLayerView: NSView {
     private var loadedMaskFrames: [CGImage] = []
     private var loadedBudget = BKThemeAssets.PixelBudget(background: 0, shape: 0, mask: 0, circle: 0)
     private var loadedBackgroundSourceIndices: [Int] = []
-    private let tintedBackgroundCache = NSCache<NSString, CGImageBox>()
+    /// The tinted backgrounds listed by `wantedTintedBackgrounds()`, by cache key.
+    private var tintedBackgrounds: [String: CGImage] = [:]
     private var fromContainer: Container?
     private var toContainer: Container?
     private var transitionMaskLayer: CALayer?
@@ -804,8 +831,6 @@ private final class BKArtBackgroundLayerView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         ensureRootLayerIfNeeded()
-        tintedBackgroundCache.countLimit = 2
-        tintedBackgroundCache.totalCostLimit = 8 * 1024 * 1024
         logLifecycle("init")
     }
 
@@ -903,8 +928,7 @@ private final class BKArtBackgroundLayerView: NSView {
         }
         motionProfile = profile
         configureLayerRendering(for: profile)
-        configureTintedBackgroundCache(for: profile)
-        tintedBackgroundCache.removeAllObjects()
+        tintedBackgrounds.removeAll()
         logDiagnostics("motionProfile=\(profile)")
         if wasBackgroundRunning {
             startBackgroundTimerIfNeeded()
@@ -1112,7 +1136,7 @@ private final class BKArtBackgroundLayerView: NSView {
         )
         paletteSignature = signature
         cancelBackgroundRenderTasks()
-        tintedBackgroundCache.removeAllObjects()
+        tintedBackgrounds.removeAll()
         let toneColorForVariant: (Int) -> CGColor = { index in
             let stops = !self.harmonized.bgVariants.isEmpty
                 ? self.harmonized.bgVariants[min(max(0, index), self.harmonized.bgVariants.count - 1)]
@@ -1970,42 +1994,24 @@ private final class BKArtBackgroundLayerView: NSView {
     ) -> CGImage? {
         let nsColor = NSColor(cgColor: tint) ?? .white
         let rgb = nsColor.usingColorSpace(.deviceRGB) ?? nsColor
-        let input = CIImage(cgImage: image)
-        let source: CIImage
+        // Saturation, contrast and brightness of the gray source.
+        let adjust: SIMD3<Float>
         if isDark {
-            let brightness: CGFloat
-            let contrast: CGFloat
             switch role {
             case .outer:
-                brightness = -0.44
-                contrast = 1.24
+                adjust = SIMD3(0, 1.24, -0.44)
             case .inner:
-                brightness = -0.18
-                contrast = 1.10
+                adjust = SIMD3(0, 1.10, -0.18)
             }
-            source = input.applyingFilter(
-                "CIColorControls",
-                parameters: [
-                    kCIInputSaturationKey: 0.0,
-                    kCIInputContrastKey: contrast,
-                    kCIInputBrightnessKey: brightness,
-                ]
-            )
         } else {
             // Light mode: inner layer sits slightly darker than outer so the
             // two concentric circles read as depth (inner recedes) instead of
             // both being the same brightness.
             switch role {
             case .outer:
-                source = input
+                adjust = SIMD3(1, 1, 0)
             case .inner:
-                source = input.applyingFilter(
-                    "CIColorControls",
-                    parameters: [
-                        kCIInputBrightnessKey: -0.05,
-                        kCIInputContrastKey: 1.02
-                    ]
-                )
+                adjust = SIMD3(1, 1.02, -0.05)
             }
         }
 
@@ -2022,24 +2028,17 @@ private final class BKArtBackgroundLayerView: NSView {
         let tintG = isDark ? rgb.greenComponent : min(rgb.greenComponent, componentCeiling)
         let tintB = isDark ? rgb.blueComponent : min(rgb.blueComponent, componentCeiling)
 
-        let tinted = source.applyingFilter(
-            "CIColorMatrix",
-            parameters: [
-                "inputRVector": CIVector(x: componentCeiling - tintR, y: 0, z: 0, w: 0),
-                "inputGVector": CIVector(x: 0, y: componentCeiling - tintG, z: 0, w: 0),
-                "inputBVector": CIVector(x: 0, y: 0, z: componentCeiling - tintB, w: 0),
-                "inputAVector": CIVector(x: 0, y: 0, z: 0, w: rgb.alphaComponent),
-                "inputBiasVector": CIVector(x: tintR, y: tintG, z: tintB, w: 0),
-            ]
-        )
-
-        // Dot colors are retinted on the main thread when the palette changes.
-        let outputSpace = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
-        return SharedCoreImageContext.interactive.createCGImage(
-            tinted,
-            from: input.extent,
-            format: .RGBA8,
-            colorSpace: outputSpace
+        let shade = SIMD3<Float>(Float(tintR), Float(tintG), Float(tintB))
+        return PaperTintRenderer.shared?.render(
+            image,
+            circle: .init(
+                saturation: adjust.x,
+                contrast: adjust.y,
+                brightness: adjust.z,
+                alpha: Float(rgb.alphaComponent),
+                scale: SIMD3(repeating: Float(componentCeiling)) - shade,
+                bias: shade
+            )
         )
     }
 
@@ -2294,7 +2293,7 @@ private final class BKArtBackgroundLayerView: NSView {
         if maskBudgetChanged || !snapshot.maskFrames.isEmpty || loadedMaskFrames.isEmpty {
             loadedMaskFrames = snapshot.maskFrames
         }
-        tintedBackgroundCache.removeAllObjects()
+        tintedBackgrounds.removeAll()
         prewarmTintedBackgroundsIfNeeded()
     }
 
@@ -2426,7 +2425,8 @@ private final class BKArtBackgroundLayerView: NSView {
         guard nextPhase != backgroundPhase else { return }
         backgroundPhase = nextPhase
         prewarmTintedBackgroundsIfNeeded()
-        applyCurrentBackgroundPhase()
+        // A background that is not ready yet replaces the shown one when it is.
+        applyCurrentBackgroundPhase(allowSynchronousRender: false)
     }
 
     private func updateDotGradient(_ container: Container) {
@@ -2581,9 +2581,9 @@ private final class BKArtBackgroundLayerView: NSView {
         }
     }
 
-    private func applyCurrentBackgroundPhase() {
-        applyBackgroundPhase(to: fromContainer)
-        applyBackgroundPhase(to: toContainer)
+    private func applyCurrentBackgroundPhase(allowSynchronousRender: Bool = true) {
+        applyBackgroundPhase(to: fromContainer, allowSynchronousRender: allowSynchronousRender)
+        applyBackgroundPhase(to: toContainer, allowSynchronousRender: allowSynchronousRender)
         publishCurrentSurfaceBackgroundColor()
     }
 
@@ -2854,11 +2854,10 @@ private final class BKArtBackgroundLayerView: NSView {
         }
         let toneVariants = backgroundToneVariants()
         let safeVariantIndex = min(max(0, variantIndex), max(0, toneVariants.count - 1))
-        let cacheKey =
-            "\(paletteSignature)|bg:\(loadedBudget.background)|variant:\(safeVariantIndex)|source:\(sourceIndex)"
+        let cacheKey = tintedBackgroundKey(TintedBackground(source: sourceIndex, variant: safeVariantIndex))
 
-        if let cached = tintedBackgroundCache.object(forKey: cacheKey as NSString) {
-            return cached.image
+        if let cached = tintedBackgrounds[cacheKey] {
+            return cached
         }
 
         let sourceImage = loadedBackgrounds[sourceLookupIndex]
@@ -2899,18 +2898,13 @@ private final class BKArtBackgroundLayerView: NSView {
                 from: sourceImage,
                 toneStops: toneComponents,
                 tuning: tuning,
-                isDark: harmonized.isDark,
-                context: SharedCoreImageContext.interactive
+                isDark: harmonized.isDark
             )
         else {
             return nil
         }
 
-        tintedBackgroundCache.setObject(
-            CGImageBox(image: rendered),
-            forKey: cacheKey as NSString,
-            cost: max(1, rendered.bytesPerRow * rendered.height)
-        )
+        keepTintedBackground(rendered, forKey: cacheKey)
         return rendered
     }
 
@@ -2957,156 +2951,70 @@ private final class BKArtBackgroundLayerView: NSView {
                 guard self.paletteSignature == paletteSignatureAtRequest else { return }
                 guard self.loadedBudget.background == backgroundBudget else { return }
                 guard let rendered else { return }
-                let boxed = CGImageBox(image: rendered)
-
-                self.tintedBackgroundCache.setObject(
-                    boxed,
-                    forKey: cacheKey as NSString,
-                    cost: max(1, rendered.bytesPerRow * rendered.height)
-                )
-                self.applyCurrentBackgroundPhase()
+                self.keepTintedBackground(rendered, forKey: cacheKey)
+                self.applyCurrentBackgroundPhase(allowSynchronousRender: false)
                 self.prewarmTintedBackgroundsIfNeeded()
             }
         }
     }
 
+    /// Renders the next missing background. Each finished render calls this
+    /// again, so the list has to fit in what is kept: a list longer than the
+    /// cache made every render evict another one, and it never stopped.
     private func prewarmTintedBackgroundsIfNeeded() {
         guard !loadedBackgrounds.isEmpty else { return }
         let toneVariants = backgroundToneVariants()
-        let effectiveVariants = toneVariants.isEmpty ? [BKArtBackgroundView.fallbackPalette] : toneVariants
-        let fullscreenVariantIndices = Array(
-            Set([fromContainer?.bgVariantIndex, toContainer?.bgVariantIndex].compactMap { $0 })
-                .filter { effectiveVariants.indices.contains($0) }
-        ).sorted()
-        guard motionProfile != .fullscreenBalanced || !fullscreenVariantIndices.isEmpty else { return }
-        let preferredSourceIndices: Set<Int>? = {
-            guard motionProfile == .fullscreenBalanced,
-                  loadedBackgroundSourceIndices.count > 1
-            else {
-                return nil
-            }
-            let currentLookupIndex = backgroundPhase % loadedBackgroundSourceIndices.count
-            let nextLookupIndex = (currentLookupIndex + 1) % loadedBackgroundSourceIndices.count
-            return Set([
-                loadedBackgroundSourceIndices[currentLookupIndex],
-                loadedBackgroundSourceIndices[nextLookupIndex],
-            ])
-        }()
-
-        for (lookupIndex, sourceImage) in loadedBackgrounds.enumerated() {
-            guard lookupIndex < loadedBackgroundSourceIndices.count else { continue }
-            let sourceIndex = loadedBackgroundSourceIndices[lookupIndex]
-            if let preferredSourceIndices, !preferredSourceIndices.contains(sourceIndex) {
-                continue
-            }
-
-            let variantIndices: [Int]
-            if motionProfile == .fullscreenBalanced {
-                let currentLookupIndex = backgroundPhase % loadedBackgroundSourceIndices.count
-                let currentSourceIndex = loadedBackgroundSourceIndices[currentLookupIndex]
-                if sourceIndex == currentSourceIndex {
-                    variantIndices = fullscreenVariantIndices
-                        + effectiveVariants.indices.filter { !fullscreenVariantIndices.contains($0) }
-                } else {
-                    variantIndices = fullscreenVariantIndices
-                }
-            } else {
-                variantIndices = Array(effectiveVariants.indices)
-            }
-
-            for variantIndex in variantIndices {
-                let cacheKey =
-                    "\(paletteSignature)|bg:\(loadedBudget.background)|variant:\(variantIndex)|source:\(sourceIndex)"
-                if tintedBackgroundCache.object(forKey: cacheKey as NSString) != nil {
-                    continue
-                }
-                scheduleTintedBackgroundRenderIfNeeded(
-                    cacheKey: cacheKey,
-                    sourceImage: sourceImage,
-                    toneStops: effectiveVariants[variantIndex]
-                )
-            }
+        for background in wantedTintedBackgrounds(variantCount: toneVariants.count) {
+            guard let lookupIndex = loadedBackgroundSourceIndices.firstIndex(of: background.source),
+                  loadedBackgrounds.indices.contains(lookupIndex) else { continue }
+            let cacheKey = tintedBackgroundKey(background)
+            guard tintedBackgrounds[cacheKey] == nil else { continue }
+            scheduleTintedBackgroundRenderIfNeeded(
+                cacheKey: cacheKey,
+                sourceImage: loadedBackgrounds[lookupIndex],
+                toneStops: toneVariants[background.variant]
+            )
+            return
         }
     }
 
-    private func configureTintedBackgroundCache(for profile: BKArtBackgroundView.MotionProfile) {
-        if profile == .fullscreenBalanced {
-            tintedBackgroundCache.countLimit = 3
-            tintedBackgroundCache.totalCostLimit = 12 * 1024 * 1024
-        } else {
-            tintedBackgroundCache.countLimit = 2
-            tintedBackgroundCache.totalCostLimit = 8 * 1024 * 1024
-        }
+    private func tintedBackgroundKey(_ background: TintedBackground) -> String {
+        "\(paletteSignature)|bg:\(loadedBudget.background)|variant:\(background.variant)|source:\(background.source)"
+    }
+
+    private func keepTintedBackground(_ image: CGImage, forKey key: String) {
+        let wanted = Set(wantedTintedBackgrounds(variantCount: backgroundToneVariants().count).map(tintedBackgroundKey))
+        tintedBackgrounds = tintedBackgrounds.filter { wanted.contains($0.key) }
+        tintedBackgrounds[key] = image
+    }
+
+    private func wantedTintedBackgrounds(variantCount: Int) -> [TintedBackground] {
+        let bytes = loadedBackgrounds.first.map { $0.width * $0.height * 4 } ?? 0
+        let budget = motionProfile == .fullscreenBalanced ? 12 * 1024 * 1024 : 8 * 1024 * 1024
+        return TintedBackground.wanted(
+            sources: loadedBackgroundSourceIndices,
+            phase: backgroundPhase,
+            visibleVariants: [fromContainer, toContainer].compactMap { $0?.bgVariantIndex },
+            variantCount: variantCount,
+            capacity: budget / max(1, bytes)
+        )
     }
 
     private nonisolated static func makeTintedBackgroundImage(
         from image: CGImage,
         toneStops: [ToneStopComponent],
         tuning: ImageVariantTuning,
-        isDark: Bool,
-        context: CIContext = SharedCoreImageContext.context
+        isDark: Bool
     ) -> CGImage? {
-        guard let mapImage = makeColorMapImage(colors: toneStops) else { return nil }
-        let input = CIImage(cgImage: image)
-        let grayscale = input.applyingFilter(
-            "CIColorControls",
-            parameters: [
-                kCIInputSaturationKey: 0.0,
-                kCIInputContrastKey: 1.08,
-                kCIInputBrightnessKey: 0.0,
-            ]
-        )
-
-        let mapped = grayscale.applyingFilter(
-            "CIColorMap",
-            parameters: ["inputGradientImage": mapImage]
-        )
-        let mappedSoftAlpha = mapped.applyingFilter(
-            "CIColorMatrix",
-            parameters: [
-                "inputAVector": CIVector(x: 0, y: 0, z: 0, w: tuning.mapAlpha)
-            ]
-        )
-        let desaturatedOriginal = input.applyingFilter(
-            "CIColorControls",
-            parameters: [
-                kCIInputSaturationKey: tuning.originalSaturation,
-                kCIInputContrastKey: 1.10,
-                kCIInputBrightnessKey: 0.0,
-            ]
-        )
-        var composed = mappedSoftAlpha.applyingFilter(
-            "CISourceOverCompositing",
-            parameters: [kCIInputBackgroundImageKey: desaturatedOriginal]
-        )
-        if abs(tuning.composedSaturationBoost - 1.0) > 0.01 {
-            composed = composed.applyingFilter(
-                "CIColorControls",
-                parameters: [
-                    kCIInputSaturationKey: tuning.composedSaturationBoost,
-                    kCIInputContrastKey: 1.02,
-                    kCIInputBrightnessKey: 0.0,
-                ]
+        PaperTintRenderer.shared?.render(
+            image,
+            paper: .init(
+                gradient: toneStops.map { SIMD3(Float($0.red), Float($0.green), Float($0.blue)) },
+                mapAlpha: Float(tuning.mapAlpha),
+                originalSaturation: Float(tuning.originalSaturation),
+                saturationBoost: Float(tuning.composedSaturationBoost),
+                isDark: isDark
             )
-        }
-        let finalImage = toneMap(image: composed, isDark: isDark)
-        let outputSpace = CGColorSpace(name: CGColorSpace.displayP3) ?? CGColorSpaceCreateDeviceRGB()
-        return context.createCGImage(
-            finalImage,
-            from: input.extent,
-            format: .RGBA8,
-            colorSpace: outputSpace
-        )
-    }
-
-    private nonisolated static func toneMap(image: CIImage, isDark: Bool) -> CIImage {
-        image.applyingFilter(
-            "CIColorControls",
-            parameters: [
-                kCIInputSaturationKey: 1.0,
-                kCIInputContrastKey: isDark ? 1.010 : 1.015,
-                kCIInputBrightnessKey: isDark ? 0.004 : 0.032,
-            ]
         )
     }
 
@@ -3302,72 +3210,6 @@ private final class BKArtBackgroundLayerView: NSView {
         )
     }
 
-    private nonisolated static func makeColorMapImage(colors: [ToneStopComponent]) -> CIImage? {
-        guard !colors.isEmpty else { return nil }
-        let width = 256
-        let height = 1
-        let bytesPerPixel = 4
-        var data = [UInt8](repeating: 0, count: width * height * bytesPerPixel)
-        let stopCount = colors.count
-
-        for x in 0..<width {
-            let t = CGFloat(x) / CGFloat(width - 1)
-            let color: ToneStopComponent
-            if stopCount == 1 {
-                color = colors[0]
-            } else {
-                let segmentCount = stopCount - 1
-                let position = t * CGFloat(segmentCount)
-                let left = min(segmentCount - 1, max(0, Int(floor(position))))
-                let right = min(segmentCount, left + 1)
-                let localT = position - CGFloat(left)
-                color = blend(colors[left], colors[right], t: localT)
-            }
-
-            let idx = x * bytesPerPixel
-            data[idx + 0] = UInt8(clamp(color.red) * 255.0)
-            data[idx + 1] = UInt8(clamp(color.green) * 255.0)
-            data[idx + 2] = UInt8(clamp(color.blue) * 255.0)
-            data[idx + 3] = UInt8(clamp(color.alpha) * 255.0)
-        }
-
-        guard
-            let provider = CGDataProvider(data: Data(data) as CFData),
-            let cgImage = CGImage(
-                width: width,
-                height: height,
-                bitsPerComponent: 8,
-                bitsPerPixel: 32,
-                bytesPerRow: width * bytesPerPixel,
-                space: CGColorSpaceCreateDeviceRGB(),
-                bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
-                provider: provider,
-                decode: nil,
-                shouldInterpolate: true,
-                intent: .defaultIntent
-            )
-        else { return nil }
-        return CIImage(cgImage: cgImage)
-    }
-
-    private nonisolated static func blend(
-        _ lhs: ToneStopComponent,
-        _ rhs: ToneStopComponent,
-        t: CGFloat
-    ) -> ToneStopComponent {
-        let p = max(0, min(1, t))
-        return ToneStopComponent(
-            red: lhs.red + (rhs.red - lhs.red) * p,
-            green: lhs.green + (rhs.green - lhs.green) * p,
-            blue: lhs.blue + (rhs.blue - lhs.blue) * p,
-            alpha: lhs.alpha + (rhs.alpha - lhs.alpha) * p
-        )
-    }
-
-    private nonisolated static func clamp(_ value: CGFloat) -> CGFloat {
-        min(1.0, max(0.0, value))
-    }
-
     private func lerp(_ a: CGFloat, _ b: CGFloat, t: CGFloat) -> CGFloat {
         let p = max(0, min(1, t))
         return a + (b - a) * p
@@ -3448,7 +3290,7 @@ private final class BKArtBackgroundLayerView: NSView {
         if let cachedMaskFrames = assets.cachedMaskFrames(maxPixel: budget.mask) {
             loadedMaskFrames = cachedMaskFrames
         }
-        tintedBackgroundCache.removeAllObjects()
+        tintedBackgrounds.removeAll()
         prewarmTintedBackgroundsIfNeeded()
         if allowMaskWarmup {
             startMaskWarmupIfNeeded(maskBudget: budget.mask)
@@ -3646,7 +3488,7 @@ private final class BKArtBackgroundLayerView: NSView {
         loadedMaskFrames.removeAll(keepingCapacity: false)
         loadedBudget = BKThemeAssets.PixelBudget(background: 0, shape: 0, mask: 0, circle: 0)
         backgroundAssetMode = .currentPhaseLowRes
-        tintedBackgroundCache.removeAllObjects()
+        tintedBackgrounds.removeAll()
         assets.purgeTransientCaches()
         layer?.removeAllAnimations()
         layer?.mask = nil

@@ -235,12 +235,12 @@ final class AlbumTrackOrderResolverTests: XCTestCase {
     }
 
     func testCatalogOrderRespectsExplicitAlbumSortPreference() {
-        XCTAssertTrue(AlbumTrackOrderingService.allowsCatalogOrder(sortKey: nil))
-        XCTAssertTrue(AlbumTrackOrderingService.allowsCatalogOrder(sortKey: ""))
-        XCTAssertTrue(AlbumTrackOrderingService.allowsCatalogOrder(sortKey: "custom"))
-        XCTAssertTrue(AlbumTrackOrderingService.allowsCatalogOrder(sortKey: "legacySortKey"))
-        XCTAssertFalse(AlbumTrackOrderingService.allowsCatalogOrder(sortKey: "title"))
-        XCTAssertFalse(AlbumTrackOrderingService.allowsCatalogOrder(sortKey: "addedAt"))
+        XCTAssertTrue(AlbumCatalogOrderResolver.allowsCatalogOrder(sortKey: nil))
+        XCTAssertTrue(AlbumCatalogOrderResolver.allowsCatalogOrder(sortKey: ""))
+        XCTAssertTrue(AlbumCatalogOrderResolver.allowsCatalogOrder(sortKey: "custom"))
+        XCTAssertTrue(AlbumCatalogOrderResolver.allowsCatalogOrder(sortKey: "legacySortKey"))
+        XCTAssertFalse(AlbumCatalogOrderResolver.allowsCatalogOrder(sortKey: "title"))
+        XCTAssertFalse(AlbumCatalogOrderResolver.allowsCatalogOrder(sortKey: "addedAt"))
     }
 
     func testSongMidMatchesWhenDisplayTitleWasEdited() {

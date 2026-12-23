@@ -149,7 +149,7 @@ final class UpdateCoordinator: NSObject, ObservableObject {
         currentUpdateReleaseNotes = readyMetadata.flatMap {
             UpdateReleaseNotesStore.notice(forBuild: $0.build)
         }
-        postUpdateNotice = UpdateReleaseNotesStore.noticeForCurrentBuild()
+        postUpdateNotice = AppTestMode.isEnabled ? nil : UpdateReleaseNotesStore.noticeForCurrentBuild()
 
         activeObserver = NotificationCenter.default.addObserver(
             forName: NSApplication.didBecomeActiveNotification,
@@ -202,7 +202,7 @@ final class UpdateCoordinator: NSObject, ObservableObject {
     var isDownloadDeferred: Bool { deferredDownload != nil }
 
     func startAutomaticUpdatesIfNeeded() {
-        guard !DevelopmentIdentity.isActive, startUpdaterIfNeeded() else { return }
+        guard !DevelopmentIdentity.isActive, !AppTestMode.isEnabled, startUpdaterIfNeeded() else { return }
         expireReadyUpdateIfNeeded()
 
         guard !isCheckInFlight else { return }

@@ -6,12 +6,12 @@
 //
 
 import MotionKit
+import MuciLibraryStore
 import SwiftUI
 
 struct StorageSettingsView: View {
     @EnvironmentObject private var appSession: AppSessionHost
     @EnvironmentObject private var themeStore: ThemeStore
-    @Environment(LibraryViewModel.self) private var libraryVM
     @Environment(LibraryCacheServices.self) private var cacheServices
     @Environment(PlaybackCoordinator.self) private var playbackCoordinator
 
@@ -43,6 +43,9 @@ struct StorageSettingsView: View {
                 }
             }
             .settingsSearchAnchor("storage.library")
+
+            StorageBackupsSection(session: appSession.storeSession, refresh: refresh)
+                .settingsSearchAnchor("storage.backups")
 
             SettingsSection("缓存") {
                 VStack(alignment: .leading, spacing: SettingsStyleTokens.groupSpacing) {
@@ -95,7 +98,7 @@ struct StorageSettingsView: View {
             Button("取消", role: .cancel) {}
             Button("重建") { rebuildIndex() }
         } message: {
-            Text("索引会清空，并重新扫描整个资料库；响度测量结果会保留。")
+            Text("搜索索引会清空并重新建立。")
         }
     }
 
@@ -156,21 +159,15 @@ struct StorageSettingsView: View {
         guard !isRebuildingIndex else { return }
         isRebuildingIndex = true
         Task {
-            await libraryVM.clearIndexCacheAndRebuild()
+            await appSession.storeSession?.search?.rebuildNow()
             isRebuildingIndex = false
             await refresh()
         }
     }
 
     private func refresh() async {
-        guard let context = appSession.activeLibraryBinding.context else { return }
-        let registry = await appSession.musicLibraryRegistrySnapshot()
-        await model.refresh(
-            storage: cacheServices.storageLocations,
-            activeLibraryID: context.id,
-            tracks: libraryVM.allTracks,
-            registry: registry
-        )
+        guard let session = appSession.storeSession, let areas = await session.fileAreas() else { return }
+        await model.refresh(areas: areas, libraries: appSession.libraries.libraries, openLibraryID: session.context.id)
     }
 
     // MARK: - Presentation
@@ -180,7 +177,7 @@ struct StorageSettingsView: View {
     }
 
     private var musicCategory: StorageCategory {
-        appSession.activeLibraryBinding.context?.mode == .referenced ? .externalMusic : .music
+        appSession.activeLibraryMode == .referenced ? .externalMusic : .music
     }
 
     private var categoryColors: [StorageCategory: Color] {
@@ -230,6 +227,11 @@ private struct StorageOverview: View {
                         }
                     }
                 }
+            }
+
+            if let report, report.libraryLogicalBytes > 0 {
+                Text("资料库文件夹里的文件大小合计 \(formatted(report.libraryLogicalBytes))，实际占用磁盘 \(formatted(report.libraryAllocatedBytes))。")
+                    .settingsDescriptionStyle()
             }
 
             if let available = report?.volumeAvailableBytes {
@@ -338,7 +340,7 @@ private struct StorageCategoryRow<Action: View>: View {
     }
 }
 
-private struct StorageActionButton: View {
+struct StorageActionButton: View {
     let title: String
     var isBusy = false
     var isDisabled = false
@@ -368,7 +370,8 @@ private extension StorageCategory {
         case .music: "音乐文件"
         case .externalMusic: "外部音乐"
         case .libraryContent: "资料库内容"
-        case .indexes: "索引与分析"
+        case .backups: "资料库备份"
+        case .indexes: "搜索索引"
         case .artworkCache: "封面缓存"
         case .onlineCache: "联网缓存"
         case .otherCache: "其他缓存"
@@ -380,8 +383,9 @@ private extension StorageCategory {
         switch self {
         case .music: "复制进资料库的音频文件"
         case .externalMusic: "资料库引用的音频，保存在原来的文件夹里"
-        case .libraryContent: "歌曲信息、封面、歌词、歌单与播放记录"
-        case .indexes: "搜索索引、扫描记录与响度测量，可以由资料库重新生成"
+        case .libraryContent: "歌曲信息、封面、歌词、歌单、播放记录与响度测量"
+        case .backups: "资料库数据库的副本"
+        case .indexes: "搜索索引，可以由资料库重新生成"
         case .artworkCache: "列表与播放界面所用的各尺寸封面"
         case .onlineCache: "在线封面候选、外部播放结果与歌词库索引"
         case .otherCache: "主题色、首页快照、导入暂存与旧版本留下的文件"

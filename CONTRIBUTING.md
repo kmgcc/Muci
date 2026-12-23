@@ -25,7 +25,7 @@ git switch -c your-branch-name
 
 - macOS 26.0 或更新版本（Apple Silicon Mac）
 - Xcode 26.2 或更新版本（Swift 6）
-- ARM64 Python 3.12
+- ARM64 Python 3.12（须支持 macOS 26，见 [外部组件](docs/dependencies.md#准备环境)）
 - CMake 3.15 或更新版本
 - Git、Git LFS、curl 和 Xcode Command Line Tools
 
@@ -93,7 +93,7 @@ UI 改动附修改前后截图。动画、全屏或歌词改动最好附短视�
 - **MelismaKit 与歌词 timing**：区分窗口歌词、全屏、cover blur、seek、暂停与恢复、重叠行和 lead-in。
 - **播放来源切换**：分别验证本地播放、Apple Music 和系统正在播放。
 - **外部 helper**：修改后单独检查对应组件和 App bundle 路径。
-- **曲库持久化与迁移**：验证 sidecar 读写和迁移逻辑。
+- **曲库持久化与迁移**：验证 `MuciLibraryStore` 的命令、结构迁移，以及旧 JSON 格式资料库的升级。
 - **全屏与皮肤**：确认普通 Now Playing、全屏和主窗口内嵌三条路径。
 - **封面颜色和频谱**：验证主题切换和可视化状态。
 

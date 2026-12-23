@@ -1,6 +1,6 @@
 import Foundation
 
-nonisolated enum TrackAvailability: String, Codable, Sendable {
+nonisolated enum TrackAvailability: String, CaseIterable, Codable, Sendable {
     case available
     case checking
     case stale

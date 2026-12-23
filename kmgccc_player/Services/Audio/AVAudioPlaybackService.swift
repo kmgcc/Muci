@@ -9,7 +9,6 @@
 
 import AVFoundation
 import Foundation
-import SwiftData
 import SwiftUI
 
 /// Local audio playback service using the sample-buffer renderer pipeline.
@@ -772,12 +771,15 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
 
     // MARK: - Playback Control
 
-    func playTracks(_ tracks: [Track], startingAt index: Int, startPolicy: PlaybackStartPolicy) {
+    func playTracks(_ tracks: [Track], startingAt index: Int, source: LibraryQueueSource?, startPolicy: PlaybackStartPolicy) {
         guard index >= 0, index < tracks.count else { return }
         let mode = applyPlaybackStartPolicy(startPolicy)
 
         // Pass to smart controller
-        smartController.startPlayback(tracks: tracks, startingAt: index, shuffle: mode == .shuffle)
+        smartController.startPlayback(
+            tracks: tracks, startingAt: index, shuffle: mode == .shuffle, source: source,
+            startReason: startPolicy == .forceShuffleTemporary ? .drawn : .chosen
+        )
     }
 
     /// Restore a saved session into a paused state: rebuilds the queue and loads
@@ -808,7 +810,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         // this load. Arm the restore intent AFTER it returns — arming before
         // would be wiped by stopPlayback. finishStart consumes these.
         smartController.startPlayback(
-            tracks: tracks, startingAt: index, shuffle: mode == .shuffle, restoring: queueSnapshot
+            tracks: tracks, startingAt: index, shuffle: mode == .shuffle, startReason: .restored, restoring: queueSnapshot
         )
         restorePausedGeneration = playGeneration
         pendingRestorePositionSeconds = max(0, positionSeconds)
@@ -845,15 +847,12 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
             category: .audio
         )
 
-        let isRestoringPaused = (restorePausedGeneration != nil)
-        let shouldKeepPlaying = isPlaying || !isRestoringPaused
-
         // Stop current audio immediately (matches "switch track = stop now").
         // stopPlayback runs invalidatePreparation() — bumping playGeneration and
         // cancelling any in-flight prepare — and clears currentTrack/audioFile +
         // releases the old file's security scope.
         let stopStart = ProcessInfo.processInfo.systemUptime
-        stopPlayback(clearQueue: false, keepPlayingState: shouldKeepPlaying)
+        stopPlayback(clearQueue: false, keepPlayingState: true)
         lastPlaybackFailure = nil
         skipUnavailableOnPrepare = skipOnFailure
         openFailureRetryGeneration = nil
@@ -862,9 +861,9 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
             (ProcessInfo.processInfo.systemUptime - stopStart) * 1000
         ))
 
-        if shouldKeepPlaying {
-            isPlaying = true
-        }
+        // Every load plays. A restore is armed after this returns and settles
+        // into pause in startSpatialRenderer.
+        isPlaying = true
 
         // Adopt the generation stopPlayback just bumped. There is NO second bump
         // here on purpose (see invalidatePreparation()): this request owns the
@@ -879,7 +878,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         currentTime = 0
         pendingRetryPositionSeconds = nil
 
-        // Cheap MainActor snapshot of the @Model fields the actor needs. Only
+        // Cheap MainActor snapshot of the fields the actor needs. Only
         // this Sendable value crosses into the actor — never the Track itself.
         let request = makePrepRequest(for: track)
 
@@ -1090,6 +1089,12 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         lastPlaybackFailure = error.localizedDescription
         stopAccessingCurrentFile()
         pendingRetryPositionSeconds = nil
+        if restorePausedGeneration == generation {
+            // The saved position stays for when the file is back.
+            currentTime = max(0, min(pendingRestorePositionSeconds ?? 0, duration))
+            restorePausedGeneration = nil
+            pendingRestorePositionSeconds = nil
+        }
         let shouldContinue = skipUnavailableOnPrepare && isPlaying
         smartController.markUnavailable(trackID)
         if shouldContinue, smartController.skipFailedAdvance() != nil { return }

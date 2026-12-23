@@ -93,6 +93,9 @@ jobs:
       - name: Motion policy
         if: ${{ !cancelled() && steps.inputs.outcome == 'success' }}
         run: swift test --package-path Dependencies/MotionKit --scratch-path "$RUNNER_TEMP/MotionTests"
+      - name: Library store
+        if: ${{ !cancelled() && steps.inputs.outcome == 'success' }}
+        run: swift test --package-path Dependencies/MuciLibraryStore --scratch-path "$RUNNER_TEMP/LibraryStoreTests"
       - name: Player automation
         if: ${{ !cancelled() && steps.inputs.outcome == 'success' }}
         run: |

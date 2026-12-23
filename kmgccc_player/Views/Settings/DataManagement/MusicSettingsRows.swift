@@ -1,3 +1,4 @@
+import MuciLibraryStore
 import SwiftUI
 
 /// The settings surface uses these two rows everywhere instead of mixing
@@ -85,6 +86,92 @@ struct MusicLibrarySettingsRow: View {
         switch mode {
         case .managed: return "收集"
         case .referenced: return "原位"
+        }
+    }
+}
+
+/// A library in the old JSON format: waiting for its upgrade, or left beside the
+/// library made from it.
+struct LegacyLibrarySettingsRow: View {
+    let library: LegacyLibrary
+    let onUpgrade: () -> Void
+    let onReveal: () -> Void
+    let onRemove: () -> Void
+
+    @EnvironmentObject private var themeStore: ThemeStore
+    @State private var size: LegacyLibrarySize?
+
+    var body: some View {
+        HStack(spacing: 14) {
+            Image(systemName: "externaldrive")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(themeStore.accentColor)
+                .frame(width: 38, height: 38)
+                .background(
+                    themeStore.accentColor.opacity(0.12),
+                    in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                )
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(library.name)
+                    .font(.body.weight(.medium))
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                HStack(spacing: 6) {
+                    Text(library.root.path)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                        .help(library.root.path)
+                    Text("旧版")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(Color.primary.opacity(0.07), in: Capsule(style: .continuous))
+                }
+                if library.isMigrated {
+                    Text(size.map { "已升级。共 \(LibraryUpgradeText.bytes($0.totalBytes))，删除可腾出 \(LibraryUpgradeText.bytes($0.freeableBytes))。" } ?? "已升级。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else if library.started != nil {
+                    Text("升级尚未完成。")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if !library.isMigrated {
+                Button(library.started == nil ? "升级…" : "继续升级…", action: onUpgrade)
+                    .buttonStyle(AppPanelButtonStyle())
+                    .fixedSize()
+            }
+            Menu {
+                Button("在访达中显示", action: onReveal)
+                if library.isMigrated {
+                    Divider()
+                    Button("移到废纸篓…", role: .destructive, action: onRemove)
+                }
+            } label: {
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 13, weight: .semibold))
+                    .frame(width: 28, height: 28)
+                    .contentShape(Circle())
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .foregroundStyle(.secondary)
+            .help("资料库操作")
+            .accessibilityLabel("资料库操作")
+        }
+        .padding(14)
+        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+        .task(id: library) {
+            guard library.isMigrated else { return }
+            let root = library.root
+            size = await LibraryManager.offMainValue { LegacyLibrarySize.measure(root) }
         }
     }
 }

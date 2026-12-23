@@ -14,16 +14,18 @@ import Observation
 import AppKit
 import MotionKit
 import PopupKit
+import MuciLibraryStore
 import SwiftUI
-import UniformTypeIdentifiers
 
 /// Sidebar view for navigation and playlists.
 /// IMPORTANT: Do NOT add .background(material) or NSVisualEffectView here!
 /// The NavigationSplitView sidebar column automatically gets system Liquid Glass.
 struct SidebarView: View {
 
-    @Environment(LibraryViewModel.self) private var libraryVM
-    @Environment(ImportEnrichmentService.self) private var importEnrichmentService
+    @Environment(LibraryBrowseModel.self) private var browse
+    @Environment(LibraryCollectionsModel.self) private var collections
+    @Environment(\.storeLibrarySession) private var storeSession
+    @Environment(LibraryThumbnails.self) private var thumbnails: LibraryThumbnails?
     @Environment(PlayerViewModel.self) private var playerVM
     @Environment(PlaybackCoordinator.self) private var playbackCoordinator
     @Environment(LyricsViewModel.self) private var lyricsVM
@@ -44,17 +46,14 @@ struct SidebarView: View {
     @State private var showCrashReportSettingsTip = false
     @State private var crashReportTipTask: Task<Void, Never>?
     @State private var showFolderSyncTip = false
-    @State private var showingPlaylistSheet = false
-    @State private var deletionRequest: SidebarDeletionRequest?
     @State private var failedEnrichmentEditRequest: FailedEnrichmentEditRequest?
-    @State private var editingArtistEntry: ArtistEntry?
-    @State private var editingAlbumEntry: AlbumEntry?
+    @State private var showingPlaylistSheet = false
     @State private var isHoveringPlaylists = false
+    @State private var playlistDeletion: SidebarPlaylistDeletion?
+    @State private var entityEditRequest: SidebarEntityEditRequest?
+    @State private var collectionDeletion: StoreCollectionDeletion?
     @State private var isHoveringPlaylistHeader = false
-    @State private var dropTargetPlaylistID: UUID?
     @State private var isPlaylistsExpanded = true
-    @State private var isPlaylistHeaderDropTargeted = false
-    @State private var playlistHeaderExpandTask: Task<Void, Never>?
     @State private var isArtistsExpanded = false
     @State private var isAlbumsExpanded = false
     @State private var artistSearchText = ""
@@ -109,7 +108,7 @@ struct SidebarView: View {
             List {
                 Section {
                     if isPlaylistsExpanded {
-                        ForEach(libraryVM.sortedPlaylistsForDisplay()) { playlist in
+                        ForEach(collections.playlists.value ?? []) { playlist in
                         Button {
                             handleSelection(.playlist(playlist.id))
                         } label: {
@@ -117,27 +116,11 @@ struct SidebarView: View {
                                 title: playlist.name,
                                 isSelected: currentSelection == .playlist(playlist.id)
                             ) {
-                                SidebarPlaylistThumbnail(
-                                    playlistID: playlist.id,
-                                    refreshToken: libraryVM.refreshTrigger
-                                )
-                            }
-                            .overlay {
-                                if dropTargetPlaylistID == playlist.id {
-                                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                                        .fill(themeStore.accentColor.opacity(0.16))
-                                        .allowsHitTesting(false)
-                                }
+                                SidebarArtworkThumbnail(hash: playlist.artworkHash, style: .playlist)
                             }
                         }
                         .buttonStyle(.plain)
                         .libraryTrackDropTarget(.playlist(playlist.id))
-                        .onDrop(
-                            of: [UTType.fileURL.identifier, UTType.url.identifier],
-                            isTargeted: dropTargetBinding(for: playlist.id)
-                        ) { providers in
-                            acceptPlaylistDrop(providers, playlistID: playlist.id)
-                        }
                         .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
                         .listRowBackground(Color.clear)
                         .contextMenuWithVisibleIcons {
@@ -147,21 +130,10 @@ struct SidebarView: View {
                                 Label("播放该播放列表", systemImage: "play.fill")
                             }
 
-                            Button {
-                                Task { @MainActor in
-                                    let count = await libraryVM.importToPlaylist(playlist)
-                                    guard count > 0 else { return }
-                                    uiState.showSidebarNotice("已导入 \(count) 首歌曲")
-                                }
-                            } label: {
-                                Label("导入到当前播放列表", systemImage: "square.and.arrow.down")
-                                    .labelStyle(.titleOnly)
-                            }
-
                             Divider()
 
                             Button(role: .destructive) {
-                                deletionRequest = .playlist(playlist: playlist)
+                                playlistDeletion = SidebarPlaylistDeletion(id: playlist.id, name: playlist.name)
                             } label: {
                                 Label(
                                     NSLocalizedString("edit.playlist.delete", comment: ""),
@@ -181,7 +153,7 @@ struct SidebarView: View {
                                 Text("sidebar.playlists")
                                     .font(.caption.bold())
                                     .foregroundStyle(themeStore.appForegroundPalette.secondaryColor)
-                                Text("\(libraryVM.playlists.count)")
+                                Text("\(collections.playlists.value?.count ?? 0)")
                                     .font(.caption2.bold())
                                     .foregroundStyle(themeStore.appForegroundPalette.secondaryColor.opacity(0.65))
                                 Image(systemName: "chevron.right")
@@ -214,12 +186,6 @@ struct SidebarView: View {
                     .contentShape(Rectangle())
                     .onHover { isHoveringPlaylistHeader = $0 }
                     .libraryTrackDropGroup(isExpanded: $isPlaylistsExpanded, notice: "请将歌曲拖到具体的播放列表")
-                    .onDrop(
-                        of: [UTType.fileURL.identifier, UTType.url.identifier],
-                        isTargeted: playlistHeaderDropTarget
-                    ) { providers in
-                        acceptPlaylistHeaderDrop(providers)
-                    }
                     .popover(isPresented: $showFolderSyncTip, arrowEdge: .trailing) {
                         FeatureTipTextView(
                             title: "播放列表与文件夹同步",
@@ -237,7 +203,7 @@ struct SidebarView: View {
                 // Artists Section
                 Section {
                     if isArtistsExpanded {
-                        let artists = visibleArtistSections
+                        let artists = visibleArtists
 
                         SidebarCollectionSearchField(
                             text: $artistSearchText,
@@ -271,42 +237,31 @@ struct SidebarView: View {
 
                         ForEach(artists) { artist in
                             Button {
-                                handleSelection(.artist(artist.key))
+                                handleSelection(.artist(artist.id))
                             } label: {
                                 sidebarCollectionRowLabel(
                                     title: artist.name,
-                                    isSelected: currentSelection == .artist(artist.key)
+                                    isSelected: currentSelection == .artist(artist.id)
                                 ) {
-                                    SidebarArtistThumbnail(
-                                        entry: libraryVM.artistEntry(for: artist),
-                                        refreshToken: libraryVM.refreshTrigger
-                                    )
+                                    SidebarArtworkThumbnail(hash: artist.artworkHash, style: .artist)
                                 }
                             }
                             .buttonStyle(.plain)
-                            .libraryTrackDropTarget(.artist(artist.key))
+                            .libraryTrackDropTarget(.artist(artist.id))
                             .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
                             .listRowBackground(Color.clear)
                             .contextMenuWithVisibleIcons {
-                                if let entry = libraryVM.artistEntry(for: artist) {
-                                    Button {
-                                        editingArtistEntry = entry
-                                    } label: {
-                                        Label("编辑艺人", systemImage: "info.circle")
-                                    }
-                                    Divider()
-                                    Button(role: .destructive) {
-                                        deletionRequest = .artist(
-                                            entry: entry,
-                                            trackCount: artist.trackCount
-                                        )
-                                    } label: {
-                                        Label(
-                                            "sidebar.delete_artist",
-                                            systemImage: "trash"
-                                        )
+                                Button {
+                                    entityEditRequest = .artist(artist.id)
+                                } label: {
+                                    Label("编辑艺人", systemImage: "info.circle")
+                                }
+                                Divider()
+                                Button(role: .destructive) {
+                                    collectionDeletion = .init(kind: .artist, id: artist.id, name: artist.name, trackCount: artist.trackCount)
+                                } label: {
+                                    Label("sidebar.delete_artist", systemImage: "trash")
                                         .labelStyle(.titleOnly)
-                                    }
                                 }
                             }
                         }
@@ -346,7 +301,7 @@ struct SidebarView: View {
                 // Albums Section
                 Section {
                     if isAlbumsExpanded {
-                        let albums = visibleAlbumSections
+                        let albums = visibleAlbums
 
                         SidebarCollectionSearchField(
                             text: $albumSearchText,
@@ -380,43 +335,31 @@ struct SidebarView: View {
 
                         ForEach(albums) { album in
                             Button {
-                                handleSelection(.album(album.key))
+                                handleSelection(.album(album.id))
                             } label: {
                                 sidebarCollectionRowLabel(
-                                    title: album.name,
-                                    isSelected: currentSelection == .album(album.key)
+                                    title: album.title,
+                                    isSelected: currentSelection == .album(album.id)
                                 ) {
-                                    SidebarAlbumThumbnail(
-                                        album: album,
-                                        entry: libraryVM.albumEntry(for: album),
-                                        refreshToken: libraryVM.refreshTrigger
-                                    )
+                                    SidebarArtworkThumbnail(hash: album.artworkHash, style: .album)
                                 }
                             }
                             .buttonStyle(.plain)
-                            .libraryTrackDropTarget(.album(album.key))
+                            .libraryTrackDropTarget(.album(album.id))
                             .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
                             .listRowBackground(Color.clear)
                             .contextMenuWithVisibleIcons {
-                                if let entry = libraryVM.albumEntry(for: album) {
-                                    Button {
-                                        editingAlbumEntry = entry
-                                    } label: {
-                                        Label("编辑专辑", systemImage: "info.circle")
-                                    }
-                                    Divider()
-                                    Button(role: .destructive) {
-                                        deletionRequest = .album(
-                                            entry: entry,
-                                            trackCount: album.trackCount
-                                        )
-                                    } label: {
-                                        Label(
-                                            "sidebar.delete_album",
-                                            systemImage: "trash"
-                                        )
+                                Button {
+                                    entityEditRequest = .album(album.id)
+                                } label: {
+                                    Label("编辑专辑", systemImage: "info.circle")
+                                }
+                                Divider()
+                                Button(role: .destructive) {
+                                    collectionDeletion = .init(kind: .album, id: album.id, name: album.title, trackCount: album.trackCount)
+                                } label: {
+                                    Label("sidebar.delete_album", systemImage: "trash")
                                         .labelStyle(.titleOnly)
-                                    }
                                 }
                             }
                         }
@@ -522,9 +465,9 @@ struct SidebarView: View {
                     case .scanLibrary:
                         SidebarSetBarHoverableButton(kind: item.kind) {
                             SidebarSetBarButton(kind: item.kind, isSegment: true, showsHelp: false) {
-                                appSession.requestManualLibraryScan()
+                                Task { await storeSession?.sync?.scanAll() }
                             }
-                            .disabled(appSession.isManualLibraryScanRunning)
+                            .disabled(storeSession?.sync?.isScanningAll != false)
                         }
                     case .separator: EmptyView()
                     }
@@ -552,7 +495,7 @@ struct SidebarView: View {
             ensureSelectedPlaylistGroupExpanded()
             scheduleCrashReportSettingsTipIfNeeded()
         }
-        .onChange(of: appSession.activeLibraryBinding.context?.id) { _, _ in
+        .onChange(of: storeSession?.context.id) { _, _ in
             loadPlaylistsExpandedForActiveLibrary()
             ensureSelectedPlaylistGroupExpanded()
             artistSearchText = ""
@@ -564,7 +507,6 @@ struct SidebarView: View {
             showCrashReportSettingsTip = false
             AppPromptCoordinator.shared.finishTip(.automaticCrashReports)
             AppPromptCoordinator.shared.finishTip(.folderPlaylistSync)
-            cancelPlaylistHeaderAutoExpand()
         }
         .onChange(of: showFolderSyncTip) { _, isPresented in
             if !isPresented {
@@ -589,15 +531,9 @@ struct SidebarView: View {
             uiState.pendingMenuBarTrackAction = nil
             switch action {
             case .editTrack(let trackID):
-                if let track = libraryVM.allTracks.first(where: { $0.id == trackID })
-                    ?? playbackCoordinator.presentation.localTrack {
-                    menuBarTrackToEdit = track
-                }
+                Task { menuBarTrackToEdit = await appSession.trackActions.tracks([trackID]).first }
             case .showTrackDetails(let trackID):
-                if let track = libraryVM.allTracks.first(where: { $0.id == trackID })
-                    ?? playbackCoordinator.presentation.localTrack {
-                    menuBarTrackForDetails = track
-                }
+                Task { menuBarTrackForDetails = await appSession.trackActions.tracks([trackID]).first }
             case .editExternalPlaybackInfo:
                 menuBarShowingExternalInfoEditor = true
             case .showMusicEnrichment:
@@ -616,7 +552,9 @@ struct SidebarView: View {
             )
                 .environment(settings)
                 .environment(uiState)
-                .environment(libraryVM)
+                .environment(\.storeLibrarySession, storeSession)
+                .environment(\.libraryTrackActions, appSession.trackActions)
+                .environment(storeSession?.thumbnails)
                 .environment(playerVM)
                 .environment(playbackCoordinator)
                 .environment(lyricsVM)
@@ -640,20 +578,21 @@ struct SidebarView: View {
             SidebarUpdateReleaseNotesView(notice: notice)
                 .environmentObject(themeStore)
         }
-        .sheet(isPresented: $showingPlaylistSheet) {
-            PlaylistEditSheet()
+        .onChange(of: settings.enableSystemNowPlayingMode) { _, enabled in
+            if !enabled, playbackCoordinator.activeSource == .systemNowPlaying {
+                withAnimation(microInteractionAnimation) {
+                    playbackCoordinator.setActiveSource(.local)
+                }
+            }
         }
-        .sheet(item: $editingArtistEntry) { entry in
-            ArtistInfoEditSheet(entry: entry) {}
-                .presentationSizing(.page)
-        }
-        .sheet(item: $editingAlbumEntry) { entry in
-            AlbumInfoEditSheet(entry: entry) {}
-                .presentationSizing(.page)
-        }
+        .motionAnimation(.microInteraction, value: importEnrichmentService?.hasOutstandingWork)
+        .motionAnimation(.microInteraction, value: libraryCompletionService?.showsInSidebar)
+        .motionAnimation(.microInteraction, value: uiState.sidebarNotice?.id)
+        .motionAnimation(.microInteraction, value: hasSidebarTaskProgress)
         .sheet(item: $menuBarTrackToEdit) { track in
-            TrackEditSheet(track: track)
-                .environmentObject(themeStore)
+            if let editor = appSession.trackActions.editor {
+                editor(track.id).environmentObject(themeStore)
+            }
         }
         .sheet(item: $menuBarTrackForDetails) { track in
             TrackDetailDescriptionSheet(track: track)
@@ -679,42 +618,55 @@ struct SidebarView: View {
                 .environmentObject(themeStore)
             }
         }
-        .alert(
-            deletionRequest?.title ?? "",
-            isPresented: Binding(
-                get: { deletionRequest != nil },
-                set: { if !$0 { deletionRequest = nil } }
-            ),
-            presenting: deletionRequest
-        ) { request in
-            Button(request.confirmActionTitle, role: .destructive) {
-                confirmDeletion(request)
+        .sheet(isPresented: $showingPlaylistSheet) {
+            if let storeSession {
+                PlaylistEditSheet(writes: StoreLibraryWrites(session: storeSession, uiState: uiState))
             }
-            Button(NSLocalizedString("edit.track.cancel", comment: ""), role: .cancel) {
-                deletionRequest = nil
-            }
-        } message: { request in
-            Text(request.message)
         }
-        .onChange(of: settings.enableSystemNowPlayingMode) { _, enabled in
-            if !enabled, playbackCoordinator.activeSource == .systemNowPlaying {
-                withAnimation(microInteractionAnimation) {
-                    playbackCoordinator.setActiveSource(.local)
+        .sheet(item: $entityEditRequest) { request in
+            if let storeSession {
+                switch request {
+                case .artist(let id):
+                    ArtistInfoEditSheet(editor: StoreEntityEditor(session: storeSession), artistID: id)
+                        .presentationSizing(.page)
+                case .album(let id):
+                    AlbumInfoEditSheet(editor: StoreEntityEditor(session: storeSession), albumID: id)
+                        .presentationSizing(.page)
                 }
             }
         }
-        .motionAnimation(.microInteraction, value: importEnrichmentService.hasOutstandingWork)
-        .motionAnimation(.microInteraction, value: libraryCompletionService?.showsInSidebar)
-        .motionAnimation(.microInteraction, value: uiState.sidebarNotice?.id)
-        .motionAnimation(.microInteraction, value: hasSidebarTaskProgress)
+        .collectionDeletionConfirmation($collectionDeletion, session: storeSession, uiState: uiState)
+        .alert(
+            NSLocalizedString("edit.playlist.delete_confirm_title", comment: ""),
+            isPresented: Binding(
+                get: { playlistDeletion != nil },
+                set: { if !$0 { playlistDeletion = nil } }
+            ),
+            presenting: playlistDeletion
+        ) { request in
+            Button(NSLocalizedString("edit.playlist.delete_confirm", comment: ""), role: .destructive) {
+                playlistDeletion = nil
+                guard let storeSession else { return }
+                let writes = StoreLibraryWrites(session: storeSession, uiState: uiState)
+                Task { await writes.deletePlaylist(request.id) }
+            }
+            Button(NSLocalizedString("edit.track.cancel", comment: ""), role: .cancel) {
+                playlistDeletion = nil
+            }
+        } message: { _ in
+            Text(NSLocalizedString("edit.playlist.delete_desc", comment: ""))
+        }
         .sheet(item: $failedEnrichmentEditRequest) { request in
             // Reuses the exact multi-track metadata editor from the library
             // list so failed enrichment items can be fixed by hand.
-            BatchTrackEditSheet(tracks: request.tracks)
+            BatchTrackEditSheet(editor: request.editor, trackIDs: request.trackIDs)
         }
         .dismissTextEditingOnOutsideClick()
         .task(id: sidebarThumbnailPrefetchRevision) {
             await prefetchSidebarThumbnails()
+        }
+        .onChange(of: collectionQueryState, initial: true) { _, state in
+            syncCollectionQueries(state)
         }
     }
 
@@ -742,9 +694,7 @@ struct SidebarView: View {
                 systemImage: "house",
                 selection: .home
             ) {
-                uiState.clearHomeNavigationContext()
-                libraryVM.selectOrResetCurrentSelection(.home)
-                uiState.showLibrary()
+                handleSelection(.home)
             }
 
             sidebarNavigationRow(
@@ -752,18 +702,16 @@ struct SidebarView: View {
                 systemImage: "music.note.list",
                 selection: .allSongs
             ) {
-                libraryVM.selectOrResetCurrentSelection(.allSongs)
-                uiState.showLibrary()
+                handleSelection(.allSongs)
             }
 
-            if appSession.activeLibraryBinding.context?.mode == .referenced {
+            if let storeSession, !storeSession.isManaged {
                 sidebarNavigationRow(
                     title: "文件夹",
                     systemImage: "folder",
                     selection: .folders
                 ) {
-                    libraryVM.selectOrResetCurrentSelection(.folders)
-                    uiState.showLibrary()
+                    handleSelection(.folders)
                 }
             }
 
@@ -772,8 +720,7 @@ struct SidebarView: View {
                 systemImage: "clock.arrow.circlepath",
                 selection: .history
             ) {
-                uiState.clearHomeNavigationContext()
-                uiState.showPlaybackHistory()
+                handleSelection(.history)
             }
         }
         .padding(.top, 4)
@@ -901,8 +848,8 @@ struct SidebarView: View {
             || updateSidebarProgress != nil
             || updateCoordinator.readyUpdate != nil
             || updateCoordinator.postUpdateNotice != nil
-            || importEnrichmentService.hasOutstandingWork
-            || importEnrichmentService.completionSummary != nil
+            || importEnrichmentService?.hasOutstandingWork == true
+            || importEnrichmentService?.completionSummary != nil
             || libraryCompletionService?.showsInSidebar == true
             || activeLibraryImportTask != nil
             || !uiState.libraryImportFailureReports.isEmpty
@@ -910,29 +857,23 @@ struct SidebarView: View {
             || hasArtworkRenovationForSidebar
     }
 
-    private var activeSessionForLoudness: LibrarySession? {
-        appSession.activeLibraryBinding.activeSession
-    }
-
-    private var libraryCompletionService: LibraryCompletionService? {
-        appSession.activeLibraryBinding.activeSession?.libraryCompletionService
-    }
+    private var work: StoreBackgroundWork? { storeSession?.work }
+    private var importEnrichmentService: StoreImportEnrichment? { work?.enrichment }
+    private var libraryCompletionService: StoreLibraryCompletion? { work?.completion }
 
     /// Library-wide loudness measurement running in idle time. A Job the
     /// listener started has its own card above.
     private var backgroundLoudnessSidebarProgress: SidebarTaskProgress? {
-        guard let session = activeSessionForLoudness,
-              session.loudnessService.isBackgroundAnalysisVisible,
+        guard let loudness = work?.loudness, loudness.isBackgroundAnalysisVisible,
               !appSession.activeLibraryTasks.contains(where: {
                   !$0.state.isTerminal && $0.kind == .loudnessAnalysis
               }) else { return nil }
-        let ids = session.libraryViewModel.allTracks.map(\.id)
-        let progress = session.loudnessService.libraryProgress(trackIDs: ids)
+        let progress = loudness.progress
         // Only a large library pass interrupts; a short one stays on the
         // Background Tasks page.
         guard progress.remaining >= SidebarTaskVisibility.largeBatchCount else { return nil }
         let done = progress.measured + progress.failed
-        let total = max(ids.count, 1)
+        let total = max(done + progress.remaining, 1)
         return SidebarTaskProgress(
             title: "正在分析",
             detail: "分析歌曲音量以提供音量均衡",
@@ -973,7 +914,7 @@ struct SidebarView: View {
             if let progress = backgroundLoudnessSidebarProgress {
                 SidebarTaskProgressView(
                     progress: progress,
-                    onPause: { activeSessionForLoudness?.pauseIdleLoudnessScan() }
+                    onPause: { work?.loudness.setPausedByListener(true) }
                 )
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
@@ -1015,18 +956,18 @@ struct SidebarView: View {
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
 
-            if importEnrichmentService.hasOutstandingWork {
+            if let importEnrichmentService, importEnrichmentService.hasOutstandingWork {
                 // Deferred enrichment runs after the import sheet closes, so
                 // this card is the only place its progress appears.
                 Button {
                     EnrichmentStatusDialogPresenter.present(service: importEnrichmentService)
                 } label: {
-                    SidebarTaskProgressView(progress: importEnrichmentSidebarProgress)
+                    SidebarTaskProgressView(progress: Self.enrichmentProgress(importEnrichmentService))
                 }
                 .buttonStyle(.plain)
                 .help("点击查看每首歌曲的补全状态")
                 .transition(.opacity)
-            } else if let summary = importEnrichmentService.completionSummary {
+            } else if let importEnrichmentService, let summary = importEnrichmentService.completionSummary {
                 SidebarEnrichmentCompletionNotice(
                     summary: summary,
                     onShowFailures: { showFailedEnrichmentEditor(failedTrackIDs: summary.failedTrackIDs) },
@@ -1035,9 +976,8 @@ struct SidebarView: View {
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
 
-            if let session = appSession.activeLibraryBinding.activeSession,
-               session.libraryCompletionService.showsInSidebar {
-                SidebarLibraryCompletionRow(session: session)
+            if let libraryCompletionService, libraryCompletionService.showsInSidebar {
+                SidebarLibraryCompletionRow(service: libraryCompletionService)
                     .transition(.opacity)
             }
         }
@@ -1048,8 +988,7 @@ struct SidebarView: View {
     /// re-evaluate the whole sidebar. The progress row itself observes the
     /// revision (see `SidebarArtworkRenovationRow`).
     private var hasArtworkRenovationForSidebar: Bool {
-        guard let source = appSession.activeLibraryBinding.activeSession?.cacheServices.artworkRenovationSource,
-              source.isVisible, !source.isPaused, source.lastError == nil else { return false }
+        guard let source = work?.renovation, source.isVisible, !source.isPaused else { return false }
         return appSession.backgroundWorkScheduler.activity(of: .artworkRenovation).running > 0
     }
 
@@ -1225,15 +1164,13 @@ struct SidebarView: View {
         case .audioProgramExpansion:
             guard !uiState.pendingAudioExpansions.isEmpty else { return }
             let proposals = uiState.pendingAudioExpansions
-            Task { await appSession.previewAudioPrograms(proposals) }
+            Task { await storeSession?.importer?.reviewSplits(proposals) }
         case .libraryImportStatus:
             showingLibraryImportStatus = true
         case .albumOrderingFailures:
             AlbumOrderingFailureDialogPresenter.present(uiState: uiState, appSession: appSession)
         case .librarySettings(let anchor):
             openSettings(category: .library, anchor: anchor)
-        case .libraryRepair:
-            appSession.presentLibraryRepair()
         case .revealPath(let path):
             if !FinderRevealHelper.reveal(path: path) {
                 uiState.showSidebarNotice("无法打开文件位置", style: .warning)
@@ -1251,7 +1188,6 @@ struct SidebarView: View {
     private var canAnchorCrashReportSettingsTip: Bool {
         settings.sidebarSetBarConfiguration.items.contains(where: { $0.kind == .settings })
             && !showSettings
-            && !showingPlaylistSheet
             && !showCrashReportSettingsTip
     }
 
@@ -1272,9 +1208,9 @@ struct SidebarView: View {
     }
 
     private var folderSyncTipTaskID: String {
-        guard let context = appSession.activeLibraryBinding.context, context.mode == .referenced,
-              !libraryVM.playlists.isEmpty else { return "inactive" }
-        return "\(context.id)-\(libraryVM.playlists.count)"
+        let count = collections.playlists.value?.count ?? 0
+        guard let storeSession, !storeSession.isManaged, count > 0 else { return "inactive" }
+        return "\(storeSession.context.id)-\(count)"
     }
 
     /// Shown once a folder keeps a playlist in step.
@@ -1286,8 +1222,8 @@ struct SidebarView: View {
         } catch {
             return
         }
-        guard let sources = try? await appSession.referencedSources(), !Task.isCancelled,
-              sources.contains(where: { $0.mode == .directory && !$0.playlistBindings.isEmpty })
+        guard let sources = try? await storeSession?.read({ try $0.sources().value }), !Task.isCancelled,
+              sources.contains(where: { $0.kind == .directory && !$0.bindings.isEmpty })
         else { return }
         AppPromptCoordinator.shared.requestTip(tip) { [self] in
             guard folderSyncTipTaskID != "inactive", !showSettings, !showingPlaylistSheet,
@@ -1368,54 +1304,55 @@ struct SidebarView: View {
         return currentManual == .dark ? .light : .dark
     }
 
+    /// Sidebar picks leave the Home drill-down; the All pages start a new one.
     private func handleSelection(_ item: SidebarSelection) {
-        uiState.clearHomeNavigationContext()
+        browse.clearHistory()
+        let target: BrowseSelection
         switch item {
-        case .home:
-            libraryVM.selectOrResetCurrentSelection(.home)
-        case .allSongs:
-            libraryVM.selectOrResetCurrentSelection(.allSongs)
-        case .folders:
-            libraryVM.selectOrResetCurrentSelection(.folders)
         case .history:
             uiState.showPlaybackHistory()
             return
-        case .allPlaylists:
-            uiState.pushSelectionInHomeContext(.allPlaylists, libraryVM: libraryVM)
-            return
-        case .allAlbums:
-            uiState.pushSelectionInHomeContext(.allAlbums, libraryVM: libraryVM)
-            return
-        case .allArtists:
-            uiState.pushSelectionInHomeContext(.allArtists, libraryVM: libraryVM)
-            return
-        case .playlist(let id):
-            libraryVM.selectOrResetCurrentSelection(.playlist(id))
-        case .artist(let key):
-            libraryVM.selectOrResetCurrentSelection(.artist(key))
-        case .album(let key):
-            libraryVM.selectOrResetCurrentSelection(.album(key))
+        case .home: target = .home
+        case .allSongs: target = .allSongs
+        case .folders: target = .folders
+        case .allPlaylists: target = .allPlaylists
+        case .allAlbums: target = .allAlbums
+        case .allArtists: target = .allArtists
+        case .playlist(let id): target = .playlist(id)
+        case .artist(let id): target = .artist(id)
+        case .album(let id): target = .album(id)
+        }
+        withAnimation(target == browse.selection ? nil : motionPolicy.animation(for: motionTokens[.navigation])) {
+            switch item {
+            case .allPlaylists, .allAlbums, .allArtists: browse.push(target)
+            default: browse.select(target)
+            }
         }
         uiState.showLibrary()
     }
 
-    private func dropTargetBinding(for playlistID: UUID) -> Binding<Bool> {
-        Binding(
-            get: { dropTargetPlaylistID == playlistID },
-            set: { isTargeted in
-                if isTargeted {
-                    dropTargetPlaylistID = playlistID
-                } else if dropTargetPlaylistID == playlistID {
-                    dropTargetPlaylistID = nil
-                }
-            }
-        )
+    // MARK: - Collection lists
+
+    private struct CollectionQueryState: Hashable {
+        var artistsExpanded: Bool
+        var albumsExpanded: Bool
+        var orders: CollectionOrders
     }
 
-    // MARK: - Playlist Group Collapse (spec 4.2)
+    private var collectionQueryState: CollectionQueryState {
+        CollectionQueryState(artistsExpanded: isArtistsExpanded, albumsExpanded: isAlbumsExpanded, orders: browse.collectionOrders)
+    }
+
+    /// Playlists always run (the header shows their count); artists and
+    /// albums only while their section is open.
+    private func syncCollectionQueries(_ state: CollectionQueryState) {
+        collections.show(.playlists, for: .sidebar, orders: state.orders)
+        if state.artistsExpanded { collections.show(.artists, for: .sidebar, orders: state.orders) } else { collections.hide(.artists, for: .sidebar) }
+        if state.albumsExpanded { collections.show(.albums, for: .sidebar, orders: state.orders) } else { collections.hide(.albums, for: .sidebar) }
+    }
 
     private var playlistsExpandedStorageKey: String {
-        let libraryID = appSession.activeLibraryBinding.context?.id.uuidString ?? "no-library"
+        let libraryID = storeSession?.context.id.uuidString ?? "no-library"
         return "sidebar.playlists.expanded.\(libraryID)"
     }
 
@@ -1431,147 +1368,26 @@ struct SidebarView: View {
         UserDefaults.standard.set(expanded, forKey: playlistsExpandedStorageKey)
     }
 
-    /// Spec 4.2: when window state restores a playlist selection, its group
-    /// must auto-expand so the selection stays visible.
+    /// Spec 4.2: a selected playlist keeps its group open.
     private func ensureSelectedPlaylistGroupExpanded() {
-        var restoredPlaylistID: UUID?
-        if case .playlist(let id) = libraryVM.currentSelection {
-            restoredPlaylistID = id
-        }
-        if restoredPlaylistID == nil,
-           let stored = UserDefaults.standard.string(forKey: "lastSelectedPlaylistId"),
-           let id = UUID(uuidString: stored),
-           libraryVM.playlists.contains(where: { $0.id == id }) {
-            restoredPlaylistID = id
-        }
-        guard restoredPlaylistID != nil, !isPlaylistsExpanded else { return }
+        guard case .playlist = browse.selection, !isPlaylistsExpanded else { return }
         setPlaylistsExpanded(true)
-    }
-
-    private var playlistHeaderDropTarget: Binding<Bool> {
-        Binding(
-            get: { isPlaylistHeaderDropTargeted },
-            set: { targeted in
-                guard targeted != isPlaylistHeaderDropTargeted else { return }
-                isPlaylistHeaderDropTargeted = targeted
-                if targeted {
-                    schedulePlaylistHeaderAutoExpand()
-                } else {
-                    cancelPlaylistHeaderAutoExpand()
-                }
-            }
-        )
-    }
-
-    private func schedulePlaylistHeaderAutoExpand() {
-        guard !isPlaylistsExpanded else { return }
-        playlistHeaderExpandTask?.cancel()
-        playlistHeaderExpandTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(600))
-            guard !Task.isCancelled else { return }
-            setPlaylistsExpanded(true)
-        }
-    }
-
-    private func cancelPlaylistHeaderAutoExpand() {
-        playlistHeaderExpandTask?.cancel()
-        playlistHeaderExpandTask = nil
-    }
-
-    /// Spec 4.2: dropping on the group title never picks a random playlist.
-    /// The header accepts the drop so it cannot fall through to window
-    /// import, then hints toward a concrete playlist row.
-    private func acceptPlaylistHeaderDrop(_ providers: [NSItemProvider]) -> Bool {
-        let hasPayload = providers.contains {
-            $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
-                || $0.hasItemConformingToTypeIdentifier(UTType.url.identifier)
-        }
-        guard hasPayload else { return false }
-        uiState.showSidebarNotice("请将文件拖到具体的播放列表行以导入", style: .warning)
-        return true
-    }
-
-    /// Finder supplies file URLs for both files and directories. Loading the
-    /// providers before constructing the ImportContext keeps the playlist row
-    /// as the fixed destination even if the user changes selection while the
-    /// provider data is being delivered.
-    private func acceptPlaylistDrop(
-        _ providers: [NSItemProvider],
-        playlistID: UUID
-    ) -> Bool {
-        guard providers.contains(where: {
-            $0.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier)
-                || $0.hasItemConformingToTypeIdentifier(UTType.url.identifier)
-        }) else {
-            return false
-        }
-        Task { @MainActor in
-            let urls = await Self.urls(from: providers)
-            guard !urls.isEmpty else { return }
-            await libraryVM.importDroppedURLsToPlaylist(urls, playlistID: playlistID)
-        }
-        return true
-    }
-
-    private static func urls(from providers: [NSItemProvider]) async -> [URL] {
-        var urls: [URL] = []
-        for provider in providers {
-            let typeIdentifier: String?
-            if provider.hasItemConformingToTypeIdentifier(UTType.fileURL.identifier) {
-                typeIdentifier = UTType.fileURL.identifier
-            } else if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier) {
-                typeIdentifier = UTType.url.identifier
-            } else {
-                typeIdentifier = nil
-            }
-            guard let typeIdentifier else { continue }
-            // `loadItem` returns `NSSecureCoding?`, which is not Sendable and
-            // cannot safely cross the continuation's async boundary under the
-            // project's strict concurrency settings. A data representation is
-            // sufficient for both file URLs and regular URLs and keeps the
-            // provider callback at a Sendable boundary.
-            let data = await withCheckedContinuation { (continuation: CheckedContinuation<Data?, Never>) in
-                provider.loadDataRepresentation(forTypeIdentifier: typeIdentifier) { data, _ in
-                    continuation.resume(returning: data)
-                }
-            }
-            guard let data else { continue }
-            if let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL {
-                urls.append(url)
-            } else if let string = String(data: data, encoding: .utf8),
-                      let url = URL(string: string),
-                      url.isFileURL {
-                urls.append(url)
-            }
-        }
-        return Array(Dictionary(uniqueKeysWithValues: urls.map { ($0.standardizedFileURL.path, $0) }).values)
     }
 
     private var currentSelection: SidebarSelection {
         if uiState.contentMode == .playbackHistory {
             return .history
         }
-
-        // Use the explicit currentSelection from LibraryViewModel
-        switch libraryVM.currentSelection {
-        case .home:
-            return .home
-        case .allPlaylists:
-            return .allPlaylists
-        case .allAlbums:
-            return .allAlbums
-        case .allArtists:
-            return .allArtists
-        case .allSongs:
-            return .allSongs
-        case .folders:
-            return .folders
-        case .playlist(let id):
-            return .playlist(id)
-        case .artist(let key):
-            return .artist(key)
-        case .album(let key):
-            return .album(key)
+        switch browse.selection {
+        case .home: return .home
+        case .allPlaylists: return .allPlaylists
+        case .allAlbums: return .allAlbums
+        case .allArtists: return .allArtists
+        case .allSongs: return .allSongs
+        case .folders: return .folders
+        case .playlist(let id): return .playlist(id)
+        case .artist(let id): return .artist(id)
+        case .album(let id): return .album(id)
         }
     }
 
@@ -1607,87 +1423,36 @@ struct SidebarView: View {
         albumSearchText.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private var visibleArtistSections: [ArtistSection] {
-        let artists = libraryVM.sortedArtistSectionsForDisplay()
+    private var visibleArtists: [ArtistRow] {
+        let artists = collections.artists.value ?? []
         let query = normalizedArtistSearchText
         guard !query.isEmpty else { return artists }
-        return artists.filter {
-            $0.name.localizedStandardContains(query)
-                || $0.key.localizedStandardContains(query)
-        }
+        return artists.filter { $0.name.localizedStandardContains(query) }
     }
 
-    private var visibleAlbumSections: [AlbumSection] {
-        let albums = libraryVM.sortedAlbumSectionsForDisplay()
+    private var visibleAlbums: [AlbumRow] {
+        let albums = collections.albums.value ?? []
         let query = normalizedAlbumSearchText
         guard !query.isEmpty else { return albums }
         return albums.filter {
-            $0.name.localizedStandardContains(query)
-                || $0.artistName.localizedStandardContains(query)
+            $0.title.localizedStandardContains(query)
+                || $0.artist.localizedStandardContains(query)
         }
     }
 
-    /// Sidebar covers are 24 pt; decoding more pixels than the display can
-    /// show only adds work.
-    private var sidebarThumbnailTargetPixelSize: CGSize {
-        let pixelSide = (24 * max(1, displayScale)).rounded(.up)
-        return CGSize(width: pixelSide, height: pixelSide)
+    /// Changes only when an open section's order or membership changes, so
+    /// ordinary library refreshes do not restart prefetch.
+    private var sidebarThumbnailPrefetchRevision: [String] {
+        (isArtistsExpanded ? visibleArtists.prefix(Self.thumbnailPrefetchCount).compactMap(\.artworkHash) : [])
+            + (isAlbumsExpanded ? visibleAlbums.prefix(Self.thumbnailPrefetchCount).compactMap(\.artworkHash) : [])
     }
 
-    /// Changes only when the expanded section's order, membership or display
-    /// scale changes, so ordinary library refreshes do not restart prefetch.
-    private var sidebarThumbnailPrefetchRevision: String {
-        var parts: [String] = []
-        let pixelSide = Int(sidebarThumbnailTargetPixelSize.width)
-        if isArtistsExpanded {
-            parts.append(
-                "artists:\(libraryVM.artistSortKey.rawValue):\(libraryVM.artistSortOrder.rawValue):\(libraryVM.runtimeArtists.count):\(libraryVM.artistEntries.count):\(libraryVM.collectionSortRevision):\(pixelSide)"
-            )
-        }
-        if isAlbumsExpanded {
-            parts.append(
-                "albums:\(libraryVM.albumSortKey.rawValue):\(libraryVM.albumSortOrder.rawValue):\(libraryVM.runtimeAlbums.count):\(libraryVM.albumEntries.count):\(libraryVM.collectionSortRevision):\(pixelSide)"
-            )
-        }
-        return parts.joined(separator: "|")
-    }
+    /// Roughly two sidebar viewports: cover a normal scroll without reading
+    /// the whole library's artwork when a section opens.
+    private static let thumbnailPrefetchCount = 32
 
     private func prefetchSidebarThumbnails() async {
-        let targetPixelSize = sidebarThumbnailTargetPixelSize
-        let derivativeStore = cacheServices.artworkDerivativeStore
-        // Roughly two sidebar viewports: cover a normal scroll without
-        // reading the whole library's artwork when the section opens.
-        let prefetchCount = 32
-
-        if isArtistsExpanded, normalizedArtistSearchText.isEmpty {
-            for artist in visibleArtistSections.prefix(prefetchCount) {
-                guard !Task.isCancelled else { return }
-                guard let request = SidebarThumbnailRequest.artist(
-                    entry: libraryVM.artistEntry(for: artist),
-                    targetPixelSize: targetPixelSize
-                ) else { continue }
-                _ = await SidebarThumbnailLoader.shared.image(
-                    for: request,
-                    derivativeStore: derivativeStore
-                )
-            }
-        }
-
-        if isAlbumsExpanded, normalizedAlbumSearchText.isEmpty {
-            for album in visibleAlbumSections.prefix(prefetchCount) {
-                guard !Task.isCancelled else { return }
-                guard let request = await SidebarThumbnailRequest.album(
-                    album: album,
-                    entry: libraryVM.albumEntry(for: album),
-                    libraryVM: libraryVM,
-                    targetPixelSize: targetPixelSize
-                ) else { continue }
-                _ = await SidebarThumbnailLoader.shared.image(
-                    for: request,
-                    derivativeStore: derivativeStore
-                )
-            }
-        }
+        _ = await thumbnails?.images(for: sidebarThumbnailPrefetchRevision)
     }
 
     /// Playlist, artist and album rows share one label so the selected row can
@@ -1722,17 +1487,25 @@ struct SidebarView: View {
         .contentShape(Rectangle())
     }
 
-    private func play(_ playlist: Playlist) {
-        playbackCoordinator.playRandomTracks(
-            playlist.tracks,
-            libraryQueueSource: .librarySelection("sidebar-playlist-\(playlist.id.uuidString)")
-        )
+    private func play(_ playlist: PlaylistRow) {
+        guard let storeSession else { return }
+        Task { @MainActor in
+            do {
+                let tracks = try await storeSession.tracks(in: .playlist(playlist.id))
+                playbackCoordinator.playRandomTracks(
+                    tracks,
+                    libraryQueueSource: .librarySelection("sidebar-playlist-\(playlist.id)")
+                )
+            } catch {
+                Log.error("[Sidebar] playlist not played: \(error)", category: .library)
+            }
+        }
     }
 
-    private var importEnrichmentSidebarProgress: SidebarTaskProgress {
-        let progress = importEnrichmentService.progress
-        let fraction = progress.totalEnqueued > 0
-            ? Double(progress.completedCount) / Double(progress.totalEnqueued)
+    private static func enrichmentProgress(_ service: StoreImportEnrichment) -> SidebarTaskProgress {
+        let progress = service.progress
+        let fraction = progress.total > 0
+            ? Double(progress.completed) / Double(progress.total)
             : nil
         return SidebarTaskProgress(
             title: "正在补全导入内容",
@@ -1743,33 +1516,36 @@ struct SidebarView: View {
     }
 
     private func showFailedEnrichmentEditor(failedTrackIDs: [UUID]) {
-        let failedSet = Set(failedTrackIDs)
-        let tracks = libraryVM.allTracks.filter { failedSet.contains($0.id) }
-        guard !tracks.isEmpty else { return }
-        failedEnrichmentEditRequest = FailedEnrichmentEditRequest(tracks: tracks)
+        guard !failedTrackIDs.isEmpty, let storeSession else { return }
+        failedEnrichmentEditRequest = FailedEnrichmentEditRequest(
+            editor: StoreTrackEditor(session: storeSession), trackIDs: failedTrackIDs)
     }
 
-    private func confirmDeletion(_ request: SidebarDeletionRequest) {
-        deletionRequest = nil
-        Task {
-            switch request {
-
-            case .playlist(let playlist):
-                await libraryVM.deletePlaylist(playlist)
-            case .artist(let entry, _):
-                await libraryVM.deleteArtist(entry)
-            case .album(let entry, _):
-                await libraryVM.deleteAlbum(entry)
-            }
-        }
-    }
 }
 
 // MARK: - Sidebar Selection
 
+private struct SidebarPlaylistDeletion: Identifiable {
+    let id: String
+    let name: String
+}
+
+private enum SidebarEntityEditRequest: Identifiable {
+    case artist(String)
+    case album(String)
+
+    var id: String {
+        switch self {
+        case .artist(let id): "artist-" + id
+        case .album(let id): "album-" + id
+        }
+    }
+}
+
 private struct FailedEnrichmentEditRequest: Identifiable {
     let id = UUID()
-    let tracks: [Track]
+    let editor: StoreTrackEditor
+    let trackIDs: [UUID]
 }
 
 /// Notice shown after all background enrichment finishes.
@@ -1848,7 +1624,7 @@ private enum SidebarSelection: Hashable {
     case allPlaylists
     case allAlbums
     case allArtists
-    case playlist(UUID)
+    case playlist(String)
     case artist(String)
     case album(String)
 }
@@ -1905,19 +1681,18 @@ private struct SidebarCollectionSearchEmptyLabel: View {
     }
 }
 
-private struct SidebarArtistThumbnail: View {
-    let entry: ArtistEntry?
-    let refreshToken: Int
+/// A sidebar row's 24 pt artwork, by hash from the library's thumbnails.
+private struct SidebarArtworkThumbnail: View {
+    enum Style { case playlist, artist, album }
+
+    let hash: String?
+    let style: Style
 
     @State private var image: NSImage?
-    @Environment(LibraryCacheServices.self) private var cacheServices
+    @Environment(LibraryThumbnails.self) private var thumbnails: LibraryThumbnails?
     @Environment(\.displayScale) private var displayScale
 
     private let side: CGFloat = 24
-    private var targetPixelSize: CGSize {
-        let pixelSide = (side * max(1, displayScale)).rounded(.up)
-        return CGSize(width: pixelSide, height: pixelSide)
-    }
 
     var body: some View {
         ZStack {
@@ -1925,229 +1700,20 @@ private struct SidebarArtistThumbnail: View {
                 Image(nsImage: image)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
-            }
-        }
-        .frame(width: side, height: side)
-        .clipShape(Circle())
-        .task(id: artworkLoadIdentity) {
-            await loadArtwork()
-        }
-        .accessibilityHidden(true)
-    }
-
-    private var artworkLoadIdentity: String {
-        [
-            entry?.id.uuidString ?? "none",
-            String(entry?.updatedAt.timeIntervalSince1970 ?? 0),
-            entry?.artworkFileName ?? "",
-            String(entry?.artworkData?.count ?? 0),
-            String(Int(targetPixelSize.width)),
-            String(refreshToken)
-        ].joined(separator: ":")
-    }
-
-    private func loadArtwork() async {
-        guard !Task.isCancelled else { return }
-        guard let request = SidebarThumbnailRequest.artist(
-            entry: entry,
-            targetPixelSize: targetPixelSize
-        ) else {
-            image = nil
-            return
-        }
-        let loaded = await SidebarThumbnailLoader.shared.image(
-            for: request,
-            derivativeStore: cacheServices.artworkDerivativeStore
-        )
-        guard !Task.isCancelled else { return }
-        image = loaded
-    }
-}
-
-private struct SidebarAlbumThumbnail: View {
-    let album: AlbumSection
-    let entry: AlbumEntry?
-    let refreshToken: Int
-
-    @State private var image: NSImage?
-    @Environment(LibraryViewModel.self) private var libraryVM
-    @Environment(LibraryCacheServices.self) private var cacheServices
-    @Environment(\.displayScale) private var displayScale
-
-    private let side: CGFloat = 24
-    private let cornerRadius: CGFloat = 5
-    private var targetPixelSize: CGSize {
-        let pixelSide = (side * max(1, displayScale)).rounded(.up)
-        return CGSize(width: pixelSide, height: pixelSide)
-    }
-
-    var body: some View {
-        ZStack {
-            if let image {
-                Image(nsImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-            }
-        }
-        .frame(width: side, height: side)
-        .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-        .task(id: artworkLoadIdentity) {
-            await loadArtwork()
-        }
-        .accessibilityHidden(true)
-    }
-
-    private var artworkLoadIdentity: String {
-        [
-            album.key,
-            entry?.id.uuidString ?? "none",
-            String(entry?.updatedAt.timeIntervalSince1970 ?? 0),
-            entry?.artworkFileName ?? "",
-            String(entry?.artworkData?.count ?? 0),
-            String(Int(targetPixelSize.width)),
-            String(refreshToken)
-        ].joined(separator: ":")
-    }
-
-    private func loadArtwork() async {
-        guard !Task.isCancelled else { return }
-        guard let request = await SidebarThumbnailRequest.album(
-            album: album,
-            entry: entry,
-            libraryVM: libraryVM,
-            targetPixelSize: targetPixelSize
-        ) else {
-            image = nil
-            return
-        }
-        guard !Task.isCancelled else { return }
-        let loaded = await SidebarThumbnailLoader.shared.image(
-            for: request,
-            derivativeStore: cacheServices.artworkDerivativeStore
-        )
-        guard !Task.isCancelled else { return }
-        image = loaded
-    }
-}
-
-private struct SidebarPlaylistThumbnail: View {
-    let playlistID: UUID
-    let refreshToken: Int
-
-    @State private var image: NSImage?
-    @State private var artworkChangeNonce = 0
-    @Environment(LibraryViewModel.self) private var libraryVM
-    @Environment(LibraryCacheServices.self) private var cacheServices
-
-    private let side: CGFloat = 24
-    private var pixelSide: CGFloat {
-        side * max(1, NSScreen.main?.backingScaleFactor ?? 2)
-    }
-
-    var body: some View {
-        Group {
-            if let image {
-                Image(nsImage: image)
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-                    .frame(width: side, height: side)
-                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-            } else {
+            } else if style == .playlist {
                 Image(systemName: "music.note.list")
                     .font(.system(size: 15, weight: .medium))
-                    .frame(width: side, height: side)
             }
         }
         .frame(width: side, height: side)
-        .task(id: taskIdentity) {
-            await loadArtwork()
+        .clipShape(style == .artist ? AnyShape(Circle()) : AnyShape(RoundedRectangle(cornerRadius: 5, style: .continuous)))
+        .task(id: hash) {
+            guard let hash else { image = nil; return }
+            let loaded = await thumbnails?.image(for: hash, pixelSize: Int((side * displayScale).rounded(.up)))
+            guard !Task.isCancelled else { return }
+            image = loaded
         }
-        .onReceive(NotificationCenter.default.publisher(for: .playlistArtworkDidChange)) { notification in
-            guard let changedID = notification.userInfo?["playlistID"] as? UUID,
-                  changedID == playlistID
-            else { return }
-            artworkChangeNonce += 1
-        }
-    }
-
-    private var taskIdentity: String {
-        let revision = libraryVM.playlistArtworkRevision(playlistID: playlistID) ?? "none"
-        return "\(playlistID.uuidString)-\(refreshToken)-\(artworkChangeNonce)-\(revision)"
-    }
-
-    private func loadArtwork() async {
-        guard let request = await Self.thumbnailRequest(
-            playlistID: playlistID,
-            pixelSide: pixelSide,
-            paths: libraryVM.libraryPaths
-        ) else {
-            image = nil
-            return
-        }
-        image = await cacheServices.playlistArtworkPipeline.load(request)
-    }
-
-    private static func thumbnailRequest(
-        playlistID: UUID,
-        pixelSide: CGFloat,
-        paths: LibraryPaths
-    ) async -> PlaylistArtworkRequest? {
-        await Task.detached(priority: .utility) {
-            makeThumbnailRequest(
-                playlistID: playlistID,
-                pixelSide: pixelSide,
-                paths: paths
-            )
-        }.value
-    }
-
-    private nonisolated static func makeThumbnailRequest(
-        playlistID: UUID,
-        pixelSide: CGFloat,
-        paths: LibraryPaths
-    ) -> PlaylistArtworkRequest? {
-        guard let sidecar = loadPlaylistSidecar(
-            playlistID: playlistID,
-            paths: paths
-        ) else {
-            return nil
-        }
-
-        let candidateFileNames: [String] = {
-            switch sidecar.headerArtworkSource {
-            case .some(.generated):
-                return [sidecar.generatedHeaderArtworkFileName, sidecar.customHeaderArtworkFileName].compactMap { $0 }
-            case .some(.custom), .some(.none), nil:
-                return [sidecar.customHeaderArtworkFileName, sidecar.generatedHeaderArtworkFileName].compactMap { $0 }
-            }
-        }()
-
-        let resolvedFileURL = candidateFileNames.lazy.compactMap { name -> URL? in
-            guard !name.isEmpty, let url = paths.playlistAssetURL(fileName: name) else { return nil }
-            return FileManager.default.fileExists(atPath: url.path) ? url : nil
-        }.first ?? candidateFileNames.first.flatMap { paths.playlistAssetURL(fileName: $0) }
-
-        guard let fileURL = resolvedFileURL else { return nil }
-        let fileName = fileURL.lastPathComponent
-        let revision = sidecar.artworkRevision ?? fileName
-        return PlaylistArtworkRequest(
-            sourceIdentity: "sidebar-playlist-\(playlistID.uuidString)-\(revision)",
-            variant: .rowHigh,
-            artworkData: nil,
-            fileURL: fileURL,
-            pixelSize: CGSize(width: pixelSide, height: pixelSide)
-        )
-    }
-
-    private nonisolated static func loadPlaylistSidecar(
-        playlistID: UUID,
-        paths: LibraryPaths
-    ) -> PlaylistSidecar? {
-        let url = paths.playlistURL(for: playlistID)
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        return try? decoder.decode(PlaylistSidecar.self, from: data)
+        .accessibilityHidden(true)
     }
 }
 
@@ -2451,27 +2017,25 @@ private struct SidebarArtworkRenovationRow: View {
         }
     }
 
-    private var source: ArtworkRenovationWorkSource? {
+    private var source: StoreArtworkRenovation? {
         let scheduler = appSession.backgroundWorkScheduler
         // Activity is stored outside Observation; its revision publishes
         // starts, scheduler pauses, resumes and completions without polling.
         _ = scheduler.activityRevision
-        guard let source = appSession.activeLibraryBinding.activeSession?.cacheServices.artworkRenovationSource,
-              source.isVisible, !source.isPaused, source.lastError == nil,
+        guard let source = appSession.storeSession?.work?.renovation,
+              source.isVisible, !source.isPaused,
               scheduler.activity(of: .artworkRenovation).running > 0 else { return nil }
         return source
     }
 }
 
 private struct SidebarLibraryCompletionRow: View {
-    let session: LibrarySession
-    @Environment(UIStateViewModel.self) private var uiState
-
-    private var service: LibraryCompletionService { session.libraryCompletionService }
+    let service: StoreLibraryCompletion
+    @EnvironmentObject private var appSession: AppSessionHost
 
     var body: some View {
         Button {
-            LibraryCompletionDialogPresenter.present(session: session, uiState: uiState)
+            LibraryCompletionDialogPresenter.present(service: service, appSession: appSession)
         } label: {
             SidebarTaskProgressView(progress: progress)
         }
@@ -2663,64 +2227,6 @@ private struct SidebarTaskProgressView: View {
     }
 }
 
-private enum SidebarDeletionRequest: Identifiable {
-    case playlist(playlist: Playlist)
-    case artist(entry: ArtistEntry, trackCount: Int)
-    case album(entry: AlbumEntry, trackCount: Int)
-
-    var id: String {
-        switch self {
-        case .playlist(let playlist):
-            return "playlist-\(playlist.id.uuidString)"
-        case .artist(let entry, _):
-            return "artist-\(entry.id.uuidString)"
-        case .album(let entry, _):
-            return "album-\(entry.id.uuidString)"
-        }
-    }
-
-    var title: String {
-        switch self {
-        case .playlist:
-            return NSLocalizedString("edit.playlist.delete_confirm_title", comment: "")
-        case .artist:
-            return NSLocalizedString("sidebar.delete_artist_confirm_title", comment: "")
-        case .album:
-            return NSLocalizedString("sidebar.delete_album_confirm_title", comment: "")
-        }
-    }
-
-    var confirmActionTitle: String {
-        switch self {
-        case .playlist:
-            return NSLocalizedString("edit.playlist.delete_confirm", comment: "")
-        case .artist:
-            return NSLocalizedString("sidebar.delete_artist", comment: "")
-        case .album:
-            return NSLocalizedString("sidebar.delete_album", comment: "")
-        }
-    }
-
-    var message: String {
-        switch self {
-        case .playlist:
-            return NSLocalizedString("edit.playlist.delete_desc", comment: "")
-        case .artist(let entry, let trackCount):
-            return String(
-                format: NSLocalizedString("sidebar.delete_artist_confirm_message", comment: ""),
-                entry.displayName,
-                trackCount
-            )
-        case .album(let entry, let trackCount):
-            return String(
-                format: NSLocalizedString("sidebar.delete_album_confirm_message", comment: ""),
-                entry.displayTitle,
-                trackCount
-            )
-        }
-    }
-}
-
 private enum PlaybackSourceSwitcherMetrics {
     static let trayHeight: CGFloat = 32
     static let knobInset: CGFloat = 3
@@ -2736,31 +2242,3 @@ private struct SidebarWidthPreferenceKey: PreferenceKey {
 }
 
 // MARK: - Preview
-
-#Preview("Sidebar") { @MainActor in
-    let repository = StubLibraryRepository()
-    let libraryVM = LibraryViewModel.preview(repository: repository)
-    let uiState = UIStateViewModel()
-    let cacheServices = LibraryCacheServices.preview
-
-    NavigationSplitView {
-        SidebarView()
-            .environment(libraryVM)
-            .environment(ImportEnrichmentService(
-                repository: repository,
-                qqMusicCoverService: cacheServices.qqMusicCoverService,
-                artistArtworkProviderCoordinator: cacheServices.artistArtworkProviderCoordinator,
-                lyricsSearchCoordinator: cacheServices.lyricsSearchCoordinator,
-                amllDBService: cacheServices.amllDBService
-            ))
-            .environment(cacheServices)
-            .environment(uiState)
-            .environmentObject(ThemeStore.shared)
-    } detail: {
-        Text("Detail")
-    }
-    .frame(width: 600, height: 500)
-    .task {
-        await libraryVM.load()
-    }
-}

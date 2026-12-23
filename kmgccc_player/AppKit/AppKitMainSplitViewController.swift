@@ -9,7 +9,6 @@
 import AppKit
 import MelismaKit
 import MotionKit
-import SwiftData
 import SwiftUI
 
 @MainActor
@@ -18,7 +17,6 @@ final class AppKitMainSplitViewController: NSSplitViewController {
 
     private let appSession: AppSessionHost
     let artBackgroundController = BKArtBackgroundController()
-    let playlistPageController = PlaylistPageController()
     private let sidebarItem: NSSplitViewItem
     private let mainItem: NSSplitViewItem
     private let lyricsItem: NSSplitViewItem
@@ -35,7 +33,6 @@ final class AppKitMainSplitViewController: NSSplitViewController {
 
     init(appSession: AppSessionHost) {
         self.appSession = appSession
-        playlistPageController.rendersHeaderBackgroundInWindowLayer = true
 
         let sidebarController = NSHostingController(
             rootView: AppKitMainSidebarPaneRoot(appSession: appSession)
@@ -65,8 +62,7 @@ final class AppKitMainSplitViewController: NSSplitViewController {
         let mainController = CenterPanePassthroughViewController(
             rootView: AppKitMainContentPaneRoot(
                 appSession: appSession,
-                artBackgroundController: artBackgroundController,
-                pageController: playlistPageController
+                artBackgroundController: artBackgroundController
             )
         )
         mainController.title = "main"
@@ -846,21 +842,11 @@ final class LyricsFlatAppKitHostViewController: NSViewController {
     }
 
     private func installDriverIfNeeded() {
-        guard driverVC == nil else { return }
-        guard
-            let libraryVM = appSession.libraryVM,
-            let playbackCoordinator = appSession.playbackCoordinator,
-            let lyricsVM = appSession.lyricsVM
-        else { return }
+        guard driverVC == nil, let environment = WindowLibraryEnvironment(appSession) else { return }
 
         let driverView = LyricsFlatDriverView()
             .motionEnvironment()
-            .environment(AppSettings.shared)
-            .environment(appSession.uiState)
-            .environment(libraryVM)
-            .environment(playbackCoordinator)
-            .environment(lyricsVM)
-            .environmentObject(ThemeStore.shared)
+            .windowLibraryEnvironment(environment)
         let vc = NSHostingController(rootView: driverView)
         vc.sizingOptions = []
         vc.view.frame = .zero
@@ -870,35 +856,11 @@ final class LyricsFlatAppKitHostViewController: NSViewController {
     }
 
     private func installQueueOverlayIfNeeded() {
-        guard queueOverlayVC == nil else { return }
-        guard
-            let libraryVM = appSession.libraryVM,
-            let playerVM = appSession.playerVM,
-            let playbackCoordinator = appSession.playbackCoordinator,
-            let lyricsVM = appSession.lyricsVM,
-            let ledMeterProvider = appSession.ledMeterProvider,
-            let importEnrichmentService = appSession.importEnrichmentService,
-            let cacheServices = appSession.cacheServices,
-            let skinManager = appSession.skinManager
-        else { return }
+        guard queueOverlayVC == nil, let environment = WindowLibraryEnvironment(appSession) else { return }
 
         let queueView = WindowPlaybackQueuePanelView()
             .motionEnvironment()
-            .environment(AppSettings.shared)
-            .environment(appSession.uiState)
-            .environment(libraryVM)
-            .environment(playerVM)
-            .environment(playbackCoordinator)
-            .environment(lyricsVM)
-            .environment(ledMeterProvider)
-            .environment(importEnrichmentService)
-            .environment(cacheServices)
-            .environment(skinManager)
-            .environmentObject(ThemeStore.shared)
-            .environment(\.libraryPresentedAccentColor, ThemeStore.shared.accentColor)
-            .modelContainer(appSession.sharedModelContainer)
-            .tint(ThemeStore.shared.accentColor)
-            .accentColor(ThemeStore.shared.accentColor)
+            .windowLibraryEnvironment(environment)
         let vc = NSHostingController(rootView: queueView)
         vc.sizingOptions = []
         vc.view.frame = view.bounds

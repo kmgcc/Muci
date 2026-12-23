@@ -46,10 +46,15 @@ App 会按生命周期事务切换，并要求调用方确认和前台交互。
 | library list | library.list | 返回已注册资料库摘要和 active library ID |
 | library create/open/switch | library.create/open/switch | 通过 App-owned picker/session transaction 创建、登记或切换 active Library |
 | library rename/relocate/remove | library.rename/relocate/remove | 修改显示名、迁移完整资料库或移入 macOS 废纸篓；remove 额外受 `library.delete` scope 保护 |
+| library migration status/start/report | library.migration.status/start/report | 查看旧资料库与升级进度，经前台确认升级，读取升级报告 |
 | library import | library.import | 文件／目录导入（含 NCM）、可选歌单归入，返回含补全状态与结果的 Job |
 | library tracks | library.tracks | 按组合 predicate、Source/Playlist membership、日期、技术字段和状态查询 Track |
 | playlist list | playlist.list | 返回 Playlist、统计值和不透明 revision |
 | source list | source.list | 返回原位来源、路径、绑定 Playlist 和扫描状态 |
+| source bind/unbind | source.bindPlaylist/unbindPlaylist | 让 Playlist 跟随来源或其中的子文件夹，或解除跟随 |
+| source reconnect | source.reconnect | 让来源指向移动后的文件夹，歌曲信息与 Playlist 保留 |
+| files relocate | files.relocate | 让一首原位歌曲改用移动或替换后的音频文件 |
+| library order/sort | library.order.get/set | 读取或修改列表的排序方式与手动顺序 |
 | source refresh | source.refresh | 预览或刷新已授权来源，只导入尚未入库的文件 |
 | playlist create | playlist.create | 预览或创建 Playlist |
 | playlist add | playlist.addTracks | 预览或加入已有 Library Track，不重新导入文件 |
@@ -62,7 +67,7 @@ App 会按生命周期事务切换，并要求调用方确认和前台交互。
 | metadata | metadata.get/patch、metadata.embedded.get/patch | 读写 App-owned metadata 与文件内标签；embedded 写入限 MP3 ID3v2.3/v2.4，使用逐首 revision、暂存校验、原子替换、App 前台确认和 Job 结果 |
 | artwork | artwork.search/get/apply | 搜索并返回带 `imageBase64` 的候选，读取封面摘要，或通过 App picker、路径提示、base64、clear 写入 App-owned artwork；10 首及以上需要确认 |
 | lyrics | lyrics.get/search/candidates/compare/apply/refresh | 查询候选、比较/应用；批量刷新返回 Job，逐字优先且只应用质量更高结果 |
-| jobs / diagnostics | jobs.list/get/cancel/retry / diagnostics.health | 查看进度、重试/取消 Job 和收集 Source/Library evidence |
+| jobs / diagnostics | jobs.list/get/items/cancel/retry / diagnostics.health | 查看进度、重试/取消 Job 和收集 Source/Library evidence |
 | policy | automation.capabilities/scopes/grantScope/revokeScope | 查看或经 App 确认管理统一 scope |
 
 每次请求使用 length-prefixed JSON frame。--json 时 stdout 只输出一个版本化
@@ -134,10 +139,10 @@ Agent 调用”冒充成“已经提供内置聊天/后台智能”。
 ## 边界
 
 - CLI 和 MCP adapter 共用 PlayerAutomationProtocol 与 PlayerAutomationIPC，
-  不解析 Track/Playlist sidecar。
+  不读写资料库的数据库。
 - 每条连接先完成本安装 secret 握手，再读取一个请求；错误 secret 只返回结构化
   `authorizationRequired`，不会进入业务 handler。
-- App 进程拥有当前 LibrarySession；本阶段不会因为查询非 active 资料库而切换 UI。
+- App 进程拥有当前打开的资料库；本阶段不会因为查询非 active 资料库而切换 UI。
 - mcp-stdio 已提供本地 stdio adapter；Streamable HTTP、远程授权和 MCP Tasks 映射仍留在
   后续阶段。
 - 实际文件的 reveal/copy/export 还没有独立 capability；需要文件改名、移动或删除时使用

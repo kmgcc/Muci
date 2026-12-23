@@ -1,0 +1,170 @@
+//
+//  StoreSourceSettings.swift
+//  kmgccc_player
+//
+//  The music sources of a library that plays songs in place, and what
+//  deleting a song does with its file.
+//
+
+import MotionKit
+import MuciLibraryStore
+import SwiftUI
+
+struct StoreSourceSettings: View {
+    let session: StoreLibrarySession
+
+    @EnvironmentObject private var appSession: AppSessionHost
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.motionTokens) private var motionTokens
+    @Environment(\.motionPolicy) private var configuredMotionPolicy
+
+    @State private var sources = LiveQueryModel<[SourceRow]>()
+    @State private var deletePolicy = ReferencedTrackDeletePolicy.onlyLibrary
+    @State private var pendingRemoval: SourceRow?
+    @State private var isExpanded = false
+
+    /// Long source lists collapse to this many rows until expanded.
+    private static let collapsedCount = 6
+
+    private var rows: [SourceRow] { sources.value ?? [] }
+    private var scanning: Set<String> { session.sync?.scanning ?? [] }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            sourceSection
+                .settingsSearchAnchor("library.sources")
+            deletePolicySection
+                .settingsSearchAnchor("library.deletion")
+        }
+        .task(id: session.generation) {
+            sources.start(session: session, dependency: ChangeDependency(collections: [.sources, .playlists])) { try $0.sources() }
+            deletePolicy = (try? await session.deletePolicy()) ?? .onlyLibrary
+        }
+        .onDisappear { sources.stop() }
+        .confirmationDialog(
+            "移除来源？",
+            isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
+            presenting: pendingRemoval
+        ) { source in
+            Button("移除来源", role: .destructive) {
+                pendingRemoval = nil
+                Task { await session.importer?.removeSource(source.id) }
+            }
+            Button("取消", role: .cancel) { pendingRemoval = nil }
+        } message: { _ in
+            Text("其中的歌曲将从资料库移除，原文件保留在原处。")
+        }
+    }
+
+    private var sourceSection: some View {
+        SettingsSection("音乐来源", headerTrailing: {
+            HStack(spacing: 4) {
+                Button {
+                    Task { await session.sync?.scanAll() }
+                } label: {
+                    Image(systemName: "arrow.triangle.2.circlepath")
+                        .font(.system(size: 13, weight: .medium))
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(.plain)
+                .help("完整扫描全部来源")
+                .accessibilityLabel("完整扫描全部来源")
+                .disabled(rows.isEmpty || !scanning.isEmpty)
+                Button {
+                    Task {
+                        guard let urls = await StoreImportService.pickFiles() else { return }
+                        await session.importer?.importFiles(urls, to: .init(), origin: .setup)
+                    }
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.system(size: 13, weight: .semibold))
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(.plain)
+                .help("添加音乐")
+                .accessibilityLabel("添加音乐")
+            }
+        }) {
+            VStack(alignment: .leading, spacing: 10) {
+                if rows.isEmpty {
+                    HStack(spacing: 10) {
+                        Image(systemName: "folder")
+                        Text("尚未添加来源")
+                            .font(.callout)
+                        Spacer(minLength: 0)
+                    }
+                    .foregroundStyle(.secondary)
+                    .padding(14)
+                    .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                } else {
+                    ForEach(isExpanded ? rows : Array(rows.prefix(Self.collapsedCount))) { source in
+                        MusicSourceSettingsRow(
+                            name: source.displayName,
+                            path: source.lastKnownPath,
+                            mode: source.kind == .directory ? .directory : .file,
+                            status: ReferencedSourceStatus(rawValue: source.status) ?? .available,
+                            isScanning: scanning.contains(source.id),
+                            scanFailed: session.sync?.failed.contains(source.id) == true,
+                            onRescan: { Task { await session.sync?.scan(source.id) } },
+                            onReconnect: { Task { await session.sync?.reconnect(source.id) } },
+                            onRemove: { pendingRemoval = source }
+                        )
+                        .settingsSearchAnchor("library.source.\(source.id)")
+                    }
+                }
+                if rows.count > Self.collapsedCount { expandButton }
+            }
+        }
+    }
+
+    private var expandButton: some View {
+        Button {
+            let policy = configuredMotionPolicy.resolving(accessibilityReduceMotion: reduceMotion)
+            withAnimation(policy.animation(for: motionTokens[.microInteraction])) { isExpanded.toggle() }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "chevron.right")
+                    .font(.caption.weight(.semibold))
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                Text(isExpanded ? "收起" : "显示全部 \(rows.count) 个来源")
+                    .font(.callout)
+                Spacer(minLength: 0)
+            }
+            .foregroundStyle(.secondary)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .padding(.horizontal, 6)
+            .padding(.vertical, 4)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var deletePolicySection: some View {
+        SettingsSection("偏好设置") {
+            HStack(spacing: 12) {
+                Text("删除歌曲")
+                    .font(.callout)
+                Spacer(minLength: 8)
+                AppDialogCapsuleSlider(
+                    segments: ReferencedTrackDeletePolicy.allCases,
+                    selection: Binding(get: { deletePolicy }, set: save),
+                    label: { $0.dialogDisplayTitle }
+                )
+            }
+        }
+    }
+
+    private func save(_ policy: ReferencedTrackDeletePolicy) {
+        let previous = deletePolicy
+        deletePolicy = policy
+        Task {
+            do {
+                try await session.setDeletePolicy(policy)
+            } catch {
+                Log.error("[StoreSourceSettings] delete policy not saved: \(error)", category: .library)
+                if deletePolicy == policy { deletePolicy = previous }
+                appSession.uiState.showSidebarNotice("未能保存删除方式", style: .warning)
+            }
+        }
+    }
+}

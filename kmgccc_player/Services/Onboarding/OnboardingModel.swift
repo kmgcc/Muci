@@ -7,6 +7,7 @@
 
 import AppKit
 import Foundation
+import MuciLibraryStore
 import Observation
 
 enum OnboardingSource: String, CaseIterable, Identifiable {
@@ -79,6 +80,8 @@ final class OnboardingModel {
     private(set) var isPlaying = false
     private(set) var showsEnterButton = false
 
+    private var openLibraryHasTracks = false
+
     @ObservationIgnored private weak var appSession: AppSessionHost?
     @ObservationIgnored private let onFinish: @MainActor (_ entersFullscreen: Bool) -> Void
     @ObservationIgnored private var firstTrackTask: Task<Void, Never>?
@@ -107,15 +110,19 @@ final class OnboardingModel {
             }
         }
         selectedSources = sources
+        Task { [weak self] in
+            let hasTracks = try? await appSession.storeSession?.read { try $0.hasTracks() }
+            self?.openLibraryHasTracks = hasTracks ?? false
+        }
     }
 
-    var openLibraryMode: MusicLibraryMode? { appSession?.activeLibraryBinding.context?.mode }
-    var artworkCache: TrackArtworkCache? { appSession?.cacheServices?.trackArtworkCache }
+    var openLibraryMode: MusicLibraryMode? { appSession?.activeLibraryMode }
+    var thumbnails: LibraryThumbnails? { appSession?.storeSession?.thumbnails }
 
     /// Whether the first track comes from the library rather than from another player.
     var usesLocalFirstTrack: Bool {
         selectedSources.contains(.local)
-            && (expectsLocalTracks || appSession?.libraryVM?.allTracks.isEmpty == false)
+            && (expectsLocalTracks || openLibraryHasTracks)
     }
 
     // MARK: - Navigation
@@ -256,7 +263,7 @@ final class OnboardingModel {
     private func enter(_ target: Step) {
         switch target {
         case .localMusic:
-            importsIntoOpenLibrary = appSession?.activeLibraryBinding.activeSession != nil
+            importsIntoOpenLibrary = appSession?.storeSession != nil
             step = .localMusic
         case .appleMusic:
             withOpenLibrary { [self] in
@@ -288,7 +295,7 @@ final class OnboardingModel {
     /// External pages and playback need an open library.
     private func withOpenLibrary(_ action: @escaping @MainActor () -> Void) {
         guard let appSession else { return }
-        guard appSession.activeLibraryBinding.activeSession == nil else {
+        guard appSession.storeSession == nil else {
             action()
             return
         }
@@ -340,7 +347,7 @@ final class OnboardingModel {
         panel.canChooseFiles = importMode == .managed
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
-        panel.allowedContentTypes = FileImportService.importSelectionContentTypes
+        panel.allowedContentTypes = LibraryInitialImportSelection.contentTypes
         panel.resolvesAliases = true
         panel.treatsFilePackagesAsDirectories = false
         panel.prompt = "添加"
@@ -372,13 +379,9 @@ final class OnboardingModel {
         panel.prompt = "打开"
         present(panel) { [weak self] in
             guard let self, let url = panel.url, let appSession = self.appSession else { return }
-            let access = LibraryInitialImportSelection(urls: [url])
             self.run { [weak self] in
-                defer { access.release() }
-                _ = try await appSession.openMusicLibrary(at: url)
+                guard try await appSession.libraries.openChosen(at: url) else { throw CancellationError() }
                 self?.expectsLocalTracks = true
-            } failure: {
-                LibraryOpenFailure.message(for: $0)
             }
         }
     }
@@ -398,8 +401,7 @@ final class OnboardingModel {
             playlistSourceEntries: LibraryImportSourceEntry.makeEntries(from: musicURLs)
         )
         if importsIntoOpenLibrary {
-            appSession.importInBackgroundForOnboarding(selection.retainedCopy())
-            selection.release()
+            appSession.importInBackground(selection)
             expectsLocalTracks = true
             musicURLs = []
             advance(from: .localMusic)
@@ -408,39 +410,20 @@ final class OnboardingModel {
 
         let parent = storageParentURL
         let name = displayName
-        let parentAccess = LibraryInitialImportSelection(urls: [parent])
         run { [weak self] in
-            defer {
-                selection.release()
-                parentAccess.release()
-            }
-            let result = try await appSession.createMusicLibrary(
-                mode: self?.libraryMode ?? .referenced,
-                parentURL: parent,
-                displayName: name,
-                initialImportSelection: selection,
-                initialImportPolicy: .background,
-                allowAlternateDestinationWhenOccupied: true
-            )
-            switch result {
-            case .created:
-                break
-            case .existingLibrary(let context), .existingLibraryModeMismatch(let context, _):
-                _ = try await appSession.openInspectedMusicLibrary(context)
-                appSession.importInBackgroundForOnboarding(selection.retainedCopy())
+            defer { selection.release() }
+            let creation = try await appSession.createLibrary(mode: self?.libraryMode ?? .referenced, in: parent, name: name, importing: selection)
+            if case .existing(_, let root) = creation {
+                guard try await appSession.libraries.openChosen(at: root) else { throw CancellationError() }
+                appSession.importInBackground(selection.retainedCopy())
             }
             self?.expectsLocalTracks = true
             self?.musicURLs = []
-        } failure: { error in
-            Self.creationFailureMessage(error, parent: parent, displayName: name)
         }
     }
 
     /// Runs one library operation of the local step, then moves on.
-    private func run(
-        _ work: @escaping @MainActor () async throws -> Void,
-        failure: @escaping @MainActor (Error) -> String
-    ) {
+    private func run(_ work: @escaping @MainActor () async throws -> Void) {
         isWorking = true
         errorMessage = nil
         Task { @MainActor in
@@ -452,22 +435,8 @@ final class OnboardingModel {
                 isWorking = false
             } catch {
                 isWorking = false
-                errorMessage = failure(error)
+                errorMessage = LibraryManagerError.message(for: error)
             }
-        }
-    }
-
-    private static func creationFailureMessage(_ error: Error, parent: URL, displayName: String) -> String {
-        switch error as? LibraryCreationError {
-        case .destinationContainsUnknownItems:
-            let path = parent
-                .appendingPathComponent(LibraryPaths.newLibraryDirectoryName(for: displayName), isDirectory: true)
-                .standardizedFileURL.path
-            return "该位置已有其他内容：\(path)。请选择另一个存储目录，或清理后重试。"
-        case .invalidDisplayName:
-            return "资料库名称不能为空。"
-        default:
-            return "创建资料库失败，请检查存储目录权限后重试。"
         }
     }
 
@@ -530,13 +499,13 @@ final class OnboardingModel {
         firstTrackTask = Task { @MainActor [weak self] in
             let start = Date()
             while !Task.isCancelled, let self {
-                self.refreshFirstTrack(elapsed: Date().timeIntervalSince(start))
+                await self.refreshFirstTrack(elapsed: Date().timeIntervalSince(start))
                 try? await Task.sleep(for: .milliseconds(500))
             }
         }
     }
 
-    private func refreshFirstTrack(elapsed: TimeInterval) {
+    private func refreshFirstTrack(elapsed: TimeInterval) async {
         guard let appSession else { return }
         if elapsed >= Self.enterButtonDelay { showsEnterButton = true }
         if let presentation = appSession.playbackCoordinator?.presentation {
@@ -545,30 +514,19 @@ final class OnboardingModel {
         // Once a song is chosen the list holds still under the pointer.
         guard usesLocalFirstTrack, chosenTrackID == nil,
               readyTracks.count < Self.visibleTrackCount,
-              let libraryVM = appSession.libraryVM else { return }
-        let found = Self.readyTracks(
-            in: libraryVM.allTracks,
-            includesTracksWithoutLyrics: elapsed >= Self.enterButtonDelay
-        )
+              let session = appSession.storeSession else { return }
+        let found = await Self.readyTracks(in: session, includesTracksWithoutLyrics: elapsed >= Self.enterButtonDelay)
+        guard chosenTrackID == nil else { return }
         // Songs already listed keep their place.
         let listed = Set(readyTracks.map(\.id))
         readyTracks = Array((readyTracks + found.filter { !listed.contains($0.id) }).prefix(Self.visibleTrackCount))
     }
 
-    static func readyTracks(in tracks: [Track], includesTracksWithoutLyrics: Bool) -> [Track] {
-        let playable = tracks.filter(\.isPlayable).sorted { $0.addedAt > $1.addedAt }
-        let withLyrics = playable.filter(\.hasStoredLyrics).prefix(visibleTrackCount)
-        guard includesTracksWithoutLyrics, withLyrics.count < visibleTrackCount else { return Array(withLyrics) }
-        let remainder = playable.lazy.filter { !$0.hasStoredLyrics }
-            .prefix(visibleTrackCount - withLyrics.count)
-        return Array(withLyrics) + Array(remainder)
-    }
-}
-
-extension Track {
-    /// Lyrics saved with the track, read without touching the disk.
-    var hasStoredLyrics: Bool {
-        ttmlLyricsFileName != nil || lyricsFileName != nil
-            || ttmlLyricText?.isEmpty == false || lyricsText?.isEmpty == false
+    /// The newest songs that can play, those with lyrics first.
+    static func readyTracks(in session: StoreLibrarySession, includesTracksWithoutLyrics: Bool) async -> [Track] {
+        let limit = visibleTrackCount
+        let ids = try? await session.read { try $0.newestPlayableTracks(limit: limit, includesTracksWithoutLyrics: includesTracksWithoutLyrics) }
+        guard let ids, !ids.isEmpty else { return [] }
+        return (try? await session.playback?.tracks(ids, session: session)) ?? []
     }
 }

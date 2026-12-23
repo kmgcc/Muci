@@ -1,33 +1,37 @@
+import MuciLibraryStore
 import PopupKit
 import SwiftUI
 
-/// Duplicate review for library diagnostics. Deleting a track still goes
-/// through the session-owned deletion pipeline; the sheet only keeps a small
-/// local presentation state so a group with one remaining track stays visible
-/// until the user closes and reopens the review.
+/// Songs that look like the same recording, group by group. Groups stay
+/// as they were when the sheet opened, so a group with one song left
+/// remains in view until the sheet closes.
 struct LibraryDuplicateReviewView: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(LibraryViewModel.self) private var libraryVM
+    @Environment(\.libraryTrackActions) private var actions
     @Environment(PlaybackCoordinator.self) private var playbackCoordinator
-    @Environment(LibraryCacheServices.self) private var cacheServices
     @Environment(AppSettings.self) private var appSettings
     @EnvironmentObject private var themeStore: ThemeStore
-    @Environment(\.colorScheme) private var colorScheme
 
-    let snapshot: LibraryDiagnosticsSnapshot
+    let delete: ([UUID]) async -> Void
 
-    @State private var trackDeletionRequest: TrackDeletionConfirmationRequest?
-    @State private var deletingTrackIDs: Set<UUID> = []
+    @State private var groups: [DuplicateGroup]
+    @State private var deletionRequest: TrackDeletionConfirmationRequest?
+    @State private var deletingIDs: Set<UUID> = []
+
+    init(groups: [DuplicateGroup], delete: @escaping ([UUID]) async -> Void) {
+        _groups = State(initialValue: groups)
+        self.delete = delete
+    }
 
     var body: some View {
         AppPopupFrame(title: "重复歌曲审查", systemImage: "square.on.square", onClose: { dismiss() }) {
-            if snapshot.duplicateGroups.isEmpty {
+            if groups.isEmpty {
                 ContentUnavailableView("没有重复候选", systemImage: "checkmark.circle")
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 AppPopupScrollRegion {
                     LazyVStack(spacing: AppPopupStyle().rowSpacing) {
-                        ForEach(snapshot.duplicateGroups) { group in groupRow(group) }
+                        ForEach(groups) { group in groupRow(group) }
                     }
                 }
             }
@@ -37,18 +41,11 @@ struct LibraryDuplicateReviewView: View {
                 .keyboardShortcut(.cancelAction)
         }
         .frame(width: 680, height: 660)
-        .trackDeletionConfirmation(item: $trackDeletionRequest) { tracks in
-            deleteTracks(tracks)
-        }
+        .trackDeletionConfirmation(item: $deletionRequest) { ids in deleteSongs(ids) }
     }
 
-    private func groupRow(_ group: LibraryDuplicateGroup) -> some View {
-        let tracks = group.trackIDs.compactMap { trackID in
-            libraryVM.allTracks.first { $0.id == trackID }
-        }
-        let canDelete = tracks.count > 1
-
-        return VStack(alignment: .leading, spacing: 9) {
+    private func groupRow(_ group: DuplicateGroup) -> some View {
+        VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(group.title)
                     .font(.headline)
@@ -61,61 +58,49 @@ struct LibraryDuplicateReviewView: View {
                 }
                 Spacer(minLength: 0)
             }
-
-            ForEach(tracks) { track in
-                duplicateTrackRow(track, canDelete: canDelete)
+            ForEach(group.songs) { song in
+                if let id = UUID(uuidString: song.id) { songRow(song, id: id, canDelete: group.songs.count > 1) }
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
     }
 
-    private func duplicateTrackRow(_ track: Track, canDelete: Bool) -> some View {
-        TrackArtworkTintContent(
-            track: track,
-            tintMode: appSettings.artworkTintMode,
-            cacheServices: cacheServices,
-            colorScheme: colorScheme
-        ) { artworkTintColor in
+    private func songRow(_ song: DuplicateGroup.Song, id: UUID, canDelete: Bool) -> some View {
+        QueueTrackArtworkContent(trackID: id, side: 22, tintMode: appSettings.artworkTintMode) { _, tint in
             HStack(spacing: 10) {
-                Image(systemName: track.availability.isPlayable ? "music.note" : "exclamationmark.triangle")
-                    .foregroundStyle(
-                        track.availability.isPlayable
-                            ? (artworkTintColor ?? themeStore.accentColor)
-                            : Color.orange
-                    )
+                Image(systemName: song.available ? "music.note" : "exclamationmark.triangle")
+                    .foregroundStyle(song.available ? (tint ?? themeStore.accentColor) : Color.orange)
                     .frame(width: 22)
 
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(track.title.isEmpty ? "未命名歌曲" : track.title)
+                    Text(song.title.isEmpty ? "未命名歌曲" : song.title)
                         .font(.body.weight(.medium))
-                        .foregroundStyle(artworkTintColor ?? .primary)
+                        .foregroundStyle(tint ?? .primary)
                         .lineLimit(1)
-                    Text(displayPath(for: track))
+                    Text(song.path)
                         .font(.caption)
-                        .foregroundStyle(artworkTintColor?.opacity(0.78) ?? .secondary)
+                        .foregroundStyle(tint?.opacity(0.78) ?? .secondary)
                         .lineLimit(1)
                         .truncationMode(.middle)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                Button {
-                    playbackCoordinator.playTrack(track, inQueueFrom: [track])
-                } label: {
+                Button { play(id) } label: {
                     Image(systemName: "play.fill")
                         .font(.system(size: 11, weight: .semibold))
                         .frame(width: 34, height: 34)
-                        .foregroundStyle(artworkTintColor ?? themeStore.accentColor)
-                        .background((artworkTintColor ?? themeStore.accentColor).opacity(0.12), in: Circle())
+                        .foregroundStyle(tint ?? themeStore.accentColor)
+                        .background((tint ?? themeStore.accentColor).opacity(0.12), in: Circle())
                 }
                 .buttonStyle(.plain)
                 .help("播放")
                 .accessibilityLabel("播放")
-                .disabled(!track.availability.isPlayable)
+                .disabled(!song.available)
 
                 if canDelete {
                     Button {
-                        trackDeletionRequest = TrackDeletionConfirmationRequest(tracks: [track])
+                        deletionRequest = TrackDeletionConfirmationRequest(trackIDs: [id], title: song.title)
                     } label: {
                         Image(systemName: "trash.fill")
                             .font(.system(size: 11, weight: .semibold))
@@ -126,36 +111,31 @@ struct LibraryDuplicateReviewView: View {
                     .buttonStyle(.plain)
                     .help("从资料库删除")
                     .accessibilityLabel("从资料库删除")
-                    .disabled(deletingTrackIDs.contains(track.id))
+                    .disabled(deletingIDs.contains(id))
                 }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .frame(minHeight: 68)
-            .background(
-                Color.primary.opacity(0.035),
-                in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-            )
+            .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
     }
 
-    private func deleteTracks(_ tracks: [Track]) {
-        guard !tracks.isEmpty else { return }
-        let ids = Set(tracks.map(\.id))
-        deletingTrackIDs.formUnion(ids)
-        Task { @MainActor in
-            await libraryVM.deleteTracks(tracks)
-            deletingTrackIDs.subtract(ids)
+    private func play(_ id: UUID) {
+        Task {
+            guard let track = await actions.tracks([id]).first else { return }
+            playbackCoordinator.playTrack(track, inQueueFrom: [track])
         }
     }
 
-    private func displayPath(for track: Track) -> String {
-        switch track.mediaLocator {
-        case let .managed(path):
-            return track.resolvedAudioURL()?.path ?? path
-        case let .referenced(locator):
-            return locator.lastKnownPath
+    private func deleteSongs(_ ids: [UUID]) {
+        deletingIDs.formUnion(ids)
+        Task {
+            await delete(ids)
+            deletingIDs.subtract(ids)
+            let left = await Set(actions.tracks(ids).map(\.id.uuidString))
+            let gone = Set(ids.map(\.uuidString)).subtracting(left)
+            for index in groups.indices { groups[index].songs.removeAll { gone.contains($0.id) } }
         }
     }
-
 }

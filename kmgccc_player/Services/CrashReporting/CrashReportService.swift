@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Foundation
+import MuciLibraryStore
 
 @MainActor
 final class CrashReportService: ObservableObject {
@@ -471,14 +472,9 @@ final class CrashReportService: ObservableObject {
         if let activeLibraryRootURL {
             return activeLibraryRootURL
         }
-        if let registry = try? MusicLibraryRegistryFile.load(
-            from: MusicLibraryRegistryStore.defaultRegistryURL
-        ), let activeID = registry.activeLibraryID,
-           let bookmark = registry.library(id: activeID) {
-            return URL(
-                fileURLWithPath: bookmark.lastKnownPath,
-                isDirectory: true
-            ).standardizedFileURL
+        if let registry = try? LibraryRegistryV2.load(LibraryManager.defaultRegistryURL),
+           let active = registry.activeLibraryID.flatMap({ registry.entry($0) }) {
+            return active.rootURL
         }
         return LibraryLocationStore.defaultLibraryRootURL
     }

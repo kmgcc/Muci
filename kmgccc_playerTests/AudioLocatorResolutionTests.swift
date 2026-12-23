@@ -25,7 +25,7 @@ private final class BookmarkResolverSpy: BookmarkResolving, @unchecked Sendable 
 }
 
 final class AudioLocatorResolutionTests: XCTestCase {
-    func testImportedVideoResolvesOnlyItsExtractedAudioAndRoundTripsSourceLineage() throws {
+    func testImportedVideoResolvesOnlyItsExtractedAudio() throws {
         let root = try temporaryDirectory()
         let video = root.appendingPathComponent("movie.mp4")
         let audio = root.appendingPathComponent("movie.m4a")
@@ -39,20 +39,18 @@ final class AudioLocatorResolutionTests: XCTestCase {
             primarySourceID: sourceID, lastKnownPath: audio.path,
             videoSource: ReferencedVideoSource(path: video.path, fingerprint: fingerprint)
         )
-        let decoded = try JSONDecoder().decode(ReferencedFileLocator.self, from: JSONEncoder().encode(locator))
-        XCTAssertEqual(decoded, locator)
-        XCTAssertEqual(decoded.locations[0].videoSource, locator.videoSource)
+        XCTAssertEqual(locator.locations[0].videoSource, locator.videoSource)
         let bookmarkResolver = BookmarkResolverSpy(url: audio)
         let resolver = LocalAudioResourceResolver(
             paths: LibraryPaths(rootURL: root),
             authorizedSourceRoots: [sourceID: AuthorizedSourceRoot(url: video, scopeOwner: .none)],
             bookmarkResolver: bookmarkResolver
         )
-        let resource = try resolver.resolve(.referenced(decoded))
+        let resource = try resolver.resolve(.referenced(locator))
         XCTAssertEqual(resource.url, audio)
         resource.lease.release()
         XCTAssertEqual(bookmarkResolver.starts, bookmarkResolver.stops)
-        var withoutAudioBookmark = decoded
+        var withoutAudioBookmark = locator
         withoutAudioBookmark.fileBookmarkData = Data()
         XCTAssertThrowsError(try resolver.resolve(.referenced(withoutAudioBookmark)), "A source movie is never an audio fallback")
     }
@@ -90,39 +88,6 @@ final class AudioLocatorResolutionTests: XCTestCase {
         let resolved = try resolver.resolve(bookmark)
         XCTAssertEqual(resolved.url.standardizedFileURL, root.standardizedFileURL)
         XCTAssertFalse(resolved.isStale)
-    }
-
-    func testStartupResolverActivatesLibraryWithRegularBookmark() async throws {
-        let root = try temporaryDirectory()
-        try FileManager.default.createDirectory(
-            at: root.appendingPathComponent("Tracks", isDirectory: true),
-            withIntermediateDirectories: true
-        )
-        let manifest = kmgccc_player.MusicLibraryManifest(displayName: "Regular startup", mode: .managed)
-        try manifest.write(to: LibraryPaths(rootURL: root).manifestURL)
-        let descriptor = kmgccc_player.MusicLibraryBookmark(
-            id: manifest.libraryID,
-            displayName: manifest.displayName,
-            rootBookmarkData: try root.bookmarkData(
-                options: [],
-                includingResourceValuesForKeys: nil,
-                relativeTo: nil
-            ),
-            lastKnownPath: root.path,
-            modeProjection: manifest.mode
-        )
-        let store = try kmgccc_player.MusicLibraryRegistryStore(
-            fileURL: root.appendingPathComponent("LibraryRegistry.json")
-        )
-        try await store.register(descriptor)
-        try await store.setActiveLibrary(id: descriptor.id, manifestMode: descriptor.modeProjection)
-
-        let resolution = await LibraryStartupContextResolver(registryStore: store).resolve()
-        guard case let .context(context) = resolution else {
-            return XCTFail("Expected a regular bookmark library to be reachable at startup")
-        }
-        XCTAssertEqual(context.id, manifest.libraryID)
-        XCTAssertEqual(context.rootURL.standardizedFileURL, root.standardizedFileURL)
     }
 
     func testManagedAndReferencedMembershipResolve() throws {
@@ -303,6 +268,7 @@ final class AudioLocatorResolutionTests: XCTestCase {
             lastKnownPath: broken.path,
             alternateLocations: [
                 kmgccc_player.ReferencedTrackLocation(
+                    id: UUID(),
                     fileBookmarkData: Data(),
                     sourceMemberships: [
                         .init(sourceID: playableSourceID, relativePath: playable.lastPathComponent)
@@ -327,5 +293,4 @@ final class AudioLocatorResolutionTests: XCTestCase {
         resource.lease.release()
     }
 
-    // Narrow sidecar writes are covered through LocalLibraryService in the app target.
 }

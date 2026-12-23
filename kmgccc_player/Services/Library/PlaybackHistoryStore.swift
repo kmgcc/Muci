@@ -2,14 +2,15 @@
 //  PlaybackHistoryStore.swift
 //  myPlayer2
 //
-//  Main-actor access to the durable playback history event store.
+//  Main-actor access to the playback history of the open library. The
+//  events live in its database, behind `PlaybackHistoryBackend`.
 //
 
 import Foundation
+import MuciLibraryStore
 import Observation
-import SwiftData
 
-struct PlaybackHistoryItem: Identifiable, Equatable, Sendable {
+nonisolated struct PlaybackHistoryItem: Identifiable, Equatable, Sendable {
     let id: UUID
     let trackID: UUID
     let playedAt: Date
@@ -20,499 +21,148 @@ struct PlaybackHistoryItem: Identifiable, Equatable, Sendable {
     let playedSeconds: Double
 }
 
+/// One finished play to append, with everything known about it. Songs that
+/// were only touched are kept too (`PlaybackEventInput.tooShort`).
+nonisolated struct PlaybackHistoryEntry: Sendable {
+    let trackID: UUID
+    let playedAt: Date
+    let title: String
+    let artist: String
+    let album: String
+    let duration: Double
+    let playedSeconds: Double
+    var outcome: String?
+    var details = PlaybackEventDetails()
+}
+
+/// Storage of history events. Reads are newest first.
+@MainActor
+protocol PlaybackHistoryBackend: AnyObject {
+    /// Appends off the main thread; true once durable.
+    func append(_ entry: PlaybackHistoryEntry) async -> Bool
+    /// Appends and waits: the termination flush.
+    func appendAndWait(_ entry: PlaybackHistoryEntry) -> Bool
+    func waitForPendingWrites()
+    func items(from start: Date?, to end: Date?, limit: Int?) -> [PlaybackHistoryItem]
+    func count(before date: Date) -> Int
+    func delete(_ ids: Set<UUID>) async -> Bool
+    func deleteAll() async -> Bool
+}
+
 @Observable
 @MainActor
 final class PlaybackHistoryStore {
-    /// A bounded event log keeps launch and day queries predictable even for
-    /// libraries that have been played for years.
-    nonisolated static let maximumStoredRecords = 10_000
-
-    @ObservationIgnored private var modelContainer: ModelContainer
-    @ObservationIgnored private var modelContext: ModelContext
-    @ObservationIgnored private let writer: PlaybackHistoryWriter
-    @ObservationIgnored private var activeStoreURL: URL
-    @ObservationIgnored private var dailyCountsCache: [Date: Int]?
+    @ObservationIgnored private let backend: PlaybackHistoryBackend
     private(set) var revision: Int = 0
 
-    init(context: LibraryContext) throws {
-        let container = try Self.makeContainer(context: context)
-        self.modelContainer = container
-        self.modelContext = ModelContext(container)
-        self.writer = PlaybackHistoryWriter(container: container)
-        self.activeStoreURL = context.paths.playbackHistoryStoreURL
+    init(backend: PlaybackHistoryBackend) {
+        self.backend = backend
     }
 
-    private init(inMemoryContainer: ModelContainer) {
-        self.modelContainer = inMemoryContainer
-        self.modelContext = ModelContext(inMemoryContainer)
-        self.writer = PlaybackHistoryWriter(container: inMemoryContainer)
-        self.activeStoreURL = URL(fileURLWithPath: "/dev/null/kmgccc-playback-history")
-    }
-
+    /// Nothing is kept beyond the process; for previews and before a library opens.
     static func inMemory() -> PlaybackHistoryStore {
-        PlaybackHistoryStore(inMemoryContainer: makeInMemoryContainer())
+        PlaybackHistoryStore(backend: MemoryPlaybackHistory())
     }
 
-    func record(
-        track: Track,
-        playedAt: Date,
-        playedSeconds: Double
-    ) {
-        record(
-            trackID: track.id,
-            playedAt: playedAt,
-            title: track.title,
-            artist: track.artist,
-            album: track.album,
-            duration: track.duration,
-            playedSeconds: playedSeconds
-        )
+    /// Synchronous path for termination flushes and tests. It waits behind
+    /// any in-flight background write so ordering stays intact.
+    func record(_ entry: PlaybackHistoryEntry) {
+        guard backend.appendAndWait(entry) else { return }
+        noteChanged()
     }
 
-    func record(
-        trackID: UUID,
-        playedAt: Date,
-        title: String,
-        artist: String,
-        album: String,
-        duration: Double,
-        playedSeconds: Double
-    ) {
-        // Synchronous path for termination flushes and tests. It waits behind
-        // any in-flight background write so ordering stays intact.
-        let entry = PlaybackHistoryWriter.Entry(
-            trackID: trackID, playedAt: playedAt, title: title, artist: artist,
-            album: album, duration: duration, playedSeconds: playedSeconds
-        )
-        guard writer.writeAndWait(entry) else { return }
-        publishRecordedChange()
-    }
-
-    /// Insert, trim and save on the writer's own context so a track switch
-    /// never waits on SQLite I/O. Observers are notified on the main actor
-    /// after the row is durable.
-    func recordInBackground(
-        trackID: UUID,
-        playedAt: Date,
-        title: String,
-        artist: String,
-        album: String,
-        duration: Double,
-        playedSeconds: Double
-    ) async {
-        let entry = PlaybackHistoryWriter.Entry(
-            trackID: trackID, playedAt: playedAt, title: title, artist: artist,
-            album: album, duration: duration, playedSeconds: playedSeconds
-        )
-        guard await writer.write(entry) else { return }
-        publishRecordedChange()
+    /// Appends without blocking a track switch on I/O. Observers are
+    /// notified on the main actor after the row is durable.
+    func recordInBackground(_ entry: PlaybackHistoryEntry) async {
+        guard await backend.append(entry) else { return }
+        noteChanged()
     }
 
     /// Blocks until queued background writes have reached the store.
     func waitForPendingWrites() {
-        writer.waitUntilIdle()
+        backend.waitForPendingWrites()
     }
 
-    private func publishRecordedChange() {
-        // A trim can remove records from the same day as the new event, so
-        // invalidate rather than incrementing a potentially stale aggregate.
-        dailyCountsCache = nil
+    /// History changed, here or by another writer of the library.
+    func noteChanged() {
         revision &+= 1
-        NotificationCenter.default.post(name: .playbackHistoryDidChange, object: nil)
     }
 
     func fetchItems(limit: Int? = nil) -> [PlaybackHistoryItem] {
-        fetchRecords(sortAscending: false, limit: limit).map(Self.makeItem)
-    }
-
-    func validateReadableStore(at expectedURL: URL) throws {
-        guard activeStoreURL.standardizedFileURL == expectedURL.standardizedFileURL else {
-            throw LibraryStorageValidationError.historyStoreMismatch
-        }
-        _ = try modelContext.fetchCount(FetchDescriptor<PlaybackHistoryRecord>())
+        backend.items(from: nil, to: nil, limit: limit)
     }
 
     func fetchItems(on date: Date) -> [PlaybackHistoryItem] {
-        let calendar = Calendar.current
-        let start = calendar.startOfDay(for: date)
-        guard let end = calendar.date(byAdding: .day, value: 1, to: start) else {
-            return []
-        }
-
-        var descriptor = FetchDescriptor<PlaybackHistoryRecord>(
-            predicate: #Predicate { record in
-                record.playedAt >= start && record.playedAt < end
-            },
-            sortBy: [SortDescriptor(\PlaybackHistoryRecord.playedAt, order: .reverse)]
-        )
-        return fetchItems(using: &descriptor)
+        let start = Calendar.current.startOfDay(for: date)
+        guard let end = Calendar.current.date(byAdding: .day, value: 1, to: start) else { return [] }
+        return backend.items(from: start, to: end, limit: nil)
     }
 
     func fetchItems(from start: Date, to end: Date? = nil, limit: Int? = nil) -> [PlaybackHistoryItem] {
-        var descriptor: FetchDescriptor<PlaybackHistoryRecord>
-        if let end {
-            descriptor = FetchDescriptor(
-                predicate: #Predicate { record in
-                    record.playedAt >= start && record.playedAt < end
-                },
-                sortBy: [SortDescriptor(\PlaybackHistoryRecord.playedAt, order: .reverse)]
-            )
-        } else {
-            descriptor = FetchDescriptor(
-                predicate: #Predicate { record in
-                    record.playedAt >= start
-                },
-                sortBy: [SortDescriptor(\PlaybackHistoryRecord.playedAt, order: .reverse)]
-            )
-        }
-        descriptor.fetchLimit = limit
-        return fetchItems(using: &descriptor)
+        backend.items(from: start, to: end, limit: limit)
     }
 
     func countItems(before date: Date) -> Int {
-        let descriptor = FetchDescriptor<PlaybackHistoryRecord>(
-            predicate: #Predicate { record in
-                record.playedAt < date
-            }
-        )
-        do {
-            return try modelContext.fetchCount(descriptor)
-        } catch {
-            Log.warning("[PlaybackHistory] count failed: \(error)", category: .library)
-            return 0
-        }
+        backend.count(before: date)
     }
 
     @discardableResult
-    func delete(itemID: UUID) -> Bool {
-        delete(itemIDs: [itemID])
+    func delete(itemID: UUID) async -> Bool {
+        await delete(itemIDs: [itemID])
     }
 
     @discardableResult
-    func delete(itemIDs: some Collection<UUID>) -> Bool {
+    func delete(itemIDs: some Collection<UUID>) async -> Bool {
         let ids = Set(itemIDs)
         guard !ids.isEmpty else { return true }
-
-        guard let allRecords = fetchAllRecordsForMutation() else { return false }
-        let records = allRecords.filter { ids.contains($0.id) }
-        guard !records.isEmpty else { return true }
-        records.forEach { modelContext.delete($0) }
-
-        do {
-            try modelContext.save()
-        } catch {
-            modelContext.rollback()
-            Log.error("[PlaybackHistory] delete failed: \(error)", category: .library)
-            return false
-        }
-
-        dailyCountsCache = nil
-        revision &+= 1
-        NotificationCenter.default.post(name: .playbackHistoryDidChange, object: nil)
+        guard await backend.delete(ids) else { return false }
+        noteChanged()
         return true
     }
 
     @discardableResult
-    func clearAll() -> Bool {
-        guard let records = fetchAllRecordsForMutation() else { return false }
-        guard !records.isEmpty else { return true }
-        records.forEach { modelContext.delete($0) }
+    func clearAll() async -> Bool {
+        guard await backend.deleteAll() else { return false }
+        noteChanged()
+        return true
+    }
+}
 
-        do {
-            try modelContext.save()
-        } catch {
-            modelContext.rollback()
-            Log.error("[PlaybackHistory] clear failed: \(error)", category: .library)
-            return false
-        }
+@MainActor
+final class MemoryPlaybackHistory: PlaybackHistoryBackend {
+    private var items: [PlaybackHistoryItem] = []
+    /// Every entry as it was handed over, touched songs included.
+    private(set) var entries: [PlaybackHistoryEntry] = []
 
-        dailyCountsCache = nil
-        revision &+= 1
-        NotificationCenter.default.post(name: .playbackHistoryDidChange, object: nil)
+    func append(_ entry: PlaybackHistoryEntry) async -> Bool { appendAndWait(entry) }
+
+    func appendAndWait(_ entry: PlaybackHistoryEntry) -> Bool {
+        entries.append(entry)
+        guard entry.outcome != PlaybackEventInput.tooShort else { return true }
+        let item = PlaybackHistoryItem(id: UUID(), trackID: entry.trackID, playedAt: entry.playedAt, title: entry.title, artist: entry.artist,
+                                       album: entry.album, duration: entry.duration, playedSeconds: entry.playedSeconds)
+        items.insert(item, at: items.firstIndex { $0.playedAt <= entry.playedAt } ?? items.endIndex)
         return true
     }
 
-    func dailyPlayCounts() -> [Date: Int] {
-        if let dailyCountsCache {
-            return dailyCountsCache
+    func waitForPendingWrites() {}
+
+    func items(from start: Date?, to end: Date?, limit: Int?) -> [PlaybackHistoryItem] {
+        let found = items.lazy.filter { item in
+            start.map { item.playedAt >= $0 } ?? true && end.map { item.playedAt < $0 } ?? true
         }
-
-        var counts: [Date: Int] = [:]
-        for item in fetchItems() {
-            let day = Calendar.current.startOfDay(for: item.playedAt)
-            counts[day, default: 0] += 1
-        }
-        dailyCountsCache = counts
-        return counts
+        return limit.map { Array(found.prefix($0)) } ?? Array(found)
     }
 
-    private func fetchRecords(
-        sortAscending: Bool,
-        limit: Int?
-    ) -> [PlaybackHistoryRecord] {
-        var descriptor = FetchDescriptor<PlaybackHistoryRecord>(
-            sortBy: [
-                SortDescriptor(
-                    \PlaybackHistoryRecord.playedAt,
-                    order: sortAscending ? .forward : .reverse
-                )
-            ]
-        )
-        descriptor.fetchLimit = limit
-        return fetchRecords(using: &descriptor)
+    func count(before date: Date) -> Int { items.count { $0.playedAt < date } }
+
+    func delete(_ ids: Set<UUID>) async -> Bool {
+        items.removeAll { ids.contains($0.id) }
+        return true
     }
 
-    private func fetchItems(
-        using descriptor: inout FetchDescriptor<PlaybackHistoryRecord>
-    ) -> [PlaybackHistoryItem] {
-        fetchRecords(using: &descriptor).map(Self.makeItem)
+    func deleteAll() async -> Bool {
+        items.removeAll()
+        return true
     }
-
-    private func fetchRecords(
-        using descriptor: inout FetchDescriptor<PlaybackHistoryRecord>
-    ) -> [PlaybackHistoryRecord] {
-        do {
-            return try modelContext.fetch(descriptor)
-        } catch {
-            Log.warning("[PlaybackHistory] fetch failed: \(error)", category: .library)
-            return []
-        }
-    }
-
-    private func fetchAllRecordsForMutation() -> [PlaybackHistoryRecord]? {
-        do {
-            return try modelContext.fetch(FetchDescriptor<PlaybackHistoryRecord>())
-        } catch {
-            Log.error("[PlaybackHistory] mutation fetch failed: \(error)", category: .library)
-            return nil
-        }
-    }
-
-    private static func makeItem(_ record: PlaybackHistoryRecord) -> PlaybackHistoryItem {
-        PlaybackHistoryItem(
-            id: record.id,
-            trackID: record.trackID,
-            playedAt: record.playedAt,
-            title: record.title,
-            artist: record.artist,
-            album: record.album,
-            duration: record.duration,
-            playedSeconds: record.playedSeconds
-        )
-    }
-
-    private static func makeContainer(context: LibraryContext) throws -> ModelContainer {
-        let schema = Schema([PlaybackHistoryRecord.self])
-        let persistentStoreURL = PlaybackHistoryStorePaths.prepareStoreURL(in: context.paths)
-
-        let initialAttempt = makePersistentContainer(schema: schema, storeURL: persistentStoreURL)
-        if let container = initialAttempt.container {
-            return container
-        }
-
-        if let error = initialAttempt.error,
-           isConfirmedStoreCorruption(error),
-           isolateDamagedStore(at: persistentStoreURL),
-           let container = makePersistentContainer(schema: schema, storeURL: persistentStoreURL).container {
-            Log.warning("[PlaybackHistory] recovered by rebuilding a damaged history store", category: .library)
-            return container
-        }
-
-        Log.error("[PlaybackHistory] using an in-memory history store for this launch", category: .library)
-        let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
-        // A second failure belongs to the library-open recovery flow. It must
-        // not terminate the whole App before the recovery window can appear.
-        return try ModelContainer(for: schema, configurations: [configuration])
-    }
-
-    private static func makeInMemoryContainer() -> ModelContainer {
-        let schema = Schema([PlaybackHistoryRecord.self])
-        let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
-        return makeContainer(schema: schema, configuration: configuration)
-    }
-
-    private static func makeContainer(
-        schema: Schema,
-        configuration: ModelConfiguration
-    ) -> ModelContainer {
-        do {
-            return try ModelContainer(for: schema, configurations: [configuration])
-        } catch {
-            fatalError("Could not create PlaybackHistory ModelContainer: \(error)")
-        }
-    }
-
-    private static func makePersistentContainer(
-        schema: Schema,
-        storeURL: URL
-    ) -> (container: ModelContainer?, error: Error?) {
-        let configuration = ModelConfiguration(schema: schema, url: storeURL)
-        do {
-            return (try ModelContainer(for: schema, configurations: [configuration]), nil)
-        } catch {
-            Log.error("[PlaybackHistory] persistent store unavailable: \(error)", category: .library)
-            return (nil, error)
-        }
-    }
-
-    private static func isConfirmedStoreCorruption(_ error: Error) -> Bool {
-        var pending = [error as NSError]
-        var inspected = 0
-        while let current = pending.popLast(), inspected < 16 {
-            inspected += 1
-            if current.domain == "NSSQLiteErrorDomain",
-               [11, 24, 26].contains(current.code) {
-                return true
-            }
-
-            let description = [
-                current.localizedDescription,
-                current.localizedFailureReason ?? ""
-            ].joined(separator: " ").lowercased()
-            if description.contains("database disk image is malformed")
-                || description.contains("file is not a database")
-                || description.contains("database corruption") {
-                return true
-            }
-
-            if let underlying = current.userInfo[NSUnderlyingErrorKey] as? NSError {
-                pending.append(underlying)
-            }
-            if let detailed = current.userInfo["NSDetailedErrors"] as? [NSError] {
-                pending.append(contentsOf: detailed)
-            }
-        }
-        return false
-    }
-
-    @discardableResult
-    private static func isolateDamagedStore(at storeURL: URL) -> Bool {
-        let fileManager = FileManager.default
-        let recoveryID = UUID().uuidString.lowercased()
-        var movedStore = false
-        var movedFiles: [(source: URL, isolated: URL)] = []
-
-        for suffix in ["", "-wal", "-shm"] {
-            let sourceURL = URL(fileURLWithPath: storeURL.path + suffix)
-            guard fileManager.fileExists(atPath: sourceURL.path) else { continue }
-
-            let isolatedURL = URL(fileURLWithPath: storeURL.path + ".corrupt-\(recoveryID)\(suffix)")
-            do {
-                try fileManager.moveItem(at: sourceURL, to: isolatedURL)
-                movedStore = true
-                movedFiles.append((sourceURL, isolatedURL))
-            } catch {
-                for movedFile in movedFiles.reversed() {
-                    try? fileManager.moveItem(at: movedFile.isolated, to: movedFile.source)
-                }
-                Log.error(
-                    "[PlaybackHistory] could not isolate \(sourceURL.lastPathComponent): \(error)",
-                    category: .library
-                )
-                return false
-            }
-        }
-
-        return movedStore
-    }
-}
-
-/// Serial writer for new history events. It owns a second context on the
-/// same container and touches it only on its queue, so inserts, trims and
-/// saves stay off the main thread. Reads and user deletions keep using the
-/// store's main-actor context, whose fetches go to the shared store.
-private nonisolated final class PlaybackHistoryWriter: @unchecked Sendable {
-    struct Entry: Sendable {
-        let trackID: UUID
-        let playedAt: Date
-        let title: String
-        let artist: String
-        let album: String
-        let duration: Double
-        let playedSeconds: Double
-    }
-
-    /// Counting and trimming the oldest rows needs a sorted scan of the whole
-    /// table. Checking on the first write and then every N writes keeps the
-    /// log bounded (it may exceed the cap by at most N - 1 rows in between).
-    private static let trimCheckInterval = 64
-
-    private let container: ModelContainer
-    private let queue = DispatchQueue(label: "kmgccc.playback-history.writer", qos: .utility)
-    private var context: ModelContext?
-    private var writesSinceTrimCheck = PlaybackHistoryWriter.trimCheckInterval
-
-    init(container: ModelContainer) {
-        self.container = container
-    }
-
-    func write(_ entry: Entry) async -> Bool {
-        await withCheckedContinuation { continuation in
-            queue.async {
-                continuation.resume(returning: self.perform(entry))
-            }
-        }
-    }
-
-    func writeAndWait(_ entry: Entry) -> Bool {
-        queue.sync { perform(entry) }
-    }
-
-    func waitUntilIdle() {
-        queue.sync {}
-    }
-
-    /// Runs only on `queue`.
-    private func perform(_ entry: Entry) -> Bool {
-        let context: ModelContext
-        if let existing = self.context {
-            context = existing
-        } else {
-            context = ModelContext(container)
-            context.autosaveEnabled = false
-            self.context = context
-        }
-
-        context.insert(PlaybackHistoryRecord(
-            trackID: entry.trackID,
-            playedAt: entry.playedAt,
-            title: entry.title,
-            artist: entry.artist,
-            album: entry.album,
-            duration: max(0, entry.duration),
-            playedSeconds: max(0, entry.playedSeconds)
-        ))
-
-        do {
-            writesSinceTrimCheck += 1
-            if writesSinceTrimCheck >= Self.trimCheckInterval {
-                writesSinceTrimCheck = 0
-                try trimIfNeeded(in: context)
-            }
-            try context.save()
-            return true
-        } catch {
-            context.rollback()
-            Log.error("[PlaybackHistory] save failed: \(error)", category: .library)
-            return false
-        }
-    }
-
-    private func trimIfNeeded(in context: ModelContext) throws {
-        let limit = PlaybackHistoryStore.maximumStoredRecords
-        let count = try context.fetchCount(FetchDescriptor<PlaybackHistoryRecord>())
-        guard count > limit else { return }
-
-        var descriptor = FetchDescriptor<PlaybackHistoryRecord>(
-            sortBy: [SortDescriptor(\PlaybackHistoryRecord.playedAt, order: .forward)]
-        )
-        descriptor.fetchLimit = count - limit
-        for record in try context.fetch(descriptor) {
-            context.delete(record)
-        }
-    }
-}
-
-extension Notification.Name {
-    static let playbackHistoryDidChange = Notification.Name("playbackHistoryDidChange")
 }

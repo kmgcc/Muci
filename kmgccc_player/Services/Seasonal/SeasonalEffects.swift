@@ -23,7 +23,7 @@ final class SeasonalEffects: ObservableObject {
         didSet {
             guard isEnabled != oldValue else { return }
             UserDefaults.standard.set(isEnabled, forKey: Self.enabledDefaultsKey)
-            if !isEnabled { hideCloseButton() }
+            if isEnabled { isHeldBackInTestMode = false } else { hideCloseButton() }
             refreshSeasonWindow()
         }
     }
@@ -36,6 +36,9 @@ final class SeasonalEffects: ObservableObject {
 
     /// 由控制器按日期与偏好更新。
     private(set) var isSeasonActive = false
+
+    /// 测试模式下不自动出现；在设置中打开开关即视为主动要求。
+    private var isHeldBackInTestMode = AppTestMode.isEnabled
 
     private var closeButtonOffered = false
     private var closeTimer: Timer?
@@ -78,7 +81,9 @@ final class SeasonalEffects: ObservableObject {
             userSalt = saved.uint64Value
         } else {
             let generated = UInt64.random(in: 1...UInt64.max)
-            defaults.set(NSNumber(value: generated), forKey: Self.userSaltDefaultsKey)
+            if !AppTestMode.isEnabled {
+                defaults.set(NSNumber(value: generated), forKey: Self.userSaltDefaultsKey)
+            }
             userSalt = generated
         }
         installCalendarObservers()
@@ -117,10 +122,22 @@ final class SeasonalEffects: ObservableObject {
         observers.append(workspaceToken)
     }
 
+    /// 决定节期窗口使用的模式。测试模式只压下自动出现的装饰，启动参数显式指定时照常显示。
+    static func windowMode(
+        isEnabled: Bool, isForced: Bool, launchMode: ChristmasMode, isHeldBack: Bool
+    ) -> ChristmasMode {
+        guard isEnabled || isForced else { return .off }
+        if isHeldBack, !isForced, launchMode == .automatic { return .off }
+        return launchMode
+    }
+
     private func refreshSeasonWindow() {
         let now = Date()
         let forced = Self.isDebugForced
-        let mode = (isEnabled || forced) ? Self.debugLaunchMode : .off
+        let mode = Self.windowMode(
+            isEnabled: isEnabled, isForced: forced,
+            launchMode: Self.debugLaunchMode, isHeldBack: isHeldBackInTestMode
+        )
         let resolved = ChristmasSeason.resolve(at: now, mode: mode, alwaysActive: forced)
         if isWithinSeasonWindow != resolved.isActive {
             isWithinSeasonWindow = resolved.isActive

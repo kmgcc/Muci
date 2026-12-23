@@ -4,8 +4,9 @@
 //
 //  SwiftUI root mounted in the AppKit window's full-window Home host (a
 //  sibling layer between the art background and the split view). It only
-//  renders the real `HomeView` when the active library selection is
-//  `.home` and content mode is `.library`; otherwise it returns an empty
+//  renders Home (`StoreHomeView`) when
+//  the active library selection is `.home` and content mode is
+//  `.library`; otherwise it returns an empty
 //  `Color.clear` that yields hit-testing entirely so clicks/scrolls fall
 //  through to whatever lies beneath the host (the art background layer).
 //
@@ -16,7 +17,6 @@
 //
 
 import MotionKit
-import SwiftData
 import SwiftUI
 
 struct HomeFullWindowRoot: View {
@@ -27,41 +27,11 @@ struct HomeFullWindowRoot: View {
     var body: some View {
         Group {
             if shouldRenderHome {
-                if let libraryVM = appSession.libraryVM,
-                   let playerVM = appSession.playerVM,
-                   let playbackCoordinator = appSession.playbackCoordinator,
-                   let lyricsVM = appSession.lyricsVM,
-                   let ledMeterProvider = appSession.ledMeterProvider,
-                   let importEnrichmentService = appSession.importEnrichmentService,
-                   let cacheServices = appSession.cacheServices,
-                   let skinManager = appSession.skinManager {
-                    let historyStore = appSession.playbackHistoryStore
-                    HomeView(
-                        playbackCoordinator: playbackCoordinator,
-                        listeningFootprintProvider: {
-                            historyStore.dailyPlayCounts()
-                        }
-                    )
+                if let environment = WindowLibraryEnvironment(appSession), let home = environment.session.home,
+                   let collections = environment.session.collections {
+                    StoreHomeView(home: home, browse: environment.browse, collections: collections)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                        .environment(AppSettings.shared)
-                        .environment(appSession.uiState)
-                        .environment(appSession.homeVM)
-                        .environment(appSession.playbackHistoryViewModel)
-                        .environment(libraryVM)
-                        .environment(playerVM)
-                        .environment(playbackCoordinator)
-                        .environment(lyricsVM)
-                        .environment(ledMeterProvider)
-                        .environment(importEnrichmentService)
-                        .environment(cacheServices)
-                        .environment(skinManager)
-                        .environment(cacheServices.coverDownloadService)
-                        .environment(cacheServices.netEaseCoverService)
-                        .environmentObject(ThemeStore.shared)
-                        .environment(\.libraryPresentedAccentColor, ThemeStore.shared.accentColor)
-                        .modelContainer(appSession.sharedModelContainer)
-                        .tint(ThemeStore.shared.accentColor)
-                        .accentColor(ThemeStore.shared.accentColor)
+                        .windowLibraryEnvironment(environment)
                 }
             } else {
                 Color.clear
@@ -78,9 +48,7 @@ struct HomeFullWindowRoot: View {
     }
 
     private var shouldRenderHome: Bool {
-        guard layout.allowsHomeInteraction else { return false }
-        guard let libraryVM = appSession.libraryVM else { return false }
-        return appSession.uiState.contentMode == .library
-            && libraryVM.currentSelection == .home
+        guard layout.allowsHomeInteraction, appSession.uiState.contentMode == .library else { return false }
+        return appSession.storeSession?.browse?.selection == .home
     }
 }

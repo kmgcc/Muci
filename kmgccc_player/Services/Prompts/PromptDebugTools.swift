@@ -24,6 +24,10 @@ import SwiftUI
 ///   prompt cooldown to a few seconds.
 ///
 /// Switches that write prompt state act only inside a sandbox.
+///
+/// `KMGCCC_TEST_MODE=1` (`AppTestMode`) brings its own sandbox when none is
+/// named, and holds back every prompt the user did not ask for. The switches
+/// that ask for prompts (install history, cohort, fast) win over it.
 struct PromptDebugLaunchOptions {
     enum InstallHistorySeed: Equatable {
         case fresh
@@ -39,6 +43,10 @@ struct PromptDebugLaunchOptions {
     var resetsState = false
     var fastMode = false
     var simulatedCohort: (cohort: UserCohort, installedDaysAgo: Int)?
+    private(set) var isTestMode = false
+    /// The sandbox belongs to test mode and starts as a copy of the App's
+    /// prompt state, so decisions based on install history stay the same.
+    private(set) var copiesPromptState = false
 
     static let current = PromptDebugLaunchOptions(environment: ProcessInfo.processInfo.environment)
 
@@ -63,6 +71,25 @@ struct PromptDebugLaunchOptions {
         case "new": simulatedCohort = (.newInstall, 0)
         case "new-settled": simulatedCohort = (.newInstall, 3)
         default: simulatedCohort = nil
+        }
+        isTestMode = AppTestMode.isRequested(in: environment)
+        if isTestMode, sandboxSuiteName == nil {
+            // Development identities can run side by side; each has its own.
+            sandboxSuiteName = Self.sandboxPrefix + "test-mode." + (Bundle.main.bundleIdentifier ?? "unknown")
+            copiesPromptState = true
+        }
+    }
+
+    /// Whether prompts the user did not ask for stay away in this launch.
+    var holdsBackUnsolicitedPrompts: Bool {
+        isTestMode && installHistorySeed == nil && simulatedCohort == nil && !fastMode
+    }
+
+    /// Replaces the contents of `suiteName` with the prompt state in `source`.
+    static func copyPromptState(from source: UserDefaults, to sandbox: UserDefaults, suiteName: String) {
+        sandbox.removePersistentDomain(forName: suiteName)
+        for (key, value) in source.dictionaryRepresentation() where key.hasPrefix("kmgccc_player.") {
+            sandbox.set(value, forKey: key)
         }
     }
 

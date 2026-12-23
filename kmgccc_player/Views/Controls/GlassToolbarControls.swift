@@ -101,6 +101,7 @@ struct GlassIconButtonLabel: View {
                         Color.primary.opacity(colorScheme == .dark ? 0.11 : 0.08),
                         lineWidth: 0.5
                     )
+                    .allowsHitTesting(false)
             }
     }
 }
@@ -244,6 +245,8 @@ struct GlassToolbarTriplePill: View {
                 if surfaceVariant == .systemToolbar {
                     Capsule()
                         .strokeBorder(systemToolbarBorderColor, lineWidth: 0.5)
+                        // On macOS 26 the rim would take the buttons' clicks.
+                        .allowsHitTesting(false)
                 }
             }
     }

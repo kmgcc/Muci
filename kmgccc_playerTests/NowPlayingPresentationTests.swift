@@ -91,63 +91,6 @@ final class NowPlayingPresentationTests: XCTestCase {
         XCTAssertTrue(presentation.canUseEnrichmentArtwork)
     }
 
-    func testPlaybackLyricsCacheKeyTracksEveryInputValue() {
-        let trackID = UUID()
-        let original = PlaybackLyricsCacheKey(
-            trackID: trackID,
-            lyricsText: "line lyrics",
-            ttmlLyricText: "<tt>word lyrics</tt>",
-            lyricsFileName: "lyrics.lrc",
-            ttmlLyricsFileName: "lyrics.ttml"
-        )
-
-        XCTAssertEqual(
-            original,
-            PlaybackLyricsCacheKey(
-                trackID: trackID,
-                lyricsText: "line lyrics",
-                ttmlLyricText: "<tt>word lyrics</tt>",
-                lyricsFileName: "lyrics.lrc",
-                ttmlLyricsFileName: "lyrics.ttml"
-            )
-        )
-        XCTAssertNotEqual(original, PlaybackLyricsCacheKey(
-            trackID: UUID(),
-            lyricsText: "line lyrics",
-            ttmlLyricText: "<tt>word lyrics</tt>",
-            lyricsFileName: "lyrics.lrc",
-            ttmlLyricsFileName: "lyrics.ttml"
-        ))
-        XCTAssertNotEqual(original, PlaybackLyricsCacheKey(
-            trackID: trackID,
-            lyricsText: "changed line lyrics",
-            ttmlLyricText: "<tt>word lyrics</tt>",
-            lyricsFileName: "lyrics.lrc",
-            ttmlLyricsFileName: "lyrics.ttml"
-        ))
-        XCTAssertNotEqual(original, PlaybackLyricsCacheKey(
-            trackID: trackID,
-            lyricsText: "line lyrics",
-            ttmlLyricText: "<tt>changed word lyrics</tt>",
-            lyricsFileName: "lyrics.lrc",
-            ttmlLyricsFileName: "lyrics.ttml"
-        ))
-        XCTAssertNotEqual(original, PlaybackLyricsCacheKey(
-            trackID: trackID,
-            lyricsText: "line lyrics",
-            ttmlLyricText: "<tt>word lyrics</tt>",
-            lyricsFileName: "new-lyrics.lrc",
-            ttmlLyricsFileName: "lyrics.ttml"
-        ))
-        XCTAssertNotEqual(original, PlaybackLyricsCacheKey(
-            trackID: trackID,
-            lyricsText: "line lyrics",
-            ttmlLyricText: "<tt>word lyrics</tt>",
-            lyricsFileName: "lyrics.lrc",
-            ttmlLyricsFileName: "new-lyrics.ttml"
-        ))
-    }
-
     func testTrackArtworkSourceKeyParticipatesInStableEquality() {
         var original = NowPlayingPresentation.emptyLocal
         original.artworkIdentity = "same-artwork"
@@ -266,35 +209,6 @@ final class NowPlayingPresentationTests: XCTestCase {
             ArtworkAssetStore.checksum(for: data)
         )
     }
-
-    func testMissingSidecarRetriesAreSpacedBetweenProgressTicks() {
-        var retry = PlaybackSidecarRetryState()
-        let key = PlaybackSidecarHydrationKey(
-            trackID: UUID(), libraryRoot: "/tmp/library", ttmlURL: URL(fileURLWithPath: "/tmp/lyrics.ttml"), fallbackURL: nil
-        )
-        XCTAssertTrue(retry.begin(key, uptime: 100))
-        for time in stride(from: 100.25, to: 105.0, by: 0.25) {
-            XCTAssertFalse(retry.begin(key, uptime: time))
-        }
-        XCTAssertTrue(retry.begin(key, uptime: 105))
-    }
-
-    func testSidecarInputChangesCanRetryImmediately() {
-        var retry = PlaybackSidecarRetryState()
-        let trackID = UUID()
-        let original = PlaybackSidecarHydrationKey(
-            trackID: trackID, libraryRoot: "/tmp/first", ttmlURL: URL(fileURLWithPath: "/tmp/first/lyrics.ttml"), fallbackURL: nil
-        )
-        let replaced = PlaybackSidecarHydrationKey(
-            trackID: trackID, libraryRoot: "/tmp/first", ttmlURL: URL(fileURLWithPath: "/tmp/first/replacement.ttml"), fallbackURL: nil
-        )
-        let otherLibrary = PlaybackSidecarHydrationKey(
-            trackID: trackID, libraryRoot: "/tmp/second", ttmlURL: original.ttmlURL, fallbackURL: nil
-        )
-        XCTAssertTrue(retry.begin(original, uptime: 100))
-        XCTAssertTrue(retry.begin(replaced, uptime: 100.25))
-        XCTAssertTrue(retry.begin(otherLibrary, uptime: 100.5))
-    }
 }
 
 @MainActor
@@ -347,18 +261,121 @@ final class SmartPlaybackQueueLookupTests: XCTestCase {
         controller.stop()
     }
 
-    func testCollectionSeedCanBeHeardBeforeRecommendationsLeaveTheCollection() {
-        let seed = [Track(title: "Selected"), Track(title: "Same album")]
-        let rest = [Track(title: "Elsewhere A"), Track(title: "Elsewhere B")]
-        let controller = makeController(recommendations: { seed + rest })
-        controller.startPlayback(tracks: seed, startingAt: 0, shuffle: true)
-        controller.prepareUpcomingTracks()
+    func testShuffleStaysInTheCollectionAndPlaysEachSongOnceARound() {
+        for size in [2, 3, 12, 40] {
+            let album = (0..<size).map { Track(title: "Album \($0)") }
+            let elsewhere = (0..<30).map { Track(title: "Elsewhere \($0)") }
+            let controller = makeController(recommendations: { album + elsewhere })
+            controller.startPlayback(tracks: album, startingAt: 0, shuffle: true, source: .librarySelection("album-A"))
 
-        XCTAssertEqual(controller.peekNextForGapless()?.id, seed[1].id)
-        XCTAssertEqual(controller.commitGaplessAdvance()?.id, seed[1].id)
-        let next = controller.autoAdvance()
-        XCTAssertTrue(rest.contains { $0.id == next?.id })
+            var played = [album[0].id]
+            for step in 1..<(size * 3) {
+                controller.prepareUpcomingTracks()
+                let expected = controller.peekNextForGapless()?.id
+                let next = step.isMultiple(of: 2) ? controller.nextTrack() : controller.autoAdvance()
+                XCTAssertEqual(next?.id, expected)
+                if let next { played.append(next.id) }
+            }
+            XCTAssertEqual(played.count, size * 3)
+            for round in 0..<3 {
+                XCTAssertEqual(Set(played[(round * size)..<((round + 1) * size)]), Set(album.map(\.id)), "size \(size) round \(round)")
+            }
+            controller.stop()
+        }
+    }
+
+    func testShuffleFromHomeGoesOnThroughTheLibrary() {
+        let ranking = [Track(title: "First"), Track(title: "Second")]
+        let rest = (0..<30).map { Track(title: "Elsewhere \($0)") }
+        let controller = makeController(recommendations: { ranking + rest })
+        controller.startPlayback(tracks: ranking, startingAt: 0, shuffle: true, source: .librarySelection("home"))
+        controller.prepareUpcomingTracks()
+        XCTAssertEqual(controller.getCurrentQueue().count, 21)
+        XCTAssertEqual(controller.peekNextForGapless()?.id, ranking[1].id)
         controller.stop()
+    }
+
+    func testEditingTheQueueAndRestoringItKeepShuffleInTheCollection() throws {
+        let album = (0..<30).map { Track(title: "Album \($0)") }
+        let elsewhere = (0..<30).map { Track(title: "Elsewhere \($0)") }
+        let controller = makeController(recommendations: { elsewhere })
+        controller.startPlayback(tracks: album, startingAt: 0, shuffle: true, source: .librarySelection("playlist-P"))
+        controller.prepareUpcomingTracks()
+        let visible = controller.getCurrentQueue()
+        let removed = visible[3]
+        controller.updateQueue(tracks: [visible[0], visible[2], visible[1]], excludingFromRecommendations: [removed.id])
+        controller.prepareUpcomingTracks()
+        XCTAssertEqual(controller.getCurrentQueue().count, 21)
+
+        let snapshot = try XCTUnwrap(controller.queueSnapshot(temporaryMode: .shuffle))
+        let restored = makeController(recommendations: { elsewhere })
+        restored.startPlayback(tracks: album, startingAt: 0, shuffle: true, startReason: .restored,
+                               restoring: try XCTUnwrap(PlaybackQueueFile.decode(PlaybackQueueFile.encode(snapshot))))
+        let allowed = Set(album.map(\.id)).subtracting([removed.id])
+        for _ in 0..<60 {
+            restored.prepareUpcomingTracks()
+            XCTAssertTrue(allowed.contains(try XCTUnwrap(restored.nextTrack()).id))
+        }
+        controller.stop()
+        restored.stop()
+    }
+
+    func testEditingAPlayingListChangesWhatShuffleDrawsFrom() throws {
+        let songs = (0..<6).map { Track(title: "Song \($0)") }
+        let added = Track(title: "Added")
+        let controller = makeController(recommendations: { [Track(title: "Elsewhere")] })
+        controller.startPlayback(tracks: songs, startingAt: 0, shuffle: true, source: .librarySelection("playlist-P"))
+        for _ in 0..<15 {
+            controller.prepareUpcomingTracks()
+            controller.nextTrack()
+        }
+        let removed = try XCTUnwrap(controller.peekNextForGapless())
+        let edited = songs.filter { $0.id != removed.id } + [added]
+        controller.refreshQueueContext(edited)
+        var played: [UUID] = []
+        for _ in 0..<24 {
+            controller.prepareUpcomingTracks()
+            played.append(try XCTUnwrap(controller.nextTrack()).id)
+        }
+        XCTAssertEqual(Set(played), Set(edited.map(\.id)))
+        // The song that joined late is heard as often as the others.
+        XCTAssertLessThanOrEqual(played.count { $0 == added.id }, 5)
+        controller.stop()
+    }
+
+    func testEveryPlayIsRecordedWithHowItCameAboutAndEnded() throws {
+        let songs = [Track(title: "A", duration: 100), Track(title: "B", duration: 100), Track(title: "C", duration: 100)]
+        let history = MemoryPlaybackHistory()
+        let controller = SmartPlaybackController(playbackHistoryStore: PlaybackHistoryStore(backend: history),
+                                                 preferenceStatsService: PreferenceStatsService())
+        func listen(to end: Double) { for second in stride(from: 1.0, through: end, by: 1) { controller.updateProgress(currentTime: second, duration: 100) } }
+        controller.startPlayback(tracks: songs, startingAt: 0, shuffle: false, source: .librarySelection("album-A"))
+        listen(to: 30)
+        controller.nextTrack()
+        listen(to: 1)
+        controller.jumpToTrackInQueue(at: 2, expectedTrackID: songs[2].id)
+        listen(to: 100)
+        controller.prepareForTermination()
+
+        let entries = history.entries
+        XCTAssertEqual(entries.map(\.title), ["A", "B", "C"])
+        XCTAssertEqual(entries.map(\.outcome), ["skipped", "too_short", "completed"])
+        XCTAssertEqual(entries.map(\.details.startReason), ["chosen", "next", "queue_jump"])
+        XCTAssertEqual(entries.map(\.details.endReason), ["next", "queue_jump", "app_quit"])
+        XCTAssertEqual(entries.map(\.details.endPositionMs), [30_000, 1_000, 100_000])
+        XCTAssertTrue(entries.allSatisfy { $0.details.queueSource == "album-A" && $0.details.orderMode == "sequence" && $0.details.placement == "context" })
+        // The history page leaves the touched song out.
+        XCTAssertEqual(history.items(from: nil, to: nil, limit: nil).count, 2)
+    }
+
+    func testOnlyListsKeepShuffleToThemselves() {
+        for identity in ["playlist-1", "album-1", "artist-1", "home-playlist-1", "home-album-1", "home-artist-1", "sidebar-playlist-1",
+                         "all-playlists-1", "folders/1/root", "allSongs-selection", "playback-history"] {
+            XCTAssertFalse(LibraryQueueSource.librarySelection(identity).continuesInLibrary, identity)
+        }
+        for identity in ["home", "allSongs", "allPlaylists", "allAlbums", "allArtists", "folders", "search"] {
+            XCTAssertTrue(LibraryQueueSource.librarySelection(identity).continuesInLibrary, identity)
+        }
     }
 
     func testReorderedAndPlayNextItemsKeepPriorityAcrossModeChanges() {
@@ -493,15 +510,7 @@ final class SmartPlaybackQueueLookupTests: XCTestCase {
     }
 
     private func makeController(recommendations: @escaping () -> [Track] = { [] }) -> SmartPlaybackController {
-        let preferences = PreferenceStatsService()
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
-        let library = LocalLibraryService(paths: LibraryPaths(rootURL: root), preferenceStatsService: preferences)
-        return SmartPlaybackController(
-            playbackHistoryStore: .inMemory(),
-            preferenceStatsService: preferences,
-            libraryService: library,
-            recommendationTracks: recommendations
-        )
+        SmartPlaybackController(playbackHistoryStore: .inMemory(), preferenceStatsService: PreferenceStatsService(),
+                                recommendationTracks: recommendations)
     }
 }

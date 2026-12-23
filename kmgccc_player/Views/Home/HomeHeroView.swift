@@ -11,13 +11,12 @@ import MotionKit
 import SwiftUI
 
 struct HomeHeroView: View {
-    let track: Track
-    let playbackCoordinator: PlaybackCoordinator
+    let track: HomeTrackItem
     var containerWidth: CGFloat = 700
     var mode: HomeLayoutMode = .wide
     var onSwitchTrack: (() -> Void)?
 
-    @Environment(LibraryViewModel.self) private var libraryVM
+    @Environment(\.homeActions) private var actions
     @Environment(LibraryCacheServices.self) private var cacheServices
     @Environment(\.colorScheme) private var colorScheme
     @Environment(AppSettings.self) private var appSettings
@@ -36,7 +35,6 @@ struct HomeHeroView: View {
     @State private var heroArtworkChecksum: UInt64 = 0
     @State private var heroAnalysis: ArtworkColorAnalysis?
     @State private var isHovering = false
-    @State private var trackDeletionRequest: TrackDeletionConfirmationRequest?
 
     @State private var regionFrames: [HomeHeroRegion: CGRect] = [:]
     @State private var regionDecisions: [HomeHeroRegion: LocalForegroundDecision] = [:]
@@ -98,25 +96,22 @@ struct HomeHeroView: View {
         heroPalette.coverGradientDominant
     }
 
-    @State private var trackToEdit: Track?
     @State private var isShowingDescriptionReader = false
 
     init(
-        track: Track,
-        playbackCoordinator: PlaybackCoordinator,
+        track: HomeTrackItem,
         containerWidth: CGFloat = 700,
         mode: HomeLayoutMode = .wide,
         onSwitchTrack: (() -> Void)? = nil
     ) {
         self.track = track
-        self.playbackCoordinator = playbackCoordinator
         self.containerWidth = containerWidth
         self.mode = mode
         self.onSwitchTrack = onSwitchTrack
-        // Runs on every parent update; keep it free of file-system probes.
-        // `loadCoverImage` resolves the current key when the track changes.
         _coverImage = State(
-            initialValue: HomeArtworkMemoryStore.shared.lastKnownHeroCover(for: track.id)
+            initialValue: HomeArtworkMemoryStore.shared.cachedImage(
+                for: HomeArtworkMemoryStore.heroCoverKey(identity: track.artworkIdentity)
+            )
         )
     }
 
@@ -272,11 +267,6 @@ struct HomeHeroView: View {
         .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 22, style: .continuous)
-                .strokeBorder(GlassStyleTokens.highlightGradient, lineWidth: 1)
-                .allowsHitTesting(false)
-        }
-        .overlay {
-            RoundedRectangle(cornerRadius: 22, style: .continuous)
                 .strokeBorder(Color.white.opacity(colorScheme == .dark ? 0.12 : 0.08), lineWidth: 0.5)
                 .allowsHitTesting(false)
         }
@@ -285,10 +275,6 @@ struct HomeHeroView: View {
         .onHover { hovering in
             isHovering = hovering
         }
-        .sheet(item: $trackToEdit) { track in
-            TrackEditSheet(track: track)
-                .environmentObject(ThemeStore.shared)
-        }
         .sheet(isPresented: $isShowingDescriptionReader) {
             DetailDescriptionReaderSheet(
                 title: "歌曲详情",
@@ -296,18 +282,12 @@ struct HomeHeroView: View {
                 subtitle: "\(track.title) - \(track.artist)",
                 text: heroDescription,
                 artworkImage: coverImage,
-                artworkData: track.artworkData,
                 paletteOverride: heroPalette.appForeground,
                 accentColorOverride: colorScheme == .dark ? heroPalette.uiAccentOnDarkColor : heroPalette.uiAccentOnLightColor
             )
             .environmentObject(ThemeStore.shared)
         }
-        .trackDeletionConfirmation(item: $trackDeletionRequest) { tracks in
-            Task {
-                await libraryVM.deleteTracks(tracks)
-            }
-        }
-        .task(id: track.id) {
+        .task(id: track.artworkIdentity) {
             await loadCoverImage()
         }
         .task(id: heroBackdropRequestID) {
@@ -661,21 +641,15 @@ struct HomeHeroView: View {
     }
 
     private var heroDescription: String {
-        let trackDescription = track.userDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !trackDescription.isEmpty { return trackDescription }
-        return libraryVM.albumEntries
-            .first { $0.canonicalKey == track.albumGroupKey }?
-            .description
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        track.description
     }
 
     @ViewBuilder
     private var statsLine: some View {
         HStack(spacing: 8) {
             Text(formattedDuration)
-            let stats = libraryVM.preferenceStats(for: track.id)
-            if stats.playCount > 0 {
-                Text("\(stats.playCount) 次播放")
+            if track.playCount > 0 {
+                Text("\(track.playCount) 次播放")
             }
         }
         .font(.caption)
@@ -709,20 +683,7 @@ struct HomeHeroView: View {
 
     private var moreButton: some View {
         Menu {
-            TrackActionMenuContent(
-                track: track,
-                selectedPlaylistID: nil,
-                onPlay: {
-                    playHeroTrack()
-                },
-                onPlayNext: playbackCoordinator.canInsertTracksAfterCurrent
-                    ? { playbackCoordinator.insertTracksAfterCurrent([track]) }
-                    : nil,
-                onEditTrack: { trackToEdit = $0 },
-                onDeleteFromLibraryRequest: { track in
-                    trackDeletionRequest = TrackDeletionConfirmationRequest(tracks: [track])
-                }
-            )
+            HomeTrackMenu(id: track.id, play: playHeroTrack)
         } label: {
             ZStack {
                 Circle()
@@ -780,21 +741,17 @@ struct HomeHeroView: View {
     }
 
     private var formattedDuration: String {
-        let minutes = Int(track.duration) / 60
-        let seconds = Int(track.duration) % 60
+        let minutes = Int(track.durationSeconds) / 60
+        let seconds = Int(track.durationSeconds) % 60
         return String(format: "%d:%02d", minutes, seconds)
     }
 
     private func playHeroTrack() {
-        playbackCoordinator.playTrack(
-            track,
-            inQueueFrom: libraryVM.allTracks,
-            libraryQueueSource: .librarySelection("home")
-        )
+        actions.playTrack(track.id, .library)
     }
 
     private func loadCoverImage() async {
-        let artworkCacheKey = HomeArtworkMemoryStore.heroCoverKey(for: track)
+        let artworkCacheKey = HomeArtworkMemoryStore.heroCoverKey(identity: track.artworkIdentity)
         coverImage = HomeArtworkMemoryStore.shared.cachedImage(for: artworkCacheKey)
         heroBackdrop = nil
         heroArtworkChecksum = 0
@@ -812,11 +769,13 @@ struct HomeHeroView: View {
             return
         }
 
-        let artworkURL = track.existingArtworkURL()
         let checksum: UInt64
         let key: String
 
-        if let artworkURL {
+        switch await actions.heroArtwork(track.id) {
+        case nil:
+            return
+        case .file(let artworkURL):
             checksum = ColorMath.fnv1a(artworkURL.standardizedFileURL.path)
             heroArtworkChecksum = checksum
             key = ArtworkLoader.fileCacheKey(
@@ -840,9 +799,7 @@ struct HomeHeroView: View {
             guard heroArtworkChecksum == checksum else { return }
             heroAnalysis = analysis
             cacheLoadedArtwork(checksum: checksum, analysis: analysis, for: artworkCacheKey)
-        } else {
-            let data = await track.loadArtworkDataOffMainIfNeeded()
-            guard let data, !data.isEmpty else { return }
+        case .data(let data):
             checksum = ArtworkLoader.checksum(for: data)
             heroArtworkChecksum = checksum
             key = ArtworkLoader.cacheKey(

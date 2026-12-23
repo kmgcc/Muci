@@ -10,20 +10,11 @@ import Foundation
 import ImageIO
 
 nonisolated struct ArtistArtworkTrackSource: Sendable {
-    let id: UUID
+    /// Sources are tried in this order; the first with a usable cover
+    /// colours the placeholder.
+    let orderKey: String
     let artworkData: Data?
     let artworkURL: URL?
-}
-
-extension Track {
-    func artistArtworkSource() -> ArtistArtworkTrackSource {
-        let artworkURL = existingArtworkURL()
-        return ArtistArtworkTrackSource(
-            id: id,
-            artworkData: artworkURL == nil ? artworkData : nil,
-            artworkURL: artworkURL
-        )
-    }
 }
 
 actor ArtistArtworkGenerator {
@@ -47,6 +38,8 @@ actor ArtistArtworkGenerator {
 
     private nonisolated static let placeholderCache = PlaceholderCacheBox()
     private nonisolated static let defaultPlaceholderPixelSide = 256
+    /// The detail header shows its cover at 220 points, and saves it to a file.
+    nonisolated static let headerPixelSide = 512
 
     nonisolated func clearMemory() {
         Self.placeholderCache.cache.removeAllObjects()
@@ -116,9 +109,20 @@ actor ArtistArtworkGenerator {
         let canvasSize = CGSize(width: side, height: side)
         let gradient = resolveGradientSpec(artistName: artistName, trackSources: trackSources)
 
-        let image = NSImage(size: canvasSize)
-        image.lockFocus()
-        defer { image.unlockFocus() }
+        // `lockFocus` draws at the display's scale and depth, eight times the
+        // bytes of the requested size on a 2x wide-gamut display.
+        guard let context = CGContext(
+            data: nil,
+            width: Int(side),
+            height: Int(side),
+            bitsPerComponent: 8,
+            bytesPerRow: 0,
+            space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return nil }
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
 
         let canvasRect = CGRect(origin: .zero, size: canvasSize)
         if let backgroundGradient = NSGradient(colors: [gradient.startColor, gradient.endColor]) {
@@ -170,7 +174,7 @@ actor ArtistArtworkGenerator {
             with: textRect,
             options: [.usesLineFragmentOrigin, .usesFontLeading]
         )
-        return image
+        return context.makeImage().map { NSImage(cgImage: $0, size: canvasSize) }
     }
 
     private nonisolated static func placeholderCacheKey(
@@ -181,14 +185,14 @@ actor ArtistArtworkGenerator {
         let text = artistName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             ? LibraryNormalization.unknownArtist
             : artistName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let sortedTracks = trackSources.sorted { $0.id.uuidString < $1.id.uuidString }
+        let sortedTracks = trackSources.sorted { $0.orderKey < $1.orderKey }
 
         if let representative = sortedTracks.first(where: {
             ($0.artworkData != nil && !$0.artworkData!.isEmpty) || $0.artworkURL != nil
         }) {
             let keyPart = representative.artworkURL?.standardizedFileURL.path
-                ?? (representative.artworkData.map { String(ArtworkLoader.checksum(for: $0)) } ?? representative.id.uuidString)
-            return "\(text)|\(representative.id.uuidString)|\(keyPart)|\(pixelSide)"
+                ?? (representative.artworkData.map { String(ArtworkLoader.checksum(for: $0)) } ?? representative.orderKey)
+            return "\(text)|\(representative.orderKey)|\(keyPart)|\(pixelSide)"
         }
 
         return "\(text)|fallback|\(pixelSide)"
@@ -198,7 +202,7 @@ actor ArtistArtworkGenerator {
         artistName: String,
         trackSources: [ArtistArtworkTrackSource]
     ) -> GradientSpec {
-        let sortedTracks = trackSources.sorted { $0.id.uuidString < $1.id.uuidString }
+        let sortedTracks = trackSources.sorted { $0.orderKey < $1.orderKey }
 
         for source in sortedTracks {
             if let url = source.artworkURL {

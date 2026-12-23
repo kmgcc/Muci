@@ -19,15 +19,10 @@ nonisolated struct LibraryTrackDragPayload: Equatable, Sendable {
     }
 }
 
+/// Playlists, artists and albums are named by their library IDs.
 nonisolated enum LibraryTrackDropTarget: Equatable, Sendable {
-    case playlist(UUID)
+    case playlist(String)
     case artist(String)
     case album(String)
     case playNow
-}
-
-nonisolated struct LibraryTrackDropOutcome {
-    var changedCount = 0
-    var unchangedCount = 0
-    var failedCount = 0
 }

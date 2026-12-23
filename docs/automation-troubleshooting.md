@@ -60,12 +60,13 @@ scope；`automation.grantScope` 会把请求带到前台并要求用户确认。
 
 ```text
 jobs.get -> 读取 state/currentPhase/completedCount/totalCount/failures/failedItemIDs
+jobs.items -> 读取一次导入中每个文件的结果与失败原因
 jobs.retry -> 对 retryable 的失败或部分失败 Job 重试（歌词优先只重试失败项）
 jobs.cancel -> 请求协作式取消
 重新查询 -> 验证已持久化的 domain data
 ```
 
-Job 历史按资料库写入 `Settings/automation-jobs.json`，最多保留有界数量。App 重启时未完成
+Job 历史保存在资料库的数据库中，最多 30 天。App 重启时未完成
 的 Job 会以 recovery failure 变成 `failed`；安全可重建的 Lyrics/Source Job 可以通过
 `jobs.retry` 新建 Job。导入 Job 重启后可用 `jobs.retry` 恢复目标 Playlist，并重新提供
 `filePaths` 让 App 重新取得文件访问授权；retry spec 不保存路径或书签，逐文件失败结果可能包含
@@ -86,23 +87,20 @@ App Debug build 依赖 bootstrap 产物。若失败指向 `MediaRemoteAdapter`�
 
 ## Storage fallback
 
-Storage 主要包含 manifest、Track/Playlist/Source sidecar、settings、index 和 history store。
-直接处理前必须：使用当前 commit 的源码确认 schema/owner，复制到 temporary fixture 或先
-做可恢复 backup，最小化修改，运行 validate，按 owner reload/rescan/restart，再通过正式
-Automation query 验证。优先使用：
+资料库的信息保存在 `Library.sqlite`，由 App 独占写入；音频、封面和动态封面是旁边的独立文件。
+遇到问题时按顺序使用：
 
 ```text
-storage.orphans -> 找到可定位的 Playlist/Track 引用问题
-storage.backup -> 创建 metadata-only backup 并取得 manifest
-storage.diff <backup-path> -> 比较受控修改前后文件
-storage.reload -> 重新载入当前 App-owned storage
-storage.validate -> 验证完整 invariant
+storage.validate -> 检查数据库、引用、封面文件与搜索索引
+storage.orphans -> 列出资料库文件夹里没有记录的文件
+storage.backup -> 备份数据库，保留最近 5 份
+storage.repair -> 重建搜索索引与缩略图，清理中断导入的残留
+storage.backups.list -> 查看可用的备份
+storage.restore -> 恢复一份备份，恢复前的状态会另存一份
 ```
 
-`storage.backup` 不复制真实音频、缓存、索引或 live SQLite；它不是整库文件备份。每个资料库
-只保留最近一次 backup，后续 backup 会回收旧快照。不要修改
-secret、writer lock、pending transaction 或 migration journal 来绕过错误；不确定时报告
-evidence，而不是猜测。
+备份只含数据库，音频、封面和动态封面不在内；完整副本使用 `library.bundle.export`。不要直接修改
+`Library.sqlite`、锁文件或 secret 来绕过错误；不确定时报告 evidence，而不是猜测。
 
 MCP troubleshooting 通常只需调用 tools、resources 和内置说明。不要假设用户电脑有本地源码。若现有
 能力无法解释异常或安全处理数据，再临时查阅 [官方开源仓库](https://github.com/kmgcc/Muci)，

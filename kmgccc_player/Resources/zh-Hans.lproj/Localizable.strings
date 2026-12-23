@@ -16,8 +16,8 @@
 "sidebar.delete_album" = "删除专辑";
 "sidebar.delete_artist_confirm_title" = "删除艺人？";
 "sidebar.delete_album_confirm_title" = "删除专辑？";
-"sidebar.delete_artist_confirm_message" = "将删除“%@”及其关联的 %d 首歌曲。此操作不可恢复。";
-"sidebar.delete_album_confirm_message" = "将删除“%@”及其关联的 %d 首歌曲。此操作不可恢复。";
+"sidebar.delete_artist_confirm_message" = "将删除“%@”及其关联的 %d 首歌曲。";
+"sidebar.delete_album_confirm_message" = "将删除“%@”及其关联的 %d 首歌曲。";
 "sidebar.settings" = "设置";
 "sidebar.appearance_light" = "外观：浅色";
 "sidebar.appearance_dark" = "外观：深色";
@@ -174,8 +174,11 @@
 "context.delete_from_library" = "从资料库删除";
 "context.delete_confirm" = "删除";
 "context.delete_track_confirm_title" = "删除歌曲？";
-"context.delete_track_confirm_message" = "将从资料库删除“%@”。此操作不可恢复。";
-"context.delete_tracks_confirm_message" = "将从资料库删除 %d 首歌曲。此操作不可恢复。";
+"context.delete_track_confirm_message" = "将从资料库删除“%@”。";
+"context.delete_tracks_confirm_message" = "将从资料库删除 %d 首歌曲。";
+"delete.files_deleted" = "音频文件会一并删除，此操作不可恢复。";
+"delete.files_kept" = "原文件留在原处。";
+"delete.files_recycled" = "原文件会移到废纸篓。";
 "context.delete_history_confirm_title" = "删除播放历史？";
 "context.delete_history_confirm_message" = "将从播放历史删除 %d 条记录。此操作不可恢复。";
 "context.import" = "导入音乐";

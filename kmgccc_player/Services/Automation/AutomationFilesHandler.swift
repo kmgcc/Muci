@@ -1,559 +1,307 @@
 import AppKit
 import Foundation
+import MuciLibraryStore
 import PlayerAutomationProtocol
 
+/// Songs' files on disk. Copies can be taken of any of them; only files
+/// inside a source folder are renamed, moved or put in the Trash, and the
+/// library follows them at once.
 @MainActor
 struct AutomationFilesHandler {
     private let fileWorker: AutomationFileWorker
-    private weak var appSession: AppSessionHost?
-    private var sessionAccess: AutomationSessionAccess { AutomationSessionAccess(appSession: appSession) }
+    private let sessionAccess: AutomationSessionAccess
 
     init(appSession: AppSessionHost?, fileWorker: AutomationFileWorker = AutomationFileWorker()) {
         self.fileWorker = fileWorker
-        self.appSession = appSession
+        sessionAccess = AutomationSessionAccess(appSession: appSession)
     }
 
-    func handle(
-        _ request: AutomationRequest
-    ) async -> AutomationResponse {
-        switch request.method {
-        case AutomationMethod.filesInspect:
-            guard let session = sessionAccess.activeSession(for: request) else {
-                return sessionAccess.noActiveLibraryResponse(for: request)
+    func handle(_ request: AutomationRequest) async -> AutomationResponse {
+        await sessionAccess.respond(request) { call in
+            switch request.method {
+            case AutomationMethod.filesInspect: try await inspect(call)
+            case AutomationMethod.filesReveal: try await reveal(call)
+            case AutomationMethod.filesExport: try await export(call)
+            case AutomationMethod.filesRename, AutomationMethod.filesMove: try await move(call)
+            case AutomationMethod.filesRelocate: try await relocate(call)
+            case AutomationMethod.filesDelete: try await delete(call)
+            default: throw AutomationFailure(.methodNotFound, "Unsupported automation method: \(request.method).")
             }
-            do {
-                let parameters = try AutomationParameters(request)
-                let trackIDs = try parameters.uuidArray("trackIDs", required: true)
-                let tracks = try AutomationFileAccess.automationTracks(ids: trackIDs, in: session.libraryViewModel.allTracks)
-                return AutomationResponseSupport.encodeResult(
-                    AutomationFileOperationResult(
-                        operation: AutomationMethod.filesInspect,
-                        applied: false,
-                        dryRun: true,
-                        files: tracks.map { AutomationFileAccess.makeFileSummary($0) },
-                        message: "Physical file state inspected; no file system mutation was applied."
-                    ),
-                    for: request
-                )
-            } catch {
-                return AutomationResponseSupport.invalidParameters(for: request, error: error)
-            }
-
-        case AutomationMethod.filesReveal:
-            guard let session = sessionAccess.activeSession(for: request) else {
-                return sessionAccess.noActiveLibraryResponse(for: request)
-            }
-            do {
-                let parameters = try AutomationParameters(request)
-                let trackIDs = try parameters.uuidArray("trackIDs", required: true)
-                guard trackIDs.count <= 50 else {
-                    throw AutomationParameterError.outOfRange("trackIDs")
-                }
-                let tracks = try AutomationFileAccess.automationTracks(ids: trackIDs, in: session.libraryViewModel.allTracks)
-                let dryRun = try parameters.boolean("dryRun", default: false)
-                var files: [AutomationFileSummary] = []
-                var urls: [URL] = []
-                var failures: [String] = []
-                for track in tracks {
-                    do {
-                        let url: URL
-                        if case .referenced = track.mediaLocator {
-                            url = try AutomationFileAccess.currentAuthorizedFile(for: track, session: session).url
-                        } else if let managedURL = AutomationFileAccess.automationTrackFileURL(track, in: session) {
-                            url = managedURL
-                        } else {
-                            throw AutomationFileOperationError.fileUnavailable(track.id)
-                        }
-                        guard FileManager.default.fileExists(atPath: url.path) else {
-                            throw AutomationFileOperationError.fileUnavailable(track.id)
-                        }
-                        urls.append(url)
-                        files.append(AutomationFileAccess.makeFileSummary(track, pathOverride: url.path, existsOverride: true))
-                    } catch {
-                        failures.append("\(track.id.uuidString): \(error.localizedDescription)")
-                    }
-                }
-                if !dryRun, !urls.isEmpty {
-                    NSWorkspace.shared.activateFileViewerSelecting(urls)
-                }
-                return AutomationResponseSupport.encodeResult(
-                    AutomationFileOperationResult(
-                        operation: AutomationMethod.filesReveal,
-                        applied: !dryRun && !urls.isEmpty,
-                        dryRun: dryRun,
-                        affectedTrackIDs: files.map(\.trackID),
-                        files: files,
-                        failures: failures,
-                        message: dryRun
-                            ? "Preview only. Authorized existing files would be revealed in Finder."
-                            : "Authorized existing files were revealed in Finder."
-                    ),
-                    for: request
-                )
-            } catch {
-                return AutomationResponseSupport.invalidParameters(for: request, error: error)
-            }
-
-        case AutomationMethod.filesExport:
-            guard let session = sessionAccess.activeSession(for: request) else {
-                return sessionAccess.noActiveLibraryResponse(for: request)
-            }
-            do {
-                let parameters = try AutomationParameters(request)
-                let trackIDs = try parameters.uuidArray("trackIDs", required: true)
-                guard trackIDs.count <= 500 else {
-                    throw AutomationParameterError.outOfRange("trackIDs")
-                }
-                let tracks = try AutomationFileAccess.automationTracks(ids: trackIDs, in: session.libraryViewModel.allTracks)
-                guard let destinationURL = await AutomationInteraction.requestExportDirectory() else {
-                    return AutomationResponseSupport.interactionCancelled(for: request)
-                }
-                guard sessionAccess.activeSession(for: request) === session else {
-                    return sessionAccess.noActiveLibraryResponse(for: request)
-                }
-                let hasScopedAccess = destinationURL.startAccessingSecurityScopedResource()
-                defer {
-                    if hasScopedAccess { destinationURL.stopAccessingSecurityScopedResource() }
-                }
-                let destination = destinationURL.standardizedFileURL
-                var isDirectory: ObjCBool = false
-                guard FileManager.default.fileExists(atPath: destination.path, isDirectory: &isDirectory),
-                      isDirectory.boolValue else {
-                    throw AutomationParameterError.invalidValue("destination folder")
-                }
-                let libraryRoot = session.context.rootURL.standardizedFileURL
-                guard destination.path != libraryRoot.path,
-                      !destination.path.hasPrefix(libraryRoot.path + "/") else {
-                    throw AutomationParameterError.invalidValue("destination folder inside active Library")
-                }
-
-                let (files, failures) = try await session.runLibraryOperation(as: .other) {
-                    var files: [AutomationFileSummary] = []
-                    var failures: [String] = []
-                    for track in tracks {
-                        do {
-                            let source: URL
-                            if case .referenced = track.mediaLocator {
-                                source = try AutomationFileAccess.currentAuthorizedFile(for: track, session: session).url
-                            } else if let managed = AutomationFileAccess.automationTrackFileURL(track, in: session) {
-                                source = managed
-                            } else {
-                                throw AutomationFileOperationError.fileUnavailable(track.id)
-                            }
-                            let output = try await fileWorker.copy(source: source, trackID: track.id, to: destination)
-                            files.append(AutomationFileAccess.makeFileSummary(track, pathOverride: output.path, existsOverride: true))
-                        } catch {
-                            failures.append("\(track.id.uuidString): \(error.localizedDescription)")
-                        }
-                    }
-                    return (files, failures)
-                }
-                return AutomationResponseSupport.encodeResult(
-                    AutomationFileOperationResult(
-                        operation: AutomationMethod.filesExport,
-                        applied: !files.isEmpty,
-                        dryRun: false,
-                        affectedTrackIDs: files.map(\.trackID),
-                        files: files,
-                        failures: failures,
-                        message: "Audio files were copied to the App-authorized destination; Library originals were retained."
-                    ),
-                    for: request
-                )
-            } catch {
-                return AutomationResponseSupport.invalidParameters(for: request, error: error)
-            }
-
-        case AutomationMethod.filesRename, AutomationMethod.filesMove:
-            guard let session = sessionAccess.activeSession(for: request) else {
-                return sessionAccess.noActiveLibraryResponse(for: request)
-            }
-            guard let appSession else {
-                return .failure(
-                    for: request,
-                    error: AutomationError(
-                        code: .serverUnavailable,
-                        message: "The player App is no longer available.",
-                        retryable: true
-                    )
-                )
-            }
-            do {
-                let parameters = try AutomationParameters(request)
-                let operations = try parameters.objectArray("operations", required: true)
-                let dryRun = try parameters.boolean("dryRun", default: false)
-                let confirm = try parameters.boolean("confirm", default: false)
-                let plans = try makeFilePlans(
-                    method: request.method,
-                    operations: operations,
-                    session: session
-                )
-                let files = plans.map { AutomationFileAccess.makeFileSummary($0.track) }
-                if dryRun {
-                    return AutomationResponseSupport.encodeResult(
-                        AutomationFileOperationResult(
-                            operation: request.method,
-                            applied: false,
-                            dryRun: true,
-                            affectedTrackIDs: plans.map(\.trackID),
-                            files: files,
-                            message: "Preview only. Set dryRun=false to apply the planned file operation."
-                        ),
-                        for: request
-                    )
-                }
-
-                let isTrusted = plans.allSatisfy { plan in
-                    guard let sourceScope = session.referencedSourceScope else { return false }
-                    return sourceScope.isTrustedAutomationPath(plan.from)
-                        && (plan.destination.map { sourceScope.isTrustedAutomationPath($0) } ?? true)
-                }
-                if plans.count > 1 && !isTrusted {
-                    guard confirm else {
-                        return AutomationResponseSupport.confirmationRequired(
-                            for: request,
-                            message: "批量重命名或移动文件需要 confirm=true，并由播放器在前台确认。",
-                            details: .object([
-                                "operation": .string(request.method),
-                                "fileCount": .number(Double(plans.count))
-                            ])
-                        )
-                    }
-                    guard await AutomationInteraction.confirmDestructiveOperation(
-                        title: request.method == AutomationMethod.filesRename
-                            ? "重命名多个音乐文件？"
-                            : "移动多个音乐文件？",
-                        message: "这会改变 \(plans.count) 个音乐文件在磁盘上的位置，播放器随后会重新扫描相关来源。"
-                    ) else {
-                        return AutomationResponseSupport.interactionCancelled(for: request)
-                    }
-                }
-
-                try await session.runLibraryOperation(as: .other) {
-                    try await fileWorker.move(plans.compactMap { plan in
-                        plan.destination.map { AutomationFileWorker.Move(from: plan.from, destination: $0) }
-                    })
-                }
-                let sourceIDs = Set(plans.flatMap(\.sourceIDs))
-                let jobs = sourceRefreshJobs(
-                    sourceIDs: sourceIDs,
-                    appSession: appSession,
-                    libraryID: session.context.id
-                )
-                let appliedFiles = plans.map { plan in
-                    AutomationFileAccess.makeFileSummary(
-                        plan.track,
-                        pathOverride: plan.destination?.path,
-                        existsOverride: plan.destination.map { FileManager.default.fileExists(atPath: $0.path) }
-                    )
-                }
-                return AutomationResponseSupport.encodeResult(
-                    AutomationFileOperationResult(
-                        operation: request.method,
-                        applied: true,
-                        dryRun: false,
-                        confirmed: plans.count > 1 && (confirm || isTrusted),
-                        affectedTrackIDs: plans.map(\.trackID),
-                        files: appliedFiles,
-                        jobs: jobs,
-                        message: "File operation applied. Source reconciliation Jobs were started to update Track locations."
-                    ),
-                    for: request
-                )
-            } catch let error as AutomationFileOperationError {
-                return AutomationResponseSupport.invalidParameters(for: request, error: error)
-            } catch {
-                return .failure(
-                    for: request,
-                    error: AutomationError(
-                        code: .internalError,
-                        message: "The file operation failed; no further file mutation was attempted.",
-                        details: .object(["reason": .string(String(describing: error))])
-                    )
-                )
-            }
-
-        case AutomationMethod.filesDelete:
-            guard let session = sessionAccess.activeSession(for: request) else {
-                return sessionAccess.noActiveLibraryResponse(for: request)
-            }
-            guard let appSession else {
-                return .failure(
-                    for: request,
-                    error: AutomationError(
-                        code: .serverUnavailable,
-                        message: "The player App is no longer available.",
-                        retryable: true
-                    )
-                )
-            }
-            do {
-                let parameters = try AutomationParameters(request)
-                let trackIDs = try parameters.uuidArray("trackIDs", required: true)
-                let dryRun = try parameters.boolean("dryRun", default: false)
-                let confirm = try parameters.boolean("confirm", default: false)
-                let plans = try makeFileDeletePlans(trackIDs: trackIDs, session: session)
-                let affectedTracks = fileDeletionAffectedTracks(plans: plans, session: session)
-                let files = plans.map { AutomationFileAccess.makeFileSummary($0.track) }
-                if dryRun {
-                    return AutomationResponseSupport.encodeResult(
-                        AutomationFileOperationResult(
-                            operation: AutomationMethod.filesDelete,
-                            applied: false,
-                            dryRun: true,
-                            affectedTrackIDs: affectedTracks.map(\.id),
-                            files: files,
-                            message: "Preview only. Files will be moved to the macOS Trash after confirm=true and foreground confirmation. Tracks and Playlist membership will be preserved."
-                        ),
-                        for: request
-                    )
-                }
-                let isTrusted = plans.allSatisfy { plan in
-                    session.referencedSourceScope?.isTrustedAutomationPath(plan.from) == true
-                }
-                if !isTrusted || affectedTracks.contains(where: { $0.mediaSelection != nil }) {
-                    guard confirm else {
-                        return AutomationResponseSupport.confirmationRequired(
-                            for: request,
-                            message: "将音乐文件移到废纸篓需要 confirm=true，并由播放器在前台确认。",
-                            details: .object([
-                                "operation": .string(AutomationMethod.filesDelete),
-                                "fileCount": .number(Double(plans.count))
-                            ])
-                        )
-                    }
-                    guard await AutomationInteraction.confirmDestructiveOperation(
-                        title: "将音乐文件移到废纸篓？",
-                        message: "要将 \(plans.count) 个音乐文件移到 macOS 废纸篓吗？歌曲、元数据、播放记录和播放列表关系会保留。\n\n受影响的 \(affectedTracks.count) 首歌曲\n"
-                            + affectedTracks.map { "\($0.title)（\($0.artist)）" }.joined(separator: "\n")
-                    ) else {
-                        return AutomationResponseSupport.interactionCancelled(for: request)
-                    }
-                }
-
-                let outcome = try await session.runLibraryOperation(as: .other) {
-                    var succeeded: [UUID] = []
-                    var failures: [String] = []
-                    for plan in plans {
-                        do {
-                            try await MacOSLibraryRecycler().recycle(plan.from)
-                            succeeded.append(plan.trackID)
-                        } catch {
-                            failures.append("\(plan.trackID.uuidString): \(error.localizedDescription)")
-                        }
-                    }
-                    return (succeeded, failures)
-                }
-                let successfulPlans = plans.filter { outcome.0.contains($0.trackID) }
-                let successfulAffectedTracks = fileDeletionAffectedTracks(plans: successfulPlans, session: session)
-                let sourceIDs = Set(successfulPlans.flatMap(\.sourceIDs))
-                    .union(successfulAffectedTracks.flatMap {
-                        ($0.mediaLocator.referencedFile?.allSourceMemberships ?? []).map(\.sourceID)
-                    })
-                let jobs = sourceRefreshJobs(
-                    sourceIDs: sourceIDs,
-                    appSession: appSession,
-                    libraryID: session.context.id
-                )
-                let appliedFiles = plans.map { plan in
-                    AutomationFileAccess.makeFileSummary(
-                        plan.track,
-                        existsOverride: outcome.0.contains(plan.trackID) ? false : nil
-                    )
-                }
-                return AutomationResponseSupport.encodeResult(
-                    AutomationFileOperationResult(
-                        operation: AutomationMethod.filesDelete,
-                        applied: !outcome.0.isEmpty,
-                        dryRun: false,
-                        confirmed: confirm || isTrusted,
-                        affectedTrackIDs: successfulAffectedTracks.map(\.id),
-                        files: appliedFiles,
-                        jobs: jobs,
-                        failures: outcome.1,
-                        message: "Selected files were moved to the macOS Trash; the App started Source refresh Jobs to mark them missing without deleting Library records."
-                    ),
-                    for: request
-                )
-            } catch let error as AutomationFileOperationError {
-                return AutomationResponseSupport.invalidParameters(for: request, error: error)
-            } catch {
-                return .failure(
-                    for: request,
-                    error: AutomationError(
-                        code: .internalError,
-                        message: "The file deletion operation failed.",
-                        details: .object(["reason": .string(String(describing: error))])
-                    )
-                )
-            }
-
-        default:
-            return AutomationResponseSupport.unsupportedMethod(for: request)
         }
     }
 
-    private struct AutomationFilePlan {
-        let track: Track
-        let trackID: UUID
-        let from: URL
-        let destination: URL?
-        let sourceIDs: Set<UUID>
+    private nonisolated static func failure(_ track: TrackRecord, _ error: any Error) -> String { "\(track.id): \(error.localizedDescription)" }
+
+    // MARK: Looking
+
+    private func inspect(_ call: AutomationCall) async throws -> AutomationFileOperationResult {
+        let tracks = try await call.records(call.parameters.uuidArray("trackIDs", required: true))
+        let access = AutomationFileAccess(call.session)
+        let files = try await offMain { tracks.map { access.summary($0) } }
+        return AutomationFileOperationResult(operation: AutomationMethod.filesInspect, applied: false, dryRun: true, files: files,
+                                             message: "Physical file state inspected; no file system mutation was applied.")
     }
 
-    private func makeFilePlans(
-        method: String,
-        operations: [[String: AutomationJSONValue]],
-        session: LibrarySession
-    ) throws -> [AutomationFilePlan] {
-        guard session.context.mode == .referenced,
-              let sourceScope = session.referencedSourceScope else {
-            throw AutomationFileOperationError.referencedLibraryRequired
+    private func reveal(_ call: AutomationCall) async throws -> AutomationFileOperationResult {
+        let ids = try call.parameters.uuidArray("trackIDs", required: true)
+        guard ids.count <= 50 else { throw AutomationParameterError.outOfRange("trackIDs") }
+        let tracks = try await call.records(ids), dryRun = try call.dryRun()
+        let access = AutomationFileAccess(call.session)
+        let (files, failures) = try await offMain {
+            var files: [AutomationFileSummary] = [], failures: [String] = []
+            for track in tracks {
+                do { files.append(access.summary(track, url: try access.audioFile(of: track), exists: true)) } catch { failures.append(Self.failure(track, error)) }
+            }
+            return (files, failures)
         }
-        let tracksByID = Dictionary(
-            uniqueKeysWithValues: session.libraryViewModel.allTracks.map { ($0.id, $0) }
-        )
-        var seenTrackIDs = Set<UUID>()
-        var plans: [AutomationFilePlan] = []
+        if !dryRun, !files.isEmpty { NSWorkspace.shared.activateFileViewerSelecting(files.map { URL(fileURLWithPath: $0.path) }) }
+        return AutomationFileOperationResult(
+            operation: AutomationMethod.filesReveal, applied: !dryRun && !files.isEmpty, dryRun: dryRun, affectedTrackIDs: files.map(\.trackID), files: files,
+            failures: failures, message: dryRun ? "Preview only. Authorized existing files would be revealed in Finder." : "Authorized existing files were revealed in Finder.")
+    }
 
-        for operation in operations {
-            guard case let .string(rawTrackID) = operation["trackID"],
-                  let trackID = UUID(uuidString: rawTrackID),
-                  seenTrackIDs.insert(trackID).inserted else {
-                throw AutomationParameterError.invalidValue("operations.trackID")
+    // MARK: Copies
+
+    private nonisolated enum Part: String, CaseIterable, Sendable { case audio, lyrics, artwork, motion }
+
+    /// What one song's export writes beside its audio, all under one name.
+    private nonisolated struct Extras: Sendable {
+        var files: [URL] = []
+        var lyrics: [(ext: String, text: String)] = []
+    }
+
+    private nonisolated static func extras(_ track: TrackRecord, parts: Set<Part>, in store: LibraryStore) throws -> Extras {
+        var extras = Extras()
+        if parts.contains(.lyrics), let lyrics = try store.lyrics(track.id).first {
+            let ext = switch lyrics.format {
+            case .ttml: "ttml"
+            case .lrc: "lrc"
+            case .text: "txt"
             }
-            guard let track = tracksByID[trackID] else {
-                throw AutomationFileOperationError.trackNotFound(trackID)
+            extras.lyrics = [(ext, lyrics.text)]
+        }
+        if parts.contains(.artwork), let hash = track.artworkHash, let url = try store.artworkFileURL(hash: hash) { extras.files.append(url) }
+        if parts.contains(.motion) {
+            var links = try store.motionLinks(.track(track.id))
+            if links.isEmpty, let album = track.albumID { links = try store.motionLinks(.album(album)) }
+            for hash in links.compactMap(\.hash) { if let url = try store.motionFileURL(hash: hash) { extras.files.append(url) } }
+        }
+        return extras
+    }
+
+    private func export(_ call: AutomationCall) async throws -> AutomationFileOperationResult {
+        let ids = try call.parameters.uuidArray("trackIDs", required: true)
+        guard ids.count <= 500 else { throw AutomationParameterError.outOfRange("trackIDs") }
+        let names = try call.parameters.array("include")
+        let parts: Set<Part> = names.isEmpty ? [.audio] : try Set(names.map {
+            guard case .string(let name) = $0, let part = Part(rawValue: name) else { throw AutomationParameterError.invalidValue("include") }
+            return part
+        })
+        let tracks = try await call.records(ids), session = call.session
+        guard let destination = await AutomationInteraction.requestExportDirectory()?.standardizedFileURL else { throw AutomationFailure.interactionCancelled }
+        guard session.isOpen else { throw StoreLibrarySessionError.closed }
+        let isScoped = destination.startAccessingSecurityScopedResource()
+        defer { if isScoped { destination.stopAccessingSecurityScopedResource() } }
+        guard AutomationFileAccess.isDirectory(destination) else { throw AutomationParameterError.invalidValue("destination folder") }
+        guard !AutomationFileAccess.isAuthorized(destination, inside: session.context.rootURL) else {
+            throw AutomationParameterError.invalidValue("destination folder inside active Library")
+        }
+        let access = AutomationFileAccess(session), fileWorker = fileWorker
+        let (files, failures) = try await session.operations.run(as: .other) {
+            var files: [AutomationFileSummary] = [], failures: [String] = []
+            for track in tracks {
+                guard !Task.isCancelled else { break }
+                do {
+                    let extras = try await session.read { try Self.extras(track, parts: parts, in: $0) }
+                    let audio = parts.contains(.audio) ? try await offMain { try access.audioFile(of: track) } : nil
+                    let stem = audio?.deletingPathExtension().lastPathComponent ?? (track.originalFileName as NSString).deletingPathExtension
+                    let written = try await fileWorker.export(audio: audio, named: stem, files: extras.files, texts: extras.lyrics, to: destination)
+                    files += written.map { access.summary(track, url: $0, exists: true) }
+                } catch {
+                    failures.append(Self.failure(track, error))
+                }
             }
-            let current = try AutomationFileAccess.currentAuthorizedFile(for: track, session: session)
+            return (files, failures)
+        }
+        var seen: Set<UUID> = []
+        return AutomationFileOperationResult(
+            operation: AutomationMethod.filesExport, applied: !files.isEmpty, dryRun: false, affectedTrackIDs: files.map(\.trackID).filter { seen.insert($0).inserted },
+            files: files, failures: failures, message: "Files were copied to the App-authorized destination; Library originals were retained.")
+    }
+
+    // MARK: Moving
+
+    private struct Plan {
+        var track: TrackRecord
+        var from: URL
+        var destination: URL
+    }
+
+    /// Where automation may work without asking.
+    private func isTrusted(_ urls: [URL], _ session: StoreLibrarySession) async -> Bool {
+        guard let root = await session.trustedAudioRoot() else { return false }
+        return urls.allSatisfy { AutomationFileAccess.isAuthorized($0, inside: root) }
+    }
+
+    private func requireInPlace(_ session: StoreLibrarySession) throws {
+        guard !session.isManaged else { throw AutomationFileOperationError.referencedLibraryRequired }
+    }
+
+    private func plans(_ call: AutomationCall) async throws -> [Plan] {
+        try requireInPlace(call.session)
+        let operations = try call.parameters.objectArray("operations", required: true)
+        func text(_ operation: [String: AutomationJSONValue], _ key: String) throws -> String {
+            guard case .string(let value)? = operation[key] else { throw AutomationParameterError.missing("operations.\(key)") }
+            return value.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        func id(_ operation: [String: AutomationJSONValue], _ key: String) throws -> UUID {
+            guard case .string(let value)? = operation[key], let id = UUID(uuidString: value) else { throw AutomationParameterError.invalidValue("operations.\(key)") }
+            return id
+        }
+        let ids = try operations.map { try id($0, "trackID") }
+        guard Set(ids).count == ids.count else { throw AutomationParameterError.invalidValue("operations.trackID") }
+        let known = Dictionary(uniqueKeysWithValues: try await call.session.read { try $0.trackRecords(ids.map(\.uuidString)).value }.map { ($0.id, $0) })
+        let access = AutomationFileAccess(call.session)
+        var plans: [Plan] = [], taken: Set<String> = []
+        for (operation, trackID) in zip(operations, ids) {
+            guard let track = known[trackID.uuidString] else { throw AutomationFileOperationError.trackNotFound(trackID) }
+            let from = try access.sourceFile(of: track).url
             let destination: URL
-
-            if method == AutomationMethod.filesRename {
-                guard case let .string(rawName) = operation["name"] else {
-                    throw AutomationParameterError.missing("operations.name")
-                }
-                let name = try normalizedFileName(rawName, preservingExtensionOf: current.url)
-                destination = current.url.deletingLastPathComponent()
-                    .appendingPathComponent(name)
-                    .standardizedFileURL
+            if call.request.method == AutomationMethod.filesRename {
+                destination = from.deletingLastPathComponent().appendingPathComponent(try Self.fileName(text(operation, "name"), like: from)).standardizedFileURL
             } else {
-                guard case let .string(rawSourceID) = operation["sourceID"],
-                      let sourceID = UUID(uuidString: rawSourceID) else {
-                    throw AutomationParameterError.invalidValue("operations.sourceID")
-                }
-                guard case let .string(rawRelativePath) = operation["relativePath"] else {
-                    throw AutomationParameterError.missing("operations.relativePath")
-                }
-                let relativePath = rawRelativePath.trimmingCharacters(in: .whitespacesAndNewlines)
-                let root = try AutomationFileAccess.authorizedDirectoryRoot(sourceID: sourceID, sourceScope: sourceScope)
-                guard TrackMediaLocator.isSafeRelativePath(relativePath) else {
-                    throw AutomationFileOperationError.unsafeRelativePath(relativePath)
-                }
-                destination = root.appendingPathComponent(relativePath).standardizedFileURL
-                guard AutomationFileAccess.isAuthorizedPath(destination, inside: root) else {
-                    throw AutomationFileOperationError.unsafeRelativePath(relativePath)
-                }
+                let path = try text(operation, "relativePath"), root = try access.sourceFolder(id(operation, "sourceID"))
+                guard TrackMediaLocator.isSafeRelativePath(path) else { throw AutomationFileOperationError.unsafeRelativePath(path) }
+                destination = root.appendingPathComponent(path).standardizedFileURL
+                guard AutomationFileAccess.isAuthorized(destination, inside: root) else { throw AutomationFileOperationError.unsafeRelativePath(path) }
             }
-
-            guard current.url.path != destination.path else {
-                throw AutomationFileOperationError.destinationIsCurrentFile(destination.path)
-            }
-            guard !FileManager.default.fileExists(atPath: destination.path) else {
-                throw AutomationFileOperationError.destinationExists(destination.path)
-            }
-            var affectedSourceIDs = current.sourceIDs
-            if method == AutomationMethod.filesMove,
-               case let .string(rawSourceID) = operation["sourceID"],
-               let destinationSourceID = UUID(uuidString: rawSourceID) {
-                affectedSourceIDs.insert(destinationSourceID)
-            }
-            plans.append(
-                AutomationFilePlan(
-                    track: track,
-                    trackID: trackID,
-                    from: current.url,
-                    destination: destination,
-                    sourceIDs: affectedSourceIDs
-                )
-            )
+            guard from.path != destination.path else { throw AutomationFileOperationError.destinationIsCurrentFile(destination.path) }
+            guard !FileManager.default.fileExists(atPath: destination.path) else { throw AutomationFileOperationError.destinationExists(destination.path) }
+            guard taken.insert(destination.path).inserted else { throw AutomationFileOperationError.duplicateDestination }
+            plans.append(Plan(track: track, from: from, destination: destination))
         }
-
-        let destinationPaths = plans.compactMap(\.destination).map { $0.path }
-        guard Set(destinationPaths).count == destinationPaths.count else {
-            throw AutomationFileOperationError.duplicateDestination
-        }
-        let sourcePaths = Set(plans.map { $0.from.path })
-        guard plans.compactMap(\.destination).allSatisfy({ !sourcePaths.contains($0.path) }) else {
-            throw AutomationFileOperationError.destinationOverlapsSelection
-        }
+        // Two songs of one file would move it twice.
+        let sources = Set(plans.map(\.from.path))
+        guard sources.count == plans.count, sources.isDisjoint(with: taken) else { throw AutomationFileOperationError.destinationOverlapsSelection }
         return plans
     }
 
-    private func makeFileDeletePlans(
-        trackIDs: [UUID],
-        session: LibrarySession
-    ) throws -> [AutomationFilePlan] {
-        guard session.context.mode == .referenced else {
-            throw AutomationFileOperationError.referencedLibraryRequired
+    private static func fileName(_ name: String, like source: URL) throws -> String {
+        guard !name.isEmpty, name != ".", name != "..", !name.contains("/"), !name.contains("\\") else { throw AutomationFileOperationError.invalidFileName }
+        return source.pathExtension.isEmpty || name.contains(".") ? name : "\(name).\(source.pathExtension)"
+    }
+
+    private func move(_ call: AutomationCall) async throws -> AutomationFileOperationResult {
+        let method = call.request.method, session = call.session
+        let plans = try await plans(call), ids = plans.map { AutomationLibraryQueries.uuid($0.track.id) }
+        let access = AutomationFileAccess(session)
+        guard try !call.dryRun() else {
+            return AutomationFileOperationResult(operation: method, applied: false, dryRun: true, affectedTrackIDs: ids, files: plans.map { access.summary($0.track) },
+                                                 message: "Preview only. Set dryRun=false to apply the planned file operation.")
         }
-        let tracks = try AutomationFileAccess.automationTracks(ids: trackIDs, in: session.libraryViewModel.allTracks)
-        var plannedPaths = Set<String>()
-        var plans: [AutomationFilePlan] = []
+        let isTrusted = await isTrusted(plans.flatMap { [$0.from, $0.destination] }, session)
+        if plans.count > 1, !isTrusted {
+            try await call.confirmed(
+                details: .object(["operation": .string(method), "fileCount": .number(Double(plans.count))]),
+                title: method == AutomationMethod.filesRename ? "重命名多个音乐文件？" : "移动多个音乐文件？",
+                text: "这会改变 \(plans.count) 个音乐文件在磁盘上的位置，资料库会记下新位置。")
+        }
+        let fileWorker = fileWorker
+        let failures = try await session.operations.run(as: .other) {
+            try await fileWorker.move(plans.map { AutomationFileWorker.Move(from: $0.from, destination: $0.destination) })
+            var failures: [String] = []
+            for plan in plans {
+                do { try await session.sync?.follow(plan.track.id, to: plan.destination) } catch {
+                    Log.error("[AutomationFiles] new place of \(plan.track.id) not recorded: \(error)", category: .library)
+                    failures.append("\(plan.track.id): the file was moved; its new place will be recorded by the next Source scan")
+                }
+            }
+            return failures
+        }
+        let now = Dictionary(uniqueKeysWithValues: try await call.records(ids).map { ($0.id, $0) })
+        return AutomationFileOperationResult(
+            operation: method, applied: true, dryRun: false, confirmed: plans.count > 1, affectedTrackIDs: ids,
+            files: plans.map { access.summary(now[$0.track.id] ?? $0.track, url: $0.destination) }, failures: failures,
+            message: "File operation applied; the Tracks play from their new locations.")
+    }
+
+    /// The file was moved or replaced outside the App: the song plays from
+    /// where it is now.
+    private func relocate(_ call: AutomationCall) async throws -> AutomationFileOperationResult {
+        let method = call.request.method, session = call.session, parameters = call.parameters
+        try requireInPlace(session)
+        let id = try parameters.uuid("trackID", required: true)!, track = try await call.record(id)
+        try call.expect(try parameters.string("expectedRevision"), is: AutomationRevision.token(track.revision))
+        let path = AutomationInteraction.expandPath(try parameters.string("path", required: true)!.trimmingCharacters(in: .whitespacesAndNewlines))
+        guard !path.isEmpty, let sync = session.sync else { throw AutomationParameterError.invalidValue("path") }
+        let access = AutomationFileAccess(session)
+        if try call.dryRun() {
+            return AutomationFileOperationResult(operation: method, applied: false, dryRun: true, affectedTrackIDs: [id], files: [access.summary(track)],
+                                                 message: "Preview only. The Track would play from \(path); the App asks for access when it has none.")
+        }
+        let url = try await call.place(path, .file), plan = try await sync.relocation(of: track.id, to: url)
+        if plan.foundCount == 0 {
+            try await call.confirmed(details: .object(["trackID": .string(track.id), "path": .string(url.path), "sameRecording": .boolean(false)]),
+                                     title: StoreSyncService.otherLengthTitle(url), text: StoreSyncService.otherLengthMessage)
+        }
+        try await sync.apply(plan)
+        // Songs cut from one file move together.
+        let affected = try await session.read { store in try store.trackRecords(try store.trackIDs(sharing: [track.assetID])).value }
+        return AutomationFileOperationResult(
+            operation: method, applied: true, dryRun: false, confirmed: plan.foundCount == 0, affectedTrackIDs: affected.map { AutomationLibraryQueries.uuid($0.id) },
+            files: affected.map { access.summary($0, url: url) }, message: "The Track plays from its new file.")
+    }
+
+    // MARK: Trash
+
+    private func delete(_ call: AutomationCall) async throws -> AutomationFileOperationResult {
+        let session = call.session, method = AutomationMethod.filesDelete
+        try requireInPlace(session)
+        let tracks = try await call.records(call.parameters.uuidArray("trackIDs", required: true))
+        let access = AutomationFileAccess(session)
+        var files: [(track: TrackRecord, url: URL)] = [], paths: Set<String> = []
         for track in tracks {
-            let current = try AutomationFileAccess.currentAuthorizedFile(for: track, session: session)
-            guard plannedPaths.insert(current.url.path).inserted else { continue }
-            plans.append(AutomationFilePlan(
-                track: track,
-                trackID: track.id,
-                from: current.url,
-                destination: nil,
-                sourceIDs: current.sourceIDs
-            ))
+            let url = try access.sourceFile(of: track).url
+            if paths.insert(url.path).inserted { files.append((track, url)) }
         }
-        return plans
-    }
-
-    private func fileDeletionAffectedTracks(
-        plans: [AutomationFilePlan],
-        session: LibrarySession
-    ) -> [Track] {
-        let paths = Set(plans.map { $0.from.standardizedFileURL.path })
-        let selectedIDs = Set(plans.map(\.trackID))
-        return session.libraryViewModel.allTracks.filter { track in
-            selectedIDs.contains(track.id) || AutomationFileAccess.automationTrackFileURLs(track, in: session).contains {
-                paths.contains($0.standardizedFileURL.path)
+        // Songs cut from one file lose it together.
+        let assets = files.map(\.track.assetID)
+        let affected = try await session.read { store in try store.trackRecords(try store.trackIDs(sharing: assets)).value }
+        func ids(_ tracks: [TrackRecord]) -> [UUID] { tracks.map { AutomationLibraryQueries.uuid($0.id) } }
+        guard try !call.dryRun() else {
+            return AutomationFileOperationResult(
+                operation: method, applied: false, dryRun: true, affectedTrackIDs: ids(affected), files: files.map { access.summary($0.track) },
+                message: "Preview only. Files will be moved to the macOS Trash after confirm=true and foreground confirmation. Tracks and Playlist membership will be preserved.")
+        }
+        let isTrusted = await isTrusted(files.map(\.url), session)
+        if !isTrusted || affected.contains(where: { $0.segmentIndex != nil }) {
+            let named = affected.prefix(20).map { "\($0.title)（\($0.artist)）" }.joined(separator: "\n") + (affected.count > 20 ? "\n……" : "")
+            try await call.confirmed(
+                details: .object(["operation": .string(method), "fileCount": .number(Double(files.count))]), title: "将音乐文件移到废纸篓？",
+                text: "要将 \(files.count) 个音乐文件移到废纸篓吗？歌曲、元数据、播放记录和播放列表关系会保留。\n\n受影响的 \(affected.count) 首歌曲\n" + named)
+        }
+        let plans = files
+        let (gone, failures) = try await session.operations.run(as: .other) {
+            var gone: Set<String> = [], failures: [String] = []
+            for (track, url) in plans {
+                do {
+                    try await LibraryManager.moveToTrash(url)
+                    gone.insert(track.assetID)
+                } catch {
+                    failures.append(Self.failure(track, error))
+                }
             }
+            return (gone, failures)
         }
-    }
-
-    private func normalizedFileName(
-        _ rawName: String,
-        preservingExtensionOf source: URL
-    ) throws -> String {
-        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty,
-              name != ".",
-              name != "..",
-              !name.contains("/"),
-              !name.contains("\\") else {
-            throw AutomationFileOperationError.invalidFileName
+        var folders: [String: Set<String>] = [:]
+        for place in files.filter({ gone.contains($0.track.assetID) }).flatMap(\.track.locations) {
+            guard let source = place.sourceID, let path = place.relativePath else { continue }
+            folders[source, default: []].insert((path as NSString).deletingLastPathComponent)
         }
-        if source.pathExtension.isEmpty || name.contains(".") {
-            return name
-        }
-        return "\(name).\(source.pathExtension)"
-    }
-
-    private func sourceRefreshJobs(
-        sourceIDs: Set<UUID>,
-        appSession: AppSessionHost,
-        libraryID: UUID
-    ) -> [AutomationJobSummary] {
-        sourceIDs
-            .sorted { $0.uuidString < $1.uuidString }
-            .compactMap { sourceID in
-                appSession.startSourceRefreshJob(sourceID: sourceID, libraryID: libraryID)
-            }
-            .map(AutomationJobProjection.makeJobSummary)
+        await session.sync?.look(in: folders)
+        return AutomationFileOperationResult(
+            operation: method, applied: !gone.isEmpty, dryRun: false, confirmed: true, affectedTrackIDs: ids(affected.filter { gone.contains($0.assetID) }),
+            files: files.map { access.summary($0.track, url: $0.url, exists: gone.contains($0.track.assetID) ? false : nil) }, failures: failures,
+            message: "Selected files were moved to the macOS Trash; their Tracks are marked missing and stay in the Library.")
     }
 }

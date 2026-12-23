@@ -17,7 +17,7 @@ nonisolated enum ManualLikeState: String, Codable, CaseIterable, Sendable {
 }
 
 /// Comprehensive playback statistics for a track.
-/// Stored in meta.json sidecar and used for preference scoring.
+/// Stored in the library and used for preference scoring.
 nonisolated struct TrackPreferenceStats: Codable, Equatable, Sendable {
     // MARK: - Basic Counts
 
@@ -52,16 +52,6 @@ nonisolated struct TrackPreferenceStats: Codable, Equatable, Sendable {
     /// User's explicit like/dislike state.
     var manualLikeState: ManualLikeState = .none
 
-    // MARK: - Cached Scores
-
-    /// Cached V2 finalPreference computed from persisted stats only.
-    /// Runtime shuffle penalties are not included in this value.
-    var preferenceScoreCache: Double = 0
-
-    /// Cached V2 base weight for random selection.
-    /// Runtime history / artist / album penalties are applied by ShuffleSession at sample time.
-    var effectiveWeightCache: Double = 1.0
-
     // MARK: - Versioning
 
     /// Schema version for migration support.
@@ -77,8 +67,6 @@ nonisolated struct TrackPreferenceStats: Codable, Equatable, Sendable {
         case lastCompletedAt
         case lastSkippedAt
         case manualLikeState
-        case preferenceScoreCache
-        case effectiveWeightCache
     }
 
     init(
@@ -90,9 +78,7 @@ nonisolated struct TrackPreferenceStats: Codable, Equatable, Sendable {
         lastPlayedAt: Date? = nil,
         lastCompletedAt: Date? = nil,
         lastSkippedAt: Date? = nil,
-        manualLikeState: ManualLikeState = .none,
-        preferenceScoreCache: Double = 0,
-        effectiveWeightCache: Double = 1.0
+        manualLikeState: ManualLikeState = .none
     ) {
         self.playCount = playCount
         self.completePlayCount = completePlayCount
@@ -103,29 +89,9 @@ nonisolated struct TrackPreferenceStats: Codable, Equatable, Sendable {
         self.lastCompletedAt = lastCompletedAt
         self.lastSkippedAt = lastSkippedAt
         self.manualLikeState = manualLikeState
-        self.preferenceScoreCache = preferenceScoreCache
-        self.effectiveWeightCache = effectiveWeightCache
     }
 
     // MARK: - Computed Properties
-
-    /// Average completion ratio across all plays.
-    var averageCompletionRatio: Double {
-        guard playCount > 0 else { return 0 }
-        return Double(completePlayCount) / Double(playCount)
-    }
-
-    /// Skip ratio (lower is better).
-    var skipRatio: Double {
-        guard playCount > 0 else { return 0 }
-        return Double(skipCount) / Double(playCount)
-    }
-
-    /// Quick skip ratio (lower is better, high indicates strong dislike).
-    var quickSkipRatio: Double {
-        guard playCount > 0 else { return 0 }
-        return Double(quickSkipCount) / Double(playCount)
-    }
 
     /// Whether this track has enough data for reliable scoring.
     var hasReliableData: Bool {

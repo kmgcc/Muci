@@ -7,20 +7,26 @@
 
 import AppKit
 import Foundation
+import MuciLibraryStore
 import OSLog
 
 /// Lets a measurement script repeat the navigation, fullscreen and skin actions
 /// that drive memory, without accessibility access. Inactive unless the process
-/// is launched with `KMGCCC_DEBUG_UI_HOOKS=1`. Each action is a Darwin
-/// notification, for example `notifyutil -p kmgccc.player.debug.route.home`;
-/// it calls the same entry point as the sidebar row, menu command or setting it
-/// stands for, then logs the resulting state in the `ui` category.
+/// is launched with `KMGCCC_DEBUG_UI_HOOKS=1` or in test mode (`AppTestMode`).
+/// Each action is a Darwin notification, for example
+/// `notifyutil -p kmgccc.player.debug.route.home`; it calls the same entry
+/// point as the sidebar row, menu command or setting it stands for, then logs
+/// the resulting state in the `ui` category.
 @MainActor
 enum DebugUIHooks {
     fileprivate static let prefix = "kmgccc.player.debug."
     private static let actions = [
         "state",
-        "route.home", "route.allsongs", "route.playlist.1", "route.playlist.2", "route.playlist.3",
+        "route.home", "route.allsongs", "route.folders",
+        "route.albums", "route.artists", "route.playlists",
+        "route.playlist.1", "route.playlist.2", "route.playlist.3",
+        "route.album.1", "route.album.2", "route.artist.1", "route.artist.2",
+        "browse.back", "browse.forward",
         "fullscreen.embedded.enter", "fullscreen.embedded.exit",
         "fullscreen.system.enter", "fullscreen.system.exit",
         "fullscreen.lyrics.toggle",
@@ -34,6 +40,7 @@ enum DebugUIHooks {
         // the lyrics clock is running.
         "playback.play", "playback.pause", "playback.toggle",
         "memory.relief",
+        "library.import",
     ]
     /// Release has no hook path at all: the compiler folds this to `false`, so
     /// `record` and `installIfEnabled` cost nothing and no notification is
@@ -41,11 +48,16 @@ enum DebugUIHooks {
     /// `#if DEBUG` one by one.
     private nonisolated static let isEnabled: Bool = {
         #if DEBUG
-        ProcessInfo.processInfo.environment["KMGCCC_DEBUG_UI_HOOKS"] == "1"
+        isRequested(in: ProcessInfo.processInfo.environment)
         #else
         false
         #endif
     }()
+    #if DEBUG
+    nonisolated static func isRequested(in environment: [String: String]) -> Bool {
+        environment["KMGCCC_DEBUG_UI_HOOKS"] == "1" || AppTestMode.isRequested(in: environment)
+    }
+    #endif
     nonisolated static var diagnosticsEnabled: Bool { isEnabled }
     private static weak var appSession: AppSessionHost?
     private static var isInstalled = false
@@ -91,12 +103,27 @@ enum DebugUIHooks {
             select(.home, in: appSession)
         case "route.allsongs":
             select(.allSongs, in: appSession)
+        case "route.folders":
+            select(.folders, in: appSession)
+        case "route.albums":
+            select(.allAlbums, in: appSession)
+        case "route.artists":
+            select(.allArtists, in: appSession)
+        case "route.playlists":
+            select(.allPlaylists, in: appSession)
         case let route where route.hasPrefix("route.playlist."):
-            guard let libraryVM = appSession.libraryVM,
-                  let position = Int(route.dropFirst("route.playlist.".count)) else { break }
-            let playlists = libraryVM.sortedPlaylistsForDisplay()
-            guard playlists.indices.contains(position - 1) else { break }
-            select(.playlist(playlists[position - 1].id), in: appSession)
+            let ids = appSession.storeSession?.collections?.playlists.value?.map(\.id) ?? []
+            if let id = item(route, "route.playlist.", in: ids) { select(.playlist(id), in: appSession) }
+        case let route where route.hasPrefix("route.album."):
+            let ids = appSession.storeSession?.collections?.albums.value?.map(\.id) ?? []
+            if let id = item(route, "route.album.", in: ids) { select(.album(id), in: appSession) }
+        case let route where route.hasPrefix("route.artist."):
+            let ids = appSession.storeSession?.collections?.artists.value?.map(\.id) ?? []
+            if let id = item(route, "route.artist.", in: ids) { select(.artist(id), in: appSession) }
+        case "browse.back":
+            appSession.storeSession?.browse?.goBack()
+        case "browse.forward":
+            appSession.storeSession?.browse?.goForward()
         case "fullscreen.embedded.enter":
             PlaybackCommandActions.enterWindowedFullscreenNowPlaying(appSession: appSession)
         case "fullscreen.embedded.exit":
@@ -144,18 +171,40 @@ enum DebugUIHooks {
         case "memory.relief":
             // Measures how much the routine malloc relief returns at this moment.
             measure("relief") { CacheManager.trimProcessMemory() }
+        case "library.import":
+            // The picker's way in, for the paths listed in a file, one a line.
+            guard let list = ProcessInfo.processInfo.environment["KMGCCC_DEBUG_IMPORT_LIST"],
+                  let paths = try? String(contentsOfFile: list, encoding: .utf8).split(separator: "\n"),
+                  let importer = appSession.storeSession?.importer else { break }
+            let urls = paths.map { URL(fileURLWithPath: String($0)) }
+            let start = ContinuousClock.now
+            Task {
+                let summary = await importer.importFiles(urls, to: importer.currentTarget(), origin: .menu)
+                let failures = summary?.failures.map { "\($0.url.lastPathComponent): \($0.message)" } ?? []
+                let line = "debug-ui import \(String(describing: start.duration(to: .now))) new=\(summary?.newTracks ?? -1) "
+                    + "duplicates=\(summary?.duplicates ?? -1) failed=\(summary?.failed ?? -1) \(failures)"
+                logger.notice("\(line, privacy: .public)")
+            }
         default:
             break
         }
         logState(action: action, appSession: appSession)
     }
 
-    /// Mirrors the sidebar row action.
-    private static func select(_ selection: LibrarySelection, in appSession: AppSessionHost) {
-        guard let libraryVM = appSession.libraryVM else { return }
-        appSession.uiState.clearHomeNavigationContext()
-        libraryVM.selectOrResetCurrentSelection(selection)
+    /// Mirrors the sidebar row action: list pages push, the rest select.
+    private static func select(_ target: BrowseSelection, in appSession: AppSessionHost) {
+        guard let browse = appSession.storeSession?.browse else { return }
+        switch target {
+        case .allPlaylists, .allAlbums, .allArtists: browse.push(target)
+        default: browse.select(target)
+        }
         appSession.uiState.showLibrary()
+    }
+
+    /// The 1-based `position` at the end of `route`, in the list's current order.
+    private static func item(_ route: String, _ prefix: String, in ids: [String]) -> String? {
+        guard let position = Int(route.dropFirst(prefix.count)), ids.indices.contains(position - 1) else { return nil }
+        return ids[position - 1]
     }
 
     private static func measure(_ name: String, _ operation: () -> Void) {
@@ -195,7 +244,8 @@ enum DebugUIHooks {
     }
 
     private static func logState(action: String, appSession: AppSessionHost) {
-        let selection = appSession.libraryVM.map { String(describing: $0.currentSelection) } ?? "nil"
+        let browse = appSession.storeSession?.browse
+        let selection = browse.map { $0.selection.queueIdentity } ?? "nil"
         var line = "debug-ui action=\(action) selection=\(selection) "
             + "content=\(appSession.uiState.contentMode) "
             + "fullscreen=\(FullscreenWindowManager.shared.presentationMode) "
@@ -208,8 +258,9 @@ enum DebugUIHooks {
                 "\(Int($0.contentView?.bounds.width ?? 0))x\(Int($0.contentView?.bounds.height ?? 0))"
                     + ":visible=\($0.occlusionState.contains(.visible))"
             }
-            let playlists = appSession.libraryVM?.sortedPlaylistsForDisplay().prefix(3).map(\.name) ?? []
-            line += " | playlists=\(playlists) fullscreenSkins=\(SkinRegistry.fullscreenOptions.map(\.id))"
+            let playlists = appSession.storeSession?.collections?.playlists.value?.prefix(3).map(\.name) ?? []
+            line += " | back=\(browse?.backStack.count ?? 0) forward=\(browse?.forwardStack.count ?? 0)"
+                + " playlists=\(playlists) fullscreenSkins=\(SkinRegistry.fullscreenOptions.map(\.id))"
                 + " windowSkins=\(SkinRegistry.nowPlayingOptions.map(\.id))"
                 + " motionEnabled=\(AppSettings.shared.motionArtworkEnabled) windows=\(windows)"
         }

@@ -12,8 +12,20 @@ import MediaPlayer
 /// Origin of a playback queue handed over from the library UI. Kept at file
 /// scope so playback-layer services can reference it without importing the
 /// view model type (§16 inversion).
-enum LibraryQueueSource: Equatable {
+nonisolated enum LibraryQueueSource: Equatable, Sendable {
     case librarySelection(String)
+
+    var identity: String {
+        switch self { case .librarySelection(let identity): identity }
+    }
+
+    /// Whether shuffle goes on through the whole library. A playlist, an
+    /// album, an artist, a folder or any other list keeps to its own songs.
+    var continuesInLibrary: Bool { Self.libraryWide.contains(identity) }
+
+    private static let libraryWide: Set<String> = [
+        "home", "allSongs", "allPlaylists", "allAlbums", "allArtists", "folders", "search"
+    ]
 }
 
 /// Observable ViewModel for playback control.
@@ -112,7 +124,7 @@ final class PlayerViewModel {
         startPolicy: PlaybackStartPolicy = .useSavedMode
     ) {
         activeLibraryQueueSource = libraryQueueSource
-        playbackService.playTracks(tracks, startingAt: index, startPolicy: startPolicy)
+        playbackService.playTracks(tracks, startingAt: index, source: libraryQueueSource, startPolicy: startPolicy)
         queueMutationRevision &+= 1
         startLevelMeterIfNeeded()
         nowPlayingService.updateNowPlaying(force: true)
@@ -127,7 +139,8 @@ final class PlayerViewModel {
         positionSeconds: Double,
         queueSnapshot: PlaybackQueueSnapshot? = nil
     ) {
-        activeLibraryQueueSource = nil
+        activeLibraryQueueSource = queueSnapshot?.followsSource == true
+            ? queueSnapshot?.queueSource.map(LibraryQueueSource.librarySelection) : nil
         playbackService.restorePausedPlayback(
             tracks,
             startingAt: index,
@@ -169,7 +182,9 @@ final class PlayerViewModel {
     }
 
     func playbackQueueSnapshot() -> PlaybackQueueSnapshot? {
-        playbackService.playbackQueueSnapshot()
+        var snapshot = playbackService.playbackQueueSnapshot()
+        if activeLibraryQueueSource != nil { snapshot?.followsSource = true }
+        return snapshot
     }
 
     @discardableResult

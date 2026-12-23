@@ -4,11 +4,13 @@
 //
 //  Home page root container.
 //
-//  Mounted by `HomeFullWindowRoot` inside the AppKit window's full-window
-//  Home host (a sibling layer between the art background and the split
-//  view). Reads `HomeWindowLayoutState.shared` to decide which sections
-//  align inside the center column (Hero / Playlists / Insights / footer)
-//  and which extend to full window width (album / artist carousels).
+//  `HomePage` lays out the sections; `StoreHomeView` supplies its content
+//  and actions. Mounted by `HomeFullWindowRoot`
+//  inside the AppKit window's full-window Home host (a sibling layer
+//  between the art background and the split view). Reads
+//  `HomeWindowLayoutState.shared` to decide which sections align inside
+//  the center column (Hero / Playlists / Insights / footer) and which
+//  extend to full window width (album / artist carousels).
 //
 
 import AppKit
@@ -16,24 +18,23 @@ import MotionKit
 import PopupKit
 import SwiftUI
 
-struct HomeView: View {
-    @Environment(LibraryViewModel.self) private var libraryVM
-    @Environment(PlayerViewModel.self) private var playerVM
-    /// Command owner only. When Home has tracks, do not observe coordinator
-    /// playback state here; `activeSource` is only read for the empty-library
-    /// branch so toggling source modes updates the placeholder without
-    /// subscribing Home to live presentation or progress updates.
-    let playbackCoordinator: PlaybackCoordinator
-    @Environment(LibraryCacheServices.self) private var cacheServices
+/// The Home page: the sections in the user's order over the ambient
+/// backdrop. Content and actions come from the library's root view.
+struct HomePage: View {
+    let content: HomeContent
+    /// The first content is still being built.
+    let isPreparing: Bool
+    /// The library is empty and another player's song is shown.
+    var isExternalEmptyState = false
+    /// Warms the covers the layout shows first.
+    var warmArtwork: ((HomeLayoutMode, [HomeSection]) -> Void)?
+
+    @Environment(\.homeActions) private var actions
     @Environment(AppSettings.self) private var settings
     @Environment(\.colorScheme) private var colorScheme
-
-    @Environment(HomeViewModel.self) private var homeVM
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.motionPolicy) private var configuredMotionPolicy
     @Environment(\.motionTokens) private var motionTokens
-    @State private var didPassStartupGate = false
-    @State private var startupFallbackExpired = false
     @State private var layout = HomeWindowLayoutState.shared
     /// Stored as a plain `let` to a singleton — NEVER `@StateObject` or
     /// `@ObservedObject`. The motion state's `scrollOffsetY` publishes on
@@ -42,41 +43,22 @@ struct HomeView: View {
     /// Insights and tank scroll smoothness. Only the AppKit ambient layer
     /// reacts to scroll motion; SwiftUI bodies stay decoupled.
     private let ambientMotion = HomeAmbientMotionState.shared
-    /// Sample playback history only when Home is activated. Keeping the store
-    /// behind a plain provider prevents its per-play revision from becoming a
-    /// Home body dependency.
-    private let listeningFootprintProvider: () -> [Date: Int]
-
-    init(
-        playbackCoordinator: PlaybackCoordinator,
-        listeningFootprintProvider: @escaping () -> [Date: Int]
-    ) {
-        self.playbackCoordinator = playbackCoordinator
-        self.listeningFootprintProvider = listeningFootprintProvider
-    }
-
-    private func traceBodyChanges() {
-        guard HomeDebugFlags.logBodyChanges else { return }
-        let _ = Self._printChanges()
-        Log.debug("[HomeView/body] re-eval homeVM.total=\(homeVM.totalTrackCount) state=\(libraryVM.state)", category: .ui)
-    }
 
     private var motionPolicy: MotionPolicy {
         configuredMotionPolicy.resolving(accessibilityReduceMotion: reduceMotion)
     }
 
     var body: some View {
-        let _ = traceBodyChanges()
         HomeThemeSnapshotReader { homeTheme in
             PagePresentation(
                 revision: contentTransitionKey,
                 colorScheme: colorScheme,
                 accentColor: homeTheme.accentColor,
-                isPresented: (layout.allowsHomeInteraction || (layout.isHomeMode && layout.isEmbeddedFullscreenActive && !layout.isHomeSearchActive)) && !shouldShowStartupLoading
+                isPresented: (layout.allowsHomeInteraction || (layout.isHomeMode && layout.isEmbeddedFullscreenActive && !layout.isHomeSearchActive)) && !isPreparing
             ) {
-                if shouldShowStartupLoading {
+                if isPreparing {
                     startupLoadingView
-                } else if homeVM.totalTrackCount == 0 {
+                } else if content.stats.totalTrackCount == 0 {
                     if isExternalEmptyState {
                         externalBrandEmptyView(theme: homeTheme)
                     } else {
@@ -86,179 +68,18 @@ struct HomeView: View {
                     scrollContent(theme: homeTheme)
                 }
             } placeholder: {
-                if shouldShowStartupLoading { startupLoadingView }
+                if isPreparing { startupLoadingView }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .onAppear {
-            let token = FirstUseHitchDiagnostics.begin(
-                "HomeView.onAppear",
-                detail: "tracks=\(homeVM.totalTrackCount), state=\(libraryVM.state)"
-            )
-            FirstUseHitchDiagnostics.end(token)
-        }
-        .task(id: "\(startupPreparationToken)-\(layout.allowsHomeInteraction)") {
-            guard layout.allowsHomeInteraction else { return }
-            let token = FirstUseHitchDiagnostics.begin(
-                "HomeView.task",
-                detail: "tracks=\(homeVM.totalTrackCount), state=\(libraryVM.state)"
-            )
-            defer { FirstUseHitchDiagnostics.end(token) }
-
-            await prepareStartupGate()
-        }
-        .onChange(of: libraryVM.homeContentRevision) { _, _ in
-            homeVM.scheduleDeferredRefresh(
-                from: libraryVM,
-                playbackIsActive: { playbackIsActive }
-            )
-            if !didPassStartupGate {
-                Task { await prepareStartupGate() }
-            }
-        }
-        // `trackUpdateEvent` is deliberately not observed here. It is an
-        // auxiliary-data signal for detail/lyrics owners (lyrics, artwork and
-        // preference metadata), and it can arrive while the current song is
-        // playing. Home owns an activation-time footprint snapshot and must
-        // not rebuild or re-evaluate its hierarchy for those events.
-        .onReceive(NotificationCenter.default.publisher(for: .playbackTrackDidChange)) { _ in
-            // The home artwork preheater only fills caches. Stop it at the
-            // transport boundary so it cannot compete with the new track's
-            // first frames or the fullscreen lyric layer commit.
-            homeVM.cancelDeferredRefresh()
-            HomeArtworkPreheater.shared.cancel()
-        }
-        .onChange(of: libraryVM.artistSortKey) { _, _ in
-            homeVM.refreshArtistAlbumSort(from: libraryVM)
-        }
-        .onChange(of: libraryVM.albumSortKey) { _, _ in
-            homeVM.refreshArtistAlbumSort(from: libraryVM)
-        }
-        .onChange(of: libraryVM.playlistSortKey) { _, _ in
-            homeVM.refreshArtistAlbumSort(from: libraryVM)
-        }
-        .onChange(of: libraryVM.collectionSortRevision) { _, _ in
-            homeVM.refreshArtistAlbumSort(from: libraryVM)
-        }
-        .onChange(of: libraryVM.trackSortOrder) { _, _ in
-            homeVM.refreshArtistAlbumSort(from: libraryVM)
-        }
-        .onChange(of: libraryVM.artistSortOrder) { _, _ in
-            homeVM.refreshArtistAlbumSort(from: libraryVM)
-        }
-        .onChange(of: libraryVM.albumSortOrder) { _, _ in
-            homeVM.refreshArtistAlbumSort(from: libraryVM)
-        }
-        .onChange(of: libraryVM.state) { _, new in
-            if new == .loaded {
-                Task { await prepareStartupGate() }
-            }
-        }
-    }
-
-    private var shouldShowStartupLoading: Bool {
-        guard !startupFallbackExpired else { return false }
-        guard !didPassStartupGate else { return false }
-        guard !libraryVM.loadingPhase.isFailed else { return false }
-
-        if libraryVM.state == .loading || libraryVM.loadingPhase.isLoading {
-            return true
-        }
-        return libraryVM.state == .loaded && !homeVM.hasPreparedContent
-    }
-
-    private var isExternalEmptyState: Bool {
-        homeVM.totalTrackCount == 0 && playbackCoordinator.activeSource.isExternal
     }
 
     private var contentTransitionKey: String {
-        if shouldShowStartupLoading { return "loading" }
-        if homeVM.totalTrackCount == 0 {
-            return playbackCoordinator.activeSource.isExternal ? "empty-brand" : "empty-local"
+        if isPreparing { return "loading" }
+        if content.stats.totalTrackCount == 0 {
+            return isExternalEmptyState ? "empty-brand" : "empty-local"
         }
         return "content"
-    }
-
-    private var startupPreparationToken: String {
-        let stateToken = libraryVM.state == .loading ? "loading" : "loaded"
-        let phaseToken: String
-        if libraryVM.loadingPhase.isLoading {
-            phaseToken = "loading"
-        } else if libraryVM.loadingPhase.isFailed {
-            phaseToken = "failed"
-        } else {
-            phaseToken = "settled"
-        }
-        return "\(stateToken)|\(phaseToken)|tracks:\(homeVM.totalTrackCount)"
-    }
-
-    private func prepareStartupGate() async {
-        if libraryVM.state == .loading, !didPassStartupGate {
-            homeVM.invalidatePreparedContentForStartupGate()
-        }
-
-        if libraryVM.state == .loaded || libraryVM.loadingPhase.isFailed {
-            // The All Artists / All Albums pages change the shared sort while
-            // Home is unmounted, so re-entering Home must reconcile the rails
-            // with the sort the user just picked. The call is signature-gated,
-            // so an unchanged sort costs only the hash.
-            if libraryVM.state == .loaded, homeVM.hasPreparedContent {
-                homeVM.refreshArtistAlbumSort(from: libraryVM)
-            }
-
-            if !libraryVM.allTracks.isEmpty, !homeVM.hasPreparedContent {
-                // The first Home snapshot is required to render the page at
-                // startup. It is a one-time aggregation, so do not park it
-                // behind active playback; doing that lets the four-second
-                // fallback reveal an empty scrollContent and leaves Home
-                // blank until another view transition happens. Subsequent
-                // library/statistics changes still use the deferred path.
-                homeVM.refresh(from: libraryVM)
-            }
-
-            if libraryVM.allTracks.isEmpty || homeVM.hasPreparedContent || libraryVM.loadingPhase.isFailed {
-                homeVM.refreshListeningFootprint(
-                    dailyPlayCounts: listeningFootprintProvider()
-                )
-                revealStartupContent()
-                return
-            }
-        }
-
-        guard shouldShowStartupLoading else { return }
-
-        try? await Task.sleep(for: .seconds(4))
-        guard !Task.isCancelled, shouldShowStartupLoading else { return }
-
-        if libraryVM.state == .loaded, !libraryVM.allTracks.isEmpty, !homeVM.hasPreparedContent {
-            // Keep the startup gate honest: never reveal the full Home
-            // hierarchy while its required snapshot is still empty.
-            homeVM.refresh(from: libraryVM)
-        }
-
-        guard libraryVM.allTracks.isEmpty
-            || homeVM.hasPreparedContent
-            || libraryVM.loadingPhase.isFailed
-        else {
-            return
-        }
-
-        homeVM.refreshListeningFootprint(
-            dailyPlayCounts: listeningFootprintProvider()
-        )
-        startupFallbackExpired = true
-        revealStartupContent()
-    }
-
-    private var playbackIsActive: Bool {
-        // `PlayerViewModel.isPlaying` changes only at the transport boundary;
-        // the coordinator's live `presentation` changes several times per
-        // second and must not drive Home's deferred-refresh gate.
-        playerVM.isPlaying
-    }
-
-    private func revealStartupContent() {
-        didPassStartupGate = true
     }
 
     private func centerPaneContainer<Content: View>(
@@ -418,17 +239,7 @@ struct HomeView: View {
         }
         .scrollbarViewport()
         .task(id: homeArtworkPreheatToken(mode: mode, sectionOrder: settings.homeSectionOrder)) {
-            HomeArtworkPreheater.shared.schedule(
-                heroTrack: homeVM.heroTrack,
-                albums: homeVM.albums,
-                artists: homeVM.artists,
-                playlists: homeVM.playlists,
-                preferenceRanking: homeVM.preferenceRanking,
-                libraryVM: libraryVM,
-                cacheServices: cacheServices,
-                mode: mode,
-                sectionOrder: settings.homeSectionOrder
-            )
+            warmArtwork?(mode, settings.homeSectionOrder)
         }
         .transaction { transaction in
             transaction.animation = nil
@@ -441,12 +252,12 @@ struct HomeView: View {
     ) -> String {
         [
             "mode:\(mode)",
-            "tracks:\(homeVM.totalTrackCount)",
-            "hero:\(homeVM.heroTrack?.id.uuidString ?? "none")",
-            "albums:\(homeVM.albums.prefix(10).map { $0.id.uuidString }.joined(separator: ","))",
-            "artists:\(homeVM.artists.prefix(10).map { $0.id.uuidString }.joined(separator: ","))",
-            "playlists:\(homeVM.playlists.prefix(10).map { $0.id.uuidString }.joined(separator: ","))",
-            "rank:\(homeVM.preferenceRanking.prefix(10).map { $0.id.uuidString }.joined(separator: ","))",
+            "tracks:\(content.stats.totalTrackCount)",
+            "hero:\(content.hero?.id.uuidString ?? "none")",
+            "albums:\(content.albums.prefix(10).map(\.id).joined(separator: ","))",
+            "artists:\(content.artists.prefix(10).map(\.id).joined(separator: ","))",
+            "playlists:\(content.playlists.prefix(10).map { $0.id.uuidString }.joined(separator: ","))",
+            "rank:\(content.ranking.prefix(10).map { $0.id.uuidString }.joined(separator: ","))",
             "order:\(sectionOrder.map(\.rawValue).joined(separator: ","))",
         ].joined(separator: "|")
     }
@@ -465,7 +276,7 @@ struct HomeView: View {
     ) -> some View {
         switch section {
         case .featured:
-            if !HomeDebugFlags.disableHero, let heroTrack = homeVM.heroTrack {
+            if !HomeDebugFlags.disableHero, let heroTrack = content.hero {
                 VStack(alignment: .leading, spacing: 14) {
                     Text(section.title)
                         .font(.system(size: mode.sectionTitleFontSize, weight: .semibold))
@@ -473,12 +284,9 @@ struct HomeView: View {
 
                     HomeHeroView(
                         track: heroTrack,
-                        playbackCoordinator: playbackCoordinator,
                         containerWidth: contentWidth,
                         mode: mode,
-                        onSwitchTrack: {
-                            homeVM.switchHeroTrack(from: libraryVM)
-                        }
+                        onSwitchTrack: actions.switchHero
                     )
                 }
                 .padding(.leading, centerLeftPad)
@@ -486,9 +294,9 @@ struct HomeView: View {
             }
 
         case .artists:
-            if !HomeDebugFlags.disableArtists, !homeVM.artists.isEmpty {
+            if !HomeDebugFlags.disableArtists, !content.artists.isEmpty {
                 HomeArtistsSection(
-                    artists: homeVM.artists,
+                    artists: content.artists,
                     mode: mode,
                     centerLeftPad: centerLeftPad,
                     centerRightPad: centerRightPad,
@@ -498,9 +306,9 @@ struct HomeView: View {
             }
 
         case .albums:
-            if !HomeDebugFlags.disableAlbums, !homeVM.albums.isEmpty {
+            if !HomeDebugFlags.disableAlbums, !content.albums.isEmpty {
                 HomeAlbumsSection(
-                    albums: homeVM.albums,
+                    albums: content.albums,
                     mode: mode,
                     centerLeftPad: centerLeftPad,
                     centerRightPad: centerRightPad,
@@ -510,10 +318,9 @@ struct HomeView: View {
             }
 
         case .playlists:
-            if !HomeDebugFlags.disablePlaylists, !homeVM.playlists.isEmpty {
+            if !HomeDebugFlags.disablePlaylists, !content.playlists.isEmpty {
                 HomePlaylistsSection(
-                    playlists: homeVM.playlists,
-                    playbackCoordinator: playbackCoordinator,
+                    playlists: content.playlists,
                     mode: mode,
                     titleColor: titleColor,
                     subtitleColor: subtitleColor
@@ -525,8 +332,9 @@ struct HomeView: View {
         case .listeningFootprint:
             if !HomeDebugFlags.disableInsights {
                 HomeInsightsSection(
-                    homeVM: homeVM,
-                    playbackCoordinator: playbackCoordinator,
+                    stats: content.stats,
+                    ranking: content.ranking,
+                    dailyListening: content.dailyListening,
                     mode: mode,
                     containerWidth: contentWidth,
                     centerLeftPad: centerLeftPad,

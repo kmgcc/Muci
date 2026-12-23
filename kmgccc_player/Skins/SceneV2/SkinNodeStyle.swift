@@ -661,7 +661,7 @@ enum SkinNodeStyle {
         if values["clip"]?.isTruthy == true || (values["cornerRadius"]?.number() ?? 0) > 0 { result = AnyView(result.clipShape(shape)) }
         if let border = values["border"], let color = border[member: "color"].colorValue {
             // An explicit author effect, rather than application chrome.
-            result = AnyView(result.overlay(shape.stroke(color.swiftUIColor, lineWidth: border[member: "width"].number(1))))
+            result = AnyView(result.overlay(shape.stroke(color.swiftUIColor, lineWidth: border[member: "width"].number(1)).allowsHitTesting(false)))
         }
         // A list of shadows stacks them, nearest first.
         for shadow in values["shadow"].map({ $0.type == .list ? $0.listValue : [$0] }) ?? [] {

@@ -1,708 +1,179 @@
 import CryptoKit
 import Foundation
+import MuciLibraryStore
 import PlayerAutomationProtocol
 
-@MainActor
-struct AutomationLibraryQueries {
-    private weak var appSession: AppSessionHost?
+/// What clients ask in JSON, as the library's own queries, and its records
+/// as the types clients read.
+nonisolated enum AutomationLibraryQueries {
+    // MARK: Filters
 
-    init(appSession: AppSessionHost?) {
-        self.appSession = appSession
+    static let maximumSelectionCount = 10_000
+
+    static func predicate(_ filter: AutomationJSONValue) throws -> TrackPredicate {
+        var visited = 0
+        return try predicate(filter, depth: 0, visited: &visited)
     }
 
-    func resolveSelection(
-        _ snapshot: AutomationSelectionSnapshot,
-        viewModel: LibraryViewModel
-    ) throws -> (summary: AutomationSelectionSummary, trackIDs: [UUID]) {
-        guard let filter = snapshot.filter else {
-            return (snapshot.summary, snapshot.trackIDs)
-        }
-        try validateTrackFilter(filter)
-        let preferenceStatsByTrackID = AutomationTrackPreferenceQuery.requiresHistoryRead(in: filter)
-            ? viewModel.preferenceStats(for: viewModel.allTracks.map(\.id))
-            : [:]
-        let trackIDs = try viewModel.allTracks.compactMap { track in
-            try matchesTrackFilter(
-                track,
-                filter: filter,
-                playlists: viewModel.playlists,
-                preferenceStatsByTrackID: preferenceStatsByTrackID
-            ) ? track.id : nil
-        }
-        guard trackIDs.count <= 10_000 else {
-            throw AutomationParameterError.outOfRange("filter.resultCount")
-        }
-        let summary = AutomationSelectionSummary(
-            id: snapshot.summary.id,
-            name: snapshot.summary.name,
-            trackCount: trackIDs.count,
-            revision: selectionRevision(libraryID: snapshot.libraryID, trackIDs: trackIDs),
-            createdAt: snapshot.summary.createdAt,
-            expiresAt: snapshot.summary.expiresAt,
-            isDynamic: true
-        )
-        return (summary, trackIDs)
-    }
-
-    func validateTrackFilter(_ filter: AutomationJSONValue) throws {
-        _ = try validateTrackFilter(filter, depth: 0, visited: 0)
-    }
-
-    @discardableResult
-    private func validateTrackFilter(
-        _ filter: AutomationJSONValue,
-        depth: Int,
-        visited: Int
-    ) throws -> Int {
-        guard depth <= 8, visited < 256 else {
-            throw AutomationParameterError.outOfRange("filter.complexity")
-        }
+    private static func predicate(_ filter: AutomationJSONValue, depth: Int, visited: inout Int) throws -> TrackPredicate {
+        guard depth <= 8, visited < 256 else { throw AutomationParameterError.outOfRange("filter.complexity") }
         guard case .object(let values) = filter, values.count <= 64 else {
             throw AutomationParameterError.invalidType("filter", expected: "bounded object")
         }
-        var count = visited + 1
-        for (key, value) in values {
+        visited += 1
+        var parts: [TrackPredicate] = []
+        for (key, value) in values.sorted(by: { $0.key < $1.key }) {
             switch key {
             case "all", "any":
-                guard case .array(let children) = value,
-                      children.count <= 100,
-                      key != "any" || !children.isEmpty else {
+                guard case .array(let children) = value, children.count <= 100, key != "any" || !children.isEmpty else {
                     throw AutomationParameterError.invalidType("filter.\(key)", expected: "bounded array of filters")
                 }
-                for child in children {
-                    count = try validateTrackFilter(child, depth: depth + 1, visited: count)
-                }
-            case "not":
-                count = try validateTrackFilter(value, depth: depth + 1, visited: count)
-            case "id", "sourceID", "playlistID":
-                guard case .string(let raw) = value, UUID(uuidString: raw) != nil else {
-                    throw AutomationParameterError.invalidValue("filter.\(key)")
-                }
+                let nested = try children.map { try predicate($0, depth: depth + 1, visited: &visited) }
+                parts.append(key == "all" ? .all(nested) : .any(nested))
+            case "not": parts.append(.not(try predicate(value, depth: depth + 1, visited: &visited)))
+            case "id": parts.append(.ids([try id(value, key)]))
+            case "sourceID": parts.append(.source(try id(value, key)))
+            case "playlistID": parts.append(.playlist(try id(value, key)))
             case "ids":
-                guard case .array(let rawIDs) = value, rawIDs.count <= 10_000 else {
+                guard case .array(let ids) = value, ids.count <= maximumSelectionCount else {
                     throw AutomationParameterError.invalidType("filter.ids", expected: "bounded array of UUID strings")
                 }
-                for rawID in rawIDs {
-                    guard case .string(let raw) = rawID, UUID(uuidString: raw) != nil else {
-                        throw AutomationParameterError.invalidValue("filter.ids")
-                    }
-                }
-            case "text", "titleContains", "artistContains", "albumContains", "genreContains", "codec", "format":
-                guard case .string(let text) = value, text.count <= 1_000 else {
-                    throw AutomationParameterError.invalidType("filter.\(key)", expected: "string up to 1000 characters")
-                }
+                parts.append(.ids(try ids.map { try id($0, key) }))
+            case "text": parts.append(.text(try text(value, key)))
+            case "titleContains": parts.append(.contains(.title, try text(value, key)))
+            case "artistContains": parts.append(.contains(.artist, try text(value, key)))
+            case "albumContains": parts.append(.contains(.album, try text(value, key)))
+            case "genreContains": parts.append(.contains(.genre, try text(value, key)))
+            case "codec": parts.append(.format(.codec, try text(value, key)))
+            case "format": parts.append(.format(.format, try text(value, key)))
             case "availability":
-                guard case .string(let raw) = value,
-                      TrackAvailability(rawValue: raw) != nil else {
-                    throw AutomationParameterError.invalidValue("filter.availability")
-                }
-            case "missing", "hasLyrics", "hasArtwork", "hasMotionArtwork", "motionArtworkUserSelected":
-                guard case .boolean = value else {
-                    throw AutomationParameterError.invalidType("filter.\(key)", expected: "boolean")
-                }
-            case "lyricsStatus":
-                guard case .string(let status) = value,
-                      ["none", "wordSynced", "lineSynced", "plain"].contains(status) else {
-                    throw AutomationParameterError.invalidValue("filter.lyricsStatus")
-                }
-            case "addedAfter", "addedBefore", "releaseAfter", "releaseBefore",
-                 "lastPlayedAfter", "lastPlayedBefore":
-                _ = try filterDate(value, key: key)
-            case "durationMin", "durationMax", "metadataConfidenceMin",
-                 "totalPlayedSecondsMin", "preferenceScoreMin":
-                guard case .number(let number) = value, number.isFinite else {
-                    throw AutomationParameterError.invalidType("filter.\(key)", expected: "finite number")
-                }
-                if key == "metadataConfidenceMin", !(0...1).contains(number) {
-                    throw AutomationParameterError.outOfRange("filter.\(key)")
-                }
-                if key == "totalPlayedSecondsMin", number < 0 {
-                    throw AutomationParameterError.outOfRange("filter.\(key)")
-                }
-            case "likeState":
-                guard case .string(let rawValue) = value,
-                      ManualLikeState(rawValue: rawValue) != nil else {
-                    throw AutomationParameterError.invalidValue("filter.likeState")
-                }
-            case "playCountMin", "playCountMax", "completePlayCountMin", "skipCountMin":
-                guard case .number(let number) = value,
-                      number.isFinite,
-                      number >= 0,
-                      number.rounded() == number else {
-                    throw AutomationParameterError.invalidValue("filter.\(key)")
-                }
-            case "sampleRateHz", "bitDepth":
-                guard case .number(let number) = value,
-                      number.isFinite,
-                      number.rounded() == number,
-                      number > 0 else {
-                    throw AutomationParameterError.invalidValue("filter.\(key)")
-                }
-            default:
-                throw AutomationParameterError.invalidValue("filter.\(key)")
-            }
-        }
-        return count
-    }
-
-    func matchesTrackFilter(
-        _ track: Track,
-        filter: AutomationJSONValue,
-        playlists: [Playlist],
-        preferenceStatsByTrackID: [UUID: TrackPreferenceStats] = [:]
-    ) throws -> Bool {
-        guard case .object(let values) = filter else {
-            throw AutomationParameterError.invalidType("filter", expected: "object")
-        }
-
-        if let all = values["all"] {
-            guard case .array(let filters) = all else {
-                throw AutomationParameterError.invalidType("filter.all", expected: "array")
-            }
-            for child in filters where try !matchesTrackFilter(
-                track,
-                filter: child,
-                playlists: playlists,
-                preferenceStatsByTrackID: preferenceStatsByTrackID
-            ) {
-                return false
-            }
-        }
-        if let any = values["any"] {
-            guard case .array(let filters) = any, !filters.isEmpty else {
-                throw AutomationParameterError.invalidType("filter.any", expected: "non-empty array")
-            }
-            var matched = false
-            for child in filters where try matchesTrackFilter(
-                track,
-                filter: child,
-                playlists: playlists,
-                preferenceStatsByTrackID: preferenceStatsByTrackID
-            ) {
-                matched = true
-                break
-            }
-            if !matched { return false }
-        }
-        if let not = values["not"] {
-            if try matchesTrackFilter(
-                track,
-                filter: not,
-                playlists: playlists,
-                preferenceStatsByTrackID: preferenceStatsByTrackID
-            ) { return false }
-        }
-
-        let memberships = track.mediaLocator.referencedFile?.allSourceMemberships ?? []
-        let playlistIDs = Set(
-            playlists.lazy.filter { playlist in
-                playlist.tracks.contains { $0.id == track.id }
-            }.map(\.id)
-        )
-        let audio = track.mediaLocator.referencedFile?.locations.first?.audioProperties
-            ?? track.audioProperties
-        let lyricsStatus = trackLyricsStatus(track)
-        let artworkAvailable = track.hasArtwork
-        let preferenceStats = preferenceStatsByTrackID[track.id] ?? TrackPreferenceStats()
-
-        for (key, value) in values where key != "all" && key != "any" && key != "not" {
-            switch key {
-            case "id":
-                guard case .string(let raw) = value, UUID(uuidString: raw) == track.id else { return false }
-            case "ids":
-                guard case .array(let rawIDs) = value else {
-                    throw AutomationParameterError.invalidType("filter.ids", expected: "array")
-                }
-                let ids = try rawIDs.map { value -> UUID in
-                    guard case .string(let raw) = value, let id = UUID(uuidString: raw) else {
-                        throw AutomationParameterError.invalidValue("filter.ids")
-                    }
-                    return id
-                }
-                if !ids.contains(track.id) { return false }
-            case "text":
-                guard case .string(let text) = value else {
-                    throw AutomationParameterError.invalidType("filter.text", expected: "string")
-                }
-                if !track.title.localizedCaseInsensitiveContains(text)
-                    && !track.artist.localizedCaseInsensitiveContains(text)
-                    && !track.album.localizedCaseInsensitiveContains(text) {
-                    return false
-                }
-            case "titleContains":
-                if try contains(value, key: key, in: track.title) == false { return false }
-            case "artistContains":
-                if try contains(value, key: key, in: track.artist) == false { return false }
-            case "albumContains":
-                if try contains(value, key: key, in: track.album) == false { return false }
-            case "genreContains":
-                let genres = track.genreTags.joined(separator: " ")
-                if try contains(value, key: key, in: genres) == false { return false }
-            case "sourceID":
-                guard case .string(let raw) = value, let sourceID = UUID(uuidString: raw) else {
-                    throw AutomationParameterError.invalidValue("filter.sourceID")
-                }
-                if !memberships.contains(where: { $0.sourceID == sourceID }) { return false }
-            case "playlistID":
-                guard case .string(let raw) = value, let playlistID = UUID(uuidString: raw) else {
-                    throw AutomationParameterError.invalidValue("filter.playlistID")
-                }
-                if !playlistIDs.contains(playlistID) { return false }
-            case "availability":
-                guard case .string(let availability) = value else {
-                    throw AutomationParameterError.invalidType("filter.availability", expected: "string")
-                }
-                if track.availability.rawValue != availability { return false }
+                guard case .string(let raw) = value, TrackAvailability(rawValue: raw) != nil else { throw invalid(key) }
+                parts.append(.availability(raw))
             case "missing":
-                guard case .boolean(let missing) = value else {
-                    throw AutomationParameterError.invalidType("filter.missing", expected: "boolean")
-                }
-                if (track.availability == .missing) != missing { return false }
-            case "hasLyrics":
-                guard case .boolean(let expected) = value else {
-                    throw AutomationParameterError.invalidType("filter.hasLyrics", expected: "boolean")
-                }
-                if (lyricsStatus != "none") != expected { return false }
+                let missing = TrackPredicate.availability(TrackAvailability.missing.rawValue)
+                parts.append(try flag(value, key) ? missing : .not(missing))
+            case "hasLyrics": parts.append(.hasLyrics(try flag(value, key)))
+            case "hasArtwork": parts.append(.hasArtwork(try flag(value, key)))
+            case "hasMotionArtwork": parts.append(.hasMotion(try flag(value, key)))
+            case "motionArtworkUserSelected": parts.append(.motionIsUserSelected(try flag(value, key)))
             case "lyricsStatus":
-                guard case .string(let expected) = value else {
-                    throw AutomationParameterError.invalidType("filter.lyricsStatus", expected: "string")
-                }
-                if lyricsStatus != expected { return false }
-            case "hasArtwork":
-                guard case .boolean(let expected) = value else {
-                    throw AutomationParameterError.invalidType("filter.hasArtwork", expected: "boolean")
-                }
-                if artworkAvailable != expected { return false }
-            case "hasMotionArtwork", "motionArtworkUserSelected":
-                guard case .boolean(let expected) = value else {
-                    throw AutomationParameterError.invalidType("filter.\(key)", expected: "boolean")
-                }
-                let actual = key == "hasMotionArtwork"
-                    ? track.motionArtwork?.assets.isEmpty == false
-                    : track.motionArtwork?.isUserSelected == true
-                if actual != expected { return false }
-            case "addedAfter":
-                if let date = try filterDate(value, key: key), track.addedAt <= date { return false }
-            case "addedBefore":
-                if let date = try filterDate(value, key: key), track.addedAt >= date { return false }
-            case "releaseAfter":
-                guard let releaseDate = track.releaseDate,
-                      let date = try filterDate(value, key: key), releaseDate > date else { return false }
-            case "releaseBefore":
-                guard let releaseDate = track.releaseDate,
-                      let date = try filterDate(value, key: key), releaseDate < date else { return false }
-            case "durationMin":
-                guard case .number(let minimum) = value else {
-                    throw AutomationParameterError.invalidType("filter.durationMin", expected: "number")
-                }
-                if track.duration < minimum { return false }
-            case "durationMax":
-                guard case .number(let maximum) = value else {
-                    throw AutomationParameterError.invalidType("filter.durationMax", expected: "number")
-                }
-                if track.duration > maximum { return false }
-            case "metadataConfidenceMin":
-                guard case .number(let minimum) = value else {
-                    throw AutomationParameterError.invalidType("filter.metadataConfidenceMin", expected: "number")
-                }
-                if (track.metadataConfidence ?? 0) < minimum { return false }
-            case "codec":
-                guard case .string(let expected) = value else {
-                    throw AutomationParameterError.invalidType("filter.codec", expected: "string")
-                }
-                if audio?.codec?.localizedCaseInsensitiveCompare(expected) != .orderedSame { return false }
-            case "format":
-                guard case .string(let expected) = value else {
-                    throw AutomationParameterError.invalidType("filter.format", expected: "string")
-                }
-                if audio?.format?.localizedCaseInsensitiveCompare(expected) != .orderedSame { return false }
-            case "sampleRateHz":
-                guard case .number(let expected) = value,
-                      expected.isFinite,
-                      expected.rounded() == expected else {
-                    throw AutomationParameterError.invalidValue("filter.sampleRateHz")
-                }
-                if audio?.sampleRateHz != Int(expected) { return false }
-            case "bitDepth":
-                guard case .number(let expected) = value,
-                      expected.isFinite,
-                      expected.rounded() == expected else {
-                    throw AutomationParameterError.invalidValue("filter.bitDepth")
-                }
-                if audio?.bitDepth != Int(expected) { return false }
-            case "likeState", "playCountMin", "playCountMax", "completePlayCountMin",
-                 "skipCountMin", "lastPlayedAfter", "lastPlayedBefore",
-                 "totalPlayedSecondsMin", "preferenceScoreMin":
-                if !AutomationTrackPreferenceQuery.matches(
-                    key,
-                    value: value,
-                    stats: preferenceStats
-                ) {
-                    return false
-                }
-            default:
-                throw AutomationParameterError.invalidValue("filter.\(key)")
+                guard case .string(let status) = value, status == "none" || LyricsKind(rawValue: status) != nil else { throw invalid(key) }
+                parts.append(.lyrics(LyricsKind(rawValue: status)))
+            case "addedAfter": parts.append(.number(.addedAt, .above, try milliseconds(value, key)))
+            case "addedBefore": parts.append(.number(.addedAt, .below, try milliseconds(value, key)))
+            case "lastPlayedAfter": parts.append(.number(.lastPlayedAt, .above, try milliseconds(value, key)))
+            case "lastPlayedBefore": parts.append(.number(.lastPlayedAt, .below, try milliseconds(value, key)))
+            case "releaseAfter": parts.append(.released(.above, TrackEditValues.day(try date(value, key))))
+            case "releaseBefore": parts.append(.released(.below, TrackEditValues.day(try date(value, key))))
+            case "durationMin": parts.append(.number(.durationMs, .atLeast, try number(value, key) * 1000))
+            case "durationMax": parts.append(.number(.durationMs, .atMost, try number(value, key) * 1000))
+            case "metadataConfidenceMin": parts.append(.number(.metadataConfidence, .atLeast, try number(value, key, in: 0...1)))
+            case "totalPlayedSecondsMin":
+                parts.append(.number(.totalPlayedMs, .atLeast, try number(value, key, in: 0...Double.greatestFiniteMagnitude) * 1000))
+            case "preferenceScoreMin": parts.append(.number(.preferenceScore, .atLeast, try number(value, key)))
+            case "likeState":
+                guard case .string(let raw) = value, let state = LikeState(rawValue: raw) else { throw invalid(key) }
+                parts.append(.like(state))
+            case "playCountMin": parts.append(.number(.playCount, .atLeast, try count(value, key)))
+            case "playCountMax": parts.append(.number(.playCount, .atMost, try count(value, key)))
+            case "completePlayCountMin": parts.append(.number(.completePlayCount, .atLeast, try count(value, key)))
+            case "skipCountMin": parts.append(.number(.skipCount, .atLeast, try count(value, key)))
+            case "sampleRateHz": parts.append(.number(.sampleRate, .equal, try count(value, key, above: 0)))
+            case "bitDepth": parts.append(.number(.bitDepth, .equal, try count(value, key, above: 0)))
+            default: throw invalid(key)
             }
         }
-        return true
+        return parts.count == 1 ? parts[0] : .all(parts)
     }
 
-    private func contains(
-        _ value: AutomationJSONValue,
-        key: String,
-        in text: String
-    ) throws -> Bool {
-        guard case .string(let needle) = value else {
-            throw AutomationParameterError.invalidType("filter.\(key)", expected: "string")
-        }
-        return text.localizedCaseInsensitiveContains(needle)
+    private static func invalid(_ key: String) -> AutomationParameterError { .invalidValue("filter.\(key)") }
+
+    private static func id(_ value: AutomationJSONValue, _ key: String) throws -> String {
+        guard case .string(let raw) = value, let id = UUID(uuidString: raw) else { throw invalid(key) }
+        return id.uuidString
     }
 
-    private func filterDate(_ value: AutomationJSONValue, key: String) throws -> Date? {
-        guard case .string(let raw) = value,
-              let date = ISO8601DateFormatter().date(from: raw) else {
-            throw AutomationParameterError.invalidValue("filter.\(key)")
+    private static func text(_ value: AutomationJSONValue, _ key: String) throws -> String {
+        guard case .string(let text) = value, text.count <= 1_000 else {
+            throw AutomationParameterError.invalidType("filter.\(key)", expected: "string up to 1000 characters")
         }
+        return text
+    }
+
+    private static func flag(_ value: AutomationJSONValue, _ key: String) throws -> Bool {
+        guard case .boolean(let flag) = value else { throw AutomationParameterError.invalidType("filter.\(key)", expected: "boolean") }
+        return flag
+    }
+
+    private static func number(_ value: AutomationJSONValue, _ key: String, in range: ClosedRange<Double>? = nil) throws -> Double {
+        guard case .number(let number) = value, number.isFinite else {
+            throw AutomationParameterError.invalidType("filter.\(key)", expected: "finite number")
+        }
+        guard range?.contains(number) ?? true else { throw AutomationParameterError.outOfRange("filter.\(key)") }
+        return number
+    }
+
+    private static func count(_ value: AutomationJSONValue, _ key: String, above minimum: Double = -1) throws -> Double {
+        guard case .number(let number) = value, number.isFinite, number > minimum, number.rounded() == number else { throw invalid(key) }
+        return number
+    }
+
+    private static func date(_ value: AutomationJSONValue, _ key: String) throws -> Date {
+        guard case .string(let raw) = value, let date = ISO8601DateFormatter().date(from: raw) else { throw invalid(key) }
         return date
     }
 
-    func sortTracks(
-        _ tracks: [Track],
-        using values: [AutomationJSONValue],
-        preferenceStatsByTrackID: [UUID: TrackPreferenceStats] = [:]
-    ) throws -> [Track] {
-        struct SortKey {
-            let field: String
-            let descending: Bool
-        }
-        var keys: [SortKey] = []
-        for value in values {
-            guard case .object(let object) = value,
-                  case .string(let field) = object["field"] else {
-                throw AutomationParameterError.invalidValue("sort[(index)]")
+    private static func milliseconds(_ value: AutomationJSONValue, _ key: String) throws -> Double {
+        try date(value, key).timeIntervalSince1970 * 1000
+    }
+
+    static func ordering(_ values: [AutomationJSONValue]) throws -> [TrackOrdering] {
+        try values.enumerated().map { index, value in
+            guard case .object(let object) = value, case .string(let field)? = object["field"] else {
+                throw AutomationParameterError.invalidValue("sort[\(index)]")
             }
-            let direction: String
-            if case .string(let rawDirection) = object["direction"] {
-                direction = rawDirection
-            } else {
-                direction = "asc"
-            }
-            guard direction == "asc" || direction == "desc" else {
-                throw AutomationParameterError.invalidValue("sort[(index)].direction")
-            }
-            guard [
-                "title", "artist", "album", "duration", "addedAt", "releaseDate",
-                "availability", "codec", "sampleRateHz", "filePath",
-                "likeState", "playCount", "completePlayCount", "skipCount",
-                "lastPlayedAt", "totalPlayedSeconds", "preferenceScore"
-            ].contains(field) else {
-                throw AutomationParameterError.invalidValue("sort[(index)].field")
-            }
-            keys.append(SortKey(field: field, descending: direction == "desc"))
-        }
-        let effectiveKeys = keys.isEmpty
-            ? [SortKey(field: "title", descending: false), SortKey(field: "artist", descending: false), SortKey(field: "album", descending: false)]
-            : keys
-        return tracks.sorted { lhs, rhs in
-            for key in effectiveKeys {
-                let comparison = compareTracks(
-                    lhs,
-                    rhs,
-                    field: key.field,
-                    preferenceStatsByTrackID: preferenceStatsByTrackID
-                )
-                if comparison == .orderedSame { continue }
-                return key.descending
-                    ? comparison == .orderedDescending
-                    : comparison == .orderedAscending
-            }
-            return lhs.id.uuidString < rhs.id.uuidString
+            var direction = "asc"
+            if case .string(let raw)? = object["direction"] { direction = raw }
+            guard direction == "asc" || direction == "desc" else { throw AutomationParameterError.invalidValue("sort[\(index)].direction") }
+            guard let key = TrackOrdering.Key(rawValue: field) else { throw AutomationParameterError.invalidValue("sort[\(index)].field") }
+            return TrackOrdering(key, descending: direction == "desc")
         }
     }
 
-    private func compareTracks(
-        _ lhs: Track,
-        _ rhs: Track,
-        field: String,
-        preferenceStatsByTrackID: [UUID: TrackPreferenceStats]
-    ) -> ComparisonResult {
-        if let comparison = AutomationTrackPreferenceQuery.compare(
-            preferenceStatsByTrackID[lhs.id] ?? TrackPreferenceStats(),
-            preferenceStatsByTrackID[rhs.id] ?? TrackPreferenceStats(),
-            field: field
-        ) {
-            return comparison
-        }
-        let lhsAudio = lhs.mediaLocator.referencedFile?.locations.first?.audioProperties ?? lhs.audioProperties
-        let rhsAudio = rhs.mediaLocator.referencedFile?.locations.first?.audioProperties ?? rhs.audioProperties
-        switch field {
-        case "title": return lhs.title.localizedStandardCompare(rhs.title)
-        case "artist": return lhs.artist.localizedStandardCompare(rhs.artist)
-        case "album": return lhs.album.localizedStandardCompare(rhs.album)
-        case "availability": return lhs.availability.rawValue.localizedStandardCompare(rhs.availability.rawValue)
-        case "codec": return (lhsAudio?.codec ?? "").localizedStandardCompare(rhsAudio?.codec ?? "")
-        case "filePath": return AutomationFileAccess.trackPath(lhs).localizedStandardCompare(AutomationFileAccess.trackPath(rhs))
-        case "duration": return lhs.duration == rhs.duration ? .orderedSame : (lhs.duration < rhs.duration ? .orderedAscending : .orderedDescending)
-        case "sampleRateHz":
-            let left = lhsAudio?.sampleRateHz ?? 0
-            let right = rhsAudio?.sampleRateHz ?? 0
-            return left == right ? .orderedSame : (left < right ? .orderedAscending : .orderedDescending)
-        case "addedAt": return lhs.addedAt == rhs.addedAt ? .orderedSame : (lhs.addedAt < rhs.addedAt ? .orderedAscending : .orderedDescending)
-        case "releaseDate":
-            let left = lhs.releaseDate ?? .distantPast
-            let right = rhs.releaseDate ?? .distantPast
-            return left == right ? .orderedSame : (left < right ? .orderedAscending : .orderedDescending)
-        default: return .orderedSame
+    // MARK: Selections
+
+    static func selectionRevision(libraryID: UUID, trackIDs: [UUID]) -> String {
+        digest("selection-v1-", Data(([libraryID.uuidString] + trackIDs.map(\.uuidString)).joined(separator: "\n").utf8))
+    }
+
+    /// The playlists that follow a source.
+    static func bindings(_ source: SourceRow) -> [AutomationSourceBinding] {
+        source.bindings.map { binding in
+            AutomationSourceBinding(id: uuid(binding.id), sourceID: uuid(source.id), sourceName: source.displayName, playlistID: uuid(binding.playlistID),
+                                    playlistName: binding.playlistName, relativePath: binding.relativePath, monitorPolicy: binding.monitorPolicy)
         }
     }
 
-    /// Build a deterministic snapshot token from the fields exposed by
-    /// `library.tracks`, including the order of the library and Playlist
-    /// membership. The token is intentionally opaque so callers can use it
-    /// for optimistic pagination without receiving any additional metadata.
-    func libraryTracksRevision(
-        tracks: [Track],
-        playlists: [Playlist],
-        preferenceStatsByTrackID: [UUID: TrackPreferenceStats]? = nil
-    ) -> String {
-        var playlistIDsByTrackID: [UUID: Set<UUID>] = [:]
-        for playlist in playlists {
-            for track in playlist.tracks {
-                playlistIDsByTrackID[track.id, default: []].insert(playlist.id)
-            }
-        }
-        let summaries = tracks.map { track in
-            makeTrackSummary(
-                track,
-                playlists: [],
-                includeFilePath: false,
-                playlistIDsOverride: Array(
-                    playlistIDsByTrackID[track.id, default: []]
-                ).sorted { $0.uuidString < $1.uuidString },
-                includePreferenceStats: preferenceStatsByTrackID != nil,
-                preferenceStats: preferenceStatsByTrackID?[track.id]
-            )
-        }
-        guard let data = try? AutomationWireCoding.encoder().encode(summaries) else {
-            return "v1-unavailable"
-        }
-        let digest = SHA256.hash(data: data)
-            .map { String(format: "%02x", $0) }
-            .joined()
-        return "v1-" + digest
+    static func digest(_ prefix: String, _ data: Data) -> String {
+        prefix + SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    func selectionRevision(libraryID: UUID, trackIDs: [UUID]) -> String {
-        let material = ([libraryID.uuidString] + trackIDs.map(\.uuidString)).joined(separator: "\n")
-        let digest = SHA256.hash(data: Data(material.utf8))
-            .map { String(format: "%02x", $0) }
-            .joined()
-        return "selection-v1-" + digest
+    /// A saved selection as it is now: a dynamic one is asked again.
+    static func resolve(_ snapshot: AutomationSelectionSnapshot, in store: LibraryStore) throws -> (summary: AutomationSelectionSummary, trackIDs: [UUID]) {
+        guard let filter = snapshot.filter else { return (snapshot.summary, snapshot.trackIDs) }
+        let ids = try store.trackIDs(matching: try predicate(filter)).value.compactMap(UUID.init(uuidString:))
+        guard ids.count <= maximumSelectionCount else { throw AutomationParameterError.outOfRange("filter.resultCount") }
+        let summary = AutomationSelectionSummary(
+            id: snapshot.summary.id, name: snapshot.summary.name, trackCount: ids.count,
+            revision: selectionRevision(libraryID: snapshot.libraryID, trackIDs: ids),
+            createdAt: snapshot.summary.createdAt, expiresAt: snapshot.summary.expiresAt, isDynamic: true)
+        return (summary, ids)
     }
 
-    func trackLyricsStatus(_ track: Track) -> String {
-        if let ttml = resolveTTMLText(for: track), !ttml.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return LyricsFormatSupport.isWordSyncedTTML(ttml) ? "wordSynced" : "lineSynced"
-        }
-        if track.ttmlLyricsFileName != nil { return "lineSynced" }
-        if let plain = resolvePlainLyricsText(for: track), !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return LyricsFormatSupport.looksLikeLRC(plain) ? "lineSynced" : "plain"
-        }
-        if let lyricsFileName = track.lyricsFileName {
-            return lyricsFileName.lowercased().hasSuffix(".lrc") ? "lineSynced" : "plain"
-        }
-        return "none"
-    }
-
-    func makeTrackSummary(
-        _ track: Track,
-        playlists: [Playlist] = [],
-        includeFilePath: Bool = true,
-        playlistIDsOverride: [UUID]? = nil,
-        includePreferenceStats: Bool = false,
-        preferenceStats: TrackPreferenceStats? = nil
-    ) -> AutomationTrackSummary {
-        let sourceMemberships = (track.mediaLocator.referencedFile?.allSourceMemberships ?? [])
-            .map {
-                AutomationTrackSourceMembership(
-                    sourceID: $0.sourceID,
-                    relativePath: $0.relativePath
-                )
-            }
-            .sorted {
-                if $0.sourceID != $1.sourceID {
-                    return $0.sourceID.uuidString < $1.sourceID.uuidString
-                }
-                return $0.relativePath < $1.relativePath
-            }
-        let audio = track.mediaLocator.referencedFile?.locations.first?.audioProperties
-            ?? track.audioProperties
-        let playlistIDs: [UUID]
-        if let playlistIDsOverride {
-            playlistIDs = playlistIDsOverride.sorted { $0.uuidString < $1.uuidString }
-        } else {
-            playlistIDs = playlists
-                .filter { playlist in playlist.tracks.contains { $0.id == track.id } }
-                .map(\.id)
-                .sorted { $0.uuidString < $1.uuidString }
-        }
-        return AutomationTrackSummary(
-            id: track.id,
-            title: track.title,
-            artist: track.artist,
-            album: track.album,
-            duration: track.duration,
-            availability: track.availability.rawValue,
-            addedAt: track.addedAt,
-            importedAt: track.importedAt,
-            embeddedMetadataSnapshot: track.embeddedMetadataSnapshot.map { snapshot in
-                AutomationEmbeddedMetadataSnapshot(
-                    title: snapshot.title,
-                    artistDisplay: snapshot.artistDisplay,
-                    album: snapshot.album,
-                    albumArtist: snapshot.albumArtist,
-                    releaseYear: snapshot.releaseYear,
-                    compilation: snapshot.compilation,
-                    musicBrainzReleaseID: snapshot.musicBrainzReleaseID,
-                    durationSeconds: snapshot.durationSeconds,
-                    capturedAt: snapshot.capturedAt
-                )
-            },
-            sourceMemberships: sourceMemberships,
-            artistCredits: track.artistCredits.map {
-                AutomationTrackCredit(
-                    id: $0.id,
-                    displayName: $0.displayName,
-                    canonicalName: $0.canonicalName,
-                    role: $0.role.rawValue
-                )
-            },
-            albumArtist: track.albumArtist,
-            userDescription: track.userDescription,
-            genreTags: track.genreTags,
-            language: track.language,
-            labelOrCompany: track.labelOrCompany,
-            releaseDate: track.releaseDate,
-            qqMusicSongMid: track.qqMusicSongMid,
-            metadataSource: track.metadataSource,
-            metadataFetchedAt: track.metadataFetchedAt,
-            metadataConfidence: track.metadataConfidence,
-            musicBrainzReleaseID: track.musicBrainzReleaseID,
-            lyricsTimeOffsetMs: track.lyricsTimeOffsetMs,
-            lyricsStatus: trackLyricsStatus(track),
-            artworkAvailable: track.hasArtwork,
-            artworkFileName: track.artworkFileName,
-            motionArtworkAvailable: track.motionArtwork?.assets.isEmpty == false,
-            motionArtworkUserSelected: track.motionArtwork?.isUserSelected == true,
-            format: audio?.format,
-            codec: audio?.codec,
-            sampleRateHz: audio?.sampleRateHz,
-            bitDepth: audio?.bitDepth,
-            channelCount: audio?.channelCount,
-            filePath: includeFilePath ? AutomationFileAccess.trackPath(track) : nil,
-            playlistIDs: playlistIDs,
-            preferenceStats: includePreferenceStats
-                ? AutomationTrackPreferenceQuery.summary(preferenceStats ?? TrackPreferenceStats())
-                : nil
-        )
-    }
-
-    func makePlaylistSummary(_ playlist: Playlist) -> AutomationPlaylistSummary {
-        let service = appSession?.activeLibraryBinding.activeSession?.libraryService
-        let sidecar = service?.loadPlaylistSidecar(playlistID: playlist.id)
-        let artworkSource = sidecar?.headerArtworkSource ?? .none
-        let artworkFileName: String?
-        switch artworkSource {
-        case .custom:
-            artworkFileName = sidecar?.customHeaderArtworkFileName
-        case .generated:
-            artworkFileName = sidecar?.generatedHeaderArtworkFileName
-        case .none:
-            artworkFileName = nil
-        }
-        return AutomationPlaylistSummary(
-            id: playlist.id,
-            name: playlist.name,
-            description: playlist.userDescription,
-            createdAt: playlist.createdAt,
-            trackCount: playlist.trackCount,
-            totalDuration: playlist.totalDuration,
-            revision: appSession?.libraryVM?.automationPlaylistRevision(for: playlist) ?? "v1-0",
-            artworkAvailable: artworkFileName != nil,
-            artworkSource: artworkSource.rawValue,
-            artworkFileName: artworkFileName,
-            artworkRevision: sidecar?.artworkRevision
-        )
-    }
-
-    func makeLibrarySummary(
-        _ bookmark: MusicLibraryBookmark,
-        activeLibraryID: UUID?
-    ) -> AutomationLibrarySummary {
-        AutomationLibrarySummary(
-            id: bookmark.id,
-            displayName: bookmark.displayName,
-            mode: bookmark.modeProjection == .managed ? .managed : .referenced,
-            isActive: bookmark.id == activeLibraryID
-        )
-    }
-
-    func resolveTTMLText(for track: Track) -> String? {
-        if let text = track.ttmlLyricText, !text.isEmpty {
-            return text
-        }
-        if let text = track.readTTMLLyricsText(), !text.isEmpty {
-            return text
-        }
-        if let fileName = track.ttmlLyricsFileName,
-           let paths = appSession?.activeLibraryBinding.activeSession?.context.paths,
-           let url = paths.trackAssetURL(for: track.id, fileName: fileName),
-           let text = try? String(contentsOf: url, encoding: .utf8),
-           !text.isEmpty {
-            return text
-        }
-        return nil
-    }
-
-    func resolvePlainLyricsText(for track: Track) -> String? {
-        if let text = track.lyricsText, !text.isEmpty {
-            return text
-        }
-        if let text = track.readLyricsText(), !text.isEmpty {
-            return text
-        }
-        if let fileName = track.lyricsFileName,
-           let paths = appSession?.activeLibraryBinding.activeSession?.context.paths,
-           let url = paths.trackAssetURL(for: track.id, fileName: fileName),
-           let text = try? String(contentsOf: url, encoding: .utf8),
-           !text.isEmpty {
-            return text
-        }
-        return nil
-    }
-
-    func currentLyricsQuality(_ track: Track) -> Int {
-        if let ttml = resolveTTMLText(for: track),
-           !ttml.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return LyricsFormatSupport.isWordSyncedTTML(ttml) ? 2 : 1
-        }
-        if track.ttmlLyricsFileName != nil { return 1 }
-        if let plain = resolvePlainLyricsText(for: track),
-           !plain.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            return LyricsFormatSupport.looksLikeLRC(plain) ? 1 : 0
-        }
-        return 0
-    }
-
-    func makeTrackRevisions(
-        from values: [String: AutomationJSONValue]?
-    ) throws -> [UUID: String] {
-        guard let values else { return [:] }
+    static func revisions(_ values: [String: AutomationJSONValue]?) throws -> [UUID: String] {
         var result: [UUID: String] = [:]
-        for (rawID, value) in values {
-            guard let id = UUID(uuidString: rawID),
-                  case .string(let revision) = value,
-                  !revision.isEmpty else {
+        for (rawID, value) in values ?? [:] {
+            guard let id = UUID(uuidString: rawID), case .string(let revision) = value, !revision.isEmpty else {
                 throw AutomationParameterError.invalidValue("expectedRevisions")
             }
             result[id] = revision
@@ -710,46 +181,196 @@ struct AutomationLibraryQueries {
         return result
     }
 
-    func makeMetadataDocumentTrack(_ track: Track, revision: String) -> AutomationMetadataDocumentTrack {
-        func nullableString(_ value: String?) -> AutomationJSONValue {
-            value.map(AutomationJSONValue.string) ?? .null
-        }
-        func nullableDate(_ value: Date?) -> AutomationJSONValue {
-            value.map { .string(ISO8601DateFormatter().string(from: $0)) } ?? .null
-        }
-        let fields: [String: AutomationJSONValue] = [
-            "title": .string(track.title),
-            "artist": .string(track.artist),
-            "album": .string(track.album),
-            "albumArtist": nullableString(track.albumArtist),
-            "description": .string(track.userDescription),
-            "genreTags": .array(track.genreTags.map(AutomationJSONValue.string)),
-            "language": .string(track.language),
-            "labelOrCompany": .string(track.labelOrCompany),
-            "releaseDate": nullableDate(track.releaseDate),
-            "qqMusicSongMid": nullableString(track.qqMusicSongMid),
-            "metadataSource": nullableString(track.metadataSource),
-            "metadataFetchedAt": nullableDate(track.metadataFetchedAt),
-            "metadataConfidence": track.metadataConfidence.map(AutomationJSONValue.number) ?? .null,
-            "musicBrainzReleaseID": nullableString(track.musicBrainzReleaseID),
-            "lyricsTimeOffsetMs": .number(track.lyricsTimeOffsetMs),
-            "artistCredits": .array(track.artistCredits.map { credit in
-                .object([
-                    "id": .string(credit.id.uuidString),
-                    "displayName": .string(credit.displayName),
-                    "canonicalName": nullableString(credit.canonicalName),
-                    "role": .string(credit.role.rawValue)
-                ])
-            })
-        ]
-        return AutomationMetadataDocumentTrack(
-            id: track.id,
-            revision: revision,
+    /// The revision of a list of songs. With listening in it, every play
+    /// changes it; without, only the songs and playlists do.
+    static func libraryRevision(_ store: LibraryStore, includesListening: Bool = false) throws -> String {
+        AutomationRevision.token(includesListening ? try store.changeSeq() : try store.contentRevision())
+    }
+
+    /// The asked revision must be the one now shown.
+    static func expect(_ expected: String?, is actual: String, message: String = "The library changed since it was queried.") throws {
+        if let expected, expected != actual { throw AutomationFailure.conflict(expected: expected, actual: actual, message: message) }
+    }
+
+    // MARK: Results
+
+    /// `shuffleWeights` (of `AutomationTrackPreferenceQuery`) adds the statistics.
+    static func summary(_ track: TrackRecord, root: URL, includesPath: Bool = true, shuffleWeights: [String: Double]? = nil) -> AutomationTrackSummary {
+        AutomationTrackSummary(
+            id: uuid(track.id),
             title: track.title,
             artist: track.artist,
             album: track.album,
-            duration: track.duration,
-            fields: fields
+            duration: Double(track.durationMs) / 1000,
+            availability: track.availability,
+            addedAt: date(track.addedAt),
+            importedAt: track.importedAt.map(date),
+            embeddedMetadataSnapshot: embedded(track),
+            sourceMemberships: memberships(track).map { AutomationTrackSourceMembership(sourceID: $0.source, relativePath: $0.path) },
+            artistCredits: track.credits.map {
+                AutomationTrackCredit(id: uuid($0.artistID), displayName: $0.name, canonicalName: $0.canonicalName ?? $0.name, role: $0.role)
+            },
+            albumArtist: track.albumArtist,
+            userDescription: track.description,
+            genreTags: track.genreTags,
+            language: track.language,
+            labelOrCompany: track.labelOrCompany,
+            releaseDate: track.releaseDate.flatMap(releaseDate),
+            trackNumber: track.trackNumber,
+            discNumber: track.discNumber,
+            qqMusicSongMid: track.qqMusicSongMid,
+            metadataSource: track.metadataSource,
+            metadataFetchedAt: track.metadataFetchedAt.flatMap { TrackEditValues.date($0) },
+            metadataConfidence: track.metadataConfidence,
+            musicBrainzReleaseID: track.musicBrainzReleaseID,
+            lyricsTimeOffsetMs: Double(track.lyricsOffsetMs),
+            lyricsStatus: status(track.lyrics),
+            artworkAvailable: track.artworkHash != nil,
+            artworkFileName: fileName(track.artworkHash, track.artworkExt),
+            motionArtworkAvailable: track.hasMotion,
+            motionArtworkUserSelected: track.motionIsUserSelected,
+            format: track.format,
+            codec: track.codec,
+            sampleRateHz: track.sampleRate.map { Int($0) },
+            bitDepth: track.bitDepth,
+            channelCount: track.channels,
+            filePath: includesPath ? path(track, root: root) : nil,
+            playlistIDs: track.playlistIDs.map(uuid).sorted { $0.uuidString < $1.uuidString },
+            preferenceStats: shuffleWeights.map { AutomationTrackPreferenceQuery.summary(track.stats, shuffleWeight: $0[track.id] ?? 1) }
         )
+    }
+
+    private static func embedded(_ track: TrackRecord) -> AutomationEmbeddedMetadataSnapshot? {
+        guard !track.embedded.isEmpty else { return nil }
+        func text(_ field: String) -> String? {
+            switch track.embedded[field] {
+            case .text(let text): text
+            case .integer(let number): String(number)
+            default: nil
+            }
+        }
+        func number(_ field: String) -> Int? {
+            switch track.embedded[field] {
+            case .integer(let number): Int(number)
+            case .text(let text): Int(text.prefix(4))
+            default: nil
+            }
+        }
+        var compilation: Bool?
+        switch track.embedded["compilation"] {
+        case .flag(let flag): compilation = flag
+        case .integer(let number): compilation = number != 0
+        default: break
+        }
+        return AutomationEmbeddedMetadataSnapshot(
+            title: text("title"), artistDisplay: text("artist"), album: text("album"), albumArtist: text("albumArtist"),
+            releaseYear: number("releaseYear") ?? number("releaseDate"), compilation: compilation, musicBrainzReleaseID: text("musicBrainzReleaseID"),
+            durationSeconds: Double(track.durationMs) / 1000, capturedAt: date(track.embeddedAt ?? track.addedAt))
+    }
+
+    static func summary(_ playlist: PlaylistRecord) -> AutomationPlaylistSummary {
+        let file = fileName(playlist.artworkHash, playlist.artworkExt)
+        return AutomationPlaylistSummary(
+            id: uuid(playlist.id), name: playlist.name, description: playlist.description ?? "", createdAt: date(playlist.createdAt ?? 0),
+            trackCount: playlist.trackCount, totalDuration: Double(playlist.durationMs) / 1000, revision: AutomationRevision.token(playlist.revision),
+            artworkAvailable: file != nil, artworkSource: playlist.artworkMode, artworkFileName: file,
+            artworkRevision: file == nil ? nil : playlist.artworkHash)
+    }
+
+    static func metadata(_ artist: ArtistRecord) -> AutomationArtistMetadata {
+        AutomationArtistMetadata(
+            id: uuid(artist.id), canonicalName: artist.canonicalName, displayName: artist.displayName,
+            createdAt: date(artist.createdAt ?? 0), updatedAt: date(artist.updatedAt ?? artist.createdAt ?? 0),
+            description: artist.description, genreTags: artist.genreTags, region: artist.region, foreignName: artist.foreignName,
+            qqMusicSingerMid: artist.qqMusicSingerMid, metadataSource: artist.metadataSource,
+            metadataFetchedAt: artist.metadataFetchedAt.flatMap { TrackEditValues.date($0) }, metadataConfidence: artist.metadataConfidence,
+            artworkAvailable: artist.artworkHash != nil, artworkFileName: fileName(artist.artworkHash, artist.artworkExt),
+            trackCount: artist.trackCount, albumCount: artist.albumCount, totalDuration: Double(artist.durationMs) / 1000,
+            isOrphaned: artist.trackCount == 0, revision: AutomationRevision.token(artist.revision))
+    }
+
+    static func metadata(_ album: AlbumRecord, loudness: LoudnessAlbumJudgement? = nil) -> AutomationAlbumMetadata {
+        AutomationAlbumMetadata(
+            id: uuid(album.id), canonicalKey: album.canonicalKey, displayTitle: album.title,
+            createdAt: date(album.createdAt ?? 0), updatedAt: date(album.updatedAt ?? album.createdAt ?? 0),
+            primaryArtistCanonicalName: album.primaryArtistCanonicalName, primaryArtistDisplayName: album.artist, description: album.description,
+            year: album.year, releaseYear: album.releaseYear, releaseDate: album.releaseDate.flatMap(releaseDate), albumType: album.albumType,
+            genreTags: album.genreTags, language: album.language, labelOrCompany: album.labelOrCompany, qqMusicAlbumMid: album.qqMusicAlbumMid,
+            metadataSource: album.metadataSource, metadataFetchedAt: album.metadataFetchedAt.flatMap { TrackEditValues.date($0) },
+            metadataConfidence: album.metadataConfidence, artworkAvailable: album.artworkHash != nil,
+            artworkFileName: fileName(album.artworkHash, album.artworkExt), trackCount: album.trackCount,
+            totalDuration: Double(album.durationMs) / 1000, isOrphaned: album.trackCount == 0, revision: AutomationRevision.token(album.revision),
+            loudnessUnified: album.loudnessUnified, loudnessUnifiedAutomatically: loudness?.automaticallyUnifies, loudnessExclusion: loudness?.automaticExclusion?.rawValue)
+    }
+
+    /// The editable fields of a song as `metadata.export` writes them and
+    /// `metadata.import` reads them back.
+    static func document(_ track: TrackRecord) -> AutomationMetadataDocumentTrack {
+        func text(_ value: String?) -> AutomationJSONValue { value.map(AutomationJSONValue.string) ?? .null }
+        func day(_ value: Date?) -> AutomationJSONValue { value.map { .string(ISO8601DateFormatter().string(from: $0)) } ?? .null }
+        func number(_ value: Int?) -> AutomationJSONValue { value.map { .number(Double($0)) } ?? .null }
+        return AutomationMetadataDocumentTrack(
+            id: uuid(track.id), revision: AutomationRevision.token(track.revision), title: track.title, artist: track.artist, album: track.album,
+            duration: Double(track.durationMs) / 1000,
+            fields: [
+                "title": .string(track.title),
+                "artist": .string(track.artist),
+                "album": .string(track.album),
+                "albumArtist": text(track.albumArtist),
+                "description": .string(track.description),
+                "genreTags": .array(track.genreTags.map(AutomationJSONValue.string)),
+                "language": .string(track.language),
+                "labelOrCompany": .string(track.labelOrCompany),
+                "releaseDate": day(track.releaseDate.flatMap(releaseDate)),
+                "trackNumber": number(track.trackNumber),
+                "discNumber": number(track.discNumber),
+                "qqMusicSongMid": text(track.qqMusicSongMid),
+                "metadataSource": text(track.metadataSource),
+                "metadataFetchedAt": day(track.metadataFetchedAt.flatMap { TrackEditValues.date($0) }),
+                "metadataConfidence": track.metadataConfidence.map(AutomationJSONValue.number) ?? .null,
+                "musicBrainzReleaseID": text(track.musicBrainzReleaseID),
+                "lyricsTimeOffsetMs": .number(Double(track.lyricsOffsetMs)),
+                "artistCredits": .array(track.credits.map { credit in
+                    .object(["id": .string(credit.artistID), "displayName": .string(credit.name), "canonicalName": text(credit.canonicalName),
+                             "role": .string(credit.role)])
+                }),
+            ])
+    }
+
+    // MARK: Values
+
+    static func uuid(_ id: String) -> UUID { UUID(uuidString: id) ?? UUID() }
+
+    static func date(_ ms: Int64) -> Date { Date(timeIntervalSince1970: Double(ms) / 1000) }
+
+    /// "yyyy-MM-dd", or a year as its first day.
+    static func releaseDate(_ text: String) -> Date? {
+        TrackEditValues.date(fromDay: text) ?? (text.count == 4 ? TrackEditValues.date(fromDay: text + "-01-01") : nil)
+    }
+
+    static func fileName(_ hash: String?, _ ext: String?) -> String? {
+        hash.map { hash in ext.flatMap { $0.isEmpty ? nil : "\(hash).\($0)" } ?? hash }
+    }
+
+    /// Where the song's file is, or was when last seen.
+    static func path(_ track: TrackRecord, root: URL) -> String {
+        if let managed = track.locations.first?.managedPath { return root.appendingPathComponent("Media/" + managed).path }
+        return track.path
+    }
+
+    static func memberships(_ track: TrackRecord) -> [(source: UUID, path: String)] {
+        track.locations.compactMap { place in place.sourceID.flatMap(UUID.init(uuidString:)).map { ($0, place.relativePath ?? "") } }
+            .sorted { $0.source != $1.source ? $0.source.uuidString < $1.source.uuidString : $0.path < $1.path }
+    }
+
+    static func status(_ lyrics: LyricsKind?) -> String { lyrics?.rawValue ?? "none" }
+
+    /// v1's order of lyrics: timed words, then timed lines, then the rest.
+    static func quality(_ kind: LyricsKind?) -> Int {
+        switch kind {
+        case .wordSynced: 2
+        case .lineSynced: 1
+        case .plain, nil: 0
+        }
     }
 }

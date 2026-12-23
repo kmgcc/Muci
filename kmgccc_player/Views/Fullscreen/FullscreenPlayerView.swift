@@ -92,7 +92,7 @@ struct FullscreenPlayerView: View {
     private let duplicateLyricsReloadCoalesceInterval: TimeInterval = 0.75
 
     @Environment(PlayerViewModel.self) private var playerVM
-    @Environment(LibraryViewModel.self) private var libraryVM: LibraryViewModel?
+    @Environment(\.libraryTrackActions) private var trackActions
     @Environment(PlaybackCoordinator.self) private var playbackCoordinator
     @Environment(LibraryCacheServices.self) private var cacheServices
     @Environment(LEDMeterServiceProvider.self) private var ledMeterProvider
@@ -375,9 +375,6 @@ struct FullscreenPlayerView: View {
             // committed (or late-hydrated) document.
             syncFullscreenLyricsStateFromCommittedPresentation()
         }
-        .onReceive(NotificationCenter.default.publisher(for: .libraryTrackDidUpdate)) { notification in
-            handleLibraryTrackDidUpdate(notification)
-        }
         .onChange(of: rightPanelDisplayState) { oldValue, newValue in
             handleRightPanelDisplayStateChange(oldValue, newValue)
         }
@@ -653,7 +650,7 @@ struct FullscreenPlayerView: View {
 
     private var fullscreenResolvedDetail: TrackDetailContent {
         if let track = fullscreenDetailReaderTargetTrack {
-            return TrackDetailResolver.resolve(for: track, libraryVM: libraryVM)
+            return trackActions.detail(track)
         }
         let title = playbackCoordinator.presentation.title
         let artist = playbackCoordinator.presentation.artist
@@ -857,9 +854,11 @@ struct FullscreenPlayerView: View {
         )
     }
 
+    @ViewBuilder
     private func trackEditSheet(for track: Track) -> some View {
-        TrackEditSheet(track: track)
-            .environmentObject(themeStore)
+        if let editor = trackActions.editor {
+            editor(track.id).environmentObject(themeStore)
+        }
     }
 
     private func externalMatchEditorSheet() -> some View {
@@ -2480,7 +2479,7 @@ struct FullscreenPlayerView: View {
         if playbackCoordinator.presentation.source.isExternal {
             trackOffsetMs = max(-15000, min(15000, playbackCoordinator.presentation.externalLyricsTimeOffsetMs ?? 0))
         } else {
-            trackOffsetMs = max(-15000, min(15000, playbackCoordinator.presentation.localTrack?.lyricsTimeOffsetMs ?? 0))
+            trackOffsetMs = max(-15000, min(15000, playbackCoordinator.presentation.localLyricsTimeOffsetMs))
         }
         let typography = settings.effectiveFullscreenLyricsTypography
         return [
@@ -2847,7 +2846,7 @@ struct FullscreenPlayerView: View {
         if presentation.source.isExternal {
             trackOffsetMs = max(-15000, min(15000, presentation.externalLyricsTimeOffsetMs ?? 0))
         } else {
-            trackOffsetMs = max(-15000, min(15000, presentation.localTrack?.lyricsTimeOffsetMs ?? 0))
+            trackOffsetMs = max(-15000, min(15000, presentation.localLyricsTimeOffsetMs))
         }
         let effectiveGlobalAdvanceMs = max(
             -5000,
@@ -3099,38 +3098,6 @@ struct FullscreenPlayerView: View {
         }
     }
 
-    private func handleLibraryTrackDidUpdate(_ notification: Notification) {
-        guard let trackID = notification.userInfo?["trackID"] as? UUID else {
-            Log.info("[FullscreenLyricsReload] libraryTrackDidUpdate missing trackID", category: .lyrics)
-            return
-        }
-
-        let currentTrackID = playerVM.currentTrack?.id ?? playbackCoordinator.presentation.localTrack?.id
-        Log.info(
-            "[FullscreenLyricsReload] libraryTrackDidUpdate received trackID=\(trackID.uuidString.prefix(8)), currentTrackID=\(currentTrackID?.uuidString.prefix(8) ?? "nil"), source=\(playbackCoordinator.presentation.source.rawValue), host=\(hostContext.rawValue)",
-            category: .lyrics
-        )
-
-        guard playbackCoordinator.presentation.source == .local else { return }
-        guard trackID == currentTrackID else { return }
-
-        let refreshedTrack = FullscreenWindowManager.shared.libraryVM?.allTracks.first { $0.id == trackID }
-        let playerLyricsLen = resolvedFullscreenLyricsText(for: playerVM.currentTrack).count
-        let refreshedLyricsLen = refreshedTrack.map { resolvedFullscreenLyricsText(for: $0).count } ?? -1
-        Log.info(
-            "[FullscreenLyricsReload] matched current track refreshedTrack=\(refreshedTrack != nil), playerLyricsLen=\(playerLyricsLen), refreshedLyricsLen=\(refreshedLyricsLen)",
-            category: .lyrics
-        )
-
-        syncFullscreenLyricsHostMount()
-        reloadLyricsSurface(
-            reason: "fullscreen library track update",
-            forceLyricsReload: true,
-            preferredLocalTrack: refreshedTrack,
-            forceLocalLyricsReload: true
-        )
-    }
-
     private func cancelPendingFullscreenLyricsThemeWork() {
         lyricsCoordinator.cancelThemeWork()
     }
@@ -3138,18 +3105,13 @@ struct FullscreenPlayerView: View {
     private func reloadLyricsSurface(
         reason: String,
         forceLyricsReload: Bool = false,
-        preferredLocalTrack: Track? = nil,
-        forceLocalLyricsReload: Bool = false,
         forcedCurrentTime: Double? = nil
     ) {
         FSDiagnostics.emit(
             "reloadLyricsSurface ENTER reason=\(reason) forceLyricsReload=\(forceLyricsReload) external=\(playbackCoordinator.presentation.source.isExternal) t=\(String(format: "%.4f", ProcessInfo.processInfo.systemUptime))",
             category: .fullscreen
         )
-        var playbackPayload = makeFullscreenPlaybackPayload(
-            preferredLocalTrack: preferredLocalTrack,
-            forceLocalLyricsReload: forceLyricsReload || forceLocalLyricsReload
-        )
+        var playbackPayload = makeFullscreenPlaybackPayload()
         let reloadLogMessage = "[FullscreenLyricsReload] reload reason=\(reason), forceLyricsReload=\(forceLyricsReload), trackID=\(playbackPayload.trackID?.uuidString.prefix(8) ?? "nil"), ttmlLen=\(playbackPayload.ttml?.count ?? 0), ttmlHash=\(playbackPayload.ttml?.hashValue ?? 0), time=\(String(format: "%.3f", playbackPayload.currentTime)), playing=\(playbackPayload.isPlaying), host=\(hostContext.rawValue)"
         Log.debug(reloadLogMessage, category: .lyrics)
         syncFullscreenLyricsAvailability(with: playbackPayload)
@@ -3262,22 +3224,18 @@ struct FullscreenPlayerView: View {
         }
     }
 
-    private func makeFullscreenPlaybackPayload(
-        preferredLocalTrack: Track? = nil,
-        forceLocalLyricsReload: Bool = false
-    ) -> FullscreenPlaybackPayload {
+    private func makeFullscreenPlaybackPayload() -> FullscreenPlaybackPayload {
         let presentation = playbackCoordinator.presentation
 
         switch presentation.source {
         case .local:
-            let track = preferredLocalTrack ?? playerVM.currentTrack
-            let lyricsText = resolvedFullscreenLyricsText(
-                for: track,
-                forceDiskReload: forceLocalLyricsReload
-            )
+            // The song and its words both come from the presentation, so a
+            // staged switch changes them together.
+            let track = presentation.localTrack
+            let lyricsText = lyricsCoordinator.normalizedLyricsText(trackID: track?.id, rawText: presentation.lyricsText)
             return FullscreenPlaybackPayload(
                 trackID: track?.id,
-                ttml: track == nil ? nil : lyricsText,
+                ttml: track == nil ? nil : lyricsText ?? "",
                 currentTime: fullscreenLyricsSurfaceTime(
                     playerVM.lyricsCurrentTime,
                     trackID: track?.id
@@ -3312,49 +3270,6 @@ struct FullscreenPlayerView: View {
             isPlaying: payload.isPlaying,
             mediaDuration: payload.mediaDuration
         )
-    }
-
-    private func updateFullscreenPlaybackSnapshot(
-        preferredLocalTrack: Track? = nil,
-        forceLocalLyricsReload: Bool = false
-    ) -> FullscreenPlaybackPayload {
-        let payload = makeFullscreenPlaybackPayload(
-            preferredLocalTrack: preferredLocalTrack,
-            forceLocalLyricsReload: forceLocalLyricsReload
-        )
-        publishFullscreenPlaybackSnapshot(payload)
-        return payload
-    }
-
-    private func resolvedFullscreenLyricsText(
-        for track: Track?,
-        forceDiskReload: Bool = false
-    ) -> String {
-        guard let track else { return "" }
-
-        if forceDiskReload, !playerVM.isPlaying,
-           let fileText = resolvedFullscreenLyricsTextFromDisk(for: track) {
-            return fileText
-        }
-
-        if let ttml = lyricsCoordinator.normalizedLyricsText(
-            trackID: track.id,
-            rawText: track.ttmlLyricText ?? track.readTTMLLyricsText()
-        ) {
-            return ttml
-        }
-
-        return ""
-    }
-
-    private func resolvedFullscreenLyricsTextFromDisk(for track: Track) -> String? {
-        if let ttmlURL = track.resolvedTTMLURL(),
-           let text = try? String(contentsOf: ttmlURL, encoding: .utf8),
-           let ttml = lyricsCoordinator.normalizedLyricsText(trackID: track.id, rawText: text) {
-            return ttml
-        }
-
-        return nil
     }
 
     private var fullscreenLyricsHostOpacity: Double {
@@ -4356,7 +4271,7 @@ struct FullscreenPlayerView: View {
         let expectedTrackID = trackID
         let snapshot: ArtworkAssetSnapshot?
         if display.source == .local,
-           let source = playbackCoordinator.presentation.localTrack?.trackArtworkSource(fallbackData: display.artworkData) {
+           let source = playbackCoordinator.presentation.localDisplayArtworkSource {
             snapshot = await cacheServices.trackArtworkCache.snapshot(
                 for: source,
                 fullImageMaxPixelSize: preferredArtworkFullImageMaxPixel
@@ -4434,8 +4349,7 @@ struct FullscreenPlayerView: View {
         title: "Blinding Lights",
         artist: "The Weeknd",
         album: "After Hours",
-        duration: 203,
-        fileBookmarkData: Data()
+        duration: 203
     )
 
     FullscreenPlayerView {

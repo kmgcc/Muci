@@ -344,32 +344,28 @@ private enum AutomationIPCConnectionOutcome: Sendable {
     case peerDisconnected
 }
 
-private func waitForPeerDisconnect(_ fd: Int32) async -> Bool {
-    while !Task.isCancelled {
-        var descriptor = pollfd(
-            fd: fd,
-            events: Int16(POLLIN | POLLHUP | POLLERR),
-            revents: 0
-        )
-        let pollResult = Darwin.poll(&descriptor, 1, 100)
-        guard pollResult >= 0 else {
-            if errno == EINTR { continue }
-            return true
-        }
-        guard pollResult > 0 else { continue }
-        if descriptor.revents & Int16(POLLHUP | POLLERR | POLLNVAL) != 0 {
-            return true
-        }
-        if descriptor.revents & Int16(POLLIN) != 0 {
-            var byte: UInt8 = 0
-            let readCount = Darwin.recv(fd, &byte, 1, MSG_PEEK | MSG_DONTWAIT)
-            if readCount <= 0 { return true }
-            // This IPC contract is one request per connection. Additional
-            // client data means the peer no longer follows that response flow.
-            return true
+/// Notices a client that leaves before it has its answer. The system reports
+/// it, so an open connection takes no thread while its request runs.
+private final class PeerDisconnectWatch: @unchecked Sendable {
+    private let source: any DispatchSourceRead
+
+    /// This IPC contract is one request per connection: anything readable
+    /// after the request is the end of the connection, or a peer that no
+    /// longer follows the response flow.
+    init(_ fd: Int32, onDisconnect: @escaping @Sendable () -> Void) {
+        source = DispatchSource.makeReadSource(fileDescriptor: fd, queue: .global(qos: .utility))
+        source.setEventHandler(handler: onDisconnect)
+        source.activate()
+    }
+
+    /// Returns when nothing more will be reported; only then may the answer
+    /// be written, or the descriptor be closed.
+    func stop() async {
+        await withCheckedContinuation { continuation in
+            source.setCancelHandler { continuation.resume() }
+            source.cancel()
         }
     }
-    return false
 }
 
 fileprivate func prepareSocketPath(_ path: String) throws {
@@ -413,7 +409,8 @@ public actor AutomationIPCListener {
     private let socketPath: String
     private let configuration: AutomationIPCConfiguration
     private var listenerFD: Int32?
-    private var acceptTask: Task<Void, Never>?
+    private let acceptQueue = DispatchQueue(label: "player.automation.accept", qos: .userInitiated)
+    private let connectionQueue = DispatchQueue(label: "player.automation.connections", qos: .userInitiated, attributes: .concurrent)
     private var ownsSocketPath = false
     private var connectionRegistry: AutomationConnectionRegistry?
 
@@ -487,18 +484,12 @@ public actor AutomationIPCListener {
             let configuration = self.configuration
             let registry = AutomationConnectionRegistry()
             connectionRegistry = registry
-            acceptTask = Task.detached(priority: .utility) { [fd, handler] in
-                let limiter = AutomationConnectionLimiter(
-                    maximum: configuration.maximumConcurrentConnections
-                )
-                while !Task.isCancelled {
-                    var address = sockaddr_storage()
-                    var length = socklen_t(MemoryLayout<sockaddr_storage>.size)
-                    let clientFD = withUnsafeMutablePointer(to: &address) { pointer in
-                        pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
-                            Darwin.accept(fd, $0, &length)
-                        }
-                    }
+            let limiter = AutomationConnectionLimiter(maximum: configuration.maximumConcurrentConnections)
+            // Socket calls block, so they stay off the threads Swift tasks
+            // share. Closing the socket ends this loop.
+            acceptQueue.async { [connectionQueue] in
+                while !registry.isStopped {
+                    let clientFD = Darwin.accept(fd, nil, nil)
                     guard clientFD >= 0 else {
                         if errno == EINTR { continue }
                         break
@@ -507,114 +498,22 @@ public actor AutomationIPCListener {
                         closeSocket(clientFD)
                         break
                     }
-                    do {
-                        try verifySameUser(clientFD)
-                    } catch {
+                    guard (try? verifySameUser(clientFD)) != nil, limiter.tryAcquire() else {
                         registry.finish(clientFD)
                         continue
                     }
-                    guard limiter.tryAcquire() else {
-                        registry.finish(clientFD)
-                        continue
-                    }
-                    Task.detached(priority: .utility) {
-                        defer {
+                    let connection = AutomationConnection(fd: clientFD, configuration: configuration, queue: connectionQueue)
+                    connectionQueue.async {
+                        guard let request = connection.readRequest() else {
                             limiter.release()
                             registry.finish(clientFD)
+                            return
                         }
-                        setSocketTimeout(clientFD, seconds: configuration.ioTimeout)
-                        do {
-                            let codec = try AutomationIPCFrameCodec(
-                                maximumFrameBytes: configuration.maximumFrameBytes
-                            )
-                            if let expectedSecret = configuration.sharedSecret {
-                                let helloData = try readFrame(from: clientFD, codec: codec)
-                                let hello: AutomationClientHello
-                                do {
-                                    hello = try AutomationWireCoding.decoder().decode(
-                                        AutomationClientHello.self,
-                                        from: helloData
-                                    )
-                                } catch {
-                                    let response = AutomationResponse(
-                                        requestID: UUID(),
-                                        error: AutomationError(
-                                            code: .authorizationRequired,
-                                            message: "The automation client handshake is invalid."
-                                        )
-                                    )
-                                    try? writeResponse(response, to: clientFD, codec: codec)
-                                    return
-                                }
-                                guard AutomationProtocol.supportedVersions.contains(hello.protocolVersion),
-                                      let credential = hello.credential,
-                                      secureDataEqual(credential, expectedSecret) else {
-                                    let response = AutomationResponse(
-                                        requestID: UUID(),
-                                        error: AutomationError(
-                                            code: .authorizationRequired,
-                                            message: "The automation client is not authorized."
-                                        )
-                                    )
-                                    try? writeResponse(response, to: clientFD, codec: codec)
-                                    return
-                                }
-                            }
-                            let requestData = try readFrame(from: clientFD, codec: codec)
-                            let request: AutomationRequest
-                            do {
-                                request = try AutomationWireCoding.decoder().decode(
-                                    AutomationRequest.self,
-                                    from: requestData
-                                )
-                            } catch {
-                                let fallbackID = UUID()
-                                let response = AutomationResponse.failure(
-                                    for: AutomationRequest(
-                                        method: "unknown",
-                                        requestID: fallbackID
-                                    ),
-                                    error: AutomationError(
-                                        code: .invalidRequest,
-                                        message: String(describing: error)
-                                    )
-                                )
-                                try writeResponse(response, to: clientFD, codec: codec)
-                                return
-                            }
-                            let (outcomes, outcomeContinuation) = AsyncStream<AutomationIPCConnectionOutcome>.makeStream(
-                                bufferingPolicy: .bufferingNewest(1)
-                            )
-                            let cancellation = AutomationIPCCancellationToken()
-                            let handlerTask = Task { @MainActor in
-                                let response = await handler(request, cancellation)
-                                outcomeContinuation.yield(.response(response))
-                            }
-                            let disconnectTask = Task.detached(priority: .utility) {
-                                guard await waitForPeerDisconnect(clientFD) else { return }
-                                cancellation.cancel()
-                                outcomeContinuation.yield(.peerDisconnected)
-                            }
-                            var iterator = outcomes.makeAsyncIterator()
-                            if let outcome = await iterator.next() {
-                                handlerTask.cancel()
-                                disconnectTask.cancel()
-                                outcomeContinuation.finish()
-                                if case .response(let response) = outcome {
-                                    do {
-                                        try writeResponse(response, to: clientFD, codec: codec)
-                                        cancellation.finish()
-                                    } catch {
-                                        cancellation.cancel()
-                                        throw error
-                                    }
-                                } else {
-                                    cancellation.cancel()
-                                }
-                            }
-                        } catch {
-                            // A disconnected or malformed client is isolated to
-                            // this connection; the listener remains available.
+                        // Someone waits for the answer, and for the jobs it starts.
+                        Task(priority: .userInitiated) {
+                            await connection.answer(request, with: handler)
+                            limiter.release()
+                            registry.finish(clientFD)
                         }
                     }
                 }
@@ -626,8 +525,6 @@ public actor AutomationIPCListener {
     }
 
     public func stop() {
-        acceptTask?.cancel()
-        acceptTask = nil
         connectionRegistry?.closeAll()
         connectionRegistry = nil
         if let listenerFD {
@@ -644,6 +541,84 @@ public actor AutomationIPCListener {
     }
 
     public var isRunning: Bool { listenerFD != nil }
+}
+
+/// One request and its answer. A client that hangs up or sends nonsense only
+/// ends its own connection.
+private struct AutomationConnection: Sendable {
+    let fd: Int32
+    let configuration: AutomationIPCConfiguration
+    let queue: DispatchQueue
+
+    private func codec() throws -> AutomationIPCFrameCodec {
+        try AutomationIPCFrameCodec(maximumFrameBytes: configuration.maximumFrameBytes)
+    }
+
+    /// Blocks until the client has sent its request; nil when there is none
+    /// to answer. A refusal has then been sent.
+    func readRequest() -> AutomationRequest? {
+        setSocketTimeout(fd, seconds: configuration.ioTimeout)
+        do {
+            let codec = try codec()
+            func refuse(_ code: AutomationErrorCode, _ message: String) throws {
+                try writeResponse(AutomationResponse(requestID: UUID(), error: AutomationError(code: code, message: message)), to: fd, codec: codec)
+            }
+            if let expectedSecret = configuration.sharedSecret {
+                let data = try readFrame(from: fd, codec: codec)
+                guard let hello = try? AutomationWireCoding.decoder().decode(AutomationClientHello.self, from: data) else {
+                    try refuse(.authorizationRequired, "The automation client handshake is invalid.")
+                    return nil
+                }
+                guard AutomationProtocol.supportedVersions.contains(hello.protocolVersion),
+                      let credential = hello.credential, secureDataEqual(credential, expectedSecret) else {
+                    try refuse(.authorizationRequired, "The automation client is not authorized.")
+                    return nil
+                }
+            }
+            let data = try readFrame(from: fd, codec: codec)
+            do {
+                return try AutomationWireCoding.decoder().decode(AutomationRequest.self, from: data)
+            } catch {
+                try refuse(.invalidRequest, String(describing: error))
+                return nil
+            }
+        } catch {
+            return nil
+        }
+    }
+
+    func answer(_ request: AutomationRequest, with handler: @escaping AutomationIPCListener.CancellableRequestHandler) async {
+        let (outcomes, outcomeContinuation) = AsyncStream<AutomationIPCConnectionOutcome>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let cancellation = AutomationIPCCancellationToken()
+        let handlerTask = Task { @MainActor in
+            let response = await handler(request, cancellation)
+            outcomeContinuation.yield(.response(response))
+        }
+        let disconnect = PeerDisconnectWatch(fd) {
+            cancellation.cancel()
+            outcomeContinuation.yield(.peerDisconnected)
+        }
+        var iterator = outcomes.makeAsyncIterator()
+        let outcome = await iterator.next()
+        // A client that has its answer closes the connection; that is no
+        // longer giving up.
+        await disconnect.stop()
+        handlerTask.cancel()
+        outcomeContinuation.finish()
+        if case .response(let response) = outcome, await write(response) {
+            cancellation.finish()
+        } else {
+            cancellation.cancel()
+        }
+    }
+
+    private func write(_ response: AutomationResponse) async -> Bool {
+        await withCheckedContinuation { continuation in
+            queue.async {
+                continuation.resume(returning: (try? writeResponse(response, to: fd, codec: codec())) != nil)
+            }
+        }
+    }
 }
 
 private final class AutomationConnectionLimiter: @unchecked Sendable {
@@ -674,6 +649,12 @@ private final class AutomationConnectionRegistry: @unchecked Sendable {
     private let lock = NSLock()
     private var fileDescriptors: Set<Int32> = []
     private var isStopping = false
+
+    var isStopped: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return isStopping
+    }
 
     func register(_ fd: Int32) -> Bool {
         lock.lock()

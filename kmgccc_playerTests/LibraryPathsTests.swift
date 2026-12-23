@@ -5,32 +5,6 @@ import XCTest
 
 @MainActor
 final class LibraryPathsTests: XCTestCase {
-    func testAllLibraryOwnedPathsRemainUnderCapturedRoot() throws {
-        let root = URL(fileURLWithPath: "/tmp/A/kmgccc_player Library", isDirectory: true)
-        let paths = LibraryPaths(rootURL: root)
-        let trackID = UUID()
-        let sourceID = UUID()
-        let urls = paths.requiredDirectories + [
-            paths.manifestURL,
-            paths.librarySettingsURL,
-            paths.playbackHistoryStoreURL,
-            paths.trackIndexStoreURL,
-            paths.searchIndexStoreURL,
-            paths.libraryScanManifestURL,
-            paths.ignoredItemsURL,
-            paths.ncmConversionsURL,
-            paths.trackMetaURL(for: trackID),
-            try XCTUnwrap(paths.trackArtworkURL(for: trackID, fileName: "artwork.jpg")),
-            try XCTUnwrap(paths.trackLyricsURL(for: trackID, ext: "ttml")),
-            paths.playlistURL(for: UUID()),
-            paths.sourceDescriptorURL(for: sourceID),
-            paths.sourceScanManifestURL(for: sourceID),
-        ]
-
-        XCTAssertTrue(urls.allSatisfy(paths.contains))
-        XCTAssertFalse(paths.contains(URL(fileURLWithPath: "/tmp/B/Index/TrackIndex.sqlite")))
-    }
-
     func testLibraryRelativePathRejectsTraversal() {
         let paths = LibraryPaths(
             rootURL: URL(fileURLWithPath: "/tmp/library", isDirectory: true)
@@ -44,208 +18,9 @@ final class LibraryPathsTests: XCTestCase {
         XCTAssertNil(paths.libraryURL(from: "/tmp/outside.flac"))
     }
 
-    func testTrackAssetNamesCannotEscapeTrackFolder() {
-        let paths = LibraryPaths(
-            rootURL: URL(fileURLWithPath: "/tmp/library", isDirectory: true)
-        )
-        let id = UUID()
-
-        for unsafe in ["", ".", "..", "../outside", "folder/file", "folder\\file"] {
-            XCTAssertNil(paths.trackArtworkURL(for: id, fileName: unsafe))
-            XCTAssertNil(paths.trackLyricsURL(for: id, ext: unsafe))
-        }
-        XCTAssertNil(paths.trackArtworkURL(for: id, fileName: "/tmp/outside.jpg"))
-    }
-
-    func testContextsKeepIndependentImmutablePaths() {
-        let first = LibraryContext(
-            id: UUID(),
-            mode: .managed,
-            rootURL: URL(fileURLWithPath: "/tmp/one", isDirectory: true),
-            rootBookmarkData: Data([1]),
-            generation: 1
-        )
-        let second = LibraryContext(
-            id: UUID(),
-            mode: .referenced,
-            rootURL: URL(fileURLWithPath: "/tmp/two", isDirectory: true),
-            rootBookmarkData: Data([2]),
-            generation: 2
-        )
-
-        XCTAssertEqual(first.paths.trackIndexStoreURL.path, "/tmp/one/Index/TrackIndex.sqlite")
-        XCTAssertEqual(second.paths.trackIndexStoreURL.path, "/tmp/two/Index/TrackIndex.sqlite")
-        XCTAssertNotEqual(first.paths.cacheRootURL, second.paths.cacheRootURL)
-        XCTAssertTrue(first.isCurrent(generation: 1))
-        XCTAssertFalse(first.isCurrent(generation: 2))
-    }
-
-
-    func testRequiredDirectoriesCanBeCreated() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("kmgccc-path-tests-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-        let paths = LibraryPaths(rootURL: root)
-
-        try paths.createRequiredDirectories()
-
-        for url in paths.requiredDirectories {
-            var isDirectory: ObjCBool = false
-            XCTAssertTrue(FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory))
-            XCTAssertTrue(isDirectory.boolValue)
-        }
-    }
-
-    func testLibraryOrderingSidecarIsScopedAndRoundTrips() throws {
-        let firstRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("kmgccc-ordering-first-\(UUID().uuidString)", isDirectory: true)
-        let secondRoot = FileManager.default.temporaryDirectory
-            .appendingPathComponent("kmgccc-ordering-second-\(UUID().uuidString)", isDirectory: true)
-        defer {
-            try? FileManager.default.removeItem(at: firstRoot)
-            try? FileManager.default.removeItem(at: secondRoot)
-        }
-
-        let firstPaths = kmgccc_player.LibraryPaths(rootURL: firstRoot)
-        let firstService = kmgccc_player.LocalLibraryService(
-            paths: firstPaths,
-            preferenceStatsService: kmgccc_player.PreferenceStatsService()
-        )
-        let playlistID = UUID()
-        let albumID = UUID()
-        let artistID = UUID()
-        let expected = kmgccc_player.LibraryOrderingSidecar(
-            allSongs: kmgccc_player.LibraryTrackSortState(sortKey: "title", sortOrder: "ascending"),
-            allPlaylists: kmgccc_player.LibraryCollectionSortState(
-                sortKey: "custom",
-                sortOrder: "descending",
-                customItemOrder: [playlistID]
-            ),
-            allAlbums: kmgccc_player.LibraryCollectionSortState(
-                sortKey: "updatedAt",
-                sortOrder: "ascending",
-                customItemOrder: [albumID]
-            ),
-            allArtists: kmgccc_player.LibraryCollectionSortState(
-                sortKey: "name",
-                sortOrder: "descending",
-                customItemOrder: [artistID]
-            ),
-            legacyUserDefaultsMigrationCompleted: true
-        )
-
-        XCTAssertTrue(firstService.saveLibraryOrderingSidecar(expected))
-        XCTAssertEqual(firstService.loadLibraryOrderingSidecar(), expected)
-        XCTAssertEqual(
-            firstPaths.libraryOrderingURL.path,
-            firstRoot.appendingPathComponent("Settings/ordering.json").path
-        )
-
-        let secondService = kmgccc_player.LocalLibraryService(
-            paths: kmgccc_player.LibraryPaths(rootURL: secondRoot),
-            preferenceStatsService: kmgccc_player.PreferenceStatsService()
-        )
-        XCTAssertNotEqual(secondService.loadLibraryOrderingSidecar(), expected)
-    }
-
-    func testEntityMetadataWritesPreserveCustomTrackOrdering() throws {
-        let root = FileManager.default.temporaryDirectory
-            .appendingPathComponent("kmgccc-entity-ordering-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: root) }
-
-        let service = kmgccc_player.LocalLibraryService(
-            paths: kmgccc_player.LibraryPaths(rootURL: root),
-            preferenceStatsService: kmgccc_player.PreferenceStatsService()
-        )
-        let trackIDs = [UUID(), UUID(), UUID()]
-        let playlistID = UUID()
-        let now = Date(timeIntervalSince1970: 1_700_000_000)
-
-        try service.writePlaylistSidecar(
-            playlistID: playlistID,
-            name: "Playlist",
-            description: "Before",
-            createdAt: now,
-            trackIDs: trackIDs,
-            itemAddedAt: [:],
-            customTrackOrder: [trackIDs[2], trackIDs[0], trackIDs[1]],
-            trackSortKey: "custom",
-            trackSortOrder: "ascending"
-        )
-        try service.writePlaylistSidecar(
-            playlistID: playlistID,
-            name: "Playlist edited",
-            description: "After",
-            createdAt: now,
-            trackIDs: trackIDs,
-            itemAddedAt: [:]
-        )
-        let playlist = try XCTUnwrap(service.loadPlaylistSidecar(playlistID: playlistID))
-        XCTAssertEqual(playlist.trackSortKey, "custom")
-        XCTAssertEqual(playlist.trackSortOrder, "ascending")
-        XCTAssertEqual(playlist.customTrackOrder, [trackIDs[2], trackIDs[0], trackIDs[1]])
-
-        let artistID = UUID()
-        try service.writeArtistSidecar(
-            kmgccc_player.ArtistSidecar(
-                id: artistID,
-                canonicalName: "artist",
-                displayName: "Artist",
-                description: "Artist description",
-                createdAt: now,
-                updatedAt: now,
-                trackSortKey: "custom",
-                trackSortOrder: "descending",
-                customTrackOrder: [trackIDs[1], trackIDs[2], trackIDs[0]]
-            ),
-            artworkData: nil
-        )
-        try service.writeArtistSidecar(
-            kmgccc_player.ArtistSidecar(
-                id: artistID,
-                canonicalName: "artist",
-                displayName: "Artist edited",
-                createdAt: now,
-                updatedAt: now.addingTimeInterval(1)
-            ),
-            artworkData: nil
-        )
-        let artist = try XCTUnwrap(service.loadArtistSidecar(artistID: artistID))
-        XCTAssertEqual(artist.trackSortKey, "custom")
-        XCTAssertEqual(artist.trackSortOrder, "descending")
-        XCTAssertEqual(artist.customTrackOrder, [trackIDs[1], trackIDs[2], trackIDs[0]])
-
-        let albumID = UUID()
-        try service.writeAlbumSidecar(
-            kmgccc_player.AlbumSidecar(
-                id: albumID,
-                canonicalKey: "album|artist",
-                displayTitle: "Album",
-                primaryArtistCanonicalName: "artist",
-                description: "Album description",
-                createdAt: now,
-                updatedAt: now,
-                trackSortKey: "custom",
-                trackSortOrder: "ascending",
-                customTrackOrder: [trackIDs[0], trackIDs[2], trackIDs[1]]
-            ),
-            artworkData: nil
-        )
-        try service.writeAlbumSidecar(
-            kmgccc_player.AlbumSidecar(
-                id: albumID,
-                canonicalKey: "album|artist",
-                displayTitle: "Album edited",
-                primaryArtistCanonicalName: "artist",
-                createdAt: now,
-                updatedAt: now.addingTimeInterval(1)
-            ),
-            artworkData: nil
-        )
-        let album = try XCTUnwrap(service.loadAlbumSidecar(albumID: albumID))
-        XCTAssertEqual(album.trackSortKey, "custom")
-        XCTAssertEqual(album.trackSortOrder, "ascending")
-        XCTAssertEqual(album.customTrackOrder, [trackIDs[0], trackIDs[2], trackIDs[1]])
+    func testNewLibraryNamesStayUsableAsFolderNames() {
+        XCTAssertEqual(LibraryPaths.newLibraryDirectoryName(for: " 夜 / 昼 "), "Muci Library - 夜 - 昼")
+        XCTAssertLessThanOrEqual(LibraryPaths.newLibraryDirectoryName(for: String(repeating: "曲", count: 300)).utf8.count, 255)
     }
 }
 
@@ -412,31 +187,44 @@ final class DiskCacheOptimizationTests: XCTestCase {
         XCTAssertEqual(r3, .empty)
     }
 
-    func testLibraryFolderUsageGroupsFilesByCategory() throws {
-        let libraryRoot = tempDirectory.appendingPathComponent("LibRoot", isDirectory: true)
-        let paths = kmgccc_player.LibraryPaths(rootURL: libraryRoot)
-        let storage = LibraryStorageLocations(paths: paths)
-        let fileManager = FileManager.default
-        let trackFolder = paths.trackFolderURL(for: UUID())
-
-        for directory in [
-            storage.trackArtworkOriginalsURL, storage.qqMusicCoverCacheURL,
-            paths.loudnessCacheRootURL, trackFolder,
-        ] {
-            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+    private func makeAreas(_ name: String) throws -> LibraryFileAreas {
+        let root = tempDirectory.appendingPathComponent(name, isDirectory: true)
+        let areas = LibraryFileAreas(
+            library: root.appendingPathComponent("Library", isDirectory: true),
+            derived: root.appendingPathComponent("Derived", isDirectory: true),
+            caches: LibraryStorageLocations(paths: LibraryPaths(rootURL: root.appendingPathComponent("Caches", isDirectory: true))))
+        func write(_ size: Int, _ url: URL) throws {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(repeating: 1, count: size).write(to: url)
         }
-        try Data(repeating: 1, count: 1024).write(to: storage.trackArtworkOriginalsURL.appendingPathComponent("track1.img"))
-        try Data(repeating: 2, count: 2048).write(to: storage.qqMusicCoverCacheURL.appendingPathComponent("cover.img"))
-        try Data(repeating: 3, count: 512).write(to: paths.loudnessCacheRootURL.appendingPathComponent("a.json"))
-        try Data(repeating: 4, count: 8192).write(to: trackFolder.appendingPathComponent("audio.m4a"))
-        try Data(repeating: 5, count: 256).write(to: trackFolder.appendingPathComponent("meta.json"))
+        try write(8192, areas.library.appendingPathComponent("Media/song.m4a"))
+        try write(512, areas.library.appendingPathComponent("Library.sqlite"))
+        try write(2048, areas.derived.appendingPathComponent("Search.sqlite"))
+        try write(4096, areas.caches.trackArtworkOriginalsURL.appendingPathComponent("cover.img"))
+        try write(4096, areas.caches.qqMusicCoverCacheURL.appendingPathComponent("cover.img"))
+        try write(4096, areas.caches.cacheRootURL.appendingPathComponent("Left by an older version/file"))
+        return areas
+    }
 
-        let usage = StorageUsageScanner.measureLibraryFolder(storage: storage)
+    func testEveryPartOfALibraryIsCountedOnce() throws {
+        let areas = try makeAreas("Usage")
+        let usage = StorageUsageScanner.measureInactiveLibrary(id: UUID(), displayName: "L", areas)
+        let caches = StorageUsageScanner.measureCaches(areas.caches)
 
-        XCTAssertEqual(Set(usage.keys), [.artworkCache, .onlineCache, .indexes, .music, .libraryContent])
-        XCTAssertGreaterThanOrEqual(usage[.artworkCache] ?? 0, 1024)
-        XCTAssertGreaterThanOrEqual(usage[.onlineCache] ?? 0, 2048)
-        XCTAssertGreaterThanOrEqual(usage[.music] ?? 0, 8192)
+        XCTAssertGreaterThanOrEqual(caches[.artworkCache] ?? 0, 4096)
+        XCTAssertGreaterThanOrEqual(caches[.onlineCache] ?? 0, 4096)
+        XCTAssertGreaterThanOrEqual(caches[.otherCache] ?? 0, 4096)
+        XCTAssertEqual(usage.cleanableBytes, StorageUsageScanner.allocatedSize(of: areas.caches.cacheRootURL))
+        XCTAssertEqual(usage.totalBytes, StorageUsageScanner.allocatedSize(of: areas.library.deletingLastPathComponent()))
+    }
+
+    func testClearingAnotherLibrarysCachesKeepsItsMusic() async throws {
+        let areas = try makeAreas("Clear")
+        await CacheManager.clearInactiveLibraryCaches(areas)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: areas.library.appendingPathComponent("Media/song.m4a").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: areas.library.appendingPathComponent("Library.sqlite").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: areas.derived.appendingPathComponent("Search.sqlite").path))
+        XCTAssertEqual(StorageUsageScanner.allocatedSize(of: areas.caches.cacheRootURL), 0)
     }
 
     func testArtworkDerivativeJPEGCompressionRatio() throws {
@@ -511,40 +299,6 @@ final class DiskCacheOptimizationTests: XCTestCase {
         XCTAssertEqual(decodedCG.height, height)
     }
 
-    func testDiskCacheRetentionPreservedFileNames() throws {
-        let root = tempDirectory.appendingPathComponent("PreserveTest", isDirectory: true)
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-
-        let fileManager = FileManager.default
-        let now = Date()
-
-        let protectedURL = root.appendingPathComponent("manual_override.img")
-        let expiredURL = root.appendingPathComponent("expired_auto.img")
-
-        try Data(repeating: 1, count: 1000).write(to: protectedURL)
-        try Data(repeating: 2, count: 1000).write(to: expiredURL)
-
-        // Make both files 30 days old (expired)
-        try fileManager.setAttributes([.modificationDate: now.addingTimeInterval(-30 * 86400)], ofItemAtPath: protectedURL.path)
-        try fileManager.setAttributes([.modificationDate: now.addingTimeInterval(-30 * 86400)], ofItemAtPath: expiredURL.path)
-
-        // Trim with TTL of 7 days, but protect manual_override.img
-        let result = DiskCacheRetention.trim(
-            at: root,
-            maxBytes: 500, // Budget is tight, would require evicting both
-            targetFraction: 0.5,
-            maxAge: 7 * 86400,
-            preservedFileNames: ["manual_override.img"],
-            fileManager: fileManager
-        )
-
-        // Only expired_auto.img should be removed
-        XCTAssertEqual(result.removedFileCount, 1)
-        XCTAssertEqual(result.removedBytes, 1000)
-        XCTAssertFalse(fileManager.fileExists(atPath: expiredURL.path))
-        XCTAssertTrue(fileManager.fileExists(atPath: protectedURL.path))
-    }
-
     func testArtworkDataNormalizerEncodedDerivativeData() {
         let width = 256
         let height = 256
@@ -605,9 +359,9 @@ final class DiskCacheOptimizationTests: XCTestCase {
 
     func testCacheAreasStayInsideCacheRootWithoutOverlap() {
         let storage = LibraryStorageLocations(
-            paths: kmgccc_player.LibraryPaths(rootURL: URL(fileURLWithPath: "/tmp/Lib", isDirectory: true))
+            paths: LibraryPaths(rootURL: URL(fileURLWithPath: "/tmp/Lib", isDirectory: true))
         )
-        let cacheRoot = storage.libraryCacheRootURL.standardizedFileURL.path + "/"
+        let cacheRoot = storage.cacheRootURL.standardizedFileURL.path + "/"
         let areaPaths = LibraryCacheArea.allCases.map { $0.url(in: storage).standardizedFileURL.path }
 
         XCTAssertTrue(areaPaths.allSatisfy { $0.hasPrefix(cacheRoot) })
@@ -619,39 +373,16 @@ final class DiskCacheOptimizationTests: XCTestCase {
         }
     }
 
-    func testPathClassifierAssignsEveryLibraryPlane() {
-        let storage = LibraryStorageLocations(
-            paths: kmgccc_player.LibraryPaths(rootURL: URL(fileURLWithPath: "/tmp/Lib", isDirectory: true))
-        )
-        let classifier = LibraryPathClassifier(storage: storage)
-        let track = UUID().uuidString
-
-        XCTAssertEqual(classifier.category(forRelativePath: "Tracks/\(track)/audio.flac"), .music)
-        XCTAssertEqual(classifier.category(forRelativePath: "Tracks/\(track)/artwork.jpg"), .libraryContent)
-        XCTAssertEqual(classifier.category(forRelativePath: "PlaybackHistory/PlaybackHistory.sqlite"), .libraryContent)
-        XCTAssertEqual(classifier.category(forRelativePath: "Index/LibrarySearch.sqlite-wal"), .indexes)
-        XCTAssertEqual(classifier.category(forRelativePath: "Cache/Loudness/index.json"), .indexes)
-        XCTAssertEqual(classifier.category(forRelativePath: "Cache/LibraryScan/manifest.json"), .indexes)
-        XCTAssertEqual(classifier.category(forRelativePath: "Cache/Artwork/Derivatives/a.heic"), .artworkCache)
-        XCTAssertEqual(classifier.category(forRelativePath: "Cache/Artwork/QQMusic/Images/a.jpg"), .onlineCache)
-        XCTAssertEqual(classifier.category(forRelativePath: "Cache/Lyrics/AMLLDB/raw-lyrics-index.jsonl"), .onlineCache)
-        XCTAssertEqual(classifier.category(forRelativePath: "Cache/Home/startup-snapshot-v1.json"), .otherCache)
-        XCTAssertEqual(classifier.category(forRelativePath: "Cache/Retired/old.bin"), .otherCache)
-        XCTAssertEqual(classifier.category(forRelativePath: "Settings/DomainMigrationBackups/x/Tracks/meta.json"), .otherCache)
-        XCTAssertEqual(classifier.category(forRelativePath: ".kmgccc-library-manifest.json"), .otherCache)
-    }
-
     func testUnregisteredCacheItemsListsOnlyUnknownEntries() throws {
         let storage = LibraryStorageLocations(
-            paths: kmgccc_player.LibraryPaths(
+            paths: LibraryPaths(
                 rootURL: tempDirectory.appendingPathComponent("LibUnregistered", isDirectory: true)
             )
         )
         let fileManager = FileManager.default
         try fileManager.createDirectory(at: storage.trackArtworkDerivativesURL, withIntermediateDirectories: true)
-        try fileManager.createDirectory(at: storage.homeCacheURL, withIntermediateDirectories: true)
-        let strayDirectory = storage.libraryCacheRootURL.appendingPathComponent("Retired", isDirectory: true)
-        let strayArtwork = storage.artworkCacheRootURL.appendingPathComponent("Old", isDirectory: true)
+        let strayDirectory = storage.cacheRootURL.appendingPathComponent("Retired", isDirectory: true)
+        let strayArtwork = storage.trackArtworkOriginalsURL.deletingLastPathComponent().appendingPathComponent("Old", isDirectory: true)
         try fileManager.createDirectory(at: strayDirectory, withIntermediateDirectories: true)
         try fileManager.createDirectory(at: strayArtwork, withIntermediateDirectories: true)
 
@@ -660,4 +391,3 @@ final class DiskCacheOptimizationTests: XCTestCase {
         XCTAssertEqual(items, [strayDirectory.standardizedFileURL.path, strayArtwork.standardizedFileURL.path])
     }
 }
-

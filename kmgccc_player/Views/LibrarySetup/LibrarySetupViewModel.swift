@@ -13,9 +13,12 @@ final class LibrarySetupViewModel {
     enum Presentation: Equatable {
         case none
         case setup(MusicLibraryMode)
-        case chooser(MusicLibraryMode)
         case reconnectRequired(libraryID: UUID, mode: MusicLibraryMode)
-        case sourceReconnect(libraryID: UUID, sourceIDs: [UUID])
+    }
+
+    struct ExistingLibrary: Equatable {
+        let root: URL
+        let mode: MusicLibraryMode?
     }
 
     enum Operation: Equatable {
@@ -35,8 +38,8 @@ final class LibrarySetupViewModel {
     /// never be passed to the creation service.
     var storageParentURL: URL?
     var isStorageLocationExplicitlyChosen: Bool { storageParentURL != nil }
-    private(set) var existingLibraryContext: LibraryContext?
-    private(set) var existingRequestedMode: MusicLibraryMode?
+    /// The chosen folder is a library already.
+    private(set) var existingLibrary: ExistingLibrary?
     var selectedMusicURLs: [URL] = [] {
         didSet {
             rebuildInitialImportSelection()
@@ -45,7 +48,6 @@ final class LibrarySetupViewModel {
     private(set) var playlistSourceEntries: [LibraryImportSourceEntry] = []
     private(set) var initialImportSelection: LibraryInitialImportSelection?
     private var operationGeneration: UInt64 = 0
-    private var operationCancellation: (() -> Void)?
 
     /// Default storage parent for a newly created library.
     ///
@@ -104,8 +106,7 @@ final class LibrarySetupViewModel {
             self.mode = mode
             step = .storage
             displayName = "音乐资料库"
-            existingLibraryContext = nil
-            existingRequestedMode = nil
+            existingLibrary = nil
             playlistSourceEntries = []
             selectedMusicURLs = []
             self.storageParentURL = storageParentURL
@@ -113,79 +114,45 @@ final class LibrarySetupViewModel {
     }
 
     func dismiss() {
-        operationCancellation?()
-        operationCancellation = nil
         operationGeneration &+= 1
         presentation = .none
         operation = .idle
-        existingLibraryContext = nil
-        existingRequestedMode = nil
+        existingLibrary = nil
         selectedMusicURLs = []
         playlistSourceEntries = []
         storageParentURL = nil
     }
 
-    func routeModeSelection(
-        _ requestedMode: MusicLibraryMode,
-        activeMode: MusicLibraryMode?,
-        registry: MusicLibraryRegistry
-    ) -> UUID? {
-        guard requestedMode != activeMode else { return nil }
-        let libraries = registry.libraries.filter { $0.modeProjection == requestedMode }
-        guard !libraries.isEmpty else {
-            present(.setup(requestedMode))
-            return nil
-        }
-        if let recentID = registry.recentLibraryID(for: requestedMode),
-           libraries.contains(where: { $0.id == recentID }) {
-            return recentID
-        }
-        present(.chooser(requestedMode))
-        return nil
-    }
-
     @discardableResult
     func beginOperation() -> UInt64 {
-        operationCancellation = nil
         operationGeneration &+= 1
-        existingLibraryContext = nil
-        existingRequestedMode = nil
+        existingLibrary = nil
         operation = .working
         return operationGeneration
     }
     func isCurrentOperation(_ generation: UInt64) -> Bool {
         operationGeneration == generation
     }
-    func setOperationCancellation(_ cancellation: @escaping () -> Void) {
-        operationCancellation = cancellation
-    }
     func finishOperation() {
-        operationCancellation = nil
         operation = .idle
     }
     func fail(_ message: String) {
-        operationCancellation = nil
         operation = .failed(message)
     }
-    func showExistingLibrary(_ context: LibraryContext, requestedMode: MusicLibraryMode) {
-        existingLibraryContext = context
-        existingRequestedMode = requestedMode
+    func showExistingLibrary(_ library: ExistingLibrary) {
+        existingLibrary = library
         operation = .idle
     }
     func returnFromExistingLibrary() {
-        operationCancellation = nil
-        existingLibraryContext = nil
-        existingRequestedMode = nil
+        existingLibrary = nil
         storageParentURL = nil
         operation = .idle
     }
     func completeAndDismiss() {
-        operationCancellation = nil
         operationGeneration &+= 1
         operation = .idle
         presentation = .none
-        existingLibraryContext = nil
-        existingRequestedMode = nil
+        existingLibrary = nil
         selectedMusicURLs = []
         storageParentURL = nil
         playlistSourceEntries = []

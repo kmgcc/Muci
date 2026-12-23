@@ -21,7 +21,7 @@ private struct PlaybackHistoryDeletionRequest: Identifiable {
 }
 
 struct PlaybackHistoryView: View {
-    @Environment(LibraryViewModel.self) private var libraryVM
+    @Environment(\.libraryTrackActions) private var trackActions
     @Environment(AppSettings.self) private var settings
     @Environment(PlayerViewModel.self) private var playerVM
     @Environment(PlaybackCoordinator.self) private var playbackCoordinator
@@ -38,7 +38,7 @@ struct PlaybackHistoryView: View {
     var body: some View {
         let filterDate = uiState.playbackHistoryDate
         let visibleItems = historyVM.visibleItems
-        let tracksByID = Dictionary(uniqueKeysWithValues: libraryVM.allTracks.map { ($0.id, $0) })
+        let tracksByID = historyVM.tracksByID
         let queueTracks = uniquePlayableTracks(from: visibleItems, tracksByID: tracksByID)
         let sections = makeSections(visibleItems, filteredTo: filterDate)
 
@@ -68,7 +68,7 @@ struct PlaybackHistoryView: View {
                 .allowsHitTesting(false)
         )
         .sheet(item: $trackToEdit) { track in
-            TrackEditSheet(track: track)
+            if let editor = trackActions.editor { editor(track.id) }
         }
         .alert(
             NSLocalizedString("context.delete_history_confirm_title", comment: ""),
@@ -84,7 +84,7 @@ struct PlaybackHistoryView: View {
             ) {
                 let eventIDs = request.eventIDs
                 deletionRequest = nil
-                historyVM.delete(eventIDs: eventIDs, using: historyStore)
+                Task { await historyVM.delete(eventIDs: eventIDs, using: historyStore) }
             }
             Button(
                 NSLocalizedString("edit.track.cancel", comment: ""),
@@ -97,6 +97,7 @@ struct PlaybackHistoryView: View {
         }
         .task(id: loadToken(filterDate: filterDate)) {
             historyVM.load(using: historyStore, filterDate: filterDate)
+            await historyVM.resolveTracks(trackActions.tracks)
         }
         .onReceive(NotificationCenter.default.publisher(for: .playbackTrackDidChange)) { _ in
             historyVM.notePlaybackTrackChanged(to: playerVM.currentTrack?.id)
@@ -245,6 +246,7 @@ struct PlaybackHistoryView: View {
         return PlaybackHistoryTrackRow(
             item: item,
             track: tracksByID[item.trackID],
+            isTrackChecked: historyVM.checkedTrackIDs.contains(item.trackID),
             isPlaying: historyVM.activeEventID == item.id
                 && playerVM.currentTrack?.id == item.trackID,
             isSelected: historyVM.selectedEventIDs.contains(item.id),
@@ -282,13 +284,14 @@ struct PlaybackHistoryView: View {
             onSessionChanged: { active in
                 if isNativeTrackDragActive != active { isNativeTrackDragActive = active }
             },
-            onSinkDropCompleted: { historyVM.clearMultiselectState() }
+            onSinkDropCompleted: { historyVM.clearMultiselectState() },
+            cards: { ids in ids.compactMap { tracksByID[$0].map(TrackRowModel.init(dragCard:)) } }
         ) {
             let selectedItems = historyVM.selectedEventIDs.contains(item.id)
                 ? historyVM.visibleItems.filter { historyVM.selectedEventIDs.contains($0.id) }
                 : [item]
             return LibraryTrackDragPayload(
-                sessionID: libraryVM.trackDragSessionID,
+                sessionID: trackActions.dragSessionID,
                 sourceSelectionIdentity: "playback-history",
                 trackIDs: selectedItems.compactMap { tracksByID[$0.trackID]?.id }
             )
@@ -428,6 +431,8 @@ struct PlaybackHistoryView: View {
 private struct PlaybackHistoryTrackRow: View {
     let item: PlaybackHistoryItem
     let track: Track?
+    /// The song was looked up; without it a nil `track` means removed.
+    let isTrackChecked: Bool
     let isPlaying: Bool
     let isSelected: Bool
     let isMultiselectMode: Bool
@@ -446,8 +451,6 @@ private struct PlaybackHistoryTrackRow: View {
         let title = track?.title ?? item.title
         let artist = track?.artist ?? item.artist
         let duration = track?.duration ?? item.duration
-        let artworkFileURL = track?.existingArtworkURL()
-        let artworkData = artworkFileURL == nil ? track?.artworkData : nil
         return TrackRowModel(
             id: item.id,
             title: title,
@@ -456,14 +459,11 @@ private struct PlaybackHistoryTrackRow: View {
             lyricSnippetStartTime: nil,
             lyricHighlightRanges: [],
             durationText: Self.formatDuration(duration),
-            artworkData: artworkData,
-            artworkFileURL: artworkFileURL,
-            artworkIdentity: PlaylistArtworkPipeline.rowSourceIdentity(
-                trackID: item.trackID,
-                artworkData: artworkData,
-                artworkFileURL: artworkFileURL
-            ),
-            isMissing: track == nil || track?.availability == .missing,
+            artworkData: nil,
+            artworkFileURL: nil,
+            artworkIdentity: track?.artworkHash ?? "none:\(item.trackID.uuidString)",
+            artworkHash: track?.artworkHash,
+            isMissing: track.map { $0.availability == .missing } ?? isTrackChecked,
             artworkTrackID: item.trackID
         )
     }

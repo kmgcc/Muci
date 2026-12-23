@@ -3,7 +3,7 @@
 //  myPlayer2
 //
 //  Compact, restrained native macOS menu bar playback panel.
-//  Shares PlaybackCoordinator, PlayerViewModel, LibraryViewModel, ThemeStore,
+//  Shares PlaybackCoordinator, PlayerViewModel, the library session, ThemeStore,
 //  MotionKit, MelismaKit lyrics & controls, NumericTimeText, and PlaybackModeSlider.
 //
 
@@ -55,7 +55,7 @@ struct MenuBarPopoverView: View {
 
     @Environment(PlaybackCoordinator.self) private var playbackCoordinator
     @Environment(PlayerViewModel.self) private var playerVM
-    @Environment(LibraryViewModel.self) private var libraryVM
+    @Environment(\.libraryTrackActions) private var trackActions
     @Environment(LibraryCacheServices.self) private var cacheServices
     @Environment(AppSettings.self) private var settings
     @EnvironmentObject private var themeStore: ThemeStore
@@ -355,14 +355,13 @@ struct MenuBarPopoverView: View {
     }
 
     private func likeButton(for track: Track) -> some View {
-        let _ = libraryVM.refreshTrigger
-        let isLiked = libraryVM.preferenceStats(for: track.id).manualLikeState == .liked
+        let isLiked = trackActions.likeState(track.id) == .liked
 
         return Button {
             let nextState: ManualLikeState = isLiked ? .none : .liked
             likeBounceTrigger += 1
             Task {
-                await libraryVM.setManualLikeState(nextState, for: track)
+                await trackActions.setLikeState?(nextState, track.id)
             }
         } label: {
             Image(systemName: isLiked ? "heart.fill" : "heart")
@@ -838,8 +837,8 @@ struct MenuBarPopoverView: View {
             palette: themeStore.palette,
             semanticPalette: popoverSemantic,
             playbackSource: presentation.source,
-            currentTrack: presentation.localTrack,
-            lyricsTimeOffsetMs: presentation.source.isExternal ? presentation.externalLyricsTimeOffsetMs : nil,
+            lyricsTimeOffsetMs: presentation.source.isExternal
+                ? presentation.externalLyricsTimeOffsetMs ?? 0 : presentation.localLyricsTimeOffsetMs,
             isDarkAppearance: effectivePopoverScheme == .dark
         )
         NativeLyricsSurfaceManager.shared.applyConfiguration(config, for: .menuBar)
@@ -865,7 +864,7 @@ struct MenuBarPopoverView: View {
 
     private func loadArtwork(for presentation: NowPlayingPresentation) async {
         if presentation.source == .local,
-           let source = presentation.localTrack?.trackArtworkSource(fallbackData: presentation.artworkData) {
+           let source = presentation.localDisplayArtworkSource {
             let image = await cacheServices.trackArtworkCache.thumbnail(for: source)
             guard !Task.isCancelled else { return }
             if let image {
@@ -1350,7 +1349,8 @@ private struct MenuBarProgressRow: View {
 // MARK: - Compact Queue Row with Artwork
 
 private struct MenuBarQueueRow: View {
-    @Environment(LibraryCacheServices.self) private var cacheServices
+    @Environment(LibraryThumbnails.self) private var thumbnails: LibraryThumbnails?
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.colorScheme) private var colorScheme
 
     let track: Track
@@ -1425,17 +1425,13 @@ private struct MenuBarQueueRow: View {
     }
 
     private var artworkTaskKey: String {
-        track.trackArtworkSource()?.sourceKey ?? "queue-none-\(track.id.uuidString)"
+        "\(track.id.uuidString)-\(thumbnails?.revision ?? 0)"
     }
 
     private func loadArtwork() async {
-        guard let source = track.trackArtworkSource() else {
-            artworkImage = nil
-            return
-        }
-        let image = await cacheServices.trackArtworkCache.thumbnail(for: source)
+        let cover = await thumbnails?.cover(ofTrack: track.id, pixelSize: Int((artworkSize * displayScale).rounded(.up)))
         guard !Task.isCancelled else { return }
-        artworkImage = image
+        artworkImage = cover?.image
     }
 
     private var rowBackgroundColor: Color {

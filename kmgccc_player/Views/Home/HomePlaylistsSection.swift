@@ -10,16 +10,12 @@ import MotionKit
 import SwiftUI
 
 struct HomePlaylistsSection: View {
-    let playlists: [Playlist]
-    let playbackCoordinator: PlaybackCoordinator
+    let playlists: [HomePlaylistItem]
     var mode: HomeLayoutMode = .wide
     var titleColor: Color = Color.primary
     var subtitleColor: Color = Color.secondary
 
-    @Environment(LibraryViewModel.self) private var libraryVM
-    @Environment(UIStateViewModel.self) private var uiState
-    @Environment(LibraryCacheServices.self) private var cacheServices
-    @State private var deletionRequest: HomePlaylistDeletionRequest?
+    @Environment(\.homeActions) private var actions
 
     private var columnCount: Int {
         switch mode {
@@ -49,7 +45,7 @@ struct HomePlaylistsSection: View {
     /// counts excluding the featured one. Ties always resolve to the
     /// playlist that appears first — the user's order is preserved.
     private var selection: ClusterSelection? {
-        guard shouldUseCluster, let featuredIdx = highestTrackCountIndex(in: playlists) else {
+        guard shouldUseCluster, let featuredIdx = Self.featuredIndex(in: playlists.map(\.trackCount)) else {
             return nil
         }
 
@@ -84,10 +80,11 @@ struct HomePlaylistsSection: View {
         )
     }
 
-    private func highestTrackCountIndex(in list: [Playlist]) -> Int? {
-        guard !list.isEmpty else { return nil }
+    /// The featured card: the most tracks, the first on a tie.
+    static func featuredIndex(in trackCounts: [Int]) -> Int? {
+        guard !trackCounts.isEmpty else { return nil }
         var best = 0
-        for index in 1..<list.count where list[index].trackCount > list[best].trackCount {
+        for index in 1..<trackCounts.count where trackCounts[index] > trackCounts[best] {
             best = index
         }
         return best
@@ -104,29 +101,6 @@ struct HomePlaylistsSection: View {
         VStack(alignment: .leading, spacing: 14) {
             sectionHeader
             contentBlock
-        }
-        .alert(
-            NSLocalizedString("edit.playlist.delete_confirm_title", comment: ""),
-            isPresented: Binding(
-                get: { deletionRequest != nil },
-                set: { if !$0 { deletionRequest = nil } }
-            ),
-            presenting: deletionRequest
-        ) { request in
-            Button(
-                NSLocalizedString("edit.playlist.delete_confirm", comment: ""),
-                role: .destructive
-            ) {
-                let playlist = request.playlist
-                deletionRequest = nil
-                Task { await libraryVM.deletePlaylist(playlist) }
-            }
-            Button(
-                NSLocalizedString("edit.track.cancel", comment: ""),
-                role: .cancel
-            ) { deletionRequest = nil }
-        } message: { _ in
-            Text(NSLocalizedString("edit.playlist.delete_desc", comment: ""))
         }
     }
 
@@ -197,9 +171,9 @@ struct HomePlaylistsSection: View {
 
     @ViewBuilder
     private func clusterRow(
-        featured: Playlist,
-        sideA: Playlist,
-        sideB: Playlist
+        featured: HomePlaylistItem,
+        sideA: HomePlaylistItem,
+        sideB: HomePlaylistItem
     ) -> some View {
         let normalH = HomePlaylistCard.normalHeight(for: mode)
         // Featured taller than normal; the two stacked side cards plus the
@@ -226,7 +200,7 @@ struct HomePlaylistsSection: View {
                     kind: .featured(height: featuredH),
                     featuredPreviewLimit: previewLimit,
                     onFeaturedTrackPlay: { track in
-                        play(track, in: featured)
+                        actions.playTrack(track.id, .playlist(featured.id))
                     },
                     titleColor: titleColor,
                     subtitleColor: subtitleColor
@@ -277,7 +251,7 @@ struct HomePlaylistsSection: View {
 
     @ViewBuilder
     private func grid(
-        of items: [Playlist],
+        of items: [HomePlaylistItem],
         expandsSingleTrailingItem: Bool = false
     ) -> some View {
         if columnCount >= 2 {
@@ -291,7 +265,7 @@ struct HomePlaylistsSection: View {
     }
 
     @ViewBuilder
-    private func plainSingleColumnGrid(of items: [Playlist]) -> some View {
+    private func plainSingleColumnGrid(of items: [HomePlaylistItem]) -> some View {
         LazyVGrid(
             columns: [GridItem(.flexible(), spacing: gridSpacing, alignment: .top)],
             alignment: .leading,
@@ -311,7 +285,7 @@ struct HomePlaylistsSection: View {
 
     @ViewBuilder
     private func staggeredGrid(
-        of items: [Playlist],
+        of items: [HomePlaylistItem],
         expandsSingleTrailingItem: Bool
     ) -> some View {
         let normalH = HomePlaylistCard.normalHeight(for: mode)
@@ -349,7 +323,7 @@ struct HomePlaylistsSection: View {
 
     @ViewBuilder
     private func staggeredRow(
-        items: [Playlist],
+        items: [HomePlaylistItem],
         rowIndex: Int,
         leftWidth: CGFloat,
         rightWidth: CGFloat,
@@ -399,32 +373,14 @@ struct HomePlaylistsSection: View {
         }
     }
 
-    private func navigate(to playlist: Playlist) {
-        uiState.navigateFromHome(
-            to: .playlist(playlist.id),
-            libraryVM: libraryVM
-        )
-    }
-
-    private func play(_ playlist: Playlist) {
-        playbackCoordinator.playRandomTracks(
-            playlist.tracks,
-            libraryQueueSource: .librarySelection("home-playlist-\(playlist.id.uuidString)")
-        )
-    }
-
-    private func play(_ track: Track, in playlist: Playlist) {
-        playbackCoordinator.playTrack(
-            track,
-            inQueueFrom: playlist.tracks,
-            libraryQueueSource: .librarySelection("home-playlist-\(playlist.id.uuidString)")
-        )
+    private func navigate(to playlist: HomePlaylistItem) {
+        actions.open(.playlist(playlist.id))
     }
 
     @ViewBuilder
-    private func playlistContextMenu(for playlist: Playlist) -> some View {
+    private func playlistContextMenu(for playlist: HomePlaylistItem) -> some View {
         Button {
-            play(playlist)
+            actions.playPlaylist(playlist.id)
         } label: {
             Label("播放该播放列表", systemImage: "play.fill")
         }
@@ -435,13 +391,15 @@ struct HomePlaylistsSection: View {
             Label("打开播放列表", systemImage: "music.note.list")
         }
 
-        Divider()
+        if let deletePlaylist = actions.deletePlaylist {
+            Divider()
 
-        Button(role: .destructive) {
-            deletionRequest = HomePlaylistDeletionRequest(playlist: playlist)
-        } label: {
-            Label(NSLocalizedString("edit.playlist.delete", comment: ""), systemImage: "trash")
-                .labelStyle(.titleOnly)
+            Button(role: .destructive) {
+                deletePlaylist(playlist.id)
+            } label: {
+                Label(NSLocalizedString("edit.playlist.delete", comment: ""), systemImage: "trash")
+                    .labelStyle(.titleOnly)
+            }
         }
     }
 
@@ -457,10 +415,7 @@ struct HomePlaylistsSection: View {
 
     private var viewAllButton: some View {
         Button {
-            uiState.pushSelectionInHomeContext(
-                .allPlaylists,
-                libraryVM: libraryVM
-            )
+            actions.open(.allPlaylists)
         } label: {
             HStack(spacing: 2) {
                 Text("查看全部")
@@ -475,15 +430,10 @@ struct HomePlaylistsSection: View {
 }
 
 private struct ClusterSelection {
-    let featured: Playlist
-    let sideA: Playlist
-    let sideB: Playlist
-    let remaining: [Playlist]
-}
-
-private struct HomePlaylistDeletionRequest: Identifiable {
-    let playlist: Playlist
-    var id: UUID { playlist.id }
+    let featured: HomePlaylistItem
+    let sideA: HomePlaylistItem
+    let sideB: HomePlaylistItem
+    let remaining: [HomePlaylistItem]
 }
 
 // MARK: - Card
@@ -496,27 +446,26 @@ private enum HomePlaylistCardKind {
 }
 
 private struct HomePlaylistCard: View {
-    let playlist: Playlist
+    let playlist: HomePlaylistItem
     let mode: HomeLayoutMode
     let kind: HomePlaylistCardKind
     /// Parent-computed preview-cover slot count for the featured card.
     /// Ignored by non-featured kinds. Defaults to the per-mode baseline
     /// so callers that don't need dynamic sizing can omit it.
     var featuredPreviewLimit: Int?
-    var onFeaturedTrackPlay: ((Track) -> Void)?
+    var onFeaturedTrackPlay: ((HomeTrackItem) -> Void)?
     var titleColor: Color = Color.primary
     var subtitleColor: Color = Color.secondary
 
     @State private var coverImage: NSImage?
-    @Environment(LibraryViewModel.self) private var libraryVM
-    @Environment(LibraryCacheServices.self) private var cacheServices
+    @Environment(\.homeActions) private var actions
 
     init(
-        playlist: Playlist,
+        playlist: HomePlaylistItem,
         mode: HomeLayoutMode,
         kind: HomePlaylistCardKind,
         featuredPreviewLimit: Int? = nil,
-        onFeaturedTrackPlay: ((Track) -> Void)? = nil,
+        onFeaturedTrackPlay: ((HomeTrackItem) -> Void)? = nil,
         titleColor: Color = Color.primary,
         subtitleColor: Color = Color.secondary
     ) {
@@ -527,21 +476,10 @@ private struct HomePlaylistCard: View {
         self.onFeaturedTrackPlay = onFeaturedTrackPlay
         self.titleColor = titleColor
         self.subtitleColor = subtitleColor
-        // Seed @State synchronously from the main-actor cover store so
-        // LazyVStack rematerialization doesn't flash the placeholder and
-        // doesn't kick off the async resolveImmediately/pipeline hop for
-        // covers we've already decoded once this session. The .task body
-        // short-circuits when the seed is populated (mirrors the
-        // HomePlaylistPreviewArtworkStore pattern already used for the
-        // featured-card preview thumbs).
+        // Seed from the main-actor cover store so LazyVStack
+        // rematerialization neither flashes the placeholder nor asks again.
         _coverImage = State(
-            initialValue: {
-                let identity = Self.unresolvedHeaderArtworkIdentity(for: playlist)
-                return HomePlaylistCardCoverStore.shared.cachedImage(for: identity)
-                    ?? HomeArtworkMemoryStore.shared.cachedImage(
-                        for: HomeArtworkMemoryStore.playlistHeaderKey(identity: identity)
-                    )
-            }()
+            initialValue: HomePlaylistCardCoverStore.shared.cachedImage(for: playlist.artworkIdentity)
         )
     }
     // Hover state intentionally removed — playlist cards used to apply a
@@ -621,12 +559,8 @@ private struct HomePlaylistCard: View {
         2
     }
 
-    private var featuredTrackPreviews: [Track] {
-        HomePlaylistPreviewCache.shared.previewTracks(
-            for: playlist,
-            limit: featuredTrackPreviewLimit,
-            preferenceStats: { libraryVM.preferenceStats(for: $0) }
-        )
+    private var featuredTrackPreviews: [HomeTrackItem] {
+        Array(playlist.previews.prefix(featuredTrackPreviewLimit))
     }
 
     var body: some View {
@@ -640,13 +574,8 @@ private struct HomePlaylistCard: View {
                 compactBody
             }
         }
-        .task(id: headerArtworkIdentity) {
-            // Init seeded @State from HomePlaylistCardCoverStore under the
-            // identity known before the environment exists. Rematerialized
-            // cards reuse the cover stored under the full identity before
-            // asking the pipeline.
-            if coverImage != nil { return }
-            if let cached = HomePlaylistCardCoverStore.shared.cachedImage(for: headerArtworkIdentity) {
+        .task(id: playlist.artworkIdentity) {
+            if let cached = HomePlaylistCardCoverStore.shared.cachedImage(for: playlist.artworkIdentity) {
                 coverImage = cached
                 return
             }
@@ -727,8 +656,8 @@ private struct HomePlaylistCard: View {
                             .frame(alignment: .trailing)
                     }
 
-                    if !playlist.userDescription.isEmpty {
-                        Text(playlist.userDescription)
+                    if !playlist.description.isEmpty {
+                        Text(playlist.description)
                             .font(.caption2)
                             .foregroundStyle(subtitleColor.opacity(0.75))
                             .lineLimit(featuredDescriptionLineLimit)
@@ -836,48 +765,17 @@ private struct HomePlaylistCard: View {
         Text("\(playlist.trackCount) 首")
     }
 
-    /// Decodes the cover through the pipeline, off the main thread. Only a
-    /// playlist with no persisted artwork yet goes through generation.
+    /// The cover, or the generated one a playlist without a cover shows.
     private func loadCover() async {
-        let identity = headerArtworkIdentity
-        let selectionIdentity = "playlist-\(playlist.id)"
-        let resolver = libraryVM.detailHeaderArtworkResolver
-        var resolved = resolver.resolvePersistedFile(playlistID: playlist.id, selectionIdentity: selectionIdentity)
-        if resolved == nil {
-            resolved = await resolver.resolveDeferredArtwork(for: .playlist(
-                selectionIdentity: selectionIdentity,
-                playlistID: playlist.id,
-                tracks: playlist.tracks
-            ))
-        }
-        guard let image = await loadCoverImage(from: resolved, identity: identity) else { return }
-        coverImage = image
+        let identity = playlist.artworkIdentity
+        guard let image = await actions.artwork(.playlist(playlist.id), Self.coverPixelSide) else { return }
         HomePlaylistCardCoverStore.shared.store(image, for: identity)
+        guard identity == playlist.artworkIdentity else { return }
+        coverImage = image
     }
 
-    private func loadCoverImage(from resolved: ResolvedHeaderArtwork?, identity: String) async -> NSImage? {
-        guard let resolved else { return nil }
-        if let image = resolved.image {
-            return image
-        }
-        return await cacheServices.playlistArtworkPipeline.load(
-            PlaylistArtworkPipeline.coverRequest(artworkIdentity: identity, fileURL: resolved.fileURL)
-        )
-    }
-
-    private var headerArtworkIdentity: String {
-        let selectionIdentity = "playlist-\(playlist.id)"
-        if let revision = libraryVM.playlistArtworkRevision(playlistID: playlist.id),
-           !revision.isEmpty {
-            return "\(selectionIdentity)-artwork-\(revision)"
-        }
-        return Self.unresolvedHeaderArtworkIdentity(for: playlist)
-    }
-
-    fileprivate static func unresolvedHeaderArtworkIdentity(for playlist: Playlist) -> String {
-        let signature = PlaylistArtworkGenerator.contentSignature(tracks: playlist.tracks)
-        return "playlist-\(playlist.id)-unresolved-\(signature)"
-    }
+    /// The featured card's cover is the largest: up to 2.0 × 132 pt.
+    private static let coverPixelSide = 264
 }
 
 /// Main-actor synchronously-readable cache for Home playlist card cover
@@ -905,92 +803,17 @@ final class HomePlaylistCardCoverStore {
     }
 }
 
-@MainActor
-final class HomePlaylistPreviewCache {
-    static let shared = HomePlaylistPreviewCache()
-
-    private struct Key: Hashable {
-        let playlistID: UUID
-        let trackSignature: Int
-        let limit: Int
-    }
-
-    private var cached: [Key: [Track]] = [:]
-
-    func previewTracks(
-        for playlist: Playlist,
-        limit: Int,
-        preferenceStats: (UUID) -> TrackPreferenceStats
-    ) -> [Track] {
-        let key = Key(
-            playlistID: playlist.id,
-            trackSignature: trackSignature(for: playlist),
-            limit: limit
-        )
-        if let tracks = cached[key] {
-            return tracks
-        }
-
-        let tracks = Array(
-            playlist.tracks
-                .enumerated()
-                .filter { $0.element.isPlayable && $0.element.hasArtworkSource }
-                .sorted { lhs, rhs in
-                    let lhsScore = preferenceScore(
-                        for: lhs.element,
-                        stats: preferenceStats(lhs.element.id)
-                    )
-                    let rhsScore = preferenceScore(
-                        for: rhs.element,
-                        stats: preferenceStats(rhs.element.id)
-                    )
-                    if lhsScore != rhsScore {
-                        return lhsScore > rhsScore
-                    }
-                    return lhs.offset < rhs.offset
-                }
-                .map(\.element)
-                .prefix(limit)
-        )
-
-        if cached.count > 80 {
-            cached.removeAll(keepingCapacity: true)
-        }
-        cached[key] = tracks
-        return tracks
-    }
-
-    private func trackSignature(for playlist: Playlist) -> Int {
-        var hasher = Hasher()
-        hasher.combine(playlist.tracks.count)
-        for track in playlist.tracks {
-            hasher.combine(track.id)
-            hasher.combine(track.artworkFileName)
-        }
-        return hasher.finalize()
-    }
-
-    private func preferenceScore(for track: Track, stats: TrackPreferenceStats) -> Double {
-        let result = PreferenceScorerV2.calculateScore(
-            stats: stats,
-            duration: track.duration,
-            manualLikeState: stats.manualLikeState
-        )
-        return result.finalPreference
-    }
-}
-
 private struct HomeFeaturedPlaylistTrackArtwork: View {
-    let track: Track
+    let track: HomeTrackItem
     let side: CGFloat
     let cornerRadius: CGFloat
     let onPlay: () -> Void
 
     @State private var image: NSImage?
-    @Environment(LibraryCacheServices.self) private var cacheServices
+    @Environment(\.homeActions) private var actions
 
     init(
-        track: Track,
+        track: HomeTrackItem,
         side: CGFloat,
         cornerRadius: CGFloat,
         onPlay: @escaping () -> Void
@@ -1042,66 +865,13 @@ private struct HomeFeaturedPlaylistTrackArtwork: View {
         }
     }
 
+    /// One bucketed tier for every layout: 96 px covers the 34–42 pt
+    /// thumbs at 2×, one cached image per track across Home.
     private func loadImage() async {
-        // Single bucketed thumbnail tier for Home featured-card previews.
-        // 96 covers the 34–42 pt display range at 2× Retina without
-        // re-decoding per mode, so we keep one derivative key per track
-        // across the whole Home view.
-        let pixelSide = HomePlaylistPreviewArtworkStore.previewPixelSide
-        let displayedSize = CGSize(width: pixelSide, height: pixelSide)
-
-        if let artworkFileURL = track.existingArtworkURL() {
-            let key = ArtworkLoader.fileCacheKey(
-                fileURL: artworkFileURL,
-                targetPixelSize: displayedSize
-            )
-            guard let loaded = await ArtworkLoader.loadImage(
-                fileURL: artworkFileURL,
-                cacheKey: key,
-                targetPixelSize: displayedSize,
-                derivativeStore: cacheServices.artworkDerivativeStore
-            ) else {
-                image = nil
-                return
-            }
-            HomePlaylistPreviewArtworkStore.shared.store(loaded, forTrackID: track.id)
-            image = loaded
-            return
-        }
-
-        guard let data = await track.loadArtworkDataOffMainIfNeeded(),
-              !data.isEmpty
-        else {
-            image = nil
-            return
-        }
-
-        let checksum = ArtworkLoader.checksum(for: data)
-        let key = ArtworkLoader.cacheKey(
-            trackID: track.id,
-            checksum: checksum,
-            targetPixelSize: displayedSize
-        )
-
-        // ArtworkLoader's actor cache is async — read once asynchronously,
-        // then promote to the main-actor store so subsequent rematerializations
-        // hit synchronously via the State seed in init.
-        let loaded = await ArtworkLoader.loadImage(
-            artworkData: data,
-            cacheKey: key,
-            targetPixelSize: displayedSize,
-            derivativeStore: cacheServices.artworkDerivativeStore
-        )
-
-        guard let loaded else { return }
+        let pixelSide = Int(HomePlaylistPreviewArtworkStore.previewPixelSide)
+        guard let loaded = await actions.artwork(.track(track.id), pixelSide) else { return }
         HomePlaylistPreviewArtworkStore.shared.store(loaded, forTrackID: track.id)
-        HomeArtworkMemoryStore.shared.store(
-            loaded,
-            for: HomeArtworkMemoryStore.playlistPreviewKey(trackID: track.id)
-        )
-        if image !== loaded {
-            image = loaded
-        }
+        image = loaded
     }
 }
 
@@ -1132,12 +902,5 @@ final class HomePlaylistPreviewArtworkStore {
 
     func clearMemory() {
         // Owned and cleared by HomeArtworkMemoryStore.shared.clearMemory()
-    }
-}
-
-private extension Track {
-    var hasArtworkSource: Bool {
-        if let artworkData, !artworkData.isEmpty { return true }
-        return existingArtworkURL() != nil
     }
 }

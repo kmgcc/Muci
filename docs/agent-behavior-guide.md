@@ -27,8 +27,8 @@ library.import(filePaths, targetPlaylistID?)
 ```
 
 导入与在线补全可能超过一次请求时限；收到 Job 不代表全部完成。按 App 设置自动补全
-歌词、封面、曲目／歌手／专辑信息，provider 无结果应报告缺失项。不要为导入手写
-`meta.json`、复制 Tracks 目录或外部解密 NCM。取消或重启中断后的导入需要重新调用
+歌词、封面、曲目／歌手／专辑信息，provider 无结果应报告缺失项。不要为导入直接写
+`Library.sqlite`、复制 `Media` 目录或外部解密 NCM。取消或重启中断后的导入需要重新调用
 `library.import`，使用新 idempotency key，并核验已有 Track 与歌单关系。
 MCP modern 请求如声明 Tasks 扩展，会获得绑定 Library 与 Job 的 Task ID；切换资料库后查询前
 先切回创建任务的资料库。CLI 与未声明 Tasks 的 MCP 客户端继续使用 `jobs.get`。
@@ -39,7 +39,7 @@ MCP modern 请求如声明 Tasks 扩展，会获得绑定 Library 与 Job 的 Ta
 若输入路径来自 bundle manifest 的 `tracks[].audioPath`，先相对 bundle 根目录解析路径，再按路径连接映射；
 据此构造来源 Track ID 到目标 Track ID 的完整 `trackIDMap`，逐页调用已有 `metadata.import`。
 最后用 `operations.batch` 按目标 Track 分别应用歌词或封面。不要把源 Track ID 当成目标 ID，
-也不要为迁移另写 sidecar。普通 `source.refresh` 只协调来源位置与可用状态，不会覆盖已保存的 Metadata。
+也不要为迁移直接写数据库。普通 `source.refresh` 只协调来源位置与可用状态，不会覆盖已保存的 Metadata。
 
 ## Library lifecycle workflow
 
@@ -58,6 +58,8 @@ library.list
   按错误详情调用 `library.open` 重新连接，不要盲目重试 switch。
 - `library.rename` 只改显示名；`library.relocate` 先 preview，再经 App recovery transaction
   搬迁完整资料库；两者之后都要重新 `library.list` 验证。
+- `library.list` 中 `migration: required` 的资料库要先升级：`library.migration.start` 先 dry-run，
+  再 `confirm=true`；之后用 `library.migration.status` 跟进，完成后 `library.list` 验证。
 - `library.remove` 先 dry-run，真实操作还需要用户授予 `library.delete` scope 和 App
   前台确认；它的语义是移入 macOS 废纸篓，不是不可恢复的直接删除。
 
@@ -66,8 +68,9 @@ library.list
 
 完整迁移或备份使用 `library.bundle.export`：先 dry-run 检查曲目数、估算体积与不可用文件，
 真实导出需要 `files.read` 等相关 scopes、`confirm=true` 和 App 前台确认；App picker 选择目标后
-会返回可取消 Job。包内有 path-free Track metadata、Playlist membership、可用音频、Artwork、歌词和
-校验清单，不含 Source bookmark 或原始文件路径。轮询 Job 到终态并检查失败项，再验证输出目录。
+会返回可取消 Job。文件夹内是 JSON 格式的曲目、专辑、艺人、Playlist 与播放记录，以及封面、歌词、动态封面
+和可用音频；`includeAudio:false` 只导出信息。来源中的文件记录相对路径，单独添加的文件记录原路径，不含 bookmark。
+轮询 Job 到终态并检查失败项，再验证输出目录。
 
 ## Source workflow
 
@@ -85,6 +88,14 @@ Track 变成 missing。只有用户明确要求 strict mirror 或移除 Library 
 仍然保留。恢复扫描时使用 `source include`。用 `source.setMonitorPolicy`（CLI 的
 `source watch`/`source unwatch`）区分自动监听和手动刷新；`off` 不会删除现有状态，仍可
 显式调用 `source.refresh`。
+
+要让 Playlist 跟随来源或其中的子文件夹，使用 `source.bindPlaylist`；它会把现有和之后扫描到的歌曲都加入
+Playlist，先 dry-run 查看会加入多少首。用户说“这个歌单里多了不该有的歌”时，先读 `playlist.get` 的 `bindings`，
+再用 `source.unbindPlaylist` 解除跟随：默认移走只因跟随而加入的歌曲，`keepTracks:true` 保留它们。只导入几个文件时
+使用 `library.import`，不要为此绑定整个来源。
+
+来源文件夹整体移动后使用 `source.reconnect`，单首歌曲的文件移动后使用 `files.relocate`；不要删除后重新导入，
+那样会失去统计、Playlist 位置与用户修改。
 
 `source.config.export`/`source.config.import` 可在两套已授权的 Referenced Library 之间迁移来源策略。
 先导出并 preview；导入不会创建 Source，跨库时必须把每个导出 Source ID 映射到目标库已有 Source。
@@ -124,8 +135,8 @@ source.list / source.refresh
 
 ## File operations
 
-文件操作只应针对 `files.*` capability，不应通过修改 Playlist、Track sidecar 或任意
-Storage JSON 来间接实现。推荐顺序是：
+文件操作只应针对 `files.*` capability，不应通过修改 Playlist 或直接改动资料库
+文件夹来间接实现。推荐顺序是：
 
 ```text
 files.inspect
@@ -142,7 +153,7 @@ Source 根目录，移动到未授权路径会被拒绝。`files.delete` 是高�
 scope 已由用户授予，再让 App 前台显示影响并确认。执行后文件进入 macOS 废纸篓，Track、
 Metadata、History 和 Playlist membership 不会被静默删除。
 `files.reveal` 只能定位 App 已授权的文件；`files.export` 通过 App picker 授权目标目录，复制音频
-并保留资料库原件。
+并保留资料库原件，`include` 可加上歌词、封面和动态封面。
 
 需要批量整理时，保留返回的 Job ID 并报告每项 failure；不要把文件移动当作“从 Playlist
 移除”。如果只需要分类，优先使用 Playlist membership，避免不必要的物理文件改动。
@@ -164,7 +175,7 @@ Metadata、History 和 Playlist membership 不会被静默删除。
   专辑及时长计算 provider-neutral `matchQuality`。provider 的 `confidence` 保留原值，不跨来源比较；
   逐 provider 失败会随结果返回。先比较候选和 Track revision，再用 `metadata.applyCandidate` 预览、
   应用；默认只补空字段，`overwriteExistingFields:true` 才覆盖已有值。候选应用会重新验证来源记录，
-  并通过 App metadata persistence owner 写 sidecar，不改原音频 embedded tags。
+  并由 App 写入资料库，不改原音频 embedded tags。
 - 写文件标签前先读取 `metadata.embedded.get` 与 Track revision，再运行
   `metadata.embedded.patch` 的 `dryRun`。写入必须显式 `confirm=true` 并经 App 前台确认，
   每首歌曲作为独立原子替换处理；批次 Job 完成后查询逐首结果。非 MP3 或无法安全保留的
@@ -182,7 +193,7 @@ Metadata、History 和 Playlist membership 不会被静默删除。
   revision，15 分钟后过期。Playlist 没有联网搜索，但可用 `artwork.get/apply` 维护 Playlist artwork。
   `artwork.get` 只返回 App-owned 封面的存在、文件名、大小、SHA-256 和目标 revision；不把当前
   已写入图片字节塞入查询响应。`artwork.apply` 可使用 App picker、`imagePath`（仅作 picker
-  初始位置）、`imageBase64` 或 `clear`，并写入资料库 artwork sidecar。
+  初始位置）、`imageBase64` 或 `clear`，并写入资料库的 `Artwork/`。
 - `lyrics.apply` 的 `candidate` 和 `ttmlText` 必须二选一。候选遵循质量门槛；`ttmlText`
   适合 Agent 在中间台完成翻译/时间轴微调后直接写回，App 会先验证 TTML 再经现有歌词
   persistence owner 持久化。
@@ -244,10 +255,10 @@ Automation API
 保留整份源码。Direct storage write 不是普通 Tool，也不应修改 secret、锁文件、迁移 journal 或缓存
 来“修复”表面症状。
 
-当前正式 Storage 能力是 `storage.inspect`、`storage.validate` 和受限的
-`storage.repair`。后者只补齐 App-owned scaffolding；若仍需底层修改，先备份并按上面的
-顺序核对 owner、schema、锁和缓存。`storage.validate` 的一致性结果与 `mediaIssues` 分开分页；后者只检查
-已知媒体路径是否存在且可读，不解码文件，也不把音频状态作为 sidecar/index 一致性失败。
+当前正式 Storage 能力是 `storage.inspect`、`storage.validate`、`storage.orphans`、`storage.repair`，以及
+`storage.backup`、`storage.backups.list/delete` 和 `storage.restore`。数据库由 App 独占写入，不要直接修改。
+`storage.validate` 的一致性结果与 `mediaIssues` 分开分页；后者只检查
+已知媒体路径是否存在且可读，不解码文件，也不把音频状态作为资料库一致性失败。
 
 ## Recommended report
 

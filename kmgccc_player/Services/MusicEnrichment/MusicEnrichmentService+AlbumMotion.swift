@@ -89,7 +89,7 @@ extension MusicEnrichmentService {
         return record
     }
 
-    func albumMotionState(for query: MusicEnrichmentQuery) async throws -> MusicEnrichmentStore.AlbumMotionState? {
+    func albumMotionState(for query: MusicEnrichmentQuery) async throws -> AlbumMotionState? {
         try await store.albumMotionState(for: albumBaseRecord(for: query))
     }
 
@@ -176,8 +176,8 @@ extension MusicEnrichmentService {
 
     private func commitAlbumMotion(_ assets: [StoredMotionArtwork], userSelected: Bool, base: MusicEnrichmentRecord) async throws {
         guard !isClosed else { throw CancellationError() }
-        guard let identity = base.motionAlbumIdentity,
-              let key = try await store.setAlbumMotion(assets, userSelected: userSelected, for: base) else { return }
+        guard let key = try await store.setAlbumMotion(assets, userSelected: userSelected, for: base) else { return }
+        let identity = base.motionAlbumIdentity ?? MusicAlbumMotionIdentity(key: key)
         let artwork = assets.isEmpty ? nil : TrackMotionArtwork(albumAssets: assets, catalogAlbumID: identity.catalogAlbumID, albumIdentity: key)
         onAlbumMotionChange?(identity, artwork)
         // The playing song may belong to the album that just changed.

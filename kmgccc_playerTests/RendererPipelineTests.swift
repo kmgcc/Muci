@@ -175,6 +175,8 @@ final class RendererTimelineTests: XCTestCase {
         pipeline.setVolume(0)
         defer { pipeline.stop() }
         let resumed = expectation(description: "latest play command is published")
+        // A fade reports its progress, so the same state arrives several times.
+        resumed.assertForOverFulfill = false
         let gate = OneShotGate()
         pipeline.onTransportStateChange = { [weak pipeline] state, timeline, command in
             guard let pipeline else { return }

@@ -33,7 +33,18 @@ private struct CLIOptions {
     var ids: [String] = []
     var filterJSON: AutomationJSONValue?
     var sortJSON: AutomationJSONValue?
-    var paramsJSON: AutomationJSONValue?
+    /// A command that never reads them must not run as if it had.
+    var paramsJSON: AutomationJSONValue? {
+        get {
+            paramsUse.isRead = true
+            return storedParams
+        }
+        set { storedParams = newValue }
+    }
+    var hasUnreadParams: Bool { storedParams != nil && !paramsUse.isRead }
+    private var storedParams: AutomationJSONValue?
+    private final class ParamsUse { var isRead = false }
+    private let paramsUse = ParamsUse()
     var limit: Int?
     var offset: Int?
     var from: String?
@@ -76,6 +87,7 @@ enum AutomationToolDefaults {
             AutomationMethod.libraryCreate,
             AutomationMethod.libraryOpen,
             AutomationMethod.librarySwitch,
+            AutomationMethod.libraryMigrationStart,
             "lyrics.search",
             "lyrics.candidates",
             "artwork.search",
@@ -257,7 +269,7 @@ private struct AutomationCLI {
             params = nil
         case "library":
             guard let action = args.first else {
-                writeDiagnostic("usage error: library requires list, get, tracks, stats, report, bundle-export, selection-list, selection-create, selection-get, selection-delete, import, create, open, switch, rename, relocate or remove")
+                writeDiagnostic("usage error: library requires list, get, tracks, stats, report, bundle-export, selection-list, selection-create, selection-get, selection-delete, import, create, open, switch, rename, relocate, remove, order, sort or migration")
                 return .usage
             }
             args.removeFirst()
@@ -314,10 +326,15 @@ private struct AutomationCLI {
                     return .usage
                 }
                 method = AutomationMethod.libraryBundleExport
-                params = .object([
-                    "dryRun": .boolean(options.dryRun),
-                    "confirm": .boolean(options.confirm)
-                ])
+                var values: [String: AutomationJSONValue] = ["dryRun": .boolean(options.dryRun), "confirm": .boolean(options.confirm)]
+                if let paramsJSON = options.paramsJSON {
+                    guard case .object(let extra) = paramsJSON else {
+                        writeDiagnostic("usage error: library bundle-export --params-json must be an object")
+                        return .usage
+                    }
+                    values.merge(extra) { existing, _ in existing }
+                }
+                params = .object(values)
             case "selection-list":
                 guard args.isEmpty else { writeDiagnostic("usage error: library selection-list does not accept positional arguments"); return .usage }
                 method = AutomationMethod.librarySelectionList
@@ -463,6 +480,45 @@ private struct AutomationCLI {
                     "dryRun": .boolean(options.dryRun),
                     "confirm": .boolean(options.confirm)
                 ])
+            case "order", "sort":
+                // A list by name, or one Playlist, artist or album by its flag.
+                var values = entityTargetValues(from: options)
+                if let scope = args.first {
+                    guard values.isEmpty else { writeDiagnostic("usage error: library \(action) takes a list name or one target flag"); return .usage }
+                    values["scope"] = .string(scope)
+                }
+                guard args.count <= 1, !values.isEmpty else {
+                    writeDiagnostic("usage error: library \(action) requires allSongs, allAlbums, allArtists, allPlaylists or one target flag")
+                    return .usage
+                }
+                if action == "sort" {
+                    guard case .object(let extra)? = options.paramsJSON else {
+                        writeDiagnostic("usage error: library sort requires --params-json with sortKey and direction, or itemIDs")
+                        return .usage
+                    }
+                    values.merge(extra) { target, _ in target }
+                    values["dryRun"] = .boolean(options.dryRun)
+                    if let expectedRevision = options.expectedRevision { values["expectedRevision"] = .string(expectedRevision) }
+                }
+                method = action == "sort" ? AutomationMethod.libraryOrderSet : AutomationMethod.libraryOrderGet
+                params = .object(values)
+            case "migration":
+                let verb = args.first ?? ""
+                args = Array(args.dropFirst())
+                guard ["status", "start", "report"].contains(verb), args.count <= (verb == "status" ? 0 : 1) else {
+                    writeDiagnostic("usage error: library migration requires status, start [library-id] or report [library-id]")
+                    return .usage
+                }
+                var values: [String: AutomationJSONValue] = args.first.map { ["libraryID": .string($0)] } ?? [:]
+                switch verb {
+                case "status": method = AutomationMethod.libraryMigrationStatus
+                case "report": method = AutomationMethod.libraryMigrationReport
+                default:
+                    method = AutomationMethod.libraryMigrationStart
+                    values["dryRun"] = .boolean(options.dryRun)
+                    values["confirm"] = .boolean(options.confirm)
+                }
+                params = verb == "status" ? nil : .object(values)
             default:
                 writeDiagnostic("usage error: unknown library action \(action)")
                 return .usage
@@ -622,7 +678,7 @@ private struct AutomationCLI {
             }
         case "source":
             guard let action = args.first else {
-                writeDiagnostic("usage error: source requires list, get, config-export, config-import, rename, refresh, create, bind, exclude, include, watch, unwatch or remove")
+                writeDiagnostic("usage error: source requires list, get, config-export, config-import, rename, refresh, create, bind, unbind, reconnect, exclude, include, watch, unwatch or remove")
                 return .usage
             }
             args.removeFirst()
@@ -705,6 +761,41 @@ private struct AutomationCLI {
                 if args.count == 3 { values["relativePath"] = .string(args[2]) }
                 method = AutomationMethod.sourceBindPlaylist
                 params = .object(values)
+            case "unbind":
+                guard (1...3).contains(args.count) else {
+                    writeDiagnostic("usage error: source unbind requires a binding ID, or a source ID, playlist ID and optional relative path")
+                    return .usage
+                }
+                var values: [String: AutomationJSONValue] = [:]
+                if let paramsJSON = options.paramsJSON {
+                    guard case .object(let extra) = paramsJSON else {
+                        writeDiagnostic("usage error: source unbind --params-json must be an object")
+                        return .usage
+                    }
+                    values = extra
+                }
+                if args.count == 1 {
+                    values["bindingID"] = .string(args[0])
+                } else {
+                    values["sourceID"] = .string(args[0])
+                    values["playlistID"] = .string(args[1])
+                    if args.count == 3 { values["relativePath"] = .string(args[2]) }
+                }
+                values["dryRun"] = .boolean(options.dryRun)
+                method = AutomationMethod.sourceUnbindPlaylist
+                params = .object(values)
+            case "reconnect":
+                guard args.count == 2 else {
+                    writeDiagnostic("usage error: source reconnect requires a source ID and the folder it is in now")
+                    return .usage
+                }
+                method = AutomationMethod.sourceReconnect
+                params = .object([
+                    "sourceID": .string(args[0]),
+                    "path": .string(args[1]),
+                    "dryRun": .boolean(options.dryRun),
+                    "confirm": .boolean(options.confirm)
+                ])
             case "exclude", "include":
                 guard args.count == 2 else {
                     writeDiagnostic("usage error: source \(action) requires a source ID and relative path")
@@ -744,11 +835,25 @@ private struct AutomationCLI {
                 return .usage
             }
         case "files":
-            guard let action = args.first, action == "reveal" || action == "export" else {
-                writeDiagnostic("usage error: files supports reveal or export")
+            guard let action = args.first, ["reveal", "export", "relocate"].contains(action) else {
+                writeDiagnostic("usage error: files supports reveal, export or relocate")
                 return .usage
             }
             args.removeFirst()
+            if action == "relocate" {
+                guard args.count == 2 else {
+                    writeDiagnostic("usage error: files relocate requires a Track ID and the audio file it plays from now")
+                    return .usage
+                }
+                var values: [String: AutomationJSONValue] = [
+                    "trackID": .string(args[0]), "path": .string(args[1]),
+                    "dryRun": .boolean(options.dryRun), "confirm": .boolean(options.confirm)
+                ]
+                if let expectedRevision = options.expectedRevision { values["expectedRevision"] = .string(expectedRevision) }
+                method = AutomationMethod.filesRelocate
+                params = .object(values)
+                break
+            }
             let maximum = action == "reveal" ? 50 : 500
             guard (1...maximum).contains(args.count) else {
                 writeDiagnostic("usage error: files \(action) requires 1 to \(maximum) Track IDs")
@@ -763,6 +868,13 @@ private struct AutomationCLI {
                 "trackIDs": .array(args.map(AutomationJSONValue.string))
             ]
             if action == "reveal" { values["dryRun"] = .boolean(options.dryRun) }
+            if let paramsJSON = options.paramsJSON {
+                guard action == "export", case .object(let extra) = paramsJSON else {
+                    writeDiagnostic("usage error: files export --params-json must be an object")
+                    return .usage
+                }
+                values.merge(extra) { existing, _ in existing }
+            }
             params = .object(values)
         case "playback":
             guard let action = args.first else {
@@ -773,13 +885,17 @@ private struct AutomationCLI {
             switch action {
             case "state": method = AutomationMethod.playbackState; params = nil
             case "play":
-                if args.isEmpty {
-                    params = nil
-                } else {
-                    let trackIDs = args
-                    args.removeAll()
-                    params = .object(["trackIDs": .array(trackIDs.map { .string($0) })])
+                var values: [String: AutomationJSONValue] = [:]
+                if !args.isEmpty { values["trackIDs"] = .array(args.map { .string($0) }) }
+                args.removeAll()
+                if let paramsJSON = options.paramsJSON {
+                    guard case .object(let extra) = paramsJSON else {
+                        writeDiagnostic("usage error: playback play --params-json must be an object")
+                        return .usage
+                    }
+                    values.merge(extra) { _, incoming in incoming }
                 }
+                params = values.isEmpty ? nil : .object(values)
                 method = AutomationMethod.playbackPlay
             case "play-playlist":
                 guard args.count == 1 || args.count == 2 else { writeDiagnostic("usage error: playback play-playlist requires a playlist ID and optional start index"); return .usage }
@@ -1014,6 +1130,18 @@ private struct AutomationCLI {
                 }
                 method = AutomationMethod.metadataPatch
                 params = .object(values)
+            case "release-retained":
+                var values = entityTargetValues(from: options)
+                guard values["playlistID"] == nil, args.isEmpty || values.isEmpty else {
+                    writeDiagnostic("usage error: metadata release-retained takes Track IDs, --artist-id, --album-key or nothing for the whole Library")
+                    return .usage
+                }
+                if !args.isEmpty { values["trackIDs"] = .array(args.map { .string($0) }) }
+                if values.isEmpty { values["library"] = .boolean(true) }
+                values["dryRun"] = .boolean(options.dryRun)
+                values["confirm"] = .boolean(options.confirm)
+                method = AutomationMethod.metadataReleaseRetained
+                params = .object(values)
             default: writeDiagnostic("usage error: unknown metadata action \(action)"); return .usage
             }
         case "artwork":
@@ -1169,10 +1297,24 @@ private struct AutomationCLI {
             default: writeDiagnostic("usage error: unknown lyrics action \(action)"); return .usage
             }
         case "jobs":
-            guard let action = args.first else { writeDiagnostic("usage error: jobs requires list, get, wait, cancel or retry"); return .usage }
+            guard let action = args.first else { writeDiagnostic("usage error: jobs requires list, get, items, wait, cancel or retry"); return .usage }
             args.removeFirst()
             switch action {
             case "list": method = AutomationMethod.jobsList; params = nil
+            case "items":
+                guard args.count == 1 else { writeDiagnostic("usage error: jobs items requires a job ID"); return .usage }
+                method = AutomationMethod.jobsItems
+                var values: [String: AutomationJSONValue] = ["jobID": .string(args[0])]
+                if let offset = options.offset { values["offset"] = .number(Double(offset)) }
+                if let limit = options.limit { values["limit"] = .number(Double(limit)) }
+                if let paramsJSON = options.paramsJSON {
+                    guard case .object(let extra) = paramsJSON else {
+                        writeDiagnostic("usage error: jobs items --params-json must be an object")
+                        return .usage
+                    }
+                    values.merge(extra) { existing, _ in existing }
+                }
+                params = .object(values)
             case "get", "wait", "cancel", "retry":
                 guard args.count == 1 else { writeDiagnostic("usage error: jobs \(action) requires a job ID"); return .usage }
                 method = action == "get"
@@ -1323,7 +1465,7 @@ private struct AutomationCLI {
             }
         case "storage":
             guard let action = args.first else {
-                writeDiagnostic("usage error: storage requires inspect, validate, orphans, backup, diff, reload or repair")
+                writeDiagnostic("usage error: storage requires inspect, validate, orphans, backup, backups, backup-delete, restore or repair")
                 return .usage
             }
             args.removeFirst()
@@ -1364,20 +1506,20 @@ private struct AutomationCLI {
                 }
                 method = AutomationMethod.storageBackup
                 params = nil
-            case "diff":
-                guard args.count == 1 else {
-                    writeDiagnostic("usage error: storage diff requires exactly one backup path")
-                    return .usage
-                }
-                method = AutomationMethod.storageDiff
-                params = .object(["backupPath": .string(args[0])])
-            case "reload":
+            case "backups":
                 guard args.isEmpty else {
-                    writeDiagnostic("usage error: storage reload does not accept positional arguments")
+                    writeDiagnostic("usage error: storage backups does not accept positional arguments")
                     return .usage
                 }
-                method = AutomationMethod.storageReload
+                method = AutomationMethod.storageBackupsList
                 params = nil
+            case "backup-delete", "restore":
+                guard args.count == 1 else {
+                    writeDiagnostic("usage error: storage \(action) requires exactly one backup name")
+                    return .usage
+                }
+                method = action == "restore" ? AutomationMethod.storageRestore : AutomationMethod.storageBackupsDelete
+                params = .object(["name": .string(args[0]), "dryRun": .boolean(options.dryRun), "confirm": .boolean(options.confirm)])
             case "repair":
                 guard args.isEmpty else {
                     writeDiagnostic("usage error: storage repair does not accept positional arguments")
@@ -1391,6 +1533,11 @@ private struct AutomationCLI {
             }
         default:
             writeDiagnostic("usage error: unknown command \(command)")
+            return .usage
+        }
+
+        guard !options.hasUnreadParams else {
+            writeDiagnostic("usage error: \(command) does not take --params-json or --params-file here; use automation call \(method) --params-json")
             return .usage
         }
 
@@ -1960,6 +2107,17 @@ private struct AutomationCLI {
           library relocate <id> [parent]
                                    Move a library to a new parent folder
           library remove <id>     Move a library to macOS Trash
+          library order <list> | --playlist-id/--artist-id/--album-key <id>
+                                  Read how allSongs, allAlbums, allArtists, allPlaylists
+                                  or one Playlist, artist or album is sorted
+          library sort <list> | a target flag --params-json '{"sortKey":"title","direction":"ascending"}'
+                                  Change the sorting; itemIDs saves a custom order;
+                                  with --album-key, {"useCatalog":true} follows the online album
+          library migration status Old libraries and the upgrade in progress
+          library migration start [id]
+                                   Upgrade a library in the old JSON format
+          library migration report [id]
+                                   Report of a finished or failed upgrade
           playlist list            List playlists and revisions
           playlist get <id>        Read ordered playlist membership
           playlist export <id>     Export M3U8 text with stable Track IDs
@@ -1987,11 +2145,17 @@ private struct AutomationCLI {
           source refresh <id>      Refresh one authorized source (use --dry-run to preview)
           source create [path]     Request a folder/file Source through the App picker
           source bind <source-id> <playlist-id> [relative-path]
+          source unbind <binding-id> | <source-id> <playlist-id> [relative-path]
+                                   Stop following; --params-json '{"keepTracks":true}' keeps its songs
+          source reconnect <source-id> <folder>
+                                   Point a moved folder Source at its new place
           source exclude|include <source-id> <relative-path>
           source watch|unwatch <source-id>
           source remove <id>       Remove a Source (App confirmation required)
           files reveal <track-id>... Reveal authorized files in Finder
           files export <track-id>... Copy audio through an App folder picker
+          files relocate <track-id> <file>
+                                  Point a Track at the audio file it plays from now
           playback state|play|play-playlist|toggle|pause|next|previous|seek|volume|mode
           queue get|upcoming|replace|enqueue|enqueue-next|remove|reorder|clear
           history list|stats|clear Read, aggregate or clear listening history
@@ -2007,6 +2171,8 @@ private struct AutomationCLI {
           metadata apply-candidate <track-id> <candidate-id> [--dry-run]
           metadata patch <track-id>... --params-json '{"title":"..."}'
                                   or an entity target flag
+          metadata release-retained [<track-id>...] [--dry-run] [--confirm]
+                                  or --artist-id/--album-key; no target means the whole Library
           artwork search <track-id> | --track-id/--artist-id/--album-key
           artwork get <track-id>... | an entity target flag
           artwork apply <track-id>... | an entity target flag
@@ -2019,6 +2185,7 @@ private struct AutomationCLI {
           lyrics refresh <track-id>... [--force] (returns a Job)
           jobs list               Inspect recent library jobs
           jobs get|wait|cancel|retry <job-id>
+          jobs items <job-id>     Read what an import did with each file
                                    Inspect, wait for, cancel or retry a library job
           jobs wait <job-id> [--params-json '{"timeoutMs":20000}']
                                    Wait up to 20 seconds by default; use jobs get for a snapshot
@@ -2033,14 +2200,17 @@ private struct AutomationCLI {
           dsp presets|impulseResponses|scripts|nodes|errors <operation>
                                    Manage presets, impulse responses, scripts and diagnostics
           audio get|patch          Read audio state or update scheduling and App output routing
-          storage inspect         Inspect Library storage layout and schema
+          storage inspect         Read what the Library takes on disk
           storage validate [--params-json <object>]
-                                   Validate storage invariants or start a background Job
-          storage orphans         Report Playlist references to missing Tracks
-          storage backup          Back up JSON/sidecar metadata without audio
-          storage diff <path>     Compare current metadata with a backup
-          storage reload          Reload the active Library from its storage
-          storage repair          Repair missing App-owned scaffolding
+                                   Check the Library or start a background Job
+          storage orphans         List files no record names
+          storage backup          Copy the Library database into Backups
+          storage backups         List backups
+          storage backup-delete <name> --confirm
+                                   Delete one backup
+          storage restore <name> [--dry-run] --confirm
+                                   Put the Library back to a backup
+          storage repair          Rebuild the search index and thumbnails
 
         Options:
           --json                  Emit one versioned JSON response on stdout

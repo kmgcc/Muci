@@ -29,7 +29,7 @@ struct AlbumMotionArtworkSection: View {
 
     @Environment(LibraryCacheServices.self) private var cacheServices
     @Environment(\.fullscreenSettingsPresentationStyle) private var presentationStyle
-    @State private var state: MusicEnrichmentStore.AlbumMotionState?
+    @State private var state: AlbumMotionState?
     @State private var isLoading = true
 
     var body: some View {

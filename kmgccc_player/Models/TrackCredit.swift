@@ -11,15 +11,6 @@ nonisolated enum TrackCreditRole: String, Codable, Sendable, CaseIterable {
     case producer
     case conductor
     case unknown
-
-    var isArtistContributor: Bool {
-        switch self {
-        case .primary, .featured, .remixer, .unknown:
-            return true
-        case .composer, .producer, .conductor:
-            return false
-        }
-    }
 }
 
 nonisolated struct TrackCredit: Codable, Sendable, Equatable, Hashable, Identifiable {

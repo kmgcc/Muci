@@ -34,22 +34,22 @@ muci-automation history list --track-id 00000000-0000-0000-0000-000000000001 \
 ```text
 system ping|info
 automation tools|describe <method>|capabilities|scopes|call <method>
-library list|get|tracks|stats|report|bundle-export|selection-list|selection-create|selection-get|selection-delete|import|create|open|switch|rename|relocate|remove
+library list|get|tracks|stats|report|order|sort|bundle-export|selection-list|selection-create|selection-get|selection-delete|import|create|open|switch|rename|relocate|remove
 playlist list|get|create|rename|delete|add|add-selection|remove|replace|reorder|diff|import|export
-source list|get|config-export|config-import|rename|create|bind|exclude|include|watch|unwatch|remove|refresh
-files reveal|export
+source list|get|config-export|config-import|rename|create|bind|unbind|reconnect|exclude|include|watch|unwatch|remove|refresh
+files reveal|export|relocate
 metadata get|export|import|search|apply-candidate|patch
 artwork search|get|apply|apply-candidate
 lyrics get|search|candidates|compare|apply|refresh
 playback state|play|play-playlist|toggle|pause|next|previous|seek|volume|mode
 queue get|upcoming|replace|enqueue|enqueue-next|remove|reorder|clear
 history list|stats|clear
-jobs list|get|wait|cancel|retry
+jobs list|get|items|wait|cancel|retry
 diagnostics health
 settings schema|get|patch|validate|reset
 audio get|patch
 audio loudness get|analyze --params-json <object>
-storage inspect|validate|orphans|backup|diff|reload|repair
+storage inspect|validate|orphans|backup|backups|backup-delete|restore|repair
 ```
 
 方法超过 150 个，按需取用：`automation tools` 每行输出 `method<TAB>标题`（约 5 KB），
@@ -61,11 +61,14 @@ descriptor 时加 `--json`。方法名写错时错误信息会给出最接近的
 方法接受的参数。
 
 文件操作与 Playlist 分开。`files reveal` 只定位活动 Library 中已授权的音频；
-`files export` 通过 App 文件夹选择器复制音频，保留资料库原件，并避免覆盖同名文件：
+`files export` 通过 App 文件夹选择器复制文件，保留资料库原件，并避免覆盖同名文件。默认只复制音频，
+`include` 可加上 `lyrics`、`artwork`、`motion`：
 
 ```sh
 muci-automation files reveal TRACK-ID --json
 muci-automation files export TRACK-ID OTHER-TRACK-ID --json
+muci-automation automation call files.export \
+  --params-json '{"trackIDs":["TRACK-ID"],"include":["audio","lyrics","artwork"]}' --json
 muci-automation automation call files.rename \
   --params-json '{"operations":[{"trackID":"TRACK-ID","name":"new-name"}]}' --json
 muci-automation automation call files.move \
@@ -81,7 +84,7 @@ App 前台确认；`files.delete` 始终是高风险操作，真实 apply 所需
 
 `files.reveal/export` 需要 `files.read`。referenced 文件必须属于当前获准 Source；export
 的目标目录由 App picker 授权，批次部分失败会分别返回每首歌结果。export 只复制音频文件，
-不会导出 sidecar，也不会改动原件。
+不包含歌曲信息，也不会改动原件。
 
 `library report` 输出版本化分页 JSON，包含资料库统计、Track metadata 和 Playlist 摘要；Track 与
 Playlist 可独立分页（`--limit/--offset` 及 `--params-json` 中的 `playlistLimit/playlistOffset`），
@@ -134,7 +137,8 @@ muci-automation artwork apply TRACK-ID \
 ```
 
 `jobs.wait` 最多等待 25 秒；返回的 `completed:true` 表示 Job 已进入任意终态，包含
-`partialFailure`、`failed` 和 `cancelled`，要看 `job.state` 判断成功。Batch 的逐项结果路径是
+`partialFailure`、`failed` 和 `cancelled`，要看 `job.state` 判断成功。`jobs items <job-id>` 列出一次导入中
+每个文件的结果，可用 `--params-json '{"state":"failed"}'` 只看失败项。Batch 的逐项结果路径是
 `job.result.items[i].response.result`；`background:true` 搜索的原 Automation response 保存在
 `job.result`，候选数据位于 `job.result.result`。等待超时不会取消 Job。
 
@@ -169,7 +173,7 @@ muci-automation metadata get --entity-type playlist --json
 `metadata.get` 返回目标的完整 App-owned 投影：Artist/Album 还包含 canonical key、统计量、
 创建/更新时间和 artwork 状态；Track 另含导入时捕获的 `embeddedMetadataSnapshot` 文件标签快照，
 不是实时文件读取，外部修改后可能过期；Playlist 返回名称、描述、membership 统计和 artwork 状态。
-`metadata.patch` 对 Artist/Album 修改 sidecar 元数据，对 Playlist 修改名称/描述；canonical
+`metadata.patch` 对 Artist/Album 修改资料库中的元数据，对 Playlist 修改名称/描述；canonical
 ID、统计量和时间戳是只读字段。`artwork.search` 只对 Track、Artist、Album 有联网 provider
 语义，Playlist 使用 `artwork.get/apply` 管理已有或 Agent 提供的封面。
 
@@ -219,6 +223,9 @@ muci-automation library rename <library-id> "新名称" --json
 muci-automation library relocate <library-id> /Volumes/SSD/Music/archive \
   --dry-run --json
 muci-automation library remove <library-id> --dry-run --json
+muci-automation library migration status --json
+muci-automation library migration start <legacy-library-id> --dry-run --json
+muci-automation library migration report --json
 ```
 
 `library.create` 会创建并激活新资料库；`library.open` 会注册并激活已有资料库；
@@ -228,15 +235,50 @@ muci-automation library remove <library-id> --dry-run --json
 移入 macOS 废纸篓。所有会改变 active Library 或磁盘位置的操作都应先 preview，再用
 `--yes`/`confirm=true` 请求 App 前台确认。
 
+`library migration` 处理旧 JSON 格式的资料库：`status` 列出旧库（`required`、`unfinished`、
+`finished`）与正在进行或最近一次升级的阶段和进度；`start --dry-run` 只检查兼容性和空间；
+`start --yes` 经前台确认后在 App 窗口中开始升级并立即返回，旧库保持原样，完成后打开新库；
+`report` 返回保存在新资料库中的升级报告。
+
 `source exclude/include <source-id> <relative-path>` 修改 Source 的目录排除规则，只影响
 未来扫描，不删除已经存在的 Track。`settings patch` 支持 `referencedTrackDeletePolicy`、
+`automaticScanEnabled`、`automaticBackupEnabled`、`motionArtworkFetchEnabled`、
 `deferImportEnrichment`、`globalArtworkTintEnabled`、`audioVisualizationHDREnabled`、
 `dockProgressVisible` 和 `appearanceMode`；`settings schema` 返回适用范围与默认值，
 `settings validate` 无副作用，`settings reset` 恢复支持项默认值。启用 `recycleSource` 仍需
-调用方 acknowledgement 和 App 前台确认。`storage repair` 只补齐
-App-owned scaffolding。`storage backup` 创建 metadata-only backup，`storage diff <backup-path>`
-比较当前 JSON/sidecar，`storage orphans` 报告 Playlist 孤儿引用，`storage reload` 在受控
-底层变更后重新载入资料库。
+调用方 acknowledgement 和 App 前台确认。`storage backup` 备份资料库数据库，
+`storage backups` 列出备份，`storage restore <name> --confirm` 恢复其中一份，恢复前的状态会另存一份备份；
+`storage backup-delete <name> --confirm` 删除一份。`storage orphans` 列出没有记录的文件，
+`storage repair` 重建搜索索引与缩略图。
+
+Playlist 可以跟随一个来源或来源中的子文件夹，之后扫描到的歌曲会自动加入。`source get` 与
+`playlist get` 的 `bindings` 列出每一项跟随关系及其 ID：
+
+```sh
+muci-automation source bind SOURCE-ID PLAYLIST-ID --dry-run --json
+muci-automation source unbind BINDING-ID --dry-run --json
+muci-automation source unbind SOURCE-ID PLAYLIST-ID "Albums/Live" --params-json '{"keepTracks":true}' --json
+muci-automation source reconnect SOURCE-ID "/Volumes/Music/Library" --json
+muci-automation files relocate TRACK-ID "/Volumes/Music/Song.flac" --json
+```
+
+解除跟随后，只因这项关系而在 Playlist 中的歌曲会离开 Playlist，`keepTracks` 把它们留下；歌曲始终保留在资料库中。
+`source reconnect` 用于整个来源文件夹被移动之后，`files relocate` 用于单首歌曲的文件被移动或替换之后，
+两者都保留歌曲信息、统计与 Playlist。App 尚无权限的位置会打开选择面板；所选文件夹里没有该来源的歌曲，
+或所选文件与原歌曲时长不同时，需要 `--confirm` 与 App 前台确认。
+
+`library order` 读取列表的排序方式，`library sort` 修改它。列表可以是 `allSongs`、`allAlbums`、`allArtists`、
+`allPlaylists`，也可以用 `--playlist-id`、`--artist-id` 或 `--album-key` 指定一个：
+
+```sh
+muci-automation library order allAlbums --json
+muci-automation library sort allSongs --params-json '{"sortKey":"title","direction":"ascending"}' --json
+muci-automation library sort --playlist-id PLAYLIST-ID --params-json '{"itemIDs":["TRACK-2","TRACK-1"]}' --json
+muci-automation library sort --album-key 'artist::album' --params-json '{"useCatalog":true}' --json
+```
+
+`itemIDs` 保存手动顺序并立即采用；Playlist 须列出全部歌曲，其他列表中未列出的排在后面。`allSongs` 没有手动顺序。
+`useCatalog` 按联网曲序整理专辑，`catalogAlbumID` 可指定所依据的 QQ 音乐专辑。
 
 `source get <id>` 读取来源策略、排除项、歌单绑定与扫描状态；`source rename <id> <name>`
 只更改显示名。`source refresh <id>` 在授权 Source 上立即返回 `sourceScan` Job；`source create [path]`
@@ -277,8 +319,20 @@ muci-automation metadata apply-candidate TRACK-ID CANDIDATE-ID \
 候选按 provider-neutral 的标题、艺人、专辑和时长匹配分数排序，响应分别保留 provider
 `confidence` 与 `matchQuality`，并列出不可用 provider 的错误。MusicBrainz 候选 ID 以
 `musicbrainz:` 开头。候选结果包含 Track revision。默认只补空字段；覆盖现有值需要显式设置
-`overwriteExistingFields:true`。`--dry-run` 返回实际待写字段，不写 sidecar；应用时 App 会再次
-确认候选、检查并发 revision，并通过 Metadata persistence owner 保存。该工作流不改原音频 embedded tags。
+`overwriteExistingFields:true`。`--dry-run` 只返回实际待写字段；应用时 App 会再次
+确认候选、检查并发 revision，再写入资料库。该工作流不改原音频 embedded tags。
+
+升级自旧 JSON 格式的资料库会沿用旧库显示的值。需要改用文件标签或联网结果时，先预览再释放：
+
+```sh
+muci-automation metadata release-retained --dry-run --json
+muci-automation metadata release-retained TRACK-ID --json
+muci-automation metadata release-retained --album-key ALBUM-KEY --json
+muci-automation metadata release-retained --confirm --json
+```
+
+省略目标时作用于整个资料库。`releasedCount` 是受影响的字段数，`remainingCount` 是仍在沿用的字段数；
+用户自己的修改保持不变。整个资料库或 10 首及以上需要 App 前台确认。
 
 `metadata export/import` 交换版本化的 Track metadata JSON，不包含媒体、封面、歌词正文或本机授权。
 每次最多导出或导入 100 首；用 `--limit/--offset` 分页，并保留同一导出响应中的 document：

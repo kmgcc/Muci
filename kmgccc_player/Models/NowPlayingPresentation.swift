@@ -64,16 +64,36 @@ struct NowPlayingPresentation {
     var emptyTitleKey: String
     var musicEnrichment: MusicEnrichmentSnapshot? = nil
     var externalMusicAttributes: [String: MusicMetadataValue]? = nil
+    // Library content of the local track (`NowPlayingContentSource`), so
+    // surfaces never read the queue's `Track` for what it looks like.
+    var localArtworkSource: TrackArtworkSource? = nil
+    var localMotionArtwork: MotionArtworkResource? = nil
+    var localTallMotionArtwork: MotionArtworkResource? = nil
+    var localLyricsTimeOffsetMs: Double = 0
+    var localAudioProperties: TrackAudioProperties? = nil
 
     var canUseEnrichmentArtwork: Bool {
         artworkData == nil && (source != .local || localArtworkFileURL == nil)
     }
 
+    /// The local cover as surfaces load it: the library's file, with the
+    /// inline bytes on screen (embedded or enrichment) as fallback.
+    var localDisplayArtworkSource: TrackArtworkSource? {
+        guard source == .local, let trackID = artworkDisplayTrackID else { return nil }
+        return TrackArtworkSource(
+            trackID: trackID,
+            artworkFileName: localArtworkSource?.artworkFileName,
+            artworkFileURL: localArtworkSource?.artworkFileURL,
+            inlineArtworkData: artworkData,
+            artworkFileSnapshot: localArtworkSource?.artworkFileSnapshot
+        )
+    }
+
     var motionArtwork: MotionArtworkResource? {
-        musicEnrichment?.squareArtwork ?? (source == .local ? localTrack?.storedMotionArtworkResource : nil)
+        musicEnrichment?.squareArtwork ?? (source == .local ? localMotionArtwork : nil)
     }
     var tallMotionArtwork: MotionArtworkResource? {
-        musicEnrichment?.tallArtwork ?? (source == .local ? localTrack?.tallStoredMotionArtworkResource : nil)
+        musicEnrichment?.tallArtwork ?? (source == .local ? localTallMotionArtwork : nil)
     }
 
     static let emptyLocal = NowPlayingPresentation(
@@ -247,6 +267,10 @@ extension NowPlayingPresentation {
             artworkIdentity == other.artworkIdentity &&
             localArtworkSourceKey == other.localArtworkSourceKey &&
             localArtworkFileURL == other.localArtworkFileURL &&
+            localMotionArtwork == other.localMotionArtwork &&
+            localTallMotionArtwork == other.localTallMotionArtwork &&
+            localLyricsTimeOffsetMs == other.localLyricsTimeOffsetMs &&
+            localAudioProperties == other.localAudioProperties &&
             artworkDisplayTrackID == other.artworkDisplayTrackID &&
             isArtworkLoading == other.isArtworkLoading &&
             duration == other.duration &&

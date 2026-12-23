@@ -35,7 +35,6 @@ final class MenuBarController: NSObject, NSPopoverDelegate, NSMenuDelegate {
 
     private weak var appSession: AppSessionHost?
     private weak var playbackCoordinator: PlaybackCoordinator?
-    private weak var libraryVM: LibraryViewModel?
     private weak var playerVM: PlayerViewModel?
     private weak var cacheServices: LibraryCacheServices?
 
@@ -117,7 +116,6 @@ final class MenuBarController: NSObject, NSPopoverDelegate, NSMenuDelegate {
     func configure(appSession: AppSessionHost) {
         self.appSession = appSession
         self.playbackCoordinator = appSession.playbackCoordinator
-        self.libraryVM = appSession.libraryVM
         self.playerVM = appSession.playerVM
         self.cacheServices = appSession.cacheServices
         self.lastTrackIdentity = nil
@@ -137,7 +135,6 @@ final class MenuBarController: NSObject, NSPopoverDelegate, NSMenuDelegate {
         closePopover()
         stopObserving()
         playbackCoordinator = nil
-        libraryVM = nil
         playerVM = nil
         cacheServices = nil
         lastTrackIdentity = nil
@@ -515,7 +512,6 @@ final class MenuBarController: NSObject, NSPopoverDelegate, NSMenuDelegate {
         let popover = ensurePopover()
         guard let playbackCoordinator,
               let playerVM,
-              let libraryVM,
               let cacheServices else {
             let placeholder = VStack(spacing: 8) {
                 Text("正在准备资料库")
@@ -544,7 +540,9 @@ final class MenuBarController: NSObject, NSPopoverDelegate, NSMenuDelegate {
         )
         .environment(playbackCoordinator)
         .environment(playerVM)
-        .environment(libraryVM)
+        .environment(\.libraryTrackActions, appSession?.trackActions ?? .inert)
+        .environment(\.storeLibrarySession, appSession?.storeSession)
+        .environment(appSession?.storeSession?.thumbnails)
         .environment(cacheServices)
         .environment(AppSettings.shared)
         .environmentObject(ThemeStore.shared)
@@ -591,7 +589,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate, NSMenuDelegate {
         menu.autoenablesItems = false
 
         var addedTrackSection = false
-        if let playbackCoordinator, let libraryVM {
+        if let playbackCoordinator, let actions = appSession?.trackActions {
             let presentation = playbackCoordinator.presentation
 
             if presentation.musicEnrichment != nil {
@@ -606,7 +604,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate, NSMenuDelegate {
                 appendLocalTrackMenuItems(
                     to: menu,
                     track: track,
-                    libraryVM: libraryVM
+                    actions: actions
                 )
 
                 if presentation.source.isExternal, presentation.externalStableKey != nil {
@@ -656,102 +654,85 @@ final class MenuBarController: NSObject, NSPopoverDelegate, NSMenuDelegate {
     private func appendLocalTrackMenuItems(
         to menu: NSMenu,
         track: Track,
-        libraryVM: LibraryViewModel
+        actions: LibraryTrackActions
     ) {
-        let isLiked = libraryVM.preferenceStats(for: track.id).manualLikeState == .liked
-        menu.addItem(makeMenuItem(
-            title: isLiked ? "取消喜欢" : "喜欢",
-            systemImage: isLiked ? "heart.slash" : "heart"
-        ) { [weak libraryVM] in
-            guard let libraryVM else { return }
-            let nextState: ManualLikeState = isLiked ? .none : .liked
-            Task { @MainActor in
-                await libraryVM.setManualLikeState(nextState, for: track)
-            }
-        })
-
-        menu.addItem(.separator())
-
-        // Add to playlist submenu
-        let playlistMenuItem = NSMenuItem(title: "添加到播放列表...", action: nil, keyEquivalent: "")
-        playlistMenuItem.image = NSImage(systemSymbolName: "plus.circle", accessibilityDescription: nil)
-        let submenu = NSMenu()
-        submenu.autoenablesItems = false
-        for playlist in libraryVM.playlists {
-            submenu.addItem(makeMenuItem(title: playlist.name, systemImage: "music.note.list") { [weak libraryVM] in
-                guard let libraryVM else { return }
-                Task { @MainActor in
-                    await libraryVM.addTracksToPlaylist([track], playlist: playlist)
-                }
+        if let setLikeState = actions.setLikeState {
+            let isLiked = actions.likeState(track.id) == .liked
+            menu.addItem(makeMenuItem(
+                title: isLiked ? "取消喜欢" : "喜欢",
+                systemImage: isLiked ? "heart.slash" : "heart"
+            ) {
+                Task { await setLikeState(isLiked ? .none : .liked, track.id) }
             })
+            menu.addItem(.separator())
         }
-        if !libraryVM.playlists.isEmpty {
-            submenu.addItem(.separator())
-        }
-        submenu.addItem(makeMenuItem(title: "新建播放列表", systemImage: "plus") { [weak libraryVM] in
-            guard let libraryVM else { return }
-            Task { @MainActor in
-                guard let playlist = await libraryVM.createNewPlaylist() else { return }
-                await libraryVM.addTracksToPlaylist([track], playlist: playlist)
-            }
-        })
-        playlistMenuItem.submenu = submenu
-        menu.addItem(playlistMenuItem)
 
-        menu.addItem(.separator())
+        if let addToPlaylist = actions.addToPlaylist {
+            let playlistMenuItem = NSMenuItem(title: "添加到播放列表...", action: nil, keyEquivalent: "")
+            playlistMenuItem.image = NSImage(systemSymbolName: "plus.circle", accessibilityDescription: nil)
+            let submenu = NSMenu()
+            submenu.autoenablesItems = false
+            let playlists = actions.playlists()
+            for playlist in playlists {
+                submenu.addItem(makeMenuItem(title: playlist.name, systemImage: "music.note.list") {
+                    Task { await addToPlaylist([track.id], playlist) }
+                })
+            }
+            if let addToNewPlaylist = actions.addToNewPlaylist {
+                if !playlists.isEmpty { submenu.addItem(.separator()) }
+                submenu.addItem(makeMenuItem(title: "新建播放列表", systemImage: "plus") {
+                    Task { await addToNewPlaylist([track.id]) }
+                })
+            }
+            playlistMenuItem.submenu = submenu
+            menu.addItem(playlistMenuItem)
+            menu.addItem(.separator())
+        }
 
         menu.addItem(makeMenuItem(title: "查看详情", systemImage: "doc.text") { [weak self] in
             self?.openMainWindowAndPerform(.showTrackDetails(track.id))
         })
 
-        menu.addItem(makeMenuItem(title: "编辑歌曲信息", systemImage: "info.circle") { [weak self] in
-            self?.openMainWindowAndPerform(.editTrack(track.id))
-        })
+        if actions.editor != nil {
+            menu.addItem(makeMenuItem(title: "编辑歌曲信息", systemImage: "info.circle") { [weak self] in
+                self?.openMainWindowAndPerform(.editTrack(track.id))
+            })
+        }
 
-        if track.availability != .available,
-           case let .referenced(locator) = track.mediaLocator,
-           locator.sourceMemberships.isEmpty {
+        if TrackMenuSubject(track).canRelocate, let relocate = actions.relocate {
             menu.addItem(makeMenuItem(title: "重新定位音频文件…", systemImage: "waveform.badge.magnifyingglass") { [weak self] in
-                guard let self, let libraryVM = self.libraryVM, let uiState = self.appSession?.uiState else { return }
-                self.revealMainWindow()
-                TrackAudioRelocationAction(libraryVM: libraryVM, uiState: uiState).run(for: track)
+                // The panel is a sheet of the main window.
+                self?.openMainWindow { relocate(track.id) }
             })
         }
 
-        if !track.artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if let showArtist = actions.showArtist, !track.artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             menu.addItem(makeMenuItem(title: "查看艺人", systemImage: "person.crop.circle") { [weak self] in
-                guard let self, let libraryVM = self.libraryVM, let uiState = self.appSession?.uiState else { return }
-                self.revealMainWindow()
-                libraryVM.navigateToArtist(for: track, uiState: uiState)
+                self?.openMainWindow { showArtist(track.id) }
             })
         }
 
-        if !track.album.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if let showAlbum = actions.showAlbum, !track.album.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             menu.addItem(makeMenuItem(title: "查看专辑", systemImage: "rectangle.stack") { [weak self] in
-                guard let self, let libraryVM = self.libraryVM, let uiState = self.appSession?.uiState else { return }
-                self.revealMainWindow()
-                libraryVM.navigateToAlbum(for: track, uiState: uiState)
+                self?.openMainWindow { showAlbum(track.id) }
             })
         }
 
-        menu.addItem(.separator())
-
-        menu.addItem(makeMenuItem(title: "从资料库删除", systemImage: "trash") { [weak self] in
-            self?.confirmAndDeleteTrack(track)
-        })
+        if let delete = actions.delete {
+            menu.addItem(.separator())
+            menu.addItem(makeMenuItem(title: "从资料库删除", systemImage: "trash") { [weak self] in
+                self?.confirmAndDeleteTrack(track, delete: delete)
+            })
+        }
     }
 
-    private func confirmAndDeleteTrack(_ track: Track) {
-        guard let libraryVM else { return }
+    private func confirmAndDeleteTrack(_ track: Track, delete: @escaping ([UUID]) async -> Void) {
         NSApp.activate(ignoringOtherApps: true)
 
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = NSLocalizedString("context.delete_track_confirm_title", value: "从资料库删除歌曲？", comment: "")
-        alert.informativeText = String(
-            format: NSLocalizedString("context.delete_track_confirm_message", value: "确定要删除“%@”吗？", comment: ""),
-            track.title
-        )
+        alert.informativeText = TrackDeletionConfirmationRequest(tracks: [track]).message(appSession?.trackActions.deletedSongFiles())
         let deleteButton = alert.addButton(
             withTitle: NSLocalizedString("context.delete_confirm", value: "删除", comment: "")
         )
@@ -765,9 +746,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate, NSMenuDelegate {
             // Shared CUE / SACD original deletion may ask a follow-up prompt inside the main window.
             revealMainWindow()
         }
-        Task { @MainActor in
-            await libraryVM.deleteTracks([track])
-        }
+        Task { await delete([track.id]) }
     }
 
     private func makeMenuItem(
@@ -827,6 +806,11 @@ final class MenuBarController: NSObject, NSPopoverDelegate, NSMenuDelegate {
     }
 
     private func openMainWindowAndPerform(_ action: UIStateViewModel.PendingMenuBarTrackAction) {
+        openMainWindow { [weak self] in self?.appSession?.uiState.pendingMenuBarTrackAction = action }
+    }
+
+    /// Runs `action` once the main window is there.
+    private func openMainWindow(then action: @escaping @MainActor () -> Void) {
         guard let appSession else {
             revealMainWindow()
             return
@@ -836,9 +820,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate, NSMenuDelegate {
         Task { @MainActor in
             await appSession.setupIfNeeded()
             _ = AppKitMainSplitWindowController.reveal(appSession: appSession)
-            DispatchQueue.main.async {
-                appSession.uiState.pendingMenuBarTrackAction = action
-            }
+            DispatchQueue.main.async { action() }
         }
     }
 
@@ -955,7 +937,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate, NSMenuDelegate {
         spectrumArtworkTask?.cancel()
         let cacheServices = self.cacheServices
         let localSource = presentation.source == .local
-            ? presentation.localTrack?.trackArtworkSource(fallbackData: presentation.artworkData)
+            ? presentation.localDisplayArtworkSource
             : nil
         let artworkData = presentation.artworkData
         let trackID = presentation.artworkDisplayTrackID

@@ -1,1241 +1,405 @@
 import CryptoKit
 import Foundation
 import ImageIO
+import MuciLibraryStore
 import PlayerAutomationProtocol
 import UniformTypeIdentifiers
 
+/// Covers of songs, artists, albums and playlists: what they have now, what
+/// the providers offer, and the listener's own choice. Audio files keep
+/// their tags.
 @MainActor
 final class AutomationArtworkHandler {
-    private weak var appSession: AppSessionHost?
-    private var sessionAccess: AutomationSessionAccess { AutomationSessionAccess(appSession: appSession) }
-    private var queries: AutomationLibraryQueries { AutomationLibraryQueries(appSession: appSession) }
+    private nonisolated static let maximumBytes = 16 * 1024 * 1024
+    private let sessionAccess: AutomationSessionAccess
 
     init(appSession: AppSessionHost?) {
-        self.appSession = appSession
+        sessionAccess = AutomationSessionAccess(appSession: appSession)
     }
 
-    func handle(
-        _ request: AutomationRequest
-    ) async -> AutomationResponse {
-        switch request.method {
-        case AutomationMethod.artworkSearch:
-            guard let session = sessionAccess.activeSession(for: request) else {
-                return sessionAccess.noActiveLibraryResponse(for: request)
-            }
-            do {
-                let parameters = try AutomationParameters(request)
-                let limit = try parameters.integer("limit", default: 5)
-                guard (1...5).contains(limit) else {
-                    throw AutomationParameterError.outOfRange("limit")
-                }
-                let target = try resolveArtworkTarget(
-                    from: parameters,
-                    session: session,
-                    allowPlaylist: false
-                )
-                let targetRevision = artworkRevision(for: target, session: session)
-                let candidates: [CoverCandidate]
-                let queryTitle: String?
-                let queryArtist: String?
-                let queryAlbum: String?
-                let trackID: UUID?
-                let artistID: UUID?
-                let albumKey: String?
-                switch target {
-                case .track(let track):
-                    candidates = await session.searchArtworkCandidatesForAutomation(
-                        trackID: track.id,
-                        limit: limit
-                    )
-                    queryTitle = track.title
-                    queryArtist = track.artist.isEmpty ? nil : track.artist
-                    queryAlbum = track.album.isEmpty ? nil : track.album
-                    trackID = track.id
-                    artistID = nil
-                    albumKey = nil
-                case .artist(let entry):
-                    candidates = await session.searchArtistArtworkCandidatesForAutomation(
-                        artistID: entry.id,
-                        limit: limit
-                    )
-                    queryTitle = nil
-                    queryArtist = entry.displayName
-                    queryAlbum = nil
-                    trackID = nil
-                    artistID = entry.id
-                    albumKey = nil
-                case .album(let entry):
-                    candidates = await session.searchAlbumArtworkCandidatesForAutomation(
-                        albumKey: entry.canonicalKey,
-                        limit: limit
-                    )
-                    queryTitle = nil
-                    queryArtist = entry.primaryArtistDisplayName.isEmpty
-                        ? nil
-                        : entry.primaryArtistDisplayName
-                    queryAlbum = entry.displayTitle
-                    trackID = nil
-                    artistID = nil
-                    albumKey = entry.canonicalKey
-                case .playlist:
-                    throw AutomationParameterError.invalidValue("playlistID")
-                }
-                let rankedCandidates = candidates.map {
-                    cacheArtworkCandidate(
-                        $0,
-                        target: target,
-                        revision: targetRevision,
-                        session: session,
-                        queryTitle: queryTitle,
-                        queryArtist: queryArtist,
-                        queryAlbum: queryAlbum
-                    )
-                }.sorted { lhs, rhs in
-                    let leftQuality = lhs.matchQuality ?? 0
-                    let rightQuality = rhs.matchQuality ?? 0
-                    if leftQuality != rightQuality { return leftQuality > rightQuality }
-                    if lhs.resolution != rhs.resolution { return lhs.resolution > rhs.resolution }
-                    return lhs.id < rhs.id
-                }
-                return AutomationResponseSupport.encodeResult(
-                    AutomationArtworkSearchResult(
-                        targetType: target.type,
-                        trackID: trackID,
-                        artistID: artistID,
-                        albumKey: albumKey,
-                        queryTitle: queryTitle,
-                        queryArtist: queryArtist,
-                        queryAlbum: queryAlbum,
-                        candidates: rankedCandidates,
-                        message: rankedCandidates.isEmpty
-                            ? "No artwork candidates were returned by the configured providers."
-                            : "Artwork candidates include provider-neutral metadata/image matchQuality alongside each provider's own confidence. Results are ordered by matchQuality, then resolution and stable ID. Each candidate has a Library- and artwork-revision-bound ID for preview and direct apply. Inline imageBase64 remains available for Agent review."
-                    ),
-                    for: request
-                )
-            } catch {
-                return AutomationResponseSupport.invalidParameters(for: request, error: error)
-            }
-
-        case AutomationMethod.artworkApplyCandidate:
-            guard let session = sessionAccess.activeSession(for: request) else {
-                return sessionAccess.noActiveLibraryResponse(for: request)
-            }
-            do {
-                let parameters = try AutomationParameters(request)
-                let candidateID = try parameters.string("candidateID", required: true)!
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                guard !candidateID.isEmpty else {
-                    throw AutomationParameterError.invalidValue("candidateID")
-                }
-                let expectedRevision = try parameters.string("expectedRevision")
-                let dryRun = try parameters.boolean("dryRun", default: false)
-                let confirm = try parameters.boolean("confirm", default: false)
-                pruneArtworkCandidateCache(now: Date())
-                guard let cached = artworkCandidateCache[candidateID],
-                      cached.expiresAt > Date(),
-                      cached.libraryID == session.context.id else {
-                    return .failure(
-                        for: request,
-                        error: AutomationError(
-                            code: .invalidRequest,
-                            message: "The artwork candidate is unknown, expired, or belongs to another Library. Search artwork again to obtain a current candidate ID.",
-                            details: .object(["candidateID": .string(candidateID)])
-                        )
-                    )
-                }
-                if let expectedRevision, expectedRevision != cached.revision {
-                    return .failure(
-                        for: request,
-                        error: AutomationError(
-                            code: .conflict,
-                            message: "The supplied revision does not match the revision captured when this artwork candidate was searched.",
-                            details: .object([
-                                "expectedRevision": .string(expectedRevision),
-                                "candidateRevision": .string(cached.revision)
-                            ])
-                        )
-                    )
-                }
-
-                var resolvedValues: [String: AutomationJSONValue] = [
-                    "expectedRevision": .string(cached.revision),
-                    "dryRun": .boolean(dryRun),
-                    "confirm": .boolean(confirm)
-                ]
-                if let trackID = cached.trackID {
-                    resolvedValues["trackID"] = .string(trackID.uuidString)
-                } else if let artistID = cached.artistID {
-                    resolvedValues["artistID"] = .string(artistID.uuidString)
-                } else if let albumKey = cached.albumKey {
-                    resolvedValues["albumKey"] = .string(albumKey)
-                } else {
-                    return .failure(
-                        for: request,
-                        error: AutomationError(
-                            code: .invalidRequest,
-                            message: "The artwork candidate no longer has a supported target.",
-                            details: .object(["candidateID": .string(candidateID)])
-                        )
-                    )
-                }
-                let applyRequest = AutomationRequest(
-                    method: AutomationMethod.artworkApply,
-                    params: .object(resolvedValues),
-                    context: request.context,
-                    requestID: request.requestID,
-                    protocolVersion: request.protocolVersion
-                )
-                let applyParameters = try AutomationParameters(applyRequest)
-                let resolvedTarget = try resolveArtworkTarget(
-                    from: applyParameters,
-                    session: session,
-                    allowPlaylist: false
-                )
-                guard resolvedTarget.stableIdentity == cached.targetIdentity else {
-                    return .failure(
-                        for: request,
-                        error: AutomationError(
-                            code: .conflict,
-                            message: "The artwork candidate target changed after search.",
-                            details: .object(["candidateID": .string(candidateID)])
-                        )
-                    )
-                }
-                // Apply the provider's original image, never the bounded inline
-                // preview: the preview is only for Agent review and would write
-                // a visibly smaller cover into the library.
-                var originalData: Data?
-                if !dryRun {
-                    guard let resolved = await resolveOriginalCandidateData(
-                        cached,
-                        session: session
-                    ) else {
-                        return .failure(
-                            for: request,
-                            error: AutomationError(
-                                code: .internalError,
-                                message: "The original artwork for this candidate is unavailable. Search artwork again and retry.",
-                                retryable: true,
-                                details: .object(["candidateID": .string(candidateID)])
-                            )
-                        )
-                    }
-                    originalData = resolved
-                }
-                return try await applyArtworkToSingleTarget(
-                    parameters: applyParameters,
-                    request: request,
-                    session: session,
-                    imageDataOverride: originalData,
-                    inputKindOverride: "candidate"
-                )
-            } catch {
-                return AutomationResponseSupport.invalidParameters(for: request, error: error)
-            }
-
-        case AutomationMethod.artworkGet:
-            guard let session = sessionAccess.activeSession(for: request) else {
-                return sessionAccess.noActiveLibraryResponse(for: request)
-            }
-            do {
-                let parameters = try AutomationParameters(request)
-                let trackIDs = try parameters.uuidArray("trackIDs")
-                let artworks: [AutomationArtworkInfo]
-                let revision: String
-                if !trackIDs.isEmpty {
-                    guard try !hasArtworkTargetParameters(parameters, excludingTrackIDs: true) else {
-                        throw AutomationParameterError.invalidValue("trackIDs")
-                    }
-                    let tracksByID = Dictionary(
-                        uniqueKeysWithValues: session.libraryViewModel.allTracks.map { ($0.id, $0) }
-                    )
-                    guard trackIDs.allSatisfy({ tracksByID[$0] != nil }) else {
-                        throw AutomationParameterError.invalidValue("trackIDs")
-                    }
-                    artworks = trackIDs.compactMap { id in
-                        tracksByID[id].map {
-                            makeArtworkInfo(.track($0), session: session)
-                        }
-                    }
-                    revision = queries.libraryTracksRevision(
-                        tracks: session.libraryViewModel.allTracks,
-                        playlists: session.libraryViewModel.playlists
-                    )
-                } else {
-                    let target = try resolveArtworkTarget(
-                        from: parameters,
-                        session: session,
-                        allowPlaylist: true
-                    )
-                    artworks = [makeArtworkInfo(target, session: session)]
-                    revision = artworkRevision(for: target, session: session)
-                }
-                return AutomationResponseSupport.encodeResult(
-                    AutomationArtworkGetResult(
-                        artworks: artworks,
-                        revision: revision
-                    ),
-                    for: request
-                )
-            } catch {
-                return AutomationResponseSupport.invalidParameters(for: request, error: error)
-            }
-
-        case AutomationMethod.artworkApply:
-            guard let session = sessionAccess.activeSession(for: request) else {
-                return sessionAccess.noActiveLibraryResponse(for: request)
-            }
-            do {
-                let parameters = try AutomationParameters(request)
-                let trackIDs = try parameters.uuidArray("trackIDs")
-                if trackIDs.isEmpty {
-                    return try await applyArtworkToSingleTarget(
-                        parameters: parameters,
-                        request: request,
-                        session: session
-                    )
-                }
-                guard try !hasArtworkTargetParameters(parameters, excludingTrackIDs: true) else {
-                    throw AutomationParameterError.invalidValue("trackIDs")
-                }
-                let clear = try parameters.boolean("clear", default: false)
-                let imagePath = try parameters.string("imagePath")?
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                let imageBase64 = try parameters.string("imageBase64")?
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                let expectedRevisions = try queries.makeTrackRevisions(
-                    from: parameters.object("expectedRevisions")
-                )
-                let dryRun = try parameters.boolean("dryRun", default: false)
-                let confirm = try parameters.boolean("confirm", default: false)
-                guard !(clear && (imagePath != nil || imageBase64 != nil)) else {
-                    throw AutomationParameterError.invalidValue("clear")
-                }
-                guard !(imagePath != nil && imageBase64 != nil) else {
-                    throw AutomationParameterError.invalidValue("imagePath/imageBase64")
-                }
-                if let imageBase64, imageBase64.isEmpty {
-                    throw AutomationParameterError.invalidValue("imageBase64")
-                }
-                if let imagePath, imagePath.isEmpty {
-                    throw AutomationParameterError.invalidValue("imagePath")
-                }
-
-                let tracksByID = Dictionary(
-                    uniqueKeysWithValues: session.libraryViewModel.allTracks.map { ($0.id, $0) }
-                )
-                guard trackIDs.allSatisfy({ tracksByID[$0] != nil }) else {
-                    throw AutomationParameterError.invalidValue("trackIDs")
-                }
-                let candidates = trackIDs.compactMap { tracksByID[$0] }
-                let conflictIDs = candidates.compactMap { track -> UUID? in
-                    guard let expected = expectedRevisions[track.id],
-                          expected != session.libraryViewModel.automationTrackRevision(for: track),
-                          expected != session.libraryViewModel.automationArtworkRevision(for: track) else {
-                        return nil
-                    }
-                    return track.id
-                }
-                let changedIDs = candidates.compactMap { track -> UUID? in
-                    guard !conflictIDs.contains(track.id) else { return nil }
-                    if clear {
-                        return track.loadArtworkDataIfNeeded() != nil || track.artworkFileName != nil
-                            ? track.id
-                            : nil
-                    }
-                    return track.id
-                }
-                let skippedIDs = candidates.map(\.id).filter {
-                    !changedIDs.contains($0) && !conflictIDs.contains($0)
-                }
-                let inputKind = clear
-                    ? "clear"
-                    : imageBase64 != nil
-                        ? "imageBase64"
-                        : imagePath != nil
-                            ? "imagePath"
-                            : "picker"
-
-                if !dryRun, trackIDs.count >= 10 {
-                    guard confirm else {
-                        return AutomationResponseSupport.confirmationRequired(
-                            for: request,
-                            message: "批量应用封面需要 confirm=true，并由播放器在前台确认。",
-                            details: .object([
-                                "operation": .string(AutomationMethod.artworkApply),
-                                "trackCount": .number(Double(trackIDs.count)),
-                                "threshold": .number(10),
-                                "requiresForegroundConfirmation": .boolean(true)
-                            ])
-                        )
-                    }
-                }
-
-                guard !dryRun else {
-                    if let imageBase64 {
-                        let encoded = imageBase64.hasPrefix("data:")
-                            ? (imageBase64.split(separator: ",", maxSplits: 1).last.map(String.init) ?? "")
-                            : imageBase64
-                        guard let data = Data(base64Encoded: encoded),
-                              data.count <= 16 * 1024 * 1024,
-                              ArtworkDataNormalizer.isDecodableImage(data) else {
-                            throw AutomationParameterError.invalidValue("imageBase64")
-                        }
-                    }
-                    return AutomationResponseSupport.encodeResult(
-                        AutomationArtworkMutationResult(
-                            applied: false,
-                            dryRun: true,
-                            input: inputKind,
-                            updatedTrackIDs: changedIDs,
-                            skippedTrackIDs: skippedIDs,
-                            conflictedTrackIDs: conflictIDs,
-                            message: "Preview only. App-owned artwork will be replaced or cleared; original audio-file tags will not be changed. Batches of 10 or more require confirm=true and foreground confirmation."
-                        ),
-                        for: request
-                    )
-                }
-
-                if trackIDs.count >= 10,
-                   !AutomationBatchExecutionContext.aggregateConfirmationApproved {
-                    guard await AutomationInteraction.confirmDestructiveOperation(
-                        title: "应用到 \(trackIDs.count) 首歌曲？",
-                        message: clear
-                            ? "要清除这 \(trackIDs.count) 首歌曲的封面吗？原音频文件不会修改。"
-                            : "要将所选封面应用到这 \(trackIDs.count) 首歌曲吗？原音频文件不会修改。"
-                    ) else {
-                        return AutomationResponseSupport.interactionCancelled(for: request)
-                    }
-                }
-
-                let resolvedInput: (kind: String, data: Data?)
-                if clear {
-                    resolvedInput = ("clear", nil)
-                } else if let imageBase64 {
-                    let encoded = imageBase64.hasPrefix("data:")
-                        ? (imageBase64.split(separator: ",", maxSplits: 1).last.map(String.init) ?? "")
-                        : imageBase64
-                    guard let data = Data(base64Encoded: encoded),
-                          data.count <= 16 * 1024 * 1024,
-                          ArtworkDataNormalizer.isDecodableImage(data) else {
-                        throw AutomationParameterError.invalidValue("imageBase64")
-                    }
-                    resolvedInput = ("imageBase64", data)
-                } else if let imagePath,
-                           let data = try? Data(contentsOf: URL(fileURLWithPath: AutomationInteraction.expandPath(imagePath))),
-                           data.count <= 16 * 1024 * 1024,
-                           ArtworkDataNormalizer.isDecodableImage(data) {
-                    resolvedInput = ("imagePath", ArtworkDataNormalizer.normalizedJPEGData(from: data) ?? data)
-                } else {
-                    guard let selectedURL = try await AutomationInteraction.requestArtworkURL(
-                        requestedPath: imagePath.map(AutomationInteraction.expandPath(_:))
-                    ) else {
-                        return AutomationResponseSupport.interactionCancelled(for: request)
-                    }
-                    let data = await Task.detached(priority: .userInitiated) { () -> Data? in
-                        let accessed = selectedURL.startAccessingSecurityScopedResource()
-                        defer {
-                            if accessed { selectedURL.stopAccessingSecurityScopedResource() }
-                        }
-                        return try? Data(contentsOf: selectedURL)
-                    }.value
-                    guard let data,
-                          data.count <= 16 * 1024 * 1024,
-                          ArtworkDataNormalizer.isDecodableImage(data) else {
-                        throw AutomationParameterError.invalidValue("imagePath")
-                    }
-                    resolvedInput = (imagePath == nil ? "picker" : "imagePath", data)
-                }
-
-                let outcome = try await session.libraryViewModel.applyArtworkForAutomation(
-                    trackIDs: trackIDs,
-                    artworkData: resolvedInput.data,
-                    expectedRevisions: expectedRevisions
-                )
-                return AutomationResponseSupport.encodeResult(
-                    AutomationArtworkMutationResult(
-                        applied: !outcome.updatedTrackIDs.isEmpty,
-                        dryRun: false,
-                        confirmed: trackIDs.count >= 10,
-                        input: resolvedInput.kind,
-                        updatedTrackIDs: outcome.updatedTrackIDs,
-                        skippedTrackIDs: outcome.skippedTrackIDs,
-                        conflictedTrackIDs: outcome.conflictedTrackIDs,
-                        message: outcome.conflictedTrackIDs.isEmpty
-                            ? "App-owned artwork updated; original audio-file tags were not changed."
-                            : "Some Tracks changed after the query and were left untouched."
-                    ),
-                    for: request
-                )
-            } catch {
-                return AutomationResponseSupport.mutationFailure(for: request, error: error)
-            }
-
-        default:
-            return AutomationResponseSupport.unsupportedMethod(for: request)
-        }
-    }
-
-    private struct ResolvedArtworkInput {
-        let kind: String
-        let data: Data?
-    }
-
-    private enum ArtworkTarget {
-        case track(Track)
-        case artist(ArtistEntry)
-        case album(AlbumEntry)
-        case playlist(Playlist)
-
-        var type: String {
-            switch self {
-            case .track: return "track"
-            case .artist: return "artist"
-            case .album: return "album"
-            case .playlist: return "playlist"
-            }
-        }
-
-        var stableIdentity: String {
-            switch self {
-            case .track(let track): return "track:\(track.id.uuidString)"
-            case .artist(let artist): return "artist:\(artist.id.uuidString)"
-            case .album(let album): return "album:\(album.canonicalKey)"
-            case .playlist(let playlist): return "playlist:\(playlist.id.uuidString)"
+    func handle(_ request: AutomationRequest) async -> AutomationResponse {
+        await sessionAccess.respond(request) { call in
+            switch request.method {
+            case AutomationMethod.artworkGet: try await self.get(call)
+            case AutomationMethod.artworkSearch: try await self.search(call)
+            case AutomationMethod.artworkApplyCandidate: try await self.applyCandidate(call)
+            case AutomationMethod.artworkApply: try await self.apply(call)
+            default: throw AutomationFailure(.methodNotFound, "Unsupported automation method: \(request.method).")
             }
         }
     }
 
-    private struct CachedArtworkCandidate {
-        let libraryID: UUID
-        let targetIdentity: String
-        let trackID: UUID?
-        let artistID: UUID?
-        let albumKey: String?
-        let revision: String
-        let candidate: AutomationArtworkCandidate
-        let expiresAt: Date
+    // MARK: Reading
+
+    private func entities(_ call: AutomationCall) async throws -> [AutomationEntity] {
+        let ids = try call.parameters.uuidArray("trackIDs"), single = try await call.entity()
+        if let single {
+            guard ids.isEmpty else { throw AutomationParameterError.invalidValue("trackIDs") }
+            return [single]
+        }
+        guard !ids.isEmpty else { throw AutomationParameterError.missing("exactly one of trackID, trackIDs, artistID, albumKey or playlistID") }
+        return try await call.records(ids).map(AutomationEntity.track)
     }
 
-    private var artworkCandidateCache: [String: CachedArtworkCandidate] = [:]
-
-    private var artworkCandidateOrder: [String] = []
-
-    private let artworkCandidateCacheLimit = 64
-
-    private func hasArtworkTargetParameters(
-        _ parameters: AutomationParameters,
-        excludingTrackIDs: Bool = false
-    ) throws -> Bool {
-        let trackID = try parameters.uuid("trackID")
-        let artistID = try parameters.uuid("artistID")
-        let albumKey = try parameters.string("albumKey")
-        let playlistID = try parameters.uuid("playlistID")
-        if excludingTrackIDs {
-            return trackID != nil || artistID != nil || albumKey != nil || playlistID != nil
+    private func get(_ call: AutomationCall) async throws -> AutomationArtworkGetResult {
+        let entities = try await entities(call), isBatch = try !call.parameters.uuidArray("trackIDs").isEmpty
+        return try await call.session.read { store in
+            let artworks = try entities.map { entity in
+                let artwork = entity.artwork, url = try artwork.flatMap { try store.artworkFileURL(hash: $0.hash) }
+                return AutomationArtworkInfo(
+                    targetType: entity.kind.rawValue, trackID: entity.trackID, artistID: entity.artistID, albumKey: entity.albumKey, playlistID: entity.playlistID,
+                    available: artwork != nil, fileName: artwork.flatMap { AutomationLibraryQueries.fileName($0.hash, $0.ext) },
+                    byteCount: (try? url?.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, sha256: artwork?.hash, revision: entity.token)
+            }
+            return AutomationArtworkGetResult(artworks: artworks, revision: isBatch ? try AutomationLibraryQueries.libraryRevision(store) : entities[0].token)
         }
-        return trackID != nil || artistID != nil || albumKey != nil || playlistID != nil
     }
 
-    private func resolveArtworkTarget(
-        from parameters: AutomationParameters,
-        session: LibrarySession,
-        allowPlaylist: Bool
-    ) throws -> ArtworkTarget {
-        let trackID = try parameters.uuid("trackID")
-        let artistID = try parameters.uuid("artistID")
-        let rawAlbumKey = try parameters.string("albumKey")
-        let albumKey = rawAlbumKey?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let playlistID = try parameters.uuid("playlistID")
-        let targetCount = [trackID != nil, artistID != nil, albumKey != nil, playlistID != nil]
-            .filter { $0 }
-            .count
-        guard targetCount == 1 else {
-            throw AutomationParameterError.missing("exactly one of trackID, artistID, albumKey or playlistID")
-        }
+    // MARK: Candidates
 
-        if let trackID {
-            guard let track = session.libraryViewModel.allTracks.first(where: { $0.id == trackID }) else {
-                throw AutomationParameterError.missingResource("trackID")
-            }
-            return .track(track)
-        }
-        if let artistID {
-            guard let artist = session.libraryViewModel.artistEntries.first(where: { $0.id == artistID }) else {
-                throw AutomationParameterError.missingResource("artistID")
-            }
-            return .artist(artist)
-        }
-        if let albumKey {
-            guard !albumKey.isEmpty else {
-                throw AutomationParameterError.invalidValue("albumKey")
-            }
-            guard let album = session.libraryViewModel.albumEntries.first(where: { $0.canonicalKey == albumKey }) else {
-                throw AutomationParameterError.missingResource("albumKey")
-            }
-            return .album(album)
-        }
-        guard allowPlaylist else {
-            throw AutomationParameterError.invalidValue("playlistID")
-        }
-        guard let playlistID,
-              let playlist = session.libraryViewModel.playlists.first(where: { $0.id == playlistID }) else {
-            throw AutomationParameterError.missingResource("playlistID")
-        }
-        return .playlist(playlist)
+    /// Enough to find a candidate's original image again: the copy sent to
+    /// the client is small, and the originals are too large to keep.
+    private struct Offer {
+        var libraryID: UUID
+        var target: (kind: LibraryRevision.Kind, id: UUID, albumKey: String?)
+        var token: String
+        var source: String
+        var itemID: String?
+        var imageURL: String?
+        var expiresAt: Date
     }
 
-    private func makeArtworkInfo(
-        _ target: ArtworkTarget,
-        session: LibrarySession
-    ) -> AutomationArtworkInfo {
-        switch target {
+    private var offers: [String: Offer] = [:]
+    private var offerOrder: [String] = []
+
+    private func searchCovers(for entity: AutomationEntity, limit: Int, in session: StoreLibrarySession) async throws -> [CoverCandidate] {
+        switch entity {
         case .track(let track):
-            let data = track.loadArtworkDataIfNeeded()
-            return AutomationArtworkInfo(
-                targetType: target.type,
-                trackID: track.id,
-                available: data != nil || track.artworkFileName != nil,
-                fileName: track.artworkFileName,
-                byteCount: data?.count,
-                sha256: artworkDigest(data),
-                revision: session.libraryViewModel.automationArtworkRevision(for: track)
-            )
-        case .artist(let entry):
-            return AutomationArtworkInfo(
-                targetType: target.type,
-                artistID: entry.id,
-                available: entry.hasArtwork,
-                fileName: entry.artworkFileName,
-                byteCount: entry.artworkData?.count,
-                sha256: artworkDigest(entry.artworkData),
-                revision: session.libraryViewModel.automationArtworkRevision(for: entry)
-            )
-        case .album(let entry):
-            return AutomationArtworkInfo(
-                targetType: target.type,
-                albumKey: entry.canonicalKey,
-                available: entry.hasArtwork,
-                fileName: entry.artworkFileName,
-                byteCount: entry.artworkData?.count,
-                sha256: artworkDigest(entry.artworkData),
-                revision: session.libraryViewModel.automationArtworkRevision(for: entry)
-            )
-        case .playlist(let playlist):
-            let sidecar = session.libraryService.loadPlaylistSidecar(playlistID: playlist.id)
-            let fileName: String?
-            switch sidecar?.headerArtworkSource ?? .none {
-            case .custom:
-                fileName = sidecar?.customHeaderArtworkFileName
-            case .generated:
-                fileName = sidecar?.generatedHeaderArtworkFileName
-            case .none:
-                fileName = nil
-            }
-            let data = fileName.flatMap {
-                try? Data(contentsOf: session.libraryService.paths.playlistsRootURL.appendingPathComponent($0))
-            }
-            return AutomationArtworkInfo(
-                targetType: target.type,
-                playlistID: playlist.id,
-                available: data != nil || fileName != nil,
-                fileName: fileName,
-                byteCount: data?.count,
-                sha256: artworkDigest(data),
-                revision: session.libraryViewModel.automationArtworkRevision(for: playlist)
-            )
+            await session.searchCovers(artist: track.artist, album: track.album, title: track.title,
+                                       duration: track.durationMs > 0 ? Double(track.durationMs) / 1000 : nil, limit: limit)
+        case .artist(let artist): await session.searchArtistCovers(artist.displayName, limit: limit)
+        case .album(let album): await session.searchCovers(artist: album.artist, album: album.title, limit: limit)
+        case .playlist: throw AutomationParameterError.invalidValue("playlistID")
         }
     }
 
-    private func artworkDigest(_ data: Data?) -> String? {
-        guard let data else { return nil }
-        return SHA256.hash(data: data)
-            .map { String(format: "%02x", $0) }
-            .joined()
+    private func search(_ call: AutomationCall) async throws -> AutomationArtworkSearchResult {
+        let limit = try call.parameters.integer("limit", default: 5)
+        guard (1...5).contains(limit) else { throw AutomationParameterError.outOfRange("limit") }
+        guard let entity = try await call.entity() else { throw AutomationParameterError.missing("exactly one of trackID, artistID or albumKey") }
+        func text(_ value: String) -> String? { value.isEmpty ? nil : value }
+        let (title, artist, album): (String?, String?, String?) = switch entity {
+        case .track(let track): (track.title, text(track.artist), text(track.album))
+        case .artist(let artist): (nil, artist.displayName, nil)
+        case .album(let album): (nil, text(album.artist), album.title)
+        case .playlist: (nil, nil, nil)
+        }
+        let found = try await searchCovers(for: entity, limit: limit, in: call.session), library = call.libraryID
+        let candidates = try await offMain {
+            found.map { Self.candidate($0, for: entity, library, title, artist, album) }.sorted { left, right in
+                let quality = (left.matchQuality ?? 0, right.matchQuality ?? 0)
+                if quality.0 != quality.1 { return quality.0 > quality.1 }
+                return left.resolution != right.resolution ? left.resolution > right.resolution : left.id < right.id
+            }
+        }
+        for candidate in candidates { remember(candidate, for: entity, library) }
+        return AutomationArtworkSearchResult(
+            targetType: entity.kind.rawValue, trackID: entity.trackID, artistID: entity.artistID, albumKey: entity.albumKey,
+            queryTitle: title, queryArtist: artist, queryAlbum: album, candidates: candidates,
+            message: candidates.isEmpty ? "No artwork candidates were returned by the configured providers."
+                : "Candidates are ordered by matchQuality, then resolution. Each candidateID is bound to this Library and target; use it with artwork.applyCandidate.")
     }
 
-    private func artworkRevision(
-        for target: ArtworkTarget,
-        session: LibrarySession
-    ) -> String {
-        switch target {
-        case .track(let track): return session.libraryViewModel.automationArtworkRevision(for: track)
-        case .artist(let entry): return session.libraryViewModel.automationArtworkRevision(for: entry)
-        case .album(let entry): return session.libraryViewModel.automationArtworkRevision(for: entry)
-        case .playlist(let playlist): return session.libraryViewModel.automationArtworkRevision(for: playlist)
+    private func remember(_ candidate: AutomationArtworkCandidate, for entity: AutomationEntity, _ library: UUID) {
+        guard let id = candidate.candidateID else { return }
+        offers[id] = Offer(libraryID: library, target: (entity.kind, entity.id, entity.albumKey), token: entity.token, source: candidate.source,
+                           itemID: candidate.sourceItemID, imageURL: candidate.imageURL, expiresAt: Date().addingTimeInterval(15 * 60))
+        offerOrder.removeAll { $0 == id }
+        offerOrder.append(id)
+        while offerOrder.count > 64 { offers[offerOrder.removeFirst()] = nil }
+    }
+
+    private func applyCandidate(_ call: AutomationCall) async throws -> AutomationArtworkMutationResult {
+        let id = try call.parameters.string("candidateID", required: true)!.trimmingCharacters(in: .whitespacesAndNewlines)
+        let details = AutomationJSONValue.object(["candidateID": .string(id)])
+        offerOrder.removeAll { key in
+            guard let offer = offers[key], offer.expiresAt <= Date() else { return false }
+            offers[key] = nil
+            return true
+        }
+        guard let offer = offers[id], offer.libraryID == call.libraryID else {
+            throw AutomationFailure(.invalidRequest, "The artwork candidate is unknown, expired, or belongs to another Library. Search artwork again to obtain a current candidate ID.",
+                                    details: details)
+        }
+        try call.expect(try call.parameters.string("expectedRevision"), is: offer.token,
+                        message: "The supplied revision does not match the revision captured when this artwork candidate was searched.")
+        let dryRun = try call.dryRun()
+        let target: [String: AutomationJSONValue] = switch offer.target.kind {
+        case .artist: ["artistID": .string(offer.target.id.uuidString)]
+        case .album: ["albumKey": .string(offer.target.albumKey ?? "")]
+        default: ["trackID": .string(offer.target.id.uuidString)]
+        }
+        let named = AutomationCall(request: call.request, appSession: call.appSession, session: call.session, parameters: AutomationParameters(values: target),
+                                   grantedScopes: call.grantedScopes)
+        guard let entity = try await named.entity() else { throw AutomationParameterError.missingResource("candidateID") }
+        guard entity.token == offer.token else { return result([entity], .init(conflicted: [entity.id]), input: "candidate", dryRun: dryRun) }
+        guard !dryRun else { return result([entity], .init(updated: [entity.id]), input: "candidate", dryRun: true) }
+        guard let data = try await original(offer, for: entity, in: call.session) else {
+            throw AutomationFailure(.internalError, "The original artwork for this candidate is unavailable. Search artwork again and retry.", retryable: true, details: details)
+        }
+        return result([entity], try await write(data, to: [entity], in: call.session), input: "candidate", dryRun: false)
+    }
+
+    /// The provider's full image.
+    private func original(_ offer: Offer, for entity: AutomationEntity, in session: StoreLibrarySession) async throws -> Data? {
+        let found = try await searchCovers(for: entity, limit: 5, in: session)
+        if let item = offer.itemID, !item.isEmpty,
+           let match = found.first(where: { $0.sourceItemId == item && Self.sourceName($0.source) == offer.source }) { return match.imageData }
+        guard let url = offer.imageURL.flatMap(URL.init(string:)) else { return nil }
+        var request = URLRequest(url: url)
+        request.timeoutInterval = 20
+        guard let (data, response) = try? await URLSession.shared.data(for: request), ((response as? HTTPURLResponse)?.statusCode ?? 500) < 400 else { return nil }
+        return try await offMain { Self.image(data) }
+    }
+
+    // MARK: Choosing
+
+    private enum Input {
+        case clear, generate, base64(String), path(String), picker
+
+        var name: String {
+            switch self {
+            case .clear: "clear"
+            case .generate: "generate"
+            case .base64: "imageBase64"
+            case .path: "imagePath"
+            case .picker: "picker"
+            }
         }
     }
 
-    private func resolveArtworkInput(
-        clear: Bool,
-        imagePath: String?,
-        imageBase64: String?,
-        imageDataOverride: Data? = nil
-    ) async throws -> ResolvedArtworkInput? {
-        if clear {
-            return ResolvedArtworkInput(kind: "clear", data: nil)
+    private func input(_ call: AutomationCall) throws -> Input {
+        func text(_ key: String) throws -> String? {
+            guard let text = try call.parameters.string(key)?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+            guard !text.isEmpty else { throw AutomationParameterError.invalidValue(key) }
+            return text
         }
-        if let imageDataOverride {
-            guard imageDataOverride.count <= 16 * 1024 * 1024,
-                  ArtworkDataNormalizer.isDecodableImage(imageDataOverride) else {
-                throw AutomationParameterError.invalidValue("candidate")
-            }
-            return ResolvedArtworkInput(
-                kind: "candidate",
-                data: ArtworkDataNormalizer.normalizedJPEGData(from: imageDataOverride)
-                    ?? imageDataOverride
-            )
+        let path = try text("imagePath"), base64 = try text("imageBase64")
+        if try call.parameters.boolean("clear", default: false) {
+            guard path == nil, base64 == nil else { throw AutomationParameterError.invalidValue("clear") }
+            return .clear
         }
-        if let imageBase64 {
-            let encoded = imageBase64.hasPrefix("data:")
-                ? (imageBase64.split(separator: ",", maxSplits: 1).last.map(String.init) ?? "")
-                : imageBase64
-            guard let data = Data(base64Encoded: encoded),
-                  data.count <= 16 * 1024 * 1024,
-                  ArtworkDataNormalizer.isDecodableImage(data) else {
-                throw AutomationParameterError.invalidValue("imageBase64")
-            }
-            let normalized = ArtworkDataNormalizer.normalizedJPEGData(from: data) ?? data
-            return ResolvedArtworkInput(kind: "imageBase64", data: normalized)
+        if try call.parameters.boolean("generate", default: false) {
+            guard path == nil, base64 == nil else { throw AutomationParameterError.invalidValue("generate") }
+            return .generate
         }
-
-        if let imagePath {
-            let expanded = AutomationInteraction.expandPath(imagePath)
-            let directURL = URL(fileURLWithPath: expanded)
-            if let data = try? Data(contentsOf: directURL),
-               data.count <= 16 * 1024 * 1024,
-               ArtworkDataNormalizer.isDecodableImage(data) {
-                return ResolvedArtworkInput(
-                    kind: "imagePath",
-                    data: ArtworkDataNormalizer.normalizedJPEGData(from: data) ?? data
-                )
-            }
-        }
-
-        guard let selectedURL = try await AutomationInteraction.requestArtworkURL(
-            requestedPath: imagePath.map(AutomationInteraction.expandPath(_:))
-        ) else {
-            return nil
-        }
-        let data = await Task.detached(priority: .userInitiated) { () -> Data? in
-            let accessed = selectedURL.startAccessingSecurityScopedResource()
-            defer {
-                if accessed { selectedURL.stopAccessingSecurityScopedResource() }
-            }
-            return try? Data(contentsOf: selectedURL)
-        }.value
-        guard let data,
-              data.count <= 16 * 1024 * 1024,
-              ArtworkDataNormalizer.isDecodableImage(data) else {
-            throw AutomationParameterError.invalidValue("imagePath")
-        }
-        return ResolvedArtworkInput(
-            kind: imagePath == nil ? "picker" : "imagePath",
-            data: ArtworkDataNormalizer.normalizedJPEGData(from: data) ?? data
-        )
+        guard path == nil || base64 == nil else { throw AutomationParameterError.invalidValue("imagePath/imageBase64") }
+        return base64.map(Input.base64) ?? path.map(Input.path) ?? .picker
     }
 
-    private func applyArtworkToSingleTarget(
-        parameters: AutomationParameters,
-        request: AutomationRequest,
-        session: LibrarySession,
-        imageDataOverride: Data? = nil,
-        inputKindOverride: String? = nil
-    ) async throws -> AutomationResponse {
-        guard try hasArtworkTargetParameters(parameters) else {
-            throw AutomationParameterError.missing("artwork target")
-        }
-        guard try parameters.object("expectedRevisions") == nil else {
-            throw AutomationParameterError.invalidValue("expectedRevisions")
-        }
-        let target = try resolveArtworkTarget(from: parameters, session: session, allowPlaylist: true)
-        let clear = try parameters.boolean("clear", default: false)
-        let imagePath = try parameters.string("imagePath")?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let imageBase64 = try parameters.string("imageBase64")?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let expectedRevision = try parameters.string("expectedRevision")
-        let dryRun = try parameters.boolean("dryRun", default: false)
-        let confirm = try parameters.boolean("confirm", default: false)
-        guard !(clear && (imagePath != nil || imageBase64 != nil)) else {
-            throw AutomationParameterError.invalidValue("clear")
-        }
-        guard !(imagePath != nil && imageBase64 != nil) else {
-            throw AutomationParameterError.invalidValue("imagePath/imageBase64")
-        }
-        if let imagePath, imagePath.isEmpty { throw AutomationParameterError.invalidValue("imagePath") }
-        if let imageBase64, imageBase64.isEmpty { throw AutomationParameterError.invalidValue("imageBase64") }
+    private nonisolated static func image(_ data: Data?) -> Data? {
+        data.flatMap { $0.count <= maximumBytes && ArtworkDataNormalizer.isDecodableImage($0) ? $0 : nil }
+    }
 
-        let info = makeArtworkInfo(target, session: session)
-        let actualRevision = artworkRevision(for: target, session: session)
-        let compatibleRevision: String? = {
-            switch target {
-            case .track(let track): return session.libraryViewModel.automationTrackRevision(for: track)
-            case .artist(let entry): return session.libraryViewModel.automationArtistRevision(for: entry)
-            case .album(let entry): return session.libraryViewModel.automationAlbumRevision(for: entry)
-            case .playlist(let playlist): return session.libraryViewModel.automationPlaylistRevision(for: playlist)
+    private nonisolated static func decoded(_ base64: String) throws -> Data {
+        let body = base64.hasPrefix("data:") ? base64.split(separator: ",", maxSplits: 1).last.map(String.init) ?? "" : base64
+        guard let data = image(Data(base64Encoded: body)) else { throw AutomationParameterError.invalidValue("imageBase64") }
+        return data
+    }
+
+    /// The image the client named, or the one its listener picks.
+    private func data(_ input: Input) async throws -> Data? {
+        var path: String?
+        switch input {
+        case .clear, .generate: return nil
+        case .base64(let text): return try await offMain { try Self.decoded(text) }
+        case .picker: break
+        case .path(let text):
+            let expanded = AutomationInteraction.expandPath(text)
+            if let data = try await offMain({ Self.image(try? Data(contentsOf: URL(fileURLWithPath: expanded))) }) { return data }
+            path = expanded
+        }
+        guard let url = try await AutomationInteraction.requestArtworkURL(requestedPath: path) else { throw AutomationFailure.interactionCancelled }
+        let data = try await offMain {
+            let isScoped = url.startAccessingSecurityScopedResource()
+            defer { if isScoped { url.stopAccessingSecurityScopedResource() } }
+            return Self.image(try? Data(contentsOf: url))
+        }
+        guard let data else { throw AutomationParameterError.invalidValue("imagePath") }
+        return data
+    }
+
+    private func apply(_ call: AutomationCall) async throws -> AutomationArtworkMutationResult {
+        let parameters = call.parameters, entities = try await entities(call), input = try input(call), dryRun = try call.dryRun()
+        let isBatch = try !parameters.uuidArray("trackIDs").isEmpty
+        var expected: [UUID: String] = [:]
+        if isBatch {
+            expected = try AutomationLibraryQueries.revisions(parameters.object("expectedRevisions"))
+        } else {
+            guard try parameters.object("expectedRevisions") == nil else { throw AutomationParameterError.invalidValue("expectedRevisions") }
+            expected[entities[0].id] = try parameters.string("expectedRevision")
+        }
+        var early = AutomationWriteOutcome(), open: [AutomationEntity] = []
+        for entity in entities {
+            if let token = expected[entity.id], token != entity.token { early.conflicted.append(entity.id) } else { open.append(entity) }
+        }
+        if case .generate = input {
+            guard case .playlist(let playlist)? = entities.first else { throw AutomationParameterError.invalidValue("generate") }
+            guard !dryRun, !open.isEmpty else { return result(entities, .init(updated: open.map(\.id), conflicted: early.conflicted), input: input.name, dryRun: dryRun) }
+            guard try await StoreDerivedArtwork.drawCover(of: playlist.id, in: call.session, variation: Int.random(in: 0...Int.max)) else {
+                throw AutomationFailure(.invalidRequest, "The Playlist has no Track cover to draw from.")
             }
-        }()
-        let isConflict = expectedRevision.map {
-            $0 != actualRevision && $0 != compatibleRevision
-        } ?? false
-        let targetID: UUID? = {
-            switch target {
-            case .track(let track): return track.id
-            case .artist(let entry): return entry.id
-            case .album, .playlist: return nil
-            }
-        }()
-        let targetArtistID: UUID? = {
-            if case .artist(let entry) = target { return entry.id }
-            return nil
-        }()
-        let targetTrackIDs: [UUID] = {
-            if case .track(let track) = target { return [track.id] }
-            return []
-        }()
-        let targetArtistIDs: [UUID] = {
-            if case .artist(let entry) = target { return [entry.id] }
-            return []
-        }()
-        let targetAlbumIDs = ifCaseAlbumID(target)
-        let targetPlaylistIDs = ifCasePlaylistID(target).map { [$0] } ?? []
-        let changed = !isConflict && (clear ? info.available : true)
-        let inputKind = inputKindOverride
-            ?? (clear ? "clear" : imageBase64 != nil ? "imageBase64" : imagePath != nil ? "imagePath" : "picker")
-
-        func result(
-            applied: Bool,
-            dryRun: Bool,
-            confirmed: Bool,
-            input: String,
-            outcome: LibraryAutomationEntityArtworkMutationOutcome? = nil,
-            trackOutcome: LibraryAutomationArtworkMutationOutcome? = nil,
-            conflict: Bool = false,
-            previewChanged: Bool? = nil,
-            message: String
-        ) -> AutomationResponse {
-            let conflictedTrackIDs: [UUID]
-            let conflictedArtistIDs: [UUID]
-            let conflictedAlbumIDs: [UUID]
-            let conflictedPlaylistIDs: [UUID]
-            if let trackOutcome {
-                conflictedTrackIDs = trackOutcome.conflictedTrackIDs
-                conflictedArtistIDs = []
-                conflictedAlbumIDs = []
-                conflictedPlaylistIDs = []
-            } else if let outcome {
-                conflictedTrackIDs = []
-                conflictedArtistIDs = outcome.conflictedArtistIDs
-                conflictedAlbumIDs = outcome.conflictedAlbumIDs
-                conflictedPlaylistIDs = outcome.conflictedPlaylistIDs
-            } else if conflict {
-                conflictedTrackIDs = targetID.flatMap { targetArtistID == nil ? [$0] : [] } ?? []
-                conflictedArtistIDs = targetArtistID.map { [$0] } ?? []
-                conflictedAlbumIDs = ifCaseAlbumID(target)
-                conflictedPlaylistIDs = ifCasePlaylistID(target).map { [$0] } ?? []
-            } else {
-                conflictedTrackIDs = []
-                conflictedArtistIDs = []
-                conflictedAlbumIDs = []
-                conflictedPlaylistIDs = []
-            }
-            let previewUpdatedTrackIDs = previewChanged == true ? targetTrackIDs : []
-            let previewSkippedTrackIDs = previewChanged == false ? targetTrackIDs : []
-            let previewUpdatedArtistIDs = previewChanged == true ? targetArtistIDs : []
-            let previewSkippedArtistIDs = previewChanged == false ? targetArtistIDs : []
-            let previewUpdatedAlbumIDs = previewChanged == true ? targetAlbumIDs : []
-            let previewSkippedAlbumIDs = previewChanged == false ? targetAlbumIDs : []
-            let previewUpdatedPlaylistIDs = previewChanged == true ? targetPlaylistIDs : []
-            let previewSkippedPlaylistIDs = previewChanged == false ? targetPlaylistIDs : []
-            return AutomationResponseSupport.encodeResult(
-                AutomationArtworkMutationResult(
-                    targetType: target.type,
-                    trackID: targetID.flatMap { targetArtistID == nil ? $0 : nil },
-                    artistID: targetArtistID,
-                    albumKey: ifCaseAlbumKey(target),
-                    playlistID: ifCasePlaylistID(target),
-                    applied: applied,
-                    dryRun: dryRun,
-                    confirmed: confirmed,
-                    input: input,
-                    updatedTrackIDs: trackOutcome?.updatedTrackIDs ?? previewUpdatedTrackIDs,
-                    skippedTrackIDs: trackOutcome?.skippedTrackIDs ?? previewSkippedTrackIDs,
-                    conflictedTrackIDs: conflictedTrackIDs,
-                    updatedArtistIDs: outcome?.updatedArtistIDs ?? previewUpdatedArtistIDs,
-                    skippedArtistIDs: outcome?.skippedArtistIDs ?? previewSkippedArtistIDs,
-                    conflictedArtistIDs: conflictedArtistIDs,
-                    updatedAlbumIDs: outcome?.updatedAlbumIDs ?? previewUpdatedAlbumIDs,
-                    skippedAlbumIDs: outcome?.skippedAlbumIDs ?? previewSkippedAlbumIDs,
-                    conflictedAlbumIDs: conflictedAlbumIDs,
-                    updatedPlaylistIDs: outcome?.updatedPlaylistIDs ?? previewUpdatedPlaylistIDs,
-                    skippedPlaylistIDs: outcome?.skippedPlaylistIDs ?? previewSkippedPlaylistIDs,
-                    conflictedPlaylistIDs: conflictedPlaylistIDs,
-                    message: message
-                ),
-                for: request
-            )
+            return result(entities, .init(updated: open.map(\.id)), input: input.name, dryRun: false)
         }
-
-        if isConflict {
-            return result(
-                applied: false,
-                dryRun: dryRun,
-                confirmed: false,
-                input: inputKind,
-                conflict: true,
-                message: "The target artwork changed after it was queried; nothing was written."
-            )
+        if case .clear = input {
+            early.skipped = open.filter { !Self.canClear($0) }.map(\.id)
+            open.removeAll { !Self.canClear($0) }
         }
-
         if dryRun {
-            if let imageBase64 {
-                _ = try await resolveArtworkInput(clear: false, imagePath: nil, imageBase64: imageBase64)
+            if case .base64(let text) = input { _ = try await offMain { try Self.decoded(text) } }
+            return result(entities, .init(updated: open.map(\.id), skipped: early.skipped, conflicted: early.conflicted), input: input.name, dryRun: true, isBatch: isBatch)
+        }
+        guard !open.isEmpty else { return result(entities, early, input: input.name, dryRun: false, isBatch: isBatch) }
+        let isLarge = isBatch && entities.count >= 10
+        if isLarge {
+            guard try parameters.boolean("confirm", default: false) else {
+                throw AutomationFailure.confirmationRequired("批量应用封面需要 confirm=true，并由播放器在前台确认。", details: .object([
+                    "operation": .string(AutomationMethod.artworkApply), "trackCount": .number(Double(entities.count)), "threshold": .number(10),
+                    "requiresForegroundConfirmation": .boolean(true),
+                ]))
             }
-            return result(
-                applied: false,
-                dryRun: true,
-                confirmed: false,
-                input: inputKind,
-                previewChanged: changed,
-                message: changed
-                    ? "Preview only. App-owned artwork will be replaced or cleared; original audio-file tags will not be changed."
-                    : "Preview only. The target is already clear and would be skipped."
-            )
-        }
-
-        let resolvedInput = try await resolveArtworkInput(
-            clear: clear,
-            imagePath: imagePath,
-            imageBase64: imageBase64,
-            imageDataOverride: imageDataOverride
-        )
-        guard let resolvedInput else {
-            return AutomationResponseSupport.interactionCancelled(for: request)
-        }
-
-        switch target {
-        case .track(let track):
-            let outcome = try await session.libraryViewModel.applyArtworkForAutomation(
-                trackIDs: [track.id],
-                artworkData: resolvedInput.data,
-                expectedRevisions: expectedRevision.map { [track.id: $0] } ?? [:]
-            )
-            return result(
-                applied: !outcome.updatedTrackIDs.isEmpty,
-                dryRun: false,
-                confirmed: confirm,
-                input: resolvedInput.kind,
-                trackOutcome: outcome,
-                message: "App-owned artwork updated; original audio-file tags were not changed."
-            )
-        case .artist(let entry):
-            let outcome = try await session.libraryViewModel.applyArtistArtworkForAutomation(
-                artistID: entry.id,
-                artworkData: resolvedInput.data,
-                expectedRevision: expectedRevision
-            )
-            return result(
-                applied: !outcome.updatedArtistIDs.isEmpty,
-                dryRun: false,
-                confirmed: confirm,
-                input: resolvedInput.kind,
-                outcome: outcome,
-                message: "App-owned Artist artwork updated."
-            )
-        case .album(let entry):
-            let outcome = try await session.libraryViewModel.applyAlbumArtworkForAutomation(
-                albumID: entry.id,
-                artworkData: resolvedInput.data,
-                expectedRevision: expectedRevision
-            )
-            return result(
-                applied: !outcome.updatedAlbumIDs.isEmpty,
-                dryRun: false,
-                confirmed: confirm,
-                input: resolvedInput.kind,
-                outcome: outcome,
-                message: "App-owned Album artwork updated."
-            )
-        case .playlist(let playlist):
-            let outcome = try await session.libraryViewModel.applyPlaylistArtworkForAutomation(
-                playlistID: playlist.id,
-                artworkData: resolvedInput.data,
-                expectedRevision: expectedRevision
-            )
-            return result(
-                applied: !outcome.updatedPlaylistIDs.isEmpty,
-                dryRun: false,
-                confirmed: confirm,
-                input: resolvedInput.kind,
-                outcome: outcome,
-                message: "App-owned Playlist artwork updated."
-            )
-        }
-    }
-
-    private func ifCaseAlbumKey(_ target: ArtworkTarget) -> String? {
-        if case .album(let entry) = target { return entry.canonicalKey }
-        return nil
-    }
-
-    private func ifCaseAlbumID(_ target: ArtworkTarget) -> [UUID] {
-        if case .album(let entry) = target { return [entry.id] }
-        return []
-    }
-
-    private func ifCasePlaylistID(_ target: ArtworkTarget) -> UUID? {
-        if case .playlist(let playlist) = target { return playlist.id }
-        return nil
-    }
-
-    private func cacheArtworkCandidate(
-        _ candidate: CoverCandidate,
-        target: ArtworkTarget,
-        revision: String,
-        session: LibrarySession,
-        queryTitle: String?,
-        queryArtist: String?,
-        queryAlbum: String?
-    ) -> AutomationArtworkCandidate {
-        pruneArtworkCandidateCache(now: Date())
-        let imageDigest = artworkDigest(candidate.imageData) ?? "unavailable"
-        let identity = [
-            session.context.id.uuidString,
-            target.stableIdentity,
-            artworkSourceName(candidate.source),
-            candidate.sourceItemId ?? "",
-            imageDigest
-        ].joined(separator: "\n")
-        let candidateDigest = SHA256.hash(data: Data(identity.utf8))
-            .map { String(format: "%02x", $0) }
-            .joined()
-        let candidateID = "art-v1-" + candidateDigest
-        let wireCandidate = makeArtworkCandidate(
-            candidate,
-            candidateID: candidateID,
-            queryTitle: queryTitle,
-            queryArtist: queryArtist,
-            queryAlbum: queryAlbum
-        )
-        let trackID: UUID?
-        let artistID: UUID?
-        let albumKey: String?
-        switch target {
-        case .track(let track):
-            trackID = track.id
-            artistID = nil
-            albumKey = nil
-        case .artist(let artist):
-            trackID = nil
-            artistID = artist.id
-            albumKey = nil
-        case .album(let album):
-            trackID = nil
-            artistID = nil
-            albumKey = album.canonicalKey
-        case .playlist:
-            return wireCandidate
-        }
-        artworkCandidateCache[candidateID] = CachedArtworkCandidate(
-            libraryID: session.context.id,
-            targetIdentity: target.stableIdentity,
-            trackID: trackID,
-            artistID: artistID,
-            albumKey: albumKey,
-            revision: revision,
-            candidate: wireCandidate,
-            expiresAt: Date().addingTimeInterval(15 * 60)
-        )
-        artworkCandidateOrder.removeAll { $0 == candidateID }
-        artworkCandidateOrder.append(candidateID)
-        while artworkCandidateOrder.count > artworkCandidateCacheLimit {
-            let expired = artworkCandidateOrder.removeFirst()
-            artworkCandidateCache.removeValue(forKey: expired)
-        }
-        return wireCandidate
-    }
-
-    private func pruneArtworkCandidateCache(now: Date) {
-        artworkCandidateOrder.removeAll { candidateID in
-            guard let candidate = artworkCandidateCache[candidateID],
-                  candidate.expiresAt > now else {
-                artworkCandidateCache.removeValue(forKey: candidateID)
-                return true
+            if !AutomationBatchExecutionContext.aggregateConfirmationApproved {
+                var isClearing = false
+                if case .clear = input { isClearing = true }
+                try await call.confirmed(title: isClearing ? "清除 \(entities.count) 首歌曲的封面？" : "为 \(entities.count) 首歌曲更换封面？",
+                                         text: "修改会写入资料库，音频文件和其中的标签保持原样。")
             }
-            return false
         }
+        var outcome = try await write(try await data(input), to: open, in: call.session)
+        outcome.skipped += early.skipped
+        outcome.conflicted += early.conflicted
+        return result(entities, outcome, input: input.name, dryRun: false, confirmed: isLarge, isBatch: isBatch)
     }
 
-    private func makeArtworkCandidate(
-        _ candidate: CoverCandidate,
-        candidateID: String? = nil,
-        queryTitle: String?,
-        queryArtist: String?,
-        queryAlbum: String?
-    ) -> AutomationArtworkCandidate {
-        let inlineData = inlineArtworkData(candidate.imageData)
+    /// A playlist's own choice can be taken back; the cover drawn for it stays.
+    private static func canClear(_ entity: AutomationEntity) -> Bool {
+        if case .playlist(let playlist) = entity { return playlist.artworkMode == "custom" }
+        return entity.artwork != nil
+    }
+
+    /// Gives every target the image, or none. A song keeps its cover when the
+    /// new one is no larger: a provider's smaller image must not replace it.
+    private func write(_ data: Data?, to entities: [AutomationEntity], in session: StoreLibrarySession) async throws -> AutomationWriteOutcome {
+        var outcome = AutomationWriteOutcome(), open = entities
+        if let data {
+            let smaller = try await session.read { store in
+                let size = ArtworkDataNormalizer.maxPixelSize(of: data)
+                return try Set(entities.filter { entity in
+                    guard case .track = entity, let size, let hash = entity.artwork?.hash, let url = try store.artworkFileURL(hash: hash),
+                          let current = try? Data(contentsOf: url, options: .mappedIfSafe) else { return false }
+                    return ArtworkDataNormalizer.maxPixelSize(of: current).map { size <= $0 } ?? false
+                }.map(\.id))
+            }
+            outcome.skipped = entities.map(\.id).filter(smaller.contains)
+            open.removeAll { smaller.contains($0.id) }
+        }
+        guard !open.isEmpty else { return outcome }
+        let hash = try await session.read { store in try data.map { try store.storeArtwork(data: $0, ext: TrackEditValues.imageExtension($0)) } }
+        let tracks = open.compactMap { entity in if case .track(let track) = entity { track } else { nil } }
+        if !tracks.isEmpty {
+            let written = try await session.applyTrackEdit(TrackEdit(artwork: .some(hash)), to: tracks)
+            outcome.updated += written.updated
+            outcome.conflicted += written.conflicted
+        }
+        for entity in open where entity.kind != .track {
+            let revision = entity.revision, owner = entity.owner, drops = hash == nil && entity.kind == .playlist
+            do {
+                try await session.write { store in
+                    _ = try await store.expecting([revision]) {
+                        if drops { try await store.resetArtwork(owner) } else { try await store.setArtwork(owner, hash: hash, source: .user(at: LibraryStore.nowMs())) }
+                    }
+                }
+                outcome.updated.append(entity.id)
+            } catch CommandError.changed {
+                outcome.conflicted.append(entity.id)
+            }
+        }
+        return outcome
+    }
+
+    private func result(_ entities: [AutomationEntity], _ outcome: AutomationWriteOutcome, input: String, dryRun: Bool, confirmed: Bool = false,
+                        isBatch: Bool = false) -> AutomationArtworkMutationResult {
+        let target = isBatch ? nil : entities.first, kind = entities.first?.kind ?? .track
+        func only(_ wanted: LibraryRevision.Kind, _ ids: [UUID]) -> [UUID] { kind == wanted ? ids : [] }
+        let message = if !outcome.conflicted.isEmpty {
+            isBatch ? "Some Tracks changed after the query and were left untouched." : "The target changed after it was queried; nothing was written."
+        } else if outcome.updated.isEmpty {
+            input == "clear" ? "The target has no artwork to clear." : "The present artwork is at least as large; it was kept."
+        } else if dryRun {
+            "Preview only. App-owned artwork will be replaced or cleared; original audio-file tags will not be changed. Batches of 10 or more require confirm=true and foreground confirmation."
+        } else {
+            "App-owned artwork updated; original audio-file tags were not changed."
+        }
+        return AutomationArtworkMutationResult(
+            targetType: target?.kind.rawValue, trackID: target?.trackID, artistID: target?.artistID, albumKey: target?.albumKey, playlistID: target?.playlistID,
+            applied: !dryRun && !outcome.updated.isEmpty, dryRun: dryRun, confirmed: confirmed, input: input,
+            updatedTrackIDs: only(.track, outcome.updated), skippedTrackIDs: only(.track, outcome.skipped), conflictedTrackIDs: only(.track, outcome.conflicted),
+            updatedArtistIDs: only(.artist, outcome.updated), skippedArtistIDs: only(.artist, outcome.skipped), conflictedArtistIDs: only(.artist, outcome.conflicted),
+            updatedAlbumIDs: only(.album, outcome.updated), skippedAlbumIDs: only(.album, outcome.skipped), conflictedAlbumIDs: only(.album, outcome.conflicted),
+            updatedPlaylistIDs: only(.playlist, outcome.updated), skippedPlaylistIDs: only(.playlist, outcome.skipped),
+            conflictedPlaylistIDs: only(.playlist, outcome.conflicted), message: message)
+    }
+
+    // MARK: What a client sees of a candidate
+
+    private nonisolated static func candidate(_ found: CoverCandidate, for entity: AutomationEntity, _ library: UUID, _ title: String?, _ artist: String?,
+                                              _ album: String?) -> AutomationArtworkCandidate {
+        func digest(_ data: Data) -> String { SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() }
+        let identity = [library.uuidString, entity.kind.rawValue, entity.key, sourceName(found.source), found.sourceItemId ?? "", digest(found.imageData)]
+        let preview = preview(found.imageData)
         return AutomationArtworkCandidate(
-            candidateID: candidateID,
-            source: artworkSourceName(candidate.source),
-            sourceItemID: candidate.sourceItemId,
-            imageBase64: inlineData.base64EncodedString(),
-            imageMIMEType: artworkMIMEType(for: inlineData),
-            byteCount: inlineData.count,
-            originalByteCount: inlineData == candidate.imageData ? nil : candidate.imageData.count,
-            width: candidate.width,
-            height: candidate.height,
-            resolution: candidate.resolution,
-            confidence: candidate.confidence,
+            candidateID: "art-v1-" + digest(Data(identity.joined(separator: "\n").utf8)), source: sourceName(found.source), sourceItemID: found.sourceItemId,
+            imageBase64: preview.base64EncodedString(), imageMIMEType: mimeType(preview), byteCount: preview.count,
+            originalByteCount: preview == found.imageData ? nil : found.imageData.count, width: found.width, height: found.height, resolution: found.resolution,
+            confidence: found.confidence,
             matchQuality: AutomationArtworkQualityEvaluator.score(
-                queryTitle: queryTitle,
-                queryArtist: queryArtist,
-                queryAlbum: queryAlbum,
-                candidateTitle: candidate.matchedTitle,
-                candidateArtist: candidate.matchedArtist,
-                candidateAlbum: candidate.matchedAlbum,
-                width: candidate.width,
-                height: candidate.height
-            ),
-            matchedTitle: candidate.matchedTitle,
-            matchedArtist: candidate.matchedArtist,
-            matchedAlbum: candidate.matchedAlbum,
-            imageURL: candidate.imageURL
-        )
+                queryTitle: title, queryArtist: artist, queryAlbum: album, candidateTitle: found.matchedTitle, candidateArtist: found.matchedArtist,
+                candidateAlbum: found.matchedAlbum, width: found.width, height: found.height),
+            matchedTitle: found.matchedTitle, matchedArtist: found.matchedArtist, matchedAlbum: found.matchedAlbum, imageURL: found.imageURL)
     }
 
-    /// The App IPC response frame is intentionally capped at 1 MiB. Provider
-    /// images can be multi-megabyte PNGs, so keep the Agent-review payload
-    /// useful and bounded while preserving the original URL/size metadata.
-    private func inlineArtworkData(_ data: Data) -> Data {
-        let maximumBytes = 100_000
-        guard data.count > maximumBytes,
-              let source = CGImageSourceCreateWithData(data as CFData, nil)
-        else {
-            return data
-        }
-
-        var maxPixelSize = 640
-        var quality = 0.82
-        var bestData: Data?
+    /// A response frame holds 1 MiB, and a provider's image can be larger
+    /// than that alone, so candidates carry a small copy.
+    private nonisolated static func preview(_ data: Data) -> Data {
+        let limit = 100_000
+        guard data.count > limit, let source = CGImageSourceCreateWithData(data as CFData, nil) else { return data }
+        var pixels = 640, quality = 0.82, best: Data?
         for _ in 0..<5 {
-            let options: [CFString: Any] = [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
-            ]
-            guard let image = CGImageSourceCreateThumbnailAtIndex(
-                source,
-                0,
-                options as CFDictionary
-            ) else {
-                break
-            }
+            let options: [CFString: Any] = [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true,
+                                            kCGImageSourceThumbnailMaxPixelSize: pixels]
             let output = NSMutableData()
-            guard let destination = CGImageDestinationCreateWithData(
-                output,
-                UTType.jpeg.identifier as CFString,
-                1,
-                nil
-            ) else {
-                break
-            }
-            CGImageDestinationAddImage(
-                destination,
-                image,
-                [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary
-            )
+            guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary),
+                  let destination = CGImageDestinationCreateWithData(output, UTType.jpeg.identifier as CFString, 1, nil) else { break }
+            CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
             guard CGImageDestinationFinalize(destination) else { break }
-            let encoded = output as Data
-            bestData = encoded
-            if encoded.count <= maximumBytes {
-                return encoded
-            }
-            maxPixelSize = max(256, maxPixelSize * 3 / 4)
+            best = output as Data
+            if output.length <= limit { break }
+            pixels = max(256, pixels * 3 / 4)
             quality *= 0.78
         }
-        return bestData ?? data
+        return best ?? data
     }
 
-    private func artworkSourceName(_ source: CoverSource) -> String {
+    private nonisolated static func sourceName(_ source: CoverSource) -> String {
         switch source {
-        case .sacad: return "sacad"
-        case .netease: return "netease"
-        case .qqmusic: return "qqmusic"
-        case .appleMusic: return "appleMusic"
+        case .sacad: "sacad"
+        case .netease: "netease"
+        case .qqmusic: "qqmusic"
+        case .appleMusic: "appleMusic"
         }
     }
 
-    /// Re-fetch the provider's original image for a cached search candidate.
-    /// The inline candidate payload is downsampled for IPC review, so applying
-    /// it would persist a smaller cover than the provider actually offers.
-    private func resolveOriginalCandidateData(
-        _ cached: CachedArtworkCandidate,
-        session: LibrarySession
-    ) async -> Data? {
-        let candidates: [CoverCandidate]
-        if let trackID = cached.trackID {
-            candidates = await session.searchArtworkCandidatesForAutomation(
-                trackID: trackID,
-                limit: 5
-            )
-        } else if let artistID = cached.artistID {
-            candidates = await session.searchArtistArtworkCandidatesForAutomation(
-                artistID: artistID,
-                limit: 5
-            )
-        } else if let albumKey = cached.albumKey {
-            candidates = await session.searchAlbumArtworkCandidatesForAutomation(
-                albumKey: albumKey,
-                limit: 5
-            )
-        } else {
-            return nil
-        }
-
-        let expectedSource = cached.candidate.source
-        let expectedItemID = cached.candidate.sourceItemID
-        if let expectedItemID, !expectedItemID.isEmpty,
-           let match = candidates.first(where: {
-               $0.sourceItemId == expectedItemID
-                   && artworkSourceName($0.source) == expectedSource
-           }) {
-            return match.imageData
-        }
-
-        // Provider without a stable item ID at fetch time: fall back to the
-        // direct artwork URL captured by the search.
-        if let urlString = cached.candidate.imageURL,
-           let url = URL(string: urlString) {
-            var request = URLRequest(url: url)
-            request.timeoutInterval = 20
-            if let (data, response) = try? await URLSession.shared.data(for: request),
-               ((response as? HTTPURLResponse)?.statusCode ?? 500) < 400,
-               data.count <= 16 * 1024 * 1024,
-               ArtworkDataNormalizer.isDecodableImage(data) {
-                return data
-            }
-        }
-        return nil
-    }
-
-    private func artworkMIMEType(for data: Data) -> String? {
-        if data.starts(with: [0xFF, 0xD8, 0xFF]) {
-            return "image/jpeg"
-        }
-        if data.starts(with: [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]) {
-            return "image/png"
-        }
-        if data.starts(with: [0x47, 0x49, 0x46, 0x38]) {
-            return "image/gif"
-        }
-        if data.starts(with: [0x49, 0x49, 0x2A, 0x00]) || data.starts(with: [0x4D, 0x4D, 0x00, 0x2A]) {
-            return "image/tiff"
-        }
-        if data.count >= 12,
-           data.prefix(4) == Data("RIFF".utf8),
-           data.subdata(in: 8..<12) == Data("WEBP".utf8) {
-            return "image/webp"
-        }
-        return nil
+    private nonisolated static func mimeType(_ data: Data) -> String? {
+        CGImageSourceCreateWithData(data as CFData, nil).flatMap(CGImageSourceGetType).flatMap { UTType($0 as String)?.preferredMIMEType }
     }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import MuciLibraryStore
 import PlayerAutomationProtocol
 
 nonisolated enum AutomationTrackPreferenceQuery {
@@ -44,88 +45,30 @@ nonisolated enum AutomationTrackPreferenceQuery {
         }
     }
 
-    static func matches(
-        _ key: String,
-        value: AutomationJSONValue,
-        stats: TrackPreferenceStats
-    ) -> Bool {
-        switch (key, value) {
-        case ("likeState", .string(let rawValue)):
-            return stats.manualLikeState.rawValue == rawValue
-        case ("playCountMin", .number(let value)):
-            return Double(stats.playCount) >= value
-        case ("playCountMax", .number(let value)):
-            return Double(stats.playCount) <= value
-        case ("completePlayCountMin", .number(let value)):
-            return Double(stats.completePlayCount) >= value
-        case ("skipCountMin", .number(let value)):
-            return Double(stats.skipCount) >= value
-        case ("lastPlayedAfter", .string(let rawValue)):
-            guard let date = parseDate(rawValue), let lastPlayedAt = stats.lastPlayedAt else {
-                return false
-            }
-            return lastPlayedAt > date
-        case ("lastPlayedBefore", .string(let rawValue)):
-            guard let date = parseDate(rawValue), let lastPlayedAt = stats.lastPlayedAt else {
-                return false
-            }
-            return lastPlayedAt < date
-        case ("totalPlayedSecondsMin", .number(let value)):
-            return stats.totalPlayedSeconds >= value
-        case ("preferenceScoreMin", .number(let value)):
-            return stats.preferenceScoreCache >= value
-        default:
-            return false
-        }
+    /// Each song's shuffle weight in a draw from the whole library: 1 is an
+    /// average played song.
+    static func shuffleWeights(_ tracks: [TrackRecord], in store: LibraryStore, now: Date = Date()) throws -> [String: Double] {
+        let average = ShuffleAffinity.averageScore(of: try store.playedShuffleCandidates().map(ShuffleAffinity.Candidate.init))
+        return Dictionary(tracks.map { track in
+            let candidate = ShuffleAffinity.Candidate(stats: TrackPreferenceStats(track.stats), duration: Double(track.durationMs) / 1000)
+            return (track.id, ShuffleAffinity.weight(of: candidate, average: average, now: now))
+        }) { first, _ in first }
     }
 
-    static func compare(
-        _ lhs: TrackPreferenceStats,
-        _ rhs: TrackPreferenceStats,
-        field: String
-    ) -> ComparisonResult? {
-        switch field {
-        case "likeState":
-            return lhs.manualLikeState.rawValue.localizedStandardCompare(rhs.manualLikeState.rawValue)
-        case "playCount":
-            return compare(lhs.playCount, rhs.playCount)
-        case "completePlayCount":
-            return compare(lhs.completePlayCount, rhs.completePlayCount)
-        case "skipCount":
-            return compare(lhs.skipCount, rhs.skipCount)
-        case "lastPlayedAt":
-            return compare(lhs.lastPlayedAt ?? .distantPast, rhs.lastPlayedAt ?? .distantPast)
-        case "totalPlayedSeconds":
-            return compare(lhs.totalPlayedSeconds, rhs.totalPlayedSeconds)
-        case "preferenceScore":
-            return compare(lhs.preferenceScoreCache, rhs.preferenceScoreCache)
-        default:
-            return nil
-        }
-    }
-
-    static func summary(_ stats: TrackPreferenceStats) -> AutomationTrackPreferenceSummary {
-        AutomationTrackPreferenceSummary(
+    static func summary(_ stats: TrackStats, shuffleWeight: Double) -> AutomationTrackPreferenceSummary {
+        func date(_ ms: Int64?) -> Date? { ms.map { Date(timeIntervalSince1970: Double($0) / 1000) } }
+        return AutomationTrackPreferenceSummary(
             playCount: stats.playCount,
             completePlayCount: stats.completePlayCount,
             skipCount: stats.skipCount,
             quickSkipCount: stats.quickSkipCount,
-            totalPlayedSeconds: stats.totalPlayedSeconds,
-            lastPlayedAt: stats.lastPlayedAt,
-            lastCompletedAt: stats.lastCompletedAt,
-            lastSkippedAt: stats.lastSkippedAt,
-            likeState: stats.manualLikeState.rawValue,
-            preferenceScore: stats.preferenceScoreCache,
-            effectiveWeight: stats.effectiveWeightCache
+            totalPlayedSeconds: Double(stats.totalPlayedMs) / 1000,
+            lastPlayedAt: date(stats.lastPlayedAt),
+            lastCompletedAt: date(stats.lastCompletedAt),
+            lastSkippedAt: date(stats.lastSkippedAt),
+            likeState: stats.like.rawValue,
+            preferenceScore: stats.preferenceScore ?? 0,
+            effectiveWeight: shuffleWeight
         )
-    }
-
-    private static func parseDate(_ value: String) -> Date? {
-        ISO8601DateFormatter().date(from: value)
-    }
-
-    private static func compare<T: Comparable>(_ lhs: T, _ rhs: T) -> ComparisonResult {
-        if lhs == rhs { return .orderedSame }
-        return lhs < rhs ? .orderedAscending : .orderedDescending
     }
 }

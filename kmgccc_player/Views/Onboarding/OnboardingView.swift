@@ -19,15 +19,15 @@ struct OnboardingView: View {
     /// The features are a picture over text; the pages after them have a panel
     /// beside them.
     private static let featuresWidth: CGFloat = 600
-    private static let width: CGFloat = 740
-    private static let height: CGFloat = 480
+    static let width: CGFloat = 740
+    static let height: CGFloat = 480
     /// The panel and the preview keep this distance from the card's edges, and
     /// their corners share its corners' centers.
     static let inset: CGFloat = 12
     static let cornerRadius: CGFloat = 32
     static var innerCornerRadius: CGFloat { cornerRadius - inset }
 
-    private static let panelWidth: CGFloat = 238
+    static let panelWidth: CGFloat = 238
 
     private static var style: PopupStyle {
         var style = PopupStyle()

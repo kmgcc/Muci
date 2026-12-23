@@ -13,8 +13,7 @@ import Foundation
 
 /// Sendable value snapshot captured cheaply on MainActor from a `Track`.
 ///
-/// `Track` is a SwiftData `@Model`; its stored properties are context /
-/// MainActor-bound and cannot be read off-main. This snapshot carries the
+/// `Track` is a MainActor class; its stored properties cannot be read off-main. This snapshot carries the
 /// unified locator inputs needed by `LocalAudioResourceResolver`. Only this
 /// value (never the `Track`) crosses into
 /// `AudioFilePreparationActor`.
@@ -98,20 +97,6 @@ actor AudioFilePreparationActor {
         case openFailed(underlying: Error)
         /// The prepare was cancelled (superseded by a newer play request).
         case cancelled
-    }
-
-    /// Probes a physical file on a background executor before a referenced
-    /// duplicate is promoted to the preferred location. Keep this probe
-    /// separate from `prepare` so the import path never blocks the main actor.
-    /// The synchronous decoder read is deliberately left to the prepare actor:
-    /// malformed containers can block Core Audio while it tries to recover, and
-    /// an import probe must never hold up the rest of a batch.
-    nonisolated static func canOpenForPlayback(_ url: URL) async -> Bool {
-        await Task.detached(priority: .utility) {
-            guard !Task.isCancelled else { return false }
-            guard (try? AudioDecoderFactory.probe(url)) != nil else { return false }
-            return true
-        }.value
     }
 
     /// Resolve the file URL off-main, open the audio file, and extract format

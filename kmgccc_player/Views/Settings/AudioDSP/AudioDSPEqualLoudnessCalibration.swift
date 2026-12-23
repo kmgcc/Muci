@@ -7,6 +7,7 @@
 
 import AppKit
 import MotionKit
+import MuciLibraryStore
 import PopupKit
 import SwiftUI
 
@@ -428,8 +429,10 @@ struct EqualLoudnessCalibrationDialog: View {
     @State private var phase: Phase = .intro
     @State private var query = ""
     @FocusState private var isSearchFocused: Bool
-    @State private var candidates: [Track] = []
-    @State private var selectedTrackID: UUID?
+    @State private var candidates: [TrackRowModel] = []
+    @State private var selectedTrack: TrackRowModel?
+    /// The chosen song and its queue are being read.
+    @State private var isStartingSong = false
     @State private var points: [EqualLoudnessCalibrationPoint] = []
     @State private var recordedScalars: [Double] = []
     @State private var drafts: [Int: StepDraft] = [:]
@@ -603,13 +606,13 @@ struct EqualLoudnessCalibrationDialog: View {
             LazyVStack(spacing: 0) {
                 ForEach(candidates, id: \.id) { track in
                     TrackRowView(
-                        model: Self.rowModel(track),
+                        model: track,
                         isPlaying: track.id == playingTrackID,
-                        isSelected: track.id == selectedTrackID,
+                        isSelected: track.id == selectedTrack?.id,
                         enableSecondaryInteractions: false,
                         onTap: { _ in
                             isSearchFocused = false
-                            selectedTrackID = track.id
+                            selectedTrack = track
                         },
                         rowPrimaryColor: palette.primaryColor,
                         rowSecondaryColor: palette.secondaryColor,
@@ -740,7 +743,7 @@ struct EqualLoudnessCalibrationDialog: View {
             switch phase {
             case .intro:
                 SettingsTaskDialogButton("取消", kind: .secondary, action: onClose)
-                SettingsTaskDialogButton("下一步", kind: .primary, disabled: selectedTrackID == nil) {
+                SettingsTaskDialogButton("下一步", kind: .primary, disabled: selectedTrack == nil || isStartingSong) {
                     enterSegment()
                 }
             case .segment:
@@ -912,7 +915,6 @@ struct EqualLoudnessCalibrationDialog: View {
         startDeviceKey = controller.routedDeviceKey
         startScalar = reading?.scalar
         calibrationAxis = reading?.axis
-        selectedTrackID = activeSession?.playerViewModel.currentTrack?.id
     }
 
     /// Plays the chosen song inside a queue of the whole library, so the
@@ -920,23 +922,32 @@ struct EqualLoudnessCalibrationDialog: View {
     /// repeats and its chosen section loops while the guide is open.
     private func enterSegment() {
         isSearchFocused = false
-        guard let session = activeSession, let track = selectedTrack else { return }
-        let player = session.playerViewModel
-        if playingQueueTrackID != track.id {
-            if player.currentTrack?.id != track.id || !player.isPlaying {
-                let library = session.libraryViewModel.allTracks.filter { $0.availability.isPlayable }
-                if let coordinator = appSession.playbackCoordinator {
-                    coordinator.playTrack(track, inQueueFrom: library)
-                } else {
-                    player.playTracks(library, startingAt: library.firstIndex(where: { $0.id == track.id }) ?? 0)
+        guard let session = appSession.storeSession, let playback = session.playback, let chosen = selectedTrack, !isStartingSong else { return }
+        isStartingSong = true
+        Task {
+            defer { isStartingSong = false }
+            let player = playback.playerViewModel
+            var chosenTrack = player.currentTrack
+            if playingQueueTrackID != chosen.id {
+                if player.currentTrack?.id != chosen.id || !player.isPlaying {
+                    let ids = (try? await session.read { try $0.trackIDs(scope: .all, sort: .title, playableOnly: true).value }) ?? []
+                    guard let library = try? await playback.tracks(ids, session: session),
+                          let track = library.first(where: { $0.id == chosen.id }) else { return }
+                    playback.playbackCoordinator.playTrack(track, inQueueFrom: library)
+                    chosenTrack = track
+                    restoreOrderMode = .shuffle
+                } else if restoreOrderMode == nil {
+                    restoreOrderMode = AppSettings.shared.playbackOrderMode
                 }
-                restoreOrderMode = .shuffle
-            } else if restoreOrderMode == nil {
-                restoreOrderMode = AppSettings.shared.playbackOrderMode
+                player.setPlaybackOrderMode(.repeatOne, announceChange: false)
+                playingQueueTrackID = chosen.id
             }
-            player.setPlaybackOrderMode(.repeatOne, announceChange: false)
-            playingQueueTrackID = track.id
+            guard let track = chosenTrack, track.id == chosen.id else { return }
+            showSegment(of: track)
         }
+    }
+
+    private func showSegment(of track: Track) {
         if segmentTrackID != track.id {
             let duration = max(0, track.duration)
             let length = min(15, duration)
@@ -1111,7 +1122,7 @@ struct EqualLoudnessCalibrationDialog: View {
             controller.volumeObserver.setScalar(startScalar)
         }
         if let restoreOrderMode {
-            activeSession?.playerViewModel.setPlaybackOrderMode(restoreOrderMode, announceChange: false)
+            player?.setPlaybackOrderMode(restoreOrderMode, announceChange: false)
         }
     }
 
@@ -1126,7 +1137,7 @@ struct EqualLoudnessCalibrationDialog: View {
     }
 
     private var playheadTime: Double? {
-        guard let player = activeSession?.playerViewModel,
+        guard let player,
               player.currentTrack?.id == segmentTrackID else { return nil }
         return player.currentTime
     }
@@ -1136,7 +1147,7 @@ struct EqualLoudnessCalibrationDialog: View {
         while !Task.isCancelled {
             try? await Task.sleep(for: .milliseconds(50))
             guard isLooping,
-                  let player = activeSession?.playerViewModel,
+                  let player,
                   player.currentTrack?.id == segmentTrackID,
                   player.isPlaying else { continue }
             let time = player.currentTime
@@ -1150,35 +1161,25 @@ struct EqualLoudnessCalibrationDialog: View {
 
     private func seek(to seconds: Double) {
         lastLoopSeek = ProcessInfo.processInfo.systemUptime
-        if let coordinator = appSession.playbackCoordinator {
-            coordinator.seek(to: seconds)
-        } else {
-            activeSession?.playerViewModel.seek(to: seconds)
-        }
+        playback?.playbackCoordinator.seek(to: seconds)
     }
 
     private func loadWaveform() async {
-        guard let id = segmentTrackID,
-              let track = activeSession?.libraryViewModel.allTracks.first(where: { $0.id == id }) else { return }
-        let resolution = track.resolveFileURL()
-        defer { resolution.lease.release() }
-        guard let url = resolution.url else { return }
-        let levels = await TrackWaveformSampler.levels(url: url, binCount: 120, selection: track.mediaSelection)
+        guard let id = segmentTrackID, let session = appSession.storeSession, let playback = session.playback,
+              let audio = try? await playback.openAudio(id.uuidString, session: session) else { return }
+        defer { audio.lease.release() }
+        let levels = await TrackWaveformSampler.levels(url: audio.url, binCount: 120, selection: audio.selection)
         guard !Task.isCancelled, segmentTrackID == id else { return }
         waveform = levels
     }
 
     // MARK: Song list
 
-    private var activeSession: LibrarySession? { appSession.activeLibraryBinding.activeSession }
-
-    private var selectedTrack: Track? {
-        guard let id = selectedTrackID else { return nil }
-        return activeSession?.libraryViewModel.allTracks.first { $0.id == id }
-    }
+    private var playback: StorePlaybackStack? { appSession.storeSession?.playback }
+    private var player: PlayerViewModel? { playback?.playerViewModel }
 
     private var playingTrackID: UUID? {
-        guard let player = activeSession?.playerViewModel, player.isPlaying else { return nil }
+        guard let player, player.isPlaying else { return nil }
         return player.currentTrack?.id
     }
 
@@ -1186,52 +1187,33 @@ struct EqualLoudnessCalibrationDialog: View {
         appSession.audioDSPController.configuration.equalLoudness
     }
 
+    /// The playing song and the listener's favourites, or what matches the
+    /// search.
     private func search() async {
-        guard let session = activeSession else { return }
-        let library = session.libraryViewModel
-        let playable = library.allTracks.filter { $0.availability.isPlayable }
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else {
-            var rows: [Track] = []
-            if let current = session.playerViewModel.currentTrack, current.availability.isPlayable { rows.append(current) }
-            let favourites = playable
-                .filter { $0.id != rows.first?.id }
-                .sorted {
-                    session.preferenceStatsService.getPreferenceScore(for: $0.id)
-                        > session.preferenceStatsService.getPreferenceScore(for: $1.id)
-                }
-                .prefix(30)
-            candidates = rows + favourites
-            return
+        guard let session = appSession.storeSession else { return }
+        let text = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !text.isEmpty {
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
         }
-        try? await Task.sleep(for: .milliseconds(150))
-        guard !Task.isCancelled else { return }
-        let hits = await library.searchTracks(query: trimmed, scopedTo: Set(playable.map(\.id)), limit: 60)
-        guard !Task.isCancelled else { return }
-        candidates = playable
-            .filter { hits[$0.id] != nil }
-            .sorted { (hits[$0.id]?.score ?? 0) > (hits[$1.id]?.score ?? 0) }
-    }
-
-    private static func rowModel(_ track: Track) -> TrackRowModel {
-        let seconds = Int(max(0, track.duration).rounded(.down))
-        let artworkFileURL = track.existingArtworkURL()
-        let artworkData = artworkFileURL == nil ? track.artworkData : nil
-        return TrackRowModel(
-            id: track.id,
-            title: track.title,
-            artist: track.artist,
-            lyricSnippetLine: nil,
-            lyricSnippetStartTime: nil,
-            lyricHighlightRanges: [],
-            durationText: String(format: "%d:%02d", seconds / 60, seconds % 60),
-            artworkData: artworkData,
-            artworkFileURL: artworkFileURL,
-            artworkIdentity: PlaylistArtworkPipeline.rowSourceIdentity(
-                trackID: track.id, artworkData: artworkData, artworkFileURL: artworkFileURL
-            ),
-            isMissing: !track.availability.isPlayable,
-            artworkTrackID: track.id
-        )
+        let current = player?.currentTrack?.id.uuidString
+        let search = session.search
+        let rows = try? await session.read { store -> [TrackRow] in
+            var ids: [String]
+            if text.isEmpty {
+                ids = try store.trackIDs(scope: .all, sort: .preference, ascending: false, playableOnly: true).value
+                if let current {
+                    ids.removeAll { $0 == current }
+                    ids.insert(current, at: 0)
+                }
+                ids = Array(ids.prefix(31))
+            } else {
+                ids = try search?.search(text, limit: 60).hits.map(\.id) ?? []
+            }
+            return try store.trackRows(ids).filter(\.available)
+        }
+        guard !Task.isCancelled, let rows else { return }
+        candidates = rows.compactMap { StoreTrackListPage.rowModel($0) }
+        if selectedTrack == nil { selectedTrack = candidates.first { $0.id == player?.currentTrack?.id } }
     }
 }

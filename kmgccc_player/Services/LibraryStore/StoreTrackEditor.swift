@@ -1,0 +1,233 @@
+//
+//  StoreTrackEditor.swift
+//  kmgccc_player
+//
+//  The track editors' data (design §5.2, §7.2): drafts read from
+//  `trackEditFields`, saves written as one `applyTrackEdit`. The editors
+//  hold drafts as the user typed them; this type turns them back into
+//  user values.
+//
+
+import Foundation
+import MuciLibraryStore
+
+/// The editor's fields as the user types them.
+nonisolated struct TrackEditDraft: Equatable, Sendable {
+    var title = ""
+    var artist = ""
+    var album = ""
+    var description = ""
+    var genreTagsText = ""
+    var language = ""
+    var labelOrCompany = ""
+    var releaseDateText = ""
+    var qqMusicSongMid = ""
+    var metadataSource = ""
+    var metadataFetchedAt: Date?
+    var metadataConfidence: Double?
+    var lyricsText = ""
+    var artworkData: Data?
+    var lyricsOffsetMs: Double = 0
+}
+
+/// One track as the editor opened it.
+nonisolated struct TrackEditOriginal: Identifiable, Equatable, Sendable {
+    let id: UUID
+    var draft: TrackEditDraft
+    let durationSeconds: Double
+    let albumArtist: String?
+    let albumDescription: String?
+    var artworkIsUserSelected: Bool
+    var motionIsUserSelected: Bool
+    /// Lyrics formats the track has; a save that replaces the lyrics clears
+    /// the others (v1 keeps one TTML document).
+    var lyricsFormats: Set<LyricsFormat>
+}
+
+@MainActor
+final class StoreTrackEditor {
+    private weak var session: StoreLibrarySession?
+
+    init(session: StoreLibrarySession) {
+        self.session = session
+    }
+
+    // MARK: Reading
+
+    /// The tracks in the order asked; missing ones are left out.
+    func load(_ ids: [UUID]) async throws -> [TrackEditOriginal] {
+        guard let session else { throw StoreLibrarySessionError.closed }
+        let keys = ids.map(\.uuidString)
+        return try await session.read { store in
+            try store.trackEditFields(keys).compactMap(Self.original)
+        }
+    }
+
+    /// The `Track` playback and lyrics search use for these IDs.
+    func playbackTracks(_ ids: [UUID]) async -> [Track] {
+        guard let session, let playback = session.playback else { return [] }
+        return (try? await playback.tracks(ids.map(\.uuidString), session: session)) ?? []
+    }
+
+    nonisolated private static func original(_ fields: TrackEditFields) -> TrackEditOriginal? {
+        guard let id = UUID(uuidString: fields.id) else { return nil }
+        let ttml = fields.lyrics.first { $0.format == .ttml }.flatMap { LyricsFormatSupport.normalizedTTMLText($0.text) }
+        let draft = TrackEditDraft(
+            title: fields.title, artist: fields.artist, album: fields.album, description: fields.description,
+            genreTagsText: fields.genreTags.joined(separator: ", "), language: fields.language,
+            labelOrCompany: fields.labelOrCompany, releaseDateText: fields.releaseDate ?? "",
+            qqMusicSongMid: fields.qqMusicSongMid ?? "", metadataSource: fields.metadataSource ?? "",
+            metadataFetchedAt: fields.metadataFetchedAt.flatMap { TrackEditValues.date($0) },
+            metadataConfidence: fields.metadataConfidence,
+            lyricsText: ttml ?? "",
+            artworkData: fields.artwork.flatMap { try? Data(contentsOf: $0.url) },
+            lyricsOffsetMs: Double(fields.lyricsOffsetMs))
+        return TrackEditOriginal(
+            id: id, draft: draft, durationSeconds: Double(fields.durationMs) / 1000,
+            albumArtist: fields.albumArtist, albumDescription: fields.albumDescription,
+            artworkIsUserSelected: fields.artworkIsUserSelected,
+            motionIsUserSelected: fields.motionIsUserSelected,
+            lyricsFormats: Set(fields.lyrics.map(\.format)))
+    }
+
+    // MARK: Saving
+
+    /// Whether saving `draft` over `original` writes anything.
+    static func hasChanges(_ draft: TrackEditDraft, from original: TrackEditOriginal, artworkEdited: Bool) -> Bool {
+        !edit(draft, from: original, artworkEdited: artworkEdited, artworkHash: nil).isEmpty
+            || draft.artworkData != original.draft.artworkData
+            || (artworkEdited && draft.artworkData != nil && !original.artworkIsUserSelected)
+    }
+
+    /// Writes the draft; returns the original as it now stands.
+    func save(_ draft: TrackEditDraft, over original: TrackEditOriginal, artworkEdited: Bool) async throws -> TrackEditOriginal {
+        guard let session else { throw StoreLibrarySessionError.closed }
+        var artworkHash: String?
+        if draft.artworkData != original.draft.artworkData || (artworkEdited && !original.artworkIsUserSelected),
+           let data = draft.artworkData {
+            let ext = TrackEditValues.imageExtension(data)
+            artworkHash = try await session.read { try $0.storeArtwork(data: data, ext: ext) }
+        }
+        let edit = Self.edit(draft, from: original, artworkEdited: artworkEdited, artworkHash: artworkHash)
+        let id = original.id.uuidString
+        if !edit.isEmpty {
+            _ = try await session.write { try await $0.applyTrackEdit([id], edit) }
+        }
+        var saved = original
+        saved.draft = draft
+        if edit.artwork != nil { saved.artworkIsUserSelected = true }
+        if !edit.lyrics.isEmpty {
+            saved.lyricsFormats = Set(edit.lyrics.compactMap { $0.value == nil ? nil : $0.key })
+        }
+        return saved
+    }
+
+    /// The user values that differ from the original.
+    static func edit(_ draft: TrackEditDraft, from original: TrackEditOriginal,
+                     artworkEdited: Bool, artworkHash: String?) -> TrackEdit {
+        let old = original.draft
+        var edit = TrackEdit()
+        func put(_ field: MetadataField, _ new: FieldValue, _ current: FieldValue) {
+            if new != current { edit.values[field] = .some(new) }
+        }
+        let title = TrackEditValues.trimmed(draft.title)
+        let artist = TrackEditValues.trimmed(draft.artist)
+        put(.title, .text(title.isEmpty ? String(localized: "library.unknown_title") : title), .text(old.title))
+        put(.artist, .text(artist.isEmpty ? String(localized: "library.unknown_artist") : artist), .text(old.artist))
+        put(.album, .text(TrackEditValues.trimmed(draft.album)), .text(old.album))
+        put(.description, .text(draft.description), .text(old.description))
+        put(.genreTags, .textList(TrackEditValues.genreTags(draft.genreTagsText)), .textList(TrackEditValues.genreTags(old.genreTagsText)))
+        put(.language, .text(TrackEditValues.trimmed(draft.language)), .text(old.language))
+        put(.labelOrCompany, .text(TrackEditValues.trimmed(draft.labelOrCompany)), .text(old.labelOrCompany))
+        let releaseDate = TrackEditValues.releaseDate(draft.releaseDateText)
+        if releaseDate != TrackEditValues.releaseDate(old.releaseDateText) {
+            edit.values[.releaseDate] = .some(.text(releaseDate ?? ""))
+        }
+        let offset = Int64(draft.lyricsOffsetMs.rounded())
+        if offset != Int64(old.lyricsOffsetMs.rounded()) { edit.values[.lyricsTimeOffsetMs] = .some(.integer(offset)) }
+        put(.metadataSource, .text(TrackEditValues.trimmed(draft.metadataSource)), .text(old.metadataSource))
+        if draft.metadataFetchedAt != old.metadataFetchedAt {
+            edit.values["metadataFetchedAt"] = draft.metadataFetchedAt.map { .text($0.formatted(.iso8601)) } ?? .some(nil)
+        }
+        if draft.metadataConfidence != old.metadataConfidence {
+            edit.values["metadataConfidence"] = draft.metadataConfidence.map { .real($0) } ?? .some(nil)
+        }
+
+        let mid = TrackEditValues.trimmed(draft.qqMusicSongMid)
+        if mid != TrackEditValues.trimmed(old.qqMusicSongMid) {
+            edit.externalIDs["qqmusic"] = mid.isEmpty ? .some(nil) : mid
+        }
+
+        // Lyrics: one TTML document, or none.
+        let ttml = TrackLyricsDraft.storage(from: draft.lyricsText).ttmlText
+        if draft.lyricsText != old.lyricsText, ttml != TrackLyricsDraft.storage(from: old.lyricsText).ttmlText {
+            edit.lyrics[.ttml] = .some(ttml)
+            for format in original.lyricsFormats where format != .ttml { edit.lyrics[format] = .some(nil) }
+        }
+
+        if let artworkHash {
+            edit.artwork = .some(artworkHash)
+        } else if draft.artworkData == nil, old.artworkData != nil || (artworkEdited && !original.artworkIsUserSelected) {
+            edit.artwork = .some(nil)
+        }
+        return edit
+    }
+}
+
+/// Text rules shared by the editors.
+nonisolated enum TrackEditValues {
+    static func trimmed(_ text: String) -> String {
+        text.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    static func genreTags(_ text: String) -> [String] {
+        var seen = Set<String>()
+        return text
+            .split { $0 == "," || $0 == "，" || $0 == ";" || $0 == "；" }
+            .compactMap { part in
+                let tag = trimmed(String(part))
+                guard !tag.isEmpty, seen.insert(tag).inserted else { return nil }
+                return tag
+            }
+    }
+
+    /// "yyyy-MM-dd" or a year; anything else is no date.
+    static func releaseDate(_ text: String) -> String? {
+        let text = trimmed(text)
+        if text.count == 4, Int(text) != nil { return text }
+        guard let date = date(fromDay: text) else { return nil }
+        return day(date)
+    }
+
+    static func date(fromDay text: String) -> Date? {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.date(from: trimmed(text))
+    }
+
+    static func day(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.calendar = Calendar(identifier: .gregorian)
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd"
+        return formatter.string(from: date)
+    }
+
+    /// An ISO 8601 time as v1 sidecars wrote it.
+    static func date(_ text: String) -> Date? {
+        (try? Date(text, strategy: .iso8601))
+            ?? (try? Date(text, strategy: Date.ISO8601FormatStyle(includingFractionalSeconds: true)))
+    }
+
+    static func imageExtension(_ data: Data) -> String {
+        let bytes = [UInt8](data.prefix(12))
+        if bytes.starts(with: [0x89, 0x50, 0x4E, 0x47]) { return "png" }
+        if bytes.starts(with: [0xFF, 0xD8]) { return "jpg" }
+        if bytes.starts(with: [0x47, 0x49, 0x46]) { return "gif" }
+        if bytes.count >= 12, bytes[0...3] == [0x52, 0x49, 0x46, 0x46], bytes[8...11] == [0x57, 0x45, 0x42, 0x50] { return "webp" }
+        if bytes.count >= 12, bytes[4...7] == [0x66, 0x74, 0x79, 0x70] { return "heic" }
+        return "img"
+    }
+}

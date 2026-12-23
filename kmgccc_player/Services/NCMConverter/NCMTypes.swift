@@ -25,16 +25,6 @@ nonisolated enum NCMConversionStep: Sendable {
         case .failed: return "失败"
         }
     }
-    
-    var progressRange: ClosedRange<Double> {
-        switch self {
-        case .waiting: return 0.0...0.0
-        case .decrypting: return 0.0...0.7
-        case .downloadingCover: return 0.7...0.95
-        case .completed: return 0.95...1.0
-        case .failed: return 0.0...0.0
-        }
-    }
 }
 
 // MARK: - Conversion Result

@@ -53,8 +53,8 @@ struct LibraryEnrichmentSettingsSection: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var appSession: AppSessionHost
 
-    private var librarySession: LibrarySession? {
-        appSession.activeLibraryBinding.activeSession
+    private var completionService: StoreLibraryCompletion? {
+        appSession.storeSession?.work?.completion
     }
 
     var body: some View {
@@ -82,10 +82,10 @@ struct LibraryEnrichmentSettingsSection: View {
 
                 VStack(alignment: .leading, spacing: 8) {
                     Button {
-                        guard let librarySession else { return }
+                        guard let completionService else { return }
                         LibraryCompletionDialogPresenter.present(
-                            session: librarySession,
-                            uiState: appSession.uiState
+                            service: completionService,
+                            appSession: appSession
                         ) { [dismiss] in
                             dismiss()
                         }
@@ -93,7 +93,7 @@ struct LibraryEnrichmentSettingsSection: View {
                         Text("补全所有歌曲信息")
                     }
                     .buttonStyle(AppPanelButtonStyle())
-                    .disabled(librarySession?.libraryCompletionService.isClosed != false)
+                    .disabled(completionService?.isClosed != false)
 
                     Text("在此处批量联网补全所有本地曲库中缺失的歌曲信息、封面和歌词。")
                         .settingsDescriptionStyle()
@@ -104,7 +104,7 @@ struct LibraryEnrichmentSettingsSection: View {
 }
 
 private struct ResetSettingsView: View {
-    @Environment(LibraryViewModel.self) private var libraryVM
+    @EnvironmentObject private var appSession: AppSessionHost
     @Environment(PlayerViewModel.self) private var playerVM
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.motionTokens) private var motionTokens
@@ -152,8 +152,8 @@ private struct ResetSettingsView: View {
                 .help(isMoreSettingsExpanded ? "收起" : "展开")
                 .accessibilityLabel(isMoreSettingsExpanded ? "收起更多设置" : "展开更多设置")
             }) {
-                if isMoreSettingsExpanded {
-                    musicPreferenceResetControl
+                if isMoreSettingsExpanded, let playback = appSession.storeSession?.playback {
+                    musicPreferenceResetControl(playback)
                 } else {
                     Text("包含播放统计数据重置")
                         .settingsDescriptionStyle()
@@ -184,11 +184,11 @@ private struct ResetSettingsView: View {
         UserDefaults.standard.synchronize()
     }
 
-    private var musicPreferenceResetControl: some View {
+    private func musicPreferenceResetControl(_ playback: StorePlaybackStack) -> some View {
         VStack(alignment: .leading, spacing: 12) {
             Button("重置播放统计数据", role: .destructive) {
                 MusicPreferenceResetDialogPresenter.present(
-                    libraryVM: libraryVM,
+                    playback: playback,
                     playerVM: playerVM
                 )
             }

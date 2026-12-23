@@ -1,12 +1,5 @@
 import Foundation
 
-nonisolated struct AudioProgramMetadata: Sendable, Equatable {
-    let title: String
-    let artist: String
-    let album: String
-    let albumArtist: String?
-}
-
 nonisolated enum AudioProgramResolver {
     private struct CueTrack {
         let number: Int
@@ -16,14 +9,16 @@ nonisolated enum AudioProgramResolver {
         var start: Int64?
     }
 
-    static func tracks(at url: URL, area: Int = -1, cueDescriptor: URL? = nil) throws -> [AudioProgramTrack]? {
+    /// `sheets`: the CUE sheets that name this file, when the caller already
+    /// looked; otherwise the file's folder is read.
+    static func tracks(at url: URL, area: Int = -1, cueDescriptor: URL? = nil, sheets: [URL]? = nil) throws -> [AudioProgramTrack]? {
         let ext = url.pathExtension.lowercased()
         if ext == "iso" { return try sacdTracks(at: url, area: area) }
         if ext == "cue" { return try cueTracks(at: url) }
         if let cueDescriptor {
             return try cueTracks(at: cueDescriptor).filter { $0.url.standardizedFileURL == url.standardizedFileURL }
         }
-        let sidecars = try externalCues(for: url)
+        let sidecars = try sheets ?? externalCues(for: url)
         if sidecars.count > 1 { throw AudioDecodingError.failed("发现多份 CUE，请选择分轨描述") }
         if let sidecar = sidecars.first {
             let tracks = try cueTracks(at: sidecar)
@@ -59,16 +54,22 @@ nonisolated enum AudioProgramResolver {
         return files
     }
 
+    /// The audio files a sheet names, whether or not they exist; nil when
+    /// the sheet cannot be read.
+    static func namedAudio(inSheetAt cue: URL) -> [URL]? {
+        let parent = cue.deletingLastPathComponent()
+        guard let data = try? Data(contentsOf: cue), data.count <= 4 * 1024 * 1024,
+              let text = try? decodeCue(data, relativeTo: parent) else { return nil }
+        return referencedPaths(in: text).map { path in
+            URL(fileURLWithPath: path.replacingOccurrences(of: "\\", with: "/"), relativeTo: parent).standardizedFileURL
+        }
+    }
+
     static func externalCues(for audioURL: URL) throws -> [URL] {
         let parent = audioURL.deletingLastPathComponent()
         let files = try FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)
         return files.filter { $0.pathExtension.lowercased() == "cue" }.filter { cue in
-            guard let data = try? Data(contentsOf: cue), data.count <= 4 * 1024 * 1024,
-                  let text = try? decodeCue(data, relativeTo: cue.deletingLastPathComponent()) else { return false }
-            return referencedPaths(in: text).contains { path in
-                URL(fileURLWithPath: path.replacingOccurrences(of: "\\", with: "/"), relativeTo: parent)
-                    .standardizedFileURL == audioURL.standardizedFileURL
-            }
+            namedAudio(inSheetAt: cue)?.contains(audioURL.standardizedFileURL) == true
         }.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
     }
 

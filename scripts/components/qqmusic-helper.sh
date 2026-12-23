@@ -8,11 +8,12 @@ QQMUSIC_API_VERSION="0.5.3"
 QQMUSIC_PYINSTALLER_VERSION="6.21.0"
 
 qqmusic_stamp_value() {
-  printf 'source=%s\nqqmusic-api-python=%s\npython=%s\npyinstaller=%s\narch=arm64' \
+  printf 'source=%s\nqqmusic-api-python=%s\npython=%s\npyinstaller=%s\narch=arm64\nminimum-macos=%s' \
     "$(hash_inputs "$QQMUSIC_SOURCE"/*.py "$QQMUSIC_SOURCE/requirements.txt" "$QQMUSIC_SOURCE/build-universal.sh")" \
     "$QQMUSIC_API_VERSION" \
-    "$($PYTHON_BIN --version 2>&1)" \
-    "$QQMUSIC_PYINSTALLER_VERSION"
+    "$("$PYTHON_BIN" --version 2>&1) for macOS $(python_minimum_macos "$PYTHON_BIN")" \
+    "$QQMUSIC_PYINSTALLER_VERSION" \
+    "$MINIMUM_MACOS"
 }
 
 qqmusic_ready() {
@@ -42,6 +43,8 @@ qqmusic_prepare() {
       QQMUSIC_HELPER_OUTPUT_DIR="$QQMUSIC_PRODUCT" \
       QQMUSIC_HELPER_SKIP_SMOKE_TEST=1 \
       "$QQMUSIC_SOURCE/build-universal.sh"
+  runs_on_minimum_macos "$QQMUSIC_PRODUCT" \
+    || bootstrap_fail "$QQMUSIC_COMPONENT" "Some binaries need a macOS newer than $MINIMUM_MACOS: $(binaries_needing_newer_macos "$QQMUSIC_PRODUCT" | /usr/bin/head -n 3)" "Run: uv python install 3.12"
   write_stamp "$QQMUSIC_PRODUCT" "$(qqmusic_stamp_value)"
   qqmusic_ready \
     || bootstrap_fail "$QQMUSIC_COMPONENT" "ARM64 product failed validation." "Run ./scripts/bootstrap.sh --force --component qqmusic-helper"

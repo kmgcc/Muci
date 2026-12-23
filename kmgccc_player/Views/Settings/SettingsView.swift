@@ -8,6 +8,7 @@
 
 import AppKit
 import MotionKit
+import MuciLibraryStore
 import PopupKit
 import SwiftUI
 
@@ -35,6 +36,7 @@ struct SettingsView: View {
     @State private var searchText = ""
     @State private var selectedSearchResultID: String?
     @State private var searchRequest: SettingsSearchRequest?
+    @State private var hasDuplicates = false
     /// Applied only after the sheet closes: switching the app appearance while
     /// SwiftUI is still drawing this sheet leaves it in a mixed state.
     @State private var pendingAppearanceMode: AppSettings.AppearanceMode?
@@ -47,7 +49,13 @@ struct SettingsView: View {
         self.hasActiveLibrarySession = hasActiveLibrarySession
         self.initialCategory = initialCategory
         self.initialAnchor = initialAnchor
-        _selection = State(initialValue: initialCategory ?? .general)
+        let categories = Self.categories(hasLibrary: hasActiveLibrarySession)
+        _selection = State(initialValue: initialCategory.flatMap { categories.contains($0) ? $0 : nil } ?? .general)
+    }
+
+    /// Without an open library the pages about it are left out.
+    private static func categories(hasLibrary: Bool) -> [SettingsCategory] {
+        SettingsCategory.allCases.filter { hasLibrary || !$0.needsLibrary }
     }
 
     private var currentSubpage: SettingsSubpage? { subpagePath.last }
@@ -74,6 +82,7 @@ struct SettingsView: View {
             SettingsSidebarView(
                 selection: $selection,
                 searchText: $searchText,
+                categories: Self.categories(hasLibrary: hasActiveLibrarySession),
                 results: searchResults,
                 selectedResultID: selectedSearchResultID,
                 selectResult: selectSearchResult
@@ -156,12 +165,10 @@ struct SettingsView: View {
                 subpagePath = []
             }
         }
-        .onChange(of: appSession.isLibraryRepairPresented) { _, isPresented in
-            if isPresented {
-                dismiss()
-            }
-        }
         .onChange(of: appSession.onboarding.revisitRequestCount) { _, _ in
+            dismiss()
+        }
+        .onChange(of: appSession.libraryUpgrade.requestCount) { _, _ in
             dismiss()
         }
         .onChange(of: appSession.uiState.pendingSettingsNavigation) { _, request in
@@ -204,6 +211,10 @@ struct SettingsView: View {
                 )
             }
         }
+        .task {
+            let summary = try? await appSession.storeSession?.read { try $0.librarySummary() }
+            hasDuplicates = (summary?.value.duplicateGroups ?? 0) > 0
+        }
         .onDisappear {
             guard let mode = pendingAppearanceMode else { return }
             pendingAppearanceMode = nil
@@ -244,23 +255,11 @@ struct SettingsView: View {
                     case .audio:
                         AudioSettingsView()
                     case .externalPlayback:
-                        if hasActiveLibrarySession {
-                            ExternalPlaybackSettingsView()
-                        } else {
-                            unavailableLibrarySettings
-                        }
+                        ExternalPlaybackSettingsView()
                     case .library:
-                        if hasActiveLibrarySession {
-                            LibrarySettingsView()
-                        } else {
-                            unavailableLibrarySettings
-                        }
+                        LibrarySettingsView()
                     case .data:
-                        if hasActiveLibrarySession {
-                            DataManagementSettingsView()
-                        } else {
-                            unavailableLibrarySettings
-                        }
+                        DataManagementSettingsView()
                     case .automation:
                         AutomationSettingsView()
                     case .about:
@@ -290,24 +289,13 @@ struct SettingsView: View {
         .dismissTextEditingOnOutsideClick()
     }
 
-    private var unavailableLibrarySettings: some View {
-        ContentUnavailableView(
-            "找不到资料库",
-            systemImage: "externaldrive.badge.exclamationmark",
-            description: Text("请先打开资料库。")
-        )
-        .frame(maxWidth: .infinity, minHeight: 360)
-    }
-
     private var searchResults: [SettingsSearchEntry] {
         guard !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
         let windowSkin = SkinRegistry.skin(for: settings.selectedNowPlayingSkinID)
         let fullscreenSkin = SkinRegistry.fullscreenSkin(for: settings.fullscreen.skinID)
         let hasFullscreenMiniPlayer = fullscreenSkin.usesBuiltInMiniPlayer
         let usesReferencedLibrary = hasActiveLibrarySession
-            && appSession.activeLibraryBinding.context?.mode == .referenced
-        let hasDuplicates = hasActiveLibrarySession
-            && !(appSession.libraryVM?.diagnostics.duplicateGroups.isEmpty ?? true)
+            && appSession.activeLibraryMode == .referenced
 
         let availableEntries = SettingsSearchIndex.entries.filter { entry in
             switch entry.anchor {
@@ -333,7 +321,8 @@ struct SettingsView: View {
                 anchor: "background.task.source-sync", keywords: "文件夹 扫描 来源"
             ))
         }
-        return SettingsSearchIndex.results(for: searchText, entries: availableEntries + liveEntries)
+        let entries = (availableEntries + liveEntries).filter { hasActiveLibrarySession || !$0.category.needsLibrary }
+        return SettingsSearchIndex.results(for: searchText, entries: entries)
     }
 
     private func skinSearchEntries(
@@ -394,11 +383,10 @@ struct SettingsView: View {
         subpagePath = []
         selection = result.category
         selectedSearchResultID = result.id
-        let needsLibrary = [.externalPlayback, .library, .data].contains(result.category)
         searchRequest = SettingsSearchRequest(
             category: result.category,
             tab: result.tab,
-            anchor: needsLibrary && !hasActiveLibrarySession ? nil : result.anchor
+            anchor: result.anchor
         )
     }
 

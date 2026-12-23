@@ -9,21 +9,69 @@ import AppKit
 import SwiftUI
 
 struct TrackDeletionConfirmationRequest: Identifiable {
-    let tracks: [Track]
+    let trackIDs: [UUID]
+    /// The only track's title.
+    let title: String
     let id = UUID()
 
-    var message: String {
-        if tracks.count == 1, let track = tracks.first {
-            return String(
-                format: NSLocalizedString("context.delete_track_confirm_message", comment: ""),
-                track.title
-            )
-        }
+    init(trackIDs: [UUID], title: String = "") {
+        self.trackIDs = trackIDs
+        self.title = title
+    }
 
-        return String(
-            format: NSLocalizedString("context.delete_tracks_confirm_message", comment: ""),
-            tracks.count
-        )
+    init(tracks: [Track]) {
+        self.init(trackIDs: tracks.map(\.id), title: tracks.first?.title ?? "")
+    }
+
+    func message(_ files: DeletedSongFiles?) -> String {
+        let songs = if trackIDs.count == 1 {
+            String(format: NSLocalizedString("context.delete_track_confirm_message", comment: ""), title)
+        } else {
+            String(format: NSLocalizedString("context.delete_tracks_confirm_message", comment: ""), trackIDs.count)
+        }
+        return songs + (files?.consequence ?? "")
+    }
+}
+
+/// What happens to the file of a song taken out of the library.
+enum DeletedSongFiles: CaseIterable {
+    /// The library's own copy goes with the song.
+    case deleted
+    /// The file stays where it is.
+    case kept
+    /// The file moves to the Trash.
+    case recycled
+
+    /// The confirmation's last sentence.
+    var consequence: String {
+        switch self {
+        case .deleted: NSLocalizedString("delete.files_deleted", comment: "")
+        case .kept: NSLocalizedString("delete.files_kept", comment: "")
+        case .recycled: NSLocalizedString("delete.files_recycled", comment: "")
+        }
+    }
+}
+
+private struct TrackDeletionConfirmation: ViewModifier {
+    @Binding var item: TrackDeletionConfirmationRequest?
+    let onConfirm: ([UUID]) -> Void
+
+    @Environment(\.libraryTrackActions) private var actions
+
+    func body(content: Content) -> some View {
+        content.alert(
+            NSLocalizedString("context.delete_track_confirm_title", comment: ""),
+            isPresented: Binding(get: { item != nil }, set: { if !$0 { item = nil } }),
+            presenting: item
+        ) { request in
+            Button(NSLocalizedString("context.delete_confirm", comment: ""), role: .destructive) {
+                item = nil
+                onConfirm(request.trackIDs)
+            }
+            Button(NSLocalizedString("edit.track.cancel", comment: ""), role: .cancel) { item = nil }
+        } message: { request in
+            Text(request.message(actions.deletedSongFiles()))
+        }
     }
 }
 
@@ -40,47 +88,51 @@ extension View {
 
     func trackDeletionConfirmation(
         item: Binding<TrackDeletionConfirmationRequest?>,
-        onConfirm: @escaping ([Track]) -> Void
+        onConfirm: @escaping ([UUID]) -> Void
     ) -> some View {
-        alert(
-            NSLocalizedString("context.delete_track_confirm_title", comment: ""),
-            isPresented: Binding(
-                get: { item.wrappedValue != nil },
-                set: { if !$0 { item.wrappedValue = nil } }
-            ),
-            presenting: item.wrappedValue
-        ) { request in
-            Button(
-                NSLocalizedString("context.delete_confirm", comment: ""),
-                role: .destructive
-            ) {
-                item.wrappedValue = nil
-                onConfirm(request.tracks)
-            }
-            Button(
-                NSLocalizedString("edit.track.cancel", comment: ""),
-                role: .cancel
-            ) {
-                item.wrappedValue = nil
-            }
-        } message: { request in
-            Text(request.message)
+        modifier(TrackDeletionConfirmation(item: item, onConfirm: onConfirm))
+    }
+}
+
+/// What a track menu needs to know about its track. List rows have only
+/// these values, not a `Track`.
+struct TrackMenuSubject: Equatable {
+    let id: UUID
+    let isPlayable: Bool
+    /// A referenced file outside every source, which the user can point at
+    /// its new place.
+    let canRelocate: Bool
+
+    init(id: UUID, isPlayable: Bool, canRelocate: Bool = false) {
+        self.id = id
+        self.isPlayable = isPlayable
+        self.canRelocate = canRelocate
+    }
+
+    init(_ track: Track) {
+        id = track.id
+        isPlayable = track.availability.isPlayable
+        if track.availability != .available, case let .referenced(locator) = track.mediaLocator {
+            canRelocate = locator.sourceMemberships.isEmpty
+        } else {
+            canRelocate = false
         }
     }
 }
 
 struct TrackActionMenuContent: View {
-    let track: Track
+    let subject: TrackMenuSubject
     var canSelectMultiple = false
-    var selectedPlaylistID: UUID?
+    /// The playlist page the menu is on; it is left out of "Add to playlist".
+    var selectedPlaylistID: String?
     var onSelectMultiple: (() -> Void)?
     let onPlay: () -> Void
     var onPlayNext: (() -> Int)?
-    let onEditTrack: (Track) -> Void
-    let onDeleteFromLibraryRequest: (Track) -> Void
-    var onRemoveFromCurrentPlaylist: ((Track) -> Void)?
-    var onRelinkLocation: ((Track) -> Void)?
-    var onShowDetails: ((Track) -> Void)?
+    let onEditTrack: (UUID) -> Void
+    let onDeleteFromLibraryRequest: (UUID) -> Void
+    var onRemoveFromCurrentPlaylist: ((UUID) -> Void)?
+    var onRelinkLocation: ((UUID) -> Void)?
+    var onShowDetails: ((UUID) -> Void)?
     var showsPlay: Bool = true
     var showsNavigation: Bool = true
     var showsDeleteFromLibrary: Bool = true
@@ -90,21 +142,22 @@ struct TrackActionMenuContent: View {
     var removeFromPlaylistName: String?
     var diagnosticSurface: String = "TrackContextMenu"
 
-    @Environment(LibraryViewModel.self) private var libraryVM
+    @Environment(\.libraryTrackActions) private var actions
     @Environment(UIStateViewModel.self) private var uiState
 
+    /// A list row's menu.
     init(
-        track: Track,
+        subject: TrackMenuSubject,
         canSelectMultiple: Bool = false,
-        selectedPlaylistID: UUID? = nil,
+        selectedPlaylistID: String? = nil,
         onSelectMultiple: (() -> Void)? = nil,
         onPlay: @escaping () -> Void,
         onPlayNext: (() -> Int)? = nil,
-        onEditTrack: @escaping (Track) -> Void,
-        onDeleteFromLibraryRequest: @escaping (Track) -> Void,
-        onRemoveFromCurrentPlaylist: ((Track) -> Void)? = nil,
-        onRelinkLocation: ((Track) -> Void)? = nil,
-        onShowDetails: ((Track) -> Void)? = nil,
+        onEditTrack: @escaping (UUID) -> Void,
+        onDeleteFromLibraryRequest: @escaping (UUID) -> Void,
+        onRemoveFromCurrentPlaylist: ((UUID) -> Void)? = nil,
+        onRelinkLocation: ((UUID) -> Void)? = nil,
+        onShowDetails: ((UUID) -> Void)? = nil,
         showsPlay: Bool = true,
         showsNavigation: Bool = true,
         showsDeleteFromLibrary: Bool = true,
@@ -115,11 +168,11 @@ struct TrackActionMenuContent: View {
     ) {
         let token = FirstUseHitchDiagnostics.begin(
             "TrackActionMenuContent.init",
-            detail: "surface=\(diagnosticSurface), track=\(FirstUseHitchDiagnostics.trackIDPrefix(track.id))"
+            detail: "surface=\(diagnosticSurface), track=\(FirstUseHitchDiagnostics.trackIDPrefix(subject.id))"
         )
         FirstUseHitchDiagnostics.end(token)
 
-        self.track = track
+        self.subject = subject
         self.canSelectMultiple = canSelectMultiple
         self.selectedPlaylistID = selectedPlaylistID
         self.onSelectMultiple = onSelectMultiple
@@ -139,10 +192,45 @@ struct TrackActionMenuContent: View {
         self.diagnosticSurface = diagnosticSurface
     }
 
+    /// The menu of a track the caller holds (now playing, history).
+    init(
+        track: Track,
+        onPlay: @escaping () -> Void,
+        onPlayNext: (() -> Int)? = nil,
+        onEditTrack: @escaping (Track) -> Void,
+        onDeleteFromLibraryRequest: @escaping (Track) -> Void,
+        onRemoveFromCurrentPlaylist: ((Track) -> Void)? = nil,
+        onShowDetails: ((Track) -> Void)? = nil,
+        showsPlay: Bool = true,
+        showsNavigation: Bool = true,
+        showsDeleteFromLibrary: Bool = true,
+        showsLike: Bool = true,
+        showsDislike: Bool = false,
+        removeFromPlaylistName: String? = nil,
+        diagnosticSurface: String = "TrackContextMenu"
+    ) {
+        self.init(
+            subject: TrackMenuSubject(track),
+            onPlay: onPlay,
+            onPlayNext: onPlayNext,
+            onEditTrack: { _ in onEditTrack(track) },
+            onDeleteFromLibraryRequest: { _ in onDeleteFromLibraryRequest(track) },
+            onRemoveFromCurrentPlaylist: onRemoveFromCurrentPlaylist.map { remove in { _ in remove(track) } },
+            onShowDetails: onShowDetails.map { show in { _ in show(track) } },
+            showsPlay: showsPlay,
+            showsNavigation: showsNavigation,
+            showsDeleteFromLibrary: showsDeleteFromLibrary,
+            showsLike: showsLike,
+            showsDislike: showsDislike,
+            removeFromPlaylistName: removeFromPlaylistName,
+            diagnosticSurface: diagnosticSurface
+        )
+    }
+
     var body: some View {
         FirstUseHitchDiagnostics.measure(
             "TrackActionMenuContent.body",
-            detail: "surface=\(diagnosticSurface), track=\(trackIDPrefix), playlists=\(libraryVM.playlists.count)"
+            detail: "surface=\(diagnosticSurface), track=\(trackIDPrefix)"
         ) {
             menuBody
         }
@@ -150,10 +238,10 @@ struct TrackActionMenuContent: View {
 
     @ViewBuilder
     private var menuBody: some View {
-        if !track.availability.isPlayable, let onRelinkLocation {
+        if !subject.isPlayable, let onRelinkLocation {
             Button {
                 invokeAction("relinkLocation") {
-                    onRelinkLocation(track)
+                    onRelinkLocation(subject.id)
                 }
             } label: {
                 Label("连接的位置…", systemImage: "link")
@@ -198,13 +286,13 @@ struct TrackActionMenuContent: View {
             Divider()
         }
 
-        if showsLike {
+        if showsLike, let setLikeState = actions.setLikeState {
             let isManuallyLiked = currentManualLikeState == .liked
             Button {
                 let nextState: ManualLikeState = isManuallyLiked ? .none : .liked
                 invokeAction(isManuallyLiked ? "unlike" : "like") {
                     Task {
-                        await libraryVM.setManualLikeState(nextState, for: track)
+                        await setLikeState(nextState, subject.id)
                     }
                 }
             } label: {
@@ -216,13 +304,13 @@ struct TrackActionMenuContent: View {
             }
         }
 
-        if showsDislike {
+        if showsDislike, let setLikeState = actions.setLikeState {
             let isManuallyDisliked = currentManualLikeState == .disliked
             Button {
                 let nextState: ManualLikeState = isManuallyDisliked ? .none : .disliked
                 invokeAction(isManuallyDisliked ? "undislike" : "dislike") {
                     Task {
-                        await libraryVM.setManualLikeState(nextState, for: track)
+                        await setLikeState(nextState, subject.id)
                     }
                 }
             } label: {
@@ -232,18 +320,21 @@ struct TrackActionMenuContent: View {
 
         Divider()
 
-        Menu {
-            playlistSubmenuContent
-        } label: {
-            Label("添加到播放列表...", systemImage: "plus.circle")
-                .labelStyle(.titleOnly)
+        if let addToPlaylist = actions.addToPlaylist {
+            let playlists = actions.playlists()
+            Menu {
+                playlistSubmenuContent(playlists, add: addToPlaylist)
+            } label: {
+                Label("添加到播放列表...", systemImage: "plus.circle")
+                    .labelStyle(.titleOnly)
+            }
+            .id("single_add_to_playlist_\(playlists.count)")
         }
-        .id("single_add_to_playlist_\(libraryVM.playlists.count)")
 
         if let onRemoveFromCurrentPlaylist {
             Button {
                 invokeAction("removeFromCurrentPlaylist") {
-                    onRemoveFromCurrentPlaylist(track)
+                    onRemoveFromCurrentPlaylist(subject.id)
                 }
             } label: {
                 Group {
@@ -262,27 +353,26 @@ struct TrackActionMenuContent: View {
         if let onShowDetails {
             Button {
                 invokeAction("showDetails") {
-                    onShowDetails(track)
+                    onShowDetails(subject.id)
                 }
             } label: {
                 Label("查看详情", systemImage: "doc.text")
             }
         }
 
-        Button {
-            invokeAction("editTrack") {
-                onEditTrack(track)
+        if actions.editor != nil {
+            Button {
+                invokeAction("editTrack") {
+                    onEditTrack(subject.id)
+                }
+            } label: {
+                Label("编辑歌曲信息", systemImage: "info.circle")
             }
-        } label: {
-            Label("编辑歌曲信息", systemImage: "info.circle")
         }
 
-        if canRelocateAudioFile {
+        if subject.canRelocate, let relocate = actions.relocate {
             Button {
-                TrackAudioRelocationAction(
-                    libraryVM: libraryVM,
-                    uiState: uiState
-                ).run(for: track)
+                relocate(subject.id)
             } label: {
                 Label("重新定位音频文件…", systemImage: "waveform.badge.magnifyingglass")
             }
@@ -291,7 +381,7 @@ struct TrackActionMenuContent: View {
         if showsNavigation && shouldShowArtistNavigation {
             Button {
                 invokeAction("navigateArtist") {
-                    libraryVM.navigateToArtist(for: track, uiState: uiState)
+                    actions.showArtist?(subject.id)
                 }
             } label: {
                 Label("查看艺人", systemImage: "person.crop.circle")
@@ -301,14 +391,14 @@ struct TrackActionMenuContent: View {
         if showsNavigation && shouldShowAlbumNavigation {
             Button {
                 invokeAction("navigateAlbum") {
-                    libraryVM.navigateToAlbum(for: track, uiState: uiState)
+                    actions.showAlbum?(subject.id)
                 }
             } label: {
                 Label("查看专辑", systemImage: "rectangle.stack")
             }
         }
 
-        if showsDeleteFromLibrary {
+        if showsDeleteFromLibrary, actions.delete != nil {
             Divider()
 
             Button(role: .destructive) {
@@ -316,7 +406,7 @@ struct TrackActionMenuContent: View {
                     surface: diagnosticSurface,
                     detail: "action=deleteTrack, track=\(trackIDPrefix)"
                 )
-                onDeleteFromLibraryRequest(track)
+                onDeleteFromLibraryRequest(subject.id)
                 ContextMenuDiagnostics.end(token)
             } label: {
                 Label("从资料库删除", systemImage: "trash")
@@ -326,8 +416,11 @@ struct TrackActionMenuContent: View {
     }
 
     @ViewBuilder
-    private var playlistSubmenuContent: some View {
-        let detail = "track=\(trackIDPrefix), playlists=\(libraryVM.playlists.count)"
+    private func playlistSubmenuContent(
+        _ playlists: [LibraryTrackActions.PlaylistEntry],
+        add: @escaping ([UUID], LibraryTrackActions.PlaylistEntry) async -> Void
+    ) -> some View {
+        let detail = "track=\(trackIDPrefix), playlists=\(playlists.count)"
         let submenuToken = ContextMenuDiagnostics.beginSubmenuBuild(
             surface: diagnosticSurface,
             detail: detail
@@ -344,15 +437,15 @@ struct TrackActionMenuContent: View {
         let _ = FirstUseHitchDiagnostics.end(playlistToken)
         let _ = ContextMenuDiagnostics.end(submenuToken)
 
-        ForEach(libraryVM.playlists) { playlist in
-            if selectedPlaylistID != playlist.id {
+        ForEach(playlists) { playlist in
+            if selectedPlaylistID?.caseInsensitiveCompare(playlist.id) != .orderedSame {
                 Button {
                     let token = ContextMenuDiagnostics.beginActionInvoke(
                         surface: diagnosticSurface,
-                        detail: "action=addToPlaylist, track=\(trackIDPrefix), playlist=\(FirstUseHitchDiagnostics.trackIDPrefix(playlist.id))"
+                        detail: "action=addToPlaylist, track=\(trackIDPrefix), playlist=\(playlist.id.prefix(8))"
                     )
                     Task {
-                        await libraryVM.addTracksToPlaylist([track], playlist: playlist)
+                        await add([subject.id], playlist)
                         ContextMenuDiagnostics.end(token)
                     }
                 } label: {
@@ -362,34 +455,31 @@ struct TrackActionMenuContent: View {
             }
         }
 
-        Divider()
+        if let addToNewPlaylist = actions.addToNewPlaylist {
+            Divider()
 
-        Button {
-            let token = ContextMenuDiagnostics.beginActionInvoke(
-                surface: diagnosticSurface,
-                detail: "action=createPlaylistAndAdd, track=\(trackIDPrefix)"
-            )
-            Task {
-                guard let playlist = await libraryVM.createNewPlaylist() else {
+            Button {
+                let token = ContextMenuDiagnostics.beginActionInvoke(
+                    surface: diagnosticSurface,
+                    detail: "action=createPlaylistAndAdd, track=\(trackIDPrefix)"
+                )
+                Task {
+                    await addToNewPlaylist([subject.id])
                     ContextMenuDiagnostics.end(token)
-                    return
                 }
-                await libraryVM.addTracksToPlaylist([track], playlist: playlist)
-                ContextMenuDiagnostics.end(token)
+            } label: {
+                Label("新建播放列表", systemImage: "plus")
+                    .labelStyle(.titleOnly)
             }
-        } label: {
-            Label("新建播放列表", systemImage: "plus")
-                .labelStyle(.titleOnly)
         }
     }
 
     private var trackIDPrefix: String {
-        FirstUseHitchDiagnostics.trackIDPrefix(track.id)
+        FirstUseHitchDiagnostics.trackIDPrefix(subject.id)
     }
 
     private var currentManualLikeState: ManualLikeState {
-        let _ = libraryVM.refreshTrigger
-        return libraryVM.preferenceStats(for: track.id).manualLikeState
+        actions.likeState(subject.id)
     }
 
     private func invokeAction(_ actionName: String, _ action: () -> Void) {
@@ -402,21 +492,15 @@ struct TrackActionMenuContent: View {
     }
 
     private var shouldShowArtistNavigation: Bool {
-        guard case .artist = libraryVM.currentSelection else { return true }
+        guard actions.showArtist != nil else { return false }
+        guard case .artist = actions.selection() else { return true }
         return false
     }
 
     private var shouldShowAlbumNavigation: Bool {
-        guard case .album = libraryVM.currentSelection else { return true }
+        guard actions.showAlbum != nil else { return false }
+        guard case .album = actions.selection() else { return true }
         return false
-    }
-
-    private var canRelocateAudioFile: Bool {
-        guard track.availability != .available,
-              case let .referenced(locator) = track.mediaLocator else {
-            return false
-        }
-        return locator.sourceMemberships.isEmpty
     }
 }
 
@@ -425,25 +509,24 @@ struct NowPlayingInfoContextMenu: View {
     let onEditTrack: (Track) -> Void
     let onEditExternalInfo: () -> Void
 
-    @Environment(LibraryViewModel.self) private var libraryVM
-    @Environment(UIStateViewModel.self) private var uiState
+    @Environment(\.libraryTrackActions) private var actions
 
     var body: some View {
         if let track = presentation.localTrack {
-            Button {
-                onEditTrack(track)
-            } label: {
-                Label("编辑歌曲信息", systemImage: "info.circle")
+            if actions.editor != nil {
+                Button {
+                    onEditTrack(track)
+                } label: {
+                    Label("编辑歌曲信息", systemImage: "info.circle")
+                }
             }
 
             if track.availability != .available,
                case let .referenced(locator) = track.mediaLocator,
-               locator.sourceMemberships.isEmpty {
+               locator.sourceMemberships.isEmpty,
+               let relocate = actions.relocate {
                 Button {
-                    TrackAudioRelocationAction(
-                        libraryVM: libraryVM,
-                        uiState: uiState
-                    ).run(for: track)
+                    relocate(track.id)
                 } label: {
                     Label("重新定位音频文件…", systemImage: "waveform.badge.magnifyingglass")
                 }
@@ -458,54 +541,5 @@ struct NowPlayingInfoContextMenu: View {
                 Label("编辑外部播放覆盖信息", systemImage: "slider.horizontal.3")
             }
         }
-    }
-}
-
-@MainActor
-struct TrackAudioRelocationAction {
-    let libraryVM: LibraryViewModel
-    let uiState: UIStateViewModel
-
-    func run(for track: Track) {
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = true
-        panel.canChooseDirectories = false
-        panel.allowsMultipleSelection = false
-        panel.allowedContentTypes = AudioFormatSupport.playableOpenPanelContentTypes
-        panel.prompt = "选择"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-
-        let access = LibraryInitialImportSelection(urls: [url])
-        Task {
-            defer { access.release() }
-            do {
-                let proposal = try await libraryVM.prepareTrackRelocation(
-                    trackID: track.id,
-                    selectedURL: url
-                )
-                let confirmed = !proposal.requiresReplacementConfirmation
-                    || confirmReplacement(fileName: url.lastPathComponent)
-                guard confirmed else { return }
-                try await libraryVM.relocateTrack(
-                    proposal,
-                    confirmedReplacement: confirmed
-                )
-                uiState.showSidebarNotice("音频文件已连接")
-            } catch SourceReconnectServiceError.unsupportedAudioFormat {
-                uiState.showSidebarNotice("不支持所选音频格式", style: .warning)
-            } catch {
-                uiState.showSidebarNotice("音频文件没有连接", style: .warning)
-            }
-        }
-    }
-
-    private func confirmReplacement(fileName: String) -> Bool {
-        let alert = NSAlert()
-        alert.alertStyle = .warning
-        alert.messageText = "替换音频文件？"
-        alert.informativeText = "“\(fileName)”与原文件身份不同。继续后会保留歌曲信息，只更新音频位置。"
-        alert.addButton(withTitle: "替换")
-        alert.addButton(withTitle: "取消")
-        return alert.runModal() == .alertFirstButtonReturn
     }
 }

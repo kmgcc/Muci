@@ -9,6 +9,7 @@
 
 import AppKit
 import PopupKit
+import MuciLibraryStore
 import SwiftUI
 
 struct DetailDescriptionReaderSheet: View {
@@ -157,11 +158,9 @@ struct TrackDetailContent {
 }
 
 enum TrackDetailResolver {
-    static func resolve(for track: Track, libraryVM: LibraryViewModel?) -> TrackDetailContent {
-        resolve(for: track, albums: libraryVM?.albumEntries ?? [], artists: libraryVM?.artistEntries ?? [])
-    }
-
-    static func resolve(for track: Track, albums: [AlbumEntry], artists: [ArtistEntry]) -> TrackDetailContent {
+    /// The track's description, else its album's, else its primary
+    /// artist's, as the library resolved it.
+    static func resolve(for track: Track, description: TrackDescription) -> TrackDetailContent {
         let title = "歌曲详情"
         let subtitle: String
         if !track.title.isEmpty, !track.artist.isEmpty {
@@ -173,54 +172,16 @@ enum TrackDetailResolver {
         } else {
             subtitle = "未知歌曲"
         }
-
-        let desc = track.userDescription.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !desc.isEmpty {
-            return TrackDetailContent(
-                title: title,
-                subtitle: subtitle,
-                attributionNote: nil,
-                text: desc,
-                source: "track"
-            )
+        switch description.origin {
+        case .track:
+            return TrackDetailContent(title: title, subtitle: subtitle, attributionNote: nil, text: description.text, source: "track")
+        case .album(let name):
+            return TrackDetailContent(title: title, subtitle: subtitle, attributionNote: "来自 \(name)", text: description.text, source: "album")
+        case .artist(let name):
+            return TrackDetailContent(title: title, subtitle: subtitle, attributionNote: "来自 \(name)", text: description.text, source: "artist")
+        case nil:
+            return TrackDetailContent(title: title, subtitle: subtitle, attributionNote: nil, text: "", source: "")
         }
-
-        if let album = albums.first(where: { $0.canonicalKey == track.albumGroupKey }) {
-            let albumDesc = album.description.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !albumDesc.isEmpty {
-                return TrackDetailContent(
-                    title: title,
-                    subtitle: subtitle,
-                    attributionNote: "来自 \(album.displayTitle)",
-                    text: albumDesc,
-                    source: "album"
-                )
-            }
-        }
-
-        let artistKey = LibraryNormalization.artistComponents(for: track).first?.canonicalName
-            ?? LibraryNormalization.artistComponents(track.artist).first?.canonicalName
-            ?? ""
-        if let artistEntry = artists.first(where: { $0.canonicalName == artistKey }) {
-            let artistDesc = artistEntry.description.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !artistDesc.isEmpty {
-                return TrackDetailContent(
-                    title: title,
-                    subtitle: subtitle,
-                    attributionNote: "来自 \(artistEntry.displayName)",
-                    text: artistDesc,
-                    source: "artist"
-                )
-            }
-        }
-
-        return TrackDetailContent(
-            title: title,
-            subtitle: subtitle,
-            attributionNote: nil,
-            text: "",
-            source: ""
-        )
     }
 }
 
@@ -228,11 +189,13 @@ enum TrackDetailResolver {
 
 struct TrackDetailDescriptionSheet: View {
     let track: Track
-    @Environment(LibraryViewModel.self) private var libraryVM: LibraryViewModel?
+    @State private var artwork: NSImage?
+    @Environment(LibraryThumbnails.self) private var thumbnails: LibraryThumbnails?
+    @Environment(\.libraryTrackActions) private var actions
     @EnvironmentObject private var themeStore: ThemeStore
 
     private var resolvedDetail: TrackDetailContent {
-        TrackDetailResolver.resolve(for: track, libraryVM: libraryVM)
+        actions.detail(track)
     }
 
     var body: some View {
@@ -241,9 +204,13 @@ struct TrackDetailDescriptionSheet: View {
             systemImage: "music.note",
             subtitle: resolvedDetail.subtitle,
             text: resolvedDetail.text,
-            artworkData: track.artworkData,
+            artworkImage: artwork,
             attributionNote: resolvedDetail.attributionNote
         )
         .environmentObject(themeStore)
+        .task(id: track.artworkHash) {
+            guard let hash = track.artworkHash else { return artwork = nil }
+            artwork = await thumbnails?.image(for: hash)
+        }
     }
 }

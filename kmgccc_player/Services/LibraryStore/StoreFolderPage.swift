@@ -1,0 +1,191 @@
+//
+//  StoreFolderPage.swift
+//  kmgccc_player
+//
+//  The folders page of a library (design §8.1 J): the sources, the
+//  chosen source's folder tree and the songs of the chosen folder, each a
+//  live query.
+//
+
+import Foundation
+import MuciLibraryStore
+import Observation
+
+@MainActor
+@Observable
+final class StoreFolderPage {
+    enum Selection: Hashable {
+        /// Every song of the chosen source.
+        case all
+        case folder(String)
+        /// Songs added one by one.
+        case standalone
+    }
+
+    let sources = LiveQueryModel<[SourceRow]>()
+    let tree = LiveQueryModel<[FolderEntry]>()
+    let tracks = LiveQueryModel<[FolderTrackRow]>()
+    /// Kept running: the tree shows its row only when it has songs.
+    let standalone = LiveQueryModel<[FolderTrackRow]>()
+
+    /// Every song of the source, read while the page is searched: the tree
+    /// then shows the folders that hold a match.
+    private let searched = LiveQueryModel<[FolderTrackRow]>()
+    private(set) var searchText = ""
+
+    private(set) var sourceID: String?
+    private(set) var selection: Selection = .all
+
+    @ObservationIgnored private weak var session: StoreLibrarySession?
+    @ObservationIgnored private weak var browse: LibraryBrowseModel?
+    @ObservationIgnored private let playback: StoreTrackListPage.Playback
+
+    init(session: StoreLibrarySession, browse: LibraryBrowseModel, playback: StoreTrackListPage.Playback) {
+        self.session = session
+        self.browse = browse
+        self.playback = playback
+    }
+
+    var directorySources: [SourceRow] { (sources.value ?? []).filter { $0.kind == .directory } }
+    var selectedSource: SourceRow? { directorySources.first { $0.id == sourceID } }
+    var isSearching: Bool { !searchText.isEmpty }
+    var standaloneTracks: [FolderTrackRow] { matching(standalone.value ?? []) { [$0.title, $0.artist, $0.path].joined(separator: " ") } }
+    var visibleTracks: [FolderTrackRow] {
+        guard selection != .standalone else { return standaloneTracks }
+        let shown = tracks.value ?? []
+        return sourceMatches ? shown : matching(shown, by: \.path)
+    }
+
+    /// The folders the tree shows while searching: those named by the text
+    /// or holding a song whose path has it, with the folders above them.
+    var foundFolders: [FolderEntry] {
+        let entries = tree.value ?? []
+        guard !sourceMatches else { return entries }
+        var found = Set(entries.map(\.path).filter { $0.localizedCaseInsensitiveContains(searchText) })
+        var inRoot = 0
+        for track in matching(searched.value ?? [], by: \.path) {
+            var folders = track.path.split(separator: "/").dropLast()
+            if folders.isEmpty { inRoot += 1 }
+            while !folders.isEmpty {
+                found.insert(folders.joined(separator: "/"))
+                folders.removeLast()
+            }
+        }
+        var result = entries.filter { found.contains($0.path) }
+        if inRoot > 0, !result.contains(where: \.path.isEmpty) {
+            result.insert(FolderEntry(path: "", trackCount: inRoot, isExcluded: false), at: 0)
+        }
+        return result
+    }
+
+    /// A pasted source path: all of its songs stay.
+    private var sourceMatches: Bool {
+        isSearching && selectedSource?.lastKnownPath.localizedCaseInsensitiveContains(searchText) == true
+    }
+
+    private func matching(_ rows: [FolderTrackRow], by text: (FolderTrackRow) -> String) -> [FolderTrackRow] {
+        isSearching ? rows.filter { text($0).localizedCaseInsensitiveContains(searchText) } : rows
+    }
+
+    func search(_ text: String) {
+        let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text != searchText else { return }
+        let wasSearching = isSearching
+        searchText = text
+        if isSearching != wasSearching { followSearched() }
+    }
+
+    private func followSearched() {
+        guard isSearching, let session, let sourceID else { return searched.stop() }
+        searched.start(session: session, classify: Self.classify) { try $0.folderTracks(.source(sourceID, folder: nil)) }
+    }
+
+    /// Names the queue a row starts (v1's format).
+    var queueIdentity: String {
+        "folders/\(selection == .standalone ? "standalone" : sourceID ?? "standalone")/\(selection)"
+    }
+
+    func start() {
+        guard let session else { return }
+        let sourcesDependency = ChangeDependency(collections: [.sources, .playlists])
+        sources.onValueChanged = { [weak self] in self?.sourcesChanged() }
+        sources.start(session: session, dependency: sourcesDependency) { try $0.sources() }
+        standalone.start(session: session, classify: Self.classify) { try $0.folderTracks(.standalone) }
+    }
+
+    func stop() {
+        sources.onValueChanged = nil
+        sources.stop()
+        tree.stop()
+        tracks.stop()
+        standalone.stop()
+        searched.stop()
+    }
+
+    func select(source id: String) {
+        guard let session else { return }
+        let changedSource = id != sourceID
+        sourceID = id
+        selection = .all
+        if changedSource {
+            tree.start(session: session, classify: Self.classify) { try $0.folderTree(source: id) }
+            followSearched()
+        }
+        startTracks()
+        if let source = selectedSource { browse?.setFolderSearchScope(sourceID: source.id, title: source.displayName) }
+    }
+
+    func select(_ selection: Selection) {
+        self.selection = selection
+        if selection == .standalone {
+            sourceID = nil
+            tree.stop()
+            tracks.stop()
+            browse?.setFolderSearchScope(sourceID: nil, title: "单独添加的歌曲")
+        } else {
+            startTracks()
+        }
+    }
+
+    /// Plays the shown songs from `id`, in the listener's play mode.
+    func play(from id: String) async throws {
+        let ids = visibleTracks.filter(\.available).map(\.id)
+        let queue = try await playback.tracks(ids)
+        guard let target = UUID(uuidString: id), let index = queue.firstIndex(where: { $0.id == target }) else { return }
+        playback.play(queue, .track(index), .librarySelection(queueIdentity))
+    }
+
+    /// Queues `id` right after the current song.
+    func playNext(_ id: String) async throws {
+        let tracks = try await playback.tracks([id])
+        _ = playback.playNext(tracks)
+    }
+
+    /// Keep the chosen source while it exists, else take the first.
+    private func sourcesChanged() {
+        guard selection != .standalone else { return }
+        let directories = directorySources
+        if let sourceID, directories.contains(where: { $0.id == sourceID }) { return }
+        if let first = directories.first {
+            select(source: first.id)
+        } else {
+            sourceID = nil
+            tree.stop()
+            tracks.stop()
+            browse?.clearFolderSearch()
+        }
+    }
+
+    private func startTracks() {
+        guard let session, let sourceID else { return }
+        let folder: String? = if case .folder(let path) = selection { path } else { nil }
+        tracks.start(session: session, classify: Self.classify) { try $0.folderTracks(.source(sourceID, folder: folder)) }
+    }
+
+    /// Any change to songs, their files or the sources redraws the page;
+    /// its lists are values, not row windows.
+    private nonisolated static func classify(_ batch: LibraryChangeBatch) -> Invalidation {
+        let dependency = ChangeDependency(membership: .all, rows: true, collections: [.sources])
+        return dependency.invalidation(by: batch) == .none ? .none : .all
+    }
+}

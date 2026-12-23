@@ -74,7 +74,12 @@ final class SkinPackageCompletionTests: XCTestCase {
             let skin = try XCTUnwrap(catalog.registeredSkin(for: id) as? PackagedSkin, "Missing shipped skin \(id)")
             XCTAssertTrue(skin.origin.isShippedPackage)
             XCTAssertTrue(skin.isExportable)
-            XCTAssertFalse(skin.programs.isEmpty)
+            XCTAssertFalse(skin.scenes.isCompiled, "Loading \(id) compiled a scene nobody shows")
+            let started = CFAbsoluteTimeGetCurrent()
+            XCTAssertNotNil(skin.scenes.program(for: .fullscreen))
+            print("compile \(id) fullscreen \(Int((CFAbsoluteTimeGetCurrent() - started) * 1000)) ms")
+            // A scene that fails to compile is missing here.
+            XCTAssertEqual(Set(skin.programs.keys), skin.scenes.keys)
             XCTAssertTrue(fullscreenIDs.contains(id))
             XCTAssertNoThrow(try store.reloadPackage(id))
         }

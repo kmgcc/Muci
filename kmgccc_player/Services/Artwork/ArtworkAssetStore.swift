@@ -116,10 +116,6 @@ actor ArtworkAssetStore {
         fullImageGeneration &+= 1
         fullImageCache.removeAllObjects()
     }
-
-    func clearTrackDeletionResidue() {
-        purgeHydratedImages()
-    }
     
     nonisolated static func checksum(for data: Data?) -> UInt64 {
         guard let data, !data.isEmpty else { return 0 }
@@ -583,8 +579,9 @@ actor ArtworkAssetStore {
             kCGImageSourceThumbnailMaxPixelSize: max(1, maxPixelSize),
         ]
         
-        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
         else { return nil }
+        let cgImage = SurfaceBackedImage.make(from: thumbnail)
         
         return NSImage(
             cgImage: cgImage,

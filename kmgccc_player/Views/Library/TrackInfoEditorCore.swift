@@ -26,7 +26,6 @@ struct TrackInfoEditorCore: View {
     }
 
     @Environment(\.dismiss) private var dismiss
-    @Environment(LibraryViewModel.self) private var libraryVM
     @Environment(LibraryCacheServices.self) private var cacheServices
     @Environment(CoverDownloadService.self) private var coverDownloadService
     @Environment(NetEaseCoverService.self) private var netEaseCoverService
@@ -36,6 +35,7 @@ struct TrackInfoEditorCore: View {
     let duration: Double
     let rawReference: TrackInfoEditorRawReference?
     let lyricsSearchTrack: Track?
+    var hasOwnMotionChoice = false
     let allowsArtworkImport: Bool
     let allowsLyricsOffset: Bool
     let allowsDescriptionEditing: Bool
@@ -45,7 +45,7 @@ struct TrackInfoEditorCore: View {
     let showsDetailedMetadata: Bool
     var enrichmentKey: String? = nil
     var enrichmentAlbumArtist: String? = nil
-    let onSave: () -> Bool
+    let onSave: () async -> Bool
     let onCancel: () -> Void
     let onClearOverride: (() -> Void)?
     let onRestoreAutomatic: (() -> Void)?
@@ -214,7 +214,7 @@ struct TrackInfoEditorCore: View {
                         importedVideo: $pendingMotionVideo,
                         isValidatingImport: $isMotionImportValidating,
                         scope: $motionScope,
-                        hasOwnChoice: lyricsSearchTrack?.motionArtwork?.isUserSelected == true,
+                        hasOwnChoice: hasOwnMotionChoice,
                         followAlbum: $followAlbumMotion
                     )
                 }
@@ -444,7 +444,7 @@ struct TrackInfoEditorCore: View {
         return MusicEnrichmentQuery(
             key: key, title: title, artist: artist, album: album, duration: duration,
             albumArtist: lyricsSearchTrack?.albumArtist ?? enrichmentAlbumArtist,
-            sourceAlbumIdentity: lyricsSearchTrack?.audioProgramLookupScope
+            sourceAlbumIdentity: lyricsSearchTrack?.programScope
         )
     }
 
@@ -464,7 +464,7 @@ struct TrackInfoEditorCore: View {
         Task { @MainActor in
             defer { isSaving = false }
             do {
-                guard onSave() else {
+                guard await onSave() else {
                     saveFailureMessage = "无法保存，请重试。"
                     return
                 }
@@ -539,7 +539,7 @@ struct TrackInfoEditorCore: View {
         metadataCandidates = []
 
         metadataFetchTask = Task {
-            let candidates = await libraryVM.searchTrackMetadataCandidates(
+            let candidates = await TrackMetadataLookup.candidates(
                 title: title,
                 artist: artist,
                 album: album,

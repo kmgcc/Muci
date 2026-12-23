@@ -34,9 +34,12 @@ CONFIGURATION=Release ./scripts/build_and_run.sh
 ./scripts/build_and_run.sh --dev      # 沿用上次的开发数据
 ./scripts/build_and_run.sh --fresh    # 开发数据移入废纸篓，按全新安装启动
 ./scripts/build_and_run.sh --upgrade-from 26   # 按从 Build 26 升级后的首次启动运行
+./scripts/build_and_run.sh --dev --test-mode   # 自动化测试：启用调试钩子，收起主动出现的提示
 ```
 
 `--upgrade-from` 沿用开发资料库，每次启动都重放升级后的首次启动，并缩短提示的等待时间。
+
+`--test-mode` 等同于设置 `KMGCCC_TEST_MODE=1`，仅用于 Debug 构建。新手引导、更新公告、功能提示、自动更新检查与季节装饰保持收起，提示状态写入独立的临时偏好域；首次启动直接建立默认资料库。从设置中打开引导、`--upgrade-from` 或季节装饰启动参数等明确要求的内容照常显示。
 
 默认资料库位于 `~/Music/Muci Dev/`，构建产物位于 `build/DerivedData-dev/`。启动前仍会结束正在运行的 Muci。
 
@@ -72,7 +75,7 @@ OUTPUT_DIR=/tmp/kmgccc-player-release \
 
 ### `verify.sh`
 
-手动运行的完整门禁包括 bootstrap、动效与 UI 静态检查、ARM64 无签名 Debug 构建、独立回归、串行 XCTest 和 App bundle 检查。独立回归覆盖 LRC、CostBoundedCache、封面缓存 generation、设备遥测、外部播放权限与签名检查和资料库规范化。构建与测试阶段显式禁用本机构建扩展。本机完整门禁由维护者显式运行。仅需独立回归时使用 `./scripts/verify.sh --standalone`。
+手动运行的完整门禁包括 bootstrap、动效与 UI 静态检查、ARM64 无签名 Debug 构建、独立回归、资料库套件测试、串行 XCTest 和 App bundle 检查。独立回归覆盖 LRC、CostBoundedCache、封面缓存 generation、设备遥测、外部播放权限与签名检查和资料库规范化。构建与测试阶段显式禁用本机构建扩展。本机完整门禁由维护者显式运行。仅需独立回归时使用 `./scripts/verify.sh --standalone`。
 它按 Xcode 工程配置检查 MelismaKit 来源，默认接受本地和远程依赖。
 
 ```sh
