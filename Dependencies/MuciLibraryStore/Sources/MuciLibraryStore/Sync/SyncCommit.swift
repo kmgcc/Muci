@@ -61,12 +61,20 @@ extension LibraryStore {
     /// made are left as they are.
     @discardableResult
     public func applySync(_ plan: SyncPlan, cursor: SyncCursor? = nil) async throws -> LibraryChangeBatch? {
+        // Not library data: no change batch.
+        if !plan.liftedRules.isEmpty { try await liftRules(plan.liftedRules) }
         let batch = plan.hasChanges ? try await perform { db, context in
             try self.apply(db, plan, context: &context)
             if let cursor { try Self.save(db, cursor, now: context.now) }
         } : nil
         if batch == nil, let cursor { try await saveSyncCursor(cursor) }
         return batch
+    }
+
+    private func liftRules(_ ids: [String]) async throws {
+        try await pool.write { db in
+            try db.execute(sql: "DELETE FROM ignore_rule WHERE id IN (SELECT value FROM json_each(?))", arguments: [EffectiveMetadata.jsonArray(ids)])
+        }
     }
 
     /// Not library data: no change batch.

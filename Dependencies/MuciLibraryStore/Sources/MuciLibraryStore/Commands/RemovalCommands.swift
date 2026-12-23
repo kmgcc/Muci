@@ -10,8 +10,8 @@ import GRDB
 ///   it back;
 /// - a file left with no track loses its `media_asset`. A managed file is
 ///   queued as `delete_media` (run by `runFileOperations`); an in-place
-///   file gets an `ignore_rule`, as do the movie or NCM file it was made
-///   from, and stays on disk unless the user asked for the Trash
+///   file still in its place gets an `ignore_rule`, as do the movie or NCM
+///   file it was made from, and stays on disk unless the user asked for the Trash
 ///   (`trash_user_file`, queued in the same transaction);
 /// - artwork and motion files left with no link become GC candidates;
 ///   inline lyrics left with no link are deleted with their bytes.
@@ -109,6 +109,7 @@ extension LibraryStore {
             let segment: Int64? = track["segment_index"]
             assets[asset, default: []].append(contentsOf: segment.map { [$0] } ?? [])
         }
+        let volumes = ignoring ? VolumeFiles.reachable() : [:]
         for (asset, segments) in assets {
             let remaining = try Int.fetchOne(db, sql: "SELECT count(*) FROM track WHERE media_asset_id = ?", arguments: [asset]) ?? 0
             if remaining > 0 {
@@ -117,13 +118,14 @@ extension LibraryStore {
                                    arguments: [asset, segment])
                 }
             } else {
-                try releaseAsset(db, asset, ignoring: ignoring, trash: trash[asset], now: context.now)
+                try releaseAsset(db, asset, ignoring: ignoring ? volumes : nil, trash: trash[asset], now: context.now)
             }
         }
     }
 
-    /// The asset's last track is gone: queue managed files, ignore in-place ones.
-    private func releaseAsset(_ db: Database, _ asset: String, ignoring: Bool, trash: URL?, now: Int64) throws {
+    /// The asset's last track is gone: queue managed files, ignore in-place
+    /// ones on the given volumes or away from them.
+    private func releaseAsset(_ db: Database, _ asset: String, ignoring volumes: [String: URL]?, trash: URL?, now: Int64) throws {
         let locations = try Row.fetchAll(db, sql: """
             SELECT ml.kind, ml.managed_path, ml.volume_uuid, ml.file_id, ml.partial_digest, ml.video_source,
                    coalesce(ml.last_known_path, s.last_known_path || '/' || ml.relative_path) AS path
@@ -133,23 +135,23 @@ extension LibraryStore {
         for location in locations {
             if (location["kind"] as String) == "managed" {
                 if let path: String = location["managed_path"] { try queueMediaDeletion(db, managedPath: path) }
-            } else if ignoring {
-                try ignore(db, volume: location["volume_uuid"], fileID: location["file_id"], digest: location["partial_digest"],
+            } else if let volumes {
+                try ignore(db, volumes, volume: location["volume_uuid"], fileID: location["file_id"], digest: location["partial_digest"],
                            path: location["path"], now: now)
                 // The movie the sound came from must not return either.
                 if let text: String = location["video_source"] {
                     let source = LJ(try? JSONSerialization.jsonObject(with: Data(text.utf8)))
                     let identity = LegacyFileIdentity(source["fingerprint"]["identity"])
-                    try ignore(db, volume: identity.volumeUUID, fileID: identity.fileID, digest: nil, path: source["path"].string, now: now)
+                    try ignore(db, volumes, volume: identity.volumeUUID, fileID: identity.fileID, digest: nil, path: source["path"].string, now: now)
                 }
             }
         }
         let inPlace = locations.contains { ($0["kind"] as String) == "referenced" }
-        if ignoring, inPlace {
+        if let volumes, inPlace {
             for row in try Row.fetchAll(db, sql: "SELECT source_path, source_identity FROM conversion_record WHERE output_media_asset_id = ?", arguments: [asset]) {
                 let json = LJ((row["source_identity"] as String?).flatMap { try? JSONSerialization.jsonObject(with: Data($0.utf8)) })
                 let identity = ImportOrigins.identity(json)
-                try ignore(db, volume: identity.volume, fileID: identity.fileID, digest: nil, path: row["source_path"], now: now)
+                try ignore(db, volumes, volume: identity.volume, fileID: identity.fileID, digest: nil, path: row["source_path"], now: now)
             }
         }
         if let trash, inPlace { try queueTrash(db, path: trash) }
@@ -161,8 +163,10 @@ extension LibraryStore {
         }
         try db.execute(sql: "DELETE FROM media_asset WHERE id = ?", arguments: [asset])
     }
-    private func ignore(_ db: Database, volume: String?, fileID: Int64?, digest: String?, path: String?, now: Int64) throws {
-        guard fileID != nil || path != nil else { return }
+
+    /// A file that already left needs no rule: put back, it is wanted again.
+    private func ignore(_ db: Database, _ volumes: [String: URL], volume: String?, fileID: Int64?, digest: String?, path: String?, now: Int64) throws {
+        guard fileID != nil || path != nil, !VolumeFiles.isGone(path: path, volume: volume, fileID: fileID, volumes: volumes) else { return }
         try db.execute(sql: """
             INSERT INTO ignore_rule (id, volume_uuid, file_id, partial_digest, last_known_path, reason, created_at) VALUES (?, ?, ?, ?, ?, 'removed', ?)
             """, arguments: [UUID().uuidString, volume, fileID, digest, path, now])

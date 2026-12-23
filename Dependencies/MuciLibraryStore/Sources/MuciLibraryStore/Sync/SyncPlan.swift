@@ -51,6 +51,10 @@ public struct SyncPlan: Sendable {
     /// NCM files and movies that moved; what plays stayed where it was.
     var originals: [(location: KnownLocation, file: ScannedFile)] = []
     var companions: [CompanionChange] = []
+    /// `ignore_rule`s whose file left: put back, it is wanted again.
+    var liftedRules: [String] = []
+    /// Files passed over because their song was removed from the library.
+    public internal(set) var ignoredCount = 0
     var readings: [String: SyncReading] = [:]
     var bookmarks: [String: Data] = [:]
 
@@ -130,13 +134,8 @@ extension LibraryStore {
             try Row.fetchAll(db, sql: "SELECT source_id, relative_path FROM source_excluded_path")
                 .reduce(into: [String: Set<String>]()) { $0[$1["source_id"], default: []].insert($1["relative_path"]) }
         }
-        var volumes = VolumeFiles.mounted()
-        // The volume of the user's files has no place of its own in the list.
-        for url in roots.values + [URL(fileURLWithPath: "/System/Volumes/Data")] {
-            if let uuid = (try? url.resourceValues(forKeys: [.volumeUUIDStringKey]))?.volumeUUIDString, volumes[uuid] == nil { volumes[uuid] = url }
-        }
         return SyncMap(roots: roots.map { .init(id: $0.key, url: $0.value, realPath: VolumeFiles.realPath($0.value) ?? $0.value.path, excluded: excluded[$0.key] ?? []) },
-                       volumes: volumes)
+                       volumes: VolumeFiles.reachable(roots.values))
     }
 
     // MARK: Known locations
@@ -259,9 +258,16 @@ extension LibraryStore {
             if case .moved(_, let place, _) = $0 { place.sourceID == id } else { false }
         }
         plan.knownCount = known.count
+        plan.liftedRules = try goneRules(volumes: map.volumes)
         try await finish(&plan, source: id, map: map, dirty: dirty, reader: reader)
         plan.splitCandidates = try splitCandidates(sheets: sheets, listing: listing, known: known, source: id)
         return plan
+    }
+
+    private func goneRules(volumes: [String: URL]) throws -> [String] {
+        try pool.read { try Row.fetchAll($0, sql: "SELECT id, volume_uuid, file_id, last_known_path FROM ignore_rule") }.compactMap { row in
+            VolumeFiles.isGone(path: row["last_known_path"], volume: row["volume_uuid"], fileID: row["file_id"], volumes: volumes) ? row["id"] : nil
+        }
     }
 
     private func splitCandidates(sheets: Set<String>, listing: [ScannedFile], known: [KnownLocation],
@@ -430,7 +436,7 @@ extension LibraryStore {
         let lookup = try importLookup(fresh, origins: try importOrigins())
         for (index, file) in fresh.enumerated() {
             guard let match = lookup.matches[index], match.reason != .location || !vacated.contains(match.assetID) else {
-                if !lookup.ignored.contains(index) { plan.newFiles.append(file) }
+                if lookup.ignored.contains(index) { plan.ignoredCount += 1 } else { plan.newFiles.append(file) }
                 continue
             }
             guard match.reason == .origin, let location = try pool.read({ db in

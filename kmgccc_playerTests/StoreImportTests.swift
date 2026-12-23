@@ -149,6 +149,8 @@ final class StoreImportTests: XCTestCase {
         try audio("b.wav", tone: 0.3)
         await session.sync?.scan(source.id)
         XCTAssertEqual(try strings("SELECT title FROM track"), ["b"])
+        await session.sync?.scan(source.id)
+        XCTAssertEqual(uiState.sidebarNotice?.message, "没有新歌曲，已跳过 1 首移除过的歌曲")
         // Choosing it again is a wish to have it.
         _ = try await importFiles([file])
         XCTAssertEqual(try strings("SELECT title FROM track ORDER BY title"), ["a", "b"])
@@ -314,6 +316,30 @@ final class StoreImportTests: XCTestCase {
         XCTAssertEqual(try strings("SELECT count(*) FROM track"), ["1"])
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: output.deletingLastPathComponent().path)
             .filter { $0.hasSuffix(".flac") }, ["Night.flac"])
+    }
+
+    /// The original goes to the Trash, its song leaves the library, the
+    /// converted file goes too; then the original is put back.
+    func testAnNCMPutBackAfterItsSongWasRemovedReturns() async throws {
+        _ = try await open(mode: "referenced")
+        let flac = try audio("plain.flac", settings: [
+            AVFormatIDKey: kAudioFormatFLAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 1, AVEncoderBitDepthHintKey: 16
+        ])
+        let metadata = NCMMetadata(musicName: "Night", artist: [["Ann"]], album: "Disc", albumPic: "", format: "flac", bitrate: 900_000, duration: 2_000)
+        try SyntheticNCM.make(metadata: metadata, audio: Data(contentsOf: flac)).write(to: music.appendingPathComponent("night.ncm"))
+        try FileManager.default.removeItem(at: flac)
+        _ = try await importFiles([music])
+        let id = try XCTUnwrap(strings("SELECT id FROM track").first.flatMap(UUID.init(uuidString:)))
+        try await Task.sleep(for: .seconds(2))
+
+        try shell("mkdir .Trash && mv Music/night.ncm .Trash/")
+        await StoreLibraryWrites(session: session, uiState: uiState).deleteTracks([id])
+        XCTAssertEqual(try strings("SELECT title FROM track"), [])
+        try shell("mv 'Music/NCM 转换/Night.flac' .Trash/")
+        try await Task.sleep(for: .seconds(3))
+        try shell("mv .Trash/night.ncm Music/")
+        for _ in 0..<200 where try strings("SELECT title FROM track").isEmpty { try await Task.sleep(for: .milliseconds(100)) }
+        XCTAssertEqual(try strings("SELECT title || '/' || availability FROM track"), ["Night/available"])
     }
 
     func testScanningTheLibraryLooksAtEverySourceAndSaysWhatItFound() async throws {

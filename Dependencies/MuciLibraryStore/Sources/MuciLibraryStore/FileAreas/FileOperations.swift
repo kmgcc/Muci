@@ -248,6 +248,9 @@ extension LibraryStore {
     private func executeTrash(id: String, payload: DeletePayload, into result: inout FileOperationRecovery) throws {
         let url = URL(fileURLWithPath: payload.path)
         let markRemoved: (Database) throws -> Void = { db in
+            // Put back from the Trash, it is wanted again.
+            try db.execute(sql: "DELETE FROM ignore_rule WHERE (volume_uuid = ? AND file_id = ?) OR last_known_path = ?",
+                           arguments: [payload.identity.volumeUUID, payload.identity.fileID, payload.path])
             if let location = payload.locationID {
                 try db.execute(sql: "UPDATE media_location SET availability = 'removed' WHERE id = ?", arguments: [location])
             }

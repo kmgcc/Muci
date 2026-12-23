@@ -228,6 +228,46 @@ private final class Fixture {
         #expect(try f.songs()["3"] == nil)
     }
 
+    /// A removed song stays out only while its file keeps its place.
+    @Test func aRemovedSongPutBackIsWantedAgain() async throws {
+        let f = try await Fixture(["1.flac", "2.flac", "3.flac"])
+        let before = try f.songs()
+        func rules() throws -> Int { try f.store.pool.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM ignore_rule") ?? 0 } }
+        // As the Trash does: the file goes on elsewhere on its disk.
+        let trash = f.base.appendingPathComponent(".Trash")
+        try FileManager.default.createDirectory(at: trash, withIntermediateDirectories: true)
+        func discard(_ name: String) throws { try FileManager.default.moveItem(at: f.url(name), to: trash.appendingPathComponent(name)) }
+        func putBack(_ name: String) throws { try FileManager.default.moveItem(at: trash.appendingPathComponent(name), to: f.url(name)) }
+
+        // Discarded, then removed.
+        try discard("1.flac")
+        try await f.store.removeTracks([before["1"]!.id])
+        #expect(try rules() == 0)
+        try putBack("1.flac")
+        #expect(try await f.sync().newFiles.map(\.relativePath) == ["1.flac"])
+
+        // Removed, then discarded. Renamed in its folder it stays out.
+        try await f.store.removeTracks([before["2"]!.id])
+        try f.move("2.flac", "two.flac")
+        let plan = try await f.sync()
+        #expect(!plan.newFiles.contains { $0.relativePath == "two.flac" } && plan.ignoredCount == 1)
+        #expect(try rules() == 1)
+        try f.move("two.flac", "2.flac")
+        try discard("2.flac")
+        try await f.sync()
+        #expect(try rules() == 0)
+        try putBack("2.flac")
+        #expect(try await f.sync().newFiles.contains { $0.relativePath == "2.flac" })
+
+        // Discarded by the app, here just before its turn.
+        let asset = try #require(try await f.store.pool.read { try String.fetchOne($0, sql: "SELECT media_asset_id FROM track WHERE id = ?", arguments: [before["3"]!.id]) })
+        try await f.store.removeTracks([before["3"]!.id], trash: [asset: f.url("3.flac")])
+        #expect(try rules() == 1)
+        try discard("3.flac")
+        try f.store.runFileOperations()
+        #expect(try rules() == 0)
+    }
+
     @Test func playlistFollowsItsFolder() async throws {
         let f = try await Fixture(["a/1.flac", "a/2.flac", "b/3.flac"])
         let playlist = try await f.store.createPlaylist(name: "P")

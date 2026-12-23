@@ -207,6 +207,27 @@ enum VolumeFiles {
         return fsgetpath(&buffer, buffer.count, &fsid, UInt64(bitPattern: fileID)) > 0 ? String(cString: buffer) : nil
     }
 
+    /// Whether a file left its place for the Trash or for good. One on a disk
+    /// that is away, or moved elsewhere, did not.
+    static func isGone(path: String?, volume: String?, fileID: Int64?, volumes: [String: URL]) -> Bool {
+        var info = stat()
+        guard let path, lstat(path, &info) != 0, errno == ENOENT || errno == ENOTDIR else { return false }
+        guard let volume else { return FileManager.default.fileExists(atPath: (path as NSString).deletingLastPathComponent) }
+        guard let root = volumes[volume] else { return false }
+        guard let fileID, let now = self.path(volumeRoot: root, fileID: fileID) else { return true }
+        return now.split(separator: "/").contains { $0 == ".Trash" || $0 == ".Trashes" }
+    }
+
+    /// The mounted volumes with the one of the user's files, which has no
+    /// place of its own in the system's list.
+    static func reachable(_ urls: some Sequence<URL> = []) -> [String: URL] {
+        var volumes = mounted()
+        for url in Array(urls) + [URL(fileURLWithPath: "/System/Volumes/Data")] {
+            if let uuid = (try? url.resourceValues(forKeys: [.volumeUUIDStringKey]))?.volumeUUIDString, volumes[uuid] == nil { volumes[uuid] = url }
+        }
+        return volumes
+    }
+
     /// Mounted volumes by UUID.
     static func mounted() -> [String: URL] {
         let volumes = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: [.volumeUUIDStringKey]) ?? []

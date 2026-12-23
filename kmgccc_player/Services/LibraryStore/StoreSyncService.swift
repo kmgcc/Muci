@@ -30,6 +30,8 @@ final class StoreSyncService {
         var missing = 0
         /// Songs a new CUE sheet divides; the sidebar offers it.
         var splits = 0
+        /// Files whose songs were removed from the library.
+        var skipped = 0
         var failed = false
     }
 
@@ -530,6 +532,7 @@ final class StoreSyncService {
             }
             try await store.applySync(plan, cursor: files.isEmpty ? cursor : nil)
             outcome.missing = plan.missingCount
+            outcome.skipped = plan.ignoredCount
             // Events tell of a new sheet; a whole look on its own does not
             // read every sheet of the source.
             let undivided = plan.splitCandidates.filter { isRequested || (!dirty.isAll && !offeredSplits.contains($0.file.url.path)) }
@@ -606,9 +609,13 @@ final class StoreSyncService {
         } else if outcome.missing > 0 {
             uiState?.showSidebarNotice("有 \(outcome.missing) 首歌曲的文件不见了", style: .warning)
         } else if outcome.splits == 0 {
-            uiState?.showSidebarNotice("没有新歌曲")
+            uiState?.showSidebarNotice(Self.nothingNew(skipped: outcome.skipped))
         }
         return outcome
+    }
+
+    private static func nothingNew(skipped: Int) -> String {
+        skipped == 0 ? "没有新歌曲" : "没有新歌曲，已跳过 \(skipped) 首移除过的歌曲"
     }
 
     /// Every source, or a managed library's own files (“扫描资料库”).
@@ -622,6 +629,7 @@ final class StoreSyncService {
             total.newTracks += outcome.newTracks
             total.missing += outcome.missing
             total.splits += outcome.splits
+            total.skipped += outcome.skipped
             total.failed = total.failed || outcome.failed
         }
         if isManaged {
@@ -648,7 +656,7 @@ final class StoreSyncService {
         } else if total.missing > 0 {
             uiState?.showSidebarNotice("有 \(total.missing) 首歌曲的文件不见了", style: .warning)
         } else if total.splits == 0 {
-            uiState?.showSidebarNotice("没有新歌曲")
+            uiState?.showSidebarNotice(Self.nothingNew(skipped: total.skipped))
         }
     }
 
