@@ -30,6 +30,8 @@ nonisolated struct PlaybackQueueSnapshot: Codable, Equatable, Sendable {
     /// Where the queue was started from, and whether shuffle stays in it.
     var queueSource: String? = nil
     var staysInCollection: Bool? = nil
+    /// The listener did not edit the queue: it still is `queueSource`'s list.
+    var followsSource: Bool? = nil
 }
 
 nonisolated struct PlaybackMemory: Codable, Equatable, Sendable {
@@ -59,6 +61,7 @@ nonisolated struct PlaybackQueueFile {
         let continuationSuppressed: Bool?
         let queueSource: String?
         let staysInCollection: Bool?
+        let followsSource: Bool?
     }
 
     private static let placements: [PlaybackQueueSnapshot.Placement] = [.context, .recommendation, .manual, .playNext]
@@ -102,7 +105,7 @@ nonisolated struct PlaybackQueueFile {
             removed: bytes(Array(snapshot.removedTrackIDs)),
             currentIndex: snapshot.currentIndex, isShuffle: snapshot.isShuffle,
             temporaryMode: snapshot.temporaryMode, continuationSuppressed: snapshot.continuationSuppressed,
-            queueSource: snapshot.queueSource, staysInCollection: snapshot.staysInCollection
+            queueSource: snapshot.queueSource, staysInCollection: snapshot.staysInCollection, followsSource: snapshot.followsSource
         ))
     }
 
@@ -115,7 +118,7 @@ nonisolated struct PlaybackQueueFile {
             entries: zip(entries, kinds).map { .init(trackID: $0, placement: placements[Int($1)]) },
             currentIndex: contents.currentIndex, isShuffle: contents.isShuffle, temporaryMode: contents.temporaryMode,
             removedTrackIDs: Set(ids(contents.removed)), continuationSuppressed: contents.continuationSuppressed,
-            queueSource: contents.queueSource, staysInCollection: contents.staysInCollection
+            queueSource: contents.queueSource, staysInCollection: contents.staysInCollection, followsSource: contents.followsSource
         )
     }
 

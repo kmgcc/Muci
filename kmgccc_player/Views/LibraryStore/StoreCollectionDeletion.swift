@@ -24,9 +24,9 @@ struct StoreCollectionDeletion: Identifiable {
         NSLocalizedString(kind == .album ? "sidebar.delete_album" : "sidebar.delete_artist", comment: "")
     }
 
-    var message: String {
+    func message(_ files: DeletedSongFiles?) -> String {
         String(format: NSLocalizedString(
-            kind == .album ? "sidebar.delete_album_confirm_message" : "sidebar.delete_artist_confirm_message", comment: ""), name, trackCount)
+            kind == .album ? "sidebar.delete_album_confirm_message" : "sidebar.delete_artist_confirm_message", comment: ""), name, trackCount) + (files?.consequence ?? "")
     }
 }
 
@@ -51,7 +51,7 @@ extension View {
             }
             Button(NSLocalizedString("edit.track.cancel", comment: ""), role: .cancel) { item.wrappedValue = nil }
         } message: { request in
-            Text(request.message)
+            Text(request.message(session?.deletedSongFiles))
         }
     }
 }

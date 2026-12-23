@@ -1,6 +1,7 @@
 import AVFoundation
 import GRDB
 @testable import MuciLibraryStore
+import SwiftUI
 import XCTest
 @testable import kmgccc_player
 
@@ -161,12 +162,13 @@ final class StoreImportTests: XCTestCase {
         _ = try await store.setLike([whole], .liked)
         let cue = try sheet("disc.cue", for: "disc.wav")
         let source = try XCTUnwrap(store.sources().value.first)
-        // A scan reads what changed; a file that stays whole is split when
-        // it is chosen again.
+        // A scan offers the split of a sheet that came later, and so does
+        // choosing the sheet; the song stays whole until then.
         await session.sync?.scan(source.id)
         XCTAssertEqual(try strings("SELECT title FROM track"), ["disc"])
-        XCTAssertTrue(uiState.pendingAudioExpansions.isEmpty)
+        XCTAssertEqual(uiState.pendingAudioExpansions.map(\.trackCount), [2])
         _ = try await importFiles([cue])
+        XCTAssertEqual(uiState.pendingAudioExpansions.count, 1)
         let proposal = try XCTUnwrap(uiState.pendingAudioExpansions.first)
         XCTAssertEqual(proposal.trackCount, 2)
         XCTAssertEqual(proposal.oldTrackIDs.map(\.uuidString), [whole])
@@ -179,6 +181,8 @@ final class StoreImportTests: XCTestCase {
         XCTAssertEqual(try strings("SELECT DISTINCT artist_display || '/' || album_title FROM track"), ["Band/Record"])
         XCTAssertEqual(try strings("SELECT count(*) FROM media_asset"), ["1"])
         XCTAssertTrue(uiState.pendingAudioExpansions.isEmpty)
+        await session.sync?.scan(source.id)
+        XCTAssertTrue(uiState.pendingAudioExpansions.isEmpty)
 
         // One track removed stays out of scans, and comes back by hand.
         let two = try XCTUnwrap(strings("SELECT id FROM track WHERE title = 'Two'").first.flatMap(UUID.init(uuidString:)))
@@ -187,6 +191,101 @@ final class StoreImportTests: XCTestCase {
         XCTAssertEqual(try strings("SELECT title FROM track"), ["One"])
         _ = try await importFiles([music.appendingPathComponent("disc.cue")])
         XCTAssertEqual(try strings("SELECT title FROM track ORDER BY segment_index"), ["One", "Two"])
+    }
+
+    /// No page shows the playlist: the queue follows it all the same.
+    func testQueueFollowsItsPlaylistUntilItIsEdited() async throws {
+        let store = try await open(mode: "referenced")
+        for name in ["a", "b", "c", "d"] { try audio("\(name).wav", seconds: 20, tone: 0) }
+        _ = try await importFiles([music])
+        let ids = Dictionary(uniqueKeysWithValues: try strings("SELECT title || ' ' || id FROM track").map { ($0.prefix(1).description, String($0.dropFirst(2))) })
+        let playlist = try await store.createPlaylist(name: "P")
+        _ = try await store.addToPlaylist(playlist, trackIDs: ["a", "b", "c"].map { ids[$0]! })
+        let playback = try XCTUnwrap(session.playback), player = playback.playerViewModel
+        func queue() -> [String] { player.currentQueueTracks.map(\.title) }
+        func expect(_ titles: [String], _ line: UInt = #line) async throws {
+            for _ in 0..<120 where queue() != titles { try await Task.sleep(for: .milliseconds(25)) }
+            XCTAssertEqual(queue(), titles, line: line)
+        }
+        func play(_ source: LibraryQueueSource, _ titles: [String]) async throws {
+            player.playTracks(try await playback.tracks(titles.map { ids[$0]! }, session: session), startingAt: 1,
+                              libraryQueueSource: source, startPolicy: .forceSequentialTemporary)
+        }
+
+        try await play(.playlistInOwnOrder(playlist), ["a", "b", "c"])
+        _ = try await store.addToPlaylist(playlist, trackIDs: [ids["d"]!])
+        try await expect(["a", "b", "c", "d"])
+        _ = try await store.removeFromPlaylist(playlist, trackIDs: [ids["a"]!])
+        try await expect(["b", "c", "d"])
+        // The playing song leaves the list and plays on; the next one stays next.
+        player.next()
+        _ = try await store.removeFromPlaylist(playlist, trackIDs: [ids["c"]!])
+        try await expect(["b", "c", "d"])
+        XCTAssertEqual(player.currentTrack?.title, "c")
+        XCTAssertEqual(player.nextQueuedTrack?.title, "d")
+        XCTAssertEqual(player.playbackQueueSnapshot()?.followsSource, true)
+
+        // Edited by hand, or only a part of the list: it keeps its songs.
+        for edited in [true, false] {
+            try await play(edited ? .playlistInOwnOrder(playlist) : .part(of: .playlist(playlist)), ["a", "b"])
+            if edited { player.appendTracksToQueue(try await playback.tracks([ids["c"]!], session: session)) }
+            let before = queue()
+            _ = try await store.addToPlaylist(playlist, trackIDs: [ids[edited ? "a" : "c"]!])
+            try await Task.sleep(for: .milliseconds(500))
+            XCTAssertEqual(queue(), before)
+        }
+        player.stop()
+    }
+
+    /// All Albums: a search left one album, which was deleted; clearing the
+    /// search shows the others again.
+    func testAlbumsComeBackAfterTheOnlyMatchWasDeleted() async throws {
+        let store = try await open(mode: "referenced")
+        for i in 0..<60 { try audio("song\(i).wav", seconds: 0.2) }
+        _ = try await importFiles([music])
+        try await store.pool.write { db in
+            for (i, id) in try String.fetchAll(db, sql: "SELECT id FROM track").enumerated() {
+                let album = UUID().uuidString
+                try db.execute(sql: "INSERT INTO album (id, canonical_key, display_title) VALUES (?, ?, ?)", arguments: [album, album, "Record \(i) end"])
+                try db.execute(sql: "UPDATE track SET album_id = ? WHERE id = ?", arguments: [album, id])
+            }
+        }
+        let browse = try XCTUnwrap(session.browse), collections = try XCTUnwrap(session.collections)
+        browse.select(.allAlbums)
+        let host = NSHostingView(rootView: StoreCollectionListView(session: session, browse: browse, collections: collections, kind: .albums)
+            .environment(uiState).environmentObject(ThemeStore.shared).environment(\.storeLibrarySession, session))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 700, height: 600), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        func ink() async throws -> Int {
+            for _ in 0..<16 { host.layoutSubtreeIfNeeded(); window.displayIfNeeded(); try await Task.sleep(for: .milliseconds(25)) }
+            let image = try XCTUnwrap(host.bitmapImageRepForCachingDisplay(in: host.bounds))
+            host.cacheDisplay(in: host.bounds, to: image)
+            var colors = Set<String>(), rows = 0
+            for y in stride(from: 0, to: image.pixelsHigh, by: 4) {
+                colors.removeAll()
+                for x in stride(from: 0, to: image.pixelsWide, by: 4) { colors.insert(image.colorAt(x: x, y: y)?.description ?? "") }
+                if colors.count > 2 { rows += 1 }
+            }
+            return rows
+        }
+        let full = try await ink()
+        for offset in [CGFloat(0), 2_000] {
+            func scroll(_ view: NSView) -> NSScrollView? { view as? NSScrollView ?? view.subviews.lazy.compactMap(scroll).first }
+            let list = try XCTUnwrap(scroll(host))
+            list.contentView.scroll(to: NSPoint(x: 0, y: offset)); list.reflectScrolledClipView(list.contentView)
+            _ = try await ink()
+            let name = offset == 0 ? "Record 41 end" : "Record 23 end"
+            for end in 1...name.count { browse.searchText = String(name.prefix(end)); try await Task.sleep(for: .milliseconds(20)) }
+            let one = try await ink()
+            let album = try XCTUnwrap(collections.albums.value?.first { $0.title == name })
+            await StoreLibraryWrites(session: session, uiState: uiState).deleteAlbum(album.id)
+            let none = try await ink()
+            browse.searchText = ""
+            let back = try await ink()
+            XCTAssertGreaterThan(back, full / 2)
+        }
     }
 
     func testNCMIsConvertedOnceBesideTheOriginal() async throws {

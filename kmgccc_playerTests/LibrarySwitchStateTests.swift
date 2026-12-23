@@ -57,7 +57,7 @@ final class LibrarySwitchStateTests: XCTestCase {
             sourceTrackIDs: songs,
             entries: songs.enumerated().map { .init(trackID: $1, placement: [.context, .recommendation, .manual, .playNext][$0 % 4]) },
             currentIndex: 7, isShuffle: true, temporaryMode: "shuffle", removedTrackIDs: [UUID(), UUID()], continuationSuppressed: true,
-            queueSource: "playlist-A", staysInCollection: true
+            queueSource: "playlist-A", staysInCollection: true, followsSource: true
         )
         var memory = PlaybackMemory(savedAt: now, trackID: songs[7], currentTime: 3, duration: 90, playbackOrderMode: "shuffle")
 

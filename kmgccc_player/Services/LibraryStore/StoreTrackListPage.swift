@@ -57,9 +57,6 @@ final class StoreTrackListPage {
 
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var indexTask: Task<Void, Never>?
-    @ObservationIgnored private var queueTask: Task<Void, Never>?
-    /// The songs last handed to the queue, in order.
-    @ObservationIgnored private var queuedIDs: [UUID] = []
     @ObservationIgnored private var uuidIDs: (seq: Int64, revision: Int, count: Int, ids: [UUID]) = (-1, -1, 0, [])
 
     @ObservationIgnored private weak var session: StoreLibrarySession?
@@ -70,10 +67,6 @@ final class StoreTrackListPage {
         var tracks: @MainActor ([String]) async throws -> [Track]
         var play: @MainActor (_ tracks: [Track], _ start: Start, _ source: LibraryQueueSource) -> Void
         var playNext: @MainActor (_ tracks: [Track]) -> Int = { _ in 0 }
-        /// The playing queue came from this list and was not edited since.
-        var isQueued: @MainActor (_ source: LibraryQueueSource) -> Bool = { _ in false }
-        /// The list changed: the queue goes on with it as it is now.
-        var refreshQueue: @MainActor (_ tracks: [Track]) -> Void = { _ in }
     }
 
     /// Where a queue starts and how it continues.
@@ -156,17 +149,13 @@ final class StoreTrackListPage {
             }
         }
         self.order = order
-        list.ids.onValueChanged = { [weak self] in
-            self?.searchAgain()
-            self?.refreshQueue()
-        }
+        list.ids.onValueChanged = { [weak self] in self?.searchAgain() }
         list.start(session: session, scope: scope, order: order)
     }
 
     func stop() {
         multiselect.clear()
         search("")
-        queueTask?.cancel()
         list.stop()
         summary.stop()
         trackNumbers?.stop()
@@ -311,21 +300,7 @@ final class StoreTrackListPage {
     }
 
     private func play(_ tracks: [Track], _ start: Start) {
-        queuedIDs = tracks.map(\.id)
         playback.play(tracks, start, queueSource)
-    }
-
-    /// Songs added, removed or reordered here reach the queue this list
-    /// started.
-    private func refreshQueue() {
-        queueTask?.cancel()
-        guard playback.isQueued(queueSource) else { return }
-        queueTask = Task { [weak self] in
-            guard let self, let tracks = try? await self.playableTracks(), !Task.isCancelled,
-                  tracks.map(\.id) != self.queuedIDs, self.playback.isQueued(self.queueSource) else { return }
-            self.queuedIDs = tracks.map(\.id)
-            self.playback.refreshQueue(tracks)
-        }
     }
 
     /// Queues these songs after the current one; returns how many joined.
@@ -340,9 +315,9 @@ final class StoreTrackListPage {
         let ids = multiselect.selected(in: orderedUUIDs).map(\.uuidString)
         let tracks = try await playback.tracks(ids)
         guard !tracks.isEmpty else { return }
-        // Songs picked out of the whole library are a list of their own.
+        // Songs picked out of a list do not follow it.
         playback.play(tracks, playsInOrder ? .inOrder(0) : .shuffled,
-                      selection == .allSongs ? .librarySelection("allSongs-selection") : queueSource)
+                      .part(of: selection))
     }
 
     /// The header's play button: an album from its first song in order,
@@ -427,11 +402,6 @@ extension StoreTrackListPage.Playback {
             },
             playNext: { [weak session] tracks in
                 session?.playback?.playbackCoordinator.insertTracksAfterCurrent(tracks) ?? 0
-            },
-            isQueued: { [weak session] source in
-                guard let player = session?.playback?.playerViewModel else { return false }
-                return player.currentTrack != nil && player.activeLibraryQueueSource == source
-            },
-            refreshQueue: { [weak session] tracks in session?.playback?.playerViewModel.refreshQueueContext(tracks) })
+            })
     }
 }

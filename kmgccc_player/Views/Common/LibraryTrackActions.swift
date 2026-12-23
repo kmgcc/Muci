@@ -22,6 +22,8 @@ struct LibraryTrackActions {
     /// artist's own page.
     var selection: () -> BrowseSelection? = { nil }
     var likeState: (UUID) -> ManualLikeState = { _ in .none }
+    /// What deleting a song does with its file; confirmations say it.
+    var deletedSongFiles: () -> DeletedSongFiles? = { nil }
     var detail: (Track) -> TrackDetailContent = { TrackDetailResolver.resolve(for: $0, description: TrackDescription()) }
     var playlists: () -> [PlaylistEntry] = { [] }
     /// Playable tracks for these IDs, in order; missing ones are left out.
@@ -75,7 +77,7 @@ extension LibraryTrackActions {
         actions.likeState = { [weak session] id in
             guard let playback = session?.playback else { return .none }
             // The cache holds a change before the store confirms it.
-            if let cached = playback.preferenceStatsService.cachedStats(for: id) { return cached.manualLikeState }
+            if let cached = playback.preferenceStatsService.likeState(for: id) { return cached }
             if let current = playback.currentTrack.track, current.id == id.uuidString {
                 return ManualLikeState(rawValue: current.stats.like.rawValue) ?? .none
             }
@@ -92,6 +94,7 @@ extension LibraryTrackActions {
             guard let session, let playback = session.playback else { return [] }
             return (try? await playback.tracks(ids.map(\.uuidString), session: session)) ?? []
         }
+        actions.deletedSongFiles = { [weak session] in session?.deletedSongFiles }
         actions.detail = { [weak session] track in
             let current = session?.playback?.currentTrack.track
             let description = current?.id == track.id.uuidString ? current?.detail : nil

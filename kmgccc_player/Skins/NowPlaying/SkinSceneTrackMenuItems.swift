@@ -48,9 +48,7 @@ struct SkinMotionArtworkMenuItem: View {
 extension LibraryTrackActions {
     /// The playlist the current queue was started from.
     func queueSourcePlaylist(_ source: LibraryQueueSource?) -> PlaylistEntry? {
-        let prefix = "playlist-"
-        guard case .librarySelection(let identity)? = source, identity.hasPrefix(prefix) else { return nil }
-        let id = String(identity.dropFirst(prefix.count))
+        guard case .playlist(let id)? = source?.list else { return nil }
         return playlists().first { $0.id.caseInsensitiveCompare(id) == .orderedSame }
     }
 }

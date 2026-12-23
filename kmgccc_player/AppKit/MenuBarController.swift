@@ -732,7 +732,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate, NSMenuDelegate {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = NSLocalizedString("context.delete_track_confirm_title", value: "从资料库删除歌曲？", comment: "")
-        alert.informativeText = TrackDeletionConfirmationRequest(tracks: [track]).message
+        alert.informativeText = TrackDeletionConfirmationRequest(tracks: [track]).message(appSession?.trackActions.deletedSongFiles())
         let deleteButton = alert.addButton(
             withTitle: NSLocalizedString("context.delete_confirm", value: "删除", comment: "")
         )

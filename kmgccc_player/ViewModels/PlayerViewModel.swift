@@ -139,7 +139,8 @@ final class PlayerViewModel {
         positionSeconds: Double,
         queueSnapshot: PlaybackQueueSnapshot? = nil
     ) {
-        activeLibraryQueueSource = nil
+        activeLibraryQueueSource = queueSnapshot?.followsSource == true
+            ? queueSnapshot?.queueSource.map(LibraryQueueSource.librarySelection) : nil
         playbackService.restorePausedPlayback(
             tracks,
             startingAt: index,
@@ -181,7 +182,9 @@ final class PlayerViewModel {
     }
 
     func playbackQueueSnapshot() -> PlaybackQueueSnapshot? {
-        playbackService.playbackQueueSnapshot()
+        var snapshot = playbackService.playbackQueueSnapshot()
+        if activeLibraryQueueSource != nil { snapshot?.followsSource = true }
+        return snapshot
     }
 
     @discardableResult

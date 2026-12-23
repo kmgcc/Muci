@@ -355,8 +355,6 @@ struct MenuBarPopoverView: View {
     }
 
     private func likeButton(for track: Track) -> some View {
-        // Read again when the playing track changes in the library.
-        let _ = session?.playback?.currentTrack.track
         let isLiked = trackActions.likeState(track.id) == .liked
 
         return Button {

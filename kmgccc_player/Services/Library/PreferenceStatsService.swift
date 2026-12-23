@@ -8,13 +8,18 @@
 //
 
 import Foundation
+import Observation
 
 @MainActor
+@Observable
 final class PreferenceStatsService {
     typealias Write = @MainActor (_ trackID: UUID, _ update: @escaping @Sendable (inout TrackPreferenceStats) -> Void) -> Void
 
-    private var statsCache: [UUID: TrackPreferenceStats] = [:]
-    private let write: Write?
+    @ObservationIgnored private var statsCache: [UUID: TrackPreferenceStats] = [:]
+    /// Views that show a like observe this; the counts of a play would
+    /// redraw them for nothing.
+    private var likesRevision = 0
+    @ObservationIgnored private let write: Write?
 
     /// Without `write` the statistics stay in memory.
     init(write: Write? = nil) {
@@ -25,7 +30,7 @@ final class PreferenceStatsService {
 
     /// Timestamps of recent skip settlements, used to detect rapid "browsing /
     /// finding a song" behavior so each individual skip carries less weight.
-    private var recentSkipTimestamps: [Date] = []
+    @ObservationIgnored private var recentSkipTimestamps: [Date] = []
 
     /// Rolling window for browsing detection.
     private static let browsingWindowSeconds: TimeInterval = 25
@@ -58,6 +63,13 @@ final class PreferenceStatsService {
         statsCache[trackID]
     }
 
+    /// The like this session holds for a track, if any; a view that reads it
+    /// follows it.
+    func likeState(for trackID: UUID) -> ManualLikeState? {
+        _ = likesRevision
+        return statsCache[trackID]?.manualLikeState
+    }
+
     // MARK: - Stats Updates
 
     @discardableResult
@@ -66,7 +78,7 @@ final class PreferenceStatsService {
         var stats = originalStats
         update(&stats)
         guard stats != originalStats else { return false }
-        statsCache[trackID] = stats
+        keep(stats, for: trackID)
         write?(trackID, update)
         return true
     }
@@ -110,7 +122,13 @@ final class PreferenceStatsService {
 
     /// Takes the stored value as it is.
     func replaceStats(for trackID: UUID, with stats: TrackPreferenceStats) {
+        keep(stats, for: trackID)
+    }
+
+    private func keep(_ stats: TrackPreferenceStats, for trackID: UUID) {
+        let changesLike = statsCache[trackID]?.manualLikeState != stats.manualLikeState
         statsCache[trackID] = stats
+        if changesLike { likesRevision &+= 1 }
     }
 }
 

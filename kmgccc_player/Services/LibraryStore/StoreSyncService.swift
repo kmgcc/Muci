@@ -28,6 +28,8 @@ final class StoreSyncService {
     struct Outcome: Sendable {
         var newTracks = 0
         var missing = 0
+        /// Songs a new CUE sheet divides; the sidebar offers it.
+        var splits = 0
         var failed = false
     }
 
@@ -71,6 +73,9 @@ final class StoreSyncService {
     /// Files that could not come in, as they were then: tried again only
     /// when they change.
     @ObservationIgnored private var refusedFiles: [String: ImportFileStat] = [:]
+    /// Files whose split was offered: only a scan the listener asks for
+    /// offers it again.
+    @ObservationIgnored private var offeredSplits: Set<String> = []
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
     @ObservationIgnored private var appObserver: (any NSObjectProtocol)?
     @ObservationIgnored private var followers: [Task<Void, Never>] = []
@@ -464,6 +469,13 @@ final class StoreSyncService {
             }
             try await store.applySync(plan, cursor: files.isEmpty ? cursor : nil)
             outcome.missing = plan.missingCount
+            // Events tell of a new sheet; a whole look on its own does not
+            // read every sheet of the source.
+            let undivided = plan.splitCandidates.filter { isRequested || (!dirty.isAll && !offeredSplits.contains($0.file.url.path)) }
+            if !undivided.isEmpty {
+                offeredSplits.formUnion(undivided.map(\.file.url.path))
+                outcome.splits = await session.importer?.offerSplits(undivided) ?? 0
+            }
             if case .source(let id) = unit, !files.isEmpty {
                 let summary = try await session.importer?.importFound(files, operations: session.operations)
                 outcome.newTracks = summary?.newTracks ?? 0
@@ -530,7 +542,7 @@ final class StoreSyncService {
             uiState?.showSidebarNotice("新增 \(outcome.newTracks) 首歌曲")
         } else if outcome.missing > 0 {
             uiState?.showSidebarNotice("有 \(outcome.missing) 首歌曲的文件不见了", style: .warning)
-        } else {
+        } else if outcome.splits == 0 {
             uiState?.showSidebarNotice("没有新歌曲")
         }
         return outcome
@@ -546,6 +558,7 @@ final class StoreSyncService {
         func add(_ outcome: Outcome) {
             total.newTracks += outcome.newTracks
             total.missing += outcome.missing
+            total.splits += outcome.splits
             total.failed = total.failed || outcome.failed
         }
         if isManaged {
@@ -571,7 +584,7 @@ final class StoreSyncService {
             uiState?.showSidebarNotice("有 \(unreached) 个来源未连接", style: .warning)
         } else if total.missing > 0 {
             uiState?.showSidebarNotice("有 \(total.missing) 首歌曲的文件不见了", style: .warning)
-        } else {
+        } else if total.splits == 0 {
             uiState?.showSidebarNotice("没有新歌曲")
         }
     }

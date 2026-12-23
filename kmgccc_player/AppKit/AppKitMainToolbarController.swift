@@ -737,12 +737,7 @@ final class AppKitMainToolbarController: NSObject,
     /// The page the playing queue came from when it is a track list,
     /// else All Songs.
     static func revealTarget(for source: LibraryQueueSource?) -> BrowseSelection {
-        guard case .librarySelection(let identity)? = source else { return .allSongs }
-        for (prefix, make) in [("playlist-", BrowseSelection.playlist), ("album-", BrowseSelection.album),
-                               ("artist-", BrowseSelection.artist)] where identity.hasPrefix(prefix) {
-            return make(String(identity.dropFirst(prefix.count)))
-        }
-        return .allSongs
+        source?.list ?? .allSongs
     }
 
     @objc

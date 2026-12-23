@@ -23,18 +23,55 @@ struct TrackDeletionConfirmationRequest: Identifiable {
         self.init(trackIDs: tracks.map(\.id), title: tracks.first?.title ?? "")
     }
 
-    var message: String {
-        if trackIDs.count == 1 {
-            return String(
-                format: NSLocalizedString("context.delete_track_confirm_message", comment: ""),
-                title
-            )
+    func message(_ files: DeletedSongFiles?) -> String {
+        let songs = if trackIDs.count == 1 {
+            String(format: NSLocalizedString("context.delete_track_confirm_message", comment: ""), title)
+        } else {
+            String(format: NSLocalizedString("context.delete_tracks_confirm_message", comment: ""), trackIDs.count)
         }
+        return songs + (files?.consequence ?? "")
+    }
+}
 
-        return String(
-            format: NSLocalizedString("context.delete_tracks_confirm_message", comment: ""),
-            trackIDs.count
-        )
+/// What happens to the file of a song taken out of the library.
+enum DeletedSongFiles: CaseIterable {
+    /// The library's own copy goes with the song.
+    case deleted
+    /// The file stays where it is.
+    case kept
+    /// The file moves to the Trash.
+    case recycled
+
+    /// The confirmation's last sentence.
+    var consequence: String {
+        switch self {
+        case .deleted: NSLocalizedString("delete.files_deleted", comment: "")
+        case .kept: NSLocalizedString("delete.files_kept", comment: "")
+        case .recycled: NSLocalizedString("delete.files_recycled", comment: "")
+        }
+    }
+}
+
+private struct TrackDeletionConfirmation: ViewModifier {
+    @Binding var item: TrackDeletionConfirmationRequest?
+    let onConfirm: ([UUID]) -> Void
+
+    @Environment(\.libraryTrackActions) private var actions
+
+    func body(content: Content) -> some View {
+        content.alert(
+            NSLocalizedString("context.delete_track_confirm_title", comment: ""),
+            isPresented: Binding(get: { item != nil }, set: { if !$0 { item = nil } }),
+            presenting: item
+        ) { request in
+            Button(NSLocalizedString("context.delete_confirm", comment: ""), role: .destructive) {
+                item = nil
+                onConfirm(request.trackIDs)
+            }
+            Button(NSLocalizedString("edit.track.cancel", comment: ""), role: .cancel) { item = nil }
+        } message: { request in
+            Text(request.message(actions.deletedSongFiles()))
+        }
     }
 }
 
@@ -53,30 +90,7 @@ extension View {
         item: Binding<TrackDeletionConfirmationRequest?>,
         onConfirm: @escaping ([UUID]) -> Void
     ) -> some View {
-        alert(
-            NSLocalizedString("context.delete_track_confirm_title", comment: ""),
-            isPresented: Binding(
-                get: { item.wrappedValue != nil },
-                set: { if !$0 { item.wrappedValue = nil } }
-            ),
-            presenting: item.wrappedValue
-        ) { request in
-            Button(
-                NSLocalizedString("context.delete_confirm", comment: ""),
-                role: .destructive
-            ) {
-                item.wrappedValue = nil
-                onConfirm(request.trackIDs)
-            }
-            Button(
-                NSLocalizedString("edit.track.cancel", comment: ""),
-                role: .cancel
-            ) {
-                item.wrappedValue = nil
-            }
-        } message: { request in
-            Text(request.message)
-        }
+        modifier(TrackDeletionConfirmation(item: item, onConfirm: onConfirm))
     }
 }
 

@@ -136,7 +136,7 @@ extension LibraryStore {
         }
     }
 
-    private static func importMatches(_ db: Database, assets: Set<String>) throws -> [String: ImportMatch] {
+    static func importMatches(_ db: Database, assets: Set<String>) throws -> [String: ImportMatch] {
         guard !assets.isEmpty else { return [:] }
         let json = EffectiveMetadata.jsonArray(Array(assets))
         var result: [String: ImportMatch] = [:]

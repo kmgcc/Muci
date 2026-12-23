@@ -215,12 +215,14 @@ final class SmartPlaybackController {
         sourceTracks = tracks
         guard !isShuffleEnabled else { return scheduleUpcomingTracks() }
         let selected = currentTrack
+        let following = queue.dropFirst((currentIndex ?? -1) + 1).map(\.track.id)
         queue = tracks.map { QueueEntry(track: $0) }
         currentIndex = selected.flatMap { current in tracks.firstIndex { $0.id == current.id } }
         if let selected, currentIndex == nil {
-            // Playlist membership may change while this song is still playing.
-            queue.insert(QueueEntry(track: selected), at: 0)
-            currentIndex = 0
+            // The playing song left the list: the one that came after it is next.
+            let next = following.lazy.compactMap { id in tracks.firstIndex { $0.id == id } }.first ?? tracks.count
+            queue.insert(QueueEntry(track: selected), at: next)
+            currentIndex = next
         }
     }
 

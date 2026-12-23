@@ -121,6 +121,15 @@ nonisolated struct StoreImportPreparer: ImportPreparer {
         return .extend(media, reuse: reuse(match, at: place))
     }
 
+    /// Adds a split to `splits` when a CUE sheet beside the file divides the
+    /// song that plays all of it.
+    @concurrent
+    func offerSplit(of file: ScannedFile, match: ImportMatch) async throws {
+        guard let program = try await program(ImportRequest(file: file, match: match, isManual: false, startedAt: 0)),
+              let sheet = program.sheet, program.tracks.count > 1 else { return }
+        splits.add(file, match: match, tracks: program.tracks, sheet: sheet)
+    }
+
     private func program(_ request: ImportRequest) async throws -> Program? {
         let url = request.file.url, path = url.standardizedFileURL.path
         var result = Program(tracks: [])

@@ -36,6 +36,21 @@ public struct KnownLocation: Sendable, Equatable {
         self.isProgram = isProgram
     }
 
+    /// Containers of one family are one format: v1 called the sound of an
+    /// .mp4 M4A. An unknown format says nothing.
+    func hasFormat(_ other: String?) -> Bool {
+        guard let format, let other else { return true }
+        func family(_ name: String) -> String {
+            switch name.lowercased() {
+            case "mp4", "m4a", "m4b", "m4v", "mov": "mp4"
+            case "aif", "aiff", "aifc": "aiff"
+            case "wav", "wave": "wav"
+            case let name: name
+            }
+        }
+        return family(format) == family(other)
+    }
+
     func isFile(_ stat: ImportFileStat) -> Bool {
         guard let fileID, let volumeUUID, !volumeUUID.isEmpty else { return false }
         return fileID == stat.fileID && volumeUUID == stat.volumeUUID
@@ -93,7 +108,7 @@ enum SyncClassifier {
 
         func isSameAudio(_ old: KnownLocation, _ file: ScannedFile) async -> Bool {
             guard let audio = await environment.probe(file.url) else { return false }
-            if let now = audio.format, let then = old.format, now.caseInsensitiveCompare(then) != .orderedSame { return false }
+            guard old.hasFormat(audio.format) else { return false }
             // A program's tracks may end before the file does.
             return old.isProgram ? audio.durationMs + 1000 >= old.durationMs : abs(audio.durationMs - old.durationMs) <= 1000
         }

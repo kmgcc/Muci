@@ -89,6 +89,34 @@ private final class Fixture {
 }
 
 @Suite struct SyncTests {
+    /// v1 called the sound of an .mp4 M4A; saved over, it is the same song.
+    @Test func containersOfOneFamilyAreOneFormat() {
+        func location(_ format: String?) -> KnownLocation {
+            KnownLocation(id: "l", path: "a", stat: ImportFileStat(volumeUUID: nil, fileID: 0, size: 1, mtimeNs: 1), format: format, durationMs: 1)
+        }
+        #expect(location("M4A").hasFormat("MP4"))
+        #expect(location("aif").hasFormat("AIFF"))
+        #expect(location(nil).hasFormat("flac") && location("flac").hasFormat(nil))
+        #expect(!location("M4A").hasFormat("FLAC"))
+    }
+
+    /// A sheet that comes later names the whole songs beside it, until one
+    /// of them is made from it.
+    @Test func findsWholeSongsBesideANewSheet() async throws {
+        let f = try await Fixture(["a/disc.flac", "b/other.flac"])
+        try f.write("a/disc.cue", size: 200)
+        #expect(try await f.sync().splitCandidates.map(\.file.relativePath) == ["a/disc.flac"])
+        #expect(try await f.sync(DirtyFolders(folders: ["b"])).splitCandidates.isEmpty)
+        let id = try #require(try f.songs()["disc"]?.id), source = f.source
+        try await f.store.pool.write { db in
+            try db.execute(sql: """
+                INSERT INTO media_companion (media_asset_id, role, source_id, relative_path, size, mtime_ns)
+                SELECT media_asset_id, 'cue', ?, 'a/disc.cue', 200, 0 FROM track WHERE id = ?
+                """, arguments: [source, id])
+        }
+        #expect(try await f.sync().splitCandidates.isEmpty)
+    }
+
     /// design §12.4 on real files, in one pass over the source and again
     /// with only the two folders that changed.
     @Test(arguments: [DirtyFolders.all, DirtyFolders(folders: ["a", "b"])])

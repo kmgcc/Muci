@@ -69,6 +69,9 @@ public struct SyncPlan: Sendable {
     public var hasChanges: Bool { !changes.isEmpty || !originals.isEmpty || !companions.isEmpty || !readings.isEmpty }
 
     public var missingCount: Int { changes.count { if case .missing = $0 { true } else { false } } }
+    /// Songs that play their whole file, beside a CUE sheet no song came
+    /// from yet: the importer reads whether the sheet divides them.
+    public internal(set) var splitCandidates: [(file: ScannedFile, match: ImportMatch)] = []
     /// Songs of the source found at the folder looked at.
     public internal(set) var foundCount = 0
     /// Songs the source has.
@@ -242,7 +245,11 @@ extension LibraryStore {
                            arguments: [id], dirty: dirty)
         }.filter { !map.isExcluded($0.path, in: excluded) }
         let knownPaths = Set(known.map(\.path))
-        var (listing, unreadable) = try Self.list(root, dirty: dirty, excluded: excluded) { url, path in knownPaths.contains(path) || reader.isImportable(url) }
+        var sheets: Set<String> = []
+        var (listing, unreadable) = try Self.list(root, dirty: dirty, excluded: excluded) { url, path in
+            if url.pathExtension.lowercased() == "cue" { sheets.insert(path) }
+            return knownPaths.contains(path) || reader.isImportable(url)
+        }
         for index in listing.indices { listing[index].sourceID = id }
 
         var plan = SyncPlan()
@@ -253,7 +260,26 @@ extension LibraryStore {
         }
         plan.knownCount = known.count
         try await finish(&plan, source: id, map: map, dirty: dirty, reader: reader)
+        plan.splitCandidates = try splitCandidates(sheets: sheets, listing: listing, known: known, source: id)
         return plan
+    }
+
+    private func splitCandidates(sheets: Set<String>, listing: [ScannedFile], known: [KnownLocation],
+                                 source: String) throws -> [(file: ScannedFile, match: ImportMatch)] {
+        guard !sheets.isEmpty else { return [] }
+        return try pool.read { db in
+            let used = try Set(String.fetchAll(db, sql: "SELECT relative_path FROM media_companion WHERE role = 'cue' AND source_id = ? AND relative_path IS NOT NULL",
+                                               arguments: [source]))
+            let folders = Set(sheets.subtracting(used).map { ($0 as NSString).deletingLastPathComponent })
+            guard !folders.isEmpty else { return [] }
+            let whole = Dictionary(known.filter { !$0.isProgram }.map { ($0.path, $0.assetID) }) { first, _ in first }
+            let files = listing.compactMap { file -> (ScannedFile, String)? in
+                guard folders.contains((file.relativePath as NSString).deletingLastPathComponent), let asset = whole[file.relativePath] else { return nil }
+                return (file, asset)
+            }
+            let matches = try Self.importMatches(db, assets: Set(files.map(\.1)))
+            return files.compactMap { file, asset in matches[asset].map { (file, $0) } }
+        }
     }
 
     /// Looks at the songs that are not found by listing a folder source:
@@ -287,7 +313,7 @@ extension LibraryStore {
                     else if old.availability != "available" { plan.changes.append(.restored(old)) }
                     continue
                 }
-                if let audio = await probe.probe(url), old.format == nil || audio.format?.caseInsensitiveCompare(old.format!) == .orderedSame,
+                if let audio = await probe.probe(url), old.hasFormat(audio.format),
                    abs(audio.durationMs - old.durationMs) <= 1000 {
                     plan.changes.append(.changed(old, file(url, stat)))
                     continue

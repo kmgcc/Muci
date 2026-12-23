@@ -36,6 +36,7 @@ final class StorePlaybackStack {
     let loudness = StoreLoudnessPlanner()
     private let smartController: SmartPlaybackController
     private let recommendations = StoreRecommendations()
+    private var queueFollower: StoreQueueFollower?
     let libraryRoot: URL
     /// Whether the library has any song to play.
     private var hasTracks = false
@@ -221,6 +222,12 @@ final class StorePlaybackStack {
             return await self.drawRecommendations(session: session)
         }
         recommendations.onAvailable = { [weak smartController] in smartController?.prepareUpcomingTracks() }
+        let follower = StoreQueueFollower(player: playerViewModel, listed: { [weak smartController] in smartController?.contextTracks ?? [] },
+                                          tracks: { [weak self, weak session] ids in
+            guard let self, let session else { throw StoreLibrarySessionError.closed }
+            return try await self.tracks(ids, session: session, keepsKnownStats: true)
+        })
+        queueFollower = follower
         return Task { [weak self, weak session] in
             self?.recommendations.refresh()
             await self?.lookForTracks(in: session)
@@ -242,6 +249,7 @@ final class StorePlaybackStack {
                         }
                     case .overflow: self.recommendations.refresh()
                     }
+                    follower.follow(event, in: session)
                     let queued = Set(self.playbackTracks.map(\.id.uuidString))
                     guard !queued.isEmpty else { continue }
                     var touched: StoreQueueChange
@@ -326,6 +334,7 @@ final class StorePlaybackStack {
     /// reads, system Now Playing), then the caches.
     func close() async {
         recommendations.close()
+        queueFollower?.close()
         // The controllers outlive the library; the next stack binds to them.
         playbackService.unbindAudioProcessingGlobals()
         playbackService.unbindAudioDSPDevices()

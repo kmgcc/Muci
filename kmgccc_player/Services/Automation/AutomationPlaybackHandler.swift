@@ -63,8 +63,10 @@ struct AutomationPlaybackHandler {
         case AutomationMethod.playbackPlayPlaylist:
             let playlist = try await call.playlist(try parameters.uuid("playlistID", required: true)!), start = try parameters.integer("startIndex", default: 0)
             let ids = try await call.session.read { try $0.playlistTrackIDs(playlist.id) }
+            // `startIndex` counts the playlist's own order, whatever its page is sorted by.
             guard ids.indices.contains(start) else { throw AutomationParameterError.outOfRange("startIndex") }
-            coordinator.playTracks(try await tracks(ids.map(AutomationLibraryQueries.uuid), call), startingAt: start)
+            coordinator.playTracks(try await tracks(ids.map(AutomationLibraryQueries.uuid), call), startingAt: start,
+                                   libraryQueueSource: .playlistInOwnOrder(playlist.id))
         case AutomationMethod.playbackToggle: coordinator.playPause()
         case AutomationMethod.playbackPause: coordinator.pause()
         case AutomationMethod.playbackNext: coordinator.next()

@@ -63,6 +63,7 @@ final class StoreLibrarySession {
     private weak var scheduler: BackgroundWorkScheduler?
     private var sourceAccess = StoreSourceAccess()
     private var fileOperationRetry: Task<Void, Never>?
+    private var recyclesDeletedSongs = false
     private var isClosing = false
     private var isClosed = false
     private var tasks: [Task<Void, Never>] = []
@@ -73,6 +74,11 @@ final class StoreLibrarySession {
         self.context = context
         self.choices = choices
         operations = LibraryOperationCoordinator(libraryID: context.id, sessionGeneration: context.generation)
+    }
+
+    /// What happens to the file of a song taken out of the library.
+    var deletedSongFiles: DeletedSongFiles {
+        isManaged ? .deleted : recyclesDeletedSongs ? .recycled : .kept
     }
 
     /// The library keeps its own copies; otherwise songs play in place.
@@ -169,6 +175,7 @@ final class StoreLibrarySession {
         home = StoreHomeModel(session: self)
         openSearch(store, info)
         await browse.loadOrders()
+        recyclesDeletedSongs = (try? await deletePolicy()) == .recycleSource
         track(Task { [weak self] in _ = await self?.carryOutFileOperations(includingTrash: false) })
     }
 
@@ -314,6 +321,7 @@ final class StoreLibrarySession {
 
     func setDeletePolicy(_ policy: ReferencedTrackDeletePolicy) async throws {
         _ = try await write { try await $0.setSetting("referencedTrackDeletePolicy", .text(policy.rawValue)) }
+        recyclesDeletedSongs = policy == .recycleSource
     }
 
     /// Where automation may move and delete files without asking; nil when

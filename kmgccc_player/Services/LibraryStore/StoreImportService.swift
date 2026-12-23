@@ -187,6 +187,23 @@ final class StoreImportService {
         }
     }
 
+    /// Known songs a look at a source found beside a new CUE sheet: the
+    /// sidebar offers the split, as after choosing the file again. Returns
+    /// how many splits wait.
+    func offerSplits(_ candidates: [(file: ScannedFile, match: ImportMatch)]) async -> Int {
+        let preparer = StoreImportPreparer(isManaged: false, questions: StoreImportQuestions(uiState: uiState, isInteractive: false))
+        for (file, match) in candidates {
+            guard !Task.isCancelled else { return 0 }
+            do { try await preparer.offerSplit(of: file, match: match) } catch {
+                Log.info("[StoreImport] no split offered for \(file.url.lastPathComponent): \(error)", category: .import)
+            }
+        }
+        let found = preparer.splits.all
+        for split in found { splits[split.proposal.id] = split }
+        uiState?.recordAudioProgramProposals(found.map(\.proposal))
+        return found.count
+    }
+
     /// Takes a source out; its songs leave the library and the files stay.
     func removeSource(_ id: String) async {
         do {
