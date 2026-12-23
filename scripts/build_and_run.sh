@@ -20,6 +20,10 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 # person: App-owned pickers take the path the caller passed and foreground
 # confirmations are answered yes. The App honors it only under the development
 # bundle identifier; see AutomationUnattended.swift.
+#
+# --test-mode sets KMGCCC_TEST_MODE=1 for automated runs: it turns on the debug
+# UI hooks and keeps onboarding, release notes, tips, update checks and the
+# seasonal decoration away. Combined with --upgrade-from, prompts still appear.
 DEV_IDENTITY=0
 FRESH_START=0
 UPGRADE_FROM=""
@@ -28,6 +32,7 @@ while (($# > 0)); do
         --dev) DEV_IDENTITY=1 ;;
         --unattended) DEV_IDENTITY=1; export KMGCCC_AUTOMATION_UNATTENDED=1 KMGCCC_LOG_PUBLIC=1 ;;
         --fresh) DEV_IDENTITY=1; FRESH_START=1 ;;
+        --test-mode) export KMGCCC_TEST_MODE=1 ;;
         --upgrade-from)
             DEV_IDENTITY=1
             UPGRADE_FROM="${2:-}"
@@ -53,6 +58,11 @@ if [[ -n "$UPGRADE_FROM" ]]; then
     export KMGCCC_DEBUG_PROMPTS_RESET=1
     export KMGCCC_DEBUG_INSTALL_HISTORY="upgrade:$UPGRADE_FROM"
     export KMGCCC_DEBUG_PROMPTS_FAST="${KMGCCC_DEBUG_PROMPTS_FAST:-1}"
+fi
+
+if [[ "${KMGCCC_TEST_MODE:-}" == "1" && "$CONFIGURATION" != "Debug" ]]; then
+    echo "error: test mode needs the Debug configuration" >&2
+    exit 2
 fi
 
 IDENTITY_BUILD_SETTINGS=()
@@ -108,7 +118,7 @@ esac
 case "$MODE" in
     run|--debug|debug|--logs|logs|--telemetry|telemetry|--verify|verify) ;;
     *)
-        echo "usage: $0 [--dev|--fresh|--unattended|--upgrade-from <build>] [run|--debug|--logs|--telemetry|--verify]" >&2
+        echo "usage: $0 [--dev|--fresh|--unattended|--upgrade-from <build>] [--test-mode] [run|--debug|--logs|--telemetry|--verify]" >&2
         exit 2
         ;;
 esac

@@ -21,8 +21,8 @@ import Metal
 enum SharedCoreImageContext {
     nonisolated static let context = CIContext(options: options)
 
-    /// Small tints that Art BK and the cassette skin render synchronously on
-    /// the main thread. On `context` they queued behind cover blur and motion
+    /// Small tints that the cassette skin renders synchronously on the main
+    /// thread. On `context` they queued behind cover blur and motion
     /// artwork renders and held the main thread until those finished, so this
     /// context submits through its own Metal queue. It also lives for the
     /// whole process and compiles only those few graphs.

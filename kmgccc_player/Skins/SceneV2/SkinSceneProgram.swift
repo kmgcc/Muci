@@ -276,6 +276,8 @@ final class SkinCompiledSceneNode: Identifiable {
     let cachesSteadyValues: Bool
     let camera: SkinCompiledProperty?
     let cameraInputs: SkinFrameInputs
+    /// The GPU layers among the children that draw into one drawable.
+    private(set) lazy var canvasPlan = SkinGPUCanvasPlan(children: type == "layer" && camera == nil && !SkinGPUCanvasPlan.isGPULayer(self) ? children : [])
 
     func values(_ context: SkinEvaluationContext) -> [String: SkinValue] {
         var result = nodeValues.mapValues { $0.evaluate(context) }

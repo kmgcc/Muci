@@ -448,7 +448,12 @@ final class AppSessionHost: ObservableObject {
         mainThreadStallMonitor.start()
         startMemoryPressureMonitoring()
         installProcessLifecycleHandlers()
-        take(await libraries.openAtLaunch())
+        var launch = await libraries.openAtLaunch()
+        // Test mode shows no setup, so the library is created here.
+        if case .noLibrary = launch, promptCoordinator.holdsBackUnsolicitedPrompts {
+            launch = await libraries.createDefault()
+        }
+        take(launch)
 
         #if DEBUG
         DebugCrashTrigger.scheduleIfRequested()
@@ -630,8 +635,10 @@ final class AppSessionHost: ObservableObject {
             offerLibraryUpgradeIfNeeded()
         }
         promptCoordinator.endLaunchSequence()
-        featureDiscovery?.start()
-        externalAudioCaptureGuide?.start(currentSource: playbackCoordinator?.activeSource ?? .local)
+        if !promptCoordinator.holdsBackUnsolicitedPrompts {
+            featureDiscovery?.start()
+            externalAudioCaptureGuide?.start(currentSource: playbackCoordinator?.activeSource ?? .local)
+        }
         Log.debug("[Lifecycle] launch prompts queued", category: .ui)
 
         UpdateCoordinator.shared.bindBackgroundWork(scheduler: backgroundWorkScheduler)

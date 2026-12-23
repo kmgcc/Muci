@@ -195,7 +195,8 @@ struct ArtistInfoEditSheet: View {
             defer { isArtworkGenerationInFlight = false }
             let sources = await editor.coverSources(ofArtist: original.id)
             let image = await ArtistArtworkGenerator.shared.generateArtwork(
-                artistName: original.draft.name, trackSources: sources)
+                artistName: original.draft.name, trackSources: sources,
+                pixelSide: ArtistArtworkGenerator.headerPixelSide)
             guard let pngData = image?.pngData() else {
                 artworkMessage = "无法生成封面"
                 return

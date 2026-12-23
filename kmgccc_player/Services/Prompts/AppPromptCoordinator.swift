@@ -16,9 +16,18 @@ import Foundation
 ///   follows right behind the one the user just closed.
 /// - The coordinator starts in the launch hold. The launch sequence submits
 ///   its prompts and then calls `endLaunchSequence()`.
+/// - In test mode every request the user did not initiate is dropped unseen.
 @MainActor
 final class AppPromptCoordinator {
-    static let shared = AppPromptCoordinator()
+    static let shared: AppPromptCoordinator = {
+        #if DEBUG
+        AppPromptCoordinator(
+            holdsBackUnsolicitedPrompts: PromptDebugLaunchOptions.current.holdsBackUnsolicitedPrompts
+        )
+        #else
+        AppPromptCoordinator()
+        #endif
+    }()
 
     static let defaultCooldown: TimeInterval = 60
 
@@ -26,6 +35,9 @@ final class AppPromptCoordinator {
         let id: AppPromptID
         let tier: AppPromptTier
     }
+
+    /// Always `false` outside test mode.
+    let holdsBackUnsolicitedPrompts: Bool
 
     private(set) var activePrompt: ActivePrompt?
     /// Seconds that discovery prompts and tips wait after a larger prompt closes.
@@ -41,14 +53,20 @@ final class AppPromptCoordinator {
     init(
         cooldownDuration: TimeInterval = AppPromptCoordinator.defaultCooldown,
         startsInLaunchHold: Bool = true,
+        holdsBackUnsolicitedPrompts: Bool = false,
         now: @escaping () -> Date = Date.init
     ) {
         self.cooldownDuration = cooldownDuration
         self.obstructions = startsInLaunchHold ? [.launchSequence] : []
+        self.holdsBackUnsolicitedPrompts = holdsBackUnsolicitedPrompts
         self.now = now
     }
 
     func submit(_ request: AppPromptRequest) {
+        guard request.isUserInitiated || !holdsBackUnsolicitedPrompts else {
+            Log.debug("[Prompts] held back \(request.id) in test mode", category: .ui)
+            return
+        }
         guard activePrompt?.id != request.id else { return }
         if let index = queue.firstIndex(where: { $0.id == request.id }) {
             queue[index] = request

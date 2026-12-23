@@ -61,7 +61,9 @@ final class OnboardingController {
     }
 
     private func request(isFirstLaunch: Bool) {
-        coordinator.submit(AppPromptRequest(id: .onboarding, tier: .blocking) { [weak self] in
+        coordinator.submit(AppPromptRequest(
+            id: .onboarding, tier: .blocking, isUserInitiated: !isFirstLaunch
+        ) { [weak self] in
             self?.present(isFirstLaunch: isFirstLaunch) ?? false
         })
     }
@@ -113,6 +115,7 @@ final class OnboardingController {
     /// once lyrics have arrived.
     private func inviteToFirstTrack() {
         invitationTask?.cancel()
+        guard !coordinator.holdsBackUnsolicitedPrompts else { return }
         invitationTask = Task { @MainActor [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: Self.invitationCheckInterval)

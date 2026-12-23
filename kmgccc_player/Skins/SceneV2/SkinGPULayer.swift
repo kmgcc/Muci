@@ -246,6 +246,8 @@ struct SkinGPULayerInputs {
     var camera: (@MainActor (Double, SkinLetMemo?) -> SkinSceneCamera)?
     /// Whether the layer's camera rests, given whether playback runs and scene time moves.
     var cameraStill: @MainActor (Bool, Bool) -> Bool
+    /// The size the children's frames read, when it is not the surface's own.
+    var contentSize: CGSize?
     var metricsID: String
     /// The package root, for a `shader` child's source and images.
     var resources: URL?
@@ -485,7 +487,7 @@ final class SkinGPULayerModel {
         frameCamera = camera
         frameSize = size
         if visible, opacity > 0.001 {
-            walk(inputs.node.children, locals: inputs.locals, cell: -1, local: .identity, depth: 0, size: size, opacity: opacity,
+            walk(inputs.node.children, locals: inputs.locals, cell: -1, local: .identity, depth: 0, size: inputs.contentSize ?? size, opacity: opacity,
                  camera: camera, now: now, pixelsPerPoint: pixelsPerPoint, sharedMemo: sharedMemo, into: &scene)
         }
         previousCamera = camera
@@ -1700,6 +1702,9 @@ final class SkinGPURenderer {
     private let presentGraded: MTLRenderPipelineState
     private let presentHDR: MTLRenderPipelineState
     private let presentGradedHDR: MTLRenderPipelineState
+    /// The same last pass blended over what a shared canvas already holds: plain and graded, for
+    /// each drawable format.
+    private let presentOver: SkinGPUPresenter.Pipelines
     private let emit: MTLRenderPipelineState
     private let bloomDown: MTLRenderPipelineState
     private let bloomUp: MTLRenderPipelineState
@@ -1820,6 +1825,10 @@ final class SkinGPURenderer {
               let presentGraded = pipeline("skinGPUPresentVertex", "skinGPUPresentGradedFragment", additive: nil),
               let presentHDR = pipeline("skinGPUPresentVertex", "skinGPUPresentFragment", additive: nil, format: Self.hdrFormat),
               let presentGradedHDR = pipeline("skinGPUPresentVertex", "skinGPUPresentGradedFragment", additive: nil, format: Self.hdrFormat),
+              let over = pipeline("skinGPUPresentVertex", "skinGPUPresentFragment", additive: false),
+              let overGraded = pipeline("skinGPUPresentVertex", "skinGPUPresentGradedFragment", additive: false),
+              let overHDR = pipeline("skinGPUPresentVertex", "skinGPUPresentFragment", additive: false, format: Self.hdrFormat),
+              let overGradedHDR = pipeline("skinGPUPresentVertex", "skinGPUPresentGradedFragment", additive: false, format: Self.hdrFormat),
               let emit = pipeline("skinGPUGlyphVertex", "skinGPUGlyphFragment", additive: true, format: Self.bloomFormat),
               let bloomDown = pipeline("skinGPUPresentVertex", "skinGPUBloomDownFragment", additive: nil, format: Self.bloomFormat),
               let bloomUp = pipeline("skinGPUPresentVertex", "skinGPUBloomUpFragment", additive: nil, format: Self.bloomFormat, keep: true),
@@ -1828,6 +1837,7 @@ final class SkinGPURenderer {
         self.device = device; self.queue = queue; self.atlas = SkinGPUGlyphAtlas(device: device)
         self.present = present; self.presentGraded = presentGraded
         self.presentHDR = presentHDR; self.presentGradedHDR = presentGradedHDR
+        presentOver = .init(plain: over, graded: overGraded, hdrPlain: overHDR, hdrGraded: overGradedHDR)
         self.emit = emit; self.bloomDown = bloomDown; self.bloomUp = bloomUp
         self.sampler = sampler; self.glyphSampler = glyphSampler; self.bloomSampler = bloomSampler
     }
@@ -2159,8 +2169,22 @@ final class SkinGPURenderer {
     /// A presenter for one layer, on this renderer's command queue so its passes run after the
     /// frame they finish.
     func makePresenter() -> SkinGPUPresenter {
-        SkinGPUPresenter(queue: queue, pipeline: present, graded: presentGraded,
-                         hdrPipeline: presentHDR, hdrGraded: presentGradedHDR, sampler: sampler)
+        SkinGPUPresenter(queue: queue, single: .init(plain: present, graded: presentGraded, hdrPlain: presentHDR, hdrGraded: presentGradedHDR),
+                         over: presentOver, sampler: sampler)
+    }
+
+    /// A transparent Display P3 layer for a surface or a shared canvas.
+    static func makeMetalLayer() -> CAMetalLayer {
+        let layer = CAMetalLayer()
+        layer.device = shared?.device
+        layer.pixelFormat = drawableFormat
+        layer.colorspace = CGColorSpace(name: CGColorSpace.displayP3)
+        layer.framebufferOnly = true
+        layer.isOpaque = false
+        // A third drawable lets the window server hold one a frame longer without this layer
+        // missing a frame.
+        layer.maximumDrawableCount = 3
+        return layer
     }
 
     /// The scene into `targets.surface`; the heat, the defocus, the lens and its edge blur at that
@@ -2332,22 +2356,29 @@ final class SkinGPURenderer {
 /// has not been committed yet, the layer skips its next frame instead of drawing over the surface
 /// it is about to read.
 nonisolated final class SkinGPUPresenter: @unchecked Sendable {
+    /// The last pass without and with a colour lookup, for each drawable format.
+    struct Pipelines {
+        let plain: MTLRenderPipelineState
+        let graded: MTLRenderPipelineState
+        let hdrPlain: MTLRenderPipelineState
+        let hdrGraded: MTLRenderPipelineState
+    }
+
     private let queue: MTLCommandQueue
-    private let pipeline: MTLRenderPipelineState
-    private let graded: MTLRenderPipelineState
-    private let hdrPipeline: MTLRenderPipelineState
-    private let hdrGraded: MTLRenderPipelineState
+    private let single: Pipelines
+    private let over: Pipelines
     private let sampler: MTLSamplerState
     private let work = DispatchQueue(label: "kmgccc.skin.gpu.present", qos: .userInteractive)
     private let lock = NSLock()
     private var pending = false
     private var waits: [Double] = []
 
-    init(queue: MTLCommandQueue, pipeline: MTLRenderPipelineState, graded: MTLRenderPipelineState,
-         hdrPipeline: MTLRenderPipelineState, hdrGraded: MTLRenderPipelineState, sampler: MTLSamplerState) {
-        self.queue = queue; self.pipeline = pipeline; self.graded = graded
-        self.hdrPipeline = hdrPipeline; self.hdrGraded = hdrGraded; self.sampler = sampler
+    init(queue: MTLCommandQueue, single: Pipelines, over: Pipelines, sampler: MTLSamplerState) {
+        self.queue = queue; self.single = single; self.over = over; self.sampler = sampler
     }
+
+    /// On the renderer's queue, so it runs after the frames already drawn.
+    func makeCommandBuffer() -> MTLCommandBuffer? { queue.makeCommandBuffer() }
 
     /// Whether the previous frame is still waiting for its drawable.
     var isBusy: Bool { lock.withLock { pending } }
@@ -2357,62 +2388,86 @@ nonisolated final class SkinGPUPresenter: @unchecked Sendable {
         lock.withLock { defer { waits.removeAll(keepingCapacity: true) }; return waits }
     }
 
-    /// Scale the scene into the drawable (or into `viewport`, a normalized `[0, 1]` sub-rect whose
-    /// exterior is cleared transparent without shading), then apply its grade and grain.
-    func present(_ surface: MTLTexture, to layer: CAMetalLayer, grain: Float, time: Float, pointScale: Float,
-                 lut: MTLTexture? = nil, lutAmount: Float = 0, viewport: CGRect? = nil, encodedHeadroom: Float = 1) {
+    /// Scale the finished surface into the drawable, then apply its grade and grain.
+    func present(_ frame: SkinGPUPresentation, to layer: CAMetalLayer) { present([frame], shared: false, to: layer) }
+
+    /// Several layers' surfaces over each other, first at the bottom; none clears the drawable.
+    func present(_ frames: [SkinGPUPresentation], to layer: CAMetalLayer) { present(frames, shared: true, to: layer) }
+
+    private func present(_ frames: [SkinGPUPresentation], shared: Bool, to layer: CAMetalLayer) {
         lock.withLock { pending = true }
         nonisolated(unsafe) let layer = layer
-        nonisolated(unsafe) let surface = surface
-        nonisolated(unsafe) let lut = lutAmount > 0 ? lut : nil
         work.async { [self] in
             defer { lock.withLock { pending = false } }
             let start = CACurrentMediaTime()
             let drawable = layer.nextDrawable()
             let waited = CACurrentMediaTime() - start
             lock.withLock { waits.append(waited) }
-            guard let drawable, let buffer = queue.makeCommandBuffer() else { return }
-            let pass = MTLRenderPassDescriptor()
-            pass.colorAttachments[0].texture = drawable.texture
-            if viewport != nil {
-                pass.colorAttachments[0].loadAction = .clear
-                pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
-            } else {
-                pass.colorAttachments[0].loadAction = .dontCare
-            }
-            pass.colorAttachments[0].storeAction = .store
-            if let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) {
-                let dw = drawable.texture.width, dh = drawable.texture.height
-                var viewW = dw, viewH = dh
-                if let rect = viewport, dw >= 1, dh >= 1 {
-                    let x0 = max(0, min(dw - 1, Int((Double(rect.minX) * Double(dw)).rounded())))
-                    let y0 = max(0, min(dh - 1, Int((Double(rect.minY) * Double(dh)).rounded())))
-                    let x1 = max(x0 + 1, min(dw, Int((Double(rect.maxX) * Double(dw)).rounded())))
-                    let y1 = max(y0 + 1, min(dh, Int((Double(rect.maxY) * Double(dh)).rounded())))
-                    viewW = x1 - x0
-                    viewH = y1 - y0
-                    encoder.setViewport(MTLViewport(originX: Double(x0), originY: Double(y0),
-                                                    width: Double(viewW), height: Double(viewH),
-                                                    znear: 0, zfar: 1))
-                    encoder.setScissorRect(MTLScissorRect(x: x0, y: y0, width: viewW, height: viewH))
-                }
-                var uniforms = SkinGPUPost(size: SIMD2(Float(viewW), Float(viewH)),
-                                           grain: grain, time: time, pointScale: pointScale, lut: min(1, lutAmount),
-                                           headroom: encodedHeadroom)
-                let isHDR = drawable.texture.pixelFormat == SkinGPURenderer.hdrFormat
-                let activePipeline = isHDR ? (lut == nil ? hdrPipeline : hdrGraded) : (lut == nil ? pipeline : graded)
-                encoder.setRenderPipelineState(activePipeline)
-                encoder.setFragmentBytes(&uniforms, length: MemoryLayout<SkinGPUPost>.stride, index: 0)
-                encoder.setFragmentTexture(surface, index: 0)
-                if let lut { encoder.setFragmentTexture(lut, index: 1) }
-                encoder.setFragmentSamplerState(sampler, index: 0)
-                encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
-                encoder.endEncoding()
-            }
+            guard let drawable, let buffer = makeCommandBuffer() else { return }
+            encode(frames, shared: shared, into: drawable.texture, buffer: buffer)
             buffer.present(drawable)
             buffer.commit()
         }
     }
+
+    /// A frame with a `viewport` (a normalized `[0, 1]` sub-rect) fills only that part; what no
+    /// frame covers is cleared transparent without shading.
+    func encode(_ frames: [SkinGPUPresentation], shared: Bool, into target: MTLTexture, buffer: MTLCommandBuffer) {
+        let pass = MTLRenderPassDescriptor()
+        pass.colorAttachments[0].texture = target
+        if shared || frames.first?.viewport != nil {
+            pass.colorAttachments[0].loadAction = .clear
+            pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
+        } else {
+            pass.colorAttachments[0].loadAction = .dontCare
+        }
+        pass.colorAttachments[0].storeAction = .store
+        guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+        defer { encoder.endEncoding() }
+        let dw = target.width, dh = target.height
+        let isHDR = target.pixelFormat == SkinGPURenderer.hdrFormat
+        let pipelines = shared ? over : single
+        encoder.setFragmentSamplerState(sampler, index: 0)
+        for frame in frames {
+            var x0 = 0, y0 = 0, x1 = dw, y1 = dh
+            if let rect = frame.viewport, dw >= 1, dh >= 1 {
+                x0 = max(0, min(dw - 1, Int((Double(rect.minX) * Double(dw)).rounded())))
+                y0 = max(0, min(dh - 1, Int((Double(rect.minY) * Double(dh)).rounded())))
+                x1 = max(x0 + 1, min(dw, Int((Double(rect.maxX) * Double(dw)).rounded())))
+                y1 = max(y0 + 1, min(dh, Int((Double(rect.maxY) * Double(dh)).rounded())))
+            }
+            encoder.setViewport(MTLViewport(originX: Double(x0), originY: Double(y0), width: Double(x1 - x0), height: Double(y1 - y0),
+                                            znear: 0, zfar: 1))
+            encoder.setScissorRect(MTLScissorRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0))
+            let lut = frame.lutAmount > 0 ? frame.lut : nil
+            var uniforms = SkinGPUPost(size: SIMD2(Float(x1 - x0), Float(y1 - y0)), grain: frame.grain, time: frame.time,
+                                       pointScale: frame.pointScale, lut: min(1, frame.lutAmount), headroom: frame.encodedHeadroom,
+                                       opacity: frame.opacity)
+            encoder.setRenderPipelineState(isHDR ? (lut == nil ? pipelines.hdrPlain : pipelines.hdrGraded)
+                                                 : (lut == nil ? pipelines.plain : pipelines.graded))
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<SkinGPUPost>.stride, index: 0)
+            encoder.setFragmentTexture(frame.surface, index: 0)
+            if let lut { encoder.setFragmentTexture(lut, index: 1) }
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+        }
+    }
+}
+
+/// One layer's finished surface and what the last pass still does to it.
+nonisolated struct SkinGPUPresentation: @unchecked Sendable {
+    var surface: MTLTexture
+    var grain: Float = 0
+    var time: Float = 0
+    var pointScale: Float = 1
+    var lut: MTLTexture?
+    var lutAmount: Float = 0
+    /// The part of the drawable it fills, normalized; nil fills all of it.
+    var viewport: CGRect?
+    var encodedHeadroom: Float = 1
+    /// Whether the surface holds light brighter than white.
+    var hdr = false
+    /// How far an entrance has faded the layer in, on a shared canvas.
+    var opacity: Float = 1
 }
 
 /// The surface: a Metal layer drawn on the display's own clock, at its full refresh rate, that
@@ -2431,7 +2486,7 @@ final class SkinGPULayerNSView: NSView {
     private var bokehTargets: SkinGPUBokehTargets?
     private var bokehKeepUntil = 0.0
     private let bokehTiming = SkinGPUBokehTiming()
-    private let presenter = SkinGPURenderer.shared?.makePresenter()
+    private lazy var presenter = canvas == nil ? SkinGPURenderer.shared?.makePresenter() : nil
     /// The display time of the last frame drawn, nil while the surface rests.
     private var lastDrawn: CFTimeInterval?
     /// Quantized step-print bucket last drawn so multiple GPU layers step in lockstep.
@@ -2453,10 +2508,19 @@ final class SkinGPULayerNSView: NSView {
     private var observing = false
     /// Reusable per-frame shared let memo (for lets independent of node-local bindings).
     private let sharedMemo = SkinLetMemo()
+    /// The canvas the layer shares with its neighbours; without one it presents its own drawable.
+    private let canvas: SkinGPUCanvas?
+    private var canvasOrder = 0
+    /// On a shared canvas, the layer's latest finished frame; nil while it draws nothing.
+    private(set) var presentation: SkinGPUPresentation?
+    /// On a shared canvas, whether the latest frame stands until an input changes.
+    private var resting = false
     private var metal: CAMetalLayer? { layer as? CAMetalLayer }
 
-    override init(frame: NSRect) {
-        super.init(frame: frame)
+    init(slot: SkinGPUCanvasSlot? = nil) {
+        canvas = slot?.canvas
+        canvasOrder = slot?.order ?? 0
+        super.init(frame: .zero)
         wantsLayer = true
         layerContentsRedrawPolicy = .never
     }
@@ -2464,16 +2528,7 @@ final class SkinGPULayerNSView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is unavailable") }
 
     override func makeBackingLayer() -> CALayer {
-        let layer = CAMetalLayer()
-        layer.device = SkinGPURenderer.shared?.device
-        layer.pixelFormat = SkinGPURenderer.drawableFormat
-        layer.colorspace = CGColorSpace(name: CGColorSpace.displayP3)
-        layer.framebufferOnly = true
-        layer.isOpaque = false
-        // A third drawable lets the window server hold one a frame longer without this layer
-        // missing a frame.
-        layer.maximumDrawableCount = 3
-        return layer
+        canvas == nil ? SkinGPURenderer.makeMetalLayer() : CALayer()
     }
 
     override var isFlipped: Bool { true }
@@ -2482,6 +2537,10 @@ final class SkinGPULayerNSView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         link?.invalidate(); link = nil
+        if let canvas {
+            if window == nil { canvas.leave(self) } else { immediateDraw = true; resting = false; canvas.join(self, order: canvasOrder) }
+            return
+        }
         guard window != nil else { return }
         let link = displayLink(target: self, selector: #selector(tick(_:)))
         let fastest = Float(max(60, window?.screen?.maximumFramesPerSecond ?? 60))
@@ -2515,7 +2574,18 @@ final class SkinGPULayerNSView: NSView {
     }
 
     /// Draws again from the next display frame; called when SwiftUI hands over new inputs.
-    func wake() { link?.isPaused = false }
+    func wake() {
+        resting = false
+        link?.isPaused = false
+        canvas?.wake()
+    }
+
+    /// The layer's place may move when an edited package reloads.
+    func update(slot: SkinGPUCanvasSlot?) {
+        guard let slot, let canvas, slot.order != canvasOrder else { return }
+        canvasOrder = slot.order
+        if window != nil { canvas.join(self, order: canvasOrder) }
+    }
 
     func update(inputs: SkinGPULayerInputs) {
         let seek = inputs.data.seekRevision
@@ -2533,6 +2603,26 @@ final class SkinGPULayerNSView: NSView {
     }
 
     @objc private func tick(_ link: CADisplayLink) {
+        guard let step = advance(link) else { return }
+        pace(link, drawn: step.drawn, waits: presenter?.takeWaits() ?? [])
+        // A skipped frame is drawn on the next tick, even when nothing moves any more.
+        if step.still && step.drawn && !lutPending { link.isPaused = true; lastDrawn = nil }
+    }
+
+    /// One display frame on a shared canvas: whether the layer has a new frame, and whether it
+    /// needs no more until an input changes.
+    func sharedStep(_ link: CADisplayLink, waits: [Double]) -> (drew: Bool, rests: Bool) {
+        guard !resting else { return (false, true) }
+        guard let step = advance(link) else { return (false, false) }
+        pace(link, drawn: step.drawn, waits: waits)
+        resting = step.still && step.drawn && !lutPending
+        if resting { lastDrawn = nil }
+        return (step.drawn, resting)
+    }
+
+    /// Draws the frame due at the link's next display time, or nil while a stepped frame rate
+    /// holds the last one.
+    private func advance(_ link: CADisplayLink) -> (drawn: Bool, still: Bool)? {
         let now = Date.timeIntervalSinceReferenceDate + (link.targetTimestamp - CACurrentMediaTime())
         var sampleNow = now
         var steppedBucket: Int64?
@@ -2555,7 +2645,7 @@ final class SkinGPULayerNSView: NSView {
                         } ?? true
                 }
                 if !immediateDraw, !apertureMoving, let lastStepBucket, bucket == lastStepBucket {
-                    return
+                    return nil
                 }
                 sampleNow = (immediateDraw || apertureMoving) ? now : Double(bucket) / fps
                 steppedBucket = apertureMoving ? nil : bucket
@@ -2593,20 +2683,17 @@ final class SkinGPULayerNSView: NSView {
             lastSampleNow = sampleNow
             immediateDraw = false
         }
-        pace(link, drawn: drawn)
-        // A skipped frame is drawn on the next tick, even when nothing moves any more.
-        if still && drawn && !lutPending { link.isPaused = true; lastDrawn = nil }
+        return (drawn, still)
     }
 
     /// Frame pacing for `skin.runtime`: frames that came later than one and a half display
     /// frames after the previous one, frames skipped while the last one waited for its
     /// drawable, and how long presents waited.
-    private func pace(_ link: CADisplayLink, drawn: Bool) {
+    private func pace(_ link: CADisplayLink, drawn: Bool, waits: [Double]) {
         guard let inputs = model.inputs else { return }
         let key = inputs.metricsID + "/" + inputs.node.id
         let displayInterval = max(1.0 / 240, link.targetTimestamp - link.timestamp)
         let interval = inputs.frameRate > 0 ? max(displayInterval, 1.0 / inputs.frameRate) : displayInterval
-        let waits = presenter?.takeWaits() ?? []
         var gap: Double?
         if drawn {
             if let lastDrawn { gap = link.timestamp - lastDrawn }
@@ -2628,9 +2715,9 @@ final class SkinGPULayerNSView: NSView {
 
     /// False when the frame was skipped because the previous one still waits for its drawable.
     private func draw(at now: Double) -> Bool {
-        guard let renderer = SkinGPURenderer.shared, let metal, let inputs = model.inputs, bounds.width >= 1, bounds.height >= 1 else { return true }
+        guard let renderer = SkinGPURenderer.shared, let inputs = model.inputs, bounds.width >= 1, bounds.height >= 1 else { return true }
         if presenter?.isBusy == true { return false }
-        let scale = metal.contentsScale
+        let scale = metal?.contentsScale ?? window?.backingScaleFactor ?? 2
         sharedMemo.reset()
         let rawAperture = model.aperture(at: now, bounds: bounds.size, sharedMemo: sharedMemo)
         let fullBounds = rawAperture.minX <= 0.25 && rawAperture.minY <= 0.25
@@ -2647,6 +2734,8 @@ final class SkinGPULayerNSView: NSView {
         let encodedHeadroom = SkinGPURenderer.encodedHeadroom(linear: linearHeadroom)
         if useHDR != hdrActive {
             hdrActive = useHDR
+        }
+        if let metal, metal.wantsExtendedDynamicRangeContent != useHDR {
             metal.pixelFormat = useHDR ? SkinGPURenderer.hdrFormat : SkinGPURenderer.drawableFormat
             metal.colorspace = CGColorSpace(name: useHDR ? CGColorSpace.extendedDisplayP3 : CGColorSpace.displayP3)
             metal.wantsExtendedDynamicRangeContent = useHDR
@@ -2666,14 +2755,16 @@ final class SkinGPULayerNSView: NSView {
             scratch = []
         }
         if heat == nil { heatTargets = nil }
-        // The drawable holds the full layer's pixels (more only while there is grain) and stays
-        // fixed-size across aperture transitions so `CAMetalLayer` never reallocates or flashes.
-        let drawableShare = Self.drawableShare(inputs)
-        let drawableWidth = max(1, Int((bounds.width * scale * drawableShare).rounded()))
-        let drawableHeight = max(1, Int((bounds.height * scale * drawableShare).rounded()))
-        if metal.drawableSize.width != CGFloat(drawableWidth) || metal.drawableSize.height != CGFloat(drawableHeight) {
-            metal.drawableSize = CGSize(width: drawableWidth, height: drawableHeight)
-            DebugUIHooks.record("gpu-layer surface=\(width)x\(height) drawable=\(drawableWidth)x\(drawableHeight) bounds=\(Int(bounds.width))x\(Int(bounds.height)) scale=\(scale) share=\(share)")
+        if let metal {
+            // The drawable holds the full layer's pixels (more only while there is grain) and stays
+            // fixed-size across aperture transitions so `CAMetalLayer` never reallocates or flashes.
+            let drawableShare = Self.drawableShare(inputs)
+            let drawableWidth = max(1, Int((bounds.width * scale * drawableShare).rounded()))
+            let drawableHeight = max(1, Int((bounds.height * scale * drawableShare).rounded()))
+            if metal.drawableSize.width != CGFloat(drawableWidth) || metal.drawableSize.height != CGFloat(drawableHeight) {
+                metal.drawableSize = CGSize(width: drawableWidth, height: drawableHeight)
+                DebugUIHooks.record("gpu-layer surface=\(width)x\(height) drawable=\(drawableWidth)x\(drawableHeight) bounds=\(Int(bounds.width))x\(Int(bounds.height)) scale=\(scale) share=\(share)")
+            }
         }
         let bokeh = defocus(inputs, now: now, renderer: renderer, width: width, height: height, activeWidth: activeSize.width)
         // The heat, defocus and lens passes ping-pong between the surface and one more surface.
@@ -2686,13 +2777,16 @@ final class SkinGPULayerNSView: NSView {
         let scene = model.scene(at: now, size: activeSize, camera: camera, pixelsPerPoint: scale * share, sharedMemo: sharedMemo)
         // An empty surface draws one clear frame and then hides, so the window server has
         // nothing of it to composite until something appears again.
-        if scene.items.isEmpty {
+        if canvas != nil {
+            // Nothing of the layer goes on the canvas.
+            if scene.items.isEmpty { presentation = nil; return true }
+        } else if let metal, scene.items.isEmpty {
             if metal.isHidden { return true }
             if clearedEmpty { metal.isHidden = true; return true }
             clearedEmpty = true
         } else {
             clearedEmpty = false
-            if metal.isHidden { metal.isHidden = false }
+            if let metal, metal.isHidden { metal.isHidden = false }
         }
         // The bloom's pyramid, sized to how far this frame's widest light reaches. Levels a
         // smaller light leaves unused stay allocated, so a light that grows again reuses them.
@@ -2737,9 +2831,11 @@ final class SkinGPULayerNSView: NSView {
             width: aperture.width / bounds.width,
             height: aperture.height / bounds.height
         )
-        presenter?.present(finished, to: metal, grain: frame.grain, time: frame.time, pointScale: frame.pointScale,
-                           lut: lut?.texture, lutAmount: Float(inputs.lut?.amount ?? 0), viewport: presentViewport,
-                           encodedHeadroom: encodedHeadroom)
+        let output = SkinGPUPresentation(surface: finished, grain: frame.grain, time: frame.time, pointScale: frame.pointScale,
+                                         lut: lut?.texture, lutAmount: Float(inputs.lut?.amount ?? 0), viewport: presentViewport,
+                                         encodedHeadroom: encodedHeadroom, hdr: useHDR)
+        if canvas != nil { presentation = output }
+        else if let metal { presenter?.present(output, to: metal) }
         lastDrawnAperture = aperture
         SkinSceneRuntimeMetrics.shared.frame(inputs.metricsID, audioReaders: inputs.data.audioReaders.count)
         return true
@@ -2780,14 +2876,16 @@ final class SkinGPULayerNSView: NSView {
 
 struct SkinGPULayerSurface: NSViewRepresentable {
     let inputs: SkinGPULayerInputs
+    var slot: SkinGPUCanvasSlot?
 
     func makeNSView(context: Context) -> SkinGPULayerNSView {
-        let view = SkinGPULayerNSView(frame: .zero)
+        let view = SkinGPULayerNSView(slot: slot)
         view.update(inputs: inputs)
         return view
     }
 
     func updateNSView(_ view: SkinGPULayerNSView, context: Context) {
+        view.update(slot: slot)
         view.update(inputs: inputs)
     }
 }

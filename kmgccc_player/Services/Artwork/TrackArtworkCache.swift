@@ -763,8 +763,9 @@ actor TrackArtworkCache {
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceThumbnailMaxPixelSize: max(1, maxPixelSize),
         ]
-        guard let cgImage = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
         else { return nil }
+        let cgImage = SurfaceBackedImage.make(from: thumbnail)
         return NSImage(
             cgImage: cgImage,
             size: CGSize(width: cgImage.width, height: cgImage.height)

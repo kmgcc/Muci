@@ -257,7 +257,8 @@ final class AutomationIPCServer {
     ) async -> AutomationResponse {
         #if DEBUG
         // Local Agent test hooks. They share the Automation socket and secret,
-        // but exist only in Debug builds and require KMGCCC_DEBUG_UI_HOOKS=1.
+        // but exist only in Debug builds and require KMGCCC_DEBUG_UI_HOOKS=1
+        // or KMGCCC_TEST_MODE=1.
         if request.method.hasPrefix("debug.") {
             return await DebugAutomationHandler(appSession: appSession).handle(request)
         }

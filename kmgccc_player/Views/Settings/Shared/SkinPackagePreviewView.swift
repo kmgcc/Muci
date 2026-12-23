@@ -144,7 +144,7 @@ enum SkinPackagePreviewCache {
     private static var images: [String: NSImage] = [:]
 
     static func silhouette(for skin: PackagedSkin, surface: SkinSurface) -> SkinSceneSilhouette? {
-        guard let program = skin.programs[surface.rawValue] ?? skin.programs["default"] else { return nil }
+        guard let program = skin.scenes.program(for: surface) else { return nil }
         let key = skin.id + "|" + surface.rawValue
         // A reload compiles a new program, which replaces the entry.
         if let entry = silhouettes[key], entry.root === program.root { return entry.silhouette }

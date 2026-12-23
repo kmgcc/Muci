@@ -67,7 +67,7 @@ extension NowPlayingSkin {
         if descriptor.capabilities?.playbackControlsVisibility == .alwaysVisible { return false }
         if scene == nil { return true }
         guard let package = self as? PackagedSkin,
-              let program = package.programs[SkinSurface.fullscreen.rawValue] ?? package.programs["default"] else {
+              let program = package.scenes.program(for: .fullscreen) else {
             return false
         }
         return program.root.readsPlaybackControlsAutoHide || program.root.hasUnmanagedMiniPlayer

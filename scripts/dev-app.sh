@@ -5,7 +5,8 @@ set -euo pipefail
 #
 # It talks to the App through the normal Automation socket and captures windows
 # with ScreenCaptureKit. It never activates the App, moves the cursor or uses
-# AppleScript. The App must have been started with KMGCCC_DEBUG_UI_HOOKS=1.
+# AppleScript. The App must have been started with KMGCCC_TEST_MODE=1, which also
+# keeps prompts and seasonal effects away, or with KMGCCC_DEBUG_UI_HOOKS=1.
 #
 #   ./scripts/dev-app.sh pid
 #   ./scripts/dev-app.sh state [--json]
@@ -39,7 +40,7 @@ app_pid() {
 require_socket() {
     if [[ ! -S "$SOCKET" ]]; then
         echo "error: Muci Dev automation socket not found at $SOCKET" >&2
-        echo "       start it with: KMGCCC_DEBUG_UI_HOOKS=1 ./scripts/build_and_run.sh --dev" >&2
+        echo "       start it with: ./scripts/build_and_run.sh --dev --test-mode" >&2
         exit 1
     fi
 }
@@ -112,7 +113,7 @@ case "$command" in
         "$CAPTURE" frames --pid "$pid" --out-dir "$dir" --count "$count" --interval-ms "$interval"
         ;;
     *)
-        /usr/bin/sed -n '5,18p' "$0"
+        /usr/bin/sed -n '5,19p' "$0"
         exit 2
         ;;
 esac
