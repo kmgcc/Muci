@@ -1357,7 +1357,7 @@
 			repositoryURL = "https://github.com/kmgcc/melismakit.git";
 			requirement = {
 				kind = revision;
-				revision = 16290269da2275cd1f0f9d0e14196d0b3eebfe83;
+				revision = 90b32742826e50b6a91c9aaba1b12f39f84d3ef9;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */

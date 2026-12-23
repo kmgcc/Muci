@@ -1,12 +1,12 @@
 {
-  "originHash" : "5dd2bf88c1d0655856d1a4e88e70aeaf3fb9c6f7c267ee4fc2bb1a3bd5e013fa",
+  "originHash" : "b973ec6523dcb3b4e7783d31dc6b0ead5c8396814bf46f5b9611b9872f0152c9",
   "pins" : [
     {
       "identity" : "melismakit",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/kmgcc/melismakit.git",
       "state" : {
-        "revision" : "16290269da2275cd1f0f9d0e14196d0b3eebfe83"
+        "revision" : "90b32742826e50b6a91c9aaba1b12f39f84d3ef9"
       }
     },
     {
