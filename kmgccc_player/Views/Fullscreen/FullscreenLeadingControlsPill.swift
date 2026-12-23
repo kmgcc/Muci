@@ -31,13 +31,17 @@ struct FullscreenLeadingControlsPill: View {
 
             if showsLyricsButton { lyricsVisibilityButton(size: size) }
 
-            quickAppearanceButton(size: size)
-                .opacity((alwaysShowsQuickPanel || controls.isLeftActionsExpanded) ? 1 : 0)
-                .allowsHitTesting(alwaysShowsQuickPanel || controls.isLeftActionsExpanded)
-                .accessibilityHidden(!alwaysShowsQuickPanel && !controls.isLeftActionsExpanded)
+            // Insert the quick-appearance button only while it is available.
+            // Keeping a hidden third fixed-width button inside the two-button
+            // frame made the row overflow its capsule, and the later insertion
+            // shifted the exit/lyrics hit targets under a resting pointer.
+            if alwaysShowsQuickPanel || controls.isLeftActionsExpanded || controls.isQuickAppearancePanelPresented {
+                quickAppearanceButton(size: size)
+                    .transition(.opacity)
+            }
         }
         .frame(
-            width: usesContainerWidth ? nil : size * CGFloat(1 + (showsLyricsButton ? 1 : 0) + ((alwaysShowsQuickPanel || controls.isLeftActionsExpanded) ? 1 : 0)),
+            width: usesContainerWidth ? nil : size * CGFloat(1 + (showsLyricsButton ? 1 : 0) + ((alwaysShowsQuickPanel || controls.isLeftActionsExpanded || controls.isQuickAppearancePanelPresented) ? 1 : 0)),
             height: size,
             alignment: .leading
         )
