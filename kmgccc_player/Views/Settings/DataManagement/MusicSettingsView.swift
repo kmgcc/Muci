@@ -36,6 +36,8 @@ struct MusicSettingsView: View {
             librarySection
                 .settingsSearchAnchor("library.libraries")
             if let session = appSession.storeSession {
+                StorageBackupsSection(session: session, refresh: {})
+                    .settingsSearchAnchor("library.backups")
                 StoreLibraryOverviewSection(session: session)
                     .settingsSearchAnchor("library.overview")
                 if !session.isManaged { StoreSourceSettings(session: session) }

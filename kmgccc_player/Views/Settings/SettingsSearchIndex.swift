@@ -214,6 +214,7 @@ nonisolated enum SettingsSearchIndex {
         add(.library, nil, nil, "library.overview", [("资料库概览", "歌曲 专辑 格式")])
         add(.library, nil, nil, "library.sources", [("音乐来源", "文件夹 添加 扫描 同步")])
         add(.library, nil, nil, "library.scan", [("自动扫描资料库", "文件夹 来源 刷新 同步")])
+        add(.library, nil, nil, "library.backups", [("自动备份", "资料库 备份 恢复 还原"), ("恢复备份", "资料库 还原 回退 删除备份")])
         add(.library, nil, nil, "library.deletion", [("删除歌曲", "音乐来源 偏好 删除原文件")])
         add(.library, nil, nil, "library.enrichment", [
             ("导入时延后补全歌曲信息", "歌词 封面 后台"),
@@ -235,8 +236,8 @@ nonisolated enum SettingsSearchIndex {
         add(.data, 0, "后台任务", "background.task.next-song", [("下一首预加载", "后台 播放 准备")])
         add(.data, 0, "后台任务", "background.task.lyrics-index", [("歌词库更新", "后台 歌词 索引")])
         add(.data, 0, "后台任务", "background.task.maintenance", [("缓存整理", "后台 清理 缓存")])
+        add(.data, 0, "后台任务", "background.task.backup", [("自动备份", "资料库 备份 恢复 还原 后台")])
         add(.data, 1, "存储空间", "storage.library", [("重建索引", "资料库 存储空间 扫描")])
-        add(.data, 1, "存储空间", "storage.backups", [("自动备份", "资料库 备份 恢复 还原"), ("恢复备份", "资料库 还原 回退 删除备份")])
         add(.data, 1, "存储空间", "storage.cache", [("清理缓存", "存储空间 封面 歌词 清理全部")])
         add(.data, 1, "存储空间", "storage.app", [("App 存储空间", "应用 数据 磁盘")])
         add(.data, 2, "重置", "reset.main", [("重置应用设置与状态", "恢复默认 清除设置")])

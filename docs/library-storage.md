@@ -49,7 +49,7 @@ sqlite3 -readonly "$HOME/Music/Muci Library/Library.sqlite" \
   "SELECT title, artist_display, album_title FROM track ORDER BY added_at DESC LIMIT 10;"
 ```
 
-单独复制 `Library.sqlite` 时，仍在 `-wal` 文件中的修改不会一起带走。需要副本时使用「设置 › 存储与维护 › 存储空间」中的立即备份，或 `muci-automation storage backup`。
+单独复制 `Library.sqlite` 时，仍在 `-wal` 文件中的修改不会一起带走。需要副本时使用「设置 › 资料库」中的立即备份，或 `muci-automation storage backup`。
 
 约定：
 

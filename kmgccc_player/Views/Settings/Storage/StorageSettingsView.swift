@@ -44,9 +44,6 @@ struct StorageSettingsView: View {
             }
             .settingsSearchAnchor("storage.library")
 
-            StorageBackupsSection(session: appSession.storeSession, refresh: refresh)
-                .settingsSearchAnchor("storage.backups")
-
             SettingsSection("缓存") {
                 VStack(alignment: .leading, spacing: SettingsStyleTokens.groupSpacing) {
                     ForEach(StorageCategory.cacheCategories) { category in
