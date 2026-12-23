@@ -196,7 +196,14 @@ struct StoreTrackListView: View {
                             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.contentSpace)).minY } action: {
                                 rowsTop = $0
                             }
-                            .transaction { $0.animation = nil }
+                            .transaction { transaction in
+                                // The rows below a drag have to travel to their new
+                                // places. Suppress scroll-driven layout animation at
+                                // every other time, including the cleanup after the drag.
+                                if !(page.multiselect.isActive && page.multiselect.isDragActive) {
+                                    transaction.animation = nil
+                                }
+                            }
                     }
                     if !more.isEmpty {
                         Text("更多结果")
