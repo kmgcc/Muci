@@ -565,7 +565,10 @@ final class SkinSystemTests: XCTestCase {
         let program = try SkinSceneCompiler.compile(document)
         XCTAssertEqual(program.root.lyricsUserSettings, ["font"])
         XCTAssertTrue(program.root.readsBackdrop)
-        XCTAssertFalse(try XCTUnwrap(SkinBuiltinSceneTemplates.program("classicLED")).root.readsBackdrop)
+        // Player controls follow the backdrop unless told otherwise.
+        XCTAssertTrue(try XCTUnwrap(SkinBuiltinSceneTemplates.program("classicLED")).root.readsBackdrop)
+        let plain = try JSONDecoder().decode(SkinSceneV2Document.self, from: Data(#"{"root":{"type":"layer","children":[{"type":"text","text":"a"}]}}"#.utf8))
+        XCTAssertFalse(try SkinSceneCompiler.compile(plain).root.readsBackdrop)
         XCTAssertTrue(try XCTUnwrap(SkinBuiltinSceneTemplates.program("coverGradientBlur")).root.readsBackdrop)
 
         var configuration = NativeLyricsConfigurationMapper.base(role: .fullscreen)
