@@ -207,3 +207,30 @@ final class MetalLayerDrawablesTests: XCTestCase {
         XCTAssertEqual(MelismaMeshBackdropView.Coordinator.drawableSize(for: .zero), CGSize(width: 1, height: 1))
     }
 }
+
+final class TintedBackgroundListTests: XCTestCase {
+    private typealias Background = TintedBackground
+
+    func testListHoldsWhatIsShownAndStaysWithinTheBudget() {
+        let list = TintedBackground.wanted(
+            sources: [4, 7, 9], phase: 2, visibleVariants: [1], variantCount: 4, capacity: 3)
+        XCTAssertEqual(list, [Background(source: 9, variant: 1), Background(source: 4, variant: 1), Background(source: 9, variant: 0)])
+    }
+
+    func testShownBackgroundsAreKeptEvenAboveTheBudget() {
+        let list = TintedBackground.wanted(
+            sources: [0, 1], phase: 0, visibleVariants: [2, 0, 2], variantCount: 3, capacity: 1)
+        XCTAssertEqual(Set(list), [
+            Background(source: 0, variant: 0), Background(source: 0, variant: 2),
+            Background(source: 1, variant: 0), Background(source: 1, variant: 2),
+        ])
+        XCTAssertEqual(list.count, 4)
+    }
+
+    func testListWithoutContainersOrSources() {
+        XCTAssertEqual(TintedBackground.wanted(
+            sources: [], phase: 3, visibleVariants: [0], variantCount: 2, capacity: 3), [])
+        XCTAssertEqual(TintedBackground.wanted(
+            sources: [5], phase: 3, visibleVariants: [9], variantCount: 2, capacity: 0), [Background(source: 5, variant: 1)])
+    }
+}
