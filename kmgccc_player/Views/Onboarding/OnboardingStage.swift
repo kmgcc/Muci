@@ -12,7 +12,7 @@ import SwiftUI
 /// What the panel shows. Each page after the features has its own, and so
 /// does the upgrade of an old library.
 enum OnboardingScene: Hashable {
-    case sources, localMusic, appleMusic, otherPlayers, firstTrack, libraryUpgrade
+    case sources, localMusic, appleMusic, otherPlayers, firstTrack, libraryUpgrade, libraryUpgraded
 
     /// The features fill the card and have no panel.
     init?(step: OnboardingModel.Step) {
@@ -28,7 +28,7 @@ enum OnboardingScene: Hashable {
 
     var usesCharacters: Bool {
         switch self {
-        case .sources, .localMusic, .libraryUpgrade: false
+        case .sources, .localMusic, .libraryUpgrade, .libraryUpgraded: false
         case .appleMusic, .otherPlayers, .firstTrack: true
         }
     }
@@ -41,6 +41,7 @@ enum OnboardingScene: Hashable {
         case .otherPlayers: "连接\n其他播放器"
         case .firstTrack: "播放你的\n第一首歌"
         case .libraryUpgrade: "升级\n你的资料库"
+        case .libraryUpgraded: "你的资料库\n已升级"
         }
     }
 
@@ -51,7 +52,7 @@ enum OnboardingScene: Hashable {
         case .appleMusic: .red
         case .otherPlayers: .purple
         case .firstTrack: .yellow
-        case .libraryUpgrade: .green
+        case .libraryUpgrade, .libraryUpgraded: .green
         }
     }
 }
@@ -185,7 +186,7 @@ private struct OnboardingStage: View {
             }
         case .firstTrack:
             record(time: time, size: size)
-        case .libraryUpgrade:
+        case .libraryUpgrade, .libraryUpgraded:
             ZStack {
                 tide(
                     ["music.note", "text.quote", "photo", "music.note.list", "heart.fill", "clock"],

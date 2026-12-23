@@ -107,6 +107,9 @@ final class LibraryMigrationController {
     /// Old libraries that wait to be upgraded.
     var waiting: [LegacyLibrary] { libraries.legacyLibraries.filter { !$0.isMigrated } }
 
+    /// The one to offer: whose upgrade stopped midway, else the first.
+    var nextWaiting: LegacyLibrary? { waiting.first { $0.started != nil } ?? waiting.first }
+
     /// Where the new library goes.
     var targetParent: URL? { plan.map { URL(fileURLWithPath: $0.finalPath, isDirectory: true).deletingLastPathComponent() } }
     var isResuming: Bool { library?.started != nil }
@@ -323,6 +326,14 @@ final class LibraryMigrationController {
     }
 
     // MARK: Report
+
+    /// Titles of songs in the new library, by ID.
+    func songTitles(_ ids: [String]) async -> [String: String] {
+        guard !ids.isEmpty, let session = libraries.session, let library,
+              session.context.id.uuidString.caseInsensitiveCompare(library.id) == .orderedSame else { return [:] }
+        let songs = (try? await session.read { try $0.playbackSnapshots(ids).value }) ?? []
+        return Dictionary(songs.map { ($0.id, $0.title) }, uniquingKeysWith: { first, _ in first })
+    }
 
     /// Written into the new library, finished or not.
     var reportURL: URL? {
