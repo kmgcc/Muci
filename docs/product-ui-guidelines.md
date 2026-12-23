@@ -110,6 +110,21 @@ first responder / field editor，让实际输入控件退出编辑；仅隐藏�
 验收路径包括：点击输入框并输入，点击空白处后光标退出且后续按键不再写入原输入框；再次
 点击输入框可继续编辑，其他控件仍可正常操作。真实界面验证仍遵循仓库的构建与实测授权规则。
 
+### 滚动条
+
+滚动条宽 17pt。浮动样式画在内容之上，常驻样式占用内容宽度，两种样式都须保证文字和按钮可见、可点。
+
+- **整页列表**：左右边距至少 18pt。滚动区延伸到工具栏下方时，用
+  `contentMargins(.top, _, for: .scrollIndicators)` 让滚动条从工具栏下缘开始。
+- **弹窗和面板**：滚动条放进外围已有的留白，内容与标题、按钮保持对齐。`AppPopupScrollRegion`
+  已内置；其他 `ScrollView` 对内容使用 `scrollbarContentInset(_:)`，对滚动视图使用
+  `scrollbarViewport(outset:)`，后者写在遮罩之后。外围有裁切时，裁切范围须包含这段留白。
+- **卡片内的列表**：没有外围留白时，由行内右边距让开滚动条，表头使用同样的边距。
+- **多行编辑器**：使用 `textEditorScrollbarInset(_:)`。
+- **延伸到侧栏或面板下方的页面**：滚动条留在可见区域内，不能被面板遮住。
+
+验收时在系统设置中分别选择“滚动时”和“始终”显示滚动条。
+
 ### 弹窗和面板
 
 App-owned 弹窗使用 AppPopupFrame、AppPopupScrollRegion 和共享胶囊按钮。AppDialogFrame、

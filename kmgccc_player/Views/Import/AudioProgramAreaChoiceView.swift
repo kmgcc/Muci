@@ -1,3 +1,4 @@
+import PopupKit
 import SwiftUI
 
 @MainActor
@@ -55,7 +56,9 @@ struct AudioProgramAreaChoiceView: View {
                             Text(title).font(.callout).frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
+                    .scrollbarContentInset()
                 }
+                .scrollbarViewport(outset: ScrollbarGutter.width)
                 .frame(maxHeight: 220)
             }
         } footer: {

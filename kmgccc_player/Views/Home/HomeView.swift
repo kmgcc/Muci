@@ -15,6 +15,7 @@
 
 import AppKit
 import MotionKit
+import PopupKit
 import SwiftUI
 
 /// The Home page: the sections in the user's order over the ambient
@@ -152,7 +153,10 @@ struct HomePage: View {
                     mode: mode,
                     contentWidth: contentWidth,
                     centerLeftPad: centerLeftPad,
-                    centerRightPad: centerRightPad
+                    centerRightPad: centerRightPad,
+                    // The inset is rounded to 8pt; half a step keeps the
+                    // scroller from slipping under the pane.
+                    scrollerTrailingInset: rightInset > 0 ? rightInset + 4 : 0
                 )
             }
         }
@@ -164,7 +168,8 @@ struct HomePage: View {
         mode: HomeLayoutMode,
         contentWidth: CGFloat,
         centerLeftPad: CGFloat,
-        centerRightPad: CGFloat
+        centerRightPad: CGFloat,
+        scrollerTrailingInset: CGFloat
     ) -> some View {
         // Pre-resolve theme values once at this level so child sections
         // receive them as plain `let` parameters and don't need their own
@@ -213,7 +218,14 @@ struct HomePage: View {
             .padding(.top, 56)
             .padding(.bottom, 24)
             .frame(maxWidth: .infinity, alignment: .top)
+            // The side paddings already include the scroller's column.
+            .scrollbarContentInset(0)
         }
+        // Home spans the whole window, under the sidebar and lyrics panes. Keep
+        // the scroller at the center column's edge and below the toolbar, where
+        // it is visible and receives the pointer.
+        .contentMargins(.trailing, scrollerTrailingInset, for: .scrollIndicators)
+        .contentMargins(.top, 56, for: .scrollIndicators)
         // SwiftUI-native scroll offset observation. Replaces the previous
         // AppKit `enclosingScrollView` probe, which on Home was hosted via
         // `.background(...)` outside the inner NSScrollView and therefore
@@ -225,6 +237,7 @@ struct HomePage: View {
         } action: { _, newValue in
             ambientMotion.setScrollOffset(newValue)
         }
+        .scrollbarViewport()
         .task(id: homeArtworkPreheatToken(mode: mode, sectionOrder: settings.homeSectionOrder)) {
             warmArtwork?(mode, settings.homeSectionOrder)
         }

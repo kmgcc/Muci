@@ -211,6 +211,7 @@ struct StoreCollectionListView: View {
                 .padding(.horizontal, Constants.Layout.listHorizontalPadding)
                 .padding(.top, 16 + toolbarTopInset)
             }
+            .contentMargins(.top, toolbarTopInset, for: .scrollIndicators)
             .frame(width: proxy.size.width, height: proxy.size.height + toolbarTopInset, alignment: .topLeading)
             .modifier(
                 ScrollEdgeFadeTrackingMask(

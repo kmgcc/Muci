@@ -281,7 +281,7 @@ struct BatchTrackEditSheet: View {
     }
 
     private var queuePanel: some View {
-        AppPopupScrollRegion {
+        AppPopupScrollRegion(scrollbarGutter: 0) {
             LazyVStack(spacing: 8) {
                 ForEach(Array(trackSnapshots.enumerated()), id: \.element.listRowID) { index, snapshot in
                     queueRow(snapshot: snapshot, index: index)
@@ -372,7 +372,7 @@ struct BatchTrackEditSheet: View {
                 .padding(.top, 14)
 
             TrackInfoEditorTabPages(tabs: TrackInfoEditorTab.allCases, selection: selectedTab) { tab in
-                AppPopupScrollRegion {
+                AppPopupScrollRegion(scrollbarGutter: 0) {
                     VStack(alignment: .leading, spacing: SettingsStyleTokens.sectionSpacing) {
                         editorTabPage(tab)
                     }

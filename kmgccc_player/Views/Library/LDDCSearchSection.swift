@@ -6,6 +6,7 @@
 //  Embedded in TrackEditSheet for searching and applying lyrics.
 //
 
+import PopupKit
 import SwiftUI
 import os.log
 
@@ -393,7 +394,9 @@ struct LDDCSearchSection: View {
                     }
                 }
                 .padding(4)
+                .scrollbarContentInset(0)
             }
+            .scrollbarViewport()
             .frame(maxHeight: 340)
             .appPopupContentBackground()
             .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -622,7 +625,9 @@ struct LDDCSearchSection: View {
                     .monospacedDigit()
                     .foregroundStyle(appFgTertiary)
             }
-            .padding(.horizontal, 8)
+            .padding(.leading, 8)
+            // The score stops before the list's scroller.
+            .padding(.trailing, 16)
             .padding(.vertical, 6)
             .background(
                 selectedCandidate?.id == candidate.id

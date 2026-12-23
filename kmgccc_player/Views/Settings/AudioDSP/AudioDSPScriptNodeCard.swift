@@ -11,6 +11,7 @@
 //  without compiling again. One action saves, compiles and applies the source.
 //
 
+import PopupKit
 import SwiftUI
 
 @MainActor
@@ -130,7 +131,7 @@ struct AudioDSPScriptNodeCard: View {
             TextEditor(text: $sourceText)
                 .font(.system(size: 12, design: .monospaced))
                 .scrollContentBackground(.hidden)
-                .padding(Self.sourcePadding)
+                .textEditorScrollbarInset(Self.sourcePadding)
                 .frame(height: sourceEditorHeight)
                 .background(
                     RoundedRectangle(cornerRadius: 8, style: .continuous)

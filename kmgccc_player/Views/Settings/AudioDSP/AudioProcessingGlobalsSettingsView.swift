@@ -1,6 +1,7 @@
 import AppKit
 import MotionKit
 import MuciLibraryStore
+import PopupKit
 import SwiftUI
 
 @MainActor
@@ -154,8 +155,10 @@ struct AudioProcessingGlobalsSettingsView: View {
                             }
                         }
                         .padding(.vertical, 4)
+                        .scrollbarContentInset()
                     }
                     .modifier(ScrollEdgeFadeTrackingMask(topFadeHeight: 14, bottomFadeHeight: 14))
+                    .scrollbarViewport(outset: SettingsStyleTokens.groupPadding)
                     .frame(maxHeight: 220)
                 }
             }

@@ -221,6 +221,7 @@ struct StoreTrackListView: View {
             .onChange(of: browse.revealRequest, initial: true) { _, request in
                 reveal(request, ids: ids, viewport: proxy.size.height)
             }
+            .contentMargins(.top, scrollFadeTopChromeInset, for: .scrollIndicators)
             .frame(width: proxy.size.width, height: proxy.size.height + scrollFadeTopChromeInset, alignment: .topLeading)
             .modifier(
                 ScrollEdgeFadeTrackingMask(

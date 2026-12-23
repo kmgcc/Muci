@@ -11,6 +11,7 @@ import AppKit
 import MelismaControls
 import MelismaKit
 import MotionKit
+import PopupKit
 import SwiftUI
 
 /// Observable lifecycle bridge driven by MenuBarController when the NSPopover
@@ -55,7 +56,6 @@ struct MenuBarPopoverView: View {
     @Environment(PlaybackCoordinator.self) private var playbackCoordinator
     @Environment(PlayerViewModel.self) private var playerVM
     @Environment(\.libraryTrackActions) private var trackActions
-    @Environment(\.storeLibrarySession) private var session
     @Environment(LibraryCacheServices.self) private var cacheServices
     @Environment(AppSettings.self) private var settings
     @EnvironmentObject private var themeStore: ThemeStore
@@ -518,7 +518,9 @@ struct MenuBarPopoverView: View {
                         }
                         .padding(.horizontal, 8)
                         .padding(.bottom, 8)
+                        .scrollbarContentInset(0)
                     }
+                    .scrollbarViewport()
                     .onAppear {
                         if let currentIndex, tracks.indices.contains(currentIndex) {
                             proxy.scrollTo(currentIndex, anchor: .center)
@@ -1404,7 +1406,9 @@ private struct MenuBarQueueRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .padding(.horizontal, 8)
+        .padding(.leading, 8)
+        // Text stops before the list's scroller.
+        .padding(.trailing, 14)
         .padding(.vertical, 5)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)

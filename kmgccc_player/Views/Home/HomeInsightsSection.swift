@@ -9,6 +9,7 @@
 
 import AppKit
 import MotionKit
+import PopupKit
 import SwiftUI
 
 struct HomeInsightsSection: View {
@@ -499,6 +500,7 @@ private struct HomePreferenceRankingView: View {
         let isHeightConstrained = fixedHeight != nil
         let visibleItems = Array(items.prefix(30))
         let horizontalPadding: CGFloat = isHeightConstrained ? 10 : 12
+        let trailingPadding = HomeRankRow.trailingPadding
         let scoreWidth: CGFloat = isHeightConstrained ? 108 : 120
         let playWidth: CGFloat = isHeightConstrained ? 44 : 50
         let artworkSide: CGFloat = isHeightConstrained ? 30 : 34
@@ -533,7 +535,8 @@ private struct HomePreferenceRankingView: View {
                     .textCase(.uppercase)
                     .tracking(0.6)
                     .foregroundStyle(tertiaryColor)
-                    .padding(.horizontal, horizontalPadding)
+                    .padding(.leading, horizontalPadding)
+                    .padding(.trailing, trailingPadding)
                     .padding(.bottom, isHeightConstrained ? 4 : 6)
                     .frame(height: isHeightConstrained ? 18 : 20, alignment: .top)
 
@@ -552,13 +555,18 @@ private struct HomePreferenceRankingView: View {
                                 )
                                 if index < visibleItems.count - 1 {
                                     Divider()
-                                        .padding(.horizontal, horizontalPadding)
+                                        .padding(.leading, horizontalPadding)
+                                        .padding(.trailing, trailingPadding)
                                 }
                             }
                         }
                         .padding(.bottom, 2)
+                        .scrollbarContentInset(0)
                     }
                     .scrollIndicators(.automatic)
+                    // Home's own scroller insets do not apply inside the card.
+                    .contentMargins(.all, 0, for: .scrollIndicators)
+                    .scrollbarViewport()
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
@@ -569,6 +577,9 @@ private struct HomePreferenceRankingView: View {
 }
 
 private struct HomeRankRow: View {
+    /// Keeps the play count clear of the list's scroller; the header row matches.
+    static let trailingPadding: CGFloat = 22
+
     @Environment(\.homeActions) private var actions
     let rank: Int
     let item: HomeTrackItem
@@ -636,7 +647,8 @@ private struct HomeRankRow: View {
                 .foregroundStyle(subtitleColor)
                 .frame(width: playColumnWidth, alignment: .trailing)
         }
-        .padding(.horizontal, rowHorizontalPadding)
+        .padding(.leading, rowHorizontalPadding)
+        .padding(.trailing, Self.trailingPadding)
         .padding(.vertical, dense ? 5 : 8)
         .background {
             // Conditionally mount the hover background. The previous always-

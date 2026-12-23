@@ -7,6 +7,7 @@
 //  the album and artist editors.
 //
 
+import PopupKit
 import SwiftUI
 
 /// A page of a tabbed info editor popup.
@@ -131,7 +132,11 @@ struct TrackInfoEditorTabPages<Tab: InfoEditorTab, Page: View>: View {
                     let isSelected = tab == selection
                     page(tab)
                         .frame(maxWidth: .infinity, maxHeight: isSelected ? .infinity : 0, alignment: .top)
+                        // Pages collapse vertically; the scroller sits in the
+                        // popup margin and stays outside the clip.
+                        .padding(.trailing, ScrollbarGutter.width)
                         .clipped()
+                        .padding(.trailing, -ScrollbarGutter.width)
                         .opacity(isSelected ? 1 : 0)
                         .allowsHitTesting(isSelected)
                         .accessibilityHidden(!isSelected)
@@ -218,7 +223,7 @@ struct TrackInfoTextEditorBox: View {
             TextEditor(text: $text)
                 .font(editorFont)
                 .lineSpacing(monospaced ? 2 : 4)
-                .padding(8)
+                .textEditorScrollbarInset(8)
                 .scrollContentBackground(.hidden)
 
             if let prompt, text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {

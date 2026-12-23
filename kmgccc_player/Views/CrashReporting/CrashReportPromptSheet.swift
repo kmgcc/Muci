@@ -36,7 +36,7 @@ struct CrashReportPromptSheet: View {
                         .font(.body)
                         .scrollContentBackground(.hidden)
                         .focused($descriptionIsFocused)
-                        .padding(6)
+                        .textEditorScrollbarInset(6)
 
                     if description.isEmpty {
                         Text("例如：正在切换歌曲、导入音乐或进入全屏播放……")

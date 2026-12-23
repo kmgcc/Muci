@@ -48,7 +48,10 @@ struct AudioDSPDevicePicker: View {
         .buttonStyle(.plain)
         .disabled(devices.isEmpty)
         .popover(isPresented: $isOpen, arrowEdge: .bottom) {
-            AppPopupScrollRegion(height: min(320, CGFloat(devices.count) * 72 + 20)) {
+            AppPopupScrollRegion(
+                height: min(320, CGFloat(devices.count) * 72 + 20),
+                scrollbarGutter: AppPopupStyle().rowPadding
+            ) {
                 LazyVStack(alignment: .leading, spacing: AppPopupStyle().rowSpacing) {
                     ForEach(devices) { device in
                         AudioDSPDevicePickerRow(
