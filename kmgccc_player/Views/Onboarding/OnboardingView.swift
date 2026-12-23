@@ -188,9 +188,16 @@ struct OnboardingPage<Content: View>: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(.horizontal, 28)
-        .padding(.top, 34)
-        .padding(.bottom, 10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .onboardingPageInsets()
+    }
+}
+
+extension View {
+    /// The space around a page beside the panel, filling the rest of the card.
+    func onboardingPageInsets() -> some View {
+        padding(.horizontal, 28)
+            .padding(.top, 34)
+            .padding(.bottom, 10)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 }

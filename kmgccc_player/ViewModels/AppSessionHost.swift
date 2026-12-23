@@ -261,9 +261,49 @@ final class AppSessionHost: ObservableObject {
         backgroundWorkScheduler.setHold(.storage, active: problem != nil)
         switch problem {
         case .noSpace: uiState.showSidebarNotice("磁盘空间不足，资料库暂时无法保存改动。", detail: "腾出空间后会继续。", style: .warning, isSticky: true, noticeKey: StoreLibrarySession.storageNoticeKey)
-        case .damaged: uiState.showSidebarNotice("资料库文件已损坏。", detail: "请在“设置”的“存储与维护”中恢复备份。", style: .warning, isSticky: true, noticeKey: StoreLibrarySession.storageNoticeKey)
+        case .damaged: Task { await reportDamage() }
         case nil: uiState.dismissSidebarNotice(key: StoreLibrarySession.storageNoticeKey)
         }
+    }
+
+    /// The open library turned out damaged: says so, and offers its newest
+    /// backup when there is one.
+    private func reportDamage() async {
+        guard let session = storeSession else { return }
+        let (id, root) = (session.context.id, session.context.rootURL)
+        let backup = await LibraryManager.offMainValue { LibraryStore.newestUsableBackup(at: root, of: id.uuidString) }
+        guard storeSession === session, session.storageProblem == .damaged else { return }
+        // It may still say that the disk is full.
+        uiState.dismissSidebarNotice(key: StoreLibrarySession.storageNoticeKey)
+        let damaged = LibraryManager.DamagedLibrary(id: id, root: root, backup: backup)
+        uiState.showSidebarNotice(
+            "资料库文件已损坏。",
+            detail: backup == nil ? "没有可用的备份。" : "恢复备份后可以继续使用。",
+            style: .warning, actionTitle: backup == nil ? nil : "恢复备份…", isSticky: true,
+            noticeKey: StoreLibrarySession.storageNoticeKey,
+            onAction: { [weak self] in Task { await self?.offerRecovery(of: damaged) } })
+    }
+
+    private func offerRecovery(of damaged: LibraryManager.DamagedLibrary) async {
+        guard let id = damaged.id, let backup = damaged.backup else { return }
+        let question = NSAlert()
+        question.messageText = "恢复备份？"
+        question.informativeText = LibraryManager.message(for: damaged) + "备份之后的编辑、歌单改动和播放记录会退回到当时的状态，播放将停止。"
+        question.addButton(withTitle: "恢复")
+        question.addButton(withTitle: "取消")
+        guard await Self.answer(to: question) == .alertFirstButtonReturn else { return }
+        do { _ = try await libraries.restore(id, backup: backup.name) } catch {
+            let failure = NSAlert()
+            failure.alertStyle = .warning
+            failure.messageText = "未能恢复备份"
+            failure.informativeText = LibraryManagerError.message(for: error)
+            _ = await Self.answer(to: failure)
+        }
+    }
+
+    private static func answer(to alert: NSAlert) async -> NSApplication.ModalResponse {
+        guard let window = AppKitMainSplitWindowController.mainWindow else { return alert.runModal() }
+        return await alert.beginSheetModal(for: window)
     }
 
     func automationAudioSettings() -> (
@@ -658,9 +698,9 @@ final class AppSessionHost: ObservableObject {
                        loudnessEnabled: audioProcessingGlobalsController.configuration.loudness.enabled, looksUpOnline: looksUpOnline)
         followTasks(of: session)
         session.onStorageProblem = { [weak self] in self?.storageProblemChanged($0) }
-        storageProblemChanged(session.storageProblem)
         trackActions = .store(session, uiState: uiState)
         storeSession = session
+        storageProblemChanged(session.storageProblem)
         libraryStartupFailureMessage = nil
         publishStorePlayback(playback)
         attachStoreWindow()

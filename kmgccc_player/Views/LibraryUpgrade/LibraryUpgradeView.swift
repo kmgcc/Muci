@@ -19,6 +19,7 @@ struct LibraryUpgradeView: View {
     @EnvironmentObject private var themeStore: ThemeStore
     @State private var asksToDiscard = false
     @State private var asksToRemoveLegacy = false
+    @State private var showsDetails = false
 
     private static let olderRelease = URL(string: "https://github.com/kmgcc/Muci/releases")!
 
@@ -31,7 +32,7 @@ struct LibraryUpgradeView: View {
     var body: some View {
         PopupSurface {
             HStack(spacing: 0) {
-                OnboardingSidePanel(scene: .libraryUpgrade, covers: OnboardingCover.placeholders, cornerRadius: OnboardingView.innerCornerRadius)
+                OnboardingSidePanel(scene: pageIdentity >= Self.finishedPage ? .libraryUpgraded : .libraryUpgrade, covers: OnboardingCover.placeholders, cornerRadius: OnboardingView.innerCornerRadius)
                     .frame(width: OnboardingView.panelWidth)
                     .padding([.leading, .vertical], OnboardingView.inset)
                 VStack(spacing: 0) {
@@ -55,6 +56,7 @@ struct LibraryUpgradeView: View {
         }
         .onChange(of: pageIdentity) { _, page in
             if page == Self.finishedPage { asksToDiscard = false }
+            if page < Self.finishedPage { showsDetails = false }
         }
         .onChange(of: isOpening) { _, isOpening in
             if isOpening { asksToDiscard = false }
@@ -63,13 +65,14 @@ struct LibraryUpgradeView: View {
             Button("移到废纸篓", role: .destructive) { Task { await migration.removeLegacy() } }
             Button("取消", role: .cancel) {}
         } message: {
-            Text("位置：\(migration.library?.root.path ?? "")\n此后旧版 Muci 无法再打开它。")
+            Text(LibraryUpgradeText.removalMessage(migration.library?.root, size: migration.legacySize))
         }
     }
 
     // MARK: - Pages
 
     private static let finishedPage = 3
+    private static let detailsPage = 4
 
     private var isOpening: Bool {
         if case .opening = migration.phase { true } else { false }
@@ -80,7 +83,7 @@ struct LibraryUpgradeView: View {
         case .checking, .ready: 0
         case .running, .stopping, .opening, .paused: 1
         case .failed: 2
-        case .finished: Self.finishedPage
+        case .finished: showsDetails ? Self.detailsPage : Self.finishedPage
         }
     }
 
@@ -90,13 +93,22 @@ struct LibraryUpgradeView: View {
         case .ready(let assessment): introduction(assessment)
         case .running, .stopping, .opening, .paused: running
         case .failed(let failure): failed(failure)
-        case .finished(let report): finished(report)
+        case .finished(let report):
+            if showsDetails { LibraryUpgradeDetails(report: report, migration: migration) } else { finished(report) }
         }
     }
 
     private func introduction(_ assessment: MigrationAssessment?) -> some View {
-        OnboardingPage(subtitle: introductionText(assessment)) {
+        let text = introductionText(assessment)
+        return LibraryUpgradePage(symbol: text.symbol, tint: text.tint, title: text.title, detail: text.detail) {
             VStack(alignment: .leading, spacing: 10) {
+                if let explanation = text.explanation {
+                    Text(explanation)
+                        .font(.system(size: PopupStyle().bodySize))
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.bottom, 8)
+                }
                 libraryRow(assessment)
                 if let assessment, assessment.compatibility == .compatible {
                     targetRow(assessment)
@@ -111,10 +123,16 @@ struct LibraryUpgradeView: View {
         }
     }
 
-    private func introductionText(_ assessment: MigrationAssessment?) -> String {
-        if let reason = assessment.flatMap({ LibraryUpgradeText.incompatibility($0.compatibility) }) { return reason }
-        if migration.isResuming { return "上次的升级停在中途，可以接着完成，也可以取消并删除已完成的部分。旧资料库保持原样。" }
-        return "新的资料库打开与搜索更快，改动随时保存。升级会另建一个资料库，旧资料库保持原样，途中可以暂停或取消。"
+    private func introductionText(_ assessment: MigrationAssessment?) -> (symbol: String, tint: Color, title: String, detail: String, explanation: String?) {
+        if let reason = assessment.flatMap({ LibraryUpgradeText.incompatibility($0.compatibility) }) {
+            return ("exclamationmark.triangle.fill", .red, "无法升级这个资料库", reason, nil)
+        }
+        if migration.isResuming {
+            return ("exclamationmark.circle.fill", themeStore.accentColor, "请完成升级以继续使用",
+                    "上次的升级停在中途，可以接着完成，也可以取消并删除已完成的部分。", nil)
+        }
+        return ("exclamationmark.circle.fill", themeStore.accentColor, LibraryUpgradeText.callToUpgrade,
+                LibraryUpgradeText.whyRequired, LibraryUpgradeText.benefits)
     }
 
     private func libraryRow(_ assessment: MigrationAssessment?) -> some View {
@@ -212,7 +230,7 @@ struct LibraryUpgradeView: View {
     }
 
     private func failed(_ failure: LibraryMigrationController.Failure) -> some View {
-        OnboardingPage(subtitle: LibraryUpgradeText.failure(failure)) {
+        LibraryUpgradePage(symbol: "exclamationmark.triangle.fill", tint: .red, title: "升级未能完成", detail: LibraryUpgradeText.failure(failure)) {
             VStack(alignment: .leading, spacing: 10) {
                 libraryRow(nil)
                 reportButton
@@ -221,11 +239,30 @@ struct LibraryUpgradeView: View {
     }
 
     private func finished(_ report: MigrationReport) -> some View {
-        OnboardingPage(subtitle: "升级完成，逐项核对无误。\n\(LibraryUpgradeText.summary(report))。") {
+        VStack(spacing: 20) {
+            VStack(spacing: 6) {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 84))
+                    .foregroundStyle(themeStore.accentColor)
+                    .padding(.bottom, 8)
+                    .accessibilityHidden(true)
+                Text("升级完成")
+                    .font(.system(size: PopupStyle().bodySize, weight: .semibold))
+                Text("\(LibraryUpgradeText.summary(report))，均已核对无误。")
+                    .font(.system(size: PopupStyle().bodySize))
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity)
+            .accessibilityElement(children: .combine)
             VStack(alignment: .leading, spacing: 12) {
                 legacyRow
                 if let error = migration.legacyRemovalError {
                     note(error, symbol: "exclamationmark.triangle.fill", tint: .red)
+                }
+                if !migration.waiting.isEmpty {
+                    note("还有 \(migration.waiting.count.formatted()) 个旧资料库等待升级。", symbol: "externaldrive.badge.exclamationmark", tint: themeStore.accentColor)
                 }
                 let notes = LibraryUpgradeText.notes(report)
                 if !notes.isEmpty {
@@ -241,7 +278,9 @@ struct LibraryUpgradeView: View {
                     }
                 }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
+        .onboardingPageInsets()
     }
 
     /// The choice about the old library: what it takes, and what deleting it
@@ -250,8 +289,9 @@ struct LibraryUpgradeView: View {
         if migration.isLegacyRemoved {
             note("旧资料库已移到废纸篓。", symbol: "checkmark.circle.fill", tint: themeStore.accentColor)
         } else if let library = migration.library {
-            row(symbol: "externaldrive.fill", title: "旧资料库" + (migration.legacySize.map { "，" + Self.size($0) } ?? ""),
-                detail: library.root.path) {
+            row(symbol: "externaldrive.fill", title: "旧资料库" + (migration.legacySize.map { "，" + LibraryUpgradeText.freeable($0) } ?? ""),
+                detail: migration.legacySize.flatMap { LibraryUpgradeText.sharing($0, isManaged: library.mode == .managed) } ?? library.root.path,
+                detailLines: 2, help: library.root.path) {
                 if migration.isRemovingLegacy {
                     ProgressView().controlSize(.small)
                 } else {
@@ -265,13 +305,12 @@ struct LibraryUpgradeView: View {
         }
     }
 
-    private static func size(_ size: LegacyLibrarySize) -> String {
-        "共 \(LibraryUpgradeText.bytes(size.totalBytes))，删除可腾出 \(LibraryUpgradeText.bytes(size.freeableBytes))"
-    }
-
     // MARK: - Pieces
 
-    private func row<Trailing: View>(symbol: String, title: String, detail: String, @ViewBuilder trailing: () -> Trailing) -> some View {
+    private func row<Trailing: View>(
+        symbol: String, title: String, detail: String, detailLines: Int = 1, help: String? = nil,
+        @ViewBuilder trailing: () -> Trailing
+    ) -> some View {
         HStack(spacing: 12) {
             Image(systemName: symbol)
                 .foregroundStyle(themeStore.accentColor)
@@ -283,9 +322,9 @@ struct LibraryUpgradeView: View {
                 Text(detail)
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                    .lineLimit(1)
+                    .lineLimit(detailLines)
                     .truncationMode(.middle)
-                    .help(detail)
+                    .help(help ?? detail)
             }
             Spacer(minLength: 8)
             trailing()
@@ -366,8 +405,17 @@ struct LibraryUpgradeView: View {
                 button(failure.canGoOn ? "取消升级…" : "从头开始…") { asksToDiscard = true }
                 if failure.canGoOn { button("继续升级", .primary) { migration.start() } }
             case .finished:
-                reportButton
+                if showsDetails {
+                    button("返回") { showsDetails = false }
+                    reportButton
+                } else {
+                    button("升级明细") { showsDetails = true }
+                }
                 Spacer()
+                if !showsDetails, let next = migration.nextWaiting {
+                    button("升级下一个") { migration.select(next) }
+                        .disabled(migration.isRemovingLegacy)
+                }
                 button("完成", .primary, action: onClose)
             }
         }
@@ -382,5 +430,38 @@ struct LibraryUpgradeView: View {
     private func button(_ title: String, _ kind: AppDialogGlassButtonStyle.Kind = .secondary, action: @escaping () -> Void) -> some View {
         Button(title, action: action)
             .buttonStyle(AppDialogGlassButtonStyle(kind: kind))
+    }
+}
+
+/// A page that asks for attention: a large symbol beside what is wanted and
+/// why, over the content.
+private struct LibraryUpgradePage<Content: View>: View {
+    let symbol: String
+    let tint: Color
+    let title: String
+    let detail: String
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 14) {
+                Image(systemName: symbol)
+                    .font(.system(size: 40))
+                    .foregroundStyle(tint)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(title)
+                        .font(.system(size: 20, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    Text(detail)
+                        .font(.system(size: PopupStyle().bodySize))
+                        .foregroundStyle(.secondary)
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
+            content
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        }
+        .onboardingPageInsets()
     }
 }

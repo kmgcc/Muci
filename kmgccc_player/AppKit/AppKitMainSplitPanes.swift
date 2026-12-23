@@ -108,10 +108,10 @@ private struct NoLibraryContentPane: View {
                 .font(.system(size: 44, weight: .light))
                 .foregroundStyle(.secondary)
 
-            Text("升级资料库")
+            Text(LibraryUpgradeText.callToUpgrade)
                 .font(.title3.weight(.semibold))
 
-            Text(openFailureMessage ?? "旧版资料库升级后即可打开，原来的资料库保持原样。")
+            Text(openFailureMessage ?? LibraryUpgradeText.benefits)
                 .font(.callout)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

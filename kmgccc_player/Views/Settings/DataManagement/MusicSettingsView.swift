@@ -92,7 +92,7 @@ struct MusicSettingsView: View {
             Button("移到废纸篓", role: .destructive) { run { try await libraries.removeLegacyLibrary(library) } }
             Button("取消", role: .cancel) {}
         } message: { library in
-            Text("位置：\(library.root.path)\n此后旧版 Muci 无法再打开它。")
+            Text(LibraryUpgradeText.removalMessage(library.root))
         }
         .alert("操作失败", isPresented: Binding(get: { errorMessage != nil }, set: { if !$0 { errorMessage = nil } })) {
             Button("确定", role: .cancel) { errorMessage = nil }

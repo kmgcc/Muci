@@ -101,6 +101,12 @@ struct LegacyLibrarySettingsRow: View {
     @EnvironmentObject private var themeStore: ThemeStore
     @State private var size: LegacyLibrarySize?
 
+    private var migratedText: String {
+        guard let size else { return "已升级。" }
+        let sharing = LibraryUpgradeText.sharing(size, isManaged: library.mode == .managed)
+        return "已升级，\(LibraryUpgradeText.freeable(size))。" + (sharing.map { $0 + "。" } ?? "")
+    }
+
     var body: some View {
         HStack(spacing: 14) {
             Image(systemName: "externaldrive")
@@ -132,7 +138,7 @@ struct LegacyLibrarySettingsRow: View {
                         .background(Color.primary.opacity(0.07), in: Capsule(style: .continuous))
                 }
                 if library.isMigrated {
-                    Text(size.map { "已升级。共 \(LibraryUpgradeText.bytes($0.totalBytes))，删除可腾出 \(LibraryUpgradeText.bytes($0.freeableBytes))。" } ?? "已升级。")
+                    Text(migratedText)
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else if library.started != nil {

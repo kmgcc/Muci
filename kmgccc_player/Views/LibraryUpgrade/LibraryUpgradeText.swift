@@ -13,6 +13,10 @@ enum LibraryUpgradeText {
 
     // MARK: Before
 
+    static let callToUpgrade = "请升级资料库以继续使用"
+    static let whyRequired = "升级之前，无法打开这个资料库。"
+    static let benefits = "歌曲信息、歌单与播放记录现在保存在数据库中，取代了原先零散的文件。搜索更快，浏览更流畅，占用的空间也更少。"
+
     /// Why a library cannot be upgraded by this build; nil when it can.
     static func incompatibility(_ compatibility: MigrationAssessment.Compatibility) -> String? {
         switch compatibility {
@@ -52,11 +56,7 @@ enum LibraryUpgradeText {
         return result
     }
 
-    static func space(_ space: MigrationAssessment.Space) -> String {
-        space.clones
-            ? "约占 \(bytes(space.requiredBytes))，音乐与图片和旧资料库共用同一份数据"
-            : "约占 \(bytes(space.requiredBytes))，可用 \(bytes(space.availableBytes))"
-    }
+    static func space(_ space: MigrationAssessment.Space) -> String { "新资料库，需要约 \(bytes(space.requiredBytes)) 空间" }
 
     // MARK: During
 
@@ -86,20 +86,67 @@ enum LibraryUpgradeText {
         return "\(count("track")) 首歌曲，\(count("playlist")) 个歌单，\(count("playback_event")) 条播放记录"
     }
 
+    /// What deleting the old library gives back.
+    static func freeable(_ size: LegacyLibrarySize) -> String { "删除可腾出 \(bytes(size.freeableBytes))" }
+
+    /// Why that is less than what Finder shows; nil when it is not.
+    static func sharing(_ size: LegacyLibrarySize, isManaged: Bool) -> String? {
+        guard size.totalBytes - size.freeableBytes > size.totalBytes / 20 else { return nil }
+        return "共 \(bytes(size.totalBytes))，\(isManaged ? "音乐、封面" : "封面")等文件与新资料库共用，会保留"
+    }
+
+    static func removalMessage(_ root: URL?, size: LegacyLibrarySize? = nil) -> String {
+        "位置：\(root?.path ?? "")\n清空废纸篓后腾出\(size.map { " \(bytes($0.freeableBytes)) " } ?? "")空间。此后旧版 Muci 无法再打开它。"
+    }
+
+    /// Of no consequence to the listener; only in the report.
+    private static let silent: Set<String> = [
+        // Leftovers of the old format: the playlists themselves decide.
+        "membership.notInPlaylist", "location.alternateMembership",
+        // An artist who was only in the credits has a page now.
+        "track.creditWithoutArtist",
+        // Told by `unmigratedUserFiles`.
+        "track.unreferencedFile",
+    ]
+
+    struct Content: Equatable {
+        var title: String
+        var count: Int
+    }
+
+    /// What the new library holds now.
+    static func contents(_ report: MigrationReport) -> [Content] {
+        [("歌曲", "rows.track"), ("专辑", "rows.album"), ("艺人", "rows.artist"), ("歌单", "rows.playlist"),
+         ("播放记录", "rows.playback_event"), ("动态封面", "rows.motion_artwork"), ("音乐来源", "sources")]
+            .map { Content(title: $0.0, count: report.counts[$0.1, default: 0]) }
+            .filter { $0.count > 0 }
+    }
+
+    struct Finding: Equatable {
+        var text: String
+        /// Some of the songs it is about; the report names five of each kind.
+        var songIDs: [String] = []
+    }
+
+    static func notes(_ report: MigrationReport) -> [String] { findings(report).map(\.text) }
+
     /// What was wrong in the old library, in the order it matters.
-    static func notes(_ report: MigrationReport) -> [String] {
-        var rest = report.anomalies.mapValues(\.count)
+    static func findings(_ report: MigrationReport) -> [Finding] {
+        var rest = report.anomalies.filter { !silent.contains($0.key) }.mapValues(\.count)
         func take(_ keys: [String]) -> Int { keys.reduce(0) { $0 + (rest.removeValue(forKey: $1) ?? 0) } }
-        var result: [String] = []
+        var result: [Finding] = []
         for (keys, text) in described {
             let count = take(keys)
-            if count > 0 { result.append(String(format: text, count.formatted())) }
+            guard count > 0 else { continue }
+            // "<song ID>", mostly with ": <detail>" after it.
+            let songs = keys.flatMap { report.anomalies[$0]?.examples ?? [] }.map { String($0.prefix(36)) }.filter { UUID(uuidString: $0) != nil }
+            result.append(Finding(text: String(format: text, count.formatted()), songIDs: songs))
         }
         let unreadable = take(rest.keys.filter { $0.hasSuffix(".unreadable") })
-        if unreadable > 0 { result.append("\(unreadable.formatted()) 个信息文件损坏，已略过。") }
-        if !report.unmigratedUserFiles.isEmpty { result.append("\(report.unmigratedUserFiles.count.formatted()) 个文件没有归属，仍在旧资料库中。") }
+        if unreadable > 0 { result.append(Finding(text: "\(unreadable.formatted()) 个信息文件损坏，已略过。")) }
+        if !report.unmigratedUserFiles.isEmpty { result.append(Finding(text: "\(report.unmigratedUserFiles.count.formatted()) 个文件没有歌曲在使用，留在旧资料库中。")) }
         let others = rest.values.reduce(0, +)
-        if others > 0 { result.append("另有 \(others.formatted()) 处细节写在报告中。") }
+        if others > 0 { result.append(Finding(text: "另有 \(others.formatted()) 处细节写在报告中。")) }
         return result
     }
 

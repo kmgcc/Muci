@@ -207,12 +207,33 @@ final class LibraryMigrationTests: XCTestCase {
 
     func testOldProblemsAreToldInWords() {
         var report = MigrationReport()
-        report.anomalies = ["managed.fileMissing": .init(count: 3), "playlist.orphanItem": .init(count: 1), "track.idMismatch": .init(count: 2)]
+        report.anomalies = ["managed.fileMissing": .init(count: 3), "playlist.orphanItem": .init(count: 1), "track.idMismatch": .init(count: 2),
+                            "membership.notInPlaylist": .init(count: 415), "track.unreferencedFile": .init(count: 1)]
         report.unmigratedUserFiles = ["Albums/A/x.jpg"]
         XCTAssertEqual(LibraryUpgradeText.notes(report), [
             "3 首歌曲的音乐文件早已缺失。", "歌单中有 1 条记录指向已删除的歌曲，已略过。",
-            "1 个文件没有归属，仍在旧资料库中。", "另有 2 处细节写在报告中。",
+            "1 个文件没有歌曲在使用，留在旧资料库中。", "另有 2 处细节写在报告中。",
         ])
+    }
+
+    func testFindingsNameTheirSongsAndContentsLeaveOutWhatIsNotThere() {
+        let song = UUID().uuidString
+        var report = MigrationReport()
+        report.anomalies = ["track.lyricsFileMissing": .init(count: 1, examples: [song]),
+                            "managed.fileMissing": .init(count: 1, examples: ["\(song): Media/a.flac"]),
+                            "motion.unreadable": .init(count: 1, examples: ["/x/motion.mov"])]
+        report.counts = ["rows.track": 2, "rows.playlist": 1, "rows.album": 0]
+        XCTAssertEqual(LibraryUpgradeText.findings(report).map(\.songIDs), [[song], [song], []])
+        XCTAssertEqual(LibraryUpgradeText.contents(report).map(\.title), ["歌曲", "歌单"])
+    }
+
+    func testWhatDeletingTheOldLibraryGivesBackIsExplained() {
+        var size = LegacyLibrarySize(totalBytes: 1_950_000_000, freeableBytes: 400_000_000)
+        XCTAssertTrue(LibraryUpgradeText.freeable(size).contains(LibraryUpgradeText.bytes(400_000_000)))
+        XCTAssertTrue(LibraryUpgradeText.sharing(size, isManaged: false)?.contains(LibraryUpgradeText.bytes(1_950_000_000)) == true)
+        // Copied to another disk: nothing is shared. Blocks round up.
+        size.freeableBytes = 1_960_000_000
+        XCTAssertNil(LibraryUpgradeText.sharing(size, isManaged: false))
     }
 
     // MARK: Rehearsal
