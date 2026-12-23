@@ -3,6 +3,20 @@ import Foundation
 import XCTest
 
 final class MetadataMatchScorerTests: XCTestCase {
+    /// A helper that quits before it reads its request, as one built for a
+    /// newer macOS does, is an error to retry and never ends the App.
+    func testAHelperThatQuitsAtOnceIsAnErrorToRetry() async throws {
+        for _ in 0..<5 {
+            let invocation = MusicEnrichmentInvocation(executable: URL(fileURLWithPath: "/usr/bin/false"), input: Data(count: 1 << 20))
+            do {
+                _ = try await invocation.execute()
+                XCTFail("expected an error")
+            } catch {
+                XCTAssertTrue(MusicEnrichmentHelperError.isRetryable(error), "\(error)")
+            }
+        }
+    }
+
     private func titleAccepted(_ query: String, _ candidate: String) -> Bool {
         ExternalPlaybackTextNormalizer.titleAccepted(query: query, candidate: candidate)
     }

@@ -100,7 +100,7 @@ nonisolated struct MusicEnrichmentHelperClient: Sendable {
 }
 
 /// Process owns no App state; the lock covers cancellation racing with launch.
-private nonisolated final class MusicEnrichmentInvocation: @unchecked Sendable {
+nonisolated final class MusicEnrichmentInvocation: @unchecked Sendable {
     private let lock = NSLock()
     private let executable: URL
     private let input: Data
@@ -142,8 +142,10 @@ private nonisolated final class MusicEnrichmentInvocation: @unchecked Sendable {
             self.process = process
             do { try process.run() } catch { lock.unlock(); throw error }
             lock.unlock()
-            try stdin.fileHandleForWriting.write(contentsOf: input)
-            try stdin.fileHandleForWriting.close()
+            // A helper that cannot start closes the pipe before it reads; its
+            // exit status below says so.
+            try? stdin.fileHandleForWriting.write(contentsOf: input)
+            try? stdin.fileHandleForWriting.close()
             let output = stdout.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
             lock.lock()
@@ -151,7 +153,7 @@ private nonisolated final class MusicEnrichmentInvocation: @unchecked Sendable {
             self.process = nil
             lock.unlock()
             if wasCancelled { throw CancellationError() }
-            guard process.terminationStatus == 0 else { throw MusicEnrichmentHelperError.invalidResponse }
+            guard process.terminationStatus == 0 else { throw MusicEnrichmentHelperError.unavailable }
             return output
     }
 }

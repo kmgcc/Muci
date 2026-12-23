@@ -92,6 +92,9 @@ struct KmgcccPlayerApp: App {
     @StateObject private var appSession: AppSessionHost
 
     init() {
+        // A helper or command line that quits early closes its pipe. Writing
+        // to it is an error to handle; by default it ends the App.
+        signal(SIGPIPE, SIG_IGN)
         #if !DEBUG
         if !Self.isRunningTests {
             do { try AutomationSkillInstaller.refreshExistingExecutableExport() }
