@@ -212,7 +212,9 @@ extension LibraryStore {
         switch sort {
         case .title: order = "t.title_sort \(direction), t.id"
         case .artist: order = "t.artist_sort \(direction), t.title_sort, t.id"
-        case .addedAt: order = "t.added_at \(direction), t.title_sort, t.id"
+        // A playlist shows when the song joined the playlist; other lists
+        // show when it joined the library.
+        case .addedAt: order = "\(scope.isPlaylist ? "pe.added_at" : "t.added_at") \(direction), t.title_sort, t.id"
         case .importedAt: order = "coalesce(t.imported_at, t.added_at) \(direction), t.title_sort, t.id"
         case .duration: order = "t.duration_ms \(direction), t.title_sort, t.id"
         case .playCount:

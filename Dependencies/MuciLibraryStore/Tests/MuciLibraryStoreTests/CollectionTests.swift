@@ -157,6 +157,34 @@ import Testing
         #expect(try f.store.trackIDs(scope: .playlist(playlist), sort: .custom).value == [c, a, b])
     }
 
+    @Test func aPlaylistsAddedAtOrderUsesItsMembershipTime() async throws {
+        let f = try Fixture()
+        let a = try await f.track("A")
+        let b = try await f.track("B")
+        let playlist = try await f.store.createPlaylist(name: "P")
+        try await f.store.addToPlaylist(playlist, trackIDs: [a, b])
+        // The library timestamps and the playlist membership timestamps
+        // disagree, so either answer is unambiguous.
+        try await f.store.pool.write { db in
+            try db.execute(sql: "UPDATE playlist_entry SET added_at = 200 WHERE playlist_id = ? AND track_id = ?", arguments: [playlist, a])
+            try db.execute(sql: "UPDATE playlist_entry SET added_at = 100 WHERE playlist_id = ? AND track_id = ?", arguments: [playlist, b])
+            try db.execute(sql: "UPDATE track SET added_at = 1000 WHERE id = ?", arguments: [a])
+            try db.execute(sql: "UPDATE track SET added_at = 5000 WHERE id = ?", arguments: [b])
+        }
+        // Adding to a playlist: the earlier membership comes first ascending,
+        // and the direction really changes the order.
+        #expect(try f.store.trackIDs(scope: .playlist(playlist), sort: .addedAt, ascending: true).value == [b, a])
+        #expect(try f.store.trackIDs(scope: .playlist(playlist), sort: .addedAt, ascending: false).value == [a, b])
+        // Other lists still use when the song joined the library.
+        #expect(try f.store.trackIDs(scope: .all, sort: .addedAt, ascending: true).value == [a, b])
+        #expect(try f.store.trackIDs(scope: .all, sort: .addedAt, ascending: false).value == [b, a])
+        // The predicate-based query (automation, filters) agrees with it.
+        let filtered = TrackPredicate.all([.playlist(playlist)])
+        #expect(try f.store.trackIDs(matching: filtered, orderedBy: [TrackOrdering(.addedAt)]).value == [b, a])
+        #expect(try f.store.trackIDs(matching: filtered, orderedBy: [TrackOrdering(.addedAt, descending: true)]).value == [a, b])
+        #expect(try f.store.trackIDs(matching: .all([]), orderedBy: [TrackOrdering(.addedAt)]).value == [a, b])
+    }
+
     @Test func albumPageHeaderShowsItsFields() async throws {
         let f = try Fixture()
         let t1 = try await f.track("1", artist: "Zed", album: "Beta")

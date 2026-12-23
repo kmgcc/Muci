@@ -278,16 +278,44 @@ extension LibraryStore {
         var sql = PredicateSQL()
         let condition = sql.condition(predicate)
         let keys = ordering.isEmpty ? [TrackOrdering(.title), TrackOrdering(.artist), TrackOrdering(.album)] : ordering
-        let order = keys.map { PredicateSQL.order($0.key) + ($0.descending ? " DESC" : "") } + ["t.id"]
-        let arguments = StatementArguments(sql.arguments)
+        // A list narrowed to one playlist shows when each song joined that
+        // playlist, as the scope-based list query does. Without a playlist
+        // filter, and for every other list, "added" is the library's time.
+        let playlistID = Self.singlePlaylistScope(in: predicate)
+        var arguments = sql.arguments
+        let order = keys.map { key -> String in
+            if key.key == .addedAt, let playlistID {
+                arguments.append(playlistID)
+                return "(SELECT pe.added_at FROM playlist_entry pe WHERE pe.playlist_id = ? AND pe.track_id = t.id)"
+                    + (key.descending ? " DESC" : "")
+            }
+            return PredicateSQL.order(key.key) + (key.descending ? " DESC" : "")
+        } + ["t.id"]
+        let argumentsValue = StatementArguments(arguments)
         return try snapshot { db in
             try String.fetchAll(db, sql: """
                 SELECT t.id FROM track t JOIN media_asset a ON a.id = t.media_asset_id
                 LEFT JOIN track_stats s ON s.track_id = t.id
                 LEFT JOIN media_location ml ON ml.media_asset_id = t.media_asset_id AND ml.is_primary = 1
                 WHERE \(condition) ORDER BY \(order.joined(separator: ", "))
-                """, arguments: arguments)
+                """, arguments: argumentsValue)
         }
+    }
+
+    /// The playlist a UI or automation filter narrowed the list to, when it
+    /// is exactly one positive condition in an AND. OR and NOT make membership
+    /// time ambiguous, so they keep the library time.
+    private static func singlePlaylistScope(in predicate: TrackPredicate) -> String? {
+        var ids: Set<String> = []
+        func collect(_ predicate: TrackPredicate) {
+            switch predicate {
+            case .all(let parts): parts.forEach(collect)
+            case .playlist(let id): ids.insert(id)
+            default: break
+            }
+        }
+        collect(predicate)
+        return ids.count == 1 ? ids.first : nil
     }
 
     /// Which of these songs the library has.
