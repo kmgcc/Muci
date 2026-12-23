@@ -19,6 +19,14 @@ struct FullscreenNativeLyricsLayoutSnapshot {
         ((controlsVisible ? 42 : 58) + topCrop) * scale
     }
 
+    /// What the mask shows of the taller lyric surface, in the surface's own
+    /// points. It covers the resting state with the bottom controls hidden, the
+    /// larger of the two, so that showing or hiding them never resizes the canvas.
+    func visibleCanvasRect(topLift: CGFloat, topCrop: CGFloat) -> CGRect {
+        CGRect(x: 0, y: 0, width: surfaceWidth,
+               height: topLift * scale + readabilityRect(topCrop: topCrop).maxY)
+    }
+
     init(scale: CGFloat, screenWidth: CGFloat, usesCoverBlurBackdrop: Bool, isShowingRightPanel: Bool) {
         self.scale = scale
         let canvasWidth: CGFloat = 1470
@@ -222,7 +230,9 @@ struct FullscreenNativeLyricsLayer: View {
                     blendMode: usesCoverBlurLyricsRenderingPath ? coverBlurBaseBlendMode : .normal
                 ) {
                     NativeLyricsViewRepresentable(
-                        surface: NativeLyricsSurfaceManager.shared.surface(for: .fullscreen)
+                        surface: NativeLyricsSurfaceManager.shared.surface(for: .fullscreen),
+                        visibleCanvasRect: layout.visibleCanvasRect(
+                            topLift: lyricsViewportTopLift, topCrop: lyricsViewportTopCropDown)
                     )
                 }
             }

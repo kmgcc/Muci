@@ -65,6 +65,9 @@ final class NativeLyricsSurface: NSObject {
         // All of Muci's hosts draw the artwork outside the lyric Metal canvas.
         // Surface blending belongs to that outer host, not a transparent texture.
         view.defersSurfaceBlendToHost = true
+        // The ink is SDR and the kit still blends, blurs and glows in 16-bit
+        // float; only the dithered result on the layer is 8-bit, at half the size.
+        view.prefersCompactDrawable = true
         view.configuration = NativeLyricsSurfaceManager.applyingLineVisibilityPreferences(
             NativeLyricsConfigurationMapper.base(role: role)
         )
@@ -413,6 +416,14 @@ final class NativeLyricsSurface: NSObject {
         view.releaseRenderingResources()
     }
 
+    /// At fullscreen size the drawables hold several times what the renderer
+    /// does, and the kit frees both. A view on screen keeps them, since its last
+    /// frame is what the host shows; a view that comes back draws itself again.
+    func releaseRenderingResourcesIfOffscreen() {
+        guard view.window == nil || view.isHiddenOrHasHiddenAncestor else { return }
+        view.releaseRenderingResources()
+    }
+
     func trimTransientResources() {
         decodedDocuments.removeAll()
         view.pruneTransientCaches()
@@ -635,6 +646,18 @@ final class NativeLyricsSurfaceManager {
                   !self.activeRoles.contains(role) else { return }
             surface.releaseRenderingResources()
             self.renderingResourceReleaseTasks[role] = nil
+        }
+    }
+
+    /// Called when a host gives a surface's view up. The role can stay active
+    /// without a view on screen, as when a fullscreen skin draws its own lyrics,
+    /// so this does not wait for `deactivate`. Hosts swap the view between
+    /// containers within a frame; only one that stays away lets go.
+    func viewWasDetached(_ view: NSView) {
+        guard let surface = surfaces.values.first(where: { $0.view === view }) else { return }
+        Task { [weak surface] in
+            try? await Task.sleep(for: .milliseconds(500))
+            surface?.releaseRenderingResourcesIfOffscreen()
         }
     }
 
@@ -969,15 +992,18 @@ final class NativeLyricsSurfaceManager {
 /// a reparented `LyricsView` out of the host that claimed it a moment earlier.
 struct NativeLyricsViewRepresentable: NSViewRepresentable {
     let surface: NativeLyricsSurface
+    /// The part of the view the host's mask can ever show, in the view's points.
+    /// Only a host that lays the view out larger than that sets it.
+    var visibleCanvasRect: CGRect?
 
     func makeNSView(context: Context) -> NativeLyricsHostContainer {
         let container = NativeLyricsHostContainer()
-        container.mount(surface.view)
+        container.mount(surface.view, visibleCanvasRect: visibleCanvasRect)
         return container
     }
 
     func updateNSView(_ container: NativeLyricsHostContainer, context: Context) {
-        container.mount(surface.view)
+        container.mount(surface.view, visibleCanvasRect: visibleCanvasRect)
     }
 
     static func dismantleNSView(_ container: NativeLyricsHostContainer, coordinator: ()) {
@@ -992,7 +1018,9 @@ struct NativeLyricsViewRepresentable: NSViewRepresentable {
 final class NativeLyricsHostContainer: NSView {
     private weak var lyricsView: LyricsView?
 
-    func mount(_ view: LyricsView) {
+    func mount(_ view: LyricsView, visibleCanvasRect: CGRect? = nil) {
+        // Hosts of one role share the view, so each states its own rect.
+        view.visibleCanvasRect = visibleCanvasRect
         if view.superview !== self {
             view.removeFromSuperview()
             addSubview(view)
@@ -1006,6 +1034,7 @@ final class NativeLyricsHostContainer: NSView {
         guard let lyricsView, lyricsView.superview === self else { return }
         lyricsView.removeFromSuperview()
         self.lyricsView = nil
+        NativeLyricsSurfaceManager.shared.viewWasDetached(lyricsView)
     }
 
     override func layout() {

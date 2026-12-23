@@ -1709,6 +1709,34 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
         XCTAssertTrue(surface.isRenderingActive)
     }
 
+    /// The mask shows part of a taller surface. The canvas covers that part whether the bottom
+    /// controls are up or not, and the next host of the same view starts from its own rect.
+    @MainActor
+    func testFullscreenCanvasCoversTheMaskInBothStates() throws {
+        let layout = FullscreenNativeLyricsLayoutSnapshot(
+            scale: 1.3, screenWidth: 1920, usesCoverBlurBackdrop: false, isShowingRightPanel: false)
+        let lift: CGFloat = 32, crop: CGFloat = 38, reserve: CGFloat = 72
+        let rect = layout.visibleCanvasRect(topLift: lift, topCrop: crop)
+        for controlsVisible in [true, false] {
+            let visible = layout.visibleFrame.height - (controlsVisible ? reserve : 0) * layout.scale
+            let maskBottom = layout.maskOffset(controlsVisible: controlsVisible, topCrop: crop) + visible - crop * layout.scale
+            XCTAssertGreaterThanOrEqual(rect.maxY + 0.001, maskBottom + lift * layout.scale)
+        }
+        XCTAssertEqual(rect.width, layout.surfaceWidth)
+        XCTAssertLessThan(rect.height, layout.visibleFrame.height + (58 + 420) * layout.scale)
+
+        let native = NativeLyricsSurfaceManager.shared
+        native.shutdownAll()
+        defer { native.shutdownAll() }
+        let view = native.surface(for: .fullscreen).view
+        XCTAssertTrue(view.prefersCompactDrawable)
+        let first = NativeLyricsHostContainer(), second = NativeLyricsHostContainer()
+        first.mount(view, visibleCanvasRect: rect)
+        XCTAssertEqual(view.visibleCanvasRect, rect)
+        second.mount(view)
+        XCTAssertNil(view.visibleCanvasRect)
+    }
+
     @MainActor
     func testFullscreenTranslationRestoresAfterTogglingBackOn() throws {
         let native = NativeLyricsSurfaceManager.shared
