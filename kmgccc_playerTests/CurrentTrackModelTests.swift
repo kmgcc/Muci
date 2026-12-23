@@ -47,7 +47,8 @@ final class CurrentTrackModelTests: XCTestCase {
     }
 
     private func settle(_ model: CurrentTrackModel) async {
-        for _ in 0..<20 { await Task.yield() }
+        // Reads and saves run on other threads: yielding alone may be over first.
+        try? await Task.sleep(for: .milliseconds(100))
     }
 
     private var queueTrack: Track {
