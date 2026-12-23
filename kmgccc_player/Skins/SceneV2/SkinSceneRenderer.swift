@@ -893,10 +893,17 @@ struct SkinSceneNodeV2View: View {
         } else {
             placement = .local
         }
-        let view = self
+        // The view's own state holds `cameraSource`, so capturing the view here would keep this
+        // scene, its data and its covers alive for good. Everything the context reads is also read
+        // while drawing, so a change draws again and refreshes it.
+        let inputs = context(now: now)
         cameraSource.inputs = node.cameraInputs
         cameraSource.followers = followers
-        cameraSource.evaluate = { now in SkinSceneCamera(property.evaluate(view.context(now: now))) }
+        cameraSource.evaluate = { now in
+            var context = inputs
+            context.now = now
+            return SkinSceneCamera(property.evaluate(context))
+        }
         return SkinCameraLink(source: cameraSource, steady: nil, placement: placement)
     }
 

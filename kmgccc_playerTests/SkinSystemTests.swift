@@ -1105,6 +1105,35 @@ final class SkinSystemTests: XCTestCase {
         environment.lets["pong"] = try SkinExpressionParser.parse("let.ping")
         XCTAssertThrowsError(try SkinExpressionCompiler.compile(source: "let.ping", expected: .any, environment: environment))
     }
+
+    /// A per-frame camera once kept its own view, and with it the whole scene, alive for good.
+    @MainActor
+    func testSceneWithAPerFrameCameraIsReleased() async throws {
+        weak var released: SkinSceneData?
+        try autoreleasepool {
+            let document = try JSONDecoder().decode(SkinSceneV2Document.self, from: Data(#"""
+            {"root":{"type":"layer","camera":{"x":"=sin(time) * 20"},"children":[{"type":"shape","depth":1}]}}
+            """#.utf8))
+            let root = try SkinSceneCompiler.compile(document).root
+            XCTAssertEqual(root.camera?.tier, .frame)
+            let size = CGSize(width: 200, height: 100)
+            let snapshot = SkinSceneSnapshot(context: SkinContext(
+                track: nil, playback: .init(isPlaying: false),
+                theme: .init(accentColor: .red, colorScheme: .light, artworkAccentColor: nil, artworkPalette: [],
+                             artworkAverageColor: nil, artBackgroundIsUltraDark: false, spectrumArtworkColors: [], spectrumUsesDarkForeground: false),
+                motionTokens: .standard, motionPolicy: .full, windowSize: size, contentBounds: CGRect(origin: .zero, size: size),
+                fullscreenScale: 1, lyricsVisible: false, presentationMode: .nowPlaying, fullscreenHostMode: .none
+            ))
+            let data = SkinSceneData()
+            released = data
+            let host = NSHostingView(rootView: SkinSceneNodeV2View(
+                node: root, data: data, components: SkinComponents(catalog: SkinComponentCatalog(), snapshot: snapshot), size: size))
+            host.frame = CGRect(origin: .zero, size: size)
+            host.layoutSubtreeIfNeeded()
+        }
+        for _ in 0..<40 where released != nil { try await Task.sleep(for: .milliseconds(50)) }
+        XCTAssertNil(released)
+    }
 }
 
 final class SkinColorLUTTests: XCTestCase {
