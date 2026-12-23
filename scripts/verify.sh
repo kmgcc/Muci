@@ -136,7 +136,7 @@ standalone_regressions() {
   run_step "LRC regression execution" 60 "$LRC_EXECUTABLE"
 
   # Standalone regressions compile one or two sources directly so library and telemetry
-  # rules stay honest without dragging the SwiftData/AppKit app target in.
+  # rules stay honest without dragging the app target in.
   COST_BOUNDED_CACHE_EXECUTABLE="$WORK_DIR/cost-bounded-cache-regression"
   run_step "CostBoundedCache regression" 180 \
     xcrun swiftc -parse-as-library \
@@ -212,6 +212,11 @@ run_step "ARM64 unsigned Debug build" 2400 \
   --build-log "$LOG_DIR/ARM64_unsigned_Debug_build.log"
 
 standalone_regressions
+
+# The library's schema, migration, import and commands are tested in the package,
+# which the App scheme does not run.
+run_step "Library store tests" 900 \
+  swift test --package-path "$ROOT/Dependencies/MuciLibraryStore"
 
 # Integration tests share app-global state and sockets; parallel test classes have
 # caused job-cancellation flakes, so the merge gate runs XCTest serially. Re-check

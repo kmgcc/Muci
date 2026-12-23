@@ -75,7 +75,7 @@ OUTPUT_DIR=/tmp/kmgccc-player-release \
 
 ### `verify.sh`
 
-手动运行的完整门禁包括 bootstrap、动效与 UI 静态检查、ARM64 无签名 Debug 构建、独立回归、串行 XCTest 和 App bundle 检查。独立回归覆盖 LRC、CostBoundedCache、封面缓存 generation、设备遥测、外部播放权限与签名检查和资料库规范化。构建与测试阶段显式禁用本机构建扩展。本机完整门禁由维护者显式运行。仅需独立回归时使用 `./scripts/verify.sh --standalone`。
+手动运行的完整门禁包括 bootstrap、动效与 UI 静态检查、ARM64 无签名 Debug 构建、独立回归、资料库套件测试、串行 XCTest 和 App bundle 检查。独立回归覆盖 LRC、CostBoundedCache、封面缓存 generation、设备遥测、外部播放权限与签名检查和资料库规范化。构建与测试阶段显式禁用本机构建扩展。本机完整门禁由维护者显式运行。仅需独立回归时使用 `./scripts/verify.sh --standalone`。
 它按 Xcode 工程配置检查 MelismaKit 来源，默认接受本地和远程依赖。
 
 ```sh
