@@ -390,7 +390,7 @@ def launch_app() -> int:
         raise RuntimeError("Muci Dev is already running")
     if not APP.exists():
         raise RuntimeError(f"{APP} not built; run scripts/build_and_run.sh --unattended once")
-    args = ["/usr/bin/open", "-n"]
+    args = ["/usr/bin/open", "-g", "-n"]  # stay behind the user's windows
     for k, v in LAUNCH_ENV.items():
         args += ["--env", f"{k}={v}"]
     subprocess.run(args + [str(APP)], check=True)
