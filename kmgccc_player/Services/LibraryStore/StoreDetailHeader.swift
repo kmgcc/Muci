@@ -17,7 +17,7 @@ struct StoreDetailHeader: Sendable, Equatable {
     var title: String
     var subtitle: String
     /// Album pages: the album artist's page, which the subtitle opens.
-    var subtitleArtistID: String?
+    var subtitleArtists: [ArtistCredit] = []
     /// Shown on one line, three spaces apart.
     var metadata: [String]
     var description: String
@@ -32,7 +32,7 @@ struct StoreDetailHeader: Sendable, Equatable {
     nonisolated static func playlist(_ detail: PlaylistDetail) -> Self {
         let duration = durationText(Double(detail.durationMs) / 1000)
         return Self(kind: .playlist, title: detail.name, subtitle: "\(detail.trackCount) 首歌曲",
-                    subtitleArtistID: nil, metadata: duration.isEmpty ? [] : [duration],
+                    metadata: duration.isEmpty ? [] : [duration],
                     description: trimmed(detail.description), artwork: detail.artwork, placeholderArtwork: nil,
                     hasTracks: detail.trackCount > 0)
     }
@@ -46,7 +46,7 @@ struct StoreDetailHeader: Sendable, Equatable {
         metadata.append(contentsOf: detail.genres.prefix(3))
         metadata.append("\(detail.trackCount) 首歌曲")
         return Self(kind: .album, title: detail.title, subtitle: detail.artist,
-                    subtitleArtistID: detail.artist.isEmpty ? nil : detail.artistID,
+                    subtitleArtists: detail.artist.isEmpty ? [] : detail.artists,
                     metadata: metadata, description: trimmed(detail.description),
                     artwork: detail.artwork, placeholderArtwork: nil, motion: detail.motion)
     }
@@ -58,7 +58,7 @@ struct StoreDetailHeader: Sendable, Equatable {
         }
         return Self(kind: .artist, title: detail.name,
                     subtitle: "\(detail.trackCount) 首歌曲，\(detail.albumCount) 张专辑",
-                    subtitleArtistID: nil, metadata: metadata, description: trimmed(detail.description),
+                    metadata: metadata, description: trimmed(detail.description),
                     artwork: detail.artwork, placeholderArtwork: detail.placeholderArtwork)
     }
 

@@ -48,15 +48,16 @@ struct AutomationOrderHandler {
         }
         if let items {
             guard target.keys.contains("custom"), !items.isEmpty, Set(items).count == items.count else { throw AutomationParameterError.invalidValue("itemIDs") }
-            guard try parameters.string("sortKey") ?? "custom" == "custom", direction != "descending" else { throw AutomationParameterError.invalidValue("sortKey") }
+            guard try parameters.string("sortKey") ?? "custom" == "custom" else { throw AutomationParameterError.invalidValue("sortKey") }
             let stored = try await call.session.read { try Self.stored(items, target, in: $0) }
-            next = State(sortKey: "custom", ascending: true, items: items, numbers: current.numbers)
+            let ascending = direction.map { $0 == "ascending" } ?? current.ascending
+            next = State(sortKey: "custom", ascending: ascending, items: items, numbers: current.numbers)
             if !dryRun {
                 try await call.session.write { store in
                     if case .playlist(let id)? = target.tracks {
-                        _ = try await store.reorderPlaylist(id, trackIDs: stored, activate: true)
+                        _ = try await store.reorderPlaylist(id, trackIDs: stored, ascending: ascending)
                     } else {
-                        _ = try await store.setCustomOrder(target.scope, itemIDs: stored, activate: true)
+                        _ = try await store.setCustomOrder(target.scope, itemIDs: stored, ascending: ascending)
                     }
                 }
             }
@@ -68,14 +69,17 @@ struct AutomationOrderHandler {
                 next.sortKey = key
             }
             if let direction { next.ascending = direction == "ascending" }
-            // Only a playlist has an order of its own before one is made.
-            if next.sortKey == "custom", next.items.isEmpty { throw AutomationParameterError.missing("itemIDs") }
+            // The direction turns a custom order around.
+            if current.sortKey == "custom", next.sortKey == "custom", next.ascending != current.ascending { next.items.reverse() }
             if !dryRun {
                 let saved = next
                 _ = try await call.session.write { try await $0.setCollectionOrder(target.scope, sortKey: saved.sortKey, ascending: saved.ascending) }
             }
         }
-        if !dryRun { await call.session.browse?.ordersChanged() }
+        if !dryRun {
+            await call.session.browse?.ordersChanged()
+            next = try await call.session.read { try Self.state(target, in: $0) }
+        }
         return try result(target, next, call, applied: !dryRun, dryRun: dryRun, message: dryRun ? "Preview only. The order was not changed." : "The order was saved and is shown in the App.")
     }
 
@@ -105,18 +109,18 @@ struct AutomationOrderHandler {
         if let name = try call.parameters.string("scope") {
             guard entity == nil else { throw AutomationParameterError.invalidValue("scope") }
             return switch name {
-            case "allSongs": Target(scope: .allSongs, tracks: .all, keys: TrackSort.allCases.filter { $0 != .custom }.map(\.rawValue))
+            case "allSongs": Target(scope: .allSongs, tracks: .all, keys: TrackScope.all.sortKeys.map(\.rawValue))
             case "allAlbums": Target(scope: .allAlbums, keys: AlbumSort.allCases.map(\.rawValue))
             case "allArtists": Target(scope: .allArtists, keys: ArtistSort.allCases.map(\.rawValue))
             case "allPlaylists": Target(scope: .allPlaylists, keys: PlaylistSort.allCases.map(\.rawValue))
             default: throw AutomationParameterError.invalidValue("scope")
             }
         }
-        let keys = TrackSort.allCases.map(\.rawValue)
+        func keys(_ scope: TrackScope) -> [String] { scope.sortKeys.map(\.rawValue) }
         return switch entity {
-        case .playlist(let playlist): Target(scope: .playlist(playlist.id), tracks: .playlist(playlist.id), id: playlist.id, keys: keys)
-        case .album(let album): Target(scope: .album(album.id), tracks: .album(album.id), id: album.canonicalKey, keys: keys)
-        case .artist(let artist): Target(scope: .artist(artist.id), tracks: .artist(artist.id), id: artist.id, keys: keys)
+        case .playlist(let playlist): Target(scope: .playlist(playlist.id), tracks: .playlist(playlist.id), id: playlist.id, keys: keys(.playlist(playlist.id)))
+        case .album(let album): Target(scope: .album(album.id), tracks: .album(album.id), id: album.canonicalKey, keys: keys(.album(album.id)))
+        case .artist(let artist): Target(scope: .artist(artist.id), tracks: .artist(artist.id), id: artist.id, keys: keys(.artist(artist.id)))
         default: throw AutomationParameterError.missing("scope, or exactly one of artistID, albumKey or playlistID")
         }
     }
@@ -124,7 +128,7 @@ struct AutomationOrderHandler {
     private nonisolated static func state(_ target: Target, in store: LibraryStore) throws -> State {
         if let tracks = target.tracks {
             let order = try store.trackOrder(for: tracks)
-            let items = target.isPlaylist ? try store.trackIDs(scope: tracks, sort: .custom).value : tracks == .all ? [] : try store.customOrder(target.scope)
+            let items = target.isPlaylist ? try store.playlistTrackIDs(target.scope.id) : tracks == .all ? [] : try store.customOrder(target.scope)
             return State(sortKey: order.sort.rawValue, ascending: order.ascending, items: items, numbers: try target.albumID.map { try store.albumTrackNumbers($0).value })
         }
         func state(_ key: String, _ ascending: Bool) throws -> State {

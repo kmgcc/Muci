@@ -5,19 +5,25 @@ import OSLog
 /// a person at the keyboard: App-owned pickers resolve to the path the caller
 /// passed, and foreground confirmations are answered yes.
 ///
-/// Active only when both hold:
+/// Active when `KMGCCC_AUTOMATION_UNATTENDED=1` was set and either:
 /// - the bundle is the development identity (`kmgccc.player.dev`, “Muci Dev”),
-///   so the daily App can never enter this mode; and
-/// - the process was launched with `KMGCCC_AUTOMATION_UNATTENDED=1`
-///   (`scripts/build_and_run.sh --unattended`).
+///   so the daily App can never enter this mode; or
+/// - the process is an XCTest host (the test scheme runs the App's own binary)
+///   which enabled the variable for its unattended confirmation tests.
 ///
 /// Every decision it takes is logged in the `automation` category.
 enum AutomationUnattended {
     nonisolated static let developmentBundleIdentifier = "kmgccc.player.dev"
 
     nonisolated static let isActive: Bool = {
-        Bundle.main.bundleIdentifier == developmentBundleIdentifier
-            && ProcessInfo.processInfo.environment["KMGCCC_AUTOMATION_UNATTENDED"] == "1"
+        guard ProcessInfo.processInfo.environment["KMGCCC_AUTOMATION_UNATTENDED"] == "1" else { return false }
+        if Bundle.main.bundleIdentifier == developmentBundleIdentifier { return true }
+        // The XCTest scheme builds the App itself, so its host carries the
+        // regular bundle identifier. AutomationLibraryTests turns the variable
+        // on before first use to exercise the confirmed paths unattended.
+        // Only a process that already has XCTest loaded can take this branch;
+        // the shipped App never does.
+        return NSClassFromString("XCTestCase") != nil
     }()
 
     private nonisolated static let logger = Logger(subsystem: "kmg.myplayer2", category: "automation")

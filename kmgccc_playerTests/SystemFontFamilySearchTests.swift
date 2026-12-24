@@ -159,6 +159,16 @@ final class SettingsSearchIndexTests: XCTestCase {
         XCTAssertTrue(SettingsSearchIndex.results(for: " ", entries: [entry]).isEmpty)
     }
 
+    func testBackupEntriesPointToLibraryAndBackgroundTasks() {
+        let entries = SettingsSearchIndex.entries
+        XCTAssertTrue(entries.contains { $0.anchor == "library.backups" && $0.category == .library })
+        XCTAssertTrue(entries.contains { $0.anchor == "background.task.backup" && $0.category == .data && $0.tab == 0 })
+        XCTAssertFalse(entries.contains { $0.anchor == "storage.backups" })
+        let hits = SettingsSearchIndex.results(for: "备份", entries: entries)
+        XCTAssertTrue(hits.contains { $0.anchor == "library.backups" })
+        XCTAssertTrue(hits.contains { $0.anchor == "background.task.backup" })
+    }
+
     func testCatalogueKeepsDistinctWindowAndFullscreenDestinations() {
         let results = SettingsSearchIndex.results(for: "歌词字体", entries: SettingsSearchIndex.entries)
             .filter { $0.title == "歌词字体" }

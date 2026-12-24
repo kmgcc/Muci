@@ -6,11 +6,8 @@ import GRDB
 public final class LibraryStore: Sendable {
     public let rootURL: URL
     package let pool: DatabasePool
-    let schemaSteps: [SchemaStep]
     /// Writer lease, held from open to close (design §16.2 step 2).
     let lease: LibraryLease?
-    /// What opening found, before the upgrade it may have run.
-    public let schemaState: SchemaState
     let artwork: HashFileArea
     /// Sort keys are ICU collation keys of one locale (design §8.4). The
     /// locale is stored with the library; a changed system locale means a
@@ -24,12 +21,12 @@ public final class LibraryStore: Sendable {
     public static func create(at rootURL: URL, name: String, mode: String = "referenced") throws -> LibraryStore {
         try FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
         let lease = try LibraryLease.acquire(libraryRoot: rootURL)
-        let store = try LibraryStore(rootURL: rootURL, schemaSteps: Schema.steps, lease: lease)
+        let store = try LibraryStore(rootURL: rootURL, lease: lease)
         try store.pool.write { db in
             if try Int.fetchOne(db, sql: "SELECT count(*) FROM library") == 0 {
                 try db.execute(
-                    sql: "INSERT INTO library (id, instance_id, display_name, mode, generation) VALUES (?, ?, ?, ?, ?)",
-                    arguments: [UUID().uuidString, UUID().uuidString, name, mode, UUID().uuidString]
+                    sql: "INSERT INTO library (id, instance_id, display_name, mode, generation, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    arguments: [UUID().uuidString, UUID().uuidString, name, mode, UUID().uuidString, LibraryStore.nowMs()]
                 )
             }
         }
@@ -41,7 +38,7 @@ public final class LibraryStore: Sendable {
                                 migratedFrom: String, createdAt: Int64?) throws -> LibraryStore {
         try FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
         let lease = try LibraryLease.acquire(libraryRoot: rootURL)
-        let store = try LibraryStore(rootURL: rootURL, schemaSteps: Schema.steps, lease: lease)
+        let store = try LibraryStore(rootURL: rootURL, lease: lease)
         try store.pool.write { db in
             if try Int.fetchOne(db, sql: "SELECT count(*) FROM library") == 0 {
                 try db.execute(
@@ -60,16 +57,13 @@ public final class LibraryStore: Sendable {
         HashFileArea(root: rootURL.appendingPathComponent("Motion"), staging: rootURL.appendingPathComponent("Staging"))
     }
 
-    /// Opens without the writer lease: tools, tests and the migrator's
-    /// internal steps. The App opens with `open(at:)`.
-    package convenience init(rootURL: URL) throws {
-        try self.init(rootURL: rootURL, schemaSteps: Schema.steps, lease: nil)
-    }
+    /// Version of the database format.
+    public static var schemaVersion: Int { Int(Schema.currentVersion) }
 
-    /// `schemaSteps` lets tests add a future step to exercise upgrades.
-    package init(rootURL: URL, schemaSteps: [SchemaStep], lease: LibraryLease? = nil) throws {
+    /// Without a lease only for tools, tests and the migrator's internal
+    /// steps. The App opens with `open(at:)`.
+    package init(rootURL: URL, lease: LibraryLease? = nil) throws {
         self.rootURL = rootURL
-        self.schemaSteps = schemaSteps
         self.lease = lease
         var config = Configuration()
         config.foreignKeysEnabled = true
@@ -85,7 +79,7 @@ public final class LibraryStore: Sendable {
             StoreFunctions.register(db)
         }
         pool = try DatabasePool(path: rootURL.appendingPathComponent("Library.sqlite").path, configuration: config)
-        schemaState = try Schema.prepare(pool, steps: schemaSteps, backupsURL: rootURL.appendingPathComponent("Backups"))
+        try Schema.prepare(pool)
         let locale = try pool.write { db -> String in
             if let stored = try String.fetchOne(db, sql: "SELECT value FROM library_setting WHERE key = 'collation.locale'") { return stored }
             let current = Locale.current.identifier
@@ -96,6 +90,17 @@ public final class LibraryStore: Sendable {
         changes = ChangeHub(after: try pool.read { db in try Int64.fetchOne(db, sql: "SELECT change_seq FROM library") ?? 0 })
         artwork = HashFileArea(root: rootURL.appendingPathComponent("Artwork"),
                                staging: rootURL.appendingPathComponent("Staging"))
+    }
+
+    /// For looking into a library without opening it. A read-only connection
+    /// cannot open a WAL database whose `-wal` and `-shm` files are gone, as
+    /// after a copy of the database file alone; this one restores them and
+    /// refuses to write.
+    static func queueForReading(_ database: URL) throws -> DatabaseQueue {
+        var config = Configuration()
+        config.busyMode = .timeout(5)
+        config.prepareDatabase { db in try db.execute(sql: "PRAGMA query_only = ON") }
+        return try DatabaseQueue(path: database.path, configuration: config)
     }
 
     public func changeSeq() throws -> Int64 {

@@ -92,11 +92,16 @@ extension LibraryStore {
         }
         if !fresh.isEmpty {
             let count = try Int.fetchOne(db, sql: "SELECT count(*) FROM playlist_entry WHERE playlist_id = ?", arguments: [id]) ?? 0
-            let start = min(max(index ?? count, 0), count)
+            // Where the list shows positions last first, "before `index`" and
+            // the order of the new songs turn around with it.
+            let isReversed = try Self.isCustomReversed(db, .playlist(id))
+            let shown = min(max(index ?? count, 0), count)
+            let start = isReversed && index != nil ? count - shown : shown
+            let joining = isReversed && index != nil ? fresh.reversed() : fresh
             // Positions stay 0..<n: open a gap of `fresh.count` at `start`.
             try db.execute(sql: "UPDATE playlist_entry SET position = position + ? WHERE playlist_id = ? AND position >= ?",
                            arguments: [fresh.count, id, start])
-            for (offset, track) in fresh.enumerated() {
+            for (offset, track) in joining.enumerated() {
                 try db.execute(sql: "INSERT INTO playlist_entry (playlist_id, track_id, position, added_at, manual) VALUES (?, ?, ?, ?, 1)",
                                arguments: [id, track, start + offset, context.now])
             }
@@ -151,11 +156,14 @@ extension LibraryStore {
         context.batch.playlistEntries.insert(id)
     }
 
-    /// Puts the members in this order. `trackIDs` must list every member
-    /// once. `activate` also makes the entry order the playlist's sort choice.
+    /// Puts the members in this order, as the playlist shows it. `trackIDs`
+    /// must list every member once. `ascending` also makes the entry order,
+    /// in that direction, the playlist's sort choice.
     @discardableResult
-    public func reorderPlaylist(_ id: String, trackIDs: [String], activate: Bool = false) async throws -> LibraryChangeBatch? {
+    public func reorderPlaylist(_ id: String, trackIDs: [String], ascending: Bool? = nil) async throws -> LibraryChangeBatch? {
         try await perform { db, context in
+            let isReversed = try ascending.map { !$0 } ?? Self.isCustomReversed(db, .playlist(id))
+            let trackIDs = isReversed ? trackIDs.reversed() : trackIDs
             let current = try String.fetchAll(db, sql: "SELECT track_id FROM playlist_entry WHERE playlist_id = ? ORDER BY position", arguments: [id])
             guard Set(current) == Set(trackIDs), current.count == trackIDs.count else {
                 throw CommandError.invalid("the new order must list every member of \(id) once")
@@ -166,7 +174,7 @@ extension LibraryStore {
                 }
                 context.batch.playlistEntries.insert(id)
             }
-            if activate { try self.activateCustomOrder(db, .playlist(id), context: &context) }
+            if let ascending { try self.putSortChoice(db, .playlist(id), sortKey: Self.customKey, ascending: ascending, context: &context) }
         }
     }
 

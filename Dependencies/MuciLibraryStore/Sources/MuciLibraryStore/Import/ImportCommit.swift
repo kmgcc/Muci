@@ -421,12 +421,16 @@ extension LibraryStore {
         for entry in try Row.fetchAll(db, sql: "SELECT playlist_id, position, added_at, manual FROM playlist_entry WHERE track_id = ?", arguments: [old]) {
             let playlist: String = entry["playlist_id"], position: Int = entry["position"]
             let members = Set(try String.fetchAll(db, sql: "SELECT track_id FROM playlist_entry WHERE playlist_id = ?", arguments: [playlist]))
-            let joining = new.filter { !members.contains($0) }
-            try db.execute(sql: "UPDATE playlist_entry SET position = position + ? WHERE playlist_id = ? AND position > ?",
-                           arguments: [joining.count, playlist, position])
+            // Right after the old song as the playlist shows it: before it
+            // where positions show last first.
+            let isReversed = try Self.isCustomReversed(db, .playlist(playlist))
+            let missing = new.filter { !members.contains($0) }, joining = isReversed ? missing.reversed() : missing
+            let start = isReversed ? position : position + 1
+            try db.execute(sql: "UPDATE playlist_entry SET position = position + ? WHERE playlist_id = ? AND position >= ?",
+                           arguments: [joining.count, playlist, start])
             for (offset, track) in joining.enumerated() {
                 try db.execute(sql: "INSERT INTO playlist_entry (playlist_id, track_id, position, added_at, manual) VALUES (?, ?, ?, ?, ?)",
-                               arguments: [playlist, track, position + 1 + offset, entry["added_at"] as Int64?, entry["manual"] as Bool])
+                               arguments: [playlist, track, start + offset, entry["added_at"] as Int64?, entry["manual"] as Bool])
                 try db.execute(sql: """
                     INSERT OR IGNORE INTO playlist_entry_source (playlist_id, track_id, binding_id)
                     SELECT playlist_id, ?, binding_id FROM playlist_entry_source WHERE playlist_id = ? AND track_id = ?

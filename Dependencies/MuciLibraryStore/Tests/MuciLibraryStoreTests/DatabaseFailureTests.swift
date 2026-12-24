@@ -155,29 +155,6 @@ import Testing
         #expect(try store.integrityProblems(full: true).isEmpty)
     }
 
-    // MARK: Upgrading
-
-    @Test func aFailedUpgradeLeavesTheLibraryAsItWas() async throws {
-        struct Broken: Error {}
-        let root = try temp()
-        defer { try? FileManager.default.removeItem(at: root) }
-        let store = try LibraryStore.create(at: root, name: "Upgrade")
-        _ = try await store.createPlaylist(name: "Kept")
-        try store.close()
-        let step = SchemaStep(version: Schema.currentVersion + 1) { db in
-            try db.execute(sql: "CREATE TABLE half_done (id INTEGER PRIMARY KEY) STRICT; DELETE FROM playlist")
-            throw Broken()
-        }
-        #expect(throws: Broken.self) { _ = try LibraryStore(rootURL: root, schemaSteps: Schema.steps + [step]) }
-
-        let again = try LibraryStore.open(at: root)
-        #expect(try names(again) == ["Kept"])
-        #expect(try await again.pool.read { db in try !db.tableExists("half_done") })
-        #expect(!again.schemaState.needsUpgrade)
-        #expect(LibraryStore.backups(at: root).count == 1)
-        try again.close()
-    }
-
     // MARK: Damage
 
     /// A library with a backup of one playlist and a later second one.

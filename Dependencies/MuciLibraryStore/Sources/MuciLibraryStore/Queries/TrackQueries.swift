@@ -278,16 +278,44 @@ extension LibraryStore {
         var sql = PredicateSQL()
         let condition = sql.condition(predicate)
         let keys = ordering.isEmpty ? [TrackOrdering(.title), TrackOrdering(.artist), TrackOrdering(.album)] : ordering
-        let order = keys.map { PredicateSQL.order($0.key) + ($0.descending ? " DESC" : "") } + ["t.id"]
-        let arguments = StatementArguments(sql.arguments)
+        // A list narrowed to one playlist shows when each song joined that
+        // playlist, as the scope-based list query does. Without a playlist
+        // filter, and for every other list, "added" is the library's time.
+        let playlistID = Self.singlePlaylistScope(in: predicate)
+        var arguments = sql.arguments
+        let order = keys.map { key -> String in
+            if key.key == .addedAt, let playlistID {
+                arguments.append(playlistID)
+                return "(SELECT pe.added_at FROM playlist_entry pe WHERE pe.playlist_id = ? AND pe.track_id = t.id)"
+                    + (key.descending ? " DESC" : "")
+            }
+            return PredicateSQL.order(key.key) + (key.descending ? " DESC" : "")
+        } + ["t.id"]
+        let argumentsValue = StatementArguments(arguments)
         return try snapshot { db in
             try String.fetchAll(db, sql: """
                 SELECT t.id FROM track t JOIN media_asset a ON a.id = t.media_asset_id
                 LEFT JOIN track_stats s ON s.track_id = t.id
                 LEFT JOIN media_location ml ON ml.media_asset_id = t.media_asset_id AND ml.is_primary = 1
                 WHERE \(condition) ORDER BY \(order.joined(separator: ", "))
-                """, arguments: arguments)
+                """, arguments: argumentsValue)
         }
+    }
+
+    /// The playlist a UI or automation filter narrowed the list to, when it
+    /// is exactly one positive condition in an AND. OR and NOT make membership
+    /// time ambiguous, so they keep the library time.
+    private static func singlePlaylistScope(in predicate: TrackPredicate) -> String? {
+        var ids: Set<String> = []
+        func collect(_ predicate: TrackPredicate) {
+            switch predicate {
+            case .all(let parts): parts.forEach(collect)
+            case .playlist(let id): ids.insert(id)
+            default: break
+            }
+        }
+        collect(predicate)
+        return ids.count == 1 ? ids.first : nil
     }
 
     /// Which of these songs the library has.
@@ -441,9 +469,12 @@ extension LibraryStore {
         }
     }
 
-    /// A playlist's members in its own order.
+    /// A playlist's members in its own order, as its page shows it.
     public func playlistTrackIDs(_ id: String) throws -> [String] {
-        try pool.read { db in try String.fetchAll(db, sql: "SELECT track_id FROM playlist_entry WHERE playlist_id = ? ORDER BY position", arguments: [id]) }
+        try pool.read { db in
+            let ids = try String.fetchAll(db, sql: "SELECT track_id FROM playlist_entry WHERE playlist_id = ? ORDER BY position", arguments: [id])
+            return try Self.isCustomReversed(db, .playlist(id)) ? ids.reversed() : ids
+        }
     }
 
     /// Makes these songs the playlist's members, in this order: missing ones
@@ -457,7 +488,8 @@ extension LibraryStore {
             try self.removeEntries(db, playlist: id, trackIDs: current.filter { !seen.contains($0) }, context: &context)
             _ = try self.insertEntries(db, playlist: id, trackIDs: wanted, at: nil, context: &context)
             let members = try String.fetchAll(db, sql: "SELECT track_id FROM playlist_entry WHERE playlist_id = ? ORDER BY position", arguments: [id])
-            let known = Set(members), ordered = wanted.filter(known.contains)
+            let known = Set(members), kept = wanted.filter(known.contains)
+            let ordered = try Self.isCustomReversed(db, .playlist(id)) ? kept.reversed() : kept
             guard ordered != members else { return }
             for (position, track) in ordered.enumerated() {
                 try db.execute(sql: "UPDATE playlist_entry SET position = ? WHERE playlist_id = ? AND track_id = ?", arguments: [position, id, track])

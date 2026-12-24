@@ -28,6 +28,21 @@ extension TrackScope {
         if case .playlist = self { true } else { false }
     }
 
+    var isArtist: Bool {
+        if case .artist = self { true } else { false }
+    }
+
+    /// The sort keys this list offers. All Songs has no arrangement of its
+    /// own, and an artist's songs all have that artist.
+    public var sortKeys: [TrackSort] {
+        switch self {
+        case .all: TrackSort.allCases.filter { $0 != .custom }
+        case .artist: TrackSort.allCases.filter { $0 != .artist }
+        case .album, .playlist: TrackSort.allCases
+        case .folder: []
+        }
+    }
+
     /// Where this list's sort choice is saved (v1 `ordering.json` for All
     /// Songs, the sidecar for the others). Folders have none.
     public var orderScope: OrderScope? {
@@ -40,13 +55,13 @@ extension TrackScope {
         }
     }
 
-    /// `collection_custom_position.scope_type` of the scope's own track order.
+    /// `collection_custom_position.scope_type` of the scope's own track
+    /// order. A playlist's is its entries' positions.
     var orderScopeType: String {
         switch self {
         case .album: "album"
         case .artist: "artist"
-        case .playlist: "playlist"
-        case .all, .folder: ""
+        case .playlist, .all, .folder: ""
         }
     }
 }
@@ -212,7 +227,9 @@ extension LibraryStore {
         switch sort {
         case .title: order = "t.title_sort \(direction), t.id"
         case .artist: order = "t.artist_sort \(direction), t.title_sort, t.id"
-        case .addedAt: order = "t.added_at \(direction), t.title_sort, t.id"
+        // A playlist shows when the song joined the playlist; other lists
+        // show when it joined the library.
+        case .addedAt: order = "\(scope.isPlaylist ? "pe.added_at" : "t.added_at") \(direction), t.title_sort, t.id"
         case .importedAt: order = "coalesce(t.imported_at, t.added_at) \(direction), t.title_sort, t.id"
         case .duration: order = "t.duration_ms \(direction), t.title_sort, t.id"
         case .playCount:
@@ -223,14 +240,16 @@ extension LibraryStore {
             order = "coalesce(s.preference_score, 0) \(direction), t.title_sort, t.id"
         case .custom:
             switch scope {
-            case .album(let id), .artist(let id), .playlist(let id):
-                // Tracks in the saved order first, the rest in library order.
+            case .playlist:
+                order = "pe.position \(direction)"
+            case .album(let id), .artist(let id):
+                // Tracks in the saved order first, the rest in library order;
+                // descending is exactly the reverse.
                 joins += " LEFT JOIN collection_custom_position cp ON cp.scope_type = ? AND cp.scope_id = ? AND cp.item_id = t.id"
                 joinArguments.append(scope.orderScopeType); joinArguments.append(id)
-                // A playlist without a saved order keeps its entry order.
-                order = "cp.position IS NULL, cp.position, \(scope.isPlaylist ? "pe.position" : "t.added_at, t.id")"
+                order = "cp.position IS NULL \(direction), cp.position \(direction), t.added_at \(direction), t.id \(direction)"
             case .all, .folder:
-                order = "t.added_at, t.id"
+                order = "t.added_at \(direction), t.id \(direction)"
             }
         }
         let filter = conditions.isEmpty ? "" : " WHERE " + conditions.joined(separator: " AND ")
@@ -240,6 +259,12 @@ extension LibraryStore {
     public func trackIDs(scope: TrackScope, sort: TrackSort, ascending: Bool = true, playableOnly: Bool = false) throws -> Snapshot<[String]> {
         let (sql, arguments) = Self.trackIDsSQL(scope: scope, sort: sort, ascending: ascending, playableOnly: playableOnly)
         return try snapshot { db in try String.fetchAll(db, sql: sql, arguments: arguments) }
+    }
+
+    /// The list's tracks as its page shows them.
+    public func listedTrackIDs(_ scope: TrackScope, playableOnly: Bool = false) throws -> [String] {
+        let order = try trackOrder(for: scope)
+        return try trackIDs(scope: scope, sort: order.sort, ascending: order.ascending, playableOnly: playableOnly).value
     }
 
     // MARK: Rows (B) — fetched per visible window

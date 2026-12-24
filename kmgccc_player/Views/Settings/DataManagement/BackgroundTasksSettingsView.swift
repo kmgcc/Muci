@@ -7,6 +7,7 @@
 //  while the computer is quiet.
 //
 
+import MuciLibraryStore
 import SwiftUI
 
 struct BackgroundTasksSettingsView: View {
@@ -15,6 +16,12 @@ struct BackgroundTasksSettingsView: View {
     @EnvironmentObject private var appSession: AppSessionHost
     @EnvironmentObject private var themeStore: ThemeStore
     @ObservedObject private var updateCoordinator = UpdateCoordinator.shared
+    @State private var backupState: LibraryStore.AutomaticBackup?
+    @State private var backupOverdue = false
+    @State private var backupEnabled = true
+    @State private var backupUpdating = false
+    @State private var backupFailure: String?
+    @State private var lastBackupAt: Date?
 
     private var work: StoreBackgroundWork? { appSession.storeSession?.work }
     private var scheduler: BackgroundWorkScheduler { appSession.backgroundWorkScheduler }
@@ -26,6 +33,8 @@ struct BackgroundTasksSettingsView: View {
             taskSection
                 .settingsSearchAnchor("background.tasks")
         }
+        .task(id: appSession.storeSession?.generation) { await loadBackupState() }
+        .onChange(of: work?.backupProgress) { Task { await loadBackupState() } }
     }
 
     // MARK: - General
@@ -87,6 +96,14 @@ struct BackgroundTasksSettingsView: View {
                             isOn: card.controlledDomains.map(domainBinding)
                         )
                         .settingsSearchAnchor("background.task.\(card.id)")
+                    }
+                    if let session = appSession.storeSession {
+                        BackgroundTaskCardView(card: backupCard, isOn: backupBinding(session: session))
+                            .settingsSearchAnchor("background.task.backup")
+                        if let backupFailure {
+                            Text(backupFailure)
+                                .settingsDescriptionStyle()
+                        }
                     }
                 }
             }
@@ -198,6 +215,88 @@ struct BackgroundTasksSettingsView: View {
                 ?? (progress.failed > 0 ? "\(progress.failed.formatted()) 首分析失败，稍后重试" : nil),
             controlledDomains: [.motionAlignment]
         )
+    }
+
+    // MARK: Backup
+
+    /// The same choice as the backup section in Library settings. This page
+    /// only offers the switch and says where the scheduled work stands.
+    private var backupCard: BackgroundTaskCard {
+        let status: String
+        var note: String?
+        if let backupState {
+            switch backupState {
+            case .off:
+                status = "已关闭"
+            case .current:
+                status = "已是最新"
+                if let lastBackupAt {
+                    note = "上次备份：\(lastBackupAt.formatted(date: .abbreviated, time: .shortened))"
+                }
+            case .due where scheduler.activity(of: .libraryBackup).running > 0:
+                status = "正在备份"
+            case .due where backupOverdue:
+                status = "即将备份"
+                note = waitNote(.libraryBackup, resources: [.disk], priority: .upcoming, hasWork: true)
+            case .due:
+                status = "等待空闲时备份"
+                let reason = scheduler.waitReason(for: .libraryBackup, resources: [.disk])
+                note = [reason == .disabled ? "空闲准备已关闭。" : reason.map { "\($0.message)。" }, "满两天没有备份时会直接备份。"]
+                    .compactMap { $0 }.joined()
+            case .noSpace(let required, let available):
+                status = "磁盘空间不足，自动备份已暂停"
+                note = "备份需要 \(Self.byteSize(required)) 可用空间，现在有 \(Self.byteSize(available))。"
+            }
+        } else {
+            status = "正在读取…"
+        }
+        return BackgroundTaskCard(
+            id: "backup", title: "自动备份", systemImage: "clock.arrow.circlepath",
+            status: status, note: note, controlledDomains: nil
+        )
+    }
+
+    private func loadBackupState() async {
+        guard let session = appSession.storeSession else {
+            backupState = nil; backupOverdue = false; lastBackupAt = nil; return
+        }
+        do {
+            let found = try await session.read { (try $0.automaticBackup(), try $0.backups().first?.createdAt, try $0.isAutomaticBackupOverdue()) }
+            backupState = found.0
+            lastBackupAt = found.1
+            backupOverdue = found.2
+            backupEnabled = found.0 != .off
+        } catch {
+            if !(error is StoreLibrarySessionError) {
+                Log.error("[Background] backup state not read: \(error)", category: .library)
+            }
+        }
+    }
+
+    private func backupBinding(session: StoreLibrarySession) -> Binding<Bool> {
+        Binding(
+            get: { backupEnabled },
+            set: { enabled in
+                guard !backupUpdating else { return }
+                backupEnabled = enabled
+                backupUpdating = true
+                backupFailure = nil
+                Task {
+                    do {
+                        try await session.setBacksUpAutomatically(enabled)
+                    } catch {
+                        backupFailure = "未能更改自动备份。"
+                        Log.error("[Background] automatic backup not changed: \(error)", category: .library)
+                    }
+                    backupUpdating = false
+                    await loadBackupState()
+                }
+            }
+        )
+    }
+
+    private static func byteSize(_ bytes: Int64) -> String {
+        ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
     private var thumbnailsCard: BackgroundTaskCard {

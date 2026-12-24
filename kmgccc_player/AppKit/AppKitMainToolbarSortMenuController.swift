@@ -63,15 +63,14 @@ final class AppKitMainToolbarSortMenuController: NSObject, NSMenuDelegate {
         case albums(CollectionOrder<AlbumSort>)
         case artists(CollectionOrder<ArtistSort>)
         case playlists(CollectionOrder<PlaylistSort>)
-        case tracks(TrackOrder?, allowsCustom: Bool)
+        case tracks(TrackOrder?, keys: [TrackSort])
 
         init?(_ browse: LibraryBrowseModel) {
             switch browse.selection {
             case .allAlbums: self = .albums(browse.collectionOrders.albums)
             case .allArtists: self = .artists(browse.collectionOrders.artists)
             case .allPlaylists: self = .playlists(browse.collectionOrders.playlists)
-            case .allSongs: self = .tracks(browse.trackOrder, allowsCustom: false)
-            case .playlist, .album, .artist: self = .tracks(browse.trackOrder, allowsCustom: true)
+            case .allSongs, .playlist, .album, .artist: self = .tracks(browse.trackOrder, keys: browse.selection.trackScope?.sortKeys ?? [])
             case .home, .folders: return nil
             }
         }
@@ -81,8 +80,7 @@ final class AppKitMainToolbarSortMenuController: NSObject, NSMenuDelegate {
             case .albums(let order): AlbumSort.allCases.map { ($0.title, $0.rawValue, $0 == order.sort) }
             case .artists(let order): ArtistSort.allCases.map { ($0.title, $0.rawValue, $0 == order.sort) }
             case .playlists(let order): PlaylistSort.allCases.map { ($0.title, $0.rawValue, $0 == order.sort) }
-            case .tracks(let order, let allowsCustom):
-                TrackSort.allCases.filter { $0 != .custom || allowsCustom }.map { ($0.title, $0.rawValue, $0 == order?.sort) }
+            case .tracks(let order, let keys): keys.map { ($0.title, $0.rawValue, $0 == order?.sort) }
             }
         }
 
@@ -92,16 +90,6 @@ final class AppKitMainToolbarSortMenuController: NSObject, NSMenuDelegate {
             case .artists(let order): order.ascending
             case .playlists(let order): order.ascending
             case .tracks(let order, _): order?.ascending
-            }
-        }
-
-        /// A custom collection order has no direction.
-        var isCustomCollection: Bool {
-            switch self {
-            case .albums(let order): order.sort == .custom
-            case .artists(let order): order.sort == .custom
-            case .playlists(let order): order.sort == .custom
-            case .tracks: false
             }
         }
     }
@@ -138,7 +126,6 @@ final class AppKitMainToolbarSortMenuController: NSObject, NSMenuDelegate {
             )
             item.representedObject = ActionPayload(rawValue: ascending ? "ascending" : "descending", generation: generation)
             item.state = current.ascending == ascending ? .on : .off
-            item.isEnabled = !current.isCustomCollection
             item.target = self
             menu.addItem(item)
         }

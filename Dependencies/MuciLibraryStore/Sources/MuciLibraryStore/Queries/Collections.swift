@@ -117,8 +117,8 @@ public struct AlbumDetail: Sendable, Equatable {
     public var id: String
     public var title: String
     public var artist: String
-    /// The album artist's entry, for the header's artist link.
-    public var artistID: String?
+    /// The artists `artist` names, for the header's artist link.
+    public var artists: [ArtistCredit]
     /// v1 `releaseYear ?? year`.
     public var year: Int?
     public var albumType: String
@@ -157,106 +157,112 @@ private struct Ranked<Row> {
 
 extension LibraryStore {
     public func albums(sortedBy sort: AlbumSort, ascending: Bool) throws -> Snapshot<[AlbumRow]> {
-        try snapshot { db in
-            let rows = try Row.fetchAll(db, sql: """
-                SELECT a.id, a.display_title, a.artist_display, a.primary_artist_canonical_name, a.title_sort, a.artist_sort, a.year,
-                       coalesce(a.updated_at, a.created_at) AS updated, \(Self.aggregateColumns),
-                       EXISTS (SELECT 1 FROM resource_link WHERE owner_type = 'album' AND owner_id = a.id AND role = 'artwork') AS linked,
-                       (SELECT resource_hash FROM resource_link WHERE owner_type = 'album' AND owner_id = a.id AND role = 'artwork') AS art,
-                       cp.position
-                FROM album a JOIN track t ON t.album_id = a.id LEFT JOIN track_stats s ON s.track_id = t.id
-                LEFT JOIN collection_custom_position cp ON cp.scope_type = 'allAlbums' AND cp.scope_id = '' AND cp.item_id = a.id
-                GROUP BY a.id
-                """)
-            let fallback = try Self.trackArtwork(db, albumIDs: rows.filter { !($0["linked"] as Bool) }.map { $0["id"] })
-            let ranked = rows.map { row -> Ranked<(AlbumRow, artistKey: Data)> in
-                let id: String = row["id"]
-                let album = AlbumRow(id: id, title: row["display_title"], artist: row["artist_display"],
-                                     artistCanonical: row["primary_artist_canonical_name"], year: row["year"],
-                                     trackCount: row["n"], durationMs: row["d"],
-                                     artworkHash: (row["linked"] as Bool) ? row["art"] : fallback[id], updatedAt: row["updated"],
-                                     plays: Self.plays(row), preference: Self.preference(row))
-                return Ranked(row: (album, row["artist_sort"]), id: id, nameKey: row["title_sort"], customPosition: row["position"])
-            }
-            // v1 `compareAlbums`: play and preference totals always run high to low.
-            let sorted: [Ranked<(AlbumRow, artistKey: Data)>]
-            switch sort {
-            case .title: sorted = Self.sort(ranked, ascending: ascending) { Self.compare($0.nameKey, $1.nameKey) }
-            case .artist: sorted = Self.sort(ranked, ascending: ascending) { Self.compare($0.row.artistKey, $1.row.artistKey) }
-            case .trackCount: sorted = Self.sort(ranked, ascending: ascending) { Self.compare($0.row.0.trackCount, $1.row.0.trackCount) }
-            case .playCountTotal: sorted = Self.sort(ranked, ascending: false) { Self.compare($0.row.0.plays, $1.row.0.plays) }
-            case .preferenceTotal: sorted = Self.sort(ranked, ascending: false) { Self.compare($0.row.0.preference, $1.row.0.preference) }
-            case .totalDuration: sorted = Self.sort(ranked, ascending: ascending) { Self.compare($0.row.0.durationMs, $1.row.0.durationMs) }
-            case .updatedAt: sorted = Self.sort(ranked, ascending: ascending) { Self.compare($0.row.0.updatedAt ?? 0, $1.row.0.updatedAt ?? 0) }
-            case .custom: sorted = Self.custom(ranked)
-            }
-            return sorted.map(\.row.0)
+        try snapshot { db in try self.albums(db, sortedBy: sort, ascending: ascending) }
+    }
+
+    func albums(_ db: Database, sortedBy sort: AlbumSort, ascending: Bool) throws -> [AlbumRow] {
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT a.id, a.display_title, a.artist_display, a.primary_artist_canonical_name, a.title_sort, a.artist_sort, a.year,
+                   coalesce(a.updated_at, a.created_at) AS updated, \(Self.aggregateColumns),
+                   EXISTS (SELECT 1 FROM resource_link WHERE owner_type = 'album' AND owner_id = a.id AND role = 'artwork') AS linked,
+                   (SELECT resource_hash FROM resource_link WHERE owner_type = 'album' AND owner_id = a.id AND role = 'artwork') AS art,
+                   cp.position
+            FROM album a JOIN track t ON t.album_id = a.id LEFT JOIN track_stats s ON s.track_id = t.id
+            LEFT JOIN collection_custom_position cp ON cp.scope_type = 'allAlbums' AND cp.scope_id = '' AND cp.item_id = a.id
+            GROUP BY a.id
+            """)
+        let fallback = try Self.trackArtwork(db, albumIDs: rows.filter { !($0["linked"] as Bool) }.map { $0["id"] })
+        let ranked = rows.map { row -> Ranked<(AlbumRow, artistKey: Data)> in
+            let id: String = row["id"]
+            let album = AlbumRow(id: id, title: row["display_title"], artist: row["artist_display"],
+                                 artistCanonical: row["primary_artist_canonical_name"], year: row["year"],
+                                 trackCount: row["n"], durationMs: row["d"],
+                                 artworkHash: (row["linked"] as Bool) ? row["art"] : fallback[id], updatedAt: row["updated"],
+                                 plays: Self.plays(row), preference: Self.preference(row))
+            return Ranked(row: (album, row["artist_sort"]), id: id, nameKey: row["title_sort"], customPosition: row["position"])
         }
+        // The chosen direction applies to every key; v1 always ran play and
+        // preference totals high to low.
+        let sorted: [Ranked<(AlbumRow, artistKey: Data)>]
+        switch sort {
+        case .title: sorted = Self.sort(ranked, ascending: ascending) { Self.compare($0.nameKey, $1.nameKey) }
+        case .artist: sorted = Self.sort(ranked, ascending: ascending) { Self.compare($0.row.artistKey, $1.row.artistKey) }
+        case .trackCount: sorted = Self.sort(ranked, ascending: ascending) { Self.compare($0.row.0.trackCount, $1.row.0.trackCount) }
+        case .playCountTotal: sorted = Self.sort(ranked, ascending: ascending) { Self.compare($0.row.0.plays, $1.row.0.plays) }
+        case .preferenceTotal: sorted = Self.sort(ranked, ascending: ascending) { Self.compare($0.row.0.preference, $1.row.0.preference) }
+        case .totalDuration: sorted = Self.sort(ranked, ascending: ascending) { Self.compare($0.row.0.durationMs, $1.row.0.durationMs) }
+        case .updatedAt: sorted = Self.sort(ranked, ascending: ascending) { Self.compare($0.row.0.updatedAt ?? 0, $1.row.0.updatedAt ?? 0) }
+        case .custom: sorted = Self.custom(ranked, ascending: ascending)
+        }
+        return sorted.map(\.row.0)
     }
 
     public func artists(sortedBy sort: ArtistSort, ascending: Bool) throws -> Snapshot<[ArtistRow]> {
-        try snapshot { db in
-            let rows = try Row.fetchAll(db, sql: """
-                SELECT ar.id, ar.display_name, ar.sort_name, coalesce(ar.updated_at, ar.created_at) AS updated,
-                       count(DISTINCT t.album_id) AS albums, \(Self.aggregateColumns),
-                       (SELECT resource_hash FROM resource_link WHERE owner_type = 'artist' AND owner_id = ar.id AND role = 'artwork') AS art,
-                       cp.position
-                FROM artist ar JOIN (SELECT DISTINCT artist_id, track_id FROM track_artist) ta ON ta.artist_id = ar.id
-                JOIN track t ON t.id = ta.track_id LEFT JOIN track_stats s ON s.track_id = t.id
-                LEFT JOIN collection_custom_position cp ON cp.scope_type = 'allArtists' AND cp.scope_id = '' AND cp.item_id = ar.id
-                GROUP BY ar.id
-                """)
-            let placeholders = try self.artistPlaceholderArtwork(db, artistIDs: rows.filter { ($0["art"] as String?) == nil }.map { $0["id"] })
-            let ranked = rows.map { row -> Ranked<ArtistRow> in
-                let id: String = row["id"]
-                let artist = ArtistRow(id: id, name: row["display_name"], trackCount: row["n"], albumCount: row["albums"],
-                                       durationMs: row["d"], artworkHash: row["art"], placeholderArtwork: placeholders[id], updatedAt: row["updated"],
-                                       plays: Self.plays(row), preference: Self.preference(row))
-                return Ranked(row: artist, id: id, nameKey: row["sort_name"], customPosition: row["position"])
-            }
-            // v1 `compareArtists` applies the chosen direction to every key.
-            switch sort {
-            case .name: return Self.sort(ranked, ascending: ascending) { Self.compare($0.nameKey, $1.nameKey) }.map(\.row)
-            case .trackCount: return Self.sort(ranked, ascending: ascending) { Self.compare($0.row.trackCount, $1.row.trackCount) }.map(\.row)
-            case .albumCount: return Self.sort(ranked, ascending: ascending) { Self.compare($0.row.albumCount, $1.row.albumCount) }.map(\.row)
-            case .playCountTotal: return Self.sort(ranked, ascending: ascending) { Self.compare($0.row.plays, $1.row.plays) }.map(\.row)
-            case .preferenceTotal: return Self.sort(ranked, ascending: ascending) { Self.compare($0.row.preference, $1.row.preference) }.map(\.row)
-            case .totalDuration: return Self.sort(ranked, ascending: ascending) { Self.compare($0.row.durationMs, $1.row.durationMs) }.map(\.row)
-            case .updatedAt: return Self.sort(ranked, ascending: ascending) { Self.compare($0.row.updatedAt ?? 0, $1.row.updatedAt ?? 0) }.map(\.row)
-            case .custom: return Self.custom(ranked).map(\.row)
-            }
+        try snapshot { db in try self.artists(db, sortedBy: sort, ascending: ascending) }
+    }
+
+    func artists(_ db: Database, sortedBy sort: ArtistSort, ascending: Bool) throws -> [ArtistRow] {
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT ar.id, ar.display_name, ar.sort_name, coalesce(ar.updated_at, ar.created_at) AS updated,
+                   count(DISTINCT t.album_id) AS albums, \(Self.aggregateColumns),
+                   (SELECT resource_hash FROM resource_link WHERE owner_type = 'artist' AND owner_id = ar.id AND role = 'artwork') AS art,
+                   cp.position
+            FROM artist ar JOIN (SELECT DISTINCT artist_id, track_id FROM track_artist) ta ON ta.artist_id = ar.id
+            JOIN track t ON t.id = ta.track_id LEFT JOIN track_stats s ON s.track_id = t.id
+            LEFT JOIN collection_custom_position cp ON cp.scope_type = 'allArtists' AND cp.scope_id = '' AND cp.item_id = ar.id
+            GROUP BY ar.id
+            """)
+        let placeholders = try self.artistPlaceholderArtwork(db, artistIDs: rows.filter { ($0["art"] as String?) == nil }.map { $0["id"] })
+        let ranked = rows.map { row -> Ranked<ArtistRow> in
+            let id: String = row["id"]
+            let artist = ArtistRow(id: id, name: row["display_name"], trackCount: row["n"], albumCount: row["albums"],
+                                   durationMs: row["d"], artworkHash: row["art"], placeholderArtwork: placeholders[id], updatedAt: row["updated"],
+                                   plays: Self.plays(row), preference: Self.preference(row))
+            return Ranked(row: artist, id: id, nameKey: row["sort_name"], customPosition: row["position"])
+        }
+        // v1 `compareArtists` applies the chosen direction to every key.
+        switch sort {
+        case .name: return Self.sort(ranked, ascending: ascending) { Self.compare($0.nameKey, $1.nameKey) }.map(\.row)
+        case .trackCount: return Self.sort(ranked, ascending: ascending) { Self.compare($0.row.trackCount, $1.row.trackCount) }.map(\.row)
+        case .albumCount: return Self.sort(ranked, ascending: ascending) { Self.compare($0.row.albumCount, $1.row.albumCount) }.map(\.row)
+        case .playCountTotal: return Self.sort(ranked, ascending: ascending) { Self.compare($0.row.plays, $1.row.plays) }.map(\.row)
+        case .preferenceTotal: return Self.sort(ranked, ascending: ascending) { Self.compare($0.row.preference, $1.row.preference) }.map(\.row)
+        case .totalDuration: return Self.sort(ranked, ascending: ascending) { Self.compare($0.row.durationMs, $1.row.durationMs) }.map(\.row)
+        case .updatedAt: return Self.sort(ranked, ascending: ascending) { Self.compare($0.row.updatedAt ?? 0, $1.row.updatedAt ?? 0) }.map(\.row)
+        case .custom: return Self.custom(ranked, ascending: ascending).map(\.row)
         }
     }
 
     public func playlists(sortedBy sort: PlaylistSort, ascending: Bool) throws -> Snapshot<[PlaylistRow]> {
-        let collation = self.collation
-        return try snapshot { db in
-            let rows = try Row.fetchAll(db, sql: """
-                SELECT p.id, p.name, p.description, p.created_at, p.artwork_mode, \(Self.aggregateColumns),
-                       \(Self.playlistArtworkColumns),
-                       cp.position
-                FROM playlist p LEFT JOIN playlist_entry pe ON pe.playlist_id = p.id LEFT JOIN track t ON t.id = pe.track_id
-                LEFT JOIN track_stats s ON s.track_id = t.id
-                LEFT JOIN collection_custom_position cp ON cp.scope_type = 'allPlaylists' AND cp.scope_id = '' AND cp.item_id = p.id
-                GROUP BY p.id
-                """)
-            let ranked = rows.map { row -> Ranked<PlaylistRow> in
-                let id: String = row["id"]
-                let playlist = PlaylistRow(id: id, name: row["name"], description: row["description"] ?? "",
-                                           trackCount: row["n"], durationMs: row["d"], createdAt: row["created_at"],
-                                           artworkHash: Self.playlistArtwork(row), plays: Self.plays(row), preference: Self.preference(row))
-                return Ranked(row: playlist, id: id, nameKey: collation.key(playlist.name), customPosition: row["position"])
-            }
-            // v1 `sortedPlaylistsForDisplay`: play and preference totals always run high to low.
-            switch sort {
-            case .name: return Self.sort(ranked, ascending: ascending) { Self.compare($0.nameKey, $1.nameKey) }.map(\.row)
-            case .createdAt: return Self.sort(ranked, ascending: ascending) { Self.compare($0.row.createdAt ?? 0, $1.row.createdAt ?? 0) }.map(\.row)
-            case .trackCount: return Self.sort(ranked, ascending: ascending) { Self.compare($0.row.trackCount, $1.row.trackCount) }.map(\.row)
-            case .playCountTotal: return Self.sort(ranked, ascending: false) { Self.compare($0.row.plays, $1.row.plays) }.map(\.row)
-            case .preferenceTotal: return Self.sort(ranked, ascending: false) { Self.compare($0.row.preference, $1.row.preference) }.map(\.row)
-            case .totalDuration: return Self.sort(ranked, ascending: ascending) { Self.compare($0.row.durationMs, $1.row.durationMs) }.map(\.row)
-            case .custom: return Self.custom(ranked).map(\.row)
-            }
+        try snapshot { db in try self.playlists(db, sortedBy: sort, ascending: ascending) }
+    }
+
+    func playlists(_ db: Database, sortedBy sort: PlaylistSort, ascending: Bool) throws -> [PlaylistRow] {
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT p.id, p.name, p.description, p.created_at, p.artwork_mode, \(Self.aggregateColumns),
+                   \(Self.playlistArtworkColumns),
+                   cp.position
+            FROM playlist p LEFT JOIN playlist_entry pe ON pe.playlist_id = p.id LEFT JOIN track t ON t.id = pe.track_id
+            LEFT JOIN track_stats s ON s.track_id = t.id
+            LEFT JOIN collection_custom_position cp ON cp.scope_type = 'allPlaylists' AND cp.scope_id = '' AND cp.item_id = p.id
+            GROUP BY p.id
+            """)
+        let ranked = rows.map { row -> Ranked<PlaylistRow> in
+            let id: String = row["id"]
+            let playlist = PlaylistRow(id: id, name: row["name"], description: row["description"] ?? "",
+                                       trackCount: row["n"], durationMs: row["d"], createdAt: row["created_at"],
+                                       artworkHash: Self.playlistArtwork(row), plays: Self.plays(row), preference: Self.preference(row))
+            return Ranked(row: playlist, id: id, nameKey: collation.key(playlist.name), customPosition: row["position"])
+        }
+        // The chosen direction applies to every key, as for albums.
+        switch sort {
+        case .name: return Self.sort(ranked, ascending: ascending) { Self.compare($0.nameKey, $1.nameKey) }.map(\.row)
+        case .createdAt: return Self.sort(ranked, ascending: ascending) { Self.compare($0.row.createdAt ?? 0, $1.row.createdAt ?? 0) }.map(\.row)
+        case .trackCount: return Self.sort(ranked, ascending: ascending) { Self.compare($0.row.trackCount, $1.row.trackCount) }.map(\.row)
+        case .playCountTotal: return Self.sort(ranked, ascending: ascending) { Self.compare($0.row.plays, $1.row.plays) }.map(\.row)
+        case .preferenceTotal: return Self.sort(ranked, ascending: ascending) { Self.compare($0.row.preference, $1.row.preference) }.map(\.row)
+        case .totalDuration: return Self.sort(ranked, ascending: ascending) { Self.compare($0.row.durationMs, $1.row.durationMs) }.map(\.row)
+        case .custom: return Self.custom(ranked, ascending: ascending).map(\.row)
         }
     }
 
@@ -299,9 +305,13 @@ extension LibraryStore {
                 WHERE a.id = ? GROUP BY a.id
                 """, arguments: [id]) else { return nil }
             let canonical: String = row["primary_artist_canonical_name"]
-            let artistID = canonical.isEmpty ? nil : try String.fetchOne(db, sql: """
-                SELECT id FROM artist WHERE canonical_name = ? ORDER BY disambiguation != '', id LIMIT 1
-                """, arguments: [canonical])
+            func entry(_ canonicalName: String) throws -> ArtistCredit? {
+                try Row.fetchOne(db, sql: """
+                    SELECT id, display_name FROM artist WHERE canonical_name = ? ORDER BY disambiguation != '', id LIMIT 1
+                    """, arguments: [canonicalName]).map { ArtistCredit(artistID: $0["id"], name: $0["display_name"], role: "primary") }
+            }
+            var artists = try LibraryText.artistComponents(row["artist_display"]).compactMap { try entry($0.canonicalName) }
+            if artists.isEmpty, !canonical.isEmpty, let artist = try entry(canonical) { artists = [artist] }
             let fields = try Self.entryFields(db, type: "album", id: id,
                                               fields: ["description", "albumType", "genreTags", "releaseYear"])
             let artwork: ArtworkFile?
@@ -311,7 +321,7 @@ extension LibraryStore {
                 artwork = try Self.trackArtwork(db, albumIDs: [id])[id].flatMap { try self.artworkFile(db, hash: $0) }
             }
             return AlbumDetail(
-                id: id, title: row["display_title"], artist: row["artist_display"], artistID: artistID,
+                id: id, title: row["display_title"], artist: row["artist_display"], artists: artists,
                 year: EffectiveMetadata.integer(fields["releaseYear"]).map(Int.init) ?? row["year"],
                 albumType: EffectiveMetadata.text(fields["albumType"]) ?? "",
                 genres: Self.genres(fields["genreTags"]),
@@ -465,8 +475,8 @@ extension LibraryStore {
     }
 
     /// v1 custom order: saved positions first; the rest by name, then ID.
-    private static func custom<Row>(_ items: [Ranked<Row>]) -> [Ranked<Row>] {
-        items.sorted { a, b in
+    private static func custom<Row>(_ items: [Ranked<Row>], ascending: Bool) -> [Ranked<Row>] {
+        let arranged = items.sorted { a, b in
             switch (a.customPosition, b.customPosition) {
             case let (x?, y?) where x != y: return x < y
             case (_?, nil): return true
@@ -476,5 +486,6 @@ extension LibraryStore {
                 return names == .orderedSame ? a.id < b.id : names == .orderedAscending
             }
         }
+        return ascending ? arranged : arranged.reversed()
     }
 }

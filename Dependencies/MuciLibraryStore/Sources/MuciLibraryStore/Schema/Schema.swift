@@ -1,7 +1,8 @@
 import GRDB
 
-/// Full schema of design.md §3 (42 tables). Prototype phase: names follow
-/// the design so Phase 3 starts from this file.
+/// The whole library database (design §3), in its one version. Libraries in
+/// the old JSON format are migrated into a new database; a database itself is
+/// never upgraded.
 enum Schema {
     static let applicationID: Int32 = 0x4D55_4349 // "MUCI"
 
@@ -19,41 +20,7 @@ enum Schema {
       raw_source TEXT
     """
 
-    /// Schema steps in order. Each step's number is the `user_version` it
-    /// leaves behind; the stamp is written in the step's own transaction.
-    static let steps: [SchemaStep] = [SchemaStep(version: 1, apply: createV1), SchemaStep(version: 2, apply: addEnrichmentScans),
-                                      SchemaStep(version: 3, apply: recordRawPlays)]
-
-    /// v3 (2026-12-22): a play keeps everything known about it, so figures
-    /// derived from the history can be computed anew; the preference score
-    /// is one of them. Shuffle weighs songs against the others it draws
-    /// from, so no weight is stored.
-    private static func recordRawPlays(_ db: Database) throws {
-        for column in ["start_reason TEXT", "end_reason TEXT", "order_mode TEXT", "placement TEXT", "queue_source TEXT",
-                       "ended_at INTEGER", "end_position_ms INTEGER", "furthest_ms INTEGER", "seeked INTEGER", "utc_offset_s INTEGER"] {
-            try db.execute(sql: "ALTER TABLE playback_event ADD COLUMN \(column)")
-        }
-        try db.execute(sql: """
-            ALTER TABLE track_stats ADD COLUMN counted_from INTEGER;
-            ALTER TABLE track_stats DROP COLUMN effective_weight;
-            """)
-        try ListeningScore.refresh(db, nil)
-    }
-
-    /// v2 (2026-12-13): which song a completed catalog lookup was for, so the
-    /// backlog is a query; records and queued work leave with their track.
-    private static func addEnrichmentScans(_ db: Database) throws {
-        try db.execute(sql: """
-            ALTER TABLE enrichment_record ADD COLUMN scan_key TEXT;
-            CREATE INDEX background_job_target ON background_job(kind, target_id);
-            CREATE TRIGGER track_delete_enrichment AFTER DELETE ON track BEGIN
-              DELETE FROM enrichment_record WHERE query_key = 'track:' || OLD.id;
-              DELETE FROM background_job WHERE target_type = 'track' AND target_id = OLD.id AND state IN ('queued', 'failed');
-            END;
-            """)
-    }
-
-    private static func createV1(_ db: Database) throws {
+    static func create(_ db: Database) throws {
         try db.execute(sql: """
         -- Library ---------------------------------------------------------
         CREATE TABLE library (
@@ -266,7 +233,7 @@ enum Schema {
           last_played_at INTEGER, last_completed_at INTEGER, last_skipped_at INTEGER,
           like_state TEXT NOT NULL DEFAULT 'none',
           preference_score REAL,
-          effective_weight REAL
+          counted_from INTEGER
         ) STRICT;
         CREATE INDEX track_stats_last_played ON track_stats(last_played_at);
         CREATE INDEX track_stats_preference ON track_stats(preference_score);
@@ -426,7 +393,11 @@ enum Schema {
           played_ms INTEGER, duration_ms INTEGER,
           title TEXT, artist TEXT, album TEXT,
           outcome TEXT,
-          event_uuid TEXT
+          event_uuid TEXT,
+          -- Everything known about the play, so figures derived from the
+          -- history can be computed anew.
+          start_reason TEXT, end_reason TEXT, order_mode TEXT, placement TEXT, queue_source TEXT,
+          ended_at INTEGER, end_position_ms INTEGER, furthest_ms INTEGER, seeked INTEGER, utc_offset_s INTEGER
         ) STRICT;
         CREATE UNIQUE INDEX playback_event_uuid ON playback_event(event_uuid) WHERE event_uuid IS NOT NULL;
         CREATE INDEX playback_event_played ON playback_event(played_at);
@@ -458,7 +429,9 @@ enum Schema {
           query_key TEXT PRIMARY KEY,
           entity_type TEXT NOT NULL,
           payload TEXT NOT NULL,
-          fetched_at INTEGER
+          fetched_at INTEGER,
+          -- The song a completed catalog lookup was for.
+          scan_key TEXT
         ) STRICT;
 
         -- Run state -------------------------------------------------------
@@ -486,6 +459,7 @@ enum Schema {
           created_at INTEGER NOT NULL, updated_at INTEGER
         ) STRICT;
         CREATE INDEX background_job_ready ON background_job(state, next_attempt_at, priority);
+        CREATE INDEX background_job_target ON background_job(kind, target_id);
         CREATE UNIQUE INDEX background_job_active ON background_job(kind, target_type, target_id)
           WHERE state IN ('queued','running') AND target_id IS NOT NULL;
         CREATE TABLE background_job_item (
@@ -514,6 +488,10 @@ enum Schema {
           DELETE FROM resource_link WHERE owner_type = 'track' AND owner_id = OLD.id;
           DELETE FROM motion_link WHERE owner_type = 'track' AND owner_id = OLD.id;
         END;
+        CREATE TRIGGER track_delete_enrichment AFTER DELETE ON track BEGIN
+          DELETE FROM enrichment_record WHERE query_key = 'track:' || OLD.id;
+          DELETE FROM background_job WHERE target_type = 'track' AND target_id = OLD.id AND state IN ('queued', 'failed');
+        END;
         CREATE TRIGGER album_delete_cleanup AFTER DELETE ON album BEGIN
           DELETE FROM metadata_value WHERE entity_type = 'album' AND entity_id = OLD.id;
           DELETE FROM resource_link WHERE owner_type = 'album' AND owner_id = OLD.id;
@@ -528,7 +506,6 @@ enum Schema {
         CREATE TRIGGER playlist_delete_cleanup AFTER DELETE ON playlist BEGIN
           DELETE FROM resource_link WHERE owner_type = 'playlist' AND owner_id = OLD.id;
           DELETE FROM collection_order WHERE scope_type = 'playlist' AND scope_id = OLD.id;
-          DELETE FROM collection_custom_position WHERE scope_type = 'playlist' AND scope_id = OLD.id;
         END;
 
         -- Migration bookkeeping (dropped after commit, design §14) ---------

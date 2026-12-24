@@ -250,8 +250,7 @@ final class StoreHomeModel {
 
     func playAlbum(_ id: String) {
         play(source: "home-album-\(id)") { store in
-            let order = try store.trackOrder(for: .album(id))
-            return try store.trackIDs(scope: .album(id), sort: order.sort, ascending: order.ascending, playableOnly: true).value
+            try store.listedTrackIDs(.album(id), playableOnly: true)
         } start: { _ in .inOrder(0) }
     }
 
@@ -264,7 +263,7 @@ final class StoreHomeModel {
     func playPlaylist(_ id: UUID) {
         let playlistID = id.uuidString
         play(source: "home-playlist-\(playlistID)") { store in
-            try store.trackIDs(scope: .playlist(playlistID), sort: .custom, playableOnly: true).value
+            try store.listedTrackIDs(.playlist(playlistID), playableOnly: true)
         } start: { _ in .shuffled }
     }
 
@@ -275,8 +274,7 @@ final class StoreHomeModel {
         case .library:
             source = "home"
             ids = { store in
-                let order = try store.trackOrder(for: .all)
-                return try store.trackIDs(scope: .all, sort: order.sort, ascending: order.ascending, playableOnly: true).value
+                try store.listedTrackIDs(.all, playableOnly: true)
             }
         case .ranking(let ranking):
             source = "home"
@@ -286,7 +284,7 @@ final class StoreHomeModel {
             source = "home-playlist-\(playlist.uuidString)"
             let playlistID = playlist.uuidString
             ids = { store in
-                try store.trackIDs(scope: .playlist(playlistID), sort: .custom, playableOnly: true).value
+                try store.listedTrackIDs(.playlist(playlistID), playableOnly: true)
             }
         }
         play(source: source, ids: ids) { tracks in

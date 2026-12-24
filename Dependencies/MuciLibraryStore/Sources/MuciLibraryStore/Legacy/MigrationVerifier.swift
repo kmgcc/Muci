@@ -150,8 +150,7 @@ extension LegacyMigrator {
         let tracks = Set(try db.read { db in try String.fetchAll(db, sql: "SELECT id FROM track") })
         for name in ((try? fm.contentsOfDirectory(atPath: legacy.appendingPathComponent("Playlists").path)) ?? []).sorted() where name.hasSuffix(".json") {
             guard let playlist = try? LJ.load(legacy.appendingPathComponent("Playlists/\(name)")), let id = playlist["id"].string else { continue }
-            var seen: Set<String> = []
-            let expected = playlist["items"].array.compactMap(\.["trackID"].string).filter { tracks.contains($0) && seen.insert($0).inserted }
+            let expected = LegacyMigrator.playlistOrder(playlist, tracks: tracks)
             let actual = try db.read { db in
                 try String.fetchAll(db, sql: "SELECT track_id FROM playlist_entry WHERE playlist_id = ? ORDER BY position", arguments: [id])
             }

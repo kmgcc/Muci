@@ -23,6 +23,12 @@ final class AutomationLibraryTests: XCTestCase {
         _ = AutomationUnattended.isActive
     }
 
+    /// The test host is the regular App binary; it opts into unattended
+    /// confirmations in `setUp` above so the scope prompts never block a run.
+    func testUnattendedConfirmationsAreOnInTheTestHost() {
+        XCTAssertTrue(AutomationUnattended.isActive)
+    }
+
     override func setUp() async throws {
         // Socket paths are short.
         root = URL(fileURLWithPath: "/private/tmp/muci-\(UUID().uuidString.prefix(8))", isDirectory: true)
@@ -552,6 +558,11 @@ final class AutomationLibraryTests: XCTestCase {
         XCTAssertEqual(order["sortKey"] as? String, "custom")
         XCTAssertEqual(order["itemIDs"] as? [String], [dusk, dawn, noon])
         try await refused(.conflict, AutomationMethod.libraryOrderSet, ["playlistID": playlist, "sortKey": "title", "expectedRevision": try XCTUnwrap(before["revision"] as? String)])
+
+        // A custom order has a direction too.
+        let direction = try XCTUnwrap(order["direction"] as? String)
+        order = try await ask(AutomationMethod.libraryOrderSet, ["playlistID": playlist, "direction": direction == "ascending" ? "descending" : "ascending"])
+        XCTAssertEqual(order["itemIDs"] as? [String], [noon, dawn, dusk])
 
         // The window follows.
         let browse = try XCTUnwrap(host.storeSession?.browse)

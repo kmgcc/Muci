@@ -20,7 +20,7 @@ extension LibraryStore {
             throw LibraryOpenError.noLibrary(root)
         }
         let lease = try LibraryLease.acquire(libraryRoot: root)
-        let store = try LibraryStore(rootURL: root, schemaSteps: Schema.steps, lease: lease)
+        let store = try LibraryStore(rootURL: root, lease: lease)
         if let phase = try store.migrationPhase(), phase != "committed" {
             try? store.pool.close()
             lease.release()

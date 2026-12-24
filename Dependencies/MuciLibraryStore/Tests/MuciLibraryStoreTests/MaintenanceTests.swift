@@ -55,11 +55,16 @@ import Testing
         #expect(try f.store.automaticBackup(availableBytes: plenty) == (try f.store.changeSeq() > 0 ? .due : .current))
         let id = try await f.track("A")
         #expect(try f.store.automaticBackup(availableBytes: plenty) == .due)
+        // A new library starts its own two days.
+        #expect(try !f.store.isAutomaticBackupOverdue())
         guard case .noSpace(let required, 5) = try f.store.automaticBackup(availableBytes: 5) else { Issue.record("space not checked"); return }
         #expect(required > LibraryStore.backupReserveBytes)
 
         try f.store.createBackup()
         let tomorrow = LibraryStore.nowMs() + Self.day + 60_000
+        // A day late, the next backup stops waiting for a quiet moment.
+        #expect(try !f.store.isAutomaticBackupOverdue(now: tomorrow))
+        #expect(try f.store.isAutomaticBackupOverdue(now: tomorrow + Self.day))
         #expect(try f.store.automaticBackup(now: tomorrow, availableBytes: plenty) == .current)
         try await f.store.removeTracks([id])
         #expect(try f.store.automaticBackup(availableBytes: plenty) == .current)

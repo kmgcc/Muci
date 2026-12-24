@@ -35,8 +35,7 @@ extension LibraryStore {
     }
 
     /// §15.1 steps 1–3 for any open pool: one read snapshot copied into a
-    /// single durable file in `backupsURL`. Also used before a schema
-    /// upgrade, when no store exists yet.
+    /// single durable file in `backupsURL`.
     static func writeBackup(of pool: DatabasePool, into backupsURL: URL, named stamp: String) throws -> (url: URL, changeSeq: Int64, snapshotMs: Double) {
         try FileManager.default.createDirectory(at: backupsURL, withIntermediateDirectories: true)
         // Two of one second, or of one name: an earlier backup is never
@@ -155,7 +154,7 @@ extension LibraryStore {
         func modified(_ name: String) -> Date {
             ((try? fm.attributesOfItem(atPath: backupsURL.appendingPathComponent(name).path)[.modificationDate]) as? Date) ?? .distantPast
         }
-        // Newest first by file date: pre-upgrade and pre-restore names do not sort with ISO stamps.
+        // Newest first by file date: pre-restore names do not sort with ISO stamps.
         let backups = names.filter { $0.hasSuffix(".sqlite") }.sorted { modified($0) > modified($1) }
         let dbBytes = ((try? fm.attributesOfItem(atPath: rootURL.appendingPathComponent("Library.sqlite").path)[.size]) as? NSNumber)?.int64Value ?? 0
         var kept: Int64 = 0, removed: [String] = []
@@ -178,7 +177,7 @@ extension LibraryStore {
         let info = try Self.inspectBackup(url)
         let currentID = try pool.read { db in try String.fetchOne(db, sql: "SELECT id FROM library") ?? "" }
         guard info.libraryID == currentID else { throw BackupError.wrongLibrary }
-        guard info.schemaVersion <= schemaState.supported else { throw BackupError.newerSchema }
+        guard info.schemaVersion == Schema.currentVersion else { throw BackupError.newerSchema }
         let forced = try createBackup(named: "pre-restore-" + Self.backupStamp())
         let start = Date()
         var config = Configuration()
@@ -192,10 +191,6 @@ extension LibraryStore {
             // A restored library is a new generation: search and caches rebuild.
             try dest.execute(sql: "UPDATE library SET generation = ?", arguments: [UUID().uuidString])
             _ = try dest.checkpoint(.truncate)
-        }
-        // An older backup comes back at its own version: upgrade it in place.
-        if info.schemaVersion < schemaState.supported {
-            _ = try Schema.prepare(pool, steps: schemaSteps, backupsURL: backupsURL)
         }
         try pool.releaseMemory()
         return (forced, info.changeSeq, Date().timeIntervalSince(start) * 1000)
@@ -233,6 +228,14 @@ extension LibraryStore {
         let size = ["Library.sqlite", "Library.sqlite-wal"].reduce(into: Int64(0)) { $0 += Self.measure(rootURL.appendingPathComponent($1)).logical }
         let required = size + Self.backupReserveBytes, available = availableBytes ?? HashFileArea.availableBytes(rootURL)
         return available < required ? .noSpace(required: required, available: available) : .due
+    }
+
+    /// The newest backup, or the library when it has none, is a whole day
+    /// past its due time: the next one no longer waits for a quiet moment.
+    public func isAutomaticBackupOverdue(now: Int64 = LibraryStore.nowMs()) throws -> Bool {
+        let last = try backups().first.map { Int64($0.createdAt.timeIntervalSince1970 * 1000) }
+            ?? pool.read { db in try Int64.fetchOne(db, sql: "SELECT created_at FROM library") } ?? 0
+        return now - last >= 2 * Self.automaticBackupIntervalMs
     }
 
     private static func changeSeq(ofBackup url: URL) throws -> Int64? {

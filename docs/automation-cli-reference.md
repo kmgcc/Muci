@@ -277,7 +277,8 @@ muci-automation library sort --playlist-id PLAYLIST-ID --params-json '{"itemIDs"
 muci-automation library sort --album-key 'artist::album' --params-json '{"useCatalog":true}' --json
 ```
 
-`itemIDs` 保存手动顺序并立即采用；Playlist 须列出全部歌曲，其他列表中未列出的排在后面。`allSongs` 没有手动顺序。
+`itemIDs` 按显示的先后保存手动顺序并立即采用；Playlist 须列出全部歌曲，其他列表中未列出的随后加入。手动顺序也有方向：升序时新歌曲排在最后，
+降序时排在最前，改变 `direction` 会把整个列表倒过来。`allSongs` 没有手动顺序。
 `useCatalog` 按联网曲序整理专辑，`catalogAlbumID` 可指定所依据的 QQ 音乐专辑。
 
 `source get <id>` 读取来源策略、排除项、歌单绑定与扫描状态；`source rename <id> <name>`

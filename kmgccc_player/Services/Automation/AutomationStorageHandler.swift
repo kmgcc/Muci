@@ -145,7 +145,7 @@ struct AutomationStorageHandler {
             let issues = checks ? try Self.storageIssues(store, searchState: state, root: context.rootURL) : []
             let media = checks ? Self.mediaIssues(try Self.allTracks(store), access).sorted { $0.id < $1.id } : []
             return AutomationStorageResult(
-                libraryID: context.id, mode: context.mode.rawValue, rootPath: context.rootURL.path, schemaVersion: Int(store.schemaState.supported),
+                libraryID: context.id, mode: context.mode.rawValue, rootPath: context.rootURL.path, schemaVersion: LibraryStore.schemaVersion,
                 usage: try Self.usage(store, derived: derived, caches: caches), validation: !checks ? "notRun" : issues.isEmpty ? "passed" : "failed",
                 issues: issues, mediaIssues: media, offset: offset, limit: limit,
                 message: checks && !issues.isEmpty ? "Storage validation found issues; nothing was changed." : message)

@@ -101,27 +101,4 @@ import Testing
         try await f.store.recordPlaybackEvent(event)
         #expect(try f.store.playbackHistory().map(\.details) == [event.details])
     }
-
-    /// A v2 library gets the columns and scores from the plays it has.
-    @Test func upgradingScoresTheHistoryOnce() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ls-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: root) }
-        let queue: DatabasePool
-        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
-        queue = try DatabasePool(path: root.appendingPathComponent("v2.sqlite").path)
-        try Schema.migrator(Array(Schema.steps.prefix(2))).migrate(queue)
-        let now = LibraryStore.nowMs()
-        try queue.write { db in
-            try db.execute(sql: "INSERT INTO media_asset (id, kind, original_file_name, byte_size) VALUES ('T', 'file', 'T.mp3', 0)")
-            try db.execute(sql: """
-                INSERT INTO track (id, media_asset_id, title, artist_display, album_title, title_sort, duration_ms, availability, has_artwork, added_at, updated_seq, search_seq)
-                VALUES ('T', 'T', 't', 'a', 'al', x'00', 1000, 'available', 0, 0, 1, 1)
-                """)
-            try db.execute(sql: "INSERT INTO track_stats (track_id, play_count, total_played_ms, last_played_at, preference_score, effective_weight) VALUES ('T', 1, 1000, ?, -0.4, 0.8)", arguments: [now])
-            try db.execute(sql: "INSERT INTO playback_event (track_id, played_at, played_ms, duration_ms) VALUES ('T', ?, 1000, 1000)", arguments: [now])
-        }
-        try Schema.migrator(Schema.steps).migrate(queue)
-        let score = try queue.read { db in try Double.fetchOne(db, sql: "SELECT preference_score FROM track_stats") }
-        #expect(abs((score ?? 0) - 1) < 0.001)
-    }
 }

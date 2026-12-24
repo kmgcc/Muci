@@ -357,15 +357,34 @@ public final class LegacyMigrator {
         HashFileArea.sha256(Data(text.trimmingCharacters(in: .whitespacesAndNewlines).utf8))
     }
 
-    /// v1 reads a top-level list's missing direction as descending; a
-    /// sidecar choice without a direction is no choice (`validSortPreference`).
-    func sortOrder(_ ops: inout Ops, scope: String, id: String, json: LJ, customKey: String) {
-        if let key = json["trackSortKey"].string ?? json["sortKey"].string,
-           let order = json["trackSortOrder"].string ?? json["sortOrder"].string ?? (id.isEmpty ? "descending" : nil) {
+    /// The sort choice that shows a list as v1 did. v1 reads a top-level
+    /// list's missing direction as descending; a sidecar choice without a
+    /// direction is no choice (`validSortPreference`). The All pages ignored
+    /// the direction for a custom order, and for play and preference totals,
+    /// which albums and playlists always ran high to low.
+    static func sortChoice(scope: String, json: LJ) -> (key: String, order: String)? {
+        guard let key = json["trackSortKey"].string ?? json["sortKey"].string else { return nil }
+        if scope.hasPrefix("all"), key == "custom" { return (key, "ascending") }
+        if ["allAlbums", "allPlaylists"].contains(scope), ["playCountTotal", "preferenceTotal"].contains(key) { return (key, "descending") }
+        return (json["trackSortOrder"].string ?? json["sortOrder"].string ?? (scope.hasPrefix("all") ? "descending" : nil)).map { (key, $0) }
+    }
+
+    /// v1 showed a custom order as saved in both directions, with new songs
+    /// on top when descending; here descending shows the last position
+    /// first, so such an order is stored turned around.
+    static func isCustomReversed(_ choice: (key: String, order: String)?) -> Bool {
+        choice?.key == "custom" && choice?.order == "descending"
+    }
+
+    func sortOrder(_ ops: inout Ops, scope: String, id: String, json: LJ, customKey: String?) {
+        let choice = Self.sortChoice(scope: scope, json: json)
+        if let choice {
             ops.add("INSERT OR REPLACE INTO collection_order (scope_type, scope_id, sort_key, sort_order) VALUES (?, ?, ?, ?)",
-                    [scope, id, key, order])
+                    [scope, id, choice.key, choice.order])
         }
-        for (position, item) in json[customKey].strings.enumerated() {
+        guard let customKey else { return }
+        let items = json[customKey].strings
+        for (position, item) in (Self.isCustomReversed(choice) ? items.reversed() : items).enumerated() {
             ops.add("INSERT OR REPLACE INTO collection_custom_position (scope_type, scope_id, item_id, position) VALUES (?, ?, ?, ?)",
                     [scope, id, item, position])
         }
@@ -717,7 +736,7 @@ public final class LegacyMigrator {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1)
             """, [id, assetID, segment?.trackNumber, segment?.start, segment?.length, segment?.timeScale, segment?.area.map(String.init), albumID, title, meta["artist"].string ?? "", meta["album"].string ?? "", meta["albumArtist"].string,
                   store.collation.key(title), store.collation.key(meta["artist"].string ?? ""), store.collation.key(meta["album"].string ?? ""),
-                  releaseDate.flatMap { Int($0.prefix(4)) }, meta["genreTags"].strings.first, releaseDate,
+                  releaseDate.flatMap { Int($0.prefix(4)) } ?? Self.releaseYear(meta), meta["genreTags"].strings.first, releaseDate,
                   Int64((meta["duration"].double ?? 0) * 1000), availability, ttmlName != nil || rawLyricsName != nil, hasArtwork,
                   !motion["assets"].array.isEmpty, meta["addedAt"].isoMs ?? 0, meta["importedAt"].isoMs,
                   meta["importProvenance"]["originalFingerprint"].jsonText, meta["importProvenance"]["contentDigest"].string, lyricsOffset])
@@ -890,6 +909,14 @@ public final class LegacyMigrator {
         if override["albumGroupKey"].exists { fields.insert("album") }
         if override["releaseYear"].exists { fields.insert("releaseYear") }
         return fields
+    }
+
+    /// v1 `project(sidecar:)`: the user's year, else the tags', else the most confident suggestion's.
+    static func releaseYear(_ meta: LJ) -> Int? {
+        let override = meta["userMetadataOverride"]
+        if protectedFields(override).contains("releaseYear") { return override["releaseYear"].int }
+        let suggestion = meta["enrichmentSuggestions"].array.max { ($0["confidence"].double ?? 0) < ($1["confidence"].double ?? 0) }
+        return meta["embeddedMetadataSnapshot"]["releaseYear"].int ?? suggestion?["releaseYear"].int
     }
 
     static let trackTextFields = ["title", "artist", "album", "albumArtist"]
@@ -1146,6 +1173,31 @@ public final class LegacyMigrator {
 
     // MARK: Playlists and ordering
 
+    /// A playlist's members by stored position. v1 shows the songs its custom
+    /// order places, then the others by when they joined; descending puts
+    /// the others on top, latest first.
+    static func playlistOrder(_ playlist: LJ, tracks: Set<String>) -> [String] {
+        var joined: [(id: String, at: Int64)] = []
+        var known: Set<String> = []
+        for item in playlist["items"].array {
+            guard let id = item["trackID"].string, tracks.contains(id), known.insert(id).inserted else { continue }
+            joined.append((id, item["addedAt"].isoMs ?? 0))
+        }
+        let choice = sortChoice(scope: "playlist", json: playlist)
+        var placed: Set<String> = []
+        var order = playlist["customTrackOrder"].strings.filter { known.contains($0) && placed.insert($0).inserted }
+        if order.isEmpty, choice?.key == "custom" { (order, placed) = (joined.map(\.id), known) }
+        let others = joined.enumerated().filter { !placed.contains($0.element.id) }
+            .sorted { ($0.element.at, $0.offset) < ($1.element.at, $1.offset) }.map(\.element.id)
+        // Never arranged: as the songs were added.
+        if order.isEmpty { return joined.map(\.id) }
+        return (isCustomReversed(choice) ? order.reversed() : order) + others
+    }
+
+    private static func playlistPositions(_ playlist: LJ, tracks: Set<String>) -> [String: Int] {
+        Dictionary(uniqueKeysWithValues: playlistOrder(playlist, tracks: tracks).enumerated().map { ($1, $0) })
+    }
+
     func migratePlaylists() throws {
         loadBindings()
         let tracks = try store.pool.read { db in Set(try String.fetchAll(db, sql: "SELECT id FROM track")) }
@@ -1179,7 +1231,7 @@ public final class LegacyMigrator {
                 count("playlistBindings")
             }
             let bindingIDs = Set(ownBindings.map(\.id))
-            var position = 0
+            let positions = Self.playlistPositions(playlist, tracks: tracks)
             var inPlaylist: Set<String> = []
             for item in playlist["items"].array {
                 guard let track = item["trackID"].string else { continue }
@@ -1188,8 +1240,7 @@ public final class LegacyMigrator {
                 let membership = memberships["\(id)/\(track)"]
                 seenMemberships.insert("\(id)/\(track)")
                 ops.add("INSERT INTO playlist_entry (playlist_id, track_id, position, added_at, manual) VALUES (?, ?, ?, ?, ?)",
-                        [id, track, position, item["addedAt"].isoMs ?? membership?["addedAt"].isoMs, membership?["manual"].bool ?? true])
-                position += 1
+                        [id, track, positions[track], item["addedAt"].isoMs ?? membership?["addedAt"].isoMs, membership?["manual"].bool ?? true])
                 for binding in membership?["sourceBindingIDs"].strings ?? [] where bindingIDs.contains(binding) {
                     ops.add("INSERT OR IGNORE INTO playlist_entry_source (playlist_id, track_id, binding_id) VALUES (?, ?, ?)", [id, track, binding])
                 }
@@ -1197,8 +1248,8 @@ public final class LegacyMigrator {
                     ops.add("INSERT OR IGNORE INTO binding_exclusion (binding_id, track_id) VALUES (?, ?)", [binding, track])
                 }
             }
-            count("playlistEntries", position)
-            sortOrder(&ops, scope: "playlist", id: id, json: playlist, customKey: "customTrackOrder")
+            count("playlistEntries", inPlaylist.count)
+            sortOrder(&ops, scope: "playlist", id: id, json: playlist, customKey: nil)
             // Header artwork: both files are kept when present; the mode says which shows.
             let directory = file.deletingLastPathComponent()
             if let name = playlist["customHeaderArtworkFileName"].string ?? Optional("\(id)_custom.png"),

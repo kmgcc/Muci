@@ -24,6 +24,7 @@ struct StoreTrackListView: View {
     @State private var rowsTop: CGFloat = 0
     @State private var editRequest: TrackEditRequest?
     @State private var deletionRequest: TrackDeletionConfirmationRequest?
+    @Environment(UIStateViewModel.self) private var uiState
     @Environment(\.libraryTrackActions) private var trackActions
 
     private struct PageKey: Hashable {
@@ -168,7 +169,9 @@ struct StoreTrackListView: View {
                             appearance: browse.header,
                             canPlay: (page.summary.value?.count ?? 0) > 0,
                             onPlay: { playAll(page) },
-                            onOpenArtist: { browse.push(.artist($0)) },
+                            onOpenArtist: { artists in
+                                LibraryNavigator(session: session, uiState: uiState).showArtist(among: artists)
+                            },
                             selection: selection
                         )
                         Spacer().frame(height: 12)
@@ -196,7 +199,14 @@ struct StoreTrackListView: View {
                             .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named(Self.contentSpace)).minY } action: {
                                 rowsTop = $0
                             }
-                            .transaction { $0.animation = nil }
+                            .transaction { transaction in
+                                // The rows below a drag have to travel to their new
+                                // places. Suppress scroll-driven layout animation at
+                                // every other time, including the cleanup after the drag.
+                                if !(page.multiselect.isActive && page.multiselect.isDragActive) {
+                                    transaction.animation = nil
+                                }
+                            }
                     }
                     if !more.isEmpty {
                         Text("更多结果")
@@ -499,7 +509,7 @@ private struct StoreTrackRows: View {
         } else {
             TrackActionMenuContent(
                 subject: TrackMenuSubject(id: model.id, isPlayable: !model.isMissing,
-                                          canRelocate: page.list.row(model.id.uuidString)?.canRelocate == true),
+                                          canRelocate: page.list.row(model.id.uuidString)?.canRelocate == true, artist: model.artist),
                 canSelectMultiple: !page.isSearching,
                 selectedPlaylistID: isMore ? nil : page.playlistID,
                 onSelectMultiple: { page.multiselect.begin(at: model.id) },

@@ -199,7 +199,7 @@ final class StoreLoudnessService {
 
     func albumTrackIDs(of id: UUID) async -> [UUID] {
         let ids = try? await session.read { store -> [String] in
-            guard let album = try store.trackOwners(id.uuidString)?.albumID else { return [] }
+            guard let album = try store.trackAlbumID(id.uuidString) else { return [] }
             return try store.trackIDs(scope: .album(album), sort: .custom).value
         }
         return (ids ?? []).compactMap(UUID.init(uuidString:))

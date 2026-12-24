@@ -30,6 +30,19 @@ final class AppKitMainSplitViewController: NSSplitViewController {
     private var isEmbeddedFullscreenPaneSuppressionActive = false
     private var isApplyingInitialLayout = false
     private var isSkinScenePaneSuppressionActive = false
+    private var lyricsReconciliationGeneration = 0
+
+    #if DEBUG
+    // Read by the Debug-only automation surface (debug.ui.state) so layout
+    // failures can be attributed to the requested state or to AppKit's item.
+    private var debugToggleLyricsCalls = 0
+    private var debugSetLyricsVisibleCalls = 0
+    private var debugApplyLyricsVisibilityCalls = 0
+    private var debugSplitResizeCallbacks = 0
+    private var debugMirrorCalls = 0
+    private var debugLastApply = "none"
+    private var debugReconciliations = 0
+    #endif
 
     init(appSession: AppSessionHost) {
         self.appSession = appSession
@@ -149,6 +162,14 @@ final class AppKitMainSplitViewController: NSSplitViewController {
     }
 
     override func splitViewDidResizeSubviews(_ notification: Notification) {
+        #if DEBUG
+        debugSplitResizeCallbacks += 1
+        #endif
+        // Dragging the divider can collapse the pane: the listener's choice
+        // replaces a check still waiting for an earlier target.
+        if notification.userInfo?["NSSplitViewDividerIndex"] != nil, NSEvent.pressedMouseButtons & 1 != 0 {
+            lyricsReconciliationGeneration += 1
+        }
         publishHomeLayoutGeometry(windowSize: view.bounds.size)
         mirrorSplitStateToUIState(reason: "resize")
     }
@@ -172,6 +193,7 @@ final class AppKitMainSplitViewController: NSSplitViewController {
         super.toggleInspector(sender)
         publishHomeLayoutGeometry(windowSize: view.bounds.size)
         mirrorSplitStateToUIState(reason: "toggleInspector")
+        scheduleLyricsPaneReconciliation(visible: isLyricsVisible, reason: "toggleInspector")
     }
 
     var isSidebarVisible: Bool {
@@ -183,6 +205,9 @@ final class AppKitMainSplitViewController: NSSplitViewController {
     }
 
     func toggleLyricsVisibility(animated: Bool = true) {
+        #if DEBUG
+        debugToggleLyricsCalls += 1
+        #endif
         let isVisible = appSession.uiState.usesSkinScene
             ? appSession.uiState.skinSceneLyricsVisible
             : isLyricsVisible
@@ -235,6 +260,9 @@ final class AppKitMainSplitViewController: NSSplitViewController {
         animated: Bool = true,
         preserveMirroredState: Bool = false
     ) {
+        #if DEBUG
+        debugSetLyricsVisibleCalls += 1
+        #endif
         if appSession.uiState.usesSkinScene && !preserveMirroredState {
             appSession.uiState.skinSceneLyricsVisible = visible
             return
@@ -252,18 +280,12 @@ final class AppKitMainSplitViewController: NSSplitViewController {
             }
         }
 
-        guard visible != isLyricsVisible else {
-            if !animated, visible {
-                restoreLyricsWidthFromMirroredState()
-                forceSynchronousSplitLayout()
-            }
-            publishHomeLayoutGeometry(windowSize: view.bounds.size)
-            if !preserveMirroredState {
-                mirrorSplitStateToUIState(reason: "setLyricsVisible")
-            }
-            return
-        }
-
+        // Always reassert the target: the item's cached `isCollapsed` and the
+        // actual pane can briefly disagree (animated collapse interrupted by
+        // an embedded-fullscreen hide/restore, or a resize during a SwiftUI
+        // view update). Returning early on the cached flag alone could then
+        // leave the pane visible with no working toggle. Applying the target
+        // again is idempotent when the state is already consistent.
         applyLyricsVisibility(visible, animated: animated)
         if !animated, visible {
             restoreLyricsWidthFromMirroredState()
@@ -273,6 +295,70 @@ final class AppKitMainSplitViewController: NSSplitViewController {
         if !preserveMirroredState {
             mirrorSplitStateToUIState(reason: "setLyricsVisible")
         }
+        scheduleLyricsPaneReconciliation(visible: visible, mirrors: !preserveMirroredState, reason: "setLyricsVisible")
+    }
+
+    /// Whether the pane really takes up room in the split view. The item's
+    /// `isCollapsed` already holds the target while the pane is still moving,
+    /// and keeps it when the movement never finishes.
+    private var isLyricsPaneOnScreen: Bool {
+        let pane = lyricsItem.viewController.view
+        guard pane.isDescendant(of: splitView) else { return false }
+        var ancestor: NSView? = pane
+        while let current = ancestor, current !== splitView {
+            if current.isHidden { return false }
+            ancestor = current.superview
+        }
+        return pane.convert(pane.bounds, to: splitView).intersection(splitView.bounds).width > 1
+    }
+
+    /// A collapse requested while a previous animation or a fullscreen hide
+    /// is unwinding can update `NSSplitViewItem.isCollapsed` without the split
+    /// view ever hiding (or restoring) the pane. Once the transition has had
+    /// time to settle, compare both the flag and the real pane with the target
+    /// and apply it without animation if either differs, so the lyrics pane
+    /// can never remain on screen while its toggle and divider are inert.
+    /// Every change of the target replaces the check of the one before.
+    private func scheduleLyricsPaneReconciliation(visible: Bool, mirrors: Bool = true, reason: String) {
+        lyricsReconciliationGeneration += 1
+        let generation = lyricsReconciliationGeneration
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, self.lyricsReconciliationGeneration == generation else { return }
+            self.reconcileLyricsPane(visible: visible, mirrors: mirrors, reason: reason)
+        }
+    }
+
+    private func reconcileLyricsPane(visible: Bool, mirrors: Bool, reason: String) {
+        guard !isEmbeddedFullscreenPaneSuppressionActive,
+              FullscreenWindowManager.shared.presentationMode != .embeddedInWindow,
+              didApplyInitialLayout, !isApplyingInitialLayout,
+              view.window != nil, splitView.bounds.width > 1 else { return }
+        let wasCollapsed = lyricsItem.isCollapsed, wasOnScreen = isLyricsPaneOnScreen
+        guard wasCollapsed == visible || wasOnScreen != visible else { return }
+
+        isEmbeddedFullscreenPaneSuppressionActive = true
+        if wasCollapsed != visible {
+            // The flag holds the target already, and setting it again changes
+            // nothing: go through the other state, within one display pass.
+            lyricsItem.isCollapsed = visible
+            forceSynchronousSplitLayout()
+        }
+        lyricsItem.isCollapsed = !visible
+        forceSynchronousSplitLayout()
+        if visible {
+            restoreLyricsWidthFromMirroredState()
+            forceSynchronousSplitLayout()
+        }
+        isEmbeddedFullscreenPaneSuppressionActive = false
+        publishHomeLayoutGeometry(windowSize: view.bounds.size)
+        if mirrors { mirrorSplitStateToUIState(reason: "\(reason).reconcile") }
+        Log.warning(
+            "[LyricsPane] \(reason): wanted visible=\(visible), found collapsed=\(wasCollapsed) onScreen=\(wasOnScreen), now collapsed=\(lyricsItem.isCollapsed) onScreen=\(isLyricsPaneOnScreen)",
+            category: .ui
+        )
+        #if DEBUG
+        debugReconciliations += 1
+        #endif
     }
 
     func setSkinSceneActive(_ active: Bool) {
@@ -320,6 +406,9 @@ final class AppKitMainSplitViewController: NSSplitViewController {
 
         isEmbeddedFullscreenPaneSuppressionActive = true
         suspendedSidebarVisibilityForEmbeddedFullscreen = nil
+        // A skin scene shows the lyrics itself; the pane returns with the
+        // next skin that has none.
+        let lyricsVisible = lyricsVisible.map { $0 && !isSkinScenePaneSuppressionActive }
 
         if let sidebarVisible {
             applySidebarVisibility(sidebarVisible, animated: false)
@@ -342,6 +431,9 @@ final class AppKitMainSplitViewController: NSSplitViewController {
         isEmbeddedFullscreenPaneSuppressionActive = false
         publishHomeLayoutGeometry(windowSize: view.bounds.size, commitDiscreteImmediately: true)
         mirrorSplitStateToUIState(reason: "restoreFullscreenPanes.\(reason)")
+        if let lyricsVisible {
+            scheduleLyricsPaneReconciliation(visible: lyricsVisible, reason: "restoreFullscreenPanes.\(reason)")
+        }
     }
 
     /// Reconcile the main lyrics attachment after an embedded fullscreen
@@ -448,6 +540,9 @@ final class AppKitMainSplitViewController: NSSplitViewController {
     }
 
     private func mirrorSplitStateToUIState(reason: String) {
+        #if DEBUG
+        debugMirrorCalls += 1
+        #endif
         guard !isApplyingInitialLayout else {
             PaneLayoutTrace.log(
                 "splitView.mirror skippedInitialApply reason=\(reason) sidebarCollapsed=\(sidebarItem.isCollapsed) lyricsCollapsed=\(lyricsItem.isCollapsed) ui sidebar=\(appSession.uiState.sidebarVisible) lyrics=\(appSession.uiState.lyricsVisible)"
@@ -509,12 +604,66 @@ final class AppKitMainSplitViewController: NSSplitViewController {
     }
 
     private func applyLyricsVisibility(_ visible: Bool, animated: Bool) {
+        #if DEBUG
+        debugApplyLyricsVisibilityCalls += 1
+        let before = lyricsItem.isCollapsed
+        debugLastApply = "visible=\(visible) animated=\(animated) before=\(before)"
+        #endif
         if animated {
             lyricsItem.animator().isCollapsed = !visible
         } else {
             lyricsItem.isCollapsed = !visible
         }
+        #if DEBUG
+        debugLastApply += " itemAfter=\(lyricsItem.isCollapsed) viewHidden=\(lyricsItem.viewController.view.isHiddenOrHasHiddenAncestor)"
+        #endif
     }
+
+    #if DEBUG
+    /// Live state for `debug.ui.state`; never used by product paths.
+    var debugPaneDiagnostics: [String: Any] {
+        let lyricsView = lyricsItem.viewController.view
+        let sidebarView = sidebarItem.viewController.view
+        var values: [String: Any] = [
+            "sidebarCollapsed": sidebarItem.isCollapsed,
+            "lyricsCollapsed": lyricsItem.isCollapsed,
+            "isLyricsVisible": isLyricsVisible,
+            "embeddedSuppression": isEmbeddedFullscreenPaneSuppressionActive,
+            "skinSceneSuppression": isSkinScenePaneSuppressionActive,
+            "didApplyInitialLayout": didApplyInitialLayout,
+            "isApplyingInitialLayout": isApplyingInitialLayout,
+            "lyricsViewLoaded": lyricsItem.viewController.isViewLoaded,
+            "lyricsViewHidden": lyricsView.isHiddenOrHasHiddenAncestor,
+            "lyricsPaneOnScreen": isLyricsPaneOnScreen,
+            "lyricsViewFrameWidth": Double(lyricsView.frame.width),
+            "lyricsViewInSplit": lyricsView.isDescendant(of: splitView),
+            "sidebarViewFrameWidth": Double(sidebarView.frame.width),
+            "splitWidth": Double(splitView.bounds.width),
+            "windowContentViewHidden": view.window?.contentView?.isHidden ?? false,
+            "usesSkinScene": appSession.uiState.usesSkinScene,
+            "uiLyricsVisible": appSession.uiState.lyricsVisible,
+            "uiLyricsWidth": Double(appSession.uiState.lyricsWidth),
+            "uiSkinSceneLyricsVisible": appSession.uiState.skinSceneLyricsVisible,
+            "suspendedSidebarForFullscreen": suspendedSidebarVisibilityForEmbeddedFullscreen.map { $0 ? "true" : "false" } ?? "nil",
+            "toggleLyricsCalls": debugToggleLyricsCalls,
+            "setLyricsVisibleCalls": debugSetLyricsVisibleCalls,
+            "applyLyricsVisibilityCalls": debugApplyLyricsVisibilityCalls,
+            "lastApply": debugLastApply,
+            "reconciliations": debugReconciliations,
+            "resizeCallbacks": debugSplitResizeCallbacks,
+            "mirrorCalls": debugMirrorCalls,
+            "fullscreenMode": FullscreenWindowManager.shared.presentationMode == .none ? "none" : (FullscreenWindowManager.shared.presentationMode == .embeddedInWindow ? "embedded" : "system"),
+        ]
+        values["lyricsViewHiddenSelf"] = lyricsView.isHidden
+        values["lyricsItemViewSuperview"] = String(describing: lyricsView.superview.map { type(of: $0) })
+        values["splitHidden"] = splitView.isHidden
+        let texts = splitView.arrangedSubviews.enumerated().map { index, subview in
+            "\(index):\(type(of: subview)) frame=\(subview.frame) hidden=\(subview.isHidden)"
+        }
+        values["splitArranged"] = texts.joined(separator: " | ")
+        return values
+    }
+    #endif
 
     private func restoreSidebarWidthFromMirroredState() {
         guard !sidebarItem.isCollapsed else { return }

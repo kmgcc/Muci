@@ -166,6 +166,18 @@ final class AppKitMainSplitWindowController: NSWindowController, NSWindowDelegat
         sharedController?.splitViewController.isLyricsVisible ?? false
     }
 
+    #if DEBUG
+    /// Debug-only automation snapshot of the live split items (debug.ui.state).
+    static func debugPaneDiagnostics() -> [String: Any] {
+        guard let sharedController else { return ["attached": false] }
+        var values = sharedController.splitViewController.debugPaneDiagnostics
+        values["attached"] = true
+        values["toolbarAttached"] = sharedController.toolbarController != nil
+        values["windowKey"] = sharedController.window?.isKeyWindow ?? false
+        return values
+    }
+    #endif
+
     static func setSidebarVisible(
         _ visible: Bool,
         animated: Bool = true,

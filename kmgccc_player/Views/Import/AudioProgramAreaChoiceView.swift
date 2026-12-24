@@ -65,7 +65,7 @@ struct AudioProgramAreaChoiceView: View {
             SettingsTaskDialogButton("取消", kind: .secondary) { finish(nil) }
             SettingsTaskDialogButton(request.actionTitle, kind: .primary) { finish(request.selectedArea) }
         }
-        .frame(width: 440, height: request.trackTitles.isEmpty ? 240 : 480)
+        .frame(width: 440)
         .onDisappear { request.finish(nil) }
     }
     private func finish(_ area: Int?) {

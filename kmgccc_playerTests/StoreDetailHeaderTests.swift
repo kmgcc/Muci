@@ -10,14 +10,14 @@ final class StoreDetailHeaderTests: XCTestCase {
     private let cover = ArtworkFile(hash: "c1", url: URL(fileURLWithPath: "/tmp/c1.png"), byteSize: 1)
 
     func testAlbumHeaderListsYearTypeGenresAndCount() {
-        let detail = AlbumDetail(id: "B1", title: "Beta", artist: "Zed", artistID: "A1", year: 2020, albumType: "EP",
+        let detail = AlbumDetail(id: "B1", title: "Beta", artist: "Zed", artists: [ArtistCredit(artistID: "A1", name: "Zed", role: "primary")], year: 2020, albumType: "EP",
                                  genres: ["Pop", "Rock", "Jazz", "Folk"], description: "  Notes \n", trackCount: 2,
                                  durationMs: 1000, artwork: cover)
         let header = StoreDetailHeader.album(detail)
         XCTAssertEqual(header.kind, .album)
         XCTAssertEqual(header.title, "Beta")
         XCTAssertEqual(header.subtitle, "Zed")
-        XCTAssertEqual(header.subtitleArtistID, "A1")
+        XCTAssertEqual(header.subtitleArtists.map(\.artistID), ["A1"])
         XCTAssertEqual(header.metadata, ["2020", "EP", "Pop", "Rock", "Jazz", "2 首歌曲"])
         XCTAssertEqual(header.description, "Notes")
         XCTAssertEqual(header.artwork, cover)
@@ -25,10 +25,10 @@ final class StoreDetailHeaderTests: XCTestCase {
     }
 
     func testAlbumWithoutArtistLinksNowhere() {
-        let detail = AlbumDetail(id: "B1", title: "Beta", artist: "", artistID: "A1", year: nil, albumType: " ",
+        let detail = AlbumDetail(id: "B1", title: "Beta", artist: "", artists: [ArtistCredit(artistID: "A1", name: "Zed", role: "primary")], year: nil, albumType: " ",
                                  genres: [], description: "", trackCount: 1, durationMs: 0, artwork: nil)
         let header = StoreDetailHeader.album(detail)
-        XCTAssertNil(header.subtitleArtistID)
+        XCTAssertTrue(header.subtitleArtists.isEmpty)
         XCTAssertEqual(header.metadata, ["1 首歌曲"])
         XCTAssertEqual(header.readerSubtitle, "Beta")
     }
@@ -40,7 +40,7 @@ final class StoreDetailHeaderTests: XCTestCase {
         let header = StoreDetailHeader.artist(detail)
         XCTAssertEqual(header.kind, .artist)
         XCTAssertEqual(header.subtitle, "3 首歌曲，2 张专辑")
-        XCTAssertNil(header.subtitleArtistID)
+        XCTAssertTrue(header.subtitleArtists.isEmpty)
         XCTAssertEqual(header.metadata, ["Folk", "UK"])
         XCTAssertEqual(header.placeholderArtwork, cover)
         XCTAssertEqual(header.readerSubtitle, "Amy")

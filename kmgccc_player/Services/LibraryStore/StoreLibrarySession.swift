@@ -267,10 +267,10 @@ final class StoreLibrarySession {
         }
     }
 
-    /// A list's tracks as the player queues them (playback snapshots).
+    /// A list's tracks in its page's order, as the player queues them (playback snapshots).
     func tracks(in scope: TrackScope) async throws -> [Track] {
         guard let playback else { throw StoreLibrarySessionError.closed }
-        let ids = try await read { try $0.trackIDs(scope: scope, sort: .custom).value }
+        let ids = try await read { try $0.listedTrackIDs(scope) }
         return try await playback.tracks(ids, session: self)
     }
 
