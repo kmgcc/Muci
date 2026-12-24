@@ -20,7 +20,7 @@ struct KmgcccCassetteSkin: NowPlayingSkin {
         detail: NSLocalizedString("skin.kmgccc_cassette.detail", comment: ""),
         systemImage: "music.note.list",
         presentation: SkinPresentationPolicy(artBackgroundResourceProfile: .foreground),
-        audio: SkinAudioDefaults(window: .miniPlayerLED, fullscreen: .off, supportsEmbeddedVisualizer: false),
+        audio: SkinAudioDefaults(window: .miniPlayerSpectrum, fullscreen: .off, supportsEmbeddedVisualizer: false),
         artwork: SkinArtworkDefaults(scale: 1.25),
         fullscreenTypography: SkinDescriptor.coverTypography,
         legacy: SkinLegacySettings(
