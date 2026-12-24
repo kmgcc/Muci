@@ -29,7 +29,16 @@ final class StoreImportService {
     /// Songs waiting for approval to be split, by proposal.
     @ObservationIgnored private var splits: [UUID: PendingProgramSplit] = [:]
     @ObservationIgnored private var isReviewingSplits = false
+    /// The import reading files now; the library's operations run in turn.
+    @ObservationIgnored private var reading: Reading?
     static let stoppedNoticeKey = "library.import.stopped"
+
+    private struct Reading {
+        /// Where its files come from; nil: files outside any source.
+        let sources: Set<String?>
+        let withdrawn: WithdrawnSources
+        let cancel: () -> Void
+    }
 
     init(session: StoreLibrarySession, uiState: UIStateViewModel) {
         self.session = session
@@ -180,8 +189,8 @@ final class StoreImportService {
         return try await operations.run(as: .sourceScan) {
             operations.recordCheckpoint("正在导入来源中的新歌曲")
             let preparer = StoreImportPreparer(isManaged: false, questions: StoreImportQuestions(uiState: self.uiState, isInteractive: false))
-            let summary = try await self.read(ListedFiles(files), count: files.count, to: ImportDestination(isManual: false), with: preparer,
-                                              store: store, operations: operations)
+            let summary = try await self.read(ListedFiles(files), from: Set(files.map(\.sourceID)), count: files.count,
+                                              to: ImportDestination(isManual: false), with: preparer, store: store, operations: operations)
             self.record(summary, failures: [], splits: preparer.splits.all, origin: .sourceMonitor)
             return summary
         }
@@ -214,6 +223,28 @@ final class StoreImportService {
         }
     }
 
+    /// The running import takes nothing more from a source that is being
+    /// removed, and ends when it reads nothing else.
+    func stopReading(_ source: String) {
+        guard let reading, reading.sources.contains(source) else { return }
+        reading.withdrawn.insert(source)
+        if reading.sources.allSatisfy({ source in source.map { reading.withdrawn.contains($0) } ?? false }) { reading.cancel() }
+    }
+
+    /// What the window still shows of a removed source: files that did not
+    /// come in, offered splits and its notice.
+    func forget(source id: String, at path: String?) {
+        guard let uiState else { return }
+        if let path, !path.isEmpty { uiState.removeLibraryImportFailures(at: path) }
+        let gone = Set(splits.values.filter { $0.files.contains { $0.sourceID == id } }.map(\.proposal.id))
+        if !gone.isEmpty {
+            for split in gone { splits[split] = nil }
+            uiState.pendingAudioExpansions.removeAll { gone.contains($0.id) }
+            if uiState.pendingAudioExpansions.isEmpty { uiState.dismissSidebarNotice(tag: .audioPrograms) }
+        }
+        if let notice = UUID(uuidString: id) { uiState.dismissSidebarNotice(sourceID: notice) }
+    }
+
     /// Leaves a folder of a source out, or takes it back in and looks for
     /// its songs.
     func setExcluded(_ isExcluded: Bool, folder: String, of source: SourceRow) async {
@@ -238,14 +269,14 @@ final class StoreImportService {
                                           skips: { generated.isGenerated($0) })
         }
         let counting = files()
-        return try await read(files(), count: nil, counting: { try? await counting.count() }, to: destination, with: preparer, looksUp: looksUp, store: store,
-                              operations: operations)
+        return try await read(files(), from: Set(roots.map(\.sourceID)), count: nil, counting: { try? await counting.count() }, to: destination,
+                              with: preparer, looksUp: looksUp, store: store, operations: operations)
     }
 
     /// `count`: known ahead; otherwise `counting` walks the folders beside
     /// the import for the progress bar.
     private func read<Files: AsyncSequence & Sendable>(
-        _ files: Files, count: Int?, counting: @escaping @Sendable () async -> Int? = { nil }, to destination: ImportDestination,
+        _ files: Files, from sources: Set<String?>, count: Int?, counting: @escaping @Sendable () async -> Int? = { nil }, to destination: ImportDestination,
         with preparer: StoreImportPreparer, looksUp: Bool = true, store: LibraryStore, operations: LibraryOperationCoordinator
     ) async throws -> ImportSummary where Files.Element == [ScannedFile] {
         let progress = ImportProgress()
@@ -277,13 +308,17 @@ final class StoreImportService {
             }
             return all
         }
+        let withdrawn = WithdrawnSources()
+        let remaining = files.map { (batch: [ScannedFile]) -> [ScannedFile] in batch.filter { file in file.sourceID.map { !withdrawn.contains($0) } ?? true } }
         // Dismissing a question ends this import, not the caller.
         let importing = Task { [options] in
             defer { added.finish() }
-            return try await store.importFiles(from: files, to: destination, preparer: preparer, options: options,
+            return try await store.importFiles(from: remaining, to: destination, preparer: preparer, options: options,
                                                onFileFinished: { _ in progress.advance() }, onBatchCommitted: { added.yield($0.insertedTrackIDs) })
         }
         preparer.questions.onDismiss = { importing.cancel() }
+        reading = Reading(sources: sources, withdrawn: withdrawn, cancel: { importing.cancel() })
+        defer { reading = nil }
         do {
             let summary = try await withTaskCancellationHandler { try await importing.value } onCancel: { importing.cancel() }
             if let error = summary.stoppedBy { session?.noteStorageFailure(error) }
@@ -428,6 +463,14 @@ extension NSApplication {
     /// The window a panel or question of the library belongs to, also while
     /// another app is in front.
     var windowForDialogs: NSWindow? { keyWindow ?? mainWindow ?? windows.first { $0.isVisible && $0.canBecomeMain } }
+}
+
+/// Sources taken out while an import reads them.
+private nonisolated final class WithdrawnSources: Sendable {
+    private let ids = Mutex<Set<String>>([])
+
+    func insert(_ id: String) { ids.withLock { _ = $0.insert(id) } }
+    func contains(_ id: String) -> Bool { ids.withLock { $0.contains(id) } }
 }
 
 /// Files done, from any thread; read a few times a second for the sidebar.

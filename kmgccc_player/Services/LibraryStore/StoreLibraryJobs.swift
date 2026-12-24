@@ -134,11 +134,13 @@ extension StoreLibrarySession {
         }
         let warnings = await enrichment.wait(for: ids)
         guard !Task.isCancelled else { return }
-        values["enrichmentCompleted"] = .boolean(true)
+        // Removing a source ends the wait while other songs are looked up.
+        let isDone = !ids.contains { id in UUID(uuidString: id).map { enrichment.isWorking(on: $0) } ?? false }
+        values["enrichmentCompleted"] = .boolean(isDone)
         values["enrichmentWarnings"] = .array(warnings.prefix(50).map(AutomationJSONValue.string))
         reporter.recordResult(.object(values))
         for warning in warnings.prefix(50) { reporter.recordFailure(warning) }
-        reporter.recordCheckpoint(warnings.isEmpty ? "Import and enrichment complete" : "Import complete with enrichment items pending")
+        reporter.recordCheckpoint(isDone && warnings.isEmpty ? "Import and enrichment complete" : "Import complete with enrichment items pending")
     }
 
     private func importedTracks(of job: String) async throws -> [String] {

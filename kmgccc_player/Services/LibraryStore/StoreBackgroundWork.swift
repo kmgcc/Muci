@@ -110,6 +110,7 @@ final class StoreBackgroundWork {
                 while let event = await changes.next() {
                     guard let self else { break }
                     self.alignment.apply(event)
+                    self.enrichment.apply(event)
                     if case .batch(let batch) = event, batch.resources.isEmpty {} else { self.session.thumbnails?.coversChanged() }
                     for source in [self.catalog.source!, self.loudness.source!, self.renovation.source!] + self.artwork.sources { source.apply(event) }
                 }

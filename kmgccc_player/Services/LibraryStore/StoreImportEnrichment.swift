@@ -43,6 +43,8 @@ final class StoreImportEnrichment {
     @ObservationIgnored var onAlbumOrdering: ((AlbumOrderingOutcome) -> Void)?
     /// Artists and albums of these songs still waiting.
     private var entities: Set<String> = []
+    /// Songs that left the library in this session.
+    @ObservationIgnored private var removed: Set<String> = []
     /// The result of this round was shown.
     @ObservationIgnored private var isReported = false
 
@@ -55,6 +57,9 @@ final class StoreImportEnrichment {
     @ObservationIgnored private var isAsked = false
     @ObservationIgnored private var retry: Task<Void, Never>?
     @ObservationIgnored private var waiters: [UUID: (ids: Set<String>, resume: CheckedContinuation<Void, Never>)] = [:]
+    /// Changes to the library that must not queue behind an import waiting
+    /// for its lookups.
+    @ObservationIgnored private var waitHolds = 0
     @ObservationIgnored private var isClosed = false
 
     private static let workerCount = 2
@@ -125,10 +130,10 @@ final class StoreImportEnrichment {
     func wait(for ids: [String]) async -> [String] {
         let waited = Set(ids.filter { items[$0] != nil })
         let key = UUID()
-        if waited.contains(where: { items[$0]?.isSettled == false }) {
+        if waitHolds == 0, waited.contains(where: { items[$0]?.isSettled == false }) {
             await withTaskCancellationHandler {
                 await withCheckedContinuation { continuation in
-                    guard !Task.isCancelled, !isClosed else { return continuation.resume() }
+                    guard !Task.isCancelled, !isClosed, waitHolds == 0 else { return continuation.resume() }
                     waiters[key] = (waited, continuation)
                 }
             } onCancel: {
@@ -139,6 +144,38 @@ final class StoreImportEnrichment {
             guard let row = items[id], !row.failed.isEmpty else { return nil }
             return "\(row.title)：\(row.failed.joined(separator: "、"))暂未补全"
         }
+    }
+
+    /// Until `resumeWaits`, nobody waits for lookups; they go on by themselves.
+    func suspendWaits() {
+        waitHolds += 1
+        for waiter in waiters.values { waiter.resume.resume() }
+        waiters.removeAll()
+    }
+
+    func resumeWaits() { waitHolds -= 1 }
+
+    /// Songs that left the library have nothing left to look up. Their
+    /// queued jobs went with them, so no worker would settle their rows.
+    func apply(_ event: ChangeEvent) {
+        switch event {
+        case .batch(let batch):
+            if !batch.tracksDeleted.isEmpty { forget(batch.tracksDeleted) }
+        case .overflow:
+            guard !items.isEmpty else { return }
+            Task { await forgetMissing() }
+        }
+    }
+
+    private func forgetMissing() async {
+        let known = Array(items.keys)
+        var missing = Set(known)
+        for start in stride(from: 0, to: known.count, by: 500) {
+            let chunk = Array(known[start..<min(start + 500, known.count)])
+            guard let found = try? await session.read({ try $0.enrichmentTracks(chunk).map(\.id) }) else { return }
+            missing.subtract(found)
+        }
+        if !missing.isEmpty { forget(missing) }
     }
 
     func close() async {
@@ -162,7 +199,7 @@ final class StoreImportEnrichment {
         for start in stride(from: 0, to: ids.count, by: 500) {
             let chunk = Array(ids[start..<min(start + 500, ids.count)])
             guard let names = try? await session.read({ try $0.enrichmentTracks(chunk).map { ($0.id, $0.title, $0.artist) } }) else { return }
-            for (id, title, artist) in names where items[id]?.isSettled != false {
+            for (id, title, artist) in names where items[id]?.isSettled != false && !removed.contains(id) {
                 if items[id] == nil { order.append(id) }
                 items[id] = Row(id: id, title: title, artist: artist)
             }
@@ -219,19 +256,27 @@ final class StoreImportEnrichment {
             guard let job = claimed ?? nil, let target = job.target else { return }
             do {
                 let failure = job.kind == .enrichTrack ? try await complete(track: target.id) : try await complete(entity: target)
+                let isGone = removed.contains(target.id)
                 try await session.read { store in
-                    if let failure { try store.failJob(job.id, generation: generation, error: failure) } else { try store.finishJob(job.id, generation: generation) }
+                    if let failure, !isGone { try store.failJob(job.id, generation: generation, error: failure) } else { try store.finishJob(job.id, generation: generation) }
                 }
-                if failure != nil { await planRetry() }
+                if failure != nil, !isGone { await planRetry() }
             } catch {
                 let isStopped = isClosed || Task.isCancelled || error is CancellationError
-                if !isStopped { Log.error("[ImportEnrichment] \(job.kind.rawValue) not completed: \(error)", category: .import) }
+                let isGone = removed.contains(target.id)
+                if !isStopped, !isGone { Log.error("[ImportEnrichment] \(job.kind.rawValue) not completed: \(error)", category: .import) }
                 let message = String(describing: error)
                 // Outside the cancelled task, whose reads may not run.
                 let session = self.session
                 try? await Task {
                     try await session.read { store in
-                        if isStopped { try store.releaseJob(job.id, generation: generation) } else { try store.failJob(job.id, generation: generation, error: message) }
+                        if isStopped {
+                            try store.releaseJob(job.id, generation: generation)
+                        } else if isGone {
+                            try store.finishJob(job.id, generation: generation)
+                        } else {
+                            try store.failJob(job.id, generation: generation, error: message)
+                        }
                     }
                 }.value
                 if isStopped { return }
@@ -244,7 +289,7 @@ final class StoreImportEnrichment {
     /// is an answer.
     private func complete(track id: String) async throws -> String? {
         guard let track = try await session.read({ try $0.enrichmentTrack(id) }) else {
-            forget(id)
+            forget([id])
             return nil
         }
         // One disc image's songs share their album's cover, looked up once
@@ -253,6 +298,7 @@ final class StoreImportEnrichment {
         var failure: String?
         var missing: [String] = []
         func part(_ label: String, counts: Bool, _ look: () async throws -> StoreEnrichmentLookups.Outcome) async throws -> StoreEnrichmentLookups.Outcome {
+            guard !removed.contains(id) else { return .unneeded }
             items[id]?.status = .running
             items[id]?.active = [label]
             let outcome = try await self.attempt(look)
@@ -277,7 +323,8 @@ final class StoreImportEnrichment {
 
     private func complete(entity target: JobTarget) async throws -> String? {
         defer { entities.remove(target.id) }
-        guard let entity = try await session.read({ try $0.enrichmentEntity(target) }) else { return nil }
+        // Its songs may have left the library meanwhile.
+        guard let entity = try await session.read({ try $0.enrichmentEntity(target) }), !entity.trackIDs.isEmpty else { return nil }
         var failure: String?
         for look in [lookups.information, lookups.artwork] {
             if case .failed(let message) = try await attempt({ try await look(entity) }) { failure = message }
@@ -315,11 +362,15 @@ final class StoreImportEnrichment {
         publish()
     }
 
-    /// The song was removed meanwhile.
-    private func forget(_ id: String) {
-        guard items.removeValue(forKey: id) != nil else { return }
-        order.removeAll { $0 == id }
+    private func forget(_ ids: Set<String>) {
+        removed.formUnion(ids)
+        let shown = ids.filter { items[$0] != nil }
+        guard !shown.isEmpty else { return }
+        for id in shown { items[id] = nil }
+        order.removeAll { shown.contains($0) }
+        if completionSummary != nil { completionSummary = items.isEmpty ? nil : summary }
         publish()
+        if workers.isEmpty { finishRound() }
     }
 
     private func publish() {
@@ -340,10 +391,15 @@ final class StoreImportEnrichment {
         entities.removeAll()
         guard !items.isEmpty, !isReported, !items.values.contains(where: { !$0.isSettled }) else { return }
         isReported = true
+        let summary = summary
+        completionSummary = summary
+        Log.info("[ImportEnrichment] done songs=\(summary.totalCount) incomplete=\(summary.failedCount)", category: .import)
+    }
+
+    private var summary: ImportEnrichmentCompletionSummary {
         let failed = order.filter { items[$0]?.status == .failed }
-        completionSummary = ImportEnrichmentCompletionSummary(totalCount: items.count, failedCount: failed.count,
-                                                             failedTrackIDs: failed.compactMap(UUID.init(uuidString:)))
-        Log.info("[ImportEnrichment] done songs=\(items.count) incomplete=\(failed.count)", category: .import)
+        return ImportEnrichmentCompletionSummary(totalCount: items.count, failedCount: failed.count,
+                                                 failedTrackIDs: failed.compactMap(UUID.init(uuidString:)))
     }
 
     private func planRetry() async {

@@ -494,4 +494,32 @@ final class StoreImportTests: XCTestCase {
         XCTAssertNil(session.sourceURL(source.id))
         XCTAssertTrue(FileManager.default.fileExists(atPath: file.path))
     }
+
+    /// The import ends with its source instead of holding the removal up,
+    /// and leaves neither songs nor messages about its files.
+    func testRemovingASourceEndsItsImport() async throws {
+        _ = try await open(mode: "referenced")
+        for index in 0..<40 { try audio("Many/\(index).wav", tone: 0.1 + Float(index) * 0.01) }
+        try Data("not audio".utf8).write(to: music.appendingPathComponent("Many/bad.wav"))
+        let importer = try XCTUnwrap(session.importer)
+        let folder = music.appendingPathComponent("Many")
+        let importing = Task { await importer.importFiles([folder], to: .init(), origin: .menu) }
+        for _ in 0..<500 where try strings("SELECT id FROM source").isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        let source = try XCTUnwrap(strings("SELECT id FROM source").first)
+        await importer.removeSource(source)
+        _ = await importing.value
+        XCTAssertEqual(try strings("SELECT count(*) FROM source"), ["0"])
+        XCTAssertEqual(try strings("SELECT count(*) FROM track"), ["0"])
+        XCTAssertTrue(uiState.libraryImportFailureReports.isEmpty)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("0.wav").path))
+    }
+
+    func testRemovingASourceKeepsOtherImportFailures() {
+        let here = URL(fileURLWithPath: "/Music/Here/a.wav"), beside = URL(fileURLWithPath: "/Music/Here too/b.wav")
+        uiState.recordLibraryImportFailures([.init(url: here, message: "x"), .init(url: beside, message: "x")], origin: .menu)
+        uiState.removeLibraryImportFailures(at: "/Music/Here")
+        XCTAssertEqual(uiState.libraryImportFailureReports.flatMap(\.failures).map(\.url), [beside])
+        uiState.removeLibraryImportFailures(at: "/Music/Here too")
+        XCTAssertTrue(uiState.libraryImportFailureReports.isEmpty)
+    }
 }

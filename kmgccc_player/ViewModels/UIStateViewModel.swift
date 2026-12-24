@@ -290,6 +290,21 @@ final class UIStateViewModel {
         failure.url.standardizedFileURL.path
     }
 
+    /// Files at `path` or below it are no longer the library's concern.
+    func removeLibraryImportFailures(at path: String) {
+        let root = URL(fileURLWithPath: path).standardizedFileURL.path
+        func isBelow(_ failure: ImportInputFailure) -> Bool {
+            let file = Self.importFailureKey(failure)
+            return file == root || file.hasPrefix(root + "/")
+        }
+        libraryImportFailureReports = libraryImportFailureReports.compactMap { report in
+            let left = report.failures.filter { !isBelow($0) }
+            guard left.count != report.failures.count else { return report }
+            guard !left.isEmpty else { return nil }
+            return LibraryImportFailureReport(id: report.id, origin: report.origin, failures: left, createdAt: report.createdAt)
+        }
+    }
+
     func clearLibraryImportFailureReports() {
         libraryImportFailureReports.removeAll()
     }

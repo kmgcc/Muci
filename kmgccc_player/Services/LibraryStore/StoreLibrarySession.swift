@@ -295,10 +295,27 @@ final class StoreLibrarySession {
     }
 
     /// Takes a source out; its songs leave the library and the files stay.
+    /// What still reads it ends first: the removal takes its turn behind a
+    /// running import, and would otherwise wait for all of it.
     func removeSource(_ id: String) async throws {
         guard let store else { throw StoreLibrarySessionError.closed }
-        try await operations.run(as: .other) { _ = try await store.removeSource(id) }
+        let path = try await read { try $0.sources().value.first { $0.id == id }?.lastKnownPath }
+        let enrichment = work?.enrichment
+        importer?.stopReading(id)
+        sync?.leave(id)
+        enrichment?.suspendWaits()
+        defer { enrichment?.resumeWaits() }
+        do {
+            try await operations.run(as: .other) {
+                // An import that ended without songs drops its new source itself.
+                do { _ = try await store.removeSource(id) } catch CommandError.notFound {}
+            }
+        } catch {
+            sync?.follow(source: id)
+            throw error
+        }
         openSources([], closing: [id])
+        importer?.forget(source: id, at: path)
     }
 
     // MARK: Settings
