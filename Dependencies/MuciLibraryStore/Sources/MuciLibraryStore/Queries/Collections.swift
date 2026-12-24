@@ -178,14 +178,15 @@ extension LibraryStore {
                                      plays: Self.plays(row), preference: Self.preference(row))
                 return Ranked(row: (album, row["artist_sort"]), id: id, nameKey: row["title_sort"], customPosition: row["position"])
             }
-            // v1 `compareAlbums`: play and preference totals always run high to low.
+            // The chosen direction applies to every key; v1 always ran play and
+            // preference totals high to low.
             let sorted: [Ranked<(AlbumRow, artistKey: Data)>]
             switch sort {
             case .title: sorted = Self.sort(ranked, ascending: ascending) { Self.compare($0.nameKey, $1.nameKey) }
             case .artist: sorted = Self.sort(ranked, ascending: ascending) { Self.compare($0.row.artistKey, $1.row.artistKey) }
             case .trackCount: sorted = Self.sort(ranked, ascending: ascending) { Self.compare($0.row.0.trackCount, $1.row.0.trackCount) }
-            case .playCountTotal: sorted = Self.sort(ranked, ascending: false) { Self.compare($0.row.0.plays, $1.row.0.plays) }
-            case .preferenceTotal: sorted = Self.sort(ranked, ascending: false) { Self.compare($0.row.0.preference, $1.row.0.preference) }
+            case .playCountTotal: sorted = Self.sort(ranked, ascending: ascending) { Self.compare($0.row.0.plays, $1.row.0.plays) }
+            case .preferenceTotal: sorted = Self.sort(ranked, ascending: ascending) { Self.compare($0.row.0.preference, $1.row.0.preference) }
             case .totalDuration: sorted = Self.sort(ranked, ascending: ascending) { Self.compare($0.row.0.durationMs, $1.row.0.durationMs) }
             case .updatedAt: sorted = Self.sort(ranked, ascending: ascending) { Self.compare($0.row.0.updatedAt ?? 0, $1.row.0.updatedAt ?? 0) }
             case .custom: sorted = Self.custom(ranked)
@@ -247,13 +248,13 @@ extension LibraryStore {
                                            artworkHash: Self.playlistArtwork(row), plays: Self.plays(row), preference: Self.preference(row))
                 return Ranked(row: playlist, id: id, nameKey: collation.key(playlist.name), customPosition: row["position"])
             }
-            // v1 `sortedPlaylistsForDisplay`: play and preference totals always run high to low.
+            // The chosen direction applies to every key, as for albums.
             switch sort {
             case .name: return Self.sort(ranked, ascending: ascending) { Self.compare($0.nameKey, $1.nameKey) }.map(\.row)
             case .createdAt: return Self.sort(ranked, ascending: ascending) { Self.compare($0.row.createdAt ?? 0, $1.row.createdAt ?? 0) }.map(\.row)
             case .trackCount: return Self.sort(ranked, ascending: ascending) { Self.compare($0.row.trackCount, $1.row.trackCount) }.map(\.row)
-            case .playCountTotal: return Self.sort(ranked, ascending: false) { Self.compare($0.row.plays, $1.row.plays) }.map(\.row)
-            case .preferenceTotal: return Self.sort(ranked, ascending: false) { Self.compare($0.row.preference, $1.row.preference) }.map(\.row)
+            case .playCountTotal: return Self.sort(ranked, ascending: ascending) { Self.compare($0.row.plays, $1.row.plays) }.map(\.row)
+            case .preferenceTotal: return Self.sort(ranked, ascending: ascending) { Self.compare($0.row.preference, $1.row.preference) }.map(\.row)
             case .totalDuration: return Self.sort(ranked, ascending: ascending) { Self.compare($0.row.durationMs, $1.row.durationMs) }.map(\.row)
             case .custom: return Self.custom(ranked).map(\.row)
             }

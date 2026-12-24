@@ -1,3 +1,4 @@
+import MuciLibraryStore
 import XCTest
 @testable import kmgccc_player
 
@@ -547,8 +548,42 @@ final class BackgroundWorkSchedulerTests: XCTestCase {
         XCTAssertTrue(BackgroundWorkDomain.loudness.survivesPreparationSwitch)
         XCTAssertTrue(BackgroundWorkDomain.appUpdate.survivesPreparationSwitch)
         XCTAssertTrue(BackgroundWorkDomain.sourceSync.survivesPreparationSwitch)
+        XCTAssertTrue(BackgroundWorkDomain.libraryBackup.survivesPreparationSwitch)
         XCTAssertFalse(BackgroundWorkDomain.pageThumbnails.survivesPreparationSwitch)
         XCTAssertFalse(BackgroundWorkDomain.lyricsIndex.survivesPreparationSwitch)
+    }
+
+    /// A backup that waited too long runs with idle preparation switched off;
+    /// one that is only due keeps waiting.
+    func testOverdueLibraryWorkStopsWaitingForIdleTime() async {
+        let scheduler = makeScheduler()
+        scheduler.configurationProvider = {
+            BackgroundWorkConfiguration(preparationEnabled: false, pacing: .gentle, disabledDomains: [])
+        }
+        var worked: [String] = []
+        func source(_ name: String, overdue: Bool) -> StoreWorkSource {
+            var isDone = false
+            return StoreWorkSource(.init(
+                name: name, domain: .libraryBackup, resources: [.disk],
+                load: { isDone ? Backlog() : Backlog(items: ["library"], remaining: 1) },
+                isOverdue: { overdue },
+                work: { _, priority, _ in
+                    XCTAssertEqual(priority, .upcoming)
+                    worked.append(name)
+                    isDone = true
+                    return .completed
+                }
+            ), libraryID: UUID(), owner: .app, scheduler: scheduler)
+        }
+        let due = source("due", overdue: false), late = source("late", overdue: true)
+        due.start()
+        late.start()
+        await eventually("the late one runs") { worked == ["late"] }
+        await eventually("it is settled") { late.progress.remaining == 0 }
+        XCTAssertEqual(due.progress.remaining, 1)
+        XCTAssertEqual(worked, ["late"])
+        due.close()
+        late.close()
     }
 
     func testTaskCompletionIsRecordedPerDomain() async {

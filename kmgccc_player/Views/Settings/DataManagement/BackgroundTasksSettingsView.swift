@@ -17,6 +17,7 @@ struct BackgroundTasksSettingsView: View {
     @EnvironmentObject private var themeStore: ThemeStore
     @ObservedObject private var updateCoordinator = UpdateCoordinator.shared
     @State private var backupState: LibraryStore.AutomaticBackup?
+    @State private var backupOverdue = false
     @State private var backupEnabled = true
     @State private var backupUpdating = false
     @State private var backupFailure: String?
@@ -33,6 +34,7 @@ struct BackgroundTasksSettingsView: View {
                 .settingsSearchAnchor("background.tasks")
         }
         .task(id: appSession.storeSession?.generation) { await loadBackupState() }
+        .onChange(of: work?.backupProgress) { Task { await loadBackupState() } }
     }
 
     // MARK: - General
@@ -231,9 +233,16 @@ struct BackgroundTasksSettingsView: View {
                 if let lastBackupAt {
                     note = "上次备份：\(lastBackupAt.formatted(date: .abbreviated, time: .shortened))"
                 }
+            case .due where scheduler.activity(of: .libraryBackup).running > 0:
+                status = "正在备份"
+            case .due where backupOverdue:
+                status = "即将备份"
+                note = waitNote(.libraryBackup, resources: [.disk], priority: .upcoming, hasWork: true)
             case .due:
                 status = "等待空闲时备份"
-                note = "资料库有改动，每天最多备份一次。"
+                let reason = scheduler.waitReason(for: .libraryBackup, resources: [.disk])
+                note = [reason == .disabled ? "空闲准备已关闭。" : reason.map { "\($0.message)。" }, "满两天没有备份时会直接备份。"]
+                    .compactMap { $0 }.joined()
             case .noSpace(let required, let available):
                 status = "磁盘空间不足，自动备份已暂停"
                 note = "备份需要 \(Self.byteSize(required)) 可用空间，现在有 \(Self.byteSize(available))。"
@@ -249,12 +258,13 @@ struct BackgroundTasksSettingsView: View {
 
     private func loadBackupState() async {
         guard let session = appSession.storeSession else {
-            backupState = nil; lastBackupAt = nil; return
+            backupState = nil; backupOverdue = false; lastBackupAt = nil; return
         }
         do {
-            let found = try await session.read { (try $0.automaticBackup(), try $0.backups().first?.createdAt) }
+            let found = try await session.read { (try $0.automaticBackup(), try $0.backups().first?.createdAt, try $0.isAutomaticBackupOverdue()) }
             backupState = found.0
             lastBackupAt = found.1
+            backupOverdue = found.2
             backupEnabled = found.0 != .off
         } catch {
             if !(error is StoreLibrarySessionError) {

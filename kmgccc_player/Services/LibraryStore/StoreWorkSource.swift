@@ -25,6 +25,8 @@ final class StoreWorkSource: BackgroundWorkSource {
         /// When a failed item may be tried again (ms since 1970).
         var nextRetry: (@MainActor () async throws -> Int64?)?
         var isEnabled: @MainActor () -> Bool = { true }
+        /// The backlog has waited too long for spare capacity: it is done soon.
+        var isOverdue: (@MainActor () async throws -> Bool)?
         /// Which changes may add or settle items.
         var follows: @MainActor (LibraryChangeBatch) -> Bool = { _ in true }
         /// Items one unit takes.
@@ -114,6 +116,7 @@ final class StoreWorkSource: BackgroundWorkSource {
             isLoaded = true
             try await planRetry()
             if !items.isEmpty { scheduler?.noteWorkAvailable() }
+            if !items.isEmpty, try await definition.isOverdue?() == true { request(items, priority: .upcoming) }
         } catch StoreLibrarySessionError.closed {
         } catch {
             Log.error("[StoreWork] \(definition.name): backlog not read: \(error)", category: .library)

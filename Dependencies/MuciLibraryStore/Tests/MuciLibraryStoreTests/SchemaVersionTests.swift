@@ -102,6 +102,49 @@ import Testing
         #expect(throws: LibraryStoreError.newerSchema(found: Schema.currentVersion + 1, supported: Schema.currentVersion)) { _ = try LibraryStore(rootURL: root) }
     }
 
+    /// v4: the order a v1 playlist showed becomes its entries' order, and a
+    /// drag changes what the list shows.
+    @Test func upgradeMovesPlaylistOrdersIntoTheirEntries() async throws {
+        let root = try temp()
+        let old = try LibraryStore(rootURL: root, schemaSteps: Array(Schema.steps.prefix(3)))
+        try old.pool.write { db in
+            try db.execute(sql: "INSERT INTO library (id, instance_id, display_name, mode, generation) VALUES ('L', 'I', 'Old', 'managed', 'G')")
+            for id in ["a", "b", "c", "d"] {
+                try db.execute(sql: "INSERT INTO media_asset (id, kind, original_file_name, byte_size) VALUES (?, 'file', ?, 0)", arguments: [id, id])
+                try db.execute(sql: """
+                    INSERT INTO track (id, media_asset_id, title, artist_display, album_title, title_sort, duration_ms, availability, added_at, updated_seq, search_seq)
+                    VALUES (?1, ?1, ?1, '', '', x'', 1000, 'available', 0, 0, 0)
+                    """, arguments: [id])
+            }
+            for playlist in ["P", "Q"] {
+                try db.execute(sql: "INSERT INTO playlist (id, name, artwork_mode, updated_seq) VALUES (?1, ?1, 'none', 0)", arguments: [playlist])
+                for (position, track) in ["a", "b", "c", "d"].enumerated() {
+                    try db.execute(sql: "INSERT INTO playlist_entry (playlist_id, track_id, position, added_at, manual) VALUES (?, ?, ?, 0, 1)",
+                                   arguments: [playlist, track, position])
+                }
+            }
+            // P showed d, b and then the songs its saved order does not list.
+            for (position, item) in ["d", "gone", "b"].enumerated() {
+                try db.execute(sql: "INSERT INTO collection_custom_position (scope_type, scope_id, item_id, position) VALUES ('playlist', 'P', ?, ?)",
+                               arguments: [item, position])
+            }
+            try db.execute(sql: "INSERT INTO collection_custom_position (scope_type, scope_id, item_id, position) VALUES ('album', 'X', 'a', 0)")
+        }
+        try old.pool.close()
+
+        let store = try LibraryStore(rootURL: root)
+        #expect(backups(root).count == 1)
+        #expect(try store.trackIDs(scope: .playlist("P"), sort: .custom).value == ["d", "b", "a", "c"])
+        #expect(try store.trackIDs(scope: .playlist("Q"), sort: .custom).value == ["a", "b", "c", "d"])
+        let state = try await store.pool.read { db in
+            (try Int.fetchAll(db, sql: "SELECT position FROM playlist_entry WHERE playlist_id = 'P' ORDER BY position"),
+             try String.fetchAll(db, sql: "SELECT scope_type FROM collection_custom_position"))
+        }
+        #expect(state.0 == [0, 1, 2, 3] && state.1 == ["album"])
+        try await store.reorderPlaylist("P", trackIDs: ["b", "a", "c", "d"], activate: true)
+        #expect(try store.trackIDs(scope: .playlist("P"), sort: .custom).value == ["b", "a", "c", "d"])
+    }
+
     @Test func restoringOlderBackupUpgradesInPlace() throws {
         let root = try temp()
         let old = try LibraryStore.create(at: root, name: "Restore")

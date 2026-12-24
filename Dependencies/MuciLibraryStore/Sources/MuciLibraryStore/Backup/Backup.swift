@@ -235,6 +235,14 @@ extension LibraryStore {
         return available < required ? .noSpace(required: required, available: available) : .due
     }
 
+    /// The newest backup, or the library when it has none, is a whole day
+    /// past its due time: the next one no longer waits for a quiet moment.
+    public func isAutomaticBackupOverdue(now: Int64 = LibraryStore.nowMs()) throws -> Bool {
+        let last = try backups().first.map { Int64($0.createdAt.timeIntervalSince1970 * 1000) }
+            ?? pool.read { db in try Int64.fetchOne(db, sql: "SELECT created_at FROM library") } ?? 0
+        return now - last >= 2 * Self.automaticBackupIntervalMs
+    }
+
     private static func changeSeq(ofBackup url: URL) throws -> Int64? {
         var config = Configuration()
         config.readonly = true

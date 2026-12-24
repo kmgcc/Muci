@@ -114,6 +114,8 @@ import Testing
 
         try write(root, "Playlists/P1.json", ["id": "P1", "name": "Mix", "headerArtworkSource": "custom",
                                                "items": [["trackID": "T2"], ["trackID": "GONE"], ["trackID": "T1"]]])
+        try write(root, "Playlists/P2.json", ["id": "P2", "name": "Arranged", "trackSortKey": "custom", "trackSortOrder": "descending",
+                                               "items": [["trackID": "T2"], ["trackID": "T1"]], "customTrackOrder": ["GONE", "T1"]])
         try bytes(root, "Playlists/P1_custom.png", "png bytes")
         return root
     }
@@ -205,6 +207,9 @@ import Testing
 
             // Playlist order (orphan dropped) and custom header artwork.
             #expect(try String.fetchAll(db, sql: "SELECT track_id FROM playlist_entry WHERE playlist_id = 'P1' ORDER BY position") == ["T2", "T1"])
+            // A saved custom order becomes the entries' order: placed songs first.
+            #expect(try String.fetchAll(db, sql: "SELECT track_id FROM playlist_entry WHERE playlist_id = 'P2' ORDER BY position") == ["T1", "T2"])
+            #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM collection_custom_position WHERE scope_type = 'playlist'") == 0)
             let header = try link("P1", "playlist.custom")
             #expect(header?["origin"] == "user_file" && header?["selected_by"] == "user")
 

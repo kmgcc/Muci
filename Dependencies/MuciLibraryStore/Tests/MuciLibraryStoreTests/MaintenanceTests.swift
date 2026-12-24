@@ -60,6 +60,9 @@ import Testing
 
         try f.store.createBackup()
         let tomorrow = LibraryStore.nowMs() + Self.day + 60_000
+        // A day late, the next backup stops waiting for a quiet moment.
+        #expect(try !f.store.isAutomaticBackupOverdue(now: tomorrow))
+        #expect(try f.store.isAutomaticBackupOverdue(now: tomorrow + Self.day))
         #expect(try f.store.automaticBackup(now: tomorrow, availableBytes: plenty) == .current)
         try await f.store.removeTracks([id])
         #expect(try f.store.automaticBackup(availableBytes: plenty) == .current)

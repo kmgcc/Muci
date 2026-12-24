@@ -112,6 +112,7 @@ extension LibraryStore {
     /// Playlists order their members with `reorderPlaylist` instead.
     @discardableResult
     public func setCustomOrder(_ scope: OrderScope, itemIDs: [String], activate: Bool = false) async throws -> LibraryChangeBatch? {
+        guard scope.type != "playlist" else { throw CommandError.invalid("a playlist's order is its entries': use reorderPlaylist") }
         var seen = Set<String>()
         let items = itemIDs.filter { seen.insert($0).inserted }
         return try await perform { db, context in

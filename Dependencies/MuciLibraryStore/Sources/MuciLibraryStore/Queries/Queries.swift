@@ -40,13 +40,13 @@ extension TrackScope {
         }
     }
 
-    /// `collection_custom_position.scope_type` of the scope's own track order.
+    /// `collection_custom_position.scope_type` of the scope's own track
+    /// order. A playlist's is its entries' positions.
     var orderScopeType: String {
         switch self {
         case .album: "album"
         case .artist: "artist"
-        case .playlist: "playlist"
-        case .all, .folder: ""
+        case .playlist, .all, .folder: ""
         }
     }
 }
@@ -225,12 +225,13 @@ extension LibraryStore {
             order = "coalesce(s.preference_score, 0) \(direction), t.title_sort, t.id"
         case .custom:
             switch scope {
-            case .album(let id), .artist(let id), .playlist(let id):
+            case .playlist:
+                order = "pe.position"
+            case .album(let id), .artist(let id):
                 // Tracks in the saved order first, the rest in library order.
                 joins += " LEFT JOIN collection_custom_position cp ON cp.scope_type = ? AND cp.scope_id = ? AND cp.item_id = t.id"
                 joinArguments.append(scope.orderScopeType); joinArguments.append(id)
-                // A playlist without a saved order keeps its entry order.
-                order = "cp.position IS NULL, cp.position, \(scope.isPlaylist ? "pe.position" : "t.added_at, t.id")"
+                order = "cp.position IS NULL, cp.position, t.added_at, t.id"
             case .all, .folder:
                 order = "t.added_at, t.id"
             }

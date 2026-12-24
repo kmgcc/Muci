@@ -22,7 +22,25 @@ enum Schema {
     /// Schema steps in order. Each step's number is the `user_version` it
     /// leaves behind; the stamp is written in the step's own transaction.
     static let steps: [SchemaStep] = [SchemaStep(version: 1, apply: createV1), SchemaStep(version: 2, apply: addEnrichmentScans),
-                                      SchemaStep(version: 3, apply: recordRawPlays)]
+                                      SchemaStep(version: 3, apply: recordRawPlays), SchemaStep(version: 4, apply: keepOnePlaylistOrder)]
+
+    /// v4 (2026-12-24): `playlist_entry.position` is a playlist's only custom
+    /// order. Playlists from v1 also had rows in `collection_custom_position`,
+    /// which the list showed first and a drag never changed. The order shown
+    /// until now moves into the entries.
+    private static func keepOnePlaylistOrder(_ db: Database) throws {
+        try db.execute(sql: """
+            UPDATE playlist_entry SET position = shown.n FROM (
+              SELECT pe.playlist_id, pe.track_id,
+                     row_number() OVER (PARTITION BY pe.playlist_id ORDER BY cp.position IS NULL, cp.position, pe.position) - 1 AS n
+              FROM playlist_entry pe
+              LEFT JOIN collection_custom_position cp ON cp.scope_type = 'playlist' AND cp.scope_id = pe.playlist_id AND cp.item_id = pe.track_id
+              WHERE pe.playlist_id IN (SELECT scope_id FROM collection_custom_position WHERE scope_type = 'playlist')
+            ) AS shown
+            WHERE playlist_entry.playlist_id = shown.playlist_id AND playlist_entry.track_id = shown.track_id;
+            DELETE FROM collection_custom_position WHERE scope_type = 'playlist';
+            """)
+    }
 
     /// v3 (2026-12-22): a play keeps everything known about it, so figures
     /// derived from the history can be computed anew; the preference score

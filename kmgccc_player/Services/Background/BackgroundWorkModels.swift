@@ -85,6 +85,8 @@ nonisolated enum BackgroundWorkDomain: String, CaseIterable, Sendable {
     case lyricsIndex
     /// Staging leftovers, retired caches and index repair after a reload.
     case libraryMaintenance
+    /// The library's daily backup.
+    case libraryBackup
     /// Downloading a found App update before the listener asks for it.
     case appUpdate
     /// Looking up song information and covers online, after an import or on
@@ -106,7 +108,7 @@ nonisolated enum BackgroundWorkDomain: String, CaseIterable, Sendable {
         switch self {
         case .artworkColors, .playbackArtwork, .homeArtwork, .listArtwork, .missingArtwork,
              .pageThumbnails: true
-        case .loudness, .cacheMaintenance, .lyricsIndex, .libraryMaintenance, .appUpdate,
+        case .loudness, .cacheMaintenance, .lyricsIndex, .libraryMaintenance, .libraryBackup, .appUpdate,
              .importEnrichment, .metadataCompletion, .motionAlignment, .artworkRenovation, .sourceSync, .fileWork, .nextSongLyrics: false
         }
     }
@@ -114,17 +116,17 @@ nonisolated enum BackgroundWorkDomain: String, CaseIterable, Sendable {
     /// Needed for a user-visible feature to work at all, so the "prepare in
     /// idle time" switch does not stop its upcoming work. Volume
     /// normalization measures the current and next songs regardless, an App
-    /// update that waited a day is downloaded even with the switch off, and
-    /// the library keeps following its folders.
+    /// update or a library backup that waited a day is not held back by the
+    /// switch, and the library keeps following its folders.
     nonisolated var survivesPreparationSwitch: Bool {
-        self == .loudness || self == .appUpdate || self == .sourceSync
+        self == .loudness || self == .appUpdate || self == .sourceSync || self == .libraryBackup
     }
 
     /// Single tasks whose last completion the Background Tasks page reports
     /// ("tidied at 10:24"), so it is kept across launches.
     nonisolated var persistsLastCompletion: Bool {
         switch self {
-        case .cacheMaintenance, .libraryMaintenance, .lyricsIndex, .appUpdate: true
+        case .cacheMaintenance, .libraryMaintenance, .libraryBackup, .lyricsIndex, .appUpdate: true
         default: false
         }
     }

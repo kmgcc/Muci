@@ -359,12 +359,13 @@ public final class LegacyMigrator {
 
     /// v1 reads a top-level list's missing direction as descending; a
     /// sidecar choice without a direction is no choice (`validSortPreference`).
-    func sortOrder(_ ops: inout Ops, scope: String, id: String, json: LJ, customKey: String) {
+    func sortOrder(_ ops: inout Ops, scope: String, id: String, json: LJ, customKey: String?) {
         if let key = json["trackSortKey"].string ?? json["sortKey"].string,
            let order = json["trackSortOrder"].string ?? json["sortOrder"].string ?? (id.isEmpty ? "descending" : nil) {
             ops.add("INSERT OR REPLACE INTO collection_order (scope_type, scope_id, sort_key, sort_order) VALUES (?, ?, ?, ?)",
                     [scope, id, key, order])
         }
+        guard let customKey else { return }
         for (position, item) in json[customKey].strings.enumerated() {
             ops.add("INSERT OR REPLACE INTO collection_custom_position (scope_type, scope_id, item_id, position) VALUES (?, ?, ?, ?)",
                     [scope, id, item, position])
@@ -1146,6 +1147,19 @@ public final class LegacyMigrator {
 
     // MARK: Playlists and ordering
 
+    /// A v1 playlist's members in the library, in the order its custom sort
+    /// shows: the saved custom order first, then the others as listed.
+    static func playlistOrder(_ playlist: LJ, tracks: Set<String>) -> [String] {
+        let members = playlist["items"].array.compactMap(\.["trackID"].string).filter(tracks.contains)
+        let known = Set(members)
+        var seen: Set<String> = []
+        return (playlist["customTrackOrder"].strings.filter(known.contains) + members).filter { seen.insert($0).inserted }
+    }
+
+    private static func playlistPositions(_ playlist: LJ, tracks: Set<String>) -> [String: Int] {
+        Dictionary(uniqueKeysWithValues: playlistOrder(playlist, tracks: tracks).enumerated().map { ($1, $0) })
+    }
+
     func migratePlaylists() throws {
         loadBindings()
         let tracks = try store.pool.read { db in Set(try String.fetchAll(db, sql: "SELECT id FROM track")) }
@@ -1179,7 +1193,7 @@ public final class LegacyMigrator {
                 count("playlistBindings")
             }
             let bindingIDs = Set(ownBindings.map(\.id))
-            var position = 0
+            let positions = Self.playlistPositions(playlist, tracks: tracks)
             var inPlaylist: Set<String> = []
             for item in playlist["items"].array {
                 guard let track = item["trackID"].string else { continue }
@@ -1188,8 +1202,7 @@ public final class LegacyMigrator {
                 let membership = memberships["\(id)/\(track)"]
                 seenMemberships.insert("\(id)/\(track)")
                 ops.add("INSERT INTO playlist_entry (playlist_id, track_id, position, added_at, manual) VALUES (?, ?, ?, ?, ?)",
-                        [id, track, position, item["addedAt"].isoMs ?? membership?["addedAt"].isoMs, membership?["manual"].bool ?? true])
-                position += 1
+                        [id, track, positions[track], item["addedAt"].isoMs ?? membership?["addedAt"].isoMs, membership?["manual"].bool ?? true])
                 for binding in membership?["sourceBindingIDs"].strings ?? [] where bindingIDs.contains(binding) {
                     ops.add("INSERT OR IGNORE INTO playlist_entry_source (playlist_id, track_id, binding_id) VALUES (?, ?, ?)", [id, track, binding])
                 }
@@ -1197,8 +1210,8 @@ public final class LegacyMigrator {
                     ops.add("INSERT OR IGNORE INTO binding_exclusion (binding_id, track_id) VALUES (?, ?)", [binding, track])
                 }
             }
-            count("playlistEntries", position)
-            sortOrder(&ops, scope: "playlist", id: id, json: playlist, customKey: "customTrackOrder")
+            count("playlistEntries", inPlaylist.count)
+            sortOrder(&ops, scope: "playlist", id: id, json: playlist, customKey: nil)
             // Header artwork: both files are kept when present; the mode says which shows.
             let directory = file.deletingLastPathComponent()
             if let name = playlist["customHeaderArtworkFileName"].string ?? Optional("\(id)_custom.png"),

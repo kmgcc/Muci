@@ -53,7 +53,7 @@ sqlite3 -readonly "$HOME/Music/Muci Library/Library.sqlite" \
 
 约定：
 
-- `application_id` 为 `0x4D554349`（`MUCI`），`user_version` 是结构版本，当前为 3。App 打开较旧的版本时先备份再升级；遇到比自己新的版本会拒绝打开。
+- `application_id` 为 `0x4D554349`（`MUCI`），`user_version` 是结构版本，当前为 4。App 打开较旧的版本时先备份再升级；遇到比自己新的版本会拒绝打开。
 - 名为 `*_at` 的时间是 Unix 毫秒，`*_ms` 是毫秒，`mtime_ns` 是纳秒。
 - 主键是大写 UUID 文本，封面、歌词与动态封面的主键是内容的 SHA-256。
 - `*_sort` 与 `sort_name` 是按资料库排序语言生成的二进制排序键，供排序使用。
@@ -122,7 +122,7 @@ sqlite3 -readonly "$HOME/Music/Muci Library/Library.sqlite" \
 | `playlist_entry_source` | 歌曲因哪一项跟随关系而在列表中 | `binding_id` |
 | `binding_exclusion`、`playlist_exclusion` | 用户从跟随的列表中移除的歌曲，之后的扫描不再加回 | `track_id` |
 | `collection_order` | 各列表的排序方式 | `scope_type`（`allSongs`、`allAlbums`、`allArtists`、`allPlaylists`、`playlist`、`album`、`artist`）、`sort_key`、`sort_order` |
-| `collection_custom_position` | 手动排列的顺序 | `item_id`、`position` |
+| `collection_custom_position` | 专辑、艺人与各总览的手动排列顺序，歌单的顺序在 `playlist_entry.position` | `item_id`、`position` |
 
 解除跟随时，只因这项跟随关系而在列表中的歌曲默认随之离开列表，也可以选择保留；歌曲始终留在资料库中。只有明确选择的文件夹才会成为播放列表的跟随来源，单独挑选的文件只加入列表。
 
@@ -175,7 +175,7 @@ NCM 文件转换后的音频写在来源文件夹中并使用新文件名，原�
 
 备份是数据库的完整副本，保存在 `Backups/`，写入后会校验。它包含歌曲信息、播放列表、统计、播放记录与歌词；封面与动态封面的文件在备份保留期内不会被清理。**备份不含音频**，托管资料库的音频请另行备份整个文件夹。
 
-- **自动备份**：资料库有改动时每天最多一次，在空闲时进行。磁盘空间不足时跳过，并在设置中提示。默认开启，可按库关闭。
+- **自动备份**：资料库有改动时每天最多一次，在空闲时进行；满两天没有备份时不再等待空闲。磁盘空间不足时跳过，并在设置中提示。默认开启，可按库关闭。
 - **强制备份**：升级数据库结构和恢复备份之前。
 - **保留**：最多 5 份，总大小不超过数据库的 6 倍，至少留下 1 份。
 

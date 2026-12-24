@@ -27,8 +27,13 @@ import Testing
         #expect(try f.store.albums(sortedBy: .artist, ascending: true).value.map(\.id) == [alpha, gamma, beta])
         // Ties fall back to the title, ascending, whatever the direction.
         #expect(try f.store.albums(sortedBy: .trackCount, ascending: false).value.map(\.id) == [beta, alpha, gamma])
-        // Play totals always run high to low; albums never played come last.
-        #expect(try f.store.albums(sortedBy: .playCountTotal, ascending: true).value.map(\.id) == [alpha, gamma, beta])
+        // The direction applies to play totals too; albums never played count as none.
+        #expect(try f.store.albums(sortedBy: .playCountTotal, ascending: false).value.map(\.id) == [alpha, gamma, beta])
+        #expect(try f.store.albums(sortedBy: .playCountTotal, ascending: true).value.map(\.id) == [beta, gamma, alpha])
+        let quiet = try await f.store.createPlaylist(name: "A quiet", trackIDs: [a1])
+        let loud = try await f.store.createPlaylist(name: "B loud", trackIDs: [b1])
+        #expect(try f.store.playlists(sortedBy: .playCountTotal, ascending: false).value.map(\.id) == [loud, quiet])
+        #expect(try f.store.playlists(sortedBy: .playCountTotal, ascending: true).value.map(\.id) == [quiet, loud])
 
         let rows = try f.store.albums(sortedBy: .title, ascending: true).value
         #expect(rows.first { $0.id == beta }?.trackCount == 2)
@@ -145,7 +150,7 @@ import Testing
         #expect(try f.store.trackOrder(for: .all) == TrackOrder(sort: .importedAt, ascending: false))
     }
 
-    @Test func aPlaylistsSavedCustomOrderWinsOverItsEntryOrder() async throws {
+    @Test func aPlaylistsEntriesAreItsOnlyCustomOrder() async throws {
         let f = try Fixture()
         let a = try await f.track("A")
         let b = try await f.track("B")
@@ -153,8 +158,10 @@ import Testing
         let playlist = try await f.store.createPlaylist(name: "P")
         try await f.store.addToPlaylist(playlist, trackIDs: [a, b, c])
         #expect(try f.store.trackIDs(scope: .playlist(playlist), sort: .custom).value == [a, b, c])
-        try await f.store.setCustomOrder(.playlist(playlist), itemIDs: [c, a])
+        await #expect(throws: CommandError.self) { try await f.store.setCustomOrder(.playlist(playlist), itemIDs: [c, a]) }
+        try await f.store.reorderPlaylist(playlist, trackIDs: [c, a, b], activate: true)
         #expect(try f.store.trackIDs(scope: .playlist(playlist), sort: .custom).value == [c, a, b])
+        #expect(try f.store.trackOrder(for: .playlist(playlist)) == TrackOrder(sort: .custom, ascending: true))
     }
 
     @Test func aPlaylistsAddedAtOrderUsesItsMembershipTime() async throws {

@@ -28,6 +28,7 @@ final class StoreBackgroundWork {
 
     /// How often upkeep is looked at, and how long it rests after a failure.
     private static let upkeepIntervalMs: Int64 = 6 * 3600 * 1000
+    private static let backupCheckIntervalMs: Int64 = 3600 * 1000
 
     private final class LastFailure { var at: Int64 = 0 }
 
@@ -48,16 +49,21 @@ final class StoreBackgroundWork {
         alignment = StoreMotionAlignment(session: session, playback: playback, libraryID: id, owner: owner, scheduler: scheduler)
         artwork = StoreDerivedArtwork(session: session, libraryID: id, owner: owner, scheduler: scheduler)
         renovation = StoreArtworkRenovation(session: session, services: services, libraryID: id, owner: owner, scheduler: scheduler)
-        func upkeep(_ name: String, due: @escaping @Sendable (LibraryStore) throws -> Bool,
+        func upkeep(_ name: String, domain: BackgroundWorkDomain = .libraryMaintenance, every interval: Int64 = Self.upkeepIntervalMs,
+                    due: @escaping @Sendable (LibraryStore) throws -> Bool,
+                    overdue: (@Sendable (LibraryStore) throws -> Bool)? = nil,
                     work: @escaping @MainActor () async -> BackgroundWorkOutcome) -> StoreWorkSource {
             let failure = LastFailure()
+            var isOverdue: (@MainActor () async throws -> Bool)?
+            if let overdue { isOverdue = { try await session.read(overdue) } }
             return StoreWorkSource(.init(
-                name: name, domain: .libraryMaintenance, resources: [.disk],
+                name: name, domain: domain, resources: [.disk],
                 load: {
                     guard LibraryStore.nowMs() - failure.at >= Self.upkeepIntervalMs, try await session.read(due) else { return Backlog() }
                     return Backlog(items: ["library"], remaining: 1)
                 },
-                nextRetry: { LibraryStore.nowMs() + Self.upkeepIntervalMs },
+                nextRetry: { LibraryStore.nowMs() + interval },
+                isOverdue: isOverdue,
                 follows: { _ in false },
                 work: { _, _, _ in
                     let outcome = await work()
@@ -67,7 +73,8 @@ final class StoreBackgroundWork {
             ), libraryID: id, owner: owner, scheduler: scheduler)
         }
         maintenance = upkeep("maintenance", due: { try $0.maintenanceDue() }, work: { await Self.maintain(session) })
-        backup = upkeep("backup", due: { try $0.automaticBackup() == .due }, work: { await Self.backUp(session) })
+        backup = upkeep("backup", domain: .libraryBackup, every: Self.backupCheckIntervalMs, due: { try $0.automaticBackup() == .due },
+                        overdue: { try $0.isAutomaticBackupOverdue() }, work: { await Self.backUp(session) })
 
         playback.playbackService.onLoudnessEnabledChanged = { [weak loudness] in loudness?.setEnabled($0) }
         playback.playbackService.onListeningStarted = { [weak loudness] in loudness?.prepareUpcoming() }
@@ -134,14 +141,20 @@ final class StoreBackgroundWork {
 
     func backupSettingChanged() { backup.reload() }
 
-    /// §15.2, while the library is idle.
+    /// Changes when a backup falls due and when it is done.
+    var backupProgress: BackgroundWorkProgress { backup.progress }
+
+    /// §15.2, while the library is idle, or once a backup is a day late. One
+    /// made by hand, or the switch turned off, while this waited settles it.
     private static func backUp(_ session: StoreLibrarySession) async -> BackgroundWorkOutcome {
         do {
-            let made = try await session.read { store in
+            let made = try await session.read { store -> BackupInfo? in
+                guard try store.automaticBackup() == .due else { return nil }
                 let made = try store.createBackup()
                 _ = try store.pruneBackups()
                 return made
             }
+            guard let made else { return .completed }
             Log.info("[StoreWork] library backed up: \(made.bytes) bytes in \(Int(made.totalMs)) ms", category: .library)
             return .completed
         } catch {
