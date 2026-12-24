@@ -1083,6 +1083,14 @@ final class AudioDSPControllerTests: XCTestCase {
         return (UserDefaults(suiteName: suite)!, suite)
     }
 
+    func testAChosenOutputDeviceThatIsGoneIsMissing() {
+        let speakers = testDevice("speakers"), headphones = testDevice("headphones")
+        XCTAssertTrue(AudioDSPDeviceController.isMissing("headphones", from: [speakers]))
+        XCTAssertFalse(AudioDSPDeviceController.isMissing("headphones", from: [speakers, headphones]))
+        XCTAssertFalse(AudioDSPDeviceController.isMissing(nil, from: [speakers]))
+        XCTAssertFalse(AudioDSPDeviceController.isMissing("headphones", from: []))
+    }
+
     func testRetiredRouteOwnerCannotChangeDeviceOrDetachNewRenderer() async throws {
         let root = temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

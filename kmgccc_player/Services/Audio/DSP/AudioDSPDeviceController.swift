@@ -149,8 +149,25 @@ final class AudioDSPDeviceController {
     func start() {
         guard deviceObservation == nil else { return }
         Self.current = self
-        deviceObservation = AudioOutputDeviceObservation { [weak self] in self?.refreshDevices() }
+        deviceObservation = AudioOutputDeviceObservation { [weak self] in self?.outputDevicesChanged() }
+        outputDevicesChanged()
+    }
+
+    /// A chosen output device that is gone gives way to the system's output,
+    /// or playback would have nowhere to go.
+    private func outputDevicesChanged() {
+        let settings = AppSettings.shared
+        if Self.isMissing(settings.audioOutputDeviceUID, from: deviceProvider()) {
+            settings.audioOutputDeviceUID = nil
+            Log.info("[AudioRoute] the chosen output device is gone; following the system", category: .audio)
+        }
         refreshDevices()
+    }
+
+    /// An empty list means the devices could not be read.
+    static func isMissing(_ uid: String?, from devices: [DSPOutputDevice]) -> Bool {
+        guard let uid, !devices.isEmpty else { return false }
+        return !devices.contains { $0.uid == uid }
     }
 
     func refreshDevices() {
