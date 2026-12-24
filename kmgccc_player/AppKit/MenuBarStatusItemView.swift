@@ -64,7 +64,8 @@ final class MenuBarStatusItemView: NSView {
 
     // MARK: - Subviews
 
-    private let capsuleBackdropView: NSGlassEffectView = {
+    private let capsuleBackdropView: NSView = {
+        guard #available(macOS 27.0, *) else { return MenuBarCapsuleFillView() }
         let view = NSGlassEffectView()
         view.style = .clear
         view.tintColor = nil
@@ -942,7 +943,7 @@ final class MenuBarStatusItemView: NSView {
         }
         if abs(cachedCapsuleCornerRadius - cornerRadius) > 0.05 {
             cachedCapsuleCornerRadius = cornerRadius
-            capsuleBackdropView.cornerRadius = cornerRadius
+            (capsuleBackdropView as? NSGlassEffectView)?.cornerRadius = cornerRadius
         }
         updateCapsuleVisibility()
 
