@@ -78,4 +78,52 @@ import Testing
         _ = try await f.store.setSetting(LibraryStore.automaticBackupKey, .integer(0))
         #expect(try f.store.automaticBackup(now: tomorrow, availableBytes: plenty) == .off)
     }
+
+    private static func backup(_ name: String, at seconds: Double, bytes: Int64 = 100) -> LibraryStore.BackupFile {
+        .init(name: name, url: URL(fileURLWithPath: "/Backups/\(name).sqlite"), createdAt: Date(timeIntervalSince1970: seconds), bytes: bytes)
+    }
+
+    @Test func dailyBackupsReachBackAboutAMonth() {
+        let start = 20_000
+        var kept: [LibraryStore.BackupFile] = []
+        for day in start..<(start + 120) {
+            kept = LibraryStore.retainedBackups([Self.backup("\(day)", at: Double(day) * 86_400)] + kept, databaseBytes: 100)
+            #expect(kept.prefix(5).map(\.name) == (0..<5).map { day - $0 }.filter { $0 >= start }.map(String.init))
+            #expect(kept.count <= 9)
+            let days = kept.compactMap { Int($0.name) }
+            #expect(zip(days, days.dropFirst()).allSatisfy { $0 - $1 <= 7 })
+            if day >= start + 40 { #expect((26...32).contains(day - days.last!)) }
+        }
+    }
+
+    @Test func severalBackupsAtOnceLeaveEarlierWeeks() {
+        let now = 20_000.0 * 86_400
+        let burst = (0..<8).map { Self.backup("now-\($0)", at: now - Double($0) * 60) }
+        let weeks = (1...6).map { Self.backup("week-\($0)", at: now - Double($0) * 7 * 86_400) }
+        let kept = LibraryStore.retainedBackups(burst + weeks, databaseBytes: 100).map(\.name)
+        #expect(kept == ["now-0", "now-1", "now-2", "now-3", "now-4", "now-7", "week-1", "week-2", "week-3"])
+    }
+
+    @Test func backupsStayWithinTenDatabasesButOneAlwaysStays() {
+        let daily = (0..<5).map { Self.backup("\($0)", at: 1_728_000_000 - Double($0) * 86_400, bytes: 300) }
+        #expect(LibraryStore.retainedBackups(daily, databaseBytes: 100).map(\.name) == ["0", "1", "2"])
+        #expect(LibraryStore.retainedBackups(daily, databaseBytes: 1).map(\.name) == ["0"])
+        #expect(LibraryStore.retainedBackups([], databaseBytes: 100).isEmpty)
+    }
+
+    @Test func pruningDeletesOnlyWhatIsNotKept() throws {
+        let f = try Fixture()
+        let now = 20_000.0 * 86_400
+        for day in 0..<7 {
+            let url = try f.store.createBackup(named: "day-\(day)").url
+            try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: now - Double(day) * 86_400)], ofItemAtPath: url.path)
+        }
+        let partial = f.store.backupsURL.appendingPathComponent("stopped.sqlite.partial")
+        try Data().write(to: partial)
+        // Days 5 and 6 back fall into one week, which keeps its oldest.
+        let removed = try f.store.pruneBackups()
+        #expect(removed == ["day-5.sqlite"])
+        #expect(try f.store.backups().map(\.name) == ["day-0", "day-1", "day-2", "day-3", "day-4", "day-6"])
+        #expect(!FileManager.default.fileExists(atPath: partial.path))
+    }
 }

@@ -54,7 +54,7 @@ struct StorageBackupsSection: View {
                 SettingsSwitchRow(
                     title: "自动备份",
                     isOn: Binding(get: { isAutomatic }, set: setAutomatic),
-                    info: "资料库有改动时，在空闲时备份，每天最多一次；满两天没有备份时会直接备份。保留最近的 5 份。"
+                    info: "资料库有改动时，在空闲时备份，每天最多一次；满两天没有备份时会直接备份。保留最近的 5 份，更早的每周留 1 份，最多 4 份。"
                 )
                 if case .noSpace(let required, let available)? = state {
                     Text("磁盘空间不足，自动备份已暂停。备份需要 \(Self.size(required)) 可用空间，现在有 \(Self.size(available))。")

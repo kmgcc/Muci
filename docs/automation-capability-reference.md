@@ -271,8 +271,8 @@ Settings，以及远程 HTTP/XPC transport。远程 transport 按真实需求评
 
 - `storage.validate` 检查数据库完整性、记录之间的引用、缺失的封面与动态封面文件、搜索索引状态。
 - `storage.orphans` 列出资料库文件夹里没有记录的文件，例如恢复备份后多出来的音频，只报告，不删除。
-- `storage.backup` 把数据库复制到资料库的 `Backups` 文件夹并校验副本，保留最近 5 份。音频、封面和动态封面
-  是独立文件，不在备份内；需要完整副本时使用 `library.bundle.export`。
+- `storage.backup` 把数据库复制到资料库的 `Backups` 文件夹并校验副本，保留最近 5 份，更早的每周 1 份，
+  最多 4 份；本次清理的备份列在 `removedBackups`。音频、封面和动态封面是独立文件，不在备份内；需要完整副本时使用 `library.bundle.export`。
 - `storage.backups.list` 按时间列出备份，`storage.backups.delete` 按名称删除一份。
 - `storage.restore` 按名称恢复一份备份：先为当前状态留一份备份，停止播放，恢复后重新打开资料库。
 - `storage.repair` 重建搜索索引与列表缩略图，并清理中断导入留下的临时文件。

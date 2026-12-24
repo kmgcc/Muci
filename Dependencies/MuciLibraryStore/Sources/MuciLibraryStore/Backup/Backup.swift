@@ -145,29 +145,49 @@ extension LibraryStore {
         try FileManager.default.removeItem(at: backup(named: name).url)
     }
 
-    /// §15.2: keep `count` newest and at most `sizeFactor` × the database,
-    /// never fewer than one. Leftover `.partial` files are removed.
-    public func pruneBackups(keep count: Int = 5, sizeFactor: Int64 = 6) throws -> [String] {
+    static let recentBackupCount = 5
+    static let weeklyBackupCount = 4
+    /// All backups together, in multiples of the database's size.
+    static let backupSizeFactor: Int64 = 10
+
+    /// §15.2: the newest backups, then one for each of the latest weeks before
+    /// them, within the size limit and never fewer than one. Takes and
+    /// returns them newest first.
+    static func retainedBackups(_ backups: [BackupFile], databaseBytes: Int64) -> [BackupFile] {
+        var candidates = Array(backups.prefix(recentBackupCount))
+        // The oldest of a week stays: it is still there once the week has
+        // passed, and the four together reach back about a month.
+        var weekly: [(week: Int, backup: BackupFile)] = []
+        for backup in backups.dropFirst(recentBackupCount) {
+            // Fixed weeks, so that a kept backup stays the one of its week.
+            let week = Int((backup.createdAt.timeIntervalSince1970 / (7 * 24 * 3600)).rounded(.down))
+            if weekly.last?.week == week { weekly.removeLast() }
+            weekly.append((week, backup))
+        }
+        candidates += weekly.prefix(weeklyBackupCount).map(\.backup)
+        var total: Int64 = 0, kept: [BackupFile] = []
+        for backup in candidates where kept.isEmpty || total + backup.bytes <= databaseBytes * backupSizeFactor {
+            total += backup.bytes
+            kept.append(backup)
+        }
+        return kept
+    }
+
+    /// Deletes what `retainedBackups` leaves out, and leftover `.partial` files.
+    public func pruneBackups() throws -> [String] {
         let fm = FileManager.default
         let names = (try? fm.contentsOfDirectory(atPath: backupsURL.path)) ?? []
         for name in names where name.contains(".partial") { try? fm.removeItem(at: backupsURL.appendingPathComponent(name)) }
-        func modified(_ name: String) -> Date {
-            ((try? fm.attributesOfItem(atPath: backupsURL.appendingPathComponent(name).path)[.modificationDate]) as? Date) ?? .distantPast
+        let all = try backups()
+        // Its pages, not its file: what is still in the WAL counts as well.
+        let databaseBytes = try pool.read { db in
+            try (Int64.fetchOne(db, sql: "PRAGMA page_count") ?? 0) * (Int64.fetchOne(db, sql: "PRAGMA page_size") ?? 0)
         }
-        // Newest first by file date: pre-restore names do not sort with ISO stamps.
-        let backups = names.filter { $0.hasSuffix(".sqlite") }.sorted { modified($0) > modified($1) }
-        let dbBytes = ((try? fm.attributesOfItem(atPath: rootURL.appendingPathComponent("Library.sqlite").path)[.size]) as? NSNumber)?.int64Value ?? 0
-        var kept: Int64 = 0, removed: [String] = []
-        for (index, name) in backups.enumerated() {
-            let url = backupsURL.appendingPathComponent(name)
-            let bytes = ((try? fm.attributesOfItem(atPath: url.path)[.size]) as? NSNumber)?.int64Value ?? 0
-            if index == 0 || (index < count && kept + bytes <= dbBytes * sizeFactor) {
-                kept += bytes
-            } else {
-                try fm.removeItem(at: url); removed.append(name)
-            }
+        let kept = Set(Self.retainedBackups(all, databaseBytes: databaseBytes).map(\.name))
+        return try all.filter { !kept.contains($0.name) }.map { backup in
+            try fm.removeItem(at: backup.url)
+            return backup.url.lastPathComponent
         }
-        return removed
     }
 
     /// §15.3: verify, forced backup of the current state, then copy the
