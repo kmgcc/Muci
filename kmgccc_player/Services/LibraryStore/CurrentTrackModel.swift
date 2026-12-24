@@ -46,7 +46,7 @@ final class CurrentTrackModel: NowPlayingContentSource {
     }
     @ObservationIgnored private var upcoming: Upcoming?
 
-    init(read: @escaping Read, convertLRC: @escaping ConvertLRC = CurrentTrackModel.convertWithTTMLConverter) {
+    init(read: @escaping Read, convertLRC: @escaping ConvertLRC = CurrentTrackModel.convertStoredLRC) {
         self.read = read
         self.convertLRC = convertLRC
     }
@@ -231,10 +231,9 @@ final class CurrentTrackModel: NowPlayingContentSource {
         return nil
     }
 
-    nonisolated static func convertWithTTMLConverter(_ lrc: String) async -> String? {
+    nonisolated static func convertStoredLRC(_ lrc: String) async -> String? {
         do {
-            let converted = try await TTMLConverter.shared.convertToTTML(rawLyrics: lrc, stripMetadata: true)
-            return LyricsFormatSupport.normalizedTTMLText(converted)
+            return try await LyricsTTMLConverter.ttml(from: lrc, options: .init(applyOffsetTag: false))
         } catch {
             Log.warning("[CurrentTrack] LRC conversion failed: \(error.localizedDescription)", category: .lyrics)
             return nil

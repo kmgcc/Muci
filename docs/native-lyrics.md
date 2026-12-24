@@ -6,7 +6,7 @@ Muci 负责播放事实、资料库、设置与布局。Swift Package [MelismaKi
 | --- | --- | --- |
 | `MelismaKit` | `NativeLyricsSurface` | 解析 TTML，以 Core Text 排版；`LyricsView` 在透明 Metal 图层绘制，管理自己的时钟和显示链路。Muci 安装文档、配置角色、同步播放、处理点击。自绘皮肤使用同一包的 `LyricsCueSheet`，无需隐藏的歌词视图。 |
 | `MelismaModel` | 歌词读取、全屏及皮肤时间轴 | 共享 `LyricsDocument` 和主伴唱、逐词时间模型。TTML 解码器位于随 Kit 和 Formats 构建的 `MelismaTTML` 模块。 |
-| `MelismaFormats` | `LocalLyricsImporter`、`LyricsTTMLConverter` | 文件解码、格式检测和通用解析。Muci 保留资料库的 TTML 规范、编辑与内容清理。 |
+| `MelismaFormats` | `LocalLyricsImporter`、`LyricsTTMLConverter` | 文件解码、格式检测、解析、时间修正、内容清理、译文匹配与 TTML 写出。Muci 决定各来源启用哪些清理，并保留资料库的 TTML 校验与编辑。 |
 | `MelismaBackground` | `MelismaMeshBackdropView` | AppleStyle 和 v2 网格背景使用 `FluidBackdropView`。保留组件 ID 与偏好键；不加载网页。 |
 | `MelismaControls` | `AnimatedMediaControlButtons.swift` | 负责图形形变和按压动效。Muci 传入播放状态、动作、尺寸、颜色、MotionKit 策略和辅助功能设置。 |
 
@@ -32,8 +32,12 @@ Muci 负责播放事实、资料库、设置与布局。Swift Package [MelismaKi
 ## 导入与导出
 
 - 现有 TTML 先校验，不重新导出，避免丢失译文、音译、伴唱、注音与扩展元数据。
-- YRC、QRC、LYS、LYL、LQE 和逐字 LRC A2 用 `LyricsParser` 解析，`ParsedLyrics` 仅投影到既有毫秒写出格式。`TTMLLyricsWriter` 继续处理本地编辑器依赖的分组、声部与键。A2 在宿主拆出译文并处理 offset。
-- 行同步 LRC 仍经 `LRCConverterService`，保留中文制作人员行过滤、纯音乐占位符、同时间译文合并及混合逐字行。文本不合法时返回导入错误，不能覆盖已有歌词。
+- 其他格式只有一个入口 `LyricsTTMLConverter`：本地文件、音频标签、在线搜索和编辑器粘贴都经它调用 `LyricsPipeline` 与 `LyricsExporter`，得到通过校验的 TTML。
+- 制作人员行过滤、纯音乐占位符、间奏截断和伴唱、对唱识别只用于 LRC；LRC 与逐字 LRC A2 会合并同时间的译文。
+- YRC、QRC、LYS、LYL、LQE 和 A2 自带每个字的时长，因此关闭 `fixOverlaps`，保留延续到下一行的尾音。
+- 逐字 LRC 里只有一个词的行会被解析成行同步，写出前补回逐字标记，使它和其他行一样扫词。
+- 在线歌词的时间已计入 `[offset:]`，转换时关闭 `applyOffsetTag`；本地文件照常应用。
+- 文本不合法时返回导入错误，不能覆盖已有歌词。译文无法读取时只略去译文。
 
 ## 背景的生命周期
 

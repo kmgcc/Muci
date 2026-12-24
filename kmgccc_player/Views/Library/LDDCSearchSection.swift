@@ -911,36 +911,16 @@ struct LDDCSearchSection: View {
             // Check if this is an AMLLDB result (already TTML format)
             if candidate.source == "AMLLDB" {
                 guard let normalized = LyricsFormatSupport.normalizedTTMLText(origLyrics) else {
-                    throw TTMLConversionError.conversionFailed("歌词数据库返回的 TTML 结构无效")
+                    throw LyricsConversionError.invalidTTML("歌词数据库返回的 TTML 结构无效")
                 }
                 ttml = normalized
                 Self.logger.info("[LyricsApply] AMLLDB TTML applied directly")
-            } else if includeTranslation, let trans = transLyrics, !trans.isEmpty {
-                let converted = try await TTMLConverter.shared.convertToTTMLWithTranslation(
-                    origLyrics: origLyrics,
-                    transLyrics: trans,
-                    stripMetadata: stripExtraInfo,
-                    fixTimingIssues: fixTimingProblems,
-                    inferBackgroundVocals: inferBackgroundVocals,
-                    inferDuetVocals: inferDuetVocals
-                )
-                guard let normalized = LyricsFormatSupport.normalizedTTMLText(converted) else {
-                    throw TTMLConversionError.conversionFailed("LDDC 转换结果 TTML 结构无效")
-                }
-                ttml = normalized
-                Self.logger.info("[LyricsApply] LDDC converted to TTML with translation")
             } else {
-                let converted = try await TTMLConverter.shared.convertToTTML(
-                    rawLyrics: origLyrics,
-                    stripMetadata: stripExtraInfo,
-                    fixTimingIssues: fixTimingProblems,
-                    inferBackgroundVocals: inferBackgroundVocals,
-                    inferDuetVocals: inferDuetVocals
+                ttml = try await LyricsTTMLConverter.ttml(
+                    from: origLyrics,
+                    translation: includeTranslation ? transLyrics : nil,
+                    options: .onlineSearch()
                 )
-                guard let normalized = LyricsFormatSupport.normalizedTTMLText(converted) else {
-                    throw TTMLConversionError.conversionFailed("LDDC 转换结果 TTML 结构无效")
-                }
-                ttml = normalized
                 Self.logger.info("[LyricsApply] LDDC converted to TTML")
             }
 
@@ -963,9 +943,9 @@ struct LDDCSearchSection: View {
                 }
             }
 
-        } catch LRCConversionError.instrumentalPlaceholderLyrics {
+        } catch LyricsConversionError.instrumentalPlaceholder {
             Self.logger.info("[LyricsApply] LDDC returned instrumental placeholder lyrics; skipping apply")
-            applyNotice = LRCConversionError.instrumentalPlaceholderLyrics.localizedDescription
+            applyNotice = LyricsConversionError.instrumentalPlaceholder.localizedDescription
         } catch {
             if Task.isCancelled || Self.isCancellationError(error) {
                 return

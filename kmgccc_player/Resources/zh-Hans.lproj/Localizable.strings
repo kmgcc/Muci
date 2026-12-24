@@ -254,7 +254,6 @@
 "error.ttml.script_not_found" = "转换脚本未找到: %@";
 "error.ttml.python_not_found" = "Python 运行环境未找到";
 "error.ttml.output_not_found" = "TTML 输出文件未生成";
-"error.ttml.failed" = "转换失败: %@";
 "error.ttml.unknown" = "未知错误";
 
 // MARK: - Mini Player
