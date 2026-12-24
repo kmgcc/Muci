@@ -1561,16 +1561,19 @@ private struct SidebarEnrichmentCompletionNotice: View {
 
     @EnvironmentObject private var themeStore: ThemeStore
 
+    /// Songs without some metadata are common, so they get no warning color.
+    private var tint: Color { summary.failedCount > 0 ? themeStore.accentColor : .green }
+
     var body: some View {
         // Title row and action row stack vertically — the sidebar is too
         // narrow to fit icon + title + action + close on one line.
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
-                Image(systemName: summary.failedCount > 0 ? "exclamationmark.circle.fill" : "checkmark.circle.fill")
+                Image(systemName: summary.failedCount > 0 ? "info.circle.fill" : "checkmark.circle.fill")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(summary.failedCount > 0 ? Color.orange : Color.green)
+                    .foregroundStyle(tint)
 
-                Text(summary.failedCount > 0 ? "部分内容待补全" : "歌曲信息补全完毕")
+                Text(summary.failedCount > 0 ? "部分内容未找到部分元数据" : "歌曲信息补全完毕")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(themeStore.appForegroundPalette.primaryColor)
                     .fixedSize(horizontal: false, vertical: true)
@@ -1608,7 +1611,7 @@ private struct SidebarEnrichmentCompletionNotice: View {
         .padding(.vertical, 9)
         .background(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill((summary.failedCount > 0 ? Color.orange : Color.green).opacity(0.08))
+                .fill(tint.opacity(0.08))
         )
         .contentShape(Rectangle())
         .onTapGesture {
@@ -1636,6 +1639,7 @@ private struct SidebarCollectionSearchField: View {
     @Binding var text: String
     let placeholder: String
     @EnvironmentObject private var themeStore: ThemeStore
+    @FocusState private var isFocused: Bool
 
     var body: some View {
         HStack(spacing: 6) {
@@ -1646,6 +1650,14 @@ private struct SidebarCollectionSearchField: View {
             TextField(placeholder, text: $text)
                 .textFieldStyle(.plain)
                 .font(.system(size: 12))
+                .focused($isFocused)
+                .onChange(of: isFocused) { _, isFocused in
+                    // Inside a list AppKit gives the field editor an opaque
+                    // background, a box on top of the capsule.
+                    guard isFocused, let editor = NSApp.keyWindow?.firstResponder as? NSTextView,
+                          editor.isFieldEditor else { return }
+                    editor.drawsBackground = false
+                }
 
             if !text.isEmpty {
                 Button {
