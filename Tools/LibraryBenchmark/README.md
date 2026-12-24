@@ -1,12 +1,16 @@
 # Library benchmark tools
 
-Tools for the Library V2 refactor baseline and later comparisons. They never
-touch the daily library: run them against the Muci Dev identity only.
+Tools for measuring the library under load and for building test libraries.
+They never touch the daily library: run them against the Muci Dev identity only.
 
 | Tool | Purpose |
 | --- | --- |
 | `generate_synthetic_library.py` | Deterministic folder of short distinct MP3s with full ID3 tags, synced lyrics (USLT) and embedded covers; Artist/Album/NN Title.mp3 layout. `--tracks N --out DIR [--seed S]`. Needs ffmpeg. |
 | `procstat.py` | Per-process counters from `proc_pid_rusage`: CPU time, energy, wakeups, disk bytes read/written, logical writes, footprint. `snapshot`, `watch <pid> <s>`, and `probe` (latency of a repeated cheap automation call as a main-thread responsiveness proxy). |
+| `bench.py` | Runs the scenarios (import, switch, query, edit, cold start and others) in Muci Dev and records the results. See below. |
+| `import_lab.py` | Builds songs of every kind and two empty libraries, one in place and one managed, for testing imports. `setup`, `open ref\|managed\|<name>`. |
+| `muci-dev` | The automation CLI bound to the Muci Dev build of this worktree. Never starts an App and never talks to the daily one. |
+| `repro/` | Small standalone programs that reproduce a single problem. |
 
 Sizes with the default settings: about 70 KB per track (500 → 35 MB,
 5,000 → 350 MB, 20,000 → 1.4 GB).

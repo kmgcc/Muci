@@ -20,6 +20,12 @@
 - 改播放来源或展示模型时，要过一遍 Now Playing、MiniPlayer、全屏、歌词、Dock、遥测——它们都消费 `NowPlayingPresentation` 统一发布。
 - 控制命令一律进 `PlaybackCoordinator`；不要在 UI 层另开控制通道。
 
+## 资料库
+
+- 写入只经 `MuciLibraryStore` 的命令；界面、自动化与后台任务都不直接执行 SQL。一条命令是一个事务，界面靠它发布的变更说明刷新，绕过命令会让列表、队列与搜索索引停在旧值。
+- 表结构目前只有一版（`user_version` 为 1），库内没有升级步骤。改表时同时更新[数据字典](library-storage.md#数据字典)，旧 JSON 资料库的读取代码只放在 `Legacy` 与升级相关的文件里。
+- 工程启用了 Approachable Concurrency，`nonisolated async` 函数沿用调用者的执行环境，从主线程调用时仍占用主线程。读取大量文件或数据库的工作要放到自己的队列或 actor。
+
 ## 主题与频谱
 
 - 主题颜色只经 `ThemeStore` / `SemanticPalette`；绕过它们直接取色会在深浅色切换与 P3 输出上出问题。
