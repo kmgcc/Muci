@@ -710,7 +710,7 @@ struct SidebarView: View {
 
             if let storeSession, !storeSession.isManaged {
                 sidebarNavigationRow(
-                    title: "文件夹",
+                    title: "音乐来源",
                     systemImage: "folder",
                     selection: .folders
                 ) {

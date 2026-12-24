@@ -522,4 +522,30 @@ final class StoreImportTests: XCTestCase {
         uiState.removeLibraryImportFailures(at: "/Music/Here too")
         XCTAssertTrue(uiState.libraryImportFailureReports.isEmpty)
     }
+
+    /// Folders in folders wait until theirs is opened.
+    func testFoldersOpenOneLevelAtATime() async throws {
+        _ = try await open(mode: "referenced")
+        try audio("A/Inner/Deep/one.wav")
+        try audio("B/two.wav", tone: 0.2)
+        _ = try await importFiles([music])
+        let page = StoreFolderPage(session: session, browse: try XCTUnwrap(session.browse), playback: .session(session))
+        page.start()
+        defer { page.stop() }
+        for _ in 0..<200 where page.folderNodes.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertEqual(page.folderNodes.map(\.entry.path), ["A", "B"])
+        XCTAssertEqual(page.folderNodes.map(\.isOpen), [false, nil])
+        page.setOpen(true, folder: "A")
+        XCTAssertEqual(page.folderNodes.map(\.entry.path), ["A", "A/Inner", "B"])
+        page.setOpen(true, folder: "A/Inner")
+        XCTAssertEqual(page.folderNodes.map(\.entry.path), ["A", "A/Inner", "A/Inner/Deep", "B"])
+        page.select(.folder("A/Inner/Deep"))
+        // Folding a folder takes over the selection it hides.
+        page.setOpen(false, folder: "A")
+        XCTAssertEqual(page.selection, .folder("A"))
+        XCTAssertEqual(page.folderNodes.map(\.entry.path), ["A", "B"])
+        page.setSourceOpen(false)
+        XCTAssertTrue(page.folderNodes.isEmpty)
+        XCTAssertEqual(page.selection, .all)
+    }
 }

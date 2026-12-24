@@ -970,7 +970,7 @@ final class AppKitMainToolbarController: NSObject,
                !title.isEmpty {
                 return "在\(title)中搜索"
             }
-            return "在资料库来源中搜索"
+            return "在音乐来源中搜索"
         case .allPlaylists:
             return "在所有播放列表中搜索"
         case .playlist:

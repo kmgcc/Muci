@@ -51,6 +51,9 @@ public struct FolderEntry: Sendable, Equatable, Identifiable {
 
     public var id: String { path }
     public var depth: Int { max(0, path.split(separator: "/").count - 1) }
+    public var name: String { path.split(separator: "/").last.map(String.init) ?? "" }
+    /// The folder it is in; empty at the top.
+    public var parent: String { path.split(separator: "/").dropLast().joined(separator: "/") }
 }
 
 /// A song row of the folders page.
@@ -98,7 +101,7 @@ extension LibraryStore {
     }
 
     /// Every folder that holds songs (at any depth) or is excluded, with
-    /// the songs below it, in Finder's order.
+    /// the songs below it: in Finder's order, each right above what is in it.
     public func folderTree(source: String) throws -> Snapshot<[FolderEntry]> {
         try snapshot { db in
             var tracksByFolder: [String: Set<String>] = [:]
@@ -122,11 +125,23 @@ extension LibraryStore {
             let excluded = try String.fetchAll(db, sql: "SELECT relative_path FROM source_excluded_path WHERE source_id = ?", arguments: [source])
             for path in excluded where !path.isEmpty { add(Substring(path), track: nil) }
             return tracksByFolder.map { path, tracks in
-                FolderEntry(path: path, trackCount: tracks.count,
-                            isExcluded: excluded.contains { path == $0 || path.hasPrefix($0 + "/") })
+                (names: path.split(separator: "/").map(String.init),
+                 entry: FolderEntry(path: path, trackCount: tracks.count,
+                                    isExcluded: excluded.contains { path == $0 || path.hasPrefix($0 + "/") }))
             }
-            .sorted { $0.path.localizedStandardCompare($1.path) == .orderedAscending }
+            .sorted { Self.isInTreeOrder($0.names, $1.names) }
+            .map(\.entry)
         }
+    }
+
+    /// Compared name by name: as whole paths, "a b" would come between "a"
+    /// and "a/c".
+    private static func isInTreeOrder(_ first: [String], _ second: [String]) -> Bool {
+        for (one, other) in zip(first, second) where one != other {
+            let order = one.localizedStandardCompare(other)
+            return order == .orderedSame ? one < other : order == .orderedAscending
+        }
+        return first.count < second.count
     }
 
     /// The songs of `scope`, by path then title.

@@ -41,19 +41,7 @@ struct StoreSourceSettings: View {
             deletePolicy = (try? await session.deletePolicy()) ?? .onlyLibrary
         }
         .onDisappear { sources.stop() }
-        .confirmationDialog(
-            "移除来源？",
-            isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
-            presenting: pendingRemoval
-        ) { source in
-            Button("移除来源", role: .destructive) {
-                pendingRemoval = nil
-                Task { await session.importer?.removeSource(source.id) }
-            }
-            Button("取消", role: .cancel) { pendingRemoval = nil }
-        } message: { _ in
-            Text("其中的歌曲将从资料库移除，原文件保留在原处。")
-        }
+        .sourceRemovalConfirmation($pendingRemoval, in: session)
     }
 
     private var sourceSection: some View {
@@ -165,6 +153,24 @@ struct StoreSourceSettings: View {
                 if deletePolicy == policy { deletePolicy = previous }
                 appSession.uiState.showSidebarNotice("未能保存删除方式", style: .warning)
             }
+        }
+    }
+}
+
+extension View {
+    /// Asked in the settings and on the sources page before a source leaves.
+    func sourceRemovalConfirmation(_ pending: Binding<SourceRow?>, in session: StoreLibrarySession) -> some View {
+        confirmationDialog(
+            "移除“\(pending.wrappedValue?.displayName ?? "")”？",
+            isPresented: Binding(get: { pending.wrappedValue != nil }, set: { if !$0 { pending.wrappedValue = nil } }),
+            presenting: pending.wrappedValue
+        ) { source in
+            Button("移除来源", role: .destructive) {
+                Task { await session.importer?.removeSource(source.id) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { _ in
+            Text("其中的歌曲将从资料库移除，原文件保留在原处。")
         }
     }
 }

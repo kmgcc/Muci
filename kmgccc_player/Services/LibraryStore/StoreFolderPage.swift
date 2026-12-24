@@ -22,6 +22,15 @@ final class StoreFolderPage {
         case standalone
     }
 
+    /// A folder as the tree shows it.
+    struct FolderNode: Identifiable, Equatable {
+        var entry: FolderEntry
+        /// Nil: nothing to fold, or a search shows all it found.
+        var isOpen: Bool?
+
+        var id: String { entry.path }
+    }
+
     let sources = LiveQueryModel<[SourceRow]>()
     let tree = LiveQueryModel<[FolderEntry]>()
     let tracks = LiveQueryModel<[FolderTrackRow]>()
@@ -35,6 +44,9 @@ final class StoreFolderPage {
 
     private(set) var sourceID: String?
     private(set) var selection: Selection = .all
+    /// Folders start closed, by source.
+    private var openFolders: [String: Set<String>] = [:]
+    private var isSourceFolded = false
 
     @ObservationIgnored private weak var session: StoreLibrarySession?
     @ObservationIgnored private weak var browse: LibraryBrowseModel?
@@ -54,6 +66,55 @@ final class StoreFolderPage {
         guard selection != .standalone else { return standaloneTracks }
         let shown = tracks.value ?? []
         return sourceMatches ? shown : matching(shown, by: \.path)
+    }
+
+    // MARK: Tree
+
+    /// The chosen source's folders in open ones, each right above its own.
+    var folderNodes: [FolderNode] {
+        guard !isSearching else { return foundFolders.map { FolderNode(entry: $0) } }
+        guard let sourceID, !isSourceFolded else { return [] }
+        let entries = tree.value ?? []
+        let parents = Set(entries.map(\.parent))
+        let open = openFolders[sourceID] ?? []
+        // The top folders' parent is "".
+        var shown: Set<String> = [""]
+        var nodes: [FolderNode] = []
+        for entry in entries where shown.contains(entry.parent) {
+            let isOpen = open.contains(entry.path)
+            nodes.append(FolderNode(entry: entry, isOpen: parents.contains(entry.path) ? isOpen : nil))
+            if isOpen { shown.insert(entry.path) }
+        }
+        return nodes
+    }
+
+    /// Nil: the source has no folders to fold, or a search shows them.
+    func isOpen(source id: String) -> Bool? {
+        guard id == sourceID, !isSearching, tree.value?.isEmpty == false else { return nil }
+        return !isSourceFolded
+    }
+
+    /// Folds the chosen source; choosing another one unfolds. As in Finder,
+    /// folding takes over a selection it would hide.
+    func setSourceOpen(_ isOpen: Bool) {
+        isSourceFolded = !isOpen
+        if !isOpen, case .folder = selection { select(.all) }
+    }
+
+    func setOpen(_ isOpen: Bool, folder path: String) {
+        guard let sourceID else { return }
+        if isOpen {
+            openFolders[sourceID, default: []].insert(path)
+        } else {
+            openFolders[sourceID]?.remove(path)
+            if case .folder(let chosen) = selection, chosen.hasPrefix(path + "/") { select(.folder(path)) }
+        }
+    }
+
+    /// A song's path below the folder whose songs the page lists.
+    func shownPath(of track: FolderTrackRow) -> String {
+        guard case .folder(let folder) = selection, !folder.isEmpty, track.path.hasPrefix(folder + "/") else { return track.path }
+        return String(track.path.dropFirst(folder.count + 1))
     }
 
     /// The folders the tree shows while searching: those named by the text
@@ -128,6 +189,7 @@ final class StoreFolderPage {
         sourceID = id
         selection = .all
         if changedSource {
+            isSourceFolded = false
             tree.start(session: session, classify: Self.classify) { try $0.folderTree(source: id) }
             followSearched()
         }
