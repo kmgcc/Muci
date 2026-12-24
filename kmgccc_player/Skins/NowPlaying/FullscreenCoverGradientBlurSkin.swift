@@ -1215,6 +1215,7 @@ private struct CoverGradientBlurSettingsView: View {
             Text("右侧填充")
                 .font(presentationStyle.rowLabelFont)
                 .foregroundStyle(presentationStyle.settingsPrimaryTextColor(appColors: appColors))
+                .settingsRowLabelColumn()
 
             Spacer()
 

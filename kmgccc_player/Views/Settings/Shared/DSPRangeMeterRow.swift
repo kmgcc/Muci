@@ -19,6 +19,7 @@ struct DSPRangeMeterRow<Track: View, Scale: View>: View {
 
     @Environment(\.fullscreenSettingsPresentationStyle) private var presentationStyle
     @Environment(\.dspRangeSliderLabelColumnWidth) private var labelColumnWidth
+    @Environment(\.dspRangeCompactLabelColumnWidth) private var compactLabelColumnWidth
     @Environment(\.dspRangeTrailingColumnWidth) private var trailingColumnWidth
 
     init(
@@ -36,7 +37,11 @@ struct DSPRangeMeterRow<Track: View, Scale: View>: View {
     }
 
     var body: some View {
-        HStack(spacing: presentationStyle.scaled(12)) {
+        DSPRangeRowLayout(
+            labelColumn: labelColumnWidth,
+            compactLabelColumn: compactLabelColumnWidth,
+            scale: presentationStyle.scaled(1)
+        ) {
             label
             DSPRangeTrackColumn(
                 track: track,
@@ -47,18 +52,9 @@ struct DSPRangeMeterRow<Track: View, Scale: View>: View {
         }
     }
 
-    private var naturalLabel: some View {
+    private var label: some View {
         DSPRangeSliderLabel(title: title, info: info)
             .background(DSPRangeSliderLabelWidthProbe(title: title, info: info))
-    }
-
-    @ViewBuilder
-    private var label: some View {
-        if let labelColumnWidth {
-            naturalLabel.frame(width: labelColumnWidth, alignment: .leading)
-        } else {
-            naturalLabel
-        }
     }
 
     private var naturalValueBadge: some View {

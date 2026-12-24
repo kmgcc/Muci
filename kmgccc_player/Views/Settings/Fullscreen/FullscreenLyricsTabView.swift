@@ -136,7 +136,7 @@ struct FullscreenLyricsTabView: View {
 
     private var fontsSection: some View {
         SettingsSection("字体") {
-            DSPRangeSliderGroup(spacing: presentationStyle.groupSpacing) {
+            VStack(alignment: .leading, spacing: presentationStyle.groupSpacing) {
                 SettingsSwitchRow(
                     title: "按皮肤单独设置字体",
                     isOn: $fullscreenLyricsUsesPerSkinTypography,
@@ -161,6 +161,7 @@ struct FullscreenLyricsTabView: View {
                     Text("主歌词字重")
                         .font(.system(size: presentationStyle.rowFontSize, weight: .medium))
                         .foregroundStyle(presentationStyle.settingsPrimaryTextColor(appColors: appColors))
+                        .settingsRowLabelColumn()
                     Spacer()
                     Picker("", selection: $fullscreenLyricsTypography.mainFontWeight) {
                         ForEach(fontWeights, id: \.value) { weight in
@@ -186,6 +187,7 @@ struct FullscreenLyricsTabView: View {
                     Text("翻译字重")
                         .font(.system(size: presentationStyle.rowFontSize, weight: .medium))
                         .foregroundStyle(presentationStyle.settingsPrimaryTextColor(appColors: appColors))
+                        .settingsRowLabelColumn()
                     Spacer()
                     Picker("", selection: $fullscreenLyricsTypography.translationFontWeight) {
                         ForEach(fontWeights, id: \.value) { weight in

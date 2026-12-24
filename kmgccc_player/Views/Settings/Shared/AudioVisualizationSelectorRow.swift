@@ -71,6 +71,7 @@ struct AudioVisualizationSelectorRow: View {
             Text(title)
                 .font(presentationStyle.rowLabelFont)
                 .foregroundStyle(presentationStyle.settingsPrimaryTextColor(appColors: appColors))
+                .settingsRowLabelColumn()
             Spacer()
             SettingsCapsuleSelector(
                 options: AudioVisualizationKind.allCases,

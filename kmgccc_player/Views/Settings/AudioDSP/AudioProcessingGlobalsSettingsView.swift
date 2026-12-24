@@ -42,7 +42,7 @@ struct AudioProcessingGlobalsSettingsView: View {
                     info: "测量歌曲的响度并整体调整电平，使歌曲之间响度一致，曲中的强弱起伏完全保留。"
                 )
 
-                DSPRangeSliderGroup(spacing: 12) {
+                VStack(alignment: .leading, spacing: 12) {
                     LoudnessTargetSliderRow(
                         value: loudnessBinding(\.targetLUFS),
                         accentColor: themeStore.accentColor,

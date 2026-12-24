@@ -2,15 +2,25 @@
 //  DSPRangeSliderGroup.swift
 //  myPlayer2
 //
-//  Shared column layout for a group of parameter slider or meter rows. Every
-//  row reports its natural leading label and trailing value widths; the group
-//  applies the widest widths so the middle tracks share one column.
+//  Shared column layout for the parameter rows of one settings block. Every
+//  settings row, with or without a slider, reports its natural title width and
+//  slider rows also report their value width; the block applies the widest
+//  widths so the middle tracks share one column.
 //
 
 import SwiftUI
 
 /// Natural width of one slider row's label, including its optional info mark.
 struct DSPRangeSliderLabelWidthKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+/// Natural title width of a row without a slider, such as a switch or picker.
+struct SettingsRowLabelWidthKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
 
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
@@ -40,36 +50,96 @@ private struct DSPRangeSliderLabelColumnWidthKey: EnvironmentKey {
     static let defaultValue: CGFloat? = nil
 }
 
+private struct DSPRangeCompactLabelColumnWidthKey: EnvironmentKey {
+    static let defaultValue: CGFloat? = nil
+}
+
 private struct DSPRangeTrailingColumnWidthKey: EnvironmentKey {
     static let defaultValue: CGFloat? = nil
 }
 
 extension EnvironmentValues {
-    /// Width of the leading label column supplied by the nearest
-    /// `DSPRangeSliderGroup`. `nil` keeps the row's natural label width.
+    /// Width of the leading label column supplied by the nearest settings
+    /// block. `nil` keeps the row's natural label width.
     var dspRangeSliderLabelColumnWidth: CGFloat? {
         get { self[DSPRangeSliderLabelColumnWidthKey.self] }
         set { self[DSPRangeSliderLabelColumnWidthKey.self] = newValue }
     }
 
-    /// Width of the trailing value column supplied by the nearest
-    /// `DSPRangeSliderGroup`. `nil` keeps the row's natural value width.
+    /// Widest label among the block's slider rows alone. The label column
+    /// falls back towards it when the block is too narrow.
+    var dspRangeCompactLabelColumnWidth: CGFloat? {
+        get { self[DSPRangeCompactLabelColumnWidthKey.self] }
+        set { self[DSPRangeCompactLabelColumnWidthKey.self] = newValue }
+    }
+
+    /// Width of the trailing value column supplied by the nearest settings
+    /// block. `nil` keeps the row's natural value width.
     var dspRangeTrailingColumnWidth: CGFloat? {
         get { self[DSPRangeTrailingColumnWidthKey.self] }
         set { self[DSPRangeTrailingColumnWidthKey.self] = newValue }
     }
 }
 
-/// Groups parameter rows that belong to one settings group. Non-row content
-/// may live inside the group; only rows that report label/value widths
-/// participate in the shared columns.
+/// Measures the rows of one settings block and hands the shared columns back
+/// to them. Widths stop here, so a card nested in a section keeps its own.
+private struct SettingsParameterColumnsModifier: ViewModifier {
+    @State private var sliderLabelWidth: CGFloat = 0
+    @State private var rowLabelWidth: CGFloat = 0
+    @State private var trailingWidth: CGFloat = 0
+
+    func body(content: Content) -> some View {
+        content
+            .environment(\.dspRangeSliderLabelColumnWidth, column(max(sliderLabelWidth, rowLabelWidth)))
+            .environment(\.dspRangeCompactLabelColumnWidth, column(sliderLabelWidth))
+            .environment(\.dspRangeTrailingColumnWidth, column(trailingWidth))
+            .onPreferenceChange(DSPRangeSliderLabelWidthKey.self) { update($sliderLabelWidth, to: $0) }
+            .onPreferenceChange(SettingsRowLabelWidthKey.self) { update($rowLabelWidth, to: $0) }
+            .onPreferenceChange(DSPRangeTrailingWidthKey.self) { update($trailingWidth, to: $0) }
+            .transformPreference(DSPRangeSliderLabelWidthKey.self) { $0 = 0 }
+            .transformPreference(SettingsRowLabelWidthKey.self) { $0 = 0 }
+            .transformPreference(DSPRangeTrailingWidthKey.self) { $0 = 0 }
+    }
+
+    private func column(_ width: CGFloat) -> CGFloat? {
+        width > 0 ? width : nil
+    }
+
+    private func update(_ stored: Binding<CGFloat>, to width: CGFloat) {
+        let next = max(0, width)
+        if abs(next - stored.wrappedValue) > 0.5 {
+            stored.wrappedValue = next
+        }
+    }
+}
+
+extension View {
+    /// Makes this view one settings block: slider tracks inside it start after
+    /// the widest row title it contains. `SettingsSection` applies it already.
+    func settingsParameterColumns() -> some View {
+        modifier(SettingsParameterColumnsModifier())
+    }
+
+    /// Counts the title of a row without a slider towards the block's label
+    /// column. Apply it to the title together with its info mark.
+    func settingsRowLabelColumn() -> some View {
+        background(
+            GeometryReader { proxy in
+                Color.clear.preference(
+                    key: SettingsRowLabelWidthKey.self,
+                    value: proxy.size.width.rounded(.up)
+                )
+            }
+        )
+    }
+}
+
+/// A settings block outside `SettingsSection`, such as a card inside one.
 struct DSPRangeSliderGroup<Content: View>: View {
     private let spacing: CGFloat?
     private let content: () -> Content
 
     @Environment(\.fullscreenSettingsPresentationStyle) private var presentationStyle
-    @State private var labelColumnWidth: CGFloat = 0
-    @State private var trailingColumnWidth: CGFloat = 0
 
     init(spacing: CGFloat? = nil, @ViewBuilder content: @escaping () -> Content) {
         self.spacing = spacing
@@ -80,26 +150,104 @@ struct DSPRangeSliderGroup<Content: View>: View {
         VStack(alignment: .leading, spacing: spacing ?? presentationStyle.groupSpacing) {
             content()
         }
-        .environment(
-            \.dspRangeSliderLabelColumnWidth,
-            labelColumnWidth > 0 ? labelColumnWidth : nil
-        )
-        .environment(
-            \.dspRangeTrailingColumnWidth,
-            trailingColumnWidth > 0 ? trailingColumnWidth : nil
-        )
-        .onPreferenceChange(DSPRangeSliderLabelWidthKey.self) { width in
-            let next = max(0, width)
-            if abs(next - labelColumnWidth) > 0.5 {
-                labelColumnWidth = next
-            }
+        .settingsParameterColumns()
+    }
+}
+
+/// Lays out label, track and value in one row. The track keeps a wide gap from
+/// the label; in a narrow block the gap closes first, then the label column
+/// gives up the room only rows without a slider asked for.
+struct DSPRangeRowLayout: Layout {
+    /// Width of the block's label column; `nil` uses the label's own width.
+    let labelColumn: CGFloat?
+    let compactLabelColumn: CGFloat?
+    let labelGap: CGFloat
+    let compactLabelGap: CGFloat
+    let trailingGap: CGFloat
+    /// The track stays at least this long while the gap and column can yield.
+    let comfortableTrack: CGFloat
+    let minimumTrack: CGFloat
+
+    init(
+        labelColumn: CGFloat?,
+        compactLabelColumn: CGFloat?,
+        scale: CGFloat
+    ) {
+        self.labelColumn = labelColumn
+        self.compactLabelColumn = compactLabelColumn
+        labelGap = 28 * scale
+        compactLabelGap = 12 * scale
+        trailingGap = 12 * scale
+        comfortableTrack = 180 * scale
+        minimumTrack = 72 * scale
+    }
+
+    private struct Columns {
+        var label: CGFloat
+        var gap: CGFloat
+        var track: CGFloat
+        var trailing: CGFloat
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 3 else { return .zero }
+        let columns = resolvedColumns(width: proposal.width, subviews: subviews)
+        let width = columns.label + columns.gap + columns.track + trailingGap + columns.trailing
+        let extent = verticalExtent(columns, subviews: subviews)
+        return CGSize(width: width, height: extent.above + extent.below)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 3 else { return }
+        let columns = resolvedColumns(width: bounds.width, subviews: subviews)
+        let center = bounds.minY + verticalExtent(columns, subviews: subviews).above
+        let trackX = bounds.minX + columns.label + columns.gap
+        let origins = [bounds.minX, trackX, trackX + columns.track + trailingGap]
+        for (index, width) in widths(columns).enumerated() {
+            let proposal = ProposedViewSize(width: width, height: nil)
+            let dimensions = subviews[index].dimensions(in: proposal)
+            subviews[index].place(
+                at: CGPoint(x: origins[index], y: center - dimensions[VerticalAlignment.center]),
+                anchor: .topLeading,
+                proposal: proposal
+            )
         }
-        .onPreferenceChange(DSPRangeTrailingWidthKey.self) { width in
-            let next = max(0, width)
-            if abs(next - trailingColumnWidth) > 0.5 {
-                trailingColumnWidth = next
-            }
+    }
+
+    private func resolvedColumns(width: CGFloat?, subviews: Subviews) -> Columns {
+        let trailing = subviews[2].sizeThatFits(.unspecified).width
+        let natural = labelColumn ?? subviews[0].sizeThatFits(.unspecified).width
+        let compact = min(natural, compactLabelColumn ?? natural)
+        guard let width else {
+            return Columns(label: natural, gap: labelGap, track: comfortableTrack, trailing: trailing)
         }
+
+        let available = width - trailing - trailingGap
+        var label = natural
+        var gap = labelGap
+        gap -= min(max(0, comfortableTrack - (available - label - gap)), labelGap - compactLabelGap)
+        label -= min(max(0, comfortableTrack - (available - label - gap)), natural - compact)
+        // Below this the title truncates rather than the slider disappearing.
+        label = min(label, max(0, available - gap - minimumTrack))
+        return Columns(label: label, gap: gap, track: max(minimumTrack, available - label - gap), trailing: trailing)
+    }
+
+    private func widths(_ columns: Columns) -> [CGFloat] {
+        [columns.label, columns.track, columns.trailing]
+    }
+
+    /// Rows align on each part's own center guide, which for the track column
+    /// is the track itself and not the scale below it.
+    private func verticalExtent(_ columns: Columns, subviews: Subviews) -> (above: CGFloat, below: CGFloat) {
+        var above: CGFloat = 0
+        var below: CGFloat = 0
+        for (index, width) in widths(columns).enumerated() {
+            let dimensions = subviews[index].dimensions(in: ProposedViewSize(width: width, height: nil))
+            let center = dimensions[VerticalAlignment.center]
+            above = max(above, center)
+            below = max(below, dimensions.height - center)
+        }
+        return (above, below)
     }
 }
 

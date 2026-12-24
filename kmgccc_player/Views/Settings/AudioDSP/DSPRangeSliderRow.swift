@@ -9,7 +9,8 @@ import Foundation
 import SwiftUI
 
 /// Shared parameter row. The slider fills the space between the label and value.
-/// Wrap related rows in `DSPRangeSliderGroup` so their labels share one column.
+/// Rows in one `SettingsSection` share a label column; a card inside a section
+/// wraps its rows in `DSPRangeSliderGroup` to keep a column of its own.
 struct DSPRangeSliderRow: View {
     let title: String
     @Binding var value: Double
@@ -39,15 +40,20 @@ struct DSPRangeSliderRow: View {
 
     @Environment(\.fullscreenSettingsPresentationStyle) private var presentationStyle
     @Environment(\.dspRangeSliderLabelColumnWidth) private var labelColumnWidth
+    @Environment(\.dspRangeCompactLabelColumnWidth) private var compactLabelColumnWidth
     @Environment(\.dspRangeTrailingColumnWidth) private var trailingColumnWidth
 
     var body: some View {
-        HStack(spacing: presentationStyle.scaled(12)) {
+        DSPRangeRowLayout(
+            labelColumn: labelColumnWidth,
+            compactLabelColumn: compactLabelColumnWidth,
+            scale: presentationStyle.scaled(1)
+        ) {
             label
 
             DSPRangeTrackColumn(
                 track: slider
-                    .frame(minWidth: presentationStyle.scaled(72), maxWidth: .infinity)
+                    .frame(maxWidth: .infinity)
                     .accessibilityLabel(title)
                     .accessibilityValue(Text(accessibilityValue)),
                 scale: sliderDecoration ?? AnyView(EmptyView()),
@@ -92,18 +98,9 @@ struct DSPRangeSliderRow: View {
         }
     }
 
-    private var naturalLabel: some View {
+    private var label: some View {
         DSPRangeSliderLabel(title: title, info: info)
             .background(DSPRangeSliderLabelWidthProbe(title: title, info: info))
-    }
-
-    @ViewBuilder
-    private var label: some View {
-        if let labelColumnWidth {
-            naturalLabel.frame(width: labelColumnWidth, alignment: .leading)
-        } else {
-            naturalLabel
-        }
     }
 
     @ViewBuilder

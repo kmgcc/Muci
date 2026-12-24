@@ -126,6 +126,7 @@ struct DeferredLyricsFontPickerRows: View {
             Text(title)
                 .font(presentationStyle.rowLabelFont)
                 .foregroundStyle(presentationStyle.settingsPrimaryTextColor(appColors: appColors))
+                .settingsRowLabelColumn()
             Spacer()
             LyricsFontSearchField(
                 selection: selection,

@@ -279,7 +279,7 @@ struct AudioDSPLinearNodeRack: View {
             .padding(.trailing, 12)
 
             if isLimiterExpanded {
-                VStack(alignment: .leading, spacing: 10) {
+                DSPRangeSliderGroup(spacing: 10) {
                     DSPRangeSliderRow(
                         title: "上限",
                         value: $limiterCeilingDB,
@@ -707,7 +707,7 @@ struct AudioDSPLinearNodeRack: View {
 
     private var equalLoudnessEditor: some View {
         let context = appSession.equalLoudnessController.context
-        return VStack(alignment: .leading, spacing: 10) {
+        return DSPRangeSliderGroup(spacing: 10) {
             if isLive {
                 AudioDSPEqualLoudnessResponseCurve(
                     stage: equalLoudness,

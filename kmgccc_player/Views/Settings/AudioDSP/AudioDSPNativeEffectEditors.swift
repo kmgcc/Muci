@@ -313,6 +313,7 @@ struct AudioDSPNativeEffectEditor: View, Equatable {
         HStack(spacing: 12) {
             Text("文件")
                 .settingsRowLabelStyle()
+                .settingsRowLabelColumn()
             Spacer(minLength: 8)
             Text(parameters.impulseResponseName.isEmpty ? "未选择" : parameters.impulseResponseName)
                 .font(.caption)
@@ -750,6 +751,7 @@ struct AudioDSPNativeEffectEditor: View, Equatable {
             Text("保留物理低音")
                 .font(.subheadline)
                 .settingsInfoHint("关闭后，截止频率以下的原声会被滤去，只由谐波呈现低音，适合难以重放低频的小扬声器。")
+                .settingsRowLabelColumn()
             Spacer()
             Toggle("", isOn: isOn)
                 .labelsHidden()

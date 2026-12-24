@@ -205,6 +205,7 @@ private struct AppleStyleSettingsView: View {
             Text("流体速度")
                 .font(presentationStyle.rowLabelFont)
                 .foregroundStyle(presentationStyle.settingsPrimaryTextColor(appColors: appColors))
+                .settingsRowLabelColumn()
 
             Spacer()
 

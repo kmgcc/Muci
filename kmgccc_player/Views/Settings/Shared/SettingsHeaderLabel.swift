@@ -204,6 +204,7 @@ struct SettingsSection<Content: View, HeaderTrailing: View>: View {
     var body: some View {
         GroupBox {
             content
+                .settingsParameterColumns()
                 .padding(
                     presentationStyle.usesCustomSectionCards
                         ? 0
@@ -404,6 +405,7 @@ struct SettingsSwitchRow: View {
                     .font(titleFont ?? presentationStyle.rowLabelFont)
                     .foregroundStyle(resolvedTitleColor)
                     .settingsInfoHint(info)
+                    .settingsRowLabelColumn()
 
                 Spacer(minLength: presentationStyle.scaled(16))
 

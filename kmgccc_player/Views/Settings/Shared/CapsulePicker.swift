@@ -62,6 +62,7 @@ struct CapsulePicker<Option: Hashable, Value: Hashable>: View {
             Text(label)
                 .settingsRowLabelStyle()
                 .settingsInfoHint(info)
+                .settingsRowLabelColumn()
 
             Spacer()
 

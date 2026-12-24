@@ -26,7 +26,7 @@ struct LyricsSpringSettingsControls: View {
                 info: "按行间停顿自动调整切行时长与回弹。"
             )
 
-            DSPRangeSliderGroup(spacing: presentationStyle.groupSpacing) {
+            VStack(alignment: .leading, spacing: presentationStyle.groupSpacing) {
                 DSPRangeSliderRow(
                     title: "持续时间",
                     value: $duration,

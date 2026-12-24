@@ -18,6 +18,7 @@ struct LyricsRenderQualitySlider: View {
                 Text("歌词与皮肤渲染质量")
                     .font(presentationStyle.rowLabelFont)
                     .foregroundStyle(presentationStyle.settingsPrimaryTextColor(appColors: appColors))
+                    .settingsRowLabelColumn()
                 Text(quality.resolutionDescription)
                     .font(presentationStyle.captionFont)
                     .foregroundStyle(presentationStyle.settingsTertiaryTextColor(appColors: appColors))

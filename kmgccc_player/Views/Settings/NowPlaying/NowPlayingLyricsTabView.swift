@@ -119,7 +119,7 @@ struct NowPlayingLyricsTabView: View {
 
     private var fontsSection: some View {
         SettingsSection("settings.lyrics.fonts", info: skinOwnedNote("font", "字体")) {
-            DSPRangeSliderGroup(spacing: presentationStyle.groupSpacing) {
+            VStack(alignment: .leading, spacing: presentationStyle.groupSpacing) {
                 DSPRangeSliderRow(
                     title: NSLocalizedString("settings.lyrics.font_size", comment: ""),
                     value: $lyricsFontSize,
@@ -132,6 +132,7 @@ struct NowPlayingLyricsTabView: View {
                 HStack {
                     Text("浅色模式字重")
                         .font(presentationStyle.rowLabelFont)
+                        .settingsRowLabelColumn()
                     Spacer()
                     Picker("", selection: $lyricsFontWeightLight) {
                         ForEach(fontWeights, id: \.value) { weight in
@@ -146,6 +147,7 @@ struct NowPlayingLyricsTabView: View {
                 HStack {
                     Text("深色模式字重")
                         .font(presentationStyle.rowLabelFont)
+                        .settingsRowLabelColumn()
                     Spacer()
                     Picker("", selection: $lyricsFontWeightDark) {
                         ForEach(fontWeights, id: \.value) { weight in
@@ -171,6 +173,7 @@ struct NowPlayingLyricsTabView: View {
                 HStack {
                     Text("翻译浅色字重")
                         .font(presentationStyle.rowLabelFont)
+                        .settingsRowLabelColumn()
                     Spacer()
                     Picker("", selection: $lyricsTranslationFontWeightLight) {
                         ForEach(fontWeights, id: \.value) { weight in
@@ -185,6 +188,7 @@ struct NowPlayingLyricsTabView: View {
                 HStack {
                     Text("翻译深色字重")
                         .font(presentationStyle.rowLabelFont)
+                        .settingsRowLabelColumn()
                     Spacer()
                     Picker("", selection: $lyricsTranslationFontWeightDark) {
                         ForEach(fontWeights, id: \.value) { weight in

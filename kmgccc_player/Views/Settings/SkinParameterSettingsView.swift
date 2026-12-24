@@ -33,7 +33,7 @@ struct SkinParameterSettingsView: View {
             }
             ForEach(sections, id: \.offset) { section in
                 if let title = section.title { Text(title).settingsDescriptionStyle() }
-                DSPRangeSliderGroup(spacing: presentationStyle.groupSpacing) {
+                VStack(alignment: .leading, spacing: presentationStyle.groupSpacing) {
                     ForEach(section.definitions) { definition in
                         parameterRow(definition)
                             .settingsSearchAnchor("skin.parameter.\(definition.id)")
@@ -125,6 +125,15 @@ struct SkinParameterSettingsView: View {
                 get: { SkinValue(store.value(skinID: skinID, surface: surface, definition: definition)).colorValue?.swiftUIColor ?? themeStore.accentColor },
                 set: { set(definition, value: .text(OKLCHColor(NSColor($0)).hexString)) }
             )).settingsRowLabelStyle()
+                .background(alignment: .leading) {
+                    // The picker draws its own title, so a hidden copy is measured.
+                    Text(definition.title)
+                        .settingsRowLabelStyle()
+                        .fixedSize()
+                        .hidden()
+                        .accessibilityHidden(true)
+                        .settingsRowLabelColumn()
+                }
         }
     }
 
