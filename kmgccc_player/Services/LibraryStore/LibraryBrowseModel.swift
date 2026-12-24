@@ -86,7 +86,6 @@ final class LibraryBrowseModel {
     /// within it, most recent last. Picking from the sidebar leaves it.
     private(set) var backStack: [BrowseSelection] = []
     private(set) var forwardStack: [BrowseSelection] = []
-    private(set) var isHomeDrilldown = false
 
     /// What the toolbar's field searches the shown page for; the folder
     /// page has its own text.
@@ -130,9 +129,6 @@ final class LibraryBrowseModel {
         self.storage = storage
     }
 
-    /// The toolbar's Home pill: on Home, or anywhere reached from it.
-    var showsHomeNavigation: Bool { selection == .home || isHomeDrilldown }
-
     func loadOrders() async {
         do {
             collectionOrders = try await storage.collectionOrders()
@@ -175,21 +171,18 @@ final class LibraryBrowseModel {
             backStack.append(selection)
             forwardStack.removeAll()
         }
-        isHomeDrilldown = target != .home
         select(target)
     }
 
     func goBack() {
         guard let previous = backStack.popLast() else { return }
         forwardStack.append(selection)
-        isHomeDrilldown = previous != .home
         select(previous)
     }
 
     func goForward() {
         guard let next = forwardStack.popLast() else { return }
         backStack.append(selection)
-        isHomeDrilldown = next != .home
         select(next)
     }
 
@@ -197,7 +190,6 @@ final class LibraryBrowseModel {
     func clearHistory() {
         backStack.removeAll()
         forwardStack.removeAll()
-        isHomeDrilldown = false
     }
 
     // MARK: Toolbar

@@ -56,11 +56,9 @@ final class LibraryBrowseModelTests: XCTestCase {
 
     func testHomeDrillDownGoesBackAndForward() {
         let model = LibraryBrowseModel(storage: FakeStorage().storage)
-        XCTAssertTrue(model.showsHomeNavigation)
         model.push(.allAlbums)
         model.push(.album("a1"))
         XCTAssertEqual(model.backStack, [.home, .allAlbums])
-        XCTAssertTrue(model.showsHomeNavigation)
 
         model.goBack()
         XCTAssertEqual(model.selection, .allAlbums)
@@ -75,7 +73,6 @@ final class LibraryBrowseModelTests: XCTestCase {
 
         model.clearHistory()
         model.select(.allSongs)
-        XCTAssertFalse(model.showsHomeNavigation)
         XCTAssertTrue(model.backStack.isEmpty)
     }
 

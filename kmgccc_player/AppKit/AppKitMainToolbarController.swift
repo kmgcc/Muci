@@ -269,23 +269,25 @@ final class AppKitMainToolbarController: NSObject,
         case Identifier.sidebarToggle, Identifier.lyricsToggle:
             return true
         case Identifier.homeNavPill:
-            return shouldShowHomeNavPill()
+            return canNavigateBack || canNavigateForward
         case Identifier.homeBack:
-            return isHistoryMode || (isLibraryMode && browse?.backStack.isEmpty == false)
+            return canNavigateBack
         case Identifier.homeForward:
-            return isLibraryMode && browse?.forwardStack.isEmpty == false
+            return canNavigateForward
         default:
             return true
         }
     }
 
-    private func shouldShowHomeNavPill() -> Bool {
+    /// History and Now Playing always lead back to the library.
+    private var canNavigateBack: Bool {
         guard let appSession else { return false }
-        if appSession.uiState.contentMode == .playbackHistory {
-            return true
-        }
-        guard appSession.uiState.contentMode == .library else { return false }
-        return currentBrowse?.showsHomeNavigation == true
+        guard appSession.uiState.contentMode == .library else { return true }
+        return currentBrowse?.backStack.isEmpty == false
+    }
+
+    private var canNavigateForward: Bool {
+        appSession?.uiState.contentMode == .library && currentBrowse?.forwardStack.isEmpty == false
     }
 
     // MARK: - NSToolbarDelegate
@@ -298,17 +300,13 @@ final class AppKitMainToolbarController: NSObject,
         var identifiers: [NSToolbarItem.Identifier] = [
             Identifier.sidebarToggle,
             .sidebarTrackingSeparator,
+            Identifier.homeNavPill,
+            Identifier.homeBack,
+            Identifier.homeForward,
         ]
 
         let isHistoryMode = isPlaybackHistoryMode
         let isLibraryMode = appSession?.uiState.contentMode == .library
-        if isHistoryMode || isLibraryMode {
-            identifiers += [
-                Identifier.homeNavPill,
-                Identifier.homeBack,
-                Identifier.homeForward,
-            ]
-        }
 
         if isHistoryMode {
             identifiers += [
@@ -803,6 +801,11 @@ final class AppKitMainToolbarController: NSObject,
             return
         }
 
+        if appSession.uiState.contentMode == .nowPlaying {
+            if selectedIndex == 0 { appSession.uiState.showLibrary() }
+            return
+        }
+
         switch selectedIndex {
         case 0:
             currentBrowse?.goBack()
@@ -816,20 +819,12 @@ final class AppKitMainToolbarController: NSObject,
     }
 
     private func syncHomeNavPillPresentation() {
-        guard let appSession = appSession else {
-            homeNavPillItem?.subitems.forEach { $0.isEnabled = false }
-            homeBackItem?.isEnabled = false
-            homeForwardItem?.isEnabled = false
-            return
-        }
-        let isHistoryMode = appSession.uiState.contentMode == .playbackHistory
-        let canGoBack = currentBrowse?.backStack.isEmpty == false
-        let canGoForward = currentBrowse?.forwardStack.isEmpty == false
-        homeBackItem?.isEnabled = isHistoryMode || canGoBack
-        homeForwardItem?.isEnabled = !isHistoryMode && canGoForward
+        let canGoBack = canNavigateBack
+        let canGoForward = canNavigateForward
+        homeBackItem?.isEnabled = canGoBack
+        homeForwardItem?.isEnabled = canGoForward
         AppKitMainToolbarPresentation.syncHomeNavigation(
             group: homeNavPillItem,
-            isPlaybackHistoryMode: isHistoryMode,
             canGoBack: canGoBack,
             canGoForward: canGoForward
         )
@@ -1341,6 +1336,7 @@ final class AppKitMainToolbarController: NSObject,
             return [
                 Identifier.sidebarToggle,
                 .sidebarTrackingSeparator,
+                Identifier.homeNavPill,
                 .flexibleSpace,
                 .inspectorTrackingSeparator,
                 .flexibleSpace,
@@ -1349,9 +1345,6 @@ final class AppKitMainToolbarController: NSObject,
         }
 
         var ids = baseLibraryToolbarIdentifiers()
-        if !shouldShowHomeNavPill() {
-            ids.removeAll { $0 == Identifier.homeNavPill }
-        }
         if isHomeLandingSelection {
             ids.removeAll { $0 == Identifier.sort || $0 == Identifier.pillGroup }
             if let flexibleIndex = ids.firstIndex(of: .flexibleSpace) {
@@ -1386,7 +1379,6 @@ final class AppKitMainToolbarController: NSObject,
         guard isCurrentToolbarAttached, let browse = currentBrowse else { return }
         let generation = attachmentGeneration
         withObservationTracking {
-            _ = browse.isHomeDrilldown
             _ = browse.backStack.count
             _ = browse.forwardStack.count
             _ = browse.selection
