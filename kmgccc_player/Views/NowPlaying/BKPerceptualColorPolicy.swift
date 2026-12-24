@@ -11,11 +11,6 @@ import AppKit
 import CoreGraphics
 import Foundation
 
-nonisolated enum BKPerceptualPolicy: String, Sendable {
-    case legacyHSB = "legacy-hsb"
-    case candidateOKLCH = "candidate-oklch"
-}
-
 nonisolated enum BKSemanticColorRole: String, CaseIterable, Sendable {
     case backgroundBase = "background-base"
     case backgroundAtmosphere = "background-atmosphere"
@@ -53,72 +48,6 @@ nonisolated enum BKLayerContractClassification: String, Sendable {
     case pass
     case reviewRequired = "review-required"
     case blocker
-}
-
-nonisolated enum BKInputPalettePolicy {
-    static func selectedPalette(
-        analysis: ArtworkColorAnalysis?,
-        basePalette: [NSColor],
-        richPalette: [NSColor],
-        fallbackPalette: [NSColor] = BKExtractedPalettePolicy.fallbackPalette
-    ) -> [NSColor] {
-        BKExtractedPalettePolicy.select(
-            analysis: analysis,
-            basePalette: basePalette,
-            richPalette: richPalette,
-            fallbackPalette: fallbackPalette
-        )
-    }
-}
-
-nonisolated enum BKLegacyHSBPolicy {
-    static func palette(
-        extracted: [NSColor],
-        fallback: [NSColor],
-        isDark: Bool,
-        analysis: ArtworkColorAnalysis?
-    ) -> HarmonizedPalette {
-        BKColorEngine.makeLegacyHSB(
-            extracted: extracted,
-            fallback: fallback,
-            isDark: isDark,
-            analysis: analysis
-        )
-    }
-
-    static func shapeSwatches(
-        seed: UInt64,
-        extracted: [NSColor],
-        fallback: [NSColor],
-        isDark: Bool,
-        analysis: ArtworkColorAnalysis?
-    ) -> BKColorEngine.ShapeSwatchResult {
-        BKColorEngine.makeLegacyHSBShapeSwatches(
-            seed: seed,
-            extracted: extracted,
-            fallback: fallback,
-            isDark: isDark,
-            analysis: analysis
-        )
-    }
-
-    static func stabilize(
-        color: CGColor,
-        kind: ElementKind,
-        palette: HarmonizedPalette,
-        hueJitter: CGFloat = 0,
-        saturationJitter: CGFloat = 0,
-        brightnessJitter: CGFloat = 0
-    ) -> CGColor {
-        BKColorEngine.stabilizeLegacyHSB(
-            color: color,
-            kind: kind,
-            palette: palette,
-            hueJitter: hueJitter,
-            saturationJitter: saturationJitter,
-            brightnessJitter: brightnessJitter
-        )
-    }
 }
 
 nonisolated enum BKPerceptualRolePolicy {

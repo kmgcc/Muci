@@ -147,9 +147,6 @@ final class LibraryTrackDragWindowSession {
 
     var hasActiveDrag: Bool { activeID != nil }
 
-    /// True while the window, not the list, owns a drag the list started.
-    func isFinishingDrop(_ id: UUID) -> Bool { activeID == id && owner == .window }
-
     // MARK: - Registration
 
     func register(_ view: LibraryTrackDropAnchorView) {

@@ -182,11 +182,6 @@ final class LyricsViewModel {
         )
     }
 
-    /// Retrieve current TTML (debug helper)
-    func getCurrentTrackTTML() -> String? {
-        appliedLyricsText
-    }
-
     // MARK: - Sync
 
     /// Sync current playback time to lyrics.

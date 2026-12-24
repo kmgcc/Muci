@@ -31,33 +31,6 @@ public enum FullscreenVisualizerMode: String, CaseIterable, Identifiable, Codabl
     }
 }
 
-/// Historic built-in identifiers retained for source compatibility. Routing uses SkinRegistry.
-public enum FullscreenSkinID: String, CaseIterable, Identifiable {
-    case coverLed = "coverLed"
-    case appleStyle = "appleStyle"
-    case kmgcccCassette = "kmgccc.cassette"
-    case rotatingCover = "rotatingCover"
-    case coverGradientBlur = "fullscreen.coverGradientBlur"
-
-    public var id: String { rawValue }
-
-    public var supportsEmbeddedVisualizer: Bool {
-        SkinRegistry.registeredDescriptor(for: rawValue)?.audio.supportsEmbeddedVisualizer ?? false
-    }
-
-    public var supportsMiniPlayerVisualization: Bool {
-        SkinRegistry.registeredDescriptor(for: rawValue)?.audio.supportsMiniPlayerVisualization ?? false
-    }
-
-    public var defaultsMiniPlayerSpectrumOn: Bool {
-        SkinRegistry.registeredDescriptor(for: rawValue)?.legacy?.defaultsMiniPlayerSpectrumOn ?? false
-    }
-
-    public var hasLedMeter: Bool {
-        SkinRegistry.registeredDescriptor(for: rawValue)?.audio.hasLedMeter ?? false
-    }
-}
-
 /// Resolved configuration - guaranteed to be valid per mutual exclusivity rules
 public struct FullscreenPresentationConfiguration: Equatable, Codable {
     public let skinID: String

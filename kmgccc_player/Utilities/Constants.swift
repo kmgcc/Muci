@@ -58,27 +58,6 @@ nonisolated enum Constants {
             static let indexColumnSpacing: CGFloat = 10
         }
 
-        static let trackRowHeight: CGFloat = TrackRow.height
         static let artworkSmallSize: CGFloat = TrackRow.artworkSize
-        static let artworkMediumSize: CGFloat = 64
-        static let artworkLargeSize: CGFloat = 300
     }
-
-    // MARK: - LED Meter
-
-    enum LEDMeter {
-        /// Number of LED columns
-        static let columnCount: Int = 9
-
-        /// Brightness levels per LED
-        static let brightnessLevels: Int = 6
-
-        /// LED size
-        static let ledSize: CGFloat = 12
-
-        /// Spacing between LEDs
-        static let ledSpacing: CGFloat = 8
-    }
-
-    // MARK: - File Types
 }

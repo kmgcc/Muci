@@ -246,24 +246,6 @@ final class ArtAssetLoader: @unchecked Sendable {
     }
 }
 
-struct ArtAssetImage: View {
-    let name: String
-    var maxPixel: Int = 800
-    var fallbackSystemName: String = "photo"
-
-    var body: some View {
-        if let image = ArtAssetLoader.shared.xcAssetImage(
-            named: name,
-            maxPixel: maxPixel,
-            fallbackToProgrammaticArt: true
-        ) {
-            Image(nsImage: image)
-        } else {
-            Image(systemName: fallbackSystemName)
-        }
-    }
-}
-
 enum ArtAssetImages {
     static let emptyLyricsName = "Empty Lyrics"
 

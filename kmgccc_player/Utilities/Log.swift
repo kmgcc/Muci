@@ -110,8 +110,6 @@ enum LogConfig {
 
     nonisolated static let perfDebugEnabled = processEnvironment["KMGCCC_DEBUG_PERF"] == "1"
 
-    nonisolated static let libraryScanDebugEnabled = processEnvironment["KMGCCC_DEBUG_LIBRARY_SCAN"] == "1"
-
     nonisolated static let miniPlayerFGDebugEnabled = processEnvironment["KMGCCC_DEBUG_MINIPLAYER_FG"] == "1"
 
     nonisolated static let spectrumDebugEnabled = processEnvironment["KMGCCC_DEBUG_SPECTRUM"] == "1"

@@ -111,19 +111,6 @@ nonisolated enum ColorSystemTokens {
         static let lightCeilingLightness: CGFloat = 0.42
     }
 
-    // MARK: - User-fallback accent (no artwork tint)
-    //
-    // Applied to the user's configured fallback accent when `useArtworkTint`
-    // is off. Mirrors the dark/light L bands of `Accent` but lives in HSL
-    // (since it routes through `ColorMath.clampLightness`, not OKLCH).
-
-    enum FallbackAccent {
-        static let darkMinL: CGFloat = 0.66
-        static let darkMaxL: CGFloat = 0.82
-        static let lightMinL: CGFloat = 0.30
-        static let lightMaxL: CGFloat = 0.50
-    }
-
     // MARK: - Readable text on artwork (SemanticPaletteFactory.readableTextOnArtwork)
     //
     // Produces a desaturated tone variant of `bestTextSourceColor`, biased
@@ -271,25 +258,14 @@ nonisolated enum ColorSystemTokens {
 
     // MARK: - OKLCH fallback accent
     //
-    // OKLCH replacement for `FallbackAccent`. Applied to the user's configured
-    // fallback accent when `useArtworkTint` is off.
+    // Applied to the user's configured fallback accent when `useArtworkTint`
+    // is off.
 
     enum FallbackAccentOKLCH {
         static let darkMinL: CGFloat = 0.72
         static let darkMaxL: CGFloat = 0.86
         static let lightMinL: CGFloat = 0.38
         static let lightMaxL: CGFloat = 0.55
-    }
-
-    // MARK: - Fullscreen lyric base
-    //
-    // Switches between using the dominant cover hue and the best text-source
-    // hue for the fullscreen lyric base colour. Inactive base always uses
-    // the average (more stable on covers with small but vivid highlights).
-
-    enum FullscreenLyric {
-        static let usesDominantColorfulnessMin: CGFloat = 0.20
-        static let usesDominantHueConfidenceMin: CGFloat = 0.20
     }
 
     // MARK: - Window lyric inactive alpha

@@ -277,32 +277,6 @@ actor TrackArtworkCache {
         }
     }
 
-    nonisolated func hasAnyDiskCache(for source: TrackArtworkSource) -> Bool {
-        if let artworkFileURL = source.artworkFileURL,
-           FileManager.default.fileExists(atPath: artworkFileURL.path) {
-            return true
-        }
-        let originalURL = originalFileURL(for: source)
-        if FileManager.default.fileExists(atPath: originalURL.path) {
-            return true
-        }
-        return hasCachedDerivative(for: source, variant: "thumbnail", maxPixelSize: 160)
-            || hasCachedDerivative(for: source, variant: "full", maxPixelSize: 1_400)
-    }
-
-    nonisolated func hasCachedDerivative(
-        for source: TrackArtworkSource,
-        variant: String,
-        maxPixelSize: Int
-    ) -> Bool {
-        let imageKey = Self.imageKey(
-            for: source,
-            variant: variant,
-            maxPixelSize: maxPixelSize
-        )
-        return FileManager.default.fileExists(atPath: derivativeFileURL(for: imageKey).path)
-    }
-
     func sourceData(
         for source: TrackArtworkSource,
         purpose: String = "ui",
@@ -705,18 +679,6 @@ actor TrackArtworkCache {
 
     private nonisolated func derivativeFileURL(for imageKey: String) -> URL {
         derivativesRootURL.appendingPathComponent("\(Self.stableDigest(imageKey)).png")
-    }
-
-    private nonisolated static func readData(at url: URL) async -> Data? {
-        let task = Task.detached(priority: .utility) { () -> Data? in
-            guard !Task.isCancelled else { return nil }
-            return try? Data(contentsOf: url)
-        }
-        return await withTaskCancellationHandler {
-            await task.value
-        } onCancel: {
-            task.cancel()
-        }
     }
 
     private nonisolated static func readImage(at url: URL, maxPixelSize: Int) async -> NSImage? {

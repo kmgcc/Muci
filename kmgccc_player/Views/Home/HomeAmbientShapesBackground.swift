@@ -69,10 +69,6 @@ struct HomeAmbientShapesBackground: NSViewRepresentable {
     let colorScheme: ColorScheme
     let motionEnabled: Bool
 
-    static func ambientBaseColorForStaticCache(colorScheme: ColorScheme) -> NSColor {
-        HomeAmbientPalette.ambientBaseColor(from: nil, analysis: nil, colorScheme: colorScheme)
-    }
-
     func makeNSView(context _: Context) -> HomeAmbientRootView {
         HomeAmbientRootView(motion: HomeAmbientMotionState.shared)
     }

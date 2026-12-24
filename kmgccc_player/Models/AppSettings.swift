@@ -1229,10 +1229,6 @@ public final class AppSettings {
         }
     }
 
-    func resetHomeSectionOrder() {
-        homeSectionOrder = HomeSection.defaultOrder
-    }
-
     static let defaultHomeMottoText = "“Where words fail, music speaks.”"
     static let defaultHomeMottoTranslation = "言所不及处，笙箫相继。"
     static let defaultHomeMottoNote = "— Hans Christian Andersen"

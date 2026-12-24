@@ -39,10 +39,6 @@ final class HeaderHaloState {
     private static let maxScaleGrowth: CGFloat = 0.5
     private static let scaleRange: CGFloat = 500
 
-    var hasValidAnchor: Bool {
-        anchor != nil
-    }
-
     var contentSpaceOffset: CGFloat {
         // haloY = anchor.y + contentSpaceOffset, and we want:
         //   haloY = (anchor.y - anchorCaptureOffset) + latestScrollOffset * parallaxFraction

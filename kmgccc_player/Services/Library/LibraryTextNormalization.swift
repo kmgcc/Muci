@@ -2,9 +2,8 @@ import Foundation
 
 /// Shared string-level canonicalization for library identity fields.
 ///
-/// This type deliberately has no Track/SwiftData dependency so persistence
-/// sidecars and structured credits can use exactly the same rules in
-/// lightweight test targets and background indexers.
+/// This type deliberately has no `Track` dependency, so credits, external
+/// matching and lightweight test targets can use exactly the same rules.
 nonisolated enum LibraryTextNormalization {
     static let unknownArtist = "未知歌手"
 

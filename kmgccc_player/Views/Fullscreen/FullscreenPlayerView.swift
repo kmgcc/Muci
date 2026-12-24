@@ -45,11 +45,6 @@ struct FullscreenPlayerView: View {
         let hostContext: HostContext
     }
 
-    private enum FullscreenCoverBlurRenderLayer: String {
-        case base
-        case highlight
-    }
-
     /// Value signature for the event-driven local-readability cache. Keeping it
     /// as a small Equatable value avoids allocating and concatenating a long
     /// string on every high-frequency SwiftUI body evaluation.
@@ -3353,30 +3348,6 @@ struct FullscreenPlayerView: View {
         lyricsCoordinator.schedule(.reveal, after: delay) {
             guard currentDisplayContext.trackID == revealTrackID else { return }
             withAnimation(lyricsLayoutAnimation) {
-                lyricsCoordinator.suppressViewport = false
-            }
-        }
-    }
-
-    private func scheduleFullscreenTrackRefresh(
-        layoutWillChange: Bool,
-        revealLyricsAfterRefresh: Bool
-    ) {
-        lyricsCoordinator.cancel(.trackRefresh)
-        lyricsCoordinator.cancel(.reveal)
-
-        let delay = layoutWillChange
-            ? motionDelay(full: 0.34, reduced: 0.20)
-            : 0
-        lyricsCoordinator.schedule(.trackRefresh, after: delay, runImmediately: true) {
-            reloadLyricsSurface(reason: "fullscreen track changed", forceLyricsReload: true)
-            if revealLyricsAfterRefresh {
-                let revealTrackID = currentDisplayContext.trackID
-                lyricsCoordinator.schedule(.reveal, after: motionDelay(full: 1.0 / 60.0, reduced: 0)) {
-                    guard currentDisplayContext.trackID == revealTrackID else { return }
-                    lyricsCoordinator.suppressViewport = false
-                }
-            } else {
                 lyricsCoordinator.suppressViewport = false
             }
         }

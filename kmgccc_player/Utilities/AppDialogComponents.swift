@@ -37,7 +37,6 @@ enum AppDialogTokens {
 
     // MARK: Shared spacing
     static let headerHorizontalPadding: CGFloat = PopupStyle().padding
-    static let headerVerticalPadding: CGFloat = PopupStyle().padding
     static let headerSpacing: CGFloat = 8
 
     static let footerHorizontalPadding: CGFloat = PopupStyle().buttonMarginTrailing
@@ -58,7 +57,6 @@ enum AppDialogTokens {
     static let rowVerticalPadding: CGFloat = 6
 
     // MARK: Dividers & fills
-    static let dividerOpacity: Double = 0.5
     static let rowFillDark: Double = 0.05    // Color.white.opacity(...)
     static let rowFillLight: Double = 0.03   // Color.black.opacity(...)
 
@@ -258,39 +256,6 @@ extension AppDialogTokens {
     }
 }
 
-// MARK: - Dialog Window Frame
-// The unified chrome skeleton for every app dialog:
-// header / content / footer, rendered on one shared surface.
-
-struct AppDialogFrame<Header: View, Content: View, Footer: View>: View {
-    private let header: Header
-    private let content: Content
-    private let footer: Footer
-
-    init(
-        @ViewBuilder header: () -> Header,
-        @ViewBuilder content: () -> Content,
-        @ViewBuilder footer: () -> Footer
-    ) {
-        self.header = header()
-        self.content = content()
-        self.footer = footer()
-    }
-
-    var body: some View {
-        PopupSurface {
-            VStack(spacing: 0) {
-                header
-                content
-                footer
-            }
-        }
-        .appPopupAppearance()
-        .presentationBackground(.clear)
-        .presentationCornerRadius(PopupStyle().cornerRadius)
-    }
-}
-
 // MARK: - Dialog Header
 // Unified leading header: first-line aligned icon + title + subtitle (+ optional
 // trailing accessory such as a close button or live counter).
@@ -359,57 +324,6 @@ struct AppDialogFooter<Content: View>: View {
     }
 }
 
-// MARK: - Progress Dialog Header
-// Shared by BatchImportProgressDialog.
-
-struct AppDialogProgressHeader: View {
-    let title: String
-    let counterText: String
-    let progress: Double
-    var detail: String? = nil
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AppDialogTokens.headerSpacing) {
-            HStack {
-                Text(title)
-                    .font(.system(size: AppDialogTokens.headerTitleFontSize, weight: .semibold))
-                    .foregroundStyle(.primary)
-                Spacer()
-                Text(counterText)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
-            ProgressView(value: progress)
-                .progressViewStyle(.linear)
-            if let detail, !detail.isEmpty {
-                Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(.horizontal, AppDialogTokens.headerHorizontalPadding)
-        .padding(.vertical, AppDialogTokens.headerVerticalPadding)
-        .frame(maxWidth: .infinity)
-    }
-}
-
-// MARK: - Confirmation Dialog Header
-// Used by destructive / confirmation dialogs (e.g. ResetPreferenceDataDialog).
-
-struct AppDialogConfirmHeader: View {
-    let iconName: String
-    let iconColor: Color
-    let title: String
-    var description: String? = nil
-
-    var body: some View {
-        PopupHeader(title: title, subtitle: description, systemImage: iconName)
-            .appPopupAppearance(accent: iconColor)
-    }
-}
-
 // MARK: - Drag Import Overlay
 // Reuses the dialog chrome language for in-window file-drop affordances.
 
@@ -447,22 +361,6 @@ struct AppDialogDropImportOverlay: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .allowsHitTesting(false)
         .motionAnimation(.contentReplacement, value: isVisible)
-    }
-}
-
-// MARK: - Row Background Modifier
-// Apply to any list row view that needs the standard subtle rounded background.
-
-extension View {
-}
-
-// MARK: - Styled Divider
-// Shared semi-transparent separator used between header/content/footer.
-
-struct AppDialogDivider: View {
-    var body: some View {
-        Divider()
-            .opacity(AppDialogTokens.dividerOpacity)
     }
 }
 

@@ -98,28 +98,3 @@ final class LogStateTrackerSync {
         stateValues.removeAll()
     }
 }
-
-// MARK: - Convenience Extensions for Common Patterns
-
-extension LogStateTracker {
-    
-    /// Track theme-related state changes.
-    /// Common keys: "theme.updateThemeFromArtworkData", "theme.refreshPalette.scheme", "theme.applyTheme.palette"
-    func trackThemeState(_ key: String, trackID: UUID?, checksum: UInt64) -> Bool {
-        let value = "track=\(trackID?.uuidString ?? "nil")|checksum=\(checksum)"
-        return checkStateChanged(key: key, value: value)
-    }
-    
-    /// Track playback state changes.
-    func trackPlaybackState(_ key: String, trackID: UUID?, isPlaying: Bool, time: Double) -> Bool {
-        let timeInt = Int(time * 100) // Reduce precision to avoid noise
-        let value = "track=\(trackID?.uuidString.prefix(8) ?? "nil")|playing=\(isPlaying)|time=\(timeInt)"
-        return checkStateChanged(key: key, value: value)
-    }
-    
-    /// Track fullscreen state changes.
-    func trackFullscreenState(_ key: String, isActive: Bool, isTransitioning: Bool) -> Bool {
-        let value = "active=\(isActive)|transitioning=\(isTransitioning)"
-        return checkStateChanged(key: key, value: value)
-    }
-}

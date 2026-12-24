@@ -90,13 +90,6 @@ nonisolated struct TrackPreferenceStats: Codable, Equatable, Sendable {
         self.lastSkippedAt = lastSkippedAt
         self.manualLikeState = manualLikeState
     }
-
-    // MARK: - Computed Properties
-
-    /// Whether this track has enough data for reliable scoring.
-    var hasReliableData: Bool {
-        playCount >= 3
-    }
 }
 
 // MARK: - Merge with Legacy Stats

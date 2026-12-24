@@ -100,12 +100,6 @@ nonisolated enum DSPBassTarget: String, Codable, CaseIterable, Equatable, Sendab
     case speakers
 }
 
-nonisolated enum DSPSwitchSetting: String, Codable, CaseIterable, Equatable, Sendable {
-    case automatic = "auto"
-    case on
-    case off
-}
-
 // MARK: - Classic virtual bass
 
 nonisolated struct DSPClassicBassParameters: DSPEffectParameterSet {

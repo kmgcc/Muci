@@ -142,7 +142,6 @@ struct HomePlaylistsSection: View {
     /// previous 1.25 : 0.75 so the featured card has more visual weight
     /// and gains room for additional preview-cover slots.
     private var clusterFeaturedRatio: CGFloat { 1.30 / 2.0 }   // = 0.65
-    private var clusterSideRatio: CGFloat { 0.70 / 2.0 }       // = 0.35
 
     /// How many preview-cover slots fit on the right side of the featured
     /// card. Computed from the featured card's actual width minus the
@@ -247,7 +246,6 @@ struct HomePlaylistsSection: View {
     // constant; narrow mode falls back to a single equal-width column.
 
     private var staggeredLeftRatio: CGFloat { 0.84 / 2.0 }   // = 0.42
-    private var staggeredRightRatio: CGFloat { 1.16 / 2.0 }  // = 0.58
 
     @ViewBuilder
     private func grid(

@@ -2,7 +2,7 @@
 //  StoreDetailHeaderView.swift
 //  kmgccc_player
 //
-//  The header of a v2 playlist, album or artist page: cover, title, the album's
+//  The header of a playlist, album or artist page: cover, title, the album's
 //  artist (opens their page), metadata, the description (opens the
 //  reader), the play button and the edit button. v1's layout and type:
 //  a playlist edits its name, description, cover and the folders it

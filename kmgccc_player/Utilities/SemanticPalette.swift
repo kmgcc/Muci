@@ -701,31 +701,6 @@ nonisolated enum LyricPerceptualPolicy {
     }
 }
 
-nonisolated enum LyricRenderingAdapter {
-    static func cssPayload(
-        _ role: LyricSemanticRoleColor,
-        alpha: CGFloat? = nil
-    ) -> [String: String] {
-        let color = alpha.map { role.withAlpha($0).oklch } ?? role.oklch
-        return [
-            "srgb": ColorRenderingAdapter.makeCSSSRGBFallback(color),
-            "displayP3": ColorRenderingAdapter.makeCSSColor(color, target: .displayP3),
-        ]
-    }
-
-    static func cssFallback(
-        _ role: LyricSemanticRoleColor,
-        alpha: CGFloat? = nil
-    ) -> String {
-        let color = alpha.map { role.withAlpha($0).oklch } ?? role.oklch
-        return ColorRenderingAdapter.makeCSSSRGBFallback(color)
-    }
-
-    static func nsColor(_ role: LyricSemanticRoleColor) -> NSColor {
-        role.nsColor
-    }
-}
-
 /// "Compress UI on top of artwork" readability decision. One profile
 /// per artwork — consumed by HomeHero overlay text, Fullscreen MiniPlayer
 /// (when surface is artwork), and any future surface that draws over a

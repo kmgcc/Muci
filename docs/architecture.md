@@ -117,7 +117,7 @@ TTML 歌词文本
 
 ## 界面与皮肤
 
-`SkinCatalog` 是唯一的皮肤登记集合；`SkinRegistry` 保留路由入口并委托给同一 catalog，`SkinManager` 在 App 组合入口接收它。每个 `NowPlayingSkin` 的 `SkinDescriptor` 声明支持的宿主、元数据、呈现策略、可视化能力和外观默认。当前默认值与历史兼容键分开保存，新增身份不需要扩充 `FullscreenSkinID` 或全局默认值名单。
+`SkinCatalog` 是唯一的皮肤登记集合；`SkinRegistry` 保留路由入口并委托给同一 catalog，`SkinManager` 在 App 组合入口接收它。每个 `NowPlayingSkin` 的 `SkinDescriptor` 声明支持的宿主、元数据、呈现策略、可视化能力和外观默认。当前默认值与历史兼容键分开保存，新增身份不需要扩充全局名单。
 
 普通窗口由 `NowPlayingHostView` 读取稳定 presentation、原子封面快照、语义颜色和窗口尺寸，组装 `SkinContext` 后交给具体皮肤。公共上下文只保留当前消费者需要的数据，磁带色板等专用输入在皮肤内部适配。实时频谱帧由皮肤内的 consumer 订阅，播放时钟由原有实时叶节点消费。
 

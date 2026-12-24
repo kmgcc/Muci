@@ -25,7 +25,6 @@ nonisolated struct LibraryStorageLocations: Sendable, Equatable {
     var qqMusicCoverCacheURL: URL { cache("Artwork", "QQMusic") }
     var externalPlaybackMetadataURL: URL { cache("ExternalPlayback") }
     var externalPlaybackArtworkURL: URL { cache("ExternalPlayback", "Artwork") }
-    var externalPlaybackLyricsURL: URL { cache("ExternalPlayback", "Lyrics") }
     var lyricsCacheRootURL: URL { cache("Lyrics") }
     var amllDBCacheURL: URL { cache("Lyrics", "AMLLDB") }
     var colorsCacheURL: URL { cache("Colors") }

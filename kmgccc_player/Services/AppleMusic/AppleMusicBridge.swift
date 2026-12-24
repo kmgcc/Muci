@@ -223,10 +223,6 @@ final class AppleMusicBridge: @unchecked Sendable {
         )
     }
 
-    nonisolated func fetchCurrentArtworkData() -> Data? {
-        fetchCurrentArtworkSnapshot()?.data
-    }
-
     nonisolated func fetchCurrentArtworkSnapshot() -> ArtworkSnapshot? {
         guard ExternalPlaybackPermissions.appleMusicAutomationStatus().permitsAppleEvents else { return nil }
 

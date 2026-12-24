@@ -130,8 +130,8 @@ first responder / field editor，让实际输入控件退出编辑；仅隐藏�
 
 ### 弹窗和面板
 
-App-owned 弹窗使用 AppPopupFrame、AppPopupScrollRegion 和共享胶囊按钮。AppDialogFrame、
-AppDialogHeader、AppDialogFooter、SettingsTaskDialog 与 AppDialogGlassButtonStyle 作为兼容适配层，
+App-owned 弹窗使用 AppPopupFrame、AppPopupScrollRegion 和共享胶囊按钮。AppDialogHeader、
+AppDialogFooter、SettingsTaskDialog 与 AppDialogGlassButtonStyle 作为兼容适配层，
 复用同一份 PopupKit 源码。标准参数来自 PopupLab 定稿预设，App 的语义色由 ThemeStore 注入。
 
 共享按钮标准仅用于窗口右下角操作组与右上角关闭。面板内工具按钮保持各处紧凑字号与尺寸，

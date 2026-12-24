@@ -153,14 +153,6 @@ struct TrackRowView<MenuContent: View>: View {
     private var artistColumnWidth: CGFloat { 164 }
     private var playingIndicatorColumnWidth: CGFloat { 20 }
 
-    private var artworkReadyAnimation: Animation? {
-        let policy = configuredMotionPolicy.resolving(
-            accessibilityReduceMotion: reduceMotion
-        )
-        let spec = motionTokens.phaseSpec(for: .contentReplacement, duration: 0.05)
-        return policy.animation(for: spec)
-    }
-
     init(
         model: TrackRowModel,
         isPlaying: Bool,

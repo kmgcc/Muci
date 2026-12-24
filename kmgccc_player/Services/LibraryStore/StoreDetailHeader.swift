@@ -2,7 +2,7 @@
 //  StoreDetailHeader.swift
 //  kmgccc_player
 //
-//  What the header of a v2 playlist, album or artist page shows (design §8.1 C),
+//  What the header of a playlist, album or artist page shows (design §8.1 C),
 //  worded as v1 words it. The header follows its entry live: renames,
 //  metadata, covers and song counts.
 //

@@ -41,17 +41,6 @@ enum AppleMusicPlaybackMode: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
-    nonisolated var semanticallyEquivalentLocalMode: PlaybackOrderMode {
-        switch self {
-        case .sequence, .repeatAll:
-            return .sequence
-        case .shuffle:
-            return .shuffle
-        case .repeatOne:
-            return .repeatOne
-        }
-    }
-
     nonisolated init(localMode: PlaybackOrderMode) {
         switch localMode {
         case .sequence, .stopAfterTrack:

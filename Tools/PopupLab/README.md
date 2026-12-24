@@ -80,7 +80,7 @@ Popover 和 sheet 的外部轮廓、箭头及系统窗口阴影属于 macOS 容�
 播放器的 Xcode 工程现已将此包作为本地 Swift Package 引入，只依赖 **PopupKit product**。
 PopupLab executable、示例状态与面板 presenter 留在 demo 内，主 App 与实验室使用同一份渲染源码。
 
-`AppPopupFrame` 与既有 `AppDialogFrame` / `AppDialogHeader` / `AppDialogFooter`、按钮现为薄适配层。
+`AppPopupFrame` 与既有 `AppDialogHeader` / `AppDialogFooter`、按钮现为薄适配层。
 适配层从唯一的 ThemeStore / SemanticPalette 读取前景、强调色和表面色，构造
 `PopupPalette`。独立实验室仍可单独编译与调参。定稿参数更新需同步 `PopupStyle` 默认值与 Standard.json；
 App 不读取用户下载目录中的文件。

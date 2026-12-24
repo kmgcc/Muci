@@ -925,16 +925,6 @@ final class PassthroughHostingView<Content: View>: NSHostingView<Content> {
     override var mouseDownCanMoveWindow: Bool { false }
 }
 
-/// `NSHostingController` whose backing view is a `PassthroughHostingView`.
-/// Used for the split view's center pane so a transparent Home placeholder
-/// can forward hits to the full-window Home host below.
-@MainActor
-final class PassthroughHostingController<Content: View>: NSHostingController<Content> {
-    override func loadView() {
-        view = PassthroughHostingView(rootView: rootView)
-    }
-}
-
 // MARK: - Home routing root view
 
 /// Custom NSView used as `AppKitMainRootViewController.view`. Its only job is

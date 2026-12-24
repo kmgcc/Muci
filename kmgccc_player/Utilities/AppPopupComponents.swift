@@ -87,17 +87,6 @@ struct AppPopupCloseButton: View {
     var body: some View { PopupCloseButton(action: action) }
 }
 
-struct AppPopupHeader: View {
-    let title: String
-    var subtitle: String? = nil
-    var systemImage: String? = nil
-    var onClose: (() -> Void)? = nil
-
-    var body: some View {
-        PopupHeader(title: title, subtitle: subtitle, systemImage: systemImage, onClose: onClose)
-    }
-}
-
 private struct AppPopupAppearance: ViewModifier {
     var style: PopupStyle
     var foreground: AppForegroundPalette?

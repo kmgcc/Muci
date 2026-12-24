@@ -60,6 +60,4 @@ nonisolated struct TrackCredit: Codable, Sendable, Equatable, Hashable, Identifi
                 )
             }
     }
-
-    var isPrimaryArtist: Bool { role == .primary }
 }
