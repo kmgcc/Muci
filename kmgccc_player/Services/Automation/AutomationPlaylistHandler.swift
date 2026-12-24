@@ -166,6 +166,7 @@ struct AutomationPlaylistHandler {
             details: .object(["playlistID": .string(playlist.id), "trackCount": .number(Double(playlist.trackCount))]),
             title: "删除播放列表？", text: "将删除“\(playlist.name)”及其 \(playlist.trackCount) 首歌曲的排列，歌曲和音频文件会保留。")
         _ = try await write(playlist, call) { try await $0.deletePlaylist(playlist.id) }
+        call.session.browse?.forget([.playlist(playlist.id)])
         return result(call, applied: true, nil, "Playlist deleted; library Tracks and files were retained.")
     }
 

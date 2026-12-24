@@ -82,8 +82,8 @@ final class LibraryBrowseModel {
     /// their search field and focus.
     private(set) var searchResetToken = 0
 
-    /// Home drill-down (Home → All Albums → an album): back and forward
-    /// within it, most recent last. Picking from the sidebar leaves it.
+    /// The pages gone through, from the sidebar or by drilling down: back
+    /// and forward within them, most recent last.
     private(set) var backStack: [BrowseSelection] = []
     private(set) var forwardStack: [BrowseSelection] = []
 
@@ -139,7 +139,8 @@ final class LibraryBrowseModel {
 
     // MARK: Selection
 
-    /// Shows `target`; picking the page already shown resets its search.
+    /// Shows `target` without recording the page left; `push` records it.
+    /// Picking the page already shown resets its search.
     func select(_ target: BrowseSelection) {
         searchResetToken += 1
         searchText = ""
@@ -158,14 +159,32 @@ final class LibraryBrowseModel {
     /// shown or remembered, the one it became takes its place.
     func replace(_ old: BrowseSelection, with new: BrowseSelection) {
         guard old != new else { return }
-        backStack = backStack.map { $0 == old ? new : $0 }
-        forwardStack = forwardStack.map { $0 == old ? new : $0 }
-        guard selection == old else { return }
-        selection = new
-        readTrackOrder()
+        if selection == old {
+            selection = new
+            readTrackOrder()
+        }
+        rewriteHistory { $0 == old ? new : $0 }
     }
 
-    /// Drills down within the Home context; Back returns to the page left.
+    /// Deleted pages: Back and Forward pass over them, and All Songs takes
+    /// the place of the one shown.
+    func forget(_ pages: [BrowseSelection]) {
+        if pages.contains(selection) { select(.allSongs) }
+        rewriteHistory { pages.contains($0) ? nil : $0 }
+    }
+
+    /// No page may follow itself, or Back would seem to do nothing.
+    private func rewriteHistory(_ change: (BrowseSelection) -> BrowseSelection?) {
+        func trail(_ pages: [BrowseSelection]) -> [BrowseSelection] {
+            var kept: [BrowseSelection] = []
+            for page in pages.reversed().compactMap(change) where page != kept.last ?? selection { kept.append(page) }
+            return kept.reversed()
+        }
+        backStack = trail(backStack)
+        forwardStack = trail(forwardStack)
+    }
+
+    /// Goes to `target`; Back returns to the page left.
     func push(_ target: BrowseSelection) {
         if selection != target {
             backStack.append(selection)
@@ -186,7 +205,6 @@ final class LibraryBrowseModel {
         select(next)
     }
 
-    /// The sidebar leaves the Home context.
     func clearHistory() {
         backStack.removeAll()
         forwardStack.removeAll()
@@ -212,10 +230,7 @@ final class LibraryBrowseModel {
 
     /// Shows `target` and scrolls it to `trackID`.
     func reveal(_ trackID: String, in target: BrowseSelection) {
-        if target != selection {
-            clearHistory()
-            select(target)
-        }
+        if target != selection { push(target) }
         revealRequest = RevealRequest(selection: target, trackID: trackID, token: (revealRequest?.token ?? 0) + 1)
     }
 

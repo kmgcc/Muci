@@ -35,7 +35,7 @@ final class StoreLibraryWrites {
         }
         if let id, opens {
             if uiState?.contentMode != .library { uiState?.contentMode = .library }
-            session.browse?.select(.playlist(id))
+            session.browse?.push(.playlist(id))
         }
         return id
     }
@@ -72,8 +72,7 @@ final class StoreLibraryWrites {
             _ = try await session.write { try await $0.deletePlaylist(id) }
             return true
         }
-        guard done == true, let browse = session.browse, browse.selection == .playlist(id) else { return }
-        browse.select(.allSongs)
+        if done == true { session.browse?.forget([.playlist(id)]) }
     }
 
     func add(_ ids: [UUID], to playlist: LibraryTrackActions.PlaylistEntry) async {
@@ -185,15 +184,20 @@ final class StoreLibraryWrites {
         await leavePage(ofEmpty: pages)
     }
 
+    /// Pages gone through that the deletion emptied leave the history too.
     private func leavePage(ofEmpty pages: [BrowseSelection]) async {
-        guard let session, let browse = session.browse, pages.contains(browse.selection) else { return }
-        let left: [String]?
-        switch browse.selection {
-        case .album(let id): left = try? await session.read { try $0.trackIDs(albums: [id]) }
-        case .artist(let id): left = try? await session.read { try $0.trackIDs(artists: [id]) }
-        default: return
+        guard let session, let browse = session.browse else { return }
+        let candidates = pages.filter { $0 == browse.selection } + browse.backStack + browse.forwardStack
+        let emptied = try? await session.read { store in
+            try candidates.filter { page in
+                switch page {
+                case .album(let id): try store.trackIDs(albums: [id]).isEmpty
+                case .artist(let id): try store.trackIDs(artists: [id]).isEmpty
+                default: false
+                }
+            }
         }
-        if left?.isEmpty == true { browse.select(.allSongs) }
+        if let emptied, !emptied.isEmpty { browse.forget(emptied) }
     }
 
     private func delete(_ choose: @escaping @Sendable (LibraryStore) throws -> [String]) async {

@@ -1308,9 +1308,7 @@ struct SidebarView: View {
         return currentManual == .dark ? .light : .dark
     }
 
-    /// Sidebar picks leave the Home drill-down; the All pages start a new one.
     private func handleSelection(_ item: SidebarSelection) {
-        browse.clearHistory()
         let target: BrowseSelection
         switch item {
         case .history:
@@ -1327,10 +1325,7 @@ struct SidebarView: View {
         case .album(let id): target = .album(id)
         }
         withAnimation(target == browse.selection ? nil : motionPolicy.animation(for: motionTokens[.navigation])) {
-            switch item {
-            case .allPlaylists, .allAlbums, .allArtists: browse.push(target)
-            default: browse.select(target)
-            }
+            browse.push(target)
         }
         uiState.showLibrary()
     }

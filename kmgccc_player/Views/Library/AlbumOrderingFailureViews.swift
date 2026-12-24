@@ -153,7 +153,7 @@ private struct AlbumOrderingFailureDialogView: View {
     }
 
     private func openAlbum(_ albumID: String) {
-        appSession.storeSession?.browse?.select(.album(albumID))
+        appSession.storeSession?.browse?.push(.album(albumID))
         onClose()
     }
 

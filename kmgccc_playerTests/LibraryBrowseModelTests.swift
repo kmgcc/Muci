@@ -3,7 +3,7 @@ import MuciLibraryStore
 import XCTest
 @testable import kmgccc_player
 
-/// design §8 browse state: the selected page, the Home drill-down, the
+/// design §8 browse state: the selected page, the browse history, the
 /// folder search and the saved sort choices of a library.
 @MainActor
 final class LibraryBrowseModelTests: XCTestCase {
@@ -54,7 +54,7 @@ final class LibraryBrowseModelTests: XCTestCase {
         XCTAssertEqual(model.folderSearchText, "")
     }
 
-    func testHomeDrillDownGoesBackAndForward() {
+    func testBackAndForwardFollowEveryPagePicked() {
         let model = LibraryBrowseModel(storage: FakeStorage().storage)
         model.push(.allAlbums)
         model.push(.album("a1"))
@@ -71,9 +71,57 @@ final class LibraryBrowseModelTests: XCTestCase {
         model.push(.album("a2"))
         XCTAssertTrue(model.forwardStack.isEmpty)
 
+        // A sidebar pick is recorded the same way; the page shown is not.
+        model.push(.playlist("p1"))
+        model.push(.playlist("p1"))
+        XCTAssertEqual(model.backStack, [.home, .allAlbums, .album("a2")])
+        model.goBack()
+        XCTAssertEqual(model.selection, .album("a2"))
+        model.push(.album("a2"))
+        XCTAssertEqual(model.forwardStack, [.playlist("p1")])
+
         model.clearHistory()
-        model.select(.allSongs)
         XCTAssertTrue(model.backStack.isEmpty)
+        XCTAssertTrue(model.forwardStack.isEmpty)
+    }
+
+    func testLocatingASongIsRecorded() {
+        let model = LibraryBrowseModel(storage: FakeStorage().storage)
+        model.push(.playlist("p1"))
+        model.reveal("t1", in: .allSongs)
+        XCTAssertEqual(model.selection, .allSongs)
+        XCTAssertEqual(model.backStack, [.home, .playlist("p1")])
+        model.reveal("t2", in: .allSongs)
+        XCTAssertEqual(model.backStack, [.home, .playlist("p1")])
+    }
+
+    func testDeletedPagesLeaveTheHistory() {
+        let model = LibraryBrowseModel(storage: FakeStorage().storage)
+        for page in [BrowseSelection.allSongs, .playlist("p1"), .allSongs, .playlist("p2")] { model.push(page) }
+
+        // All Songs was on both sides of it and stays once.
+        model.forget([.playlist("p1")])
+        XCTAssertEqual(model.selection, .playlist("p2"))
+        XCTAssertEqual(model.backStack, [.home, .allSongs])
+
+        // The page shown gives way to All Songs, which Back does not repeat.
+        model.forget([.playlist("p2")])
+        XCTAssertEqual(model.selection, .allSongs)
+        XCTAssertEqual(model.backStack, [.home])
+
+        model.push(.playlist("p3"))
+        model.goBack()
+        model.forget([.playlist("p3")])
+        XCTAssertTrue(model.forwardStack.isEmpty)
+    }
+
+    func testAMergedPageIsNotRepeated() {
+        let model = LibraryBrowseModel(storage: FakeStorage().storage)
+        model.push(.artist("a1"))
+        model.push(.artist("a2"))
+        model.replace(.artist("a2"), with: .artist("a1"))
+        XCTAssertEqual(model.selection, .artist("a1"))
+        XCTAssertEqual(model.backStack, [.home])
     }
 
     func testTrackOrderIsReadPerPageAndALateReadIsDropped() async {
