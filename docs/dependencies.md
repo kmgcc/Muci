@@ -99,7 +99,7 @@ bootstrap 使用固定的 macOS ARM64 预编译产物并校验归档，不在本
 
 工程通过 Swift Package Manager 使用以下编译期依赖，由 Xcode 根据已固定的 package resolution 解析；它们不进入 bootstrap 的外部进程构建链：
 
-- [MelismaKit 1.1.1](https://github.com/kmgcc/melismakit/tree/v1.1.1)：工程与 `Package.resolved` 锁定 `a0b4b5179996b005983c28f46f18afc4f77cdaf6`。App 及测试目标使用 `MelismaKit`、`MelismaModel`、`MelismaFormats`、`MelismaBackground`、`MelismaControls`，由 Xcode 携带歌词与背景着色器资源。职责划分见[原生歌词与皮肤](native-lyrics.md)。`Resources/Fonts` 仍用于注册 Inter；AMLL DB 为独立歌词数据源。
+- [MelismaKit](https://github.com/kmgcc/melismakit/tree/90b32742826e50b6a91c9aaba1b12f39f84d3ef9)：工程与 `Package.resolved` 锁定提交 `90b32742826e50b6a91c9aaba1b12f39f84d3ef9`（1.1.1 之后、1.2.0 之前）。App 及测试目标使用 `MelismaKit`、`MelismaModel`、`MelismaFormats`、`MelismaBackground`、`MelismaControls`，由 Xcode 携带歌词与背景着色器资源。职责划分见[原生歌词与皮肤](native-lyrics.md)。`Resources/Fonts` 仍用于注册 Inter；AMLL DB 为独立歌词数据源。
 - [WhatsNewKit](https://github.com/SvenTiigi/WhatsNewKit)：更新说明展示。
 - [PLCrashReporter](https://github.com/microsoft/plcrashreporter)：在主 App 进程发生异常退出时生成 crash-safe pending report；App 只在下一次正常启动时导入和处理报告。
 - [Sparkle](https://github.com/sparkle-project/Sparkle)：应用自动更新检查与交付框架。
