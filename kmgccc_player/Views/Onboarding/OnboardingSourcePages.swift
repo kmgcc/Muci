@@ -137,7 +137,8 @@ struct OnboardingLocalMusicPage: View {
 
     private static let listHeight: CGFloat = 74
 
-    private var hasMusic: Bool { !model.musicURLs.isEmpty }
+    private var listedCount: Int { model.importedMusicURLs.count + model.musicURLs.count }
+    private var hasMusic: Bool { listedCount > 0 }
 
     var body: some View {
         OnboardingPage(subtitle: subtitle) {
@@ -165,11 +166,14 @@ struct OnboardingLocalMusicPage: View {
             }
             .disabled(model.isWorking)
             .motionAnimation(.layout, value: showsMoreOptions)
-            .motionAnimation(.layout, value: model.musicURLs)
+            .motionAnimation(.layout, value: listedCount)
         }
     }
 
     private var subtitle: String {
+        if !model.importedMusicURLs.isEmpty {
+            return "已添加的音乐会在后台收入资料库，你可以继续添加。"
+        }
         if model.importsIntoOpenLibrary {
             return model.importMode == .managed
                 ? "请选择想要收入 Muci 的歌曲或文件夹。"
@@ -192,8 +196,11 @@ struct OnboardingLocalMusicPage: View {
     private var musicList: some View {
         ScrollView {
             VStack(spacing: 6) {
+                ForEach(model.importedMusicURLs, id: \.self) { url in
+                    row(for: url, isImported: true)
+                }
                 ForEach(model.musicURLs, id: \.self) { url in
-                    row(for: url)
+                    row(for: url, isImported: false)
                 }
             }
             .scrollbarContentInset()
@@ -201,7 +208,7 @@ struct OnboardingLocalMusicPage: View {
         .scrollIndicators(.automatic)
         .scrollbarViewport(outset: ScrollbarGutter.width)
         .frame(height: model.importsIntoOpenLibrary
-            ? nil : min(CGFloat(model.musicURLs.count) * 40 - 6, Self.listHeight))
+            ? nil : min(CGFloat(listedCount) * 40 - 6, Self.listHeight))
     }
 
     /// One quiet line: adding more, and what only a few people need.
@@ -229,7 +236,7 @@ struct OnboardingLocalMusicPage: View {
         .font(.system(size: 13, weight: .medium))
     }
 
-    private func row(for url: URL) -> some View {
+    private func row(for url: URL, isImported: Bool) -> some View {
         HStack(spacing: 10) {
             Image(systemName: url.hasDirectoryPath ? "folder.fill" : "music.note")
                 .foregroundStyle(themeStore.accentColor)
@@ -244,15 +251,22 @@ struct OnboardingLocalMusicPage: View {
                 .lineLimit(1)
                 .truncationMode(.middle)
             Spacer(minLength: 8)
-            Button {
-                model.removeMusicURL(url)
-            } label: {
-                Image(systemName: "minus.circle.fill")
-                    .foregroundStyle(.secondary)
+            if isImported {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(themeStore.accentColor)
+                    .help("已添加")
+                    .accessibilityLabel("已添加")
+            } else {
+                Button {
+                    model.removeMusicURL(url)
+                } label: {
+                    Image(systemName: "minus.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("移除")
+                .accessibilityLabel("移除 \(url.lastPathComponent)")
             }
-            .buttonStyle(.plain)
-            .help("移除")
-            .accessibilityLabel("移除 \(url.lastPathComponent)")
         }
         .padding(.horizontal, 12)
         .frame(height: 34)

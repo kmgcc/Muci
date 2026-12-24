@@ -53,7 +53,10 @@ final class OnboardingModel {
     var selectedSources: Set<OnboardingSource>
 
     // Local music
+    /// Chosen and not handed to the library yet.
     private(set) var musicURLs: [URL] = []
+    /// Handed to the library here. They stay listed when the user comes back.
+    private(set) var importedMusicURLs: [URL] = []
     var libraryMode: MusicLibraryMode = .referenced
     var displayName = "音乐资料库"
     var storageParentURL: URL
@@ -387,7 +390,7 @@ final class OnboardingModel {
     }
 
     private func addMusicURLs(_ urls: [URL]) {
-        var known = Set(musicURLs.map { $0.standardizedFileURL.path })
+        var known = Set((importedMusicURLs + musicURLs).map { $0.standardizedFileURL.path })
         for url in urls where known.insert(url.standardizedFileURL.path).inserted {
             musicURLs.append(url)
         }
@@ -402,8 +405,7 @@ final class OnboardingModel {
         )
         if importsIntoOpenLibrary {
             appSession.importInBackground(selection)
-            expectsLocalTracks = true
-            musicURLs = []
+            markMusicImported()
             advance(from: .localMusic)
             return
         }
@@ -417,9 +419,14 @@ final class OnboardingModel {
                 guard try await appSession.libraries.openChosen(at: root) else { throw CancellationError() }
                 appSession.importInBackground(selection.retainedCopy())
             }
-            self?.expectsLocalTracks = true
-            self?.musicURLs = []
+            self?.markMusicImported()
         }
+    }
+
+    private func markMusicImported() {
+        expectsLocalTracks = true
+        importedMusicURLs += musicURLs
+        musicURLs = []
     }
 
     /// Runs one library operation of the local step, then moves on.

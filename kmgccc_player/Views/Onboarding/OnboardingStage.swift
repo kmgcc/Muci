@@ -89,6 +89,35 @@ struct OnboardingSidePanel: View {
     }
 }
 
+// MARK: - Placement
+
+/// Moves, scales and turns a figure around its center in one transform.
+/// `position` and `offset` round to whole pixels, which makes a slow glide
+/// advance in visible steps.
+struct OnboardingFigurePlacement: GeometryEffect {
+    var offset: CGSize
+    var scale: Double = 1
+    var degrees: Double = 0
+
+    var animatableData: AnimatablePair<CGSize.AnimatableData, AnimatablePair<Double, Double>> {
+        get { AnimatablePair(offset.animatableData, AnimatablePair(scale, degrees)) }
+        set {
+            offset.animatableData = newValue.first
+            scale = newValue.second.first
+            degrees = newValue.second.second
+        }
+    }
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(
+            CGAffineTransform(translationX: size.width / 2 + offset.width, y: size.height / 2 + offset.height)
+                .rotated(by: degrees * .pi / 180)
+                .scaledBy(x: scale, y: scale)
+                .translatedBy(x: -size.width / 2, y: -size.height / 2)
+        )
+    }
+}
+
 // MARK: - Stage
 
 /// Figures glide from one pose to the next and rest in between. The glide
@@ -219,15 +248,18 @@ private struct OnboardingStage: View {
             let depth = cos(angle)
             let side = sin(angle)
             let nearness = (depth + 1) / 2
+            let scale = 0.56 + 0.56 * nearness
             figure(index)
-                .scaleEffect(0.56 + 0.56 * nearness)
-                .blur(radius: 7 * (1 - nearness))
+                .blur(radius: 7 * (1 - nearness) / scale)
                 .opacity(0.5 + 0.5 * nearness)
-                .rotationEffect(.degrees(side * 9 - 4))
-                .position(
-                    x: size.width * (0.5 + 0.35 * side),
-                    y: size.height * 0.35 + depth * 46 + side * 30
-                )
+                .modifier(OnboardingFigurePlacement(
+                    offset: CGSize(
+                        width: size.width * 0.35 * side,
+                        height: size.height * -0.15 + depth * 46 + side * 30
+                    ),
+                    scale: scale,
+                    degrees: side * 9 - 4
+                ))
                 .zIndex(depth)
         }
     }
@@ -245,13 +277,15 @@ private struct OnboardingStage: View {
             let lane = 0.1 + 0.8 * Self.fraction(order * 0.382 + 0.08)
             let visibility = min(1, progress * 5) * min(1, (1 - progress) * 4)
             figure(items[index], depth)
-                .rotationEffect(.degrees(sin(beat * 0.8 + order * 2) * 8))
                 .blur(radius: (1 - depth) * 2.2 + (1 - visibility) * 1.0)
                 .opacity(visibility * (0.45 + 0.55 * depth))
-                .position(
-                    x: size.width * lane + sin(beat * 0.9 + order) * 12,
-                    y: size.height * (0.72 - 0.84 * progress)
-                )
+                .modifier(OnboardingFigurePlacement(
+                    offset: CGSize(
+                        width: size.width * (lane - 0.5) + sin(beat * 0.9 + order) * 12,
+                        height: size.height * (0.22 - 0.84 * progress)
+                    ),
+                    degrees: sin(beat * 0.8 + order * 2) * 8
+                ))
                 .zIndex(depth)
         }
     }

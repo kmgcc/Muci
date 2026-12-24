@@ -216,9 +216,9 @@ private struct OnboardingArtStyleFeature: View {
 
     private func lyrics(accent: Color) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("让每一首歌")
+            Text("动态取色")
                 .foregroundStyle(accent)
-            Text("都有自己的颜色")
+            Text("让界面沉浸歌曲的风格")
                 .foregroundStyle(accent.opacity(0.4))
         }
         .font(.system(size: 25, weight: .bold))
@@ -228,30 +228,41 @@ private struct OnboardingArtStyleFeature: View {
 
 // MARK: - Library
 
-/// Pieces of information gather one after another around a song.
+/// Pieces of information fly in around a song one after another. Each sets off
+/// while the one before is still on its way.
 private struct OnboardingLibraryFeature: View {
     private struct Piece {
         let symbol: String
         let title: String
-        /// Where it waits before it is found, in points from its own place.
+        /// Where it flies in from, in points from its own place.
         let origin: CGSize
+        /// The gaps are uneven and shorter than a flight, so the flights overlap.
+        let delay: TimeInterval
     }
 
     private static let pieces: [Piece] = [
-        .init(symbol: "photo", title: "封面", origin: CGSize(width: -120, height: -60)),
-        .init(symbol: "music.mic", title: "艺人", origin: CGSize(width: 0, height: -110)),
-        .init(symbol: "square.stack", title: "专辑", origin: CGSize(width: 120, height: -60)),
-        .init(symbol: "quote.bubble", title: "歌词", origin: CGSize(width: -120, height: 60)),
-        .init(symbol: "person.crop.square", title: "艺人照片", origin: CGSize(width: 0, height: 110)),
-        .init(symbol: "tag", title: "元数据", origin: CGSize(width: 120, height: 60)),
+        .init(symbol: "photo", title: "封面", origin: CGSize(width: -90, height: -110), delay: 0),
+        .init(symbol: "music.mic", title: "艺人", origin: CGSize(width: 10, height: -150), delay: 0.15),
+        .init(symbol: "square.stack", title: "专辑", origin: CGSize(width: 140, height: -100), delay: 0.27),
+        .init(symbol: "quote.bubble", title: "歌词", origin: CGSize(width: -90, height: 110), delay: 0.44),
+        .init(symbol: "play.rectangle", title: "动态封面", origin: CGSize(width: 10, height: 150), delay: 0.55),
+        .init(symbol: "tag", title: "元数据", origin: CGSize(width: 140, height: 100), delay: 0.70),
     ]
-    private static let stepInterval: Duration = .milliseconds(450)
-    private static let holdSteps = 4
+    private static let restDuration: Duration = .milliseconds(450)
+    private static let holdDuration: Duration = .seconds(4.2)
+    private static let flightDuration = 0.78
+    private static let flightBounce = 0.12
+    /// The song fills up until the last piece has landed.
+    private static let songDuration = 1.4
+    private static let flightScale = 1.35
 
     @EnvironmentObject private var themeStore: ThemeStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.motionPolicy) private var motionPolicy
-    @State private var foundCount = 0
+    @Environment(\.motionTokens) private var motionTokens
+    @State private var isGathered = false
+
+    private var policy: MotionPolicy { motionPolicy.resolving(accessibilityReduceMotion: reduceMotion) }
 
     var body: some View {
         ZStack {
@@ -263,7 +274,7 @@ private struct OnboardingLibraryFeature: View {
                     ForEach(0..<2, id: \.self) { row in
                         GridRow {
                             ForEach(0..<3, id: \.self) { column in
-                                tile(row * 3 + column)
+                                tile(Self.pieces[row * 3 + column])
                             }
                         }
                     }
@@ -271,51 +282,48 @@ private struct OnboardingLibraryFeature: View {
             }
         }
         .task {
-            guard motionPolicy.resolving(accessibilityReduceMotion: reduceMotion) == .full else {
-                foundCount = Self.pieces.count
+            guard policy == .full else {
+                isGathered = true
                 return
             }
             while !Task.isCancelled {
                 do {
-                    try await Task.sleep(for: Self.stepInterval)
+                    try await Task.sleep(for: isGathered ? Self.holdDuration : Self.restDuration)
                 } catch {
                     return
                 }
-                foundCount = foundCount >= Self.pieces.count + Self.holdSteps ? 0 : foundCount + 1
+                isGathered.toggle()
             }
         }
     }
 
+    /// Fast at first and slow to settle on the way in; everything leaves at once.
+    private func flight(duration: TimeInterval, bounce: Double, delay: TimeInterval) -> Animation? {
+        let spec = isGathered
+            ? motionTokens.phaseSpec(for: .navigation, duration: duration, bounce: bounce)
+            : motionTokens[.contentReplacement]
+        return policy.animation(for: spec)?.delay(isGathered ? delay : 0)
+    }
+
     private var song: some View {
-        let progress = min(1, Double(foundCount) / Double(Self.pieces.count))
-        return VStack(spacing: 14) {
+        VStack(spacing: 14) {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(themeStore.accentColor.opacity(0.18 + 0.5 * progress))
+                .fill(themeStore.accentColor.opacity(isGathered ? 0.68 : 0.18))
                 .frame(width: 132, height: 132)
-                .overlay {
-                    Image(systemName: "music.note")
-                        .font(.system(size: 46, weight: .medium))
-                        .foregroundStyle(themeStore.accentColor.opacity(progress >= 1 ? 0 : 0.8))
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 46, weight: .medium))
-                        .foregroundStyle(themeStore.accentColor.accentForeground.opacity(progress >= 1 ? 1 : 0))
-                }
             Capsule()
                 .fill(themeStore.accentColor.opacity(0.18))
                 .frame(width: 132, height: 5)
                 .overlay(alignment: .leading) {
                     Capsule()
                         .fill(themeStore.accentColor)
-                        .frame(width: 132 * progress, height: 5)
+                        .frame(width: isGathered ? 132 : 0, height: 5)
                 }
         }
-        .motionAnimation(.layout, value: foundCount)
+        .animation(flight(duration: Self.songDuration, bounce: 0, delay: 0), value: isGathered)
     }
 
-    private func tile(_ index: Int) -> some View {
-        let piece = Self.pieces[index]
-        let isFound = foundCount > index
-        return VStack(spacing: 8) {
+    private func tile(_ piece: Piece) -> some View {
+        VStack(spacing: 8) {
             Image(systemName: piece.symbol)
                 .font(.system(size: 26, weight: .medium))
                 .foregroundStyle(themeStore.accentColor)
@@ -329,9 +337,11 @@ private struct OnboardingLibraryFeature: View {
             themeStore.accentColor.opacity(0.14),
             in: RoundedRectangle(cornerRadius: 14, style: .continuous)
         )
-        .opacity(isFound ? 1 : 0)
-        .scaleEffect(isFound ? 1 : 0.7)
-        .offset(isFound ? .zero : piece.origin)
-        .motionAnimation(.layout, value: isFound)
+        .opacity(isGathered ? 1 : 0)
+        .modifier(OnboardingFigurePlacement(
+            offset: isGathered ? .zero : piece.origin,
+            scale: isGathered ? 1 : Self.flightScale
+        ))
+        .animation(flight(duration: Self.flightDuration, bounce: Self.flightBounce, delay: piece.delay), value: isGathered)
     }
 }
