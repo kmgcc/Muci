@@ -1,15 +1,16 @@
 //
-//  SkinPackagePreviewView.swift
+//  SkinPreviewView.swift
 //  kmgccc_player
 //
-//  Square card preview for a skin package: the author's picture when the manifest names one,
-//  otherwise the scene's silhouette in flat blocks, otherwise the skin's first letter.
+//  Square card preview for a skin. A built-in skin uses its themed template in `SkinPreviews`,
+//  a package the author's picture when the manifest names one, otherwise the scene's silhouette
+//  in flat blocks. A skin with none of these shows its first letter.
 //
 
 import AppKit
 import SwiftUI
 
-struct SkinPackagePreviewView: View {
+struct SkinPreviewView: View {
     let skinID: String
     let surface: SkinSurface
     let foreground: Color
@@ -17,18 +18,22 @@ struct SkinPackagePreviewView: View {
     @Environment(\.self) private var environment
 
     var body: some View {
-        if let skin = SkinRegistry.catalog.registeredSkin(for: skinID) as? PackagedSkin {
-            let roles = SkinPreviewRoles(foreground: foreground, accent: accent, in: environment)
-            if let image = SkinPackagePreviewCache.authorImage(for: skin, roles: roles) {
-                Image(nsImage: image).resizable().scaledToFill()
-            } else if let silhouette = SkinPackagePreviewCache.silhouette(for: skin, surface: surface), silhouette.hasContent {
-                SkinSilhouetteCanvas(silhouette: silhouette, foreground: foreground, accent: roles.color(\.accent))
-            } else {
-                placeholder(skin.name, accent: roles.color(\.accent))
-            }
+        let skin = SkinRegistry.catalog.registeredSkin(for: skinID)
+        let package = skin as? PackagedSkin
+        let roles = SkinPreviewRoles(foreground: foreground, accent: accent, in: environment)
+        if let image = picture(of: package, roles: roles) {
+            Image(nsImage: image).resizable().scaledToFill()
+        } else if let package, let silhouette = SkinPreviewCache.silhouette(for: package, surface: surface), silhouette.hasContent {
+            SkinSilhouetteCanvas(silhouette: silhouette, foreground: foreground, accent: roles.color(\.accent))
         } else {
-            placeholder(skinID, accent: accent)
+            placeholder(skin?.name ?? skinID, accent: roles.color(\.accent))
         }
+    }
+
+    private func picture(of package: PackagedSkin?, roles: SkinPreviewRoles) -> NSImage? {
+        // Built-in skins are registered as packages too, without a picture of their own.
+        if let package, let image = SkinPreviewCache.authorImage(for: package, roles: roles) { return image }
+        return SkinPreviewCache.builtInImage(for: skinID, roles: roles)
     }
 
     private func placeholder(_ name: String, accent: Color) -> some View {
@@ -132,9 +137,9 @@ struct SkinSilhouetteCanvas: View {
     }
 }
 
-/// Silhouettes are worked out once per compiled scene; author pictures once per file.
+/// Silhouettes are worked out once per compiled scene; pictures once per file and set of role colours.
 @MainActor
-enum SkinPackagePreviewCache {
+enum SkinPreviewCache {
     private struct Entry {
         let root: SkinCompiledSceneNode
         let silhouette: SkinSceneSilhouette
@@ -160,13 +165,23 @@ enum SkinPackagePreviewCache {
         guard let root = skin.origin.resourceRoot else { return nil }
         let path = dark ? preview.dark ?? preview.image : preview.image
         guard let url = try? SkinResourceResolver.resolve(path, root: root) else { return nil }
+        return image(at: url, themed: preview.themed, roles: roles)
+    }
+
+    /// The template shipped for a built-in skin, named after its ID.
+    static func builtInImage(for skinID: String, roles: SkinPreviewRoles) -> NSImage? {
+        guard let url = Bundle.main.url(forResource: skinID, withExtension: "png", subdirectory: "SkinPreviews") else { return nil }
+        return image(at: url, themed: true, roles: roles)
+    }
+
+    private static func image(at url: URL, themed: Bool, roles: SkinPreviewRoles) -> NSImage? {
         // An edited picture in a linked directory has a new date, so it loads again.
         let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
         var key = url.path + "|" + String(modified)
-        if preview.themed { key += "|" + roles.cacheKey }
+        if themed { key += "|" + roles.cacheKey }
         if let image = images[key] { return image }
         guard let source = NSImage(contentsOf: url) else { return nil }
-        let image = preview.themed ? repaint(source, roles: roles) ?? source : source
+        let image = themed ? repaint(source, roles: roles) ?? source : source
         images[key] = image
         return image
     }

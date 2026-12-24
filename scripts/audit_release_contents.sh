@@ -176,6 +176,7 @@ artifact_risk() {
     contents/resources/bundledskins/*.png|\
     contents/resources/bundledskins/*.jpg|\
     contents/resources/bundledskins/*/shaders/*.metal|\
+    contents/resources/skinpreviews/*.png|\
     contents/resources/featurediscovery/*.jpg|\
     contents/resources/featurediscovery/*.png|\
     contents/resources/zichao-preview-poster.jpg|\

@@ -41,7 +41,6 @@ struct FullscreenSkinTabView: View {
                         set: { settings.fullscreen.setSkinID($0) }
                     ),
                     cardSize: presentationStyle.skinCardSize,
-                    previewSize: presentationStyle.skinPreviewSize,
                     cornerRadius: presentationStyle.skinCornerRadius,
                     titleFontSize: presentationStyle.skinTitleFontSize,
                     itemSpacing: presentationStyle.skinItemSpacing,
