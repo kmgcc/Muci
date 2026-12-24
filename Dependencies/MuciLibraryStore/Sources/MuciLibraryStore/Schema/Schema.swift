@@ -454,7 +454,6 @@ enum Schema {
           attempts INTEGER NOT NULL DEFAULT 0,
           next_attempt_at INTEGER,
           lease_generation TEXT, lease_expires_at INTEGER,
-          input_seq INTEGER,
           payload TEXT, result TEXT, last_error TEXT,
           created_at INTEGER NOT NULL, updated_at INTEGER
         ) STRICT;
