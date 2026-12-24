@@ -840,7 +840,7 @@ nonisolated struct AudioLoudnessConfiguration: Codable, Equatable, Sendable {
     nonisolated var maxAttenuationDB: Double { Self.fixedMaxAttenuationDB }
     nonisolated var truePeakCeilingDBTP: Double { Self.fixedTruePeakCeilingDBTP }
 
-    nonisolated init(enabled: Bool = false, targetLUFS: Double = Self.defaultTargetLUFS) {
+    nonisolated init(enabled: Bool = true, targetLUFS: Double = Self.defaultTargetLUFS) {
         self.enabled = enabled
         self.targetLUFS = targetLUFS
     }
