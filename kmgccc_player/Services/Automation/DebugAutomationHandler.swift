@@ -139,30 +139,32 @@ struct DebugAutomationHandler {
             "playlistCount": .number(Double(appSession.storeSession?.collections?.playlists.value?.count ?? 0)),
         ]
         // Layout facts a visual reviewer needs: the usable page above the mini
-        // player, the reserve the Now Playing host subtracts, and the optical
-        // bias it adds. Without these, "is the cover centred" can only be
-        // guessed from pixels.
+        // player, the toolbar inset and reserve around the Now Playing content,
+        // and the offset its host adds. Without these, "is the cover centred"
+        // can only be guessed from pixels.
         let layoutState = HomeWindowLayoutState.shared
         let geometry = layoutState.geometry
         let miniPlayer = layoutState.miniPlayerFrameInWindow
         let reserve = SkinHostLayout.windowMiniPlayerReserve(measuredHeight: miniPlayer.height)
         let centerPaneHeight = max(0, geometry.centerMaxYInWindow - geometry.centerMinYInWindow)
-        let contentHeight = max(0, centerPaneHeight - reserve)
-        let bias = SkinHostLayout.windowContentBias(
-            for: SkinRegistry.descriptor(for: settings.selectedNowPlayingSkinID),
-            contentHeight: contentHeight
-        )
         let mainWindow = NSApp.windows.first { $0.isVisible && $0.title.hasPrefix("Muci") }
+        let topInset = mainWindow.map { max(0, $0.frame.height - $0.contentLayoutRect.height) } ?? 0
+        let contentHeight = max(0, centerPaneHeight - topInset - reserve)
+        let contentOffset = SkinHostLayout.windowContentOffset(
+            for: SkinRegistry.descriptor(for: settings.selectedNowPlayingSkinID),
+            contentHeight: contentHeight, topInset: topInset
+        )
         payload["layout"] = .object([
             "windowHeight": .number(Double(mainWindow?.frame.height ?? 0)),
             "contentLayoutHeight": .number(Double(mainWindow?.contentLayoutRect.height ?? 0)),
             "centerPaneHeight": .number(Double(centerPaneHeight)),
             "miniPlayerTop": .number(Double(miniPlayer.minY)),
             "miniPlayerHeight": .number(Double(miniPlayer.height)),
+            "topInset": .number(Double(topInset)),
             "reserve": .number(Double(reserve)),
             "contentHeight": .number(Double(contentHeight)),
-            "contentCenterY": .number(Double(geometry.centerMinYInWindow + contentHeight / 2)),
-            "opticalBias": .number(Double(bias)),
+            "contentCenterY": .number(Double(geometry.centerMinYInWindow + topInset + contentHeight / 2 + contentOffset)),
+            "contentOffset": .number(Double(contentOffset)),
         ])
         payload["pane"] = .object(AppKitMainSplitWindowController.debugPaneDiagnostics().mapValues { Self.jsonValue($0) })
         if let presentation {

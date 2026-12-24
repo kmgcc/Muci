@@ -543,6 +543,18 @@ final class SkinSystemTests: XCTestCase {
             accuracy: 0.001
         )
 
+        // Every built-in window skin lands slightly below the middle of the area from the
+        // window's top edge to the mini player, wherever the toolbar pushed its host down to.
+        let windowHeight: CGFloat = 800, reserve: CGFloat = 62
+        for skin in SkinRegistry.nowPlayingSkins.map(\.descriptor) where skin.windowContentBias == 0 {
+            for topInset: CGFloat in [0, 52] {
+                let contentHeight = windowHeight - topInset - reserve
+                let centre = topInset + contentHeight / 2
+                    + SkinHostLayout.windowContentOffset(for: skin, contentHeight: contentHeight, topInset: topInset)
+                XCTAssertEqual(centre, (windowHeight - reserve) / 2 + 0.012 * contentHeight, accuracy: 0.001, skin.id)
+            }
+        }
+
         let metrics = FullscreenMiniPlayerLayoutMetrics(scale: 1)
         XCTAssertEqual(metrics.containerWidth(for: .all), metrics.minimumExpandedContainerWidth, accuracy: 0.001)
         XCTAssertLessThan(metrics.containerWidth(for: [.trackInfo, .transport]), metrics.containerWidth(for: .all))

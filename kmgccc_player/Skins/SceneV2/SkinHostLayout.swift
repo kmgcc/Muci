@@ -28,6 +28,22 @@ enum SkinHostLayout {
         descriptor.windowContentBias * contentHeight / 1000
     }
 
+    /// How far below the exact middle a window skin sits, in points at a 1000 pt content
+    /// height. The exact middle reads as slightly high next to the mini player's weight.
+    static let windowOpticalDrop: CGFloat = 12
+
+    /// Moves a built-in window skin from the middle of its content area to its visual centre.
+    ///
+    /// The page host starts below the toolbar, but the backdrop runs to the top edge and only
+    /// the mini player reads as an edge. The centre is therefore taken from the window's top to
+    /// the mini player, `topInset` being the toolbar height the page was pushed down by.
+    static func windowContentOffset(for descriptor: SkinDescriptor, contentHeight: CGFloat,
+                                    topInset: CGFloat) -> CGFloat {
+        let drop = windowOpticalDrop * contentHeight / 1000
+        let bias = min(12, windowContentBias(for: descriptor, contentHeight: contentHeight))
+        return drop + bias - max(0, topInset) / 2
+    }
+
     struct Frames {
         var scale: CGFloat
         var canvas: CGRect

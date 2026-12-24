@@ -49,11 +49,9 @@ struct NowPlayingHostView: View {
             )
             let contentHeight = max(0, proxy.size.height - reserve)
             let contentBounds = CGRect(origin: .zero, size: CGSize(width: mainContentWidth, height: contentHeight))
-            let opticalBias = min(
-                12,
-                SkinHostLayout.windowContentBias(
-                    for: selectedSkin.descriptor, contentHeight: contentHeight
-                )
+            let contentOffset = SkinHostLayout.windowContentOffset(
+                for: selectedSkin.descriptor, contentHeight: contentHeight,
+                topInset: proxy.frame(in: .global).minY
             )
             let context = makeContext(windowSize: proxy.size, contentBounds: contentBounds)
             if let scene = selectedSkin.scene {
@@ -76,7 +74,7 @@ struct NowPlayingHostView: View {
                         if let overlay = selectedSkin.makeOverlay(context: context) { overlay }
                     }
                     .frame(width: contentBounds.width, height: contentBounds.height, alignment: .center)
-                    .offset(y: opticalBias)
+                    .offset(y: contentOffset)
                 }
                 .id("nowPlayingSkin_\(skinSession.identity(for: selectedSkinID))")
                 .frame(width: mainContentWidth, height: proxy.size.height, alignment: .topLeading)
