@@ -429,8 +429,10 @@ struct SidebarView: View {
                         SidebarSetBarHoverableButton(kind: item.kind) { appearanceSwitchButton(showsHelp: false) }
                     case .fullscreen:
                         SidebarSetBarHoverableButton(kind: item.kind) { fullscreenButton(showsHelp: false) }
+                    case .hdr:
+                        SidebarSetBarHDRButton()
                     case .volumeTarget, .soundEffects, .externalPlayback, .backgroundPreparation,
-                         .latencyCompensation, .hdr, .motionArtwork, .systemAppearance, .lyrics:
+                         .latencyCompensation, .motionArtwork, .systemAppearance, .lyrics:
                         SidebarSetBarHoverableButton(kind: item.kind) {
                             SidebarSetBarButton(kind: item.kind, isSegment: true, showsHelp: false) {
                                 switch item.kind {
@@ -450,7 +452,6 @@ struct SidebarView: View {
                                     settings.backgroundPreparationEnabled.toggle()
                                 case .latencyCompensation:
                                     settings.audioLookaheadEnabled.toggle()
-                                case .hdr: settings.audioVisualizationHDREnabled.toggle()
                                 case .motionArtwork: settings.motionArtworkEnabled.toggle()
                                 case .systemAppearance:
                                     settings.appearanceMode = settings.followSystemAppearance

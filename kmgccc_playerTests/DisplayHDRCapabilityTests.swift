@@ -4,16 +4,45 @@ import XCTest
 @MainActor
 final class DisplayHDRCapabilityTests: XCTestCase {
     func testCTA861PQMetadataIsRecognized() {
-        XCTAssertTrue(DisplayHDRCapability.hasHDRStaticMetadata(in: makeEDID(eotfFlags: 0x04)))
-        XCTAssertTrue(DisplayHDRCapability.hasHDRStaticMetadata(in: makeEDID(eotfFlags: 0x08)))
+        XCTAssertNotNil(DisplayHDRCapability.hdrDeclaration(inEDID: makeEDID(eotfFlags: 0x04)))
+        XCTAssertNotNil(DisplayHDRCapability.hdrDeclaration(inEDID: makeEDID(eotfFlags: 0x08)))
     }
 
     func testSDRMetadataAndInvalidChecksumAreRejected() {
-        XCTAssertFalse(DisplayHDRCapability.hasHDRStaticMetadata(in: makeEDID(eotfFlags: 0x01)))
+        XCTAssertNil(DisplayHDRCapability.hdrDeclaration(inEDID: makeEDID(eotfFlags: 0x01)))
 
         var invalid = makeEDID(eotfFlags: 0x04)
         invalid[255] ^= 0x01
-        XCTAssertFalse(DisplayHDRCapability.hasHDRStaticMetadata(in: invalid))
+        XCTAssertNil(DisplayHDRCapability.hdrDeclaration(inEDID: invalid))
+    }
+
+    func testExternalDisplayNeedsXDRClassPeakLuminance() {
+        func qualifies(peakCode: UInt8, isBuiltIn: Bool = false) -> Bool {
+            DisplayHDRCapability.isXDRClass(
+                DisplayHDRCapability.hdrDeclaration(
+                    inEDID: makeEDID(eotfFlags: 0x04, peakCode: peakCode)
+                ),
+                isBuiltIn: isBuiltIn
+            )
+        }
+
+        XCTAssertFalse(qualifies(peakCode: 0)) // Peak left out.
+        XCTAssertFalse(qualifies(peakCode: 96)) // 400 nits.
+        XCTAssertTrue(qualifies(peakCode: 138)) // 993 nits, how EDID stores 1000.
+        XCTAssertTrue(qualifies(peakCode: 0, isBuiltIn: true))
+        XCTAssertFalse(DisplayHDRCapability.isXDRClass(nil, isBuiltIn: true))
+    }
+
+    func testRegistryAttributesReadFixedPointLuminance() {
+        let monitor: [String: Any] = [
+            "SupportsPQEOTF": true,
+            "Luminance": ["Max": 400 * 65536]
+        ]
+        XCTAssertEqual(
+            DisplayHDRCapability.hdrDeclaration(inAttributes: monitor),
+            HDRDisplayDeclaration(peakLuminance: 400)
+        )
+        XCTAssertNil(DisplayHDRCapability.hdrDeclaration(inAttributes: ["SupportsPQEOTF": false]))
     }
 
     func testOnlyTrueHDRAllowsHDRHighlight() {
@@ -38,7 +67,7 @@ final class DisplayHDRCapabilityTests: XCTestCase {
         XCTAssertTrue(trueHDR.allowsHDRHighlight)
     }
 
-    private func makeEDID(eotfFlags: UInt8) -> [UInt8] {
+    private func makeEDID(eotfFlags: UInt8, peakCode: UInt8 = 0) -> [UInt8] {
         var base = [UInt8](repeating: 0, count: 128)
         base[126] = 1
         applyChecksum(to: &base)
@@ -48,11 +77,12 @@ final class DisplayHDRCapabilityTests: XCTestCase {
         extensionBlock[1] = 0x03
         // Data block collection runs from byte 4 to byte 126.
         extensionBlock[2] = 0
-        // Extended data block, length 3, HDR Static Metadata Data Block.
-        extensionBlock[4] = 0xE3
+        // Extended data block, length 4, HDR Static Metadata Data Block.
+        extensionBlock[4] = 0xE4
         extensionBlock[5] = 0x06
         extensionBlock[6] = eotfFlags
         extensionBlock[7] = 0
+        extensionBlock[8] = peakCode
         applyChecksum(to: &extensionBlock)
         return base + extensionBlock
     }

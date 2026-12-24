@@ -4,10 +4,12 @@
 //
 //  Conservative display capability detection for HDR visualizations.
 //
-//  EDR headroom alone is not enough to identify an XDR / HDR display: some
-//  ordinary SDR panels expose a small amount of EDR headroom as well. Apple
-//  reference EDR and an explicit HDR declaration in the display metadata are
-//  therefore required before the app selects its HDR visual treatment.
+//  EDR headroom alone is not enough to identify an XDR display: some ordinary
+//  SDR panels expose a small amount of EDR headroom as well. Neither is an HDR
+//  declaration: many 400-nit monitors accept a PQ signal and then have no
+//  highlight range to show it with. Apple reference EDR, or an HDR declaration
+//  backed by XDR-class peak luminance, is therefore required before the app
+//  selects its HDR visual treatment.
 //
 
 import AppKit
@@ -43,10 +45,20 @@ struct HDRDisplayInfo: Equatable {
     )
 }
 
+/// What a display says about its own HDR support.
+nonisolated struct HDRDisplayDeclaration: Equatable {
+    /// Peak luminance in nits, or nil when the display leaves it out.
+    let peakLuminance: Double?
+}
+
 /// Detects whether an `NSScreen` is safe for the app's HDR visualization
 /// palette. Detection is intentionally conservative: an ambiguous display
 /// uses the existing SDR palette and standard compositor path.
 enum DisplayHDRCapability {
+
+    /// XDR means a 1000-nit peak. EDID stores luminance in coarse steps, where
+    /// a 1000-nit panel reads as about 993, so the bar sits slightly lower.
+    nonisolated static let minimumXDRPeakLuminance: Double = 950
 
     private nonisolated static let lock = NSLock()
     /// The EDID/static capability result is stable until the screen topology
@@ -93,17 +105,28 @@ enum DisplayHDRCapability {
             return result(.edrOnly, reason: "no display identifier")
         }
 
-        if hasDeclaredHDR(displayID: displayID) {
-            return result(.trueHDR, reason: "display declares HDR metadata")
+        if isXDRClass(displayID: displayID) {
+            return result(.trueHDR, reason: "display declares XDR-class HDR")
         }
-        return result(.edrOnly, reason: "EDR without reliable HDR declaration")
+        return result(.edrOnly, reason: "EDR without XDR-class HDR declaration")
     }
 
-    /// Exposed for unit tests so the metadata policy can be verified without
-    /// requiring a physical HDR display.
-    nonisolated static func hasHDRStaticMetadata(in edid: [UInt8]) -> Bool {
-        guard edid.count >= 128 else { return false }
-        guard edid.prefix(128).reduce(0, &+) & 0xFF == 0 else { return false }
+    // The declaration policy is exposed for unit tests so it can be verified
+    // without requiring a physical HDR display.
+
+    /// An external display has to state an XDR-class peak. Built-in panels are
+    /// known hardware, so their HDR declaration is enough.
+    nonisolated static func isXDRClass(
+        _ declaration: HDRDisplayDeclaration?,
+        isBuiltIn: Bool
+    ) -> Bool {
+        guard let declaration else { return false }
+        return isBuiltIn || (declaration.peakLuminance ?? 0) >= minimumXDRPeakLuminance
+    }
+
+    nonisolated static func hdrDeclaration(inEDID edid: [UInt8]) -> HDRDisplayDeclaration? {
+        guard edid.count >= 128 else { return nil }
+        guard edid.prefix(128).reduce(0, &+) & 0xFF == 0 else { return nil }
 
         let extensionCount = Int(edid[126])
         var offset = 128
@@ -112,15 +135,15 @@ enum DisplayHDRCapability {
             let block = Array(edid[offset..<(offset + 128)])
             if block.reduce(0, &+) & 0xFF == 0,
                block[0] == 0x02,
-               parseCTA861Extension(block) {
-                return true
+               let declaration = parseCTA861Extension(block) {
+                return declaration
             }
             offset += 128
         }
-        return false
+        return nil
     }
 
-    private nonisolated static func hasDeclaredHDR(displayID: CGDirectDisplayID) -> Bool {
+    private nonisolated static func isXDRClass(displayID: CGDirectDisplayID) -> Bool {
         lock.lock()
         if let cached = capabilityCache[displayID] {
             lock.unlock()
@@ -128,19 +151,20 @@ enum DisplayHDRCapability {
         }
         lock.unlock()
 
-        let declared: Bool
+        let declaration: HDRDisplayDeclaration?
         if let attributes = copySystemHDRAttributes(displayID: displayID) {
-            declared = hasAnyHDRFlag(attributes)
+            declaration = hdrDeclaration(inAttributes: attributes)
         } else {
-            declared = copyLegacyEDID(displayID: displayID).map {
-                hasHDRStaticMetadata(in: $0)
-            } ?? false
+            declaration = copyLegacyEDID(displayID: displayID).flatMap {
+                hdrDeclaration(inEDID: $0)
+            }
         }
+        let qualifies = isXDRClass(declaration, isBuiltIn: CGDisplayIsBuiltin(displayID) != 0)
 
         lock.lock()
-        capabilityCache[displayID] = declared
+        capabilityCache[displayID] = qualifies
         lock.unlock()
-        return declared
+        return qualifies
     }
 
     private nonisolated static func copySystemHDRAttributes(
@@ -176,8 +200,10 @@ enum DisplayHDRCapability {
         return nil
     }
 
-    private nonisolated static func hasAnyHDRFlag(_ attributes: [String: Any]) -> Bool {
-        [
+    nonisolated static func hdrDeclaration(
+        inAttributes attributes: [String: Any]
+    ) -> HDRDisplayDeclaration? {
+        let declaresHDR = [
             "SupportsPQEOTF",
             "SupportsHLGEOTF",
             "SupportsHDRGammaEOTF",
@@ -185,6 +211,11 @@ enum DisplayHDRCapability {
         ].contains { key in
             (attributes[key] as? NSNumber)?.boolValue == true
         }
+        guard declaresHDR else { return nil }
+        // The registry stores nits as 16.16 fixed point.
+        let luminance = attributes["Luminance"] as? [String: Any]
+        let peak = (luminance?["Max"] as? NSNumber).map { $0.doubleValue / 65536 }
+        return HDRDisplayDeclaration(peakLuminance: peak)
     }
 
     private nonisolated static func productMatches(
@@ -249,8 +280,10 @@ enum DisplayHDRCapability {
         return nil
     }
 
-    private nonisolated static func parseCTA861Extension(_ block: [UInt8]) -> Bool {
-        guard block.count >= 128 else { return false }
+    private nonisolated static func parseCTA861Extension(
+        _ block: [UInt8]
+    ) -> HDRDisplayDeclaration? {
+        guard block.count >= 128 else { return nil }
         let dtdStart = Int(block[2] & 0x7F)
         let dataEnd = dtdStart == 0 ? 127 : min(dtdStart, 127)
 
@@ -266,12 +299,15 @@ enum DisplayHDRCapability {
                 let eotfFlags = payload[1]
                 // Traditional HDR gamma, PQ/ST2084, and HLG.
                 if eotfFlags & 0x02 != 0 || eotfFlags & 0x04 != 0 || eotfFlags & 0x08 != 0 {
-                    return true
+                    // Byte 3 is the optional coded peak: 50 * 2^(code / 32) nits.
+                    let code = payload.count >= 4 ? payload[3] : 0
+                    let peak: Double? = code == 0 ? nil : 50 * pow(2, Double(code) / 32)
+                    return HDRDisplayDeclaration(peakLuminance: peak)
                 }
             }
             index += length + 1
         }
-        return false
+        return nil
     }
 }
 

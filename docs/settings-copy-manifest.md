@@ -30,7 +30,7 @@
 | 序号 | 设置项 | 控件类型 | 当前呈现方式 | 当前文案 | 精修建议 / 预留修改 | 源码位置 |
 | :---: | :--- | :--- | :---: | :--- | :--- | :--- |
 | **1** | 自动更新 | 开关 | **Popover 弹窗** | 自动检查并在后台下载更新；退出 App 或点击侧边栏“重启更新”时安装。 | | [GeneralSettingsView.swift](../kmgccc_player/Views/Settings/General/GeneralSettingsView.swift) |
-| **2** | HDR 效果 | 开关 | **Popover 弹窗** | 开启后部分视觉元素会使用 HDR 来增强可读性与视觉效果。需要支持的显示器。 | | [AppearanceSettingsView.swift](../kmgccc_player/Views/Settings/Appearance/AppearanceSettingsView.swift#L92) |
+| **2** | HDR 效果 | 开关 | **Popover 弹窗** | 开启后部分视觉元素会使用 HDR 来增强可读性与视觉效果。当前显示器不支持时，开关置灰并直显“需要 XDR 显示器”。 | | [HDREffectSwitchRow.swift](../kmgccc_player/Views/Settings/Shared/HDREffectSwitchRow.swift) |
 | **3** | 主页板块顺序 | 排序列表 | **行内直显** | 拖动调整主页中各个板块的显示顺序 | | [AppearanceSettingsView.swift](../kmgccc_player/Views/Settings/Appearance/AppearanceSettingsView.swift#L310) |
 | **4** | 动态取色 | 胶囊选择器 | **Popover 弹窗** | 简洁使用默认色，动态跟随播放封面，丰富为列表歌曲分别取色。 | | [AppearanceSettingsView.swift](../kmgccc_player/Views/Settings/Appearance/AppearanceSettingsView.swift#L160) |
 
