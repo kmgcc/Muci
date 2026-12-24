@@ -83,6 +83,14 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
     private nonisolated(unsafe) var writeIndex: Int = 0
     private let ringLock = NSLock()
 
+    /// Renderer PCM for the sample tap. It arrives ahead of the audible sample to
+    /// cancel the spectrum's display lag, so it stays apart from `ringBuffer`,
+    /// which feeds the LED meter at the audible time. Guarded by `spectrumLock`.
+    private nonisolated(unsafe) var spectrumRing: [Float]
+    private nonisolated(unsafe) var spectrumWriteIndex: Int = 0
+    private nonisolated(unsafe) var spectrumSampleRate: Float = 44100
+    private let spectrumLock = NSLock()
+
     // Processing state
     private nonisolated(unsafe) var fftInput: [Float]
     private nonisolated(unsafe) var fftReal: [Float]
@@ -176,6 +184,7 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
     init() {
         self.window = [Float](repeating: 0, count: fftSize)
         self.ringBuffer = [Float](repeating: 0, count: TunedSpectrumInput.maximumSampleCount)
+        self.spectrumRing = [Float](repeating: 0, count: TunedSpectrumInput.maximumSampleCount)
         self.fftInput = [Float](repeating: 0, count: fftSize)
         self.fftReal = [Float](repeating: 0, count: fftSize / 2)
         self.fftImag = [Float](repeating: 0, count: fftSize / 2)
@@ -296,8 +305,61 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
         }
         updateInputSampleRateLocked(Float(pcm.sampleRate))
 
-        let capacity = ringBuffer.count
-        ringBuffer.withUnsafeMutableBufferPointer { destination in
+        Self.append(pcm, to: &ringBuffer, writeIndex: &writeIndex)
+        let callbackMach = AudioPipelineLatencyTracker.shared.nowMach()
+        latestCallbackHostTimeMach = callbackMach
+        latestInputSampleHostTimeMach = callbackMach
+        latestCallbackFrameCount = pcm.frames
+        latestOverrunDrops = 0
+        latestStaleSkippedFrames = 0
+        activeFeedLabel = "local"
+        ringLock.unlock()
+        stateLock.unlock()
+
+        scheduleEventDrivenProcessIfNeeded()
+    }
+
+    /// Feeds renderer PCM to the sample tap only. The pipeline releases it ahead
+    /// of `enqueueRendererPCM` by the spectrum's display lag.
+    nonisolated func enqueueRendererSpectrumPCM(_ pcm: CanonicalPCM) {
+        guard pcm.frames > 0,
+              pcm.channelCount > 0,
+              pcm.data.count >= pcm.frames * pcm.channelCount else { return }
+
+        stateLock.lock()
+        let isEnabled = isRendererFeedEnabled
+        stateLock.unlock()
+        sampleTapLock.lock()
+        let hasSampleTap = sampleTap != nil || timedSampleTap != nil
+        sampleTapLock.unlock()
+        guard isEnabled, hasSampleTap else { return }
+
+        spectrumLock.lock()
+        let rate = Float(pcm.sampleRate)
+        if abs(spectrumSampleRate - rate) > 0.5 {
+            spectrumSampleRate = rate
+            clearSpectrumRingLocked()
+        }
+        Self.append(pcm, to: &spectrumRing, writeIndex: &spectrumWriteIndex)
+        spectrumLock.unlock()
+
+        let mach = AudioPipelineLatencyTracker.shared.nowMach()
+        deliverSampleTap(
+            stamp: AudioFrameTimingStamp(
+                generation: 0,
+                inputSampleHostTimeMach: mach,
+                callbackHostTimeMach: mach,
+                analysisEnteredMach: 0,
+                analysisFinishedMach: 0
+            ),
+            isExternal: false
+        )
+    }
+
+    /// Downmixes interleaved PCM to mono and appends it to a ring.
+    private static func append(_ pcm: CanonicalPCM, to ring: inout [Float], writeIndex: inout Int) {
+        let capacity = ring.count
+        ring.withUnsafeMutableBufferPointer { destination in
             guard let destinationBase = destination.baseAddress else { return }
             pcm.data.withUnsafeBufferPointer { source in
                 guard let sourceBase = source.baseAddress else { return }
@@ -371,25 +433,6 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
                 writeIndex = destinationIndex
             }
         }
-        let callbackMach = AudioPipelineLatencyTracker.shared.nowMach()
-        latestCallbackHostTimeMach = callbackMach
-        latestInputSampleHostTimeMach = callbackMach
-        latestCallbackFrameCount = pcm.frames
-        latestOverrunDrops = 0
-        latestStaleSkippedFrames = 0
-        activeFeedLabel = "local"
-        ringLock.unlock()
-        stateLock.unlock()
-
-        let tapStamp = AudioFrameTimingStamp(
-            generation: 0,
-            inputSampleHostTimeMach: callbackMach,
-            callbackHostTimeMach: callbackMach,
-            analysisEnteredMach: 0,
-            analysisFinishedMach: 0
-        )
-        deliverSampleTap(stamp: tapStamp, throttleExternal: false)
-        scheduleEventDrivenProcessIfNeeded()
     }
 
     /// Streaming players level songs to a quieter target than most local files are mastered
@@ -484,16 +527,17 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
             analysisEnteredMach: 0,
             analysisFinishedMach: 0
         )
-        deliverSampleTap(stamp: tapStamp, throttleExternal: true)
+        deliverSampleTap(stamp: tapStamp, isExternal: true)
         scheduleEventDrivenProcessIfNeeded()
     }
 
-    /// Snapshots the newest samples for the tap. A contended lock drops this frame.
-    private func deliverSampleTap(stamp: AudioFrameTimingStamp, throttleExternal: Bool) {
+    /// Snapshots the newest samples for the tap: captured audio from the shared
+    /// ring, renderer audio from its own early ring. A contended lock drops this frame.
+    private func deliverSampleTap(stamp: AudioFrameTimingStamp, isExternal: Bool) {
         sampleTapLock.lock()
         let tap = sampleTap
         let timedTap = timedSampleTap
-        if throttleExternal {
+        if isExternal {
             let now = ProcessInfo.processInfo.systemUptime
             if now - lastSampleTapUptime < Self.minExternalSampleTapInterval {
                 sampleTapLock.unlock()
@@ -503,17 +547,31 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
         }
         sampleTapLock.unlock()
         guard tap != nil || timedTap != nil else { return }
-        guard ringLock.try() else { return }
 
-        let rate = sampleRate
+        let lock = isExternal ? ringLock : spectrumLock
+        guard lock.try() else { return }
+        let rate = isExternal ? sampleRate : spectrumSampleRate
         let count = timedTap != nil ? TunedSpectrumInput.sampleCount(at: Double(rate)) : fftSize
-        let capacity = ringBuffer.count
+        let samples = isExternal
+            ? Self.newestSamples(count, in: ringBuffer, writeIndex: writeIndex)
+            : Self.newestSamples(count, in: spectrumRing, writeIndex: spectrumWriteIndex)
+        lock.unlock()
+
+        if let timedTap {
+            timedTap(samples, rate, stamp)
+        } else if let tap {
+            tap(samples, rate)
+        }
+    }
+
+    /// The tap's mailbox can retain the previous window, so each snapshot is
+    /// copied straight into its own storage.
+    private static func newestSamples(_ count: Int, in ring: [Float], writeIndex: Int) -> [Float] {
+        let capacity = ring.count
         let readIndex = (writeIndex + capacity - count) % capacity
         let firstChunk = min(count, capacity - readIndex)
-        // The mailbox can retain the previous window. Copy each new snapshot
-        // directly into its own storage, without copying the previous contents.
-        let samples = ringBuffer.withUnsafeBufferPointer { ring in
-            Array<Float>(unsafeUninitializedCapacity: count) { out, initializedCount in
+        return ring.withUnsafeBufferPointer { ring in
+            [Float](unsafeUninitializedCapacity: count) { out, initializedCount in
                 let input = ring.baseAddress!
                 let output = out.baseAddress!
                 output.initialize(from: input.advanced(by: readIndex), count: firstChunk)
@@ -522,13 +580,6 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
                 }
                 initializedCount = count
             }
-        }
-        ringLock.unlock()
-
-        if let timedTap {
-            timedTap(samples, rate, stamp)
-        } else if let tap {
-            tap(samples, rate)
         }
     }
 
@@ -567,6 +618,13 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
         }
         clearRingLocked()
         ringLock.unlock()
+
+        spectrumLock.lock()
+        if let inputSampleRate {
+            spectrumSampleRate = inputSampleRate
+        }
+        clearSpectrumRingLocked()
+        spectrumLock.unlock()
     }
 
     private func updateInputSampleRateLocked(_ rate: Float) {
@@ -581,6 +639,13 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
     private func clearRingLocked() {
         writeIndex = 0
         ringBuffer.withUnsafeMutableBufferPointer { ptr in
+            ptr.baseAddress!.update(repeating: 0, count: ptr.count)
+        }
+    }
+
+    private func clearSpectrumRingLocked() {
+        spectrumWriteIndex = 0
+        spectrumRing.withUnsafeMutableBufferPointer { ptr in
             ptr.baseAddress!.update(repeating: 0, count: ptr.count)
         }
     }

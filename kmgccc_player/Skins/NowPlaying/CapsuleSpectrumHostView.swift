@@ -50,14 +50,17 @@ struct CapsuleSpectrumDynamics: Equatable {
     /// attack/release envelope, so the spring's job is purely visual: add a
     /// short, clear overshoot on transients and a crisp rebound, without
     /// smoothing over the signal's own fast decay.
-    /// Display spring, ζ=0.83 (0.9% overshoot). The fit (recordings the algorithm
+    /// Display spring, ζ=0.75 (2.8% overshoot). The fit (recordings the algorithm
     /// was tuned against) stores a settle duration of 0.325 s with
     /// ω = 8.95 / duration = 27.54 rad/s, i.e. a period of 0.2282 s. Running the
     /// fitted speed read as too jumpy once the bars were narrower bands, while the
-    /// earlier 0.325 s period (ω=19.3) read as lag. 0.27 s (ω≈23.3) sits between;
-    /// set it to 0.2282 for the fitted speed. Now 0.30 s (ω≈20.9) after 0.27 s
-    /// still read slightly quick.
-    static let standard = CapsuleSpectrumDynamics(response: 0.30, dampingFraction: 0.83)
+    /// earlier 0.325 s and 0.30 s periods (ω≈19.3 and 20.9) read as lag. 0.27 s
+    /// once read slightly quick, but 0.30 s proved too slow in longer use. 0.26 s
+    /// (ω≈24.2) sits between. Damping dropped from 0.83 to 0.75 for a quicker rise
+    /// with a light rebound. The bars trail a moving target by 2ζ/ω ≈ 62 ms, which
+    /// `AVAudioPlaybackService.spectrumLeadSeconds` cancels for local playback;
+    /// change the two together.
+    static let standard = CapsuleSpectrumDynamics(response: 0.26, dampingFraction: 0.75)
     /// Tighter, less bounce — quick and composed.
     static let tight = CapsuleSpectrumDynamics(response: 0.10, dampingFraction: 0.80)
     /// Looser and bouncier — bigger overshoot.
