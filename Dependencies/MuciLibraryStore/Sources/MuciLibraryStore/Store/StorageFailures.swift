@@ -39,7 +39,7 @@ extension LibraryStore {
     public static func newestUsableBackup(at root: URL, of id: String? = nil) -> BackupFile? {
         backups(at: root).first { file in
             guard let info = try? inspectBackup(file.url) else { return false }
-            return info.schemaVersion <= Schema.currentVersion && (id == nil || info.libraryID == id)
+            return info.schemaVersion == Schema.currentVersion && (id == nil || info.libraryID == id)
         }
     }
 
@@ -52,7 +52,7 @@ extension LibraryStore {
         defer { lease.release() }
         let info = try inspectBackup(backup)
         guard id == nil || info.libraryID == id else { throw BackupError.wrongLibrary }
-        guard info.schemaVersion <= Schema.currentVersion else { throw BackupError.newerSchema }
+        guard info.schemaVersion == Schema.currentVersion else { throw BackupError.newerSchema }
 
         let files = FileManager.default
         let database = root.appendingPathComponent("Library.sqlite"), incoming = root.appendingPathComponent("Library.sqlite.restoring")

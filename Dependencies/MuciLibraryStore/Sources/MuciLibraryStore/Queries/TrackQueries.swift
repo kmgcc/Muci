@@ -469,9 +469,12 @@ extension LibraryStore {
         }
     }
 
-    /// A playlist's members in its own order.
+    /// A playlist's members in its own order, as its page shows it.
     public func playlistTrackIDs(_ id: String) throws -> [String] {
-        try pool.read { db in try String.fetchAll(db, sql: "SELECT track_id FROM playlist_entry WHERE playlist_id = ? ORDER BY position", arguments: [id]) }
+        try pool.read { db in
+            let ids = try String.fetchAll(db, sql: "SELECT track_id FROM playlist_entry WHERE playlist_id = ? ORDER BY position", arguments: [id])
+            return try Self.isCustomReversed(db, .playlist(id)) ? ids.reversed() : ids
+        }
     }
 
     /// Makes these songs the playlist's members, in this order: missing ones
@@ -485,7 +488,8 @@ extension LibraryStore {
             try self.removeEntries(db, playlist: id, trackIDs: current.filter { !seen.contains($0) }, context: &context)
             _ = try self.insertEntries(db, playlist: id, trackIDs: wanted, at: nil, context: &context)
             let members = try String.fetchAll(db, sql: "SELECT track_id FROM playlist_entry WHERE playlist_id = ? ORDER BY position", arguments: [id])
-            let known = Set(members), ordered = wanted.filter(known.contains)
+            let known = Set(members), kept = wanted.filter(known.contains)
+            let ordered = try Self.isCustomReversed(db, .playlist(id)) ? kept.reversed() : kept
             guard ordered != members else { return }
             for (position, track) in ordered.enumerated() {
                 try db.execute(sql: "UPDATE playlist_entry SET position = ? WHERE playlist_id = ? AND track_id = ?", arguments: [position, id, track])

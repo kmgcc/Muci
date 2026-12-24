@@ -129,4 +129,58 @@ final class LibraryBrowseModelTests: XCTestCase {
         await settle()
         XCTAssertEqual(fake.saves.count, 3)
     }
+
+    /// The store settles an arrangement with the choice of custom, so the
+    /// page shows custom only after that; its direction applies at once.
+    func testCustomOrderShowsOnceItIsSaved() async {
+        let fake = FakeStorage()
+        let model = LibraryBrowseModel(storage: fake.storage)
+        model.select(.playlist("p1"))
+        await settle()
+
+        model.setTrackOrder(TrackOrder(sort: .custom, ascending: false))
+        XCTAssertEqual(model.trackOrder?.sort, .importedAt)
+        await settle()
+        XCTAssertEqual(model.trackOrder, TrackOrder(sort: .custom, ascending: false))
+        model.setTrackOrder(TrackOrder(sort: .custom, ascending: true))
+        XCTAssertEqual(model.trackOrder, TrackOrder(sort: .custom, ascending: true))
+
+        // A key picked before custom was shown wins.
+        model.setTrackOrder(TrackOrder(sort: .title, ascending: true))
+        model.setTrackOrder(TrackOrder(sort: .custom, ascending: true))
+        model.setTrackOrder(TrackOrder(sort: .duration, ascending: true))
+        await settle()
+        XCTAssertEqual(model.trackOrder, TrackOrder(sort: .duration, ascending: true))
+        XCTAssertEqual(fake.saves.last, "playlist:p1=duration,true")
+
+        model.setPlaylistOrder(CollectionOrder(sort: .custom, ascending: false))
+        XCTAssertEqual(model.collectionOrders.playlists, PlaylistSort.defaultOrder)
+        await settle()
+        XCTAssertEqual(model.collectionOrders.playlists, CollectionOrder(sort: .custom, ascending: false))
+    }
+
+    func testADragKeepsTheDirectionOfTheList() async {
+        let fake = FakeStorage()
+        let model = LibraryBrowseModel(storage: fake.storage)
+        model.select(.album("a1"))
+        await settle()
+        XCTAssertFalse(model.isAscending(.album("a1")))
+        model.adoptCustomOrder(ascending: false, for: .album("a1"))
+        XCTAssertEqual(model.trackOrder, TrackOrder(sort: .custom, ascending: false))
+        // Saved after the page was left.
+        model.adoptCustomOrder(ascending: true, for: .album("a2"))
+        XCTAssertEqual(model.trackOrder, TrackOrder(sort: .custom, ascending: false))
+        model.adoptCustomOrder(ascending: true, for: .allAlbums)
+        XCTAssertEqual(model.collectionOrders.albums, CollectionOrder(sort: .custom, ascending: true))
+    }
+
+    func testPlacesToGoLeaveOutThePageShown() {
+        let a = LibraryNavigator.Place(page: .artist("a"), name: "A"), b = LibraryNavigator.Place(page: .artist("b"), name: "B")
+        XCTAssertEqual(LibraryNavigator.choices([a, b], leaving: .allSongs), [a, b])
+        XCTAssertEqual(LibraryNavigator.choices([a, b], leaving: .artist("a")), [b])
+        XCTAssertEqual(LibraryNavigator.choices([a], leaving: .artist("a")), [a])
+        let same = [LibraryNavigator.Place(page: .album("1"), name: "精选", detail: "甲"), .init(page: .album("2"), name: "精选", detail: "乙"),
+                    .init(page: .album("3"), name: "单曲", detail: "甲")]
+        XCTAssertEqual(LibraryNavigator.labels(same), ["精选（甲）", "精选（乙）", "单曲"])
+    }
 }

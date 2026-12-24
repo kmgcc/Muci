@@ -83,7 +83,7 @@ extension LibraryStore {
             guard !members.isEmpty else { throw CommandError.notFound(albumID) }
             let scope = OrderScope.album(albumID)
             try self.putCustomOrder(db, scope, items: order.filter(members.contains), context: &context)
-            try self.activateCustomOrder(db, scope, context: &context)
+            try self.putSortChoice(db, scope, sortKey: Self.customKey, ascending: true, context: &context)
             let wanted = numbers.filter { members.contains($0.key) }
             var current: [String: Int] = [:]
             for row in try Row.fetchAll(db, sql: "SELECT track_id, number FROM album_track_number WHERE album_id = ?", arguments: [albumID]) {
@@ -300,7 +300,11 @@ extension LibraryStore {
         // Its place in the artist or album list.
         try db.execute(sql: "UPDATE OR IGNORE collection_custom_position SET item_id = ? WHERE item_id = ?", arguments: [target, id])
         try db.execute(sql: "DELETE FROM collection_custom_position WHERE item_id = ?", arguments: [id])
-        // Its own track order, unless the target has one.
+        // Its own track order, unless the target has one; stored ascending
+        // until the target's direction is known.
+        if try Self.isCustomReversed(db, OrderScope(type: type, id: id)) {
+            try reverseCustomOrder(db, OrderScope(type: type, id: id), context: &context)
+        }
         let targetOrdered = try Bool.fetchOne(db, sql: "SELECT 1 FROM collection_custom_position WHERE scope_type = ? AND scope_id = ? LIMIT 1",
                                               arguments: [type, target]) ?? false
         if !targetOrdered {
@@ -309,6 +313,9 @@ extension LibraryStore {
         try db.execute(sql: "DELETE FROM collection_custom_position WHERE scope_type = ? AND scope_id = ?", arguments: [type, id])
         try db.execute(sql: "UPDATE OR IGNORE collection_order SET scope_id = ? WHERE scope_type = ? AND scope_id = ?", arguments: [target, type, id])
         try db.execute(sql: "DELETE FROM collection_order WHERE scope_type = ? AND scope_id = ?", arguments: [type, id])
+        if !targetOrdered, try Self.isCustomReversed(db, OrderScope(type: type, id: target)) {
+            try reverseCustomOrder(db, OrderScope(type: type, id: target), context: &context)
+        }
         context.batch.orders.formUnion([OrderScope(type: type, id: target).key, OrderScope(type: type, id: id).key])
         context.batch.resources.insert(target)
     }

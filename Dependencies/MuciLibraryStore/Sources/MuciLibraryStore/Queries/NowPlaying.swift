@@ -121,16 +121,39 @@ extension LibraryStore {
         }
     }
 
-    /// The album and primary artist a track's "Show album / artist" menu
-    /// items open; nil when the track is gone.
-    public func trackOwners(_ id: String) throws -> (albumID: String?, artistID: String?)? {
-        try snapshot { db -> (albumID: String?, artistID: String?)? in
-            guard let row = try Row.fetchOne(db, sql: "SELECT album_id FROM track WHERE id = ?", arguments: [id]) else { return nil }
-            let artistID = try String.fetchOne(db, sql: """
-                SELECT artist_id FROM track_artist WHERE track_id = ? ORDER BY role != 'primary', role, position LIMIT 1
+    /// The album a track is in.
+    public func trackAlbumID(_ id: String) throws -> String? {
+        try pool.read { db in try String.fetchOne(db, sql: "SELECT album_id FROM track WHERE id = ?", arguments: [id]) }
+    }
+
+    /// The artists credited on a track, performers first, each once.
+    public func trackArtists(_ id: String) throws -> [ArtistCredit] {
+        try pool.read { db in
+            var seen: Set<String> = []
+            return try Row.fetchAll(db, sql: """
+                SELECT ta.artist_id, ta.role, ar.display_name FROM track_artist ta JOIN artist ar ON ar.id = ta.artist_id
+                WHERE ta.track_id = ? ORDER BY ta.role != 'primary', ta.role, ta.position
                 """, arguments: [id])
-            return (row["album_id"], artistID)
-        }.value
+                .map { ArtistCredit(artistID: $0["artist_id"], name: $0["display_name"], role: $0["role"]) }
+                .filter { seen.insert($0.artistID).inserted }
+        }
+    }
+
+    /// The albums that hold a song: the track's own first, then those with
+    /// another copy, a track of the same title by one of its artists.
+    public func albumsHoldingSong(_ id: String) throws -> [(id: String, title: String, artist: String)] {
+        try pool.read { db in
+            try Row.fetchAll(db, sql: """
+                SELECT a.id, a.display_title, a.artist_display FROM track t JOIN album a ON a.id = t.album_id OR (
+                  a.canonical_key != ?2 AND a.id IN (
+                    SELECT other.album_id FROM track other WHERE other.title_sort = t.title_sort AND EXISTS (
+                      SELECT 1 FROM track_artist mine JOIN track_artist theirs ON theirs.artist_id = mine.artist_id AND theirs.role = 'primary'
+                      JOIN artist ar ON ar.id = mine.artist_id
+                      WHERE mine.track_id = t.id AND mine.role = 'primary' AND theirs.track_id = other.id AND ar.canonical_name != ?3)))
+                WHERE t.id = ?1 ORDER BY a.id != t.album_id, a.title_sort, a.id
+                """, arguments: [id, LibraryText.normalizedAlbumKey(nil), LibraryText.normalizeArtist(nil)])
+                .map { ($0["id"], $0["display_title"], $0["artist_display"]) }
+        }
     }
 
     static func trackDescription(_ db: Database, trackID: String, albumID: String?, albumTitle: String,

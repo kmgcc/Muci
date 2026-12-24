@@ -187,9 +187,7 @@ public enum MigrationCommit {
     typealias Identity = (id: String, instance: String, name: String, mode: String, phase: String?)
 
     static func libraryIdentity(at root: URL) throws -> Identity {
-        var config = Configuration()
-        config.readonly = true
-        let queue = try DatabaseQueue(path: root.appendingPathComponent("Library.sqlite").path, configuration: config)
+        let queue = try LibraryStore.queueForReading(root.appendingPathComponent("Library.sqlite"))
         defer { try? queue.close() }
         return try queue.read { db in
             let row = try Row.fetchOne(db, sql: "SELECT id, instance_id, display_name, mode FROM library")!
@@ -214,9 +212,7 @@ public enum LegacyResumeDecision: Equatable, Sendable {
 extension LegacyMigrator {
     /// Compares the old library with the manifest recorded at the start.
     public static func resumeDecision(legacyRoot: URL, target: URL) throws -> LegacyResumeDecision {
-        var config = Configuration()
-        config.readonly = true
-        let queue = try DatabaseQueue(path: target.appendingPathComponent("Library.sqlite").path, configuration: config)
+        let queue = try LibraryStore.queueForReading(target.appendingPathComponent("Library.sqlite"))
         defer { try? queue.close() }
         let manifest = try queue.read { db in
             try Row.fetchAll(db, sql: "SELECT relative_path, size, mtime_ns, file_id FROM migration_source_item")

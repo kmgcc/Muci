@@ -24,6 +24,7 @@ struct StoreTrackListView: View {
     @State private var rowsTop: CGFloat = 0
     @State private var editRequest: TrackEditRequest?
     @State private var deletionRequest: TrackDeletionConfirmationRequest?
+    @Environment(UIStateViewModel.self) private var uiState
     @Environment(\.libraryTrackActions) private var trackActions
 
     private struct PageKey: Hashable {
@@ -168,7 +169,9 @@ struct StoreTrackListView: View {
                             appearance: browse.header,
                             canPlay: (page.summary.value?.count ?? 0) > 0,
                             onPlay: { playAll(page) },
-                            onOpenArtist: { browse.push(.artist($0)) },
+                            onOpenArtist: { artists in
+                                LibraryNavigator(session: session, uiState: uiState).showArtist(among: artists)
+                            },
                             selection: selection
                         )
                         Spacer().frame(height: 12)
@@ -506,7 +509,7 @@ private struct StoreTrackRows: View {
         } else {
             TrackActionMenuContent(
                 subject: TrackMenuSubject(id: model.id, isPlayable: !model.isMissing,
-                                          canRelocate: page.list.row(model.id.uuidString)?.canRelocate == true),
+                                          canRelocate: page.list.row(model.id.uuidString)?.canRelocate == true, artist: model.artist),
                 canSelectMultiple: !page.isSearching,
                 selectedPlaylistID: isMore ? nil : page.playlistID,
                 onSelectMultiple: { page.multiselect.begin(at: model.id) },

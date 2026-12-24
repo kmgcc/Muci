@@ -105,11 +105,11 @@ extension LibraryTrackActions {
         }
         actions.showAlbum = { [weak session, weak uiState] id in
             guard let session, let uiState else { return }
-            Self.show(id, in: session, uiState: uiState) { owners in owners.albumID.map(BrowseSelection.album) }
+            LibraryNavigator(session: session, uiState: uiState).showAlbum(ofTrack: id)
         }
         actions.showArtist = { [weak session, weak uiState] id in
             guard let session, let uiState else { return }
-            Self.show(id, in: session, uiState: uiState) { owners in owners.artistID.map(BrowseSelection.artist) }
+            LibraryNavigator(session: session, uiState: uiState).showArtist(ofTrack: id)
         }
 
         let writes = StoreLibraryWrites(session: session, uiState: uiState)
@@ -125,20 +125,5 @@ extension LibraryTrackActions {
         actions.editor = { id in AnyView(TrackEditSheet(editor: editor, trackID: id)) }
         actions.batchEditor = { ids in AnyView(BatchTrackEditSheet(editor: editor, trackIDs: ids)) }
         return actions
-    }
-
-    private static func show(
-        _ id: UUID,
-        in session: StoreLibrarySession,
-        uiState: UIStateViewModel,
-        target: @escaping @Sendable ((albumID: String?, artistID: String?)) -> BrowseSelection?
-    ) {
-        let id = id.uuidString
-        Task { @MainActor in
-            guard let owners = try? await session.read({ try $0.trackOwners(id) }),
-                  let destination = target(owners), let browse = session.browse else { return }
-            if uiState.contentMode != .library { uiState.contentMode = .library }
-            browse.push(destination)
-        }
     }
 }

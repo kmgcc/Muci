@@ -101,7 +101,7 @@ final class StoreLibraryWrites {
 
     /// A drag on All Playlists, All Albums or All Artists: these IDs, every
     /// one of the list's, become its custom order and the list switches to
-    /// it.
+    /// it, in the direction it has.
     func saveCollectionOrder(_ ids: [String], for selection: BrowseSelection) async {
         guard let session, !ids.isEmpty else { return }
         let scope: OrderScope
@@ -111,12 +111,14 @@ final class StoreLibraryWrites {
         case .allArtists: scope = .allArtists
         default: return
         }
+        let browse = session.browse, ascending = browse?.isAscending(selection) ?? true
+        await browse?.finishSaving()
         let saved = await attempt("未能保存排列顺序") {
-            _ = try await session.write { try await $0.setCustomOrder(scope, itemIDs: ids, activate: true) }
+            _ = try await session.write { try await $0.setCustomOrder(scope, itemIDs: ids, ascending: ascending) }
             return true
         }
         guard saved == true else { return }
-        session.browse?.adoptCustomCollectionOrder(selection)
+        browse?.adoptCustomOrder(ascending: ascending, for: selection)
     }
 
     /// A drag in a track list: these IDs, every one of the list's, become
@@ -124,24 +126,26 @@ final class StoreLibraryWrites {
     /// `commitManualTrackOrder`). All Songs has no custom order.
     func saveCustomOrder(_ ids: [String], for selection: BrowseSelection) async {
         guard let session, !ids.isEmpty else { return }
+        let browse = session.browse, ascending = browse?.isAscending(selection) ?? true
+        await browse?.finishSaving()
         let saved: Bool?
         switch selection {
         case .playlist(let id):
             saved = await attempt("未能保存歌曲顺序") {
-                _ = try await session.write { try await $0.reorderPlaylist(id, trackIDs: ids, activate: true) }
+                _ = try await session.write { try await $0.reorderPlaylist(id, trackIDs: ids, ascending: ascending) }
                 return true
             }
         case .album(let id), .artist(let id):
             let scope: OrderScope = if case .album = selection { .album(id) } else { .artist(id) }
             saved = await attempt("未能保存歌曲顺序") {
-                _ = try await session.write { try await $0.setCustomOrder(scope, itemIDs: ids, activate: true) }
+                _ = try await session.write { try await $0.setCustomOrder(scope, itemIDs: ids, ascending: ascending) }
                 return true
             }
         default:
             return
         }
-        guard saved == true, let browse = session.browse, browse.selection == selection else { return }
-        browse.adoptCustomTrackOrder()
+        guard saved == true else { return }
+        browse?.adoptCustomOrder(ascending: ascending, for: selection)
     }
 
     // MARK: Source bindings

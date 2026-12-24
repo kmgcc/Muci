@@ -28,6 +28,21 @@ extension TrackScope {
         if case .playlist = self { true } else { false }
     }
 
+    var isArtist: Bool {
+        if case .artist = self { true } else { false }
+    }
+
+    /// The sort keys this list offers. All Songs has no arrangement of its
+    /// own, and an artist's songs all have that artist.
+    public var sortKeys: [TrackSort] {
+        switch self {
+        case .all: TrackSort.allCases.filter { $0 != .custom }
+        case .artist: TrackSort.allCases.filter { $0 != .artist }
+        case .album, .playlist: TrackSort.allCases
+        case .folder: []
+        }
+    }
+
     /// Where this list's sort choice is saved (v1 `ordering.json` for All
     /// Songs, the sidecar for the others). Folders have none.
     public var orderScope: OrderScope? {
@@ -226,14 +241,15 @@ extension LibraryStore {
         case .custom:
             switch scope {
             case .playlist:
-                order = "pe.position"
+                order = "pe.position \(direction)"
             case .album(let id), .artist(let id):
-                // Tracks in the saved order first, the rest in library order.
+                // Tracks in the saved order first, the rest in library order;
+                // descending is exactly the reverse.
                 joins += " LEFT JOIN collection_custom_position cp ON cp.scope_type = ? AND cp.scope_id = ? AND cp.item_id = t.id"
                 joinArguments.append(scope.orderScopeType); joinArguments.append(id)
-                order = "cp.position IS NULL, cp.position, t.added_at, t.id"
+                order = "cp.position IS NULL \(direction), cp.position \(direction), t.added_at \(direction), t.id \(direction)"
             case .all, .folder:
-                order = "t.added_at, t.id"
+                order = "t.added_at \(direction), t.id \(direction)"
             }
         }
         let filter = conditions.isEmpty ? "" : " WHERE " + conditions.joined(separator: " AND ")
@@ -243,6 +259,12 @@ extension LibraryStore {
     public func trackIDs(scope: TrackScope, sort: TrackSort, ascending: Bool = true, playableOnly: Bool = false) throws -> Snapshot<[String]> {
         let (sql, arguments) = Self.trackIDsSQL(scope: scope, sort: sort, ascending: ascending, playableOnly: playableOnly)
         return try snapshot { db in try String.fetchAll(db, sql: sql, arguments: arguments) }
+    }
+
+    /// The list's tracks as its page shows them.
+    public func listedTrackIDs(_ scope: TrackScope, playableOnly: Bool = false) throws -> [String] {
+        let order = try trackOrder(for: scope)
+        return try trackIDs(scope: scope, sort: order.sort, ascending: order.ascending, playableOnly: playableOnly).value
     }
 
     // MARK: Rows (B) — fetched per visible window

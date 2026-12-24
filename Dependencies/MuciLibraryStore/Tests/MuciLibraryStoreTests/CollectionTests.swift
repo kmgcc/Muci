@@ -138,9 +138,12 @@ import Testing
         #expect(try f.store.trackOrder(for: .album(album)) == TrackOrder(sort: .title, ascending: true))
 
         // A custom choice needs saved positions, except in a playlist.
-        try await f.store.setCollectionOrder(.album(album), sortKey: "custom", ascending: true)
+        try await f.store.pool.write { db in
+            try db.execute(sql: "INSERT INTO collection_order (scope_type, scope_id, sort_key, sort_order) VALUES ('album', ?, 'custom', 'ascending')", arguments: [album])
+        }
         #expect(try f.store.trackOrder(for: .album(album)) == TrackOrder(sort: .title, ascending: true))
-        try await f.store.setCustomOrder(.album(album), itemIDs: [t])
+        try await f.store.setCollectionOrder(.album(album), sortKey: "custom", ascending: true)
+        #expect(try f.store.customOrder(.album(album)) == [t])
         #expect(try f.store.trackOrder(for: .album(album)) == TrackOrder(sort: .custom, ascending: true))
         try await f.store.setCollectionOrder(.playlist(playlist), sortKey: "custom", ascending: true)
         #expect(try f.store.trackOrder(for: .playlist(playlist)) == TrackOrder(sort: .custom, ascending: true))
@@ -148,6 +151,129 @@ import Testing
         // All Songs never opens in a custom order.
         try await f.store.setCollectionOrder(.allSongs, sortKey: "custom", ascending: false)
         #expect(try f.store.trackOrder(for: .all) == TrackOrder(sort: .importedAt, ascending: false))
+    }
+
+    /// What a playlist's page shows.
+    private func shown(_ f: Fixture, _ scope: TrackScope) throws -> [String] {
+        let order = try f.store.trackOrder(for: scope)
+        return try f.store.trackIDs(scope: scope, sort: order.sort, ascending: order.ascending).value
+    }
+
+    @Test func aPlaylistsCustomOrderFollowsItsDirection() async throws {
+        let f = try Fixture()
+        let a = try await f.track("A"), b = try await f.track("B"), c = try await f.track("C"), d = try await f.track("D"), e = try await f.track("E")
+        let id = try await f.store.createPlaylist(name: "P", trackIDs: [b, a, c])
+        let list = TrackScope.playlist(id)
+        func choose(_ key: String, _ ascending: Bool) async throws {
+            try await f.store.setCollectionOrder(.playlist(id), sortKey: key, ascending: ascending)
+        }
+
+        // Choosing custom shows the arrangement in either direction; the
+        // direction then turns it around.
+        try await choose("title", false)
+        #expect(try shown(f, list) == [c, b, a])
+        try await choose("custom", false)
+        #expect(try shown(f, list) == [b, a, c])
+        try await choose("custom", true)
+        #expect(try shown(f, list) == [c, a, b])
+        try await choose("custom", false)
+        #expect(try shown(f, list) == [b, a, c])
+
+        // Another key and back keeps it.
+        try await choose("title", true)
+        #expect(try shown(f, list) == [a, b, c])
+        #expect(try f.store.playlistTrackIDs(id) == [b, a, c])
+        try await choose("custom", true)
+        #expect(try shown(f, list) == [b, a, c])
+
+        // A drag keeps the direction and what it shows; new songs go on top
+        // descending, to the end ascending.
+        try await choose("title", false)
+        try await f.store.reorderPlaylist(id, trackIDs: [a, c, b], ascending: false)
+        #expect(try f.store.trackOrder(for: list) == TrackOrder(sort: .custom, ascending: false))
+        #expect(try shown(f, list) == [a, c, b])
+        try await f.store.addToPlaylist(id, trackIDs: [d])
+        #expect(try shown(f, list) == [d, a, c, b])
+        #expect(try f.store.playlistTrackIDs(id) == [d, a, c, b])
+        try await f.store.addToPlaylist(id, trackIDs: [e], at: 1)
+        #expect(try shown(f, list) == [d, e, a, c, b])
+        try await f.store.replacePlaylistTracks(id, with: [b, e, a])
+        #expect(try shown(f, list) == [b, e, a])
+        try await f.store.reorderPlaylist(id, trackIDs: [e, a, b])
+        #expect(try shown(f, list) == [e, a, b])
+        try await choose("custom", true)
+        try await f.store.addToPlaylist(id, trackIDs: [c])
+        #expect(try shown(f, list) == [b, a, e, c])
+    }
+
+    @Test func anAlbumOrArtistStartsItsCustomOrderFromWhatItShows() async throws {
+        let f = try Fixture()
+        let a = try await f.track("A", artist: "X", album: "Al"), b = try await f.track("B", artist: "X", album: "Al"), c = try await f.track("C", artist: "X", album: "Al")
+        let album: String = try #require(try f.column("SELECT album_id FROM track WHERE id = ?", [a]))
+        let artist: String = try #require(try f.column("SELECT artist_id FROM track_artist WHERE track_id = ?", [a]))
+        for (scope, order) in [(TrackScope.album(album), OrderScope.album(album)), (.artist(artist), .artist(artist))] {
+            try await f.store.setCollectionOrder(order, sortKey: "title", ascending: false)
+            try await f.store.setCollectionOrder(order, sortKey: "custom", ascending: false)
+            #expect(try f.store.trackOrder(for: scope) == TrackOrder(sort: .custom, ascending: false))
+            #expect(try shown(f, scope) == [c, b, a])
+            #expect(try f.store.customOrder(order) == [c, b, a])
+            try await f.store.setCollectionOrder(order, sortKey: "custom", ascending: true)
+            #expect(try shown(f, scope) == [a, b, c])
+            try await f.store.setCustomOrder(order, itemIDs: [b, c, a], ascending: false)
+            #expect(try shown(f, scope) == [b, c, a])
+        }
+        // A song that joins later: on top descending, last ascending.
+        let d = try await f.track("D", artist: "X", album: "Al")
+        #expect(try shown(f, .album(album)) == [d, b, c, a])
+        try await f.store.setCollectionOrder(.album(album), sortKey: "custom", ascending: true)
+        #expect(try shown(f, .album(album)) == [a, c, b, d])
+    }
+
+    @Test func anArtistsSongsAreNotSortedByArtist() async throws {
+        let f = try Fixture()
+        let b = try await f.track("B", artist: "X、Z"), a = try await f.track("A", artist: "Y、X")
+        let artist: String = try #require(try f.column("SELECT artist_id FROM track_artist WHERE credited_name = 'X' LIMIT 1"))
+        #expect(!TrackScope.artist(artist).sortKeys.contains(.artist))
+        #expect(TrackScope.playlist("P").sortKeys == TrackSort.allCases)
+        #expect(!TrackScope.all.sortKeys.contains(.custom))
+        // The All Songs choice, then the page's own from an older version.
+        try await f.store.setCollectionOrder(.allSongs, sortKey: "artist", ascending: true)
+        #expect(try f.store.trackOrder(for: .artist(artist)) == TrackOrder(sort: .title, ascending: true))
+        #expect(try f.store.trackOrder(for: .all) == TrackOrder(sort: .artist, ascending: true))
+        try await f.store.setCollectionOrder(.artist(artist), sortKey: "artist", ascending: false)
+        #expect(try f.store.trackOrder(for: .artist(artist)) == TrackOrder(sort: .title, ascending: false))
+        #expect(try shown(f, .artist(artist)) == [b, a])
+    }
+
+    @Test func theAllPagesTurnTheirCustomOrderAround() async throws {
+        let f = try Fixture()
+        let x = try await f.store.createPlaylist(name: "X"), y = try await f.store.createPlaylist(name: "Y"), z = try await f.store.createPlaylist(name: "Z")
+        func list() throws -> [String] {
+            let order = try f.store.collectionOrder(.allPlaylists, as: PlaylistSort.self) ?? PlaylistSort.defaultOrder
+            return try f.store.playlists(sortedBy: order.sort, ascending: order.ascending).value.map(\.id)
+        }
+        // By name, last first, until something else is chosen.
+        #expect(try list() == [z, y, x])
+        try await f.store.setCollectionOrder(.allPlaylists, sortKey: "custom", ascending: false)
+        #expect(try list() == [z, y, x])
+        try await f.store.setCollectionOrder(.allPlaylists, sortKey: "custom", ascending: true)
+        #expect(try list() == [x, y, z])
+        try await f.store.setCustomOrder(.allPlaylists, itemIDs: [y, z, x], ascending: true)
+        try await f.store.setCollectionOrder(.allPlaylists, sortKey: "name", ascending: false)
+        try await f.store.setCollectionOrder(.allPlaylists, sortKey: "custom", ascending: false)
+        #expect(try list() == [y, z, x])
+    }
+
+    @Test func aSongLeadsToEveryArtistAndAlbumItBelongsTo() async throws {
+        let f = try Fixture()
+        let song = try await f.track("Song", artist: "X、Y", album: "Album")
+        _ = try await f.track("Song", artist: "Y", album: "Single")
+        _ = try await f.track("Song", artist: "Other", album: "Elsewhere")
+        _ = try await f.track("Another", artist: "X", album: "Third")
+        #expect(try f.store.trackArtists(song).map(\.name) == ["X", "Y"])
+        #expect(try f.store.albumsHoldingSong(song).map(\.title) == ["Album", "Single"])
+        #expect(try f.store.trackAlbumID(song) == f.store.albumsHoldingSong(song).first?.id)
+        #expect(try f.store.albumsHoldingSong("missing").isEmpty)
     }
 
     @Test func aPlaylistsEntriesAreItsOnlyCustomOrder() async throws {
@@ -159,7 +285,7 @@ import Testing
         try await f.store.addToPlaylist(playlist, trackIDs: [a, b, c])
         #expect(try f.store.trackIDs(scope: .playlist(playlist), sort: .custom).value == [a, b, c])
         await #expect(throws: CommandError.self) { try await f.store.setCustomOrder(.playlist(playlist), itemIDs: [c, a]) }
-        try await f.store.reorderPlaylist(playlist, trackIDs: [c, a, b], activate: true)
+        try await f.store.reorderPlaylist(playlist, trackIDs: [c, a, b], ascending: true)
         #expect(try f.store.trackIDs(scope: .playlist(playlist), sort: .custom).value == [c, a, b])
         #expect(try f.store.trackOrder(for: .playlist(playlist)) == TrackOrder(sort: .custom, ascending: true))
     }
@@ -208,7 +334,7 @@ import Testing
         let detail = try #require(try f.store.albumDetail(albumID).value)
         #expect(detail.title == "Beta")
         #expect(detail.artist == "Zed")
-        #expect(detail.artistID == artistID)
+        #expect(detail.artists.map(\.artistID) == [artistID])
         #expect(detail.year == 2020)
         #expect(detail.albumType == "EP")
         #expect(detail.genres == ["Pop", "Rock"])

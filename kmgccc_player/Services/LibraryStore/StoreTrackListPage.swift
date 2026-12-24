@@ -57,7 +57,7 @@ final class StoreTrackListPage {
 
     @ObservationIgnored private var searchTask: Task<Void, Never>?
     @ObservationIgnored private var indexTask: Task<Void, Never>?
-    @ObservationIgnored private var uuidIDs: (seq: Int64, revision: Int, count: Int, ids: [UUID]) = (-1, -1, 0, [])
+    @ObservationIgnored private var parsedIDs: (source: [String], uuids: [UUID]) = ([], [])
 
     @ObservationIgnored private weak var session: StoreLibrarySession?
     @ObservationIgnored private let playback: Playback
@@ -110,11 +110,10 @@ final class StoreTrackListPage {
     /// The list as UUIDs, for selection and reordering; parsed once per list.
     var orderedUUIDs: [UUID] {
         guard let ids else { return [] }
-        let seq = list.ids.seq
-        if uuidIDs.seq != seq || uuidIDs.revision != matchesRevision || uuidIDs.count != ids.count {
-            uuidIDs = (seq, matchesRevision, ids.count, ids.compactMap(UUID.init(uuidString:)))
-        }
-        return uuidIDs.ids
+        // The same songs in another order are another list; comparing an
+        // unchanged array costs nothing.
+        if parsedIDs.source != ids { parsedIDs = (ids, ids.compactMap(UUID.init(uuidString:))) }
+        return parsedIDs.uuids
     }
 
     /// Playlists, albums and artists keep a custom order; All Songs does not.

@@ -74,13 +74,10 @@ public enum LibraryFolder: Equatable, Sendable {
         let database = root.appendingPathComponent("Library.sqlite")
         if LibraryStore.hasLostItsDatabase(root) { throw LibraryStoreError.damaged }
         if files.fileExists(atPath: database.path) {
-            var configuration = Configuration()
-            configuration.readonly = true
-            configuration.busyMode = .timeout(5)
-            let queue = try DatabaseQueue(path: database.path, configuration: configuration)
+            let queue = try LibraryStore.queueForReading(database)
             defer { try? queue.close() }
             let info = try queue.read { db -> LibraryInfo? in
-                guard try !Schema.inspect(db, steps: Schema.steps).isEmpty else { return nil }
+                guard try !Schema.isEmpty(db) else { return nil }
                 return try LibraryInfo.fetch(db)
             }
             return info.map(LibraryFolder.library) ?? .empty

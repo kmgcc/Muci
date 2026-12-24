@@ -40,8 +40,8 @@ public struct TrackStats: Sendable, Equatable {
     }
 }
 
-/// How a play came about and ended, as it happened. Rows written before
-/// these were recorded have none of it.
+/// How a play came about and ended, as it happened. Plays migrated
+/// from the JSON format have none of it.
 public struct PlaybackEventDetails: Sendable, Equatable {
     /// What started the song: chosen, next, previous, automatic, …
     public var startReason: String?

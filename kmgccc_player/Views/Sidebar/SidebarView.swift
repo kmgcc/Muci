@@ -566,6 +566,9 @@ struct SidebarView: View {
         .sheet(item: $uiState.pendingAudioAreaChoice) { request in
             AudioProgramAreaChoiceView(request: request)
         }
+        .sheet(item: $uiState.libraryPlaceChoice) { choice in
+            LibraryPlaceChoiceView(choice: choice)
+        }
         .sheet(isPresented: $showingLibraryImportStatus) {
             LibraryImportStatusDialogView(
                 reports: uiState.libraryImportFailureReports,

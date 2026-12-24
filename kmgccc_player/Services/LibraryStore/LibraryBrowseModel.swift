@@ -122,7 +122,9 @@ final class LibraryBrowseModel {
     @ObservationIgnored private let storage: LibraryBrowseStorage
     @ObservationIgnored private var trackOrderRead: Task<Void, Never>?
     /// Saves run one after another so the last choice is the one stored.
-    @ObservationIgnored private var lastSave: Task<Void, Never>?
+    @ObservationIgnored private var lastSave: Task<Bool, Never>?
+    /// Lists about to show their custom order, by saved scope.
+    @ObservationIgnored private var customEntries: [OrderScope: Task<Void, Never>] = [:]
 
     init(storage: LibraryBrowseStorage) {
         self.storage = storage
@@ -250,47 +252,85 @@ final class LibraryBrowseModel {
     // MARK: Sort choices
 
     func setAlbumOrder(_ order: CollectionOrder<AlbumSort>) {
-        guard order != collectionOrders.albums else { return }
-        collectionOrders.albums = order
-        save(.allAlbums, order.sort.rawValue, order.ascending)
+        choose(order, \.albums, for: .allAlbums)
     }
 
     func setArtistOrder(_ order: CollectionOrder<ArtistSort>) {
-        guard order != collectionOrders.artists else { return }
-        collectionOrders.artists = order
-        save(.allArtists, order.sort.rawValue, order.ascending)
+        choose(order, \.artists, for: .allArtists)
     }
 
     func setPlaylistOrder(_ order: CollectionOrder<PlaylistSort>) {
-        guard order != collectionOrders.playlists else { return }
-        collectionOrders.playlists = order
-        save(.allPlaylists, order.sort.rawValue, order.ascending)
+        choose(order, \.playlists, for: .allPlaylists)
+    }
+
+    private func choose<Sort>(_ order: CollectionOrder<Sort>, _ list: WritableKeyPath<CollectionOrders, CollectionOrder<Sort>>,
+                              for scope: OrderScope) {
+        let shown = collectionOrders[keyPath: list]
+        guard order != shown else { return }
+        customEntries[scope]?.cancel()
+        let saving = save(scope, order.sort.rawValue, order.ascending)
+        // The arrangement is settled with the choice; reading it earlier
+        // would show it the wrong way round for a moment.
+        guard order.sort.rawValue == TrackSort.custom.rawValue, shown.sort.rawValue != TrackSort.custom.rawValue else {
+            collectionOrders[keyPath: list] = order
+            return
+        }
+        customEntries[scope] = Task {
+            guard await saving.value, !Task.isCancelled else { return }
+            self.collectionOrders[keyPath: list] = order
+        }
     }
 
     /// The selected track list's order, saved for that list.
     func setTrackOrder(_ order: TrackOrder) {
         guard let scope = selection.trackScope?.orderScope, order != trackOrder else { return }
         trackOrderRead?.cancel()
-        trackOrder = order
-        save(scope, order.sort.rawValue, order.ascending)
+        let saving = save(scope, order.sort.rawValue, order.ascending)
+        // As in `choose`.
+        guard order.sort == .custom, trackOrder?.sort != .custom else {
+            trackOrder = order
+            return
+        }
+        let target = selection
+        trackOrderRead = Task {
+            guard await saving.value, !Task.isCancelled, self.selection == target else { return }
+            self.trackOrder = order
+        }
     }
 
-    /// A collection drag saved the list's custom order and made it the
-    /// sort choice in the same command; only the shown choice follows.
-    func adoptCustomCollectionOrder(_ selection: BrowseSelection) {
+    /// The direction of the list shown, which a drag in it keeps.
+    func isAscending(_ selection: BrowseSelection) -> Bool {
         switch selection {
-        case .allPlaylists: collectionOrders.playlists = CollectionOrder(sort: .custom, ascending: true)
-        case .allAlbums: collectionOrders.albums = CollectionOrder(sort: .custom, ascending: true)
-        case .allArtists: collectionOrders.artists = CollectionOrder(sort: .custom, ascending: true)
-        default: break
+        case .allPlaylists: collectionOrders.playlists.ascending
+        case .allAlbums: collectionOrders.albums.ascending
+        case .allArtists: collectionOrders.artists.ascending
+        default: trackOrder?.ascending ?? true
         }
+    }
+
+    /// Choices made before a drag are stored before it is.
+    func finishSaving() async {
+        _ = await lastSave?.value
     }
 
     /// A drag saved the list's custom order and made it the sort choice in
     /// the same command; only the shown choice follows.
-    func adoptCustomTrackOrder() {
-        trackOrderRead?.cancel()
-        trackOrder = TrackOrder(sort: .custom, ascending: true)
+    func adoptCustomOrder(ascending: Bool, for selection: BrowseSelection) {
+        switch selection {
+        case .allPlaylists:
+            customEntries[.allPlaylists]?.cancel()
+            collectionOrders.playlists = CollectionOrder(sort: .custom, ascending: ascending)
+        case .allAlbums:
+            customEntries[.allAlbums]?.cancel()
+            collectionOrders.albums = CollectionOrder(sort: .custom, ascending: ascending)
+        case .allArtists:
+            customEntries[.allArtists]?.cancel()
+            collectionOrders.artists = CollectionOrder(sort: .custom, ascending: ascending)
+        default:
+            guard self.selection == selection else { return }
+            trackOrderRead?.cancel()
+            trackOrder = TrackOrder(sort: .custom, ascending: ascending)
+        }
     }
 
     /// Sort choices were changed outside the window.
@@ -317,16 +357,21 @@ final class LibraryBrowseModel {
         }
     }
 
-    private func save(_ scope: OrderScope, _ sortKey: String, _ ascending: Bool) {
+    @discardableResult
+    private func save(_ scope: OrderScope, _ sortKey: String, _ ascending: Bool) -> Task<Bool, Never> {
         let previous = lastSave
-        lastSave = Task { [storage] in
-            await previous?.value
+        let saving = Task { [storage] in
+            _ = await previous?.value
             do {
                 try await storage.saveOrder(scope, sortKey, ascending)
+                return true
             } catch {
                 Log.error("[Browse] sort choice not saved for \(scope.type): \(error)", category: .library)
+                return false
             }
         }
+        lastSave = saving
+        return saving
     }
 }
 

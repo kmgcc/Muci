@@ -55,6 +55,8 @@ import Testing
         #expect(try f.store.automaticBackup(availableBytes: plenty) == (try f.store.changeSeq() > 0 ? .due : .current))
         let id = try await f.track("A")
         #expect(try f.store.automaticBackup(availableBytes: plenty) == .due)
+        // A new library starts its own two days.
+        #expect(try !f.store.isAutomaticBackupOverdue())
         guard case .noSpace(let required, 5) = try f.store.automaticBackup(availableBytes: 5) else { Issue.record("space not checked"); return }
         #expect(required > LibraryStore.backupReserveBytes)
 

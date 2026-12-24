@@ -213,6 +213,7 @@ final class UIStateViewModel {
     var sidebarNotice: SidebarNotice?
     private var queuedSidebarNotices: [SidebarNotice] = []
     var pendingAudioAreaChoice: AudioProgramAreaChoice?
+    var libraryPlaceChoice: LibraryPlaceChoice?
     private var queuedAudioChoices: [AudioProgramAreaChoice] = []
     var pendingAudioExpansions: [AudioProgramExpansionProposal] = []
 
@@ -501,6 +502,7 @@ final class UIStateViewModel {
         let choices = queuedAudioChoices + (pendingAudioAreaChoice.map { [$0] } ?? [])
         queuedAudioChoices.removeAll()
         pendingAudioAreaChoice = nil
+        libraryPlaceChoice = nil
         choices.forEach { $0.finish(nil) }
     }
 

@@ -20,7 +20,7 @@ struct StoreDetailHeaderView: View {
     let appearance: DetailHeaderAppearance
     let canPlay: Bool
     let onPlay: () -> Void
-    let onOpenArtist: (String) -> Void
+    let onOpenArtist: ([ArtistCredit]) -> Void
     /// The page the header heads; nil leaves it read-only.
     var selection: BrowseSelection?
 
@@ -281,8 +281,8 @@ struct StoreDetailHeaderView: View {
         let text = Text(header.subtitle)
             .font(.callout)
             .foregroundStyle(palette.secondaryColor)
-        if let artistID = header.subtitleArtistID {
-            Button { onOpenArtist(artistID) } label: { text }
+        if !header.subtitleArtists.isEmpty {
+            Button { onOpenArtist(header.subtitleArtists) } label: { text }
                 .buttonStyle(.plain)
         } else {
             text

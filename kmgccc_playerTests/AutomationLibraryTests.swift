@@ -559,6 +559,11 @@ final class AutomationLibraryTests: XCTestCase {
         XCTAssertEqual(order["itemIDs"] as? [String], [dusk, dawn, noon])
         try await refused(.conflict, AutomationMethod.libraryOrderSet, ["playlistID": playlist, "sortKey": "title", "expectedRevision": try XCTUnwrap(before["revision"] as? String)])
 
+        // A custom order has a direction too.
+        let direction = try XCTUnwrap(order["direction"] as? String)
+        order = try await ask(AutomationMethod.libraryOrderSet, ["playlistID": playlist, "direction": direction == "ascending" ? "descending" : "ascending"])
+        XCTAssertEqual(order["itemIDs"] as? [String], [noon, dawn, dusk])
+
         // The window follows.
         let browse = try XCTUnwrap(host.storeSession?.browse)
         try await ask(AutomationMethod.libraryOrderSet, ["scope": "allPlaylists", "itemIDs": [playlist]])

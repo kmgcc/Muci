@@ -92,39 +92,54 @@ public struct SourceInput: Sendable {
 extension LibraryStore {
     // MARK: Ordering
 
-    /// v1 sort keys are kept as strings ("title", "custom", …).
+    // A custom order is one arrangement read in the list's direction: stored
+    // positions run ascending, and a list sorted by custom descending shows
+    // them last first. Songs that join later go to the end of the positions,
+    // so they show at the end ascending and on top descending, as in v1.
+    // Callers name items in the order shown; how they are stored stays here.
+
+    /// Saves the list's sort choice; keys are strings ("title", "custom", …).
+    /// Choosing custom shows the arrangement as it was made, in either
+    /// direction, and starts from the order shown when there is none.
+    /// Changing the direction of a custom order turns it around.
     @discardableResult
     public func setCollectionOrder(_ scope: OrderScope, sortKey: String, ascending: Bool) async throws -> LibraryChangeBatch? {
-        let order = ascending ? "ascending" : "descending"
-        return try await perform { db, context in
-            let current = try Row.fetchOne(db, sql: "SELECT sort_key, sort_order FROM collection_order WHERE scope_type = ? AND scope_id = ?",
-                                           arguments: [scope.type, scope.id])
-            if let current, current["sort_key"] as String == sortKey, current["sort_order"] as String == order { return }
-            try db.execute(sql: "INSERT OR REPLACE INTO collection_order (scope_type, scope_id, sort_key, sort_order) VALUES (?, ?, ?, ?)",
-                           arguments: [scope.type, scope.id, sortKey, order])
-            context.batch.orders.insert(scope.key)
+        try await perform { db, context in
+            let wasCustom = try Self.showsCustomOrder(db, scope)
+            if sortKey == Self.customKey, !wasCustom {
+                if try !Self.isArranged(db, scope) {
+                    try self.putCustomOrder(db, scope, items: try self.shownItems(db, scope), context: &context)
+                }
+                if !ascending { try self.reverseCustomOrder(db, scope, context: &context) }
+            } else if sortKey != Self.customKey, try Self.isCustomReversed(db, scope) {
+                try self.reverseCustomOrder(db, scope, context: &context)
+            }
+            try self.putSortChoice(db, scope, sortKey: sortKey, ascending: ascending, context: &context)
         }
     }
 
-    /// Replaces the custom order. Duplicates keep their first place.
-    /// `activate` also makes custom the scope's sort choice, in the same
-    /// transaction (a drag in a sorted list, v1 `commitManualTrackOrder`).
+    /// Replaces the custom order with `itemIDs`, in the order shown.
+    /// Duplicates keep their first place. `ascending` also makes custom, in
+    /// that direction, the scope's sort choice (a drag in a sorted list).
     /// Playlists order their members with `reorderPlaylist` instead.
     @discardableResult
-    public func setCustomOrder(_ scope: OrderScope, itemIDs: [String], activate: Bool = false) async throws -> LibraryChangeBatch? {
+    public func setCustomOrder(_ scope: OrderScope, itemIDs: [String], ascending: Bool? = nil) async throws -> LibraryChangeBatch? {
         guard scope.type != "playlist" else { throw CommandError.invalid("a playlist's order is its entries': use reorderPlaylist") }
         var seen = Set<String>()
         let items = itemIDs.filter { seen.insert($0).inserted }
         return try await perform { db, context in
-            try self.putCustomOrder(db, scope, items: items, context: &context)
-            if activate { try self.activateCustomOrder(db, scope, context: &context) }
+            let isReversed = try ascending.map { !$0 } ?? Self.isCustomReversed(db, scope)
+            try self.putCustomOrder(db, scope, items: isReversed ? items.reversed() : items, context: &context)
+            if let ascending { try self.putSortChoice(db, scope, sortKey: Self.customKey, ascending: ascending, context: &context) }
         }
     }
 
-    /// Replaces the scope's saved positions with `items`, already free of duplicates.
+    static let customKey = "custom"
+
+    /// Replaces the scope's saved positions with `items`, ascending and
+    /// already free of duplicates.
     func putCustomOrder(_ db: Database, _ scope: OrderScope, items: [String], context: inout CommandContext) throws {
-        let current = try String.fetchAll(db, sql: "SELECT item_id FROM collection_custom_position WHERE scope_type = ? AND scope_id = ? ORDER BY position",
-                                          arguments: [scope.type, scope.id])
+        let current = try Self.customPositions(db, scope)
         guard current != items else { return }
         try db.execute(sql: "DELETE FROM collection_custom_position WHERE scope_type = ? AND scope_id = ?", arguments: [scope.type, scope.id])
         let statement = try db.makeStatement(sql: "INSERT INTO collection_custom_position (scope_type, scope_id, item_id, position) VALUES (?, ?, ?, ?)")
@@ -134,14 +149,80 @@ extension LibraryStore {
         context.batch.orders.insert(scope.key)
     }
 
-    /// Makes custom, ascending, the scope's sort choice.
-    func activateCustomOrder(_ db: Database, _ scope: OrderScope, context: inout CommandContext) throws {
-        let current = try Row.fetchOne(db, sql: "SELECT sort_key, sort_order FROM collection_order WHERE scope_type = ? AND scope_id = ?",
-                                       arguments: [scope.type, scope.id])
-        if let current, current["sort_key"] as String == "custom", current["sort_order"] as String == "ascending" { return }
-        try db.execute(sql: "INSERT OR REPLACE INTO collection_order (scope_type, scope_id, sort_key, sort_order) VALUES (?, ?, 'custom', 'ascending')",
-                       arguments: [scope.type, scope.id])
+    func putSortChoice(_ db: Database, _ scope: OrderScope, sortKey: String, ascending: Bool, context: inout CommandContext) throws {
+        if let current = try Self.savedOrder(db, scope), current == (sortKey, ascending) { return }
+        try db.execute(sql: "INSERT OR REPLACE INTO collection_order (scope_type, scope_id, sort_key, sort_order) VALUES (?, ?, ?, ?)",
+                       arguments: [scope.type, scope.id, sortKey, ascending ? "ascending" : "descending"])
         context.batch.orders.insert(scope.key)
+    }
+
+    /// Turns the stored positions around, so that a change of direction
+    /// leaves the arrangement as it is shown.
+    func reverseCustomOrder(_ db: Database, _ scope: OrderScope, context: inout CommandContext) throws {
+        if scope.type == "playlist" {
+            try db.execute(sql: """
+                UPDATE playlist_entry SET position = last.position - playlist_entry.position
+                FROM (SELECT max(position) AS position FROM playlist_entry WHERE playlist_id = ?1) AS last WHERE playlist_id = ?1
+                """, arguments: [scope.id])
+            if db.changesCount > 1 { context.batch.playlistEntries.insert(scope.id) }
+        } else {
+            try putCustomOrder(db, scope, items: try Self.customPositions(db, scope).reversed(), context: &context)
+        }
+    }
+
+    private static func customPositions(_ db: Database, _ scope: OrderScope) throws -> [String] {
+        try String.fetchAll(db, sql: "SELECT item_id FROM collection_custom_position WHERE scope_type = ? AND scope_id = ? ORDER BY position",
+                            arguments: [scope.type, scope.id])
+    }
+
+    static func savedOrder(_ db: Database, _ scope: OrderScope) throws -> (sortKey: String, ascending: Bool)? {
+        try Row.fetchOne(db, sql: "SELECT sort_key, sort_order FROM collection_order WHERE scope_type = ? AND scope_id = ?",
+                         arguments: [scope.type, scope.id])
+            .map { ($0["sort_key"], ($0["sort_order"] as String) != "descending") }
+    }
+
+    /// A playlist always has its entries' order; any other list has a
+    /// custom order once positions are saved.
+    static func isArranged(_ db: Database, _ scope: OrderScope) throws -> Bool {
+        if scope.type == "playlist" { return true }
+        return try Bool.fetchOne(db, sql: "SELECT 1 FROM collection_custom_position WHERE scope_type = ? AND scope_id = ? LIMIT 1",
+                                 arguments: [scope.type, scope.id]) ?? false
+    }
+
+    private static func showsCustomOrder(_ db: Database, _ scope: OrderScope) throws -> Bool {
+        guard try savedOrder(db, scope)?.sortKey == customKey else { return false }
+        return try isArranged(db, scope)
+    }
+
+    /// The list is sorted by custom descending: positions show last first.
+    static func isCustomReversed(_ db: Database, _ scope: OrderScope) throws -> Bool {
+        guard let saved = try savedOrder(db, scope), saved.sortKey == customKey else { return false }
+        return !saved.ascending
+    }
+
+    /// Everything in the list, in the order it is shown now.
+    private func shownItems(_ db: Database, _ scope: OrderScope) throws -> [String] {
+        func ids<Sort>(_ standard: CollectionOrder<Sort>, _ list: (CollectionOrder<Sort>) throws -> [String]) throws -> [String] {
+            let saved = try Self.savedOrder(db, scope).flatMap { saved in
+                Sort(rawValue: saved.sortKey).map { CollectionOrder(sort: $0, ascending: saved.ascending) }
+            }
+            return try list(saved ?? standard)
+        }
+        switch scope {
+        case .allAlbums: return try ids(AlbumSort.defaultOrder) { try self.albums(db, sortedBy: $0.sort, ascending: $0.ascending).map(\.id) }
+        case .allArtists: return try ids(ArtistSort.defaultOrder) { try self.artists(db, sortedBy: $0.sort, ascending: $0.ascending).map(\.id) }
+        case .allPlaylists: return try ids(PlaylistSort.defaultOrder) { try self.playlists(db, sortedBy: $0.sort, ascending: $0.ascending).map(\.id) }
+        default:
+            let list: TrackScope
+            switch scope.type {
+            case "album": list = .album(scope.id)
+            case "artist": list = .artist(scope.id)
+            default: return []
+            }
+            let order = try Self.trackOrder(db, for: list)
+            let (sql, arguments) = Self.trackIDsSQL(scope: list, sort: order.sort, ascending: order.ascending, playableOnly: false)
+            return try String.fetchAll(db, sql: sql, arguments: arguments)
+        }
     }
 
     /// A top-level list's saved choice; `nil` when none or not a key of `Sort`.
@@ -150,11 +231,7 @@ extension LibraryStore {
     }
 
     public func collectionOrder(_ scope: OrderScope) throws -> (sortKey: String, ascending: Bool)? {
-        try pool.read { db in
-            try Row.fetchOne(db, sql: "SELECT sort_key, sort_order FROM collection_order WHERE scope_type = ? AND scope_id = ?",
-                             arguments: [scope.type, scope.id])
-                .map { ($0["sort_key"], ($0["sort_order"] as String) != "descending") }
-        }
+        try pool.read { db in try Self.savedOrder(db, scope) }
     }
 
     /// The order a track list opens in:
@@ -163,31 +240,29 @@ extension LibraryStore {
     /// one exists: a playlist always has its entry order, an album or artist
     /// needs saved positions.
     public func trackOrder(for scope: TrackScope) throws -> TrackOrder {
-        try pool.read { db in
-            func saved(_ scope: OrderScope) throws -> (sort: TrackSort?, ascending: Bool)? {
-                try Row.fetchOne(db, sql: "SELECT sort_key, sort_order FROM collection_order WHERE scope_type = ? AND scope_id = ?",
-                                 arguments: [scope.type, scope.id])
-                    .map { (TrackSort(rawValue: $0["sort_key"]), ($0["sort_order"] as String) != "descending") }
-            }
-            let allSongs = try saved(.allSongs)
-            let fallback = TrackOrder(sort: allSongs?.sort.flatMap { $0 == .custom ? nil : $0 } ?? .importedAt,
-                                      ascending: allSongs?.ascending ?? false)
-            guard scope != .all, let orderScope = scope.orderScope else { return fallback }
-            guard let own = try saved(orderScope), let sort = own.sort else { return fallback }
-            if sort == .custom, !scope.isPlaylist {
-                let positions = try Bool.fetchOne(db, sql: "SELECT 1 FROM collection_custom_position WHERE scope_type = ? AND scope_id = ? LIMIT 1",
-                                                  arguments: [orderScope.type, orderScope.id]) ?? false
-                guard positions else { return fallback }
-            }
-            return TrackOrder(sort: sort, ascending: own.ascending)
-        }
+        try pool.read { db in try Self.trackOrder(db, for: scope) }
     }
 
+    static func trackOrder(_ db: Database, for scope: TrackScope) throws -> TrackOrder {
+        // An artist's songs by artist are its songs by title.
+        func offered(_ sort: TrackSort) -> TrackSort { scope.isArtist && sort == .artist ? .title : sort }
+        let allSongs = try savedOrder(db, .allSongs)
+        let shared = allSongs.flatMap { TrackSort(rawValue: $0.sortKey) }.flatMap { $0 == .custom ? nil : $0 }
+        let fallback = TrackOrder(sort: offered(shared ?? .importedAt), ascending: allSongs?.ascending ?? false)
+        guard scope != .all, let orderScope = scope.orderScope,
+              let own = try savedOrder(db, orderScope), let sort = TrackSort(rawValue: own.sortKey) else { return fallback }
+        if sort == .custom, try !isArranged(db, orderScope) { return fallback }
+        return TrackOrder(sort: offered(sort), ascending: own.ascending)
+    }
+
+    /// The saved custom order as the list shows it.
     public func customOrder(_ scope: OrderScope) throws -> [String] {
-        try pool.read { db in
-            try String.fetchAll(db, sql: "SELECT item_id FROM collection_custom_position WHERE scope_type = ? AND scope_id = ? ORDER BY position",
-                                arguments: [scope.type, scope.id])
-        }
+        try pool.read { db in try Self.shownCustomOrder(db, scope) }
+    }
+
+    static func shownCustomOrder(_ db: Database, _ scope: OrderScope) throws -> [String] {
+        let items = try customPositions(db, scope)
+        return try isCustomReversed(db, scope) ? items.reversed() : items
     }
 
     // MARK: Settings

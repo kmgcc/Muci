@@ -102,15 +102,19 @@ struct TrackMenuSubject: Equatable {
     /// A referenced file outside every source, which the user can point at
     /// its new place.
     let canRelocate: Bool
+    /// The artist line; several names lead to several artists.
+    let artist: String
 
-    init(id: UUID, isPlayable: Bool, canRelocate: Bool = false) {
+    init(id: UUID, isPlayable: Bool, canRelocate: Bool = false, artist: String = "") {
         self.id = id
+        self.artist = artist
         self.isPlayable = isPlayable
         self.canRelocate = canRelocate
     }
 
     init(_ track: Track) {
         id = track.id
+        artist = track.artist
         isPlayable = track.availability.isPlayable
         if track.availability != .available, case let .referenced(locator) = track.mediaLocator {
             canRelocate = locator.sourceMemberships.isEmpty
@@ -493,8 +497,9 @@ struct TrackActionMenuContent: View {
 
     private var shouldShowArtistNavigation: Bool {
         guard actions.showArtist != nil else { return false }
+        // On an artist's page, for the others who made the song.
         guard case .artist = actions.selection() else { return true }
-        return false
+        return LibraryNormalization.artistComponents(subject.artist).count > 1
     }
 
     private var shouldShowAlbumNavigation: Bool {

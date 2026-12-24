@@ -161,9 +161,7 @@ extension LibraryStore {
                     userTitle: userTitles[id])
             }
             let scope = OrderScope.album(albumID)
-            let positions = try String.fetchAll(db, sql: """
-                SELECT item_id FROM collection_custom_position WHERE scope_type = ? AND scope_id = ? ORDER BY position
-                """, arguments: [scope.type, scope.id])
+            let positions = try Self.shownCustomOrder(db, scope)
             var numbers: [String: Int] = [:]
             for row in try Row.fetchAll(db, sql: "SELECT track_id, number FROM album_track_number WHERE album_id = ?", arguments: [albumID]) {
                 numbers[row["track_id"]] = row["number"]
@@ -175,8 +173,7 @@ extension LibraryStore {
                 albumType: EffectiveMetadata.text(fields["albumType"]) ?? "",
                 qqMusicAlbumMid: try Self.externalID(db, type: "album", id: albumID),
                 isDiscImage: wholeFiles == 0, customOrder: positions.isEmpty ? nil : positions,
-                sortKey: try String.fetchOne(db, sql: "SELECT sort_key FROM collection_order WHERE scope_type = ? AND scope_id = ?",
-                                             arguments: [scope.type, scope.id]),
+                sortKey: try Self.savedOrder(db, scope)?.sortKey,
                 catalogNumbers: numbers, tracks: tracks)
         }
     }

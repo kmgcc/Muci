@@ -84,10 +84,11 @@ extension LibraryStore {
     /// The covers of a playlist's songs, in playlist order, for drawing one.
     public func playlistTrackArtwork(_ id: String) throws -> [(trackID: String, file: ArtworkFile)] {
         try pool.read { db in
-            try Row.fetchAll(db, sql: """
+            let direction = try Self.isCustomReversed(db, .playlist(id)) ? "DESC" : "ASC"
+            return try Row.fetchAll(db, sql: """
                 SELECT pe.track_id, rl.resource_hash FROM playlist_entry pe
                 JOIN resource_link rl ON rl.owner_type = 'track' AND rl.owner_id = pe.track_id AND rl.role = 'artwork' AND rl.resource_hash IS NOT NULL
-                WHERE pe.playlist_id = ? ORDER BY pe.position
+                WHERE pe.playlist_id = ? ORDER BY pe.position \(direction)
                 """, arguments: [id])
                 .compactMap { row in try self.artworkFile(db, hash: row["resource_hash"]).map { (row["track_id"], $0) } }
         }
