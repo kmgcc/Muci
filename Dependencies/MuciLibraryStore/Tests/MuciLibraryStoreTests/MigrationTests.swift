@@ -230,6 +230,70 @@ import Testing
         }
     }
 
+    /// v1's cached scores are dropped; the history, and the totals of songs
+    /// without one, give new ones. Counts and likes stay.
+    @Test func scoresComeFromTheHistory() throws {
+        let legacy = try makeLegacyLibrary()
+        let target = FileManager.default.temporaryDirectory.appendingPathComponent("target-\(UUID().uuidString).muci-migrating")
+        let globalRoot = FileManager.default.temporaryDirectory.appendingPathComponent("global-\(UUID().uuidString)")
+        defer { for url in [legacy, target, globalRoot] { try? FileManager.default.removeItem(at: url) } }
+
+        let now = Int64(Date().timeIntervalSince1970)
+        func daysAgo(_ days: Int64) -> Int64 { now - days * 86_400 }
+        func iso(_ seconds: Int64) -> String { ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: Double(seconds))) }
+        let heard = UUID(), unrecorded = UUID(), unplayed = UUID()
+        // Every song lasts 200 s.
+        try write(legacy, "Tracks/\(heard.uuidString)/meta.json", track(heard.uuidString, title: "Heard", extra: ["preferenceStats": [
+            "playCount": 2, "completePlayCount": 1, "skipCount": 1, "totalPlayedSeconds": 300.0, "lastPlayedAt": iso(daysAgo(1)),
+            "manualLikeState": "liked", "preferenceScoreCache": 99.0, "effectiveWeightCache": 9.0,
+        ]]))
+        try write(legacy, "Tracks/\(unrecorded.uuidString)/meta.json", track(unrecorded.uuidString, title: "Unrecorded", extra: ["preferenceStats": [
+            "playCount": 3, "totalPlayedSeconds": 600.0, "lastPlayedAt": iso(daysAgo(45)), "preferenceScoreCache": -5.0,
+        ]]))
+        try write(legacy, "Tracks/\(unplayed.uuidString)/meta.json", track(unplayed.uuidString, title: "Unplayed", extra: ["preferenceStats": [
+            "playCount": 0, "preferenceScoreCache": 42.0,
+        ]]))
+        let folder = legacy.appendingPathComponent("PlaybackHistory", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let history = try DatabaseQueue(path: folder.appendingPathComponent("PlaybackHistory.sqlite").path)
+        try history.write { db in
+            func blob(_ id: UUID) -> Data { withUnsafeBytes(of: id.uuid) { Data($0) } }
+            try db.execute(sql: """
+                CREATE TABLE ZPLAYBACKHISTORYRECORD (Z_PK INTEGER PRIMARY KEY, Z_ENT INTEGER, Z_OPT INTEGER, ZDURATION FLOAT, ZPLAYEDAT TIMESTAMP,
+                  ZPLAYEDSECONDS FLOAT, ZALBUM VARCHAR, ZARTIST VARCHAR, ZTITLE VARCHAR, ZID BLOB, ZTRACKID BLOB)
+                """)
+            for (at, seconds) in [(daysAgo(2), 200.0), (daysAgo(1), 100.0)] {
+                try db.execute(sql: """
+                    INSERT INTO ZPLAYBACKHISTORYRECORD (Z_ENT, Z_OPT, ZDURATION, ZPLAYEDAT, ZPLAYEDSECONDS, ZALBUM, ZARTIST, ZTITLE, ZID, ZTRACKID)
+                    VALUES (1, 1, 200, ?, ?, 'Album One', 'Artist A', 'Heard', ?, ?)
+                    """, arguments: [Double(at) - Date.timeIntervalBetween1970AndReferenceDate, seconds, blob(UUID()), blob(heard)])
+            }
+        }
+        try history.close()
+
+        let report = try LegacyMigrator(legacyRoot: legacy, targetRoot: target, globalRoot: globalRoot).run()
+        #expect(report.failures.isEmpty, "\(report.checks)")
+        #expect(report.counts["history"] == 2)
+
+        let store = try LibraryStore(rootURL: target)
+        defer { try? store.close() }
+        let today = try #require(try store.pool.read { db in
+            try Int64.fetchOne(db, sql: "SELECT value FROM library_setting WHERE key = ?", arguments: [ListeningScore.daySetting])
+        })
+        let offset = Int64(TimeZone.current.secondsFromGMT())
+        func expected(_ plays: [(at: Int64, songs: Double)]) -> Double {
+            ListeningScore.value(plays.map { (day: ListeningScore.day($0.at * 1000, utcOffset: offset), songs: $0.songs) }, today: today)
+        }
+        let stats = try store.trackStats([heard, unrecorded, unplayed].map(\.uuidString))
+        let first = try #require(stats[heard.uuidString]), second = try #require(stats[unrecorded.uuidString])
+        #expect(abs((first.preferenceScore ?? -1) - expected([(daysAgo(2), 1), (daysAgo(1), 0.5)])) < 0.001)
+        // No rows: all of it counts on the day the song was last played.
+        #expect(abs((second.preferenceScore ?? -1) - expected([(daysAgo(45), 3)])) < 0.001)
+        #expect(stats[unplayed.uuidString]?.preferenceScore == 0)
+        #expect(first.playCount == 2 && first.completePlayCount == 1 && first.skipCount == 1 && first.totalPlayedMs == 300_000)
+        #expect(first.like == .liked)
+    }
+
     /// The year v1 shows comes from the user, the tags or a suggestion when no release date is known.
     @Test func keepsTheYearOfEverySource() throws {
         let legacy = try makeLegacyLibrary()

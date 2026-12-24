@@ -84,6 +84,18 @@ import Testing
         #expect(after > 0 && after < before)
     }
 
+    @Test func touchedSongsStayOutOfALaterRescore() async throws {
+        let f = try Fixture()
+        let id = try await f.track("A")
+        let now = LibraryStore.nowMs()
+        try await record(f.store, play(id, now))
+        let before = try score(f.store, id)
+        try await f.store.recordPlaybackEvent(play(id, now, heard: 0.5, outcome: PlaybackEventInput.tooShort))
+        try await f.store.pool.write { db in _ = try ListeningScore.refresh(db, nil, now: now) }
+        #expect(before > 0)
+        #expect(try score(f.store, id) == before)
+    }
+
     @Test func touchedSongsAreKeptAndCountNowhere() async throws {
         let f = try Fixture()
         let id = try await f.track("A")
