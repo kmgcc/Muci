@@ -107,6 +107,37 @@ final class ExternalPlaybackChoices {
         write { artwork[item.key] = try $0.chooseArtwork(data, ext: TrackEditValues.imageExtension(data), for: item) }
     }
 
+    func clearArtwork(forKey key: String) -> Bool {
+        guard let store else {
+            if rootURL == nil {
+                artwork[key] = nil
+                return true
+            }
+            return false
+        }
+        let now = LibraryStore.nowMs()
+        let done = DispatchSemaphore(value: 0)
+        let result = ArtworkClearResult()
+        // GlobalStore has no synchronous public clearArtwork/setArtwork helper;
+        // block briefly on its non-main-actor database writer (matching StorePlaybackHistory.appendAndWait).
+        Task.detached {
+            do {
+                try await store.upsertItem(ExternalItem(key: key, lastSeenAt: now))
+                try await store.setArtwork(key: key, hash: nil, source: .user(at: now))
+                result.succeeded = true
+            } catch {
+                Log.error("[ExternalPlayback] artwork clear not saved: \(error)", category: .library)
+            }
+            done.signal()
+        }
+        guard done.wait(timeout: .now() + 2) == .success else {
+            Log.error("[ExternalPlayback] artwork clear timed out", category: .library)
+            return false
+        }
+        if result.succeeded { artwork[key] = nil }
+        return result.succeeded
+    }
+
     private func write(_ body: (GlobalStore) throws -> Void) -> Bool {
         guard let store else { return rootURL == nil }
         do {
@@ -134,4 +165,8 @@ extension ExternalPlaybackMatchOverride {
                          lyricsProvider: manuallySelectedLyricsSource == Self.ownLyrics ? nil : manuallySelectedLyricsSource,
                          lyricsTimeOffsetMs: lyricsTimeOffsetMs, updatedAt: Int64((updatedAt.timeIntervalSince1970 * 1000).rounded()))
     }
+}
+
+private nonisolated final class ArtworkClearResult: @unchecked Sendable {
+    var succeeded = false
 }

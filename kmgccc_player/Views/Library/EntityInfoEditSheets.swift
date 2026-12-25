@@ -74,6 +74,7 @@ struct ArtistInfoEditSheet: View {
                     selectCandidate: { candidate in
                         selectedArtworkCandidate = candidate
                         draft.artworkData = candidate.imageData
+                        artworkMessage = nil
                     }
                 )
                 SettingsSection("基础信息") {
@@ -113,6 +114,7 @@ struct ArtistInfoEditSheet: View {
             guard let data = importedArtwork(result) else { return }
             draft.artworkData = data
             selectedArtworkCandidate = nil
+            artworkMessage = nil
         }
     }
 
@@ -249,6 +251,8 @@ struct AlbumInfoEditSheet: View {
     @State private var isOrderSearchInFlight = false
     @State private var orderSearchMessage: String?
     @State private var isArtworkGenerationInFlight = false
+    @State private var artworkMessage: String?
+    @State private var artworkMessageIsError = false
     @State private var coverCoordinator: CoverSearchCoordinator?
     @State private var selectedTab: EntityEditorTab = .artworkAndBasics
     @State private var pendingMotionCandidate: MusicEnrichmentResult?
@@ -292,7 +296,8 @@ struct AlbumInfoEditSheet: View {
                     data: draft.artworkData,
                     fallbackURL: original.fallbackArtworkURL,
                     isLoading: coverCoordinator?.isLoading == true,
-                    error: coverCoordinator?.error,
+                    error: artworkMessageIsError ? (artworkMessage ?? coverCoordinator?.error) : coverCoordinator?.error,
+                    status: artworkMessageIsError ? nil : artworkMessage,
                     candidates: coverCoordinator?.candidates ?? [],
                     selectedCandidate: coverCoordinator?.selectedForPreview,
                     chooseImage: { isImportingArtwork = true },
@@ -303,6 +308,8 @@ struct AlbumInfoEditSheet: View {
                     selectCandidate: { candidate in
                         coverCoordinator?.selectForPreview(candidate)
                         draft.artworkData = candidate.imageData
+                        artworkMessage = nil
+                        artworkMessageIsError = false
                     }
                 )
                 AlbumMotionArtworkSection(
@@ -365,6 +372,8 @@ struct AlbumInfoEditSheet: View {
             guard let data = importedArtwork(result) else { return }
             draft.artworkData = data
             coverCoordinator?.clear()
+            artworkMessage = nil
+            artworkMessageIsError = false
         }
     }
 
@@ -569,9 +578,12 @@ struct AlbumInfoEditSheet: View {
 
     private func searchArtwork(_ original: AlbumEditOriginal) {
         guard !LibraryNormalization.isUnknownAlbum(original.draft.title) else {
-            metadataMessage = "未知专辑不支持在线查找封面"
+            artworkMessage = "未知专辑不支持在线查找封面"
+            artworkMessageIsError = true
             return
         }
+        artworkMessage = nil
+        artworkMessageIsError = false
         Task {
             await coverCoordinator?.search(
                 artist: original.artist,
@@ -585,16 +597,19 @@ struct AlbumInfoEditSheet: View {
     private func useTrackArtwork(_ original: AlbumEditOriginal) {
         guard !isArtworkGenerationInFlight else { return }
         isArtworkGenerationInFlight = true
-        metadataMessage = nil
+        artworkMessage = nil
+        artworkMessageIsError = false
         Task {
             defer { isArtworkGenerationInFlight = false }
             guard let data = await editor.firstTrackArtwork(of: original), !data.isEmpty else {
-                metadataMessage = "没有可用的歌曲封面"
+                artworkMessage = "没有可用的歌曲封面"
+                artworkMessageIsError = true
                 return
             }
             draft.artworkData = data
             coverCoordinator?.clear()
-            metadataMessage = "已使用歌曲封面，保存后生效"
+            artworkMessage = "已使用歌曲封面，保存后生效"
+            artworkMessageIsError = false
         }
     }
 
@@ -655,11 +670,6 @@ nonisolated enum EntityEditorTab: Int, CaseIterable, Identifiable, InfoEditorTab
 
 // MARK: - Shared pieces
 
-private func clearCurrentTextInputFocus() {
-    let candidateWindow = NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first
-    candidateWindow?.makeFirstResponder(nil)
-}
-
 private func metadataEntitySheet<Tab: InfoEditorTab, Page: View>(
     title: String,
     systemImage: String,
@@ -679,8 +689,6 @@ private func metadataEntitySheet<Tab: InfoEditorTab, Page: View>(
                     VStack(alignment: .leading, spacing: SettingsStyleTokens.sectionSpacing) { page(tab) }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.bottom, TrackInfoEditorLayout.pageBottomRoom)
-                        .contentShape(Rectangle())
-                        .onTapGesture { clearCurrentTextInputFocus() }
                 }
             }
             if let message {
@@ -703,6 +711,7 @@ private func metadataEntitySheet<Tab: InfoEditorTab, Page: View>(
         }
     }
     .frame(width: 560, height: 720)
+    .dismissTextEditingOnOutsideClick()
 }
 
 private func artworkEditor(
@@ -710,6 +719,7 @@ private func artworkEditor(
     fallbackURL: URL? = nil,
     isLoading: Bool,
     error: String?,
+    status: String? = nil,
     candidates: [CoverCandidate],
     selectedCandidate: CoverCandidate?,
     chooseImage: @escaping () -> Void,
@@ -771,6 +781,9 @@ private func artworkEditor(
                     Text(error)
                         .font(.system(size: SettingsStyleTokens.descriptionFontSize))
                         .foregroundStyle(.red)
+                } else if let status {
+                    Text(status)
+                        .settingsDescriptionStyle()
                 }
             }
 

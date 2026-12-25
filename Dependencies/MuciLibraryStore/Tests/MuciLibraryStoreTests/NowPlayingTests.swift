@@ -99,4 +99,25 @@ import Testing
         try await f.store.setArtistMetadata([artist], [.description: nil], source: .user(at: 2))
         #expect(try detail() == TrackDescription())
     }
+
+    @Test func clearedArtworkAndLyricsFlagsTrackUserDecisions() async throws {
+        let f = try Fixture()
+        let id = try await f.track("Cleared", artist: "A", album: "Al")
+        #expect(try f.store.nowPlayingTrack(id).value?.artworkCleared == false)
+        #expect(try f.store.nowPlayingTrack(id).value?.lyricsCleared == false)
+
+        let cover = try f.store.storeArtwork(data: ResourceCommandTests.png(width: 4, height: 4, seed: 9), ext: "png")
+        try await f.store.setArtwork(.track(id), hash: cover, source: .network(provider: "appleWeb", at: 1))
+        try await f.store.setArtwork(.track(id), hash: nil, source: .user(at: 2))
+        try await f.store.setLyrics(id, format: .ttml, text: nil, source: .user(at: 2))
+        var track = try #require(try f.store.nowPlayingTrack(id).value)
+        #expect(track.artwork == nil && track.artworkCleared)
+        #expect(track.lyrics.isEmpty && track.lyricsCleared)
+
+        try await f.store.resetArtwork(.track(id))
+        try await f.store.resetLyrics(id)
+        track = try #require(try f.store.nowPlayingTrack(id).value)
+        #expect(!track.artworkCleared)
+        #expect(!track.lyricsCleared)
+    }
 }

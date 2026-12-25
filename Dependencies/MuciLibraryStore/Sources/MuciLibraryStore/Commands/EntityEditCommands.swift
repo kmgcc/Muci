@@ -25,10 +25,28 @@ public struct EntityEdit: Sendable {
     public var isEmpty: Bool { values.isEmpty && artwork == nil && externalIDs.isEmpty && loudnessUnified == nil }
 }
 
+public struct MergedEntity: Sendable, Equatable {
+    public var from: String
+    public var to: String
+
+    public init(from: String, to: String) {
+        self.from = from
+        self.to = to
+    }
+}
+
 public struct EntityEditOutcome: Sendable, Equatable {
     /// The entity the edited one now is: itself, or the one it merged into.
     public var id: String
     public var merged: Bool
+    /// Albums merged into another album as a side effect of renaming an artist.
+    public var mergedAlbums: [MergedEntity] = []
+
+    public init(id: String, merged: Bool, mergedAlbums: [MergedEntity] = []) {
+        self.id = id
+        self.merged = merged
+        self.mergedAlbums = mergedAlbums
+    }
 }
 
 /// Renames and merges (design §5.3, v1 `applyArtistEdits` /
@@ -163,6 +181,7 @@ extension LibraryStore {
         context.batch.artists.insert(destination)
 
         // Albums the artist leads follow the new name.
+        var mergedAlbums: [MergedEntity] = []
         for album in try Row.fetchAll(db, sql: "SELECT id, canonical_key, artist_display FROM album WHERE primary_artist_canonical_name = ?",
                                       arguments: [oldKey]) {
             let albumID: String = album["id"]
@@ -172,6 +191,7 @@ extension LibraryStore {
             if newAlbumKey != key,
                let other = try String.fetchOne(db, sql: "SELECT id FROM album WHERE canonical_key = ? AND id != ?", arguments: [newAlbumKey, albumID]) {
                 try mergeAlbum(db, albumID, into: other, context: &context)
+                mergedAlbums.append(MergedEntity(from: albumID, to: other))
             } else {
                 try db.execute(sql: """
                     UPDATE album SET canonical_key = ?, primary_artist_canonical_name = ?, artist_display = ?, artist_sort = ?, updated_seq = ?
@@ -182,6 +202,7 @@ extension LibraryStore {
             if newAlbumKey != key { try rekeyAssignments(db, from: key, to: newAlbumKey, context: &context) }
         }
 
+        let savedArtistOrder = target == nil ? nil : try Self.customPositions(db, .artist(id))
         // The tracks credit the new name; album artists named the same follow.
         let tracks = try Row.fetchAll(db, sql: """
             SELECT id, artist_display, album_artist_display FROM track
@@ -200,15 +221,38 @@ extension LibraryStore {
             if !values.isEmpty { try putUserValues(db, ids: [track["id"]], values: values, context: &context) }
         }
 
-        guard let target else { return EntityEditOutcome(id: id, merged: false) }
-        let moved = try String.fetchAll(db, sql: "UPDATE track_artist SET artist_id = ? WHERE artist_id = ? RETURNING track_id",
-                                        arguments: [target, id])
-        for track in Set(moved) { context.trackUpdated(track, [.membership]) }
-        try mergeEntity(db, type: "artist", id, into: target, context: &context)
+        guard let target else {
+            let credited = try String.fetchAll(db, sql: """
+                UPDATE track_artist SET credited_name = ? WHERE artist_id = ? AND credited_name != ? RETURNING track_id
+                """, arguments: [display, id, display])
+            try context.searchTextChanged(db, tracks: Set(credited))
+            return EntityEditOutcome(id: id, merged: false, mergedAlbums: mergedAlbums)
+        }
+        // Drop credits of `id` that would duplicate `(track_id, role, target)`.
+        let dropped = try String.fetchAll(db, sql: """
+            DELETE FROM track_artist
+            WHERE artist_id = ?1
+              AND EXISTS (
+                SELECT 1 FROM track_artist existing
+                WHERE existing.track_id = track_artist.track_id
+                  AND existing.role = track_artist.role
+                  AND existing.artist_id = ?2
+              )
+            RETURNING track_id
+            """, arguments: [id, target])
+        let moved = try String.fetchAll(db, sql: "UPDATE track_artist SET artist_id = ?, credited_name = ? WHERE artist_id = ? RETURNING track_id",
+                                        arguments: [target, display, id])
+        let recased = try String.fetchAll(db, sql: """
+            UPDATE track_artist SET credited_name = ? WHERE artist_id = ? AND credited_name != ? RETURNING track_id
+            """, arguments: [display, target, display])
+        let creditTracks = Set(dropped + moved)
+        for track in creditTracks { context.trackUpdated(track, [.membership]) }
+        try context.searchTextChanged(db, tracks: creditTracks.union(recased))
+        try mergeEntity(db, type: "artist", id, into: target, savedCustomOrder: savedArtistOrder, context: &context)
         try db.execute(sql: "DELETE FROM artist WHERE id = ?", arguments: [id])
         try context.tombstone(db, "artist", id)
         context.batch.artists.formUnion([id, target])
-        return EntityEditOutcome(id: target, merged: true)
+        return EntityEditOutcome(id: target, merged: true, mergedAlbums: mergedAlbums)
     }
 
     // MARK: Albums
@@ -232,6 +276,7 @@ extension LibraryStore {
                        arguments: [newTitle, collation.key(newTitle), context.seq, context.now, destination])
         context.batch.albums.insert(destination)
 
+        let savedAlbumOrder = target == nil ? nil : try Self.customPositions(db, .album(id))
         // Each track takes the title and stays assigned to this album, so
         // placement keeps it here rather than regrouping it (rule 1).
         let tracks = try String.fetchAll(db, sql: "SELECT id FROM track WHERE album_id = ?", arguments: [id])
@@ -239,18 +284,22 @@ extension LibraryStore {
         if newKey != key { try rekeyAssignments(db, from: key, to: newKey, context: &context) }
 
         guard let target else { return EntityEditOutcome(id: id, merged: false) }
-        try mergeAlbum(db, id, into: target, context: &context)
+        try mergeAlbum(db, id, into: target, savedCustomOrder: savedAlbumOrder, context: &context)
         return EntityEditOutcome(id: target, merged: true)
     }
 
-    private func mergeAlbum(_ db: Database, _ id: String, into target: String, context: inout CommandContext) throws {
+    private func mergeAlbum(_ db: Database, _ id: String, into target: String, savedCustomOrder: [String]? = nil, context: inout CommandContext) throws {
         let moved = try String.fetchAll(db, sql: "UPDATE track SET album_id = ?, updated_seq = ? WHERE album_id = ? RETURNING id",
                                         arguments: [target, context.seq, id])
         for track in moved { context.trackUpdated(track, [.membership]) }
         try db.execute(sql: """
+            INSERT OR IGNORE INTO album_track_number (album_id, track_id, number)
+            SELECT ?, track_id, number FROM album_track_number WHERE album_id = ?
+            """, arguments: [target, id])
+        try db.execute(sql: """
             UPDATE album SET loudness_unified = coalesce((SELECT loudness_unified FROM album WHERE id = ?), loudness_unified) WHERE id = ?
             """, arguments: [id, target])
-        try mergeEntity(db, type: "album", id, into: target, context: &context)
+        try mergeEntity(db, type: "album", id, into: target, savedCustomOrder: savedCustomOrder, context: &context)
         try db.execute(sql: "DELETE FROM album WHERE id = ?", arguments: [id])
         try context.tombstone(db, "album", id)
         context.batch.albums.formUnion([id, target])
@@ -270,7 +319,7 @@ extension LibraryStore {
     /// Moves what describes `id` to `target`: values field by field (the
     /// merged entity's win), artwork and motion links by role, lookup IDs by
     /// provider, and its places in custom orders.
-    private func mergeEntity(_ db: Database, type: String, _ id: String, into target: String, context: inout CommandContext) throws {
+    private func mergeEntity(_ db: Database, type: String, _ id: String, into target: String, savedCustomOrder: [String]? = nil, context: inout CommandContext) throws {
         for field in try String.fetchAll(db, sql: "SELECT DISTINCT field FROM metadata_value WHERE entity_type = ? AND entity_id = ?",
                                          arguments: [type, id]) {
             try db.execute(sql: "DELETE FROM metadata_value WHERE entity_type = ? AND entity_id = ? AND field = ?", arguments: [type, target, field])
@@ -285,11 +334,15 @@ extension LibraryStore {
         }
         try db.execute(sql: "UPDATE resource_link SET owner_id = ? WHERE owner_type = ? AND owner_id = ?", arguments: [target, type, id])
         if type == "album" {
-            try db.execute(sql: """
+            let overwritten = try String.fetchAll(db, sql: """
                 DELETE FROM motion_link WHERE owner_type = 'album' AND owner_id = ?
                   AND variant IN (SELECT variant FROM motion_link WHERE owner_type = 'album' AND owner_id = ?)
+                RETURNING coalesce(motion_hash, '')
                 """, arguments: [target, id])
             try db.execute(sql: "UPDATE motion_link SET owner_id = ? WHERE owner_type = 'album' AND owner_id = ?", arguments: [target, id])
+            for hash in overwritten where !hash.isEmpty {
+                try Self.releaseIfUnreferenced(db, area: .motion, hash: hash, now: context.now)
+            }
         }
         try db.execute(sql: """
             DELETE FROM entity_external_id WHERE owner_type = ? AND owner_id = ?
@@ -302,28 +355,29 @@ extension LibraryStore {
         try db.execute(sql: "DELETE FROM collection_custom_position WHERE item_id = ?", arguments: [id])
         // Its own track order, unless the target has one; stored ascending
         // until the target's direction is known.
-        if try Self.isCustomReversed(db, OrderScope(type: type, id: id)) {
-            try reverseCustomOrder(db, OrderScope(type: type, id: id), context: &context)
-        }
-        let targetOrdered = try Bool.fetchOne(db, sql: "SELECT 1 FROM collection_custom_position WHERE scope_type = ? AND scope_id = ? LIMIT 1",
-                                              arguments: [type, target]) ?? false
+        let sourceScope = OrderScope(type: type, id: id)
+        let targetScope = OrderScope(type: type, id: target)
+        let targetOrdered = try Self.isArranged(db, targetScope)
         if !targetOrdered {
-            try db.execute(sql: "UPDATE collection_custom_position SET scope_id = ? WHERE scope_type = ? AND scope_id = ?", arguments: [target, type, id])
+            let sourceItems = try savedCustomOrder ?? Self.customPositions(db, sourceScope)
+            let ascendingItems = try Self.isCustomReversed(db, sourceScope) ? sourceItems.reversed() : sourceItems
+            try putCustomOrder(db, targetScope, items: ascendingItems, context: &context)
         }
         try db.execute(sql: "DELETE FROM collection_custom_position WHERE scope_type = ? AND scope_id = ?", arguments: [type, id])
         try db.execute(sql: "UPDATE OR IGNORE collection_order SET scope_id = ? WHERE scope_type = ? AND scope_id = ?", arguments: [target, type, id])
         try db.execute(sql: "DELETE FROM collection_order WHERE scope_type = ? AND scope_id = ?", arguments: [type, id])
-        if !targetOrdered, try Self.isCustomReversed(db, OrderScope(type: type, id: target)) {
-            try reverseCustomOrder(db, OrderScope(type: type, id: target), context: &context)
+        if !targetOrdered, try Self.isCustomReversed(db, targetScope) {
+            try reverseCustomOrder(db, targetScope, context: &context)
         }
-        context.batch.orders.formUnion([OrderScope(type: type, id: target).key, OrderScope(type: type, id: id).key])
+        context.batch.orders.formUnion([targetScope.key, sourceScope.key])
         context.batch.resources.insert(target)
     }
 }
 
 extension LibraryText {
     /// v1 `replacingArtistComponent`: the credited name that matches
-    /// `canonicalName` becomes `replacement`; the separators stay.
+    /// `canonicalName` becomes `replacement`; the separators stay, and
+    /// duplicate components created by the replacement are removed.
     static func replacingArtistComponent(in value: String, matching canonicalName: String, with replacement: String) -> String {
         let replacement = displayArtist(replacement)
         let matches = artistSplitPattern.matches(in: value, range: NSRange(value.startIndex..., in: value))
@@ -331,24 +385,47 @@ extension LibraryText {
             return artistComponents(value).contains { $0.canonicalName == canonicalName } ? replacement : value
         }
         var replaced = false
-        func segment(_ text: Substring) -> String {
-            let component = collapsedArtistComponent(String(text))
-            guard !component.isEmpty, normalizeArtist(component) == canonicalName else { return String(text) }
-            replaced = true
-            guard let start = text.firstIndex(where: { !$0.isWhitespace }),
-                  let end = text.lastIndex(where: { !$0.isWhitespace }) else { return replacement }
-            return String(text[..<start]) + replacement + String(text[text.index(after: end)...])
-        }
-        var result = ""
+        var parts: [(separator: String, text: String, canonical: String)] = []
         var cursor = value.startIndex
+        var pendingSeparator = ""
+        func appendSegment(_ raw: Substring) {
+            let component = collapsedArtistComponent(String(raw))
+            let canonical = normalizeArtist(component)
+            let text: String
+            let resultingCanonical: String
+            if !component.isEmpty, canonical == canonicalName {
+                replaced = true
+                if let start = raw.firstIndex(where: { !$0.isWhitespace }),
+                   let end = raw.lastIndex(where: { !$0.isWhitespace }) {
+                    text = String(raw[..<start]) + replacement + String(raw[raw.index(after: end)...])
+                } else {
+                    text = replacement
+                }
+                resultingCanonical = normalizeArtist(replacement)
+            } else {
+                text = String(raw)
+                resultingCanonical = canonical
+            }
+            parts.append((separator: pendingSeparator, text: text, canonical: resultingCanonical))
+        }
         for match in matches {
             guard let range = Range(match.range, in: value) else { continue }
-            result += segment(value[cursor..<range.lowerBound])
-            result += value[range]
+            appendSegment(value[cursor..<range.lowerBound])
+            pendingSeparator = String(value[range])
             cursor = range.upperBound
         }
-        result += segment(value[cursor...])
-        return replaced ? result : value
+        appendSegment(value[cursor...])
+        guard replaced else { return value }
+        var seen: Set<String> = []
+        var result = ""
+        var first = true
+        for part in parts {
+            if !part.canonical.isEmpty, !seen.insert(part.canonical).inserted { continue }
+            if !first { result += part.separator }
+            result += first ? part.text.trimmingCharacters(in: .whitespaces) : part.text
+            first = false
+        }
+        return result.trimmingCharacters(in: .whitespaces)
     }
 
     /// v1 `retitledAlbumKey`: a new title, the same disambiguation.

@@ -854,6 +854,22 @@ final class PlaybackCoordinator {
         }
         presentation = newPresentation
         onPresentationChanged?(previousPresentation, newPresentation)
+        // Control Center stops its own timer while paused or empty, so push
+        // metadata/artwork/track removals immediately whenever they change.
+        let nowPlayingMetadataChanged = previousPresentation.source != newPresentation.source
+            || previousPresentation.hasTrack != newPresentation.hasTrack
+            || previousPresentation.localTrack?.id != newPresentation.localTrack?.id
+            || previousPresentation.title != newPresentation.title
+            || previousPresentation.artist != newPresentation.artist
+            || previousPresentation.album != newPresentation.album
+            || previousPresentation.artworkIdentity != newPresentation.artworkIdentity
+            || previousPresentation.artworkDataChecksum != newPresentation.artworkDataChecksum
+            || previousPresentation.localArtworkSourceKey != newPresentation.localArtworkSourceKey
+            || previousPresentation.duration != newPresentation.duration
+            || previousPresentation.isPlaying != newPresentation.isPlaying
+        if nowPlayingMetadataChanged {
+            NowPlayingService.shared.updateNowPlaying(force: true)
+        }
         if previousPresentation.localTrack?.id != newPresentation.localTrack?.id {
             releaseTrackResources(for: previousPresentation.localTrack)
             if let newTrackID = newPresentation.localTrack?.id {
@@ -1230,7 +1246,7 @@ final class PlaybackCoordinator {
             externalMetadataStore?.hasManualLyricsDecision(for: $0) ?? false
         } ?? false
         let hasLocalLyrics = value.localTrack != nil && value.lyricsText?.isEmpty == false
-        if !hasManualLyrics, !hasLocalLyrics, let lyrics = snapshot.lyricsTTML {
+        if !hasManualLyrics, !hasLocalLyrics, !value.lyricsCleared, let lyrics = snapshot.lyricsTTML {
             value.lyricsText = lyrics
             value.lyricsIdentity = "enrichment:\(key):\(snapshot.lyricsIdentity ?? "lyrics")"
             value.externalLyricsStatusMessage = nil
@@ -1347,6 +1363,9 @@ final class PlaybackCoordinator {
         // the read so the document is complete on its first install. Other
         // refreshes keep the ordinary read as a safety net.
         let content = contentSource.content(for: track, startsReads: !hasVisibleTrackChange)
+        let currentTrackModel = contentSource as? CurrentTrackModel
+        let artworkCleared = currentTrackModel?.isArtworkCleared(for: track.id) ?? false
+        let lyricsCleared = currentTrackModel?.isLyricsCleared(for: track.id) ?? false
         return NowPlayingPresentation(
             source: .local,
             localTrack: track,
@@ -1392,7 +1411,9 @@ final class PlaybackCoordinator {
             localMotionArtwork: content.motionArtwork,
             localTallMotionArtwork: content.tallMotionArtwork,
             localLyricsTimeOffsetMs: content.lyricsTimeOffsetMs,
-            localAudioProperties: content.audioProperties
+            localAudioProperties: content.audioProperties,
+            artworkCleared: artworkCleared,
+            lyricsCleared: lyricsCleared
         )
     }
 

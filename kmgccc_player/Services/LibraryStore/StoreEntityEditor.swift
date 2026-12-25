@@ -107,6 +107,9 @@ final class StoreEntityEditor {
         let finalEdit = edit
         let outcome = try await session.write { try await $0.applyArtistEdit(id, name: rename, finalEdit) }
         if outcome.merged { session.browse?.replace(.artist(id), with: .artist(outcome.id)) }
+        for album in outcome.mergedAlbums {
+            session.browse?.replace(.album(album.from), with: .album(album.to))
+        }
         return outcome.id
     }
 
@@ -196,11 +199,17 @@ final class StoreEntityEditor {
         return outcome.id
     }
 
-    /// The first track's own cover.
+    /// The first track in the album that has its own cover.
     func firstTrackArtwork(of original: AlbumEditOriginal) async -> Data? {
-        guard let session, let first = original.trackIDs.first?.uuidString else { return nil }
+        guard let session, !original.trackIDs.isEmpty else { return nil }
+        let keys = original.trackIDs.map(\.uuidString)
         return try? await session.read { store -> Data? in
-            try store.trackEditFields([first]).first?.artwork.flatMap { try? Data(contentsOf: $0.url) }
+            for fields in try store.trackEditFields(keys) {
+                if let url = fields.artwork?.url, let data = try? Data(contentsOf: url), !data.isEmpty {
+                    return data
+                }
+            }
+            return nil
         }
     }
 

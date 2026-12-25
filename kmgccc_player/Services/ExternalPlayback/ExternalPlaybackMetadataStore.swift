@@ -91,6 +91,8 @@ final class ExternalPlaybackMetadataStore {
 
     func chooseArtwork(_ data: Data, for stableKey: String) -> Bool { choices.chooseArtwork(data, for: item(stableKey)) }
 
+    func clearArtwork(for stableKey: String) -> Bool { choices.clearArtwork(forKey: stableKey) }
+
     func resolve(
         raw: ExternalPlaybackRawMetadata,
         library: (any ExternalLibraryMatching)?

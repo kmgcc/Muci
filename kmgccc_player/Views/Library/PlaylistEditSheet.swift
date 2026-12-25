@@ -42,6 +42,7 @@ struct PlaylistEditSheet: View {
             }
         }
         .frame(width: AppPopupStyle().width)
+        .dismissTextEditingOnOutsideClick()
     }
 
     // MARK: - Actions

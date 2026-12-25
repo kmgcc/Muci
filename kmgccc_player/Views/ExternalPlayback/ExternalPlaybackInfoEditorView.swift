@@ -160,6 +160,8 @@ struct ExternalPlaybackInfoEditorView: View {
 
         if let artworkData, artworkData != initialArtworkData {
             saved = metadataStore.chooseArtwork(artworkData, for: stableKey) && saved
+        } else if artworkData == nil, initialArtworkData != nil {
+            saved = metadataStore.clearArtwork(for: stableKey) && saved
         }
 
         if lyricsText != initialLyricsText {

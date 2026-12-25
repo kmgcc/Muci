@@ -25,6 +25,7 @@ final class StorePlaybackStack {
     let cacheServices: LibraryCacheServices
     let preferenceStatsService: PreferenceStatsService
     let playbackHistoryStore: PlaybackHistoryStore
+    private let playbackHistory: StorePlaybackHistory
     let statsWriter: StoreStatsWriter
     let sourceRoots: AuthorizedSourceRootsProvider
     let playbackService: AVAudioPlaybackService
@@ -42,16 +43,22 @@ final class StorePlaybackStack {
     private var hasTracks = false
 
     /// Discardable per-library caches (design §2.2): never inside the library.
-    nonisolated static func cacheRoot(instanceID: String) -> URL {
-        StorageLocations.bundleCachesURL
+    /// `generation` rotates on restore so post-restore caches are isolated.
+    nonisolated static func cacheRoot(instanceID: String, generation: String? = nil) -> URL {
+        let base = StorageLocations.bundleCachesURL
             .appendingPathComponent("Libraries", isDirectory: true)
             .appendingPathComponent(instanceID, isDirectory: true)
+        guard let generation, !generation.isEmpty else { return base }
+        return base.appendingPathComponent(generation, isDirectory: true)
     }
 
     init(store: LibraryStore, libraryRoot: URL, instanceID: String, sourceAccess: StoreSourceAccess,
          choices: ExternalPlaybackChoices, readCurrentTrack: @escaping CurrentTrackModel.Read) {
         self.libraryRoot = libraryRoot
-        let cacheServices = LibraryCacheServices(paths: LibraryPaths(rootURL: Self.cacheRoot(instanceID: instanceID)), choices: choices) {
+        let cacheServices = LibraryCacheServices(
+            paths: LibraryPaths(rootURL: Self.cacheRoot(instanceID: instanceID, generation: try? store.libraryGeneration())),
+            choices: choices
+        ) {
             LibraryMusicEnrichmentStore(library: store, cache: $0)
         }
         let statsWriter = StoreStatsWriter(store: store)
@@ -59,7 +66,8 @@ final class StorePlaybackStack {
             statsWriter?.write(id, update: update)
         }
         statsWriter.cache = preferenceStatsService
-        let playbackHistoryStore = PlaybackHistoryStore(backend: StorePlaybackHistory(store: store))
+        let playbackHistory = StorePlaybackHistory(store: store)
+        let playbackHistoryStore = PlaybackHistoryStore(backend: playbackHistory)
         let sourceRoots = AuthorizedSourceRootsProvider()
         for (id, root) in sourceAccess.roots { sourceRoots.set(root, for: id) }
 
@@ -119,6 +127,7 @@ final class StorePlaybackStack {
         self.cacheServices = cacheServices
         self.preferenceStatsService = preferenceStatsService
         self.playbackHistoryStore = playbackHistoryStore
+        self.playbackHistory = playbackHistory
         self.statsWriter = statsWriter
         self.sourceRoots = sourceRoots
         self.smartController = smartPlaybackController
@@ -340,9 +349,14 @@ final class StorePlaybackStack {
         playbackService.unbindAudioDSPDevices()
         playerViewModel.stop()
         playerViewModel.stopLevelMeter()
-        // Stopping settles the playing song's statistics; they land first.
+        // Stopping settles the playing song's statistics and queues its
+        // history entry; flush history and drain in-flight writes before
+        // closing the coordinator, caches, and database store.
+        smartController.prepareForTermination()
+        await playbackHistory.drain()
         await statsWriter.drain()
         playbackCoordinator.close()
+        await cacheServices.close()
         sourceRoots.removeAll()
     }
 }

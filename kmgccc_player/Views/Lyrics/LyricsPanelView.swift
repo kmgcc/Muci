@@ -454,7 +454,11 @@ struct WindowPlaybackQueuePanelView: View {
                     ForEach(tracks.indices, id: \.self) { index in
                         let track = tracks[index]
                         WindowPlaybackQueueRow(
-                            track: track,
+                            trackID: track.id,
+                            title: track.title,
+                            artist: track.artist,
+                            duration: track.duration,
+                            revision: playerVM.queueRevision,
                             isPlaying: index == currentQueueIndex,
                             primaryColor: primaryForegroundColor,
                             secondaryColor: secondaryForegroundColor,
@@ -573,7 +577,11 @@ struct WindowPlaybackQueuePanelView: View {
 
 private struct WindowPlaybackQueueRow: View {
     @Environment(AppSettings.self) private var settings
-    let track: Track
+    let trackID: UUID
+    let title: String
+    let artist: String
+    let duration: Double
+    let revision: Int
     let isPlaying: Bool
     let primaryColor: Color
     let secondaryColor: Color
@@ -586,14 +594,14 @@ private struct WindowPlaybackQueueRow: View {
 
     var body: some View {
         QueueTrackArtworkContent(
-            trackID: track.id, side: artworkSize, tintMode: settings.artworkTintMode
+            trackID: trackID, side: artworkSize, tintMode: settings.artworkTintMode
         ) { artworkImage, artworkTintColor in
             HStack(spacing: 10) {
                 artworkView(artworkImage, tintColor: artworkTintColor)
                     .frame(width: artworkSize, height: artworkSize)
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(track.title)
+                    Text(title)
                         .font(.system(size: 13, weight: isPlaying ? .semibold : .medium))
                         .foregroundStyle(
                             artworkTintColor ?? (isPlaying ? primaryColor : primaryColor.opacity(0.94))
@@ -613,7 +621,7 @@ private struct WindowPlaybackQueueRow: View {
                         .foregroundStyle(artworkTintColor ?? primaryColor)
                         .frame(width: 24)
                 } else {
-                    Text(formatDuration(track.duration))
+                    Text(formatDuration(duration))
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(artworkTintColor?.opacity(0.62) ?? tertiaryColor)
                         .monospacedDigit()
@@ -657,7 +665,7 @@ private struct WindowPlaybackQueueRow: View {
     }
 
     private var artistText: String {
-        track.artist.isEmpty ? "未知艺人" : track.artist
+        artist.isEmpty ? "未知艺人" : artist
     }
 
     private func formatDuration(_ duration: Double) -> String {

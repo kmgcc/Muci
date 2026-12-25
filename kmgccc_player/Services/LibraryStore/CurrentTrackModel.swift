@@ -20,6 +20,16 @@ final class CurrentTrackModel: NowPlayingContentSource {
     /// The followed track as last read; nil before the first read or when
     /// the track is gone.
     private(set) var track: NowPlayingTrack?
+
+    func isArtworkCleared(for trackID: UUID) -> Bool {
+        guard let loaded = track, loaded.id == trackID.uuidString else { return false }
+        return loaded.artworkCleared
+    }
+
+    func isLyricsCleared(for trackID: UUID) -> Bool {
+        guard let loaded = track, loaded.id == trackID.uuidString else { return false }
+        return loaded.lyricsCleared
+    }
     /// The TTML document surfaces show: the track's TTML, else its LRC (or
     /// legacy text) converted.
     private(set) var lyricsDocument: String?

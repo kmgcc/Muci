@@ -51,6 +51,13 @@ final class AppKitMainToolbarController: NSObject,
     private var isAttachedToWindow = false
     private var isDetachingFromWindow = false
     private var attachmentGeneration = 0
+    private var sessionObservationGeneration = 0
+    private var observedStoreSession: ObservedStoreSession?
+
+    private struct ObservedStoreSession: Equatable {
+        let generation: UInt64
+        let id: ObjectIdentifier
+    }
 
     private weak var multiselectItem: NSToolbarItem?
     private var multiselectItems: [NSToolbarItem] = []
@@ -69,6 +76,7 @@ final class AppKitMainToolbarController: NSObject,
     private weak var homeForwardItem: NSToolbarItem?
 
     private var fullscreenModeCancellable: AnyCancellable?
+    private var storeSessionCancellable: AnyCancellable?
     private var selectionModifierMonitor: ListSelectionModifierMonitor?
     private var featureTipPopover: NSPopover?
     private let itemFactory = AppKitMainToolbarItemFactory()
@@ -174,20 +182,20 @@ final class AppKitMainToolbarController: NSObject,
         isDetachingFromWindow = false
         isAttachedToWindow = true
         attachmentGeneration += 1
+        sessionObservationGeneration += 1
+        storeSessionCancellable?.cancel()
+        storeSessionCancellable = nil
+        observedStoreSession = nil
         selectionModifierMonitor?.stop()
         selectionModifierMonitor = ListSelectionModifierMonitor(window: window) { [weak self] held in
             self?.updateSelectionModifiers(held: held)
         }
         // Start one-shot observation loops after the toolbar is installed in a live window.
-        observeSearchText()
-        observeMultiselectState()
+        observeStoreSession()
+        restartSessionDependentObservers()
         observeContentMode()
         observeLyricsVisibility()
         observeEmbeddedFullscreenMode()
-        observeLibrarySearchResetTrigger()
-        observeToolbarState()
-        observeNowPlayingRevealState()
-        observeHomeNavigationState()
         if rebuildLayout {
             applyToolbarLayoutForCurrentState()
         } else {
@@ -202,6 +210,10 @@ final class AppKitMainToolbarController: NSObject,
         isDetachingFromWindow = true
         isAttachedToWindow = false
         attachmentGeneration += 1
+        sessionObservationGeneration += 1
+        storeSessionCancellable?.cancel()
+        storeSessionCancellable = nil
+        observedStoreSession = nil
         selectionModifierMonitor?.stop()
         selectionModifierMonitor = nil
         closeFeatureTipPopover()
@@ -1009,9 +1021,43 @@ final class AppKitMainToolbarController: NSObject,
         )
     }
 
+    private func observeStoreSession() {
+        guard isCurrentToolbarAttached, let appSession else { return }
+        let generation = attachmentGeneration
+        observedStoreSession = appSession.storeSession.map {
+            ObservedStoreSession(generation: $0.generation, id: ObjectIdentifier($0))
+        }
+        storeSessionCancellable?.cancel()
+        storeSessionCancellable = appSession.$storeSession
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in
+                guard let self, self.isCurrentAttachment(generation) else { return }
+                let next = self.appSession?.storeSession.map {
+                    ObservedStoreSession(generation: $0.generation, id: ObjectIdentifier($0))
+                }
+                guard next != self.observedStoreSession else { return }
+                self.observedStoreSession = next
+                self.restartSessionDependentObservers()
+                self.applyToolbarLayoutForCurrentState()
+                self.syncVisibleToolbarItemPresentation()
+                self.validateCurrentToolbarVisibleItems()
+            }
+    }
+
+    private func restartSessionDependentObservers() {
+        sessionObservationGeneration += 1
+        observeSearchText()
+        observeMultiselectState()
+        observeLibrarySearchResetTrigger()
+        observeHomeNavigationState()
+        observeToolbarState()
+        observeNowPlayingRevealState()
+    }
+
     private func observeSearchText() {
         guard isCurrentToolbarAttached else { return }
         let generation = attachmentGeneration
+        let sessionGeneration = sessionObservationGeneration
         let historyVM = isPlaybackHistoryMode ? currentHistoryVM : nil
         let browse = currentBrowse
         withObservationTracking {
@@ -1025,7 +1071,7 @@ final class AppKitMainToolbarController: NSObject,
             }
         } onChange: { [weak self] in
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.isCurrentAttachment(generation) else { return }
+                guard let self, self.isCurrentSessionObservation(generation, sessionGeneration) else { return }
                 self.syncSearchFieldFromModel()
                 self.syncSearchPlaceholder()
                 self.validateCurrentToolbarVisibleItems()
@@ -1040,6 +1086,7 @@ final class AppKitMainToolbarController: NSObject,
         let browse = isPlaybackHistoryMode ? nil : currentBrowse
         let uiState = appSession?.uiState
         let generation = attachmentGeneration
+        let sessionGeneration = sessionObservationGeneration
         withObservationTracking {
             // History and library pages each have their own selection.
             _ = uiState?.contentMode
@@ -1055,7 +1102,7 @@ final class AppKitMainToolbarController: NSObject,
             _ = collection?.itemCount
         } onChange: { [weak self] in
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.isCurrentAttachment(generation) else { return }
+                guard let self, self.isCurrentSessionObservation(generation, sessionGeneration) else { return }
                 self.syncMultiselectItemPresentation()
                 self.syncHistoryDeleteItemPresentation()
                 self.validateCurrentToolbarVisibleItems()
@@ -1119,6 +1166,10 @@ final class AppKitMainToolbarController: NSObject,
 
     private func isCurrentAttachment(_ generation: Int) -> Bool {
         generation == attachmentGeneration && isCurrentToolbarAttached
+    }
+
+    private func isCurrentSessionObservation(_ attachmentGen: Int, _ sessionGen: Int) -> Bool {
+        sessionGen == sessionObservationGeneration && isCurrentAttachment(attachmentGen)
     }
 
     private func validateCurrentToolbarVisibleItems() {
@@ -1359,11 +1410,12 @@ final class AppKitMainToolbarController: NSObject,
     private func observeLibrarySearchResetTrigger() {
         guard isCurrentToolbarAttached, let browse = currentBrowse else { return }
         let generation = attachmentGeneration
+        let sessionGeneration = sessionObservationGeneration
         withObservationTracking {
             _ = browse.searchResetToken
         } onChange: { [weak self] in
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.isCurrentAttachment(generation) else { return }
+                guard let self, self.isCurrentSessionObservation(generation, sessionGeneration) else { return }
                 if self.isPlaybackHistoryMode {
                     self.currentHistoryVM?.searchText = ""
                 }
@@ -1378,6 +1430,7 @@ final class AppKitMainToolbarController: NSObject,
     private func observeHomeNavigationState() {
         guard isCurrentToolbarAttached, let browse = currentBrowse else { return }
         let generation = attachmentGeneration
+        let sessionGeneration = sessionObservationGeneration
         withObservationTracking {
             _ = browse.backStack.count
             _ = browse.forwardStack.count
@@ -1385,7 +1438,7 @@ final class AppKitMainToolbarController: NSObject,
             _ = browse.folderSearchScope
         } onChange: { [weak self] in
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.isCurrentAttachment(generation) else { return }
+                guard let self, self.isCurrentSessionObservation(generation, sessionGeneration) else { return }
                 self.applyToolbarLayoutForCurrentState()
                 self.syncSearchPlaceholder()
                 self.syncHomeNavPillPresentation()
@@ -1397,6 +1450,7 @@ final class AppKitMainToolbarController: NSObject,
 
     private func observeToolbarState() {
         guard isCurrentToolbarAttached else { return }
+        let sessionGeneration = sessionObservationGeneration
         if isPlaybackHistoryMode, let historyVM = currentHistoryVM {
             let generation = attachmentGeneration
             withObservationTracking {
@@ -1408,7 +1462,7 @@ final class AppKitMainToolbarController: NSObject,
                 _ = historyVM.selectedEventIDs.count
             } onChange: { [weak self] in
                 DispatchQueue.main.async { [weak self] in
-                    guard let self, self.isCurrentAttachment(generation) else { return }
+                    guard let self, self.isCurrentSessionObservation(generation, sessionGeneration) else { return }
                     self.syncMultiselectItemPresentation()
                     self.syncHistoryDeleteItemPresentation()
                     self.syncHistorySearchRangePresentation()
@@ -1425,7 +1479,7 @@ final class AppKitMainToolbarController: NSObject,
             _ = browse.activeTrackPage?.summary.value
         } onChange: { [weak self] in
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.isCurrentAttachment(generation) else { return }
+                guard let self, self.isCurrentSessionObservation(generation, sessionGeneration) else { return }
                 self.validateCurrentToolbarVisibleItems()
                 self.observeToolbarState()
             }
@@ -1436,12 +1490,13 @@ final class AppKitMainToolbarController: NSObject,
         guard isCurrentToolbarAttached else { return }
         guard let playerVM = currentPlayerVM else { return }
         let generation = attachmentGeneration
+        let sessionGeneration = sessionObservationGeneration
         withObservationTracking {
             _ = playerVM.currentTrack?.id
             _ = playerVM.activeLibraryQueueSource
         } onChange: { [weak self] in
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.isCurrentAttachment(generation) else { return }
+                guard let self, self.isCurrentSessionObservation(generation, sessionGeneration) else { return }
                 self.syncRevealNowPlayingItemPresentation()
                 self.validateCurrentToolbarVisibleItems()
                 self.observeNowPlayingRevealState()

@@ -504,7 +504,10 @@ struct MenuBarPopoverView: View {
                             ForEach(tracks.indices, id: \.self) { index in
                                 let track = tracks[index]
                                 MenuBarQueueRow(
-                                    track: track,
+                                    trackID: track.id,
+                                    title: track.title,
+                                    artist: track.artist,
+                                    revision: playerVM.queueRevision,
                                     isCurrent: index == currentIndex,
                                     accentColor: complementaryControlColor,
                                     primaryTextColor: tintedPrimaryTextColor,
@@ -1353,7 +1356,10 @@ private struct MenuBarQueueRow: View {
     @Environment(\.displayScale) private var displayScale
     @Environment(\.colorScheme) private var colorScheme
 
-    let track: Track
+    let trackID: UUID
+    let title: String
+    let artist: String
+    let revision: Int
     let isCurrent: Bool
     let accentColor: Color
     let primaryTextColor: Color
@@ -1394,12 +1400,12 @@ private struct MenuBarQueueRow: View {
             .frame(width: artworkSize, height: artworkSize)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(track.title)
+                Text(title)
                     .font(.system(size: 12.5, weight: isCurrent ? .semibold : .medium))
                     .foregroundStyle(isCurrent ? accentColor : primaryTextColor)
                     .lineLimit(1)
 
-                Text(track.artist.isEmpty ? NSLocalizedString("library.unknown_artist", comment: "") : track.artist)
+                Text(artist.isEmpty ? NSLocalizedString("library.unknown_artist", comment: "") : artist)
                     .font(.system(size: 11))
                     .foregroundStyle(secondaryTextColor)
                     .lineLimit(1)
@@ -1425,11 +1431,11 @@ private struct MenuBarQueueRow: View {
     }
 
     private var artworkTaskKey: String {
-        "\(track.id.uuidString)-\(thumbnails?.revision ?? 0)"
+        "\(trackID.uuidString)-\(thumbnails?.revision ?? 0)"
     }
 
     private func loadArtwork() async {
-        let cover = await thumbnails?.cover(ofTrack: track.id, pixelSize: Int((artworkSize * displayScale).rounded(.up)))
+        let cover = await thumbnails?.cover(ofTrack: trackID, pixelSize: Int((artworkSize * displayScale).rounded(.up)))
         guard !Task.isCancelled else { return }
         artworkImage = cover?.image
     }
