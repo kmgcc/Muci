@@ -20,6 +20,8 @@ final class WhatsNewController {
     /// also returns at the next launch.
     private(set) var isSetAside = false
 
+    /// The announcement came up while an old library still waited to be upgraded.
+    @ObservationIgnored private var waitsForLibrary = false
     @ObservationIgnored private unowned let appSession: AppSessionHost
     @ObservationIgnored private let coordinator: AppPromptCoordinator
     @ObservationIgnored private let modalPresenter: MainWindowModalPresenter
@@ -53,6 +55,13 @@ final class WhatsNewController {
         request(isUserInitiated: false)
     }
 
+    /// Shows the announcement that waited for the upgrade, once its card closes.
+    func libraryDidOpen() {
+        guard waitsForLibrary else { return }
+        waitsForLibrary = false
+        requestIfNeeded()
+    }
+
     /// Brings back the card that was set aside.
     func reopen() {
         request(isUserInitiated: true)
@@ -68,13 +77,20 @@ final class WhatsNewController {
         coordinator.submit(AppPromptRequest(
             id: .whatsNew, tier: .release, isUserInitiated: isUserInitiated
         ) { [weak self] in
-            self?.present() ?? false
+            self?.present(isUserInitiated: isUserInitiated) ?? false
         })
     }
 
     /// At launch this runs before the main window exists; the card then waits
     /// for the window. In fullscreen it stays unseen until the next launch.
-    private func present() -> Bool {
+    ///
+    /// The upgrade card goes first by its tier. Closed without an upgrade, it
+    /// leaves no library to introduce, so the announcement keeps waiting.
+    private func present(isUserInitiated: Bool) -> Bool {
+        if !isUserInitiated, appSession.awaitsLibraryUpgrade {
+            waitsForLibrary = true
+            return false
+        }
         guard !modalPresenter.isPresenting,
               !FullscreenWindowManager.shared.usesFullscreenPlayerUI else { return false }
         isSetAside = false

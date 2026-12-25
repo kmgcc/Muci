@@ -33,6 +33,8 @@ struct WhatsNewAnnouncement {
     /// Also picks the section of the changelog the card links to;
     /// `WhatsNewConfig.targetBuild` decides who sees the card.
     let version: String
+    /// The name of the release and a line about it.
+    let tagline: String
     let highlights: [Highlight]
 }
 
@@ -47,7 +49,7 @@ enum WhatsNewAction: Equatable {
 
     var title: String {
         switch self {
-        case .tryMenuBarPlayer: "试用"
+        case .tryMenuBarPlayer: "立即体验"
         case .openSettings: "前往设置"
         case .showMusicSources: "去看看"
         }
@@ -57,6 +59,8 @@ enum WhatsNewAction: Equatable {
 extension WhatsNewAnnouncement {
     static let current = WhatsNewAnnouncement(
         version: "2.6.0",
+        // The dot is part of the release name line, as its author wrote it.
+        tagline: "Rhizome · 水下的岁月，自有其生之所向。",
         highlights: [
             Highlight(
                 title: "全新的资料库",
@@ -70,9 +74,9 @@ extension WhatsNewAnnouncement {
                 )
             ) { accent in
                 Text("""
-                \(symbol("music.note", accent)) 歌曲、\(symbol("music.note.list", accent)) 歌单和 \
-                \(symbol("clock.arrow.circlepath", accent)) 播放记录，从零散的文件搬进了数据库。\
-                首次使用时需要升级，旧资料库会完整保留。
+                \(symbol("music.note", accent)) 歌曲、\(symbol("music.note.list", accent)) 歌单与 \
+                \(symbol("clock.arrow.circlepath", accent)) 播放记录现已由数据库统一管理。\
+                首次使用需升级，旧资料库将完整保留。
                 """)
             },
             Highlight(
@@ -86,7 +90,7 @@ extension WhatsNewAnnouncement {
                     pull: CGSize(width: 49, height: 0)
                 )
             ) { _ in
-                Text("按钮和进度条的颜色更鲜明，深色和浅色外观下都看得清。点封面试试。")
+                Text("让音乐的色彩融入界面。在深浅外观下，按钮与进度条都更加鲜明。点击封面，感受变化。")
             },
             Highlight(
                 title: "菜单栏播放器",
@@ -100,7 +104,7 @@ extension WhatsNewAnnouncement {
                     pull: CGSize(width: -28, height: 19)
                 )
             ) { _ in
-                Text("菜单栏会显示歌名或逐字歌词，点开即可控制播放、查看队列。")
+                Text("无需打开主窗口，即可查看逐字歌词、控制播放与浏览队列。")
             },
             Highlight(
                 title: "自动备份与恢复",
@@ -114,13 +118,10 @@ extension WhatsNewAnnouncement {
                     pull: CGSize(width: 48, height: 0)
                 )
             ) { _ in
-                Text("资料库会自动备份，保留约一个月。音频文件需要另行备份。")
+                Text("资料库每日按需备份，保留约一个月的历史记录。\n音频文件需另行备份。")
             },
-            Highlight(title: "音乐来源", action: .showMusicSources) { accent in
-                Text("""
-                侧栏的 \(symbol("folder", accent)) 音乐来源集中了各个文件夹，可以在这里浏览和管理。\
-                导入时，文件可以留在原处，也可以复制或移动到资料库。
-                """)
+            Highlight(title: "音乐来源", action: .showMusicSources) { _ in
+                Text("在一处浏览和管理所有音乐来源，导入时可自由选择保留、复制或移动音频文件。")
             },
         ]
     )

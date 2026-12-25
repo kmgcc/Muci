@@ -707,6 +707,7 @@ final class AppSessionHost: ObservableObject {
         attachStoreWindow()
         await restorePlaybackMemory(session)
         concludeFirstRunLibrarySetup()
+        whatsNew.libraryDidOpen()
         scheduleFirstUsePrewarm()
         if let scenario = DebugLaunchScenario.current {
             let runner = DebugLaunchRunner(scenario: scenario, session: session, uiState: uiState)

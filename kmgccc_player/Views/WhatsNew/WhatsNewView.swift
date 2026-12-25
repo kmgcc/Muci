@@ -24,7 +24,8 @@ struct WhatsNewView: View {
 
     var body: some View {
         AppPopupFrame(
-            title: "Muci \(controller.announcement.version)", onClose: { controller.close() },
+            title: "Muci \(controller.announcement.version)", subtitle: controller.announcement.tagline,
+            onClose: { controller.close() },
             showsFooter: false, showsCloseButton: false
         ) {
             AppPopupScrollRegion {
@@ -37,7 +38,7 @@ struct WhatsNewView: View {
             } actions: {
                 HStack(spacing: 10) {
                     if let changelog {
-                        Button("查看完整的更新日志") { shownChangelog = changelog }
+                        Button("完整更新日志") { shownChangelog = changelog }
                             .buttonStyle(AppDialogGlassButtonStyle())
                     }
                     Button("完成") { controller.close() }
@@ -97,6 +98,8 @@ struct WhatsNewView: View {
                 .lineSpacing(isLead ? 5 : 3)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
+                // The larger text runs a little past its block, into the empty side.
+                .padding(.trailing, isLead ? -36 : 0)
             if let action = highlight.action, controller.isAvailable(action) {
                 Button(action.title) { controller.perform(action) }
                     .buttonStyle(AppPanelButtonStyle())

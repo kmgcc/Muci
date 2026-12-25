@@ -908,7 +908,7 @@ struct SidebarView: View {
             if appSession.whatsNew.isSetAside {
                 SidebarNoticeView(
                     notice: SidebarNotice(
-                        message: "\(appSession.whatsNew.announcement.version) 更新提示",
+                        message: "\(appSession.whatsNew.announcement.version) 更新导览",
                         style: .feature,
                         actionTitle: "继续查看",
                         destination: nil,

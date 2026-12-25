@@ -67,8 +67,8 @@ struct WhatsNewSpeedFigure: View {
     }
 
     private static let comparisons = [
-        Comparison(title: "导入 1000 首歌", gain: "10 倍", old: ("73 秒", 72.7), new: ("7 秒", 7.3)),
-        Comparison(title: "新增一首歌，等它出现", gain: "40 倍", old: ("2.5 分钟", 150), new: ("4 秒", 3.7)),
+        Comparison(title: "批量导入千首歌曲", gain: "10 倍", old: ("73 秒", 72.7), new: ("7 秒", 7.3)),
+        Comparison(title: "新增歌曲后的显示速度", gain: "40 倍", old: ("150 秒", 150), new: ("4 秒", 3.7)),
     ]
     private static let barWidth: CGFloat = 218
     private static let barHeight: CGFloat = 7
@@ -76,7 +76,7 @@ struct WhatsNewSpeedFigure: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             ForEach(Self.comparisons, id: \.title) { row($0) }
-            Text("在同一台 Mac 上，用同一批歌曲实测新旧资料库。")
+            Text("数据来自同一台 Mac、同一批歌曲的对比实测。")
                 .font(.system(size: 11))
                 .foregroundStyle(.tertiary)
         }
@@ -88,12 +88,15 @@ struct WhatsNewSpeedFigure: View {
                 Text(comparison.title)
                     .font(.system(size: 12, weight: .medium))
                 Spacer(minLength: 8)
-                Text("提升")
+                Text("约")
                     .font(.system(size: 11))
                     .foregroundStyle(.secondary)
                 Text(comparison.gain)
                     .font(.system(size: 20, weight: .bold, design: .rounded))
                     .foregroundStyle(gainColor)
+                Text("提速")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
             }
             bar("旧 \(comparison.old.label)", share: 1, color: .secondary.opacity(0.35))
             bar(
@@ -103,7 +106,7 @@ struct WhatsNewSpeedFigure: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(
-            "\(comparison.title)，旧资料库 \(comparison.old.label)，新资料库 \(comparison.new.label)，提升 \(comparison.gain)"
+            "\(comparison.title)，旧资料库 \(comparison.old.label)，新资料库 \(comparison.new.label)，约 \(comparison.gain)提速"
         )
     }
 
