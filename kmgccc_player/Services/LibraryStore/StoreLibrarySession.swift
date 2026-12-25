@@ -362,7 +362,11 @@ final class StoreLibrarySession {
     /// What deleting a song does with its in-place file (v1's default:
     /// nothing).
     func deletePolicy() async throws -> ReferencedTrackDeletePolicy {
-        guard case .text(let value)? = try await read({ try $0.setting("referencedTrackDeletePolicy") }) else { return .onlyLibrary }
+        try await read { try Self.deletePolicy(in: $0) }
+    }
+
+    nonisolated static func deletePolicy(in store: LibraryStore) throws -> ReferencedTrackDeletePolicy {
+        guard case .text(let value)? = try store.setting("referencedTrackDeletePolicy") else { return .onlyLibrary }
         return ReferencedTrackDeletePolicy(rawValue: value) ?? .onlyLibrary
     }
 

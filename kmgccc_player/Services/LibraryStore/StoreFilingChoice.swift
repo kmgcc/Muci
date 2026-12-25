@@ -23,6 +23,23 @@ nonisolated enum StoreFilingError: LocalizedError {
     }
 }
 
+/// What importing and deleting songs do with their files.
+nonisolated struct StoreFilePreferences: Equatable, Sendable {
+    var importPlacement = ImportFilePlacement.inPlace
+    /// The source imported songs go to.
+    var importFolderID: String?
+    var deletePolicy = ReferencedTrackDeletePolicy.onlyLibrary
+
+    static let dependency = ChangeDependency(collections: [.sources, .settings])
+
+    static func read(_ store: LibraryStore) throws -> Snapshot<Self> {
+        let seq = try store.changeSeq()
+        return Snapshot(value: Self(importPlacement: try StoreLibrarySession.importPlacement(in: store),
+                                    importFolderID: try StoreLibrarySession.importFolder(in: store)?.id,
+                                    deletePolicy: try StoreLibrarySession.deletePolicy(in: store)), seq: seq)
+    }
+}
+
 extension StoreLibrarySession {
     nonisolated static let importPlacementKey = "importFilePlacement"
     nonisolated static let importFolderKey = "importFolderSourceID"
@@ -30,7 +47,11 @@ extension StoreLibrarySession {
     /// What importing does with the chosen files. Read when an import is
     /// asked for, so a change made while it waits is for the next one.
     func importPlacement() async -> ImportFilePlacement {
-        guard case .text(let value)? = try? await read({ try $0.setting(Self.importPlacementKey) }) else { return .inPlace }
+        (try? await read { try Self.importPlacement(in: $0) }) ?? .inPlace
+    }
+
+    nonisolated static func importPlacement(in store: LibraryStore) throws -> ImportFilePlacement {
+        guard case .text(let value)? = try store.setting(importPlacementKey) else { return .inPlace }
         return ImportFilePlacement(rawValue: value) ?? .inPlace
     }
 
@@ -44,11 +65,13 @@ extension StoreLibrarySession {
     /// The folder source that takes the files: the chosen one while it is a
     /// source, else the only one there is.
     func importFolder() async throws -> SourceRow? {
-        try await read { store in
-            let folders = try store.sources().value.filter { $0.kind == .directory }
-            if case .text(let id)? = try store.setting(Self.importFolderKey), let chosen = folders.first(where: { $0.id == id }) { return chosen }
-            return folders.count == 1 ? folders[0] : nil
-        }
+        try await read { try Self.importFolder(in: $0) }
+    }
+
+    nonisolated static func importFolder(in store: LibraryStore) throws -> SourceRow? {
+        let folders = try store.sources().value.filter { $0.kind == .directory }
+        if case .text(let id)? = try store.setting(importFolderKey), let chosen = folders.first(where: { $0.id == id }) { return chosen }
+        return folders.count == 1 ? folders[0] : nil
     }
 
     func setImportFolder(_ sourceID: String) async throws {
