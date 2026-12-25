@@ -1,0 +1,187 @@
+import CryptoKit
+import Foundation
+import PluginKit
+
+/// Navidrome and other servers that speak the Subsonic API, with the
+/// OpenSubsonic additions where a server has them.
+public struct OpenSubsonicPlugin: MuciPlugin {
+    public let descriptor = PluginDescriptor(
+        id: "opensubsonic", name: "OpenSubsonic", version: "1.0.0", permissions: PluginPermissions(connection: true)
+    )
+    public let authorizer: (any RequestAuthorizing)? = TokenAuthorizer()
+
+    public init() {}
+
+    public func capabilities(using host: any PluginHost) -> PluginCapabilities {
+        let client = OpenSubsonicClient(host: host)
+        var offered = PluginCapabilities()
+        offered.server = client
+        offered.catalog = client
+        offered.stream = client
+        offered.artwork = client
+        offered.lyrics = client
+        offered.playlists = client
+        offered.favorites = client
+        offered.plays = client
+        return offered
+    }
+
+    /// The password never travels: the server compares a salted hash.
+    struct TokenAuthorizer: RequestAuthorizing {
+        var salt: @Sendable () -> String = {
+            (0..<8).map { _ in String(format: "%02x", UInt8.random(in: .min ... .max)) }.joined()
+        }
+
+        func authorize(_ request: inout PluginRequest, with credentials: SourceCredentials) {
+            let salt = salt()
+            let token = Insecure.MD5.hash(data: Data((credentials.password + salt).utf8))
+                .map { String(format: "%02x", $0) }.joined()
+            request.add("u", credentials.account)
+            request.add("t", token)
+            request.add("s", salt)
+        }
+    }
+}
+
+struct OpenSubsonicClient: Sendable {
+    private static let listPage = 500
+    private static let searchPage = 50
+
+    let host: any PluginHost
+
+    private func request(_ method: String, _ query: KeyValuePairs<String, String?> = [:]) -> PluginRequest {
+        var request = PluginRequest(.path("rest/" + method), query: query)
+        request.add("v", "1.16.1")
+        request.add("c", "Muci")
+        request.add("f", "json")
+        return request
+    }
+
+    private func call(_ method: String, _ query: KeyValuePairs<String, String?> = [:]) async throws -> Subsonic.Body {
+        let response = try await host.send(request(method, query))
+        guard let body = try Subsonic.body(of: response.body) else {
+            // Servers leave out methods they do not have; a wrong address answers `ping` this way too.
+            if method != "ping", [404, 410, 501].contains(response.status) {
+                throw SourceError.notSupported("\(method): HTTP \(response.status)")
+            }
+            throw SourceError.setup("not a Subsonic server (HTTP \(response.status))")
+        }
+        guard body.status == "ok" else {
+            let text = body.error?.message ?? ""
+            switch body.error?.code {
+            case 40, 41, 42, 43, 44: throw SourceError.signIn(text)
+            case 50: throw SourceError.notPermitted(text)
+            case 70: throw SourceError.notFound(text)
+            default: throw SourceError.failed(text)
+            }
+        }
+        return body
+    }
+}
+
+extension OpenSubsonicClient: ServerProbing {
+    func probe() async throws -> ServerReport {
+        let ping = try await call("ping")
+        // The protocol has no way to change a song's own data.
+        var supports: [PluginOperation: Bool] = [.editMetadata: false]
+        if ping.openSubsonic == true {
+            do {
+                let extensions = try await call("getOpenSubsonicExtensions").openSubsonicExtensions?.items
+                if let extensions { supports[.lyrics] = extensions.contains { $0.name == "songLyrics" } }
+            } catch SourceError.notSupported, SourceError.failed {
+                // Lyrics stay unconfirmed until one is asked for.
+            }
+        }
+        return ServerReport(name: ping.type ?? "Subsonic", version: ping.serverVersion ?? ping.version ?? "", supports: supports)
+    }
+}
+
+extension OpenSubsonicClient: CatalogProviding {
+    private func search(_ query: String?, songs: Int = 0, albums: Int = 0, artists: Int = 0,
+                        from offset: Int) async throws -> Subsonic.SearchResult? {
+        // An empty query lists everything.
+        try await call("search3", [
+            "query": query ?? "",
+            "songCount": String(songs), "songOffset": String(songs > 0 ? offset : 0),
+            "albumCount": String(albums), "albumOffset": String(albums > 0 ? offset : 0),
+            "artistCount": String(artists), "artistOffset": String(artists > 0 ? offset : 0),
+        ]).searchResult3
+    }
+
+    private func size(_ query: String?) -> Int { query == nil ? Self.listPage : Self.searchPage }
+
+    /// Servers may cap a page below what was asked for, so only an empty one is the end.
+    private func page<Item: Sendable>(_ items: [Item], from offset: Int) -> SourcePage<Item> {
+        SourcePage(items, next: items.isEmpty ? nil : offset + items.count)
+    }
+
+    func tracks(matching query: String?, from offset: Int) async throws -> SourcePage<SourceTrack> {
+        page(try await search(query, songs: size(query), from: offset)?.song?.items.map(\.asTrack) ?? [], from: offset)
+    }
+
+    func albums(matching query: String?, from offset: Int) async throws -> SourcePage<SourceAlbum> {
+        page(try await search(query, albums: size(query), from: offset)?.album?.items.map(\.album) ?? [], from: offset)
+    }
+
+    func artists(matching query: String?, from offset: Int) async throws -> SourcePage<SourceArtist> {
+        page(try await search(query, artists: size(query), from: offset)?.artist?.items.map(\.artist) ?? [], from: offset)
+    }
+}
+
+extension OpenSubsonicClient: StreamProviding, ArtworkProviding {
+    func stream(of trackID: String, quality: StreamQuality) async throws -> SourceStream {
+        switch quality {
+        case .original:
+            SourceStream(request("stream", ["id": trackID, "format": "raw"]))
+        case .high, .standard:
+            SourceStream(request("stream", ["id": trackID, "format": "mp3", "maxBitRate": quality == .high ? "320" : "128"]),
+                         fileType: "mp3")
+        }
+    }
+
+    func artwork(_ artworkID: String, size: Int) async throws -> PluginRequest {
+        request("getCoverArt", ["id": artworkID, "size": String(size)])
+    }
+}
+
+extension OpenSubsonicClient: LyricsProviding {
+    func lyrics(for song: LyricsQuery) async throws -> SourceLyrics? {
+        guard let id = song.trackID else { return nil }
+        let all = try await call("getLyricsBySongId", ["id": id]).lyricsList?.structuredLyrics?.items ?? []
+        guard let best = all.first(where: { $0.synced == true }) ?? all.first,
+              let lines = best.line?.items, !lines.isEmpty else { return nil }
+        // A positive offset shows the lines earlier.
+        let shift = Int64(best.offset ?? 0)
+        return SourceLyrics(lines: lines.map { line in
+            let start = best.synced == true ? max(0, Int64(line.start ?? 0) - shift) : nil
+            return SourceLyrics.Line(start: start, text: line.value ?? "")
+        })
+    }
+}
+
+extension OpenSubsonicClient: PlaylistReading {
+    func playlists() async throws -> [SourcePlaylist] {
+        try await call("getPlaylists").playlists?.playlist?.items.map { $0.playlist(for: host.account) } ?? []
+    }
+
+    func tracks(inPlaylist id: String) async throws -> [SourceTrack] {
+        try await call("getPlaylist", ["id": id]).playlist?.entry?.items.map(\.asTrack) ?? []
+    }
+}
+
+extension OpenSubsonicClient: FavoriteHandling, PlayReporting {
+    func favorites(from offset: Int) async throws -> SourcePage<SourceTrack> {
+        // The server sends all of them at once.
+        guard offset == 0 else { return SourcePage([]) }
+        return SourcePage(try await call("getStarred2").starred2?.song?.items.map(\.asTrack) ?? [])
+    }
+
+    func setFavorite(_ trackID: String, _ on: Bool) async throws {
+        _ = try await call(on ? "star" : "unstar", ["id": trackID])
+    }
+
+    func reportPlay(of trackID: String, at date: Date) async throws {
+        let time = String(Int64(date.timeIntervalSince1970 * 1000))
+        _ = try await call("scrobble", ["id": trackID, "time": time, "submission": "true"])
+    }
+}

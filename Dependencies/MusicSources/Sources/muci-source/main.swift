@@ -1,55 +1,69 @@
 import Foundation
 import MusicSources
 
-// muci-source <plugin folder | bundled ID> <command> [arguments], with the
-// plugin's settings in the environment as MUCI_<KEY>.
+// muci-source <plugin ID> <command> [arguments], with the connection in the
+// environment as MUCI_SERVER, MUCI_USERNAME and MUCI_PASSWORD.
 let arguments = Array(CommandLine.arguments.dropFirst())
-guard arguments.count >= 2 else {
+guard arguments.count >= 2, let plugin = BuiltInPlugins.plugin(arguments[0]) else {
+    print("plugins:", BuiltInPlugins.all.map(\.descriptor.id).joined(separator: ", "))
     print("usage: muci-source <plugin> test | tracks | search <text> | lyrics <id> | playlists | playlist <id> | like <id> | unlike <id> | played <id> | fetch <id> <file> | decode <id> <codec library>")
     exit(2)
 }
-
-let package = try PluginPackage.bundled().first { $0.manifest.id == arguments[0] }
-    ?? PluginPackage(directory: URL(fileURLWithPath: arguments[0]))
-let source = try PluginMusicSource(package, services: PluginServices(
-    setting: { ProcessInfo.processInfo.environment["MUCI_" + $0.uppercased()] ?? "" },
-    log: { print("[\($0)] \($1)") }))
+let environment = ProcessInfo.processInfo.environment
+guard let route = SourceConnection.route(typed: environment["MUCI_SERVER"] ?? "") else {
+    print("MUCI_SERVER is not an address")
+    exit(2)
+}
+let transport = SourceTransport(
+    SourceConnection(id: .init("development"), pluginID: arguments[0], account: environment["MUCI_USERNAME"] ?? "", routes: [route]),
+    plugin: plugin, password: { ProcessInfo.processInfo.environment["MUCI_PASSWORD"] ?? "" })
+let source = try PluginInstance(plugin, host: transport)
 let id = arguments.count > 2 ? arguments[2] : ""
 
-func show(_ tracks: [SourceTrack]?) {
-    for track in tracks ?? [] {
-        print(track.id, track.name, (track.artists ?? []).map(\.name).joined(separator: ", "), track.type ?? "?",
-              track.duration ?? 0, "liked=\(track.liked ?? false)", "plays=\(track.plays ?? 0)", separator: "\t")
+func show(_ tracks: [SourceTrack]) {
+    for track in tracks {
+        print(track.id, track.title, track.artists.map(\.name).joined(separator: ", "), track.file.type ?? "?",
+              track.milliseconds ?? 0, "favorite=\(track.isFavorite)", "plays=\(track.playCount)", separator: "\t")
     }
 }
 
 switch arguments[1] {
-case "test": print(try await source.testConnection(), source.capabilities.map(\.rawValue).sorted())
-case "tracks":
-    var offset = 0
-    while true {
-        let page = try await source.library(.tracks, offset: offset)
-        show(page.tracks)
-        offset += page.tracks?.count ?? 0
-        if page.more != true || page.tracks?.isEmpty != false { break }
+case "test":
+    if let report = try await source.connect() { print(report.name, report.version) }
+    for operation in PluginOperation.allCases {
+        let status = source.status(of: operation)
+        print(operation.rawValue, status.availability, status.reasons.map { "\($0.layer): \($0.evidence)" }.joined(separator: "; "), separator: "\t")
     }
-case "search": show(try await source.search(id, kind: .tracks, offset: 0).tracks)
-case "lyrics": print(try await source.lyrics(id))
-case "playlists": for list in try await source.playlists() { print(list.id, list.name, list.trackCount ?? 0) }
-case "playlist": show(try await source.playlist(id).tracks)
-case "like": try await source.like(id, true)
-case "unlike": try await source.like(id, false)
-case "played": try await source.played(id, at: Date())
+case "tracks":
+    var next: Int? = 0
+    while let offset = next {
+        let page = try await source.run(.browse, with: \.catalog, timeout: .seconds(60)) { try await $0.tracks(matching: nil, from: offset) }
+        show(page.items)
+        next = page.next
+    }
+case "search": show(try await source.run(.search, with: \.catalog) { try await $0.tracks(matching: id, from: 0) }.items)
+case "lyrics":
+    let song = LyricsQuery(trackID: id, title: "", artist: "")
+    let lyrics = try await source.run(.lyrics, on: .track(id), with: \.lyrics) { try await $0.lyrics(for: song) }
+    if let lyrics { print(lyrics) } else { print("no lyrics for this song") }
+case "playlists":
+    for list in try await source.run(.readPlaylists, with: \.playlists, { try await $0.playlists() }) {
+        print(list.id, list.title, list.trackCount ?? 0, "editable=\(list.isEditable.map(String.init) ?? "?")", separator: "\t")
+    }
+case "playlist": show(try await source.run(.readPlaylists, on: .playlist(id), with: \.playlists) { try await $0.tracks(inPlaylist: id) })
+case "like", "unlike":
+    let on = arguments[1] == "like"
+    try await source.run(.setFavorite, on: .track(id), with: \.favorites) { try await $0.setFavorite(id, on) }
+case "played": try await source.run(.reportPlay, on: .track(id), with: \.plays) { try await $0.reportPlay(of: id, at: Date()) }
 case "fetch", "decode":
     let isFetch = arguments[1] == "fetch"
     let local = isFetch ? URL(fileURLWithPath: arguments[3])
         : FileManager.default.temporaryDirectory.appendingPathComponent("muci-source-\(UUID().uuidString)")
-    let file = try RemoteAudioFile(localURL: local, allows: { source.allows($0) }) {
-        let stream = try await source.stream(id, quality: .original)
-        var request = URLRequest(url: URL(string: stream.url)!)
-        for (name, value) in stream.headers ?? [:] { request.setValue(value, forHTTPHeaderField: name) }
-        return request
+    let file = try RemoteAudioFile(localURL: local, allows: { transport.allows($0) }) {
+        let stream = try await source.run(.stream, on: .track(id), with: \.stream) { try await $0.stream(of: id, quality: .original) }
+        return try await transport.urlRequest(for: stream.request)
     }
+    defer { file.close() }
     if !isFetch {
         try await Task.detached { try decode(file, library: arguments[3]) }.value
         try FileManager.default.removeItem(at: local)

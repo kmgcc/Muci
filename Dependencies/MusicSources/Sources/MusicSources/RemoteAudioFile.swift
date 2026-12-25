@@ -1,4 +1,5 @@
 import Foundation
+import PluginKit
 
 /// A song's file on a server, read like a file on disk while it is still
 /// arriving. What has arrived is kept in one local file; reading ahead of it
