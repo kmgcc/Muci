@@ -21,6 +21,14 @@ extern "C" {
 #include <libswresample/swresample.h>
 #include <wavpack.h>
 }
+// Audio that is not a plain file: `read` fills the buffer and returns the
+// count, 0 at the end and -1 when reading failed or was given up. `size` is
+// the whole length in bytes.
+struct kmg_audio_stream {
+  void *context;
+  int (*read)(void *context, int64_t offset, uint8_t *buffer, int size);
+  int64_t size;
+};
 namespace {
 std::string quote(const std::string &s) {
   std::ostringstream out;
@@ -60,7 +68,39 @@ void require(int code, const char *context) {
     throw std::runtime_error(std::string(context) + ": " + message);
   }
 }
+struct StreamReader {
+  kmg_audio_stream source;
+  int64_t position = 0;
+  static int read(void *opaque, uint8_t *buffer, int size) {
+    auto self = static_cast<StreamReader *>(opaque);
+    const int count =
+        self->source.read(self->source.context, self->position, buffer, size);
+    if (count < 0)
+      return AVERROR(EIO);
+    if (count == 0)
+      return AVERROR_EOF;
+    self->position += count;
+    return count;
+  }
+  static int64_t seek(void *opaque, int64_t offset, int whence) {
+    auto self = static_cast<StreamReader *>(opaque);
+    whence &= ~AVSEEK_FORCE;
+    if (whence == AVSEEK_SIZE)
+      return self->source.size;
+    if (whence == SEEK_CUR)
+      offset += self->position;
+    else if (whence == SEEK_END)
+      offset += self->source.size;
+    else if (whence != SEEK_SET)
+      return AVERROR(EINVAL);
+    if (offset < 0)
+      return AVERROR(EINVAL);
+    return self->position = offset;
+  }
+};
 struct Decoder {
+  StreamReader reader{};
+  AVIOContext *io = nullptr;
   AVFormatContext *format = nullptr;
   AVCodecContext *codec = nullptr;
   SwrContext *resampler = nullptr;
@@ -84,6 +124,9 @@ struct Decoder {
     swr_free(&resampler);
     avcodec_free_context(&codec);
     avformat_close_input(&format);
+    if (io)
+      av_freep(&io->buffer);
+    avio_context_free(&io);
     av_packet_free(&packet);
     av_frame_free(&frame);
   }
@@ -133,6 +176,28 @@ struct Decoder {
       openWavPack(path);
     else
       openAV(path);
+    if (rate <= 0 || channels <= 0 || channels > 32 || length <= 0)
+      throw std::runtime_error("Audio has no valid sample range");
+  }
+  void openStream(const kmg_audio_stream &source) {
+    if (!packet || !frame)
+      throw std::bad_alloc();
+    reader.source = source;
+    constexpr int bufferSize = 64 * 1024;
+    auto buffer = static_cast<unsigned char *>(av_malloc(bufferSize));
+    if (!buffer)
+      throw std::bad_alloc();
+    io = avio_alloc_context(buffer, bufferSize, 0, &reader, StreamReader::read,
+                            nullptr, StreamReader::seek);
+    if (!io) {
+      av_free(buffer);
+      throw std::bad_alloc();
+    }
+    format = avformat_alloc_context();
+    if (!format)
+      throw std::bad_alloc();
+    format->pb = io;
+    openAV(nullptr);
     if (rate <= 0 || channels <= 0 || channels > 32 || length <= 0)
       throw std::runtime_error("Audio has no valid sample range");
   }
@@ -627,6 +692,18 @@ kmg_audio_open(const char *path, int area, int track) {
   try {
     auto decoder = std::make_unique<Decoder>();
     decoder->open(path, area, track);
+    return decoder.release();
+  } catch (const std::exception &e) {
+    lastError = e.what();
+    return nullptr;
+  }
+}
+// The caller keeps `source.context` valid until the handle is closed.
+__attribute__((visibility("default"))) void *
+kmg_audio_open_stream(const kmg_audio_stream *source) {
+  try {
+    auto decoder = std::make_unique<Decoder>();
+    decoder->openStream(*source);
     return decoder.release();
   } catch (const std::exception &e) {
     lastError = e.what();
