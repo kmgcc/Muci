@@ -487,4 +487,102 @@ import Testing
             #expect(try String.fetchOne(db, sql: "SELECT title FROM track WHERE id = 'T_BLANK_TITLE'") == "T_BLANK_TITLE")
         }
     }
+
+    // MARK: Damage the pre-checks let through
+
+    /// Runs `body` with places for a new library, removed afterwards.
+    private func withTarget(_ legacy: URL, _ body: (_ target: URL, _ run: () throws -> MigrationReport) throws -> Void) throws {
+        let target = FileManager.default.temporaryDirectory.appendingPathComponent("target-\(UUID().uuidString).muci-migrating")
+        let globalRoot = FileManager.default.temporaryDirectory.appendingPathComponent("global-\(UUID().uuidString)")
+        defer { for url in [legacy, target, globalRoot] { try? FileManager.default.removeItem(at: url) } }
+        try body(target) { try LegacyMigrator(legacyRoot: legacy, targetRoot: target, globalRoot: globalRoot).run() }
+    }
+
+    private func isVerified(_ target: URL) throws -> Bool {
+        let store = try LibraryStore(rootURL: target)
+        defer { try? store.pool.close() }
+        let phase = try store.pool.read { db in try String.fetchOne(db, sql: "SELECT value FROM migration_state WHERE key = 'phase'") }
+        return phase == "verified"
+    }
+
+    @Test func unfinishedOldOperationsAreReportedAndDoNotStopTheUpgrade() throws {
+        let legacy = try makeLegacyLibrary()
+        try write(legacy, "Transactions/Pending/one.json", ["state": "committing"])
+        try write(legacy, "Transactions/Pending/two.json", ["state": "prepared"])
+        try withTarget(legacy) { target, run in
+            let report = try run()
+            #expect(report.failures.isEmpty, "\(report.checks)")
+            // Each is counted, since the window tells how many were skipped.
+            #expect(report.anomalies["transactions.pending"]?.count == 2)
+            #expect(Set(report.anomalies["transactions.pending"]?.examples ?? []) == ["one.json", "two.json"])
+            let verified = try isVerified(target)
+            #expect(verified)
+            #expect(try FileManager.default.contentsOfDirectory(atPath: legacy.appendingPathComponent("Transactions/Pending").path).count == 2)
+        }
+    }
+
+    /// T2 also has enrichment, loudness, import look-ups and places in both playlists.
+    @Test func damagedSongIsSkippedAndReported() throws {
+        let legacy = try makeLegacyLibrary()
+        try bytes(legacy, "Tracks/T2/meta.json", "{")
+        try withTarget(legacy) { target, run in
+            let report = try run()
+            #expect(report.failures.isEmpty, "\(report.checks)")
+            #expect(report.anomalies["track.unreadable"]?.count == 1)
+            #expect(report.anomalies["track.unreadable"]?.examples == ["Tracks/T2/meta.json"])
+            let verified = try isVerified(target)
+            #expect(verified)
+
+            let store = try LibraryStore(rootURL: target)
+            defer { try? store.pool.close() }
+            try store.pool.read { (db: Database) throws in
+                #expect(try String.fetchAll(db, sql: "SELECT id FROM track") == ["T1"])
+                for playlist in ["P1", "P2"] {
+                    #expect(try String.fetchAll(db, sql: "SELECT track_id FROM playlist_entry WHERE playlist_id = ?", arguments: [playlist]) == ["T1"])
+                }
+            }
+        }
+    }
+
+    @Test func damagedArtistAndAlbumAreRebuiltFromTheirSongs() throws {
+        let legacy = try makeLegacyLibrary()
+        try bytes(legacy, "Artists/A1/meta.json", "{")
+        try bytes(legacy, "Albums/AL1/meta.json", "{")
+        try withTarget(legacy) { target, run in
+            let report = try run()
+            #expect(report.failures.isEmpty, "\(report.checks)")
+            // Later stages read these files again; each is one damaged file.
+            let unreadable = report.anomalies.filter { $0.key.hasSuffix(".unreadable") }.mapValues(\.count)
+            #expect(unreadable == ["artist.unreadable": 1, "album.unreadable": 1])
+            let verified = try isVerified(target)
+            #expect(verified)
+
+            let store = try LibraryStore(rootURL: target)
+            defer { try? store.pool.close() }
+            try store.pool.read { (db: Database) throws in
+                #expect(try String.fetchAll(db, sql: "SELECT display_name FROM artist") == ["Artist A"])
+                #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM track WHERE album_id = (SELECT id FROM album WHERE display_title = 'Album One')") == 2)
+            }
+        }
+    }
+
+    /// Skipping damaged songs must not hide the loss of one that can be read.
+    @Test func losingAReadableSongStillFailsTheCheck() throws {
+        let legacy = try makeLegacyLibrary()
+        try bytes(legacy, "Tracks/T3/meta.json", "{")
+        try withTarget(legacy) { target, run in
+            let first = try run()
+            #expect(first.failures.isEmpty, "\(first.checks)")
+            let store = try LibraryStore(rootURL: target)
+            try store.pool.write { db in try db.execute(sql: "DELETE FROM track WHERE id = 'T2'") }
+            try store.pool.close()
+
+            // Every stage is done, so the second run only checks.
+            let report = try run()
+            #expect(report.failures.contains("ids.track"))
+            #expect(report.checks["ids.track"] == "1 problem(s): missing T2")
+            let verified = try isVerified(target)
+            #expect(!verified)
+        }
+    }
 }

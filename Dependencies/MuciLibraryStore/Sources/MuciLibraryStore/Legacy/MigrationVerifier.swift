@@ -36,7 +36,11 @@ extension LegacyMigrator {
             let old = dirIDs(relative)
             let new = Set(try db.read { db in try String.fetchAll(db, sql: "SELECT id FROM \(table)") })
             let unsupported = report.anomalies["track.unsupportedLocator"]?.count ?? 0
-            let missing = old.subtracting(new)
+            // Damaged sidecars are skipped and named in the report. Read again
+            // here: one that can be read and still has no row is a loss.
+            let missing = old.subtracting(new).filter { id in
+                autoreleasepool { (try? LJ.load(legacy.appendingPathComponent("\(relative)/\(id)/meta.json"))) != nil }
+            }
             var extra = new.subtracting(old)
             // Albums v1 showed only at runtime have no sidecar (D9).
             if table == "album" {
@@ -208,8 +212,6 @@ extension LegacyMigrator {
         check("sidecar_coverage", coverageProblems)
         check("media", mediaProblems)
         check("history_fields", try verifyHistory(tracks: tracks))
-        let pending = (try? fm.contentsOfDirectory(atPath: legacy.appendingPathComponent("Transactions/Pending").path))?.filter { !$0.hasPrefix(".") } ?? []
-        check("legacy_transactions", pending.map { "pending v1 transaction \($0)" })
         check("global_store", try verifyGlobalStore())
 
         // Resource files: every stored file still hashes to its name.

@@ -215,12 +215,9 @@ extension LegacyMigrator {
         }
         var ops = Ops()
 
-        // Unfinished v1 write transactions: v1 must replay them first.
-        let pending = files("Transactions/Pending")
-        if !pending.isEmpty {
-            // verify() fails the migration on this (check legacy_transactions).
-            report.anomaly("transactions.pending", "\(pending.count) unfinished v1 write transaction(s); open the library in v1 once to recover")
-        }
+        // Unfinished v1 write transactions are reported, never replayed (design
+        // §14.2): v1 only files these records away, the sidecars are what it shows.
+        for name in files("Transactions/Pending") { report.anomaly("transactions.pending", name) }
         dropped("log.completedTransactions", files("Transactions/Completed").count)
 
         // Automation jobs: a client asks again for what it still wants; the
@@ -311,7 +308,8 @@ extension LegacyMigrator {
         // Entity folders and playlists: files no field points to.
         for (folder, fields) in [("Artists", ["artworkFileName"]), ("Albums", ["artworkFileName"])] {
             for dir in children(folder) where isDirectory(dir) {
-                let meta = load(dir.appendingPathComponent("meta.json"), kind: folder)
+                // A damaged one is in the report since its own stage.
+                let meta = try? LJ.load(dir.appendingPathComponent("meta.json"))
                 let known = Set(["meta.json"] + fields.compactMap { meta?[$0].string })
                 for name in (try? fm.contentsOfDirectory(atPath: dir.path)) ?? [] where !known.contains(name) && !name.hasPrefix(".") {
                     unmigratedUserFile("\(folder)/\(dir.lastPathComponent)/\(name)")
