@@ -63,7 +63,7 @@ extension LibraryStore {
 
     /// A link to this hash was written: it is no longer a candidate.
     static func cancelCandidate(_ db: Database, _ hash: String) throws {
-        try db.execute(sql: "DELETE FROM pending_file_operation WHERE kind = 'asset_file_gc' AND state = 'waiting' AND json_extract(payload, '$.hash') = ?",
+        try db.execute(sql: "DELETE FROM pending_file_operation WHERE kind = 'asset_file_gc' AND state IN ('waiting', 'deleting') AND json_extract(payload, '$.hash') = ?",
                        arguments: [hash])
     }
 
@@ -171,43 +171,72 @@ extension LibraryStore {
                 try pool.write { db in try db.execute(sql: "UPDATE pending_file_operation SET state = 'waiting', not_before = ? WHERE id = ?", arguments: [now + 600_000, id]) }
                 report.heldInUse.append(hash); continue
             }
-            // Durable intent before touching the file; an unlinked row goes with it.
+            // Durable intent before touching the file; keep the resource or
+            // motion_artwork row until the unlink transaction confirms 0 links.
             if state != "deleting" {
                 let linked = try durableWrite { db -> Bool in
                     guard try Self.linkCount(db, area: area, hash: hash) == 0 else {
                         try db.execute(sql: "DELETE FROM pending_file_operation WHERE id = ?", arguments: [id])
                         return true
                     }
-                    try db.execute(sql: area == .artwork ? "DELETE FROM resource WHERE hash = ?" : "DELETE FROM motion_artwork WHERE hash = ?", arguments: [hash])
                     try db.execute(sql: "UPDATE pending_file_operation SET state = 'deleting', updated_at = ? WHERE id = ?", arguments: [now, id])
                     return false
                 }
                 if linked { report.cancelledReferenced.append(hash); continue }
             }
             if crashAfterIntent { continue }
-            // Stored again after the intent (its row is back): keep the file.
-            let restored = try pool.read { db in
-                try Bool.fetchOne(db, sql: area == .artwork ? "SELECT 1 FROM resource WHERE hash = ?" : "SELECT 1 FROM motion_artwork WHERE hash = ?",
-                                  arguments: [hash]) == true
-            }
-            if restored {
-                try pool.write { db in try db.execute(sql: "DELETE FROM pending_file_operation WHERE id = ?", arguments: [id]) }
-                report.cancelledReferenced.append(hash); continue
-            }
             let file = self.area(area).url(hash: hash, ext: ext)
-            if FileManager.default.fileExists(atPath: file.path) {
+            let expectedSize = Int64(payload["size"].int ?? -2)
+            let existsBeforeVerify = FileManager.default.fileExists(atPath: file.path)
+            if existsBeforeVerify {
                 let size = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? -1
-                guard size == Int64(payload["size"].int ?? -2), self.area(area).verify(hash: hash, ext: ext) else {
+                guard size == expectedSize, self.area(area).verify(hash: hash, ext: ext) else {
                     try pool.write { db in
                         try db.execute(sql: "UPDATE pending_file_operation SET state = 'quarantined', last_error = 'identity mismatch' WHERE id = ?", arguments: [id])
                     }
                     report.identityMismatch.append(hash); continue
                 }
-                try FileManager.default.removeItem(at: file)
-                report.freedBytes += size
             }
-            try pool.write { db in try db.execute(sql: "DELETE FROM pending_file_operation WHERE id = ?", arguments: [id]) }
-            report.deleted.append(hash)
+            // Re-check queue state, links, and in-use right before unlinking so
+            // a concurrent import cannot link a file as it is being deleted.
+            enum UnlinkOutcome: Sendable { case deleted(Int64), cancelled, heldInUse, mismatch }
+            let outcome = try durableWrite { db -> UnlinkOutcome in
+                guard try Bool.fetchOne(db, sql: "SELECT 1 FROM pending_file_operation WHERE id = ?", arguments: [id]) == true else {
+                    return .cancelled
+                }
+                guard try Self.linkCount(db, area: area, hash: hash) == 0 else {
+                    try db.execute(sql: "DELETE FROM pending_file_operation WHERE id = ?", arguments: [id])
+                    return .cancelled
+                }
+                if inUse.contains(hash) {
+                    try db.execute(sql: "UPDATE pending_file_operation SET state = 'waiting', not_before = ? WHERE id = ?", arguments: [now + 600_000, id])
+                    return .heldInUse
+                }
+                var freed: Int64 = 0
+                if FileManager.default.fileExists(atPath: file.path) {
+                    let currentSize = (try? FileManager.default.attributesOfItem(atPath: file.path)[.size] as? NSNumber)?.int64Value ?? -1
+                    guard currentSize == expectedSize else {
+                        try db.execute(sql: "UPDATE pending_file_operation SET state = 'quarantined', last_error = 'identity mismatch' WHERE id = ?", arguments: [id])
+                        return .mismatch
+                    }
+                    try FileManager.default.removeItem(at: file)
+                    freed = currentSize
+                }
+                try db.execute(sql: area == .artwork ? "DELETE FROM resource WHERE hash = ?" : "DELETE FROM motion_artwork WHERE hash = ?", arguments: [hash])
+                try db.execute(sql: "DELETE FROM pending_file_operation WHERE id = ?", arguments: [id])
+                return .deleted(freed)
+            }
+            switch outcome {
+            case .deleted(let freed):
+                report.freedBytes += freed
+                report.deleted.append(hash)
+            case .cancelled:
+                report.cancelledReferenced.append(hash)
+            case .heldInUse:
+                report.heldInUse.append(hash)
+            case .mismatch:
+                report.identityMismatch.append(hash)
+            }
         }
         return report
     }
@@ -236,7 +265,11 @@ extension LibraryStore {
     public func orphanFiles() throws -> [String] {
         let (resources, media) = try pool.read { db in
             (try String.fetchSet(db, sql: "SELECT hash FROM resource WHERE storage = 'file' UNION SELECT hash FROM motion_artwork"),
-             try String.fetchSet(db, sql: "SELECT managed_path FROM media_location WHERE managed_path IS NOT NULL"))
+             try String.fetchSet(db, sql: """
+                 SELECT managed_path FROM media_location WHERE managed_path IS NOT NULL
+                 UNION
+                 SELECT managed_path FROM media_companion WHERE managed_path IS NOT NULL
+                 """))
         }
         let known = Set(media.map { $0.precomposedStringWithCanonicalMapping })
         var orphans: [String] = []

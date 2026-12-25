@@ -43,11 +43,11 @@ struct ManagedMediaArea: Sendable {
     /// checked by SHA-256 against the source (D5). The source is only read.
     /// A file already at the destination is accepted when its size matches
     /// (a rerun after a crash between rename and commit).
-    func place(from source: URL, at relative: String) throws -> Placed {
+    func place(from source: URL, at relative: String, replaceExisting: Bool = false) throws -> Placed {
         let fm = FileManager.default
         let target = url(relative)
         let sourceSize = try Self.size(of: source)
-        if fm.fileExists(atPath: target.path) {
+        if !replaceExisting, fm.fileExists(atPath: target.path) {
             guard try Self.size(of: target) == sourceSize else { throw ManagedMediaError.placedFileDiffers(relative) }
             return try describe(target, cloned: nil, digest: nil)
         }
@@ -63,9 +63,10 @@ struct ManagedMediaArea: Sendable {
             guard available > sourceSize + 64 << 20 else {
                 throw ManagedMediaError.insufficientSpace(needed: sourceSize, available: available)
             }
-            try fm.copyItem(at: source, to: temp)
+            let resolvedSource = source.resolvingSymlinksInPath()
+            try fm.copyItem(at: resolvedSource, to: temp)
             let written = HashFileArea.hashFile(temp)
-            guard let written, written == HashFileArea.hashFile(source) else {
+            guard let written, written == HashFileArea.hashFile(resolvedSource) else {
                 try? fm.removeItem(at: temp)
                 throw ManagedMediaError.copyMismatch(relative)
             }

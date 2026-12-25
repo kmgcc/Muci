@@ -100,6 +100,7 @@ enum SyncClassifier {
     static func classify(listing: [ScannedFile], known: [KnownLocation], unreadable: Set<String> = [],
                          environment: SyncEnvironment) async throws -> [SyncChange] {
         let byPath = Dictionary(known.map { ($0.path, $0) }) { first, _ in first }
+        let listingPaths = Set(listing.map(\.relativePath))
         var changes: [SyncChange] = []
         /// Locations with an answer.
         var settled: Set<String> = []
@@ -126,8 +127,14 @@ enum SyncClassifier {
                 continue
             }
             if let volume = stat.volumeUUID, let other = try environment.byFile(volume, stat.fileID), other.id != here?.id {
+                // On case-insensitive volumes, stat(other.path) succeeds for a
+                // case-only rename; `listing` carries the real on-disk spelling.
+                let isCaseOnlyRename = other.sourceID == file.sourceID
+                    && other.path != file.relativePath
+                    && other.path.caseInsensitiveCompare(file.relativePath) == .orderedSame
+                    && !listingPaths.contains(other.path)
                 // Two names of one file: the library has it once.
-                if environment.isInPlace(other) || settled.contains(other.id) { continue }
+                if settled.contains(other.id) || (!isCaseOnlyRename && environment.isInPlace(other)) { continue }
                 // File IDs come back on exFAT: a song keeps its length.
                 let sameContent = other.hasContent(of: stat)
                 var isSame = sameContent

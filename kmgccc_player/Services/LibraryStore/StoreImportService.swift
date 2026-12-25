@@ -147,7 +147,15 @@ final class StoreImportService {
         operations.recordCheckpoint("正在扫描所选文件和文件夹中的音频文件")
         uiState?.dismissSidebarNotice(key: Self.stoppedNoticeKey)
         let plan = try await StoreImportPlan.make(urls, in: store, isManaged: isManaged)
-        session.openSources(plan.newSources.map { ($0.id, $0.url) }, closing: plan.mergedSources)
+        let activeNewSources = plan.newSources.filter { !session.isRemovingSource($0.id) }
+        session.openSources(activeNewSources.map { ($0.id, $0.url) }, closing: plan.mergedSources)
+        let activeRoots = plan.roots.filter { root in
+            guard let sourceID = root.sourceID else { return true }
+            return !session.isRemovingSource(sourceID)
+        }
+        guard !activeRoots.isEmpty else {
+            return Taken(summary: ImportSummary(), failures: plan.failures, splits: [])
+        }
 
         let questions = StoreImportQuestions(uiState: uiState, isInteractive: isInteractive)
         var preparer = StoreImportPreparer(isManaged: isManaged, questions: questions)
@@ -155,7 +163,7 @@ final class StoreImportService {
         preparer.chosenSheets = plan.sheets
         let destination = ImportDestination(playlistID: target.playlistID, boundFolders: target.playlistID == nil ? [] : plan.folders, isManual: true)
         do {
-            let summary = try await read(plan.roots, to: destination, with: preparer, looksUp: looksUp, store: store, operations: operations)
+            let summary = try await read(activeRoots, to: destination, with: preparer, looksUp: looksUp, store: store, operations: operations)
             await dropUnused(plan, summary: summary, in: store, session: session)
             return Taken(summary: summary, failures: plan.failures, splits: preparer.splits.all)
         } catch {

@@ -66,8 +66,11 @@ struct ImportOrigins: Sendable {
 
     mutating func add(_ asset: String, json: LJ, path: String? = nil) {
         let identity = Self.identity(json)
-        if let key = Self.key(identity.volume, identity.fileID) { byFile[key] = asset }
-        if let path = path ?? json["path"].string { byPath[path] = asset }
+        if let key = Self.key(identity.volume, identity.fileID) {
+            byFile[key] = asset
+        } else if let path = path ?? json["path"].string {
+            byPath[path] = asset
+        }
     }
 }
 

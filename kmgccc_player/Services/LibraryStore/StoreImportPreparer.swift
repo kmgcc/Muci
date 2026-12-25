@@ -107,8 +107,9 @@ nonisolated struct StoreImportPreparer: ImportPreparer {
                 splits.add(file, match: match, tracks: program.tracks, sheet: program.sheet)
                 return .skipped("waiting for split approval")
             }
-            var media = existing(match.assetID, file: file, program: program)
-            media.tracks = try await segmentTracks(program.tracks, of: file.url, in: store)
+            let tracks = try await segmentTracks(program.tracks, of: file.url, in: store)
+            var media = try existing(match.assetID, file: file, program: program, in: store)
+            media.tracks = tracks
             media.replaces = match.trackIDs
             return .media(media)
         }
@@ -116,8 +117,9 @@ nonisolated struct StoreImportPreparer: ImportPreparer {
             stored[track.selection.trackNumber] == nil && (request.isManual || !match.removedSegments.contains(track.selection.trackNumber))
         }
         guard !missing.isEmpty else { return .reuse(reuse(match, at: place)) }
-        var media = existing(match.assetID, file: file, program: program)
-        media.tracks = try await segmentTracks(missing, of: file.url, in: store)
+        let tracks = try await segmentTracks(missing, of: file.url, in: store)
+        var media = try existing(match.assetID, file: file, program: program, in: store)
+        media.tracks = tracks
         return .extend(media, reuse: reuse(match, at: place))
     }
 
@@ -347,7 +349,7 @@ nonisolated struct StoreImportPreparer: ImportPreparer {
             .managed(try store.placeManagedMedia(file.url, companions: companions))
         } else {
             .referenced(location(file), companions: companions.compactMap { role, url in
-                companion(url, of: file).map { ImportedCompanion(role: role, location: $0) }
+                companion(url, of: file, in: store).map { ImportedCompanion(role: role, location: $0) }
             })
         }
         var media = ImportedMedia(placement: placement, originalFileName: file.url.lastPathComponent, audio: audio, tracks: tracks,
@@ -357,10 +359,21 @@ nonisolated struct StoreImportPreparer: ImportPreparer {
         return media
     }
 
-    private func existing(_ asset: String, file: ScannedFile, program: Program) -> ImportedMedia {
+    private func existing(_ asset: String, file: ScannedFile, program: Program, in store: LibraryStore) throws -> ImportedMedia {
         var media = ImportedMedia(placement: .existing(assetID: asset), originalFileName: file.url.lastPathComponent, audio: ImportedAudio(), tracks: [])
         media.preferredArea = program.preferredArea
         media.preferredCue = program.preferredCue
+        let found = companions(of: file.url, sheet: program.sheet)
+        if !found.isEmpty {
+            if isManaged {
+                try store.stageExistingCompanions(assetID: asset, companions: found)
+            } else {
+                let refs = found.compactMap { role, url in
+                    companion(url, of: file, in: store).map { ImportedCompanion(role: role, location: $0) }
+                }
+                if !refs.isEmpty { store.stageExistingCompanions(assetID: asset, companions: refs) }
+            }
+        }
         return media
     }
 
@@ -381,12 +394,14 @@ nonisolated struct StoreImportPreparer: ImportPreparer {
     }
 
     /// A file beside the audio, in the same source folder when there is one.
-    private func companion(_ url: URL, of file: ScannedFile) -> ImportedLocation? {
+    private func companion(_ url: URL, of file: ScannedFile, in store: LibraryStore) -> ImportedLocation? {
         guard let stat = ImportFileStat.of(url) else { return nil }
-        let isInFolderSource = file.sourceID != nil && file.url.path.hasSuffix("/" + file.relativePath) && file.relativePath != file.url.lastPathComponent
+        let isInFolderSource = file.sourceID != nil && file.url.path.hasSuffix("/" + file.relativePath)
+            && (file.relativePath != file.url.lastPathComponent || (try? store.syncSources().first { $0.id == file.sourceID }?.isFolder) == true)
         let folder = (file.relativePath as NSString).deletingLastPathComponent
+        let relative = folder.isEmpty ? url.lastPathComponent : (folder as NSString).appendingPathComponent(url.lastPathComponent)
         return ImportedLocation(sourceID: isInFolderSource ? file.sourceID : nil,
-                                relativePath: isInFolderSource ? (folder as NSString).appendingPathComponent(url.lastPathComponent) : nil,
+                                relativePath: isInFolderSource ? relative : nil,
                                 bookmark: try? SystemBookmarkResolver().refreshBookmark(for: url), path: url.path, stat: stat)
     }
 

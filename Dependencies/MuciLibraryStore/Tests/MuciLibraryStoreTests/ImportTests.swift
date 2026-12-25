@@ -459,4 +459,76 @@ import Testing
         #expect(try lib.store.similarTracks(title: "CAFE", artist: "artist", durationMs: 1600, toleranceMs: 500, before: later).isEmpty)
         #expect(try lib.store.similarTracks(title: "Cafe", artist: "other", durationMs: 1000, toleranceMs: 500, before: later).isEmpty)
     }
+
+    @Test func managedLibraryCreatesMediaDirectoryOnCreate() throws {
+        let lib = try Library(mode: "managed")
+        var isDir: ObjCBool = false
+        #expect(FileManager.default.fileExists(atPath: lib.store.rootURL.appendingPathComponent("Media").path, isDirectory: &isDir))
+        #expect(isDir.boolValue)
+    }
+
+    @Test func importOriginsOnlyIndexPathWhenIdentityIsMissing() {
+        var origins = ImportOrigins()
+        let withID = LJ(["volumeUUID": "VOL-1", "fileID": 100, "path": "/Music/old.flac"])
+        origins.add("asset-1", json: withID)
+        #expect(origins.byFile["VOL-1:100"] == "asset-1")
+        #expect(origins.byPath["/Music/old.flac"] == nil)
+
+        let withoutID = LJ(["path": "/Music/legacy.flac"])
+        origins.add("asset-2", json: withoutID)
+        #expect(origins.byPath["/Music/legacy.flac"] == "asset-2")
+    }
+
+    @Test func manualReuseForgetsIgnoreRuleEvenWhenBatchIsEmpty() async throws {
+        let lib = try Library()
+        let url = try lib.file("a.flac")
+        let source = try await lib.source()
+        _ = try await lib.scan(source)
+        let stat = try #require(ImportFileStat.of(url))
+        try await lib.store.pool.write { db in
+            try db.execute(sql: """
+                INSERT INTO ignore_rule (id, volume_uuid, file_id, last_known_path, reason, created_at)
+                VALUES ('rule-1', ?, ?, ?, 'removed', 0)
+                """, arguments: [stat.volumeUUID, stat.fileID, url.path])
+        }
+        let seqBefore = try lib.store.changeSeq()
+        _ = try await lib.scan(source, manual: true)
+        #expect(try lib.count("SELECT count(*) FROM ignore_rule") == 0)
+        #expect(try lib.store.changeSeq() == seqBefore)
+    }
+
+    @Test func existingSplitCommitsManagedCompanionAndOrphanFilesIncludesIt() async throws {
+        let lib = try Library(mode: "managed")
+        let audio = try lib.file("disc.flac", "audio")
+        let cue = try lib.file("disc.cue", "FILE \"disc.flac\" WAVE")
+        _ = try await lib.pick([audio], preparer: TestPreparer(managed: true))
+        let asset: String = try #require(try lib.value("SELECT id FROM media_asset"))
+        let trackID: String = try #require(try lib.value("SELECT id FROM track"))
+        try lib.store.stageExistingCompanions(assetID: asset, companions: [("cue", cue)])
+        let seg = ImportedTrack(segment: ImportedSegment(index: 1, start: 0, length: 100, timescale: 75), durationMs: 1000,
+                                values: [ImportedValue(.title, .text("Part 1"), .embedded(at: 1))])
+        var media = ImportedMedia(placement: .existing(assetID: asset), originalFileName: "disc.flac", audio: ImportedAudio(format: "flac"), tracks: [seg])
+        media.replaces = [trackID]
+        let file = try #require(ScannedFile(url: audio, relativePath: "disc.flac"))
+        try await lib.store.pool.write { db in try db.execute(sql: "INSERT INTO background_job (id, kind, state, created_at) VALUES ('J-cue', 'import', 'running', 0)") }
+        let outcome = await lib.store.commitImport([ImportCommitItem(file: file, result: .media(media))], to: ImportDestination(isManual: true), jobID: "J-cue", firstSeq: 0)
+        #expect(outcome.newTracks.count == 1)
+        let managedCue = try #require(try lib.value("SELECT managed_path FROM media_companion WHERE media_asset_id = ? AND role = 'cue'", [asset]) as String?)
+        #expect(FileManager.default.fileExists(atPath: lib.store.media.url(managedCue).path))
+        #expect(try lib.store.orphanFiles().isEmpty)
+    }
+
+    @Test func fileAreasResolveSymlinksOnCopy() throws {
+        let lib = try Library(mode: "managed")
+        let real = try lib.file("real.flac", "payload-bytes")
+        let link = lib.root.appendingPathComponent("link.flac")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        let placed = try lib.store.media.place(from: link, at: "aa/song.flac")
+        #expect(placed.bytes == Int64("payload-bytes".utf8.count))
+        let mediaAttrs = try FileManager.default.attributesOfItem(atPath: lib.store.media.url("aa/song.flac").path)
+        #expect(mediaAttrs[.type] as? FileAttributeType == .typeRegular)
+        let stored = try lib.store.artwork.storeFile(at: link, ext: "jpg")
+        let artAttrs = try FileManager.default.attributesOfItem(atPath: lib.store.artwork.url(hash: stored.hash, ext: "jpg").path)
+        #expect(artAttrs[.type] as? FileAttributeType == .typeRegular)
+    }
 }

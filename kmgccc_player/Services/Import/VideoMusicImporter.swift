@@ -173,7 +173,7 @@ nonisolated enum VideoMusicImporter {
             // it earlier instead of accumulating numbered copies. A file the
             // listener put there is never touched: only a copy carrying this
             // movie's own marker is taken over.
-            if isGeneratedAudio(destination) {
+            if isGeneratedAudio(destination, for: sourceURL) {
                 try? FileManager.default.removeItem(at: destination)
                 if renamex_np(pending.path, destination.path, UInt32(RENAME_EXCL)) == 0 { return destination }
             }
@@ -191,7 +191,7 @@ nonisolated enum VideoMusicImporter {
         guard marked == 0 else { throw CocoaError(.fileWriteUnknown) }
     }
 
-    static func isGeneratedAudio(_ url: URL) -> Bool {
+    static func isGeneratedAudio(_ url: URL, for expectedSource: URL? = nil) -> Bool {
         guard url.pathExtension.lowercased() == "m4a" else { return false }
         let size = getxattr(url.path, generatedAudioAttribute, nil, 0, 0, 0)
         guard size > 0, size < 65_536 else { return false }
@@ -201,6 +201,11 @@ nonisolated enum VideoMusicImporter {
         }
         guard count == size,
               let source = try? JSONDecoder().decode(ReferencedVideoSource.self, from: data) else { return false }
+        if let expectedSource {
+            let samePath = URL(fileURLWithPath: source.path).standardizedFileURL.path == expectedSource.standardizedFileURL.path
+            let sameFile = (try? ReferencedFileIdentityProvider().fingerprint(for: expectedSource)).map { source.fingerprint.isSameFile(as: $0) } ?? false
+            guard samePath || sameFile else { return false }
+        }
         var candidates = [URL(fileURLWithPath: source.path)]
         if let bookmark = source.bookmarkData,
            let resolved = try? SystemBookmarkResolver().resolve(bookmark) {

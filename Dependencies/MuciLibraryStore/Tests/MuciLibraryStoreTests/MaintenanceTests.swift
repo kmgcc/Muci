@@ -126,4 +126,73 @@ import Testing
         #expect(try f.store.backups().map(\.name) == ["day-0", "day-1", "day-2", "day-3", "day-4", "day-6"])
         #expect(!FileManager.default.fileExists(atPath: partial.path))
     }
+
+    @Test func compensateDeletesReferencedNCMOpAndCleansTrashIgnoreRule() async throws {
+        let f = try Fixture()
+        let store = f.store
+        let out = store.rootURL.appendingPathComponent("converted.m4a")
+        let id = try store.beginNCMOutput(to: out)
+        try Data("original".utf8).write(to: out)
+        try store.markNCMOutputWritten(id, at: out)
+        let identity = try #require(FileIdentity.of(out))
+        let trackID = try await f.track("Converted")
+        let asset: String = try #require(try await store.pool.read { db in
+            try String.fetchOne(db, sql: "SELECT media_asset_id FROM track WHERE id = ?", arguments: [trackID])
+        })
+        try await store.pool.write { db in
+            try db.execute(sql: """
+                INSERT INTO media_location (id, media_asset_id, kind, last_known_path, is_primary, availability, volume_uuid, file_id, size, mtime_ns)
+                VALUES ('loc-ncm', ?, 'referenced', ?, 1, 'available', ?, ?, ?, 0)
+                """, arguments: [asset, out.path, identity.volumeUUID, identity.fileID, identity.size])
+        }
+        // Even if the user later edits the file so its size/digest no longer match,
+        // the referenced file is never removed and the pending op row is cleared.
+        try Data("edited-audio-bytes".utf8).write(to: out)
+        let recovery = try store.compensateFileOperations()
+        #expect(recovery.completed.contains(id))
+        #expect(FileManager.default.fileExists(atPath: out.path))
+        #expect(try await store.pool.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM pending_file_operation WHERE id = ?", arguments: [id]) } == 0)
+
+        let gonePath = store.rootURL.appendingPathComponent("gone.flac").path
+        try await store.pool.write { db in
+            try db.execute(sql: """
+                INSERT INTO ignore_rule (id, volume_uuid, file_id, last_known_path, reason, created_at)
+                VALUES ('r-trash', 'VOL-X', 777, ?, 'removed', 0)
+                """, arguments: [gonePath])
+            try store.insertOperation(db, id: "trash-op", kind: "trash_user_file",
+                                      payload: LibraryStore.DeletePayload(path: gonePath, identity: FileIdentity(fileID: 777, size: 1, volumeUUID: "VOL-X"), locationID: nil))
+        }
+        _ = try store.compensateFileOperations()
+        #expect(try await store.pool.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM ignore_rule WHERE id = 'r-trash'") } == 0)
+    }
+
+    @Test func executeDeleteAndOrphanFilesRespectManagedCompanionsAndDeletingGC() async throws {
+        let f = try Fixture()
+        let store = f.store
+        let trackID = try await f.track("CueSong")
+        let asset: String = try #require(try await store.pool.read { db in
+            try String.fetchOne(db, sql: "SELECT media_asset_id FROM track WHERE id = ?", arguments: [trackID])
+        })
+        let rel = "aa/disc.cue"
+        let cueURL = store.media.url(rel)
+        try FileManager.default.createDirectory(at: cueURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("REM GENRE Jazz".utf8).write(to: cueURL)
+        try await store.pool.write { db in
+            try db.execute(sql: """
+                INSERT INTO media_companion (media_asset_id, role, managed_path, size, mtime_ns)
+                VALUES (?, 'cue', ?, 14, 0)
+                """, arguments: [asset, rel])
+            try store.queueMediaDeletion(db, managedPath: rel)
+        }
+        _ = try store.runFileOperations()
+        #expect(FileManager.default.fileExists(atPath: cueURL.path))
+        #expect(try store.orphanFiles().isEmpty)
+
+        try await store.pool.write { db in
+            try LibraryStore.queueCandidate(db, area: .artwork, hash: String(repeating: "a", count: 64), ext: "jpg", size: 10, now: 0)
+            try db.execute(sql: "UPDATE pending_file_operation SET state = 'deleting' WHERE kind = 'asset_file_gc'")
+            try LibraryStore.cancelCandidate(db, String(repeating: "a", count: 64))
+        }
+        #expect(try await store.pool.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM pending_file_operation WHERE kind = 'asset_file_gc'") } == 0)
+    }
 }

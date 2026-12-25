@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import Synchronization
 
 /// One open library (design §11.1). Prototype scope: create/open, pool
 /// configuration, and the import command.
@@ -16,11 +17,21 @@ public final class LibraryStore: Sendable {
     /// Change batches of this library, in `seq` order (design §8.2).
     public let changes: ChangeHub
 
+    enum PendingCompanion: Sendable {
+        case managed(role: String, file: PlacedMedia.File)
+        case referenced(ImportedCompanion)
+    }
+    /// Companions staged for `.existing` assets until `commitImport` finishes.
+    let pendingCompanions = Mutex<[String: [PendingCompanion]]>([:])
+
     /// Creates a library and holds its writer lease (design §16.4).
     /// `mode`: "referenced" (files stay where they are) or "managed".
     public static func create(at rootURL: URL, name: String, mode: String = "referenced") throws -> LibraryStore {
         try FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
         let lease = try LibraryLease.acquire(libraryRoot: rootURL)
+        if mode == "managed" {
+            try FileManager.default.createDirectory(at: rootURL.appendingPathComponent("Media", isDirectory: true), withIntermediateDirectories: true)
+        }
         let store = try LibraryStore(rootURL: rootURL, lease: lease)
         try store.pool.write { db in
             if try Int.fetchOne(db, sql: "SELECT count(*) FROM library") == 0 {
@@ -38,6 +49,9 @@ public final class LibraryStore: Sendable {
                                 migratedFrom: String, createdAt: Int64?) throws -> LibraryStore {
         try FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
         let lease = try LibraryLease.acquire(libraryRoot: rootURL)
+        if mode == "managed" {
+            try FileManager.default.createDirectory(at: rootURL.appendingPathComponent("Media", isDirectory: true), withIntermediateDirectories: true)
+        }
         let store = try LibraryStore(rootURL: rootURL, lease: lease)
         try store.pool.write { db in
             if try Int.fetchOne(db, sql: "SELECT count(*) FROM library") == 0 {
