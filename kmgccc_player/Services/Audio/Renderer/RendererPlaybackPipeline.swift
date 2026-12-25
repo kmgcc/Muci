@@ -13,6 +13,24 @@ import Accelerate
 import Foundation
 import os
 
+/// Whether a range of source PCM can be read right now without waiting.
+nonisolated enum RendererPCMReadiness {
+    /// Every requested frame is there, or every frame up to the end of the
+    /// source when it ends inside the range.
+    case ready
+    /// The audio is still on its way.
+    case waiting
+    /// The position is at the end of the source.
+    case ended
+    /// The range will never arrive.
+    case failed(Error)
+}
+
+/// All of this runs on the renderer's queue, so a provider that streams must
+/// not wait. `nextChunk` and `peekChunk` are only called for ranges it has
+/// reported ready; `seek` may go anywhere and just moves the cursor.
+/// `totalFrames` is binding: a provider that only has an estimated length pads
+/// or trims its audio to it.
 protocol RendererPCMProvider: AnyObject, Sendable {
     nonisolated var sourceChannelCount: Int { get }
     nonisolated var sourceSampleRate: Double { get }
@@ -29,10 +47,19 @@ protocol RendererPCMProvider: AnyObject, Sendable {
         maxFrames: AVAudioFrameCount,
         restoringTo restorePosition: AVAudioFramePosition
     ) throws -> CanonicalPCM?
+    nonisolated func readiness(
+        at position: AVAudioFramePosition,
+        frames: AVAudioFramePosition
+    ) -> RendererPCMReadiness
 }
 
 nonisolated extension RendererPCMProvider {
     func setDSPReadAheadEnabled(_ enabled: Bool) {}
+
+    /// Local files answer every read at once.
+    func readiness(at position: AVAudioFramePosition, frames: AVAudioFramePosition) -> RendererPCMReadiness {
+        .ready
+    }
 
     func peekChunk(
         at position: AVAudioFramePosition,
@@ -202,6 +229,14 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
     /// audible. When it cannot be met the swap waits for the queue horizon
     /// instead of interrupting playback.
     private static let dspFlushSafetySeconds: Double = 0.15
+    /// Audio that must be at hand before a waiting source starts or resumes.
+    static let bufferingResumeSeconds: Double = 2
+    /// Always left unread while a source is streaming, so that running out of
+    /// data can end in a fade. Consumed only when the queue is about to empty.
+    private static let starvationReserveFrames = enqueueBlockFrames
+    /// Queued output left when the closing fade is added. The renderer still
+    /// needs time to take the block in.
+    private static let starvationFadeLeadSeconds: Double = 0.15
     // Visualizer analysis delivers fine-grained slices (≈23ms @ 44.1kHz)
     // so downstream FFT/LED calculations advance continuously without burstiness.
     static let analysisChunkFrames: Int = 1024
@@ -357,6 +392,8 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
 
     private enum DSPApplyPreparationError: Error {
         case unavailablePCM
+        /// A streaming source no longer holds, or does not yet hold, the range.
+        case notReady
         case timelineChanged
         case incompleteQueue
         case superseded
@@ -441,6 +478,14 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
     private var enqueueToken = UUID()
     private var isLoaded = false
     private var isPlaybackActive = false
+    /// Playback is wanted but the source has no audio to give, so the clock
+    /// stands where the queued output ended.
+    private var isBuffering = false
+    /// The queued output ends in silence; the next block rises from it.
+    private var resumesWithFadeIn = false
+    /// End of the queued output while the source is waiting. Progress read on
+    /// the main queue never passes it.
+    private let clockCeiling = OSAllocatedUnfairLock<Double?>(initialState: nil)
     private var synchronizerAnchorMutationCount = 0
     private var activeLoadSegmentID: UUID?
     private var timelineGeneration = UUID()
@@ -552,6 +597,8 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
     var onDSPProcessingLoad: (@MainActor @Sendable (DSPProcessingLoadUpdate, UUID, UUID) -> Void)?
     /// Main-queue report of the loudness gain at the output clock.
     var onAudibleLoudnessGain: ((UUID, Double) -> Void)?
+    /// Main-queue notice that playback started or stopped waiting for audio.
+    var onBufferingChange: ((Bool) -> Void)?
     /// Main-queue notice that the output queue ran short.
     var onSupplyShortfall: (() -> Void)?
     var onTransportStateChange: (@Sendable (AudioTransportTransitionState, UUID, UUID) -> Void)?
@@ -1370,6 +1417,13 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
                         runEnd += 1
                     }
                     let firstBoundary = segmentBlocks[runStart]
+                    let runFrames = segmentBlocks[runStart..<runEnd].reduce(0) { $0 + $1.frameCount }
+                    switch segment.source.readiness(
+                        at: firstBoundary.sourceFrameStart, frames: AVAudioFramePosition(runFrames)
+                    ) {
+                    case .ready, .ended: break
+                    case .waiting, .failed: throw DSPApplyPreparationError.notReady
+                    }
                     try segment.source.seek(to: firstBoundary.sourceFrameStart)
                     for boundary in segmentBlocks[runStart..<runEnd] {
                         let pcm = try readExactly(
@@ -1744,7 +1798,7 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
                     return
                 }
             } else {
-                self.setSynchronizerRateSynchronously(wasPlaying ? 1 : 0, time: anchor)
+                self.commitClock(running: wasPlaying, at: anchor)
                 self.startFeedTimerIfNeeded()
             }
             self.timelineMutationInProgress = false
@@ -1834,6 +1888,7 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
             self.producerRewindID = nil
             // A new track or a seek starts at its own gain without a glide.
             self.loudnessRamp = nil
+            self.resetBuffering()
             self.dspPreparationID = nil
             self.preparingDSPRequest = nil
             self.dspHorizonTransition = nil
@@ -1915,9 +1970,8 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
                 }
             }
 
-            let rate: Float = autoplay ? 1 : 0
             let clock = CMTime(seconds: max(0, clockTimeSeconds), preferredTimescale: 600)
-            self.setSynchronizerRateSynchronously(rate, time: clock)
+            self.commitClock(running: autoplay, at: clock)
             self.outputGainController.reset(playing: autoplay, envelope: autoplay && !fadeOnStart ? 1 : 0)
             if autoplay && fadeOnStart {
                 self.beginPlaybackFadeIn()
@@ -2169,7 +2223,8 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
                     && self.transportCommandGate.isCurrent(commandGeneration)
             },
             startWhen: { [weak self] in
-                guard let self, self.timelineGenerationGate.isCurrent(generation) else { return false }
+                guard let self, self.timelineGenerationGate.isCurrent(generation),
+                      !self.isBuffering else { return false }
                 return !waitForAudio || self.currentSynchronizerClockSeconds() >= startPTS
             }
         ) {}
@@ -2202,10 +2257,7 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
             }
             let clock = self.currentSynchronizerClockSeconds()
             self.resetStallBaseline(clock: clock)
-            self.setSynchronizerRateSynchronously(
-                1,
-                time: CMTime(seconds: clock, preferredTimescale: 600)
-            )
+            self.commitClock(running: true, at: CMTime(seconds: clock, preferredTimescale: 600))
             self.startFeedTimerIfNeeded()
             self.startAnalysisTimerIfNeeded()
             self.beginPlaybackFadeIn()
@@ -2221,9 +2273,12 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
                   self.timelineGenerationGate.isCurrent(expectedGeneration),
                   self.transportCommandGate.isCurrent(commandGeneration) else { return }
             self.transportCommandGeneration = commandGeneration
+            // Nothing is audible while buffering, so the pause takes effect at once.
+            var fade = self.fadeConfiguration
+            if self.isBuffering { fade.enabled = false }
             self.outputGainController.transition(
                 playing: false,
-                configuration: self.fadeConfiguration,
+                configuration: fade,
                 isCurrent: { [weak self] in
                     guard let self else { return false }
                     return self.timelineGenerationGate.isCurrent(expectedGeneration)
@@ -2234,6 +2289,7 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
                       self.timelineGenerationGate.isCurrent(expectedGeneration),
                       self.transportCommandGate.isCurrent(commandGeneration) else { return }
                 self.isPlaybackActive = false
+                self.setBuffering(false)
                 self.resetDSPProcessingLoad()
                 self.invalidateStallRecovery()
                 self.stopAnalysisTimer()
@@ -2259,6 +2315,7 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
             self.transportCommandGeneration = transportGeneration
             self.isLoaded = false
             self.isPlaybackActive = false
+            self.resetBuffering()
             self.resetDSPProcessingLoad()
             self.outputGainController.reset(playing: false)
             self.activeLoadSegmentID = nil
@@ -2368,12 +2425,196 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
               enqueueOneChunk() {
             count += 1
         }
+        if count == 0 { fadeOutBeforeStarvation(clock: clock) }
     }
 
+    // MARK: - Buffering
+
+    private enum ProducerDemand {
+        /// What the next `enqueueOneChunk` reads, plus the reserve.
+        case nextBlock
+        /// The reserve itself, for the closing fade.
+        case closingFade
+        /// Enough to start the clock.
+        case start(seconds: Double)
+    }
+
+    private var requiredLookaheadFrames: Int {
+        max(dspProcessor?.processingLatencyFrames ?? 0,
+            dspHorizonTransition?.previous.processingLatencyFrames ?? 0)
+    }
+
+    /// Asks before anything is consumed: the loudness glide and the decode
+    /// cursor must not move for a block that cannot be finished. Only the
+    /// segment being decoded counts, so a song always plays to its end even
+    /// when the next one has not arrived.
+    private func producerReadiness(
+        _ demand: ProducerDemand
+    ) -> (readiness: RendererPCMReadiness, segmentID: UUID?) {
+        var index: Int
+        var position: AVAudioFramePosition
+        var decodedFrames = 0
+        var blockFrames = Int(Self.chunkFrames)
+        if let pending = pendingDecodedPCM,
+           let pendingIndex = segments.firstIndex(where: { $0.descriptor.id == pending.segmentID }) {
+            index = pendingIndex
+            decodedFrames = pending.pcm.frames - pending.frameOffset
+            position = pending.sourceFrameStart + AVAudioFramePosition(pending.pcm.frames)
+            blockFrames = min(Self.enqueueBlockFrames, decodedFrames)
+        } else if let decodeIndex, segments.indices.contains(decodeIndex) {
+            index = decodeIndex
+            position = segments[index].nextSourceFrame
+            while position >= segments[index].source.totalFrames, index + 1 < segments.count {
+                index += 1
+                position = segments[index].nextSourceFrame
+            }
+        } else {
+            return (.ended, nil)
+        }
+
+        let segment = segments[index]
+        var frames = blockFrames + requiredLookaheadFrames + Self.starvationReserveFrames
+        switch demand {
+        case .nextBlock:
+            break
+        case .closingFade:
+            frames = min(Self.enqueueBlockFrames, blockFrames) + requiredLookaheadFrames
+        case .start(let seconds):
+            frames = max(frames, Int((seconds * segment.source.sourceSampleRate).rounded(.up)))
+        }
+        let missing = min(
+            AVAudioFramePosition(frames - decodedFrames),
+            segment.source.totalFrames - position
+        )
+        guard missing > 0 else { return (.ready, segment.descriptor.id) }
+        return (segment.source.readiness(at: position, frames: missing), segment.descriptor.id)
+    }
+
+    private func producerCanSupply(_ demand: ProducerDemand) -> Bool {
+        switch producerReadiness(demand).readiness {
+        case .ready, .ended: return true
+        case .waiting, .failed: return false
+        }
+    }
+
+    /// Queued output that has not been heard yet.
+    private func queuedSeconds(after clock: Double) -> Double {
+        guard let end = dspOutputBoundaries.last?.endPresentationTime else { return 0 }
+        return max(0, end - clock)
+    }
+
+    /// Starts or stops the clock. A source without enough audio holds it at
+    /// the anchor instead, and `updateBuffering` releases it.
+    private func commitClock(running: Bool, at time: CMTime) {
+        guard running else {
+            setBuffering(false)
+            setSynchronizerRateSynchronously(0, time: time)
+            return
+        }
+        let missing = Self.bufferingResumeSeconds - queuedSeconds(after: time.seconds)
+        if missing > 0, case .waiting = producerReadiness(.start(seconds: missing)).readiness {
+            setSynchronizerRateSynchronously(0, time: time)
+            setBuffering(true)
+        } else {
+            setBuffering(false)
+            setSynchronizerRateSynchronously(1, time: time)
+        }
+    }
+
+    /// Runs on every analysis tick while playback is wanted. The clock does not
+    /// stop by itself when the queue empties, so it is put back to the end of
+    /// the queued output, where the next block will continue.
+    private func updateBuffering(clock: Double) {
+        if isBuffering {
+            guard outputGainController.desiredPlaying, !isProducerHeld else { return }
+            let missing = max(0, Self.bufferingResumeSeconds - queuedSeconds(after: clock))
+            let state = producerReadiness(.start(seconds: missing))
+            switch state.readiness {
+            case .waiting:
+                return
+            case .failed(let error):
+                // What did arrive is still worth hearing.
+                if queuedSeconds(after: clock) > 0 {
+                    releaseClock(at: clock)
+                } else {
+                    finishWithFailure(.sourceError(underlying: error), segmentID: state.segmentID)
+                }
+            case .ready, .ended:
+                primeOneBatch()
+                guard isLoaded else { return }
+                releaseClock(at: clock)
+            }
+            return
+        }
+
+        guard nextPresentationTime - clock < 0.1, !isProducerHeld,
+              !producerCanSupply(.nextBlock) else {
+            setClockCeiling(nil)
+            return
+        }
+        setClockCeiling(nextPresentationTime)
+        guard clock >= nextPresentationTime else { return }
+        let state = producerReadiness(.nextBlock)
+        if case .failed(let error) = state.readiness {
+            finishWithFailure(.sourceError(underlying: error), segmentID: state.segmentID)
+            return
+        }
+        setSynchronizerRateSynchronously(
+            0, time: CMTime(seconds: nextPresentationTime, preferredTimescale: 1_000_000)
+        )
+        setBuffering(true)
+        Self.pipelineLog.info(
+            "buffering: source ran short at \(self.nextPresentationTime, format: .fixed(precision: 3))s"
+        )
+    }
+
+    private func releaseClock(at clock: Double) {
+        setBuffering(false)
+        resetStallBaseline(clock: clock)
+        setSynchronizerRateSynchronously(1, time: CMTime(seconds: clock, preferredTimescale: 1_000_000))
+        startFeedTimerIfNeeded()
+        // A start that was waiting still owes its own fade.
+        if outputGainController.envelope < 1 { beginPlaybackFadeIn() }
+    }
+
+    /// Ends the queued output in silence rather than mid-wave. The fade is in
+    /// the samples because the renderer volume acts at a different time than
+    /// the audio on outputs with latency.
+    private func fadeOutBeforeStarvation(clock: Double) {
+        guard isPlaybackActive, !isBuffering, !resumesWithFadeIn,
+              nextPresentationTime - clock < Self.starvationFadeLeadSeconds,
+              queuedSeconds(after: clock) > 0,
+              !producerCanSupply(.nextBlock),
+              producerCanSupply(.closingFade) else { return }
+        enqueueOneChunk(closingFade: true)
+    }
+
+    private func setBuffering(_ buffering: Bool) {
+        if !buffering { setClockCeiling(nil) }
+        guard isBuffering != buffering else { return }
+        isBuffering = buffering
+        invalidateStallRecovery()
+        // In order and without a generation check: the last state always wins.
+        DispatchQueue.main.async { [weak self] in self?.onBufferingChange?(buffering) }
+    }
+
+    private func resetBuffering() {
+        resumesWithFadeIn = false
+        setBuffering(false)
+    }
+
+    private func setClockCeiling(_ seconds: Double?) {
+        clockCeiling.withLock { $0 = seconds }
+    }
+
+    // MARK: - Enqueueing
+
     @discardableResult
-    private func enqueueOneChunk() -> Bool {
+    private func enqueueOneChunk(closingFade: Bool = false) -> Bool {
         guard !isProducerHeld,
               timelineGenerationGate.isCurrent(timelineGeneration) else { return false }
+        let demand: ProducerDemand = closingFade ? .closingFade : .nextBlock
+        if pendingDecodedPCM != nil, !producerCanSupply(demand) { return false }
         while pendingDecodedPCM == nil {
             guard let index = decodeIndex, segments.indices.contains(index) else {
                 stopFeedTimer()
@@ -2384,8 +2625,10 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
             let sourceFrameStart = segments[index].nextSourceFrame
             ensureDSPProcessor(for: segments[index].sourceFormat)
             source.setDSPReadAheadEnabled((dspProcessor?.processingLatencyFrames ?? 0) > 0)
+            if sourceFrameStart < source.totalFrames, !producerCanSupply(demand) { return false }
             do {
-                guard let pcm = try source.nextChunk(maxFrames: Self.chunkFrames) else {
+                let maxFrames = closingFade ? AVAudioFrameCount(Self.enqueueBlockFrames) : Self.chunkFrames
+                guard let pcm = try source.nextChunk(maxFrames: maxFrames) else {
                     reportExhaustionIfNeeded(at: index)
                     if index + 1 < segments.count {
                         decodeIndex = index + 1
@@ -2475,6 +2718,13 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
             finishWithFailure(.sourceError(underlying: error), segmentID: pending.segmentID)
             return false
         }
+        let fadesOutput = closingFade || resumesWithFadeIn
+        if fadesOutput {
+            outputPCM = Self.applyingGainRamp(
+                outputPCM, from: resumesWithFadeIn ? 0 : 1, to: closingFade ? 0 : 1
+            )
+            resumesWithFadeIn = closingFade
+        }
         if dspLoadMonitoringEnabled, dspProcessor?.hasProcessingFault == true {
             resetDSPProcessingLoad()
         } else if let snapshot = loadMeasurement?.takeSnapshotIfDue(
@@ -2508,7 +2758,7 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
         )
         dspOutputBoundaries.append(DSPOutputBoundary(
             enqueueID: UUID(),
-            outputIsIdentity: (dspProcessor?.isBypassed ?? true) && !wasCrossfaded,
+            outputIsIdentity: (dspProcessor?.isBypassed ?? true) && !wasCrossfaded && !fadesOutput,
             segmentID: rawBlock.segmentID,
             sourceFrameStart: rawBlock.sourceFrameStart,
             presentationTime: rawBlock.presentationTime,
@@ -2598,9 +2848,10 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
         guard let index = segments.firstIndex(where: { $0.descriptor.id == segmentID }) else {
             throw DSPApplyPreparationError.unavailablePCM
         }
+        let segmentCount = try lookaheadSegmentCount(from: index, sourceFrame: sourceFrame, frames: frameCount)
         return try RendererDSPLookahead.read(
             frameCount: frameCount, format: format, segmentIndex: index,
-            sourceFrame: sourceFrame, segmentCount: segments.count
+            sourceFrame: sourceFrame, segmentCount: segmentCount
         ) { index in
             let segment = self.segments[index]
             let decoded = self.pendingDecodedPCM.flatMap { pending -> PendingDecodedPCM? in
@@ -2614,6 +2865,40 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
                 decodedPCM: decoded?.pcm, decodedStartFrame: decoded?.sourceFrameStart ?? 0
             )
         }
+    }
+
+    /// A following song that has not arrived is left out of the window, which
+    /// then ends as it does at the end of the queue.
+    private func lookaheadSegmentCount(
+        from index: Int,
+        sourceFrame: AVAudioFramePosition,
+        frames: Int
+    ) throws -> Int {
+        var remaining = AVAudioFramePosition(frames)
+        var position = sourceFrame
+        for candidate in index..<segments.count {
+            let segment = segments[candidate]
+            let wanted = min(remaining, segment.source.totalFrames - position)
+            var start = position
+            if let pending = pendingDecodedPCM, pending.segmentID == segment.descriptor.id,
+               start >= pending.sourceFrameStart {
+                start = max(start, pending.sourceFrameStart + AVAudioFramePosition(pending.pcm.frames))
+            }
+            let missing = position + wanted - start
+            if missing > 0 {
+                switch segment.source.readiness(at: start, frames: missing) {
+                case .ready, .ended:
+                    break
+                case .waiting, .failed:
+                    guard candidate > index else { throw DSPApplyPreparationError.notReady }
+                    return candidate
+                }
+            }
+            remaining -= max(0, wanted)
+            if remaining <= 0 { break }
+            position = 0
+        }
+        return segments.count
     }
 
     /// Applies a linear gain ramp across one interleaved block. Equal ends are
@@ -2895,6 +3180,8 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
             return
         }
         guard isPlaybackActive else { return }
+        updateBuffering(clock: max(0, synchronizer.currentTime().seconds))
+        guard isLoaded, !isBuffering else { return }
         let clock = max(0, synchronizer.currentTime().seconds)
         // `analysisLeadSeconds` is already encoded in every sample's PTS
         // (the renderer deliberately starts the first buffer after the
@@ -3107,10 +3394,7 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
                 self.recoverFailedRenderer()
                 return
             }
-            self.setSynchronizerRateSynchronously(
-                1,
-                time: CMTime(seconds: clock, preferredTimescale: 600)
-            )
+            self.commitClock(running: true, at: CMTime(seconds: clock, preferredTimescale: 600))
             self.startFeedTimerIfNeeded()
         }
     }
@@ -3146,6 +3430,7 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
         producerRewindID = nil
         // Recovery re-decodes from the clock at the current target gains.
         loudnessRamp = nil
+        resumesWithFadeIn = false
         guard isLoaded,
               timelineGenerationGate.isCurrent(timelineGeneration) else { return false }
         let interruptedDSPRequest = takeDSPApplyForRendererRebuild()
@@ -3224,6 +3509,8 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
             }
             do {
                 nextProcessor.warm(with: try rawBlocks(for: warmupBoundaries).map(\.pcm))
+            } catch DSPApplyPreparationError.notReady {
+                // The filters start cold; waiting for old audio would hold playback.
             } catch {
                 finishWithFailure(
                     .sourceError(underlying: error),
@@ -3318,7 +3605,8 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
             let live = self.synchronizer.currentTime().seconds
             guard live.isFinite,
                   abs(live - time.seconds) <= 0.35 else { return }
-            self.onProgress?(max(0, time.seconds))
+            let ceiling = self.clockCeiling.withLock { $0 } ?? .infinity
+            self.onProgress?(max(0, min(time.seconds, ceiling)))
         }
     }
 
@@ -3388,6 +3676,7 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
         timelineGeneration = failureGeneration
         isLoaded = false
         isPlaybackActive = false
+        resetBuffering()
         resetDSPProcessingLoad()
         outputGainController.reset(playing: false)
         activeLoadSegmentID = nil
@@ -3495,10 +3784,7 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
             )
             return
         }
-        setSynchronizerRateSynchronously(
-            shouldResume ? 1 : 0,
-            time: CMTime(seconds: clock, preferredTimescale: 600)
-        )
+        commitClock(running: shouldResume, at: CMTime(seconds: clock, preferredTimescale: 600))
         isPlaybackActive = shouldResume
         resetStallBaseline(clock: clock)
         lastRecoveryWallTime = ProcessInfo.processInfo.systemUptime
