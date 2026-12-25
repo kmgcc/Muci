@@ -19,10 +19,11 @@ struct StoreSourceSettings: View {
     @Environment(\.motionPolicy) private var configuredMotionPolicy
 
     @State private var sources = LiveQueryModel<[SourceRow]>()
-    @State private var deletePolicy = ReferencedTrackDeletePolicy.onlyLibrary
-    @State private var importPlacement = ImportFilePlacement.inPlace
-    /// The source imported songs go to.
-    @State private var importFolderID: String?
+    /// What the library holds, whoever changed it.
+    @State private var stored = LiveQueryModel<StoreFilePreferences>()
+    /// What the controls show: a choice made here shows before it is saved.
+    @State private var preferences = StoreFilePreferences()
+    @State private var pendingSaves = 0
     @State private var pendingRemoval: SourceRow?
     @State private var isExpanded = false
 
@@ -40,12 +41,15 @@ struct StoreSourceSettings: View {
         }
         .task(id: session.generation) {
             sources.start(session: session, dependency: ChangeDependency(collections: [.sources, .playlists])) { try $0.sources() }
-            deletePolicy = (try? await session.deletePolicy()) ?? .onlyLibrary
-            importPlacement = await session.importPlacement()
+            stored.start(session: session, dependency: StoreFilePreferences.dependency) { try StoreFilePreferences.read($0) }
         }
-        // The only folder is the choice until there are several.
-        .task(id: rows.map(\.id)) { importFolderID = (try? await session.importFolder())?.id }
-        .onDisappear { sources.stop() }
+        .onChange(of: stored.value) { _, value in
+            if let value, pendingSaves == 0 { show(value) }
+        }
+        .onDisappear {
+            sources.stop()
+            stored.stop()
+        }
         .sourceRemovalConfirmation($pendingRemoval, in: session)
     }
 
@@ -142,11 +146,11 @@ struct StoreSourceSettings: View {
                         Spacer(minLength: 8)
                         AppDialogCapsuleSlider(
                             segments: ImportFilePlacement.allCases,
-                            selection: Binding(get: { importPlacement }, set: save),
+                            selection: Binding(get: { preferences.importPlacement }, set: save),
                             label: { $0.dialogDisplayTitle }
                         )
                     }
-                    if importPlacement != .inPlace { importFolderRow }
+                    if preferences.importPlacement != .inPlace { importFolderRow }
                 }
                 .settingsSearchAnchor("library.importPlacement")
                 HStack(spacing: 12) {
@@ -155,7 +159,7 @@ struct StoreSourceSettings: View {
                     Spacer(minLength: 8)
                     AppDialogCapsuleSlider(
                         segments: ReferencedTrackDeletePolicy.allCases,
-                        selection: Binding(get: { deletePolicy }, set: save),
+                        selection: Binding(get: { preferences.deletePolicy }, set: save),
                         label: { $0.dialogDisplayTitle }
                     )
                 }
@@ -166,7 +170,7 @@ struct StoreSourceSettings: View {
 
     private var importFolderRow: some View {
         let folders = rows.filter { $0.kind == .directory }
-        let chosen = folders.first { $0.id == importFolderID }
+        let chosen = folders.first { $0.id == preferences.importFolderID }
         return HStack(spacing: 12) {
             Text("存放位置")
                 .font(.callout)
@@ -174,7 +178,7 @@ struct StoreSourceSettings: View {
             Menu {
                 ForEach(folders) { folder in
                     Button { save(folder: folder.id) } label: {
-                        if folder.id == importFolderID {
+                        if folder.id == preferences.importFolderID {
                             Label(folder.displayName, systemImage: "checkmark")
                         } else {
                             Text(folder.displayName)
@@ -195,38 +199,21 @@ struct StoreSourceSettings: View {
     }
 
     private func save(_ placement: ImportFilePlacement) {
-        let previous = importPlacement
-        let policy = configuredMotionPolicy.resolving(accessibilityReduceMotion: reduceMotion)
-        withAnimation(policy.animation(for: motionTokens[.microInteraction])) { importPlacement = placement }
-        Task {
-            do {
-                try await session.setImportPlacement(placement)
-            } catch {
-                Log.error("[StoreSourceSettings] import placement not saved: \(error)", category: .library)
-                if importPlacement == placement { importPlacement = previous }
-                appSession.uiState.showSidebarNotice("未能保存导入方式", style: .warning)
-            }
-        }
+        var chosen = preferences
+        chosen.importPlacement = placement
+        save(chosen, problem: "未能保存导入方式") { try await $0.setImportPlacement(placement) }
     }
 
     private func save(folder: String) {
-        let previous = importFolderID
-        importFolderID = folder
-        Task {
-            do {
-                try await session.setImportFolder(folder)
-            } catch {
-                Log.error("[StoreSourceSettings] import folder not saved: \(error)", category: .library)
-                if importFolderID == folder { importFolderID = previous }
-                appSession.uiState.showSidebarNotice("未能保存存放位置", style: .warning)
-            }
-        }
+        var chosen = preferences
+        chosen.importFolderID = folder
+        save(chosen, problem: "未能保存存放位置") { try await $0.setImportFolder(folder) }
     }
 
     private func addFolder() {
         Task {
             do {
-                if let source = try await session.importer?.addFolder(to: session) { importFolderID = source.id }
+                _ = try await session.importer?.addFolder(to: session)
             } catch {
                 Log.error("[StoreSourceSettings] import folder not added: \(error)", category: .library)
                 appSession.uiState.showSidebarNotice("未能添加这个文件夹", style: .warning)
@@ -235,17 +222,34 @@ struct StoreSourceSettings: View {
     }
 
     private func save(_ policy: ReferencedTrackDeletePolicy) {
-        let previous = deletePolicy
-        deletePolicy = policy
+        var chosen = preferences
+        chosen.deletePolicy = policy
+        save(chosen, problem: "未能保存删除方式") { try await $0.setDeletePolicy(policy) }
+    }
+
+    /// Shows `chosen` at once. What the library holds takes over again when
+    /// the last save has ended, whether it succeeded or not.
+    private func save(_ chosen: StoreFilePreferences, problem: String,
+                      _ body: @escaping (StoreLibrarySession) async throws -> Void) {
+        show(chosen)
+        pendingSaves += 1
         Task {
             do {
-                try await session.setDeletePolicy(policy)
+                try await body(session)
             } catch {
-                Log.error("[StoreSourceSettings] delete policy not saved: \(error)", category: .library)
-                if deletePolicy == policy { deletePolicy = previous }
-                appSession.uiState.showSidebarNotice("未能保存删除方式", style: .warning)
+                Log.error("[StoreSourceSettings] \(problem): \(error)", category: .library)
+                appSession.uiState.showSidebarNotice(problem, style: .warning)
             }
+            let saved = try? await session.read { try StoreFilePreferences.read($0).value }
+            pendingSaves -= 1
+            if let saved, pendingSaves == 0 { show(saved) }
         }
+    }
+
+    private func show(_ value: StoreFilePreferences) {
+        guard value != preferences else { return }
+        let policy = configuredMotionPolicy.resolving(accessibilityReduceMotion: reduceMotion)
+        withAnimation(policy.animation(for: motionTokens[.microInteraction])) { preferences = value }
     }
 }
 

@@ -159,6 +159,24 @@ final class StoreImportTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: songs.appendingPathComponent("Second").path))
     }
 
+    func testShownPreferencesFollowChangesMadeElsewhere() async throws {
+        try await open(mode: "referenced")
+        let shown = LiveQueryModel<StoreFilePreferences>()
+        shown.start(session: session, dependency: StoreFilePreferences.dependency) { try StoreFilePreferences.read($0) }
+        defer { shown.stop() }
+        func settles(on expected: StoreFilePreferences, line: UInt = #line) async throws {
+            for _ in 0..<250 where shown.value != expected { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertEqual(shown.value, expected, line: line)
+        }
+        try await settles(on: StoreFilePreferences())
+        _ = try await folder(.copy)
+        let source = try await session.importFolder()?.id
+        XCTAssertNotNil(source)
+        try await settles(on: StoreFilePreferences(importPlacement: .copy, importFolderID: source))
+        try await session.setDeletePolicy(.recycleSource)
+        try await settles(on: StoreFilePreferences(importPlacement: .copy, importFolderID: source, deletePolicy: .recycleSource))
+    }
+
     func testSheetIsCopiedWithItsAudio() async throws {
         _ = try await open(mode: "referenced")
         let songs = try await folder(.copy)
