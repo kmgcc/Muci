@@ -51,10 +51,14 @@ protocol RendererPCMProvider: AnyObject, Sendable {
         at position: AVAudioFramePosition,
         frames: AVAudioFramePosition
     ) -> RendererPCMReadiness
+    /// Whether audio may still be on its way. Such a source has to hear about
+    /// a new position at once, not only when it is read.
+    nonisolated var mayWait: Bool { get }
 }
 
 nonisolated extension RendererPCMProvider {
     func setDSPReadAheadEnabled(_ enabled: Bool) {}
+    var mayWait: Bool { false }
 
     /// Local files answer every read at once.
     func readiness(at position: AVAudioFramePosition, frames: AVAudioFramePosition) -> RendererPCMReadiness {

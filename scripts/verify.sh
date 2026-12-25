@@ -209,6 +209,8 @@ standalone_regressions
 # which the App scheme does not run.
 run_step "Library store tests" 900 \
   swift test --package-path "$ROOT/Dependencies/MuciLibraryStore"
+run_step "Music source tests" 900 \
+  swift test --package-path "$ROOT/Dependencies/MusicSources"
 
 # Integration tests share app-global state and sockets; parallel test classes have
 # caused job-cancellation flakes, so the merge gate runs XCTest serially. Re-check

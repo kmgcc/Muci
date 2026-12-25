@@ -70,9 +70,9 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
     private var prefetchedDecodedRange: (start: AVAudioFramePosition, count: AVAudioFrameCount?)?
     /// The plan in use for the current song, and the song it was made for.
     private(set) var currentLoudnessPlan: LoudnessPlaybackPlan?
-    private var currentLoudnessContext: (track: Track, url: URL)?
+    private var currentLoudnessContext: (track: Track, url: URL?)?
     /// Plans for gapless-queued next songs, keyed by renderer segment.
-    private var queuedLoudness: [UUID: (track: Track, url: URL, plan: LoudnessPlaybackPlan)] = [:]
+    private var queuedLoudness: [UUID: (track: Track, url: URL?, plan: LoudnessPlaybackPlan)] = [:]
     /// Albums whose shared gain has already replaced a provisional track gain
     /// mid-song; that slow transition happens once per album.
     private var albumTransitionsDone: Set<String> = []
@@ -163,7 +163,9 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
 
     /// Off-main file preparation (bookmark resolve + AVAudioFile open). See
     /// `AudioFilePreparationActor`.
-    private let prepActor = AudioFilePreparationActor()
+    /// The servers songs can be played from.
+    let remoteSources: RemoteSourceRegistry
+    private let prepActor: AudioFilePreparationActor
     private let authorizedSourceRootsProvider: AuthorizedSourceRootsProvider
     private let libraryPaths: LibraryPaths
     /// Monotonic id for the current play request. Bumped ONLY by
@@ -267,9 +269,12 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
     init(
         smartController: SmartPlaybackController,
         libraryPaths: LibraryPaths,
-        authorizedSourceRootsProvider: AuthorizedSourceRootsProvider = AuthorizedSourceRootsProvider()
+        authorizedSourceRootsProvider: AuthorizedSourceRootsProvider = AuthorizedSourceRootsProvider(),
+        remoteSources: RemoteSourceRegistry = RemoteSourceRegistry()
     ) {
         self.smartController = smartController
+        self.remoteSources = remoteSources
+        prepActor = AudioFilePreparationActor(remoteSources: remoteSources)
         self.libraryPaths = libraryPaths
         self.authorizedSourceRootsProvider = authorizedSourceRootsProvider
         if AppSettings.shared.volumeControlTarget == .system {
@@ -507,7 +512,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         return loudnessPlanProvider?(track, url, processingGlobals.loudness) ?? .disabled
     }
 
-    private func adoptCurrentLoudnessPlan(_ plan: LoudnessPlaybackPlan, track: Track, url: URL) {
+    private func adoptCurrentLoudnessPlan(_ plan: LoudnessPlaybackPlan, track: Track, url: URL?) {
         currentLoudnessPlan = plan
         currentLoudnessContext = (track, url)
         activeNormalizationGain = plan.decision.linearGain

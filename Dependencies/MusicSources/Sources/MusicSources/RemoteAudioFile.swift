@@ -16,6 +16,8 @@ public final class RemoteAudioFile: NSObject, @unchecked Sendable {
         /// The server answered with something that is not the song.
         case refused(status: Int)
         case notAudio
+        /// The request could not even be made.
+        case source(SourceError)
         /// A stream converted on the fly has no length and cannot be read in parts.
         case unknownLength
         /// The file on the server is not the one reading started with.
@@ -153,6 +155,7 @@ public final class RemoteAudioFile: NSObject, @unchecked Sendable {
                     guard self?.generation == generation else { return }
                     if case SourceError.unreachable = error { self?.retry() }
                     else if case SourceError.timedOut = error { self?.retry() }
+                    else if let error = error as? SourceError { self?.fail(.source(error)) }
                     else { self?.fail(.refused(status: 0)) }
                 }
                 return

@@ -79,7 +79,10 @@ final class TestServer: @unchecked Sendable {
 
     private func push(_ data: Data, on connection: NWConnection) {
         guard let pace, data.count > pace else {
-            return connection.send(content: data, isComplete: true, completion: .contentProcessed { _ in connection.cancel() })
+            return connection.send(content: data, isComplete: true, completion: .contentProcessed { [queue] _ in
+                // Hanging up at once can take back what the other side has not read yet.
+                queue.asyncAfter(deadline: .now() + .milliseconds(200)) { connection.cancel() }
+            })
         }
         connection.send(content: data.prefix(pace), completion: .contentProcessed { [self] error in
             guard error == nil else { return connection.cancel() }

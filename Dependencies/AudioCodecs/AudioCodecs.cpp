@@ -101,6 +101,10 @@ struct StreamReader {
 struct Decoder {
   StreamReader reader{};
   AVIOContext *io = nullptr;
+  // Only for MP3 streams with a constant bit rate.
+  double frameBytes = 0;
+  int64_t firstFrameOffset = 0, firstFrameTime = 0, frameTimeShift = 0;
+  bool frameTimeUnknown = false;
   AVFormatContext *format = nullptr;
   AVCodecContext *codec = nullptr;
   SwrContext *resampler = nullptr;
@@ -198,8 +202,67 @@ struct Decoder {
       throw std::bad_alloc();
     format->pb = io;
     openAV(nullptr);
+    // Only the length of such a file and its bit rate are needed to jump in
+    // it; reading everything up to the target would mean downloading it.
+    if (std::string(format->iformat->name) == "mp3" && isConstantRateMP3()) {
+      if (!nextPacket() || packet->pos < 0 || packet->duration <= 0 ||
+          packet->pts == AV_NOPTS_VALUE)
+        throw std::runtime_error("MP3 has no first frame");
+      // Frames differ by a byte of padding; bit rates are multiples of 8000.
+      const double seconds =
+          packet->duration * av_q2d(format->streams[stream]->time_base);
+      const double bitRate =
+          std::round(packet->size * 8 / seconds / 8000) * 8000;
+      frameBytes = bitRate * seconds / 8;
+      firstFrameOffset = packet->pos;
+      firstFrameTime = packet->pts;
+      format->flags |= AVFMT_FLAG_FAST_SEEK;
+      seek(0);
+    }
     if (rate <= 0 || channels <= 0 || channels > 32 || length <= 0)
       throw std::runtime_error("Audio has no valid sample range");
+  }
+  // FFmpeg's own time after a jump counts the tag as a frame and ends up one
+  // frame early in the second half of a song. Where the frame lies is exact.
+  void correctFrameTime() {
+    if (packet->pts == AV_NOPTS_VALUE)
+      return;
+    if (frameTimeUnknown && packet->pos >= 0) {
+      const int64_t index =
+          std::llround((packet->pos - firstFrameOffset) / frameBytes);
+      frameTimeShift =
+          firstFrameTime + index * packet->duration - packet->pts;
+      frameTimeUnknown = false;
+    }
+    packet->pts += frameTimeShift;
+    if (packet->dts != AV_NOPTS_VALUE)
+      packet->dts += frameTimeShift;
+  }
+  // Encoders mark a constant bit rate with "Info" in the first frame.
+  bool isConstantRateMP3() {
+    auto fetch = [&](int64_t offset, uint8_t *output, int count) {
+      for (int done = 0; done < count;) {
+        const int got = reader.source.read(
+            reader.source.context, offset + done, output + done, count - done);
+        if (got <= 0)
+          return false;
+        done += got;
+      }
+      return true;
+    };
+    uint8_t head[10], first[40];
+    if (!fetch(0, head, sizeof head))
+      return false;
+    int64_t start = 0;
+    if (!std::memcmp(head, "ID3", 3))
+      start = 10 + (int64_t(head[6] & 0x7f) << 21 | (head[7] & 0x7f) << 14 |
+                    (head[8] & 0x7f) << 7 | (head[9] & 0x7f));
+    if (!fetch(start, first, sizeof first))
+      return false;
+    for (int offset : {13, 21, 36})
+      if (!std::memcmp(first + offset, "Info", 4))
+        return true;
+    return false;
   }
   void openAV(const char *path) {
     require(avformat_open_input(&format, path, nullptr, nullptr), "Open audio");
@@ -480,8 +543,11 @@ struct Decoder {
       if (result == AVERROR_EOF)
         return false;
       require(result, "Read audio packet");
-      if (packet->stream_index == stream)
+      if (packet->stream_index == stream) {
+        if (frameBytes > 0)
+          correctFrameTime();
         return true;
+      }
       av_packet_unref(packet);
     }
   }
@@ -617,6 +683,13 @@ struct Decoder {
   void seek(int64_t position) {
     if (position < 0 || position > length)
       throw std::runtime_error("Audio seek is outside its range");
+    // A read that was given up leaves its error behind, which would later be
+    // reported in place of the end of the song.
+    if (io) {
+      io->error = 0;
+      io->eof_reached = 0;
+    }
+    frameTimeUnknown = true;
     int64_t preroll = isWMA ? 0 : std::max<int64_t>(0, position - rate / 4);
     if (wavpack) {
       int64_t sourcePosition = isDSD

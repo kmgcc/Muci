@@ -227,6 +227,8 @@ nonisolated struct LocalAudioResourceResolver: Sendable {
             )]
         case let .referenced(referenced):
             return try resolveReferencedCandidates(referenced)
+        case .remote:
+            throw LocalAudioResolutionError.malformedLocator
         }
     }
 

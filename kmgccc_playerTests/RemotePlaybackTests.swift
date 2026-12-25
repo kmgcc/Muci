@@ -1,0 +1,366 @@
+import AVFoundation
+import MusicSources
+import PluginKit
+import XCTest
+@testable import kmgccc_player
+
+/// Songs that are still arriving: the decoder waits on its own thread, and
+/// neither the renderer's queue nor other songs wait with it.
+@MainActor
+final class RemotePlaybackTests: XCTestCase {
+    // MARK: Buffered decoding
+
+    func testDecodesTheSameAudioInOrderAfterJumpsAndWhenReadAgain() throws {
+        let song = TestSong(seconds: 40)
+        let provider = try open(MemorySource(song.wav))
+        defer { provider.close() }
+        XCTAssertEqual(provider.totalFrames, Int64(song.frames))
+
+        try expect(provider, song, at: 0, frames: 30_000)
+        try provider.seek(to: 1_500_000)
+        try expect(provider, song, at: 1_500_000, frames: 30_000)
+        // Changing an effect reads again what is already queued, at once.
+        try provider.seek(to: 1_505_000)
+        guard case .ready = provider.readiness(at: 1_505_000, frames: 25_000) else { return XCTFail("kept audio is gone") }
+        try expect(provider, song, at: 1_505_000, frames: 25_000)
+
+        waitUntilReady(provider, at: 1_530_000, frames: 20_000)
+        let peeked = try XCTUnwrap(provider.peekChunk(at: 1_540_000, maxFrames: 4096, restoringTo: 1_530_000))
+        song.assertEqual(peeked, at: 1_540_000)
+        try expect(provider, song, at: 1_530_000, frames: 1000)
+        try provider.seek(to: 10_000)
+        try expect(provider, song, at: 10_000, frames: 1000)
+    }
+
+    func testStopsAheadOfTheListenerInsteadOfDecodingEverything() throws {
+        let song = TestSong(seconds: 40)
+        let provider = try open(MemorySource(song.wav))
+        defer { provider.close() }
+        waitUntilReady(provider, at: 0, frames: 440_000)
+        Thread.sleep(forTimeInterval: 0.3)
+        guard case .waiting = provider.readiness(at: 0, frames: 44_100 * 20) else { return XCTFail("decoded without a limit") }
+    }
+
+    func testNothingWaitsForBytesThatAreNotThere() throws {
+        let song = TestSong(seconds: 40)
+        let source = MemorySource(song.wav, available: MemorySource.enoughToOpen)
+        let provider = try open(source)
+        defer { provider.close() }
+        try expect(provider, song, at: 0, frames: 44_100)
+
+        let clock = ContinuousClock()
+        let took = try clock.measure {
+            for target in [Int64(1_000_000), 400_000, 1_400_000] {
+                try provider.seek(to: target)
+                guard case .waiting = provider.readiness(at: target, frames: 8192) else { return XCTFail("nothing can be there") }
+            }
+        }
+        XCTAssertLessThan(took, .milliseconds(50))
+        source.release()
+        try expect(provider, song, at: 1_400_000, frames: 20_000)
+    }
+
+    func testASongPlaysToItsEndAfterReadsWereGivenUp() throws {
+        let song = TestSong(seconds: 12)
+        let source = MemorySource(song.wav, available: MemorySource.enoughToOpen)
+        let provider = try open(source)
+        defer { provider.close() }
+        try expect(provider, song, at: 0, frames: 10_000)
+        Thread.sleep(forTimeInterval: 0.1)
+        let tail = Int64(song.frames - 100_000)
+        try provider.seek(to: tail)
+        source.release()
+        try expect(provider, song, at: tail, frames: 100_000)
+        XCTAssertNil(try provider.nextChunk(maxFrames: 100))
+        guard case .ended = provider.readiness(at: provider.totalFrames, frames: 1) else { return XCTFail("the end is not a failure") }
+    }
+
+    func testALostConnectionIsNotTheEndOfTheSong() throws {
+        for isCompressed in [false, true] {
+            let song = TestSong(seconds: 12)
+            let bytes = try isCompressed ? song.flac() : song.wav
+            let source = MemorySource(bytes)
+            source.fail(from: bytes.count / 2)
+            let provider = try open(source)
+            defer { provider.close() }
+            var position: Int64 = 0
+            while true {
+                let state = settled(provider, at: position, frames: 1024)
+                if case .ready = state {
+                    try expect(provider, song, at: position, frames: 1024)
+                    position += 1024
+                    continue
+                }
+                guard case .failed(let error) = state else { return XCTFail("compressed \(isCompressed): \(state)") }
+                XCTAssertTrue(error is MemorySource.Lost)
+                break
+            }
+            XCTAssertGreaterThan(position, Int64(song.frames / 4), "what arrived is played")
+            XCTAssertLessThan(position, Int64(song.frames * 3 / 4))
+        }
+    }
+
+    func testClosingEndsTheDecoderThatIsWaiting() throws {
+        let song = TestSong(seconds: 12)
+        var source: MemorySource? = MemorySource(song.wav, available: MemorySource.enoughToOpen)
+        weak let released = source
+        var provider: BufferedPCMProvider? = try open(source!)
+        source = nil
+        Thread.sleep(forTimeInterval: 0.1)
+        XCTAssertNotNil(released)
+        provider?.close()
+        provider = nil
+        for _ in 0..<100 where released != nil { Thread.sleep(forTimeInterval: 0.01) }
+        XCTAssertNil(released, "thread, decoder and source are gone")
+    }
+
+    // MARK: Opening
+
+    func testOpensOverHTTPAndPlaysThroughTheRenderer() async throws {
+        let song = TestSong(seconds: 30)
+        let flac = try song.flac()
+        // About four times as fast as it plays.
+        let server = try await TestServer(pace: flac.count / 750) { request, _ in
+            request.path.hasPrefix("/rest/stream?") && request.path.contains("id=song") ? .file(flac) : .text(404, "text/plain", "")
+        }
+        let (registry, id) = try connect(to: server)
+        let resource = try await AudioFilePreparationActor(remoteSources: registry).prepare(request(id, "song"))
+        defer { resource.lease.release() }
+        XCTAssertNil(resource.resolvedURL)
+        XCTAssertEqual(resource.duration, 30, accuracy: 0.001)
+
+        let pipeline = RendererPlaybackPipeline()
+        defer { pipeline.stop() }
+        pipeline.setVolume(0)
+        let clock = Locked(0.0), failed = Locked(false)
+        pipeline.onProgress = { clock.value = $0 }
+        pipeline.onFailure = { _, _ in failed.value = true }
+        pipeline.load(source: resource.file.makeProvider(), autoplay: true)
+        try await until(8) { clock.value > 1 }
+        XCTAssertGreaterThan(clock.value, 1)
+
+        // Near the end, which has not been downloaded.
+        pipeline.load(source: resource.file.makeProvider(), sourcePosition: 26 * 44_100, clockTimeSeconds: 26, autoplay: true)
+        try await until(8) { clock.value > 27 }
+        XCTAssertGreaterThan(clock.value, 27)
+        XCTAssertLessThan(clock.value, 30)
+        XCTAssertFalse(failed.value)
+    }
+
+    func testCancellingEndsTheWaitAndLocalSongsNeverWait() async throws {
+        let silent = StalledSources()
+        let preparation = AudioFilePreparationActor(remoteSources: silent)
+        let remote = Task { try await preparation.prepare(request(.new(), "song")) }
+        try await until(2) { silent.last.value != nil }
+
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try TestSong(seconds: 1).wav.write(to: folder.appendingPathComponent("local.wav"))
+        let local = AudioPrepRequest(trackID: UUID(), locator: .managed(libraryRelativePath: "local.wav"),
+                                     libraryPaths: LibraryPaths(rootURL: folder), authorizedSourceRoots: [:], titleForLog: "")
+        let clock = ContinuousClock()
+        let opened = try await clock.measure { try await preparation.prepare(local).lease.release() }
+        XCTAssertLessThan(opened, .seconds(1))
+
+        remote.cancel()
+        let ended = await clock.measure {
+            do { _ = try await remote.value; XCTFail("nothing arrived") }
+            catch { XCTAssertTrue(error is CancellationError, "\(error)") }
+        }
+        XCTAssertLessThan(ended, .milliseconds(500))
+        let file = try XCTUnwrap(silent.last.value)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: file.path))
+    }
+
+    func testFailuresSayWhatIsWrong() async throws {
+        let server = try await TestServer { request, _ in
+            request.path.contains("id=gone") ? .text(404, "text/plain", "")
+                : request.path.contains("id=words") ? .text(200, "application/json", "{}") : .file(Data(repeating: 7, count: 50_000))
+        }
+        let (registry, id) = try connect(to: server)
+        let preparation = AudioFilePreparationActor(remoteSources: registry)
+        func error(_ item: String, _ source: SourceInstanceID) async -> RemoteAudioError? {
+            do { try await preparation.prepare(request(source, item)).lease.release(); return nil }
+            catch { return error as? RemoteAudioError }
+        }
+        let gone = await error("gone", id), words = await error("words", id), noise = await error("noise", id)
+        XCTAssertEqual(gone, .notFound)
+        XCTAssertEqual(words, .unplayable)
+        XCTAssertEqual(noise, .unplayable)
+        let stranger = await error("song", .new())
+        XCTAssertEqual(stranger, .noSource)
+        registry.disconnect(id)
+        let removed = await error("gone", id)
+        XCTAssertEqual(removed, .noSource)
+    }
+
+    // MARK: Helpers
+
+    private func open(_ source: MemorySource) throws -> BufferedPCMProvider {
+        let stream = DecoderByteStream(source)
+        return BufferedPCMProvider(decoder: try stream.openDecoder(), stream: stream)
+    }
+
+    private func connect(to server: TestServer) throws -> (RemoteSourceRegistry, SourceInstanceID) {
+        let registry = RemoteSourceRegistry(), id = SourceInstanceID.new()
+        let route = try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.port)"))
+        try registry.connect(SourceConnection(id: id, pluginID: "opensubsonic", account: "test", routes: [route]),
+                             plugin: OpenSubsonicPlugin(), password: { "test" })
+        return (registry, id)
+    }
+
+    /// Polls as the renderer does.
+    private func settled(_ provider: BufferedPCMProvider, at position: Int64, frames: Int64) -> RendererPCMReadiness {
+        for _ in 0..<500 {
+            let state = provider.readiness(at: position, frames: frames)
+            guard case .waiting = state else { return state }
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        return .waiting
+    }
+
+    private func waitUntilReady(_ provider: BufferedPCMProvider, at position: Int64, frames: Int64, line: UInt = #line) {
+        guard case .ready = settled(provider, at: position, frames: frames) else {
+            return XCTFail("not ready at \(position)", line: line)
+        }
+    }
+
+    private func expect(_ provider: BufferedPCMProvider, _ song: TestSong, at start: Int64, frames: Int, line: UInt = #line) throws {
+        var position = start
+        while position < start + Int64(frames) {
+            let count = min(Int64(8192), start + Int64(frames) - position)
+            waitUntilReady(provider, at: position, frames: count, line: line)
+            let pcm = try XCTUnwrap(provider.nextChunk(maxFrames: AVAudioFrameCount(count)), line: line)
+            XCTAssertEqual(pcm.frames, Int(count), line: line)
+            guard song.assertEqual(pcm, at: position, line: line) else { return }
+            position += Int64(pcm.frames)
+        }
+    }
+}
+
+private nonisolated func request(_ source: SourceInstanceID, _ item: String) -> AudioPrepRequest {
+    AudioPrepRequest(trackID: UUID(), locator: .remote(RemoteTrackID(source: source, item: item)),
+                     libraryPaths: LibraryPaths(rootURL: FileManager.default.temporaryDirectory), authorizedSourceRoots: [:], titleForLog: "")
+}
+
+private nonisolated func until(_ seconds: Double, _ condition: @Sendable () -> Bool) async throws {
+    for _ in 0..<Int(seconds * 50) where !condition() { try await Task.sleep(for: .milliseconds(20)) }
+}
+
+private nonisolated final class Locked<Value: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stored: Value
+    init(_ value: Value) { stored = value }
+    var value: Value {
+        get { lock.withLock { stored } }
+        set { lock.withLock { stored = newValue } }
+    }
+}
+
+/// Stereo at 44.1 kHz, where every frame tells its own position.
+private nonisolated struct TestSong {
+    let frames: Int
+    init(seconds: Int) { frames = seconds * 44_100 }
+
+    static func sample(_ frame: Int, _ channel: Int) -> Int16 { Int16((frame &* 7919 &+ channel &* 104_729) % 40_001 - 20_000) }
+
+    var samples: [Int16] { (0..<frames).flatMap { [Self.sample($0, 0), Self.sample($0, 1)] } }
+
+    var wav: Data {
+        var data = Data("RIFF".utf8)
+        func add<T: FixedWidthInteger>(_ value: T) { withUnsafeBytes(of: value.littleEndian) { data.append(contentsOf: $0) } }
+        add(UInt32(36 + frames * 4)); data += Data("WAVEfmt ".utf8)
+        add(UInt32(16)); add(UInt16(1)); add(UInt16(2)); add(UInt32(44_100)); add(UInt32(176_400)); add(UInt16(4)); add(UInt16(16))
+        data += Data("data".utf8); add(UInt32(frames * 4))
+        samples.withUnsafeBytes { data.append(contentsOf: $0) }
+        return data
+    }
+
+    func flac() throws -> Data {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".flac")
+        defer { try? FileManager.default.removeItem(at: url) }
+        do {
+            let file = try AVAudioFile(forWriting: url, settings: [
+                AVFormatIDKey: kAudioFormatFLAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 2, AVEncoderBitDepthHintKey: 16,
+            ], commonFormat: .pcmFormatInt16, interleaved: true)
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: AVAudioFrameCount(frames)))
+            buffer.frameLength = AVAudioFrameCount(frames)
+            samples.withUnsafeBufferPointer { buffer.int16ChannelData![0].update(from: $0.baseAddress!, count: $0.count) }
+            try file.write(from: buffer)
+        }
+        return try Data(contentsOf: url)
+    }
+
+    @discardableResult
+    func assertEqual(_ pcm: CanonicalPCM, at position: Int64, line: UInt = #line) -> Bool {
+        for frame in 0..<pcm.frames {
+            for channel in 0..<2 {
+                let expected = Float(Self.sample(Int(position) + frame, channel)) / 32768
+                guard abs(pcm.data[frame * 2 + channel] - expected) < 1e-4 else {
+                    XCTFail("wrong audio at \(Int(position) + frame)", line: line)
+                    return false
+                }
+            }
+        }
+        return true
+    }
+}
+
+/// A song in memory whose bytes arrive when the test says so.
+private nonisolated final class MemorySource: AudioByteSource, @unchecked Sendable {
+    struct Lost: Error {}
+    struct Interrupted: Error {}
+    /// FFmpeg looks at the first 850 KB of a WAV file.
+    static let enoughToOpen = 900_000
+
+    private let data: Data
+    private let condition = NSCondition()
+    private var available: Int
+    private var failsFrom = Int.max
+    private var interrupted = false
+    private var closed = false
+
+    init(_ data: Data, available: Int? = nil) {
+        self.data = data
+        self.available = available ?? data.count
+    }
+
+    func release() { condition.withLock { available = data.count; condition.broadcast() } }
+    func fail(from offset: Int) { condition.withLock { failsFrom = offset } }
+
+    func length() throws -> Int64 { Int64(data.count) }
+    func read(at offset: Int64, into buffer: UnsafeMutableRawPointer, count: Int) throws -> Int {
+        condition.lock()
+        defer { condition.unlock() }
+        let offset = Int(offset)
+        while true {
+            if interrupted || closed { throw Interrupted() }
+            if offset >= data.count { return 0 }
+            if offset >= failsFrom { throw Lost() }
+            let ready = min(count, min(available, failsFrom) - offset)
+            if ready > 0 {
+                data.withUnsafeBytes { buffer.copyMemory(from: $0.baseAddress! + offset, byteCount: ready) }
+                return ready
+            }
+            // A mistake in a test must not hang the whole run.
+            guard condition.wait(until: .now + 20) else { throw Lost() }
+        }
+    }
+    func interruptReading() { condition.withLock { interrupted = true; condition.broadcast() } }
+    func resumeReading() { condition.withLock { interrupted = false } }
+    func close() { condition.withLock { closed = true; condition.broadcast() } }
+}
+
+/// A server that accepts the song and then says nothing.
+private nonisolated final class StalledSources: RemoteAudioLocating {
+    let last = Locked<URL?>(nil)
+    func audio(of song: RemoteTrackID, into file: URL) throws -> any AudioByteSource {
+        let source = try RemoteAudioFile(localURL: file) {
+            try await Task.sleep(for: .seconds(60))
+            throw SourceError.timedOut
+        }
+        last.value = file
+        return source
+    }
+}

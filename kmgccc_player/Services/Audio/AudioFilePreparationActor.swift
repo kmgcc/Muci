@@ -37,7 +37,8 @@ struct AudioPrepRequest: Sendable {
 struct PreparedAudioResource: @unchecked Sendable {
     let trackID: UUID
     let file: AudioDecoderResource
-    let resolvedURL: URL
+    /// The song's file; `nil` while a server is still sending it.
+    let resolvedURL: URL?
     let lease: SecurityScopedResourceLease
     let refreshedLocator: TrackMediaLocator?
     let newAvailability: TrackAvailability
@@ -76,11 +77,14 @@ actor AudioFilePreparationActor {
 
     private let bookmarkResolver: any BookmarkResolving
     private let requiresSecurityScope: Bool
+    private let remoteSources: (any RemoteAudioLocating)?
 
     init(
         bookmarkResolver: any BookmarkResolving = SystemBookmarkResolver(),
-        requiresSecurityScope: Bool = false
+        requiresSecurityScope: Bool = false,
+        remoteSources: (any RemoteAudioLocating)? = nil
     ) {
+        self.remoteSources = remoteSources
         self.bookmarkResolver = bookmarkResolver
         self.requiresSecurityScope = requiresSecurityScope
     }
@@ -105,7 +109,17 @@ actor AudioFilePreparationActor {
     /// `FirstUseHitchDiagnostics` is `nonisolated` and thread-safe (NSLock-
     /// guarded state + concurrency-safe `OSSignposter`), so its signposts are
     /// safe to emit from this actor's executor (off-main).
-    func prepare(_ request: AudioPrepRequest) async throws -> PreparedAudioResource {
+    ///
+    /// The actor opens local files one after another. A song on a server is
+    /// opened outside it, because waiting for the network here would hold up
+    /// every local song asked for afterwards.
+    nonisolated func prepare(_ request: AudioPrepRequest) async throws -> PreparedAudioResource {
+        guard case .remote(let song) = request.locator else { return try await prepareLocal(request) }
+        guard let remoteSources else { throw RemoteAudioError.noSource }
+        return try await RemoteAudioOpener.open(song, from: remoteSources, trackID: request.trackID)
+    }
+
+    private func prepareLocal(_ request: AudioPrepRequest) async throws -> PreparedAudioResource {
         let prepToken = FirstUseHitchDiagnostics.begin(
             "AudioPrepare",
             detail: "track=\(request.trackID.uuidString.prefix(8))"

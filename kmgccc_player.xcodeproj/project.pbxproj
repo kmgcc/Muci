@@ -81,6 +81,8 @@
 		C3F000000000000000000005 /* AudioDSPNativeEffectsProcessorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3F000000000000000000105 /* AudioDSPNativeEffectsProcessorTests.swift */; };
 		C3F0000000000000000A0005 /* AudioDSPVirtualBassKernelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3F0000000000000000A0105 /* AudioDSPVirtualBassKernelTests.swift */; };
 		C3F000000000000000000006 /* RendererDSPLookaheadTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3F000000000000000000106 /* RendererDSPLookaheadTests.swift */; };
+		BFB0FFE20000000000000002 /* RemotePlaybackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFB0FFE20000000000000102 /* RemotePlaybackTests.swift */; };
+		BFB0FFE20000000000000003 /* TestServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFB0FFE20000000000000103 /* TestServer.swift */; };
 		BFB0FFE20000000000000001 /* RendererBufferingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFB0FFE20000000000000101 /* RendererBufferingTests.swift */; };
 		C3F000000000000000000007 /* AudioDSPScriptTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3F000000000000000000107 /* AudioDSPScriptTests.swift */; };
 		C3F000000000000000000008 /* AudioDSPScriptControllerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3F000000000000000000108 /* AudioDSPScriptControllerTests.swift */; };
@@ -97,6 +99,8 @@
 		D32000000000000000000001 /* kmgccc_playerTests/MelismaBackdropAndControlTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D32000000000000000000011 /* kmgccc_playerTests/MelismaBackdropAndControlTests.swift */; };
 		D40000000000000000000001 /* kmgccc_playerTests/DisplayHDRCapabilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40000000000000000000011 /* kmgccc_playerTests/DisplayHDRCapabilityTests.swift */; };
 		D50000000000000000000001 /* MotionKit in Frameworks */ = {isa = PBXBuildFile; productRef = D50000000000000000000002 /* MotionKit */; };
+		D80000000000000000000001 /* MusicSources in Frameworks */ = {isa = PBXBuildFile; productRef = D80000000000000000000002 /* MusicSources */; };
+		D80000000000000000000004 /* MusicSources in Frameworks */ = {isa = PBXBuildFile; productRef = D80000000000000000000005 /* MusicSources */; };
 		D70000000000000000000001 /* MuciLibraryStore in Frameworks */ = {isa = PBXBuildFile; productRef = D70000000000000000000002 /* MuciLibraryStore */; };
 		D60000000000000000000001 /* PopupKit in Frameworks */ = {isa = PBXBuildFile; productRef = D60000000000000000000002 /* PopupKit */; };
 		D80000000000000000000001 /* kmgccc_playerTests/MotionArtworkFrameRenderingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D80000000000000000000011 /* kmgccc_playerTests/MotionArtworkFrameRenderingTests.swift */; };
@@ -218,6 +222,8 @@
 		C3F000000000000000000105 /* AudioDSPNativeEffectsProcessorTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AudioDSPNativeEffectsProcessorTests.swift; path = kmgccc_playerTests/AudioDSPNativeEffectsProcessorTests.swift; sourceTree = "<group>"; };
 		C3F0000000000000000A0105 /* AudioDSPVirtualBassKernelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AudioDSPVirtualBassKernelTests.swift; path = kmgccc_playerTests/AudioDSPVirtualBassKernelTests.swift; sourceTree = "<group>"; };
 		C3F000000000000000000106 /* RendererDSPLookaheadTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RendererDSPLookaheadTests.swift; path = kmgccc_playerTests/RendererDSPLookaheadTests.swift; sourceTree = "<group>"; };
+		BFB0FFE20000000000000102 /* RemotePlaybackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RemotePlaybackTests.swift; path = kmgccc_playerTests/RemotePlaybackTests.swift; sourceTree = "<group>"; };
+		BFB0FFE20000000000000103 /* TestServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TestServer.swift; path = Dependencies/MusicSources/Tests/MusicSourcesTests/TestServer.swift; sourceTree = "<group>"; };
 		BFB0FFE20000000000000101 /* RendererBufferingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RendererBufferingTests.swift; path = kmgccc_playerTests/RendererBufferingTests.swift; sourceTree = "<group>"; };
 		C3F000000000000000000107 /* AudioDSPScriptTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AudioDSPScriptTests.swift; path = kmgccc_playerTests/AudioDSPScriptTests.swift; sourceTree = "<group>"; };
 		C3F000000000000000000108 /* AudioDSPScriptControllerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AudioDSPScriptControllerTests.swift; path = kmgccc_playerTests/AudioDSPScriptControllerTests.swift; sourceTree = "<group>"; };
@@ -295,6 +301,7 @@
 				D60000000000000000000001 /* PopupKit in Frameworks */,
 				D50000000000000000000001 /* MotionKit in Frameworks */,
 				D70000000000000000000001 /* MuciLibraryStore in Frameworks */,
+				D80000000000000000000001 /* MusicSources in Frameworks */,
 				D20000000000000000000001 /* MelismaKit in Frameworks */,
 				D20000000000000000000004 /* MelismaBackground in Frameworks */,
 				D20000000000000000000006 /* MelismaControls in Frameworks */,
@@ -313,6 +320,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				E10000000000000000000001 /* MotionKit in Frameworks */,
+				D80000000000000000000004 /* MusicSources in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -457,6 +465,8 @@
 				C3F0000000000000000A0105 /* AudioDSPVirtualBassKernelTests.swift */,
 				C3F000000000000000000106 /* RendererDSPLookaheadTests.swift */,
 				BFB0FFE20000000000000101 /* RendererBufferingTests.swift */,
+				BFB0FFE20000000000000102 /* RemotePlaybackTests.swift */,
+				BFB0FFE20000000000000103 /* TestServer.swift */,
 				C3F000000000000000000107 /* AudioDSPScriptTests.swift */,
 				C3F000000000000000000108 /* AudioDSPScriptControllerTests.swift */,
 				C3F000000000000000000109 /* AudioDSPScriptIntegrationTests.swift */,
@@ -535,6 +545,7 @@
 				D60000000000000000000002 /* PopupKit */,
 				D50000000000000000000002 /* MotionKit */,
 				D70000000000000000000002 /* MuciLibraryStore */,
+				D80000000000000000000002 /* MusicSources */,
 				D20000000000000000000003 /* MelismaKit */,
 				D20000000000000000000005 /* MelismaBackground */,
 				D20000000000000000000007 /* MelismaControls */,
@@ -566,6 +577,7 @@
 			name = kmgccc_playerTests;
 			packageProductDependencies = (
 				E10000000000000000000002 /* MotionKit */,
+				D80000000000000000000005 /* MusicSources */,
 			);
 			productName = kmgccc_playerTests;
 			productReference = C02000000000000000000010 /* kmgccc_playerTests.xctest */;
@@ -608,6 +620,7 @@
 				D10000000000000000000001 /* XCLocalSwiftPackageReference "Dependencies/PlayerAutomation" */,
 				D50000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MotionKit" */,
 				D70000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciLibraryStore" */,
+				D80000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MusicSources" */,
 			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 935118932F3231C500766A5F /* Products */;
@@ -897,6 +910,8 @@
 				C3F0000000000000000A0005 /* AudioDSPVirtualBassKernelTests.swift in Sources */,
 				C3F000000000000000000006 /* RendererDSPLookaheadTests.swift in Sources */,
 				BFB0FFE20000000000000001 /* RendererBufferingTests.swift in Sources */,
+				BFB0FFE20000000000000002 /* RemotePlaybackTests.swift in Sources */,
+				BFB0FFE20000000000000003 /* TestServer.swift in Sources */,
 				C3F000000000000000000007 /* AudioDSPScriptTests.swift in Sources */,
 				C3F000000000000000000008 /* AudioDSPScriptControllerTests.swift in Sources */,
 				C3F000000000000000000009 /* AudioDSPScriptIntegrationTests.swift in Sources */,
@@ -1267,6 +1282,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Dependencies/MuciLibraryStore;
 		};
+		D80000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MusicSources" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Dependencies/MusicSources;
+		};
 		D60000000000000000000003 /* XCLocalSwiftPackageReference "Tools/PopupLab" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Tools/PopupLab;
@@ -1378,6 +1397,16 @@
 			isa = XCSwiftPackageProductDependency;
 			package = D50000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MotionKit" */;
 			productName = MotionKit;
+		};
+		D80000000000000000000002 /* MusicSources */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D80000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MusicSources" */;
+			productName = MusicSources;
+		};
+		D80000000000000000000005 /* MusicSources */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = D80000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MusicSources" */;
+			productName = MusicSources;
 		};
 /* End XCSwiftPackageProductDependency section */
 	};

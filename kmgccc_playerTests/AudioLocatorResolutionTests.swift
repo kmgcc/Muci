@@ -289,7 +289,7 @@ final class AudioLocatorResolutionTests: XCTestCase {
         )
 
         let resource = try await AudioFilePreparationActor().prepare(request)
-        XCTAssertEqual(resource.resolvedURL.standardizedFileURL, playable.standardizedFileURL)
+        XCTAssertEqual(resource.resolvedURL?.standardizedFileURL, playable.standardizedFileURL)
         resource.lease.release()
     }
 

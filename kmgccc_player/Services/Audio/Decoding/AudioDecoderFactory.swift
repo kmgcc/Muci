@@ -59,6 +59,7 @@ nonisolated struct AudioDecoderInfo: Decodable, Sendable {
 
 nonisolated final class AudioCodecRuntime: @unchecked Sendable {
     typealias Open = @convention(c) (UnsafePointer<CChar>, Int32, Int32) -> UnsafeMutableRawPointer?
+    typealias OpenStream = @convention(c) (UnsafeRawPointer) -> UnsafeMutableRawPointer?
     typealias Info = @convention(c) (UnsafeMutableRawPointer) -> UnsafePointer<CChar>
     typealias Read = @convention(c) (UnsafeMutableRawPointer, UnsafeMutablePointer<Float>, Int32) -> Int32
     typealias Seek = @convention(c) (UnsafeMutableRawPointer, Int64) -> Int32
@@ -66,6 +67,7 @@ nonisolated final class AudioCodecRuntime: @unchecked Sendable {
     typealias Failure = @convention(c) () -> UnsafePointer<CChar>
     static let shared: Result<AudioCodecRuntime, Error> = Result { try AudioCodecRuntime() }
     let open: Open
+    let openStream: OpenStream
     let info: Info
     let read: Read
     let seek: Seek
@@ -82,6 +84,7 @@ nonisolated final class AudioCodecRuntime: @unchecked Sendable {
         }
         do {
             open = try symbol("kmg_audio_open", as: Open.self)
+            openStream = try symbol("kmg_audio_open_stream", as: OpenStream.self)
             info = try symbol("kmg_audio_info", as: Info.self)
             read = try symbol("kmg_audio_read", as: Read.self)
             seek = try symbol("kmg_audio_seek", as: Seek.self)
@@ -243,6 +246,8 @@ nonisolated enum AudioDecoderFactory {
 }
 
 nonisolated final class NativeAudioPCMProvider: RendererPCMProvider, @unchecked Sendable {
+    /// Keeps what the decoder reads from alive as long as the decoder.
+    private let stream: AnyObject?
     private let runtime: AudioCodecRuntime
     private let handle: UnsafeMutableRawPointer
     let info: AudioDecoderInfo
@@ -265,14 +270,20 @@ nonisolated final class NativeAudioPCMProvider: RendererPCMProvider, @unchecked 
             rawLayoutData: nil, channelLabels: known ? ordered : nil, layoutIsKnown: known)
     }
 
-    init(url: URL, area: Int, track: Int) throws {
-        let runtime = try AudioCodecRuntime.shared.get()
-        guard let handle = url.path.withCString({ runtime.open($0, Int32(area), Int32(track)) }) else {
-            throw runtime.error()
+    convenience init(url: URL, area: Int, track: Int) throws {
+        try self.init(stream: nil) { runtime in
+            url.path.withCString { runtime.open($0, Int32(area), Int32(track)) }
         }
+    }
+
+    /// `open` runs on the calling thread, and so may wait for `stream`.
+    init(stream: AnyObject?, open: (AudioCodecRuntime) -> UnsafeMutableRawPointer?) throws {
+        let runtime = try AudioCodecRuntime.shared.get()
+        guard let handle = open(runtime) else { throw runtime.error() }
         do {
             let data = Data(String(cString: runtime.info(handle)).utf8)
             info = try JSONDecoder().decode(AudioDecoderInfo.self, from: data)
+            self.stream = stream
             self.runtime = runtime
             self.handle = handle
         } catch { runtime.close(handle); throw error }
@@ -320,6 +331,15 @@ nonisolated final class AudioRegionPCMProvider: RendererPCMProvider, @unchecked 
         guard position >= 0, position <= totalFrames else { throw AudioDecodingError.invalidRange }
         self.position = position
         needsSeek = true
+        if source.mayWait {
+            try source.seek(to: start + position)
+            needsSeek = false
+        }
+    }
+    var mayWait: Bool { source.mayWait }
+    func readiness(at position: AVAudioFramePosition, frames: AVAudioFramePosition) -> RendererPCMReadiness {
+        guard position < totalFrames else { return .ended }
+        return source.readiness(at: start + position, frames: min(frames, totalFrames - position))
     }
     func setDSPReadAheadEnabled(_ enabled: Bool) { source.setDSPReadAheadEnabled(enabled) }
     func peekChunk(at position: AVAudioFramePosition, maxFrames: AVAudioFrameCount,
@@ -355,6 +375,10 @@ nonisolated final class AudioCursorPCMProvider: RendererPCMProvider, @unchecked 
         guard position != self.position else { return }
         try source.seek(to: position)
         self.position = position
+    }
+    var mayWait: Bool { source.mayWait }
+    func readiness(at position: AVAudioFramePosition, frames: AVAudioFramePosition) -> RendererPCMReadiness {
+        source.readiness(at: position, frames: frames)
     }
     func setDSPReadAheadEnabled(_ enabled: Bool) { source.setDSPReadAheadEnabled(enabled) }
     func peekChunk(at position: AVAudioFramePosition, maxFrames: AVAudioFrameCount,

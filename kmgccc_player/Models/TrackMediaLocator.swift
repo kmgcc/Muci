@@ -2,10 +2,12 @@
 //  TrackMediaLocator.swift
 //  myPlayer2
 //
-//  Where a song's file is: inside the library, or in a folder the listener added.
+//  Where a song's audio is: inside the library, in a folder the listener
+//  added, or on a server.
 //
 
 import Foundation
+import PluginKit
 
 nonisolated enum LocalTrackStorageKind: Sendable {
     case managed
@@ -15,11 +17,14 @@ nonisolated enum LocalTrackStorageKind: Sendable {
 nonisolated enum TrackMediaLocator: Sendable, Equatable {
     case managed(libraryRelativePath: String)
     case referenced(ReferencedFileLocator)
+    case remote(RemoteTrackID)
 
-    var storageKind: LocalTrackStorageKind {
+    /// `nil` for a song without a file of its own on this Mac.
+    var storageKind: LocalTrackStorageKind? {
         switch self {
         case .managed: return .managed
         case .referenced: return .referenced
+        case .remote: return nil
         }
     }
 
