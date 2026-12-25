@@ -3430,7 +3430,8 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
         producerRewindID = nil
         // Recovery re-decodes from the clock at the current target gains.
         loudnessRamp = nil
-        resumesWithFadeIn = false
+        // While buffering, the fade-out has been heard and the fade-in is still owed.
+        if !isBuffering { resumesWithFadeIn = false }
         guard isLoaded,
               timelineGenerationGate.isCurrent(timelineGeneration) else { return false }
         let interruptedDSPRequest = takeDSPApplyForRendererRebuild()

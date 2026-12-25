@@ -69,7 +69,8 @@ final class RendererBufferingTests: XCTestCase {
         XCTAssertEqual(run.blocks.last?.end ?? 0, 1, accuracy: 0.000_03)
         XCTAssertEqual(run.blocks.last?.last ?? 0, GatedPCMProvider.level, accuracy: 0.001,
                        "a real ending is not faded")
-        settle(1.3)
+        // An output that has just been connected starts its clock late.
+        for _ in 0..<40 where (run.progress.max() ?? 0) <= 0.95 { settle(0.1) }
         XCTAssertFalse(run.isBuffering)
         XCTAssertGreaterThan(run.progress.max() ?? 0, 0.95)
         XCTAssertEqual(source.violations, 0)
@@ -206,10 +207,12 @@ final class RendererBufferingTests: XCTestCase {
             atTimelineSeconds: run.pipeline.synchronizer.currentTime().seconds
         ))
         settle(0.3)
+        let count = run.blocks.count
         XCTAssertTrue(run.isBuffering)
         let resumed = run.expectBuffering(false)
         source.release(seconds: 20)
         wait(for: [resumed], timeout: 3)
+        XCTAssertLessThan(abs(run.blocks[count].first), 0.01, "a new output does not cut the fade short")
         XCTAssertTrue(run.failures.isEmpty)
         XCTAssertEqual(source.violations, 0)
     }
