@@ -45,7 +45,24 @@ public struct ImportRequest: Sendable {
 /// few at a time; it may place managed copies and stage artwork, which the
 /// pipeline undoes when the file is not committed.
 public protocol ImportPreparer: Sendable {
+    /// Brings the file to the place it is imported at. The pipeline takes it
+    /// back when the file is not committed.
+    func file(_ request: ImportRequest, in store: LibraryStore) async throws -> ImportFiling
     func prepare(_ request: ImportRequest, in store: LibraryStore) async throws -> PreparedImport
+}
+
+/// What bringing a file to its place came to.
+public enum ImportFiling: Sendable {
+    /// It is imported where it is.
+    case inPlace
+    /// `request` names the file at its new place.
+    case filed(request: ImportRequest, FiledMedia)
+    /// Nothing is left to read.
+    case done(PreparedImport, FiledMedia?)
+}
+
+extension ImportPreparer {
+    public func file(_ request: ImportRequest, in store: LibraryStore) async throws -> ImportFiling { .inPlace }
 }
 
 /// Limits the bytes held by in-flight file work. Waiters are served in order.
@@ -116,6 +133,8 @@ extension LibraryStore {
             summary.reusedTracks += outcome.reusedTracks.count
             summary.playlistAdditions += outcome.playlistAdditions
             summary.playlistMembers += outcome.playlistMembers
+            summary.filedTracks += outcome.filedTracks.count
+            summary.keptOriginals += outcome.keptOriginals
             summary.batches += 1
             summary.stoppedBy = summary.stoppedBy ?? outcome.stoppedBy
             onBatchCommitted(CommittedBatch(seq: outcome.seq, insertedTrackIDs: outcome.newTracks, summary: summary))
@@ -204,6 +223,38 @@ extension LibraryStore {
         case .media(let media), .extend(let media, _): abandonImport(media)
         case .reuse, .skipped, .failed: break
         }
+        if let filing = item.filing { undoFiling(filing) }
+    }
+
+    /// Files and reads one file. Whatever it leaves without a song is taken back.
+    private func item(for request: ImportRequest, preparer: some ImportPreparer) async throws -> ImportCommitItem {
+        var item: ImportCommitItem
+        switch try await preparer.file(request, in: self) {
+        case .inPlace:
+            return ImportCommitItem(file: request.file, result: try await preparer.prepare(request, in: self))
+        case .done(let result, let filed):
+            item = ImportCommitItem(file: request.file, result: result, filing: filed)
+        case .filed(request: let placed, var filed):
+            do {
+                let result = try await preparer.prepare(placed, in: self)
+                // Audio made again from its original plays from where that was put.
+                if case .reuse(let reuse) = result, let place = reuse.location { filed.song?.place = place }
+                item = ImportCommitItem(file: request.file, result: result, filing: filed)
+            } catch {
+                undoFiling(filed)
+                throw error
+            }
+        }
+        let isWanted = switch item.result {
+        case .media, .extend, .reuse: true
+        case .skipped: item.filing?.song != nil
+        case .failed: false
+        }
+        if !isWanted, let filing = item.filing {
+            undoFiling(filing)
+            item.filing = nil
+        }
+        return item
     }
 
     private func prepare(_ requests: [(ImportRequest, ignored: Bool)], preparer: some ImportPreparer, budget: ByteBudget, options: ImportOptions,
@@ -224,7 +275,7 @@ extension LibraryStore {
                     let item: ImportCommitItem?
                     var stop: (any Error)?
                     do {
-                        item = ImportCommitItem(file: request.file, result: try await preparer.prepare(request, in: self))
+                        item = try await self.item(for: request, preparer: preparer)
                     } catch is CancellationError {
                         item = nil
                     } catch where LibraryStoreError.stopsWriting(error) {

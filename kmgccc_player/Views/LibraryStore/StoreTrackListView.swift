@@ -578,6 +578,14 @@ private struct StoreTrackRows: View {
             }
         }
 
+        if let moveToFolder = trackActions.moveToFolder, trackActions.canMoveToFolder(selected) {
+            Button {
+                finish { await moveToFolder(selected) }
+            } label: {
+                Label("移到音乐文件夹", systemImage: "folder")
+            }
+        }
+
         if let playlistID = page.playlistID, let remove = trackActions.removeFromPlaylist {
             Button {
                 finish { await remove(selected, playlistID) }

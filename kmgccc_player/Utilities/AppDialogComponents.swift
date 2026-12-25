@@ -501,6 +501,16 @@ extension MusicLibraryMode {
     }
 }
 
+extension ImportFilePlacement {
+    var dialogDisplayTitle: String {
+        switch self {
+        case .inPlace: return "留在原处"
+        case .copy: return "复制"
+        case .move: return "移动"
+        }
+    }
+}
+
 extension ReferencedTrackDeletePolicy {
     /// Short user-facing title used by the dialog capsule slider.
     var dialogDisplayTitle: String {

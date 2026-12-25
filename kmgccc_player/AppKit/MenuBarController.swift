@@ -706,6 +706,13 @@ final class MenuBarController: NSObject, NSPopoverDelegate, NSMenuDelegate {
             })
         }
 
+        if let moveToFolder = actions.moveToFolder, actions.canMoveToFolder([track.id]) {
+            menu.addItem(makeMenuItem(title: "移到音乐文件夹", systemImage: "folder") { [weak self] in
+                // Asks for the folder in the main window when none is chosen.
+                self?.openMainWindow { Task { await moveToFolder([track.id]) } }
+            })
+        }
+
         if let showArtist = actions.showArtist, !track.artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             menu.addItem(makeMenuItem(title: "查看艺人", systemImage: "person.crop.circle") { [weak self] in
                 self?.openMainWindow { showArtist(track.id) }

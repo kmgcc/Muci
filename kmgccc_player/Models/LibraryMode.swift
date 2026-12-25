@@ -35,3 +35,12 @@ nonisolated enum ReferencedSourceMonitorPolicy: String, Codable, Sendable, CaseI
     case on
     case off
 }
+
+/// What importing into a library that plays songs in place does with the
+/// chosen files.
+nonisolated enum ImportFilePlacement: String, Codable, Sendable, CaseIterable {
+    case inPlace
+    /// Into the listener's music folder; the originals stay.
+    case copy
+    case move
+}

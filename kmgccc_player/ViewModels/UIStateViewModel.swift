@@ -522,13 +522,13 @@ final class UIStateViewModel {
     }
 
     func chooseAudioProgram(title: String, fileName: String, labels: [String], selected: Int,
-        trackTitles: [String] = [], actionTitle: String = "导入") async -> Int? {
+        trackTitles: [String] = [], actionTitle: String = "导入", systemImage: String = "opticaldisc") async -> Int? {
         let requestID = UUID()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { continuation in
                 guard !Task.isCancelled else { continuation.resume(returning: nil); return }
                 let request = AudioProgramAreaChoice(id: requestID, title: title, labels: labels,
-                    trackTitles: trackTitles, actionTitle: actionTitle,
+                    trackTitles: trackTitles, actionTitle: actionTitle, systemImage: systemImage,
                     fileName: fileName, areas: Array(labels.indices), selectedArea: selected) { [weak self] index in
                         self?.queuedAudioChoices.removeAll { $0.id == requestID }
                         if self?.pendingAudioAreaChoice?.id == requestID {

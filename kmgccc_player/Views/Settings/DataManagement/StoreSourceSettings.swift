@@ -3,7 +3,7 @@
 //  kmgccc_player
 //
 //  The music sources of a library that plays songs in place, and what
-//  deleting a song does with its file.
+//  importing and deleting songs do with their files.
 //
 
 import MotionKit
@@ -20,6 +20,9 @@ struct StoreSourceSettings: View {
 
     @State private var sources = LiveQueryModel<[SourceRow]>()
     @State private var deletePolicy = ReferencedTrackDeletePolicy.onlyLibrary
+    @State private var importPlacement = ImportFilePlacement.inPlace
+    /// The source imported songs go to.
+    @State private var importFolderID: String?
     @State private var pendingRemoval: SourceRow?
     @State private var isExpanded = false
 
@@ -33,13 +36,15 @@ struct StoreSourceSettings: View {
         VStack(alignment: .leading, spacing: 20) {
             sourceSection
                 .settingsSearchAnchor("library.sources")
-            deletePolicySection
-                .settingsSearchAnchor("library.deletion")
+            preferencesSection
         }
         .task(id: session.generation) {
             sources.start(session: session, dependency: ChangeDependency(collections: [.sources, .playlists])) { try $0.sources() }
             deletePolicy = (try? await session.deletePolicy()) ?? .onlyLibrary
+            importPlacement = await session.importPlacement()
         }
+        // The only folder is the choice until there are several.
+        .task(id: rows.map(\.id)) { importFolderID = (try? await session.importFolder())?.id }
         .onDisappear { sources.stop() }
         .sourceRemovalConfirmation($pendingRemoval, in: session)
     }
@@ -127,17 +132,104 @@ struct StoreSourceSettings: View {
         .buttonStyle(.plain)
     }
 
-    private var deletePolicySection: some View {
+    private var preferencesSection: some View {
         SettingsSection("偏好设置") {
-            HStack(spacing: 12) {
-                Text("删除歌曲")
-                    .font(.callout)
-                Spacer(minLength: 8)
-                AppDialogCapsuleSlider(
-                    segments: ReferencedTrackDeletePolicy.allCases,
-                    selection: Binding(get: { deletePolicy }, set: save),
-                    label: { $0.dialogDisplayTitle }
-                )
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 12) {
+                        Text("导入歌曲")
+                            .font(.callout)
+                        Spacer(minLength: 8)
+                        AppDialogCapsuleSlider(
+                            segments: ImportFilePlacement.allCases,
+                            selection: Binding(get: { importPlacement }, set: save),
+                            label: { $0.dialogDisplayTitle }
+                        )
+                    }
+                    if importPlacement != .inPlace { importFolderRow }
+                }
+                .settingsSearchAnchor("library.importPlacement")
+                HStack(spacing: 12) {
+                    Text("删除歌曲")
+                        .font(.callout)
+                    Spacer(minLength: 8)
+                    AppDialogCapsuleSlider(
+                        segments: ReferencedTrackDeletePolicy.allCases,
+                        selection: Binding(get: { deletePolicy }, set: save),
+                        label: { $0.dialogDisplayTitle }
+                    )
+                }
+                .settingsSearchAnchor("library.deletion")
+            }
+        }
+    }
+
+    private var importFolderRow: some View {
+        let folders = rows.filter { $0.kind == .directory }
+        let chosen = folders.first { $0.id == importFolderID }
+        return HStack(spacing: 12) {
+            Text("存放位置")
+                .font(.callout)
+            Spacer(minLength: 8)
+            Menu {
+                ForEach(folders) { folder in
+                    Button { save(folder: folder.id) } label: {
+                        if folder.id == importFolderID {
+                            Label(folder.displayName, systemImage: "checkmark")
+                        } else {
+                            Text(folder.displayName)
+                        }
+                    }
+                    .help(folder.lastKnownPath)
+                }
+                if !folders.isEmpty { Divider() }
+                Button("其他文件夹…", action: addFolder)
+            } label: {
+                Text(chosen?.displayName ?? "选择文件夹")
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .audioDSPCapsuleButtonStyle()
+            .help(chosen?.lastKnownPath ?? "选择文件夹")
+        }
+    }
+
+    private func save(_ placement: ImportFilePlacement) {
+        let previous = importPlacement
+        let policy = configuredMotionPolicy.resolving(accessibilityReduceMotion: reduceMotion)
+        withAnimation(policy.animation(for: motionTokens[.microInteraction])) { importPlacement = placement }
+        Task {
+            do {
+                try await session.setImportPlacement(placement)
+            } catch {
+                Log.error("[StoreSourceSettings] import placement not saved: \(error)", category: .library)
+                if importPlacement == placement { importPlacement = previous }
+                appSession.uiState.showSidebarNotice("未能保存导入方式", style: .warning)
+            }
+        }
+    }
+
+    private func save(folder: String) {
+        let previous = importFolderID
+        importFolderID = folder
+        Task {
+            do {
+                try await session.setImportFolder(folder)
+            } catch {
+                Log.error("[StoreSourceSettings] import folder not saved: \(error)", category: .library)
+                if importFolderID == folder { importFolderID = previous }
+                appSession.uiState.showSidebarNotice("未能保存存放位置", style: .warning)
+            }
+        }
+    }
+
+    private func addFolder() {
+        Task {
+            do {
+                if let source = try await session.importer?.addFolder(to: session) { importFolderID = source.id }
+            } catch {
+                Log.error("[StoreSourceSettings] import folder not added: \(error)", category: .library)
+                appSession.uiState.showSidebarNotice("未能添加这个文件夹", style: .warning)
             }
         }
     }

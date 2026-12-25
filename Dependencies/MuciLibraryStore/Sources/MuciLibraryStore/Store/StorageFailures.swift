@@ -24,7 +24,12 @@ extension LibraryStoreError {
 
 extension LibraryStoreError {
     /// Nothing else can be written either, so going on is pointless.
-    static func stopsWriting(_ error: any Error) -> Bool { isOutOfSpace(error) || isDamage(error) }
+    static func stopsWriting(_ error: any Error) -> Bool {
+        switch error {
+        case FilingError.folderUnavailable, FilingError.insufficientSpace: true
+        default: isOutOfSpace(error) || isDamage(error)
+        }
+    }
 }
 
 extension LibraryStore {

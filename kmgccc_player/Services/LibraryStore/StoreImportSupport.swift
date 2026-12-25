@@ -31,6 +31,9 @@ nonisolated final class CueSheetIndex: Sendable {
         return sheets.filter { $0.audio.contains(audio.path) }.map(\.url)
     }
 
+    /// Its sheets are read again.
+    func forget(folder: URL) { folders.withLock { $0[folder.standardizedFileURL.path] = nil } }
+
     private static func read(_ folder: URL) -> [Sheet] {
         let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
         return files.filter { $0.pathExtension.lowercased() == "cue" }
@@ -166,11 +169,17 @@ final class StoreImportQuestions {
 nonisolated enum StoreImportError: LocalizedError {
     case severalSheets
     case notCopied
+    case notFiled
+    case nameTaken(String)
+    case sheetElsewhere
 
     var errorDescription: String? {
         switch self {
         case .severalSheets: "发现多份 CUE，请手动选择分轨描述"
         case .notCopied: "文件未能完整复制到资料库"
+        case .notFiled: "文件未能存入音乐文件夹"
+        case .nameTaken(let name): "音乐文件夹中已有同名的“\(name)”"
+        case .sheetElsewhere: "CUE 与音频分处两个文件夹，请放在一起后再导入"
         }
     }
 }
@@ -280,6 +289,17 @@ nonisolated enum StoreNCMConversion {
             operationID: UUID(), sourcePath: source.path, sourceFingerprint: fingerprint, outputPath: output.url.path,
             outputFingerprint: try ReferencedFileIdentityProvider().fingerprint(for: output.url), format: output.format,
             metadata: output.metadata, createdAt: now, updatedAt: now), in: folder)
+    }
+
+    /// The same for an output that was moved with its original. `record`:
+    /// what its old folder's marker said.
+    static func mark(_ output: URL, madeFrom source: URL, like record: NCMGeneratedOutputRecord?) throws {
+        let metadata = try record?.metadata ?? NCMConverter().inspectMetadata(from: source).metadata
+        let fingerprint = try ReferencedFileIdentityProvider().fingerprint(for: source)
+        let format = record?.format ?? (output.pathExtension.lowercased() == "flac" ? .flac : .mp3)
+        try publishing.withLock { _ in
+            try mark(Output(url: output, format: format, metadata: metadata), source: source, fingerprint: fingerprint, in: output.deletingLastPathComponent())
+        }
     }
 
     /// `name`, or `name (2)`… when it is taken. A damaged output of this

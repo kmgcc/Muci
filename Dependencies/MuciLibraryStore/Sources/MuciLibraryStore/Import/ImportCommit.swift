@@ -6,6 +6,8 @@ import Synchronization
 struct ImportCommitItem: Sendable {
     var file: ScannedFile
     var result: PreparedImport
+    /// The file was brought into a folder source for this import.
+    var filing: FiledMedia?
 
     /// What the job's item row names.
     var input: String { file.url.path }
@@ -22,6 +24,8 @@ struct ImportCommitOutcome: Sendable {
     var reusedTracks: [String] = []
     var playlistAdditions = 0
     var playlistMembers = 0
+    var filedTracks: [String] = []
+    var keptOriginals = 0
     /// Why nothing more can be written.
     var stoppedBy: (any Error)?
 
@@ -35,6 +39,8 @@ struct ImportCommitOutcome: Sendable {
         reusedTracks += other.reusedTracks
         playlistAdditions += other.playlistAdditions
         playlistMembers += other.playlistMembers
+        filedTracks += other.filedTracks
+        keptOriginals += other.keptOriginals
         stoppedBy = stoppedBy ?? other.stoppedBy
     }
 }
@@ -59,7 +65,9 @@ extension LibraryStore {
     /// file costs only itself. A full disk or a damaged database stops it.
     func commitImport(_ items: [ImportCommitItem], to destination: ImportDestination, jobID: String, firstSeq: Int, queuesEnrichment: Bool = false) async -> ImportCommitOutcome {
         do {
-            return try await commitBatch(items, to: destination, jobID: jobID, firstSeq: firstSeq, queuesEnrichment: queuesEnrichment)
+            var outcome = try await commitBatch(items, to: destination, jobID: jobID, firstSeq: firstSeq, queuesEnrichment: queuesEnrichment)
+            outcome.keptOriginals += trashOriginals(of: items.compactMap(\.filing), jobID: jobID)
+            return outcome
         } catch where LibraryStoreError.stopsWriting(error) {
             items.forEach(abandon)
             return ImportCommitOutcome(stoppedBy: error)
@@ -77,6 +85,7 @@ extension LibraryStore {
             }
             var item = items[0]
             abandon(item)
+            item.filing = nil
             let message = String(describing: error)
             item.result = .failed(message)
             let record = item
@@ -93,6 +102,10 @@ extension LibraryStore {
             var members: [String] = []
             for (offset, item) in items.enumerated() {
                 var track: String?, asset: String?
+                if let filing = item.filing {
+                    try self.confirmFiling(db, filing, context: &context)
+                    outcome.filedTracks += filing.song?.trackIDs ?? []
+                }
                 switch item.result {
                 case .media(let media):
                     let added = try self.insertMedia(db, media, destination: destination, context: &context)
@@ -141,6 +154,7 @@ extension LibraryStore {
                 for (offset, item) in items.enumerated() {
                     let reused: ImportReuse? = if case .reuse(let reuse) = item.result { reuse } else { nil }
                     try self.insertItem(db, jobID: jobID, seq: firstSeq + offset, item: item, track: reused?.trackIDs.first, asset: reused?.assetID)
+                    if let filing = item.filing { try db.execute(sql: "DELETE FROM pending_file_operation WHERE id = ?", arguments: [filing.operationID]) }
                 }
             }
         }

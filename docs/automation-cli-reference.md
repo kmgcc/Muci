@@ -242,10 +242,11 @@ muci-automation library migration report --json
 
 `source exclude/include <source-id> <relative-path>` 修改 Source 的目录排除规则，只影响
 未来扫描，不删除已经存在的 Track。`settings patch` 支持 `referencedTrackDeletePolicy`、
+`importFilePlacement`（`inPlace`、`copy`、`move`）、`importFolderSourceID`（接收文件的文件夹来源 ID）、
 `automaticScanEnabled`、`automaticBackupEnabled`、`motionArtworkFetchEnabled`、
 `deferImportEnrichment`、`globalArtworkTintEnabled`、`audioVisualizationHDREnabled`、
 `dockProgressVisible` 和 `appearanceMode`；`settings schema` 返回适用范围与默认值，
-`settings validate` 无副作用，`settings reset` 恢复支持项默认值。启用 `recycleSource` 仍需
+`settings validate` 无副作用，`settings reset` 恢复支持项默认值。启用 `recycleSource` 或 `move` 仍需
 调用方 acknowledgement 和 App 前台确认。`storage backup` 备份资料库数据库，
 `storage backups` 列出备份，`storage restore <name> --confirm` 恢复其中一份，恢复前的状态会另存一份备份；
 `storage backup-delete <name> --confirm` 删除一份。`storage orphans` 列出没有记录的文件，
