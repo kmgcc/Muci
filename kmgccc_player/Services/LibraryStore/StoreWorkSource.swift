@@ -72,6 +72,7 @@ final class StoreWorkSource: BackgroundWorkSource {
     }
 
     func start() {
+        guard !isClosed else { return }
         scheduler?.register(self)
         reload()
     }
@@ -216,7 +217,7 @@ final class StoreWorkSource: BackgroundWorkSource {
         guard let first = next(priority, excluding: excluding) else { return nil }
         var batch = [first]
         if priority == .idleBatch, definition.unitSize > 1 {
-            batch += items.filter { $0 != first && !excluding.contains($0) }.prefix(definition.unitSize - 1)
+            batch += items.filter { $0 != first && !excluding.contains($0) && requested[$0] == nil && units[$0] == nil }.prefix(definition.unitSize - 1)
         }
         units[first] = Unit(items: batch, priority: priority)
         return BackgroundWorkUnit(id: first, priority: priority) { [weak self, batch] context in

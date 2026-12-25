@@ -718,9 +718,17 @@ public final class LegacyMigrator {
         let albumID = albumByTrack[id]
         if albumID == nil { report.anomaly("track.albumNotMatched", "\(id): \(meta["album"].string ?? "")") }
 
-        // Track row: v1 top-level fields are the effective values shown today.
-        let title = meta["title"].string ?? ""
-        let releaseDate = meta["releaseDate"].string
+        // Track row: v1 top-level fields are the effective values shown today,
+        // normalized like TrackColumns(candidates:fileName:).
+        let trimmedTitle = meta["title"].string?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let embeddedTitle = !Self.protectedFields(override).contains("title")
+            ? meta["embeddedMetadataSnapshot"]["title"].string?.trimmingCharacters(in: .whitespacesAndNewlines)
+            : nil
+        let title = trimmedTitle.flatMap { $0.isEmpty ? nil : $0 }
+            ?? embeddedTitle.flatMap { $0.isEmpty ? nil : $0 }
+            ?? (fileName as NSString).deletingPathExtension
+        let releaseDate = meta["releaseDate"].string.flatMap { $0.isEmpty ? nil : $0 }
+        let genre = meta["genreTags"].strings.first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         let lyricsOffset = meta["lyricsTimeOffsetMs"].int ?? 0
         let artworkName = meta["artworkFileName"].string
         let artworkFile = artworkName.map { dir.appendingPathComponent($0) }
@@ -736,7 +744,7 @@ public final class LegacyMigrator {
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1)
             """, [id, assetID, segment?.trackNumber, segment?.start, segment?.length, segment?.timeScale, segment?.area.map(String.init), albumID, title, meta["artist"].string ?? "", meta["album"].string ?? "", meta["albumArtist"].string,
                   store.collation.key(title), store.collation.key(meta["artist"].string ?? ""), store.collation.key(meta["album"].string ?? ""),
-                  releaseDate.flatMap { Int($0.prefix(4)) } ?? Self.releaseYear(meta), meta["genreTags"].strings.first, releaseDate,
+                  releaseDate.flatMap { Int($0.prefix(4)) } ?? Self.releaseYear(meta), genre, releaseDate,
                   Int64((meta["duration"].double ?? 0) * 1000), availability, ttmlName != nil || rawLyricsName != nil, hasArtwork,
                   !motion["assets"].array.isEmpty, meta["addedAt"].isoMs ?? 0, meta["importedAt"].isoMs,
                   meta["importProvenance"]["originalFingerprint"].jsonText, meta["importProvenance"]["contentDigest"].string, lyricsOffset])
@@ -834,6 +842,8 @@ public final class LegacyMigrator {
             let type = meta["lyricsType"].string ?? "lrc"
             putResourceLink(&ops, ownerType: "track", ownerID: id, role: type == "lrc" ? "lyrics.lrc" : "lyrics.text", hash: stored.hash, format: type,
                             lyricsManual ? .unknown("user", raw: "manuallyEditedFields:lyrics") : .unknown(raw: "lyricsFileName"))
+        } else if rawLyricsName != nil {
+            report.anomaly("track.lyricsFileMissing", id)
         }
         if lyricsManual, ttmlName == nil, rawLyricsName == nil {
             // The user removed the lyrics on purpose.

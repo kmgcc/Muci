@@ -90,7 +90,7 @@ struct StorageSettingsView: View {
             }
         }
         .motionAnimation(.microInteraction, value: model.report)
-        .task { await refresh() }
+        .task(id: appSession.storeSession?.generation) { await refresh() }
         .alert("重建索引？", isPresented: $showRebuildIndexAlert) {
             Button("取消", role: .cancel) {}
             Button("重建") { rebuildIndex() }

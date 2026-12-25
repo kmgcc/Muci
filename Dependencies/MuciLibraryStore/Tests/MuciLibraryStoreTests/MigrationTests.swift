@@ -432,4 +432,59 @@ import Testing
         #expect(again.failures.isEmpty, "\(again.checks)")
         #expect(try places() == ["T4|NCM/song.ncm|/music/NCM/song (2).mp3"])
     }
+
+    @Test func verifiesScannedPlaceholderAndLegacyEdgeCases() throws {
+        let legacy = try makeLegacyLibrary()
+        let target = FileManager.default.temporaryDirectory.appendingPathComponent("target-\(UUID().uuidString).muci-migrating")
+        let globalRoot = FileManager.default.temporaryDirectory.appendingPathComponent("global-\(UUID().uuidString)")
+        defer {
+            for url in [legacy, target, globalRoot] { try? FileManager.default.removeItem(at: url) }
+        }
+
+        // C-1: scanned track with no Enrichment/Records/*.json creates a '{}' placeholder row.
+        try write(legacy, "Tracks/T_SCAN/meta.json", track("T_SCAN", title: "Scanned", extra: [:]))
+        try write(legacy, "Enrichment/completion-v1.json", ["scanned": ["T2": "key", "T_SCAN": "key"]])
+
+        // C-2: pre-preferenceStats sidecar carrying only playCount.
+        var oldStats = track("T_OLDSTATS", title: "Legacy Stats", extra: ["playCount": 7])
+        oldStats.removeValue(forKey: "preferenceStats")
+        try write(legacy, "Tracks/T_OLDSTATS/meta.json", oldStats)
+
+        // C-2: missing user-selected files already recorded as anomalies.
+        try write(legacy, "Playlists/P_MISSING.json", ["id": "P_MISSING", "name": "Missing Cover", "headerArtworkSource": "custom", "items": []])
+        try write(legacy, "Tracks/T_MISS_LYRICS/meta.json", track("T_MISS_LYRICS", title: "Missing Lyrics", extra: [
+            "userMetadataOverride": ["manuallyEditedFields": ["lyrics"]],
+            "ttmlLyricsFileName": "missing.ttml",
+        ]))
+        try write(legacy, "Tracks/T_MISS_MOTION/meta.json", track("T_MISS_MOTION", title: "Missing Motion", extra: [
+            "motionArtwork": ["isUserSelected": true, "assets": [[
+                "kind": "square", "relativePath": "Tracks/T_MISS_MOTION/missing.mp4", "sourceURL": "importedVideo:VID-M",
+            ]]],
+        ]))
+
+        // C-2: untrimmed/empty fields normalize identically to TrackColumns.
+        try write(legacy, "Tracks/T_RAW_FIELDS/meta.json", track("T_RAW_FIELDS", title: "  Trimmed  ", extra: [
+            "releaseDate": "",
+            "genreTags": ["", "   ", "Jazz"],
+        ]))
+        try write(legacy, "Tracks/T_BLANK_TITLE/meta.json", track("T_BLANK_TITLE", title: "   ", extra: [:]))
+
+        let report = try LegacyMigrator(legacyRoot: legacy, targetRoot: target, globalRoot: globalRoot).run()
+        #expect(report.failures.isEmpty, "\(report.checks)")
+        #expect(report.anomalies["playlist.customArtworkMissing"]?.count == 1)
+        #expect(report.anomalies["track.lyricsFileMissing"]?.count == 1)
+        #expect(report.anomalies["motion.fileMissing"]?.count == 1)
+
+        let store = try LibraryStore(rootURL: target)
+        defer { try? store.pool.close() }
+        try store.pool.read { db in
+            #expect(try Int.fetchOne(db, sql: "SELECT count(*) FROM enrichment_record WHERE query_key = 'track:T_SCAN' AND payload = '{}' AND scan_key IS NOT NULL") == 1)
+            #expect(try Int.fetchOne(db, sql: "SELECT play_count FROM track_stats WHERE track_id = 'T_OLDSTATS'") == 7)
+            let raw = try Row.fetchOne(db, sql: "SELECT title, release_date, genre FROM track WHERE id = 'T_RAW_FIELDS'")
+            #expect(raw?["title"] == "Trimmed")
+            #expect((raw?["release_date"] as String?) == nil)
+            #expect(raw?["genre"] == "Jazz")
+            #expect(try String.fetchOne(db, sql: "SELECT title FROM track WHERE id = 'T_BLANK_TITLE'") == "T_BLANK_TITLE")
+        }
+    }
 }

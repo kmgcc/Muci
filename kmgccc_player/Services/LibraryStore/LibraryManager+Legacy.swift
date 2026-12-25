@@ -65,7 +65,13 @@ extension LibraryManager {
                 guard migration.migratingPath.hasSuffix(Self.migratingSuffix), FileManager.default.fileExists(atPath: migration.migratingPath) else { return }
                 try FileManager.default.removeItem(atPath: migration.migratingPath)
             }
-            try await save { $0.startedMigrations?.removeAll { $0.legacyID == migration.legacyID } }
+            try await save { registry in
+                registry.startedMigrations?.removeAll { $0.legacyID == migration.legacyID }
+                if registry.pendingMigration?.legacyID == migration.legacyID
+                    || registry.pendingMigration?.migratingPath == migration.migratingPath {
+                    registry.pendingMigration = nil
+                }
+            }
         }
     }
 

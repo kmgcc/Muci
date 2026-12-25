@@ -17,6 +17,7 @@ public enum BackupError: Error, Equatable {
     case verifyFailed(String)
     case wrongLibrary
     case newerSchema
+    case olderSchema
 }
 
 /// design §15: Online Backup API from one read snapshot, single-file
@@ -197,7 +198,8 @@ extension LibraryStore {
         let info = try Self.inspectBackup(url)
         let currentID = try pool.read { db in try String.fetchOne(db, sql: "SELECT id FROM library") ?? "" }
         guard info.libraryID == currentID else { throw BackupError.wrongLibrary }
-        guard info.schemaVersion == Schema.currentVersion else { throw BackupError.newerSchema }
+        if info.schemaVersion > Schema.currentVersion { throw BackupError.newerSchema }
+        if info.schemaVersion < Schema.currentVersion { throw BackupError.olderSchema }
         let forced = try createBackup(named: "pre-restore-" + Self.backupStamp())
         let start = Date()
         var config = Configuration()
@@ -240,10 +242,10 @@ extension LibraryStore {
         if try setting(Self.automaticBackupKey) == .integer(0) { return .off }
         let seq = try changeSeq()
         guard seq > 0 else { return .current }
-        if let newest = try backups().first {
+        if let newest = try backups().first, let info = try? Self.inspectBackup(newest.url) {
             if now - Int64(newest.createdAt.timeIntervalSince1970 * 1000) < Self.automaticBackupIntervalMs { return .current }
             // One that cannot be read is no backup.
-            if (try? Self.changeSeq(ofBackup: newest.url)) == seq { return .current }
+            if info.changeSeq == seq { return .current }
         }
         let size = ["Library.sqlite", "Library.sqlite-wal"].reduce(into: Int64(0)) { $0 += Self.measure(rootURL.appendingPathComponent($1)).logical }
         let required = size + Self.backupReserveBytes, available = availableBytes ?? HashFileArea.availableBytes(rootURL)
@@ -256,13 +258,5 @@ extension LibraryStore {
         let last = try backups().first.map { Int64($0.createdAt.timeIntervalSince1970 * 1000) }
             ?? pool.read { db in try Int64.fetchOne(db, sql: "SELECT created_at FROM library") } ?? 0
         return now - last >= 2 * Self.automaticBackupIntervalMs
-    }
-
-    private static func changeSeq(ofBackup url: URL) throws -> Int64? {
-        var config = Configuration()
-        config.readonly = true
-        let queue = try DatabaseQueue(path: url.path, configuration: config)
-        defer { try? queue.close() }
-        return try queue.read { try Int64.fetchOne($0, sql: "SELECT change_seq FROM library") }
     }
 }
