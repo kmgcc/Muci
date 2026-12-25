@@ -1,0 +1,89 @@
+import Foundation
+import Network
+
+/// A small HTTP server on this Mac that can be slow, forgetful or rude.
+final class TestServer: @unchecked Sendable {
+    struct Request { var path: String; var range: (from: Int, to: Int?)? }
+    enum Reply {
+        case file(Data)
+        /// Ignores `Range`.
+        case whole(Data)
+        /// Hangs up after this many bytes of the answer.
+        case cut(Data, after: Int)
+        case text(Int, String, String)
+        case redirect(String)
+    }
+
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "test-server")
+    private let lock = NSLock()
+    private var seen: [Request] = []
+    private let answer: @Sendable (Request, Int) -> Reply
+    /// Bytes per 10 ms; nil is full speed.
+    private let pace: Int?
+    var port: UInt16 { listener.port!.rawValue }
+    var requests: [Request] { lock.withLock { seen } }
+
+    init(pace: Int? = nil, answer: @escaping @Sendable (Request, _ number: Int) -> Reply) async throws {
+        self.pace = pace
+        self.answer = answer
+        let parameters = NWParameters.tcp
+        parameters.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: parameters)
+        await withCheckedContinuation { (ready: CheckedContinuation<Void, Never>) in
+            listener.stateUpdateHandler = { if case .ready = $0 { ready.resume() } }
+            listener.newConnectionHandler = { [weak self] in self?.accept($0) }
+            listener.start(queue: queue)
+        }
+    }
+
+    deinit { listener.cancel() }
+
+    private func accept(_ connection: NWConnection) {
+        connection.start(queue: queue)
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, _, _ in
+            guard let self, let data else { return connection.cancel() }
+            let lines = String(decoding: data, as: UTF8.self).components(separatedBy: "\r\n")
+            var request = Request(path: String(lines[0].split(separator: " ")[1]))
+            if let range = lines.first(where: { $0.lowercased().hasPrefix("range: bytes=") }) {
+                let ends = range.dropFirst("range: bytes=".count).split(separator: "-", omittingEmptySubsequences: false)
+                request.range = (Int(ends[0])!, Int(ends[1]))
+            }
+            let number = self.lock.withLock { self.seen.append(request); return self.seen.count }
+            self.send(self.answer(request, number), to: request, on: connection)
+        }
+    }
+
+    private func send(_ reply: Reply, to request: Request, on connection: NWConnection) {
+        var head: String, body: Data, limit: Int?
+        func part(_ data: Data) -> (String, Data) {
+            guard let range = request.range else {
+                return ("HTTP/1.1 200 OK\r\nContent-Type: audio/flac\r\nContent-Length: \(data.count)\r\n", data)
+            }
+            let end = min(range.to ?? data.count - 1, data.count - 1)
+            return ("HTTP/1.1 206 Partial Content\r\nContent-Type: audio/flac\r\nContent-Range: bytes \(range.from)-\(end)/\(data.count)\r\nContent-Length: \(end - range.from + 1)\r\n",
+                    data[range.from...end])
+        }
+        switch reply {
+        case .file(let data): (head, body) = part(data)
+        case .whole(let data): (head, body) = ("HTTP/1.1 200 OK\r\nContent-Type: audio/flac\r\nContent-Length: \(data.count)\r\n", data)
+        case .cut(let data, let after): (head, body) = part(data); limit = after
+        case .text(let status, let type, let text):
+            body = Data(text.utf8)
+            head = "HTTP/1.1 \(status) X\r\nContent-Type: \(type)\r\nContent-Length: \(body.count)\r\n"
+        case .redirect(let to): (head, body) = ("HTTP/1.1 302 Found\r\nLocation: \(to)\r\nContent-Length: 0\r\n", Data())
+        }
+        connection.send(content: Data((head + "Connection: close\r\n\r\n").utf8), completion: .idempotent)
+        push(Data(limit.map { body.prefix($0) } ?? body), on: connection)
+    }
+
+    private func push(_ data: Data, on connection: NWConnection) {
+        guard let pace, data.count > pace else {
+            return connection.send(content: data, isComplete: true, completion: .contentProcessed { _ in connection.cancel() })
+        }
+        connection.send(content: data.prefix(pace), completion: .contentProcessed { [self] error in
+            guard error == nil else { return connection.cancel() }
+            queue.asyncAfter(deadline: .now() + .milliseconds(10)) { self.push(Data(data.dropFirst(pace)), on: connection) }
+        })
+    }
+}
