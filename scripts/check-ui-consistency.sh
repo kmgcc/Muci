@@ -153,6 +153,12 @@ report_matches() {
         matches="$(printf '%s\n' "$matches" | grep -vF '.buttonStyle(.borderedProminent)' || true)"
       fi
       ;;
+    kmgccc_player/Views/WhatsNew/WhatsNewTrail.swift)
+      # The dashed line between two stops is the drawing itself, not an outline.
+      if [[ "$label" == "stroke is not a default hierarchy treatment" ]]; then
+        matches="$(printf '%s\n' "$matches" | grep -vF '.stroke(lineColor, style: StrokeStyle(lineWidth: 1.6, lineCap: .round, dash: drawing.dash))' || true)"
+      fi
+      ;;
     kmgccc_player/Views/Settings/Appearance/SidebarSetBarEditorGeometry.swift)
       # Explicitly requested, transient drag/drop target; not permanent UI hierarchy.
       if [[ "$label" == "stroke is not a default hierarchy treatment" ]]; then

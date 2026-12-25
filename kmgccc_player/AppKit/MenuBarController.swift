@@ -478,6 +478,12 @@ final class MenuBarController: NSObject, NSPopoverDelegate, NSMenuDelegate {
         showPopover(relativeTo: button)
     }
 
+    /// Opens the player from inside the App.
+    func openPopover() {
+        guard let button = statusItem?.button, popover?.isShown != true else { return }
+        showPopover(relativeTo: button)
+    }
+
     private func showPopover(relativeTo button: NSStatusBarButton) {
         let popover = ensurePopover()
         if popover.contentViewController == nil {

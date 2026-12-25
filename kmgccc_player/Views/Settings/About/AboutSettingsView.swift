@@ -186,11 +186,6 @@ struct AboutSettingsView: View {
                     license: "MIT"
                 )
                 complianceItem(
-                    name: "WhatsNewKit",
-                    url: "https://github.com/SvenTiigi/WhatsNewKit",
-                    license: "MIT"
-                )
-                complianceItem(
                     name: "PLCrashReporter",
                     url: "https://github.com/microsoft/plcrashreporter",
                     license: "MIT"
