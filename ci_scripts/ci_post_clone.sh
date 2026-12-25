@@ -24,6 +24,20 @@ df -h / "$REPO_ROOT" || true
 printf 'CI_BRANCH=%s CI_COMMIT=%s CI_XCODEBUILD_ACTION=%s CI_WORKFLOW=%s\n' \
   "${CI_BRANCH:-}" "${CI_COMMIT:-}" "${CI_XCODEBUILD_ACTION:-}" "${CI_WORKFLOW:-}"
 
+phase_start "Ensure cmake, uv, and ripgrep"
+T_TOOLS="$(date +%s)"
+MISSING_BREW=()
+command -v cmake >/dev/null 2>&1 || MISSING_BREW+=(cmake)
+command -v uv >/dev/null 2>&1 || MISSING_BREW+=(uv)
+command -v rg >/dev/null 2>&1 || MISSING_BREW+=(ripgrep)
+if ((${#MISSING_BREW[@]} > 0)); then
+  brew install "${MISSING_BREW[@]}"
+fi
+cmake --version | head -n 1
+uv --version
+rg --version | head -n 1
+printf '[ci_post_clone] Tools ready in %ss\n' "$(( $(date +%s) - T_TOOLS ))"
+
 phase_start "Verify remote MelismaKit dependency config"
 ./scripts/check-melismakit-dependency.sh --require-remote
 
@@ -35,18 +49,6 @@ if ! xcrun -sdk macosx metal --version >/dev/null 2>&1; then
 fi
 xcrun -sdk macosx metal --version
 printf '[ci_post_clone] MetalToolchain ready in %ss\n' "$(( $(date +%s) - T_METAL ))"
-
-phase_start "Ensure cmake and uv"
-T_TOOLS="$(date +%s)"
-MISSING_BREW=()
-command -v cmake >/dev/null 2>&1 || MISSING_BREW+=(cmake)
-command -v uv >/dev/null 2>&1 || MISSING_BREW+=(uv)
-if ((${#MISSING_BREW[@]} > 0)); then
-  brew install "${MISSING_BREW[@]}"
-fi
-cmake --version | head -n 1
-uv --version
-printf '[ci_post_clone] Tools ready in %ss\n' "$(( $(date +%s) - T_TOOLS ))"
 
 phase_start "Ensure portable ARM64 Python 3.12 via uv"
 T_PY="$(date +%s)"
