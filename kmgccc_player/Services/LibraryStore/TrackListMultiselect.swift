@@ -70,6 +70,20 @@ final class TrackListMultiselect {
         sync()
     }
 
+    /// Drops IDs no longer present in the list and exits temporary
+    /// selection mode when nothing remains selected.
+    func prune(to validIDs: Set<UUID>) {
+        guard !selectedIDs.isEmpty || anchor != nil else { return }
+        if let anchor, !validIDs.contains(anchor) {
+            self.anchor = nil
+        }
+        let pruned = selectedIDs.intersection(validIDs)
+        guard pruned != selectedIDs else { return }
+        selectedIDs = pruned
+        state.reconcileSelection(hasSelection: !selectedIDs.isEmpty)
+        sync()
+    }
+
     /// The selection in list order.
     func selected(in orderedIDs: [UUID]) -> [UUID] {
         orderedIDs.filter { selectedIDs.contains($0) }

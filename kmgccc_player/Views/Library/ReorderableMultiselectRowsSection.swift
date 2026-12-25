@@ -28,7 +28,7 @@ where Row: Identifiable, Row.ID == UUID, RowContent: View, FloatingContent: View
     let onClearSelection: () -> Void
     let onBeginReorder: () -> Void
     let onEndReorder: () -> Void
-    let onCommitOrder: (_ orderedIDs: [UUID]) -> Void
+    let onCommitOrder: (_ orderedIDs: [UUID]) async -> Bool
     @ViewBuilder let rowContent: (Row, Bool, TrackRowSelectionContinuity) -> RowContent
     @ViewBuilder let floatingContent: (Row) -> FloatingContent
 
@@ -39,6 +39,9 @@ where Row: Identifiable, Row.ID == UUID, RowContent: View, FloatingContent: View
     @EnvironmentObject private var themeStore: ThemeStore
 
     @State private var visualOrderIDs: [UUID]?
+    @State private var pendingCommitID: UUID?
+    @State private var pendingCommitFailed = false
+    @State private var pendingCommitFallbackTask: Task<Void, Never>?
     @State private var rowFrames: [UUID: CGRect] = [:]
     @State private var dragContainerWidth: CGFloat = 0
     @State private var draggingID: UUID?
@@ -213,6 +216,10 @@ where Row: Identifiable, Row.ID == UUID, RowContent: View, FloatingContent: View
             }
         }
         .onDisappear {
+            pendingCommitFallbackTask?.cancel()
+            pendingCommitFallbackTask = nil
+            pendingCommitID = nil
+            pendingCommitFailed = false
             if dragOverlayID != nil {
                 clearDragState(keepVisualOrder: false)
             } else {
@@ -230,6 +237,10 @@ where Row: Identifiable, Row.ID == UUID, RowContent: View, FloatingContent: View
             let validIDs = Set(newIDs)
             rowFrames = rowFrames.filter { validIDs.contains($0.key) }
             if draggingID == nil {
+                pendingCommitFallbackTask?.cancel()
+                pendingCommitFallbackTask = nil
+                pendingCommitID = nil
+                pendingCommitFailed = false
                 visualOrderIDs = nil
             } else if !isFinishingDrag && !isAwaitingDrop {
                 cancelDrag()
@@ -630,7 +641,38 @@ where Row: Identifiable, Row.ID == UUID, RowContent: View, FloatingContent: View
         let shouldCommit = dragDidReorder && finalOrder != dragStartOrderedIDs
 
         if shouldCommit {
-            onCommitOrder(finalOrder)
+            let commitID = UUID()
+            let committedOrder = finalOrder
+            pendingCommitFallbackTask?.cancel()
+            pendingCommitFallbackTask = nil
+            pendingCommitID = commitID
+            pendingCommitFailed = false
+            Task { @MainActor in
+                let succeeded = await onCommitOrder(committedOrder)
+                guard pendingCommitID == commitID else { return }
+                if !succeeded {
+                    pendingCommitFailed = true
+                    if draggingID == nil, visualOrderIDs == committedOrder {
+                        withAnimation(dragSettleAnimation()) {
+                            visualOrderIDs = nil
+                        }
+                        pendingCommitID = nil
+                        pendingCommitFailed = false
+                    }
+                    return
+                }
+                pendingCommitFallbackTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(1500))
+                    guard !Task.isCancelled, pendingCommitID == commitID else { return }
+                    pendingCommitID = nil
+                    pendingCommitFailed = false
+                    if draggingID == nil, visualOrderIDs == committedOrder {
+                        withAnimation(dragSettleAnimation()) {
+                            visualOrderIDs = nil
+                        }
+                    }
+                }
+            }
         }
 
         settleDrag(
@@ -670,6 +712,7 @@ where Row: Identifiable, Row.ID == UUID, RowContent: View, FloatingContent: View
         let clearDrag: @MainActor @Sendable () -> Void = {
             guard isFinishingDrag, self.draggingID == draggingID else { return }
             let keepVisualOrder = commitSucceeded
+                && !pendingCommitFailed
                 && settledOrder != nil
                 && rows.map(\.id) != settledOrder
             clearDragState(keepVisualOrder: keepVisualOrder)
@@ -733,6 +776,10 @@ where Row: Identifiable, Row.ID == UUID, RowContent: View, FloatingContent: View
         dragWindowSession = nil
         if !keepVisualOrder {
             visualOrderIDs = nil
+            pendingCommitFallbackTask?.cancel()
+            pendingCommitFallbackTask = nil
+            pendingCommitID = nil
+            pendingCommitFailed = false
         }
         draggingID = nil
         draggedIDs = []

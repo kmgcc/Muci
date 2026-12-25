@@ -190,6 +190,9 @@ final class StoreFolderPage {
         selection = .all
         if changedSource {
             isSourceFolded = false
+            tree.stop()
+            tracks.stop()
+            searched.stop()
             tree.start(session: session, classify: Self.classify) { try $0.folderTree(source: id) }
             followSearched()
         }
@@ -203,6 +206,7 @@ final class StoreFolderPage {
             sourceID = nil
             tree.stop()
             tracks.stop()
+            searched.stop()
             browse?.setFolderSearchScope(sourceID: nil, title: "单独添加的歌曲")
         } else {
             startTracks()
@@ -234,6 +238,7 @@ final class StoreFolderPage {
             sourceID = nil
             tree.stop()
             tracks.stop()
+            searched.stop()
             browse?.clearFolderSearch()
         }
     }

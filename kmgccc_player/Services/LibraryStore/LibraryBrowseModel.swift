@@ -120,6 +120,7 @@ final class LibraryBrowseModel {
 
     @ObservationIgnored private let storage: LibraryBrowseStorage
     @ObservationIgnored private var trackOrderRead: Task<Void, Never>?
+    @ObservationIgnored private var pendingCustomTrackScope: OrderScope?
     /// Saves run one after another so the last choice is the one stored.
     @ObservationIgnored private var lastSave: Task<Bool, Never>?
     /// Lists about to show their custom order, by saved scope.
@@ -273,8 +274,9 @@ final class LibraryBrowseModel {
     private func choose<Sort>(_ order: CollectionOrder<Sort>, _ list: WritableKeyPath<CollectionOrders, CollectionOrder<Sort>>,
                               for scope: OrderScope) {
         let shown = collectionOrders[keyPath: list]
-        guard order != shown else { return }
-        customEntries[scope]?.cancel()
+        let pending = customEntries.removeValue(forKey: scope)
+        pending?.cancel()
+        guard order != shown || pending != nil else { return }
         let saving = save(scope, order.sort.rawValue, order.ascending)
         // The arrangement is settled with the choice; reading it earlier
         // would show it the wrong way round for a moment.
@@ -283,15 +285,22 @@ final class LibraryBrowseModel {
             return
         }
         customEntries[scope] = Task {
-            guard await saving.value, !Task.isCancelled else { return }
+            let saved = await saving.value
+            guard !Task.isCancelled else { return }
+            self.customEntries[scope] = nil
+            guard saved else { return }
             self.collectionOrders[keyPath: list] = order
         }
     }
 
     /// The selected track list's order, saved for that list.
     func setTrackOrder(_ order: TrackOrder) {
-        guard let scope = selection.trackScope?.orderScope, order != trackOrder else { return }
+        guard let scope = selection.trackScope?.orderScope else { return }
+        let revertingPendingCustom = pendingCustomTrackScope == scope
+        guard order != trackOrder || revertingPendingCustom else { return }
         trackOrderRead?.cancel()
+        trackOrderRead = nil
+        pendingCustomTrackScope = nil
         let saving = save(scope, order.sort.rawValue, order.ascending)
         // As in `choose`.
         guard order.sort == .custom, trackOrder?.sort != .custom else {
@@ -299,8 +308,13 @@ final class LibraryBrowseModel {
             return
         }
         let target = selection
+        pendingCustomTrackScope = scope
         trackOrderRead = Task {
-            guard await saving.value, !Task.isCancelled, self.selection == target else { return }
+            let saved = await saving.value
+            guard !Task.isCancelled, self.selection == target else { return }
+            self.pendingCustomTrackScope = nil
+            self.trackOrderRead = nil
+            guard saved else { return }
             self.trackOrder = order
         }
     }
@@ -325,17 +339,19 @@ final class LibraryBrowseModel {
     func adoptCustomOrder(ascending: Bool, for selection: BrowseSelection) {
         switch selection {
         case .allPlaylists:
-            customEntries[.allPlaylists]?.cancel()
+            customEntries.removeValue(forKey: .allPlaylists)?.cancel()
             collectionOrders.playlists = CollectionOrder(sort: .custom, ascending: ascending)
         case .allAlbums:
-            customEntries[.allAlbums]?.cancel()
+            customEntries.removeValue(forKey: .allAlbums)?.cancel()
             collectionOrders.albums = CollectionOrder(sort: .custom, ascending: ascending)
         case .allArtists:
-            customEntries[.allArtists]?.cancel()
+            customEntries.removeValue(forKey: .allArtists)?.cancel()
             collectionOrders.artists = CollectionOrder(sort: .custom, ascending: ascending)
         default:
             guard self.selection == selection else { return }
             trackOrderRead?.cancel()
+            trackOrderRead = nil
+            pendingCustomTrackScope = nil
             trackOrder = TrackOrder(sort: .custom, ascending: ascending)
         }
     }
@@ -348,6 +364,8 @@ final class LibraryBrowseModel {
 
     private func readTrackOrder(keepsShown: Bool = false) {
         trackOrderRead?.cancel()
+        trackOrderRead = nil
+        pendingCustomTrackScope = nil
         if !keepsShown { trackOrder = nil }
         guard let scope = selection.trackScope else { return }
         let target = selection

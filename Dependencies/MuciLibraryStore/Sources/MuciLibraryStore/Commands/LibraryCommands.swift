@@ -166,13 +166,52 @@ extension LibraryStore {
                 """, arguments: [scope.id])
             if db.changesCount > 1 { context.batch.playlistEntries.insert(scope.id) }
         } else {
-            try putCustomOrder(db, scope, items: try Self.customPositions(db, scope).reversed(), context: &context)
+            try putCustomOrder(db, scope, items: try Self.existingCustomPositions(db, scope).reversed(), context: &context)
         }
     }
 
-    private static func customPositions(_ db: Database, _ scope: OrderScope) throws -> [String] {
+    static func customPositions(_ db: Database, _ scope: OrderScope) throws -> [String] {
         try String.fetchAll(db, sql: "SELECT item_id FROM collection_custom_position WHERE scope_type = ? AND scope_id = ? ORDER BY position",
                             arguments: [scope.type, scope.id])
+    }
+
+    private static func existingCustomPositions(_ db: Database, _ scope: OrderScope) throws -> [String] {
+        switch scope.type {
+        case "allPlaylists":
+            return try String.fetchAll(db, sql: """
+                SELECT cp.item_id FROM collection_custom_position cp JOIN playlist e ON e.id = cp.item_id
+                WHERE cp.scope_type = ? AND cp.scope_id = ? ORDER BY cp.position
+                """, arguments: [scope.type, scope.id])
+        case "allAlbums":
+            return try String.fetchAll(db, sql: """
+                SELECT cp.item_id FROM collection_custom_position cp JOIN album e ON e.id = cp.item_id
+                WHERE cp.scope_type = ? AND cp.scope_id = ? ORDER BY cp.position
+                """, arguments: [scope.type, scope.id])
+        case "allArtists":
+            return try String.fetchAll(db, sql: """
+                SELECT cp.item_id FROM collection_custom_position cp JOIN artist e ON e.id = cp.item_id
+                WHERE cp.scope_type = ? AND cp.scope_id = ? ORDER BY cp.position
+                """, arguments: [scope.type, scope.id])
+        case "album":
+            guard try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM album WHERE id = ?)", arguments: [scope.id]) == true else {
+                return try customPositions(db, scope)
+            }
+            return try String.fetchAll(db, sql: """
+                SELECT cp.item_id FROM collection_custom_position cp JOIN track e ON e.id = cp.item_id AND e.album_id = cp.scope_id
+                WHERE cp.scope_type = ? AND cp.scope_id = ? ORDER BY cp.position
+                """, arguments: [scope.type, scope.id])
+        case "artist":
+            guard try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM artist WHERE id = ?)", arguments: [scope.id]) == true else {
+                return try customPositions(db, scope)
+            }
+            return try String.fetchAll(db, sql: """
+                SELECT cp.item_id FROM collection_custom_position cp
+                JOIN track_artist ta ON ta.track_id = cp.item_id AND ta.artist_id = cp.scope_id
+                WHERE cp.scope_type = ? AND cp.scope_id = ? GROUP BY cp.item_id ORDER BY min(cp.position)
+                """, arguments: [scope.type, scope.id])
+        default:
+            return try customPositions(db, scope)
+        }
     }
 
     static func savedOrder(_ db: Database, _ scope: OrderScope) throws -> (sortKey: String, ascending: Bool)? {
@@ -182,11 +221,10 @@ extension LibraryStore {
     }
 
     /// A playlist always has its entries' order; any other list has a
-    /// custom order once positions are saved.
+    /// custom order once positions for existing items are saved.
     static func isArranged(_ db: Database, _ scope: OrderScope) throws -> Bool {
         if scope.type == "playlist" { return true }
-        return try Bool.fetchOne(db, sql: "SELECT 1 FROM collection_custom_position WHERE scope_type = ? AND scope_id = ? LIMIT 1",
-                                 arguments: [scope.type, scope.id]) ?? false
+        return try !existingCustomPositions(db, scope).isEmpty
     }
 
     private static func showsCustomOrder(_ db: Database, _ scope: OrderScope) throws -> Bool {
@@ -261,7 +299,7 @@ extension LibraryStore {
     }
 
     static func shownCustomOrder(_ db: Database, _ scope: OrderScope) throws -> [String] {
-        let items = try customPositions(db, scope)
+        let items = try existingCustomPositions(db, scope)
         return try isCustomReversed(db, scope) ? items.reversed() : items
     }
 

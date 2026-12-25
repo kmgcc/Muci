@@ -101,14 +101,15 @@ final class StoreLibraryWrites {
     /// A drag on All Playlists, All Albums or All Artists: these IDs, every
     /// one of the list's, become its custom order and the list switches to
     /// it, in the direction it has.
-    func saveCollectionOrder(_ ids: [String], for selection: BrowseSelection) async {
-        guard let session, !ids.isEmpty else { return }
+    @discardableResult
+    func saveCollectionOrder(_ ids: [String], for selection: BrowseSelection) async -> Bool {
+        guard let session, !ids.isEmpty else { return false }
         let scope: OrderScope
         switch selection {
         case .allPlaylists: scope = .allPlaylists
         case .allAlbums: scope = .allAlbums
         case .allArtists: scope = .allArtists
-        default: return
+        default: return false
         }
         let browse = session.browse, ascending = browse?.isAscending(selection) ?? true
         await browse?.finishSaving()
@@ -116,15 +117,17 @@ final class StoreLibraryWrites {
             _ = try await session.write { try await $0.setCustomOrder(scope, itemIDs: ids, ascending: ascending) }
             return true
         }
-        guard saved == true else { return }
+        guard saved == true else { return false }
         browse?.adoptCustomOrder(ascending: ascending, for: selection)
+        return true
     }
 
     /// A drag in a track list: these IDs, every one of the list's, become
     /// its custom order and the list switches to it (v1
     /// `commitManualTrackOrder`). All Songs has no custom order.
-    func saveCustomOrder(_ ids: [String], for selection: BrowseSelection) async {
-        guard let session, !ids.isEmpty else { return }
+    @discardableResult
+    func saveCustomOrder(_ ids: [String], for selection: BrowseSelection) async -> Bool {
+        guard let session, !ids.isEmpty else { return false }
         let browse = session.browse, ascending = browse?.isAscending(selection) ?? true
         await browse?.finishSaving()
         let saved: Bool?
@@ -141,10 +144,11 @@ final class StoreLibraryWrites {
                 return true
             }
         default:
-            return
+            return false
         }
-        guard saved == true else { return }
+        guard saved == true else { return false }
         browse?.adoptCustomOrder(ascending: ascending, for: selection)
+        return true
     }
 
     // MARK: Source bindings
@@ -169,12 +173,15 @@ final class StoreLibraryWrites {
     /// files stay or move to the Trash, as the library is set.
     func deleteTracks(_ ids: [UUID]) async {
         await delete { _ in ids.map(\.uuidString) }
+        await leavePage(ofEmpty: [])
     }
 
     /// Deleting an album or artist deletes its songs; its page closes.
     func deleteAlbum(_ id: String) async {
         await delete { try $0.trackIDs(albums: [id]) }
-        await leavePage(ofEmpty: [.album(id)])
+        var pages: [BrowseSelection] = [.album(id)]
+        if case .artist(let artist)? = session?.browse?.selection { pages.append(.artist(artist)) }
+        await leavePage(ofEmpty: pages)
     }
 
     func deleteArtist(_ id: String) async {
@@ -186,18 +193,7 @@ final class StoreLibraryWrites {
 
     /// Pages gone through that the deletion emptied leave the history too.
     private func leavePage(ofEmpty pages: [BrowseSelection]) async {
-        guard let session, let browse = session.browse else { return }
-        let candidates = pages.filter { $0 == browse.selection } + browse.backStack + browse.forwardStack
-        let emptied = try? await session.read { store in
-            try candidates.filter { page in
-                switch page {
-                case .album(let id): try store.trackIDs(albums: [id]).isEmpty
-                case .artist(let id): try store.trackIDs(artists: [id]).isEmpty
-                default: false
-                }
-            }
-        }
-        if let emptied, !emptied.isEmpty { browse.forget(emptied) }
+        await session?.leaveEmptyPages(including: pages)
     }
 
     private func delete(_ choose: @escaping @Sendable (LibraryStore) throws -> [String]) async {
@@ -347,6 +343,7 @@ final class StoreLibraryWrites {
         if case .playlist = target {
             uiState?.showSidebarNotice(outcome.changed > 0 ? "已添加 \(outcome.changed) 首歌曲" : "歌曲已在播放列表中")
         } else {
+            if outcome.changed > 0 { await leavePage(ofEmpty: []) }
             uiState?.showSidebarNotice(outcome.changed > 0 ? "已更新 \(outcome.changed) 首歌曲" : "歌曲归属未变")
         }
         return true

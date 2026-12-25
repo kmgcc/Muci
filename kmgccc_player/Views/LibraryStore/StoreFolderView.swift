@@ -100,9 +100,13 @@ private struct StoreFolderContent: View {
             selectable.multiselect.clear()
             browse.clearActiveCollectionPage(selectable)
         }
-        .onChange(of: page.visibleTracks.count) { _, count in
-            selectable.itemCount = count
-            if count == 0 { selectable.multiselect.clear() }
+        .onChange(of: orderedTrackIDs) { _, ids in
+            selectable.itemCount = ids.count
+            if ids.isEmpty {
+                selectable.multiselect.clear()
+            } else if selectable.multiselect.isActive {
+                selectable.multiselect.prune(to: Set(ids))
+            }
         }
         .onChange(of: page.selection) { selectable.multiselect.clear() }
         .onChange(of: page.sourceID) { selectable.multiselect.clear() }
@@ -597,7 +601,7 @@ private struct StoreFolderContent: View {
                     .font(.headline)
                 Spacer()
                 Menu {
-                    let bound = Set(source.bindings.map(\.playlistID))
+                    let bound = Set(source.bindings.filter { $0.relativePath.isEmpty }.map(\.playlistID))
                     let candidates = trackActions.playlists().filter { !bound.contains($0.id) }
                     if candidates.isEmpty {
                         Text("没有可绑定的播放列表")

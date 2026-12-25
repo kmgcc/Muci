@@ -26,6 +26,7 @@ final class LiveQueryModel<Value: Sendable> {
     @ObservationIgnored private var query: LiveQuery<Value>?
     @ObservationIgnored private weak var session: StoreLibrarySession?
     @ObservationIgnored private var generation: UInt64 = 0
+    @ObservationIgnored private var runToken: UInt64 = 0
 
     init() {}
 
@@ -37,15 +38,28 @@ final class LiveQueryModel<Value: Sendable> {
     func start(session: StoreLibrarySession, debounce: Duration = .zero,
                classify: @escaping @Sendable (LibraryChangeBatch) -> Invalidation,
                query body: @escaping @Sendable (LibraryStore) throws -> Snapshot<Value>) {
-        stop()
-        guard let store = session.store else { failure = StoreLibrarySessionError.closed.localizedDescription; return }
+        let keepsValue = self.session === session && generation == session.generation
+        runToken &+= 1
+        if let previous = query {
+            self.query = nil
+            self.session?.unregister(previous)
+            Task { await previous.stop() }
+        }
+        guard let store = session.store, session.isOpen else {
+            self.session = nil
+            value = nil
+            seq = -1
+            failure = StoreLibrarySessionError.closed.localizedDescription
+            return
+        }
         self.session = session
         generation = session.generation
-        value = nil
+        if !keepsValue { value = nil }
         seq = -1
         failure = nil
+        let token = runToken
         let live = LiveQuery<Value>(store: store, generation: session.generation, debounce: debounce, classify: classify, query: body,
-                                    deliver: { [weak self] update in await self?.apply(update) })
+                                    deliver: { [weak self] update in await self?.apply(update, token: token) })
         query = live
         session.register(live)
         Task { await live.start() }
@@ -54,7 +68,10 @@ final class LiveQueryModel<Value: Sendable> {
     /// Ends the query and forgets its value: a page that stops showing it
     /// must not see the last one again.
     func stop() {
+        runToken &+= 1
         value = nil
+        seq = -1
+        failure = nil
         guard let query else { return }
         self.query = nil
         session?.unregister(query)
@@ -66,8 +83,9 @@ final class LiveQueryModel<Value: Sendable> {
         Task { await query.refresh() }
     }
 
-    private func apply(_ update: LiveQueryUpdate<Value>) {
-        guard let session, session.isOpen, update.generation == generation, update.generation == session.generation else { return }
+    private func apply(_ update: LiveQueryUpdate<Value>, token: UInt64) {
+        guard token == runToken, let session, session.isOpen,
+              update.generation == generation, update.generation == session.generation else { return }
         switch update.content {
         case .value(let newValue):
             guard update.seq >= seq else { return }
@@ -96,6 +114,7 @@ final class TrackListPageModel {
 
     @ObservationIgnored private weak var session: StoreLibrarySession?
     @ObservationIgnored private var generation: UInt64 = 0
+    @ObservationIgnored private var scope: TrackScope?
     @ObservationIgnored private var wanted: [String] = []
     @ObservationIgnored private var flushScheduled = false
     private static let fetchChunk = 200
@@ -103,11 +122,16 @@ final class TrackListPageModel {
     init() {}
 
     func start(session: StoreLibrarySession, scope: TrackScope, order: TrackOrder) {
+        let keepsRows = self.session === session && generation == session.generation && self.scope == scope
         self.session = session
+        self.scope = scope
         generation = session.generation
-        rows.removeAll()
-        rowsRevision += 1
-        wanted.removeAll()
+        if !keepsRows {
+            rows.removeAll()
+            rowsRevision += 1
+            wanted.removeAll()
+            ids.stop()
+        }
         ids.onRowsChanged = { [weak self] changed, seq in
             guard let self else { return }
             self.rows.invalidate(changed, seq: seq)
@@ -123,6 +147,7 @@ final class TrackListPageModel {
     func stop() {
         ids.stop()
         ids.onRowsChanged = nil
+        scope = nil
     }
 
     func row(_ id: String) -> TrackRow? { rows.row(id) }

@@ -54,6 +54,9 @@ struct StoreAlbumOrdering {
                     try await $0.setAlbumCatalogOrder(input.albumID, order: order.map(\.uuidString),
                                                       numbers: Dictionary(uniqueKeysWithValues: positions.map { ($0.key.uuidString, $0.value) }))
                 }
+                if session.browse?.selection == .album(input.albumID) {
+                    await session.browse?.ordersChanged()
+                }
                 outcome.updatedAlbumCount = 1
                 outcome.orderedTrackCount = order.count
             } catch {
