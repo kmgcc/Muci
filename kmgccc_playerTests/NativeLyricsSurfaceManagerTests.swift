@@ -990,6 +990,38 @@ final class NativeLyricsSurfaceManagerTests: XCTestCase {
         XCTAssertNil(surface.lastError)
     }
 
+    /// A library switch gives the lyrics view to a new window pane. The first
+    /// song there may have no lyrics: nothing drawn for the old library stays.
+    @MainActor
+    func testEmptyPayloadClearsTheScreenOfAViewThatChangedItsPane() throws {
+        let manager = NativeLyricsSurfaceManager.shared
+        manager.shutdownAll()
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 480),
+                              styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer {
+            window.close()
+            manager.shutdownAll()
+        }
+        manager.activate(role: .main)
+        let view = manager.surface(for: .main).view
+        view.frame = NSRect(x: 0, y: 0, width: 320, height: 480)
+        window.contentView?.addSubview(view)
+        manager.updatePlaybackSnapshot(trackID: UUID(), lyricsTTML: mainTTML, currentTime: 2, isPlaying: false)
+        view.layoutSubtreeIfNeeded()
+        let layer = try XCTUnwrap(view.layer as? CAMetalLayer)
+        XCTAssertGreaterThan(layer.drawableSize.width, 1)
+
+        view.removeFromSuperview()
+        manager.deactivate(role: .main)
+        manager.updatePlaybackSnapshot(trackID: nil, lyricsTTML: "", currentTime: 0, isPlaying: false)
+        window.contentView?.addSubview(view)
+        manager.activate(role: .main)
+
+        XCTAssertNil(view.document)
+        XCTAssertEqual(layer.drawableSize, CGSize(width: 1, height: 1), "the previous lyrics are still on screen")
+    }
+
     @MainActor
     func testInvalidPayloadPreservesTheLastValidDocument() {
         let manager = NativeLyricsSurfaceManager.shared
