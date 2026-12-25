@@ -86,54 +86,60 @@ final class UpdatePreferencesTests: XCTestCase {
         )
     }
 
-    func testReleaseNotesStoreRoundTripsAndRefreshesDownloadedNotes() {
+    func testReleaseNotesStoreKeepsMarkdownOfItsBuild() {
         withDefaults { defaults in
-            UpdateReleaseNotesStore.save(
-                version: "2.3.0",
-                build: "13",
-                notes: ["初始说明"],
-                defaults: defaults
-            )
+            let markdown = "### Added\n\n- **资料库**：更快。"
+            UpdateReleaseNotesStore.save(version: "2.6.0", build: "30", markdown: markdown, defaults: defaults)
 
-            XCTAssertEqual(
-                UpdateReleaseNotesStore.notice(forBuild: "13", defaults: defaults)?.notes,
-                ["初始说明"]
-            )
-            XCTAssertNil(
-                UpdateReleaseNotesStore.notice(forBuild: "12", defaults: defaults)
-            )
-
-            UpdateReleaseNotesStore.updateNotes(
-                ["下载完成后可重启更新", "补充稳定性修复"],
-                forBuild: "13",
-                defaults: defaults
-            )
-
-            XCTAssertEqual(
-                UpdateReleaseNotesStore.notice(forBuild: "13", defaults: defaults)?.notes,
-                ["下载完成后可重启更新", "补充稳定性修复"]
-            )
+            XCTAssertEqual(UpdateReleaseNotesStore.notice(forBuild: "30", defaults: defaults)?.markdown, markdown)
+            XCTAssertNil(UpdateReleaseNotesStore.notice(forBuild: "29", defaults: defaults))
         }
     }
 
-    func testReleaseNotesParserRemovesMarkupAndBulletPrefixes() {
-        XCTAssertEqual(
-            UpdateReleaseNotesParser.parse("# 2.3.0\n- 第一项\n* 第二项\n<div>第三项</div>"),
-            ["第一项", "第二项", "第三项"]
-        )
+    func testBundledChangelogSectionEndsAtTheNextRelease() {
+        let changelog = "# Changelog\n\n## [v2.6.0] Name\n\n### Added\n\n- 甲\n\n## [v2.5.2] - 2026-12-16\n\n- 乙\n"
+
+        XCTAssertEqual(BundledChangelog.section(of: "2.6.0", in: changelog), "### Added\n\n- 甲")
+        XCTAssertEqual(BundledChangelog.section(of: "2.5.2", in: changelog), "- 乙")
+        XCTAssertNil(BundledChangelog.section(of: "2.6", in: changelog))
     }
 
-    func testReleaseNotesRejectMultilineWebDocument() {
-        let page = "<!DOCTYPE html>\n<html\nlang=\"en\"\ndata-color-mode=\"auto\"\n>\n<script>{\"imports\":{}}</script></html>"
-        XCTAssertTrue(UpdateReleaseNotesParser.containsHTMLDocument(page))
-        XCTAssertEqual(UpdateReleaseNotesParser.parse(page), [])
-    }
-
-    func testCachedWebDocumentDoesNotAppearInUpdateNotice() {
+    func testWebDocumentAndEmptyNotesFallBack() {
         withDefaults { defaults in
-            UpdateReleaseNotesStore.save(version: "2.3.2", build: "13", notes: ["<html", "lang=\"en\"", "data-color-mode=\"auto\""], defaults: defaults)
-            XCTAssertEqual(UpdateReleaseNotesStore.notice(forBuild: "13", defaults: defaults)?.notes, ["包含改进和修复。"])
+            for text in ["", "<!DOCTYPE html>\n<html\nlang=\"en\"\n>\n<script></script></html>"] {
+                UpdateReleaseNotesStore.save(version: "2.3.2", build: "13", markdown: text, defaults: defaults)
+                XCTAssertEqual(
+                    UpdateReleaseNotesStore.notice(forBuild: "13", defaults: defaults)?.markdown, "包含改进和修复。"
+                )
+            }
         }
+    }
+
+    func testReleaseNotesDocumentReadsBlocks() {
+        let document = UpdateReleaseNotesDocument(markdown: """
+        ## [v2.6.0] - 2026-12-25
+
+        第一行
+        第二行
+
+        ### Added
+
+        - **资料库**：更快。
+          - 细节
+        1. 步骤
+
+        ### Files
+
+        DMG 为安装包。
+        """)
+
+        XCTAssertEqual(document.blocks, [
+            .paragraph("第一行\n第二行"),
+            .heading("Added"),
+            .bullet("**资料库**：更快。", level: 0),
+            .bullet("细节", level: 1),
+            .numbered(1, "步骤"),
+        ])
     }
 
     func testOmittedChannelResolvesAsProduction() throws {
@@ -297,10 +303,10 @@ final class UpdatePreferencesTests: XCTestCase {
         ]
     }
 
-    private func withDefaults(_ body: (UserDefaults) -> Void) {
+    private func withDefaults(_ body: (UserDefaults) throws -> Void) rethrows {
         let suiteName = "UpdatePreferencesTests-\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
-        body(defaults)
+        try body(defaults)
     }
 }

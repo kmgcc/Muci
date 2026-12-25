@@ -159,7 +159,6 @@ CUE 整轨和 SACD ISO 支持按曲目导入，可以分别播放、匹配歌曲
 - **[sacad](https://github.com/desbma/sacad)** — 专辑封面搜索与下载
 - **[QQMusicApi](https://github.com/L-1124/QQMusicApi)** — QQ 音乐元数据与封面查询
 - **[MediaRemote Adapter](https://github.com/ungive/mediaremote-adapter)** — macOS 外部播放状态读取与控制
-- **[WhatsNewKit](https://github.com/SvenTiigi/WhatsNewKit)** — 应用更新说明展示
 - **[PLCrashReporter](https://github.com/microsoft/plcrashreporter)** — 主 App 进程崩溃报告捕获
 - **[Sparkle](https://github.com/sparkle-project/Sparkle)** — 软件自动更新检查与交付框架
 

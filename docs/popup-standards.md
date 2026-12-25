@@ -51,12 +51,13 @@ PopupLab 与播放器共用 `Tools/PopupLab/Sources/PopupKit`。Xcode 主 target
 | 听感标定 | 片段选择、四阶段调节、结果 | 原有 sheet；共享页眉和紧凑固定操作组，预览恢复与设备切换语义保留 |
 | 崩溃反馈 | 操作说明、保存报告、发送 | sheet；共享框架，保留文字限制、导出和 Command-Return 发送 |
 | 轻量选择与提示 | 共享选项菜单、输出设备、播放顺序 / 滚轮 / 上报 / Shift 提示 | 原生 popover / NSPopover 或原有内嵌提示；紧凑内容，保留锚点和自动消失 |
+| 更新提示 | 升级后的功能介绍 | 主窗口内居中卡片，由 `MainWindowModalPresenter` 承载；上下让开工具栏，窗口变矮时内容滚动；标题、滚动与悬浮操作共享 |
 | 设置 | 完整设置、全屏快捷外观 | 完整设置保留 NavigationSplitView；快捷外观保留原有嵌入设置布局与材质，不采用弹窗框架 |
-| 更新、文件和权限 | WhatsNewKit、Sparkle、Open / Save Panel、fileImporter / fileExporter、系统权限 | 保留组件或系统内容；WhatsNew 的 NSPanel 外层使用共享表面 |
+| 更新、文件和权限 | Sparkle、Open / Save Panel、fileImporter / fileExporter、系统权限 | 保留组件或系统内容 |
 | 拖入提示 | 主窗口内释放以导入 | 原有覆盖层和动效，复用共享玻璃表面 |
 
-7 个业务浮动面板统一经 `AppDialogTokens.makePanel` 构造：资料库设置、批量导入、后台补全、
-旧缓存清理、资料库补全、偏好重置、更新说明。factory 提供透明 NSView 宿主，玻璃由 SwiftUI
+6 个业务浮动面板统一经 `AppDialogTokens.makePanel` 构造：资料库设置、批量导入、后台补全、
+旧缓存清理、资料库补全、偏好重置。factory 提供透明 NSView 宿主，玻璃由 SwiftUI
 内容负责；各 presenter 保留层级、父窗口、位置、delegate、retention 和关闭策略。
 批量导入仍使用不可原生关闭的窗口，关闭只经原有导入流程。
 

@@ -154,6 +154,11 @@ struct PromptDebugCommands: Commands {
 
     var body: some Commands {
         CommandMenu("调试") {
+            Section("更新提示") {
+                Button("预览更新卡片") {
+                    appSession.whatsNew.previewForDebugging()
+                }
+            }
             Section("功能引导") {
                 Button("立即预览引导卡片") {
                     appSession.featureDiscovery?.previewForDebugging()

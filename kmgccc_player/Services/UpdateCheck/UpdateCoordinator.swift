@@ -616,9 +616,7 @@ final class UpdateCoordinator: NSObject, ObservableObject {
 
         let version = item.displayVersionString
         let build = item.versionString
-        let notes = UpdateReleaseNotesParser.parse(item.itemDescription ?? "")
-        let fallbackNotes = item.title.map { [$0] } ?? ["包含改进和修复。"]
-        UpdateReleaseNotesStore.save(version: version, build: build, notes: notes.isEmpty ? fallbackNotes : notes)
+        UpdateReleaseNotesStore.save(version: version, build: build, markdown: item.itemDescription ?? "")
         currentUpdateReleaseNotes = UpdateReleaseNotesStore.notice(forBuild: build)
     }
 

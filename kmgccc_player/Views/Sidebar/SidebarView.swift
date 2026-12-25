@@ -579,7 +579,7 @@ struct SidebarView: View {
             .environmentObject(themeStore)
         }
         .sheet(item: $updateReleaseNotesToShow) { notice in
-            SidebarUpdateReleaseNotesView(notice: notice)
+            UpdateReleaseNotesView(notice: notice)
                 .environmentObject(themeStore)
         }
         .onChange(of: settings.enableSystemNowPlayingMode) { _, enabled in
@@ -849,6 +849,7 @@ struct SidebarView: View {
 
     private var hasSidebarTaskProgress: Bool {
         uiState.sidebarNotice != nil
+            || appSession.whatsNew.isSetAside
             || updateSidebarProgress != nil
             || updateCoordinator.readyUpdate != nil
             || updateCoordinator.postUpdateNotice != nil
@@ -902,6 +903,23 @@ struct SidebarView: View {
                     }
                 )
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+
+            if appSession.whatsNew.isSetAside {
+                SidebarNoticeView(
+                    notice: SidebarNotice(
+                        message: "\(appSession.whatsNew.announcement.version) 更新提示",
+                        style: .feature,
+                        actionTitle: "继续查看",
+                        destination: nil,
+                        isSticky: true,
+                        tag: nil,
+                        sourceID: nil
+                    ),
+                    onDismiss: { appSession.whatsNew.close() },
+                    onAction: { appSession.whatsNew.reopen() }
+                )
+                .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
 
             if let progress = libraryImportSidebarProgress {
@@ -1873,38 +1891,6 @@ private struct SidebarUpdateCompletedView: View {
             RoundedRectangle(cornerRadius: 8, style: .continuous)
                 .fill(Color.green.opacity(0.08))
         )
-    }
-}
-
-private struct SidebarUpdateReleaseNotesView: View {
-    let notice: UpdateReleaseNotesNotice
-
-    @Environment(\.dismiss) private var dismiss
-    @EnvironmentObject private var themeStore: ThemeStore
-
-    var body: some View {
-        AppPopupFrame(
-            title: "更新日志", subtitle: "版本 \(notice.version)", systemImage: "doc.text.magnifyingglass",
-            onClose: { dismiss() }, showsFooter: false, showsCloseButton: false
-        ) {
-            AppPopupScrollRegion(height: AppPopupStyle().readerHeight) {
-                VStack(alignment: .leading, spacing: AppPopupStyle().rowSpacing) {
-                    ForEach(Array(notice.notes.enumerated()), id: \.offset) { _, note in
-                        Text("• \(note)")
-                            .foregroundStyle(themeStore.appForegroundPalette.primaryColor)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } actions: {
-                Button("关闭") { dismiss() }
-                    .buttonStyle(AppDialogGlassButtonStyle())
-                    .keyboardShortcut(.cancelAction)
-            }
-        } footer: {
-            EmptyView()
-        }
-        .frame(width: AppPopupStyle().width)
     }
 }
 
