@@ -119,7 +119,7 @@ CUE 整轨和 SACD ISO 支持按曲目导入，可以分别播放、匹配歌曲
 
 **macOS 26.0 或更新版本，搭载 Apple 芯片的 Mac（暂不支持 Intel Mac）。**
 
-前往 [GitHub Releases](https://github.com/kmgcc/Muci/releases/latest) 下载最新的 DMG 安装包，打开后将 Muci 拖入「应用程序」即可。已经安装 Muci 的用户可以在应用内直接更新，并继续使用原有的资料库。
+前往 [GitHub Releases](https://github.com/kmgcc/Muci/releases/latest) 下载最新的 DMG 安装包，打开后将 Muci 拖入「应用程序」即可。已经安装 Muci 的用户可以在应用内直接更新。从 2.5.2 或更早的版本更新后，首次使用需要升级资料库，旧资料库会完整保留。
 
 ## 路线图
 
