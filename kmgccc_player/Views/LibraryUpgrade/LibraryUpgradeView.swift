@@ -128,10 +128,10 @@ struct LibraryUpgradeView: View {
             return ("exclamationmark.triangle.fill", .red, "无法升级这个资料库", reason, nil)
         }
         if migration.isResuming {
-            return ("exclamationmark.circle.fill", themeStore.accentColor, "请完成升级以继续使用",
+            return ("arrow.up.circle.fill", themeStore.accentColor, "请完成升级以继续使用",
                     "上次的升级停在中途，可以接着完成，也可以取消并删除已完成的部分。", nil)
         }
-        return ("exclamationmark.circle.fill", themeStore.accentColor, LibraryUpgradeText.callToUpgrade,
+        return ("arrow.up.circle.fill", themeStore.accentColor, LibraryUpgradeText.callToUpgrade,
                 LibraryUpgradeText.whyRequired, LibraryUpgradeText.benefits)
     }
 
