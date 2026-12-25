@@ -293,8 +293,13 @@ public struct ImportSummary: Sendable {
     public var reusedTracks = 0
     public var playlistAdditions = 0
     public var playlistMembers = 0
+    /// Songs of the library whose file came into the filing folder.
+    public var filedTracks = 0
+    /// Originals to be moved that are still at their place, beside the copy.
+    public var keptOriginals = 0
     public var wasCancelled = false
-    /// The disk is full or the database damaged: the import ended there.
+    /// The disk is full, the filing folder away or the database damaged: the
+    /// import ended there.
     /// What was committed stays; the other files are not failures.
     public var stoppedBy: (any Error)?
     /// Every file was looked at.

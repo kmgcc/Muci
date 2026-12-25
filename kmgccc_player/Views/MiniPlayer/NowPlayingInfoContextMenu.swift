@@ -382,6 +382,14 @@ struct TrackActionMenuContent: View {
             }
         }
 
+        if let moveToFolder = actions.moveToFolder, actions.canMoveToFolder([subject.id]) {
+            Button {
+                Task { await moveToFolder([subject.id]) }
+            } label: {
+                Label("移到音乐文件夹", systemImage: "folder")
+            }
+        }
+
         if showsNavigation && shouldShowArtistNavigation {
             Button {
                 invokeAction("navigateArtist") {

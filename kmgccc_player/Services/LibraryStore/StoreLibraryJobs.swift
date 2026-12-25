@@ -68,7 +68,8 @@ extension StoreLibrarySession {
             if let playlist = spec.targetPlaylistID?.uuidString {
                 guard let found = try? await read({ try $0.playlistRecords([playlist]).value }), !found.isEmpty else { return nil }
             }
-            return startImportJob(selection, playlistID: spec.targetPlaylistID, policy: policy, looksUpKnownSongs: policy == .standard)
+            let placement = spec.filePlacement.flatMap(ImportFilePlacement.init) ?? .inPlace
+            return startImportJob(selection, playlistID: spec.targetPlaylistID, placement: placement, policy: policy, looksUpKnownSongs: policy == .standard)
         // App-owned scripts are tested again by their own handler.
         case .dspScriptTest: return nil
         }
@@ -79,27 +80,28 @@ extension StoreLibrarySession {
     /// The same import a window makes; its result counts, and `jobs.items`
     /// names the songs of each file. `looksUpKnownSongs`: a retry also
     /// completes the songs that were there already.
-    func startImportJob(_ selection: LibraryInitialImportSelection, playlistID: UUID?, policy: LibraryImportEnrichmentPolicy,
-                        looksUpKnownSongs: Bool = false) -> LibraryOperationTaskDescriptor? {
+    func startImportJob(_ selection: LibraryInitialImportSelection, playlistID: UUID?, placement: ImportFilePlacement,
+                        policy: LibraryImportEnrichmentPolicy, looksUpKnownSongs: Bool = false) -> LibraryOperationTaskDescriptor? {
         let selection = selection.retainedCopy()
-        let job = startJob(.importFiles, retrySpec: .libraryImport(targetPlaylistID: playlistID, enrichmentPolicy: policy.rawValue)) { [weak self] reporter in
+        let retrySpec = LibraryOperationRetrySpec.libraryImport(targetPlaylistID: playlistID, enrichmentPolicy: policy.rawValue, filePlacement: placement.rawValue)
+        let job = startJob(.importFiles, retrySpec: retrySpec) { [weak self] reporter in
             defer { selection.release() }
-            await self?.runImport(selection.urls, playlistID: playlistID, policy: policy, looksUpKnownSongs: looksUpKnownSongs, reporter)
+            await self?.runImport(selection.urls, playlistID: playlistID, placement: placement, policy: policy, looksUpKnownSongs: looksUpKnownSongs, reporter)
         }
         if job == nil { selection.release() }
         return job
     }
 
-    private func runImport(_ urls: [URL], playlistID: UUID?, policy: LibraryImportEnrichmentPolicy, looksUpKnownSongs: Bool,
-                           _ reporter: LibraryAutomationJobReporter) async {
+    private func runImport(_ urls: [URL], playlistID: UUID?, placement: ImportFilePlacement, policy: LibraryImportEnrichmentPolicy,
+                           looksUpKnownSongs: Bool, _ reporter: LibraryAutomationJobReporter) async {
         guard let importer else { return reporter.recordFailure("Import rejected: library session changed") }
         let outcome: StoreImportService.UnattendedResult
         do {
-            outcome = try await importer.importUnattended(urls, playlistID: playlistID?.uuidString, looksUp: policy == .standard)
+            outcome = try await importer.importUnattended(urls, playlistID: playlistID?.uuidString, placement: placement, looksUp: policy == .standard)
         } catch is CancellationError {
             return
         } catch {
-            return reporter.recordFailure("Import failed: \(error)")
+            return reporter.recordFailure("Import failed: \((error as? StoreFilingError)?.localizedDescription ?? "\(error)")")
         }
         let summary = outcome.summary
         var values: [String: AutomationJSONValue] = [

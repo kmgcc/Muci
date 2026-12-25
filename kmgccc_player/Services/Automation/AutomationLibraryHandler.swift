@@ -59,7 +59,8 @@ struct AutomationLibraryHandler {
 
         let chosen = try await call.readable(urls), selection = LibraryInitialImportSelection(urls: chosen)
         defer { selection.release() }
-        guard let job = session.startImportJob(selection, playlistID: playlistID, policy: policy) else { throw AutomationFailure.jobNotAccepted }
+        let placement = await session.importPlacement()
+        guard let job = session.startImportJob(selection, playlistID: playlistID, placement: placement, policy: policy) else { throw AutomationFailure.jobNotAccepted }
         return result(chosen, job: job, "Import started. Use jobs.wait or jobs.get for counts and enrichment status, and jobs.items for the Tracks of each file.")
     }
 

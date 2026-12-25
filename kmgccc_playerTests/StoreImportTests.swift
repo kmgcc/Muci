@@ -115,6 +115,79 @@ final class StoreImportTests: XCTestCase {
         XCTAssertEqual(try strings("SELECT count(*) FROM track"), ["2"])
     }
 
+    /// A folder source that takes what is imported.
+    private func folder(_ placement: ImportFilePlacement) async throws -> URL {
+        let url = music.appendingPathComponent("Songs", isDirectory: true)
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        try audio("Songs/first.wav", tone: 0.3)
+        let summary = await session.importer?.importFiles([url], to: .init(), origin: .setup)
+        XCTAssertNotNil(summary)
+        try await session.setImportPlacement(placement)
+        return url
+    }
+
+    func testChosenFolderIsMovedWithItsStructure() async throws {
+        _ = try await open(mode: "referenced")
+        let songs = try await folder(.move)
+        try audio("Drop/CD1/a.wav")
+        try Data("[00:00.00]words".utf8).write(to: music.appendingPathComponent("Drop/CD1/a.lrc"))
+        let summary = try await importFiles([music.appendingPathComponent("Drop")])
+        XCTAssertEqual(summary.newTracks, 1, "\(summary.failures)")
+        XCTAssertEqual(try strings("SELECT display_name FROM source"), ["Songs"])
+        XCTAssertEqual(try strings("SELECT relative_path FROM media_location ORDER BY relative_path"), ["Drop/CD1/a.wav", "first.wav"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: songs.appendingPathComponent("Drop/CD1/a.lrc").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: music.appendingPathComponent("Drop").path))
+        XCTAssertEqual(try strings("SELECT id FROM pending_file_operation"), [])
+    }
+
+    /// A client that adds a source gets the source, whatever imports do; a
+    /// job keeps the placement it was asked with.
+    func testJobsKeepThePlacementTheyWereAskedWith() async throws {
+        _ = try await open(mode: "referenced")
+        let songs = try await folder(.copy)
+        try audio("Second/b.wav")
+        let loose = try audio("Elsewhere/loose.wav", tone: 0.4)
+        for (url, placement) in [(music.appendingPathComponent("Second"), ImportFilePlacement.inPlace), (loose, .copy)] {
+            let job = try XCTUnwrap(session.startImportJob(LibraryInitialImportSelection(urls: [url]), playlistID: nil, placement: placement, policy: .migration))
+            if placement == .copy { try await session.setImportPlacement(.inPlace) }
+            for _ in 0..<500 where session.operations.taskDescriptor(operationID: job.id)?.finishedAt == nil { try await Task.sleep(for: .milliseconds(20)) }
+            XCTAssertEqual(session.operations.taskDescriptor(operationID: job.id)?.retrySpec?.filePlacement, placement.rawValue)
+        }
+        XCTAssertEqual(try strings("SELECT display_name FROM source ORDER BY display_name"), ["Second", "Songs"])
+        XCTAssertEqual(try strings("SELECT relative_path FROM media_location ORDER BY relative_path"), ["b.wav", "first.wav", "loose.wav"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: songs.appendingPathComponent("loose.wav").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: songs.appendingPathComponent("Second").path))
+    }
+
+    func testSheetIsCopiedWithItsAudio() async throws {
+        _ = try await open(mode: "referenced")
+        let songs = try await folder(.copy)
+        try audio("Loose/disc.wav")
+        let cue = try sheet("Loose/disc.cue", for: "disc.wav")
+        let summary = try await importFiles([cue])
+        XCTAssertEqual(summary.newTracks, 2, "\(summary.failures)")
+        XCTAssertEqual(try strings("SELECT relative_path FROM media_location WHERE relative_path LIKE '%disc%'"), ["disc/disc.wav"])
+        XCTAssertEqual(try strings("SELECT relative_path FROM media_companion"), ["disc/disc.cue"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: songs.appendingPathComponent("disc/disc.cue").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: cue.path))
+        XCTAssertEqual(try strings("SELECT id FROM pending_file_operation"), [])
+    }
+
+    func testSongOutsideTheFoldersMovesInOnRequest() async throws {
+        let store = try await open(mode: "referenced")
+        let loose = try audio("Elsewhere/loose.wav")
+        _ = try await importFiles([loose])
+        let track = try XCTUnwrap(strings("SELECT id FROM track").first)
+        let songs = try await folder(.inPlace)
+        XCTAssertTrue(try store.hasFilingSubjects(tracks: [track]))
+        await session.importer?.moveToFolder([try XCTUnwrap(UUID(uuidString: track))])
+        XCTAssertEqual(try strings("SELECT ml.relative_path FROM media_location ml JOIN track t ON t.media_asset_id = ml.media_asset_id WHERE t.id = '\(track)'"),
+                       ["loose.wav"])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: songs.appendingPathComponent("loose.wav").path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: loose.path))
+        XCTAssertFalse(try store.hasFilingSubjects(tracks: [track]))
+    }
+
     func testPageNamesTheSongs() async throws {
         _ = try await open(mode: "managed")
         let url = try audio("x.wav")

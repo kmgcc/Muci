@@ -64,6 +64,7 @@ nonisolated struct LibraryOperationRetrySpec: Codable, Equatable, Sendable {
     let force: Bool
     let targetPlaylistID: UUID?
     let enrichmentPolicy: String
+    let filePlacement: String?
     let scriptNodeID: UUID?
     let scriptRevision: String?
     let scriptSampleRate: Double?
@@ -78,6 +79,7 @@ nonisolated struct LibraryOperationRetrySpec: Codable, Equatable, Sendable {
         force: Bool = false,
         targetPlaylistID: UUID? = nil,
         enrichmentPolicy: String = "standard",
+        filePlacement: String? = nil,
         scriptNodeID: UUID? = nil,
         scriptRevision: String? = nil,
         scriptSampleRate: Double? = nil,
@@ -91,6 +93,7 @@ nonisolated struct LibraryOperationRetrySpec: Codable, Equatable, Sendable {
         self.force = force
         self.targetPlaylistID = targetPlaylistID
         self.enrichmentPolicy = enrichmentPolicy
+        self.filePlacement = filePlacement
         self.scriptNodeID = scriptNodeID
         self.scriptRevision = scriptRevision
         self.scriptSampleRate = scriptSampleRate
@@ -121,7 +124,8 @@ nonisolated struct LibraryOperationRetrySpec: Codable, Equatable, Sendable {
 
     static func libraryImport(
         targetPlaylistID: UUID?,
-        enrichmentPolicy: String = "standard"
+        enrichmentPolicy: String = "standard",
+        filePlacement: String? = nil
     ) -> Self {
         Self(
             kind: .libraryImport,
@@ -129,7 +133,8 @@ nonisolated struct LibraryOperationRetrySpec: Codable, Equatable, Sendable {
             sourceID: nil,
             force: false,
             targetPlaylistID: targetPlaylistID,
-            enrichmentPolicy: enrichmentPolicy
+            enrichmentPolicy: enrichmentPolicy,
+            filePlacement: filePlacement
         )
     }
 
@@ -151,7 +156,7 @@ nonisolated struct LibraryOperationRetrySpec: Codable, Equatable, Sendable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case kind, trackIDs, sourceID, force, targetPlaylistID, enrichmentPolicy
+        case kind, trackIDs, sourceID, force, targetPlaylistID, enrichmentPolicy, filePlacement
         case scriptNodeID, scriptRevision, scriptSampleRate, scriptChannelCount, scriptUsesDraft, scriptFixtures
     }
 
@@ -163,6 +168,7 @@ nonisolated struct LibraryOperationRetrySpec: Codable, Equatable, Sendable {
         force = try container.decodeIfPresent(Bool.self, forKey: .force) ?? false
         targetPlaylistID = try container.decodeIfPresent(UUID.self, forKey: .targetPlaylistID)
         enrichmentPolicy = try container.decodeIfPresent(String.self, forKey: .enrichmentPolicy) ?? "standard"
+        filePlacement = try container.decodeIfPresent(String.self, forKey: .filePlacement)
         scriptNodeID = try container.decodeIfPresent(UUID.self, forKey: .scriptNodeID)
         scriptRevision = try container.decodeIfPresent(String.self, forKey: .scriptRevision)
         scriptSampleRate = try container.decodeIfPresent(Double.self, forKey: .scriptSampleRate)

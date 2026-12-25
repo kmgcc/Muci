@@ -69,7 +69,7 @@ sqlite3 -readonly "$HOME/Music/Muci Library/Library.sqlite" \
 | 表 | 内容 | 主要列 |
 | --- | --- | --- |
 | `library` | 只有一行，资料库的身份 | `id`；`instance_id` 实例 ID；`display_name`；`mode`；`change_seq` 每次改动加一；`migrated_from` 升级前的资料库 |
-| `library_setting` | 随资料库保存的设置 | `key`、`value`，例如 `automaticScanEnabled`、`automaticBackupEnabled`、`referencedTrackDeletePolicy`、`collation.locale`；`preference.day` 是偏好分数最近一次全库重算的日期 |
+| `library_setting` | 随资料库保存的设置 | `key`、`value`，例如 `automaticScanEnabled`、`automaticBackupEnabled`、`referencedTrackDeletePolicy`、`importFilePlacement`（导入时留在原处、复制或移动）、`importFolderSourceID`（接收文件的来源）、`collation.locale`；`preference.day` 是偏好分数最近一次全库重算的日期 |
 
 ### 歌曲、专辑与艺人
 

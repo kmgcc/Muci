@@ -102,7 +102,7 @@ extension LibraryStore {
             """, arguments: [cursor.eventID.map { Int64(bitPattern: $0) }, cursor.historyUUID, now, EffectiveMetadata.jsonArray(cursor.sourceIDs)])
     }
 
-    private func apply(_ db: Database, _ plan: SyncPlan, context: inout CommandContext) throws {
+    func apply(_ db: Database, _ plan: SyncPlan, context: inout CommandContext) throws {
         let current = try db.cachedStatement(sql: """
             SELECT source_id, coalesce(managed_path, relative_path, '') AS path, file_id, size, mtime_ns FROM media_location WHERE id = ?
             """)

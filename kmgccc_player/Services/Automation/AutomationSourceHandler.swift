@@ -210,7 +210,7 @@ struct AutomationSourceHandler {
         let selection = LibraryInitialImportSelection(urls: [selected])
         defer { selection.release() }
         guard selection.hasUsableAccess else { throw AutomationFailure.sourceNotAuthorized(path: selected.path) }
-        guard let job = session.startImportJob(selection, playlistID: playlistID, policy: .standard) else { throw AutomationFailure.jobNotAccepted }
+        guard let job = session.startImportJob(selection, playlistID: playlistID, placement: .inPlace, policy: .standard) else { throw AutomationFailure.jobNotAccepted }
         return AutomationSourceCreateResult(
             applied: false, completed: false, selectedPath: selected.path, job: AutomationJobProjection.makeJobSummary(job),
             message: "Source authorization accepted; import started as a Job" + (playlistID == nil ? "." : ", and the Playlist will follow the Source."))

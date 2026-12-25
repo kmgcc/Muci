@@ -43,6 +43,9 @@ struct LibraryTrackActions {
     var removeFromPlaylist: (([UUID], String) async -> Void)?
     var delete: (([UUID]) async -> Void)?
     var relocate: ((UUID) -> Void)?
+    /// Whether any of these songs plays from outside the music folders.
+    var canMoveToFolder: ([UUID]) -> Bool = { _ in false }
+    var moveToFolder: (([UUID]) async -> Void)?
     /// The metadata editor sheet for one track.
     var editor: ((UUID) -> AnyView)?
     /// The batch editor sheet for several tracks.
@@ -121,6 +124,11 @@ extension LibraryTrackActions {
         actions.removeFromPlaylist = { ids, playlistID in await writes.remove(ids, from: playlistID) }
         actions.delete = { ids in await writes.deleteTracks(ids) }
         actions.relocate = { [weak session] id in Task { await session?.sync?.relocate(track: id.uuidString) } }
+        if !session.isManaged {
+            // Menus are built synchronously, and this is an indexed read.
+            actions.canMoveToFolder = { [weak session] ids in (try? session?.store?.hasFilingSubjects(tracks: ids.map(\.uuidString))) ?? false }
+            actions.moveToFolder = { [weak session] ids in await session?.importer?.moveToFolder(ids) }
+        }
         let editor = StoreTrackEditor(session: session)
         actions.editor = { id in AnyView(TrackEditSheet(editor: editor, trackID: id)) }
         actions.batchEditor = { ids in AnyView(BatchTrackEditSheet(editor: editor, trackIDs: ids)) }

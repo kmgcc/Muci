@@ -125,14 +125,18 @@ nonisolated enum ImportMetadataExtractor {
         )
     }
 
+    /// Lowercased, the preferred one first.
+    nonisolated static let programFolderArtworkNames = [
+        "cover.jpg", "cover.jpeg", "cover.png", "folder.jpg", "folder.jpeg", "folder.png", "front.jpg", "front.jpeg", "front.png",
+    ]
+
     nonisolated static func extractProgramFolderArtwork(beside url: URL) -> Data? {
         let folder = url.deletingLastPathComponent()
         guard let files = try? FileManager.default.contentsOfDirectory(at: folder,
             includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]) else { return nil }
         let byName = Dictionary(files.map { ($0.lastPathComponent.lowercased(), $0) },
             uniquingKeysWith: { first, _ in first })
-        let names = ["cover.jpg", "cover.jpeg", "cover.png", "folder.jpg", "folder.jpeg", "folder.png", "front.jpg", "front.jpeg", "front.png"]
-        for name in names {
+        for name in programFolderArtworkNames {
             guard let file = byName[name],
                   let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
                   values.isRegularFile == true, let size = values.fileSize, size <= 16 * 1024 * 1024,

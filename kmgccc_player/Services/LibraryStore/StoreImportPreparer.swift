@@ -27,18 +27,40 @@ nonisolated struct StoreImportPreparer: ImportPreparer {
     var chosenSheets: [String: URL] = [:]
     /// Media whose split into tracks the listener approved.
     var approvedSplits: Set<String> = []
+    /// Brings chosen files into the listener's folder first.
+    var filing: StoreFilingDesk?
+    /// The songs are in the library: their files are only brought there.
+    var isFilingOnly = false
     var questions: StoreImportQuestions
     let splits = ProgramSplitCollector()
-    private let sheets = CueSheetIndex()
+    let sheets = CueSheetIndex()
 
     init(isManaged: Bool, questions: StoreImportQuestions) {
         self.isManaged = isManaged
         self.questions = questions
     }
 
+    func file(_ request: ImportRequest, in store: LibraryStore) async throws -> ImportFiling {
+        guard let filing else { return .inPlace }
+        do {
+            return try await filing.file(request, in: store)
+        } catch FilingError.nameTaken(let name) {
+            throw StoreImportError.nameTaken(name)
+        } catch {
+            let isAnswer = error is FilingError || error is CancellationError || error is StoreImportError
+            if isAnswer || LibraryStoreError.isOutOfSpace(error) || LibraryStoreError.isDamage(error) { throw error }
+            Log.error("[StoreImport] not filed: \(error)", category: .import)
+            throw StoreImportError.notFiled
+        }
+    }
+
     @concurrent
     func prepare(_ request: ImportRequest, in store: LibraryStore) async throws -> PreparedImport {
         let url = request.file.url
+        if isFilingOnly {
+            guard let match = request.match else { throw StoreImportError.notFiled }
+            return .reuse(reuse(match, at: nil))
+        }
         do {
             if url.pathExtension.lowercased() == "ncm" { return try await prepareNCM(request, in: store) }
             if AudioFormatSupport.isVideoContainer(url) { return try await prepareVideo(request, in: store) }
@@ -144,7 +166,8 @@ nonisolated struct StoreImportPreparer: ImportPreparer {
             result.preferredArea = area
         } else {
             let beside = sheets.sheets(for: url)
-            var sheet = chosenSheets[path] ?? beside.first { $0.lastPathComponent == request.match?.preferredCue }
+            let placed = await filing?.sheet(forAudioAt: path)
+            var sheet = placed ?? chosenSheets[path] ?? beside.first { $0.lastPathComponent == request.match?.preferredCue }
             if sheet == nil, beside.count > 1 { sheet = try await questions.chooseSheet(for: url, among: beside) }
             sheet = sheet ?? beside.first
             result.tracks = try AudioProgramResolver.tracks(at: url, cueDescriptor: sheet, sheets: []) ?? []

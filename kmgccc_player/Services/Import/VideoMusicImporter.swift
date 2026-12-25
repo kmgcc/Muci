@@ -191,6 +191,9 @@ nonisolated enum VideoMusicImporter {
         guard marked == 0 else { throw CocoaError(.fileWriteUnknown) }
     }
 
+    /// The movie is gone, and the audio stands for itself.
+    static func unmarkGeneratedAudio(_ url: URL) { removexattr(url.path, generatedAudioAttribute, 0) }
+
     static func isGeneratedAudio(_ url: URL, for expectedSource: URL? = nil) -> Bool {
         guard url.pathExtension.lowercased() == "m4a" else { return false }
         let size = getxattr(url.path, generatedAudioAttribute, nil, 0, 0, 0)

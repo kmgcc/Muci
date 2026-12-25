@@ -54,34 +54,41 @@ struct ManagedMediaArea: Sendable {
         try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
         let temp = staging.appendingPathComponent(UUID().uuidString)
-        var cloned = true
-        var digest: String?
-        if clonefile(source.path, temp.path, 0) != 0 {
-            // EXDEV or ENOTSUP (exFAT): a copy needs real space (D5).
-            cloned = false
-            let available = HashFileArea.availableBytes(staging)
-            guard available > sourceSize + 64 << 20 else {
-                throw ManagedMediaError.insufficientSpace(needed: sourceSize, available: available)
-            }
-            let resolvedSource = source.resolvingSymlinksInPath()
-            try fm.copyItem(at: resolvedSource, to: temp)
-            let written = HashFileArea.hashFile(temp)
-            guard let written, written == HashFileArea.hashFile(resolvedSource) else {
-                try? fm.removeItem(at: temp)
-                throw ManagedMediaError.copyMismatch(relative)
-            }
-            digest = written
-        }
-        guard try Self.size(of: temp) == sourceSize else {
-            try? fm.removeItem(at: temp)
-            throw ManagedMediaError.copyMismatch(relative)
-        }
+        let (cloned, digest) = try Self.copyChecked(source, to: temp)
         if rename(temp.path, target.path) != 0 {
             let code = errno
             try? fm.removeItem(at: temp)
             throw POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
         }
         return try describe(target, cloned: cloned, digest: digest)
+    }
+
+    /// A clone, or a copy with the same SHA-256; nothing is left at `temp`
+    /// when it fails.
+    static func copyChecked(_ source: URL, to temp: URL) throws -> (cloned: Bool, digest: String?) {
+        let fm = FileManager.default
+        let sourceSize = try size(of: source)
+        var digest: String?
+        let cloned = clonefile(source.path, temp.path, 0) == 0
+        do {
+            if !cloned {
+                // EXDEV or ENOTSUP (exFAT): a copy needs real space (D5).
+                let available = HashFileArea.availableBytes(temp.deletingLastPathComponent())
+                guard available > sourceSize + 64 << 20 else {
+                    throw ManagedMediaError.insufficientSpace(needed: sourceSize, available: available)
+                }
+                let resolvedSource = source.resolvingSymlinksInPath()
+                try fm.copyItem(at: resolvedSource, to: temp)
+                let written = HashFileArea.hashFile(temp)
+                guard let written, written == HashFileArea.hashFile(resolvedSource) else { throw ManagedMediaError.copyMismatch(source.lastPathComponent) }
+                digest = written
+            }
+            guard try size(of: temp) == sourceSize else { throw ManagedMediaError.copyMismatch(source.lastPathComponent) }
+        } catch {
+            try? fm.removeItem(at: temp)
+            throw error
+        }
+        return (cloned, digest)
     }
 
     func describe(_ url: URL, cloned: Bool?, digest: String?) throws -> Placed {

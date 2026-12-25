@@ -305,7 +305,7 @@ struct SettingsView: View {
                 return fullscreenSkin.supportsFullscreenPlaybackControlsAutoHide
             case "skin.visual":
                 return FullscreenSkinTabView.supportsArtworkScaleControl(for: settings.fullscreen.skinID)
-            case "library.sources", "library.deletion", "library.missing":
+            case "library.sources", "library.importPlacement", "library.deletion", "library.missing":
                 return usesReferencedLibrary
             case "library.duplicates":
                 return hasDuplicates

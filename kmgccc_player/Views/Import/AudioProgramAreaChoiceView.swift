@@ -9,17 +9,19 @@ final class AudioProgramAreaChoice: Identifiable {
     let labels: [String]
     let trackTitles: [String]
     let actionTitle: String
+    let systemImage: String
     let fileName: String
     let areas: [Int]
     var selectedArea: Int
     private var completion: ((Int?) -> Void)?
 
-    init(id: UUID = UUID(), title: String = "选择 SACD 音频区域", labels: [String] = [], trackTitles: [String] = [], actionTitle: String = "导入", fileName: String, areas: [Int], selectedArea: Int, completion: @escaping (Int?) -> Void) {
+    init(id: UUID = UUID(), title: String = "选择 SACD 音频区域", labels: [String] = [], trackTitles: [String] = [], actionTitle: String = "导入", systemImage: String = "opticaldisc", fileName: String, areas: [Int], selectedArea: Int, completion: @escaping (Int?) -> Void) {
         self.id = id
         self.title = title
         self.labels = labels
         self.trackTitles = trackTitles
         self.actionTitle = actionTitle
+        self.systemImage = systemImage
         self.fileName = fileName
         self.areas = areas
         self.selectedArea = selectedArea
@@ -39,7 +41,7 @@ struct AudioProgramAreaChoiceView: View {
 
     var body: some View {
         SettingsTaskDialog(title: request.title, subtitle: request.fileName,
-            systemImage: "opticaldisc", iconColor: themeStore.accentColor, onClose: { finish(nil) }) {
+            systemImage: request.systemImage, iconColor: themeStore.accentColor, onClose: { finish(nil) }) {
             if request.areas.count > 1 {
                 Picker("导入内容", selection: $request.selectedArea) {
                     ForEach(request.areas, id: \.self) { area in

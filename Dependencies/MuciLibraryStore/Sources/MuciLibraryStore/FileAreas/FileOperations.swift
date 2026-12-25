@@ -45,7 +45,8 @@ public struct FileOperationRecovery: Sendable, Equatable {
 
 /// design §10: intent (short transaction) → file work outside the
 /// database → confirming transaction, for managed audio, user-file trash
-/// and NCM output. `asset_file_write` / `asset_file_gc` live in FileAreaGC.
+/// and NCM output. `asset_file_write` / `asset_file_gc` live in FileAreaGC,
+/// `file_import` in Filing.
 extension LibraryStore {
     struct ImportMediaPayload: Codable {
         var assetID: String
@@ -343,7 +344,7 @@ extension LibraryStore {
     public func compensateFileOperations(now: Int64 = LibraryStore.nowMs()) throws -> FileOperationRecovery {
         var result = FileOperationRecovery()
         let rows = try pool.read { db in
-            try Row.fetchAll(db, sql: "SELECT id, kind, state, payload FROM pending_file_operation WHERE kind IN ('import_media','delete_media','trash_user_file','ncm_output')")
+            try Row.fetchAll(db, sql: "SELECT id, kind, state, payload FROM pending_file_operation WHERE kind IN ('import_media','delete_media','trash_user_file','ncm_output','file_import')")
         }
         let fm = FileManager.default
         for row in rows {
@@ -418,6 +419,8 @@ extension LibraryStore {
                     try finishOperation(id)
                     result.failed.append(id)
                 }
+            case Self.filingKind:
+                try compensateFiling(id, payload: try JSONDecoder().decode(FilingPayload.self, from: data), into: &result)
             default:
                 continue
             }

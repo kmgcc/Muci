@@ -157,7 +157,7 @@ private struct StoreFolderContent: View {
             }
             .disabled(page.directorySources.isEmpty || session.sync?.scanning.isEmpty != true)
             headerButton("添加音乐", systemImage: "plus") {
-                Task { await session.importer?.importFromPicker() }
+                Task { await session.importer?.importFromPicker(origin: .setup) }
             }
         }
         .padding(.leading, 10)
@@ -435,7 +435,7 @@ private struct StoreFolderContent: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 Button("添加音乐…") {
-                    Task { await session.importer?.importFromPicker() }
+                    Task { await session.importer?.importFromPicker(origin: .setup) }
                 }
                 .buttonStyle(AppPanelButtonStyle())
             }
