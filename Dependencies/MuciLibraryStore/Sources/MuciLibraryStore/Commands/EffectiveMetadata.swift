@@ -208,6 +208,8 @@ extension LibraryStore {
                     try db.execute(sql: "UPDATE track SET album_id = ?, updated_seq = ? WHERE id = ?", arguments: [target, context.seq, id])
                     if let current {
                         try db.execute(sql: "DELETE FROM album_track_number WHERE album_id = ? AND track_id = ?", arguments: [current, id])
+                        try db.execute(sql: "DELETE FROM collection_custom_position WHERE scope_type = 'album' AND scope_id = ? AND item_id = ?",
+                                       arguments: [current, id])
                         context.batch.albums.insert(current)
                     }
                     if let target { context.batch.albums.insert(target) }
@@ -237,6 +239,14 @@ extension LibraryStore {
             try db.execute(sql: "INSERT INTO track_artist (track_id, role, position, artist_id, credited_name) VALUES (?, 'primary', ?, ?, ?)",
                            arguments: [trackID, position, credit.0, credit.1])
         }
+        let remaining = Set(try String.fetchAll(db, sql: "SELECT artist_id FROM track_artist WHERE track_id = ?", arguments: [trackID]))
+        let removed = Set(old.map(\.0)).subtracting(remaining)
+        if !removed.isEmpty {
+            try db.execute(sql: """
+                DELETE FROM collection_custom_position
+                WHERE scope_type = 'artist' AND item_id = ? AND scope_id IN (SELECT value FROM json_each(?))
+                """, arguments: [trackID, EffectiveMetadata.jsonArray(Array(removed))])
+        }
         context.batch.artists.formUnion(old.map(\.0) + new.map(\.0))
         return true
     }
@@ -254,7 +264,8 @@ extension LibraryStore {
             SELECT value FROM metadata_value WHERE entity_type = 'track' AND entity_id = ? AND field = ? AND selected_by = 'user'
             """, arguments: [trackID, field])
         guard text != old else { return }
-        context.batch.artists.formUnion(try String.fetchAll(db, sql: "SELECT artist_id FROM track_artist WHERE track_id = ?", arguments: [trackID]))
+        let oldArtists = Set(try String.fetchAll(db, sql: "SELECT artist_id FROM track_artist WHERE track_id = ?", arguments: [trackID]))
+        context.batch.artists.formUnion(oldArtists)
         try db.execute(sql: "DELETE FROM track_artist WHERE track_id = ?", arguments: [trackID])
         if let credits {
             _ = try putMetadata(db, type: "track", id: trackID, field: field, value: text.map { .text($0) }, source: .user(at: context.now))
@@ -276,6 +287,15 @@ extension LibraryStore {
             let artist = try String.fetchOne(db, sql: "SELECT artist_display FROM track WHERE id = ?", arguments: [trackID]) ?? ""
             _ = try rebuildTrackArtists(db, trackID: trackID, artist: artist, context: &context)
         }
+        let newArtists = Set(try String.fetchAll(db, sql: "SELECT artist_id FROM track_artist WHERE track_id = ?", arguments: [trackID]))
+        let removedArtists = oldArtists.subtracting(newArtists)
+        if !removedArtists.isEmpty {
+            try db.execute(sql: """
+                DELETE FROM collection_custom_position
+                WHERE scope_type = 'artist' AND item_id = ? AND scope_id IN (SELECT value FROM json_each(?))
+                """, arguments: [trackID, EffectiveMetadata.jsonArray(Array(removedArtists))])
+        }
+        try context.searchTextChanged(db, tracks: [trackID])
         context.trackUpdated(trackID, [.sources, .membership])
     }
 

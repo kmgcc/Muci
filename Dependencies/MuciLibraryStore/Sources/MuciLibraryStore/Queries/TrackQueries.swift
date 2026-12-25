@@ -486,7 +486,7 @@ extension LibraryStore {
         return try await perform { [seen] db, context in
             let current = try String.fetchAll(db, sql: "SELECT track_id FROM playlist_entry WHERE playlist_id = ? ORDER BY position", arguments: [id])
             try self.removeEntries(db, playlist: id, trackIDs: current.filter { !seen.contains($0) }, context: &context)
-            _ = try self.insertEntries(db, playlist: id, trackIDs: wanted, at: nil, context: &context)
+            _ = try self.insertEntries(db, playlist: id, trackIDs: wanted, at: nil, promotingExisting: false, context: &context)
             let members = try String.fetchAll(db, sql: "SELECT track_id FROM playlist_entry WHERE playlist_id = ? ORDER BY position", arguments: [id])
             let known = Set(members), kept = wanted.filter(known.contains)
             let ordered = try Self.isCustomReversed(db, .playlist(id)) ? kept.reversed() : kept

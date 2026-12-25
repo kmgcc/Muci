@@ -134,4 +134,88 @@ import Testing
         #expect(LyricsText("a\n\n  b  c ", format: .text) == LyricsText(lines: ["a", "b c"], times: []))
         #expect(LyricsText("<tt><body>broken <p>a &amp; b", format: .ttml).lines == ["broken a & b"])
     }
+
+    @Test func creditsSyncSearchAndPruneStaleCustomPositions() async throws {
+        let f = try Fixture()
+        let id = try await f.track("Track", artist: "Alpha", album: "First")
+        let (oldAlbum, alphaID) = try await f.store.pool.read { db in
+            (try #require(try String.fetchOne(db, sql: "SELECT album_id FROM track WHERE id = ?", arguments: [id])),
+             try #require(try String.fetchOne(db, sql: "SELECT artist_id FROM track_artist WHERE track_id = ?", arguments: [id])))
+        }
+        try await f.store.setCustomOrder(.album(oldAlbum), itemIDs: [id])
+        try await f.store.setCustomOrder(.artist(alphaID), itemIDs: [id])
+
+        let search = search(f)
+        await search.catchUp()
+
+        // Moving to another album removes stale custom position from the old album.
+        try await f.store.setTrackMetadata([id], [.album: .text("Second")], source: .user(at: 2))
+        let oldAlbumPositions = try await f.store.pool.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM collection_custom_position WHERE scope_type = 'album' AND scope_id = ? AND item_id = ?",
+                             arguments: [oldAlbum, id])
+        }
+        #expect(oldAlbumPositions == 0)
+
+        // Updating credits via putCredits updates Search.sqlite and clears removed artist custom positions.
+        try await f.store.applyTrackEdit([id], TrackEdit(credits: .some([CreditInput(name: "Beta", role: "composer")])))
+        let oldArtistPositions = try await f.store.pool.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM collection_custom_position WHERE scope_type = 'artist' AND scope_id = ? AND item_id = ?",
+                             arguments: [alphaID, id])
+        }
+        #expect(oldArtistPositions == 0)
+        await search.catchUp()
+        #expect(try search.search("Beta").hits.map(\.id) == [id])
+
+        // Artist kept under another role keeps its custom position.
+        let betaID = try await f.store.pool.read { db in
+            try #require(try String.fetchOne(db, sql: "SELECT artist_id FROM track_artist WHERE track_id = ?", arguments: [id]))
+        }
+        try await f.store.setCustomOrder(.artist(betaID), itemIDs: [id])
+        try await f.store.applyTrackEdit([id], TrackEdit(credits: .some([CreditInput(name: "Beta", role: "primary")])))
+        let betaPositions = try await f.store.pool.read { db in
+            try Int.fetchOne(db, sql: "SELECT count(*) FROM collection_custom_position WHERE scope_type = 'artist' AND scope_id = ? AND item_id = ?",
+                             arguments: [betaID, id])
+        }
+        #expect(betaPositions == 1)
+        await search.close()
+    }
+
+    @Test func multiWordTwoCharLyricsMatchAndObserversFinishOnClose() async throws {
+        let f = try Fixture()
+        let id = try await f.track("Ballad")
+        try await f.store.setLyrics(id, format: .text, text: "再见了朋友\n明天再相遇", source: .user(at: 1))
+        let search = search(f)
+        await search.catchUp()
+        #expect(try search.search("再见 明天", fields: [.lyrics]).hits.map(\.id) == [id])
+
+        let stream = search.updates()
+        let collector = Task {
+            var states: [LibrarySearch.State] = []
+            for await state in stream { states.append(state) }
+            return states
+        }
+        try await Task.sleep(for: .milliseconds(20))
+        await search.close()
+        let states = await collector.value
+        #expect(states.last == .closed)
+    }
+
+    @Test func burstChangesDoNotCascadeDebounceSleeps() async throws {
+        let f = try Fixture()
+        let search = search(f)
+        search.start(debounce: .milliseconds(80))
+        await search.catchUp()
+        let start = ContinuousClock.now
+        var ids: [String] = []
+        for n in 0..<14 { ids.append(try await f.track("BurstSong\(n)")) }
+        ids.append(try await f.track("ZebraFinalBeacon"))
+        for _ in 0..<200 {
+            if try search.search("ZebraFinalBeacon").hits.map(\.id) == [ids[14]] { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let elapsed = ContinuousClock.now - start
+        #expect(try search.search("ZebraFinalBeacon").hits.map(\.id) == [ids[14]])
+        #expect(elapsed < .milliseconds(900), "elapsed \(elapsed)")
+        await search.close()
+    }
 }

@@ -112,7 +112,13 @@ public enum MigrationCommit {
         registry.pendingMigration = .init(legacyID: legacyID, migratingPath: migrating.path, finalPath: final.path, newLibraryID: id, state: "renaming")
         try registry.save(registryURL)
         if crashAfterStep == 1 { return }
-        try renameExclusive(migrating, final)
+        do {
+            try renameExclusive(migrating, final)
+        } catch MigrationCommitError.targetExists {
+            registry.pendingMigration = nil
+            try registry.save(registryURL)
+            throw MigrationCommitError.targetExists
+        }
         if crashAfterStep == 2 { return }
         try finishRegistry(registryURL, final: final, identity)
     }
@@ -190,7 +196,9 @@ public enum MigrationCommit {
         let queue = try LibraryStore.queueForReading(root.appendingPathComponent("Library.sqlite"))
         defer { try? queue.close() }
         return try queue.read { db in
-            let row = try Row.fetchOne(db, sql: "SELECT id, instance_id, display_name, mode FROM library")!
+            guard let row = try Row.fetchOne(db, sql: "SELECT id, instance_id, display_name, mode FROM library") else {
+                throw LibraryStoreError.damaged
+            }
             let phase = try String.fetchOne(db, sql: "SELECT value FROM migration_state WHERE key = 'phase'")
             return (row["id"], row["instance_id"], row["display_name"], row["mode"], phase)
         }
@@ -261,16 +269,23 @@ extension LibraryStore {
     /// §16.3 decision; the caller asks the user for `.copyOf`.
     public func checkOpenIdentity(registry: LibraryRegistryV2) throws -> LibraryOpenIdentity {
         let (stored, id, instance) = try pool.read { db -> (Data?, String, String) in
-            let row = try Row.fetchOne(db, sql: "SELECT db_file_identity, id, instance_id FROM library")!
+            guard let row = try Row.fetchOne(db, sql: "SELECT db_file_identity, id, instance_id FROM library") else {
+                throw LibraryStoreError.damaged
+            }
             return (row["db_file_identity"], row["id"], row["instance_id"])
         }
         let current = try currentFileIdentity()
         guard let stored else { return .firstOpen }
-        if String(decoding: stored, as: UTF8.self) == current { return .same }
-        for entry in registry.entries where entry.id == id && entry.path != rootURL.path {
+        let selfPath = rootURL.resolvingSymlinksInPath().standardizedFileURL.path
+        for entry in registry.entries where entry.id == id {
             let other = URL(fileURLWithPath: entry.path)
-            if let identity = try? MigrationCommit.libraryIdentity(at: other), identity.instance == instance { return .copyOf(original: entry.path) }
+            guard other.resolvingSymlinksInPath().standardizedFileURL.path != selfPath else { continue }
+            guard FileManager.default.fileExists(atPath: other.appendingPathComponent("Library.sqlite").path) else { continue }
+            if let identity = try? MigrationCommit.libraryIdentity(at: other), identity.instance == instance {
+                return .copyOf(original: entry.path)
+            }
         }
+        if String(decoding: stored, as: UTF8.self) == current { return .same }
         return .moved
     }
 

@@ -23,7 +23,7 @@ struct AppleStyleSkin: NowPlayingSkin {
             lyricsBackdrop: .mesh,
             controlForeground: .fixedLight
         ),
-        audio: SkinAudioDefaults(window: .miniPlayerLED, fullscreen: .skinLED),
+        audio: SkinAudioDefaults(window: .miniPlayerSpectrum, fullscreen: .skinLED),
         artwork: SkinArtworkDefaults(scale: 1.1, maximumScale: 1.45),
         fullscreenTypography: FullscreenLyricsTypography(
             mainFontNameZh: LyricsFontDefaults.chinese,

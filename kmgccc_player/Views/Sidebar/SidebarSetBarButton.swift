@@ -7,6 +7,8 @@ struct SidebarSetBarButton: View {
     let kind: SidebarSetBarItemKind
     var isSegment = false
     var showsHelp = true
+    /// False shows a switch as off, whatever its saved value.
+    var isAvailable = true
     let action: () -> Void
 
     @Environment(AppSettings.self) private var settings
@@ -16,6 +18,7 @@ struct SidebarSetBarButton: View {
     @Environment(\.colorScheme) private var colorScheme
 
     private var isOn: Bool? {
+        guard isAvailable else { return false }
         switch kind {
         case .soundEffects: return appSession.audioDSPController.configuration.enabled
         case .externalPlayback: return settings.showPlaybackSourceSwitcher
@@ -99,12 +102,14 @@ struct SidebarSetBarButton: View {
 @MainActor
 struct SidebarSetBarHoverableButton<Content: View>: View {
     let kind: SidebarSetBarItemKind
+    private let isAvailable: Bool
     private let content: Content
     @State private var isHovered = false
     @State private var hoverDelayTask: Task<Void, Never>?
 
-    init(kind: SidebarSetBarItemKind, @ViewBuilder content: () -> Content) {
+    init(kind: SidebarSetBarItemKind, isAvailable: Bool = true, @ViewBuilder content: () -> Content) {
         self.kind = kind
+        self.isAvailable = isAvailable
         self.content = content()
     }
 
@@ -112,7 +117,7 @@ struct SidebarSetBarHoverableButton<Content: View>: View {
         content
             .overlay(alignment: .top) {
                 if isHovered {
-                    SidebarSetBarHoverStatus(kind: kind)
+                    SidebarSetBarHoverStatus(kind: kind, isAvailable: isAvailable)
                         .offset(y: -26)
                         .transition(.opacity.combined(with: .scale(scale: 0.97, anchor: .bottom)))
                         .zIndex(1)
@@ -151,9 +156,32 @@ struct SidebarSetBarHoverableButton<Content: View>: View {
     }
 }
 
+/// The live HDR switch, available only while the window sits on an XDR display.
+@MainActor
+struct SidebarSetBarHDRButton: View {
+    @Environment(AppSettings.self) private var settings
+    @State private var displayHDRInfo = HDRDisplayInfo.unsupported
+
+    var body: some View {
+        let isAvailable = displayHDRInfo.allowsHDRHighlight
+        SidebarSetBarHoverableButton(kind: .hdr, isAvailable: isAvailable) {
+            SidebarSetBarButton(kind: .hdr, isSegment: true, showsHelp: false, isAvailable: isAvailable) {
+                settings.audioVisualizationHDREnabled.toggle()
+            }
+            .disabled(!isAvailable)
+        }
+        .background {
+            HDRDisplayCapabilityReader(info: $displayHDRInfo)
+                .frame(width: 1, height: 1)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
 @MainActor
 private struct SidebarSetBarHoverStatus: View {
     let kind: SidebarSetBarItemKind
+    let isAvailable: Bool
 
     @Environment(AppSettings.self) private var settings
     @Environment(UIStateViewModel.self) private var uiState: UIStateViewModel?
@@ -190,6 +218,7 @@ private struct SidebarSetBarHoverStatus: View {
         case .externalPlayback: return "从外部播放已\(enabledState == true ? "开启" : "关闭")"
         case .backgroundPreparation: return "空闲时提前准备已\(enabledState == true ? "开启" : "关闭")"
         case .latencyCompensation: return "延迟补偿已\(enabledState == true ? "开启" : "关闭")"
+        case .hdr where !isAvailable: return "HDR 效果需要 XDR 显示器"
         case .hdr: return "HDR 效果已\(enabledState == true ? "开启" : "关闭")"
         case .motionArtwork: return "动态封面已\(enabledState == true ? "开启" : "关闭")"
         case .systemAppearance: return "跟随系统外观已\(enabledState == true ? "开启" : "关闭")"

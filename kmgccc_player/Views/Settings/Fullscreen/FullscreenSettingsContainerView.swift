@@ -45,7 +45,6 @@ struct FullscreenSettingsPresentationStyle: Equatable {
     let pickerWidth: CGFloat
     let compactPickerWidth: CGFloat
     let skinCardSize: CGSize
-    let skinPreviewSize: CGFloat
     let skinCornerRadius: CGFloat
     let skinTitleFontSize: CGFloat
     let skinItemSpacing: CGFloat
@@ -94,7 +93,6 @@ struct FullscreenSettingsPresentationStyle: Equatable {
         pickerWidth: 220,
         compactPickerWidth: 140,
         skinCardSize: CGSize(width: 104, height: 124),
-        skinPreviewSize: 80,
         skinCornerRadius: 12,
         skinTitleFontSize: 11,
         skinItemSpacing: 10,
@@ -150,7 +148,6 @@ struct FullscreenSettingsPresentationStyle: Equatable {
             pickerWidth: 250 * scale,
             compactPickerWidth: 158 * scale,
             skinCardSize: CGSize(width: 122 * scale, height: 136 * scale),
-            skinPreviewSize: 84 * scale,
             skinCornerRadius: 14 * scale,
             skinTitleFontSize: 12 * scale,
             skinItemSpacing: 10 * scale,

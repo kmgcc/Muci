@@ -124,6 +124,22 @@ import UniformTypeIdentifiers
         #expect(try f.column("SELECT artwork_mode FROM playlist WHERE id = ?", [playlist]) == "generated")
     }
 
+    @Test func regeneratingPlaylistCoverKeepsValidProvenance() async throws {
+        let f = try Fixture()
+        let playlist = try await f.store.createPlaylist(name: "Regen")
+        let custom = try f.store.storeArtwork(data: Self.png(width: 4, height: 4, seed: 5), ext: "png")
+        let generated = try f.store.storeArtwork(data: Self.png(width: 4, height: 4, seed: 6), ext: "png")
+        try await f.store.setArtwork(.playlist(playlist), hash: custom, source: .userFile(path: nil, at: 1))
+        try await f.store.setGeneratedPlaylistArtwork(playlist, hash: generated, signature: "sig-1", replacing: true)
+        #expect(try f.column("SELECT artwork_mode FROM playlist WHERE id = ?", [playlist]) == "generated")
+        let links = try f.store.resourceLinks(.playlist(playlist))
+        #expect(links.count == 1)
+        #expect(links[0].role == "playlist.generated")
+        #expect(links[0].provenance.origin == "generated")
+        #expect(!links[0].provenance.userSelected)
+        #expect(try await f.store.pool.read { db in try LibraryStore.provenanceProblems(db) }.isEmpty)
+    }
+
     @Test func sourcesMustMatchTheOriginTable() async throws {
         let f = try Fixture()
         let id = try await f.track("T")

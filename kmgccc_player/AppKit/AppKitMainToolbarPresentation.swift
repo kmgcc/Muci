@@ -50,21 +50,10 @@ enum AppKitMainToolbarPresentation {
 
     static func syncHomeNavigation(
         group: NSToolbarItemGroup?,
-        isPlaybackHistoryMode: Bool,
         canGoBack: Bool,
         canGoForward: Bool
     ) {
         guard let group else { return }
-        if isPlaybackHistoryMode {
-            if group.subitems.indices.contains(0) {
-                group.subitems[0].isEnabled = true
-            }
-            if group.subitems.indices.contains(1) {
-                group.subitems[1].isEnabled = false
-            }
-            group.isEnabled = true
-            return
-        }
         if group.subitems.indices.contains(0) {
             group.subitems[0].isEnabled = canGoBack
         }

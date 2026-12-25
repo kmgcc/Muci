@@ -36,8 +36,12 @@ public struct NowPlayingTrack: Sendable, Equatable {
     public var available: Bool
     /// The track's own `artwork` link; nil when none or cleared by the user.
     public var artwork: ArtworkFile?
+    /// True when the user explicitly cleared this track's artwork (`selected_by = 'user' AND resource_hash IS NULL`).
+    public var artworkCleared = false
     /// Every lyrics format the track has, TTML first (v1 preference).
     public var lyrics: [Lyrics]
+    /// True when the user explicitly cleared this track's lyrics (`selected_by = 'user' AND resource_hash IS NULL`).
+    public var lyricsCleared = false
     /// Per variant: the track's link wins, even one the user turned off;
     /// otherwise the album's.
     public var motion: [MotionFile]
@@ -91,7 +95,21 @@ extension LibraryStore {
                 SELECT r.hash, r.ext, r.byte_size FROM resource_link rl JOIN resource r ON r.hash = rl.resource_hash AND r.storage = 'file'
                 WHERE rl.owner_type = 'track' AND rl.owner_id = ? AND rl.role = 'artwork'
                 """, arguments: [id]).map { ArtworkFile(hash: $0["hash"], url: self.artwork.url(hash: $0["hash"], ext: $0["ext"]), byteSize: $0["byte_size"]) }
+            let artworkCleared = try Bool.fetchOne(db, sql: """
+                SELECT EXISTS (
+                  SELECT 1 FROM resource_link
+                  WHERE owner_type = 'track' AND owner_id = ? AND role = 'artwork'
+                    AND selected_by = 'user' AND resource_hash IS NULL
+                )
+                """, arguments: [id]) ?? false
             let lyrics = try Self.lyrics(db, trackID: id)
+            let lyricsCleared = try Bool.fetchOne(db, sql: """
+                SELECT EXISTS (
+                  SELECT 1 FROM resource_link
+                  WHERE owner_type = 'track' AND owner_id = ? AND role LIKE 'lyrics.%'
+                    AND selected_by = 'user' AND resource_hash IS NULL
+                )
+                """, arguments: [id]) ?? false
             // Track links first, so the first row per variant is the one in effect.
             var motion: [MotionFile] = []
             var decided: Set<String> = []
@@ -116,7 +134,8 @@ extension LibraryStore {
                 album: track["album_title"], albumArtist: track["album_artist_display"], albumID: albumID,
                 durationMs: track["duration_ms"], lyricsOffsetMs: track["lyrics_offset_ms"],
                 available: (track["availability"] as String) == "available",
-                artwork: artwork, lyrics: lyrics, motion: motion, stats: stats, detail: detail,
+                artwork: artwork, artworkCleared: artworkCleared, lyrics: lyrics, lyricsCleared: lyricsCleared,
+                motion: motion, stats: stats, detail: detail,
                 language: EffectiveMetadata.text(values["language"]) ?? "", labelOrCompany: EffectiveMetadata.text(values["labelOrCompany"]) ?? "")
         }
     }

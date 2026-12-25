@@ -478,6 +478,12 @@ final class MenuBarController: NSObject, NSPopoverDelegate, NSMenuDelegate {
         showPopover(relativeTo: button)
     }
 
+    /// Opens the player from inside the App.
+    func openPopover() {
+        guard let button = statusItem?.button, popover?.isShown != true else { return }
+        showPopover(relativeTo: button)
+    }
+
     private func showPopover(relativeTo button: NSStatusBarButton) {
         let popover = ensurePopover()
         if popover.contentViewController == nil {
@@ -703,6 +709,13 @@ final class MenuBarController: NSObject, NSPopoverDelegate, NSMenuDelegate {
             menu.addItem(makeMenuItem(title: "重新定位音频文件…", systemImage: "waveform.badge.magnifyingglass") { [weak self] in
                 // The panel is a sheet of the main window.
                 self?.openMainWindow { relocate(track.id) }
+            })
+        }
+
+        if let moveToFolder = actions.moveToFolder, actions.canMoveToFolder([track.id]) {
+            menu.addItem(makeMenuItem(title: "移到音乐文件夹", systemImage: "folder") { [weak self] in
+                // Asks for the folder in the main window when none is chosen.
+                self?.openMainWindow { Task { await moveToFolder([track.id]) } }
             })
         }
 

@@ -41,7 +41,7 @@ final class StorePlaybackTests: XCTestCase {
         loaded.records[first.id] = record(first.id, lufs: -10)
         planner.absorb(loaded)
 
-        XCTAssertEqual(planner.plan(track: first, configuration: AudioLoudnessConfiguration()), .disabled)
+        XCTAssertEqual(planner.plan(track: first, configuration: AudioLoudnessConfiguration(enabled: false)), .disabled)
 
         let waiting = planner.plan(track: first, configuration: enabled)
         XCTAssertEqual(waiting.albumKey, "album-1")

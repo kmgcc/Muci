@@ -17,6 +17,7 @@ public enum BackupError: Error, Equatable {
     case verifyFailed(String)
     case wrongLibrary
     case newerSchema
+    case olderSchema
 }
 
 /// design §15: Online Backup API from one read snapshot, single-file
@@ -145,29 +146,49 @@ extension LibraryStore {
         try FileManager.default.removeItem(at: backup(named: name).url)
     }
 
-    /// §15.2: keep `count` newest and at most `sizeFactor` × the database,
-    /// never fewer than one. Leftover `.partial` files are removed.
-    public func pruneBackups(keep count: Int = 5, sizeFactor: Int64 = 6) throws -> [String] {
+    static let recentBackupCount = 5
+    static let weeklyBackupCount = 4
+    /// All backups together, in multiples of the database's size.
+    static let backupSizeFactor: Int64 = 10
+
+    /// §15.2: the newest backups, then one for each of the latest weeks before
+    /// them, within the size limit and never fewer than one. Takes and
+    /// returns them newest first.
+    static func retainedBackups(_ backups: [BackupFile], databaseBytes: Int64) -> [BackupFile] {
+        var candidates = Array(backups.prefix(recentBackupCount))
+        // The oldest of a week stays: it is still there once the week has
+        // passed, and the four together reach back about a month.
+        var weekly: [(week: Int, backup: BackupFile)] = []
+        for backup in backups.dropFirst(recentBackupCount) {
+            // Fixed weeks, so that a kept backup stays the one of its week.
+            let week = Int((backup.createdAt.timeIntervalSince1970 / (7 * 24 * 3600)).rounded(.down))
+            if weekly.last?.week == week { weekly.removeLast() }
+            weekly.append((week, backup))
+        }
+        candidates += weekly.prefix(weeklyBackupCount).map(\.backup)
+        var total: Int64 = 0, kept: [BackupFile] = []
+        for backup in candidates where kept.isEmpty || total + backup.bytes <= databaseBytes * backupSizeFactor {
+            total += backup.bytes
+            kept.append(backup)
+        }
+        return kept
+    }
+
+    /// Deletes what `retainedBackups` leaves out, and leftover `.partial` files.
+    public func pruneBackups() throws -> [String] {
         let fm = FileManager.default
         let names = (try? fm.contentsOfDirectory(atPath: backupsURL.path)) ?? []
         for name in names where name.contains(".partial") { try? fm.removeItem(at: backupsURL.appendingPathComponent(name)) }
-        func modified(_ name: String) -> Date {
-            ((try? fm.attributesOfItem(atPath: backupsURL.appendingPathComponent(name).path)[.modificationDate]) as? Date) ?? .distantPast
+        let all = try backups()
+        // Its pages, not its file: what is still in the WAL counts as well.
+        let databaseBytes = try pool.read { db in
+            try (Int64.fetchOne(db, sql: "PRAGMA page_count") ?? 0) * (Int64.fetchOne(db, sql: "PRAGMA page_size") ?? 0)
         }
-        // Newest first by file date: pre-restore names do not sort with ISO stamps.
-        let backups = names.filter { $0.hasSuffix(".sqlite") }.sorted { modified($0) > modified($1) }
-        let dbBytes = ((try? fm.attributesOfItem(atPath: rootURL.appendingPathComponent("Library.sqlite").path)[.size]) as? NSNumber)?.int64Value ?? 0
-        var kept: Int64 = 0, removed: [String] = []
-        for (index, name) in backups.enumerated() {
-            let url = backupsURL.appendingPathComponent(name)
-            let bytes = ((try? fm.attributesOfItem(atPath: url.path)[.size]) as? NSNumber)?.int64Value ?? 0
-            if index == 0 || (index < count && kept + bytes <= dbBytes * sizeFactor) {
-                kept += bytes
-            } else {
-                try fm.removeItem(at: url); removed.append(name)
-            }
+        let kept = Set(Self.retainedBackups(all, databaseBytes: databaseBytes).map(\.name))
+        return try all.filter { !kept.contains($0.name) }.map { backup in
+            try fm.removeItem(at: backup.url)
+            return backup.url.lastPathComponent
         }
-        return removed
     }
 
     /// §15.3: verify, forced backup of the current state, then copy the
@@ -177,7 +198,8 @@ extension LibraryStore {
         let info = try Self.inspectBackup(url)
         let currentID = try pool.read { db in try String.fetchOne(db, sql: "SELECT id FROM library") ?? "" }
         guard info.libraryID == currentID else { throw BackupError.wrongLibrary }
-        guard info.schemaVersion == Schema.currentVersion else { throw BackupError.newerSchema }
+        if info.schemaVersion > Schema.currentVersion { throw BackupError.newerSchema }
+        if info.schemaVersion < Schema.currentVersion { throw BackupError.olderSchema }
         let forced = try createBackup(named: "pre-restore-" + Self.backupStamp())
         let start = Date()
         var config = Configuration()
@@ -220,10 +242,10 @@ extension LibraryStore {
         if try setting(Self.automaticBackupKey) == .integer(0) { return .off }
         let seq = try changeSeq()
         guard seq > 0 else { return .current }
-        if let newest = try backups().first {
+        if let newest = try backups().first, let info = try? Self.inspectBackup(newest.url) {
             if now - Int64(newest.createdAt.timeIntervalSince1970 * 1000) < Self.automaticBackupIntervalMs { return .current }
             // One that cannot be read is no backup.
-            if (try? Self.changeSeq(ofBackup: newest.url)) == seq { return .current }
+            if info.changeSeq == seq { return .current }
         }
         let size = ["Library.sqlite", "Library.sqlite-wal"].reduce(into: Int64(0)) { $0 += Self.measure(rootURL.appendingPathComponent($1)).logical }
         let required = size + Self.backupReserveBytes, available = availableBytes ?? HashFileArea.availableBytes(rootURL)
@@ -236,13 +258,5 @@ extension LibraryStore {
         let last = try backups().first.map { Int64($0.createdAt.timeIntervalSince1970 * 1000) }
             ?? pool.read { db in try Int64.fetchOne(db, sql: "SELECT created_at FROM library") } ?? 0
         return now - last >= 2 * Self.automaticBackupIntervalMs
-    }
-
-    private static func changeSeq(ofBackup url: URL) throws -> Int64? {
-        var config = Configuration()
-        config.readonly = true
-        let queue = try DatabaseQueue(path: url.path, configuration: config)
-        defer { try? queue.close() }
-        return try queue.read { try Int64.fetchOne($0, sql: "SELECT change_seq FROM library") }
     }
 }

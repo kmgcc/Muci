@@ -13,8 +13,8 @@ enum LibraryUpgradeText {
 
     // MARK: Before
 
-    static let callToUpgrade = "请升级资料库以继续使用"
-    static let whyRequired = "升级之前，无法打开这个资料库。"
+    static let callToUpgrade = "资料库有大更新，请升级以继续使用"
+    static let whyRequired = "通常片刻即可"
     static let benefits = "歌曲信息、歌单与播放记录现在保存在数据库中，取代了原先零散的文件。搜索更快，浏览更流畅，占用的空间也更少。"
 
     /// Why a library cannot be upgraded by this build; nil when it can.

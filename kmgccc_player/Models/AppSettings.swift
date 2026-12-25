@@ -951,6 +951,9 @@ public final class AppSettings {
     var menuBarWordmarkAudioReactiveEnabled: Bool {
         get {
             access(keyPath: \.menuBarWordmarkAudioReactiveEnabled)
+            if UserDefaults.standard.object(forKey: MenuBarKeys.wordmarkAudioReactiveEnabled) == nil {
+                return true
+            }
             return UserDefaults.standard.bool(forKey: MenuBarKeys.wordmarkAudioReactiveEnabled)
         }
         set {

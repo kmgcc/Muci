@@ -394,4 +394,127 @@ import Testing
         #expect(withCover.placeholderArtwork == nil)
         #expect(try f.store.artists(sortedBy: .name, ascending: true).value.first?.placeholderArtwork == nil)
     }
+
+    private func placeLocation(_ f: Fixture, track: String, source: String, rel: String,
+                               availability: String = "available") async throws {
+        try await f.store.pool.write { db in
+            let asset: String = try #require(try String.fetchOne(db, sql: "SELECT media_asset_id FROM track WHERE id = ?", arguments: [track]))
+            try db.execute(sql: """
+                INSERT INTO media_location (id, media_asset_id, kind, source_id, relative_path, is_primary, availability)
+                VALUES (?, ?, 'referenced', ?, ?, 1, ?)
+                """, arguments: [UUID().uuidString, asset, source, rel, availability])
+        }
+    }
+
+    @Test func customDescendingBatchInsertAndBindingKeepPassedOrder() async throws {
+        let f = try Fixture()
+        let base = try await f.track("Base")
+        let t1 = try await f.track("T1")
+        let t2 = try await f.track("T2")
+        let t3 = try await f.track("T3")
+        let playlist = try await f.store.createPlaylist(name: "Desc", trackIDs: [base])
+        try await f.store.setCollectionOrder(.playlist(playlist), sortKey: "custom", ascending: false)
+
+        // Adding multiple tracks at nil places them at the top in the passed order.
+        try await f.store.addToPlaylist(playlist, trackIDs: [t1, t2, t3])
+        #expect(try shown(f, .playlist(playlist)) == [t1, t2, t3, base])
+
+        // Bound-folder sync also places newly synced tracks at the top in natural path order.
+        let source = try await f.store.addSource(SourceInput(kind: .directory, displayName: "Music", bookmark: nil, path: "/music"))
+        let b1 = try await f.track("B1")
+        let b2 = try await f.track("B2")
+        let b3 = try await f.track("B3")
+        for (track, rel) in [(b1, "dir/01.flac"), (b2, "dir/02.flac"), (b3, "dir/03.flac")] {
+            try await placeLocation(f, track: track, source: source, rel: rel)
+        }
+        try await f.store.bindPlaylist(playlist, toSource: source, folder: "dir")
+        #expect(try shown(f, .playlist(playlist)) == [b1, b2, b3, t1, t2, t3, base])
+    }
+
+    @Test func boundPlaylistReorderPreservesAutomaticEntries() async throws {
+        let f = try Fixture()
+        let source = try await f.store.addSource(SourceInput(kind: .directory, displayName: "Music", bookmark: nil, path: "/music"))
+        let boundTrack = try await f.track("Bound")
+        let manualTrack = try await f.track("Manual")
+        try await placeLocation(f, track: boundTrack, source: source, rel: "sub/01.flac")
+        let playlist = try await f.store.createPlaylist(name: "Bound", trackIDs: [manualTrack])
+        try await f.store.bindPlaylist(playlist, toSource: source, folder: "sub")
+        #expect(try f.column("SELECT manual FROM playlist_entry WHERE playlist_id = ? AND track_id = ?", [playlist, boundTrack]) == 0)
+
+        try await f.store.replacePlaylistTracks(playlist, with: [boundTrack, manualTrack])
+        #expect(try f.column("SELECT manual FROM playlist_entry WHERE playlist_id = ? AND track_id = ?", [playlist, boundTrack]) == 0)
+        #expect(try f.column("SELECT manual FROM playlist_entry WHERE playlist_id = ? AND track_id = ?", [playlist, manualTrack]) == 1)
+    }
+
+    @Test func excludedSubfoldersAndMissingLocationsAreSkippedByBindingsAndSourcesSyncSearch() async throws {
+        let f = try Fixture()
+        let outer = try await f.store.addSource(SourceInput(kind: .directory, displayName: "Outer", bookmark: nil, path: "/music"))
+        let inner = try await f.store.addSource(SourceInput(kind: .directory, displayName: "Inner", bookmark: nil, path: "/music/sub"))
+        let live = try await f.track("Live")
+        let excluded = try await f.track("Excluded")
+        let missing = try await f.track("Missing")
+        let moved = try await f.track("Moved")
+        try await placeLocation(f, track: live, source: outer, rel: "ok/01.flac")
+        try await placeLocation(f, track: excluded, source: outer, rel: "skip/02.flac")
+        try await placeLocation(f, track: missing, source: outer, rel: "ok/03.flac", availability: "missing")
+        try await placeLocation(f, track: moved, source: inner, rel: "04.flac")
+        try await f.store.setExcludedPaths(outer, ["skip"])
+        // Keep the excluded track marked available to verify the source_excluded_path clause itself.
+        try await f.store.pool.write { db in
+            let asset: String = try #require(try String.fetchOne(db, sql: "SELECT media_asset_id FROM track WHERE id = ?", arguments: [excluded]))
+            try db.execute(sql: "UPDATE media_location SET availability = 'available' WHERE media_asset_id = ?", arguments: [asset])
+        }
+        let playlist = try await f.store.createPlaylist(name: "Follow")
+        #expect(try f.store.tracksJoining(playlist: playlist, source: outer) == 1)
+        try await f.store.bindPlaylist(playlist, toSource: outer)
+        #expect(try f.store.playlistTrackIDs(playlist) == [live])
+
+        // Duplicate binding across outer and inner merges without leaving two rows, keeps entry source links, and bumps search_seq.
+        let outerSubBinding = try await f.store.bindPlaylist(playlist, toSource: outer, folder: "sub")
+        try await f.store.bindPlaylist(playlist, toSource: inner)
+        let beforeMerge: Int64 = try #require(try f.column("SELECT search_seq FROM track WHERE id = ?", [moved]))
+        try await f.store.mergeSources([inner], into: outer)
+        let bindingCount: Int = try #require(try f.column(
+            "SELECT count(*) FROM playlist_source_binding WHERE playlist_id = ? AND source_id = ? AND relative_path = 'sub'",
+            [playlist, outer]))
+        #expect(bindingCount == 1)
+        let transferredLinks: Int = try #require(try f.column(
+            "SELECT count(*) FROM playlist_entry_source WHERE playlist_id = ? AND track_id = ? AND binding_id = ?",
+            [playlist, moved, outerSubBinding]))
+        #expect(transferredLinks == 1)
+        let afterMerge: Int64 = try #require(try f.column("SELECT search_seq FROM track WHERE id = ?", [moved]))
+        #expect(afterMerge > beforeMerge)
+
+        // Removing a source bumps search_seq for manual tracks kept as missing.
+        let keep = try await f.track("Keep")
+        try await placeLocation(f, track: keep, source: outer, rel: "keep.flac")
+        try await f.store.addToPlaylist(playlist, trackIDs: [keep])
+        let beforeRemove: Int64 = try #require(try f.column("SELECT search_seq FROM track WHERE id = ?", [keep]))
+        try await f.store.removeSource(outer)
+        let afterRemove: Int64 = try #require(try f.column("SELECT search_seq FROM track WHERE id = ?", [keep]))
+        #expect(afterRemove > beforeRemove)
+    }
+
+    @Test func deletingPlaylistAndFilteringCustomPositionsDropOrphans() async throws {
+        let f = try Fixture()
+        let p1 = try await f.store.createPlaylist(name: "P1")
+        let p2 = try await f.store.createPlaylist(name: "P2")
+        try await f.store.setCustomOrder(.allPlaylists, itemIDs: [p2, p1])
+        try await f.store.deletePlaylist(p2)
+        let remaining: Int = try #require(try f.column(
+            "SELECT count(*) FROM collection_custom_position WHERE scope_type = 'allPlaylists' AND item_id = ?", [p2]))
+        #expect(remaining == 0)
+        #expect(try f.store.customOrder(.allPlaylists) == [p1])
+
+        // Even pre-existing orphan rows are ignored by customOrder and isArranged.
+        let t = try await f.track("T", artist: "A", album: "Al")
+        let album: String = try #require(try f.column("SELECT album_id FROM track WHERE id = ?", [t]))
+        try await f.store.pool.write { db in
+            try db.execute(sql: "INSERT INTO collection_custom_position (scope_type, scope_id, item_id, position) VALUES ('album', ?, 'ghost', 0)",
+                           arguments: [album])
+        }
+        #expect(try f.store.customOrder(.album(album)).isEmpty)
+        try await f.store.setCollectionOrder(.album(album), sortKey: "custom", ascending: true)
+        #expect(try f.store.customOrder(.album(album)) == [t])
+    }
 }

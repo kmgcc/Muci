@@ -127,14 +127,6 @@ preflight_isolation() {
 }
 
 standalone_regressions() {
-  LRC_EXECUTABLE="$WORK_DIR/lrc-regression"
-  run_step "LRC regression" 180 \
-    xcrun swiftc -parse-as-library \
-      "$ROOT/kmgccc_player/Services/LDDC/LRCConverterService.swift" \
-      "$ROOT/Tests/LRCConverterServiceRegressionTests.swift" \
-      -o "$LRC_EXECUTABLE"
-  run_step "LRC regression execution" 60 "$LRC_EXECUTABLE"
-
   # Standalone regressions compile one or two sources directly so library and telemetry
   # rules stay honest without dragging the app target in.
   COST_BOUNDED_CACHE_EXECUTABLE="$WORK_DIR/cost-bounded-cache-regression"

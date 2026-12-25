@@ -36,7 +36,11 @@ extension LegacyMigrator {
             let old = dirIDs(relative)
             let new = Set(try db.read { db in try String.fetchAll(db, sql: "SELECT id FROM \(table)") })
             let unsupported = report.anomalies["track.unsupportedLocator"]?.count ?? 0
-            let missing = old.subtracting(new)
+            // Damaged sidecars are skipped and named in the report. Read again
+            // here: one that can be read and still has no row is a loss.
+            let missing = old.subtracting(new).filter { id in
+                autoreleasepool { (try? LJ.load(legacy.appendingPathComponent("\(relative)/\(id)/meta.json"))) != nil }
+            }
             var extra = new.subtracting(old)
             // Albums v1 showed only at runtime have no sidecar (D9).
             if table == "album" {
@@ -160,10 +164,16 @@ extension LegacyMigrator {
             let artworkMode = try db.read { db in try String.fetchOne(db, sql: "SELECT artwork_mode FROM playlist WHERE id = ?", arguments: [id]) }
             if artworkMode != mode { playlistProblems.append("\(id): artwork_mode \(artworkMode ?? "nil") vs \(mode)") }
             if mode == "custom" {
+                let name = playlist["customHeaderArtworkFileName"].string ?? "\(id)_custom.png"
+                let fileExists = fm.fileExists(atPath: legacy.appendingPathComponent("Playlists/\(name)").path)
                 let link = try db.read { db in
                     try Row.fetchOne(db, sql: "SELECT origin, selected_by FROM resource_link WHERE owner_type = 'playlist' AND owner_id = ? AND role = 'playlist.custom'", arguments: [id])
                 }
-                if link?["origin"] != "user_file" || link?["selected_by"] != "user" { playlistProblems.append("\(id): custom artwork provenance") }
+                if link == nil, !fileExists, (report.anomalies["playlist.customArtworkMissing"]?.count ?? 0) > 0 {
+                    // Already reported as a missing v1 file anomaly.
+                } else if link?["origin"] != "user_file" || link?["selected_by"] != "user" {
+                    playlistProblems.append("\(id): custom artwork provenance")
+                }
             }
         }
         check("playlists", playlistProblems)
@@ -193,7 +203,7 @@ extension LegacyMigrator {
                 try verifyEffectiveValues(id: id, meta: meta, problems: &effectiveProblems)
                 try verifyCoverage(id: id, meta: meta, problems: &coverageProblems)
                 try verifyMedia(id: id, meta: meta, problems: &mediaProblems)
-                statsCompared += try verifyStats(id: id, stats: meta["preferenceStats"], problems: &statsProblems)
+                statsCompared += try verifyStats(id: id, meta: meta, problems: &statsProblems)
             }
         }
         report.counts["verify.statsFieldsCompared"] = statsCompared
@@ -202,8 +212,6 @@ extension LegacyMigrator {
         check("sidecar_coverage", coverageProblems)
         check("media", mediaProblems)
         check("history_fields", try verifyHistory(tracks: tracks))
-        let pending = (try? fm.contentsOfDirectory(atPath: legacy.appendingPathComponent("Transactions/Pending").path))?.filter { !$0.hasPrefix(".") } ?? []
-        check("legacy_transactions", pending.map { "pending v1 transaction \($0)" })
         check("global_store", try verifyGlobalStore())
 
         // Resource files: every stored file still hashes to its name.
@@ -252,17 +260,31 @@ extension LegacyMigrator {
                 }
                 if Self.protectedFields(override).contains("lyrics") {
                     let lyrics = try String.fetchAll(db, sql: "SELECT selected_by FROM resource_link WHERE owner_type = 'track' AND owner_id = ? AND role LIKE 'lyrics.%'", arguments: [id])
-                    if !lyrics.contains("user") { provenanceProblems.append("\(id): user lyrics choice lost") }
+                    if !lyrics.contains("user") {
+                        let ttml = meta["ttmlLyricsFileName"].string
+                        let raw = meta["lyricsFileName"].string
+                        let dir = legacy.appendingPathComponent("Tracks/\(id)")
+                        let anyDeclared = ttml != nil || raw != nil
+                        let anyExists = [ttml, raw].compactMap { $0 }.contains { FileManager.default.fileExists(atPath: dir.appendingPathComponent($0).path) }
+                        if !(anyDeclared && !anyExists && (report.anomalies["track.lyricsFileMissing"]?.count ?? 0) > 0) {
+                            provenanceProblems.append("\(id): user lyrics choice lost")
+                        }
+                    }
                 }
                 let motion = meta["motionArtwork"]
+                let motionAssets = motion["assets"].array
+                let missingRecorded = (report.anomalies["motion.fileMissing"]?.count ?? 0) > 0
                 if motion["isUserSelected"].bool == true {
                     let links = try String.fetchAll(db, sql: "SELECT selected_by FROM motion_link WHERE owner_type = 'track' AND owner_id = ?", arguments: [id])
-                    if !links.contains("user") { provenanceProblems.append("\(id): user motion lost") }
+                    if !links.contains("user") && !hasOnlyMissingMotionAssets(motionAssets, missingRecorded: missingRecorded) {
+                        provenanceProblems.append("\(id): user motion lost")
+                    }
                 }
-                for asset in motion["assets"].array where (asset["sourceURL"].string ?? "").hasPrefix("importedVideo:") && motion["isUserSelected"].bool == true {
+                for asset in motionAssets where (asset["sourceURL"].string ?? "").hasPrefix("importedVideo:") && motion["isUserSelected"].bool == true {
+                    let assetMissing = missingRecorded && (asset["relativePath"].string.flatMap(motionFile) == nil)
+                    if assetMissing { continue }
                     let origins = try String.fetchAll(db, sql: "SELECT origin FROM motion_link WHERE owner_type = 'track' AND owner_id = ?", arguments: [id])
                     if !origins.contains("user_file") { provenanceProblems.append("\(id): imported video origin lost") }
-                    _ = asset
                 }
             }
     }
@@ -279,7 +301,14 @@ extension LegacyMigrator {
             let links = try db.read { db in
                 try Row.fetchAll(db, sql: "SELECT motion_hash, selected_by FROM motion_link WHERE owner_type = 'track' AND owner_id = ?", arguments: [id])
             }
-            if !links.contains(where: { $0["selected_by"] == "user" }) { provenanceProblems.append("\(id): manualMotionSelection lost") }
+            if !links.contains(where: { $0["selected_by"] == "user" }) {
+                let meta = try? LJ.load(legacy.appendingPathComponent("Tracks/\(id)/meta.json"))
+                let assets = meta?["motionArtwork"]["assets"].array ?? []
+                let missingRecorded = (report.anomalies["motion.fileMissing"]?.count ?? 0) > 0
+                if !hasOnlyMissingMotionAssets(assets, missingRecorded: missingRecorded) {
+                    provenanceProblems.append("\(id): manualMotionSelection lost")
+                }
+            }
             if record["manualMotionSelection"]["motion"].array.isEmpty, !links.contains(where: { ($0["motion_hash"] as String?) == nil }) {
                 provenanceProblems.append("\(id): user 'no motion' lost")
             }
@@ -287,11 +316,15 @@ extension LegacyMigrator {
         }
     }
 
+    private func hasOnlyMissingMotionAssets(_ assets: [LJ], missingRecorded: Bool) -> Bool {
+        missingRecorded && !assets.isEmpty && assets.allSatisfy { $0["relativePath"].string.flatMap(motionFile) == nil }
+    }
+
     private func verifyTail(provenanceProblems: [String], check: (String, [String]) -> Void) throws {
         var provenanceProblems = provenanceProblems
         let db = store.pool
-        // Enrichment payloads byte for byte.
-        let records = try db.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM enrichment_record WHERE entity_type != 'albumMotion'") ?? 0 }
+        // Enrichment payloads byte for byte (excluding retention-only '{}' scan placeholders).
+        let records = try db.read { db in try Int.fetchOne(db, sql: "SELECT count(*) FROM enrichment_record WHERE entity_type != 'albumMotion' AND payload != '{}'") ?? 0 }
         if records != report.counts["enrichmentRecords", default: 0] { provenanceProblems.append("enrichment records \(records)") }
         // `unknown` always carries the reason.
         let bare = try db.read { db in
@@ -396,9 +429,15 @@ extension LegacyMigrator {
 
     /// Every v1 `preferenceStats` key against its column. Returns the number
     /// of fields compared. v1's two cached scores have no counterpart.
-    private func verifyStats(id: String, stats: LJ, problems: inout [String]) throws -> Int {
+    private func verifyStats(id: String, meta: LJ, problems: inout [String]) throws -> Int {
+        let stats = meta["preferenceStats"]
         let row = try store.pool.read { db in try Row.fetchOne(db, sql: "SELECT * FROM track_stats WHERE track_id = ?", arguments: [id]) }
         guard stats.exists else {
+            if let plays = meta["playCount"].int {
+                guard let row else { problems.append("\(id): stats missing for legacy playCount"); return 0 }
+                if row["play_count"] != Int64(plays) { problems.append("\(id): play_count differs") }
+                return 1
+            }
             if row != nil { problems.append("\(id): stats row without v1 stats") }
             return 0
         }

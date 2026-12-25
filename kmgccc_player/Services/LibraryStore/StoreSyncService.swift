@@ -61,6 +61,8 @@ final class StoreSyncService {
     @ObservationIgnored private weak var uiState: UIStateViewModel?
     @ObservationIgnored private let lender: BackgroundWorkLender
     @ObservationIgnored private var sources: [SyncSource] = []
+    @ObservationIgnored private var sourcesRound = 0
+    @ObservationIgnored private var appliedSourcesRound = 0
     @ObservationIgnored private var roots: [String: URL] = [:]
     @ObservationIgnored private var watches: [DeviceVolume: Watch] = [:]
     /// Whether a disk gives no events, and when its folders were last looked at.
@@ -70,10 +72,13 @@ final class StoreSyncService {
     /// Paths as events spell them.
     @ObservationIgnored private var watchedRoots: [DeviceVolume: [(unit: Unit, path: String)]] = [:]
     @ObservationIgnored private var looseFolders: [String: String] = [:]
+    @ObservationIgnored private var knownLooseFolders: Set<String> = []
     /// Sources that came in while the library was open. Their import reads
     /// them, so only later changes are looked at; a cancelled import does not
     /// go on by itself. They are looked at whole when the library opens next.
     @ObservationIgnored private var added: Set<String> = []
+    /// Sources taken out of the library: nothing looks at them any more.
+    @ObservationIgnored private var leaving: Set<String> = []
     /// Where unreachable source folders were last.
     @ObservationIgnored private var lostFolders: Set<String> = []
     @ObservationIgnored private var pending: [Unit: DirtyFolders] = [:]
@@ -81,6 +86,7 @@ final class StoreSyncService {
     @ObservationIgnored private var delays: [Unit: Task<Void, Never>] = [:]
     @ObservationIgnored private var queue: [Unit] = []
     @ObservationIgnored private var running: [Unit: Task<Void, Never>] = [:]
+    @ObservationIgnored private var runningRequested: Set<Unit> = []
     @ObservationIgnored private var waiters: [Unit: [CheckedContinuation<Outcome, Never>]] = [:]
     /// Files that could not come in, as they were then: tried again only
     /// when they change.
@@ -125,11 +131,15 @@ final class StoreSyncService {
         followers.append(Task { [weak self] in
             await withTaskCancellationHandler {
                 while let event = await subscription.next() {
-                    let isRelevant = switch event {
-                    case .batch(let batch): !batch.sources.isEmpty
-                    case .overflow: true
+                    guard let self else { break }
+                    switch event {
+                    case .batch(let batch):
+                        if !batch.sources.isEmpty { await self.sourcesChanged() }
+                        if !batch.tracksInserted.isEmpty, !self.isManaged, self.isAutomatic { await self.looseFoldersChanged() }
+                    case .overflow:
+                        await self.sourcesChanged()
+                        if !self.isManaged, self.isAutomatic { await self.looseFoldersChanged() }
                     }
-                    if isRelevant { await self?.sourcesChanged() }
                 }
             } onCancel: { subscription.cancel() }
             store.changes.unsubscribe(subscription)
@@ -171,18 +181,51 @@ final class StoreSyncService {
         _ = try await session.write { try await $0.setSetting(Self.automaticKey, .integer(enabled ? 1 : 0)) }
         isAutomatic = enabled
         added = []
-        if enabled { await beginWatching() } else { endWatching() }
+        if enabled {
+            await beginWatching()
+        } else {
+            endWatching()
+            for (unit, task) in running where !runningRequested.contains(unit) {
+                task.cancel()
+            }
+        }
     }
 
     // MARK: Sources
 
+    /// A source is being removed: what looks at it ends, unannounced.
+    func leave(_ id: String) {
+        let unit = Unit.source(id)
+        leaving.insert(id)
+        delays.removeValue(forKey: unit)?.cancel()
+        firstNoted[unit] = nil
+        pending[unit] = nil
+        queue.removeAll { $0 == unit }
+        waiters.removeValue(forKey: unit)?.forEach { $0.resume(returning: Outcome()) }
+        running[unit]?.cancel()
+    }
+
+    /// Its removal failed.
+    func follow(source id: String) {
+        guard leaving.remove(id) != nil, isAutomatic else { return }
+        note(.source(id), .all)
+    }
+
+    private func isLeaving(_ unit: Unit) -> Bool {
+        if case .source(let id) = unit { leaving.contains(id) } else { false }
+    }
+
     private func reloadSources() async {
-        if let rows = try? await session?.read({ try $0.syncSources() }) { sources = rows }
+        sourcesRound += 1
+        let round = sourcesRound
+        guard let rows = try? await session?.read({ try $0.syncSources() }), !isStopped, round > appliedSourcesRound else { return }
+        appliedSourcesRound = round
+        sources = rows
     }
 
     /// Added, removed, excluded or renamed anywhere in the app.
     private func sourcesChanged() async {
-        func shape(_ sources: [SyncSource]) -> [String] { sources.map { "\($0.id)|\($0.path ?? "")|\($0.monitorPolicy)" } }
+        func shape(_ sources: [SyncSource]) -> [String] { sources.map { "\($0.id)|\($0.path ?? "")|\($0.monitorPolicy)|\($0.status)" } }
         let before = shape(sources)
         await reloadSources()
         guard !isStopped, shape(sources) != before else { return }
@@ -199,6 +242,15 @@ final class StoreSyncService {
         }
         added.formIntersection(known)
         if isAutomatic { await beginWatching() }
+    }
+
+    /// New loose files, NCM outputs or extracted video audio may live in a
+    /// folder that is not watched yet.
+    private func looseFoldersChanged() async {
+        guard !isStopped, !isManaged, isAutomatic, let store else { return }
+        guard let folders = try? await Task.detached(priority: .utility, operation: { try store.looseFileFolders() }).value else { return }
+        guard !isStopped, !isManaged, isAutomatic, folders != knownLooseFolders else { return }
+        await beginWatching()
     }
 
     private func volumesChanged() {
@@ -291,6 +343,7 @@ final class StoreSyncService {
             var roots: [DeviceVolume: [(unit: Unit, path: String)]] = [:]
             var folders: [DeviceVolume: Set<String>] = [:]
             var loose: [String: String] = [:]
+            var rawLoose: Set<String> = []
             var lost: Set<String> = []
             var media: (eventID: UInt64?, historyUUID: String?, checkedAt: Int64?)?
             var isGone = false
@@ -321,7 +374,9 @@ final class StoreSyncService {
                 plan.lost.insert(place)
                 plan.folders[volume, default: []].insert(place)
             }
-            for folder in (try? store.looseFileFolders()) ?? [] {
+            let rawLoose = (try? store.looseFileFolders()) ?? []
+            plan.rawLoose = rawLoose
+            for folder in rawLoose {
                 guard let volume = DeviceVolume(containing: URL(fileURLWithPath: folder)), let path = DeviceVolume.path(of: URL(fileURLWithPath: folder)) else { continue }
                 plan.loose[path] = folder
                 plan.folders[volume, default: []].insert(path)
@@ -336,6 +391,7 @@ final class StoreSyncService {
         guard !isStopped, isAutomatic, round == watchingRound else { return }
         watchedRoots = plan.roots
         looseFolders = plan.loose
+        knownLooseFolders = plan.rawLoose
         lostFolders = plan.lost
         hasUnwatched = false
         let isFirst = watches.isEmpty
@@ -347,19 +403,20 @@ final class StoreSyncService {
         for (volume, paths) in plan.folders {
             // A folder inside another needs no entry of its own.
             let top = paths.filter { path in !paths.contains { $0 != path && path.hasPrefix($0 + "/") } }.sorted()
-            if let watch = watches[volume], watch.folders == top { continue }
-            var since = watches[volume]?.lastEventID
+            let existing = watches[volume]
+            var since = existing?.lastEventID
             for (unit, _) in plan.roots[volume] ?? [] {
                 if case .source(let id) = unit, added.contains(id) {
                     since = min(since ?? current, current)
                     continue
                 }
                 guard let start = position(of: unit, media: plan.media, on: volume) else {
-                    note(unit, .all, now: true)
+                    if pending[unit]?.isAll != true { note(unit, .all, now: true) }
                     continue
                 }
                 since = min(since ?? start, start)
             }
+            if let existing, existing.folders == top, since == existing.lastEventID { continue }
             watches[volume]?.stream.stop()
             watches[volume] = nil
             let continuation = events.continuation
@@ -386,11 +443,14 @@ final class StoreSyncService {
         for watch in watches.values { watch.stream.stop() }
         watches = [:]
         hasUnwatched = false
-        delays.values.forEach { $0.cancel() }
-        delays = [:]
-        firstNoted = [:]
-        pending = [:]
-        queue = []
+        let requested = Set(waiters.keys)
+        for (unit, task) in delays where !requested.contains(unit) {
+            task.cancel()
+            delays[unit] = nil
+            firstNoted[unit] = nil
+        }
+        pending = pending.filter { requested.contains($0.key) }
+        queue.removeAll { !requested.contains($0) }
     }
 
     /// Where this folder's events go on from; nil when its history is gone,
@@ -448,7 +508,7 @@ final class StoreSyncService {
 
     /// Waits for a quiet moment: 1.5 s after the last event, 10 s at most.
     private func note(_ unit: Unit, _ dirty: DirtyFolders, now: Bool = false) {
-        guard !isStopped else { return }
+        guard !isStopped, !isLeaving(unit) else { return }
         pending[unit, default: DirtyFolders()].merge(dirty)
         delays[unit]?.cancel()
         delays[unit] = nil
@@ -467,13 +527,14 @@ final class StoreSyncService {
     /// Looks again at what an unfinished look left, e.g. once the disk has
     /// room again.
     func resumeUnfinished() {
+        guard isAutomatic else { return }
         for unit in Array(pending.keys) where delays[unit] == nil && !queue.contains(unit) { enqueue(unit) }
     }
 
     /// An unfinished look keeps its folders: no other source on the disk
     /// moves the saved position past them, and the next look takes them.
-    private func keep(_ unit: Unit, _ dirty: DirtyFolders) {
-        guard !isStopped else { return }
+    private func keep(_ unit: Unit, _ dirty: DirtyFolders, isRequested: Bool = false) {
+        guard !isStopped, !isLeaving(unit), isAutomatic || isRequested || waiters[unit] != nil else { return }
         pending[unit, default: DirtyFolders()].merge(dirty)
     }
 
@@ -492,13 +553,16 @@ final class StoreSyncService {
             let unit = queue.remove(at: index)
             let dirty = pending.removeValue(forKey: unit) ?? .all
             let waiting = waiters.removeValue(forKey: unit) ?? []
+            let isRequested = !waiting.isEmpty
+            if isRequested { runningRequested.insert(unit) }
             // Its own work, whoever asked: an import it finds takes its turn
             // among the library's operations.
             running[unit] = LibraryOperationCoordinator.outsideOperation {
                 Task { [weak self] in
-                    let outcome = await self?.look(at: unit, dirty, isRequested: !waiting.isEmpty) ?? Outcome()
+                    let outcome = await self?.look(at: unit, dirty, isRequested: isRequested) ?? Outcome()
                     waiting.forEach { $0.resume(returning: outcome) }
                     self?.running[unit] = nil
+                    self?.runningRequested.remove(unit)
                     self?.startNext()
                 }
             }
@@ -542,12 +606,13 @@ final class StoreSyncService {
             }
             if case .source(let id) = unit, !files.isEmpty {
                 let summary = try await session.importer?.importFound(files, operations: session.operations)
+                guard !isLeaving(unit) else { return Outcome() }
                 outcome.newTracks = summary?.newTracks ?? 0
                 for failure in summary?.failures ?? [] { refusedFiles[failure.url.path] = ImportFileStat.of(failure.url) }
                 // Files that did not get their turn come again.
                 if summary?.isComplete == true, let cursor { try await store.saveSyncCursor(cursor) }
                 if let error = summary?.stoppedBy { throw error }
-                if summary?.isComplete != true { keep(unit, dirty) }
+                if summary?.isComplete != true { keep(unit, dirty, isRequested: isRequested) }
                 if summary?.failed ?? 0 > 0, summary?.newTracks == 0 {
                     Log.info("[StoreSync] \(summary?.failed ?? 0) file(s) of \(id) not imported", category: .library)
                 }
@@ -560,7 +625,9 @@ final class StoreSyncService {
             if !isRequested { announce(outcome, of: unit) }
         } catch is CancellationError {
             outcome.failed = true
-            keep(unit, dirty)
+            keep(unit, dirty, isRequested: isRequested)
+        } catch where isLeaving(unit) {
+            outcome.failed = true
         } catch let error as SyncError {
             outcome.failed = true
             if case .source(let id) = unit, let source = sources.first(where: { $0.id == id }) {
@@ -571,7 +638,7 @@ final class StoreSyncService {
             }
         } catch {
             outcome.failed = true
-            keep(unit, dirty)
+            keep(unit, dirty, isRequested: isRequested)
             session.noteStorageFailure(error)
             if case .source(let id) = unit { failed.insert(id) }
             Log.error("[StoreSync] \(unit) not looked at: \(error)", category: .library)
@@ -592,15 +659,18 @@ final class StoreSyncService {
     /// The whole source, now (设置、文件夹页的“重新扫描”).
     @discardableResult
     func scan(_ id: String, folder: String? = nil) async -> Outcome {
-        guard !isStopped, !scanning.contains(id), let source = sources.first(where: { $0.id == id }) else { return Outcome() }
+        guard !isStopped, !scanning.contains(id), !leaving.contains(id) else { return Outcome() }
         scanning.insert(id)
         defer { scanning.remove(id) }
+        await sourcesChanged()
+        guard !isStopped, !leaving.contains(id), let source = sources.first(where: { $0.id == id }) else { return Outcome() }
         if source.isFolder, roots[id] == nil { await resolveSources() }
         guard !source.isFolder || roots[id] != nil else {
             uiState?.showSidebarNotice("找不到“\(source.displayName)”，请确认磁盘已连接", style: .warning)
             return Outcome(failed: true)
         }
         let outcome = await look(at: source.isFolder ? .source(id) : .looseFiles, folder.map { DirtyFolders(trees: [$0]) } ?? .all)
+        guard !leaving.contains(id) else { return Outcome() }
         if source.isFolder { note(.looseFiles, .all, now: true) }
         if outcome.failed {
             if !isStopped { uiState?.showSidebarNotice("未能扫描“\(source.displayName)”", style: .warning) }
@@ -623,6 +693,8 @@ final class StoreSyncService {
         guard !isStopped, !isScanningAll else { return }
         isScanningAll = true
         defer { isScanningAll = false }
+        await sourcesChanged()
+        guard !isStopped else { return }
         var total = Outcome()
         var unreached = 0
         func add(_ outcome: Outcome) {
@@ -640,9 +712,11 @@ final class StoreSyncService {
             defer { scanning.subtract(folders.map(\.id)) }
             if folders.contains(where: { roots[$0.id] == nil }) { await resolveSources() }
             for source in folders {
+                guard !leaving.contains(source.id) else { continue }
                 guard roots[source.id] != nil else { unreached += 1; continue }
-                add(await look(at: .source(source.id), .all))
+                let outcome = await look(at: .source(source.id), .all)
                 scanning.remove(source.id)
+                if !leaving.contains(source.id) { add(outcome) }
             }
             add(await look(at: .looseFiles, .all))
         }
@@ -678,6 +752,7 @@ final class StoreSyncService {
     /// Whether a folder that is to stand in for a source's has none of the
     /// source's songs. Throws when it overlaps another source.
     func lacksSongs(of id: String, at url: URL) async throws -> Bool {
+        await sourcesChanged()
         guard let store, let session else { throw StoreLibrarySessionError.closed }
         let overlap = try await session.read { try $0.sourceOverlap(path: url.path) }
         let taken: [String] = switch overlap {
@@ -685,7 +760,10 @@ final class StoreSyncService {
         case .contains(let others): others.filter { $0 != id }
         case .none: []
         }
-        if let name = sources.first(where: { taken.contains($0.id) })?.displayName { throw ReconnectError.overlaps(name) }
+        if let first = taken.first {
+            let name = sources.first(where: { $0.id == first })?.displayName ?? "其他来源"
+            throw ReconnectError.overlaps(name)
+        }
         let questions = StoreImportQuestions(uiState: nil, isInteractive: false)
         let reader = StoreSyncReader(preparer: StoreImportPreparer(isManaged: false, questions: questions))
         let plan = try await store.planSync(source: id, roots: roots.merging([id: url]) { _, new in new }, reader: reader)
@@ -694,6 +772,7 @@ final class StoreSyncService {
 
     /// Points a folder source at `url` and scans it.
     func reconnect(_ id: String, to url: URL) async throws {
+        await sourcesChanged()
         guard let store, let session else { throw StoreLibrarySessionError.closed }
         try await store.setSourceRoot(id, url: url, bookmark: try? SystemBookmarkResolver().refreshBookmark(for: url))
         roots[id] = url
@@ -706,6 +785,7 @@ final class StoreSyncService {
 
     /// Points a source at the place its files are now.
     func reconnect(_ id: String) async {
+        await sourcesChanged()
         guard let session, let source = sources.first(where: { $0.id == id }) else { return }
         guard let url = await choose(isFolder: source.isFolder, for: source.displayName) else { return }
         do {
@@ -757,6 +837,7 @@ final class StoreSyncService {
     /// Looks at the files directly inside these folders, by source, without
     /// a notice.
     func look(in folders: [String: Set<String>]) async {
+        await sourcesChanged()
         for (source, folders) in folders.sorted(by: { $0.key < $1.key }) where sources.contains(where: { $0.id == source }) {
             _ = await look(at: .source(source), DirtyFolders(folders: folders))
         }

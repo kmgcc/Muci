@@ -1,4 +1,5 @@
 #if DEBUG
+import os
 import XCTest
 @testable import kmgccc_player
 
@@ -137,6 +138,30 @@ final class SkinLifecycleCompletionTests: XCTestCase {
         hub.setPlaying(true)
 
         wait(for: [receivedRendererPCM], timeout: 2)
+    }
+
+    func testSampleTapFollowsTheEarlySpectrumFeedOnly() {
+        let hub = AudioAnalysisHub()
+        let peaks = OSAllocatedUnfairLock(initialState: [Float]())
+        hub.setTimedSampleTap { samples, _, _ in
+            peaks.withLock { $0.append(samples.max() ?? 0) }
+        }
+        let consumerID = hub.addConsumer { _ in }
+        defer {
+            hub.setTimedSampleTap(nil)
+            hub.disableRendererFeed()
+            hub.removeConsumer(consumerID)
+        }
+        hub.enableRendererFeed()
+
+        func pcm(_ level: Float) -> CanonicalPCM {
+            CanonicalPCM(frames: 1_024, channelCount: 2, sampleRate: 48_000,
+                         data: [Float](repeating: level, count: 2_048))
+        }
+        hub.enqueueRendererPCM(pcm(0.8))
+        XCTAssertEqual(peaks.withLock { $0 }, [])
+        hub.enqueueRendererSpectrumPCM(pcm(0.2))
+        XCTAssertEqual(peaks.withLock { $0 }, [0.2])
     }
 
     @MainActor

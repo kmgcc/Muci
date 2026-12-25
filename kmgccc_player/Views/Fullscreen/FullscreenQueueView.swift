@@ -16,7 +16,15 @@ import SwiftUI
 /// Queue view for fullscreen player with Liquid Glass styling
 struct FullscreenQueueView: View {
     @Environment(\.libraryTrackActions) private var trackActions
+    private struct TrackSnapshot: Equatable {
+        let id: UUID
+        let title: String
+        let artist: String
+        let duration: Double
+    }
+
     let tracks: [Track]
+    private let trackSnapshots: [TrackSnapshot]
     let currentQueueIndex: Int?
     let playbackMode: PlaybackOrderMode
     let glassStyle: FullscreenControlsGlassStyle
@@ -41,6 +49,10 @@ struct FullscreenQueueView: View {
         onTrackTap: @escaping (Int, UUID) -> Void
     ) {
         self.tracks = tracks
+        // Snapshot value fields at init so Equatable catches in-place Track mutations.
+        self.trackSnapshots = tracks.map {
+            TrackSnapshot(id: $0.id, title: $0.title, artist: $0.artist, duration: $0.duration)
+        }
         self.currentQueueIndex = currentQueueIndex
         self.playbackMode = playbackMode
         self.glassStyle = glassStyle
@@ -152,8 +164,12 @@ struct FullscreenQueueView: View {
                 LazyVStack(spacing: rowSpacing) {
                     ForEach(tracks.indices, id: \.self) { index in
                         let track = tracks[index]
+                        let snapshot = trackSnapshots[index]
                         QueueRow(
-                            track: track,
+                            trackID: snapshot.id,
+                            title: snapshot.title,
+                            artist: snapshot.artist,
+                            duration: snapshot.duration,
                             isPlaying: index == currentQueueIndex,
                             textPalette: textPalette,
                             scale: scale,
@@ -162,10 +178,10 @@ struct FullscreenQueueView: View {
                         )
                         .id(index)
                         .onTapGesture {
-                            onTrackTap(index, track.id)
+                            onTrackTap(index, snapshot.id)
                         }
-                        .libraryTrackDrag(title: track.title, cards: { _ in [TrackRowModel(dragCard: track)] }) {
-                            LibraryTrackDragPayload(sessionID: trackActions.dragSessionID, trackIDs: [track.id])
+                        .libraryTrackDrag(title: snapshot.title, cards: { _ in [TrackRowModel(dragCard: track)] }) {
+                            LibraryTrackDragPayload(sessionID: trackActions.dragSessionID, trackIDs: [snapshot.id])
                         }
                     }
                 }
@@ -312,7 +328,10 @@ private struct FullscreenQueueTextPalette {
 
 private struct QueueRow: View {
     @Environment(AppSettings.self) private var settings
-    let track: Track
+    let trackID: UUID
+    let title: String
+    let artist: String
+    let duration: Double
     let isPlaying: Bool
     let textPalette: FullscreenQueueTextPalette
     let scale: CGFloat
@@ -323,7 +342,7 @@ private struct QueueRow: View {
 
     var body: some View {
         QueueTrackArtworkContent(
-            trackID: track.id, side: artworkSize, tintMode: settings.artworkTintMode
+            trackID: trackID, side: artworkSize, tintMode: settings.artworkTintMode
         ) { artworkImage, artworkTintColor in
             HStack(spacing: 12 * scale) {
                 // Artwork
@@ -333,7 +352,7 @@ private struct QueueRow: View {
                 // Track info
                 VStack(alignment: .leading, spacing: 2 * scale) {
                     SeamlessMarqueeText(
-                        text: track.title,
+                        text: title,
                         fontSize: 14 * scale,
                         fontWeight: isPlaying ? .semibold : .medium,
                         color: artworkTintColor ?? (isPlaying ? currentRowForegroundColor : textPalette.primary),
@@ -355,7 +374,7 @@ private struct QueueRow: View {
                         .foregroundStyle(artworkTintColor ?? currentRowForegroundColor)
                         .frame(width: 24 * scale)
                 } else {
-                    Text(formatDuration(track.duration))
+                    Text(formatDuration(duration))
                         .font(.system(size: 12 * scale, weight: .medium))
                         .foregroundStyle(artworkTintColor?.opacity(0.62) ?? textPalette.tertiary)
                         .monospacedDigit()
@@ -409,7 +428,7 @@ private struct QueueRow: View {
     // MARK: - Artist Text
 
     private var artistText: String {
-        track.artist.isEmpty ? "未知艺人" : track.artist
+        artist.isEmpty ? "未知艺人" : artist
     }
 
     // MARK: - Format Duration
@@ -431,7 +450,7 @@ extension FullscreenQueueView: Equatable {
             && lhs.foregroundProfile == rhs.foregroundProfile
             && lhs.scale == rhs.scale
             && lhs.visibleHeight == rhs.visibleHeight
-            && lhs.tracks.map(\.id) == rhs.tracks.map(\.id)
+            && lhs.trackSnapshots == rhs.trackSnapshots
     }
 }
 

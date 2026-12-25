@@ -39,7 +39,8 @@ enum ListeningScore {
         let scope = stored == today ? trackIDs : nil
         let json = scope.map(EffectiveMetadata.jsonArray)
 
-        // Plays before `counted_from` were reset by the listener.
+        // Plays before `counted_from` were reset by the listener; songs only
+        // touched are no plays.
         var days: [String: [(day: Int64, songs: Double)]] = [:]
         var recorded: [String: Int64] = [:]
         for row in try Row.fetchAll(db, sql: """
@@ -47,6 +48,7 @@ enum ListeningScore {
                    sum(min(1.0, CAST(e.played_ms AS REAL) / e.duration_ms)) AS songs, sum(e.played_ms) AS played
             FROM playback_event e JOIN track_stats s ON s.track_id = e.track_id
             WHERE e.played_ms > 0 AND e.duration_ms > 0 AND e.played_at >= coalesce(s.counted_from, e.played_at)
+              AND e.\(LibraryStore.isPlay)
               AND (:ids IS NULL OR e.track_id IN (SELECT value FROM json_each(:ids)))
             GROUP BY e.track_id, day
             """, arguments: ["offset": offset, "start": dayStartHour * 3600, "ids": json]) {

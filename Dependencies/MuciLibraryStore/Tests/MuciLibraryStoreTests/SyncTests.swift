@@ -444,4 +444,71 @@ private final class Fixture {
         #expect(state.paths.isSuperset(of: new))
         #expect(state.done == 1 && state.early == 0 && state.last > start)
     }
+
+    @Test func caseOnlyRenameIsMovedNotHardLink() async throws {
+        let stat = ImportFileStat(volumeUUID: "VOL-1", fileID: 42, size: 1000, mtimeNs: 100)
+        let old = KnownLocation(id: "loc-1", assetID: "asset-1", sourceID: "src-1", path: "a/song.flac", stat: stat, format: "flac", durationMs: 1000)
+        let renamed = ScannedFile(url: URL(fileURLWithPath: "/Music/a/Song.flac"), sourceID: "src-1", relativePath: "a/Song.flac",
+                                  volumeUUID: "VOL-1", fileID: 42, size: 1000, mtimeNs: 100)
+        let env = SyncEnvironment(
+            byFile: { vol, id in vol == "VOL-1" && id == 42 ? old : nil },
+            locate: { _ in nil },
+            isInPlace: { _ in true }, // simulates case-insensitive stat("a/song.flac") succeeding
+            missing: { _ in [] },
+            probe: { _ in ("flac", 1000) })
+
+        let moved = try await SyncClassifier.classify(listing: [renamed], known: [old], environment: env)
+        #expect(moved == [.moved(old, to: renamed, contentChanged: false)])
+
+        let exact = ScannedFile(url: URL(fileURLWithPath: "/Music/a/song.flac"), sourceID: "src-1", relativePath: "a/song.flac",
+                                volumeUUID: "VOL-1", fileID: 42, size: 1000, mtimeNs: 100)
+        let hardLink = try await SyncClassifier.classify(listing: [exact, renamed], known: [old], environment: env)
+        #expect(hardLink.isEmpty)
+    }
+
+    @Test func secondaryLocationUpdateCommitsAndUpdatesSearchSeq() async throws {
+        let f = try await Fixture(["1.flac"])
+        let song = try #require(try f.songs()["1"])
+        let sourceID = f.source
+        let asset: String = try #require(try await f.store.pool.read { db in
+            try String.fetchOne(db, sql: "SELECT media_asset_id FROM track WHERE id = ?", arguments: [song.id])
+        })
+        let primary: String = try #require(try await f.store.pool.read { db in
+            try String.fetchOne(db, sql: "SELECT id FROM media_location WHERE media_asset_id = ? AND is_primary = 1", arguments: [asset])
+        })
+        let secondaryStat = ImportFileStat(volumeUUID: "V2", fileID: 999, size: 100_000, mtimeNs: 123)
+        try await f.store.pool.write { db in
+            try db.execute(sql: """
+                INSERT INTO media_location (id, media_asset_id, kind, source_id, relative_path, last_known_path, is_primary, availability, volume_uuid, file_id, size, mtime_ns)
+                VALUES ('loc-2', ?, 'referenced', ?, 'copy.flac', '/tmp/copy.flac', 0, 'available', 'V2', 999, 100000, 123)
+                """, arguments: [asset, sourceID])
+        }
+        let secondary = KnownLocation(id: "loc-2", assetID: asset, sourceID: sourceID, path: "copy.flac", stat: secondaryStat, availability: "available", durationMs: 1000)
+        var plan = SyncPlan()
+        plan.changes = [.missing(secondary, pathTaken: false)]
+        let batch = try await f.store.applySync(plan)
+        #expect(batch != nil)
+        #expect(try await f.store.pool.read { db in try String.fetchOne(db, sql: "SELECT availability FROM media_location WHERE id = 'loc-2'") } == "missing")
+        #expect(try await f.store.pool.read { db in try String.fetchOne(db, sql: "SELECT availability FROM track WHERE id = ?", arguments: [song.id]) } == "available")
+
+        let seqAfterFirst = try f.store.changeSeq()
+        #expect(try await f.store.applySync(plan) == nil)
+        #expect(try f.store.changeSeq() == seqAfterFirst)
+
+        let searchBefore: Int64 = try #require(try await f.store.pool.read { db in
+            try Int64.fetchOne(db, sql: "SELECT search_seq FROM track WHERE id = ?", arguments: [song.id])
+        })
+        let primaryStat: ImportFileStat = try #require(try await f.store.pool.read { db in
+            guard let row = try Row.fetchOne(db, sql: "SELECT volume_uuid, file_id, size, mtime_ns FROM media_location WHERE id = ?", arguments: [primary]) else { return nil }
+            return ImportFileStat(volumeUUID: row["volume_uuid"], fileID: row["file_id"], size: row["size"], mtimeNs: row["mtime_ns"])
+        })
+        let primaryLoc = KnownLocation(id: primary, assetID: asset, sourceID: sourceID, path: "1.flac", stat: primaryStat, availability: "available", durationMs: 1000)
+        var takenPlan = SyncPlan()
+        takenPlan.changes = [.missing(primaryLoc, pathTaken: true)]
+        #expect(try await f.store.applySync(takenPlan) != nil)
+        let searchAfter: Int64 = try #require(try await f.store.pool.read { db in
+            try Int64.fetchOne(db, sql: "SELECT search_seq FROM track WHERE id = ?", arguments: [song.id])
+        })
+        #expect(searchAfter > searchBefore)
+    }
 }

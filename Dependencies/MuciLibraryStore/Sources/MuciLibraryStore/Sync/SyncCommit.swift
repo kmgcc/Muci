@@ -102,7 +102,7 @@ extension LibraryStore {
             """, arguments: [cursor.eventID.map { Int64(bitPattern: $0) }, cursor.historyUUID, now, EffectiveMetadata.jsonArray(cursor.sourceIDs)])
     }
 
-    private func apply(_ db: Database, _ plan: SyncPlan, context: inout CommandContext) throws {
+    func apply(_ db: Database, _ plan: SyncPlan, context: inout CommandContext) throws {
         let current = try db.cachedStatement(sql: """
             SELECT source_id, coalesce(managed_path, relative_path, '') AS path, file_id, size, mtime_ns FROM media_location WHERE id = ?
             """)
@@ -120,10 +120,12 @@ extension LibraryStore {
         }
         /// Media whose playability may have changed.
         var assets: Set<String> = []
-        /// Media now somewhere else or with other bytes.
+        /// Media now somewhere else or with other bytes or location availability.
         var touched: Set<String> = []
+        /// Media whose displayed path changed outside `moved`.
+        var pathChanged: Set<String> = []
         var moved: [(old: KnownLocation, file: ScannedFile)] = []
-        let availability = try db.cachedStatement(sql: "UPDATE media_location SET availability = ?, availability_checked_at = ? WHERE id = ?")
+        let availability = try db.cachedStatement(sql: "UPDATE media_location SET availability = ?, availability_checked_at = ? WHERE id = ? AND availability != ?")
         let identity = try db.cachedStatement(sql: """
             UPDATE media_location SET volume_uuid = ?, file_id = ?, size = ?, mtime_ns = ?, availability = 'available', availability_checked_at = ?,
               content_digest = CASE WHEN ? THEN content_digest END, partial_digest = CASE WHEN ? THEN partial_digest END,
@@ -140,17 +142,23 @@ extension LibraryStore {
         for change in changes {
             switch change {
             case .restored(let old):
-                try availability.execute(arguments: ["available", context.now, old.id])
-                assets.insert(old.assetID)
+                try availability.execute(arguments: ["available", context.now, old.id, "available"])
+                if db.changesCount > 0 { assets.insert(old.assetID); touched.insert(old.assetID) }
             case .unavailable(let old, let state):
-                try availability.execute(arguments: [state, context.now, old.id])
-                assets.insert(old.assetID)
+                try availability.execute(arguments: [state, context.now, old.id, state])
+                if db.changesCount > 0 { assets.insert(old.assetID); touched.insert(old.assetID) }
             case .missing(let old, let pathTaken):
-                try availability.execute(arguments: ["missing", context.now, old.id])
+                try availability.execute(arguments: ["missing", context.now, old.id, "missing"])
+                if db.changesCount > 0 { assets.insert(old.assetID); touched.insert(old.assetID) }
                 // It keeps the identity: the file may turn up elsewhere.
-                if pathTaken { try db.execute(sql: "UPDATE media_location SET source_id = NULL, relative_path = NULL WHERE id = ?", arguments: [old.id]) }
-                assets.insert(old.assetID)
-                if pathTaken { touched.insert(old.assetID) }
+                if pathTaken {
+                    try db.execute(sql: "UPDATE media_location SET source_id = NULL, relative_path = NULL WHERE id = ?", arguments: [old.id])
+                    if db.changesCount > 0 {
+                        assets.insert(old.assetID)
+                        touched.insert(old.assetID)
+                        pathChanged.insert(old.assetID)
+                    }
+                }
             case .identified(let old, let file), .changed(let old, let file):
                 try recordIdentity(old, file)
             case .moved(let old, let file, _):
@@ -168,7 +176,7 @@ extension LibraryStore {
                 for asset in try String.fetchAll(db, sql: """
                     UPDATE media_location SET source_id = NULL, relative_path = NULL, availability = 'missing' WHERE source_id = ? AND relative_path = ?
                     RETURNING media_asset_id
-                    """, arguments: [source, path]) { assets.insert(asset); touched.insert(asset) }
+                    """, arguments: [source, path]) { assets.insert(asset); touched.insert(asset); pathChanged.insert(asset) }
             }
             try db.execute(sql: "UPDATE media_location SET source_id = ?, relative_path = ?, last_known_path = ? WHERE id = ?",
                            arguments: [file.sourceID, path, file.url.path, old.id])
@@ -190,6 +198,7 @@ extension LibraryStore {
             try db.execute(sql: "UPDATE conversion_record SET source_path = ?, source_identity = ? WHERE output_media_asset_id = ?",
                            arguments: [file.url.path, Self.originJSON(path: file.url.path, stat: file.stat), location.assetID])
             touched.insert(location.assetID)
+            pathChanged.insert(location.assetID)
         }
         for companion in plan.companions {
             try db.execute(sql: """
@@ -207,6 +216,12 @@ extension LibraryStore {
             let tracks = try String.fetchAll(db, sql: "SELECT id FROM track WHERE media_asset_id IN (SELECT value FROM json_each(?)) ORDER BY media_asset_id, segment_index",
                                              arguments: [EffectiveMetadata.jsonArray(Array(relocated))])
             try followMoves(db, tracks, context: &context)
+            try context.searchTextChanged(db, tracks: tracks)
+        }
+        let otherPathChanged = pathChanged.subtracting(relocated)
+        if !otherPathChanged.isEmpty {
+            let tracks = try String.fetchAll(db, sql: "SELECT id FROM track WHERE media_asset_id IN (SELECT value FROM json_each(?))",
+                                             arguments: [EffectiveMetadata.jsonArray(Array(otherPathChanged))])
             try context.searchTextChanged(db, tracks: tracks)
         }
         // Players and pages hold file places.

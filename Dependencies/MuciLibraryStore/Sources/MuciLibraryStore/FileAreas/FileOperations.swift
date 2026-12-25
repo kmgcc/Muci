@@ -45,7 +45,8 @@ public struct FileOperationRecovery: Sendable, Equatable {
 
 /// design §10: intent (short transaction) → file work outside the
 /// database → confirming transaction, for managed audio, user-file trash
-/// and NCM output. `asset_file_write` / `asset_file_gc` live in FileAreaGC.
+/// and NCM output. `asset_file_write` / `asset_file_gc` live in FileAreaGC,
+/// `file_import` in Filing.
 extension LibraryStore {
     struct ImportMediaPayload: Codable {
         var assetID: String
@@ -106,16 +107,6 @@ extension LibraryStore {
         }
     }
 
-    /// Undoes file work whose rows will not be written: the managed copies
-    /// and the decrypted NCM output this import made.
-    public func abandonImport(_ item: ImportedMedia) {
-        if case .managed(let placed) = item.placement {
-            for file in [placed.main] + placed.companions.values { try? FileManager.default.removeItem(at: media.url(file.managedPath)) }
-            try? finishOperation(placed.operationID)
-        }
-        if let operation = item.conversion?.operationID { abandonNCMOutput(operation) }
-    }
-
     /// Removes an output this import wrote and nothing uses.
     public func abandonNCMOutput(_ operation: String) {
         guard let text = try? pool.read({ db in
@@ -123,6 +114,76 @@ extension LibraryStore {
         }), let payload = try? JSONDecoder().decode(NCMPayload.self, from: Data(text.utf8)) else { return }
         try? FileManager.default.removeItem(atPath: payload.output)
         try? finishOperation(operation)
+    }
+
+    // MARK: Existing-asset companions
+
+    /// Stages companions for an existing media asset (e.g. a CUE sheet when
+    /// approving a split) so `commitImport` records them inside the same
+    /// transaction as the track update. In managed mode, copies are placed
+    /// into `Media/<aa>/<assetID>.<role>.<ext>`.
+    public func stageExistingCompanions(assetID: String, companions: [(role: String, url: URL)]) throws {
+        var staged: [PendingCompanion] = []
+        var placedPaths: [String] = []
+        let stagingURL = rootURL.appendingPathComponent("Staging").appendingPathComponent("companion-\(UUID().uuidString)")
+        let area = ManagedMediaArea(root: rootURL.appendingPathComponent("Media"), staging: stagingURL)
+        defer { try? FileManager.default.removeItem(at: stagingURL) }
+        do {
+            for companion in companions {
+                let path = ManagedMediaArea.relativePath(assetID: assetID, role: companion.role, ext: companion.url.pathExtension)
+                let placed = try area.place(from: companion.url, at: path, replaceExisting: true)
+                placedPaths.append(path)
+                staged.append(.managed(role: companion.role, file: PlacedMedia.File(
+                    managedPath: path,
+                    stat: ImportFileStat(volumeUUID: placed.volumeUUID, fileID: placed.fileID, size: placed.bytes, mtimeNs: placed.mtimeNs),
+                    digest: placed.digest)))
+            }
+        } catch {
+            for path in placedPaths {
+                let referenced = (try? pool.read { db in
+                    try Int.fetchOne(db, sql: "SELECT count(*) FROM media_companion WHERE managed_path = ?", arguments: [path]) ?? 0
+                }) ?? 1
+                if referenced == 0 { try? FileManager.default.removeItem(at: area.url(path)) }
+            }
+            throw error
+        }
+        pendingCompanions.withLock { $0[assetID] = staged }
+    }
+
+    /// Stages referenced companions for an existing media asset.
+    public func stageExistingCompanions(assetID: String, companions: [ImportedCompanion]) {
+        pendingCompanions.withLock { $0[assetID] = companions.map(PendingCompanion.referenced) }
+    }
+
+    func clearPendingCompanions(for assetID: String) {
+        _ = pendingCompanions.withLock { $0.removeValue(forKey: assetID) }
+    }
+
+    func abandonPendingCompanions(for assetID: String) {
+        guard let staged = pendingCompanions.withLock({ $0.removeValue(forKey: assetID) }) else { return }
+        for item in staged {
+            guard case .managed(_, let file) = item else { continue }
+            let referenced = (try? pool.read { db in
+                try Int.fetchOne(db, sql: "SELECT count(*) FROM media_companion WHERE media_asset_id = ? AND managed_path = ?",
+                                 arguments: [assetID, file.managedPath]) ?? 0
+            }) ?? 0
+            if referenced == 0 { try? FileManager.default.removeItem(at: media.url(file.managedPath)) }
+        }
+    }
+
+    /// Undoes file work whose rows will not be written: the managed copies
+    /// and the decrypted NCM output this import made.
+    public func abandonImport(_ item: ImportedMedia) {
+        switch item.placement {
+        case .managed(let placed):
+            for file in [placed.main] + placed.companions.values { try? FileManager.default.removeItem(at: media.url(file.managedPath)) }
+            try? finishOperation(placed.operationID)
+        case .existing(let assetID):
+            abandonPendingCompanions(for: assetID)
+        case .referenced:
+            break
+        }
+        if let operation = item.conversion?.operationID { abandonNCMOutput(operation) }
     }
 
     // MARK: delete_media
@@ -233,7 +294,10 @@ extension LibraryStore {
         }
         // Still referenced again (re-import of the same asset path)? Keep it.
         let referenced = try pool.read { db in
-            try Int.fetchOne(db, sql: "SELECT count(*) FROM media_location WHERE managed_path = ?", arguments: [payload.path]) ?? 0
+            try Int.fetchOne(db, sql: """
+                SELECT (SELECT count(*) FROM media_location WHERE managed_path = ?1)
+                     + (SELECT count(*) FROM media_companion WHERE managed_path = ?1)
+                """, arguments: [payload.path]) ?? 0
         }
         if referenced > 0 { try finishOperation(id); result.completed.append(id); return }
         if inUse.contains(payload.path) {
@@ -280,7 +344,7 @@ extension LibraryStore {
     public func compensateFileOperations(now: Int64 = LibraryStore.nowMs()) throws -> FileOperationRecovery {
         var result = FileOperationRecovery()
         let rows = try pool.read { db in
-            try Row.fetchAll(db, sql: "SELECT id, kind, state, payload FROM pending_file_operation WHERE kind IN ('import_media','delete_media','trash_user_file','ncm_output')")
+            try Row.fetchAll(db, sql: "SELECT id, kind, state, payload FROM pending_file_operation WHERE kind IN ('import_media','delete_media','trash_user_file','ncm_output','file_import')")
         }
         let fm = FileManager.default
         for row in rows {
@@ -316,6 +380,8 @@ extension LibraryStore {
                 let current = FileIdentity.of(URL(fileURLWithPath: payload.path))
                 if current == nil {
                     try finishOperation(id) { db in
+                        try db.execute(sql: "DELETE FROM ignore_rule WHERE (volume_uuid = ? AND file_id = ?) OR last_known_path = ?",
+                                       arguments: [payload.identity.volumeUUID, payload.identity.fileID, payload.path])
                         if let location = payload.locationID {
                             try db.execute(sql: "UPDATE media_location SET availability = 'removed' WHERE id = ?", arguments: [location])
                         }
@@ -330,8 +396,22 @@ extension LibraryStore {
             case "ncm_output":
                 let payload = try JSONDecoder().decode(NCMPayload.self, from: data)
                 let output = URL(fileURLWithPath: payload.output)
+                let identity = FileIdentity.of(output)
+                let referenced = try pool.read { db in
+                    try Int.fetchOne(db, sql: """
+                        SELECT count(*) FROM media_location
+                        WHERE last_known_path IN (?, ?)
+                           OR (? IS NOT NULL AND ? IS NOT NULL AND volume_uuid = ? AND file_id = ?)
+                        """, arguments: [payload.output, output.standardizedFileURL.path,
+                                         identity?.volumeUUID, identity?.fileID, identity?.volumeUUID, identity?.fileID]) ?? 0
+                } > 0
+                if referenced {
+                    try finishOperation(id)
+                    result.completed.append(id)
+                    continue
+                }
                 let complete = state == "written" && payload.digest != nil
-                    && FileIdentity.of(output)?.size == payload.expectedSize && HashFileArea.hashFile(output) == payload.digest
+                    && identity?.size == payload.expectedSize && HashFileArea.hashFile(output) == payload.digest
                 if complete {
                     result.waiting.append(id)  // the importer confirms it (creates or links the track)
                 } else if state == "prepared" || state == "written" {
@@ -339,6 +419,8 @@ extension LibraryStore {
                     try finishOperation(id)
                     result.failed.append(id)
                 }
+            case Self.filingKind:
+                try compensateFiling(id, payload: try JSONDecoder().decode(FilingPayload.self, from: data), into: &result)
             default:
                 continue
             }

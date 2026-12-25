@@ -3,7 +3,7 @@
 //  kmgccc_player
 //
 //  The music sources of a library that plays songs in place, and what
-//  deleting a song does with its file.
+//  importing and deleting songs do with their files.
 //
 
 import MotionKit
@@ -19,7 +19,11 @@ struct StoreSourceSettings: View {
     @Environment(\.motionPolicy) private var configuredMotionPolicy
 
     @State private var sources = LiveQueryModel<[SourceRow]>()
-    @State private var deletePolicy = ReferencedTrackDeletePolicy.onlyLibrary
+    /// What the library holds, whoever changed it.
+    @State private var stored = LiveQueryModel<StoreFilePreferences>()
+    /// What the controls show: a choice made here shows before it is saved.
+    @State private var preferences = StoreFilePreferences()
+    @State private var pendingSaves = 0
     @State private var pendingRemoval: SourceRow?
     @State private var isExpanded = false
 
@@ -33,27 +37,20 @@ struct StoreSourceSettings: View {
         VStack(alignment: .leading, spacing: 20) {
             sourceSection
                 .settingsSearchAnchor("library.sources")
-            deletePolicySection
-                .settingsSearchAnchor("library.deletion")
+            preferencesSection
         }
         .task(id: session.generation) {
             sources.start(session: session, dependency: ChangeDependency(collections: [.sources, .playlists])) { try $0.sources() }
-            deletePolicy = (try? await session.deletePolicy()) ?? .onlyLibrary
+            stored.start(session: session, dependency: StoreFilePreferences.dependency) { try StoreFilePreferences.read($0) }
         }
-        .onDisappear { sources.stop() }
-        .confirmationDialog(
-            "移除来源？",
-            isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
-            presenting: pendingRemoval
-        ) { source in
-            Button("移除来源", role: .destructive) {
-                pendingRemoval = nil
-                Task { await session.importer?.removeSource(source.id) }
-            }
-            Button("取消", role: .cancel) { pendingRemoval = nil }
-        } message: { _ in
-            Text("其中的歌曲将从资料库移除，原文件保留在原处。")
+        .onChange(of: stored.value) { _, value in
+            if let value, pendingSaves == 0 { show(value) }
         }
+        .onDisappear {
+            sources.stop()
+            stored.stop()
+        }
+        .sourceRemovalConfirmation($pendingRemoval, in: session)
     }
 
     private var sourceSection: some View {
@@ -139,32 +136,137 @@ struct StoreSourceSettings: View {
         .buttonStyle(.plain)
     }
 
-    private var deletePolicySection: some View {
+    private var preferencesSection: some View {
         SettingsSection("偏好设置") {
-            HStack(spacing: 12) {
-                Text("删除歌曲")
-                    .font(.callout)
-                Spacer(minLength: 8)
-                AppDialogCapsuleSlider(
-                    segments: ReferencedTrackDeletePolicy.allCases,
-                    selection: Binding(get: { deletePolicy }, set: save),
-                    label: { $0.dialogDisplayTitle }
-                )
+            VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack(spacing: 12) {
+                        Text("导入歌曲")
+                            .font(.callout)
+                        Spacer(minLength: 8)
+                        AppDialogCapsuleSlider(
+                            segments: ImportFilePlacement.allCases,
+                            selection: Binding(get: { preferences.importPlacement }, set: save),
+                            label: { $0.dialogDisplayTitle }
+                        )
+                    }
+                    if preferences.importPlacement != .inPlace { importFolderRow }
+                }
+                .settingsSearchAnchor("library.importPlacement")
+                HStack(spacing: 12) {
+                    Text("删除歌曲")
+                        .font(.callout)
+                    Spacer(minLength: 8)
+                    AppDialogCapsuleSlider(
+                        segments: ReferencedTrackDeletePolicy.allCases,
+                        selection: Binding(get: { preferences.deletePolicy }, set: save),
+                        label: { $0.dialogDisplayTitle }
+                    )
+                }
+                .settingsSearchAnchor("library.deletion")
+            }
+        }
+    }
+
+    private var importFolderRow: some View {
+        let folders = rows.filter { $0.kind == .directory }
+        let chosen = folders.first { $0.id == preferences.importFolderID }
+        return HStack(spacing: 12) {
+            Text("存放位置")
+                .font(.callout)
+            Spacer(minLength: 8)
+            Menu {
+                ForEach(folders) { folder in
+                    Button { save(folder: folder.id) } label: {
+                        if folder.id == preferences.importFolderID {
+                            Label(folder.displayName, systemImage: "checkmark")
+                        } else {
+                            Text(folder.displayName)
+                        }
+                    }
+                    .help(folder.lastKnownPath)
+                }
+                if !folders.isEmpty { Divider() }
+                Button("其他文件夹…", action: addFolder)
+            } label: {
+                Text(chosen?.displayName ?? "选择文件夹")
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            .audioDSPCapsuleButtonStyle()
+            .help(chosen?.lastKnownPath ?? "选择文件夹")
+        }
+    }
+
+    private func save(_ placement: ImportFilePlacement) {
+        var chosen = preferences
+        chosen.importPlacement = placement
+        save(chosen, problem: "未能保存导入方式") { try await $0.setImportPlacement(placement) }
+    }
+
+    private func save(folder: String) {
+        var chosen = preferences
+        chosen.importFolderID = folder
+        save(chosen, problem: "未能保存存放位置") { try await $0.setImportFolder(folder) }
+    }
+
+    private func addFolder() {
+        Task {
+            do {
+                _ = try await session.importer?.addFolder(to: session)
+            } catch {
+                Log.error("[StoreSourceSettings] import folder not added: \(error)", category: .library)
+                appSession.uiState.showSidebarNotice("未能添加这个文件夹", style: .warning)
             }
         }
     }
 
     private func save(_ policy: ReferencedTrackDeletePolicy) {
-        let previous = deletePolicy
-        deletePolicy = policy
+        var chosen = preferences
+        chosen.deletePolicy = policy
+        save(chosen, problem: "未能保存删除方式") { try await $0.setDeletePolicy(policy) }
+    }
+
+    /// Shows `chosen` at once. What the library holds takes over again when
+    /// the last save has ended, whether it succeeded or not.
+    private func save(_ chosen: StoreFilePreferences, problem: String,
+                      _ body: @escaping (StoreLibrarySession) async throws -> Void) {
+        show(chosen)
+        pendingSaves += 1
         Task {
             do {
-                try await session.setDeletePolicy(policy)
+                try await body(session)
             } catch {
-                Log.error("[StoreSourceSettings] delete policy not saved: \(error)", category: .library)
-                if deletePolicy == policy { deletePolicy = previous }
-                appSession.uiState.showSidebarNotice("未能保存删除方式", style: .warning)
+                Log.error("[StoreSourceSettings] \(problem): \(error)", category: .library)
+                appSession.uiState.showSidebarNotice(problem, style: .warning)
             }
+            let saved = try? await session.read { try StoreFilePreferences.read($0).value }
+            pendingSaves -= 1
+            if let saved, pendingSaves == 0 { show(saved) }
+        }
+    }
+
+    private func show(_ value: StoreFilePreferences) {
+        guard value != preferences else { return }
+        let policy = configuredMotionPolicy.resolving(accessibilityReduceMotion: reduceMotion)
+        withAnimation(policy.animation(for: motionTokens[.microInteraction])) { preferences = value }
+    }
+}
+
+extension View {
+    /// Asked in the settings and on the sources page before a source leaves.
+    func sourceRemovalConfirmation(_ pending: Binding<SourceRow?>, in session: StoreLibrarySession) -> some View {
+        confirmationDialog(
+            "移除“\(pending.wrappedValue?.displayName ?? "")”？",
+            isPresented: Binding(get: { pending.wrappedValue != nil }, set: { if !$0 { pending.wrappedValue = nil } }),
+            presenting: pending.wrappedValue
+        ) { source in
+            Button("移除来源", role: .destructive) {
+                Task { await session.importer?.removeSource(source.id) }
+            }
+            Button("取消", role: .cancel) {}
+        } message: { _ in
+            Text("其中的歌曲将从资料库移除，原文件保留在原处。")
         }
     }
 }

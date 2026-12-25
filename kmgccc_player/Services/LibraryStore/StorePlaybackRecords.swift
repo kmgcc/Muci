@@ -129,18 +129,40 @@ final class StorePlaybackHistory: PlaybackHistoryBackend {
     private let store: LibraryStore
     /// Row IDs of the items handed out, for deletion by item ID.
     private var rowIDs: [UUID: Int64] = [:]
+    /// In-flight background appends so session close waits for them before the store closes.
+    private var inFlightAppends: [UUID: Task<Bool, Never>] = [:]
 
     init(store: LibraryStore) {
         self.store = store
     }
 
     func append(_ entry: PlaybackHistoryEntry) async -> Bool {
-        do {
-            try await store.recordPlaybackEvent(Self.input(entry))
-            return true
-        } catch {
-            Log.error("[StoreHistory] append failed: \(error)", category: .library)
-            return false
+        let token = UUID()
+        let store = store
+        let input = Self.input(entry)
+        let task = Task<Bool, Never> {
+            do {
+                try await store.recordPlaybackEvent(input)
+                return true
+            } catch {
+                Log.error("[StoreHistory] append failed: \(error)", category: .library)
+                return false
+            }
+        }
+        inFlightAppends[token] = task
+        let succeeded = await task.value
+        inFlightAppends[token] = nil
+        return succeeded
+    }
+
+    /// Waits for every background append currently in flight before the store closes.
+    func drain() async {
+        while !inFlightAppends.isEmpty {
+            let pending = inFlightAppends
+            for (token, task) in pending {
+                _ = await task.value
+                inFlightAppends.removeValue(forKey: token)
+            }
         }
     }
 
@@ -230,6 +252,9 @@ final class StorePlaybackHistory: PlaybackHistoryBackend {
             playedMs: Int64((max(0, entry.playedSeconds) * 1000).rounded()),
             durationMs: Int64((max(0, entry.duration) * 1000).rounded()),
             outcome: entry.outcome,
+            title: entry.title,
+            artist: entry.artist,
+            album: entry.album,
             details: entry.details
         )
     }

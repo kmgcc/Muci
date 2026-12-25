@@ -191,13 +191,10 @@ enum DebugUIHooks {
         logState(action: action, appSession: appSession)
     }
 
-    /// Mirrors the sidebar row action: list pages push, the rest select.
+    /// Mirrors the sidebar row action.
     private static func select(_ target: BrowseSelection, in appSession: AppSessionHost) {
         guard let browse = appSession.storeSession?.browse else { return }
-        switch target {
-        case .allPlaylists, .allAlbums, .allArtists: browse.push(target)
-        default: browse.select(target)
-        }
+        browse.push(target)
         appSession.uiState.showLibrary()
     }
 

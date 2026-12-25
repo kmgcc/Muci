@@ -42,6 +42,8 @@ nonisolated struct TrackEditOriginal: Identifiable, Equatable, Sendable {
     /// Lyrics formats the track has; a save that replaces the lyrics clears
     /// the others (v1 keeps one TTML document).
     var lyricsFormats: Set<LyricsFormat>
+    /// Format of the text loaded into `draft.lyricsText`, if any.
+    var loadedLyricsFormat: LyricsFormat? = nil
 }
 
 @MainActor
@@ -72,6 +74,12 @@ final class StoreTrackEditor {
     nonisolated private static func original(_ fields: TrackEditFields) -> TrackEditOriginal? {
         guard let id = UUID(uuidString: fields.id) else { return nil }
         let ttml = fields.lyrics.first { $0.format == .ttml }.flatMap { LyricsFormatSupport.normalizedTTMLText($0.text) }
+        let fallback = ttml == nil
+            ? (fields.lyrics.first { $0.format != .ttml && !TrackEditValues.trimmed($0.text).isEmpty }
+                ?? fields.lyrics.first { !TrackEditValues.trimmed($0.text).isEmpty })
+            : nil
+        let loadedLyricsText = ttml ?? fallback?.text ?? ""
+        let loadedLyricsFormat: LyricsFormat? = ttml != nil ? .ttml : fallback?.format
         let draft = TrackEditDraft(
             title: fields.title, artist: fields.artist, album: fields.album, description: fields.description,
             genreTagsText: fields.genreTags.joined(separator: ", "), language: fields.language,
@@ -79,7 +87,7 @@ final class StoreTrackEditor {
             qqMusicSongMid: fields.qqMusicSongMid ?? "", metadataSource: fields.metadataSource ?? "",
             metadataFetchedAt: fields.metadataFetchedAt.flatMap { TrackEditValues.date($0) },
             metadataConfidence: fields.metadataConfidence,
-            lyricsText: ttml ?? "",
+            lyricsText: loadedLyricsText,
             artworkData: fields.artwork.flatMap { try? Data(contentsOf: $0.url) },
             lyricsOffsetMs: Double(fields.lyricsOffsetMs))
         return TrackEditOriginal(
@@ -87,7 +95,8 @@ final class StoreTrackEditor {
             albumArtist: fields.albumArtist, albumDescription: fields.albumDescription,
             artworkIsUserSelected: fields.artworkIsUserSelected,
             motionIsUserSelected: fields.motionIsUserSelected,
-            lyricsFormats: Set(fields.lyrics.map(\.format)))
+            lyricsFormats: Set(fields.lyrics.map(\.format)),
+            loadedLyricsFormat: loadedLyricsFormat)
     }
 
     // MARK: Saving
@@ -118,6 +127,9 @@ final class StoreTrackEditor {
         if edit.artwork != nil { saved.artworkIsUserSelected = true }
         if !edit.lyrics.isEmpty {
             saved.lyricsFormats = Set(edit.lyrics.compactMap { $0.value == nil ? nil : $0.key })
+            saved.loadedLyricsFormat = saved.lyricsFormats.contains(.ttml) ? .ttml
+                : saved.lyricsFormats.contains(.lrc) ? .lrc
+                : saved.lyricsFormats.contains(.text) ? .text : nil
         }
         return saved
     }
@@ -158,11 +170,26 @@ final class StoreTrackEditor {
             edit.externalIDs["qqmusic"] = mid.isEmpty ? .some(nil) : mid
         }
 
-        // Lyrics: one TTML document, or none.
-        let ttml = TrackLyricsDraft.storage(from: draft.lyricsText).ttmlText
-        if draft.lyricsText != old.lyricsText, ttml != TrackLyricsDraft.storage(from: old.lyricsText).ttmlText {
-            edit.lyrics[.ttml] = .some(ttml)
-            for format in original.lyricsFormats where format != .ttml { edit.lyrics[format] = .some(nil) }
+        // Lyrics: one TTML document, edited non-TTML lyrics, or cleared.
+        if draft.lyricsText != old.lyricsText {
+            let ttml = TrackLyricsDraft.storage(from: draft.lyricsText).ttmlText
+            let oldTTML = TrackLyricsDraft.storage(from: old.lyricsText).ttmlText
+            let trimmedNew = TrackEditValues.trimmed(draft.lyricsText)
+            if let ttml {
+                if ttml != oldTTML || original.loadedLyricsFormat != .ttml {
+                    edit.lyrics[.ttml] = .some(ttml)
+                    for format in original.lyricsFormats where format != .ttml { edit.lyrics[format] = .some(nil) }
+                }
+            } else if trimmedNew.isEmpty {
+                if !TrackEditValues.trimmed(old.lyricsText).isEmpty || !original.lyricsFormats.isEmpty {
+                    edit.lyrics[.ttml] = .some(nil)
+                    for format in original.lyricsFormats where format != .ttml { edit.lyrics[format] = .some(nil) }
+                }
+            } else {
+                let format: LyricsFormat = LyricsFormatSupport.looksLikeLRC(trimmedNew) ? .lrc : .text
+                edit.lyrics[format] = .some(trimmedNew)
+                for other in original.lyricsFormats where other != format { edit.lyrics[other] = .some(nil) }
+            }
         }
 
         if let artworkHash {

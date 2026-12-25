@@ -16,7 +16,9 @@ extension LibraryQueueSource {
     private static let partSuffix = "-selection"
     private static let lists: [(prefix: String, make: (String) -> BrowseSelection)] = [
         ("playlist-", BrowseSelection.playlist), ("sidebar-playlist-", BrowseSelection.playlist), ("all-playlists-", BrowseSelection.playlist),
-        (ownOrderPrefix, BrowseSelection.playlist), ("album-", BrowseSelection.album), ("artist-", BrowseSelection.artist)
+        ("home-playlist-", BrowseSelection.playlist), (ownOrderPrefix, BrowseSelection.playlist),
+        ("album-", BrowseSelection.album), ("home-album-", BrowseSelection.album),
+        ("artist-", BrowseSelection.artist), ("home-artist-", BrowseSelection.artist)
     ]
 
     /// Some songs picked out of the list on this page.
@@ -26,6 +28,7 @@ extension LibraryQueueSource {
     /// The list the queue came from, whole or in part.
     var list: BrowseSelection? {
         let name = isPart ? String(identity.dropLast(Self.partSuffix.count)) : identity
+        if name == "home-ranking" { return nil }
         if name == "allSongs" || name == "home" { return .allSongs }
         return Self.lists.first { name.hasPrefix($0.prefix) }.map { $0.make(String(name.dropFirst($0.prefix.count))) }
     }
@@ -60,8 +63,9 @@ final class StoreQueueFollower {
         guard let source, let scope = source.list?.trackScope else { return }
         if case .batch(let batch) = event {
             // Plays alone never move the songs of a running queue.
-            guard ChangeDependency(membership: scope).listAffected(by: batch) || !batch.orders.isEmpty else { return }
-            if !batch.orders.isEmpty { isReordered = true }
+            let orderChanged = scope.orderScope.map { batch.orders.contains("\($0.type):\($0.id)") } ?? false
+            guard ChangeDependency(membership: scope).listAffected(by: batch) || orderChanged else { return }
+            if orderChanged { isReordered = true }
         }
         update?.cancel()
         update = Task { [weak self, weak session] in

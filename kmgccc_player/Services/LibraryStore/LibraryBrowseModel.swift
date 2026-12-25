@@ -82,11 +82,10 @@ final class LibraryBrowseModel {
     /// their search field and focus.
     private(set) var searchResetToken = 0
 
-    /// Home drill-down (Home → All Albums → an album): back and forward
-    /// within it, most recent last. Picking from the sidebar leaves it.
+    /// The pages gone through, from the sidebar or by drilling down: back
+    /// and forward within them, most recent last.
     private(set) var backStack: [BrowseSelection] = []
     private(set) var forwardStack: [BrowseSelection] = []
-    private(set) var isHomeDrilldown = false
 
     /// What the toolbar's field searches the shown page for; the folder
     /// page has its own text.
@@ -121,6 +120,7 @@ final class LibraryBrowseModel {
 
     @ObservationIgnored private let storage: LibraryBrowseStorage
     @ObservationIgnored private var trackOrderRead: Task<Void, Never>?
+    @ObservationIgnored private var pendingCustomTrackScope: OrderScope?
     /// Saves run one after another so the last choice is the one stored.
     @ObservationIgnored private var lastSave: Task<Bool, Never>?
     /// Lists about to show their custom order, by saved scope.
@@ -129,9 +129,6 @@ final class LibraryBrowseModel {
     init(storage: LibraryBrowseStorage) {
         self.storage = storage
     }
-
-    /// The toolbar's Home pill: on Home, or anywhere reached from it.
-    var showsHomeNavigation: Bool { selection == .home || isHomeDrilldown }
 
     func loadOrders() async {
         do {
@@ -143,7 +140,8 @@ final class LibraryBrowseModel {
 
     // MARK: Selection
 
-    /// Shows `target`; picking the page already shown resets its search.
+    /// Shows `target` without recording the page left; `push` records it.
+    /// Picking the page already shown resets its search.
     func select(_ target: BrowseSelection) {
         searchResetToken += 1
         searchText = ""
@@ -162,42 +160,55 @@ final class LibraryBrowseModel {
     /// shown or remembered, the one it became takes its place.
     func replace(_ old: BrowseSelection, with new: BrowseSelection) {
         guard old != new else { return }
-        backStack = backStack.map { $0 == old ? new : $0 }
-        forwardStack = forwardStack.map { $0 == old ? new : $0 }
-        guard selection == old else { return }
-        selection = new
-        readTrackOrder()
+        if selection == old {
+            selection = new
+            readTrackOrder()
+        }
+        rewriteHistory { $0 == old ? new : $0 }
     }
 
-    /// Drills down within the Home context; Back returns to the page left.
+    /// Deleted pages: Back and Forward pass over them, and All Songs takes
+    /// the place of the one shown.
+    func forget(_ pages: [BrowseSelection]) {
+        if pages.contains(selection) { select(.allSongs) }
+        rewriteHistory { pages.contains($0) ? nil : $0 }
+    }
+
+    /// No page may follow itself, or Back would seem to do nothing.
+    private func rewriteHistory(_ change: (BrowseSelection) -> BrowseSelection?) {
+        func trail(_ pages: [BrowseSelection]) -> [BrowseSelection] {
+            var kept: [BrowseSelection] = []
+            for page in pages.reversed().compactMap(change) where page != kept.last ?? selection { kept.append(page) }
+            return kept.reversed()
+        }
+        backStack = trail(backStack)
+        forwardStack = trail(forwardStack)
+    }
+
+    /// Goes to `target`; Back returns to the page left.
     func push(_ target: BrowseSelection) {
         if selection != target {
             backStack.append(selection)
             forwardStack.removeAll()
         }
-        isHomeDrilldown = target != .home
         select(target)
     }
 
     func goBack() {
         guard let previous = backStack.popLast() else { return }
         forwardStack.append(selection)
-        isHomeDrilldown = previous != .home
         select(previous)
     }
 
     func goForward() {
         guard let next = forwardStack.popLast() else { return }
         backStack.append(selection)
-        isHomeDrilldown = next != .home
         select(next)
     }
 
-    /// The sidebar leaves the Home context.
     func clearHistory() {
         backStack.removeAll()
         forwardStack.removeAll()
-        isHomeDrilldown = false
     }
 
     // MARK: Toolbar
@@ -220,10 +231,7 @@ final class LibraryBrowseModel {
 
     /// Shows `target` and scrolls it to `trackID`.
     func reveal(_ trackID: String, in target: BrowseSelection) {
-        if target != selection {
-            clearHistory()
-            select(target)
-        }
+        if target != selection { push(target) }
         revealRequest = RevealRequest(selection: target, trackID: trackID, token: (revealRequest?.token ?? 0) + 1)
     }
 
@@ -266,8 +274,9 @@ final class LibraryBrowseModel {
     private func choose<Sort>(_ order: CollectionOrder<Sort>, _ list: WritableKeyPath<CollectionOrders, CollectionOrder<Sort>>,
                               for scope: OrderScope) {
         let shown = collectionOrders[keyPath: list]
-        guard order != shown else { return }
-        customEntries[scope]?.cancel()
+        let pending = customEntries.removeValue(forKey: scope)
+        pending?.cancel()
+        guard order != shown || pending != nil else { return }
         let saving = save(scope, order.sort.rawValue, order.ascending)
         // The arrangement is settled with the choice; reading it earlier
         // would show it the wrong way round for a moment.
@@ -276,15 +285,22 @@ final class LibraryBrowseModel {
             return
         }
         customEntries[scope] = Task {
-            guard await saving.value, !Task.isCancelled else { return }
+            let saved = await saving.value
+            guard !Task.isCancelled else { return }
+            self.customEntries[scope] = nil
+            guard saved else { return }
             self.collectionOrders[keyPath: list] = order
         }
     }
 
     /// The selected track list's order, saved for that list.
     func setTrackOrder(_ order: TrackOrder) {
-        guard let scope = selection.trackScope?.orderScope, order != trackOrder else { return }
+        guard let scope = selection.trackScope?.orderScope else { return }
+        let revertingPendingCustom = pendingCustomTrackScope == scope
+        guard order != trackOrder || revertingPendingCustom else { return }
         trackOrderRead?.cancel()
+        trackOrderRead = nil
+        pendingCustomTrackScope = nil
         let saving = save(scope, order.sort.rawValue, order.ascending)
         // As in `choose`.
         guard order.sort == .custom, trackOrder?.sort != .custom else {
@@ -292,8 +308,13 @@ final class LibraryBrowseModel {
             return
         }
         let target = selection
+        pendingCustomTrackScope = scope
         trackOrderRead = Task {
-            guard await saving.value, !Task.isCancelled, self.selection == target else { return }
+            let saved = await saving.value
+            guard !Task.isCancelled, self.selection == target else { return }
+            self.pendingCustomTrackScope = nil
+            self.trackOrderRead = nil
+            guard saved else { return }
             self.trackOrder = order
         }
     }
@@ -318,17 +339,19 @@ final class LibraryBrowseModel {
     func adoptCustomOrder(ascending: Bool, for selection: BrowseSelection) {
         switch selection {
         case .allPlaylists:
-            customEntries[.allPlaylists]?.cancel()
+            customEntries.removeValue(forKey: .allPlaylists)?.cancel()
             collectionOrders.playlists = CollectionOrder(sort: .custom, ascending: ascending)
         case .allAlbums:
-            customEntries[.allAlbums]?.cancel()
+            customEntries.removeValue(forKey: .allAlbums)?.cancel()
             collectionOrders.albums = CollectionOrder(sort: .custom, ascending: ascending)
         case .allArtists:
-            customEntries[.allArtists]?.cancel()
+            customEntries.removeValue(forKey: .allArtists)?.cancel()
             collectionOrders.artists = CollectionOrder(sort: .custom, ascending: ascending)
         default:
             guard self.selection == selection else { return }
             trackOrderRead?.cancel()
+            trackOrderRead = nil
+            pendingCustomTrackScope = nil
             trackOrder = TrackOrder(sort: .custom, ascending: ascending)
         }
     }
@@ -341,6 +364,8 @@ final class LibraryBrowseModel {
 
     private func readTrackOrder(keepsShown: Bool = false) {
         trackOrderRead?.cancel()
+        trackOrderRead = nil
+        pendingCustomTrackScope = nil
         if !keepsShown { trackOrder = nil }
         guard let scope = selection.trackScope else { return }
         let target = selection

@@ -19,10 +19,7 @@ struct SkinPreviewCard<Preview: View>: View {
     let title: String
     let isSelected: Bool
     let sidebar: SkinCardSidebarText?
-    /// Package previews fill the square; the built-in drawings sit at `previewSize` in its centre.
-    let previewFillsSquare: Bool
     let cardSize: CGSize
-    let previewSize: CGFloat
     let cornerRadius: CGFloat
     let titleFontSize: CGFloat
     @ViewBuilder let preview: () -> Preview
@@ -50,9 +47,7 @@ struct SkinPreviewCard<Preview: View>: View {
         title: String,
         isSelected: Bool,
         sidebar: SkinCardSidebarText? = nil,
-        previewFillsSquare: Bool = false,
         cardSize: CGSize = CGSize(width: 104, height: 124),
-        previewSize: CGFloat = 80,
         cornerRadius: CGFloat = 12,
         titleFontSize: CGFloat = 11,
         @ViewBuilder preview: @escaping () -> Preview,
@@ -61,9 +56,7 @@ struct SkinPreviewCard<Preview: View>: View {
         self.title = title
         self.isSelected = isSelected
         self.sidebar = sidebar
-        self.previewFillsSquare = previewFillsSquare
         self.cardSize = cardSize
-        self.previewSize = previewSize
         self.cornerRadius = cornerRadius
         self.titleFontSize = titleFontSize
         self.preview = preview
@@ -77,13 +70,7 @@ struct SkinPreviewCard<Preview: View>: View {
                 ZStack {
                     RoundedRectangle(cornerRadius: geometry.innerCornerRadius, style: .continuous)
                         .fill(previewSurfaceColor)
-                    if previewFillsSquare {
-                        preview()
-                    } else {
-                        preview()
-                            .scaleEffect(presentationStyle.fullscreenScale)
-                            .frame(width: previewSize, height: previewSize)
-                    }
+                    preview()
                 }
             }
             .background(outerShape.fill(cardBackgroundColor))

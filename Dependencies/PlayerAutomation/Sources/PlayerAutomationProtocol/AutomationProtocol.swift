@@ -6272,7 +6272,7 @@ public enum AutomationToolCatalog {
         "properties": .object([
             "values": .object([
                 "type": .string("object"),
-                "description": .string("Supported keys: referencedTrackDeletePolicy, automaticScanEnabled, automaticBackupEnabled, deferImportEnrichment, motionArtworkFetchEnabled, globalArtworkTintEnabled, audioVisualizationHDREnabled, dockProgressVisible, appearanceMode.")
+                "description": .string("Supported keys: referencedTrackDeletePolicy, importFilePlacement, importFolderSourceID, automaticScanEnabled, automaticBackupEnabled, deferImportEnrichment, motionArtworkFetchEnabled, globalArtworkTintEnabled, audioVisualizationHDREnabled, dockProgressVisible, appearanceMode.")
             ]),
             "expectedRevision": .object(["type": .string("string")]),
             "dryRun": .object(["type": .string("boolean")]),

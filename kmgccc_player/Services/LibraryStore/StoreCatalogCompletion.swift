@@ -90,13 +90,19 @@ final class StoreCatalogCompletion {
 
     // MARK: One album
 
+    private enum TrackOutcome {
+        case completed
+        case failed(String)
+        case skipped
+    }
+
     private func complete(_ id: String, _ context: BackgroundWorkContext) async -> BackgroundWorkOutcome {
         defer { currentTrack = nil }
         do {
             let tracks = try await session.read { store in
                 try store.enrichmentTracks([id] + store.enrichmentSiblings(of: id, limit: Self.albumLimit - 1))
             }
-            guard !tracks.isEmpty else { return .completed }
+            guard let target = tracks.first(where: { $0.id == id }), !target.isScanned else { return .completed }
             var motionError: Error?
             if AppSettings.isMotionArtworkFetchEnabled {
                 do { try await service.completeAlbumMotion(queries: tracks.map(LibraryMusicEnrichmentStore.query), context: context) } catch {
@@ -105,14 +111,20 @@ final class StoreCatalogCompletion {
                 }
             }
             var failure: String?
+            var succeeded = 0
+            var failed = 0
             for (index, track) in tracks.enumerated() {
                 try await context.checkpoint()
                 // A failed album lookup is tried again with the album's first song.
-                if let message = try await complete(track, motionError: index == 0 ? motionError : nil, context) { failure = message }
+                switch try await complete(track, motionError: index == 0 ? motionError : nil, context) {
+                case .completed: succeeded += 1
+                case .failed(let message): failed += 1; failure = message
+                case .skipped: break
+                }
             }
             guard let failure else { return .completed }
             lastError = failure
-            return tracks.count == 1 ? .failed(failure) : .completed
+            return succeeded == 0 && failed > 0 ? .failed(failure) : .completed
         } catch is CancellationError {
             return .cancelled
         } catch StoreLibrarySessionError.closed {
@@ -123,11 +135,11 @@ final class StoreCatalogCompletion {
         }
     }
 
-    private func complete(_ track: EnrichmentTrack, motionError: Error?, _ context: BackgroundWorkContext) async throws -> String? {
+    private func complete(_ track: EnrichmentTrack, motionError: Error?, _ context: BackgroundWorkContext) async throws -> TrackOutcome {
         let generation = session.jobGeneration
         guard let job = try await session.read({
             try $0.claimJob(.scanCatalog, for: .track(track.id), generation: generation, payload: track.scanKey)
-        }) else { return nil }
+        }) else { return .skipped }
         currentTrack = UUID(uuidString: track.id).map { ($0, track.title) }
         var failure = motionError
         do {
@@ -148,13 +160,13 @@ final class StoreCatalogCompletion {
         if let failure, MusicEnrichmentHelperError.isRetryable(failure) {
             let message = failure.localizedDescription
             _ = try await session.read { try $0.failJob(job.id, generation: generation, error: message) }
-            return message
+            return .failed(message)
         }
         try await session.read { store in
             try store.markEnrichmentScanned(track.id, scanKey: track.scanKey)
             try store.completeJob(job.id, generation: generation)
         }
-        return nil
+        return .completed
     }
 }
 

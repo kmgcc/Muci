@@ -24,7 +24,12 @@ extension LibraryStoreError {
 
 extension LibraryStoreError {
     /// Nothing else can be written either, so going on is pointless.
-    static func stopsWriting(_ error: any Error) -> Bool { isOutOfSpace(error) || isDamage(error) }
+    static func stopsWriting(_ error: any Error) -> Bool {
+        switch error {
+        case FilingError.folderUnavailable, FilingError.insufficientSpace: true
+        default: isOutOfSpace(error) || isDamage(error)
+        }
+    }
 }
 
 extension LibraryStore {
@@ -52,7 +57,8 @@ extension LibraryStore {
         defer { lease.release() }
         let info = try inspectBackup(backup)
         guard id == nil || info.libraryID == id else { throw BackupError.wrongLibrary }
-        guard info.schemaVersion == Schema.currentVersion else { throw BackupError.newerSchema }
+        if info.schemaVersion > Schema.currentVersion { throw BackupError.newerSchema }
+        if info.schemaVersion < Schema.currentVersion { throw BackupError.olderSchema }
 
         let files = FileManager.default
         let database = root.appendingPathComponent("Library.sqlite"), incoming = root.appendingPathComponent("Library.sqlite.restoring")

@@ -99,9 +99,13 @@ struct StoreCollectionListView: View {
             .onChange(of: browse.collectionOrders) { _, orders in
                 collections.show(list, for: .page, orders: orders)
             }
-            .onChange(of: itemCount) { _, count in
-                page?.itemCount = count
-                if count == 0 { page?.multiselect.clear() }
+            .onChange(of: orderedIDs) { _, ids in
+                page?.itemCount = ids.count
+                if ids.isEmpty {
+                    page?.multiselect.clear()
+                } else if page?.multiselect.isActive == true {
+                    page?.multiselect.prune(to: Set(ids))
+                }
             }
             .onChange(of: searchText.isEmpty) { page?.multiselect.clear() }
             .onDisappear {
@@ -199,7 +203,7 @@ struct StoreCollectionListView: View {
                     onCommitOrder: { orderedIDs in
                         let ids = orderedIDs.compactMap { keys[$0] }
                         let writes = StoreLibraryWrites(session: session, uiState: uiState)
-                        Task { await writes.saveCollectionOrder(ids, for: selection) }
+                        return await writes.saveCollectionOrder(ids, for: selection)
                     },
                     rowContent: { item, _, _ in
                         row(item.row, false)

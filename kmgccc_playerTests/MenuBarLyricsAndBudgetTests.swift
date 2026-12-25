@@ -340,6 +340,7 @@ final class MenuBarLyricsAndBudgetTests: XCTestCase {
             "menuBarIconStyle", "menuBarWordmarkColorMode",
             "menuBarCapsuleBackgroundEnabled", "menuBarFixedWidthEnabled",
             "menuBarNymphaeaDotEffect",
+            "menuBarWordmarkAudioReactiveEnabled", "menuBarSpectrumAudioReactiveEnabled",
         ]
         let saved = keys.map { defaults.object(forKey: $0) }
         defer { zip(keys, saved).forEach { defaults.set($1, forKey: $0) } }
@@ -347,6 +348,8 @@ final class MenuBarLyricsAndBudgetTests: XCTestCase {
 
         let settings = AppSettings.shared
         XCTAssertEqual(settings.menuBarIconStyle, .wordmark)
+        XCTAssertTrue(settings.menuBarWordmarkAudioReactiveEnabled)
+        XCTAssertTrue(settings.menuBarSpectrumAudioReactiveEnabled)
         XCTAssertEqual(settings.menuBarWordmarkColorMode, .dualTone)
         XCTAssertTrue(settings.menuBarCapsuleBackgroundEnabled)
         XCTAssertFalse(settings.menuBarFixedWidthEnabled)

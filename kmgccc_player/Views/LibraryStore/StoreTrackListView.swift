@@ -19,6 +19,7 @@ struct StoreTrackListView: View {
 
     @State private var page: StoreTrackListPage?
     @State private var header = LiveQueryModel<StoreDetailHeader?>()
+    @State private var headerSelection: BrowseSelection?
     @State private var scrollFadeTopChromeInset: CGFloat = 0
     @State private var scrollPosition = ScrollPosition()
     @State private var rowsTop: CGFloat = 0
@@ -50,10 +51,22 @@ struct StoreTrackListView: View {
                 if let page { browse.setActiveTrackPage(page) }
                 if hasHeader {
                     browse.header.begin(selection)
+                    headerSelection = selection
+                    header.stop()
                     header.start(session: session, selection: selection)
                 } else {
+                    headerSelection = nil
                     header.stop()
                 }
+            }
+            .onChange(of: header.value) { _, newValue in
+                guard hasHeader, headerSelection == selection, browse.selection == selection,
+                      case .some(nil) = newValue else { return }
+                browse.forget([selection])
+            }
+            .onChange(of: page?.ids) { _, newIDs in
+                guard let page, newIDs != nil, page.multiselect.isActive else { return }
+                page.multiselect.prune(to: Set(page.orderedUUIDs))
             }
             .onChange(of: browse.trackOrder) {
                 page?.show(order: order)
@@ -76,6 +89,7 @@ struct StoreTrackListView: View {
                 if let page { browse.clearActiveTrackPage(page) }
                 page?.stop()
                 page = nil
+                headerSelection = nil
                 header.stop()
                 browse.header.end(selection)
             }
@@ -103,7 +117,9 @@ struct StoreTrackListView: View {
                 page.summary.refresh()
             }
         } else if let page, let ids = page.ids {
-            if ids.isEmpty, page.isSearching, page.moreIDs.isEmpty, !hasHeader {
+            if hasHeader, case .some(nil) = header.value {
+                PlaylistDetailSkeletonView(showHeader: hasHeader)
+            } else if ids.isEmpty, page.isSearching, page.moreIDs.isEmpty, !hasHeader {
                 noResultsView(page.searchText)
             } else if ids.isEmpty, !page.isSearching, !hasHeader {
                 LibraryNoSongsView(onImport: session.importer.map { importer in
@@ -401,9 +417,10 @@ private struct StoreTrackRows: View {
             onBeginReorder: { page.multiselect.isDragActive = true },
             onEndReorder: { page.multiselect.isDragActive = false },
             onCommitOrder: { orderedIDs in
+                guard let session else { return false }
                 let selection = page.selection
-                let writes = session.map { StoreLibraryWrites(session: $0, uiState: uiState) }
-                Task { await writes?.saveCustomOrder(orderedIDs.map(\.uuidString), for: selection) }
+                let writes = StoreLibraryWrites(session: session, uiState: uiState)
+                return await writes.saveCustomOrder(orderedIDs.map(\.uuidString), for: selection)
             },
             rowContent: { item, isSelected, continuity in
                 let index = indices[item.id] ?? 0
@@ -575,6 +592,14 @@ private struct StoreTrackRows: View {
                 }
             } label: {
                 Label("添加到播放列表...", systemImage: "plus.circle")
+            }
+        }
+
+        if let moveToFolder = trackActions.moveToFolder, trackActions.canMoveToFolder(selected) {
+            Button {
+                finish { await moveToFolder(selected) }
+            } label: {
+                Label("移到音乐文件夹", systemImage: "folder")
             }
         }
 

@@ -44,6 +44,7 @@ extension LibraryStore {
         try await perform { db, context in
             try db.execute(sql: "DELETE FROM playlist WHERE id = ?", arguments: [id])
             guard db.changesCount > 0 else { return }
+            try db.execute(sql: "DELETE FROM collection_custom_position WHERE scope_type = 'allPlaylists' AND item_id = ?", arguments: [id])
             try context.tombstone(db, "playlist", id)
             context.batch.playlists.insert(id)
             context.batch.playlistEntries.insert(id)
@@ -75,7 +76,7 @@ extension LibraryStore {
     }
 
     func insertEntries(_ db: Database, playlist id: String, trackIDs: [String], at index: Int?,
-                               context: inout CommandContext) throws -> AssignmentOutcome {
+                       promotingExisting: Bool = true, context: inout CommandContext) throws -> AssignmentOutcome {
         guard try Bool.fetchOne(db, sql: "SELECT 1 FROM playlist WHERE id = ?", arguments: [id]) == true else { throw CommandError.notFound(id) }
         guard !trackIDs.isEmpty else { return AssignmentOutcome() }
         let known = try existingTracks(db, trackIDs)
@@ -84,10 +85,12 @@ extension LibraryStore {
         let fresh = trackIDs.filter { known.contains($0) && !members.contains($0) && seen.insert($0).inserted }
         var changed = false
         try forgetExclusions(db, playlist: id, tracks: trackIDs.filter(known.contains))
-        for track in trackIDs where known.contains(track) {
-            if members.contains(track) {
-                try db.execute(sql: "UPDATE playlist_entry SET manual = 1 WHERE playlist_id = ? AND track_id = ? AND manual = 0", arguments: [id, track])
-                changed = changed || db.changesCount > 0
+        if promotingExisting {
+            for track in trackIDs where known.contains(track) {
+                if members.contains(track) {
+                    try db.execute(sql: "UPDATE playlist_entry SET manual = 1 WHERE playlist_id = ? AND track_id = ? AND manual = 0", arguments: [id, track])
+                    changed = changed || db.changesCount > 0
+                }
             }
         }
         if !fresh.isEmpty {
@@ -97,7 +100,7 @@ extension LibraryStore {
             let isReversed = try Self.isCustomReversed(db, .playlist(id))
             let shown = min(max(index ?? count, 0), count)
             let start = isReversed && index != nil ? count - shown : shown
-            let joining = isReversed && index != nil ? fresh.reversed() : fresh
+            let joining = isReversed ? fresh.reversed() : fresh
             // Positions stay 0..<n: open a gap of `fresh.count` at `start`.
             try db.execute(sql: "UPDATE playlist_entry SET position = position + ? WHERE playlist_id = ? AND position >= ?",
                            arguments: [fresh.count, id, start])

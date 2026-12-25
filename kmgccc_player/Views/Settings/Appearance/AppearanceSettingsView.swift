@@ -23,7 +23,6 @@ struct AppearanceSettingsView: View {
     @Environment(\.motionPolicy) private var configuredMotionPolicy
 
     @State private var artworkTintMode: AppSettings.ArtworkTintMode = AppSettings.shared.artworkTintMode
-    @State private var audioVisualizationHDREnabled: Bool = AppSettings.shared.audioVisualizationHDREnabled
     @State private var motionArtworkEnabled: Bool = AppSettings.shared.motionArtworkEnabled
     @State private var lyricsBackgroundMode: AppSettings.LyricsBackgroundMode = AppSettings.shared.lyricsBackgroundMode
     @State private var homeCardMaterialMode: AppSettings.HomeCardMaterialMode = AppSettings.shared.homeCardMaterialMode
@@ -88,12 +87,8 @@ struct AppearanceSettingsView: View {
                         Divider()
                             .frame(height: 18)
 
-                        SettingsSwitchRow(
-                            title: "HDR 效果",
-                            isOn: $audioVisualizationHDREnabled,
-                            info: "开启后部分视觉元素会使用 HDR 来增强可读性与视觉效果。需要支持的显示器。"
-                        )
-                        .frame(maxWidth: .infinity)
+                        HDREffectSwitchRow()
+                            .frame(maxWidth: .infinity)
                     }
 
                     SettingsSwitchRow(
@@ -174,7 +169,6 @@ struct AppearanceSettingsView: View {
         }
         .onAppear {
             artworkTintMode = settings.artworkTintMode
-            audioVisualizationHDREnabled = settings.audioVisualizationHDREnabled
             motionArtworkEnabled = settings.motionArtworkEnabled
             lyricsBackgroundMode = settings.lyricsBackgroundMode
             homeCardMaterialMode = settings.homeCardMaterialMode
@@ -185,9 +179,6 @@ struct AppearanceSettingsView: View {
             Task { @MainActor in
                 await themeStore.refreshPalette(reason: "settings_artwork_tint_mode_change")
             }
-        }
-        .onChange(of: audioVisualizationHDREnabled) { _, newValue in
-            settings.audioVisualizationHDREnabled = newValue
         }
         .onChange(of: motionArtworkEnabled) { _, newValue in
             settings.motionArtworkEnabled = newValue

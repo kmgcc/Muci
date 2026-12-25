@@ -384,16 +384,11 @@ struct LyricsSearchHelper {
     ///   - candidate: The candidate to fetch lyrics for
     ///   - mode: LDDC mode (for conversion)
     ///   - translation: Whether to include translation
-    ///   - stripMetadata: Whether to strip metadata from converted TTML
     /// - Returns: TTML lyrics content, no-lyrics marker, or failed marker.
     private static func fetchLyricsContent(
         candidate: LDDCCandidate,
         mode: LDDCMode = .verbatim,
         translation: Bool = true,
-        stripMetadata: Bool = UserDefaults.standard.object(forKey: "lddc.stripExtraInfo") as? Bool ?? true,
-        fixTimingIssues: Bool = UserDefaults.standard.object(forKey: "lddc.fixTimingProblems") as? Bool ?? true,
-        inferBackgroundVocals: Bool = UserDefaults.standard.object(forKey: "lddc.inferBackgroundVocals") as? Bool ?? true,
-        inferDuetVocals: Bool = UserDefaults.standard.object(forKey: "lddc.inferDuetVocals") as? Bool ?? true,
         amllDBService: AMLLDBService
     ) async -> FetchLyricsContentResult {
         guard !Task.isCancelled else { return .failed }
@@ -420,94 +415,34 @@ struct LyricsSearchHelper {
 
             // LDDC candidates need conversion
             let client = LDDCClient.shared
-
+            let lyrics: String
+            var translatedLyrics: String?
             if translation {
-                let (origLyrics, transLyrics): (String, String?)
-                do {
-                    (origLyrics, transLyrics) = try await client.fetchByIdSeparate(
-                        candidate: candidate,
-                        mode: mode,
-                        requestTimeout: LDDCSourceHealthStore.slowSourceTimeout,
-                        policy: .adaptive
-                    )
-                } catch {
-                    throw error
-                }
-                guard !Task.isCancelled else { return .failed }
-
-                let ttml: String
-                if let trans = transLyrics, !trans.isEmpty {
-                    do {
-                        ttml = try await TTMLConverter.shared.convertToTTMLWithTranslation(
-                            origLyrics: origLyrics,
-                            transLyrics: trans,
-                            stripMetadata: stripMetadata,
-                            fixTimingIssues: fixTimingIssues,
-                            inferBackgroundVocals: inferBackgroundVocals,
-                            inferDuetVocals: inferDuetVocals
-                        )
-                    } catch {
-                        throw error
-                    }
-                    guard let normalized = LyricsFormatSupport.normalizedTTMLText(ttml) else {
-                        Self.logger.warning("[LyricsSearchHelper] LDDC conversion with translation produced invalid TTML")
-                        return .failed
-                    }
-                    Self.logger.info("[LyricsSearchHelper] LDDC converted with translation: \(normalized.count) bytes")
-                    return .success(normalized)
-                } else {
-                    do {
-                        ttml = try await TTMLConverter.shared.convertToTTML(
-                            rawLyrics: origLyrics,
-                            stripMetadata: stripMetadata,
-                            fixTimingIssues: fixTimingIssues,
-                            inferBackgroundVocals: inferBackgroundVocals,
-                            inferDuetVocals: inferDuetVocals
-                        )
-                    } catch {
-                        throw error
-                    }
-                    guard let normalized = LyricsFormatSupport.normalizedTTMLText(ttml) else {
-                        Self.logger.warning("[LyricsSearchHelper] LDDC conversion produced invalid TTML")
-                        return .failed
-                    }
-                    Self.logger.info("[LyricsSearchHelper] LDDC converted (no translation): \(normalized.count) bytes")
-                    return .success(normalized)
-                }
+                (lyrics, translatedLyrics) = try await client.fetchByIdSeparate(
+                    candidate: candidate,
+                    mode: mode,
+                    requestTimeout: LDDCSourceHealthStore.slowSourceTimeout,
+                    policy: .adaptive
+                )
             } else {
-                let lyrics: String
-                do {
-                    lyrics = try await client.fetchById(
-                        candidate: candidate,
-                        mode: mode,
-                        translation: false,
-                        requestTimeout: LDDCSourceHealthStore.slowSourceTimeout,
-                        policy: .adaptive
-                    )
-                } catch {
-                    throw error
-                }
-                guard !Task.isCancelled else { return .failed }
-                let ttml: String
-                do {
-                    ttml = try await TTMLConverter.shared.convertToTTML(
-                        rawLyrics: lyrics,
-                        stripMetadata: stripMetadata,
-                        fixTimingIssues: fixTimingIssues,
-                        inferBackgroundVocals: inferBackgroundVocals,
-                        inferDuetVocals: inferDuetVocals
-                    )
-                } catch {
-                    throw error
-                }
-                guard let normalized = LyricsFormatSupport.normalizedTTMLText(ttml) else {
-                    Self.logger.warning("[LyricsSearchHelper] LDDC conversion produced invalid TTML")
-                    return .failed
-                }
-                Self.logger.info("[LyricsSearchHelper] LDDC converted: \(normalized.count) bytes")
-                return .success(normalized)
+                lyrics = try await client.fetchById(
+                    candidate: candidate,
+                    mode: mode,
+                    translation: false,
+                    requestTimeout: LDDCSourceHealthStore.slowSourceTimeout,
+                    policy: .adaptive
+                )
             }
-        } catch LRCConversionError.instrumentalPlaceholderLyrics {
+            guard !Task.isCancelled else { return .failed }
+
+            let ttml = try await LyricsTTMLConverter.ttml(
+                from: lyrics,
+                translation: translatedLyrics,
+                options: .onlineSearch()
+            )
+            Self.logger.info("[LyricsSearchHelper] LDDC converted: \(ttml.count) bytes")
+            return .success(ttml)
+        } catch LyricsConversionError.instrumentalPlaceholder {
             Self.logger.info("[LyricsSearchHelper] LDDC returned instrumental placeholder lyrics; treating as no lyrics")
             return .noLyrics
         } catch {

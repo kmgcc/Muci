@@ -2,16 +2,14 @@
 //  WhatsNewConfig.swift
 //  myPlayer2
 //
-//  kmgccc_player - WhatsNew presentation configuration and state management
+//  kmgccc_player - Which build announces itself, and who has seen it
 //
 
 import Foundation
-import WhatsNewKit
 
 enum WhatsNewConfig {
 
     static let targetBuild = AppBuild(30)
-    static let whatsNewVersion = WhatsNew.Version(major: 2, minor: 6, patch: 0)
 
     private static let lastSeenBuildKey = "kmgccc_player.lastSeenWhatsNewBuild"
 

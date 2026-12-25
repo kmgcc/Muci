@@ -63,6 +63,7 @@ final class StoreLibrarySession {
     private weak var scheduler: BackgroundWorkScheduler?
     private var sourceAccess = StoreSourceAccess()
     private var fileOperationRetry: Task<Void, Never>?
+    private var removingSources: [String: Int] = [:]
     private var recyclesDeletedSongs = false
     private var isClosing = false
     private var isClosed = false
@@ -294,11 +295,66 @@ final class StoreLibrarySession {
         UUID(uuidString: id).flatMap { playback?.sourceRoots.snapshot()[$0]?.url }
     }
 
+    func isRemovingSource(_ id: String) -> Bool {
+        (removingSources[id] ?? 0) > 0
+    }
+
+    /// Removes emptied album and artist pages from the current selection and
+    /// navigation history (playlists may legitimately remain empty).
+    func leaveEmptyPages(including extra: [BrowseSelection] = []) async {
+        guard let browse, isOpen else { return }
+        var seen = Set<BrowseSelection>()
+        let candidates = (extra.filter { $0 == browse.selection } + [browse.selection] + browse.backStack + browse.forwardStack).filter { page in
+            guard seen.insert(page).inserted else { return false }
+            switch page {
+            case .album, .artist: return true
+            default: return false
+            }
+        }
+        guard !candidates.isEmpty else { return }
+        let emptied = try? await read { store in
+            try candidates.filter { page in
+                switch page {
+                case .album(let id): try store.trackIDs(albums: [id]).isEmpty
+                case .artist(let id): try store.trackIDs(artists: [id]).isEmpty
+                default: false
+                }
+            }
+        }
+        if let emptied, !emptied.isEmpty { browse.forget(emptied) }
+    }
+
     /// Takes a source out; its songs leave the library and the files stay.
+    /// What still reads it ends first: the removal takes its turn behind a
+    /// running import, and would otherwise wait for all of it.
     func removeSource(_ id: String) async throws {
         guard let store else { throw StoreLibrarySessionError.closed }
-        try await operations.run(as: .other) { _ = try await store.removeSource(id) }
+        removingSources[id, default: 0] += 1
+        importer?.stopReading(id)
+        sync?.leave(id)
+        let enrichment = work?.enrichment
+        enrichment?.suspendWaits()
+        var didSucceed = false
+        defer {
+            enrichment?.resumeWaits()
+            if let count = removingSources[id] {
+                if count <= 1 {
+                    removingSources[id] = nil
+                    if !didSucceed { sync?.follow(source: id) }
+                } else {
+                    removingSources[id] = count - 1
+                }
+            }
+        }
+        let path = try await read { try $0.sources().value.first { $0.id == id }?.lastKnownPath }
+        try await operations.run(as: .other) {
+            // An import that ended without songs drops its new source itself.
+            do { _ = try await store.removeSource(id) } catch CommandError.notFound {}
+        }
+        didSucceed = true
         openSources([], closing: [id])
+        importer?.forget(source: id, at: path)
+        await leaveEmptyPages()
     }
 
     // MARK: Settings
@@ -306,7 +362,11 @@ final class StoreLibrarySession {
     /// What deleting a song does with its in-place file (v1's default:
     /// nothing).
     func deletePolicy() async throws -> ReferencedTrackDeletePolicy {
-        guard case .text(let value)? = try await read({ try $0.setting("referencedTrackDeletePolicy") }) else { return .onlyLibrary }
+        try await read { try Self.deletePolicy(in: $0) }
+    }
+
+    nonisolated static func deletePolicy(in store: LibraryStore) throws -> ReferencedTrackDeletePolicy {
+        guard case .text(let value)? = try store.setting("referencedTrackDeletePolicy") else { return .onlyLibrary }
         return ReferencedTrackDeletePolicy(rawValue: value) ?? .onlyLibrary
     }
 
@@ -384,19 +444,23 @@ final class StoreLibrarySession {
     func track(_ task: Task<Void, Never>) { tasks.append(task) }
 
     func quiesce() async {
+        fileOperationRetry?.cancel()
+        fileOperationRetry = nil
+        // Cancel and await session-scoped tasks (including sync.start and
+        // work.start) before stopping services or revoking the scheduler owner.
+        while !tasks.isEmpty {
+            let running = tasks
+            tasks.removeAll()
+            running.forEach { $0.cancel() }
+            for task in running { await task.value }
+        }
         if let sync { await sync.stop() }
         if let work { await work.stop() }
         if let backgroundOwner { scheduler?.revoke(owner: backgroundOwner) }
         await operations.quiesceAndWait()
-        fileOperationRetry?.cancel()
-        fileOperationRetry = nil
         let stops = liveQueryStops.values
         liveQueryStops.removeAll()
         for stop in stops { await stop() }
-        let running = tasks
-        tasks.removeAll()
-        running.forEach { $0.cancel() }
-        for task in running { await task.value }
     }
 
     /// §11.4 steps 1, 3, 4: stop work, checkpoint, close, drop the lease.
@@ -422,7 +486,7 @@ final class StoreLibrarySession {
         }
         if let thumbnails {
             self.thumbnails = nil
-            await thumbnails.flush()
+            await thumbnails.close()
         }
         if let store {
             self.store = nil

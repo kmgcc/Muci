@@ -99,7 +99,6 @@
 "settings.lyrics.preview_en" = "Snow edits the world into fewer words";
 "settings.lyrics.preview_translation" = "Translation: 雪把世界删改成更少的字 Snow edits the world into fewer words";
 
-
 // MARK: - Settings LED
 "settings.led.live_preview" = "实时预览";
 "settings.led.config" = "配置";
@@ -220,28 +219,6 @@
 "header.import_artwork" = "导入封面";
 "header.restore_default_album_artwork" = "恢复默认专辑封面";
 
-// MARK: - Search LDDC
-"search.lddc.title" = "歌词查找 (LDDC)";
-"search.lddc.song" = "歌名";
-"search.lddc.artist" = "艺人";
-"search.lddc.mode" = "模式";
-"search.lddc.translation" = "翻译";
-"search.lddc.platform" = "平台";
-"search.lddc.search" = "搜索";
-"search.lddc.results_count" = "搜索结果 (%d)";
-"search.lddc.preview" = "歌词预览";
-"search.lddc.apply" = "应用到本曲";
-"search.lddc.original" = "原文";
-"search.lddc.translated" = "翻译";
-"search.lddc.close" = "关闭";
-"search.lddc.partial_failed" = "部分平台搜索失败：\n%@";
-"search.lddc.not_found" = "未找到歌词";
-"search.lddc.qm" = "QQ音乐";
-"search.lddc.kg" = "酷狗";
-"search.lddc.ne" = "网易云";
-"search.lddc.mode_line" = "逐行";
-"search.lddc.mode_verbatim" = "逐词";
-
 // MARK: - Errors
 "error.lddc.not_running" = "LDDC 服务未运行";
 "error.lddc.health_failed" = "LDDC 服务健康检查失败";
@@ -251,11 +228,6 @@
 "error.lddc.port_failed" = "无法找到可用端口";
 "error.lddc.request_failed" = "请求失败: %@";
 "error.lddc.invalid_resp" = "服务端返回无效响应";
-"error.ttml.script_not_found" = "转换脚本未找到: %@";
-"error.ttml.python_not_found" = "Python 运行环境未找到";
-"error.ttml.output_not_found" = "TTML 输出文件未生成";
-"error.ttml.failed" = "转换失败: %@";
-"error.ttml.unknown" = "未知错误";
 
 // MARK: - Mini Player
 "mini.not_playing" = "未在播放";
@@ -313,7 +285,6 @@
 
 "cover.no_results" = "未找到封面";
 "artwork.renovation.decline" = "我不需要";
-
 
 // MARK: - External playback access
 "external.access.checking" = "正在检查";

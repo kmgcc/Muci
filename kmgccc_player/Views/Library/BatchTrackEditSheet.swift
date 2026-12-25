@@ -144,6 +144,7 @@ struct BatchTrackEditSheet: View {
         }
         .frame(width: 1120, height: 812)
         .appPopupSurface()
+        .dismissTextEditingOnOutsideClick()
         .tint(themeStore.accentColor)
         .accentColor(themeStore.accentColor)
         .onAppear {
@@ -1024,8 +1025,9 @@ struct BatchTrackEditSheet: View {
         restoreWindowLyricsAfterDismiss = windowLyricsWasVisible
         didSuspendWindowLyricsSurface = false
 
-        print(
-            "[BatchTrackEditSheet] Enter batch editor. windowLyricsVisibleBefore=\(windowLyricsWasVisible)"
+        Log.debug(
+            "[BatchTrackEditSheet] Enter batch editor. windowLyricsVisibleBefore=\(windowLyricsWasVisible)",
+            category: .lyrics
         )
 
         uiState.lyricsPanelSuppressedByModal = true
@@ -1036,12 +1038,12 @@ struct BatchTrackEditSheet: View {
         NativeLyricsSurfaceManager.shared.setSeekHandler(seekHandler, for: .batchPreview)
 
         guard windowLyricsWasVisible else {
-            print("[BatchTrackEditSheet] Window lyrics already hidden; no suspension needed.")
+            Log.debug("[BatchTrackEditSheet] Window lyrics already hidden; no suspension needed.", category: .lyrics)
             return
         }
 
         didSuspendWindowLyricsSurface = true
-        print("[BatchTrackEditSheet] Suspending window lyrics surface while batch editor is open.")
+        Log.debug("[BatchTrackEditSheet] Suspending window lyrics surface while batch editor is open.", category: .lyrics)
         LyricsSurfaceManager.shared.reportMainVisible(false)
     }
 
@@ -1049,17 +1051,18 @@ struct BatchTrackEditSheet: View {
         NativeLyricsSurfaceManager.shared.setSeekHandler(nil, for: .batchPreview)
         uiState.lyricsPanelSuppressedByModal = false
 
-        print(
-            "[BatchTrackEditSheet] Leave batch editor. windowLyricsWasVisibleBefore=\(restoreWindowLyricsAfterDismiss), didSuspend=\(didSuspendWindowLyricsSurface)"
+        Log.debug(
+            "[BatchTrackEditSheet] Leave batch editor. windowLyricsWasVisibleBefore=\(restoreWindowLyricsAfterDismiss), didSuspend=\(didSuspendWindowLyricsSurface)",
+            category: .lyrics
         )
 
         guard restoreWindowLyricsAfterDismiss else {
-            print("[BatchTrackEditSheet] Not restoring window lyrics because it was not visible before entering batch editor.")
+            Log.debug("[BatchTrackEditSheet] Not restoring window lyrics because it was not visible before entering batch editor.", category: .lyrics)
             didSuspendWindowLyricsSurface = false
             return
         }
 
-        print("[BatchTrackEditSheet] Restoring window lyrics surface after batch editor dismissal.")
+        Log.debug("[BatchTrackEditSheet] Restoring window lyrics surface after batch editor dismissal.", category: .lyrics)
         LyricsSurfaceManager.shared.reportMainVisible(true)
         lyricsVM.ensureLyricsLoaded(
             presentation: playbackCoordinator.presentation,

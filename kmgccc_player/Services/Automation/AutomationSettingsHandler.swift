@@ -40,6 +40,8 @@ struct AutomationSettingsHandler {
     // MARK: Settings
 
     private static let policyKey = "referencedTrackDeletePolicy"
+    private static let placementKey = StoreLibrarySession.importPlacementKey
+    private static let folderKey = StoreLibrarySession.importFolderKey
     private static let scanKey = StoreSyncService.automaticKey
     private static let backupKey = LibraryStore.automaticBackupKey
 
@@ -47,12 +49,16 @@ struct AutomationSettingsHandler {
         var values = automationSettingsValues(try await call.session.deletePolicy())
         values[Self.scanKey] = .boolean(call.session.sync?.isAutomatic ?? true)
         values[Self.backupKey] = .boolean(try await call.session.backsUpAutomatically())
+        values[Self.placementKey] = .string(await call.session.importPlacement().rawValue)
+        values[Self.folderKey] = try await call.session.importFolder().map { AutomationJSONValue.string($0.id) } ?? AutomationJSONValue.null
         return values
     }
 
     /// The library's own switches.
     private func applyLibrarySettings(_ values: [String: AutomationJSONValue], _ session: StoreLibrarySession) async throws {
         if case .boolean(let enabled)? = values[Self.scanKey] { try await session.sync?.setAutomatic(enabled) }
+        if case .string(let raw)? = values[Self.placementKey], let placement = ImportFilePlacement(rawValue: raw) { try await session.setImportPlacement(placement) }
+        if case .string(let id)? = values[Self.folderKey] { try await session.setImportFolder(id) }
         if case .boolean(let enabled)? = values[Self.backupKey] { try await session.setBacksUpAutomatically(enabled) }
     }
 
@@ -70,6 +76,12 @@ struct AutomationSettingsHandler {
         guard !requested.isEmpty else { throw AutomationParameterError.invalidValue("values") }
         let normalized = normalizeAutomationSettings(requested, referencedLibrary: !call.session.isManaged)
         if let issue = normalized.issues.first { throw AutomationParameterError.invalidValue(issue) }
+        if case .string(let id)? = normalized.values[Self.folderKey] {
+            let sources = try await call.session.read { try $0.sources().value }
+            guard sources.contains(where: { $0.id == id && $0.kind == .directory }) else {
+                throw AutomationParameterError.invalidValue("\(Self.folderKey) must be the ID of a directory Source.")
+            }
+        }
         let current = try await expected(call), next = current.merging(normalized.values) { $1 }, dryRun = try call.dryRun()
         if !dryRun {
             if case .string(let raw)? = normalized.values[Self.policyKey], let policy = ReferencedTrackDeletePolicy(rawValue: raw), current[Self.policyKey] != .string(raw) {
@@ -78,6 +90,11 @@ struct AutomationSettingsHandler {
                                              title: "更改引用歌曲的删除方式？", text: "以后删除引用歌曲时，来源文件会移到废纸篓。")
                 }
                 try await call.session.setDeletePolicy(policy)
+            }
+            let move = AutomationJSONValue.string(ImportFilePlacement.move.rawValue)
+            if normalized.values[Self.placementKey] == move, current[Self.placementKey] != move {
+                try await call.confirmed(details: .object(["setting": .string(Self.placementKey), "value": move]),
+                                         title: "更改导入歌曲的方式？", text: "以后导入歌曲时，原文件会移到存放位置。")
             }
             try await applyLibrarySettings(normalized.values, call.session)
             applyGlobalAutomationSettings(normalized.values)
@@ -101,6 +118,8 @@ struct AutomationSettingsHandler {
         next[Self.policyKey] = call.session.isManaged ? current[Self.policyKey] : .string(ReferencedTrackDeletePolicy.onlyLibrary.rawValue)
         next[Self.scanKey] = call.session.isManaged ? current[Self.scanKey] : .boolean(true)
         next[Self.backupKey] = .boolean(true)
+        next[Self.placementKey] = .string(ImportFilePlacement.inPlace.rawValue)
+        next[Self.folderKey] = current[Self.folderKey]
         if !dryRun {
             if !call.session.isManaged { try await call.session.setDeletePolicy(.onlyLibrary) }
             try await applyLibrarySettings(next, call.session)
@@ -125,6 +144,20 @@ struct AutomationSettingsHandler {
                     "default": .string(ReferencedTrackDeletePolicy.onlyLibrary.rawValue),
                     "appliesTo": .string("referenced library"),
                     "risk": .string("recycleSource may move original files to Trash when tracks are deleted")
+                ]),
+                Self.placementKey: .object([
+                    "type": .string("string"),
+                    "allowedValues": .array(ImportFilePlacement.allCases.map { .string($0.rawValue) }),
+                    "default": .string(ImportFilePlacement.inPlace.rawValue),
+                    "appliesTo": .string("referenced library"),
+                    "description": .string("Copy or move imported files into the importFolderSourceID Source first. Files inside a directory Source stay where they are."),
+                    "risk": .string("move takes original files away from their folders")
+                ]),
+                Self.folderKey: .object([
+                    "type": .string("string"),
+                    "default": .null,
+                    "appliesTo": .string("referenced library"),
+                    "description": .string("ID of the directory Source that receives copied or moved files. The only directory Source is used while none is chosen.")
                 ]),
                 Self.scanKey: .object([
                     "type": .string("boolean"),
@@ -347,6 +380,8 @@ struct AutomationSettingsHandler {
     ) -> (values: [String: AutomationJSONValue], issues: [String]) {
         let supported = Set([
             Self.policyKey,
+            Self.placementKey,
+            Self.folderKey,
             Self.scanKey,
             Self.backupKey,
             "deferImportEnrichment",
@@ -378,8 +413,20 @@ struct AutomationSettingsHandler {
                 } else {
                     issues.append("referencedTrackDeletePolicy must be onlyLibrary or recycleSource.")
                 }
-            case Self.scanKey where !referencedLibrary:
+            case Self.scanKey where !referencedLibrary, Self.placementKey where !referencedLibrary, Self.folderKey where !referencedLibrary:
                 issues.append("\(key) applies only to a referenced library.")
+            case Self.placementKey:
+                if case .string(let rawValue) = value, ImportFilePlacement(rawValue: rawValue) != nil {
+                    normalized[key] = value
+                } else {
+                    issues.append("\(key) must be inPlace, copy or move.")
+                }
+            case Self.folderKey:
+                if case .string = value {
+                    normalized[key] = value
+                } else {
+                    issues.append("\(key) must be the ID of a directory Source.")
+                }
             case Self.scanKey, Self.backupKey, "motionArtworkFetchEnabled",
                  "deferImportEnrichment", "globalArtworkTintEnabled",
                  "audioVisualizationHDREnabled", "dockProgressVisible":

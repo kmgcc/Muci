@@ -74,7 +74,7 @@ struct HashFileArea: Sendable {
             cloned = false
             let available = Self.availableBytes(staging)
             guard available > size + 64 << 20 else { throw HashFileAreaError.insufficientSpace(needed: size, available: available) }
-            try fm.copyItem(at: source, to: temp)
+            try fm.copyItem(at: source.resolvingSymlinksInPath(), to: temp)
             guard Self.hashFile(temp) == hash else {
                 try? fm.removeItem(at: temp)
                 throw HashFileAreaError.copyMismatch

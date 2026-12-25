@@ -60,14 +60,22 @@ import Testing
     @Test func occupiedNameAndLostArtifacts() throws {
         let parent = try temp(), registry = parent.appendingPathComponent("LibraryRegistry-v2.json")
         let (migrating, final, _) = try verifiedMigration(in: parent)
-        // Another library already has the final name: never overwritten.
+        // Another library already has the final name: never overwritten, pendingMigration cleared.
         try LibraryStore.create(at: final, name: "Other").pool.close()
         #expect(throws: MigrationCommitError.targetExists) {
             try MigrationCommit.commit(registryURL: registry, legacyID: "old", migrating: migrating, final: final)
         }
-        #expect(try MigrationCommit.recover(registryURL: registry) == .nameTaken)
+        #expect(try LibraryRegistryV2.load(registry).pendingMigration == nil)
+        #expect(try MigrationCommit.recover(registryURL: registry) == .nothingPending)
         #expect(FileManager.default.fileExists(atPath: migrating.path))
         #expect(try MigrationCommit.libraryIdentity(at: final).name == "Other")
+
+        // Simulated crash after step 1 where something else later took the final name.
+        var crashed = try LibraryRegistryV2.load(registry)
+        crashed.pendingMigration = .init(legacyID: "old", migratingPath: migrating.path, finalPath: final.path,
+                                         newLibraryID: try MigrationCommit.libraryIdentity(at: migrating).id, state: "renaming")
+        try crashed.save(registry)
+        #expect(try MigrationCommit.recover(registryURL: registry) == .nameTaken)
 
         // Both gone: the entry is dropped.
         try FileManager.default.removeItem(at: migrating)
@@ -122,6 +130,34 @@ import Testing
         try FileManager.default.removeItem(at: moved)
         registry.entries[0].path = moved.path
         #expect(try LibraryStore(rootURL: elsewhere).checkOpenIdentity(registry: registry) == .moved)
+    }
+
+    @Test func copyWithMatchingOwnIdentityIsStillDetected() throws {
+        let parent = try temp()
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let original = parent.appendingPathComponent("Original")
+        let store = try LibraryStore.create(at: original, name: "Original")
+        try store.recordFileIdentity()
+        let (id, instance) = try store.pool.read { db in
+            (try String.fetchOne(db, sql: "SELECT id FROM library")!,
+             try String.fetchOne(db, sql: "SELECT instance_id FROM library")!)
+        }
+        try store.pool.close()
+
+        var registry = LibraryRegistryV2()
+        registry.entries = [.init(id: id, instanceID: instance, displayName: "Original", path: original.path, format: "v2")]
+
+        // Simulate a copy whose stored db_file_identity matches its own file while the registered original still exists.
+        let copy = parent.appendingPathComponent("Copy")
+        try FileManager.default.copyItem(at: original, to: copy)
+        let copied = try LibraryStore(rootURL: copy)
+        try copied.recordFileIdentity()
+        #expect(try copied.checkOpenIdentity(registry: registry) == .copyOf(original: original.path))
+        try copied.pool.close()
+
+        let origStore = try LibraryStore(rootURL: original)
+        #expect(try origStore.checkOpenIdentity(registry: registry) == .same)
+        try origStore.pool.close()
     }
 
     @Test func resumeDecisionFollowsWhatChanged() throws {

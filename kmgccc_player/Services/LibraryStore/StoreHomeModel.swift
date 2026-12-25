@@ -48,8 +48,13 @@ final class StoreHomeModel {
         collections.show(.artists, for: .home, orders: browse.collectionOrders)
         collections.show(.playlists, for: .home, orders: browse.collectionOrders)
         if listening.value == nil, listening.failure == nil {
-            // Only the track count follows the library while Home is open.
-            listening.start(session: session, dependency: ChangeDependency(membership: .all), debounce: .seconds(1)) { store in
+            // Track counts/membership and cover changes refresh the listening snapshot.
+            listening.start(session: session, debounce: .seconds(1), classify: { batch in
+                if !batch.resources.isEmpty || ChangeDependency(membership: .all).listAffected(by: batch) {
+                    return .all
+                }
+                return .none
+            }) { store in
                 let calendar = Calendar.current
                 let week = calendar.dateInterval(of: .weekOfYear, for: Date())
                     ?? DateInterval(start: calendar.startOfDay(for: Date()), duration: 7 * 86_400)
@@ -277,7 +282,7 @@ final class StoreHomeModel {
                 try store.listedTrackIDs(.all, playableOnly: true)
             }
         case .ranking(let ranking):
-            source = "home"
+            source = "home-ranking"
             let strings = ranking.map(\.uuidString)
             ids = { _ in strings }
         case .playlist(let playlist):

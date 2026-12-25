@@ -45,7 +45,7 @@ extension LibraryStore {
                 let below = String(path.dropFirst(prefix.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
                 let moved = "CASE WHEN relative_path = '' THEN ?2 ELSE ?2 || '/' || relative_path END"
                 let tracks = try String.fetchAll(db, sql: """
-                    SELECT t.id FROM track t JOIN media_location ml ON ml.media_asset_id = t.media_asset_id WHERE ml.source_id = ?
+                    SELECT DISTINCT t.id FROM track t JOIN media_location ml ON ml.media_asset_id = t.media_asset_id WHERE ml.source_id = ?
                     """, arguments: [id])
                 for table in ["media_location", "media_companion"] {
                     try db.execute(sql: "UPDATE OR IGNORE \(table) SET source_id = ?1, relative_path = \(moved) WHERE source_id = ?3 AND relative_path IS NOT NULL",
@@ -54,12 +54,36 @@ extension LibraryStore {
                 try db.execute(sql: """
                     INSERT OR IGNORE INTO source_excluded_path (source_id, relative_path) SELECT ?1, \(moved) FROM source_excluded_path WHERE source_id = ?3
                     """, arguments: [outer, below, id])
-                try db.execute(sql: "UPDATE playlist_source_binding SET source_id = ?1, relative_path = \(moved) WHERE source_id = ?3",
-                               arguments: [outer, below, id])
+                let innerBindings = try Row.fetchAll(db, sql: """
+                    SELECT id, playlist_id, CASE WHEN relative_path = '' THEN ?1 ELSE ?1 || '/' || relative_path END AS target_path
+                    FROM playlist_source_binding WHERE source_id = ?2
+                    """, arguments: [below, id])
+                for binding in innerBindings {
+                    let innerBindingID: String = binding["id"]
+                    let playlistID: String = binding["playlist_id"]
+                    let targetPath: String = binding["target_path"]
+                    if let existingID = try String.fetchOne(db, sql: """
+                        SELECT id FROM playlist_source_binding WHERE playlist_id = ? AND source_id = ? AND relative_path = ?
+                        """, arguments: [playlistID, outer, targetPath]) {
+                        try db.execute(sql: """
+                            INSERT OR IGNORE INTO playlist_entry_source (playlist_id, track_id, binding_id)
+                            SELECT playlist_id, track_id, ?1 FROM playlist_entry_source WHERE binding_id = ?2
+                            """, arguments: [existingID, innerBindingID])
+                        try db.execute(sql: """
+                            INSERT OR IGNORE INTO binding_exclusion (binding_id, track_id)
+                            SELECT ?1, track_id FROM binding_exclusion WHERE binding_id = ?2
+                            """, arguments: [existingID, innerBindingID])
+                        try db.execute(sql: "DELETE FROM playlist_source_binding WHERE id = ?", arguments: [innerBindingID])
+                    } else {
+                        try db.execute(sql: "UPDATE playlist_source_binding SET source_id = ?, relative_path = ? WHERE id = ?",
+                                       arguments: [outer, targetPath, innerBindingID])
+                    }
+                }
                 try db.execute(sql: "DELETE FROM source WHERE id = ?", arguments: [id])
                 try context.tombstone(db, "source", id)
                 context.batch.sources.insert(id)
                 context.batch.media.formUnion(tracks)
+                try context.searchTextChanged(db, tracks: tracks)
             }
             guard !context.batch.sources.isEmpty else { return }
             try db.execute(sql: "UPDATE source SET updated_seq = ? WHERE id = ?", arguments: [context.seq, outer])
@@ -86,7 +110,14 @@ extension LibraryStore {
     private static func tracks(_ db: Database, inSource source: String, folder: String) throws -> [String] {
         try String.fetchAll(db, sql: """
             SELECT t.id FROM media_location ml JOIN track t ON t.media_asset_id = ml.media_asset_id
-            WHERE ml.source_id = ?1 AND (?2 = '' OR substr(ml.relative_path, 1, length(?2) + 1) = ?2 || '/')
+            WHERE ml.source_id = ?1 AND ml.availability != 'missing'
+              AND (?2 = '' OR substr(ml.relative_path, 1, length(?2) + 1) = ?2 || '/')
+              AND NOT EXISTS (
+                SELECT 1 FROM source_excluded_path sep
+                WHERE sep.source_id = ml.source_id
+                  AND (sep.relative_path = '' OR ml.relative_path = sep.relative_path
+                       OR substr(ml.relative_path, 1, length(sep.relative_path) + 1) = sep.relative_path || '/')
+              )
             GROUP BY t.id ORDER BY min(ml.relative_path), t.segment_index, t.id
             """, arguments: [source, folder])
     }
@@ -180,11 +211,17 @@ extension LibraryStore {
         let rows = try Row.fetchAll(db, sql: """
             SELECT DISTINCT b.id AS binding, b.playlist_id AS playlist, t.id AS track
             FROM json_each(?) ids JOIN track t ON t.id = ids.value
-            JOIN media_location ml ON ml.media_asset_id = t.media_asset_id AND ml.source_id IS NOT NULL
+            JOIN media_location ml ON ml.media_asset_id = t.media_asset_id AND ml.source_id IS NOT NULL AND ml.availability != 'missing'
             JOIN playlist_source_binding b ON b.source_id = ml.source_id AND b.monitor_policy != 'off'
               AND (b.relative_path = '' OR substr(ml.relative_path, 1, length(b.relative_path) + 1) = b.relative_path || '/')
             WHERE NOT EXISTS (SELECT 1 FROM binding_exclusion x WHERE x.binding_id = b.id AND x.track_id = t.id)
               AND NOT EXISTS (SELECT 1 FROM playlist_exclusion x WHERE x.playlist_id = b.playlist_id AND x.track_id = t.id)
+              AND NOT EXISTS (
+                SELECT 1 FROM source_excluded_path sep
+                WHERE sep.source_id = ml.source_id
+                  AND (sep.relative_path = '' OR ml.relative_path = sep.relative_path
+                       OR substr(ml.relative_path, 1, length(sep.relative_path) + 1) = sep.relative_path || '/')
+              )
             """, arguments: [EffectiveMetadata.jsonArray(tracks)])
         guard !rows.isEmpty else { return [:] }
         var result: [String: Set<String>] = [:]
@@ -197,9 +234,12 @@ extension LibraryStore {
             let members = Set(try String.fetchAll(db, sql: """
                 SELECT track_id FROM playlist_entry WHERE playlist_id = ? AND track_id IN (SELECT value FROM json_each(?))
                 """, arguments: [playlist, EffectiveMetadata.jsonArray(Array(held))]))
+            let isReversed = try Self.isCustomReversed(db, .playlist(playlist))
             var next = (try Int.fetchOne(db, sql: "SELECT max(position) FROM playlist_entry WHERE playlist_id = ?", arguments: [playlist]) ?? -1) + 1
             var seen: Set<String> = []
-            for track in tracks where held.contains(track) && seen.insert(track).inserted {
+            let ordered = tracks.filter { held.contains($0) && seen.insert($0).inserted }
+            let joining = isReversed ? ordered.reversed() : ordered
+            for track in joining {
                 if !members.contains(track) {
                     try db.execute(sql: "INSERT INTO playlist_entry (playlist_id, track_id, position, added_at, manual) VALUES (?, ?, ?, ?, 0)",
                                    arguments: [playlist, track, next, context.now])
@@ -249,19 +289,25 @@ extension LibraryStore {
                         ORDER BY o.availability != 'available', o.id LIMIT 1) AS other
                 FROM media_location ml WHERE ml.source_id = ?1
                 """, arguments: [id])
+            var searchChanged: Set<String> = []
             for row in staying {
                 let asset: String = row["media_asset_id"], location: String = row["id"]
                 let tracks = try String.fetchAll(db, sql: "SELECT id FROM track WHERE media_asset_id = ?", arguments: [asset])
                 context.batch.media.formUnion(tracks)
                 if let other: String = row["other"] {
                     try db.execute(sql: "DELETE FROM media_location WHERE id = ?", arguments: [location])
-                    if row["is_primary"] { try db.execute(sql: "UPDATE media_location SET is_primary = 1 WHERE id = ?", arguments: [other]) }
+                    if row["is_primary"] {
+                        try db.execute(sql: "UPDATE media_location SET is_primary = 1 WHERE id = ?", arguments: [other])
+                        searchChanged.formUnion(tracks)
+                    }
                 } else {
                     try db.execute(sql: "UPDATE media_location SET source_id = NULL, relative_path = NULL, availability = 'missing' WHERE id = ?", arguments: [location])
                     try db.execute(sql: "UPDATE track SET availability = 'missing', updated_seq = ? WHERE media_asset_id = ?", arguments: [context.seq, asset])
                     for track in tracks { context.trackUpdated(track, [.display]) }
+                    searchChanged.formUnion(tracks)
                 }
             }
+            try context.searchTextChanged(db, tracks: searchChanged)
             try db.execute(sql: "DELETE FROM source WHERE id = ?", arguments: [id])
             try context.tombstone(db, "source", id)
             context.batch.sources.insert(id)

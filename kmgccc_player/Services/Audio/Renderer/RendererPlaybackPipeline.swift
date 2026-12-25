@@ -431,6 +431,8 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
         let dspRevision: String
         /// Effect meter readings for this chunk, published when it is heard.
         var meters: [DSPNodeMeterReading] = []
+        /// Already handed to `onSpectrumPCM`, ahead of its own presentation time.
+        var spectrumDelivered = false
     }
 
     private var segments: [Segment] = []
@@ -454,6 +456,7 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
     /// application-owned visualization lookahead remains explicit and stable.
     private var analysisLeadSeconds: Double = 0
     private var analysisDeliveryLeadSeconds: Double = 0
+    private var spectrumLeadSeconds: Double = 0
     private var analysisQueue: [AnalysisChunk] = []
     private var dspConfiguration = AudioDSPConfiguration.defaultFlat {
         didSet {
@@ -541,6 +544,8 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
     var onOutputDeviceChange: ((String?) -> Void)?
     var onEnqueue: (@Sendable (CanonicalPCM, Double) -> Void)?
     var onAnalysisPCM: (@Sendable (CanonicalPCM) -> Void)?
+    /// The same PCM as `onAnalysisPCM`, delivered `spectrumLeadSeconds` earlier.
+    var onSpectrumPCM: (@Sendable (CanonicalPCM) -> Void)?
     var onSegmentExhausted: ((RendererSegmentDescriptor) -> Void)?
     var onFailure: ((_ segmentID: UUID?, _ error: RendererPipelineError) -> Void)?
     var onDSPApplyEvent: (@Sendable (DSPApplyEvent) -> Void)?
@@ -734,6 +739,14 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
     func setAnalysisDeliveryLeadSeconds(_ seconds: Double) {
         pipelineQueue.async { [weak self] in
             self?.analysisDeliveryLeadSeconds = max(0, seconds)
+        }
+    }
+
+    /// Releases spectrum PCM this far ahead of the audible sample, to cancel the
+    /// display spring's lag. Meters and LED levels keep the audible time.
+    func setSpectrumLeadSeconds(_ seconds: Double) {
+        pipelineQueue.async { [weak self] in
+            self?.spectrumLeadSeconds = max(0, seconds)
         }
     }
 
@@ -1566,7 +1579,8 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
                 pcm: chunk.pcm,
                 segmentID: chunk.segmentID,
                 dspRevision: transaction.request.revision,
-                meters: meterIndex < block.meters.count ? block.meters[meterIndex] : []
+                meters: meterIndex < block.meters.count ? block.meters[meterIndex] : [],
+                spectrumDelivered: chunk.spectrumDelivered
             )
         }
         // Crossfaded buffers retain their actual old/new mixture even when the
@@ -2891,6 +2905,12 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
             + analysisLeadSeconds
             - analysisDeliveryLeadSeconds
             + 0.005
+        for index in analysisQueue.indices {
+            guard analysisQueue[index].presentationTime <= threshold + spectrumLeadSeconds else { break }
+            guard !analysisQueue[index].spectrumDelivered else { continue }
+            analysisQueue[index].spectrumDelivered = true
+            if let pcm = analysisQueue[index].pcm { onSpectrumPCM?(pcm) }
+        }
         while let first = analysisQueue.first, first.presentationTime <= threshold {
             analysisQueue.removeFirst()
             if let pcm = first.pcm { onAnalysisPCM?(pcm) }

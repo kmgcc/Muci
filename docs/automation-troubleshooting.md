@@ -93,7 +93,7 @@ App Debug build 依赖 bootstrap 产物。若失败指向 `MediaRemoteAdapter`�
 ```text
 storage.validate -> 检查数据库、引用、封面文件与搜索索引
 storage.orphans -> 列出资料库文件夹里没有记录的文件
-storage.backup -> 备份数据库，保留最近 5 份
+storage.backup -> 备份数据库，保留最近 5 份，更早的每周 1 份，最多 4 份
 storage.repair -> 重建搜索索引与缩略图，清理中断导入的残留
 storage.backups.list -> 查看可用的备份
 storage.restore -> 恢复一份备份，恢复前的状态会另存一份

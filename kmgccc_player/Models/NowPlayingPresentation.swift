@@ -71,9 +71,11 @@ struct NowPlayingPresentation {
     var localTallMotionArtwork: MotionArtworkResource? = nil
     var localLyricsTimeOffsetMs: Double = 0
     var localAudioProperties: TrackAudioProperties? = nil
+    var artworkCleared: Bool = false
+    var lyricsCleared: Bool = false
 
     var canUseEnrichmentArtwork: Bool {
-        artworkData == nil && (source != .local || localArtworkFileURL == nil)
+        !artworkCleared && artworkData == nil && (source != .local || localArtworkFileURL == nil)
     }
 
     /// The local cover as surfaces load it: the library's file, with the
@@ -271,6 +273,8 @@ extension NowPlayingPresentation {
             localTallMotionArtwork == other.localTallMotionArtwork &&
             localLyricsTimeOffsetMs == other.localLyricsTimeOffsetMs &&
             localAudioProperties == other.localAudioProperties &&
+            artworkCleared == other.artworkCleared &&
+            lyricsCleared == other.lyricsCleared &&
             artworkDisplayTrackID == other.artworkDisplayTrackID &&
             isArtworkLoading == other.isArtworkLoading &&
             duration == other.duration &&

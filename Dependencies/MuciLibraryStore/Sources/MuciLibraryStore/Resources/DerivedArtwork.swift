@@ -5,6 +5,11 @@ import GRDB
 /// from `Artwork/`, so writing colours and thumbnails does not advance
 /// `change_seq`. What is outstanding is a query; nothing is a ledger.
 extension LibraryStore {
+    /// Rotates whenever the library is restored or replaced, so derived
+    /// caches keyed by it never serve stale post-backup entries.
+    public func libraryGeneration() throws -> String {
+        try pool.read { db in try String.fetchOne(db, sql: "SELECT generation FROM library") ?? "" }
+    }
     /// Artwork something shows: an unlinked image waits for GC instead.
     private static let shownArtwork = "EXISTS (SELECT 1 FROM resource_link rl WHERE rl.resource_hash = r.hash)"
 
@@ -106,12 +111,21 @@ extension LibraryStore {
                 SELECT count(*) FROM resource_link WHERE owner_type = 'playlist' AND owner_id = ? AND resource_hash IS NOT NULL
                 """, arguments: [id]) ?? 0
             guard replacing || links == 0 else { return }
+            var removedCustom = false
             if replacing {
-                for old in try String.fetchAll(db, sql: """
+                let oldCustom = try String.fetchAll(db, sql: """
                     DELETE FROM resource_link WHERE owner_type = 'playlist' AND owner_id = ? AND role = 'playlist.custom' RETURNING coalesce(resource_hash, '')
-                    """, arguments: [id]) where !old.isEmpty { try Self.releaseResource(db, old, now: context.now) }
+                    """, arguments: [id])
+                removedCustom = !oldCustom.isEmpty
+                for old in oldCustom where !old.isEmpty { try Self.releaseResource(db, old, now: context.now) }
             }
-            try self.putArtwork(db, owner, hash: hash, source: ValueSource(origin: .generated, userSelected: replacing, recordedAt: context.now), context: &context)
+            let generatedBefore = try String.fetchOne(db, sql: """
+                SELECT resource_hash FROM resource_link WHERE owner_type = 'playlist' AND owner_id = ? AND role = 'playlist.generated'
+                """, arguments: [id])
+            try self.putArtwork(db, owner, hash: hash, source: .generated(at: context.now), context: &context)
+            if removedCustom, generatedBefore == hash {
+                try self.ownerChanged(db, owner, context: &context)
+            }
             try db.execute(sql: "UPDATE playlist SET generated_artwork_signature = ? WHERE id = ?", arguments: [signature, id])
         }
     }

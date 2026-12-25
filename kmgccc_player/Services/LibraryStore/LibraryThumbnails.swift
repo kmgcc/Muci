@@ -36,6 +36,7 @@ final class LibraryThumbnails {
     @ObservationIgnored private let queue = DispatchQueue(label: "muci.library.thumbnails", qos: .userInitiated)
     @ObservationIgnored private var waiting: [Request: [CheckedContinuation<NSImage?, Never>]] = [:]
     @ObservationIgnored private var batchScheduled = false
+    @ObservationIgnored private var isClosed = false
 
     init(store: LibraryStore) {
         self.store = store
@@ -48,7 +49,12 @@ final class LibraryThumbnails {
     /// same main-actor turn are read together, scaled to `pixelSize` so a
     /// small row keeps a small bitmap.
     func image(for hash: String, pixelSize: Int? = nil) async -> NSImage? {
-        await withCheckedContinuation { continuation in
+        guard !isClosed else { return nil }
+        return await withCheckedContinuation { continuation in
+            guard !isClosed else {
+                continuation.resume(returning: nil)
+                return
+            }
             waiting[Request(hash: hash, pixelSize: pixelSize), default: []].append(continuation)
             guard !batchScheduled else { return }
             batchScheduled = true
@@ -61,16 +67,19 @@ final class LibraryThumbnails {
 
     /// A song's cover and its colour, for queues, which hold songs only.
     func cover(ofTrack id: UUID, pixelSize: Int) async -> (image: NSImage, hash: String)? {
+        guard !isClosed else { return nil }
         let hash = try? await store.reading { try $0.trackRows([id.uuidString]).first?.artworkHash }
-        guard !Task.isCancelled, let hash, let image = await image(for: hash, pixelSize: pixelSize) else { return nil }
+        guard !isClosed, !Task.isCancelled, let hash, let image = await image(for: hash, pixelSize: pixelSize) else { return nil }
         return (image, hash)
     }
 
     /// The colour a row takes from its cover: the stored one, or read from
     /// the cover while the background pass has not reached it.
     func accent(for hash: String) async -> NSColor? {
+        guard !isClosed else { return nil }
         if let known = accents[hash] { return known }
         let stored = try? await store.reading { try $0.artworkColors([hash])[hash].flatMap(StoredArtworkColors.decode) }
+        guard !isClosed else { return nil }
         let color: NSColor?
         if let stored {
             color = stored.color
@@ -78,6 +87,7 @@ final class LibraryThumbnails {
             guard let cover = await image(for: hash) else { return nil }
             color = await Task.detached(priority: .utility) { ArtworkAssetStore.rowAccentColor(fromThumbnail: cover) }.value
         }
+        guard !isClosed else { return nil }
         if accents.count > 4_000 { accents.removeAll() }
         accents[hash] = .some(color)
         return color
@@ -88,11 +98,12 @@ final class LibraryThumbnails {
     /// A screenful at the stored size; also warms the service cache for
     /// rows that ask next.
     func images(for hashes: [String]) async -> [String: NSImage] {
+        guard !isClosed else { return [:] }
         let images = await read(Set(hashes.map { Request(hash: $0, pixelSize: nil) }))
         return Dictionary(uniqueKeysWithValues: images.map { ($0.key.hash, $0.value) })
     }
 
-    /// Writes thumbnails made since the last batch; the session calls it before closing.
+    /// Writes thumbnails made since the last batch; safe to call while the session stays open.
     func flush() async {
         let service = self.service
         await withCheckedContinuation { continuation in
@@ -103,11 +114,32 @@ final class LibraryThumbnails {
         }
     }
 
+    func close() async {
+        isClosed = true
+        drainWaiting()
+        await flush()
+    }
+
+    private func drainWaiting() {
+        let pending = waiting
+        waiting.removeAll()
+        batchScheduled = false
+        for continuations in pending.values {
+            for continuation in continuations { continuation.resume(returning: nil) }
+        }
+    }
+
     private func runBatch() async {
         batchScheduled = false
         let batch = waiting
         waiting.removeAll()
         guard !batch.isEmpty else { return }
+        if isClosed {
+            for continuations in batch.values {
+                for continuation in continuations { continuation.resume(returning: nil) }
+            }
+            return
+        }
         let images = await read(Set(batch.keys))
         for (request, continuations) in batch {
             let image = images[request]

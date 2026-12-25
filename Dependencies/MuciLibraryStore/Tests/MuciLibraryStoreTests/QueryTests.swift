@@ -41,7 +41,7 @@ import Testing
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("folders-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try LibraryStore.create(at: root, name: "Folders")
-        let paths = ["a/b/y.mp3", "a/x.mp3", "a/b/c/z.mp3", "root.mp3", "a10/q.mp3", "a2/p.mp3"]
+        let paths = ["a/b/y.mp3", "a/x.mp3", "a/b/c/z.mp3", "root.mp3", "a10/q.mp3", "a2/p.mp3", "a b/w.mp3"]
         _ = try store.command { db, batch in
             try db.execute(sql: "INSERT INTO source (id, kind, display_name, last_known_path, monitor_policy, status, updated_seq, created_at) VALUES ('S', 'directory', 'Music', '/M', 'on', 'offline', 1, 1)")
             try db.execute(sql: "INSERT INTO source (id, kind, display_name, last_known_path, monitor_policy, status, updated_seq, created_at) VALUES ('F', 'file', 'one.mp3', '/x/one.mp3', 'on', 'available', 1, 2)")
@@ -68,13 +68,21 @@ import Testing
         #expect(sources[0].bindings == [SourceBinding(id: "B", playlistID: "P", playlistName: "Bound", relativePath: "a", monitorPolicy: "on")])
 
         let tree = try store.folderTree(source: "S").value
-        #expect(tree.map(\.path) == ["a", "a/b", "a/b/c", "a2", "a10", "skip", "skip/deep"])
-        #expect(tree.map(\.trackCount) == [3, 2, 1, 1, 1, 0, 0])
-        #expect(tree.map(\.isExcluded) == [false, false, false, false, false, false, true])
-        #expect(tree.first { $0.path == "a/b/c" }?.depth == 2)
+        // "a b" must not come between "a" and what is in it.
+        #expect(Array(tree.map(\.path).prefix(3)) == ["a", "a/b", "a/b/c"])
+        #expect(Set(tree.map(\.path)) == ["a", "a/b", "a/b/c", "a b", "a2", "a10", "skip", "skip/deep"])
+        let numbered = tree.map(\.path).filter { ["a2", "a10"].contains($0) }
+        #expect(numbered == ["a2", "a10"])
+        #expect(Dictionary(uniqueKeysWithValues: tree.map { ($0.path, $0.trackCount) })
+                == ["a": 3, "a/b": 2, "a/b/c": 1, "a b": 1, "a2": 1, "a10": 1, "skip": 0, "skip/deep": 0])
+        #expect(tree.filter(\.isExcluded).map(\.path) == ["skip/deep"])
+        let deepest = tree.first { $0.path == "a/b/c" }
+        #expect(deepest?.depth == 2)
+        #expect(deepest?.name == "c")
+        #expect(deepest?.parent == "a/b")
 
         #expect(try store.folderTracks(.source("S", folder: "a/b")).value.map(\.path) == ["a/b/c/z.mp3", "a/b/y.mp3"])
-        #expect(try store.folderTracks(.source("S", folder: nil)).value.count == 6)
+        #expect(try store.folderTracks(.source("S", folder: nil)).value.count == 7)
         // "a" must not take "a10" or "a2".
         #expect(try store.folderTracks(.source("S", folder: "a")).value.count == 3)
         let standalone = try store.folderTracks(.standalone).value

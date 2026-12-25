@@ -83,6 +83,10 @@ public struct PlaybackEventInput: Sendable, Equatable {
     public var playedMs: Int64?
     public var durationMs: Int64?
     public var outcome: String?
+    /// Snapshot fallback when the track row is already deleted before the event lands.
+    public var title: String?
+    public var artist: String?
+    public var album: String?
     public var details: PlaybackEventDetails
     /// Makes a retried write a no-op.
     public var eventUUID: String?
@@ -92,12 +96,16 @@ public struct PlaybackEventInput: Sendable, Equatable {
     public static let tooShort = "too_short"
 
     public init(trackID: String, playedAt: Int64, playedMs: Int64?, durationMs: Int64?, outcome: String?,
+                title: String? = nil, artist: String? = nil, album: String? = nil,
                 details: PlaybackEventDetails = PlaybackEventDetails(), eventUUID: String? = UUID().uuidString) {
         self.trackID = trackID
         self.playedAt = playedAt
         self.playedMs = playedMs
         self.durationMs = durationMs
         self.outcome = outcome
+        self.title = title
+        self.artist = artist
+        self.album = album
         self.details = details
         self.eventUUID = eventUUID
     }
@@ -161,12 +169,15 @@ extension LibraryStore {
         if let uuid = event.eventUUID,
            try Bool.fetchOne(db, sql: "SELECT 1 FROM playback_event WHERE event_uuid = ?", arguments: [uuid]) == true { return }
         let snapshot = try Row.fetchOne(db, sql: "SELECT title, artist_display, album_title FROM track WHERE id = ?", arguments: [event.trackID])
+        let title = (snapshot?["title"] as String?) ?? event.title
+        let artist = (snapshot?["artist_display"] as String?) ?? event.artist
+        let album = (snapshot?["album_title"] as String?) ?? event.album
         try db.execute(sql: """
             INSERT INTO playback_event (track_id, played_at, played_ms, duration_ms, title, artist, album, outcome, event_uuid,
               start_reason, end_reason, order_mode, placement, queue_source, ended_at, end_position_ms, furthest_ms, seeked, utc_offset_s)
             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """, arguments: [snapshot == nil ? nil : event.trackID, event.playedAt, event.playedMs, event.durationMs,
-                             snapshot?["title"] as String?, snapshot?["artist_display"] as String?, snapshot?["album_title"] as String?,
+                             title, artist, album,
                              event.outcome, event.eventUUID, event.details.startReason, event.details.endReason, event.details.orderMode,
                              event.details.placement, event.details.queueSource, event.details.endedAt, event.details.endPositionMs,
                              event.details.furthestMs, event.details.seeked, event.details.utcOffsetSeconds])

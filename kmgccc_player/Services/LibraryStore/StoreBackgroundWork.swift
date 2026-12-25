@@ -25,6 +25,7 @@ final class StoreBackgroundWork {
     @ObservationIgnored private let session: StoreLibrarySession
     @ObservationIgnored private let playback: StorePlaybackStack
     @ObservationIgnored private var following: Task<Void, Never>?
+    @ObservationIgnored private var isStopped = false
 
     /// How often upkeep is looked at, and how long it rests after a failure.
     private static let upkeepIntervalMs: Int64 = 6 * 3600 * 1000
@@ -91,7 +92,7 @@ final class StoreBackgroundWork {
             if error is StoreLibrarySessionError { return }
             Log.error("[StoreWork] jobs not recovered: \(error)", category: .library)
         }
-        guard let store = session.store else { return }
+        guard !isStopped, !Task.isCancelled, let store = session.store else { return }
         follow(store)
         for source in artwork.sources { source.start() }
         alignment.start()
@@ -100,6 +101,7 @@ final class StoreBackgroundWork {
         backup.start()
         loudness.start(enabled: loudnessEnabled)
         await catalog.start()
+        guard !isStopped, !Task.isCancelled else { return }
         await enrichment.start()
     }
 
@@ -110,6 +112,7 @@ final class StoreBackgroundWork {
                 while let event = await changes.next() {
                     guard let self else { break }
                     self.alignment.apply(event)
+                    self.enrichment.apply(event)
                     if case .batch(let batch) = event, batch.resources.isEmpty {} else { self.session.thumbnails?.coversChanged() }
                     for source in [self.catalog.source!, self.loudness.source!, self.renovation.source!] + self.artwork.sources { source.apply(event) }
                 }
@@ -119,6 +122,7 @@ final class StoreBackgroundWork {
     }
 
     func stop() async {
+        isStopped = true
         let service = playback.playbackService
         service.onLoudnessEnabledChanged = nil
         service.onListeningStarted = nil

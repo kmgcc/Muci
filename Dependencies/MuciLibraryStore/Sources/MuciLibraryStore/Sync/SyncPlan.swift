@@ -142,7 +142,7 @@ extension LibraryStore {
 
     /// Audio made from another file: `relative_path` names that file.
     private static let isConverted = "(ml.video_source IS NOT NULL OR lower(ml.relative_path) LIKE '%.ncm')"
-    private static let knownSQL = """
+    static let knownSQL = """
         SELECT ml.id, ml.media_asset_id, ml.source_id, coalesce(ml.managed_path, ml.relative_path, '') AS path, ml.last_known_path,
                ml.volume_uuid, ml.file_id, ml.size, ml.mtime_ns, ml.availability, a.format, a.kind,
                (SELECT max(CASE WHEN t.segment_index IS NULL THEN t.duration_ms
@@ -151,7 +151,7 @@ extension LibraryStore {
         FROM media_location ml JOIN media_asset a ON a.id = ml.media_asset_id
         """
 
-    private static func known(_ row: Row) -> KnownLocation {
+    static func known(_ row: Row) -> KnownLocation {
         var location = KnownLocation(
             id: row["id"], assetID: row["media_asset_id"], sourceID: row["source_id"], path: row["path"], lastKnownPath: row["last_known_path"],
             stat: ImportFileStat(volumeUUID: row["volume_uuid"], fileID: row["file_id"] ?? 0, size: row["size"], mtimeNs: row["mtime_ns"]),

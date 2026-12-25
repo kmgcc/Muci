@@ -6,6 +6,8 @@ import Synchronization
 struct ImportCommitItem: Sendable {
     var file: ScannedFile
     var result: PreparedImport
+    /// The file was brought into a folder source for this import.
+    var filing: FiledMedia?
 
     /// What the job's item row names.
     var input: String { file.url.path }
@@ -22,6 +24,8 @@ struct ImportCommitOutcome: Sendable {
     var reusedTracks: [String] = []
     var playlistAdditions = 0
     var playlistMembers = 0
+    var filedTracks: [String] = []
+    var keptOriginals = 0
     /// Why nothing more can be written.
     var stoppedBy: (any Error)?
 
@@ -35,6 +39,8 @@ struct ImportCommitOutcome: Sendable {
         reusedTracks += other.reusedTracks
         playlistAdditions += other.playlistAdditions
         playlistMembers += other.playlistMembers
+        filedTracks += other.filedTracks
+        keptOriginals += other.keptOriginals
         stoppedBy = stoppedBy ?? other.stoppedBy
     }
 }
@@ -59,7 +65,9 @@ extension LibraryStore {
     /// file costs only itself. A full disk or a damaged database stops it.
     func commitImport(_ items: [ImportCommitItem], to destination: ImportDestination, jobID: String, firstSeq: Int, queuesEnrichment: Bool = false) async -> ImportCommitOutcome {
         do {
-            return try await commitBatch(items, to: destination, jobID: jobID, firstSeq: firstSeq, queuesEnrichment: queuesEnrichment)
+            var outcome = try await commitBatch(items, to: destination, jobID: jobID, firstSeq: firstSeq, queuesEnrichment: queuesEnrichment)
+            outcome.keptOriginals += trashOriginals(of: items.compactMap(\.filing), jobID: jobID)
+            return outcome
         } catch where LibraryStoreError.stopsWriting(error) {
             items.forEach(abandon)
             return ImportCommitOutcome(stoppedBy: error)
@@ -77,6 +85,7 @@ extension LibraryStore {
             }
             var item = items[0]
             abandon(item)
+            item.filing = nil
             let message = String(describing: error)
             item.result = .failed(message)
             let record = item
@@ -87,12 +96,18 @@ extension LibraryStore {
 
     private func commitBatch(_ items: [ImportCommitItem], to destination: ImportDestination, jobID: String, firstSeq: Int, queuesEnrichment: Bool = false) async throws -> ImportCommitOutcome {
         let result = Mutex(ImportCommitOutcome())
+        let forgotRules = Mutex<[(path: String, stat: ImportFileStat)]>([])
         let batch = try await perform { db, context in
             var outcome = ImportCommitOutcome()
+            var removedRules: [(path: String, stat: ImportFileStat)] = []
             /// In the order they join the playlist: file order, then segment order.
             var members: [String] = []
             for (offset, item) in items.enumerated() {
                 var track: String?, asset: String?
+                if let filing = item.filing {
+                    try self.confirmFiling(db, filing, context: &context)
+                    outcome.filedTracks += filing.song?.trackIDs ?? []
+                }
                 switch item.result {
                 case .media(let media):
                     let added = try self.insertMedia(db, media, destination: destination, context: &context)
@@ -101,13 +116,17 @@ extension LibraryStore {
                     members += added.tracks
                     (track, asset) = (added.tracks.first, added.asset)
                 case .reuse(let reuse):
-                    try self.reuse(db, reuse, destination: destination, context: &context)
+                    if let forgotten = try self.reuse(db, reuse, destination: destination, context: &context) {
+                        removedRules.append(forgotten)
+                    }
                     outcome.reusedFiles += 1
                     outcome.reusedTracks += reuse.trackIDs
                     members += reuse.trackIDs
                     (track, asset) = (reuse.trackIDs.first, reuse.assetID)
                 case .extend(let media, let reuse):
-                    try self.reuse(db, reuse, destination: destination, context: &context)
+                    if let forgotten = try self.reuse(db, reuse, destination: destination, context: &context) {
+                        removedRules.append(forgotten)
+                    }
                     let added = try self.insertMedia(db, media, destination: destination, context: &context)
                     outcome.newFiles += 1
                     outcome.newTracks += added.tracks
@@ -133,14 +152,31 @@ extension LibraryStore {
                 }
             }
             result.withLock { $0 = outcome }
+            forgotRules.withLock { $0 = removedRules }
+        }
+        if batch != nil {
+            for item in items {
+                switch item.result {
+                case .media(let media), .extend(let media, _):
+                    if case .existing(let id) = media.placement { clearPendingCompanions(for: id) }
+                case .reuse, .skipped, .failed:
+                    break
+                }
+            }
         }
         // Nothing in the library changed (known files, failures): the
-        // command rolled back, and the job still records what it saw.
+        // command rolled back, and the job still records what it saw. Keep any
+        // ignore_rule deletions a manual re-import performed.
         if batch == nil, !items.isEmpty {
+            let rulesToForget = forgotRules.withLock { $0 }
             try await pool.write { db in
+                for rule in rulesToForget {
+                    _ = try self.forgetRemoval(db, path: rule.path, stat: rule.stat)
+                }
                 for (offset, item) in items.enumerated() {
                     let reused: ImportReuse? = if case .reuse(let reuse) = item.result { reuse } else { nil }
                     try self.insertItem(db, jobID: jobID, seq: firstSeq + offset, item: item, track: reused?.trackIDs.first, asset: reused?.assetID)
+                    if let filing = item.filing { try db.execute(sql: "DELETE FROM pending_file_operation WHERE id = ?", arguments: [filing.operationID]) }
                 }
             }
         }
@@ -203,6 +239,23 @@ extension LibraryStore {
             if media.preferredArea != nil || media.preferredCue != nil {
                 try db.execute(sql: "UPDATE media_asset SET segment_preferences = ? WHERE id = ?", arguments: [Self.preferences(media), id])
             }
+            let companions = pendingCompanions.withLock { $0[id] ?? [] }
+            for companion in companions {
+                switch companion {
+                case .managed(let role, let file):
+                    try db.execute(sql: """
+                        INSERT OR REPLACE INTO media_companion (media_asset_id, role, managed_path, volume_uuid, file_id, size, mtime_ns)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """, arguments: [id, role, file.managedPath, file.stat.volumeUUID, file.stat.fileID, file.stat.size, file.stat.mtimeNs])
+                case .referenced(let companion):
+                    let place = companion.location
+                    try db.execute(sql: """
+                        INSERT OR REPLACE INTO media_companion (media_asset_id, role, source_id, relative_path, file_bookmark, volume_uuid, file_id, size, mtime_ns)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """, arguments: [id, companion.role, place.sourceID, place.relativePath, place.bookmark, place.stat.volumeUUID,
+                                         place.stat.fileID, place.stat.size, place.stat.mtimeNs])
+                }
+            }
         }
         if destination.isManual {
             for track in media.tracks {
@@ -259,9 +312,11 @@ extension LibraryStore {
     }
 
     /// The user chose the file again: an earlier removal no longer counts.
-    private func forgetRemoval(_ db: Database, path: String, stat: ImportFileStat) throws {
+    @discardableResult
+    private func forgetRemoval(_ db: Database, path: String, stat: ImportFileStat) throws -> Bool {
         try db.execute(sql: "DELETE FROM ignore_rule WHERE (volume_uuid = ? AND file_id = ?) OR last_known_path = ?",
                        arguments: [stat.volumeUUID, stat.fileID, path])
+        return db.changesCount > 0
     }
 
     /// Track rows with their source values, then what those values show
@@ -445,9 +500,11 @@ extension LibraryStore {
     /// Records where a known file was found: a moved file keeps its
     /// location row, a byte-identical copy becomes another one, and a file
     /// that was missing plays again.
-    private func reuse(_ db: Database, _ reuse: ImportReuse, destination: ImportDestination, context: inout CommandContext) throws {
-        guard let place = reuse.location else { return }
-        if destination.isManual { try forgetRemoval(db, path: place.path, stat: place.stat) }
+    private func reuse(_ db: Database, _ reuse: ImportReuse, destination: ImportDestination,
+                       context: inout CommandContext) throws -> (path: String, stat: ImportFileStat)? {
+        guard let place = reuse.location else { return nil }
+        let forgot = destination.isManual ? try forgetRemoval(db, path: place.path, stat: place.stat) : false
+        let forgotten: (path: String, stat: ImportFileStat)? = forgot ? (place.path, place.stat) : nil
         let row = try Row.fetchOne(db, sql: """
             SELECT * FROM media_location WHERE media_asset_id = ?1 AND kind = 'referenced'
               AND ((source_id = ?2 AND relative_path = ?3) OR (volume_uuid = ?4 AND file_id = ?5) OR (source_id IS NULL AND last_known_path = ?6))
@@ -456,11 +513,11 @@ extension LibraryStore {
         guard let row else {
             let taken = try Bool.fetchOne(db, sql: "SELECT 1 FROM media_location WHERE source_id = ? AND relative_path = ?",
                                           arguments: [place.sourceID, place.relativePath]) == true
-            guard !taken else { return }
+            guard !taken else { return forgotten }
             try insertLocation(db, place, asset: reuse.assetID, primary: false)
             try markAvailable(db, reuse.assetID, context: &context)
             context.batch.media.formUnion(reuse.trackIDs)
-            return
+            return forgotten
         }
         // A file inside another source keeps that source (§12.3: one
         // location per physical file; overlapping sources are refused).
@@ -486,6 +543,7 @@ extension LibraryStore {
             try db.execute(sql: "UPDATE media_location SET availability = 'available' WHERE id = ?", arguments: [row["id"] as String])
             try markAvailable(db, reuse.assetID, context: &context)
         }
+        return forgotten
     }
 
     private func markAvailable(_ db: Database, _ asset: String, context: inout CommandContext) throws {

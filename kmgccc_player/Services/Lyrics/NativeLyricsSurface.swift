@@ -220,7 +220,7 @@ final class NativeLyricsSurface: NSObject {
             // layout and groups. Releasing the renderer here immediately pauses
             // the queue and discards that pending frame, leaving the previous
             // track's last drawable on screen until something else renders.
-            view.clear(time: self.currentTime, playing: isPlaying)
+            clearDocument(time: self.currentTime, playing: isPlaying)
             lastError = nil
             lastTTML = ""
             lastTrackID = trackID
@@ -300,7 +300,7 @@ final class NativeLyricsSurface: NSObject {
             if lastTrackID != trackID {
                 // The document on screen belongs to another track. Keeping it
                 // would present the previous song's lyrics under the new track.
-                view.clear(time: effectiveTime, playing: isPlaying)
+                clearDocument(time: effectiveTime, playing: isPlaying)
                 lastTTML = ""
                 lastTrackID = trackID
             } else {
@@ -314,6 +314,16 @@ final class NativeLyricsSurface: NSObject {
             }
         }
         pendingClickSeek = false
+    }
+
+    private func clearDocument(time: Double, playing: Bool) {
+        let hadDocument = view.document != nil
+        view.clear(time: time, playing: playing)
+        // A view that left its window or was switched off has a paused queue,
+        // which drops the empty frame, and only a document resumes it. Letting
+        // go of the drawables clears the screen instead.
+        guard hadDocument, !isRenderingActive || view.window == nil else { return }
+        view.releaseRenderingResources()
     }
 
     private func recordEntryFrame(_ frame: LyricsFrame) {

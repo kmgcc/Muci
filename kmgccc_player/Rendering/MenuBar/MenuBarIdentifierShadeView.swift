@@ -78,7 +78,12 @@ final class MenuBarIdentifierShadeView: NSView {
         }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        layer?.compositingFilter = isDark ? "plusD" : "plusL"
+        // On macOS 26 the status item blends within itself and the transition overlay with
+        // the desktop behind it, so these filters would flash whenever the capsule moves
+        // between the two. Plain blending looks the same in both.
+        if #available(macOS 27.0, *) {
+            layer?.compositingFilter = isDark ? "plusD" : "plusL"
+        }
         gradient.colors = colors
         gradient.locations = locations
         CATransaction.commit()

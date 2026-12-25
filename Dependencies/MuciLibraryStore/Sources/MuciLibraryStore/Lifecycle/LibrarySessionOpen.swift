@@ -35,7 +35,10 @@ extension LibraryStore {
     }
 
     public func libraryInfo() throws -> LibraryInfo {
-        try pool.read { db in try LibraryInfo.fetch(db)! }
+        try pool.read { db in
+            guard let info = try LibraryInfo.fetch(db) else { throw LibraryStoreError.damaged }
+            return info
+        }
     }
 
     /// §16.2 steps 2–5 for a resolved root: lease, schema check and upgrade,
@@ -51,7 +54,6 @@ extension LibraryStore {
             case .same, .copyOf: break
             }
             let compensation = try store.compensateFileOperations()
-            _ = try store.recoverFileOperations()
             try store.closeInterruptedImports()
             return OpenedLibrary(store: store, info: try store.libraryInfo(), identity: identity, compensation: compensation)
         } catch {

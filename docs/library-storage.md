@@ -69,7 +69,7 @@ sqlite3 -readonly "$HOME/Music/Muci Library/Library.sqlite" \
 | 表 | 内容 | 主要列 |
 | --- | --- | --- |
 | `library` | 只有一行，资料库的身份 | `id`；`instance_id` 实例 ID；`display_name`；`mode`；`change_seq` 每次改动加一；`migrated_from` 升级前的资料库 |
-| `library_setting` | 随资料库保存的设置 | `key`、`value`，例如 `automaticScanEnabled`、`automaticBackupEnabled`、`referencedTrackDeletePolicy`、`collation.locale`；`preference.day` 是偏好分数最近一次全库重算的日期 |
+| `library_setting` | 随资料库保存的设置 | `key`、`value`，例如 `automaticScanEnabled`、`automaticBackupEnabled`、`referencedTrackDeletePolicy`、`importFilePlacement`（导入时留在原处、复制或移动）、`importFolderSourceID`（接收文件的来源）、`collation.locale`；`preference.day` 是偏好分数最近一次全库重算的日期 |
 
 ### 歌曲、专辑与艺人
 
@@ -180,7 +180,7 @@ NCM 文件转换后的音频写在来源文件夹中并使用新文件名，原�
 
 - **自动备份**：资料库有改动时每天最多一次，在空闲时进行；满两天没有备份时不再等待空闲。磁盘空间不足时跳过，并在设置中提示。默认开启，可按库关闭。
 - **强制备份**：恢复备份之前。
-- **保留**：最多 5 份，总大小不超过数据库的 6 倍，至少留下 1 份。
+- **保留**：最近的 5 份，更早的每周留 1 份，最多 4 份。每天备份时可以回到大约一个月前。总大小不超过数据库的 10 倍，超出时先删较早的，至少留下 1 份。手动备份与恢复前的备份同样计入。
 
 恢复会先为当前状态再做一份备份，然后用所选备份替换数据库内容。备份之后才加入 `Media/` 的音频不会被删除，可以重新导入。
 

@@ -31,7 +31,7 @@
           "width": "=item.v == 1 ? 112 * let.slotUnit * item.s : null"
         },
         "glow": {
-          "radius": "=item.role == 2 && (let.gAccent == 0 || let.gAccent == 1 || let.gAccent == 5) ? 300 * let.slotUnit * item.s : 0",
+          "radius": "=!params.reduceFlash && item.role == 2 && (let.gAccent == 0 || let.gAccent == 1 || let.gAccent == 5) ? 300 * let.slotUnit * item.s : 0",
           "color": "=withLightness(saturate((item.c ?? 0) <= 0 ? theme.accent : ((item.c ?? 0) >= 1 ? theme.lyricHarmony : mix(theme.accent, theme.lyricHarmony, item.c)), 1.7), 0.66)",
           "core": 0.7,
           "strength": "=let.glowStrength",
@@ -39,8 +39,8 @@
           "saturation": "=params.glowSaturation"
         },
         "glyphMotion": {
-          "glow": "=item.role != 2 ? 0 : (let.gAccent == 0 ? 0.9 * sin(pi * clamp(let.gAccentAge / let.gAccentDur, 0, 1)) : (let.gAccent == 1 || let.gAccent == 5 ? (let.gAccent == 1 ? 0.75 : 1) * smoothstep(-0.05, 0.18, let.gSince) * (1 + 0.7 * exp(-max(0, let.gSince) * 4)) * (1 - smoothstep(0.2, 1.1, clock.lyrics - max(item.end, item.start + 0.6))) : 0))",
-          "opacity": "=smoothstep(0, 0.4 * let.gEntry, let.gSince + let.gLead) * let.slotFade * (1 - let.gRest) * (props.line.accent.flash == 1 && item.role == 2 && let.gOwn && ((index == props.line.hero && glyph.index == 0) || random(index * 1.9 + glyph.index * 3.1 + props.line.index * 0.7) < 0.25) && abs(clock.lyrics - item.start - glyph.index * 0.06 - 0.12) < 0.28 && random(floor(clock.lyrics * 14) * 1.7 + glyph.index * 2.3 + index * 0.9 + props.line.index * 0.31) < 0.3 ? 0.22 : 1) * (let.glitch && let.glitchBurst && random(floor(clock.lyrics * 15) + glyph.index * 0.7 + index * 1.3) < 0.12 ? 0.6 : 1)",
+          "glow": "=params.reduceFlash || item.role != 2 ? 0 : (let.gAccent == 0 ? 0.9 * sin(pi * clamp(let.gAccentAge / let.gAccentDur, 0, 1)) : (let.gAccent == 1 || let.gAccent == 5 ? (let.gAccent == 1 ? 0.75 : 1) * smoothstep(-0.05, 0.18, let.gSince) * (1 + 0.7 * exp(-max(0, let.gSince) * 4)) * (1 - smoothstep(0.2, 1.1, clock.lyrics - max(item.end, item.start + 0.6))) : 0))",
+          "opacity": "=smoothstep(0, 0.4 * let.gEntry, let.gSince + let.gLead) * let.slotFade * (1 - let.gRest) * (!params.reduceFlash && props.line.accent.flash == 1 && item.role == 2 && let.gOwn && ((index == props.line.hero && glyph.index == 0) || random(index * 1.9 + glyph.index * 3.1 + props.line.index * 0.7) < 0.25) && abs(clock.lyrics - item.start - glyph.index * 0.06 - 0.12) < 0.28 && random(floor(clock.lyrics * 14) * 1.7 + glyph.index * 2.3 + index * 0.9 + props.line.index * 0.31) < 0.3 ? 0.22 : 1) * (let.glitch && let.glitchBurst && random(floor(clock.lyrics * 15) + glyph.index * 0.7 + index * 1.3) < 0.12 ? 0.6 : 1)",
           "scale": "=1 + (1 - let.gIn) * (item.m == 1 ? (item.k == 1 ? 0.2 : 0.35) : (item.m == 2 ? -0.15 : (item.k == 1 ? (item.role == 2 ? 0.04 : 0) : (item.role == 2 ? 0.08 : -0.1))))",
           "rotation": "=item.m == 2 || item.m == 4 ? (1 - let.gIn) * (item.ex >= 0 ? 1 : -1) * (item.m == 2 ? (item.k == 1 ? 14 : 28) : 6) : 0",
           "x": "=(1 - let.gIn) * let.gTravel * (item.m == 3 ? (item.r > 45 ? item.ex : -item.ey) * (mod(glyph.index, 2) == 0 ? 1 : -1) : (item.r > 45 ? item.ey : item.ex)) + (let.glitch && let.glitchBurst && random(floor(clock.lyrics * 15) * 0.7 + glyph.index * 2.9 + index * 1.3) < 0.4 ? (random(floor(clock.lyrics * 15) * 2.1 + glyph.index * 1.9) - 0.5) * glyph.fontSize * 0.07 : 0)",

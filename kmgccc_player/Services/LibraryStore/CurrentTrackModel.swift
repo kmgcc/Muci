@@ -20,6 +20,16 @@ final class CurrentTrackModel: NowPlayingContentSource {
     /// The followed track as last read; nil before the first read or when
     /// the track is gone.
     private(set) var track: NowPlayingTrack?
+
+    func isArtworkCleared(for trackID: UUID) -> Bool {
+        guard let loaded = track, loaded.id == trackID.uuidString else { return false }
+        return loaded.artworkCleared
+    }
+
+    func isLyricsCleared(for trackID: UUID) -> Bool {
+        guard let loaded = track, loaded.id == trackID.uuidString else { return false }
+        return loaded.lyricsCleared
+    }
     /// The TTML document surfaces show: the track's TTML, else its LRC (or
     /// legacy text) converted.
     private(set) var lyricsDocument: String?
@@ -46,7 +56,7 @@ final class CurrentTrackModel: NowPlayingContentSource {
     }
     @ObservationIgnored private var upcoming: Upcoming?
 
-    init(read: @escaping Read, convertLRC: @escaping ConvertLRC = CurrentTrackModel.convertWithTTMLConverter) {
+    init(read: @escaping Read, convertLRC: @escaping ConvertLRC = CurrentTrackModel.convertStoredLRC) {
         self.read = read
         self.convertLRC = convertLRC
     }
@@ -231,10 +241,9 @@ final class CurrentTrackModel: NowPlayingContentSource {
         return nil
     }
 
-    nonisolated static func convertWithTTMLConverter(_ lrc: String) async -> String? {
+    nonisolated static func convertStoredLRC(_ lrc: String) async -> String? {
         do {
-            let converted = try await TTMLConverter.shared.convertToTTML(rawLyrics: lrc, stripMetadata: true)
-            return LyricsFormatSupport.normalizedTTMLText(converted)
+            return try await LyricsTTMLConverter.ttml(from: lrc, options: .init(applyOffsetTag: false))
         } catch {
             Log.warning("[CurrentTrack] LRC conversion failed: \(error.localizedDescription)", category: .lyrics)
             return nil

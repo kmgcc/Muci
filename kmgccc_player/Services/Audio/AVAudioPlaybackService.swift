@@ -133,6 +133,8 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
     private var lastKnownShuffleEnabled = AppSettings.shared.shuffleEnabled
     private var activePlaybackOrderModeOverride: PlaybackOrderMode?
     private static let fixedAudioOutputDelaySeconds: Double = 0.18
+    /// Matches the lag of `CapsuleSpectrumDynamics.standard` (2ζ/ω ≈ 62 ms).
+    private static let spectrumDisplayLeadSeconds: Double = 0.06
     private static let outputLatencyRefreshInterval: TimeInterval = 0.25
     private var outputLatencySnapshot = AudioOutputLatencySnapshot.zero
     private var lastOutputLatencyRefreshUptime: TimeInterval = 0
@@ -321,6 +323,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         rendererPipeline.setVolume(Float(volume))
         AudioVisualizationService.shared.updateVolume(Float(volume))
         rendererPipeline.setAnalysisDeliveryLeadSeconds(lookaheadSeconds)
+        rendererPipeline.setSpectrumLeadSeconds(spectrumLeadSeconds)
         rendererPipeline.onProgress = { [weak self] clock in
             guard let self, self.spatialPendingSeek == nil else { return }
             self.spatialClockTime = clock
@@ -365,6 +368,9 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
             // pre-roll. The output device's Core Audio clock is selected on the
             // renderer; no route-specific delay estimate belongs in this path.
             AudioAnalysisHub.shared.enqueueRendererPCM(pcm)
+        }
+        rendererPipeline.onSpectrumPCM = { pcm in
+            AudioAnalysisHub.shared.enqueueRendererSpectrumPCM(pcm)
         }
         rendererPipeline.needsVisualizationPCM = {
             AudioAnalysisHub.shared.hasRendererPCMConsumers
@@ -621,6 +627,11 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         activeLookaheadEnabled ? Self.fixedAudioOutputDelaySeconds : 0
     }
 
+    /// How far spectrum PCM runs ahead of the audible sample.
+    private var spectrumLeadSeconds: Double {
+        activeLookaheadEnabled ? Self.spectrumDisplayLeadSeconds : 0
+    }
+
     private func applyLookaheadPreferenceChangeIfNeeded(reason: String) {
         let desired = desiredLookaheadEnabled
         guard desired != activeLookaheadEnabled else { return }
@@ -662,6 +673,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         rendererPipeline.setAnalysisLeadSeconds(lookaheadSeconds)
         refreshOutputLatency(force: true)
         rendererPipeline.setAnalysisDeliveryLeadSeconds(lookaheadSeconds)
+        rendererPipeline.setSpectrumLeadSeconds(spectrumLeadSeconds)
         AudioAnalysisHub.shared.enableRendererFeed()
         AudioAnalysisHub.shared.setPlaying(false)
         stopProgressTimer()
@@ -1016,6 +1028,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         rendererPipeline.setVolume(Float(volume))
         rendererPipeline.setAnalysisLeadSeconds(lookaheadSeconds)
         rendererPipeline.setAnalysisDeliveryLeadSeconds(lookaheadSeconds)
+        rendererPipeline.setSpectrumLeadSeconds(spectrumLeadSeconds)
         rendererPipeline.load(
             source: provider,
             sourcePosition: frame,
@@ -1397,6 +1410,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         refreshOutputLatency(force: true)
         rendererPipeline.setAnalysisLeadSeconds(lookaheadSeconds)
         rendererPipeline.setAnalysisDeliveryLeadSeconds(lookaheadSeconds)
+        rendererPipeline.setSpectrumLeadSeconds(spectrumLeadSeconds)
         // Drop the old analysis window and stop its processing timer before the
         // asynchronous renderer load can begin. The commit callback above
         // restarts it only after the new timeline wins.

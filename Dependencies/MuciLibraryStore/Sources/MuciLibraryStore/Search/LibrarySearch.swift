@@ -30,6 +30,7 @@ public final class LibrarySearch: Sendable {
     private struct Index {
         var pool: DatabasePool?
         var state = State.closed
+        var syncedSeq: Int64?
         var stopped = false
         var follower: Task<Void, Never>?
         /// While a rebuild runs: deletions after this are still needed.
@@ -60,6 +61,7 @@ public final class LibrarySearch: Sendable {
     private func setState(_ state: State, pool: DatabasePool?) {
         index.withLock {
             $0.pool = pool
+            if pool == nil { $0.syncedSeq = nil }
             guard $0.state != state else { return }
             $0.state = state
             for observer in $0.observers.values { observer.yield(state) }
@@ -80,9 +82,11 @@ public final class LibrarySearch: Sendable {
             while let event = await subscription.next() {
                 guard let self else { break }
                 guard Self.matters(event) else { continue }
+                if let synced = self.index.withLock({ $0.syncedSeq }), synced >= event.seq { continue }
                 try? await Task.sleep(for: debounce)
                 if Task.isCancelled { break }
-                await self.onQueue { $0.catchUpOrRebuild(to: event.seq) }
+                let targetSeq = max(event.seq, (try? self.store.changeSeq()) ?? event.seq)
+                await self.onQueue { $0.catchUpOrRebuild(to: targetSeq) }
             }
         }
         index.withLock { $0.follower = follower }
@@ -109,8 +113,20 @@ public final class LibrarySearch: Sendable {
         stopping.withLock { $0.take() }?()
         follower?.cancel()
         await onQueue { search in
-            let pool = search.index.withLock { $0.pool }
-            search.setState(.closed, pool: nil)
+            let (pool, observers) = search.index.withLock { index -> (DatabasePool?, [AsyncStream<State>.Continuation]) in
+                let pool = index.pool
+                index.pool = nil
+                index.syncedSeq = nil
+                let changed = index.state != .closed
+                index.state = .closed
+                let observers = Array(index.observers.values)
+                index.observers.removeAll()
+                if changed {
+                    for observer in observers { observer.yield(.closed) }
+                }
+                return (pool, observers)
+            }
+            for observer in observers { observer.finish() }
             try? pool?.close()
         }
         await follower?.value
@@ -176,9 +192,16 @@ public final class LibrarySearch: Sendable {
 
     /// `seq`: skip when the index has already followed that far.
     private func catchUpOrRebuild(to seq: Int64?) {
-        guard !isStopped, let pool = index.withLock({ $0.pool }) else { return }
+        guard !isStopped else { return }
+        guard let pool = index.withLock({ $0.pool }) else {
+            openAndCatchUp()
+            return
+        }
         do {
-            if let seq, let synced = try pool.read({ db in try Int64.fetchOne(db, sql: "SELECT synced_seq FROM search_meta") }), synced >= seq { return }
+            if let seq, let synced = try pool.read({ db in try Int64.fetchOne(db, sql: "SELECT synced_seq FROM search_meta") }), synced >= seq {
+                index.withLock { $0.syncedSeq = synced }
+                return
+            }
             if try follow(pool) { announce() }
         } catch {
             // A library that cannot be read says nothing about the index.
@@ -211,7 +234,10 @@ public final class LibrarySearch: Sendable {
             }
             high = page.high
             let finished = page.last == nil || page.songs.count < batchSize
-            if finished, page.high == synced { return changed }
+            if finished, page.high == synced {
+                index.withLock { $0.syncedSeq = page.high }
+                return changed
+            }
             let documents = page.songs.map(SearchDocument.init)
             try pool.write { db in
                 for id in page.deleted { try SearchDocument.delete(db, trackID: id) }
@@ -219,7 +245,10 @@ public final class LibrarySearch: Sendable {
                 if finished { try db.execute(sql: "UPDATE search_meta SET synced_seq = ?", arguments: [page.high]) }
             }
             changed = changed || !documents.isEmpty || !page.deleted.isEmpty
-            if finished { return changed }
+            if finished {
+                index.withLock { $0.syncedSeq = page.high }
+                return changed
+            }
             if let last = page.last { after = last }
         }
         return changed
@@ -241,7 +270,7 @@ public final class LibrarySearch: Sendable {
             Self.remove(url)
             Self.remove(rebuildingURL)
             let library = try store.pool.read { db in try Row.fetchOne(db, sql: "SELECT * FROM library") }
-            guard let library else { return }
+            guard let library else { setState(.closed, pool: nil); return }
             let start: Int64 = library["change_seq"]
             index.withLock { $0.rebuildStart = start }
             let building = try Self.open(rebuildingURL)
@@ -269,10 +298,14 @@ public final class LibrarySearch: Sendable {
             try building.close()
             try FileManager.default.moveItem(at: rebuildingURL, to: url)
             Self.remove(rebuildingURL)
-            setState(.ready, pool: try Self.open(url))
+            let rebuilt = try Self.open(url)
+            let synced = try rebuilt.read { db in try Int64.fetchOne(db, sql: "SELECT synced_seq FROM search_meta") }
+            index.withLock { $0.syncedSeq = synced }
+            setState(.ready, pool: rebuilt)
         } catch {
-            // Search keeps reading titles; the next launch tries again.
+            // Search keeps reading titles; reset out of .building so future work can retry.
             Self.remove(rebuildingURL)
+            setState(.closed, pool: nil)
         }
     }
 
@@ -425,9 +458,20 @@ public final class LibrarySearch: Sendable {
                 SELECT id FROM (SELECT id, \(joined) AS text FROM song) WHERE (\(test))\(filter.replacingOccurrences(of: "%@", with: "id")) LIMIT ?
                 """, arguments: arguments(Array(parts.prefix(12)), candidateLimit)))
         }
-        if query.count == 2, fields.contains(.lyrics) {
-            found.formUnion(try Int64.fetchAll(db, sql: "SELECT id FROM song_lyrics WHERE instr(text, ?)\(filter.replacingOccurrences(of: "%@", with: "id")) LIMIT ?",
-                                               arguments: arguments([query.text(0..<2)], candidateLimit)))
+        if fields.contains(.lyrics) {
+            var lyricTerms: [String] = query.count == 2 ? [query.text(0..<2)] : []
+            if runs.isEmpty || query.tokenScalars.contains(where: { $0.count == 2 }) {
+                for token in query.tokenScalars where token.count == 2 {
+                    let text = token.reduce(into: "") { $0.unicodeScalars.append(Unicode.Scalar($1) ?? " ") }
+                    if !lyricTerms.contains(text) { lyricTerms.append(text) }
+                }
+            }
+            if !lyricTerms.isEmpty {
+                let test = lyricTerms.prefix(12).map { _ in "instr(text, ?)" }.joined(separator: " OR ")
+                found.formUnion(try Int64.fetchAll(db, sql: """
+                    SELECT id FROM song_lyrics WHERE (\(test))\(filter.replacingOccurrences(of: "%@", with: "id")) LIMIT ?
+                    """, arguments: arguments(Array(lyricTerms.prefix(12)), candidateLimit)))
+            }
         }
         return found
     }

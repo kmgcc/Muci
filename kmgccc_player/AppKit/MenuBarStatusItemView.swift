@@ -64,7 +64,8 @@ final class MenuBarStatusItemView: NSView {
 
     // MARK: - Subviews
 
-    private let capsuleBackdropView: NSGlassEffectView = {
+    private let capsuleBackdropView: NSView = {
+        guard #available(macOS 27.0, *) else { return MenuBarCapsuleFillView() }
         let view = NSGlassEffectView()
         view.style = .clear
         view.tintColor = nil
@@ -93,7 +94,7 @@ final class MenuBarStatusItemView: NSView {
     /// hiding the identifier would leave an empty item.
     private var iconStyle: AppSettings.MenuBarIconStyle = .wordmark
     private var previousIconStyle: AppSettings.MenuBarIconStyle = .wordmark
-    private var wordmarkAudioReactiveEnabled = false
+    private var wordmarkAudioReactiveEnabled = true
     private var spectrumAudioReactiveEnabled = true
     private var spectrumColorMode: AppSettings.MenuBarSpectrumColorMode = .monochrome
     private var wordmarkColorMode: AppSettings.MenuBarNymphaeaColorMode = .dualTone
@@ -942,7 +943,7 @@ final class MenuBarStatusItemView: NSView {
         }
         if abs(cachedCapsuleCornerRadius - cornerRadius) > 0.05 {
             cachedCapsuleCornerRadius = cornerRadius
-            capsuleBackdropView.cornerRadius = cornerRadius
+            (capsuleBackdropView as? NSGlassEffectView)?.cornerRadius = cornerRadius
         }
         updateCapsuleVisibility()
 

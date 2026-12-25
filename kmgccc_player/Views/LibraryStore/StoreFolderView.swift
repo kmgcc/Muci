@@ -57,14 +57,16 @@ private struct StoreFolderContent: View {
     @Environment(\.motionTokens) private var motionTokens
     @Environment(\.motionPolicy) private var configuredMotionPolicy
 
-    /// Explicit expand/collapse choices keyed by "sourceID|path"; folders
-    /// without one follow v1: top-level folders open.
-    @State private var folderExpansionOverrides: [String: Bool] = [:]
     @State private var layout = HomeWindowLayoutState.shared
     @State private var bindingQuestion: PlaylistBindingQuestion?
+    @State private var pendingRemoval: SourceRow?
 
-    private static let stackedLayoutBreakpoint: CGFloat = 780
+    /// Below it the two panes no longer fit side by side.
+    private static let stackedLayoutBreakpoint: CGFloat = 680
     private static let sourceActionControlSize: CGFloat = 36
+    private static let chevronWidth: CGFloat = 22
+    private static let indentStep: CGFloat = 16
+    private static let deepestIndent = 5
 
     private var miniPlayerBottomInset: CGFloat {
         let height = layout.miniPlayerFrameInWindow.height
@@ -78,8 +80,10 @@ private struct StoreFolderContent: View {
                     stackedContent
                 } else {
                     HSplitView {
-                        sourceTree
+                        ScrollView { sourceTree }
+                            .safeAreaInset(edge: .bottom, spacing: 0) { miniPlayerSpace }
                             .frame(minWidth: 220, idealWidth: 260, maxWidth: 330)
+                            .background { SidebarMaterial().ignoresSafeArea() }
                         detailPane
                             .frame(minWidth: 430, idealWidth: 620)
                     }
@@ -87,6 +91,7 @@ private struct StoreFolderContent: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .sourceRemovalConfirmation($pendingRemoval, in: session)
         .onAppear {
             selectable.itemCount = page.visibleTracks.count
             browse.setActiveCollectionPage(selectable)
@@ -95,9 +100,13 @@ private struct StoreFolderContent: View {
             selectable.multiselect.clear()
             browse.clearActiveCollectionPage(selectable)
         }
-        .onChange(of: page.visibleTracks.count) { _, count in
-            selectable.itemCount = count
-            if count == 0 { selectable.multiselect.clear() }
+        .onChange(of: orderedTrackIDs) { _, ids in
+            selectable.itemCount = ids.count
+            if ids.isEmpty {
+                selectable.multiselect.clear()
+            } else if selectable.multiselect.isActive {
+                selectable.multiselect.prune(to: Set(ids))
+            }
         }
         .onChange(of: page.selection) { selectable.multiselect.clear() }
         .onChange(of: page.sourceID) { selectable.multiselect.clear() }
@@ -110,253 +119,280 @@ private struct StoreFolderContent: View {
 
     // MARK: Source tree
 
+    /// The sources, with the chosen one's folders right below it. One list
+    /// for both layouts.
     private var sourceTree: some View {
-        List {
-            Section("资料库来源") {
-                sourceRows
+        LazyVStack(alignment: .leading, spacing: 1) {
+            sourceListHeader
+            if page.sources.value != nil, page.directorySources.isEmpty {
+                Text("还没有音乐来源")
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 12)
             }
-            if hasStandaloneTracks {
-                Section("单独添加") {
-                    standaloneRow
+            ForEach(page.directorySources) { source in
+                sourceRow(source)
+                if source.id == page.sourceID {
+                    ForEach(page.folderNodes) { node in
+                        folderRow(node, of: source)
+                    }
                 }
             }
-            if page.selectedSource != nil {
-                folderTreeRows
+            if page.standalone.value?.isEmpty == false {
+                standaloneRow
+                    .padding(.top, 6)
             }
         }
-        .listStyle(.sidebar)
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            Color.clear
-                .frame(height: miniPlayerBottomInset)
-                .allowsHitTesting(false)
-        }
+        .padding(12)
     }
 
-    @ViewBuilder
-    private var sourceRows: some View {
-        if page.directorySources.isEmpty {
-            Text("还没有音乐来源")
+    private var sourceListHeader: some View {
+        HStack(spacing: 2) {
+            Text("音乐来源")
+                .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
-                .padding(.vertical, 12)
-        } else {
-            ForEach(page.directorySources) { source in
-                sourceSelectionRow(source)
+            Spacer(minLength: 8)
+            headerButton("完整扫描全部来源", systemImage: "arrow.triangle.2.circlepath") {
+                Task { await session.sync?.scanAll() }
+            }
+            .disabled(page.directorySources.isEmpty || session.sync?.scanning.isEmpty != true)
+            headerButton("添加音乐", systemImage: "plus") {
+                Task { await session.importer?.importFromPicker(origin: .setup) }
             }
         }
+        .padding(.leading, 10)
+        .padding(.bottom, 4)
     }
 
-    private var hasStandaloneTracks: Bool { page.standalone.value?.isEmpty == false }
-
-    /// A search shows every folder it found, whatever is folded.
-    @ViewBuilder
-    private var folderTreeRows: some View {
-        let entries = page.tree.value ?? []
-        let childCounts = Self.directChildCounts(entries)
-        ForEach(page.isSearching ? page.foundFolders : entries.filter(ancestorsExpanded)) { entry in
-            folderRow(
-                title: entry.path.isEmpty ? "根目录" : entry.path,
-                systemImage: "folder",
-                detail: "\(entry.trackCount) 首",
-                selection: .folder(entry.path),
-                depth: entry.depth,
-                isExcluded: entry.isExcluded,
-                isBranch: (childCounts[entry.path] ?? 0) > 0,
-                isExpanded: isFolderExpanded(entry),
-                onToggleChevron: { toggleFolderExpanded(entry) }
-            )
+    private func headerButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 13, weight: .medium))
+                .frame(width: 28, height: 28)
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .help(title)
+        .accessibilityLabel(title)
+    }
+
+    private func sourceRow(_ source: SourceRow) -> some View {
+        treeRow(
+            isSelected: page.sourceID == source.id && page.selection == .all,
+            minHeight: 46,
+            isOpen: page.isOpen(source: source.id),
+            onToggle: { page.setSourceOpen($0) },
+            action: { page.select(source: source.id) }
+        ) {
+            Image(systemName: "folder.fill")
+                .foregroundStyle(statusColor(source))
+                .frame(width: 20)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(source.displayName)
+                    .font(.body.weight(.medium))
+                    .lineLimit(1)
+                Text(source.lastKnownPath)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+            }
+            Spacer(minLength: 4)
+            if isScanning(source) {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel("正在扫描")
+            }
+        }
+        .help(source.lastKnownPath)
+        .contextMenuWithVisibleIcons { sourceMenu(source) }
+    }
+
+    /// A folder is one step further in than the one it is in, up to
+    /// `deepestIndent`.
+    private func folderRow(_ node: StoreFolderPage.FolderNode, of source: SourceRow) -> some View {
+        let path = node.entry.path
+        return treeRow(
+            isSelected: page.selection == .folder(path),
+            indent: CGFloat(min(node.entry.depth + 1, Self.deepestIndent)) * Self.indentStep,
+            isOpen: node.isOpen,
+            onToggle: { page.setOpen($0, folder: path) },
+            action: {
+                page.select(.folder(path))
+                if node.isOpen == false { animated { page.setOpen(true, folder: path) } }
+            }
+        ) {
+            Image(systemName: "folder")
+                .foregroundStyle(.secondary)
+                .frame(width: 18)
+            Text(path.isEmpty ? "根目录" : node.entry.name)
+                .lineLimit(1)
+                .truncationMode(.middle)
+            Spacer(minLength: 4)
+            if node.entry.isExcluded {
+                Text("已排除")
+                    .font(.caption2)
+                    .foregroundStyle(.orange)
+            }
+            songCount(node.entry.trackCount)
+        }
+        .help(path)
+        .contextMenuWithVisibleIcons { folderMenu(path, of: source) }
     }
 
     private var standaloneRow: some View {
-        folderRow(
-            title: "单独添加的歌曲",
-            systemImage: "music.note.list",
-            detail: "\(page.standaloneTracks.count) 首",
-            selection: .standalone
-        )
+        treeRow(isSelected: page.selection == .standalone, minHeight: 36, action: { page.select(.standalone) }) {
+            Image(systemName: "music.note.list")
+                .foregroundStyle(themeStore.accentColor)
+                .frame(width: 20)
+            Text("单独添加的歌曲")
+                .font(.body.weight(.medium))
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            songCount(page.standaloneTracks.count)
+        }
     }
 
-    private func sourceSelectionRow(_ source: SourceRow) -> some View {
-        Button {
-            page.select(source: source.id)
-        } label: {
-            HStack(spacing: 9) {
-                Image(systemName: "folder")
-                    .foregroundStyle(Self.statusColor(source))
-                    .frame(width: 22)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(source.displayName)
-                        .font(.body.weight(.medium))
-                        .lineLimit(1)
-                    Text(source.lastKnownPath)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                Spacer(minLength: 4)
-            }
-            .contentShape(Rectangle())
-            .padding(.horizontal, 12)
-            .padding(.vertical, 7)
-            .background(
-                page.sourceID == source.id ? themeStore.selectionFill : Color.clear,
-                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
-            )
+    private func songCount(_ count: Int) -> some View {
+        Text("\(count) 首")
+            .font(.caption)
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
+    }
+
+    /// `isOpen`: nil without anything to fold; its place stays, so names of
+    /// one level line up.
+    private func treeRow<Content: View>(
+        isSelected: Bool,
+        indent: CGFloat = 0,
+        minHeight: CGFloat = 30,
+        isOpen: Bool? = nil,
+        onToggle: @escaping (Bool) -> Void = { _ in },
+        action: @escaping () -> Void,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8, content: content)
+                .padding(.leading, indent + Self.chevronWidth)
+                .padding(.trailing, 10)
+                .frame(maxWidth: .infinity, minHeight: minHeight, alignment: .leading)
+                .background(
+                    isSelected ? themeStore.selectionFill : Color.clear,
+                    in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .tag(source.id)
-        .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8))
-        .listRowBackground(Color.clear)
+        .overlay(alignment: .leading) {
+            if let isOpen {
+                Button {
+                    animated { onToggle(!isOpen) }
+                } label: {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(isOpen ? 90 : 0))
+                        .frame(width: Self.chevronWidth, height: minHeight)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, indent)
+                .accessibilityLabel(isOpen ? "收起" : "展开")
+            }
+        }
+    }
+
+    private func animated(_ change: () -> Void) {
+        let policy = configuredMotionPolicy.resolving(accessibilityReduceMotion: reduceMotion)
+        withAnimation(policy.animation(for: motionTokens[.microInteraction])) { change() }
     }
 
     private var stackedContent: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 0) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("资料库来源")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 8)
-                        .padding(.bottom, 4)
-                    if page.directorySources.isEmpty {
-                        Text("还没有音乐来源")
-                            .foregroundStyle(.secondary)
-                            .padding(12)
-                    } else {
-                        ForEach(page.directorySources) { source in
-                            sourceSelectionRow(source)
-                                .padding(.horizontal, 4)
-                        }
-                    }
-                    if hasStandaloneTracks {
-                        standaloneRow
-                            .padding(.horizontal, 4)
-                            .padding(.top, 4)
-                    }
-                    if page.selectedSource != nil {
-                        folderTreeRows
-                            .padding(.top, 6)
-                    }
-                }
-                .padding(.horizontal, 12)
-                .padding(.top, 12)
-
+            VStack(alignment: .leading, spacing: 0) {
+                sourceTree
                 Divider()
-
                 detailContent
                     .padding(22)
             }
         }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            Color.clear
-                .frame(height: miniPlayerBottomInset)
-                .allowsHitTesting(false)
-        }
+        .safeAreaInset(edge: .bottom, spacing: 0) { miniPlayerSpace }
     }
 
-    private func folderRow(
-        title: String,
-        systemImage: String,
-        detail: String? = nil,
-        selection: StoreFolderPage.Selection,
-        depth: Int = 0,
-        isExcluded: Bool = false,
-        isBranch: Bool = false,
-        isExpanded: Bool = true,
-        onToggleChevron: (() -> Void)? = nil
-    ) -> some View {
+    private var miniPlayerSpace: some View {
+        Color.clear
+            .frame(height: miniPlayerBottomInset)
+            .allowsHitTesting(false)
+    }
+
+    // MARK: Source menus
+
+    private func isScanning(_ source: SourceRow) -> Bool {
+        session.sync?.scanning.contains(source.id) == true
+    }
+
+    private func needsReconnecting(_ source: SourceRow) -> Bool {
+        source.status != "available" || session.sync?.failed.contains(source.id) == true
+    }
+
+    private func rescan(_ source: SourceRow, folder: String? = nil) {
+        Task { await session.sync?.scan(source.id, folder: folder) }
+    }
+
+    @ViewBuilder
+    private func sourceMenu(_ source: SourceRow) -> some View {
         Button {
-            page.select(selection)
+            rescan(source)
         } label: {
-            HStack(spacing: 8) {
-                if isBranch {
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .frame(width: 14)
-                        .rotationEffect(.degrees(isExpanded ? 90 : 0))
-                        .onTapGesture { onToggleChevron?() }
-                }
-                Image(systemName: systemImage)
-                    .frame(width: 22)
-                Text(title)
-                    .font(.body.weight(.medium))
-                    .lineLimit(1)
-                Spacer(minLength: 4)
-                if let detail {
-                    Text(detail)
-                        .font(.callout)
-                        .foregroundStyle(.secondary)
-                }
-                if isExcluded {
-                    Text("已排除")
-                        .font(.caption2)
-                        .foregroundStyle(.orange)
-                }
-            }
-            .contentShape(Rectangle())
-            .padding(.leading, CGFloat(depth) * 12)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 5)
-            .frame(minHeight: 48)
-            .background(
-                page.selection == selection ? themeStore.selectionFill : Color.clear,
-                in: RoundedRectangle(cornerRadius: 10, style: .continuous)
-            )
+            Label("重新扫描", systemImage: "arrow.clockwise")
         }
-        .buttonStyle(.plain)
-        .listRowInsets(EdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 8))
-        .listRowBackground(Color.clear)
-        .contextMenuWithVisibleIcons {
-            if case .folder(let path) = selection, !path.isEmpty, let source = page.selectedSource {
-                let excluded = source.excludedPaths
-                    .filter { path == $0 || path.hasPrefix($0 + "/") }
-                    .min { $0.count < $1.count }
-                Button(excluded == nil ? "排除此文件夹" : "取消排除文件夹") {
-                    Task { await session.importer?.setExcluded(excluded == nil, folder: excluded ?? path, of: source) }
-                }
+        .disabled(isScanning(source))
+        Button {
+            reveal(path: source.lastKnownPath, bookmark: source.rootBookmark)
+        } label: {
+            Label("在访达中显示", systemImage: "arrow.up.forward.app")
+        }
+        Divider()
+        if needsReconnecting(source) {
+            Button {
+                Task { await session.sync?.reconnect(source.id) }
+            } label: {
+                Label("重新连接…", systemImage: "link")
             }
         }
-    }
-
-    // MARK: Folder expansion
-
-    private static func directChildCounts(_ entries: [FolderEntry]) -> [String: Int] {
-        var counts: [String: Int] = [:]
-        for entry in entries where entry.depth > 0 {
-            counts[entry.path.split(separator: "/").dropLast().joined(separator: "/"), default: 0] += 1
-        }
-        return counts
-    }
-
-    private func expansionKey(_ path: String) -> String {
-        "\(page.sourceID ?? "")|\(path)"
-    }
-
-    private func isFolderExpanded(_ entry: FolderEntry) -> Bool {
-        folderExpansionOverrides[expansionKey(entry.path)] ?? (entry.depth == 0)
-    }
-
-    private func toggleFolderExpanded(_ entry: FolderEntry) {
-        let policy = configuredMotionPolicy.resolving(accessibilityReduceMotion: reduceMotion)
-        withAnimation(policy.animation(for: motionTokens[.microInteraction])) {
-            folderExpansionOverrides[expansionKey(entry.path)] = !isFolderExpanded(entry)
+        Button(role: .destructive) {
+            pendingRemoval = source
+        } label: {
+            Label("移除来源…", systemImage: "trash")
         }
     }
 
-    /// Shown only when every ancestor folder is open.
-    private func ancestorsExpanded(_ entry: FolderEntry) -> Bool {
-        guard entry.depth > 0 else { return true }
-        var components = entry.path.split(separator: "/").map(String.init)
-        while !components.isEmpty {
-            components.removeLast()
-            let defaultExpanded = components.count == 1
-            if folderExpansionOverrides[expansionKey(components.joined(separator: "/"))] ?? defaultExpanded {
-                continue
+    @ViewBuilder
+    private func folderMenu(_ path: String, of source: SourceRow) -> some View {
+        if !path.isEmpty {
+            let excluded = source.excludedPaths
+                .filter { path == $0 || path.hasPrefix($0 + "/") }
+                .min { $0.count < $1.count }
+            if excluded == nil {
+                Button {
+                    rescan(source, folder: path)
+                } label: {
+                    Label("重新扫描", systemImage: "arrow.clockwise")
+                }
+                .disabled(isScanning(source))
             }
-            return false
+            Button {
+                reveal(path: (source.lastKnownPath as NSString).appendingPathComponent(path), bookmark: nil)
+            } label: {
+                Label("在访达中显示", systemImage: "arrow.up.forward.app")
+            }
+            Divider()
+            Button {
+                Task { await session.importer?.setExcluded(excluded == nil, folder: excluded ?? path, of: source) }
+            } label: {
+                Label(excluded == nil ? "排除此文件夹" : "取消排除文件夹", systemImage: excluded == nil ? "eye.slash" : "eye")
+            }
         }
-        return true
     }
 
     // MARK: Detail
@@ -368,11 +404,7 @@ private struct StoreFolderContent: View {
                 detailContent
                     .padding(22)
             }
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                Color.clear
-                    .frame(height: miniPlayerBottomInset)
-                    .allowsHitTesting(false)
-            }
+            .safeAreaInset(edge: .bottom, spacing: 0) { miniPlayerSpace }
         } else {
             detailContent
         }
@@ -394,18 +426,22 @@ private struct StoreFolderContent: View {
                 trackSection(source)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-        } else {
+        } else if page.sources.value != nil {
             VStack(spacing: 9) {
-                Image(systemName: "folder.badge.gearshape")
+                Image(systemName: "folder.badge.plus")
                     .font(.system(size: 28, weight: .medium))
                     .foregroundStyle(themeStore.accentColor)
-                Text("选择一个来源")
-                    .font(.headline)
-                Text("从左侧选择文件夹，查看其中的歌曲。")
-                    .font(.caption)
+                Text("添加音乐文件夹，按原有的层级浏览歌曲。")
+                    .font(.callout)
                     .foregroundStyle(.secondary)
+                Button("添加音乐…") {
+                    Task { await session.importer?.importFromPicker(origin: .setup) }
+                }
+                .buttonStyle(AppPanelButtonStyle())
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            Color.clear
         }
     }
 
@@ -472,13 +508,29 @@ private struct StoreFolderContent: View {
         HStack(spacing: 8) {
             revealButton(source)
             rescanButton(source)
+            removeButton(source)
         }
     }
 
+    private func removeButton(_ source: SourceRow) -> some View {
+        Button(role: .destructive) {
+            pendingRemoval = source
+        } label: {
+            Image(systemName: "trash")
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(.red)
+        .frame(width: Self.sourceActionControlSize, height: Self.sourceActionControlSize, alignment: .center)
+        .background(Color.red.opacity(0.12), in: Circle())
+        .contentShape(Circle())
+        .help("移除来源")
+        .accessibilityLabel("移除来源")
+    }
+
     private func rescanButton(_ source: SourceRow) -> some View {
-        let isScanning = session.sync?.scanning.contains(source.id) == true
+        let isScanning = isScanning(source)
         return Button {
-            Task { await session.sync?.scan(source.id) }
+            rescan(source)
         } label: {
             if isScanning {
                 ProgressView()
@@ -525,19 +577,18 @@ private struct StoreFolderContent: View {
         if source.status != "available" {
             HStack(spacing: 9) {
                 Image(systemName: Self.statusIcon(source))
-                    .foregroundStyle(Self.statusColor(source))
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(Self.statusTitle(source))
-                        .font(.callout.weight(.medium))
-                    Text(Self.statusDetail(source))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                    .foregroundStyle(statusColor(source))
+                Text(Self.statusTitle(source))
+                    .font(.callout.weight(.medium))
+                Spacer(minLength: 8)
+                Button("重新连接…") {
+                    Task { await session.sync?.reconnect(source.id) }
                 }
-                Spacer(minLength: 0)
+                .buttonStyle(AppPanelButtonStyle())
             }
             .padding(12)
             .background(
-                Self.statusColor(source).opacity(0.10),
+                statusColor(source).opacity(0.10),
                 in: RoundedRectangle(cornerRadius: 12, style: .continuous)
             )
         }
@@ -550,7 +601,7 @@ private struct StoreFolderContent: View {
                     .font(.headline)
                 Spacer()
                 Menu {
-                    let bound = Set(source.bindings.map(\.playlistID))
+                    let bound = Set(source.bindings.filter { $0.relativePath.isEmpty }.map(\.playlistID))
                     let candidates = trackActions.playlists().filter { !bound.contains($0.id) }
                     if candidates.isEmpty {
                         Text("没有可绑定的播放列表")
@@ -573,8 +624,9 @@ private struct StoreFolderContent: View {
             } else {
                 ForEach(source.bindings) { binding in
                     HStack(spacing: 10) {
-                        Image(systemName: "folder.fill")
+                        Image(systemName: "music.note.list")
                             .foregroundStyle(themeStore.accentColor)
+                            .frame(width: 20)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(binding.playlistName)
                             if !binding.relativePath.isEmpty {
@@ -638,9 +690,13 @@ private struct StoreFolderContent: View {
 
     private func trackRow(_ track: FolderTrackRow, source: SourceRow?) -> some View {
         HStack(spacing: 10) {
-            Image(systemName: track.available ? "music.note" : "exclamationmark.triangle")
-                .foregroundStyle(track.available ? themeStore.accentColor : .orange)
-                .frame(width: 20)
+            if !track.available {
+                Image(systemName: "exclamationmark.triangle")
+                    .foregroundStyle(.orange)
+                    .frame(width: 20)
+                    .help("找不到文件")
+                    .accessibilityLabel("找不到文件")
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.title.isEmpty ? "未命名歌曲" : track.title)
                     .foregroundStyle(.primary)
@@ -652,7 +708,7 @@ private struct StoreFolderContent: View {
             }
             Spacer(minLength: 8)
             if !track.path.isEmpty {
-                Text(track.path)
+                Text(page.shownPath(of: track))
                     .font(.caption2)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -774,15 +830,6 @@ private struct StoreFolderContent: View {
         }
     }
 
-    private static func statusDetail(_ source: SourceRow) -> String {
-        switch source.status {
-        case "stale": "需要重新连接"
-        case "permissionDenied": "权限失效"
-        case "offline": "来源离线"
-        default: ""
-        }
-    }
-
     private static func statusIcon(_ source: SourceRow) -> String {
         switch source.status {
         case "stale", "permissionDenied": "lock.trianglebadge.exclamationmark"
@@ -791,11 +838,24 @@ private struct StoreFolderContent: View {
         }
     }
 
-    private static func statusColor(_ source: SourceRow) -> Color {
+    private func statusColor(_ source: SourceRow) -> Color {
         switch source.status {
         case "stale", "permissionDenied": .orange
         case "offline": .secondary
-        default: .green
+        default: themeStore.accentColor
         }
     }
+}
+
+/// The system sidebar's material, for a source list that is not a `List`.
+private struct SidebarMaterial: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let view = NSVisualEffectView()
+        view.material = .sidebar
+        view.blendingMode = .behindWindow
+        view.state = .followsWindowActiveState
+        return view
+    }
+
+    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
