@@ -17,6 +17,7 @@ nonisolated enum SettingsCategory: String, CaseIterable, Identifiable {
     case audio
     case externalPlayback
     case library
+    case plugins
     case data
     case automation
     case about
@@ -27,7 +28,7 @@ nonisolated enum SettingsCategory: String, CaseIterable, Identifiable {
     var needsLibrary: Bool {
         switch self {
         case .nowPlaying, .fullscreen, .externalPlayback, .library, .data: true
-        case .general, .appearance, .menuBar, .audio, .automation, .about: false
+        case .general, .appearance, .menuBar, .audio, .plugins, .automation, .about: false
         }
     }
 
@@ -41,6 +42,7 @@ nonisolated enum SettingsCategory: String, CaseIterable, Identifiable {
         case .audio: return "音频"
         case .externalPlayback: return "外部播放"
         case .library: return "资料库"
+        case .plugins: return "插件"
         case .data: return "存储与维护"
         case .automation: return "自动化与智能"
         case .about: return "settings.section.about"
@@ -57,6 +59,7 @@ nonisolated enum SettingsCategory: String, CaseIterable, Identifiable {
         case .audio: return "waveform"
         case .externalPlayback: return "music.note.tv"
         case .library: return "music.note.house"
+        case .plugins: return "puzzlepiece.extension"
         case .data: return "externaldrive"
         case .automation: return "sparkles.rectangle.stack"
         case .about: return "info.circle"

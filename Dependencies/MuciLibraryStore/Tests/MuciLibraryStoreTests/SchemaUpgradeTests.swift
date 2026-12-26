@@ -77,6 +77,26 @@ import Testing
         #expect(LibraryStore.backups(at: root).count == 1)
     }
 
+    @Test(arguments: ["managed", "referenced"]) func localFilesWaitForTheChoiceOfHowToKeepThem(mode: String) async throws {
+        let root = unusedLibraryURL()
+        let store = try LibraryStore.create(at: root, name: "Cloud", mode: "undecided")
+        let media = root.appendingPathComponent("Media").path
+        #expect(!FileManager.default.fileExists(atPath: media))
+        func add(_ kind: String) async throws {
+            try await store.pool.write { db in
+                try db.execute(sql: "INSERT OR IGNORE INTO media_asset (id, kind, original_file_name, byte_size) VALUES ('A', 'file', 'a', 1)")
+                try db.execute(sql: "INSERT INTO media_location (id, media_asset_id, kind, is_primary, availability) VALUES ('at', 'A', ?, 1, 'available')", arguments: [kind])
+            }
+        }
+        for kind in ["managed", "referenced"] { await #expect(throws: DatabaseError.self) { try await add(kind) } }
+        await #expect(throws: CommandError.self) { try await store.chooseMode("undecided") }
+        try await store.chooseMode(mode)
+        await #expect(throws: CommandError.self) { try await store.chooseMode(mode == "managed" ? "referenced" : "managed") }
+        #expect(try store.libraryInfo().mode == mode)
+        #expect(FileManager.default.fileExists(atPath: media) == (mode == "managed"))
+        try await add(mode)
+    }
+
     @Test func anOldBackupComesBack() async throws {
         let root = unusedLibraryURL()
         try old(at: root)

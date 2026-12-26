@@ -14,15 +14,18 @@ import PluginKit
 
 /// Why a server cannot be used now.
 nonisolated enum ServerProblem: Error, LocalizedError, Equatable {
-    case unreachable, signIn, address, notPermitted, otherServer, failed
+    case unreachable, signIn, address, incompleteAddress, otherAddress, notPermitted, otherServer, pluginOff, failed
 
     var errorDescription: String? {
         switch self {
         case .unreachable: "暂时无法连接服务器"
         case .signIn: "账号或密码不正确"
         case .address: "请检查服务器地址。公网地址需要使用 https"
+        case .incompleteAddress: "请输入完整的服务器地址"
+        case .otherAddress: "请检查备用地址"
         case .notPermitted: "当前账号没有权限读取曲库"
         case .otherServer: "这个地址的歌曲与之前的不同，请确认是同一台服务器"
+        case .pluginOff: "插件已停用"
         case .failed: "未能读取服务器的内容"
         }
     }
@@ -59,25 +62,24 @@ final class StoreServerService {
     @ObservationIgnored private weak var session: StoreLibrarySession?
     @ObservationIgnored private let sources: RemoteSourceRegistry
     @ObservationIgnored private let passwords: ServerPasswords
+    @ObservationIgnored private let plugins: MusicPlugins
     @ObservationIgnored private var running: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private var networkObserver: UUID?
     @ObservationIgnored private var isStopped = false
 
-    init(session: StoreLibrarySession, sources: RemoteSourceRegistry, passwords: ServerPasswords = ServerPasswords()) {
+    init(session: StoreLibrarySession, sources: RemoteSourceRegistry, passwords: ServerPasswords = ServerPasswords(),
+         plugins: MusicPlugins = .shared) {
         self.session = session
         self.sources = sources
         self.passwords = passwords
+        self.plugins = plugins
     }
 
     func start() async {
         guard let servers = try? await session?.read({ try $0.serverOverviews().value }), !isStopped else { return }
         for item in servers {
-            do { try register(item.server) } catch {
-                Log.error("[Servers] not connected: \(error)", category: .library)
-                continue
-            }
             let age = item.indexedAt.map { Date.now.timeIntervalSince1970 - Double($0) / 1000 } ?? .infinity
-            refresh(item.id, readsSongs: age > Double(Self.refreshInterval.components.seconds))
+            connect(item.server, readsSongs: age > Double(Self.refreshInterval.components.seconds))
         }
         networkObserver = SystemConditionMonitor.shared.addObserver { [weak self] event in
             guard case .network = event, SystemConditionMonitor.shared.network.isAvailable else { return }
@@ -103,15 +105,24 @@ final class StoreServerService {
 
     // MARK: Adding and changing
 
-    /// Signs in first: nothing is kept of a server that does not answer.
-    func add(name: String, account: String, password: String, routes: [URL]) async throws {
-        let id = SourceInstanceID.new()
-        let connection = SourceConnection(id: id, pluginID: OpenSubsonicPlugin().descriptor.id, account: account, routes: routes)
-        let report = try await Self.check(connection, password: password)
-        let server = ServerRecord(id: id.rawValue, pluginID: connection.pluginID, displayName: name.isEmpty ? report?.name ?? "" : name,
-                                  account: account, routes: routes)
+    /// Signs in without keeping anything, before a library is there to add to.
+    static func verify(_ server: ServerRecord, password: String, plugins: MusicPlugins = .shared) async throws -> PendingServer {
+        guard let plugin = plugins.enabled(server.pluginID) else { throw ServerProblem.pluginOff }
+        let report = try await check(connection(server), plugin: plugin, password: password)
+        var server = server
+        if server.displayName.isEmpty { server.displayName = report?.name ?? plugin.descriptor.name }
+        return PendingServer(record: server, password: password)
+    }
+
+    func verify(_ server: ServerRecord, password: String) async throws -> PendingServer {
+        try await Self.verify(server, password: password, plugins: plugins)
+    }
+
+    /// Adds a server that `verify` found in order.
+    func add(_ pending: PendingServer) async throws {
+        let server = pending.record
         guard let session, !isStopped else { throw StoreLibrarySessionError.closed }
-        try await savePassword(password, for: server.id)
+        try await savePassword(pending.password, for: server.id)
         do { try await session.write { try await $0.saveServer(server) } } catch {
             await removePassword(server.id)
             throw error
@@ -123,14 +134,31 @@ final class StoreServerService {
     /// `password`: nil keeps the one in the keychain.
     func change(_ server: ServerRecord, password: String?) async throws {
         let passwords = passwords, id = server.id
+        guard let plugin = plugins.enabled(server.pluginID) else { throw ServerProblem.pluginOff }
         let current = if let password { password } else { try await offMain { try passwords.read(id) } }
-        _ = try await Self.check(Self.connection(server), password: current)
+        _ = try await Self.check(Self.connection(server), plugin: plugin, password: current)
         guard let session, !isStopped else { throw StoreLibrarySessionError.closed }
         await cancel(id)
         if let password { try await savePassword(password, for: id) }
         try await session.write { try await $0.saveServer(server) }
         try register(server)
         refresh(id, readsSongs: true)
+    }
+
+    /// Turned off, its servers rest and their songs stay; on again, they
+    /// connect as they were.
+    func pluginChanged(_ pluginID: String) async {
+        guard let servers = try? await session?.read({ try $0.servers() }), !isStopped else { return }
+        for server in servers where server.pluginID == pluginID {
+            await cancel(server.id)
+            guard !isStopped else { return }
+            if plugins.isEnabled(pluginID) {
+                connect(server, readsSongs: false)
+            } else {
+                sources.disconnect(SourceInstanceID(server.id))
+                states[server.id] = State(problem: .pluginOff)
+            }
+        }
     }
 
     func remove(_ id: String) async throws {
@@ -154,15 +182,24 @@ final class StoreServerService {
         SourceConnection(id: SourceInstanceID(server.id), pluginID: server.pluginID, account: server.account, routes: server.routes)
     }
 
+    private func connect(_ server: ServerRecord, readsSongs: Bool) {
+        do {
+            try register(server)
+            refresh(server.id, readsSongs: readsSongs)
+        } catch {
+            Log.warning("[Servers] not connected: \(error)", category: .library)
+            states[server.id] = State(problem: ServerProblem(error))
+        }
+    }
+
     private func register(_ server: ServerRecord) throws {
-        guard let plugin = BuiltInPlugins.plugin(server.pluginID) else { throw ServerProblem.failed }
+        guard let plugin = plugins.enabled(server.pluginID) else { throw ServerProblem.pluginOff }
         let passwords = passwords, id = server.id
         try sources.connect(Self.connection(server), plugin: plugin) { try await offMain { try passwords.read(id) } }
         states[id] = State()
     }
 
-    private nonisolated static func check(_ connection: SourceConnection, password: String) async throws -> ServerReport? {
-        guard let plugin = BuiltInPlugins.plugin(connection.pluginID) else { throw ServerProblem.failed }
+    private nonisolated static func check(_ connection: SourceConnection, plugin: any MuciPlugin, password: String) async throws -> ServerReport? {
         let transport = SourceTransport(connection, plugin: plugin) { password }
         return try await connect(RemoteSourceRegistry.Source(plugin: PluginInstance(plugin, host: transport), transport: transport))
     }

@@ -75,7 +75,9 @@ struct OnboardingView: View {
         switch model.step {
         case .features: OnboardingFeaturesPage(model: model, covers: covers)
         case .sources: OnboardingSourcesPage(model: model)
+        case .places: OnboardingPlacesPage(model: model)
         case .localMusic: OnboardingLocalMusicPage(model: model)
+        case .server: OnboardingServerPage(model: model)
         case .appleMusic: OnboardingAppleMusicPage(model: model)
         case .otherPlayers: OnboardingOtherPlayersPage(model: model)
         case .firstTrack: OnboardingFirstTrackPage(model: model)
@@ -147,15 +149,21 @@ struct OnboardingView: View {
         if model.step == .appleMusic, model.appleMusicAccess.state != .allowed {
             return model.appleMusicAccess.state.nextAction == nil
         }
-        return model.step == .sources && model.selectedSources.isEmpty
+        switch model.step {
+        case .sources: return model.selectedSources.isEmpty
+        case .places: return model.selectedPlaces.isEmpty
+        case .server: return !model.canPassServer && model.serverDraft?.isComplete != true
+        default: return false
+        }
     }
 
     private var primaryTitle: String {
         switch model.step {
         case .features: "下一步"
-        case .sources: "继续"
+        case .sources, .places: "继续"
+        case .server: model.canPassServer ? "继续" : "连接"
         case .localMusic:
-            if !model.musicURLs.isEmpty || model.expectsLocalTracks {
+            if !model.musicURLs.isEmpty || model.expectsLibraryTracks {
                 "继续"
             } else {
                 model.importMode == .managed ? "选择音乐…" : "选择音乐文件夹…"

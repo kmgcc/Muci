@@ -61,7 +61,7 @@ private final class LibrarySetupPanelController: NSObject, NSWindowDelegate {
 
     func show() {
         didFinishClosing = false
-        let size = NSSize(width: 500, height: 430)
+        let size = NSSize(width: 500, height: 490)
         let result = AppDialogTokens.makeInsetPanel(contentSize: size)
         let panel = result.panel
         panel.delegate = self

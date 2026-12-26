@@ -2,7 +2,8 @@
 //  StoreServerSettings.swift
 //  kmgccc_player
 //
-//  The music servers of a library: adding one, its state and what it can do.
+//  The music servers of a library, the sheet that adds a source, and what can
+//  be done with a server.
 //
 
 import MuciLibraryStore
@@ -11,64 +12,41 @@ import PluginKit
 import PopupKit
 import SwiftUI
 
-struct StoreServerSettings: View {
-    let session: StoreLibrarySession
+/// Rows of servers with what can be done to them, on the library's page and
+/// on the page of their plugin.
+struct StoreServerRows: View {
+    let rows: [ServerOverview]
     let service: StoreServerService
 
     @EnvironmentObject private var appSession: AppSessionHost
-    @State private var servers = LiveQueryModel<[ServerOverview]>()
-    @State private var editing: ServerEditSheet.Subject?
+    @State private var editing: ServerRecord?
     @State private var pendingRemoval: ServerRecord?
 
-    private var rows: [ServerOverview] { servers.value ?? [] }
+    /// Songs come in by the page: their count follows a moment later.
+    static func query(_ model: LiveQueryModel<[ServerOverview]>, in session: StoreLibrarySession) {
+        model.start(session: session, dependency: ChangeDependency(collections: [.sources]), debounce: .milliseconds(300)) {
+            try $0.serverOverviews()
+        }
+    }
 
     var body: some View {
-        SettingsSection("音乐服务器", headerTrailing: {
-            Button { editing = .new } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 13, weight: .semibold))
-                    .frame(width: 28, height: 28)
-            }
-            .buttonStyle(.plain)
-            .help("添加音乐服务器")
-            .accessibilityLabel("添加音乐服务器")
-        }) {
-            VStack(alignment: .leading, spacing: 10) {
-                if rows.isEmpty {
-                    HStack(spacing: 10) {
-                        Image(systemName: "server.rack")
-                        Text("连接 Navidrome 等支持 OpenSubsonic 的服务器，播放其中的歌曲")
-                            .font(.callout)
-                        Spacer(minLength: 0)
-                    }
-                    .foregroundStyle(.secondary)
-                    .padding(14)
-                    .background(Color.primary.opacity(0.03), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                } else {
-                    ForEach(rows) { item in
-                        StoreServerRow(
-                            item: item, state: service.states[item.id] ?? .init(),
-                            onRefresh: { service.refresh(item.id, readsSongs: true) },
-                            onEdit: { editing = .known(item.server) },
-                            onRemove: { pendingRemoval = item.server }
-                        )
-                    }
-                }
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(rows) { item in
+                StoreServerRow(
+                    item: item, state: service.states[item.id] ?? .init(),
+                    onRefresh: { service.refresh(item.id, readsSongs: true) },
+                    onEdit: { editing = item.server },
+                    onRemove: { pendingRemoval = item.server }
+                )
             }
         }
-        .task(id: session.generation) {
-            servers.start(session: session, dependency: ChangeDependency(collections: [.sources]), debounce: .milliseconds(300)) {
-                try $0.serverOverviews()
-            }
-        }
-        .onDisappear { servers.stop() }
-        .sheet(item: $editing) { ServerEditSheet(subject: $0, service: service) }
+        .sheet(item: $editing) { MusicSourceSheet(service: service, draft: ServerDraft($0)) }
         .confirmationDialog(
             "移除“\(pendingRemoval?.displayName ?? "")”？",
             isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
             presenting: pendingRemoval
         ) { server in
-            Button("移除服务器", role: .destructive) { remove(server) }
+            Button("移除来源", role: .destructive) { remove(server) }
             Button("取消", role: .cancel) {}
         } message: { _ in
             Text("其中的歌曲将从资料库和歌单移除，在 Muci 中修改的歌曲信息一并删除。服务器上的文件保留。")
@@ -78,8 +56,8 @@ struct StoreServerSettings: View {
     private func remove(_ server: ServerRecord) {
         Task {
             do { try await service.remove(server.id) } catch {
-                Log.error("[StoreServerSettings] not removed: \(error)", category: .library)
-                appSession.uiState.showSidebarNotice("未能移除音乐服务器", style: .warning)
+                Log.error("[StoreServerRows] not removed: \(error)", category: .library)
+                appSession.uiState.showSidebarNotice("未能移除音乐来源", style: .warning)
             }
         }
     }
@@ -118,15 +96,16 @@ private struct StoreServerRow: View {
                 ProgressView()
                     .controlSize(.small)
                     .accessibilityLabel(detail)
-            } else if state.problem != nil {
+            } else if state.problem != nil, state.problem != .pluginOff {
                 Button("重试", action: onRefresh)
                     .audioDSPCapsuleButtonStyle()
             }
 
             Menu {
                 Button("更新歌曲列表", action: onRefresh)
-                    .disabled(state.isBusy)
+                    .disabled(state.isBusy || state.problem == .pluginOff)
                 Button("编辑…", action: onEdit)
+                    .disabled(state.problem == .pluginOff)
                 Divider()
                 Button("移除服务器…", role: .destructive, action: onRemove)
             } label: {
@@ -154,43 +133,55 @@ private struct StoreServerRow: View {
     }
 }
 
-struct ServerEditSheet: View {
-    enum Subject: Identifiable {
-        case new
-        case known(ServerRecord)
-        var id: String { if case .known(let server) = self { server.id } else { "" } }
-    }
-
-    let subject: Subject
+/// Adds a source to the open library, 本地 or 云端 first, or changes a server.
+struct MusicSourceSheet: View {
     let service: StoreServerService
+    /// The library that takes the source.
+    var libraryName = ""
+    /// The library has not settled how it keeps local files.
+    var asksForMode = false
+    /// Local files were chosen, with the answer if it was asked; the sheet
+    /// closes itself.
+    var onLocalFiles: (MusicLibraryMode?) -> Void = { _ in }
 
     @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    @State private var address = ""
-    @State private var otherAddress = ""
-    @State private var account = ""
-    @State private var password = ""
+    @State private var place = SourceDescription.Place.local
+    @State private var draft: ServerDraft?
+    @State private var choosesType: Bool
+    @State private var isChoosingMode = false
+    @State private var mode = MusicLibraryMode.referenced
     @State private var message: String?
     @State private var saving: Task<Void, Never>?
 
-    private var known: ServerRecord? { if case .known(let server) = subject { server } else { nil } }
-    private var isComplete: Bool {
-        !address.isBlank && !account.isBlank && (known != nil || !password.isEmpty)
+    /// `draft`: nil starts with the kinds of sources.
+    init(service: StoreServerService, draft: ServerDraft? = nil, libraryName: String = "", asksForMode: Bool = false,
+         onLocalFiles: @escaping (MusicLibraryMode?) -> Void = { _ in }) {
+        self.service = service
+        self.libraryName = libraryName
+        self.asksForMode = asksForMode
+        self.onLocalFiles = onLocalFiles
+        _draft = State(initialValue: draft)
+        _choosesType = State(initialValue: draft == nil)
     }
 
     var body: some View {
-        AppPopupFrame(title: known == nil ? "添加音乐服务器" : "编辑音乐服务器", systemImage: "server.rack", onClose: close) {
+        AppPopupFrame(
+            title: draft?.known == nil ? "添加音乐来源" : "编辑音乐来源",
+            subtitle: libraryName.isEmpty ? nil : "添加到“\(libraryName)”",
+            systemImage: draft == nil ? "music.note.list" : "server.rack", onClose: close
+        ) {
             VStack(alignment: .leading, spacing: 12) {
-                field("地址", prompt: "https://music.example.com", text: $address)
-                field("备用地址", prompt: "可选，主地址连不上时使用", text: $otherAddress)
-                field("账号", prompt: "", text: $account)
-                    .disabled(known != nil)
-                labelled("密码") {
-                    SecureField("", text: $password, prompt: Text(known == nil ? "" : "留空则沿用已保存的密码"))
-                        .textFieldStyle(.roundedBorder)
+                if let draft {
+                    ServerDraftFields(draft: draft)
+                    if let known = draft.known { abilityList(of: known.id) }
+                } else if isChoosingMode {
+                    Text("选择本地音乐的存放方式，选定后保持不变")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                    AppDialogCapsuleSlider(segments: MusicLibraryMode.choices, selection: $mode) { $0.dialogDisplayTitle }
+                } else {
+                    MusicSourceTypePicker(place: $place, onChoose: choose)
                 }
-                field("名称", prompt: "可选", text: $name)
-                if let known { abilityList(of: known.id) }
                 if let message {
                     Text(message)
                         .font(.callout)
@@ -206,43 +197,48 @@ struct ServerEditSheet: View {
                         .controlSize(.small)
                         .accessibilityLabel("正在连接")
                 }
+                if draft != nil || isChoosingMode, choosesType {
+                    Button("返回") {
+                        draft = nil
+                        isChoosingMode = false
+                        message = nil
+                    }
+                    .buttonStyle(AppDialogGlassButtonStyle())
+                    .disabled(saving != nil)
+                }
                 Button("取消", action: close)
                     .buttonStyle(AppDialogGlassButtonStyle())
                     .keyboardShortcut(.cancelAction)
-                Button(known == nil ? "连接" : "保存", action: save)
-                    .buttonStyle(AppDialogGlassButtonStyle(kind: .primary))
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(!isComplete || saving != nil)
+                if let draft {
+                    Button(draft.known == nil ? "连接" : "保存") { save(draft) }
+                        .buttonStyle(AppDialogGlassButtonStyle(kind: .primary))
+                        .keyboardShortcut(.defaultAction)
+                        .disabled(!draft.isComplete || saving != nil)
+                } else if isChoosingMode {
+                    Button("选择音乐…") { chooseLocalFiles(mode) }
+                        .buttonStyle(AppDialogGlassButtonStyle(kind: .primary))
+                        .keyboardShortcut(.defaultAction)
+                }
             }
         }
         .frame(width: AppPopupStyle().width)
         .dismissTextEditingOnOutsideClick()
-        .onAppear {
-            guard let known else { return }
-            name = known.displayName
-            account = known.account
-            address = known.routes.first?.absoluteString ?? ""
-            otherAddress = known.routes.dropFirst().first?.absoluteString ?? ""
-        }
         .onDisappear { saving?.cancel() }
     }
 
-    private func labelled(_ label: String, @ViewBuilder content: () -> some View) -> some View {
-        HStack(spacing: 12) {
-            Text(label)
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .frame(width: 64, alignment: .leading)
-            content()
+    private func choose(_ type: MusicSourceType) {
+        if !type.isLocalFiles {
+            draft = ServerDraft(pluginID: type.id)
+        } else if asksForMode {
+            isChoosingMode = true
+        } else {
+            chooseLocalFiles(nil)
         }
     }
 
-    private func field(_ label: String, prompt: String, text: Binding<String>) -> some View {
-        labelled(label) {
-            TextField("", text: text, prompt: Text(prompt))
-                .textFieldStyle(.roundedBorder)
-                .accessibilityLabel(label)
-        }
+    private func chooseLocalFiles(_ mode: MusicLibraryMode?) {
+        onLocalFiles(mode)
+        dismiss()
     }
 
     @ViewBuilder
@@ -274,43 +270,27 @@ struct ServerEditSheet: View {
         dismiss()
     }
 
-    private func save() {
-        guard let route = SourceConnection.route(typed: address) else {
-            message = "请输入完整的服务器地址"
-            return
-        }
-        var routes = [route]
-        if !otherAddress.isBlank {
-            guard let other = SourceConnection.route(typed: otherAddress) else {
-                message = "请检查备用地址"
-                return
-            }
-            if other != route { routes.append(other) }
-        }
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines), account = account.trimmingCharacters(in: .whitespacesAndNewlines)
+    private func save(_ draft: ServerDraft) {
         message = nil
         saving = Task {
             do {
-                if var server = known {
-                    server.routes = routes
-                    if !name.isEmpty { server.displayName = name }
-                    try await service.change(server, password: password.isEmpty ? nil : password)
+                let server = try draft.record(), password = draft.password
+                if draft.known == nil {
+                    let pending = try await service.verify(server, password: password)
+                    try Task.checkCancellation()
+                    try await service.add(pending)
                 } else {
-                    try await service.add(name: name, account: account, password: password, routes: routes)
+                    try await service.change(server, password: password.isEmpty ? nil : password)
                 }
                 dismiss()
             } catch is CancellationError {
             } catch {
-                Log.warning("[ServerEditSheet] not saved: \(error)", category: .library)
+                Log.warning("[MusicSourceSheet] not saved: \(error)", category: .library)
                 message = ServerProblem(error).localizedDescription
             }
             saving = nil
         }
     }
-}
-
-private extension String {
-    var isBlank: Bool { trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 }
 
 extension OperationStatus {

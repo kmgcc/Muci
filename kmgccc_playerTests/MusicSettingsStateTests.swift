@@ -1,5 +1,6 @@
 import XCTest
 import MuciLibraryStore
+import PluginKit
 @testable import kmgccc_player
 
 @MainActor
@@ -51,6 +52,48 @@ final class MusicSettingsStateTests: XCTestCase {
         XCTAssertTrue(viewModel.selectedMusicURLs.isEmpty)
         XCTAssertNil(viewModel.initialImportSelection)
         XCTAssertFalse(viewModel.isStorageLocationExplicitlyChosen)
+    }
+
+    /// 本地 or 云端 comes first; how local files are kept only counts with them.
+    func testANewLibraryCollectsItsSourcesBeforeItIsMade() throws {
+        let viewModel = LibrarySetupViewModel()
+        viewModel.present(.setup(.managed))
+        XCTAssertEqual(viewModel.step, .source)
+        XCTAssertFalse(viewModel.hasSources)
+
+        viewModel.choose(MusicSourceType(id: "opensubsonic", name: "", description: .init(place: .cloud, symbol: "", summary: "")))
+        XCTAssertEqual(viewModel.step, .server)
+        let route = try XCTUnwrap(URL(string: "https://music.example.com"))
+        viewModel.accept(PendingServer(record: .init(id: "1", pluginID: "opensubsonic", displayName: "Home", account: "me", routes: [route]), password: "p"))
+        XCTAssertEqual(viewModel.step, .location)
+        XCTAssertNil(viewModel.serverDraft)
+        XCTAssertEqual(viewModel.libraryMode, .undecided)
+
+        viewModel.choose(.localFiles)
+        XCTAssertEqual(viewModel.step, .music)
+        viewModel.acceptLocalFiles()
+        XCTAssertEqual(viewModel.libraryMode, .managed)
+        viewModel.removeLocalFiles()
+        XCTAssertEqual(viewModel.libraryMode, .undecided)
+        XCTAssertTrue(viewModel.hasSources)
+
+        viewModel.dismiss()
+        XCTAssertTrue(viewModel.servers.isEmpty)
+        XCTAssertFalse(viewModel.hasSources)
+    }
+
+    func testAServerDraftChecksItsAddresses() throws {
+        let draft = ServerDraft(pluginID: "opensubsonic")
+        draft.address = "https://music.example.com"
+        draft.account = " me "
+        XCTAssertFalse(draft.isComplete)
+        draft.password = "p"
+        XCTAssertTrue(draft.isComplete)
+        XCTAssertEqual(try draft.record().account, "me")
+        draft.otherAddress = "://"
+        XCTAssertThrowsError(try draft.record()) { XCTAssertEqual($0 as? ServerProblem, .otherAddress) }
+        draft.address = ""
+        XCTAssertThrowsError(try draft.record()) { XCTAssertEqual($0 as? ServerProblem, .incompleteAddress) }
     }
 
     func testLibraryOperationCoordinatorCancelsAndWaitsForBackgroundWork() async {

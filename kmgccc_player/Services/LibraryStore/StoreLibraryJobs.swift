@@ -106,7 +106,7 @@ extension StoreLibrarySession {
         let summary = outcome.summary
         var values: [String: AutomationJSONValue] = [
             "libraryID": .string(context.id.uuidString),
-            "mode": .string(context.mode.rawValue),
+            "mode": .string(mode.rawValue),
             "importID": .string(summary.jobID),
             "fileCount": .number(Double(summary.scanned)),
             "importedTrackCount": .number(Double(summary.newTracks)),

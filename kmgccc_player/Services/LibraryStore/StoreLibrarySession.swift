@@ -14,12 +14,15 @@ nonisolated enum StoreLibrarySessionError: LocalizedError, Equatable {
     /// chooses "open as new" or "open the original".
     case copyNeedsDecision(original: String)
     case closed
+    /// Local songs came before it was settled how to keep them.
+    case modeUndecided
 
     var errorDescription: String? {
         switch self {
         case .identityMismatch: "资料库的标识与资料库列表不一致。"
         case .copyNeedsDecision(let original): "这是 \(original) 的副本。"
         case .closed: "资料库已关闭。"
+        case .modeUndecided: "请先选择音乐的存放方式。"
         }
     }
 }
@@ -87,12 +90,22 @@ final class StoreLibrarySession {
         return capabilities.storesAudio ? .deleted : recyclesDeletedSongs ? .recycled : .kept
     }
 
-    var mode: MusicLibraryMode { isManaged ? .managed : .referenced }
+    var mode: MusicLibraryMode { info.flatMap { MusicLibraryMode(rawValue: $0.mode) } ?? .referenced }
+
+    var onModeChosen: ((MusicLibraryMode) async -> Void)?
+
+    /// How local songs are kept, before the first of them comes in.
+    func chooseMode(_ mode: MusicLibraryMode) async throws {
+        try await write { try await $0.chooseMode(mode.rawValue) }
+        info = try await read { try $0.libraryInfo() }
+        await onModeChosen?(mode)
+        await sync?.modeChosen()
+    }
 
     var capabilities: LibraryCapabilities { LibraryCapabilities(mode) }
 
     /// The library keeps its own copies; otherwise songs play in place.
-    var isManaged: Bool { info?.mode == "managed" }
+    var isManaged: Bool { mode == .managed }
 
     /// The window is there to show questions and results, and the app's
     /// scheduler to admit background work.

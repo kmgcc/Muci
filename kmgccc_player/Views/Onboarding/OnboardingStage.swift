@@ -12,14 +12,16 @@ import SwiftUI
 /// What the panel shows. Each page after the features has its own, and so
 /// does the upgrade of an old library.
 enum OnboardingScene: Hashable {
-    case sources, localMusic, appleMusic, otherPlayers, firstTrack, libraryUpgrade, libraryUpgraded
+    case sources, places, localMusic, server, appleMusic, otherPlayers, firstTrack, libraryUpgrade, libraryUpgraded
 
     /// The features fill the card and have no panel.
     init?(step: OnboardingModel.Step) {
         switch step {
         case .features: return nil
         case .sources: self = .sources
+        case .places: self = .places
         case .localMusic: self = .localMusic
+        case .server: self = .server
         case .appleMusic: self = .appleMusic
         case .otherPlayers: self = .otherPlayers
         case .firstTrack: self = .firstTrack
@@ -28,7 +30,7 @@ enum OnboardingScene: Hashable {
 
     var usesCharacters: Bool {
         switch self {
-        case .sources, .localMusic, .libraryUpgrade, .libraryUpgraded: false
+        case .sources, .places, .localMusic, .server, .libraryUpgrade, .libraryUpgraded: false
         case .appleMusic, .otherPlayers, .firstTrack: true
         }
     }
@@ -36,7 +38,9 @@ enum OnboardingScene: Hashable {
     var title: String {
         switch self {
         case .sources: "你的音乐，\n从这里开始"
+        case .places: "你的音乐\n放在哪里"
         case .localMusic: "收入\n你的音乐"
+        case .server: "连接\n音乐服务器"
         case .appleMusic: "连接\n" + .appleMusicLogotype
         case .otherPlayers: "连接\n其他播放器"
         case .firstTrack: "播放你的\n第一首歌"
@@ -48,7 +52,9 @@ enum OnboardingScene: Hashable {
     var tone: OnboardingBackdropPalette.Tone {
         switch self {
         case .sources: .orange
+        case .places: .green
         case .localMusic: .blue
+        case .server: .purple
         case .appleMusic: .red
         case .otherPlayers: .purple
         case .firstTrack: .yellow
@@ -183,11 +189,15 @@ private struct OnboardingStage: View {
         case .sources:
             orbit(count: 3, beat: beat, size: size) { index in
                 let icons: [OnboardingIcon] = [
-                    .symbol("internaldrive"), .appleMusic, .symbol("play.rectangle.on.rectangle"),
+                    .symbol("music.note.house"), .appleMusic, .symbol("play.rectangle.on.rectangle"),
                 ]
                 tile(icons[index], tone: [.yellow, .red, .blue][index], side: 104)
             }
-        case .localMusic:
+        case .places:
+            orbit(count: 2, beat: beat, size: size) { index in
+                tile(.symbol(["internaldrive", "cloud"][index]), tone: [.yellow, .blue][index], side: 104)
+            }
+        case .localMusic, .server:
             ZStack {
                 tide(
                     ["music.note", "waveform", "opticaldisc", "music.quarternote.3", "music.note", "music.mic"],
@@ -200,7 +210,7 @@ private struct OnboardingStage: View {
             }
             .frame(width: size.width, height: size.height)
             .zIndex(0)
-            tile(.symbol("folder.fill"), tone: .yellow, side: 112)
+            tile(.symbol(scene == .server ? "server.rack" : "folder.fill"), tone: .yellow, side: 112)
                 .rotationEffect(.degrees(sin(beat * .pi) * 4 - 6))
                 .position(x: size.width * 0.5, y: size.height * 0.42)
                 .zIndex(1)

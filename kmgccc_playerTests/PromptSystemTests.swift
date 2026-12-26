@@ -595,11 +595,11 @@ final class OnboardingTests: XCTestCase {
             let settings = OnboardingPlaybackSettings(sources: sources)
             return [settings.showsSourceSwitcher, settings.enablesOtherPlayers]
         }
-        XCTAssertEqual(settings([.local]), [false, false])
+        XCTAssertEqual(settings([.muci]), [false, false])
         XCTAssertEqual(settings([.appleMusic]), [true, false])
         XCTAssertEqual(settings([.otherPlayers]), [true, true])
-        XCTAssertEqual(settings([.local, .appleMusic]), [true, false])
-        XCTAssertEqual(settings([.local, .appleMusic, .otherPlayers]), [true, true])
+        XCTAssertEqual(settings([.muci, .appleMusic]), [true, false])
+        XCTAssertEqual(settings([.muci, .appleMusic, .otherPlayers]), [true, true])
     }
 }
 

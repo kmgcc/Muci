@@ -27,7 +27,8 @@ enum Schema {
           id TEXT PRIMARY KEY,
           instance_id TEXT NOT NULL,
           display_name TEXT NOT NULL,
-          mode TEXT NOT NULL CHECK (mode IN ('managed','referenced')),
+          -- 'undecided' until the library takes its first local song.
+          mode TEXT NOT NULL CHECK (mode IN ('managed','referenced','undecided')),
           change_seq INTEGER NOT NULL DEFAULT 0,
           tombstone_floor_seq INTEGER NOT NULL DEFAULT 0,
           generation TEXT NOT NULL,
@@ -511,7 +512,7 @@ enum Schema {
 
         -- Invariants kept by the database (design §3.5) --------------------
         CREATE TRIGGER media_location_mode_insert BEFORE INSERT ON media_location
-        WHEN NEW.kind != 'remote' AND NEW.kind != (SELECT CASE mode WHEN 'managed' THEN 'managed' ELSE 'referenced' END FROM library)
+        WHEN NEW.kind != 'remote' AND NEW.kind != (SELECT mode FROM library)
         BEGIN SELECT RAISE(ABORT, 'location kind does not match library mode'); END;
         CREATE TRIGGER track_delete_cleanup AFTER DELETE ON track BEGIN
           DELETE FROM metadata_value WHERE entity_type = 'track' AND entity_id = OLD.id;

@@ -17,7 +17,7 @@ struct AutomationSourceHandler {
                 guard AutomationResponseSupport.isEmptyParameters(request.params) else { throw AutomationParameterError.unknown(Array(call.parameters.values.keys)) }
                 return AutomationSourceListResult(sources: try await sources(call).map(Self.summary))
             }
-            guard !call.session.isManaged else {
+            guard call.session.mode == .referenced else {
                 throw AutomationFailure(.invalidRequest, "Sources belong to referenced libraries; the active library keeps its own copies of its files.")
             }
             return switch request.method {

@@ -76,7 +76,7 @@ final class LibraryManagerTests: XCTestCase {
         guard case .opened = await first.createDefault() else { return XCTFail("Not made") }
         let id = try XCTUnwrap(first.session?.context.id)
         XCTAssertEqual(first.session?.context.rootURL.path, standard.path)
-        XCTAssertEqual(first.session?.context.mode, .referenced)
+        XCTAssertEqual(first.session?.mode, .referenced)
         await quit(first)
 
         let second = manager()
@@ -189,6 +189,20 @@ final class LibraryManagerTests: XCTestCase {
     }
 
     // MARK: Changing
+
+    func testTheChoiceOfALibraryThatBeganInTheCloudIsKept() async throws {
+        let first = manager()
+        let session = try await made(first, "Cloud", .undecided), id = session.context.id
+        XCTAssertEqual(session.mode, .undecided)
+        await quit(first)
+
+        let second = manager()
+        guard case .opened = await second.openAtLaunch() else { return XCTFail("Not opened") }
+        XCTAssertEqual(second.session?.mode, .undecided)
+        try await second.session?.chooseMode(.referenced)
+        XCTAssertEqual(second.session?.mode, .referenced)
+        XCTAssertEqual(second.libraries.first { $0.uuid == id }?.libraryMode, .referenced)
+    }
 
     func testRenameReachesOpenAndClosedLibraries() async throws {
         let manager = manager()

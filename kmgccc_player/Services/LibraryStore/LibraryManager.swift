@@ -136,6 +136,8 @@ final class LibraryManager {
     /// The open library's services have stopped; the window lets go of it.
     @ObservationIgnored var willClose: (@MainActor () async -> Void)?
     @ObservationIgnored var didOpen: (@MainActor (StoreLibrarySession) async -> Void)?
+    /// The open library settled how it keeps local songs.
+    @ObservationIgnored var didChooseMode: (@MainActor () -> Void)?
     /// Offers the upgrade of the old library at a folder someone opened;
     /// false when this is not the time.
     @ObservationIgnored var offerUpgrade: (@MainActor (URL) -> Bool)?
@@ -544,13 +546,13 @@ final class LibraryManager {
     private func openWithoutNotingDamage(at url: URL, expecting expected: UUID?) async throws -> StoreLibrarySession {
         let (root, info): (URL, LibraryInfo)
         do { (root, info) = try await offMain { try Self.library(at: url) } } catch { throw LibraryManagerError.of(error, at: url) }
-        guard let id = UUID(uuidString: info.id), let mode = MusicLibraryMode(rawValue: info.mode) else { throw LibraryManagerError.unreadable }
+        guard let id = UUID(uuidString: info.id), MusicLibraryMode(rawValue: info.mode) != nil else { throw LibraryManagerError.unreadable }
         if let expected, expected != id { throw LibraryManagerError.otherLibrary }
         if let session, session.isOpen, session.context.id == id, Self.isSamePlace(session.context.rootURL, root) { return session }
 
         generation &+= 1
         await choices.load()
-        let next = StoreLibrarySession(context: LibraryContext(id: id, mode: mode, rootURL: root, generation: generation), choices: choices)
+        let next = StoreLibrarySession(context: LibraryContext(id: id, rootURL: root, generation: generation), choices: choices)
         do { try await next.open(registry: registry) } catch {
             Log.error("[LibraryManager] not opened \(root.path): \(error)", category: .library)
             throw LibraryManagerError.of(error, at: root)
@@ -570,6 +572,14 @@ final class LibraryManager {
             }
         } catch {
             onProblem?(.registryNotSaved)
+        }
+        next.onModeChosen = { [weak self] mode in
+            try? await self?.save { registry in
+                guard var known = registry.entry(info.id) else { return }
+                known.mode = mode.rawValue
+                registry.upsert(known)
+            }
+            self?.didChooseMode?()
         }
         await didOpen?(next)
         return next

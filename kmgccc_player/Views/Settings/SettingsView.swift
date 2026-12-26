@@ -258,6 +258,8 @@ struct SettingsView: View {
                         ExternalPlaybackSettingsView()
                     case .library:
                         LibrarySettingsView()
+                    case .plugins:
+                        PluginSettingsView()
                     case .data:
                         DataManagementSettingsView()
                     case .automation:
@@ -305,7 +307,7 @@ struct SettingsView: View {
                 return fullscreenSkin.supportsFullscreenPlaybackControlsAutoHide
             case "skin.visual":
                 return FullscreenSkinTabView.supportsArtworkScaleControl(for: settings.fullscreen.skinID)
-            case "library.sources", "library.importPlacement", "library.deletion", "library.missing":
+            case "library.importPlacement", "library.deletion", "library.missing":
                 return followsFolders
             case "library.duplicates":
                 return hasDuplicates
@@ -447,6 +449,9 @@ struct SettingsView: View {
         case .audioDSP:
             AudioDSPSettingsView()
                 .groupBoxStyle(SettingsWindowGroupBoxStyle())
+        case .plugin(let id):
+            PluginDetailSettingsView(pluginID: id)
+                .groupBoxStyle(SettingsWindowGroupBoxStyle())
         }
     }
 }
@@ -492,6 +497,8 @@ struct AboutWindowRoot: View {
 
 enum SettingsSubpage: Hashable, Sendable {
     case audioDSP
+    /// One installed plugin, by its ID.
+    case plugin(String)
 }
 
 private struct SettingsSubpageActionKey: EnvironmentKey {

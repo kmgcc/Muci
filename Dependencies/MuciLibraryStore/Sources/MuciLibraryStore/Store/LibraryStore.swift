@@ -25,7 +25,8 @@ public final class LibraryStore: Sendable {
     let pendingCompanions = Mutex<[String: [PendingCompanion]]>([:])
 
     /// Creates a library and holds its writer lease (design §16.4).
-    /// `mode`: "referenced" (files stay where they are) or "managed".
+    /// `mode`: "referenced" (files stay where they are), "managed", or
+    /// "undecided" for a library that starts without local songs.
     public static func create(at rootURL: URL, name: String, mode: String = "referenced") throws -> LibraryStore {
         try FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
         let lease = try LibraryLease.acquire(libraryRoot: rootURL)

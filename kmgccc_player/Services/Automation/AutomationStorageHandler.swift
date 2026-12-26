@@ -138,14 +138,14 @@ struct AutomationStorageHandler {
     }
 
     private func storage(_ call: AutomationCall, checks: Bool, offset: Int = 0, limit: Int = 100, message: String) async throws -> AutomationStorageResult {
-        let session = call.session, context = session.context, state = session.search?.state, access = AutomationFileAccess(session)
+        let session = call.session, context = session.context, mode = session.mode.rawValue, state = session.search?.state, access = AutomationFileAccess(session)
         guard let info = session.info else { throw StoreLibrarySessionError.closed }
         let derived = LibraryDerivedData.root(libraryID: info.id, instanceID: info.instanceID), caches = StorePlaybackStack.cacheRoot(instanceID: info.instanceID)
         return try await session.read { store in
             let issues = checks ? try Self.storageIssues(store, searchState: state, root: context.rootURL) : []
             let media = checks ? Self.mediaIssues(try Self.allTracks(store), access).sorted { $0.id < $1.id } : []
             return AutomationStorageResult(
-                libraryID: context.id, mode: context.mode.rawValue, rootPath: context.rootURL.path, schemaVersion: LibraryStore.schemaVersion,
+                libraryID: context.id, mode: mode, rootPath: context.rootURL.path, schemaVersion: LibraryStore.schemaVersion,
                 usage: try Self.usage(store, derived: derived, caches: caches), validation: !checks ? "notRun" : issues.isEmpty ? "passed" : "failed",
                 issues: issues, mediaIssues: media, offset: offset, limit: limit,
                 message: checks && !issues.isEmpty ? "Storage validation found issues; nothing was changed." : message)

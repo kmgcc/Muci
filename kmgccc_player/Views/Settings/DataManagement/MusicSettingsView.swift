@@ -38,11 +38,7 @@ struct MusicSettingsView: View {
             if let session = appSession.storeSession {
                 StoreLibraryOverviewSection(session: session)
                     .settingsSearchAnchor("library.overview")
-                if session.capabilities.followsFolders { StoreSourceSettings(session: session) }
-                if let servers = session.servers {
-                    StoreServerSettings(session: session, service: servers)
-                        .settingsSearchAnchor("library.servers")
-                }
+                StoreSourceSettings(session: session)
             }
 
             if let sync = appSession.storeSession?.sync {
@@ -87,9 +83,11 @@ struct MusicSettingsView: View {
             Button("取消", role: .cancel) { pendingLibraryRemoval = nil }
         } message: {
             if let library = pendingLibraryRemoval {
-                let dataMessage = library.libraryMode == .managed
-                    ? "资料库中的音乐和数据将移到废纸篓。"
-                    : "资料库数据将移到废纸篓，原位置的音乐不会删除。"
+                let dataMessage = switch library.libraryMode {
+                case .managed: "资料库中的音乐和数据将移到废纸篓。"
+                case .undecided: "资料库数据将移到废纸篓，服务器上的歌曲保留。"
+                case .referenced, nil: "资料库数据将移到废纸篓，原位置的音乐不会删除。"
+                }
                 Text("资料库：\(library.displayName)\n位置：\(library.path)\n\(dataMessage)")
             }
         }
@@ -120,6 +118,8 @@ struct MusicSettingsView: View {
             return "音乐复制到资料库"
         case .referenced:
             return "音乐留在原位置，资料库保存索引"
+        case .undecided:
+            return "添加本地音乐时选择"
         case nil:
             return "打开或新建资料库后可选择"
         }

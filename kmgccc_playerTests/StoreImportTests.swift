@@ -7,6 +7,11 @@ import SwiftUI
 import XCTest
 @testable import kmgccc_player
 
+private nonisolated struct Plugin: MuciPlugin {
+    var descriptor: PluginDescriptor
+    func capabilities(using host: any PluginHost) -> PluginCapabilities { PluginCapabilities() }
+}
+
 /// design §9.5, §10.5, §12.3: the app's side of importing into a library
 /// and deleting from it, on real audio files.
 @MainActor
@@ -40,16 +45,16 @@ final class StoreImportTests: XCTestCase {
         let id = try XCTUnwrap(UUID(uuidString: try created.libraryInfo().id))
         try created.close()
         session = StoreLibrarySession(context: LibraryContext(
-            id: id, mode: .referenced, rootURL: library, generation: 1))
+            id: id, rootURL: library, generation: 1))
         try await session.open(registry: LibraryRegistryV2())
         await session.load()
         session.attach(uiState: uiState, scheduler: scheduler, loudnessEnabled: false, looksUpOnline: false)
         return try XCTUnwrap(session.store)
     }
 
-    func testAServersSongsJoinTheLibraryAndLeaveWithIt() async throws {
-        let store = try await open(mode: "referenced")
-        let server = try await TestServer { request, _ in
+    /// One song, for whoever asks.
+    private func subsonicServer() async throws -> TestServer {
+        try await TestServer { request, _ in
             func answer(_ body: String) -> TestServer.Reply {
                 .text(200, "application/json", #"{"subsonic-response":{"status":"ok","version":"1.16.1","type":"test"\#(body)}}"#)
             }
@@ -57,18 +62,31 @@ final class StoreImportTests: XCTestCase {
             let song = #"{"id":"1","title":"One","artist":"A","album":"Record","duration":60,"suffix":"flac","size":9}"#
             return answer(#","searchResult3":{"song":[\#(request.path.contains("songOffset=0") ? song : "")]}"#)
         }
+    }
+
+    private func record(_ account: String, _ routes: [URL]) -> ServerRecord {
+        ServerRecord(id: UUID().uuidString, pluginID: "opensubsonic", displayName: "", account: account, routes: routes)
+    }
+
+    private func settled(_ service: StoreServerService, _ ids: [String]) async throws {
+        for _ in 0..<500 where ids.contains(where: { service.states[$0]?.isBusy == true }) { try await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    func testAServersSongsJoinTheLibraryAndLeaveWithIt() async throws {
+        let store = try await open(mode: "referenced")
+        let server = try await subsonicServer()
         let passwords = ServerPasswords(service: "kmgccc.player.tests.\(UUID().uuidString)")
         let sources = try XCTUnwrap(session.playback?.playbackService.remoteSources)
         let service = StoreServerService(session: session, sources: sources, passwords: passwords)
         let dead = try XCTUnwrap(URL(string: "http://127.0.0.1:1")), live = try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.port)"))
 
         do {
-            try await service.add(name: "", account: "me", password: "p", routes: [dead])
+            try await service.add(service.verify(record("me", [dead]), password: "p"))
             XCTFail("a server that does not answer was added")
         } catch { XCTAssertEqual(ServerProblem(error), .unreachable) }
         XCTAssertTrue(try store.servers().isEmpty)
 
-        try await service.add(name: "", account: "me", password: "p", routes: [dead, live])
+        try await service.add(service.verify(record("me", [dead, live]), password: "p"))
         let id = try XCTUnwrap(store.servers().first?.id)
         for _ in 0..<500 where service.states[id]?.isBusy == true { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertNil(service.states[id]?.problem)
@@ -92,6 +110,106 @@ final class StoreImportTests: XCTestCase {
         XCTAssertNil(sources[SourceInstanceID(id)])
         XCTAssertThrowsError(try passwords.read(id))
         await service.stop()
+    }
+
+    /// A library of a server alone: no folder, no stored audio, and the choice
+    /// between the two waits for the first local song.
+    func testALibraryStartsInTheCloudAndTakesLocalSongsLater() async throws {
+        let store = try await open(mode: "undecided")
+        let server = try await subsonicServer()
+        let passwords = ServerPasswords(service: "kmgccc.player.tests.\(UUID().uuidString)")
+        let sources = try XCTUnwrap(session.playback?.playbackService.remoteSources)
+        let service = StoreServerService(session: session, sources: sources, passwords: passwords)
+        let live = try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.port)"))
+        let pending = try await service.verify(record("me", [live]), password: "p")
+        XCTAssertTrue(try store.servers().isEmpty, "signing in keeps nothing")
+        XCTAssertThrowsError(try passwords.read(pending.id))
+        try await service.add(pending)
+        try await settled(service, [pending.id])
+
+        XCTAssertEqual(session.mode, .undecided)
+        XCTAssertFalse(session.capabilities.followsFolders || session.capabilities.storesAudio)
+        XCTAssertTrue(try store.sources().value.isEmpty)
+        let media = session.context.rootURL.appendingPathComponent("Media").path
+        XCTAssertFalse(FileManager.default.fileExists(atPath: media))
+        let importer = try XCTUnwrap(session.importer)
+        do {
+            _ = try await importer.importUnattended([music], playlistID: nil, placement: .inPlace, looksUp: false)
+            XCTFail("local songs came in before the choice")
+        } catch { XCTAssertEqual(error as? StoreLibrarySessionError, .modeUndecided) }
+
+        try await session.chooseMode(.managed)
+        XCTAssertEqual(session.mode, .managed)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: media))
+        do {
+            try await session.chooseMode(.referenced)
+            XCTFail("the choice was made twice")
+        } catch {}
+        XCTAssertEqual(session.mode, .managed)
+        XCTAssertEqual(try store.librarySummary().value.tracks, 1)
+        try await service.remove(pending.id)
+        await service.stop()
+    }
+
+    func testTwoAccountsStayApartAndRestWithTheirPlugin() async throws {
+        let store = try await open(mode: "referenced")
+        let server = try await subsonicServer()
+        let suite = "kmgccc.player.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let plugins = MusicPlugins(defaults: defaults), passwords = ServerPasswords(service: suite)
+        let sources = try XCTUnwrap(session.playback?.playbackService.remoteSources)
+        let service = StoreServerService(session: session, sources: sources, passwords: passwords, plugins: plugins)
+        let live = try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.port)"))
+        let one = try await service.verify(record("one", [live]), password: "1"), two = try await service.verify(record("two", [live]), password: "2")
+        for pending in [one, two] { try await service.add(pending) }
+        try await settled(service, [one.id, two.id])
+
+        var renamed = one.record
+        renamed.displayName = "Home"
+        try await service.change(renamed, password: nil)
+        try await settled(service, [one.id])
+        let names = Dictionary(uniqueKeysWithValues: try store.servers().map { ($0.account, $0.displayName) })
+        XCTAssertEqual(names, ["one": "Home", "two": "test"])
+        XCTAssertEqual(try passwords.read(one.id) + passwords.read(two.id), "12")
+
+        plugins.setEnabled(false, for: "opensubsonic")
+        await service.pluginChanged("opensubsonic")
+        XCTAssertEqual(service.states[one.id]?.problem, .pluginOff)
+        XCTAssertNil(sources[SourceInstanceID(two.id)])
+        XCTAssertEqual(try store.librarySummary().value.tracks, 2, "their songs stay")
+        do {
+            _ = try await service.verify(record("three", [live]), password: "3")
+            XCTFail("a plugin that is off was used")
+        } catch { XCTAssertEqual(ServerProblem(error), .pluginOff) }
+
+        plugins.setEnabled(true, for: "opensubsonic")
+        await service.pluginChanged("opensubsonic")
+        try await settled(service, [one.id, two.id])
+        XCTAssertNil(service.states[one.id]?.problem)
+        XCTAssertNotNil(sources[SourceInstanceID(two.id)])
+        for id in [one.id, two.id] { try await service.remove(id) }
+        await service.stop()
+    }
+
+    func testKindsOfSourcesFollowTheInstalledPlugins() throws {
+        let suite = "kmgccc.player.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let installed = [
+            Plugin(descriptor: PluginDescriptor(id: "cloud", name: "Cloud", version: "1", source: SourceDescription(place: .cloud, symbol: "cloud", summary: ""))),
+            Plugin(descriptor: PluginDescriptor(id: "disc", name: "Disc", version: "1", source: SourceDescription(place: .local, symbol: "opticaldisc", summary: ""))),
+            Plugin(descriptor: PluginDescriptor(id: "words", name: "Lyrics", version: "1")),
+        ]
+        let plugins = MusicPlugins(installed: installed, defaults: defaults)
+        XCTAssertEqual(plugins.sourceTypes(in: .local).map(\.id), [MusicSourceType.localFiles.id, "disc"])
+        XCTAssertEqual(plugins.sourceTypes(in: .cloud).map(\.id), ["cloud"])
+
+        plugins.setEnabled(false, for: "cloud")
+        XCTAssertTrue(plugins.sourceTypes(in: .cloud).isEmpty)
+        XCTAssertNil(plugins.enabled("cloud"))
+        XCTAssertFalse(MusicPlugins(installed: installed, defaults: defaults).isEnabled("cloud"))
+        XCTAssertTrue(MusicPlugins(defaults: defaults).sourceTypes(in: .cloud).contains { $0.id == "opensubsonic" })
     }
 
     @discardableResult

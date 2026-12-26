@@ -6,6 +6,7 @@
 //
 
 import MotionKit
+import PluginKit
 import PopupKit
 import SwiftUI
 
@@ -48,7 +49,7 @@ struct OnboardingSourcesPage: View {
 private extension OnboardingSource {
     var icon: OnboardingIcon {
         switch self {
-        case .local: .symbol("internaldrive")
+        case .muci: .symbol("music.note.house")
         case .appleMusic: .appleMusic
         case .otherPlayers: .symbol("play.rectangle.on.rectangle")
         }
@@ -56,7 +57,7 @@ private extension OnboardingSource {
 
     var title: String {
         switch self {
-        case .local: "本地音乐"
+        case .muci: "Muci"
         case .appleMusic: .appleMusicLogotype
         case .otherPlayers: "其他播放器"
         }
@@ -66,7 +67,7 @@ private extension OnboardingSource {
 
     var detail: String {
         switch self {
-        case .local: "将这台 Mac 上的音乐收入资料库。"
+        case .muci: "播放本地与云端的音乐，建立自己的资料库。"
         case .appleMusic: "与“音乐”App 正在播放的歌曲同步。"
         case .otherPlayers: "部分播放器的功能与显示效果可能受限。"
         }
@@ -127,6 +128,74 @@ private struct OnboardingChoiceCard: View {
     }
 }
 
+// MARK: - Places
+
+struct OnboardingPlacesPage: View {
+    let model: OnboardingModel
+
+    var body: some View {
+        OnboardingPage(subtitle: "请选择音乐存放的地方，可多选，以后也能继续添加。") {
+            HStack(spacing: 10) {
+                ForEach(SourceDescription.Place.allCases, id: \.self) { place in
+                    OnboardingChoiceCard(
+                        icon: .symbol(place == .local ? "internaldrive" : "cloud"),
+                        title: place.title,
+                        detail: place == .local ? "这台 Mac 上的歌曲与文件夹。" : "音乐服务器中的歌曲，例如 Navidrome。",
+                        isSelected: model.selectedPlaces.contains(place)
+                    ) {
+                        model.toggle(place)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Server
+
+struct OnboardingServerPage: View {
+    @Bindable var model: OnboardingModel
+
+    @State private var showsMoreOptions = false
+
+    var body: some View {
+        OnboardingPage(subtitle: subtitle) {
+            VStack(alignment: .leading, spacing: 12) {
+                if let draft = model.serverDraft {
+                    ServerDraftFields(draft: draft)
+                } else {
+                    MusicSourceTypeList(types: model.serverTypes) { model.chooseServerType($0) }
+                }
+                if showsMoreOptions, !model.importsIntoOpenLibrary {
+                    OnboardingLibraryRow(model: model)
+                        .transition(.opacity)
+                }
+                if let message = model.errorMessage {
+                    Label(message, systemImage: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.red)
+                        .lineLimit(2)
+                }
+                if !model.importsIntoOpenLibrary {
+                    HStack {
+                        Spacer(minLength: 0)
+                        Button(showsMoreOptions ? "收起" : "更多选项") { showsMoreOptions.toggle() }
+                            .buttonStyle(AppPanelButtonStyle())
+                            .font(.system(size: 13, weight: .medium))
+                    }
+                }
+            }
+            .disabled(model.isWorking)
+            .motionAnimation(.layout, value: showsMoreOptions)
+        }
+    }
+
+    private var subtitle: String {
+        guard !model.addedServers.isEmpty else { return "填写服务器的地址与账号，其中的歌曲会列入资料库。" }
+        return "已添加“\(model.addedServers.joined(separator: "”“"))”，可以继续添加。"
+    }
+}
+
 // MARK: - Local music
 
 struct OnboardingLocalMusicPage: View {
@@ -143,7 +212,7 @@ struct OnboardingLocalMusicPage: View {
     var body: some View {
         OnboardingPage(subtitle: subtitle) {
             VStack(alignment: .leading, spacing: 12) {
-                if !model.importsIntoOpenLibrary {
+                if model.asksForMode {
                     HStack(spacing: 10) {
                         modeCard(.referenced)
                         modeCard(.managed)
@@ -153,7 +222,7 @@ struct OnboardingLocalMusicPage: View {
                     musicList
                 }
                 if showsMoreOptions, !model.importsIntoOpenLibrary {
-                    libraryRow
+                    OnboardingLibraryRow(model: model)
                         .transition(.opacity)
                 }
                 if let message = model.errorMessage {
@@ -174,7 +243,7 @@ struct OnboardingLocalMusicPage: View {
         if !model.importedMusicURLs.isEmpty {
             return "已添加的音乐会在后台收入资料库，你可以继续添加。"
         }
-        if model.importsIntoOpenLibrary {
+        if !model.asksForMode {
             return model.importMode == .managed
                 ? "请选择想要收入 Muci 的歌曲或文件夹。"
                 : "请选择存放音乐的文件夹。"
@@ -207,14 +276,14 @@ struct OnboardingLocalMusicPage: View {
         }
         .scrollIndicators(.automatic)
         .scrollbarViewport(outset: ScrollbarGutter.width)
-        .frame(height: model.importsIntoOpenLibrary
+        .frame(height: !model.asksForMode
             ? nil : min(CGFloat(listedCount) * 40 - 6, Self.listHeight))
     }
 
     /// One quiet line: adding more, and what only a few people need.
     private var actions: some View {
         HStack(spacing: 10) {
-            if hasMusic || model.expectsLocalTracks {
+            if hasMusic || model.expectsLibraryTracks {
                 Button {
                     model.chooseMusic()
                 } label: {
@@ -272,8 +341,15 @@ struct OnboardingLocalMusicPage: View {
         .frame(height: 34)
         .appPopupContentBackground(cornerRadius: 10)
     }
+}
 
-    private var libraryRow: some View {
+/// The name and the place of the library that will be made.
+private struct OnboardingLibraryRow: View {
+    @Bindable var model: OnboardingModel
+
+    @EnvironmentObject private var themeStore: ThemeStore
+
+    var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "externaldrive.fill")
                 .foregroundStyle(themeStore.accentColor)

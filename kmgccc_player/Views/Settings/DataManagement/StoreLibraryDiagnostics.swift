@@ -54,7 +54,7 @@ struct StoreLibraryOverviewSection: View {
 
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 11) {
-                Image(systemName: capabilities.storesAudio ? "externaldrive.fill" : "folder.fill")
+                Image(systemName: capabilities.followsFolders ? "folder.fill" : "externaldrive.fill")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(themeStore.accentColor)
                     .frame(width: 34, height: 34)
@@ -72,7 +72,7 @@ struct StoreLibraryOverviewSection: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                Text(capabilities.storesAudio ? "收集" : "原位")
+                Text(session.mode.shortTitle)
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 8)

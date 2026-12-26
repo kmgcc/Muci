@@ -25,14 +25,38 @@ public struct PluginDescriptor: Sendable, Equatable {
     public var version: String
     public var interface: Int
     public var permissions: PluginPermissions
+    /// Present when a library can take its songs from this plugin.
+    public var source: SourceDescription?
 
     public init(id: String, name: String, version: String, interface: Int = currentInterface,
-                permissions: PluginPermissions = .init()) {
+                permissions: PluginPermissions = .init(), source: SourceDescription? = nil) {
         self.id = id
         self.name = name
         self.version = version
         self.interface = interface
         self.permissions = permissions
+        self.source = source
+    }
+}
+
+/// How a kind of music source is offered to the listener.
+public struct SourceDescription: Sendable, Equatable {
+    public enum Place: String, Sendable, CaseIterable {
+        case local, cloud
+    }
+
+    public var place: Place
+    /// An SF Symbol.
+    public var symbol: String
+    public var summary: String
+    /// Shown in the empty address field.
+    public var addressExample: String
+
+    public init(place: Place, symbol: String, summary: String, addressExample: String = "") {
+        self.place = place
+        self.symbol = symbol
+        self.summary = summary
+        self.addressExample = addressExample
     }
 }
 

@@ -2,8 +2,8 @@
 //  StoreSourceSettings.swift
 //  kmgccc_player
 //
-//  The music sources of a library that plays songs in place, and what
-//  importing and deleting songs do with their files.
+//  The music sources of a library, on this Mac and elsewhere, and what
+//  importing and deleting songs do with files that stay in place.
 //
 
 import MotionKit
@@ -20,6 +20,10 @@ struct StoreSourceSettings: View {
 
     @State private var sources = LiveQueryModel<[SourceRow]>()
     /// What the library holds, whoever changed it.
+    @State private var servers = LiveQueryModel<[ServerOverview]>()
+    @State private var isAdding = false
+    @State private var addsLocalFiles = false
+    @State private var chosenMode: MusicLibraryMode?
     @State private var stored = LiveQueryModel<StoreFilePreferences>()
     /// What the controls show: a choice made here shows before it is saved.
     @State private var preferences = StoreFilePreferences()
@@ -37,10 +41,11 @@ struct StoreSourceSettings: View {
         VStack(alignment: .leading, spacing: 20) {
             sourceSection
                 .settingsSearchAnchor("library.sources")
-            preferencesSection
+            if session.capabilities.followsFolders { preferencesSection }
         }
         .task(id: session.generation) {
             sources.start(session: session, dependency: ChangeDependency(collections: [.sources, .playlists])) { try $0.sources() }
+            StoreServerRows.query(servers, in: session)
             stored.start(session: session, dependency: StoreFilePreferences.dependency) { try StoreFilePreferences.read($0) }
         }
         .onChange(of: stored.value) { _, value in
@@ -48,45 +53,68 @@ struct StoreSourceSettings: View {
         }
         .onDisappear {
             sources.stop()
+            servers.stop()
             stored.stop()
         }
         .sourceRemovalConfirmation($pendingRemoval, in: session)
+        .sheet(isPresented: $isAdding, onDismiss: addLocalFiles) {
+            if let service = session.servers {
+                MusicSourceSheet(service: service, libraryName: session.info?.displayName ?? "", asksForMode: session.mode == .undecided) { mode in
+                    chosenMode = mode
+                    addsLocalFiles = true
+                }
+            }
+        }
+    }
+
+    /// Once the sheet is gone: the file panel hangs on the same window.
+    private func addLocalFiles() {
+        guard addsLocalFiles else { return }
+        addsLocalFiles = false
+        Task {
+            guard let urls = await StoreImportService.pickFiles() else { return }
+            if let chosenMode, session.mode == .undecided {
+                do { try await session.chooseMode(chosenMode) } catch {
+                    Log.error("[StoreSourceSettings] library mode not saved: \(error)", category: .library)
+                    return appSession.uiState.showSidebarNotice("未能保存存放方式", style: .warning)
+                }
+            }
+            await session.importer?.importFiles(urls, to: .init(), origin: .setup)
+        }
     }
 
     private var sourceSection: some View {
         SettingsSection("音乐来源", headerTrailing: {
             HStack(spacing: 4) {
-                Button {
-                    Task { await session.sync?.scanAll() }
-                } label: {
-                    Image(systemName: "arrow.triangle.2.circlepath")
-                        .font(.system(size: 13, weight: .medium))
-                        .frame(width: 28, height: 28)
-                }
-                .buttonStyle(.plain)
-                .help("完整扫描全部来源")
-                .accessibilityLabel("完整扫描全部来源")
-                .disabled(rows.isEmpty || !scanning.isEmpty)
-                Button {
-                    Task {
-                        guard let urls = await StoreImportService.pickFiles() else { return }
-                        await session.importer?.importFiles(urls, to: .init(), origin: .setup)
+                if session.capabilities.followsFolders {
+                    Button {
+                        Task { await session.sync?.scanAll() }
+                    } label: {
+                        Image(systemName: "arrow.triangle.2.circlepath")
+                            .font(.system(size: 13, weight: .medium))
+                            .frame(width: 28, height: 28)
                     }
-                } label: {
+                    .buttonStyle(.plain)
+                    .help("完整扫描全部来源")
+                    .accessibilityLabel("完整扫描全部来源")
+                    .disabled(rows.isEmpty || !scanning.isEmpty)
+                }
+                Button { isAdding = true } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 13, weight: .semibold))
                         .frame(width: 28, height: 28)
                 }
                 .buttonStyle(.plain)
-                .help("添加音乐")
-                .accessibilityLabel("添加音乐")
+                .help("添加音乐来源")
+                .accessibilityLabel("添加音乐来源")
+                .disabled(session.servers == nil)
             }
         }) {
             VStack(alignment: .leading, spacing: 10) {
-                if rows.isEmpty {
+                if rows.isEmpty, servers.value?.isEmpty != false {
                     HStack(spacing: 10) {
                         Image(systemName: "folder")
-                        Text("尚未添加来源")
+                        Text(session.mode == .managed ? "本地音乐收存在资料库中" : "尚未添加来源")
                             .font(.callout)
                         Spacer(minLength: 0)
                     }
@@ -110,6 +138,9 @@ struct StoreSourceSettings: View {
                     }
                 }
                 if rows.count > Self.collapsedCount { expandButton }
+                if let service = session.servers, let servers = servers.value, !servers.isEmpty {
+                    StoreServerRows(rows: servers, service: service)
+                }
             }
         }
     }

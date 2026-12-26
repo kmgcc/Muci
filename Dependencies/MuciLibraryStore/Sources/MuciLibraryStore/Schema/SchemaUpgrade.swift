@@ -30,8 +30,8 @@ enum SchemaUpgrade {
         }
     }
 
-    /// 1 (Muci 2.6.0) → 2: music servers, songs that are on one, and
-    /// playlists that hold a song more than once.
+    /// 1 (Muci 2.6.0) → 2: music servers, songs that are on one,
+    /// libraries without local songs, and playlists that hold a song more than once.
     private static func serversAndRepeatedEntries(_ db: Database) throws {
         try db.execute(sql: """
         -- Music servers, each with one account. The password is in the keychain.
@@ -95,8 +95,25 @@ enum SchemaUpgrade {
         CREATE UNIQUE INDEX media_location_remote ON media_location(server_id, remote_item_id) WHERE server_id IS NOT NULL;
         CREATE INDEX media_location_identity ON media_location(volume_uuid, file_id);
         CREATE INDEX media_location_asset ON media_location(media_asset_id);
+        CREATE TABLE library_new (
+          id TEXT PRIMARY KEY,
+          instance_id TEXT NOT NULL,
+          display_name TEXT NOT NULL,
+          -- 'undecided' until the library takes its first local song.
+          mode TEXT NOT NULL CHECK (mode IN ('managed','referenced','undecided')),
+          change_seq INTEGER NOT NULL DEFAULT 0,
+          tombstone_floor_seq INTEGER NOT NULL DEFAULT 0,
+          generation TEXT NOT NULL,
+          db_file_identity BLOB,
+          migrated_from TEXT,
+          created_at INTEGER
+        ) STRICT;
+        INSERT INTO library_new (id, instance_id, display_name, mode, change_seq, tombstone_floor_seq, generation, db_file_identity, migrated_from, created_at)
+        SELECT id, instance_id, display_name, mode, change_seq, tombstone_floor_seq, generation, db_file_identity, migrated_from, created_at FROM library;
+        DROP TABLE library;
+        ALTER TABLE library_new RENAME TO library;
         CREATE TRIGGER media_location_mode_insert BEFORE INSERT ON media_location
-        WHEN NEW.kind != 'remote' AND NEW.kind != (SELECT CASE mode WHEN 'managed' THEN 'managed' ELSE 'referenced' END FROM library)
+        WHEN NEW.kind != 'remote' AND NEW.kind != (SELECT mode FROM library)
         BEGIN SELECT RAISE(ABORT, 'location kind does not match library mode'); END;
 
         CREATE TABLE playlist_entry_source_new (
