@@ -82,6 +82,7 @@
 		C3F0000000000000000A0005 /* AudioDSPVirtualBassKernelTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3F0000000000000000A0105 /* AudioDSPVirtualBassKernelTests.swift */; };
 		C3F000000000000000000006 /* RendererDSPLookaheadTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3F000000000000000000106 /* RendererDSPLookaheadTests.swift */; };
 		BFB0FFE20000000000000002 /* RemotePlaybackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFB0FFE20000000000000102 /* RemotePlaybackTests.swift */; };
+		BFB0FFE200000000000000A2 /* AudioVersionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFB0FFE200000000000001A2 /* AudioVersionTests.swift */; };
 		BFB0FFE20000000000000003 /* TestServer.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFB0FFE20000000000000103 /* TestServer.swift */; };
 		BFB0FFE20000000000000001 /* RendererBufferingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BFB0FFE20000000000000101 /* RendererBufferingTests.swift */; };
 		C3F000000000000000000007 /* AudioDSPScriptTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3F000000000000000000107 /* AudioDSPScriptTests.swift */; };
@@ -224,6 +225,7 @@
 		C3F0000000000000000A0105 /* AudioDSPVirtualBassKernelTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AudioDSPVirtualBassKernelTests.swift; path = kmgccc_playerTests/AudioDSPVirtualBassKernelTests.swift; sourceTree = "<group>"; };
 		C3F000000000000000000106 /* RendererDSPLookaheadTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RendererDSPLookaheadTests.swift; path = kmgccc_playerTests/RendererDSPLookaheadTests.swift; sourceTree = "<group>"; };
 		BFB0FFE20000000000000102 /* RemotePlaybackTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RemotePlaybackTests.swift; path = kmgccc_playerTests/RemotePlaybackTests.swift; sourceTree = "<group>"; };
+		BFB0FFE200000000000001A2 /* AudioVersionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AudioVersionTests.swift; path = kmgccc_playerTests/AudioVersionTests.swift; sourceTree = "<group>"; };
 		BFB0FFE20000000000000103 /* TestServer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TestServer.swift; path = Dependencies/MusicSources/Tests/MusicSourcesTests/TestServer.swift; sourceTree = "<group>"; };
 		BFB0FFE20000000000000101 /* RendererBufferingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = RendererBufferingTests.swift; path = kmgccc_playerTests/RendererBufferingTests.swift; sourceTree = "<group>"; };
 		C3F000000000000000000107 /* AudioDSPScriptTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AudioDSPScriptTests.swift; path = kmgccc_playerTests/AudioDSPScriptTests.swift; sourceTree = "<group>"; };
@@ -467,6 +469,7 @@
 				C3F000000000000000000106 /* RendererDSPLookaheadTests.swift */,
 				BFB0FFE20000000000000101 /* RendererBufferingTests.swift */,
 				BFB0FFE20000000000000102 /* RemotePlaybackTests.swift */,
+				BFB0FFE200000000000001A2 /* AudioVersionTests.swift */,
 				BFB0FFE20000000000000103 /* TestServer.swift */,
 				C3F000000000000000000107 /* AudioDSPScriptTests.swift */,
 				C3F000000000000000000108 /* AudioDSPScriptControllerTests.swift */,
@@ -911,6 +914,7 @@
 				C3F000000000000000000006 /* RendererDSPLookaheadTests.swift in Sources */,
 				BFB0FFE20000000000000001 /* RendererBufferingTests.swift in Sources */,
 				BFB0FFE20000000000000002 /* RemotePlaybackTests.swift in Sources */,
+				BFB0FFE200000000000000A2 /* AudioVersionTests.swift in Sources */,
 				BFB0FFE20000000000000003 /* TestServer.swift in Sources */,
 				C3F000000000000000000007 /* AudioDSPScriptTests.swift in Sources */,
 				C3F000000000000000000008 /* AudioDSPScriptControllerTests.swift in Sources */,
