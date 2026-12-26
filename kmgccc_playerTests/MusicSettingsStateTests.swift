@@ -82,6 +82,12 @@ final class MusicSettingsStateTests: XCTestCase {
         XCTAssertFalse(viewModel.hasSources)
     }
 
+    func testOnlyARefusedPlainAddressAsksForHTTPS() {
+        XCTAssertEqual(ServerProblem(SourceError.needsSecureAddress), .needsSecureAddress)
+        XCTAssertEqual(ServerProblem(SourceError.setup("not a Subsonic server")), .address)
+        XCTAssertFalse(ServerProblem.address.localizedDescription.contains("https"))
+    }
+
     func testAServerDraftChecksItsAddresses() throws {
         let draft = ServerDraft(pluginID: "opensubsonic")
         draft.address = "https://music.example.com"

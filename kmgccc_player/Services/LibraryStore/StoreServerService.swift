@@ -14,13 +14,14 @@ import PluginKit
 
 /// Why a server cannot be used now.
 nonisolated enum ServerProblem: Error, LocalizedError, Equatable {
-    case unreachable, signIn, address, incompleteAddress, otherAddress, notPermitted, otherServer, pluginOff, failed
+    case unreachable, signIn, address, needsSecureAddress, incompleteAddress, otherAddress, notPermitted, otherServer, pluginOff, failed
 
     var errorDescription: String? {
         switch self {
         case .unreachable: "暂时无法连接服务器"
         case .signIn: "账号或密码不正确"
-        case .address: "请检查服务器地址。公网地址需要使用 https"
+        case .address: "这个地址没有返回音乐服务器的信息，请检查地址"
+        case .needsSecureAddress: "公网地址需要使用 https"
         case .incompleteAddress: "请输入完整的服务器地址"
         case .otherAddress: "请检查备用地址"
         case .notPermitted: "当前账号没有权限读取曲库"
@@ -36,6 +37,7 @@ nonisolated enum ServerProblem: Error, LocalizedError, Equatable {
         case SourceError.timedOut, SourceError.unreachable: .unreachable
         case SourceError.signIn: .signIn
         case SourceError.setup, SourceError.hostNotAllowed: .address
+        case SourceError.needsSecureAddress: .needsSecureAddress
         case SourceError.notPermitted: .notPermitted
         default: .failed
         }
@@ -215,7 +217,7 @@ final class StoreServerService {
                 if error is CancellationError { throw error }
                 let found = ServerProblem(error)
                 if index == 0 || found != .unreachable { problem = found }
-                guard found == .unreachable || found == .address else { throw found }
+                guard [.unreachable, .address, .needsSecureAddress].contains(found) else { throw found }
             }
         }
         throw problem

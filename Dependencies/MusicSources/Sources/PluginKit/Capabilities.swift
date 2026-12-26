@@ -57,6 +57,8 @@ public protocol PlayReporting: Sendable {
 public enum SourceError: Error, Equatable, Sendable {
     /// The address is missing or belongs to something else.
     case setup(String)
+    /// Plain http to an address where the system asks for https.
+    case needsSecureAddress
     /// The service does not accept this account, or no longer does.
     case signIn(String)
     /// The account may not do this to this item.

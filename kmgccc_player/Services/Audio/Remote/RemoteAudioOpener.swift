@@ -53,7 +53,7 @@ nonisolated enum RemoteAudioError: Error, LocalizedError, Equatable {
         case .signIn: .signIn
         case .notFound: .notFound
         case .notPermitted, .hostNotAllowed: .notPermitted
-        case .setup, .stopped, .notOffered, .notSupported: .noSource
+        case .setup, .needsSecureAddress, .stopped, .notOffered, .notSupported: .noSource
         case .failed: .unplayable
         }
     }

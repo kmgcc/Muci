@@ -108,6 +108,7 @@ public struct OperationLedger: Sendable {
         case .unreachable(let text): trouble = .network(text)
         case .signIn(let text): trouble = .signIn(text)
         case .setup(let text): trouble = .address(text)
+        case .needsSecureAddress: trouble = .address("needs https")
         case .notSupported(let text):
             trouble = nil
             server[operation] = (false, text)

@@ -93,8 +93,7 @@ public final class SourceTransport: PluginHost, @unchecked Sendable {
             switch error.code {
             case .cancelled: throw CancellationError()
             case .timedOut: throw SourceError.timedOut
-            // Plain HTTP outside the local network.
-            case .appTransportSecurityRequiresSecureConnection: throw SourceError.setup("needs https")
+            case .appTransportSecurityRequiresSecureConnection: throw SourceError.needsSecureAddress
             default: throw SourceError.unreachable("network error \(error.code.rawValue)")
             }
         }
