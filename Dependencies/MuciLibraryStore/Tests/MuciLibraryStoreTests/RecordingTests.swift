@@ -45,7 +45,7 @@ import Testing
     }
 
     private func make(_ songs: [ServerSong]) async throws -> LibraryStore {
-        let store = try LibraryStore.create(at: unusedLibraryURL(), name: "L")
+        let store = try LibraryStore.create(at: unusedLibraryURL(), name: "L", mode: "managed")
         try await store.saveServer(nas)
         try await store.putServerSongs(songs, server: "NAS")
         return store
@@ -68,7 +68,7 @@ import Testing
         try await store.linkRecording([one, "here"])
         #expect(Set(try store.trackIDs(scope: .all, sort: .title).value) == ["here", two], "the file here leads")
         #expect(try store.counts(scope: .all).value.count == 2)
-        let artist = try #require(try store.pool.read { try String.fetchOne($0, sql: "SELECT artist_id FROM track_artist WHERE track_id = ?", arguments: [one]) })
+        let artist = try #require(try await store.pool.read { try String.fetchOne($0, sql: "SELECT artist_id FROM track_artist WHERE track_id = ?", arguments: [one]) })
         #expect(Set(try store.trackIDs(scope: .artist(artist), sort: .title).value) == ["here", two])
         #expect(try store.artistDetail(artist).value?.trackCount == 2)
         #expect(try store.playlistTrackIDs(playlist) == [one, "here", two, one], "a playlist keeps what was put in it")
@@ -80,7 +80,7 @@ import Testing
 
         try await store.separateRecording(one)
         #expect(try store.trackIDs(scope: .all, sort: .title).value.count == 3)
-        #expect(try store.pool.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM recording_version") } == 0)
+        #expect(try await store.pool.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM recording_version") } == 0)
         // Only the user may undo that.
         try await store.linkRecording([one, "here"], evidence: .content)
         #expect(try store.trackIDs(scope: .all, sort: .title).value.count == 3)
