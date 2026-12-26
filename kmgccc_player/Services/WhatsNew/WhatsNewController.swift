@@ -42,7 +42,7 @@ final class WhatsNewController {
         switch action {
         case .tryMenuBarPlayer: AppSettings.shared.menuBarEnabled
         case .openSettings: true
-        case .showMusicSources: appSession.libraryCapabilities?.followsFolders == true
+        case .showMusicSources: appSession.storeSession?.hasMusicSources == true
         }
     }
 

@@ -73,6 +73,7 @@ final class StoreServerService {
     @ObservationIgnored private var missingCovers: Set<String> = []
     @ObservationIgnored private var askedLyrics: Set<String> = []
     @ObservationIgnored private var compared: Set<RemoteTrackID> = []
+    @ObservationIgnored private var comparing: Task<Void, Never>?
     @ObservationIgnored private var networkObserver: UUID?
     @ObservationIgnored private var isStopped = false
 
@@ -94,13 +95,14 @@ final class StoreServerService {
             guard case .network = event, SystemConditionMonitor.shared.network.isAvailable else { return }
             self?.networkChanged()
         }
+        songsAdded()
     }
 
     func stop() async {
         isStopped = true
         if let networkObserver { SystemConditionMonitor.shared.removeObserver(networkObserver) }
         networkObserver = nil
-        let tasks = Array(running.values) + covering.values + findingLyrics.values
+        let tasks = Array(running.values) + covering.values + findingLyrics.values + [comparing].compactMap { $0 }
         tasks.forEach { $0.cancel() }
         for task in tasks { await task.value }
     }
@@ -387,6 +389,22 @@ final class StoreServerService {
     }
 
     // MARK: One recording
+
+    /// Files that came in are compared with the servers' songs once no more
+    /// arrive.
+    func songsAdded() {
+        comparing?.cancel()
+        guard !isStopped, !states.isEmpty else { return }
+        comparing = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, let self, let session = self.session else { return }
+            for id in self.states.keys {
+                do { _ = try await session.write { try await $0.linkIdenticalSongs(of: id) } } catch {
+                    Log.debug("[Servers] not compared: \(error)", category: .library)
+                }
+            }
+        }
+    }
 
     /// All of a song has arrived: a file here with the same content is the
     /// same recording.

@@ -709,7 +709,7 @@ struct SidebarView: View {
                 handleSelection(.allSongs)
             }
 
-            if storeSession?.capabilities.followsFolders == true {
+            if storeSession?.hasMusicSources == true {
                 sidebarNavigationRow(
                     title: "音乐来源",
                     systemImage: "folder",

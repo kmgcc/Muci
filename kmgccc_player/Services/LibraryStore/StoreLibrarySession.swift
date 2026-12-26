@@ -104,6 +104,9 @@ final class StoreLibrarySession {
 
     var capabilities: LibraryCapabilities { LibraryCapabilities(mode) }
 
+    /// Whether there are places of its own to browse: folders or servers.
+    var hasMusicSources: Bool { capabilities.followsFolders || servers?.states.isEmpty == false }
+
     /// The library keeps its own copies; otherwise songs play in place.
     var isManaged: Bool { mode == .managed }
 
@@ -127,6 +130,7 @@ final class StoreLibrarySession {
         let servers = StoreServerService(session: self, sources: playback.playbackService.remoteSources)
         self.servers = servers
         playback.currentTrack.onMissingLyrics = { [weak servers] in servers?.findLyrics(for: $0) }
+        playback.onSongsAdded = { [weak servers] in servers?.songsAdded() }
         playback.onRemoteSongArrived = { [weak servers] in servers?.songArrived($0, at: $1) }
         track(Task { await servers.start() })
         let work = StoreBackgroundWork(session: self, playback: playback, owner: owner, scheduler: scheduler,

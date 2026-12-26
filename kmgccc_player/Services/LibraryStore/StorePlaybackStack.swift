@@ -43,6 +43,7 @@ final class StorePlaybackStack {
     let libraryRoot: URL
     /// All of a song from a server is in this file. Repeated while it plays.
     var onRemoteSongArrived: ((RemoteTrackID, URL) -> Void)?
+    var onSongsAdded: (() -> Void)?
     /// Whether the library has any song to play.
     private var hasTracks = false
 
@@ -268,11 +269,14 @@ final class StorePlaybackStack {
                     }
                     switch event {
                     case .batch(let batch):
+                        if !batch.tracksInserted.isEmpty { self.onSongsAdded?() }
                         if !batch.tracksDeleted.isEmpty { self.remove(batch.tracksDeleted) }
                         if !batch.tracksInserted.isEmpty, self.recommendations.tracks.count < StoreRecommendations.size {
                             self.recommendations.refresh()
                         }
-                    case .overflow: self.recommendations.refresh()
+                    case .overflow:
+                        self.onSongsAdded?()
+                        self.recommendations.refresh()
                     }
                     follower.follow(event, in: session)
                     let queued = Set(self.playbackTracks.lazy.filter(\.isInLibrary).map(\.id.uuidString))
