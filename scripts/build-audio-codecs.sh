@@ -50,6 +50,10 @@ if [[ ! -f "$PRODUCT/.stamp" || "$(cat "$PRODUCT/.stamp")" != "$STAMP" ]]; then
       REVISION="$DSD_COMMIT"
     fi
     if [[ ! -d "$SOURCE/$ITEM/.git" ]]; then git clone "$URL" "$SOURCE/$ITEM"; fi
+    # A clone leaves out a commit that is no longer on any branch.
+    if ! git -C "$SOURCE/$ITEM" cat-file -e "$REVISION^{commit}" 2>/dev/null; then
+      git -C "$SOURCE/$ITEM" fetch origin "$REVISION"
+    fi
     git -C "$SOURCE/$ITEM" checkout --detach "$REVISION"
     [[ "$(git -C "$SOURCE/$ITEM" rev-parse HEAD)" == "$REVISION" ]]
     if [[ "$ITEM" == dsd-nexus ]]; then
