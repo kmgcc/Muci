@@ -2084,13 +2084,7 @@ struct FullscreenPlayerView: View {
     }
 
     private var fullscreenEmptyLyricsMessage: String? {
-        guard playbackCoordinator.stablePresentation.source.isExternal else { return nil }
-        let lyricsText = playbackCoordinator.stablePresentation.lyricsText?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        guard lyricsText.isEmpty else { return nil }
-        if let externalMessage = playbackCoordinator.stablePresentation.externalLyricsStatusMessage {
-            return externalMessage
-        }
-        return NSLocalizedString("lyrics.empty_state", comment: "")
+        playbackCoordinator.stablePresentation.missingLyricsMessage
     }
 
     private var fullscreenLyricsViewport: some View {
@@ -2470,12 +2464,7 @@ struct FullscreenPlayerView: View {
             context: overlayContext,
             playbackSource: playbackCoordinator.presentation.source
         )
-        let trackOffsetMs: Double
-        if playbackCoordinator.presentation.source.isExternal {
-            trackOffsetMs = max(-15000, min(15000, playbackCoordinator.presentation.externalLyricsTimeOffsetMs ?? 0))
-        } else {
-            trackOffsetMs = max(-15000, min(15000, playbackCoordinator.presentation.localLyricsTimeOffsetMs))
-        }
+        let trackOffsetMs = playbackCoordinator.presentation.lyricsTimeOffsetMs
         let typography = settings.effectiveFullscreenLyricsTypography
         return [
             settings.fullscreen.skinID,
@@ -2837,12 +2826,7 @@ struct FullscreenPlayerView: View {
             context: overlayContext,
             playbackSource: presentation.source
         )
-        let trackOffsetMs: Double
-        if presentation.source.isExternal {
-            trackOffsetMs = max(-15000, min(15000, presentation.externalLyricsTimeOffsetMs ?? 0))
-        } else {
-            trackOffsetMs = max(-15000, min(15000, presentation.localLyricsTimeOffsetMs))
-        }
+        let trackOffsetMs = presentation.lyricsTimeOffsetMs
         let effectiveGlobalAdvanceMs = max(
             -5000,
             min(5000, settings.lyricsGlobalAdvanceMs + overlay.globalAdvanceDeltaMs)

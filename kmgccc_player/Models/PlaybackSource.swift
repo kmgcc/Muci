@@ -14,8 +14,15 @@ enum PlaybackSource: String, CaseIterable, Codable, Identifiable, Sendable {
 
     var id: String { rawValue }
 
+    /// Another App plays the song. Songs from a server are played by Muci and
+    /// are not external.
     var isExternal: Bool {
         self != .local
+    }
+
+    /// Muci keeps the queue and its order; otherwise the other App does.
+    var usesMuciQueue: Bool {
+        self == .local
     }
 
     var supportsExternalAudioCapture: Bool {

@@ -70,7 +70,7 @@ private struct TrackDeletionConfirmation: ViewModifier {
             }
             Button(NSLocalizedString("edit.track.cancel", comment: ""), role: .cancel) { item = nil }
         } message: { request in
-            Text(request.message(actions.deletedSongFiles()))
+            Text(request.message(actions.deletedSongFiles(request.trackIDs)))
         }
     }
 }

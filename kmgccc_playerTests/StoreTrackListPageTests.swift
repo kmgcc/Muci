@@ -80,6 +80,8 @@ final class StoreTrackListPageTests: XCTestCase {
         XCTAssertEqual(Set(DeletedSongFiles.allCases.map(one.message)).count, 3)
         XCTAssertTrue(one.message(.recycled).contains("废纸篓"))
         XCTAssertFalse(one.message(.kept).contains("不可恢复"))
+        // Without a file here, nothing is said about one.
+        XCTAssertFalse(one.message(nil).contains("文件"))
         let album = StoreCollectionDeletion(kind: .album, id: "B", name: "Record", trackCount: 3)
         XCTAssertTrue(album.message(.recycled).contains("废纸篓"))
     }

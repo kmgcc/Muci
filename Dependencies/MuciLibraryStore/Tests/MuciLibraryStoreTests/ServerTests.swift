@@ -48,6 +48,10 @@ import Testing
         #expect(remote.serverID == "NAS" && remote.itemID == "1")
         await #expect(throws: DatabaseError.self) { try await store.pool.write { try song($0, "c", server: "NAS", item: "1") } }
         await #expect(throws: DatabaseError.self) { try await store.pool.write { try $0.execute(sql: "DELETE FROM server WHERE id = 'NAS'") } }
+        // It has no file here to delete or to find again.
+        #expect(try store.hasLocalFiles(tracks: ["a", "b"]) == false)
+        #expect(try store.hasFilingSubjects(tracks: ["a", "b"]) == false)
+        #expect(try store.trackRows(["a"]).first?.canRelocate == false)
         // Nothing fetches whole songs to measure them unasked.
         let standard = AnalysisStandard(kind: "loudness", version: 1)
         #expect(try store.analysisBacklog(standard, job: .analyzeLoudness, limit: 10).items.isEmpty)

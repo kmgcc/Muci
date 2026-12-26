@@ -289,7 +289,7 @@ private struct TrustedAudioRootSettingsSection: View {
 
     var body: some View {
         Group {
-            if appSession.activeLibraryMode == .referenced {
+            if appSession.libraryCapabilities?.followsFolders == true {
                 section
             }
         }

@@ -76,6 +76,25 @@ struct NowPlayingPresentation {
     var artworkCleared: Bool = false
     var lyricsCleared: Bool = false
 
+    /// What another App says about its song can be corrected.
+    var canEditExternalInfo: Bool {
+        source.isExternal && externalStableKey != nil
+    }
+
+    /// The playing song's own offset, wherever it is kept.
+    var lyricsTimeOffsetMs: Double {
+        let offset = source.isExternal ? externalLyricsTimeOffsetMs ?? 0 : localLyricsTimeOffsetMs
+        return max(-15000, min(15000, offset))
+    }
+
+    /// Said in place of the lyrics while another App's song has none. The
+    /// lyrics surface speaks for songs Muci plays.
+    var missingLyricsMessage: String? {
+        guard source.isExternal,
+              (lyricsText ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return externalLyricsStatusMessage ?? NSLocalizedString("lyrics.empty_state", comment: "")
+    }
+
     var canUseEnrichmentArtwork: Bool {
         !artworkCleared && artworkData == nil && (source != .local || localArtworkFileURL == nil)
     }

@@ -234,7 +234,7 @@ struct StoreDetailHeaderView: View {
                                      symbolName: "pencil", action: edit)
                         .help(header.kind == .playlist ? (isEditing ? "保存" : "编辑") : "编辑信息")
                 }
-                if case .playlist(let id) = selection, let session, !session.isManaged {
+                if case .playlist(let id) = selection, let session, session.capabilities.followsFolders {
                     PlaylistSourceButton(session: session, playlistID: id, playlistName: header.title, isEditing: isEditing, buttonHeight: buttonHeight)
                         .id(id)
                 }

@@ -158,10 +158,7 @@ final class LyricsViewModel {
     }
 
     private static func lyricsTimeOffsetMs(of presentation: NowPlayingPresentation) -> Double {
-        let raw = presentation.source.isExternal
-            ? presentation.externalLyricsTimeOffsetMs ?? 0
-            : presentation.localLyricsTimeOffsetMs
-        return max(-15000, min(15000, raw))
+        presentation.lyricsTimeOffsetMs
     }
 
     /// Clear current lyrics.

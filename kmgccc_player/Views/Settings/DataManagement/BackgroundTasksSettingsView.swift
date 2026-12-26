@@ -404,7 +404,7 @@ struct BackgroundTasksSettingsView: View {
     }
 
     private var sourceSyncCard: BackgroundTaskCard? {
-        guard let session = appSession.storeSession, !session.isManaged, let sync = session.sync else { return nil }
+        guard let session = appSession.storeSession, session.capabilities.followsFolders, let sync = session.sync else { return nil }
         let scanning = !sync.scanning.isEmpty
         let failed = sync.failed.count
         let status: String

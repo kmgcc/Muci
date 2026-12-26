@@ -152,6 +152,11 @@ final class PlaybackCoordinator {
         return presentation.lyricsTime(at: playbackProgress.currentTime)
     }
 
+    /// Where the lyrics stand when the listener starts to drag the progress bar.
+    func lyricsPreviewStartTime(from presentation: NowPlayingPresentation) -> Double {
+        presentation.source.isExternal ? liveLyricsTime : presentation.lyricsCurrentTime
+    }
+
     func lyricsSeekPreviewTime(at seekTime: Double, from presentation: NowPlayingPresentation) -> Double {
         if presentation.source.isExternal {
             return presentation.lyricsTime(at: seekTime)

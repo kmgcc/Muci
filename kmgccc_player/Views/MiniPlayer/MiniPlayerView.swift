@@ -53,7 +53,7 @@ struct MiniPlayerView: View {
     private var playbackModeExpandedWidth: CGFloat { 168 }
     private var playbackModeCollapsedWidth: CGFloat { 44 }
     private func playbackModeWidth(for presentation: NowPlayingPresentation) -> CGFloat {
-        let expandedWidth = presentation.source.isExternal ? 150 : playbackModeExpandedWidth
+        let expandedWidth = presentation.source.usesMuciQueue ? playbackModeExpandedWidth : 150
         return isPlaybackModeExpanded ? expandedWidth : playbackModeCollapsedWidth
     }
     private var layoutAnimation: Animation? {
@@ -477,7 +477,7 @@ struct MiniPlayerView: View {
             onDragStart: {
                 isDragging = true
                 LyricsSurfaceManager.shared.beginPlaybackTimePreview(
-                    at: presentation.source.isExternal ? playbackCoordinator.liveLyricsTime : presentation.lyricsCurrentTime,
+                    at: playbackCoordinator.lyricsPreviewStartTime(from: presentation),
                     isPlaying: presentation.effectiveLyricsIsPlaying
                 )
             },
@@ -926,7 +926,7 @@ private struct MiniPlayerLeftSection: View, Equatable {
                 diagnosticSurface: "MiniPlayerContextMenu"
             )
             Divider()
-            if presentation.source.isExternal, presentation.externalStableKey != nil {
+            if presentation.canEditExternalInfo {
                 Button {
                     let actionToken = ContextMenuDiagnostics.beginActionInvoke(
                         surface: "MiniPlayerContextMenu",
@@ -938,7 +938,7 @@ private struct MiniPlayerLeftSection: View, Equatable {
                     Label("编辑外部播放覆盖信息", systemImage: "slider.horizontal.3")
                 }
             }
-        } else if presentation.source.isExternal, presentation.externalStableKey != nil {
+        } else if presentation.canEditExternalInfo {
             Divider()
             Button {
                 let actionToken = ContextMenuDiagnostics.beginActionInvoke(

@@ -6,6 +6,7 @@
 //  the All Albums and All Artists pages ask the same question first.
 //
 
+import MuciLibraryStore
 import SwiftUI
 
 struct StoreCollectionDeletion: Identifiable {
@@ -51,7 +52,12 @@ extension View {
             }
             Button(NSLocalizedString("edit.track.cancel", comment: ""), role: .cancel) { item.wrappedValue = nil }
         } message: { request in
-            Text(request.message(session?.deletedSongFiles))
+            Text(request.message(session?.deletedSongFiles { store in
+                switch request.kind {
+                case .album: try store.trackIDs(albums: [request.id])
+                case .artist: try store.trackIDs(artists: [request.id])
+                }
+            }))
         }
     }
 }

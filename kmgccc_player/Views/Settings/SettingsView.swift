@@ -294,8 +294,8 @@ struct SettingsView: View {
         let windowSkin = SkinRegistry.skin(for: settings.selectedNowPlayingSkinID)
         let fullscreenSkin = SkinRegistry.fullscreenSkin(for: settings.fullscreen.skinID)
         let hasFullscreenMiniPlayer = fullscreenSkin.usesBuiltInMiniPlayer
-        let usesReferencedLibrary = hasActiveLibrarySession
-            && appSession.activeLibraryMode == .referenced
+        let followsFolders = hasActiveLibrarySession
+            && appSession.libraryCapabilities?.followsFolders == true
 
         let availableEntries = SettingsSearchIndex.entries.filter { entry in
             switch entry.anchor {
@@ -306,7 +306,7 @@ struct SettingsView: View {
             case "skin.visual":
                 return FullscreenSkinTabView.supportsArtworkScaleControl(for: settings.fullscreen.skinID)
             case "library.sources", "library.importPlacement", "library.deletion", "library.missing":
-                return usesReferencedLibrary
+                return followsFolders
             case "library.duplicates":
                 return hasDuplicates
             default:
@@ -315,7 +315,7 @@ struct SettingsView: View {
         }
         var liveEntries = skinSearchEntries(for: windowSkin, surface: .window, category: .nowPlaying)
             + skinSearchEntries(for: fullscreenSkin, surface: .fullscreen, category: .fullscreen)
-        if usesReferencedLibrary {
+        if followsFolders {
             liveEntries.append(SettingsSearchEntry(
                 "来源同步", category: .data, tab: 0, tabTitle: "后台任务",
                 anchor: "background.task.source-sync", keywords: "文件夹 扫描 来源"

@@ -709,7 +709,7 @@ struct SidebarView: View {
                 handleSelection(.allSongs)
             }
 
-            if let storeSession, !storeSession.isManaged {
+            if storeSession?.capabilities.followsFolders == true {
                 sidebarNavigationRow(
                     title: "音乐来源",
                     systemImage: "folder",
@@ -1231,7 +1231,7 @@ struct SidebarView: View {
 
     private var folderSyncTipTaskID: String {
         let count = collections.playlists.value?.count ?? 0
-        guard let storeSession, !storeSession.isManaged, count > 0 else { return "inactive" }
+        guard let storeSession, storeSession.capabilities.followsFolders, count > 0 else { return "inactive" }
         return "\(storeSession.context.id)-\(count)"
     }
 

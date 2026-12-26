@@ -8,9 +8,9 @@ struct NowPlayingMenuCapabilities: Equatable {
     let showsMusicEnrichment: Bool
     let showsExternalOverride: Bool
 
-    init(source: PlaybackSource, externalStableKey: String?, hasMusicEnrichment: Bool) {
-        showsMusicEnrichment = hasMusicEnrichment
-        showsExternalOverride = source.isExternal && externalStableKey != nil
+    init(_ presentation: NowPlayingPresentation) {
+        showsMusicEnrichment = presentation.musicEnrichment != nil
+        showsExternalOverride = presentation.canEditExternalInfo
     }
 }
 
@@ -20,11 +20,7 @@ struct SkinSceneNowPlayingMenuItems: View {
 
     var body: some View {
         let presentation = playback.stablePresentation
-        let capabilities = NowPlayingMenuCapabilities(
-            source: presentation.source,
-            externalStableKey: presentation.externalStableKey,
-            hasMusicEnrichment: presentation.musicEnrichment != nil
-        )
+        let capabilities = NowPlayingMenuCapabilities(presentation)
         let hasTrackActions = presentation.localTrack != nil
         if capabilities.showsMusicEnrichment {
             Button {

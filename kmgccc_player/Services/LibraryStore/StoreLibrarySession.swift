@@ -77,10 +77,17 @@ final class StoreLibrarySession {
         operations = LibraryOperationCoordinator(libraryID: context.id, sessionGeneration: context.generation)
     }
 
-    /// What happens to the file of a song taken out of the library.
-    var deletedSongFiles: DeletedSongFiles {
-        isManaged ? .deleted : recyclesDeletedSongs ? .recycled : .kept
+    /// What happens to the files of songs taken out of the library; nil when
+    /// none of them has a file here. A song that cannot be read counts as
+    /// having one. An indexed read: the question is on screen already.
+    func deletedSongFiles(_ choose: (LibraryStore) throws -> [String]) -> DeletedSongFiles? {
+        if let store, (try? store.hasLocalFiles(tracks: choose(store))) == false { return nil }
+        return capabilities.storesAudio ? .deleted : recyclesDeletedSongs ? .recycled : .kept
     }
+
+    var mode: MusicLibraryMode { isManaged ? .managed : .referenced }
+
+    var capabilities: LibraryCapabilities { LibraryCapabilities(mode) }
 
     /// The library keeps its own copies; otherwise songs play in place.
     var isManaged: Bool { info?.mode == "managed" }

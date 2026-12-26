@@ -477,7 +477,7 @@ struct MenuBarPopoverView: View {
             .padding(.top, 9)
             .padding(.bottom, 6)
 
-            if presentation.source.isExternal {
+            if !presentation.source.usesMuciQueue {
                 VStack(spacing: 6) {
                     Image(systemName: "music.note.list")
                         .font(.system(size: 17))
@@ -547,7 +547,7 @@ struct MenuBarPopoverView: View {
 
     private func controlsRow(presentation: NowPlayingPresentation) -> some View {
         let isModeEnabled = presentation.isPlaybackModeControlEnabled && presentation.hasTrack
-        let expandedOrderWidth = presentation.source.isExternal ? expandedExternalModeWidth : expandedLocalModeWidth
+        let expandedOrderWidth = presentation.source.usesMuciQueue ? expandedLocalModeWidth : expandedExternalModeWidth
         let availableSources: [PlaybackSource] = settings.enableSystemNowPlayingMode
             ? PlaybackSource.allCases
             : [.local, .appleMusic]
@@ -840,8 +840,7 @@ struct MenuBarPopoverView: View {
             palette: themeStore.palette,
             semanticPalette: popoverSemantic,
             playbackSource: presentation.source,
-            lyricsTimeOffsetMs: presentation.source.isExternal
-                ? presentation.externalLyricsTimeOffsetMs ?? 0 : presentation.localLyricsTimeOffsetMs,
+            lyricsTimeOffsetMs: presentation.lyricsTimeOffsetMs,
             isDarkAppearance: effectivePopoverScheme == .dark
         )
         NativeLyricsSurfaceManager.shared.applyConfiguration(config, for: .menuBar)
@@ -1288,9 +1287,7 @@ private struct MenuBarProgressRow: View {
                             if !isDragging {
                                 isDragging = true
                                 LyricsSurfaceManager.shared.beginPlaybackTimePreview(
-                                    at: presentation.source.isExternal
-                                        ? playbackCoordinator.liveLyricsTime
-                                        : presentation.lyricsCurrentTime,
+                                    at: playbackCoordinator.lyricsPreviewStartTime(from: presentation),
                                     isPlaying: presentation.effectiveLyricsIsPlaying
                                 )
                             }

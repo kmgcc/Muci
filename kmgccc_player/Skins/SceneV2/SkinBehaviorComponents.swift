@@ -427,7 +427,7 @@ private struct SkinPlayerMenuItems: View {
                 .environment(\.skinSceneActions, actions)
                 .environment(\.skinSceneSurface, surface)
         }
-        if sections.contains("external"), presentation.source.isExternal, presentation.externalStableKey != nil {
+        if sections.contains("external"), presentation.canEditExternalInfo {
             Button(action: actions.openExternalInfo) { Label("编辑外部播放覆盖信息", systemImage: "slider.horizontal.3") }
         }
         if sections.contains("order"), presentation.isPlaybackModeControlEnabled {

@@ -18,10 +18,11 @@ final class AppSessionHost: ObservableObject {
     let libraries: LibraryManager
     /// The open library, once its player and pages are in place.
     @Published private(set) var storeSession: StoreLibrarySession?
-    /// What the open library does with music files.
-    var activeLibraryMode: MusicLibraryMode? {
-        storeSession.map { $0.isManaged ? .managed : .referenced }
-    }
+    /// The kind of the open library, to name it. What it can do is in
+    /// `libraryCapabilities`.
+    var activeLibraryMode: MusicLibraryMode? { storeSession?.mode }
+    /// `nil` while no library is open.
+    var libraryCapabilities: LibraryCapabilities? { storeSession?.capabilities }
     /// What the window's playing-track surfaces can do with the active
     /// library's tracks.
     @Published private(set) var trackActions = LibraryTrackActions.inert

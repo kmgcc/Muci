@@ -613,13 +613,13 @@ final class MenuBarController: NSObject, NSPopoverDelegate, NSMenuDelegate {
                     actions: actions
                 )
 
-                if presentation.source.isExternal, presentation.externalStableKey != nil {
+                if presentation.canEditExternalInfo {
                     menu.addItem(.separator())
                     menu.addItem(makeMenuItem(title: "编辑外部播放覆盖信息", systemImage: "slider.horizontal.3") { [weak self] in
                         self?.openMainWindowAndPerform(.editExternalPlaybackInfo)
                     })
                 }
-            } else if presentation.source.isExternal, presentation.externalStableKey != nil {
+            } else if presentation.canEditExternalInfo {
                 addedTrackSection = true
                 menu.addItem(makeMenuItem(title: "编辑外部播放覆盖信息", systemImage: "slider.horizontal.3") { [weak self] in
                     self?.openMainWindowAndPerform(.editExternalPlaybackInfo)
@@ -745,7 +745,7 @@ final class MenuBarController: NSObject, NSPopoverDelegate, NSMenuDelegate {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = NSLocalizedString("context.delete_track_confirm_title", value: "从资料库删除歌曲？", comment: "")
-        alert.informativeText = TrackDeletionConfirmationRequest(tracks: [track]).message(appSession?.trackActions.deletedSongFiles())
+        alert.informativeText = TrackDeletionConfirmationRequest(tracks: [track]).message(appSession?.trackActions.deletedSongFiles([track.id]))
         let deleteButton = alert.addButton(
             withTitle: NSLocalizedString("context.delete_confirm", value: "删除", comment: "")
         )

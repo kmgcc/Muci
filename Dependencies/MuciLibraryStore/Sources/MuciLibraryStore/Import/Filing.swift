@@ -477,6 +477,17 @@ extension LibraryStore {
         return try matches.compactMap { try filingSubject($0) }.filter { ImportFileStat.of($0.file) != nil }
     }
 
+    /// Whether any of these songs has a file on this Mac.
+    public func hasLocalFiles(tracks: [String]) throws -> Bool {
+        try pool.read { db in
+            try Bool.fetchOne(db, sql: """
+                SELECT EXISTS (
+                  SELECT 1 FROM json_each(?) ids JOIN track t ON t.id = ids.value
+                  JOIN media_location ml ON ml.media_asset_id = t.media_asset_id WHERE ml.kind != 'remote')
+                """, arguments: [EffectiveMetadata.jsonArray(tracks)]) ?? false
+        }
+    }
+
     /// Whether any of these songs plays from outside every folder source.
     public func hasFilingSubjects(tracks: [String]) throws -> Bool {
         try pool.read { db in

@@ -23,7 +23,7 @@ struct LibraryTrackActions {
     var selection: () -> BrowseSelection? = { nil }
     var likeState: (UUID) -> ManualLikeState = { _ in .none }
     /// What deleting a song does with its file; confirmations say it.
-    var deletedSongFiles: () -> DeletedSongFiles? = { nil }
+    var deletedSongFiles: ([UUID]) -> DeletedSongFiles? = { _ in nil }
     var detail: (Track) -> TrackDetailContent = { TrackDetailResolver.resolve(for: $0, description: TrackDescription()) }
     var playlists: () -> [PlaylistEntry] = { [] }
     /// Playable tracks for these IDs, in order; missing ones are left out.
@@ -97,7 +97,7 @@ extension LibraryTrackActions {
             guard let session, let playback = session.playback else { return [] }
             return (try? await playback.tracks(ids.map(\.uuidString), session: session)) ?? []
         }
-        actions.deletedSongFiles = { [weak session] in session?.deletedSongFiles }
+        actions.deletedSongFiles = { [weak session] ids in session?.deletedSongFiles { _ in ids.map(\.uuidString) } }
         actions.detail = { [weak session] track in
             let current = session?.playback?.currentTrack.track
             let description = current?.id == track.id.uuidString ? current?.detail : nil
@@ -124,7 +124,7 @@ extension LibraryTrackActions {
         actions.removeFromPlaylist = { ids, playlistID in await writes.remove(ids, from: playlistID) }
         actions.delete = { ids in await writes.deleteTracks(ids) }
         actions.relocate = { [weak session] id in Task { await session?.sync?.relocate(track: id.uuidString) } }
-        if !session.isManaged {
+        if session.capabilities.followsFolders {
             // Menus are built synchronously, and this is an indexed read.
             actions.canMoveToFolder = { [weak session] ids in (try? session?.store?.hasFilingSubjects(tracks: ids.map(\.uuidString))) ?? false }
             actions.moveToFolder = { [weak session] ids in await session?.importer?.moveToFolder(ids) }

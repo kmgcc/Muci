@@ -174,7 +174,7 @@ struct StorageSettingsView: View {
     }
 
     private var musicCategory: StorageCategory {
-        appSession.activeLibraryMode == .referenced ? .externalMusic : .music
+        appSession.libraryCapabilities?.storesAudio == false ? .externalMusic : .music
     }
 
     private var categoryColors: [StorageCategory: Color] {

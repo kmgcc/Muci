@@ -42,19 +42,19 @@ struct StoreLibraryOverviewSection: View {
     }
 
     private func content(_ summary: LibrarySummary) -> some View {
-        let isManaged = session.isManaged
+        let capabilities = session.capabilities
         let root = session.context.rootURL
         var metrics: [(title: String, value: String, color: Color)] = [
             ("歌曲", "\(summary.tracks)", themeStore.accentColor),
             ("可播放", "\(summary.playable)", .green),
             ("总时长", Self.durationText(Double(summary.durationMs) / 1000), .secondary),
         ]
-        if !isManaged { metrics.append(("来源", "\(sourceCount)", .secondary)) }
+        if capabilities.followsFolders { metrics.append(("来源", "\(sourceCount)", .secondary)) }
         if summary.tracks > summary.playable { metrics.append(("异常", "\(summary.tracks - summary.playable)", .orange)) }
 
         return VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 11) {
-                Image(systemName: isManaged ? "externaldrive.fill" : "folder.fill")
+                Image(systemName: capabilities.storesAudio ? "externaldrive.fill" : "folder.fill")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(themeStore.accentColor)
                     .frame(width: 34, height: 34)
@@ -72,7 +72,7 @@ struct StoreLibraryOverviewSection: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
 
-                Text(isManaged ? "收集" : "原位")
+                Text(capabilities.storesAudio ? "收集" : "原位")
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 8)
@@ -188,7 +188,7 @@ struct StoreLibraryProblemSections: View {
                 duplicatesSection(count)
                     .settingsSearchAnchor("library.duplicates")
             }
-            if !session.isManaged || !tracks.isEmpty {
+            if session.capabilities.followsFolders || !tracks.isEmpty {
                 unavailableSection
                     .settingsSearchAnchor("library.missing")
             }
