@@ -106,6 +106,8 @@ nonisolated final class AudioDecoderResource: @unchecked Sendable {
     let provider: any RendererPCMProvider
     let sourceFile: AVAudioFile?
     let processingFormat: AVAudioFormat
+    /// Set for a song from a server.
+    let remote: RemoteAudio?
     private var backingResource: AudioDecoderResource?
     var length: AVAudioFramePosition { provider.totalFrames }
     var sampleRate: Double { provider.sourceSampleRate }
@@ -129,8 +131,9 @@ nonisolated final class AudioDecoderResource: @unchecked Sendable {
         readPosition += Int64(pcm.frames)
     }
 
-    init(info: AudioDecoderInfo, provider: any RendererPCMProvider, sourceFile: AVAudioFile? = nil) throws {
+    init(info: AudioDecoderInfo, provider: any RendererPCMProvider, sourceFile: AVAudioFile? = nil, remote: RemoteAudio? = nil) throws {
         self.info = info
+        self.remote = remote
         self.provider = AudioCursorPCMProvider(source: provider)
         self.sourceFile = sourceFile
         if let sourceFile {
@@ -263,7 +266,8 @@ nonisolated final class NativeAudioPCMProvider: RendererPCMProvider, @unchecked 
             kAudioChannelLabel_VerticalHeightLeft, kAudioChannelLabel_VerticalHeightCenter,
             kAudioChannelLabel_VerticalHeightRight, kAudioChannelLabel_TopBackLeft,
             kAudioChannelLabel_TopBackCenter, kAudioChannelLabel_TopBackRight]
-        let mask = info.channelMask ?? 0
+        // Plain mono and stereo files often leave their layout out.
+        let mask = info.channelMask ?? (info.channels == 1 ? 0b100 : info.channels == 2 ? 0b11 : 0)
         let ordered = labels.indices.filter { mask & (UInt64(1) << $0) != 0 }.map { UInt32(labels[$0]) }
         let known = ordered.count == info.channels && mask >> labels.count == 0
         return DSPAudioFormat(sampleRate: info.sampleRate, channelCount: info.channels,

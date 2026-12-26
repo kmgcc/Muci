@@ -35,6 +35,7 @@ final class StorePlaybackStack {
     let lyricsViewModel: LyricsViewModel
     let currentTrack: CurrentTrackModel
     let loudness = StoreLoudnessPlanner()
+    private let remoteLoudness = RemoteLoudness()
     private let smartController: SmartPlaybackController
     private let recommendations = StoreRecommendations()
     private var queueFollower: StoreQueueFollower?
@@ -138,9 +139,16 @@ final class StorePlaybackStack {
         self.lyricsViewModel = lyricsViewModel
         self.currentTrack = currentTrack
 
-        playbackService.loudnessPlanProvider = { [weak loudness] track, _, configuration in
-            loudness?.plan(track: track, configuration: configuration) ?? .disabled
+        playbackService.loudnessPlanProvider = { [weak loudness, weak remoteLoudness] track, _, configuration in
+            if case .remote(let song) = track.mediaLocator {
+                return remoteLoudness?.plan(song, configuration: configuration) ?? .disabled
+            }
+            return loudness?.plan(track: track, configuration: configuration) ?? .disabled
         }
+        playbackService.onRemoteAudioArrived = { [weak remoteLoudness] song, file in
+            remoteLoudness?.measure(song, at: file)
+        }
+        remoteLoudness.onMeasured = { [weak playbackService] in playbackService?.remoteLoudnessChanged($0) }
         MotionArtworkSongClock.shared.source = { [weak playbackCoordinator] in
             playbackCoordinator.map { (time: $0.audiblePlaybackTime, duration: $0.presentation.duration) }
         }
@@ -259,7 +267,7 @@ final class StorePlaybackStack {
                     case .overflow: self.recommendations.refresh()
                     }
                     follower.follow(event, in: session)
-                    let queued = Set(self.playbackTracks.map(\.id.uuidString))
+                    let queued = Set(self.playbackTracks.lazy.filter(\.isInLibrary).map(\.id.uuidString))
                     guard !queued.isEmpty else { continue }
                     var touched: StoreQueueChange
                     // An album's loudness switch or type changes no track

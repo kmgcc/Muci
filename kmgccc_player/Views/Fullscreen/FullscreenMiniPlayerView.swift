@@ -413,6 +413,8 @@ struct FullscreenMiniPlayerView: View {
             spectrumBaselineCount: 7,
             progress: progressDisplayTime(for: presentation),
             duration: presentation.duration,
+            playable: playbackCoordinator.playbackProgress.playable,
+            isBuffering: presentation.isBuffering,
             isSeekEnabled: presentation.isSeekEnabled,
             onSeek: { seekTime in
                 onInteraction()

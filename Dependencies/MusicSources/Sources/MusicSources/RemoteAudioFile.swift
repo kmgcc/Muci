@@ -33,7 +33,8 @@ public final class RemoteAudioFile: NSObject, @unchecked Sendable {
 
     /// Waiting this far ahead of the download costs less than a new request.
     private static let nearby: Int64 = 512 * 1024
-    private static let retryDelays: [TimeInterval] = [0.5, 1, 2, 4, 8, 15]
+    /// About a minute without an answer before the song is given up.
+    private static let retryDelays: [TimeInterval] = [0.5, 1, 2, 4, 8, 15, 15, 15]
 
     public let localURL: URL
     private let locate: Locate
@@ -47,6 +48,7 @@ public final class RemoteAudioFile: NSObject, @unchecked Sendable {
     private var failure: Failure?
     private var interrupted = false
     private var closed = false
+    private var paused = false
     private var servesParts = true
     private var retries = 0
     /// The request that is running. An answer to an earlier one is dropped.
@@ -90,6 +92,16 @@ public final class RemoteAudioFile: NSObject, @unchecked Sendable {
     /// nobody wants any more. `resumeReading` lets reads through again.
     public func interruptReading() { condition.withLock { interrupted = true; condition.broadcast() } }
     public func resumeReading() { condition.withLock { interrupted = false } }
+
+    /// Leaves the connection to more urgent downloads. A paused request does
+    /// not time out; if the server hangs up meanwhile, it is made again.
+    public func setPaused(_ paused: Bool) {
+        condition.withLock {
+            guard self.paused != paused else { return }
+            self.paused = paused
+            if paused { task?.suspend() } else { task?.resume() }
+        }
+    }
 
     public var isComplete: Bool { condition.withLock { total.map { present.contains(0..<$0) } ?? false } }
     public var receivedBytes: Int64 { condition.withLock { present.count } }
@@ -174,7 +186,7 @@ public final class RemoteAudioFile: NSObject, @unchecked Sendable {
         let task = session.dataTask(with: request)
         task.taskDescription = String(generation)
         self.task = task
-        task.resume()
+        if !paused { task.resume() }
     }
 
     private func fail(_ failure: Failure) {

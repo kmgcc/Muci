@@ -390,6 +390,9 @@ struct DebugAutomationHandler {
             )
             return .object(["query": .string(text)])
 
+        case "remote.connect", "remote.tracks", "remote.play", "remote.state":
+            return try await DebugRemotePlayback.perform(action, params: params, appSession: appSession)
+
         case "playback.playTrack":
             guard let raw = params["trackID"]?.stringValue,
                   let id = UUID(uuidString: raw),
@@ -494,12 +497,17 @@ struct DebugAutomationHandler {
     }
 }
 
-private struct DebugActionError: Error {
+struct DebugActionError: Error {
     let message: String
     init(_ message: String) { self.message = message }
 }
 
-private extension AutomationJSONValue {
+extension AutomationJSONValue {
+    var arrayValue: [AutomationJSONValue]? {
+        if case .array(let value) = self { return value }
+        return nil
+    }
+
     var objectValue: [String: AutomationJSONValue]? {
         if case .object(let value) = self { return value }
         return nil

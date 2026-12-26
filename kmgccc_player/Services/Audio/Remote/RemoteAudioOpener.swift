@@ -31,6 +31,9 @@ nonisolated enum RemoteAudioError: Error, LocalizedError, Equatable {
         }
     }
 
+    /// The whole source is out of reach, not this one song.
+    var concernsSource: Bool { [.noSource, .unreachable, .signIn].contains(self) }
+
     init(_ error: any Error) {
         self = switch error {
         case let error as RemoteAudioError: error
@@ -66,14 +69,21 @@ nonisolated protocol RemoteAudioLocating: Sendable {
 
 nonisolated enum RemoteAudioOpener {
     /// Cancelling ends the wait at once and drops what has arrived.
-    static func open(_ song: RemoteTrackID, from sources: any RemoteAudioLocating, trackID: UUID) async throws -> PreparedAudioResource {
+    static func open(_ song: RemoteTrackID, from sources: any RemoteAudioLocating, trackID: UUID,
+                     files: RemoteAudioFiles = .shared) async throws -> PreparedAudioResource {
         try Task.checkCancellation()
-        let file = try RemoteAudioFiles.newFile()
+        let file: URL
         let source: any AudioByteSource
-        do { source = try sources.audio(of: song, into: file) }
-        catch {
-            RemoteAudioFiles.remove(file)
-            throw RemoteAudioError(error)
+        if let arrived = files.complete(song), let bytes = try? StoredAudioBytes(arrived) {
+            (file, source) = (arrived, bytes)
+        } else {
+            file = try files.newFile()
+            do { source = try sources.audio(of: song, into: file) }
+            catch {
+                files.finished(song, at: file, isComplete: false)
+                throw RemoteAudioError(error)
+            }
+            files.opened(song, source, at: file)
         }
         do {
             let provider = try await withTaskCancellationHandler {
@@ -87,15 +97,13 @@ nonisolated enum RemoteAudioOpener {
                     }
                 }
             } onCancel: { source.close() }
-            let resource = try AudioDecoderResource(info: provider.info, provider: provider)
+            let audio = RemoteAudio(song: song, fileURL: file, source: source, provider: provider, files: files)
+            let resource = try AudioDecoderResource(info: provider.info, provider: provider, remote: audio)
             return PreparedAudioResource(
                 trackID: trackID,
                 file: resource,
                 resolvedURL: nil,
-                lease: SecurityScopedResourceLease {
-                    provider.close()
-                    RemoteAudioFiles.remove(file)
-                },
+                lease: SecurityScopedResourceLease { audio.close() },
                 refreshedLocator: nil,
                 newAvailability: .available,
                 sampleRate: resource.sampleRate,
@@ -104,26 +112,11 @@ nonisolated enum RemoteAudioOpener {
                 aacGaplessInfo: nil
             )
         } catch {
+            let isComplete = source.isComplete
             source.close()
-            RemoteAudioFiles.remove(file)
+            files.finished(song, at: file, isComplete: isComplete)
             if Task.isCancelled { throw CancellationError() }
             throw RemoteAudioError(error)
         }
     }
-}
-
-/// Songs being fetched. Nothing here outlives its playback, so whatever an
-/// earlier run left behind is removed first.
-nonisolated enum RemoteAudioFiles {
-    private static let folder: Result<URL, any Error> = Result {
-        let caches = try FileManager.default.url(for: .cachesDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-        let folder = caches.appendingPathComponent(Bundle.main.bundleIdentifier ?? "kmgccc.player", isDirectory: true)
-            .appendingPathComponent("RemoteAudio", isDirectory: true)
-        try? FileManager.default.removeItem(at: folder)
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        return folder
-    }
-
-    static func newFile() throws -> URL { try folder.get().appendingPathComponent(UUID().uuidString) }
-    static func remove(_ file: URL) { try? FileManager.default.removeItem(at: file) }
 }

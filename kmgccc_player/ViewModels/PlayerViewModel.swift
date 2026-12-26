@@ -51,6 +51,9 @@ final class PlayerViewModel {
         playbackService.isPlaying
     }
 
+    var isBuffering: Bool { playbackService.isBuffering }
+    var playableRange: ClosedRange<Double>? { playbackService.playableRange }
+
     var isLyricsClockPlaying: Bool {
         playbackService.isLyricsClockPlaying
     }

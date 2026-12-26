@@ -19,7 +19,7 @@ nonisolated enum LoudnessMeasurer {
     private static let decodeChunkFrames: AVAudioFrameCount = 32_768
     /// A decode that ends before this share of the declared length is a
     /// failure rather than a short tail.
-    private static let minimumDecodedShare = 0.9
+    static let minimumDecodedShare = 0.9
 
     static func fileIdentity(for url: URL, selection: AudioMediaSelection? = nil) throws -> LoudnessFileIdentity {
         let standardizedURL = url.standardizedFileURL

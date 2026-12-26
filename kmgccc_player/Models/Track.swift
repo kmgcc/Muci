@@ -96,6 +96,10 @@ nonisolated final class Track: Identifiable, Hashable, Equatable, @unchecked Sen
 
     var hasArtwork: Bool { artworkHash != nil }
 
+    /// Songs from a server are played without being in the library: plays,
+    /// likes and lookups are not recorded for them.
+    var isInLibrary: Bool { !mediaLocator.isRemote }
+
     /// The part of the file this song plays; nil for a whole file.
     var mediaSelection: AudioMediaSelection? {
         if case .referenced(let locator) = mediaLocator {

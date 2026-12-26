@@ -110,6 +110,21 @@ import Testing
         await #expect(throws: RemoteAudioFile.Failure.refused(status: 302)) { try await read(file, 0, 10) }
     }
 
+    @Test func aPausedDownloadWaitsAndGoesOn() async throws {
+        let server = try await TestServer(pace: 20_000) { _, _ in .file(Self.song) }
+        let file = try open(server)
+        defer { file.close() }
+        _ = try await Task.detached { try file.length() }.value
+        file.setPaused(true)
+        try await Task.sleep(for: .milliseconds(100))
+        let held = file.receivedBytes
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(file.receivedBytes == held && !file.isComplete)
+        file.setPaused(false)
+        for _ in 0..<300 where !file.isComplete { try await Task.sleep(for: .milliseconds(20)) }
+        #expect(file.isComplete)
+    }
+
     @Test func rangesMerge() {
         var ranges = ByteRanges()
         ranges.insert(0..<10); ranges.insert(20..<30); ranges.insert(10..<15)

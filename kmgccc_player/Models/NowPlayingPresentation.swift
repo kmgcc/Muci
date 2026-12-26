@@ -37,6 +37,8 @@ struct NowPlayingPresentation {
     var currentTime: Double
     var audioOutputDelay: Double = 0
     var isPlaying: Bool
+    /// Playing, but waiting for a server.
+    var isBuffering: Bool = false
     var volume: Double
     var lyricsText: String?
     var lyricsIdentity: String?
@@ -258,6 +260,7 @@ extension NowPlayingPresentation {
     func isEffectivelyEqualIgnoringCurrentTime(to other: NowPlayingPresentation) -> Bool {
         source == other.source &&
             title == other.title &&
+            isBuffering == other.isBuffering &&
             artist == other.artist &&
             album == other.album &&
             artworkDataChecksum == other.artworkDataChecksum &&

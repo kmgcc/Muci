@@ -25,6 +25,13 @@ protocol AudioPlaybackServiceProtocol: AnyObject {
     /// Whether the renderer's current timeline can advance the lyric clock.
     var isLyricsClockPlaying: Bool { get }
 
+    /// Playback is wanted but waits for a server.
+    var isBuffering: Bool { get }
+
+    /// Seconds of the current song that play without waiting, for songs that
+    /// are fetched.
+    var playableRange: ClosedRange<Double>? { get }
+
     /// Playback volume (0.0 to 1.0).
     var volume: Double { get set }
 
@@ -127,6 +134,8 @@ protocol AudioPlaybackServiceProtocol: AnyObject {
 
 extension AudioPlaybackServiceProtocol {
     var isLyricsClockPlaying: Bool { isPlaying }
+    var isBuffering: Bool { false }
+    var playableRange: ClosedRange<Double>? { nil }
 
     var lastPlaybackFailure: String? { nil }
     var queueContentRevision: Int { 0 }

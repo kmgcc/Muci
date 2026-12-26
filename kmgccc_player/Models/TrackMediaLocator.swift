@@ -19,6 +19,10 @@ nonisolated enum TrackMediaLocator: Sendable, Equatable {
     case referenced(ReferencedFileLocator)
     case remote(RemoteTrackID)
 
+    var isRemote: Bool {
+        if case .remote = self { true } else { false }
+    }
+
     /// `nil` for a song without a file of its own on this Mac.
     var storageKind: LocalTrackStorageKind? {
         switch self {

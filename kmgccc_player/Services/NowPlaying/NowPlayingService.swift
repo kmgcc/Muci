@@ -151,7 +151,7 @@ final class NowPlayingService {
         // presentation only advances when the track state actually changes.
         info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = coordinator?.playbackProgress.currentTime
             ?? presentation.currentTime
-        info[MPNowPlayingInfoPropertyPlaybackRate] = presentation.isPlaying ? 1.0 : 0.0
+        info[MPNowPlayingInfoPropertyPlaybackRate] = presentation.isPlaying && !presentation.isBuffering ? 1.0 : 0.0
         applyAudioMetadata(
             to: &info,
             trackID: presentation.localTrack?.id,

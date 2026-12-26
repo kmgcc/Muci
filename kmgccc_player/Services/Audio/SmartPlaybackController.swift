@@ -590,6 +590,11 @@ final class SmartPlaybackController {
         // Finalize and get outcome
         let outcome = tracker.finalize()
 
+        guard track.isInLibrary else {
+            currentSessionTracker = nil
+            return
+        }
+
         if tracker.consumePendingStatsDiscardFlag() {
             Log.info(
                 "[PlaybackSession] finalized without stats writeback due to one-shot discard trackID=\(trackID.uuidString)",

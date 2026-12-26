@@ -19,6 +19,10 @@ nonisolated protocol AudioByteSource: AnyObject, Sendable {
     func resumeReading()
     /// Ends every read for good.
     func close()
+    /// Every byte is here.
+    var isComplete: Bool { get }
+    /// Holds the download back; what is here can still be read.
+    func setPaused(_ paused: Bool)
 }
 
 /// What the decoder library reads from. Its own error codes do not say what
@@ -84,6 +88,9 @@ nonisolated final class BufferedPCMProvider: RendererPCMProvider, @unchecked Sen
     }
 
     deinit { buffer.close() }
+
+    /// What can be taken without waiting.
+    var bufferedFrames: Range<AVAudioFramePosition> { buffer.frames }
 
     /// Stops decoding and lets go of the source.
     func close() { buffer.close() }
@@ -165,6 +172,8 @@ private nonisolated final class DecodeBuffer: @unchecked Sendable {
     }
 
     // MARK: Renderer's queue
+
+    var frames: Range<Int64> { condition.withLock { start..<end } }
 
     func readiness(at position: Int64, frames: Int64) -> RendererPCMReadiness {
         condition.withLock {

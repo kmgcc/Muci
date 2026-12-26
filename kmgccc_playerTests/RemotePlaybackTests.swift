@@ -195,7 +195,138 @@ final class RemotePlaybackTests: XCTestCase {
         XCTAssertEqual(removed, .noSource)
     }
 
+    // MARK: Kept files
+
+    func testASongPlayedAgainIsNotDownloadedAgain() async throws {
+        let song = TestSong(seconds: 3)
+        let server = try await TestServer { _, _ in .file(song.wav) }
+        let (registry, id) = try connect(to: server)
+        let files = RemoteAudioFiles(folder: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        func open(_ item: String) async throws -> PreparedAudioResource {
+            try await RemoteAudioOpener.open(RemoteTrackID(source: id, item: item), from: registry, trackID: UUID(), files: files)
+        }
+        let first = try await open("a")
+        let audio = try XCTUnwrap(first.file.remote)
+        try await until(3) { audio.isComplete }
+        XCTAssertEqual(audio.playable, 0...3)
+        XCTAssertEqual(audio.secondsAhead(of: 1), .infinity)
+        let requests = server.requests.count
+
+        // Twice at once, and after the first one ended.
+        let second = try await open("a")
+        first.lease.release()
+        second.lease.release()
+        let third = try await open("a")
+        XCTAssertEqual(server.requests.count, requests)
+        XCTAssertEqual(third.file.remote?.fileURL, audio.fileURL)
+        third.lease.release()
+
+        for item in ["b", "c", "d", "e", "f"] {
+            let resource = try await open(item)
+            let audio = try XCTUnwrap(resource.file.remote)
+            try await until(3) { audio.isComplete }
+            resource.lease.release()
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: audio.fileURL.path), "only the last few stay")
+        XCTAssertNotNil(files.complete(RemoteTrackID(source: id, item: "f")))
+    }
+
+    func testLoudnessOfAnArrivedSongIsMeasured() async throws {
+        let url = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try TestSong(seconds: 3).wav.write(to: url)
+        let song = RemoteTrackID(source: .new(), item: "a"), loudness = RemoteLoudness()
+        let configuration = AudioLoudnessConfiguration(enabled: true)
+        XCTAssertFalse(loudness.plan(song, configuration: configuration).trackMeasured)
+        let measured = expectation(description: "measured")
+        loudness.onMeasured = { XCTAssertEqual($0, song); measured.fulfill() }
+        loudness.measure(song, at: url)
+        try FileManager.default.removeItem(at: url)
+        await fulfillment(of: [measured], timeout: 5)
+        let plan = loudness.plan(song, configuration: configuration)
+        XCTAssertTrue(plan.trackMeasured)
+        XCTAssertLessThan(plan.decision.gainDB, 0, "loud noise is turned down")
+    }
+
+    // MARK: The playback service
+
+    func testAMixedQueuePlaysThroughAndOnlyTheLibraryKeepsAHistory() async throws {
+        let silence = TestSong(seconds: 3, isSilent: true).wav
+        let server = try await TestServer { _, _ in .file(silence) }
+        let (registry, id) = try connect(to: server)
+        let (service, history, root) = try makeService(registry)
+        defer { service.stop(); try? FileManager.default.removeItem(at: root) }
+        try silence.write(to: root.appending(path: "local.wav"))
+        let songs = [remote(id, "one"), remote(id, "two"), local("local.wav", root), remote(id, "three")]
+
+        service.playTracks(songs, startingAt: 0, source: nil, startPolicy: .forceSequentialTemporary)
+        var order: [UUID] = [], queuedAhead: Set<UUID> = []
+        let clock = ContinuousClock(), started = clock.now
+        try await until(20) {
+            if let track = service.currentTrack, order.last != track.id { order.append(track.id) }
+            if service.isNextTrackScheduled, let track = service.currentTrack { queuedAhead.insert(track.id) }
+            return order.count == songs.count && !service.isPlaying
+        }
+        XCTAssertEqual(order, songs.map(\.id))
+        XCTAssertEqual(queuedAhead, Set(songs.dropLast().map(\.id)), "every change of song is seamless")
+        XCTAssertNil(service.lastPlaybackFailure)
+        XCTAssertLessThan(clock.now - started, .seconds(15))
+        service.stop()
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(history.countItems(before: .distantFuture), 1)
+    }
+
+    func testWithoutItsServerTheQueueStaysAtTheSong() async throws {
+        let (service, _, root) = try makeService(RemoteSourceRegistry())
+        defer { service.stop(); try? FileManager.default.removeItem(at: root) }
+        try TestSong(seconds: 2, isSilent: true).wav.write(to: root.appending(path: "local.wav"))
+        let missing = remote(.new(), "gone")
+        service.playTracks([local("local.wav", root), missing, local("local.wav", root)], startingAt: 0, source: nil,
+                           startPolicy: .forceSequentialTemporary)
+        try await until(8) { service.lastPlaybackFailure != nil }
+        XCTAssertEqual(service.currentTrack?.id, missing.id)
+        XCTAssertFalse(service.isPlaying)
+        XCTAssertEqual(service.lastPlaybackFailure, RemoteAudioError.noSource.localizedDescription)
+    }
+
+    func testTheLastSecondsAreWaitedForInsteadOfCut() async throws {
+        let song = TestSong(seconds: 8, isSilent: true).wav
+        // Everything but the last tenth of a second, then a pause.
+        let sources = HeldSources(song, available: song.count - 17_640)
+        let (service, _, root) = try makeService(nil, sources)
+        defer { service.stop(); try? FileManager.default.removeItem(at: root) }
+        service.playTracks([remote(.new(), "a")], startingAt: 0, source: nil, startPolicy: .forceSequentialTemporary)
+        try await until(12) { service.isBuffering && service.currentTime > 7 }
+        XCTAssertTrue(service.isBuffering)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertTrue(service.isPlaying, "the song has not ended")
+        XCTAssertFalse(service.isLyricsClockPlaying)
+        sources.release()
+        try await until(3) { !service.isPlaying }
+        XCTAssertFalse(service.isPlaying)
+        XCTAssertNil(service.lastPlaybackFailure)
+        XCTAssertEqual(service.currentTime, 8, accuracy: 0.01)
+    }
+
     // MARK: Helpers
+
+    private func makeService(_ registry: RemoteSourceRegistry?, _ sources: (any RemoteAudioLocating)? = nil)
+        throws -> (AVAudioPlaybackService, PlaybackHistoryStore, URL) {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let history = PlaybackHistoryStore.inMemory()
+        let service = AVAudioPlaybackService(
+            smartController: SmartPlaybackController(playbackHistoryStore: history, preferenceStatsService: PreferenceStatsService()),
+            libraryPaths: LibraryPaths(rootURL: root), remoteSources: registry ?? RemoteSourceRegistry(), audioLocator: sources)
+        return (service, history, root)
+    }
+
+    private func remote(_ source: SourceInstanceID, _ item: String) -> Track {
+        Track(title: item, duration: 3, mediaLocator: .remote(RemoteTrackID(source: source, item: item)))
+    }
+
+    private func local(_ file: String, _ root: URL) -> Track {
+        Track(title: file, duration: 3, mediaLocator: .managed(libraryRelativePath: file), libraryRootSnapshot: root.path)
+    }
 
     private func open(_ source: MemorySource) throws -> BufferedPCMProvider {
         let stream = DecoderByteStream(source)
@@ -244,7 +375,7 @@ private nonisolated func request(_ source: SourceInstanceID, _ item: String) -> 
                      libraryPaths: LibraryPaths(rootURL: FileManager.default.temporaryDirectory), authorizedSourceRoots: [:], titleForLog: "")
 }
 
-private nonisolated func until(_ seconds: Double, _ condition: @Sendable () -> Bool) async throws {
+@MainActor private func until(_ seconds: Double, _ condition: @MainActor () -> Bool) async throws {
     for _ in 0..<Int(seconds * 50) where !condition() { try await Task.sleep(for: .milliseconds(20)) }
 }
 
@@ -261,11 +392,15 @@ private nonisolated final class Locked<Value: Sendable>: @unchecked Sendable {
 /// Stereo at 44.1 kHz, where every frame tells its own position.
 private nonisolated struct TestSong {
     let frames: Int
-    init(seconds: Int) { frames = seconds * 44_100 }
+    let isSilent: Bool
+    init(seconds: Int, isSilent: Bool = false) {
+        frames = seconds * 44_100
+        self.isSilent = isSilent
+    }
 
     static func sample(_ frame: Int, _ channel: Int) -> Int16 { Int16((frame &* 7919 &+ channel &* 104_729) % 40_001 - 20_000) }
 
-    var samples: [Int16] { (0..<frames).flatMap { [Self.sample($0, 0), Self.sample($0, 1)] } }
+    var samples: [Int16] { isSilent ? Array(repeating: 0, count: frames * 2) : (0..<frames).flatMap { [Self.sample($0, 0), Self.sample($0, 1)] } }
 
     var wav: Data {
         var data = Data("RIFF".utf8)
@@ -350,6 +485,8 @@ private nonisolated final class MemorySource: AudioByteSource, @unchecked Sendab
     func interruptReading() { condition.withLock { interrupted = true; condition.broadcast() } }
     func resumeReading() { condition.withLock { interrupted = false } }
     func close() { condition.withLock { closed = true; condition.broadcast() } }
+    var isComplete: Bool { condition.withLock { available >= data.count } }
+    func setPaused(_ paused: Bool) {}
 }
 
 /// A server that accepts the song and then says nothing.
@@ -363,4 +500,11 @@ private nonisolated final class StalledSources: RemoteAudioLocating {
         last.value = file
         return source
     }
+}
+
+private nonisolated final class HeldSources: RemoteAudioLocating {
+    private let source: MemorySource
+    init(_ data: Data, available: Int) { source = MemorySource(data, available: available) }
+    func release() { source.release() }
+    func audio(of song: RemoteTrackID, into file: URL) throws -> any AudioByteSource { source }
 }

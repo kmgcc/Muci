@@ -37,6 +37,9 @@ struct MiniPlayerProgressSpectrumRow: View {
     // Progress bar state
     let progress: Double
     let duration: Double
+    /// Seconds that play without waiting, for songs that are fetched.
+    let playable: ClosedRange<Double>?
+    let isBuffering: Bool
     let isSeekEnabled: Bool
     let onSeek: (Double) -> Void
     let onDragStart: () -> Void
@@ -103,6 +106,8 @@ struct MiniPlayerProgressSpectrumRow: View {
     /// Unified hover state for the entire row
     @State private var isRowHovered = false
     @State private var isProgressDragging = false
+    /// Follows `isBuffering` once it has lasted long enough to be noticed.
+    @State private var showsBuffering = false
     @Environment(\.motionTokens) private var motionTokens
     @Environment(\.motionPolicy) private var configuredMotionPolicy
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -124,6 +129,8 @@ struct MiniPlayerProgressSpectrumRow: View {
         isolatesGeometryAnimation: Bool = true,
         progress: Double,
         duration: Double,
+        playable: ClosedRange<Double>? = nil,
+        isBuffering: Bool = false,
         isSeekEnabled: Bool = true,
         onSeek: @escaping (Double) -> Void,
         onDragStart: @escaping () -> Void,
@@ -148,6 +155,8 @@ struct MiniPlayerProgressSpectrumRow: View {
         self.isolatesGeometryAnimation = isolatesGeometryAnimation
         self.progress = progress
         self.duration = duration
+        self.playable = playable
+        self.isBuffering = isBuffering
         self.isSeekEnabled = isSeekEnabled
         self.onSeek = onSeek
         self.onDragStart = onDragStart
@@ -158,7 +167,7 @@ struct MiniPlayerProgressSpectrumRow: View {
     
     var body: some View {
         MiniPlayerInterpolatedContent(
-            isRowHovered ? 1 : 0,
+            isRowHovered || showsBuffering ? 1 : 0,
             isolatesGeometryAnimation: isolatesGeometryAnimation
         ) { revealProgress in
             GeometryReader { geometry in
@@ -196,6 +205,19 @@ struct MiniPlayerProgressSpectrumRow: View {
                 onInteraction()
             }
         }
+        .task(id: isBuffering) {
+            if isBuffering {
+                try? await Task.sleep(for: .milliseconds(400))
+                guard !Task.isCancelled else { return }
+            }
+            guard showsBuffering != isBuffering else { return }
+            FullscreenBottomControlsAnimationPolicy.animateGeometry(
+                with: configuredMotionPolicy.resolving(accessibilityReduceMotion: reduceMotion)
+                    .animation(for: motionTokens.miniPlayerControl)
+            ) {
+                showsBuffering = isBuffering
+            }
+        }
         .onDisappear {
             isRowHovered = false
             if isProgressDragging {
@@ -220,6 +242,21 @@ struct MiniPlayerProgressSpectrumRow: View {
                         .isolatesFullscreenBottomControlRenderingFromGeometryAnimation()
                         .frame(height: barHeight)
                     
+                    // What has arrived, between the track and the progress
+                    if let playable, duration > 0 {
+                        let from = max(0, min(1, playable.lowerBound / duration))
+                        let to = max(from, min(1, playable.upperBound / duration))
+                        Capsule()
+                            .fill(progressTrackColor)
+                            .isolatesFullscreenBottomControlRenderingFromGeometryAnimation()
+                            .frame(height: barHeight)
+                            .mask(alignment: .leading) {
+                                Rectangle()
+                                    .frame(width: geometry.size.width * (to - from))
+                                    .offset(x: geometry.size.width * from)
+                            }
+                    }
+
                     // Fill - always a full capsule, masked to filled width
                     Capsule()
                         .fill(progressFillColor)
@@ -338,7 +375,7 @@ struct MiniPlayerProgressSpectrumRow: View {
 
     private func compactSpectrumTimeLabels(revealProgress: CGFloat) -> some View {
         HStack(alignment: .bottom, spacing: 0) {
-            numericTimeLabel(time: progress)
+            elapsedLabel
             Spacer(minLength: 0)
             numericTimeLabel(time: duration)
         }
@@ -347,7 +384,7 @@ struct MiniPlayerProgressSpectrumRow: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         .opacity(revealProgress)
         .allowsHitTesting(false)
-        .accessibilityHidden(!isRowHovered)
+        .accessibilityHidden(!isRowHovered && !showsBuffering)
     }
 
     @ViewBuilder
@@ -390,6 +427,19 @@ struct MiniPlayerProgressSpectrumRow: View {
         .blendMode(.destinationOut)
     }
 
+    @ViewBuilder
+    private var elapsedLabel: some View {
+        if showsBuffering {
+            Text(NSLocalizedString("mini.buffering", comment: ""))
+                .font(.system(size: timeFontSize, weight: .medium, design: .rounded))
+                .foregroundStyle(timeColor)
+                .lineLimit(1)
+                .fixedSize()
+        } else {
+            numericTimeLabel(time: progress)
+        }
+    }
+
     private func numericTimeLabel(time: Double) -> some View {
         NumericTimeText(
             time: time,
@@ -402,7 +452,7 @@ struct MiniPlayerProgressSpectrumRow: View {
 
     private func timeLabels(revealProgress: CGFloat) -> some View {
         HStack(spacing: timeSpacing) {
-            numericTimeLabel(time: progress)
+            elapsedLabel
             Spacer(minLength: 0)
             numericTimeLabel(time: duration)
         }
@@ -410,7 +460,7 @@ struct MiniPlayerProgressSpectrumRow: View {
         .offset(y: progressYOffset)
         .opacity(revealProgress)
         .allowsHitTesting(false)
-        .accessibilityHidden(!isRowHovered)
+        .accessibilityHidden(!isRowHovered && !showsBuffering)
     }
 
     @ViewBuilder

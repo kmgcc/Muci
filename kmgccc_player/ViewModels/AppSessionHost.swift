@@ -1065,6 +1065,9 @@ final class AppSessionHost: ObservableObject {
             return
         }
 
+        // Songs that are not in the library cannot be brought back from it.
+        guard playerVM.currentQueueTracks.allSatisfy(\.isInLibrary) else { return }
+
         let currentTime = playerVM.currentTime.isFinite ? max(0, playerVM.currentTime) : 0
         let duration = playerVM.duration.isFinite ? max(0, playerVM.duration) : 0
         let playbackOrderMode = playerVM.currentPlaybackOrderMode
