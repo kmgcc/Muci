@@ -16,6 +16,9 @@ nonisolated final class RemoteSourceRegistry: RemoteAudioLocating, @unchecked Se
         let transport: SourceTransport
     }
 
+    /// What this version of Muci does with a server.
+    static let operations: Set<PluginOperation> = [.browse, .stream]
+
     private let lock = NSLock()
     private var sources: [SourceInstanceID: Source] = [:]
 
@@ -24,7 +27,7 @@ nonisolated final class RemoteSourceRegistry: RemoteAudioLocating, @unchecked Se
     /// Replaces an earlier connection with the same ID.
     func connect(_ connection: SourceConnection, plugin: any MuciPlugin, password: @escaping SourceTransport.Password) throws {
         let transport = SourceTransport(connection, plugin: plugin, password: password)
-        let source = Source(plugin: try PluginInstance(plugin, host: transport), transport: transport)
+        let source = Source(plugin: try PluginInstance(plugin, host: transport, client: Self.operations), transport: transport)
         lock.withLock { sources.updateValue(source, forKey: connection.id) }?.plugin.stop()
     }
 

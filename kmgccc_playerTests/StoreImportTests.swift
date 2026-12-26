@@ -1,6 +1,8 @@
 import AVFoundation
 import GRDB
 @testable import MuciLibraryStore
+import MusicSources
+import PluginKit
 import SwiftUI
 import XCTest
 @testable import kmgccc_player
@@ -43,6 +45,53 @@ final class StoreImportTests: XCTestCase {
         await session.load()
         session.attach(uiState: uiState, scheduler: scheduler, loudnessEnabled: false, looksUpOnline: false)
         return try XCTUnwrap(session.store)
+    }
+
+    func testAServersSongsJoinTheLibraryAndLeaveWithIt() async throws {
+        let store = try await open(mode: "referenced")
+        let server = try await TestServer { request, _ in
+            func answer(_ body: String) -> TestServer.Reply {
+                .text(200, "application/json", #"{"subsonic-response":{"status":"ok","version":"1.16.1","type":"test"\#(body)}}"#)
+            }
+            guard request.path.contains("search3") else { return answer("") }
+            let song = #"{"id":"1","title":"One","artist":"A","album":"Record","duration":60,"suffix":"flac","size":9}"#
+            return answer(#","searchResult3":{"song":[\#(request.path.contains("songOffset=0") ? song : "")]}"#)
+        }
+        let passwords = ServerPasswords(service: "kmgccc.player.tests.\(UUID().uuidString)")
+        let sources = try XCTUnwrap(session.playback?.playbackService.remoteSources)
+        let service = StoreServerService(session: session, sources: sources, passwords: passwords)
+        let dead = try XCTUnwrap(URL(string: "http://127.0.0.1:1")), live = try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.port)"))
+
+        do {
+            try await service.add(name: "", account: "me", password: "p", routes: [dead])
+            XCTFail("a server that does not answer was added")
+        } catch { XCTAssertEqual(ServerProblem(error), .unreachable) }
+        XCTAssertTrue(try store.servers().isEmpty)
+
+        try await service.add(name: "", account: "me", password: "p", routes: [dead, live])
+        let id = try XCTUnwrap(store.servers().first?.id)
+        for _ in 0..<500 where service.states[id]?.isBusy == true { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNil(service.states[id]?.problem)
+        let overview = try XCTUnwrap(store.serverOverviews().value.first)
+        XCTAssertEqual(overview.server.displayName, "test")
+        XCTAssertEqual(overview.songs, 1)
+        XCTAssertNotNil(overview.indexedAt)
+        XCTAssertEqual(service.status(of: .browse, on: id)?.summary, "可用")
+        XCTAssertEqual(service.status(of: .readPlaylists, on: id)?.summary, "当前版本尚未提供")
+        XCTAssertEqual(try passwords.read(id), "p")
+
+        // The player gets it as a song of that server.
+        let ids = try store.trackIDs(matching: .all([]), orderedBy: [TrackOrdering(.addedAt)]).value
+        let tracks = try await XCTUnwrap(session.playback).tracks(ids, session: session)
+        XCTAssertEqual(tracks.first?.mediaLocator, .remote(RemoteTrackID(source: SourceInstanceID(id), item: "1")))
+        XCTAssertNil(session.deletedSongFiles { _ in ids })
+
+        try await service.remove(id)
+        XCTAssertTrue(try store.servers().isEmpty)
+        XCTAssertEqual(try store.librarySummary().value.tracks, 0)
+        XCTAssertNil(sources[SourceInstanceID(id)])
+        XCTAssertThrowsError(try passwords.read(id))
+        await service.stop()
     }
 
     @discardableResult

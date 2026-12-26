@@ -322,7 +322,7 @@ extension LibraryStore {
     /// Track rows with their source values, then what those values show
     /// (columns, artists, album: the same code as an edit), then credits,
     /// artwork, lyrics and motion links.
-    private func insertTracks(_ db: Database, _ tracks: [ImportedTrack], asset: String, origin: (path: String, stat: ImportFileStat)?,
+    func insertTracks(_ db: Database, _ tracks: [ImportedTrack], asset: String, origin: (path: String, stat: ImportFileStat)?,
                               context: inout CommandContext) throws -> [String] {
         let fingerprint = origin.map { Self.originJSON(path: $0.path, stat: $0.stat) }
         let insert = try db.cachedStatement(sql: """
@@ -410,7 +410,7 @@ extension LibraryStore {
 
     /// Artists the file names one by one: a name with a separator in it
     /// stays one artist.
-    private func putCredits(_ db: Database, trackID: String, names: [String], context: inout CommandContext) throws {
+    func putCredits(_ db: Database, trackID: String, names: [String], context: inout CommandContext) throws {
         var seen: Set<String> = []
         let names = names.map { LibraryText.collapsedWhitespace($0) }.filter { !$0.isEmpty && seen.insert(LibraryText.normalizeArtist($0)).inserted }
         guard !names.isEmpty else { return }

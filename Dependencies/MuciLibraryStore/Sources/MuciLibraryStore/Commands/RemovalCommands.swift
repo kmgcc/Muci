@@ -127,7 +127,7 @@ extension LibraryStore {
     /// ones on the given volumes or away from them.
     private func releaseAsset(_ db: Database, _ asset: String, ignoring volumes: [String: URL]?, trash: URL?, now: Int64) throws {
         let locations = try Row.fetchAll(db, sql: """
-            SELECT ml.kind, ml.managed_path, ml.volume_uuid, ml.file_id, ml.partial_digest, ml.video_source,
+            SELECT ml.kind, ml.server_id, ml.remote_item_id, ml.managed_path, ml.volume_uuid, ml.file_id, ml.partial_digest, ml.video_source,
                    coalesce(ml.last_known_path, s.last_known_path || '/' || ml.relative_path) AS path
             FROM media_location ml LEFT JOIN source s ON s.id = ml.source_id
             WHERE ml.media_asset_id = ?
@@ -135,6 +135,10 @@ extension LibraryStore {
         for location in locations {
             if (location["kind"] as String) == "managed" {
                 if let path: String = location["managed_path"] { try queueMediaDeletion(db, managedPath: path) }
+            } else if (location["kind"] as String) == "remote" {
+                guard volumes != nil else { continue }
+                try db.execute(sql: "INSERT OR IGNORE INTO server_removed_item (server_id, remote_item_id) VALUES (?, ?)",
+                               arguments: [location["server_id"] as String, location["remote_item_id"] as String])
             } else if let volumes {
                 try ignore(db, volumes, volume: location["volume_uuid"], fileID: location["file_id"], digest: location["partial_digest"],
                            path: location["path"], now: now)

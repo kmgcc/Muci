@@ -24,7 +24,8 @@ extension LibraryStore {
             try Int64.fetchOne(db, sql: """
                 SELECT (SELECT coalesce(sum(byte_size), 0) FROM resource WHERE hash IN (SELECT resource_hash FROM resource_link))
                      + (SELECT coalesce(sum(byte_size), 0) FROM motion_artwork WHERE hash IN (SELECT motion_hash FROM motion_link))
-                     + (SELECT CASE WHEN ? THEN coalesce(sum(byte_size), 0) ELSE 0 END FROM media_asset WHERE id IN (SELECT media_asset_id FROM track))
+                     + (SELECT CASE WHEN ? THEN coalesce(sum(byte_size), 0) ELSE 0 END FROM media_asset WHERE id IN (SELECT media_asset_id FROM track)
+                        AND id NOT IN (SELECT media_asset_id FROM media_location WHERE kind = 'remote'))
                 """, arguments: [includesAudio]) ?? 0
         }
     }
@@ -191,7 +192,7 @@ extension LibraryStore {
         }
         for row in try Row.fetchAll(db, sql: """
             SELECT a.id, a.original_file_name, l.managed_path, l.source_id, l.relative_path, l.last_known_path
-            FROM media_asset a JOIN media_location l ON l.media_asset_id = a.id AND l.is_primary = 1 WHERE a.id IN (SELECT media_asset_id FROM track) ORDER BY a.id
+            FROM media_asset a JOIN media_location l ON l.media_asset_id = a.id AND l.is_primary = 1 AND l.kind != 'remote' WHERE a.id IN (SELECT media_asset_id FROM track) ORDER BY a.id
             """) {
             let name: String = row["original_file_name"]
             let url = place(row["managed_path"], row["source_id"], row["relative_path"], row["last_known_path"])

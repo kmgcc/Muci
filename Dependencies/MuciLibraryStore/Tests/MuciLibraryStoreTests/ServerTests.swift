@@ -57,6 +57,78 @@ import Testing
         #expect(try store.analysisBacklog(standard, job: .analyzeLoudness, limit: 10).items.isEmpty)
     }
 
+    @Test func aListIsReadAgainWithoutLosingWhatTheUserDid() async throws {
+        let store = try LibraryStore.create(at: unusedLibraryURL(), name: "L")
+        try await store.saveServer(nas)
+        let audio = ImportedAudio(format: "flac", bitrateKbps: 900, sampleRate: 44_100, bitDepth: 16, channels: 2, isLossless: true)
+        var one = ServerSong(id: "1", title: "One", artists: ["A", "B & C"], album: "Record", albumArtists: ["A"], milliseconds: 60_000,
+                             trackNumber: 1, year: 2001, genre: "Pop", audio: audio, bytes: 5)
+        let two = ServerSong(id: "2", title: "Two", artists: ["A"], album: "Record", albumArtists: ["A"], milliseconds: 61_000, trackNumber: 2)
+        #expect(try await store.putServerSongs([one, two, one], server: "NAS")?.tracksInserted.count == 2)
+        try await store.finishServerCatalog("NAS", listed: ["1", "2"])
+        var overview = try #require(try store.serverOverviews().value.first)
+        #expect(overview.server == nas && overview.songs == 2 && overview.indexedAt != nil)
+
+        struct Shown {
+            var id: String, title: String, artist: String, credits: Int, year: Int?, genre: String?, album: String?, ms: Int, availability: String
+        }
+        func track(_ item: String) throws -> Shown {
+            try store.pool.read { db in
+                let row = try #require(try Row.fetchOne(db, sql: """
+                    SELECT t.*, (SELECT count(*) FROM track_artist WHERE track_id = t.id) AS credits FROM track t
+                    JOIN media_location ml ON ml.media_asset_id = t.media_asset_id WHERE ml.remote_item_id = ?
+                    """, arguments: [item]))
+                return Shown(id: row["id"], title: row["title"], artist: row["artist_display"], credits: row["credits"], year: row["year"],
+                             genre: row["genre"], album: row["album_id"], ms: row["duration_ms"], availability: row["availability"])
+            }
+        }
+        let first = try track("1"), second = try track("2"), id = first.id
+        #expect(first.title == "One" && first.artist == "A、B & C" && first.credits == 2 && first.year == 2001 && first.genre == "Pop")
+        #expect(first.album != nil && first.album == second.album)
+        // Its size is the server's, not the library's.
+        #expect(try store.librarySummary().value.bytes == 0)
+
+        // The same list again changes nothing.
+        #expect(try await store.putServerSongs([one, two], server: "NAS") == nil)
+        // The user's title stays when the server changes its own.
+        _ = try await store.setTrackMetadata([id], [.title: .text("Mine")], source: .user(at: 1))
+        one.title = "Uno"
+        one.artists = ["A", "D & E"]
+        one.genre = nil
+        one.milliseconds = 62_000
+        #expect(try await store.putServerSongs([one, two], server: "NAS")?.tracksUpdated.keys.sorted() == [id])
+        let changed = try track("1")
+        #expect(changed.id == id && changed.title == "Mine" && changed.artist == "A、D & E" && changed.credits == 2)
+        #expect(changed.genre == nil && changed.ms == 62_000)
+
+        // Gone from the server and back.
+        try await store.finishServerCatalog("NAS", listed: ["2"])
+        #expect(try track("1").availability == "missing")
+        #expect(try store.unavailableTracks().value.isEmpty)
+        overview = try #require(try store.serverOverviews().value.first)
+        #expect(overview.songs == 1)
+        try await store.finishServerCatalog("NAS", listed: [])
+        #expect(try track("2").availability == "available")
+        _ = try await store.putServerSongs([one], server: "NAS")
+        #expect(try track("1").availability == "available" && track("1").id == id)
+
+        #expect(try store.isForeignCatalog(["8", "9"], server: "NAS"))
+        #expect(try !store.isForeignCatalog(["2", "9"], server: "NAS"))
+
+        // Taken out by the user, it stays out.
+        _ = try await store.removeTracks([id])
+        #expect(try await store.putServerSongs([one, two], server: "NAS") == nil)
+        #expect(try store.librarySummary().value.tracks == 1)
+
+        try await store.removeServer("NAS")
+        #expect(try store.servers().isEmpty)
+        #expect(try store.librarySummary().value.tracks == 0)
+        await #expect(throws: CommandError.self) { _ = try await store.putServerSongs([one], server: "NAS") }
+        // Added again, everything returns.
+        try await store.saveServer(nas)
+        #expect(try await store.putServerSongs([one, two], server: "NAS")?.tracksInserted.count == 2)
+    }
+
     @Test func aSongThatRepeatsKeepsItsPlaces() async throws {
         let store = try LibraryStore.create(at: unusedLibraryURL(), name: "L")
         try await store.saveServer(nas)

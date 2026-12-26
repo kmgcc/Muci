@@ -40,8 +40,16 @@ enum SchemaUpgrade {
           plugin_id TEXT NOT NULL,
           display_name TEXT NOT NULL,
           account TEXT NOT NULL,
-          created_at INTEGER
+          created_at INTEGER,
+          -- When its list of songs was last read to the end.
+          indexed_at INTEGER
         ) STRICT;
+        -- Songs the user took out of the library: they stay out.
+        CREATE TABLE server_removed_item (
+          server_id TEXT NOT NULL REFERENCES server(id) ON DELETE CASCADE,
+          remote_item_id TEXT NOT NULL,
+          PRIMARY KEY (server_id, remote_item_id)
+        ) STRICT, WITHOUT ROWID;
         -- The addresses of one server over different networks, the preferred one first.
         CREATE TABLE server_route (
           server_id TEXT NOT NULL REFERENCES server(id) ON DELETE CASCADE,

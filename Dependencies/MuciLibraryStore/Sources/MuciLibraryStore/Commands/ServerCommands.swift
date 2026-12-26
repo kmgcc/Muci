@@ -23,12 +23,14 @@ public struct ServerRecord: Sendable, Equatable, Identifiable {
 extension LibraryStore {
     /// In the order they were added.
     public func servers() throws -> [ServerRecord] {
-        try pool.read { db in
-            try Row.fetchAll(db, sql: "SELECT * FROM server ORDER BY created_at, id").map { row in
-                let routes = try String.fetchAll(db, sql: "SELECT url FROM server_route WHERE server_id = ? ORDER BY position", arguments: [row["id"] as String])
-                return ServerRecord(id: row["id"], pluginID: row["plugin_id"], displayName: row["display_name"], account: row["account"],
-                                    routes: routes.compactMap(URL.init(string:)))
-            }
+        try pool.read { db in try Self.servers(db) }
+    }
+
+    static func servers(_ db: Database) throws -> [ServerRecord] {
+        try Row.fetchAll(db, sql: "SELECT * FROM server ORDER BY created_at, id").map { row in
+            let routes = try String.fetchAll(db, sql: "SELECT url FROM server_route WHERE server_id = ? ORDER BY position", arguments: [row["id"] as String])
+            return ServerRecord(id: row["id"], pluginID: row["plugin_id"], displayName: row["display_name"], account: row["account"],
+                                routes: routes.compactMap(URL.init(string:)))
         }
     }
 

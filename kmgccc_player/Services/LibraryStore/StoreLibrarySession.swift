@@ -56,6 +56,8 @@ final class StoreLibrarySession {
     private(set) var importer: StoreImportService?
     /// Follows the library's files (design §12).
     private(set) var sync: StoreSyncService?
+    /// The music servers of this library.
+    private(set) var servers: StoreServerService?
     /// Everything this library does when there is time for it.
     private(set) var work: StoreBackgroundWork?
     /// Owner of this library's deferrable work in the app's scheduler.
@@ -109,6 +111,9 @@ final class StoreLibrarySession {
         sourceAccess = StoreSourceAccess()
         track(Task { await sync.start(access) })
         guard let playback else { return }
+        let servers = StoreServerService(session: self, sources: playback.playbackService.remoteSources)
+        self.servers = servers
+        track(Task { await servers.start() })
         let work = StoreBackgroundWork(session: self, playback: playback, owner: owner, scheduler: scheduler,
                                        looksUpOnline: looksUpOnline)
         work.enrichment.onAlbumOrdering = { [weak uiState] in uiState?.applyAlbumOrderingOutcome($0) }
@@ -461,6 +466,7 @@ final class StoreLibrarySession {
             running.forEach { $0.cancel() }
             for task in running { await task.value }
         }
+        await servers?.stop()
         if let sync { await sync.stop() }
         if let work { await work.stop() }
         if let backgroundOwner { scheduler?.revoke(owner: backgroundOwner) }
@@ -483,6 +489,7 @@ final class StoreLibrarySession {
         }
         importer = nil
         sync = nil
+        servers = nil
         work = nil
         home = nil
         browse = nil
