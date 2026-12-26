@@ -12,6 +12,7 @@
 import Foundation
 import MuciLibraryStore
 import PlayerAutomationProtocol
+import PluginKit
 
 nonisolated struct OpenedAudio: Sendable {
     let url: URL
@@ -40,6 +41,8 @@ final class StorePlaybackStack {
     private let recommendations = StoreRecommendations()
     private var queueFollower: StoreQueueFollower?
     let libraryRoot: URL
+    /// All of a song from a server is in this file. Repeated while it plays.
+    var onRemoteSongArrived: ((RemoteTrackID, URL) -> Void)?
     /// Whether the library has any song to play.
     private var hasTracks = false
 
@@ -140,13 +143,15 @@ final class StorePlaybackStack {
         self.currentTrack = currentTrack
 
         playbackService.loudnessPlanProvider = { [weak loudness, weak remoteLoudness] track, _, configuration in
-            if case .remote(let song) = track.mediaLocator {
+            if case .remote(let song) = track.playing.locator {
                 return remoteLoudness?.plan(song, configuration: configuration) ?? .disabled
             }
             return loudness?.plan(track: track, configuration: configuration) ?? .disabled
         }
-        playbackService.onRemoteAudioArrived = { [weak remoteLoudness] song, file in
-            remoteLoudness?.measure(song, at: file)
+        playbackService.onRemoteAudioArrived = { [weak self] song, file in
+            guard let self else { return }
+            if self.playbackService.normalizesLoudness { self.remoteLoudness.measure(song, at: file) }
+            self.onRemoteSongArrived?(song, file)
         }
         remoteLoudness.onMeasured = { [weak playbackService] in playbackService?.remoteLoudnessChanged($0) }
         MotionArtworkSongClock.shared.source = { [weak playbackCoordinator] in
@@ -207,14 +212,17 @@ final class StorePlaybackStack {
         let (built, loudnessInputs) = try await session.read { store -> ([(Track, TrackPreferenceStats)], StoreLoudnessPlanner.Loaded) in
             var result: [(Track, TrackPreferenceStats)] = []
             result.reserveCapacity(ids.count)
+            // Any version of a song may be the one that is heard.
+            var heard = ids
             for start in stride(from: 0, to: ids.count, by: 500) {
                 let chunk = Array(ids[start..<min(start + 500, ids.count)])
                 for item in try store.playbackSnapshots(chunk).value {
                     guard let track = StorePlaybackTracks.track(item, libraryRoot: root) else { continue }
+                    heard += item.versions.map(\.id)
                     result.append((track, StorePlaybackTracks.stats(item.stats)))
                 }
             }
-            return (result, StoreLoudnessPlanner.decode(try store.loudnessInputs(ids).value))
+            return (result, StoreLoudnessPlanner.decode(try store.loudnessInputs(heard).value))
         }
         for (track, stats) in built where !keepsKnownStats || preferenceStatsService.cachedStats(for: track.id) == nil {
             preferenceStatsService.replaceStats(for: track.id, with: stats)

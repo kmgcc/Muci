@@ -19,14 +19,9 @@ nonisolated enum StorePlaybackTracks {
     /// a song on a server through its connection.
     static func track(_ item: PlaybackSnapshot, libraryRoot: URL) -> Track? {
         guard let id = UUID(uuidString: item.id), let locator = locator(item) else { return nil }
-        var properties = TrackAudioProperties(
-            format: item.format, codec: item.codec, bitrateKbps: item.bitrate,
-            sampleRateHz: item.sampleRate.map { Int($0.rounded()) }, bitDepth: item.bitDepth,
-            channelCount: item.channels)
-        properties.decodedSampleRateHz = item.decodedSampleRate.map { Int($0.rounded()) }
-        properties.isLossless = item.isLossless
-        properties.mediaSelection = item.segment.map { selection($0, assetID: item.assetID) }
-        return Track(
+        let others = item.versions.compactMap(version)
+        let isAvailableElsewhere = others.contains(where: \.isAvailable)
+        let track = Track(
             id: id,
             title: item.title,
             artist: item.artist,
@@ -43,10 +38,29 @@ nonisolated enum StorePlaybackTracks {
             artworkHash: item.artworkHash,
             hasLyrics: item.hasLyrics,
             mediaLocator: locator,
-            availability: TrackAvailability(rawValue: item.availability) ?? .missing,
-            audioProperties: properties,
+            availability: isAvailableElsewhere ? .available : TrackAvailability(rawValue: item.availability) ?? .missing,
+            audioProperties: properties(item),
             libraryRootSnapshot: libraryRoot.path
         )
+        if !others.isEmpty, let own = version(item) { track.versions = AudioVersionOrder.ordered([own] + others, for: id) }
+        return track
+    }
+
+    private static func version(_ item: PlaybackSnapshot) -> TrackAudioVersion? {
+        guard let id = UUID(uuidString: item.id), let locator = locator(item) else { return nil }
+        return TrackAudioVersion(trackID: id, locator: locator, audioProperties: properties(item),
+                                 isAvailable: (TrackAvailability(rawValue: item.availability) ?? .missing).isPlayable)
+    }
+
+    private static func properties(_ item: PlaybackSnapshot) -> TrackAudioProperties {
+        var properties = TrackAudioProperties(
+            format: item.format, codec: item.codec, bitrateKbps: item.bitrate,
+            sampleRateHz: item.sampleRate.map { Int($0.rounded()) }, bitDepth: item.bitDepth,
+            channelCount: item.channels)
+        properties.decodedSampleRateHz = item.decodedSampleRate.map { Int($0.rounded()) }
+        properties.isLossless = item.isLossless
+        properties.mediaSelection = item.segment.map { selection($0, assetID: item.assetID) }
+        return properties
     }
 
     /// v1 queues shared the library's mutable `Track`s, so an edit showed
@@ -67,6 +81,7 @@ nonisolated enum StorePlaybackTracks {
         track.importedAt = new.importedAt
         track.lyricsTimeOffsetMs = new.lyricsTimeOffsetMs
         track.mediaLocator = new.mediaLocator
+        track.versions = new.versions
         track.availability = new.availability
         track.audioProperties = new.audioProperties
         track.artworkHash = new.artworkHash
@@ -238,16 +253,18 @@ final class StoreLoudnessPlanner {
 
     func plan(track: Track, configuration: AudioLoudnessConfiguration) -> LoudnessPlaybackPlan {
         guard configuration.enabled else { return .disabled }
+        // The file that is heard, which may be another one of the recording.
+        let id = track.playing.trackID
         let trimEnabled = AppSettings.shared.audioAACGaplessTrimEnabled
-        let record = currentRecord(track.id, trimEnabled: trimEnabled)
+        let record = currentRecord(id, trimEnabled: trimEnabled)
         let trackDecision = LoudnessGainSelector.trackGain(configuration: configuration, measurement: record?.measurement)
         let trackMeasured = record?.measurement?.isUsable == true
         var missing: [UUID] = []
-        if record == nil, !isUndecodable(track.id) { missing.append(track.id) }
+        if record == nil, !isUndecodable(id) { missing.append(id) }
         defer { if !missing.isEmpty { onMissing?(missing) } }
         let trackOnly = LoudnessPlaybackPlan(decision: trackDecision, albumKey: nil, awaitingAlbum: false, trackMeasured: trackMeasured)
 
-        guard let albumID = albumOfTrack[track.id], let album = albums[albumID] else { return trackOnly }
+        guard let albumID = albumOfTrack[id], let album = albums[albumID] else { return trackOnly }
         let judgement = LoudnessAlbumPolicy.judge(
             albumKey: albumID, albumType: album.type,
             members: album.memberIDs.compactMap { members[$0] }, override: album.unified)
@@ -255,15 +272,15 @@ final class StoreLoudnessPlanner {
 
         var measurements: [LoudnessMeasurement] = []
         var isComplete = true
-        for id in judgement.memberIDs {
-            if let memberRecord = currentRecord(id, trimEnabled: trimEnabled) {
+        for member in judgement.memberIDs {
+            if let memberRecord = currentRecord(member, trimEnabled: trimEnabled) {
                 if let measurement = memberRecord.measurement, measurement.isUsable { measurements.append(measurement) }
-            } else if isUndecodable(id) {
+            } else if isUndecodable(member) {
                 // Measured, but the file could not be decoded: left out.
                 continue
             } else {
                 isComplete = false
-                if id != track.id { missing.append(id) }
+                if member != id { missing.append(member) }
             }
         }
         if isComplete, let albumDecision = LoudnessGainSelector.albumGain(configuration: configuration, measurements: measurements) {

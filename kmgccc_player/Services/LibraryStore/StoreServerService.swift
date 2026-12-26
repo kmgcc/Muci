@@ -66,6 +66,13 @@ final class StoreServerService {
     @ObservationIgnored private let passwords: ServerPasswords
     @ObservationIgnored private let plugins: MusicPlugins
     @ObservationIgnored private var running: [String: Task<Void, Never>] = [:]
+    /// Covers on their way, beside everything else a server does.
+    @ObservationIgnored private var covering: [String: Task<Void, Never>] = [:]
+    @ObservationIgnored private var findingLyrics: [String: Task<Void, Never>] = [:]
+    /// Covers and lyrics no server has, and songs already compared.
+    @ObservationIgnored private var missingCovers: Set<String> = []
+    @ObservationIgnored private var askedLyrics: Set<String> = []
+    @ObservationIgnored private var compared: Set<RemoteTrackID> = []
     @ObservationIgnored private var networkObserver: UUID?
     @ObservationIgnored private var isStopped = false
 
@@ -93,7 +100,7 @@ final class StoreServerService {
         isStopped = true
         if let networkObserver { SystemConditionMonitor.shared.removeObserver(networkObserver) }
         networkObserver = nil
-        let tasks = Array(running.values)
+        let tasks = Array(running.values) + covering.values + findingLyrics.values
         tasks.forEach { $0.cancel() }
         for task in tasks { await task.value }
     }
@@ -235,22 +242,29 @@ final class StoreServerService {
                 let report = try await Self.connect(source)
                 self?.states[id]?.report = report
                 self?.states[id]?.isConnecting = false
+                self?.sources.setAnswering(true, SourceInstanceID(id))
                 if readsSongs { try await self?.readSongs(of: id, from: source.plugin) }
             } catch is CancellationError {
             } catch {
                 Log.warning("[Servers] refresh failed: \(error)", category: .library)
-                self?.states[id]?.problem = ServerProblem(error)
+                let problem = ServerProblem(error)
+                self?.states[id]?.problem = problem
+                if [.unreachable, .signIn, .address].contains(problem) { self?.sources.setAnswering(false, SourceInstanceID(id)) }
             }
             self?.states[id]?.isConnecting = false
             self?.states[id]?.songsRead = nil
             self?.running[id] = nil
+            guard !Task.isCancelled, let self, self.states[id]?.problem == nil else { return }
+            self.fetchCovers(from: id)
+            self.session?.playback?.currentTrack.askForLyrics()
         }
     }
 
     private func cancel(_ id: String) async {
-        guard let task = running[id] else { return }
-        task.cancel()
-        await task.value
+        for task in [running[id], covering[id]].compactMap({ $0 }) {
+            task.cancel()
+            await task.value
+        }
     }
 
     private func readSongs(of id: String, from plugin: PluginInstance) async throws {
@@ -274,7 +288,10 @@ final class StoreServerService {
             next = page.next
         }
         let all = listed
-        try await session?.write { try await $0.finishServerCatalog(id, listed: all) }
+        try await session?.write { store in
+            try await store.finishServerCatalog(id, listed: all)
+            try await store.linkIdenticalSongs(of: id)
+        }
     }
 
     /// Songs the server finds for `text` join the library, those added since
@@ -288,6 +305,99 @@ final class StoreServerService {
             try await session?.write { _ = try await $0.putServerSongs(page.items.map { ServerSong($0) }, server: id) }
         } catch {
             if !(error is CancellationError) { Log.warning("[Servers] search failed: \(error)", category: .library) }
+        }
+    }
+
+    // MARK: Covers
+
+    private nonisolated static let coverSize = 1200
+
+    /// Songs without a cover get the server's, one request for each album.
+    private func fetchCovers(from id: String) {
+        guard !isStopped, covering[id] == nil, let source = sources[SourceInstanceID(id)] else { return }
+        covering[id] = Task { [weak self] in
+            defer { self?.covering[id] = nil }
+            guard let wanted = try? await self?.session?.read({ try $0.missingServerArtwork(id) }) else { return }
+            for cover in wanted {
+                guard !Task.isCancelled, let self, let session = self.session else { return }
+                let key = id + "/" + cover.id
+                guard !self.missingCovers.contains(key) else { continue }
+                do {
+                    guard let data = try await Self.cover(cover.id, from: source) else {
+                        self.missingCovers.insert(key)
+                        continue
+                    }
+                    let hash = try await session.read { try $0.storeArtwork(data: data, ext: TrackEditValues.imageExtension(data)) }
+                    try await session.write { try await $0.fillServerArtwork(cover.trackIDs, hash: hash, server: id) }
+                } catch {
+                    if error is CancellationError || Task.isCancelled { return }
+                    Log.warning("[Servers] cover not fetched: \(error)", category: .library)
+                    // Without the server the next ones would fail as well.
+                    guard error is SourceError, ![.unreachable, .signIn].contains(ServerProblem(error)) else { return }
+                    self.missingCovers.insert(key)
+                }
+            }
+        }
+    }
+
+    /// `nil`: the server has no picture under this ID.
+    private nonisolated static func cover(_ id: String, from source: RemoteSourceRegistry.Source) async throws -> Data? {
+        let size = coverSize
+        let request = try await source.plugin.run(.artwork, with: \.artwork) { try await $0.artwork(id, size: size) }
+        let answer = try await source.transport.send(request)
+        // Some servers answer with a message and call it a success.
+        guard (200..<300).contains(answer.status), TrackEditValues.imageExtension(answer.body) != "img" else { return nil }
+        return answer.body
+    }
+
+    // MARK: Lyrics
+
+    /// Asks once for a song that is about to be heard.
+    func findLyrics(for track: String) {
+        guard !isStopped, findingLyrics[track] == nil, !askedLyrics.contains(track) else { return }
+        findingLyrics[track] = Task { [weak self] in
+            _ = try? await self?.fillLyrics(track)
+            self?.findingLyrics[track] = nil
+        }
+    }
+
+    /// Timed lyrics from a server that has the song. Lyrics without times
+    /// are left out: they would only keep better ones away.
+    func fillLyrics(_ track: String) async throws -> Bool {
+        guard !isStopped, !askedLyrics.contains(track), let session else { return false }
+        for item in try await session.read({ try $0.serverItems(of: track) }) {
+            // Not connected yet: asked again another time.
+            guard let plugin = sources[SourceInstanceID(item.serverID)]?.plugin else { return false }
+            let query = LyricsQuery(trackID: item.itemID, title: "", artist: "")
+            do {
+                let found = try await plugin.run(.lyrics, on: .track(item.itemID), with: \.lyrics) { try await $0.lyrics(for: query) }
+                try Task.checkCancellation()
+                guard let lrc = found?.lrc,
+                      let text = try? await LyricsTTMLConverter.ttml(from: lrc, options: .init(applyOffsetTag: false)) else { continue }
+                let outcome = try await session.write {
+                    try await $0.fillLyrics(track, format: .ttml, text: text, source: .network(provider: item.serverID, itemID: item.itemID, at: LibraryStore.nowMs()))
+                }
+                if outcome == .written { return true }
+            } catch let error as SourceError {
+                if [.unreachable, .signIn].contains(ServerProblem(error)) { return false }
+            }
+        }
+        askedLyrics.insert(track)
+        return false
+    }
+
+    // MARK: One recording
+
+    /// All of a song has arrived: a file here with the same content is the
+    /// same recording.
+    func songArrived(_ song: RemoteTrackID, at file: URL) {
+        guard !isStopped, let session, compared.insert(song).inserted else { return }
+        Task {
+            do {
+                let server = song.source.rawValue, item = song.item
+                guard let same = try await session.read({ try $0.identicalSongs(item, server: server, file: file) }) else { return }
+                try await session.write { try await $0.linkRecording(same, evidence: .content) }
+            } catch { Log.debug("[Servers] not compared: \(error)", category: .library) }
         }
     }
 
@@ -316,6 +426,16 @@ nonisolated extension ServerSong {
                 bitDepth: song.file.bitDepth, channels: song.file.channels,
                 // M4A may be either.
                 isLossless: type == "m4a" ? nil : type.map(Self.losslessTypes.contains)),
-            bytes: song.file.bytes ?? 0)
+            bytes: song.file.bytes ?? 0, artworkID: song.artworkID)
+    }
+}
+
+nonisolated extension SourceLyrics {
+    /// `nil` for lyrics without times.
+    var lrc: String? {
+        guard isSynced else { return nil }
+        return lines.compactMap { line in
+            line.start.map { String(format: "[%02d:%02d.%03d]", Int($0 / 60_000), Int($0 / 1000 % 60), Int($0 % 1000)) + line.text }
+        }.joined(separator: "\n")
     }
 }

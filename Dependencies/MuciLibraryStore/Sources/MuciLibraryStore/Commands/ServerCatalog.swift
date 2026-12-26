@@ -16,10 +16,12 @@ public struct ServerSong: Sendable, Equatable {
     public var genre: String?
     public var audio: ImportedAudio
     public var bytes: Int64
+    /// Names its cover on the server.
+    public var artworkID: String?
 
     public init(id: String, title: String, artists: [String] = [], album: String? = nil, albumArtists: [String] = [], milliseconds: Int64 = 0,
                 trackNumber: Int? = nil, discNumber: Int? = nil, year: Int? = nil, genre: String? = nil,
-                audio: ImportedAudio = ImportedAudio(), bytes: Int64 = 0) {
+                audio: ImportedAudio = ImportedAudio(), bytes: Int64 = 0, artworkID: String? = nil) {
         self.id = id
         self.title = title
         self.artists = artists
@@ -32,6 +34,7 @@ public struct ServerSong: Sendable, Equatable {
         self.genre = genre
         self.audio = audio
         self.bytes = bytes
+        self.artworkID = artworkID
     }
 
     /// The name a downloaded file would have; its ending tells the format.
@@ -58,6 +61,19 @@ public struct ServerOverview: Sendable, Equatable, Identifiable {
     /// When its list was last read to the end, in milliseconds since 1970.
     public var indexedAt: Int64?
     public var id: String { server.id }
+}
+
+/// A cover on a server and the songs that lack it.
+public struct ServerArtwork: Sendable, Equatable {
+    public var id: String
+    public var trackIDs: [String]
+}
+
+/// A song as a server knows it.
+public struct ServerItem: Sendable, Equatable {
+    public var serverID: String
+    public var itemID: String
+    public var artworkID: String?
 }
 
 extension LibraryStore {
@@ -141,6 +157,56 @@ extension LibraryStore {
         }
     }
 
+    // MARK: Covers and lyrics
+
+    /// Covers the server has for songs without one, a whole album under one
+    /// of them. Songs whose cover the user took away are left out.
+    public func missingServerArtwork(_ server: String) throws -> [ServerArtwork] {
+        try pool.read { db in
+            var order: [String] = [], found: [String: ServerArtwork] = [:]
+            for row in try Row.fetchAll(db, sql: """
+                SELECT t.id, t.album_id, ml.remote_artwork_id FROM media_location ml JOIN track t ON t.media_asset_id = ml.media_asset_id
+                WHERE ml.server_id = ? AND ml.remote_artwork_id IS NOT NULL AND ml.availability = 'available'
+                  AND NOT EXISTS (SELECT 1 FROM resource_link WHERE owner_type = 'track' AND owner_id = t.id AND role = 'artwork')
+                ORDER BY t.album_id, t.disc_number, t.track_number, t.id
+                """, arguments: [server]) {
+                let artwork: String = row["remote_artwork_id"], key = (row["album_id"] as String?) ?? "\u{0}" + artwork
+                if found[key] == nil {
+                    order.append(key)
+                    found[key] = ServerArtwork(id: artwork, trackIDs: [])
+                }
+                found[key]?.trackIDs.append(row["id"])
+            }
+            return order.compactMap { found[$0] }
+        }
+    }
+
+    /// One cover for every song of `tracks` that still has none.
+    public func fillServerArtwork(_ tracks: [String], hash: String, server: String) async throws {
+        _ = try await perform { db, context in
+            let source = ValueSource.network(provider: server, at: context.now)
+            for id in try String.fetchAll(db, sql: """
+                SELECT id FROM track t WHERE id IN (SELECT value FROM json_each(?))
+                  AND NOT EXISTS (SELECT 1 FROM resource_link WHERE owner_type = 'track' AND owner_id = t.id AND role = 'artwork')
+                """, arguments: [EffectiveMetadata.jsonArray(tracks)]) {
+                try self.putArtwork(db, .track(id), hash: hash, source: source, context: &context)
+            }
+        }
+    }
+
+    /// Where servers have this song or another of its recording.
+    public func serverItems(of track: String) throws -> [ServerItem] {
+        try pool.read { db in
+            let ids = try [track] + (Self.otherVersions(db, of: [track])[track] ?? [])
+            return try Row.fetchAll(db, sql: """
+                SELECT ml.server_id, ml.remote_item_id, ml.remote_artwork_id FROM track t JOIN media_location ml ON ml.media_asset_id = t.media_asset_id
+                WHERE t.id IN (SELECT value FROM json_each(?1)) AND ml.kind = 'remote' AND ml.availability = 'available' ORDER BY t.id != ?2, t.id
+                """, arguments: [EffectiveMetadata.jsonArray(ids), track]).map {
+                    ServerItem(serverID: $0["server_id"], itemID: $0["remote_item_id"], artworkID: $0["remote_artwork_id"])
+                }
+        }
+    }
+
     // MARK: One song
 
     private func insert(_ db: Database, _ song: ServerSong, server: String, context: inout CommandContext) throws {
@@ -152,8 +218,9 @@ extension LibraryStore {
                                      audio.isLossless, song.bytes])
         // `size` counts what the library takes up on this Mac.
         try db.cachedStatement(sql: """
-            INSERT INTO media_location (id, media_asset_id, kind, server_id, remote_item_id, is_primary, availability) VALUES (?, ?, 'remote', ?, ?, 1, 'available')
-            """).execute(arguments: [UUID().uuidString, asset, server, song.id])
+            INSERT INTO media_location (id, media_asset_id, kind, server_id, remote_item_id, remote_artwork_id, is_primary, availability)
+            VALUES (?, ?, 'remote', ?, ?, ?, 1, 'available')
+            """).execute(arguments: [UUID().uuidString, asset, server, song.id, song.artworkID])
         let source = Self.source(of: song, server: server, at: context.now)
         let track = ImportedTrack(durationMs: song.milliseconds, values: song.values.map { ImportedValue($0.key, $0.value, source) },
                                   credits: song.artists)
@@ -173,6 +240,9 @@ extension LibraryStore {
             .execute(arguments: [song.milliseconds, context.seq, track])
         if hasNewAudio || db.changesCount > 0 { context.trackUpdated(track, [.display]) }
         try Self.setServerAvailability(db, "available", assets: [asset], context: &context)
+        // Only what a later cover is asked for by; nothing shown changes.
+        try db.cachedStatement(sql: "UPDATE media_location SET remote_artwork_id = ?1 WHERE media_asset_id = ?2 AND kind = 'remote' AND remote_artwork_id IS NOT ?1")
+            .execute(arguments: [song.artworkID, asset])
 
         let values = song.values.reduce(into: [String: DatabaseValue]()) { $0[$1.key.rawValue] = $1.value.databaseValue }
         let changed = Set(values.keys).union(stored.keys).filter { values[$0] != stored[$0] }

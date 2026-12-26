@@ -126,6 +126,8 @@ final class StoreLibrarySession {
         guard let playback else { return }
         let servers = StoreServerService(session: self, sources: playback.playbackService.remoteSources)
         self.servers = servers
+        playback.currentTrack.onMissingLyrics = { [weak servers] in servers?.findLyrics(for: $0) }
+        playback.onRemoteSongArrived = { [weak servers] in servers?.songArrived($0, at: $1) }
         track(Task { await servers.start() })
         let work = StoreBackgroundWork(session: self, playback: playback, owner: owner, scheduler: scheduler,
                                        looksUpOnline: looksUpOnline)
@@ -442,7 +444,7 @@ final class StoreLibrarySession {
         fileOperationRetry?.cancel()
         fileOperationRetry = nil
         let inUse = InUseRegistry()
-        if let playing = playback?.playerViewModel.currentTrack, case .managed(let path) = playing.mediaLocator, path.hasPrefix("Media/") {
+        if let playing = playback?.playerViewModel.currentTrack, case .managed(let path) = playing.playing.locator, path.hasPrefix("Media/") {
             inUse.acquire(String(path.dropFirst("Media/".count)))
         }
         do {

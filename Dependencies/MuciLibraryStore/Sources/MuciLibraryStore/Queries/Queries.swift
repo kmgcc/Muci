@@ -205,11 +205,12 @@ extension LibraryStore {
         var arguments: [(any DatabaseValueConvertible)?] = []
         switch scope {
         case .all:
-            break
+            conditions.append("t.id NOT IN (\(mergedTracks))")
         case .album(let id):
-            conditions.append("t.album_id = ?"); arguments.append(id)
+            conditions.append("t.album_id = ? AND NOT \(isMergedInAlbum)"); arguments.append(id)
         case .artist(let id):
             conditions.append("t.id IN (SELECT track_id FROM track_artist WHERE artist_id = ?)"); arguments.append(id)
+            conditions.append("NOT \(isMergedForArtist("?"))"); arguments.append(id)
         case .playlist(let id):
             joins += " JOIN playlist_entry pe ON pe.track_id = t.id AND pe.playlist_id = ?"; joinArguments.append(id)
         case .folder(let source, let prefix):
@@ -221,7 +222,7 @@ extension LibraryStore {
                 arguments.append(prefix + "/"); arguments.append(prefix + "0")
             }
         }
-        if playableOnly { conditions.append("t.availability = 'available'") }
+        if playableOnly { conditions.append(isPlayable) }
         let direction = ascending ? "ASC" : "DESC"
         let order: String
         switch sort {
@@ -281,13 +282,13 @@ extension LibraryStore {
             guard !ids.isEmpty else { return [] }
             var byID: [String: TrackRow] = [:]
             for row in try Row.fetchAll(db, sql: """
-                SELECT t.id, t.title, t.artist_display, t.album_title, t.duration_ms, t.availability, t.has_artwork, t.has_lyrics,
+                SELECT t.id, t.title, t.artist_display, t.album_title, t.duration_ms, \(Self.isPlayable) AS playable, t.has_artwork, t.has_lyrics,
                        t.has_motion OR EXISTS (
                          SELECT 1 FROM motion_link am WHERE am.owner_type = 'album' AND am.owner_id = t.album_id AND am.motion_hash IS NOT NULL
                            AND NOT EXISTS (SELECT 1 FROM motion_link tm WHERE tm.owner_type = 'track' AND tm.owner_id = t.id AND tm.variant = am.variant)
                        ) AS has_motion,
                        coalesce(s.play_count, 0) AS play_count, coalesce(s.like_state, 'none') AS like_state, rl.resource_hash,
-                       CASE WHEN t.availability = 'available' THEN 0 ELSE
+                       CASE WHEN \(Self.isPlayable) THEN 0 ELSE
                          EXISTS (SELECT 1 FROM media_location l WHERE l.media_asset_id = t.media_asset_id AND l.kind = 'referenced')
                          AND NOT EXISTS (SELECT 1 FROM media_location l WHERE l.media_asset_id = t.media_asset_id AND l.source_id IS NOT NULL)
                        END AS can_relocate
@@ -298,7 +299,7 @@ extension LibraryStore {
                 """, arguments: [json]) {
                 let id: String = row["id"]
                 byID[id] = TrackRow(id: id, title: row["title"], artist: row["artist_display"], album: row["album_title"],
-                                    durationMs: row["duration_ms"], available: (row["availability"] as String) == "available",
+                                    durationMs: row["duration_ms"], available: row["playable"],
                                     hasArtwork: row["has_artwork"], hasLyrics: row["has_lyrics"], hasMotion: row["has_motion"],
                                     playCount: row["play_count"], likeState: row["like_state"], artworkHash: row["resource_hash"],
                                     canRelocate: row["can_relocate"])
@@ -324,7 +325,7 @@ extension LibraryStore {
     public func homeSection(_ section: HomeSection, limit: Int = 30) throws -> Snapshot<[String]> {
         let sql: String
         switch section {
-        case .recentlyAdded: sql = "SELECT id FROM track ORDER BY added_at DESC LIMIT ?"
+        case .recentlyAdded: sql = "SELECT id FROM track WHERE id NOT IN (\(Self.mergedTracks)) ORDER BY added_at DESC LIMIT ?"
         case .recentlyPlayed: sql = "SELECT track_id FROM track_stats WHERE last_played_at IS NOT NULL ORDER BY last_played_at DESC LIMIT ?"
         case .mostPlayed: sql = "SELECT track_id FROM track_stats WHERE play_count > 0 ORDER BY play_count DESC, track_id LIMIT ?"
         case .recommended: sql = "SELECT track_id FROM track_stats WHERE preference_score IS NOT NULL ORDER BY preference_score DESC LIMIT ?"
@@ -336,7 +337,8 @@ extension LibraryStore {
         let since = Int64((now.timeIntervalSince1970 - Double(days) * 86_400) * 1000)
         return try snapshot { db in
             let totals = try Row.fetchOne(db, sql: """
-                SELECT (SELECT count(*) FROM track) AS n, (SELECT coalesce(sum(duration_ms), 0) FROM track) AS d,
+                SELECT (SELECT count(*) FROM track WHERE id NOT IN (\(Self.mergedTracks))) AS n,
+                       (SELECT coalesce(sum(duration_ms), 0) FROM track WHERE id NOT IN (\(Self.mergedTracks))) AS d,
                        coalesce(sum(play_count), 0) AS plays, coalesce(sum(total_played_ms), 0) AS played FROM track_stats
                 """)!
             let top = try Row.fetchAll(db, sql: """

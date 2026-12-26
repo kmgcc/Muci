@@ -232,6 +232,9 @@ extension LibraryStore {
                 try LibraryRevision.check(db, expected)
                 try body(db, &context)
                 guard !context.batch.isEmpty else { return .rollback }
+                // A row shows, and playback uses, every song of its recording.
+                let touched = context.batch.media.union(context.batch.tracksUpdated.keys)
+                context.batch.media.formUnion(try Self.otherVersions(db, of: touched).values.joined())
                 // Membership counts as a change of the playlist.
                 if !context.batch.playlistEntries.isEmpty {
                     try db.execute(sql: "UPDATE playlist SET updated_seq = ? WHERE id IN (SELECT value FROM json_each(?))",

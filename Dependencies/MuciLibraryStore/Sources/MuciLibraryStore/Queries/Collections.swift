@@ -169,6 +169,7 @@ extension LibraryStore {
                    cp.position
             FROM album a JOIN track t ON t.album_id = a.id LEFT JOIN track_stats s ON s.track_id = t.id
             LEFT JOIN collection_custom_position cp ON cp.scope_type = 'allAlbums' AND cp.scope_id = '' AND cp.item_id = a.id
+            WHERE NOT \(Self.isMergedInAlbum)
             GROUP BY a.id
             """)
         let fallback = try Self.trackArtwork(db, albumIDs: rows.filter { !($0["linked"] as Bool) }.map { $0["id"] })
@@ -210,6 +211,7 @@ extension LibraryStore {
             FROM artist ar JOIN (SELECT DISTINCT artist_id, track_id FROM track_artist) ta ON ta.artist_id = ar.id
             JOIN track t ON t.id = ta.track_id LEFT JOIN track_stats s ON s.track_id = t.id
             LEFT JOIN collection_custom_position cp ON cp.scope_type = 'allArtists' AND cp.scope_id = '' AND cp.item_id = ar.id
+            WHERE NOT \(Self.isMergedForArtist("ar.id"))
             GROUP BY ar.id
             """)
         let placeholders = try self.artistPlaceholderArtwork(db, artistIDs: rows.filter { ($0["art"] as String?) == nil }.map { $0["id"] })
@@ -301,7 +303,7 @@ extension LibraryStore {
                 SELECT a.id, a.display_title, a.artist_display, a.primary_artist_canonical_name, a.year,
                        count(t.id) AS n, coalesce(sum(t.duration_ms), 0) AS d,
                        EXISTS (SELECT 1 FROM resource_link WHERE owner_type = 'album' AND owner_id = a.id AND role = 'artwork') AS linked
-                FROM album a LEFT JOIN track t ON t.album_id = a.id
+                FROM album a LEFT JOIN track t ON t.album_id = a.id AND NOT \(Self.isMergedInAlbum)
                 WHERE a.id = ? GROUP BY a.id
                 """, arguments: [id]) else { return nil }
             let canonical: String = row["primary_artist_canonical_name"]
@@ -357,7 +359,7 @@ extension LibraryStore {
             guard let row = try Row.fetchOne(db, sql: """
                 SELECT ar.id, ar.display_name, count(t.id) AS n, count(DISTINCT t.album_id) AS albums, coalesce(sum(t.duration_ms), 0) AS d
                 FROM artist ar LEFT JOIN (SELECT DISTINCT artist_id, track_id FROM track_artist) ta ON ta.artist_id = ar.id
-                LEFT JOIN track t ON t.id = ta.track_id
+                LEFT JOIN track t ON t.id = ta.track_id AND NOT \(Self.isMergedForArtist("ar.id"))
                 WHERE ar.id = ? GROUP BY ar.id
                 """, arguments: [id]) else { return nil }
             let fields = try Self.entryFields(db, type: "artist", id: id,

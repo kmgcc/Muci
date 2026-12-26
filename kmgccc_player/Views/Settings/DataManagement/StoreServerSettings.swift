@@ -266,7 +266,7 @@ struct MusicSourceSheet: View {
     }
 
     private static let abilities: [(name: String, operation: PluginOperation)] = [
-        ("浏览歌曲", .browse), ("播放", .stream), ("歌词", .lyrics), ("歌单", .readPlaylists), ("收藏", .setFavorite), ("播放记录", .reportPlay),
+        ("浏览歌曲", .browse), ("播放", .stream), ("封面", .artwork), ("歌词", .lyrics), ("歌单", .readPlaylists), ("收藏", .setFavorite), ("播放记录", .reportPlay),
     ]
 
     private func close() {

@@ -9,7 +9,7 @@ import Foundation
 import MusicSources
 import PluginKit
 
-/// `@unchecked Sendable`: `sources` is guarded by `lock`.
+/// `@unchecked Sendable`: `sources` and `silent` are guarded by `lock`.
 nonisolated final class RemoteSourceRegistry: RemoteAudioLocating, @unchecked Sendable {
     struct Source: Sendable {
         let plugin: PluginInstance
@@ -17,12 +17,23 @@ nonisolated final class RemoteSourceRegistry: RemoteAudioLocating, @unchecked Se
     }
 
     /// What this version of Muci does with a server.
-    static let operations: Set<PluginOperation> = [.browse, .stream]
+    static let operations: Set<PluginOperation> = [.browse, .stream, .artwork, .lyrics]
 
     private let lock = NSLock()
     private var sources: [SourceInstanceID: Source] = [:]
+    /// Connected ones that did not answer last time.
+    private var silent: Set<SourceInstanceID> = []
 
     subscript(id: SourceInstanceID) -> Source? { lock.withLock { sources[id] } }
+
+    /// Whether a song there is worth trying before one elsewhere.
+    func isAnswering(_ id: SourceInstanceID) -> Bool { lock.withLock { sources[id] != nil && !silent.contains(id) } }
+
+    func setAnswering(_ answers: Bool, _ id: SourceInstanceID) {
+        lock.withLock {
+            if answers { silent.remove(id) } else { silent.insert(id) }
+        }
+    }
 
     /// Replaces an earlier connection with the same ID.
     func connect(_ connection: SourceConnection, plugin: any MuciPlugin, password: @escaping SourceTransport.Password) throws {

@@ -379,7 +379,7 @@ private nonisolated func request(_ source: SourceInstanceID, _ item: String) -> 
     for _ in 0..<Int(seconds * 50) where !condition() { try await Task.sleep(for: .milliseconds(20)) }
 }
 
-private nonisolated final class Locked<Value: Sendable>: @unchecked Sendable {
+nonisolated final class Locked<Value: Sendable>: @unchecked Sendable {
     private let lock = NSLock()
     private var stored: Value
     init(_ value: Value) { stored = value }

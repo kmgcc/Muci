@@ -351,6 +351,12 @@ public final class LibrarySearch: Sendable {
     /// The songs that match best, best first. `within`: only these.
     public func search(_ text: String, within ids: [String]? = nil, fields: Set<SearchField> = Set(SearchField.allCases),
                        limit: Int = 200, now: Int64 = LibraryStore.nowMs()) throws -> SearchResults {
+        var results = try found(text, within: ids, fields: fields, limit: limit, now: now)
+        if ids == nil { results.hits = try store.leading(results.hits) }
+        return results
+    }
+
+    private func found(_ text: String, within ids: [String]?, fields: Set<SearchField>, limit: Int, now: Int64) throws -> SearchResults {
         guard let query = SearchQuery(text), !fields.isEmpty, limit > 0 else { return SearchResults(hits: [], isPartial: false) }
         guard let pool = index.withLock({ $0.pool }) else { return try searchTitles(text, within: ids, limit: limit) }
         do {

@@ -151,9 +151,9 @@ enum Subsonic {
     }
 
     fileprivate static func artists(_ many: Many<Artist>?, _ single: String?, _ singleID: ID?) -> [SourceArtist] {
-        let named = (many?.items ?? []).map(\.artist).filter { !$0.name.isEmpty }
+        let named = (many?.items ?? []).map(\.artist).filter { Optional($0.name).named != nil }
         if !named.isEmpty { return named }
-        return single.filled.map { [SourceArtist(id: singleID?.known, name: $0)] } ?? []
+        return single.named.map { [SourceArtist(id: singleID?.known, name: $0)] } ?? []
     }
 }
 
@@ -162,7 +162,7 @@ extension Subsonic.Song {
     var asTrack: SourceTrack {
         var song = SourceTrack(id: id.text, title: title ?? "")
         song.artists = Subsonic.artists(artists, artist, artistId)
-        if let name = album.filled {
+        if let name = album.named {
             var album = SourceAlbum(id: albumId?.known, title: name)
             album.artists = (albumArtists?.items ?? []).map(\.artist).filter { !$0.name.isEmpty }
             song.album = album
@@ -190,6 +190,8 @@ extension Subsonic.Song {
 /// Servers write "" and 0 for what they do not know.
 private extension Optional where Wrapped == String {
     var filled: String? { self?.isEmpty == false ? self : nil }
+    /// Navidrome names what has no name.
+    var named: String? { filled.flatMap { ["[Unknown Album]", "[Unknown Artist]"].contains($0) ? nil : $0 } }
 }
 private extension Optional where Wrapped: BinaryInteger {
     var filled: Wrapped? { self == 0 ? nil : self }

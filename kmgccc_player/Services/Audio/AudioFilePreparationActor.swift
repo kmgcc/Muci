@@ -24,6 +24,9 @@ struct AudioPrepRequest: Sendable {
     let authorizedSourceRoots: [UUID: AuthorizedSourceRoot]
     let titleForLog: String
     var mediaSelection: AudioMediaSelection? = nil
+    /// The library's song the audio belongs to, when `trackID` stands for
+    /// several of one recording.
+    var versionID: UUID? = nil
 }
 
 /// Result of off-main audio file preparation.
@@ -50,6 +53,8 @@ struct PreparedAudioResource: @unchecked Sendable {
     /// leading/trailing silence at an AAC→AAC boundary; never used for
     /// single-track playback or for non-AAC files.
     let aacGaplessInfo: AACGaplessInfo?
+    /// As in the request that opened it.
+    var versionID: UUID? = nil
 }
 
 /// Prepares audio files off the MainActor. Each `prepare(_:)` call is an
@@ -101,6 +106,44 @@ actor AudioFilePreparationActor {
         case openFailed(underlying: Error)
         /// The prepare was cancelled (superseded by a newer play request).
         case cancelled
+    }
+
+    /// How long a server may take while there is another version to play.
+    static let patience: Duration = .seconds(10)
+
+    /// The first of `requests` that opens; each is tried once.
+    nonisolated func prepare(firstOf requests: [AudioPrepRequest], patience: Duration = AudioFilePreparationActor.patience) async throws -> PreparedAudioResource {
+        var failure: any Error = PrepError.missingFile
+        for (index, request) in requests.enumerated() {
+            do {
+                let isLast = index == requests.count - 1
+                var resource = try await isLast || !request.locator.isRemote ? prepare(request) : prepare(request, within: patience)
+                resource.versionID = request.versionID
+                return resource
+            } catch {
+                if Task.isCancelled || error is CancellationError { throw error }
+                if case PrepError.cancelled = error { throw error }
+                // A server that is away says more than a file that is gone.
+                if index == 0 || (error as? RemoteAudioError)?.concernsSource == true { failure = error }
+                if index < requests.count - 1 { Log.info("[AudioPrepare] trying another version: \(error)", category: .audio) }
+            }
+        }
+        throw failure
+    }
+
+    private nonisolated func prepare(_ request: AudioPrepRequest, within limit: Duration) async throws -> PreparedAudioResource {
+        let opening = Task { try await prepare(request) }
+        let timer = Task {
+            try await Task.sleep(for: limit)
+            opening.cancel()
+        }
+        defer { timer.cancel() }
+        return try await withTaskCancellationHandler {
+            do { return try await opening.value } catch is CancellationError {
+                try Task.checkCancellation()
+                throw RemoteAudioError.unreachable
+            }
+        } onCancel: { opening.cancel() }
     }
 
     /// Resolve the file URL off-main, open the audio file, and extract format

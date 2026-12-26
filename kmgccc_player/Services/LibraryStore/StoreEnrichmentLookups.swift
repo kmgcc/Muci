@@ -43,6 +43,7 @@ struct StoreEnrichmentLookups {
 
     func lyrics(_ track: EnrichmentTrack) async throws -> Outcome {
         guard Self.wantsLyrics(track) else { return .unneeded }
+        if try await session.servers?.fillLyrics(track.id) == true { return .written(filled: 1) }
         switch await ImportEnrichmentWorker.fetchLyrics(
             title: track.title, artist: track.artist, album: track.album, duration: Self.duration(track),
             lyricsSearchCoordinator: services.lyricsSearchCoordinator, amllDBService: services.amllDBService) {

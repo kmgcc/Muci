@@ -107,6 +107,7 @@ enum Schema {
           -- A song of a server, by the server's own ID.
           server_id TEXT REFERENCES server(id) ON DELETE RESTRICT,
           remote_item_id TEXT,
+          remote_artwork_id TEXT,
           is_primary INTEGER NOT NULL,
           availability TEXT NOT NULL,
           availability_checked_at INTEGER,
@@ -239,6 +240,30 @@ enum Schema {
         ) STRICT, WITHOUT ROWID;
         CREATE INDEX track_artist_artist ON track_artist(artist_id, track_id);
 
+        -- Songs that are one recording; lists show the one that leads.
+        CREATE TABLE recording_version (
+          track_id TEXT PRIMARY KEY REFERENCES track(id) ON DELETE CASCADE,
+          recording_id TEXT NOT NULL,
+          is_lead INTEGER NOT NULL,
+          evidence TEXT NOT NULL CHECK (evidence IN ('user','content')),
+          linked_at INTEGER
+        ) STRICT;
+        CREATE INDEX recording_version_recording ON recording_version(recording_id);
+        CREATE INDEX recording_version_merged ON recording_version(track_id) WHERE is_lead = 0;
+        -- Songs the user took apart, the smaller ID first.
+        CREATE TABLE recording_separation (
+          track_id TEXT NOT NULL REFERENCES track(id) ON DELETE CASCADE,
+          other_id TEXT NOT NULL REFERENCES track(id) ON DELETE CASCADE,
+          PRIMARY KEY (track_id, other_id)
+        ) STRICT, WITHOUT ROWID;
+        CREATE INDEX recording_separation_other ON recording_separation(other_id);
+        -- One song alone is no recording of several, and one always leads.
+        CREATE TRIGGER recording_version_delete_cleanup AFTER DELETE ON recording_version BEGIN
+          DELETE FROM recording_version WHERE recording_id = OLD.recording_id
+            AND (SELECT count(*) FROM recording_version WHERE recording_id = OLD.recording_id) = 1;
+          UPDATE recording_version SET is_lead = 1 WHERE track_id = (
+            SELECT track_id FROM recording_version WHERE recording_id = OLD.recording_id ORDER BY is_lead DESC, linked_at, track_id LIMIT 1);
+        END;
         CREATE TABLE track_external_id (
           owner_id TEXT NOT NULL REFERENCES track(id) ON DELETE CASCADE,
           provider TEXT NOT NULL,
