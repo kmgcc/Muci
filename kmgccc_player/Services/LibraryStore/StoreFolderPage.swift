@@ -24,6 +24,14 @@ final class StoreFolderPage {
         case server(String, ServerPart?)
     }
 
+    /// What was open when the page was left.
+    struct Place {
+        var sourceID: String?
+        var selection: Selection
+        var openFolders: [String: Set<String>]
+        var openServerLists: Set<ServerList>
+    }
+
     /// The two lists a server opens into.
     enum ServerList: Hashable, CaseIterable { case albums, artists }
 
@@ -257,6 +265,9 @@ final class StoreFolderPage {
     }
 
     func stop() {
+        if isLoaded, !isEmpty {
+            browse?.folderPlace = Place(sourceID: sourceID, selection: selection, openFolders: openFolders, openServerLists: openServerLists)
+        }
         sources.onValueChanged = nil
         sources.stop()
         tree.stop()
@@ -315,6 +326,24 @@ final class StoreFolderPage {
         _ = playback.playNext(tracks)
     }
 
+    /// `false`: what was open is no longer there.
+    private func go(to place: Place) -> Bool {
+        openFolders = place.openFolders
+        switch place.selection {
+        case .server(let id, let part):
+            guard servers.value?.contains(where: { $0.id == id }) == true else { return false }
+            select(server: id, part: part)
+            openServerLists = place.openServerLists
+        case .standalone:
+            select(.standalone)
+        case .all, .folder:
+            guard let id = place.sourceID, directorySources.contains(where: { $0.id == id }) else { return false }
+            select(source: id)
+            if case .folder = place.selection { select(place.selection) }
+        }
+        return true
+    }
+
     /// Keep the chosen source while it exists, else take the first: a
     /// folder, or a server in a library without folders.
     private func sourcesChanged() {
@@ -327,6 +356,10 @@ final class StoreFolderPage {
         }
         let directories = directorySources
         if let sourceID, directories.contains(where: { $0.id == sourceID }) { return }
+        if let place = browse?.folderPlace {
+            browse?.folderPlace = nil
+            if go(to: place) { return }
+        }
         if let first = directories.first {
             select(source: first.id)
         } else if let server = servers.value?.first {

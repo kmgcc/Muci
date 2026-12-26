@@ -60,6 +60,7 @@ private struct StoreFolderContent: View {
     @State private var layout = HomeWindowLayoutState.shared
     @State private var bindingQuestion: PlaylistBindingQuestion?
     @State private var pendingRemoval: SourceRow?
+    @State private var isAdding = false
 
     /// Below it the two panes no longer fit side by side.
     private static let stackedLayoutBreakpoint: CGFloat = 680
@@ -92,6 +93,7 @@ private struct StoreFolderContent: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .sourceRemovalConfirmation($pendingRemoval, in: session)
+        .addsMusicSource(isPresented: $isAdding, to: session, uiState: uiState)
         .onAppear {
             selectable.itemCount = page.visibleTracks.count
             browse.setActiveCollectionPage(selectable)
@@ -164,9 +166,7 @@ private struct StoreFolderContent: View {
                 Task { await session.sync?.scanAll() }
             }
             .disabled(page.directorySources.isEmpty || session.sync?.scanning.isEmpty != true)
-            headerButton("添加音乐", systemImage: "plus") {
-                Task { await session.importer?.importFromPicker(origin: .setup) }
-            }
+            headerButton("添加音乐来源", systemImage: "plus") { isAdding = true }
         }
         .padding(.leading, 10)
         .padding(.bottom, 4)
@@ -555,12 +555,10 @@ private struct StoreFolderContent: View {
                 Image(systemName: "folder.badge.plus")
                     .font(.system(size: 28, weight: .medium))
                     .foregroundStyle(themeStore.accentColor)
-                Text("添加音乐文件夹，按原有的层级浏览歌曲。")
+                Text("添加音乐文件夹或音乐服务器，在这里分别浏览。")
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                Button("添加音乐…") {
-                    Task { await session.importer?.importFromPicker(origin: .setup) }
-                }
+                Button("添加音乐来源…") { isAdding = true }
                 .buttonStyle(AppPanelButtonStyle())
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

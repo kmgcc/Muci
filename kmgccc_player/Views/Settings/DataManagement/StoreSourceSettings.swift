@@ -22,8 +22,6 @@ struct StoreSourceSettings: View {
     /// What the library holds, whoever changed it.
     @State private var servers = LiveQueryModel<[ServerOverview]>()
     @State private var isAdding = false
-    @State private var addsLocalFiles = false
-    @State private var chosenMode: MusicLibraryMode?
     @State private var stored = LiveQueryModel<StoreFilePreferences>()
     /// What the controls show: a choice made here shows before it is saved.
     @State private var preferences = StoreFilePreferences()
@@ -57,30 +55,7 @@ struct StoreSourceSettings: View {
             stored.stop()
         }
         .sourceRemovalConfirmation($pendingRemoval, in: session)
-        .sheet(isPresented: $isAdding, onDismiss: addLocalFiles) {
-            if let service = session.servers {
-                MusicSourceSheet(service: service, libraryName: session.info?.displayName ?? "", asksForMode: session.mode == .undecided) { mode in
-                    chosenMode = mode
-                    addsLocalFiles = true
-                }
-            }
-        }
-    }
-
-    /// Once the sheet is gone: the file panel hangs on the same window.
-    private func addLocalFiles() {
-        guard addsLocalFiles else { return }
-        addsLocalFiles = false
-        Task {
-            guard let urls = await StoreImportService.pickFiles() else { return }
-            if let chosenMode, session.mode == .undecided {
-                do { try await session.chooseMode(chosenMode) } catch {
-                    Log.error("[StoreSourceSettings] library mode not saved: \(error)", category: .library)
-                    return appSession.uiState.showSidebarNotice("未能保存存放方式", style: .warning)
-                }
-            }
-            await session.importer?.importFiles(urls, to: .init(), origin: .setup)
-        }
+        .addsMusicSource(isPresented: $isAdding, to: session, uiState: appSession.uiState)
     }
 
     private var sourceSection: some View {

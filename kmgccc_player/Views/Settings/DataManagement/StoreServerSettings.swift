@@ -316,3 +316,46 @@ extension OperationStatus {
         }
     }
 }
+
+extension View {
+    /// The one way to add a source to the open library, wherever it is asked for.
+    func addsMusicSource(isPresented: Binding<Bool>, to session: StoreLibrarySession, uiState: UIStateViewModel) -> some View {
+        modifier(MusicSourceAdding(isPresented: isPresented, session: session, uiState: uiState))
+    }
+}
+
+private struct MusicSourceAdding: ViewModifier {
+    @Binding var isPresented: Bool
+    let session: StoreLibrarySession
+    let uiState: UIStateViewModel
+
+    @State private var addsLocalFiles = false
+    @State private var chosenMode: MusicLibraryMode?
+
+    func body(content: Content) -> some View {
+        content.sheet(isPresented: $isPresented, onDismiss: addLocalFiles) {
+            if let service = session.servers {
+                MusicSourceSheet(service: service, libraryName: session.info?.displayName ?? "", asksForMode: session.mode == .undecided) { mode in
+                    chosenMode = mode
+                    addsLocalFiles = true
+                }
+            }
+        }
+    }
+
+    /// Once the sheet is gone: the file panel hangs on the same window.
+    private func addLocalFiles() {
+        guard addsLocalFiles else { return }
+        addsLocalFiles = false
+        Task {
+            guard let urls = await StoreImportService.pickFiles() else { return }
+            if let chosenMode, session.mode == .undecided {
+                do { try await session.chooseMode(chosenMode) } catch {
+                    Log.error("[StoreSourceSettings] library mode not saved: \(error)", category: .library)
+                    return uiState.showSidebarNotice("未能保存存放方式", style: .warning)
+                }
+            }
+            await session.importer?.importFiles(urls, to: .init(), origin: .setup)
+        }
+    }
+}
