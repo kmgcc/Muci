@@ -11,8 +11,10 @@
 //  page.setup       step: library, music, server, added, close
 //  page.sheet       name: picker, source, server, plugin, track and sources (trackID);
 //                   closes with name: close
-//  page.source      the first server on the sources page; album, artist: one of its lists
+//  page.source      a server on the sources page, the first or by name; album, artist: one of its lists
 //  page.search      text; searches the source shown
+//  page.scroll      points per second, seconds, list: 0 is the longest on the page; from: 0...1;
+//                   answers with the time between frames
 //  page.onboarding  step: open, next, back, local, server, close
 //  page.snapshot    folder; the App draws its own windows into PNG files
 //  server.verify    server, account, service    into the new library's sources
@@ -116,7 +118,9 @@ enum DebugPages {
 
         case "page.source":
             guard let session = appSession.storeSession, let browse = session.browse,
-                  let server = try await session.read({ try $0.servers() }).first else { throw DebugActionError("No server.") }
+                  let server = try await session.read({ try $0.servers() }).first(where: { server in
+                      params["name"]?.stringValue.map { server.displayName == $0 } ?? true
+                  }) else { throw DebugActionError("No server.") }
             let part = params["album"]?.stringValue.map(ServerPart.album) ?? params["artist"]?.stringValue.map(ServerPart.artist)
             browse.select(.home)
             appSession.uiState.showLibrary()
@@ -128,6 +132,14 @@ enum DebugPages {
 
         case "page.search":
             appSession.storeSession?.browse?.folderSearchText = params["text"]?.stringValue ?? ""
+
+        case "page.scroll":
+            let lists = NSApp.windows.filter(\.isVisible).compactMap(\.contentView).flatMap(scrollViews)
+                .sorted { ($0.documentView?.frame.height ?? 0) > ($1.documentView?.frame.height ?? 0) }
+            let index = Int(params["list"]?.numberValue ?? 0)
+            guard lists.indices.contains(index) else { throw DebugActionError("Nothing scrolls here.") }
+            return await DebugScroll(lists[index], speed: params["speed"]?.numberValue ?? 3000,
+                                     from: params["from"]?.numberValue ?? 0).run(seconds: params["seconds"]?.numberValue ?? 5)
 
         case "recording.sources", "recording.merge", "recording.separate":
             guard let session = appSession.storeSession else { throw DebugActionError("No library is open.") }
@@ -169,6 +181,10 @@ enum DebugPages {
         default: throw DebugActionError("Unknown page action \(action).")
         }
         return try await state(appSession)
+    }
+
+    private static func scrollViews(in view: NSView) -> [NSScrollView] {
+        ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrollViews)
     }
 
     /// Glass is missing from these, and some pages come out blank.
@@ -224,6 +240,58 @@ enum DebugPages {
                 ])
             }),
         ])
+    }
+}
+
+/// Moves a list once per display refresh and notes when each refresh came.
+@MainActor
+private final class DebugScroll: NSObject {
+    private let list: NSScrollView
+    private let speed: Double
+    private var last: CFTimeInterval?
+    private var gaps: [Double] = []
+    private var refresh = 0.0
+
+    init(_ list: NSScrollView, speed: Double, from: Double) {
+        self.list = list
+        self.speed = speed
+        super.init()
+        move(to: from * room)
+    }
+
+    private var room: Double { max(0, (list.documentView?.frame.height ?? 0) - list.contentView.bounds.height) }
+
+    private func move(to y: Double) {
+        list.contentView.scroll(to: NSPoint(x: list.contentView.bounds.minX, y: min(max(0, y), room)))
+        list.reflectScrolledClipView(list.contentView)
+    }
+
+    func run(seconds: Double) async -> AutomationJSONValue {
+        try? await Task.sleep(for: .seconds(1))
+        let started = list.contentView.bounds.minY
+        let link = list.displayLink(target: self, selector: #selector(step))
+        link.add(to: .main, forMode: .common)
+        try? await Task.sleep(for: .seconds(seconds))
+        link.invalidate()
+        let sorted = gaps.sorted()
+        func at(_ part: Double) -> AutomationJSONValue { .number(sorted.isEmpty ? 0 : sorted[Int(Double(sorted.count - 1) * part)] * 1000) }
+        return .object([
+            "height": .number(room), "moved": .number(list.contentView.bounds.minY - started),
+            "refreshMs": .number(refresh * 1000), "frames": .number(Double(gaps.count)),
+            "medianMs": at(0.5), "p99Ms": at(0.99), "worstMs": at(1),
+            "late": .number(Double(gaps.count { $0 > refresh * 1.5 })),
+            "over50ms": .number(Double(gaps.count { $0 > 0.05 })),
+        ])
+    }
+
+    @objc private func step(_ link: CADisplayLink) {
+        let now = CACurrentMediaTime()
+        refresh = link.duration
+        if let last {
+            gaps.append(now - last)
+            move(to: list.contentView.bounds.minY + speed * (now - last))
+        }
+        last = now
     }
 }
 
