@@ -9,13 +9,20 @@
 //
 //  page.settings    category, anchor
 //  page.setup       step: library, music, server, added, close
-//  page.sheet       name: picker, source, server, plugin; closes with name: close
+//  page.sheet       name: picker, source, server, plugin, track and sources (trackID);
+//                   closes with name: close
+//  page.source      the first server on the sources page; album, artist: one of its lists
+//  page.search      text; searches the source shown
 //  page.onboarding  step: open, next, back, local, server, close
 //  page.snapshot    folder; the App draws its own windows into PNG files
 //  server.verify    server, account, service    into the new library's sources
 //  server.create    name, folder                the new library, as collected
 //  server.add       server, account, service    into the open library
 //  server.state                                 the open library and its servers
+//  server.lyrics                                asks the servers for every song's lyrics
+//  recording.sources    trackID                 its versions and what may be the same
+//  recording.merge      trackID, otherID
+//  recording.separate   trackID
 //
 
 #if DEBUG
@@ -70,9 +77,15 @@ enum DebugPages {
                     ?? ServerDraft(pluginID: plugin.id)))
             case "plugin":
                 AnyView(PluginDetailSettingsView(pluginID: plugin.id).groupBoxStyle(SettingsWindowGroupBoxStyle()).frame(width: 760, height: 520))
+            case "track": AnyView(TrackEditSheet(editor: StoreTrackEditor(session: session), trackID: try trackID(params)))
+            case "sources":
+                AnyView(TrackSourcesSection(editor: StoreTrackEditor(session: session), trackID: try trackID(params)).padding(20).frame(width: 550))
             default: throw DebugActionError("Unknown sheet.")
             }
+            guard let environment = WindowLibraryEnvironment(appSession) else { throw DebugActionError("The library is not ready.") }
             let shown = NSWindow(contentViewController: NSHostingController(rootView: view
+                .windowLibraryEnvironment(environment)
+                .environment(AppSettings.shared)
                 .appPopupAppearance()
                 .environmentObject(appSession)
                 .environmentObject(ThemeStore.shared)))
@@ -100,6 +113,41 @@ enum DebugPages {
         case "page.snapshot":
             guard let folder = params["folder"]?.stringValue else { throw DebugActionError("page.snapshot needs a folder.") }
             return .object(["files": .array(try snapshot(into: URL(fileURLWithPath: folder, isDirectory: true)).map { .string($0) })])
+
+        case "page.source":
+            guard let session = appSession.storeSession, let browse = session.browse,
+                  let server = try await session.read({ try $0.servers() }).first else { throw DebugActionError("No server.") }
+            let part = params["album"]?.stringValue.map(ServerPart.album) ?? params["artist"]?.stringValue.map(ServerPart.artist)
+            browse.select(.home)
+            appSession.uiState.showLibrary()
+            // The page goes when its view does.
+            try await Task.sleep(for: .milliseconds(600))
+            browse.folderPlace = .init(sourceID: nil, selection: .server(server.id, part), openFolders: [:],
+                                       openServerLists: Set(StoreFolderPage.ServerList.allCases))
+            browse.select(.folders)
+
+        case "page.search":
+            appSession.storeSession?.browse?.folderSearchText = params["text"]?.stringValue ?? ""
+
+        case "recording.sources", "recording.merge", "recording.separate":
+            guard let session = appSession.storeSession else { throw DebugActionError("No library is open.") }
+            let editor = StoreTrackEditor(session: session), id = try trackID(params)
+            if action == "recording.merge" {
+                guard let other = params["otherID"]?.stringValue else { throw DebugActionError("recording.merge needs otherID.") }
+                try await editor.merge([id.uuidString, other])
+            } else if action == "recording.separate" {
+                try await editor.separate(id.uuidString)
+            }
+            let sources = try await editor.sources(of: id)
+            func list(_ versions: [TrackVersion]) -> AutomationJSONValue { .array(versions.map { .string(String(describing: $0)) }) }
+            return .object(["versions": list(sources.versions), "candidates": list(sources.candidates)])
+
+        case "server.lyrics":
+            guard let session = appSession.storeSession, let servers = session.servers else { throw DebugActionError("No library is open.") }
+            let songs = try await session.read { try $0.trackIDs(scope: .all, sort: .title).value }
+            var found = 0
+            for song in songs where try await servers.fillLyrics(song) { found += 1 }
+            return .object(["songs": .number(Double(songs.count)), "found": .number(Double(found))])
 
         case "server.verify": flow.accept(try await verified(params))
 
@@ -134,6 +182,11 @@ enum DebugPages {
             try data.write(to: folder.appendingPathComponent(name))
             return "\(name) \(window.title) \(Int(window.frame.width))x\(Int(window.frame.height))"
         }
+    }
+
+    private static func trackID(_ params: [String: AutomationJSONValue]) throws -> UUID {
+        guard let id = params["trackID"]?.stringValue.flatMap(UUID.init(uuidString:)) else { throw DebugActionError("Needs trackID.") }
+        return id
     }
 
     private static var serverType: MusicSourceType? { MusicPlugins.shared.sourceTypes.first { !$0.isLocalFiles } }

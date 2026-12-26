@@ -393,7 +393,7 @@ struct DebugAutomationHandler {
         case "remote.connect", "remote.tracks", "remote.play", "remote.state":
             return try await DebugRemotePlayback.perform(action, params: params, appSession: appSession)
 
-        case _ where action.hasPrefix("page.") || action.hasPrefix("server."):
+        case _ where action.hasPrefix("page.") || action.hasPrefix("server.") || action.hasPrefix("recording."):
             return try await DebugPages.perform(action, params: params, appSession: appSession)
 
         case "playback.playTrack":
