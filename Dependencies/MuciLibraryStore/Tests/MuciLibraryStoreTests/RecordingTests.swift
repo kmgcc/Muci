@@ -126,6 +126,11 @@ import Testing
         #expect(RecordingIdentity.markers(in: "Alive\nOlive Tree").isEmpty)
     }
 
+    @Test func songsOfNoAlbumKeepTheirOwnCovers() async throws {
+        let store = try await make([remote("1", "One", album: "", artwork: "c1"), remote("2", "Two", album: "", artwork: "c2")])
+        #expect(Set(try store.missingServerArtwork("NAS").map(\.id)) == ["c1", "c2"])
+    }
+
     @Test func anAlbumTakesOneCoverFromItsServer() async throws {
         let store = try await make([remote("1", "One", artwork: "c1"), remote("2", "Two", artwork: "c2"), remote("3", "Three", album: "Other")])
         let wanted = try store.missingServerArtwork("NAS")
