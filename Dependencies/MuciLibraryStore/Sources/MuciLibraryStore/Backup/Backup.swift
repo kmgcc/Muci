@@ -17,7 +17,6 @@ public enum BackupError: Error, Equatable {
     case verifyFailed(String)
     case wrongLibrary
     case newerSchema
-    case olderSchema
 }
 
 /// design §15: Online Backup API from one read snapshot, single-file
@@ -199,12 +198,15 @@ extension LibraryStore {
         let currentID = try pool.read { db in try String.fetchOne(db, sql: "SELECT id FROM library") ?? "" }
         guard info.libraryID == currentID else { throw BackupError.wrongLibrary }
         if info.schemaVersion > Schema.currentVersion { throw BackupError.newerSchema }
-        if info.schemaVersion < Schema.currentVersion { throw BackupError.olderSchema }
+        // The backup itself stays as it is; an older one is upgraded as a copy.
+        let older = info.schemaVersion < Schema.currentVersion ? rootURL.appendingPathComponent("Library.sqlite.restoring") : nil
+        defer { if let older { Self.removeDatabase(older) } }
+        if let older { try Self.copyUpgraded(url, to: older) }
         let forced = try createBackup(named: "pre-restore-" + Self.backupStamp())
         let start = Date()
         var config = Configuration()
         config.readonly = true
-        let source = try DatabaseQueue(path: url.path, configuration: config)
+        let source = try DatabaseQueue(path: (older ?? url).path, configuration: config)
         defer { try? source.close() }
         try pool.writeWithoutTransaction { dest in
             try dest.execute(sql: "PRAGMA synchronous = FULL; PRAGMA fullfsync = ON")
@@ -216,6 +218,19 @@ extension LibraryStore {
         }
         try pool.releaseMemory()
         return (forced, info.changeSeq, Date().timeIntervalSince(start) * 1000)
+    }
+
+    static func removeDatabase(_ url: URL) {
+        for suffix in ["", "-journal", "-wal", "-shm"] { try? FileManager.default.removeItem(atPath: url.path + suffix) }
+    }
+
+    /// A copy of a backup, in the current version.
+    static func copyUpgraded(_ backup: URL, to copy: URL) throws {
+        removeDatabase(copy)
+        try FileManager.default.copyItem(at: backup, to: copy)
+        let queue = try DatabaseQueue(path: copy.path)
+        defer { try? queue.close() }
+        try SchemaUpgrade.run(queue)
     }
 
     // MARK: Backups on their own

@@ -111,7 +111,8 @@ enum DebugRemotePlayback {
                 queue.append(Track(
                     title: song.title, artist: song.artists.map(\.name).joined(separator: "、"), album: song.album?.title ?? "",
                     duration: Double(song.milliseconds ?? 0) / 1000,
-                    mediaLocator: .remote(RemoteTrackID(source: connectionID, item: song.id))))
+                    mediaLocator: .remote(RemoteTrackID(source: connectionID, item: song.id)),
+                    isInLibrary: false))
             }
         }
         return queue

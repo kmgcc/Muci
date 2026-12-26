@@ -228,7 +228,7 @@ extension LibraryStore {
         LEFT JOIN audio_analysis a ON a.media_asset_id = t.media_asset_id AND a.kind = :kind AND a.segment_key = \(segmentSQL)
         LEFT JOIN background_job j ON j.kind = :job AND j.target_type = 'media_asset' AND j.state IN ('queued', 'running', 'failed')
           AND j.target_id = t.media_asset_id || '|' || \(segmentSQL)
-        WHERE t.availability = 'available'
+        WHERE t.availability = 'available' AND ml.kind != 'remote'
         """
 
     /// Playable audio with no result, or a stale one, each shared file once:
@@ -349,7 +349,7 @@ extension LibraryStore {
                 LEFT JOIN motion_alignment a ON a.media_asset_id = t.media_asset_id AND a.motion_hash = shown.motion_hash AND a.segment_key = \(Self.segmentSQL)
                 LEFT JOIN background_job j ON j.kind = 'motion.align' AND j.target_type = 'media_asset' AND j.state IN ('queued', 'running', 'failed')
                   AND j.target_id = t.media_asset_id || '|' || \(Self.segmentSQL) || '|' || shown.motion_hash
-                WHERE t.availability = 'available' AND t.duration_ms >= 30000 AND \(length) >= 60000
+                WHERE t.availability = 'available' AND ml.kind != 'remote' AND t.duration_ms >= 30000 AND \(length) >= 60000
                   AND abs(\(length) - t.duration_ms) <= max(20000, t.duration_ms / 5)
                 ORDER BY t.id, shown.motion_hash
                 """, arguments: ["now": now])

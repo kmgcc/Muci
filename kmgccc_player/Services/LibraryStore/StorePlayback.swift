@@ -10,11 +10,13 @@
 
 import Foundation
 import MuciLibraryStore
+import PluginKit
 
 nonisolated enum StorePlaybackTracks {
     /// The playback `Track` of one snapshot. Managed media resolves under
     /// the library root (`Media/…`); referenced media through its source
-    /// memberships first, then its file bookmarks, primary location first.
+    /// memberships first, then its file bookmarks, primary location first;
+    /// a song on a server through its connection.
     static func track(_ item: PlaybackSnapshot, libraryRoot: URL) -> Track? {
         guard let id = UUID(uuidString: item.id), let locator = locator(item) else { return nil }
         var properties = TrackAudioProperties(
@@ -78,7 +80,10 @@ nonisolated enum StorePlaybackTracks {
             guard let path = primary.managedPath else { return nil }
             return .managed(libraryRelativePath: "Media/" + path)
         }
-        let referenced = item.locations.filter { !$0.isManaged }
+        if let remote = primary.remote {
+            return .remote(RemoteTrackID(source: SourceInstanceID(remote.serverID), item: remote.itemID))
+        }
+        let referenced = item.locations.filter { !$0.isManaged && $0.remote == nil }
         guard let first = referenced.first else { return nil }
         let alternates = referenced.dropFirst().map { location in
             ReferencedTrackLocation(

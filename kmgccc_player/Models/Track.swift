@@ -64,7 +64,8 @@ nonisolated final class Track: Identifiable, Hashable, Equatable, @unchecked Sen
         mediaLocator: TrackMediaLocator = .referenced(ReferencedFileLocator(fileBookmarkData: Data(), lastKnownPath: "")),
         availability: TrackAvailability = .available,
         audioProperties: TrackAudioProperties? = nil,
-        libraryRootSnapshot: String = ""
+        libraryRootSnapshot: String = "",
+        isInLibrary: Bool = true
     ) {
         self.id = id
         self.title = title
@@ -86,6 +87,7 @@ nonisolated final class Track: Identifiable, Hashable, Equatable, @unchecked Sen
         self.availability = availability
         self.audioProperties = audioProperties
         self.libraryRootSnapshot = libraryRootSnapshot
+        self.isInLibrary = isInLibrary
     }
 
     static func == (lhs: Track, rhs: Track) -> Bool { lhs.id == rhs.id }
@@ -96,9 +98,9 @@ nonisolated final class Track: Identifiable, Hashable, Equatable, @unchecked Sen
 
     var hasArtwork: Bool { artworkHash != nil }
 
-    /// Songs from a server are played without being in the library: plays,
-    /// likes and lookups are not recorded for them.
-    var isInLibrary: Bool { !mediaLocator.isRemote }
+    /// False for a song that is only played: plays, likes and lookups are not
+    /// recorded for it.
+    let isInLibrary: Bool
 
     /// The part of the file this song plays; nil for a whole file.
     var mediaSelection: AudioMediaSelection? {

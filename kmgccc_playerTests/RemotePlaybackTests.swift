@@ -321,7 +321,7 @@ final class RemotePlaybackTests: XCTestCase {
     }
 
     private func remote(_ source: SourceInstanceID, _ item: String) -> Track {
-        Track(title: item, duration: 3, mediaLocator: .remote(RemoteTrackID(source: source, item: item)))
+        Track(title: item, duration: 3, mediaLocator: .remote(RemoteTrackID(source: source, item: item)), isInLibrary: false)
     }
 
     private func local(_ file: String, _ root: URL) -> Track {

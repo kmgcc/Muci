@@ -65,6 +65,7 @@ public struct TrackRecord: Sendable, Equatable, Identifiable {
         public var lastKnownPath: String?
         public var isPrimary: Bool
         public var availability: String
+        public var remote: RemoteItem?
     }
 
     public var id: String
@@ -373,7 +374,8 @@ extension LibraryStore {
                 """, arguments: [json]) {
                 locations[row["media_asset_id"], default: []].append(TrackRecord.Location(
                     id: row["id"], sourceID: row["source_id"], relativePath: row["relative_path"], managedPath: row["managed_path"],
-                    lastKnownPath: row["last_known_path"], isPrimary: row["is_primary"], availability: row["availability"]))
+                    lastKnownPath: row["last_known_path"], isPrimary: row["is_primary"], availability: row["availability"],
+                    remote: RemoteItem(row)))
             }
             var records: [String: TrackRecord] = [:]
             for row in try Row.fetchAll(db, sql: """

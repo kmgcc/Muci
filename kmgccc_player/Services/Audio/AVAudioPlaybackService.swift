@@ -59,7 +59,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
     /// Playback is wanted but waits for a server.
     var isBuffering: Bool {
         guard isPlaying else { return false }
-        return rendererIsBuffering || (audioFile == nil && prepTask != nil && currentTrack?.isInLibrary == false)
+        return rendererIsBuffering || (audioFile == nil && prepTask != nil && currentTrack?.mediaLocator.isRemote == true)
     }
 
     /// Seconds of the current song that play without waiting; `nil` for
@@ -1238,7 +1238,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
             "[RendererAudio] stopped track=\(currentTrack?.id.uuidString ?? "nil") position=\(String(format: "%.3f", currentTime))s segment=\(segmentID?.uuidString ?? "unassociated") error=\(error)",
             category: .audio
         )
-        if case .sourceError(let reason) = error, currentTrack?.isInLibrary == false {
+        if case .sourceError(let reason) = error, currentTrack?.mediaLocator.isRemote == true {
             lastPlaybackFailure = RemoteAudioError(reason).localizedDescription
         } else {
             lastPlaybackFailure = error.localizedDescription
@@ -1654,7 +1654,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         guard canPrefetchNextTrack else { return }
 
         let remaining = duration - currentTime
-        let isNextRemote = nextQueuedTrack?.isInLibrary == false
+        let isNextRemote = nextQueuedTrack?.mediaLocator.isRemote == true
         guard remaining <= (isNextRemote ? Self.remotePrefetchLeadSeconds : Self.gaplessPrefetchLeadSeconds) else { return }
         if isNextRemote, secondsAhead < Self.comfortableSeconds { return }
 
@@ -1676,7 +1676,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         guard audioFile?.remote != nil else { return }
         if secondsAhead < Self.scarceSeconds {
             next?.setPaused(true)
-            if prefetchTask != nil, nextQueuedTrack?.isInLibrary == false {
+            if prefetchTask != nil, nextQueuedTrack?.mediaLocator.isRemote == true {
                 _ = resetGaplessSchedulingState(reason: "current song needs the connection")
             }
         } else if secondsAhead >= Self.comfortableSeconds {

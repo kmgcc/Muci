@@ -117,10 +117,10 @@ public struct MetadataSourceValue: Sendable, Equatable {
 }
 
 public struct MediaLocationInfo: Sendable, Equatable {
-    public enum Kind: String, Sendable { case managed, referenced }
+    public enum Kind: String, Sendable { case managed, referenced, remote }
     public var kind: Kind
     /// Managed: path inside `Media/`. Referenced: the source path joined
-    /// with the relative path, or the last known path.
+    /// with the relative path, or the last known path. Remote: nil.
     public var path: String?
     public var sourceID: String?
     public var availability: String

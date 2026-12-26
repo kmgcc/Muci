@@ -4,6 +4,17 @@ import GRDB
 /// One physical place of a track's media (design §2.1, §8.5). Managed paths
 /// are relative to `Media/`; referenced ones to their source root, with the
 /// file bookmark as the fallback.
+/// A song of a music server.
+public struct RemoteItem: Sendable, Equatable {
+    public var serverID: String
+    public var itemID: String
+
+    init?(_ row: Row) {
+        guard let server: String = row["server_id"], let item: String = row["remote_item_id"] else { return nil }
+        (serverID, itemID) = (server, item)
+    }
+}
+
 public struct PlaybackLocation: Sendable, Equatable {
     public var id: String
     public var isManaged: Bool
@@ -17,6 +28,8 @@ public struct PlaybackLocation: Sendable, Equatable {
     /// Set when the location is audio extracted from a video; the source
     /// relative path then names the video, and only the bookmark plays.
     public var videoSource: String?
+    /// Set for a song that is on a server instead of on this Mac.
+    public var remote: RemoteItem?
 }
 
 /// A file beside the media: WavPack correction (`wvc`) or a CUE sheet (`cue`).
@@ -161,7 +174,7 @@ extension LibraryStore {
                     id: row["id"], isManaged: (row["kind"] as String) == "managed", managedPath: row["managed_path"],
                     sourceID: row["source_id"], relativePath: row["relative_path"], bookmark: row["file_bookmark"],
                     lastKnownPath: row["last_known_path"], isPrimary: row["is_primary"], availability: row["availability"],
-                    videoSource: row["video_source"]))
+                    videoSource: row["video_source"], remote: RemoteItem(row)))
             }
             var companions: [String: [PlaybackCompanion]] = [:]
             for row in try Row.fetchAll(db, sql: """

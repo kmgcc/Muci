@@ -1,0 +1,125 @@
+import Foundation
+import GRDB
+
+/// Brings a library database of an earlier version to the current one. A step
+/// says what one version changed and stays as it is when the schema moves on;
+/// `Schema.create` is what all steps together arrive at.
+enum SchemaUpgrade {
+    /// The version each step starts from.
+    private static let steps: [Int32: @Sendable (Database) throws -> Void] = [1: serversAndRepeatedEntries]
+
+    /// All steps in one transaction: a database is either as it was or
+    /// current. The caller has made a backup if the file matters.
+    static func run(_ writer: some DatabaseWriter) throws {
+        try writer.barrierWriteWithoutTransaction { db in
+            // Tables are rebuilt, which needs the references to rest. Has no
+            // effect inside a transaction.
+            try db.execute(sql: "PRAGMA foreign_keys = OFF; PRAGMA synchronous = FULL; PRAGMA fullfsync = ON")
+            defer { try? db.execute(sql: "PRAGMA foreign_keys = ON; PRAGMA synchronous = NORMAL; PRAGMA fullfsync = OFF") }
+            try db.inTransaction(.immediate) {
+                var version = try Schema.version(db)
+                while version < Schema.currentVersion {
+                    guard let step = steps[version] else { throw LibraryStoreError.notAMuciLibrary }
+                    try step(db)
+                    version += 1
+                }
+                guard try Row.fetchOne(db, sql: "PRAGMA foreign_key_check") == nil else { throw LibraryStoreError.damaged }
+                try db.execute(sql: "PRAGMA user_version = \(version)")
+                return .commit
+            }
+        }
+    }
+
+    /// 1 (Muci 2.6.0) → 2: music servers, songs that are on one, and
+    /// playlists that hold a song more than once.
+    private static func serversAndRepeatedEntries(_ db: Database) throws {
+        try db.execute(sql: """
+        -- Music servers, each with one account. The password is in the keychain.
+        CREATE TABLE server (
+          id TEXT PRIMARY KEY,
+          plugin_id TEXT NOT NULL,
+          display_name TEXT NOT NULL,
+          account TEXT NOT NULL,
+          created_at INTEGER
+        ) STRICT;
+        -- The addresses of one server over different networks, the preferred one first.
+        CREATE TABLE server_route (
+          server_id TEXT NOT NULL REFERENCES server(id) ON DELETE CASCADE,
+          position INTEGER NOT NULL,
+          url TEXT NOT NULL,
+          PRIMARY KEY (server_id, position)
+        ) STRICT, WITHOUT ROWID;
+
+        CREATE TABLE media_location_new (
+          id TEXT PRIMARY KEY,
+          media_asset_id TEXT NOT NULL REFERENCES media_asset(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL CHECK (kind IN ('managed','referenced','remote')),
+          managed_path TEXT,
+          source_id TEXT REFERENCES source(id) ON DELETE SET NULL,
+          relative_path TEXT,
+          file_bookmark BLOB,
+          last_known_path TEXT,
+          -- A song of a server, by the server's own ID.
+          server_id TEXT REFERENCES server(id) ON DELETE RESTRICT,
+          remote_item_id TEXT,
+          is_primary INTEGER NOT NULL,
+          availability TEXT NOT NULL,
+          availability_checked_at INTEGER,
+          volume_uuid TEXT,
+          file_id INTEGER,
+          size INTEGER NOT NULL DEFAULT 0,
+          mtime_ns INTEGER NOT NULL DEFAULT 0,
+          partial_digest TEXT,
+          content_digest TEXT,
+          video_source TEXT,
+          CHECK ((kind = 'remote') = (server_id IS NOT NULL) AND (kind = 'remote') = (remote_item_id IS NOT NULL))
+        ) STRICT;
+        INSERT INTO media_location_new (id, media_asset_id, kind, managed_path, source_id, relative_path, file_bookmark, last_known_path,
+          is_primary, availability, availability_checked_at, volume_uuid, file_id, size, mtime_ns, partial_digest, content_digest, video_source)
+        SELECT id, media_asset_id, kind, managed_path, source_id, relative_path, file_bookmark, last_known_path,
+          is_primary, availability, availability_checked_at, volume_uuid, file_id, size, mtime_ns, partial_digest, content_digest, video_source
+        FROM media_location;
+        DROP TABLE media_location;
+        ALTER TABLE media_location_new RENAME TO media_location;
+        CREATE UNIQUE INDEX media_location_primary ON media_location(media_asset_id) WHERE is_primary = 1;
+        CREATE UNIQUE INDEX media_location_path ON media_location(source_id, relative_path) WHERE source_id IS NOT NULL;
+        CREATE UNIQUE INDEX media_location_managed ON media_location(managed_path) WHERE managed_path IS NOT NULL;
+        CREATE UNIQUE INDEX media_location_remote ON media_location(server_id, remote_item_id) WHERE server_id IS NOT NULL;
+        CREATE INDEX media_location_identity ON media_location(volume_uuid, file_id);
+        CREATE INDEX media_location_asset ON media_location(media_asset_id);
+        CREATE TRIGGER media_location_mode_insert BEFORE INSERT ON media_location
+        WHEN NEW.kind != 'remote' AND NEW.kind != (SELECT CASE mode WHEN 'managed' THEN 'managed' ELSE 'referenced' END FROM library)
+        BEGIN SELECT RAISE(ABORT, 'location kind does not match library mode'); END;
+
+        CREATE TABLE playlist_entry_source_new (
+          playlist_id TEXT NOT NULL REFERENCES playlist(id) ON DELETE CASCADE,
+          track_id TEXT NOT NULL REFERENCES track(id) ON DELETE CASCADE,
+          binding_id TEXT NOT NULL REFERENCES playlist_source_binding(id) ON DELETE CASCADE,
+          PRIMARY KEY (playlist_id, track_id, binding_id)
+        ) STRICT, WITHOUT ROWID;
+        INSERT INTO playlist_entry_source_new SELECT playlist_id, track_id, binding_id FROM playlist_entry_source;
+        DROP TABLE playlist_entry_source;
+        ALTER TABLE playlist_entry_source_new RENAME TO playlist_entry_source;
+        CREATE INDEX playlist_entry_source_binding ON playlist_entry_source(binding_id);
+        CREATE TABLE playlist_entry_new (
+          id INTEGER PRIMARY KEY,
+          playlist_id TEXT NOT NULL REFERENCES playlist(id) ON DELETE CASCADE,
+          track_id TEXT NOT NULL REFERENCES track(id) ON DELETE CASCADE,
+          position INTEGER NOT NULL,
+          added_at INTEGER,
+          manual INTEGER NOT NULL
+        ) STRICT;
+        INSERT INTO playlist_entry_new (playlist_id, track_id, position, added_at, manual)
+        SELECT playlist_id, track_id, position, added_at, manual FROM playlist_entry ORDER BY playlist_id, position;
+        DROP TABLE playlist_entry;
+        ALTER TABLE playlist_entry_new RENAME TO playlist_entry;
+        CREATE INDEX playlist_entry_member ON playlist_entry(playlist_id, track_id);
+        CREATE INDEX playlist_entry_position ON playlist_entry(playlist_id, position);
+        CREATE INDEX playlist_entry_track ON playlist_entry(track_id);
+        CREATE TRIGGER playlist_entry_delete_cleanup AFTER DELETE ON playlist_entry
+        WHEN NOT EXISTS (SELECT 1 FROM playlist_entry WHERE playlist_id = OLD.playlist_id AND track_id = OLD.track_id) BEGIN
+          DELETE FROM playlist_entry_source WHERE playlist_id = OLD.playlist_id AND track_id = OLD.track_id;
+        END;
+        """)
+    }
+}

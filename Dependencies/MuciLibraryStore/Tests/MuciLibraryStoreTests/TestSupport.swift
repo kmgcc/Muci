@@ -2,6 +2,11 @@ import Foundation
 import GRDB
 @testable import MuciLibraryStore
 
+/// Where a library can be made; nothing is there yet.
+func unusedLibraryURL() -> URL {
+    FileManager.default.temporaryDirectory.appendingPathComponent("library-\(UUID().uuidString)")
+}
+
 extension LibraryStore {
     /// File-area tests link artwork to bare owner IDs at a fixed clock;
     /// the real command (`setArtwork`) needs an existing owner and a source.

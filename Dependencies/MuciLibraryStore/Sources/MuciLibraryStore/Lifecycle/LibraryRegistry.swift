@@ -77,7 +77,7 @@ public enum LibraryFolder: Equatable, Sendable {
             let queue = try LibraryStore.queueForReading(database)
             defer { try? queue.close() }
             let info = try queue.read { db -> LibraryInfo? in
-                guard try !Schema.isEmpty(db) else { return nil }
+                guard try Schema.state(db) != .empty else { return nil }
                 return try LibraryInfo.fetch(db)
             }
             return info.map(LibraryFolder.library) ?? .empty

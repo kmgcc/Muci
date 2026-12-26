@@ -20,6 +20,8 @@ nonisolated enum LibraryManagerError: LocalizedError, Equatable {
     /// The database file is broken; a backup brings the library back.
     case damaged(URL)
     case newerFormat
+    /// An older library is backed up before it is upgraded.
+    case noSpaceToUpgrade
     /// Registered, but gone from where it was.
     case missing(String)
     case notRegistered
@@ -47,6 +49,7 @@ nonisolated enum LibraryManagerError: LocalizedError, Equatable {
         case .unreadable: "资料库文件无法读取或格式不兼容。"
         case .damaged: "资料库文件已损坏，需要从备份恢复。"
         case .newerFormat: "资料库由较新版本的 Muci 写入，请更新后打开。"
+        case .noSpaceToUpgrade: "磁盘空间不足，无法备份并升级资料库。请清理空间后重试。"
         case .missing: "找不到资料库，请重新选择位置。"
         case .notRegistered: "资料库列表已变化，请重新选择。"
         case .otherLibrary: "所选位置属于另一资料库。"
@@ -70,6 +73,7 @@ nonisolated enum LibraryManagerError: LocalizedError, Equatable {
         switch error {
         case LibraryLeaseError.inUse: LibraryManagerError.inUse
         case LibraryStoreError.newerSchema: LibraryManagerError.newerFormat
+        case _ where LibraryStoreError.isOutOfSpace(error): LibraryManagerError.noSpaceToUpgrade
         case _ where LibraryStoreError.isDamage(error): root.map(LibraryManagerError.damaged) ?? .unreadable
         case is LibraryStoreError, is LibraryLeaseError: LibraryManagerError.unreadable
         case LibraryOpenError.noLibrary: LibraryManagerError.noLibrary

@@ -93,7 +93,7 @@ public final class LibraryStore: Sendable {
             StoreFunctions.register(db)
         }
         pool = try DatabasePool(path: rootURL.appendingPathComponent("Library.sqlite").path, configuration: config)
-        try Schema.prepare(pool)
+        try Schema.prepare(pool, at: rootURL, hasLease: lease != nil)
         let locale = try pool.write { db -> String in
             if let stored = try String.fetchOne(db, sql: "SELECT value FROM library_setting WHERE key = 'collation.locale'") { return stored }
             let current = Locale.current.identifier

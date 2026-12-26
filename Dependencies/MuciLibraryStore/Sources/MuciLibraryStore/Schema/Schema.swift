@@ -1,8 +1,8 @@
 import GRDB
 
-/// The whole library database (design §3), in its one version. Libraries in
-/// the old JSON format are migrated into a new database; a database itself is
-/// never upgraded.
+/// The whole library database (design §3) in its current version. Databases
+/// of earlier versions are brought here by `SchemaUpgrade`; libraries in the
+/// old JSON format are migrated into a new database.
 enum Schema {
     static let applicationID: Int32 = 0x4D55_4349 // "MUCI"
 
@@ -70,15 +70,34 @@ enum Schema {
           PRIMARY KEY (source_id, relative_path)
         ) STRICT, WITHOUT ROWID;
 
+        -- Music servers, each with one account. The password is in the keychain.
+        CREATE TABLE server (
+          id TEXT PRIMARY KEY,
+          plugin_id TEXT NOT NULL,
+          display_name TEXT NOT NULL,
+          account TEXT NOT NULL,
+          created_at INTEGER
+        ) STRICT;
+        -- The addresses of one server over different networks, the preferred one first.
+        CREATE TABLE server_route (
+          server_id TEXT NOT NULL REFERENCES server(id) ON DELETE CASCADE,
+          position INTEGER NOT NULL,
+          url TEXT NOT NULL,
+          PRIMARY KEY (server_id, position)
+        ) STRICT, WITHOUT ROWID;
+
         CREATE TABLE media_location (
           id TEXT PRIMARY KEY,
           media_asset_id TEXT NOT NULL REFERENCES media_asset(id) ON DELETE CASCADE,
-          kind TEXT NOT NULL CHECK (kind IN ('managed','referenced')),
+          kind TEXT NOT NULL CHECK (kind IN ('managed','referenced','remote')),
           managed_path TEXT,
           source_id TEXT REFERENCES source(id) ON DELETE SET NULL,
           relative_path TEXT,
           file_bookmark BLOB,
           last_known_path TEXT,
+          -- A song of a server, by the server's own ID.
+          server_id TEXT REFERENCES server(id) ON DELETE RESTRICT,
+          remote_item_id TEXT,
           is_primary INTEGER NOT NULL,
           availability TEXT NOT NULL,
           availability_checked_at INTEGER,
@@ -88,11 +107,13 @@ enum Schema {
           mtime_ns INTEGER NOT NULL DEFAULT 0,
           partial_digest TEXT,
           content_digest TEXT,
-          video_source TEXT
+          video_source TEXT,
+          CHECK ((kind = 'remote') = (server_id IS NOT NULL) AND (kind = 'remote') = (remote_item_id IS NOT NULL))
         ) STRICT;
         CREATE UNIQUE INDEX media_location_primary ON media_location(media_asset_id) WHERE is_primary = 1;
         CREATE UNIQUE INDEX media_location_path ON media_location(source_id, relative_path) WHERE source_id IS NOT NULL;
         CREATE UNIQUE INDEX media_location_managed ON media_location(managed_path) WHERE managed_path IS NOT NULL;
+        CREATE UNIQUE INDEX media_location_remote ON media_location(server_id, remote_item_id) WHERE server_id IS NOT NULL;
         CREATE INDEX media_location_identity ON media_location(volume_uuid, file_id);
         CREATE INDEX media_location_asset ON media_location(media_asset_id);
 
@@ -255,14 +276,16 @@ enum Schema {
           updated_seq INTEGER NOT NULL DEFAULT 0,
           created_at INTEGER
         ) STRICT;
+        -- A song may be in a playlist more than once.
         CREATE TABLE playlist_entry (
+          id INTEGER PRIMARY KEY,
           playlist_id TEXT NOT NULL REFERENCES playlist(id) ON DELETE CASCADE,
           track_id TEXT NOT NULL REFERENCES track(id) ON DELETE CASCADE,
           position INTEGER NOT NULL,
           added_at INTEGER,
-          manual INTEGER NOT NULL,
-          PRIMARY KEY (playlist_id, track_id)
-        ) STRICT, WITHOUT ROWID;
+          manual INTEGER NOT NULL
+        ) STRICT;
+        CREATE INDEX playlist_entry_member ON playlist_entry(playlist_id, track_id);
         CREATE INDEX playlist_entry_position ON playlist_entry(playlist_id, position);
         CREATE INDEX playlist_entry_track ON playlist_entry(track_id);
 
@@ -274,12 +297,12 @@ enum Schema {
           monitor_policy TEXT NOT NULL,
           created_at INTEGER
         ) STRICT;
+        -- The folders that brought a song into a playlist.
         CREATE TABLE playlist_entry_source (
-          playlist_id TEXT NOT NULL,
-          track_id TEXT NOT NULL,
+          playlist_id TEXT NOT NULL REFERENCES playlist(id) ON DELETE CASCADE,
+          track_id TEXT NOT NULL REFERENCES track(id) ON DELETE CASCADE,
           binding_id TEXT NOT NULL REFERENCES playlist_source_binding(id) ON DELETE CASCADE,
-          PRIMARY KEY (playlist_id, track_id, binding_id),
-          FOREIGN KEY (playlist_id, track_id) REFERENCES playlist_entry(playlist_id, track_id) ON DELETE CASCADE
+          PRIMARY KEY (playlist_id, track_id, binding_id)
         ) STRICT, WITHOUT ROWID;
         CREATE INDEX playlist_entry_source_binding ON playlist_entry_source(binding_id);
         CREATE TABLE binding_exclusion (
@@ -480,7 +503,7 @@ enum Schema {
 
         -- Invariants kept by the database (design §3.5) --------------------
         CREATE TRIGGER media_location_mode_insert BEFORE INSERT ON media_location
-        WHEN NEW.kind != (SELECT CASE mode WHEN 'managed' THEN 'managed' ELSE 'referenced' END FROM library)
+        WHEN NEW.kind != 'remote' AND NEW.kind != (SELECT CASE mode WHEN 'managed' THEN 'managed' ELSE 'referenced' END FROM library)
         BEGIN SELECT RAISE(ABORT, 'location kind does not match library mode'); END;
         CREATE TRIGGER track_delete_cleanup AFTER DELETE ON track BEGIN
           DELETE FROM metadata_value WHERE entity_type = 'track' AND entity_id = OLD.id;
@@ -501,6 +524,10 @@ enum Schema {
           DELETE FROM metadata_value WHERE entity_type = 'artist' AND entity_id = OLD.id;
           DELETE FROM resource_link WHERE owner_type = 'artist' AND owner_id = OLD.id;
           DELETE FROM entity_external_id WHERE owner_type = 'artist' AND owner_id = OLD.id;
+        END;
+        CREATE TRIGGER playlist_entry_delete_cleanup AFTER DELETE ON playlist_entry
+        WHEN NOT EXISTS (SELECT 1 FROM playlist_entry WHERE playlist_id = OLD.playlist_id AND track_id = OLD.track_id) BEGIN
+          DELETE FROM playlist_entry_source WHERE playlist_id = OLD.playlist_id AND track_id = OLD.track_id;
         END;
         CREATE TRIGGER playlist_delete_cleanup AFTER DELETE ON playlist BEGIN
           DELETE FROM resource_link WHERE owner_type = 'playlist' AND owner_id = OLD.id;

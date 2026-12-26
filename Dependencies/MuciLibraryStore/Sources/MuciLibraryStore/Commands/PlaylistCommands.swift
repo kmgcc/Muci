@@ -160,7 +160,7 @@ extension LibraryStore {
     }
 
     /// Puts the members in this order, as the playlist shows it. `trackIDs`
-    /// must list every member once. `ascending` also makes the entry order,
+    /// must list every member as often as it is there. `ascending` also makes the entry order,
     /// in that direction, the playlist's sort choice.
     @discardableResult
     public func reorderPlaylist(_ id: String, trackIDs: [String], ascending: Bool? = nil) async throws -> LibraryChangeBatch? {
@@ -168,12 +168,17 @@ extension LibraryStore {
             let isReversed = try ascending.map { !$0 } ?? Self.isCustomReversed(db, .playlist(id))
             let trackIDs = isReversed ? trackIDs.reversed() : trackIDs
             let current = try String.fetchAll(db, sql: "SELECT track_id FROM playlist_entry WHERE playlist_id = ? ORDER BY position", arguments: [id])
-            guard Set(current) == Set(trackIDs), current.count == trackIDs.count else {
+            guard current.sorted() == trackIDs.sorted() else {
                 throw CommandError.invalid("the new order must list every member of \(id) once")
             }
             if current != trackIDs {
+                // Entries of the same song keep their order among themselves.
+                var entries: [String: [Int64]] = [:]
+                for row in try Row.fetchAll(db, sql: "SELECT id, track_id FROM playlist_entry WHERE playlist_id = ? ORDER BY position DESC", arguments: [id]) {
+                    entries[row["track_id"], default: []].append(row["id"])
+                }
                 for (position, track) in trackIDs.enumerated() {
-                    try db.execute(sql: "UPDATE playlist_entry SET position = ? WHERE playlist_id = ? AND track_id = ?", arguments: [position, id, track])
+                    try db.execute(sql: "UPDATE playlist_entry SET position = ? WHERE id = ?", arguments: [position, entries[track]?.popLast()])
                 }
                 context.batch.playlistEntries.insert(id)
             }
@@ -185,9 +190,9 @@ extension LibraryStore {
     func compactPositions(_ db: Database, playlist: String) throws {
         try db.execute(sql: """
             UPDATE playlist_entry SET position = ranked.n FROM
-              (SELECT track_id, row_number() OVER (ORDER BY position) - 1 AS n FROM playlist_entry WHERE playlist_id = ?) AS ranked
-            WHERE playlist_entry.playlist_id = ? AND playlist_entry.track_id = ranked.track_id AND playlist_entry.position != ranked.n
-            """, arguments: [playlist, playlist])
+              (SELECT id, row_number() OVER (ORDER BY position) - 1 AS n FROM playlist_entry WHERE playlist_id = ?) AS ranked
+            WHERE playlist_entry.id = ranked.id AND playlist_entry.position != ranked.n
+            """, arguments: [playlist])
     }
 
 }
