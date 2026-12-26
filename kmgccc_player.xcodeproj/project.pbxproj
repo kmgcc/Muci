@@ -8,13 +8,13 @@
 
 /* Begin PBXBuildFile section */
 		9351198E2F33149A00766A5F /* Fonts in Resources */ = {isa = PBXBuildFile; fileRef = 9351198D2F33149A00766A5F /* Fonts */; };
-		938818D32F7925E800880C23 /* WhatsNewKit in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000002 /* WhatsNewKit */; };
 		938818D42F7925E800880C24 /* CrashReporter in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000004 /* CrashReporter */; };
 		938818D52F7925E800880C25 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000006 /* Sparkle */; };
 		93A3C95A304949AC00BFA17B /* PlayerAutomationProtocol in Frameworks */ = {isa = PBXBuildFile; productRef = D10000000000000000000002 /* PlayerAutomationProtocol */; };
 		93A3C95B304949AC00BFA17B /* PlayerAutomationIPC in Frameworks */ = {isa = PBXBuildFile; productRef = D10000000000000000000003 /* PlayerAutomationIPC */; };
 		A01000000000000000000001 /* youdowhat.wav in Resources */ = {isa = PBXBuildFile; fileRef = B01000000000000000000001 /* youdowhat.wav */; };
 		A01000000000000000000002 /* youdowhatreversed.wav in Resources */ = {isa = PBXBuildFile; fileRef = B01000000000000000000002 /* youdowhatreversed.wav */; };
+		A0100000000000000000C106 /* CHANGELOG.md in Resources */ = {isa = PBXBuildFile; fileRef = B0100000000000000000C106 /* CHANGELOG.md */; };
 		A01000000000000000000003 /* AGPL-3.0.txt in Resources */ = {isa = PBXBuildFile; fileRef = B01000000000000000000003 /* AGPL-3.0.txt */; };
 		A01000000000000000000004 /* GPL-3.0.txt in Resources */ = {isa = PBXBuildFile; fileRef = B01000000000000000000004 /* GPL-3.0.txt */; };
 		A01000000000000000000005 /* LDDC.txt in Resources */ = {isa = PBXBuildFile; fileRef = B01000000000000000000005 /* LDDC.txt */; };
@@ -131,6 +131,7 @@
 		AA1100000000000000000013 /* kmgccc_playerTests/ExternalAudioCaptureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/ExternalAudioCaptureTests.swift; sourceTree = SOURCE_ROOT; };
 		B01000000000000000000001 /* youdowhat.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = youdowhat.wav; path = kmgccc_player/Resources/Audio/youdowhat.wav; sourceTree = "<group>"; };
 		B01000000000000000000002 /* youdowhatreversed.wav */ = {isa = PBXFileReference; lastKnownFileType = audio.wav; name = youdowhatreversed.wav; path = kmgccc_player/Resources/Audio/youdowhatreversed.wav; sourceTree = "<group>"; };
+		B0100000000000000000C106 /* CHANGELOG.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = CHANGELOG.md; sourceTree = "<group>"; };
 		B01000000000000000000003 /* AGPL-3.0.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = "AGPL-3.0.txt"; path = "kmgccc_player/Resources/Licenses/AGPL-3.0.txt"; sourceTree = "<group>"; };
 		B01000000000000000000004 /* GPL-3.0.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = "GPL-3.0.txt"; path = "kmgccc_player/Resources/Licenses/GPL-3.0.txt"; sourceTree = "<group>"; };
 		B01000000000000000000005 /* LDDC.txt */ = {isa = PBXFileReference; lastKnownFileType = text; name = LDDC.txt; path = kmgccc_player/Resources/Licenses/LDDC.txt; sourceTree = "<group>"; };
@@ -311,7 +312,6 @@
 				93A3C95A304949AC00BFA17B /* PlayerAutomationProtocol in Frameworks */,
 				938818D42F7925E800880C24 /* CrashReporter in Frameworks */,
 				938818D52F7925E800880C25 /* Sparkle in Frameworks */,
-				938818D32F7925E800880C23 /* WhatsNewKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -382,6 +382,7 @@
 			children = (
 				B01000000000000000000001 /* youdowhat.wav */,
 				B01000000000000000000002 /* youdowhatreversed.wav */,
+				B0100000000000000000C106 /* CHANGELOG.md */,
 				B01000000000000000000003 /* AGPL-3.0.txt */,
 				B01000000000000000000004 /* GPL-3.0.txt */,
 				B01000000000000000000005 /* LDDC.txt */,
@@ -553,7 +554,6 @@
 				D2000000000000000000000B /* MelismaModel */,
 				AA0000000000000000000004 /* CrashReporter */,
 				AA0000000000000000000006 /* Sparkle */,
-				AA0000000000000000000002 /* WhatsNewKit */,
 				D10000000000000000000002 /* PlayerAutomationProtocol */,
 				D10000000000000000000003 /* PlayerAutomationIPC */,
 			);
@@ -614,7 +614,6 @@
 			packageReferences = (
 				D60000000000000000000003 /* XCLocalSwiftPackageReference "Tools/PopupLab" */,
 				D20000000000000000000002 /* XCRemoteSwiftPackageReference "melismakit" */,
-				AA0000000000000000000001 /* XCRemoteSwiftPackageReference "WhatsNewKit" */,
 				AA0000000000000000000003 /* XCRemoteSwiftPackageReference "plcrashreporter" */,
 				AA0000000000000000000005 /* XCRemoteSwiftPackageReference "Sparkle" */,
 				D10000000000000000000001 /* XCLocalSwiftPackageReference "Dependencies/PlayerAutomation" */,
@@ -641,6 +640,7 @@
 				9351198E2F33149A00766A5F /* Fonts in Resources */,
 				A01000000000000000000001 /* youdowhat.wav in Resources */,
 				A01000000000000000000002 /* youdowhatreversed.wav in Resources */,
+				A0100000000000000000C106 /* CHANGELOG.md in Resources */,
 				A01000000000000000000003 /* AGPL-3.0.txt in Resources */,
 				A01000000000000000000004 /* GPL-3.0.txt in Resources */,
 				A01000000000000000000005 /* LDDC.txt in Resources */,
@@ -1089,7 +1089,7 @@
 		9351189E2F3231C700766A5F /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ARCHS = "$(ARCHS_STANDARD)";
+				ARCHS = arm64;
 				ASSETCATALOG_COMPILER_APPICON_NAME = Muci;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				AUTOMATION_APPLE_EVENTS = YES;
@@ -1144,7 +1144,7 @@
 		9351189F2F3231C700766A5F /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				ARCHS = "$(ARCHS_STANDARD)";
+				ARCHS = arm64;
 				ASSETCATALOG_COMPILER_APPICON_NAME = Muci;
 				ASSETCATALOG_COMPILER_INCLUDE_ALL_APPICON_ASSETS = YES;
 				AUTOMATION_APPLE_EVENTS = YES;
@@ -1293,14 +1293,6 @@
 /* End XCLocalSwiftPackageReference section */
 
 /* Begin XCRemoteSwiftPackageReference section */
-		AA0000000000000000000001 /* XCRemoteSwiftPackageReference "WhatsNewKit" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/SvenTiigi/WhatsNewKit.git";
-			requirement = {
-				kind = exactVersion;
-				version = 2.2.1;
-			};
-		};
 		AA0000000000000000000003 /* XCRemoteSwiftPackageReference "plcrashreporter" */ = {
 			isa = XCRemoteSwiftPackageReference;
 			repositoryURL = "https://github.com/microsoft/plcrashreporter.git";
@@ -1328,11 +1320,6 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
-		AA0000000000000000000002 /* WhatsNewKit */ = {
-			isa = XCSwiftPackageProductDependency;
-			package = AA0000000000000000000001 /* XCRemoteSwiftPackageReference "WhatsNewKit" */;
-			productName = WhatsNewKit;
-		};
 		AA0000000000000000000004 /* CrashReporter */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = AA0000000000000000000003 /* XCRemoteSwiftPackageReference "plcrashreporter" */;

@@ -234,10 +234,10 @@ struct UpdateReadyMetadata: Codable, Equatable {
     }
 }
 
-struct UpdateReleaseNotesNotice: Codable, Equatable, Identifiable, Sendable {
+struct UpdateReleaseNotesNotice: Equatable, Identifiable, Sendable {
     let version: String
     let build: String
-    let notes: [String]
+    let markdown: String
 
     var id: String { build }
 }
@@ -245,7 +245,8 @@ struct UpdateReleaseNotesNotice: Codable, Equatable, Identifiable, Sendable {
 private struct UpdateReleaseNotesMetadata: Codable, Equatable {
     let version: String
     let build: String
-    var notes: [String]
+    /// Missing when a version up to 2.5.2 downloaded the update.
+    var markdown: String?
     let preparedAt: Date
 }
 
@@ -256,35 +257,17 @@ enum UpdateReleaseNotesStore {
     static func save(
         version: String,
         build: String,
-        notes: [String],
+        markdown: String,
         defaults: UserDefaults = .standard
     ) {
         let metadata = UpdateReleaseNotesMetadata(
             version: version,
             build: build,
-            notes: notes,
+            markdown: markdown,
             preparedAt: Date()
         )
         guard let data = try? JSONEncoder().encode(metadata) else { return }
         defaults.set(data, forKey: metadataKey)
-    }
-
-    static func updateNotes(
-        _ notes: [String],
-        forBuild build: String,
-        defaults: UserDefaults = .standard
-    ) {
-        guard let data = defaults.data(forKey: metadataKey),
-              var metadata = try? JSONDecoder().decode(
-                  UpdateReleaseNotesMetadata.self,
-                  from: data
-              ),
-              metadata.build == build else {
-            return
-        }
-        metadata.notes = notes
-        guard let updatedData = try? JSONEncoder().encode(metadata) else { return }
-        defaults.set(updatedData, forKey: metadataKey)
     }
 
     static func notice(
@@ -299,7 +282,7 @@ enum UpdateReleaseNotesStore {
               metadata.build == build else {
             return nil
         }
-        return makeNotice(from: metadata)
+        return makeNotice(from: metadata, bundle: .main)
     }
 
     static func noticeForCurrentBuild(
@@ -319,7 +302,7 @@ enum UpdateReleaseNotesStore {
         defaults.string(forKey: presentedBuildKey) != installedBuild else {
             return nil
         }
-        return makeNotice(from: metadata)
+        return makeNotice(from: metadata, bundle: bundle)
     }
 
     static func markPresented(
@@ -336,55 +319,25 @@ enum UpdateReleaseNotesStore {
     }
 
     private static func makeNotice(
-        from metadata: UpdateReleaseNotesMetadata
+        from metadata: UpdateReleaseNotesMetadata,
+        bundle: Bundle
     ) -> UpdateReleaseNotesNotice {
-        let notes = UpdateReleaseNotesParser.containsHTMLDocument(
-            metadata.notes.joined(separator: "\n")
-        ) ? [] : metadata.notes
+        let markdown = metadata.markdown
+            ?? BundledChangelog.notice(for: metadata.version, bundle: bundle)?.markdown ?? ""
         return UpdateReleaseNotesNotice(
             version: metadata.version,
             build: metadata.build,
-            notes: notes.isEmpty ? ["包含改进和修复。"] : notes
+            markdown: isReadable(markdown) ? markdown : "包含改进和修复。"
         )
     }
-}
 
-enum UpdateReleaseNotesParser {
-    static func containsHTMLDocument(_ text: String) -> Bool {
-        text.range(
-            of: "<(?:!doctype|html|head|script)\\b",
-            options: [.regularExpression, .caseInsensitive]
-        ) != nil
-    }
-
-    static func parse(_ text: String, limit: Int = 8) -> [String] {
-        guard limit > 0, !containsHTMLDocument(text) else { return [] }
-        let plainText = text.replacingOccurrences(
-            of: "<[^>]+>", with: "", options: .regularExpression
-        )
-        return Array<String>(
-            plainText
-                .components(separatedBy: .newlines)
-                .map { line in
-                    line
-                        .replacingOccurrences(
-                            of: "\\*\\*(.*?)\\*\\*|__(.*?)__",
-                            with: "$1$2",
-                            options: .regularExpression
-                        )
-                        .replacingOccurrences(of: "&amp;", with: "&")
-                        .replacingOccurrences(of: "&lt;", with: "<")
-                        .replacingOccurrences(of: "&gt;", with: ">")
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                        .trimmingCharacters(
-                            in: CharacterSet(charactersIn: "-*•")
-                        )
-                        .trimmingCharacters(in: .whitespacesAndNewlines)
-                }
-                .filter { !$0.isEmpty && !$0.hasPrefix("#") }
-                .prefix(limit)
-        )
-        .map { String($0) }
+    /// False for empty notes and for a web page served in their place.
+    static func isReadable(_ text: String) -> Bool {
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && text.range(
+                of: "<(?:!doctype|html|head|script)\\b",
+                options: [.regularExpression, .caseInsensitive]
+            ) == nil
     }
 }
 

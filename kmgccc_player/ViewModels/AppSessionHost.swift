@@ -57,6 +57,7 @@ final class AppSessionHost: ObservableObject {
     /// The one slot for prompts the App shows on its own initiative.
     let promptCoordinator = AppPromptCoordinator.shared
     private(set) lazy var onboarding = OnboardingController(appSession: self)
+    private(set) lazy var whatsNew = WhatsNewController(appSession: self, coordinator: promptCoordinator)
     /// Upgrades libraries in the old JSON format, one at a time.
     private(set) lazy var libraryUpgrade = LibraryUpgradeFlow(libraries: libraries, coordinator: promptCoordinator)
     /// Feature discovery for this App process; created when launch setup
@@ -670,7 +671,7 @@ final class AppSessionHost: ObservableObject {
         if onboarding.ownsFirstLaunch {
             onboarding.requestFirstLaunch()
         } else {
-            WhatsNewWindowManager.shared.requestPresentationIfNeeded(coordinator: promptCoordinator)
+            whatsNew.requestIfNeeded()
             autoPresentLibrarySetupIfNeeded()
             offerLibraryUpgradeIfNeeded()
         }
@@ -706,6 +707,7 @@ final class AppSessionHost: ObservableObject {
         attachStoreWindow()
         await restorePlaybackMemory(session)
         concludeFirstRunLibrarySetup()
+        whatsNew.libraryDidOpen()
         scheduleFirstUsePrewarm()
         if let scenario = DebugLaunchScenario.current {
             let runner = DebugLaunchRunner(scenario: scenario, session: session, uiState: uiState)

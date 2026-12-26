@@ -7,6 +7,7 @@
   "transition": { "type": "fade", "token": "backgroundTransition" },
   "hitTesting": false,
   "render": "gpu",
+  "hdr": "=prefs.hdrEnabled && !params.reduceFlash",
   "frameRate": "=let.stepFps",
   "motionBlur": "=let.sceneMotionBlur",
   "frame": { "x": "50%", "y": "50%", "width": "100%", "height": "100%" },

@@ -1109,7 +1109,8 @@ public final class LegacyMigrator {
         var ops = Ops()
         let tracks = try store.pool.read { db in Set(try String.fetchAll(db, sql: "SELECT id FROM track")) }
         for dir in children("Albums") where isDirectory(dir) {
-            guard let meta = load(dir.appendingPathComponent("meta.json"), kind: "album"), let id = meta["id"].string else { continue }
+            // A damaged one is in the report since the album stage.
+            guard let meta = try? LJ.load(dir.appendingPathComponent("meta.json")), let id = meta["id"].string else { continue }
             let flat = meta["catalogTrackNumbers"].array
             for pair in stride(from: 0, to: flat.count - 1, by: 2) {
                 guard let trackID = flat[pair].string, let number = flat[pair + 1].int else { continue }
