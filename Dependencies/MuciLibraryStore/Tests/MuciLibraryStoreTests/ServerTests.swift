@@ -143,6 +143,7 @@ import Testing
 
         func titles(_ part: ServerPart?) throws -> [String] { try store.folderTracks(.server("NAS", part: part)).value.map(\.title) }
         #expect(try titles(nil) == ["Apple", "Mango", "Zebra"])
+        #expect(try store.folderTracks(.server("NAS", part: nil)).value.map(\.album) == ["Record", "Other", "Record"])
         let groups = try store.serverGroups("NAS").value
         // The other server's song in the same album is not counted.
         #expect(groups.albums.map(\.name) == ["Other", "Record"] && groups.albums.map(\.trackCount) == [1, 2])

@@ -89,7 +89,7 @@ final class StoreFolderPage {
     var visibleTracks: [FolderTrackRow] {
         guard selection != .standalone else { return standaloneTracks }
         let shown = tracks.value ?? []
-        if serverID != nil { return matching(shown) { "\($0.title) \($0.artist)" } }
+        if serverID != nil { return matching(shown) { "\($0.title) \($0.artist) \($0.album)" } }
         return sourceMatches ? shown : matching(shown, by: \.path)
     }
 

@@ -64,6 +64,8 @@ public struct FolderTrackRow: Sendable, Equatable, Identifiable {
     public var available: Bool
     /// In a source: its path relative to the root; added alone: the file's last known path.
     public var path: String
+    /// Only a server's songs carry it.
+    public var album = ""
 }
 
 /// Which songs the folders page lists.
@@ -227,11 +229,11 @@ extension LibraryStore {
                 }
                 // A server has no paths to show or to sort by.
                 return try Row.fetchAll(db, sql: """
-                    SELECT t.id, t.title, t.artist_display, t.availability FROM media_location ml JOIN track t ON t.media_asset_id = ml.media_asset_id
+                    SELECT t.id, t.title, t.artist_display, t.album_title, t.availability FROM media_location ml JOIN track t ON t.media_asset_id = ml.media_asset_id
                     WHERE ml.server_id = ? AND \(condition) ORDER BY \(order)
                     """, arguments: [server, id]).map {
                         FolderTrackRow(id: $0["id"], title: $0["title"], artist: $0["artist_display"],
-                                       available: ($0["availability"] as String) == "available", path: "")
+                                       available: ($0["availability"] as String) == "available", path: "", album: $0["album_title"] ?? "")
                     }
             }
             return rows.map { row in
