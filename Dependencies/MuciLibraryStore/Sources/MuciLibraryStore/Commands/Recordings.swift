@@ -216,17 +216,31 @@ extension LibraryStore {
 
     /// Links a server's songs to files here that hold the same audio: the
     /// same title, length and format, and the same size in a format whose size
-    /// follows from the content. Returns how many it linked.
+    /// follows from the content. Links found this way end when the lengths no
+    /// longer agree: the file was replaced. Returns how many it linked.
     @discardableResult
     public func linkIdenticalSongs(of server: String) async throws -> Int {
         let linked = ResultBox(0)
         _ = try await perform { db, context in
+            let replaced = try String.fetchAll(db, sql: """
+                SELECT v.track_id FROM recording_version v JOIN track t ON t.id = v.track_id
+                JOIN recording_version l ON l.recording_id = v.recording_id AND l.is_lead = 1 JOIN track lt ON lt.id = l.track_id
+                WHERE v.is_lead = 0 AND v.evidence = 'content' AND abs(t.duration_ms - lt.duration_ms) > ?
+                """, arguments: [RecordingIdentity.durationToleranceMs])
+            if !replaced.isEmpty {
+                let others = try Self.otherVersions(db, of: replaced).values.joined()
+                try db.execute(sql: "DELETE FROM recording_version WHERE track_id IN (SELECT value FROM json_each(?))",
+                               arguments: [EffectiveMetadata.jsonArray(replaced)])
+                try Self.recordingsChanged(db, Array(Set(replaced).union(others)), context: &context)
+            }
             var here: [String: Set<String>] = [:], there: [String: Set<String>] = [:]
+            // `+`: files are looked up by size. Their kind says nothing, and
+            // choosing by it compares every song with every file.
             for row in try Row.fetchAll(db, sql: """
                 SELECT t.id, t.title, t.album_title, t.duration_ms, x.channels,
                        o.id AS o_id, o.title AS o_title, o.album_title AS o_album, o.duration_ms AS o_ms, y.channels AS o_channels
                 FROM media_location ml JOIN media_asset x ON x.id = ml.media_asset_id JOIN track t ON t.media_asset_id = x.id
-                JOIN media_asset y ON y.byte_size = x.byte_size AND lower(y.format) = lower(x.format) AND y.id != x.id AND y.kind = 'file'
+                JOIN media_asset y ON y.byte_size = x.byte_size AND lower(y.format) = lower(x.format) AND y.id != x.id AND +y.kind = 'file'
                 JOIN media_location yl ON yl.media_asset_id = y.id AND yl.is_primary = 1 AND yl.server_id IS NULL
                 JOIN track o ON o.media_asset_id = y.id
                 WHERE ml.server_id = ?1 AND x.byte_size > 0 AND lower(x.format) IN (SELECT value FROM json_each(?2))

@@ -111,6 +111,10 @@ import Testing
         #expect(try await store.linkIdenticalSongs(of: "NAS") == 1)
         #expect(try store.trackSources("same").value.versions.count == 2)
         #expect(try await store.linkIdenticalSongs(of: "NAS") == 0)
+        // The server has another file under the same ID.
+        try await store.putServerSongs([remote("1", "One", ms: 90_000, bytes: 750)], server: "NAS")
+        #expect(try await store.linkIdenticalSongs(of: "NAS") == 0)
+        #expect(try store.trackSources("same").value.versions.count == 1)
     }
 
     @Test func otherRecordingsOfASongStayApart() {
