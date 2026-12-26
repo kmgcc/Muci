@@ -23,7 +23,7 @@
 ## 资料库
 
 - 写入只经 `MuciLibraryStore` 的命令；界面、自动化与后台任务都不直接执行 SQL。一条命令是一个事务，界面靠它发布的变更说明刷新，绕过命令会让列表、队列与搜索索引停在旧值。
-- 表结构目前只有一版（`user_version` 为 1），库内没有升级步骤。改表时同时更新[数据字典](library-storage.md#数据字典)，旧 JSON 资料库的读取代码只放在 `Legacy` 与升级相关的文件里。
+- 表结构当前为第 2 版，第 1 版随 Muci 2.6.0 发布。改表时增加 `user_version`，在 `SchemaUpgrade` 中写升级步骤，已经发布的步骤不再改动；升级后的结构须与新建的一致。同时更新[数据字典](library-storage.md#数据字典)，旧 JSON 资料库的读取代码只放在 `Legacy` 与升级相关的文件里。
 - 工程启用了 Approachable Concurrency，`nonisolated async` 函数沿用调用者的执行环境，从主线程调用时仍占用主线程。读取大量文件或数据库的工作要放到自己的队列或 actor。
 
 ## 主题与频谱
