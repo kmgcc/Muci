@@ -26,12 +26,26 @@ nonisolated final class RemoteSourceRegistry: RemoteAudioLocating, @unchecked Se
 
     subscript(id: SourceInstanceID) -> Source? { lock.withLock { sources[id] } }
 
+    /// Let a song down just now, and is asked after others until then.
+    private var resting: [SourceInstanceID: ContinuousClock.Instant] = [:]
+
     /// Whether a song there is worth trying before one elsewhere.
-    func isAnswering(_ id: SourceInstanceID) -> Bool { lock.withLock { sources[id] != nil && !silent.contains(id) } }
+    func isAnswering(_ id: SourceInstanceID) -> Bool {
+        lock.withLock { sources[id] != nil && !silent.contains(id) && (resting[id].map { $0 < .now } ?? true) }
+    }
+
+    /// Whether a song there can stand in for one that broke off elsewhere. A
+    /// server that is only resting may be back.
+    func canStandIn(_ id: SourceInstanceID) -> Bool { lock.withLock { sources[id] != nil && !silent.contains(id) } }
+
+    func rest(_ id: SourceInstanceID, for time: Duration = .seconds(120)) { lock.withLock { resting[id] = .now + time } }
 
     func setAnswering(_ answers: Bool, _ id: SourceInstanceID) {
         lock.withLock {
-            if answers { silent.remove(id) } else { silent.insert(id) }
+            if answers {
+                silent.remove(id)
+                resting[id] = nil
+            } else { silent.insert(id) }
         }
     }
 

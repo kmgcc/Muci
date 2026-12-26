@@ -69,6 +69,11 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
     var normalizesLoudness: Bool { processingGlobals.loudness.enabled }
 
     private var rendererIsBuffering = false
+    /// Versions that let the current song down since the listener started it.
+    private var brokenVersions: Set<UUID> = []
+    private var versionSwitch: Task<Void, Never>?
+    /// How long a song waits for its server before another version takes over.
+    private static let versionSwitchDelay: Duration = .seconds(5)
     private weak var globalsController: AudioProcessingGlobalsController?
     private weak var dspDeviceController: AudioDSPDeviceController?
     private var processingGlobals = AudioProcessingGlobals()
@@ -421,7 +426,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
             self.audibleLoudnessGainDB = gainDB
         }
         rendererPipeline.onBufferingChange = { [weak self] isBuffering in
-            self?.rendererIsBuffering = isBuffering
+            self?.bufferingChanged(isBuffering)
         }
         rendererPipeline.onSupplyShortfall = { [weak self] in
             self?.onAudioSupplyShortfall?()
@@ -925,6 +930,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         lastPlaybackFailure = nil
         skipUnavailableOnPrepare = skipOnFailure
         openFailureRetryGeneration = nil
+        brokenVersions = []
         DebugUIHooks.record(String(
             format: "switch-timing stop-playback=%.1fms",
             (ProcessInfo.processInfo.systemUptime - stopStart) * 1000
@@ -996,6 +1002,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
             return
         }
         prepTask = nil
+        resource.silentSources.forEach { remoteSources.rest($0) }
         let restorePaused = (restorePausedGeneration == generation)
         finishStart(resource, track: track, restorePaused: restorePaused)
     }
@@ -1215,6 +1222,64 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
             return
         }
 
+        if case .sourceError = error, segmentID != spatialPendingBoundary?.descriptor.id, playAnotherVersion() { return }
+
+        isPlaying = false
+        currentTime = max(0, min(currentTime, duration))
+        unloadCurrentSource()
+
+        Log.error(
+            "[RendererAudio] stopped track=\(currentTrack?.id.uuidString ?? "nil") position=\(String(format: "%.3f", currentTime))s segment=\(segmentID?.uuidString ?? "unassociated") error=\(error)",
+            category: .audio
+        )
+        if case .sourceError(let reason) = error, currentTrack?.playing.locator.isRemote == true {
+            lastPlaybackFailure = RemoteAudioError(reason).localizedDescription
+        } else {
+            lastPlaybackFailure = error.localizedDescription
+        }
+        NowPlayingService.shared.syncLocalPlaybackState()
+    }
+
+    private func bufferingChanged(_ isBuffering: Bool) {
+        rendererIsBuffering = isBuffering
+        versionSwitch?.cancel()
+        versionSwitch = isBuffering ? Task { [weak self] in
+            try? await Task.sleep(for: Self.versionSwitchDelay)
+            // While the next song is due, it is the one that waits.
+            guard !Task.isCancelled, let self, self.rendererIsBuffering, self.spatialPendingBoundary == nil else { return }
+            self.playAnotherVersion()
+        } : nil
+    }
+
+    /// Goes on from the same place with a version that has not failed yet.
+    /// The one that broke off is tried again when none of the others opens.
+    @discardableResult
+    private func playAnotherVersion() -> Bool {
+        guard isPlaying, !pauseTransitionPending, let track = currentTrack,
+              case .remote(let song) = track.playing.locator else { return false }
+        let broken = track.playing
+        let others = playbackVersions(of: track).filter {
+            guard $0.trackID != broken.trackID, $0.isAvailable, !brokenVersions.contains($0.trackID) else { return false }
+            return if case .remote(let song) = $0.locator { remoteSources.canStandIn(song.source) } else { true }
+        }
+        guard let next = others.first else { return false }
+        brokenVersions.insert(broken.trackID)
+        remoteSources.rest(song.source)
+        let position = max(0, min(spatialPendingSeek?.position ?? currentTime, duration))
+        Log.info("[PlaybackPipeline] another version takes over track=\(track.id.uuidString) position=\(String(format: "%.3f", position))s", category: .audio)
+        unloadCurrentSource()
+        currentTime = position
+        pendingRetryPositionSeconds = position
+        skipUnavailableOnPrepare = false
+        invalidatePreparation()
+        track.play(version: next.trackID)
+        startPreparing((others + [broken]).map { makePrepRequest(for: track, version: $0) }, for: track.id, generation: playGeneration)
+        return true
+    }
+
+    /// Lets go of what plays and of the next song; the current song and its
+    /// position stay.
+    private func unloadCurrentSource() {
         let currentLeaseToRelease = currentFileLease
         let prefetchedLeaseToRelease = prefetchedResource?.lease
         currentFileLease = nil
@@ -1235,26 +1300,13 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         currentFileURL = nil
         smartController.endSeek()
         stopProgressTimer()
-        isPlaying = false
-        currentTime = max(0, min(currentTime, duration))
         audioFile = nil
         AudioAnalysisHub.shared.setPlaying(false)
         AudioAnalysisHub.shared.disableRendererFeed()
-
-        Log.error(
-            "[RendererAudio] stopped track=\(currentTrack?.id.uuidString ?? "nil") position=\(String(format: "%.3f", currentTime))s segment=\(segmentID?.uuidString ?? "unassociated") error=\(error)",
-            category: .audio
-        )
-        if case .sourceError(let reason) = error, currentTrack?.playing.locator.isRemote == true {
-            lastPlaybackFailure = RemoteAudioError(reason).localizedDescription
-        } else {
-            lastPlaybackFailure = error.localizedDescription
-        }
         rendererPipeline.stop {
             currentLeaseToRelease?.release()
             prefetchedLeaseToRelease?.release()
         }
-        NowPlayingService.shared.syncLocalPlaybackState()
     }
 
     func pause() {
@@ -1318,6 +1370,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         let position = max(0, min(currentTime, duration))
         pendingRetryPositionSeconds = position
         skipUnavailableOnPrepare = false
+        brokenVersions = []
         isPlaying = true
         invalidatePreparation()
         let generation = playGeneration
@@ -1978,8 +2031,11 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
             return
         }
 
+        brokenVersions = []
+        resource.silentSources.forEach { remoteSources.rest($0) }
         advancedTrack.availability = resource.newAvailability
         advancedTrack.play(version: resource.versionID ?? advancedTrack.id)
+        if rendererIsBuffering { bufferingChanged(true) }
         if advancedTrack.playing.trackID == advancedTrack.id, let refreshed = resource.refreshedLocator {
             advancedTrack.mediaLocator = refreshed
             onAudioLocatorResolved?(advancedTrack.id, refreshed, resource.newAvailability)

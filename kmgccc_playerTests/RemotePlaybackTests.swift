@@ -288,6 +288,39 @@ final class RemotePlaybackTests: XCTestCase {
         XCTAssertEqual(service.lastPlaybackFailure, RemoteAudioError.noSource.localizedDescription)
     }
 
+    /// The server hangs up after six seconds of the song, then stays away or
+    /// says that it no longer has it.
+    func testAnotherVersionTakesOverWhereTheServerBrokeOff() async throws {
+        for isGone in [false, true] {
+            let song = TestSong(seconds: 30, isSilent: true).wav
+            let server = try await TestServer { _, number in
+                if number == 1 { return .cut(song, after: 6 * 44_100 * 4) }
+                return isGone ? .text(404, "text/plain", "") : .cut(song, after: 0)
+            }
+            let (registry, id) = try connect(to: server)
+            let (service, _, root) = try makeService(registry)
+            defer { service.stop(); try? FileManager.default.removeItem(at: root) }
+            try song.write(to: root.appending(path: "local.wav"))
+            let there = RemoteTrackID(source: id, item: "a"), file = UUID()
+            let track = Track(title: "Song", duration: 30, mediaLocator: .remote(there), libraryRootSnapshot: root.path)
+            track.versions = [TrackAudioVersion(trackID: track.id, locator: .remote(there)),
+                              TrackAudioVersion(trackID: file, locator: .managed(libraryRelativePath: "local.wav"))]
+            service.playTracks([track], startingAt: 0, source: nil, startPolicy: .forceSequentialTemporary)
+            var last = 0.0, wentBack = 0.0
+            try await until(20) {
+                wentBack = max(wentBack, last - service.currentTime)
+                last = service.currentTime
+                return track.playing.trackID == file && service.currentTime > 7
+            }
+            XCTAssertEqual(track.playing.trackID, file)
+            XCTAssertGreaterThan(service.currentTime, 7)
+            XCTAssertLessThan(wentBack, 0.5, "it goes on from the same place")
+            XCTAssertTrue(service.isPlaying)
+            XCTAssertNil(service.lastPlaybackFailure)
+            XCTAssertFalse(registry.isAnswering(id), "the next song does not wait for this server first")
+        }
+    }
+
     func testTheLastSecondsAreWaitedForInsteadOfCut() async throws {
         let song = TestSong(seconds: 8, isSilent: true).wav
         // Everything but the last tenth of a second, then a pause.

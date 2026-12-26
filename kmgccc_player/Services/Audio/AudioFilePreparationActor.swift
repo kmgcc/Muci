@@ -10,6 +10,7 @@
 
 import AVFoundation
 import Foundation
+import PluginKit
 
 /// Sendable value snapshot captured cheaply on MainActor from a `Track`.
 ///
@@ -55,6 +56,8 @@ struct PreparedAudioResource: @unchecked Sendable {
     let aacGaplessInfo: AACGaplessInfo?
     /// As in the request that opened it.
     var versionID: UUID? = nil
+    /// Servers that were asked before and did not answer.
+    var silentSources: [SourceInstanceID] = []
 }
 
 /// Prepares audio files off the MainActor. Each `prepare(_:)` call is an
@@ -113,18 +116,20 @@ actor AudioFilePreparationActor {
 
     /// The first of `requests` that opens; each is tried once.
     nonisolated func prepare(firstOf requests: [AudioPrepRequest], patience: Duration = AudioFilePreparationActor.patience) async throws -> PreparedAudioResource {
-        var failure: any Error = PrepError.missingFile
+        var failure: any Error = PrepError.missingFile, silent: [SourceInstanceID] = []
         for (index, request) in requests.enumerated() {
             do {
                 let isLast = index == requests.count - 1
                 var resource = try await isLast || !request.locator.isRemote ? prepare(request) : prepare(request, within: patience)
                 resource.versionID = request.versionID
+                resource.silentSources = silent
                 return resource
             } catch {
                 if Task.isCancelled || error is CancellationError { throw error }
                 if case PrepError.cancelled = error { throw error }
                 // A server that is away says more than a file that is gone.
                 if index == 0 || (error as? RemoteAudioError)?.concernsSource == true { failure = error }
+                if case .remote(let song) = request.locator, (error as? RemoteAudioError)?.concernsSource == true { silent.append(song.source) }
                 if index < requests.count - 1 { Log.info("[AudioPrepare] trying another version: \(error)", category: .audio) }
             }
         }
