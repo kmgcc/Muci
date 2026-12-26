@@ -1,17 +1,15 @@
 import Foundation
 import Observation
-import PluginKit
 
 @MainActor
 @Observable
 final class LibrarySetupViewModel {
     enum Step: Equatable {
-        /// 本地 or 云端, and the kind of source.
-        case source
+        /// The name, the place and the sources added so far.
+        case library
+        /// What one source needs, then back to the library.
         case music
         case server
-        /// The name, the place and the sources chosen so far.
-        case location
     }
 
     enum Presentation: Equatable {
@@ -33,8 +31,7 @@ final class LibrarySetupViewModel {
 
     private(set) var presentation: Presentation = .none
     private(set) var operation: Operation = .idle
-    var step: Step = .source
-    var place: SourceDescription.Place = .local
+    var step: Step = .library
     /// Local files are among the sources, with or without any chosen yet.
     private(set) var hasLocalFiles = false
     /// Signed in to, and in memory only until the library is made.
@@ -93,14 +90,14 @@ final class LibrarySetupViewModel {
 
     func acceptLocalFiles() {
         hasLocalFiles = true
-        step = .location
+        step = .library
     }
 
     func accept(_ server: PendingServer) {
         servers.append(server)
         serverDraft = nil
         operation = .idle
-        step = .location
+        step = .library
     }
 
     func removeLocalFiles() {
@@ -113,8 +110,7 @@ final class LibrarySetupViewModel {
 
     /// Passwords go with it.
     private func forgetSources() {
-        step = .source
-        place = .local
+        step = .library
         hasLocalFiles = false
         servers = []
         serverDraft = nil

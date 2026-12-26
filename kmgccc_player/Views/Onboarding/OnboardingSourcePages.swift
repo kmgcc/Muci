@@ -128,24 +128,37 @@ private struct OnboardingChoiceCard: View {
     }
 }
 
-// MARK: - Places
+// MARK: - Library
 
-struct OnboardingPlacesPage: View {
+struct OnboardingLibraryPage: View {
     let model: OnboardingModel
 
     var body: some View {
-        OnboardingPage(subtitle: "请选择音乐存放的地方，可多选，以后也能继续添加。") {
-            HStack(spacing: 10) {
-                ForEach(SourceDescription.Place.allCases, id: \.self) { place in
-                    OnboardingChoiceCard(
-                        icon: .symbol(place == .local ? "internaldrive" : "cloud"),
-                        title: place.title,
-                        detail: place == .local ? "这台 Mac 上的歌曲与文件夹。" : "音乐服务器中的歌曲，例如 Navidrome。",
-                        isSelected: model.selectedPlaces.contains(place)
-                    ) {
-                        model.toggle(place)
+        OnboardingPage(subtitle: "请添加存放音乐的地方，可以添加多个，并可随时在设置中更改。") {
+            VStack(alignment: .leading, spacing: 12) {
+                if !model.importedMusicURLs.isEmpty || !model.addedServers.isEmpty {
+                    ScrollView {
+                        VStack(spacing: 6) {
+                            if !model.importedMusicURLs.isEmpty {
+                                AddedMusicSourceRow(
+                                    symbol: MusicSourceType.localFiles.description.symbol, name: MusicSourceType.localFiles.name,
+                                    detail: "已添加 \(model.importedMusicURLs.count) 项")
+                            }
+                            ForEach(Array(model.addedServers.enumerated()), id: \.offset) { _, server in
+                                AddedMusicSourceRow(symbol: server.symbol, name: server.name, detail: server.kind)
+                            }
+                        }
+                        .scrollbarContentInset()
                     }
+                    .scrollIndicators(.automatic)
+                    .scrollbarViewport(outset: ScrollbarGutter.width)
+                    .fixedSize(horizontal: false, vertical: model.addedServers.count < 4)
                 }
+                Button { model.isChoosingSource = true } label: {
+                    Label("添加音乐来源", systemImage: "plus")
+                }
+                .buttonStyle(AppPanelButtonStyle())
+                .font(.system(size: 13, weight: .medium))
             }
         }
     }
@@ -159,12 +172,10 @@ struct OnboardingServerPage: View {
     @State private var showsMoreOptions = false
 
     var body: some View {
-        OnboardingPage(subtitle: subtitle) {
+        OnboardingPage(subtitle: "填写服务器的地址与账号，其中的歌曲会列入资料库。") {
             VStack(alignment: .leading, spacing: 12) {
                 if let draft = model.serverDraft {
                     ServerDraftFields(draft: draft)
-                } else {
-                    MusicSourceTypeList(types: model.serverTypes) { model.chooseServerType($0) }
                 }
                 if showsMoreOptions, !model.importsIntoOpenLibrary {
                     OnboardingLibraryRow(model: model)
@@ -188,11 +199,6 @@ struct OnboardingServerPage: View {
             .disabled(model.isWorking)
             .motionAnimation(.layout, value: showsMoreOptions)
         }
-    }
-
-    private var subtitle: String {
-        guard !model.addedServers.isEmpty else { return "填写服务器的地址与账号，其中的歌曲会列入资料库。" }
-        return "已添加“\(model.addedServers.joined(separator: "”“"))”，可以继续添加。"
     }
 }
 
@@ -283,7 +289,7 @@ struct OnboardingLocalMusicPage: View {
     /// One quiet line: adding more, and what only a few people need.
     private var actions: some View {
         HStack(spacing: 10) {
-            if hasMusic || model.expectsLibraryTracks {
+            if hasMusic {
                 Button {
                     model.chooseMusic()
                 } label: {

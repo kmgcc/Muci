@@ -393,6 +393,9 @@ struct DebugAutomationHandler {
         case "remote.connect", "remote.tracks", "remote.play", "remote.state":
             return try await DebugRemotePlayback.perform(action, params: params, appSession: appSession)
 
+        case _ where action.hasPrefix("page.") || action.hasPrefix("server."):
+            return try await DebugPages.perform(action, params: params, appSession: appSession)
+
         case "playback.playTrack":
             guard let raw = params["trackID"]?.stringValue,
                   let id = UUID(uuidString: raw),

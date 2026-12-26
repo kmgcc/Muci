@@ -38,7 +38,9 @@ final class OnboardingModel {
     enum Step: Hashable {
         case features
         case sources
-        case places
+        /// The sources of Muci's own library. Each one that is added has its
+        /// page and comes back here.
+        case library
         case localMusic
         case server
         case appleMusic
@@ -57,8 +59,7 @@ final class OnboardingModel {
     var selectedSources: Set<OnboardingSource>
 
     // Muci's library
-    /// Where its songs are; several add up.
-    var selectedPlaces: Set<SourceDescription.Place> = [.local]
+    var isChoosingSource = false
 
     // Local music
     /// Chosen and not handed to the library yet.
@@ -79,8 +80,12 @@ final class OnboardingModel {
 
     // Server
     private(set) var serverDraft: ServerDraft?
-    /// Names of the servers added here.
-    private(set) var addedServers: [String] = []
+    struct AddedServer {
+        let name: String
+        let kind: String
+        let symbol: String
+    }
+    private(set) var addedServers: [AddedServer] = []
 
     // External playback access
     var appleMusicAccess: AppleMusicAccessCoordinator { ExternalPlaybackPermissions.appleMusicAccess }
@@ -153,13 +158,10 @@ final class OnboardingModel {
             // Nothing was chosen, so nothing changes.
             selectedSources = []
             advance(from: .sources)
-        case .places:
-            selectedPlaces = []
-            advance(from: .places)
-        case .localMusic:
-            advance(from: .localMusic)
-        case .server:
-            advance(from: .server)
+        case .library:
+            advance(from: .library)
+        case .localMusic, .server:
+            returnToLibrary()
         case .appleMusic:
             permissionTask?.cancel()
             selectedSources.remove(.appleMusic)
@@ -181,23 +183,18 @@ final class OnboardingModel {
             guard !selectedSources.isEmpty else { return }
             applySourceSettings()
             advance(from: .sources)
-        case .places:
-            guard !selectedPlaces.isEmpty else { return }
-            advance(from: .places)
+        case .library:
+            if hasLibrarySources { advance(from: .library) } else { isChoosingSource = true }
         case .localMusic:
             if !musicURLs.isEmpty {
                 startLocalMusic()
-            } else if expectsLibraryTracks {
-                advance(from: .localMusic)
+            } else if !importedMusicURLs.isEmpty {
+                returnToLibrary()
             } else {
                 chooseMusic()
             }
         case .server:
-            if canPassServer {
-                advance(from: .server)
-            } else if serverDraft?.isComplete == true {
-                connectServer()
-            }
+            if serverDraft?.isComplete == true { connectServer() }
         case .appleMusic:
             if appleMusicAccess.state == .allowed, !appleMusicAccess.isBusy {
                 advance(from: .appleMusic)
@@ -241,8 +238,8 @@ final class OnboardingModel {
         firstTrackTask?.cancel()
         permissionTask?.cancel()
         errorMessage = nil
-        if step == .server, serverDraft != nil, serverTypes.count > 1 {
-            serverDraft = nil
+        if step == .localMusic || step == .server {
+            returnToLibrary()
             return
         }
         guard step != .sources else {
@@ -258,12 +255,11 @@ final class OnboardingModel {
         switch step {
         case .features: featureIndex
         case .sources: Self.featureCount
-        case .places: Self.featureCount + 1
-        case .localMusic: Self.featureCount + 2
-        case .server: Self.featureCount + 3
-        case .appleMusic: Self.featureCount + 4
-        case .otherPlayers: Self.featureCount + 5
-        case .firstTrack: Self.featureCount + 6
+        case .library: Self.featureCount + 1
+        case .localMusic, .server: Self.featureCount + 2
+        case .appleMusic: Self.featureCount + 3
+        case .otherPlayers: Self.featureCount + 4
+        case .firstTrack: Self.featureCount + 5
         }
     }
 
@@ -276,16 +272,14 @@ final class OnboardingModel {
     }
 
     /// The pages between the features and the first track.
-    private static let stepOrder: [Step] = [.sources, .places, .localMusic, .server, .appleMusic, .otherPlayers]
+    private static let stepOrder: [Step] = [.sources, .library, .appleMusic, .otherPlayers]
 
     private func includes(_ step: Step) -> Bool {
         switch step {
-        case .places: selectedSources.contains(.muci)
-        case .localMusic: selectedSources.contains(.muci) && selectedPlaces.contains(.local)
-        case .server: selectedSources.contains(.muci) && selectedPlaces.contains(.cloud)
+        case .library: selectedSources.contains(.muci)
         case .appleMusic: selectedSources.contains(.appleMusic)
         case .otherPlayers: selectedSources.contains(.otherPlayers)
-        case .features, .sources, .firstTrack: true
+        case .features, .sources, .localMusic, .server, .firstTrack: true
         }
     }
 
@@ -306,7 +300,6 @@ final class OnboardingModel {
             step = .localMusic
         case .server:
             importsIntoOpenLibrary = appSession?.storeSession != nil
-            startServerDraft()
             step = .server
         case .appleMusic:
             withOpenLibrary { [self] in
@@ -318,7 +311,7 @@ final class OnboardingModel {
                 step = .otherPlayers
                 checkOtherPlayers()
             }
-        case .features, .sources, .places, .firstTrack:
+        case .features, .sources, .library, .firstTrack:
             step = target
         }
     }
@@ -365,12 +358,24 @@ final class OnboardingModel {
         }
     }
 
-    func toggle(_ place: SourceDescription.Place) {
-        if selectedPlaces.contains(place) {
-            selectedPlaces.remove(place)
+    /// Something was added here, or an existing library was opened.
+    var hasLibrarySources: Bool { expectsLibraryTracks }
+
+    func choose(_ type: MusicSourceType) {
+        errorMessage = nil
+        if type.isLocalFiles {
+            enter(.localMusic)
         } else {
-            selectedPlaces.insert(place)
+            serverDraft = ServerDraft(pluginID: type.id)
+            enter(.server)
         }
+    }
+
+    /// Passwords typed for a server that was not added go away.
+    private func returnToLibrary() {
+        errorMessage = nil
+        serverDraft = nil
+        enter(.library)
     }
 
     private func applySourceSettings() {
@@ -435,7 +440,7 @@ final class OnboardingModel {
         panel.prompt = "打开"
         present(panel) { [weak self] in
             guard let self, let url = panel.url, let appSession = self.appSession else { return }
-            self.run(from: .localMusic) { [weak self] in
+            self.run(then: { $0.advance(from: .library) }) { [weak self] in
                 guard try await appSession.libraries.openChosen(at: url) else { throw CancellationError() }
                 self?.expectsLibraryTracks = true
             }
@@ -458,7 +463,7 @@ final class OnboardingModel {
         )
         if importsIntoOpenLibrary, asksForMode, let session = appSession.storeSession {
             let mode = libraryMode
-            run(from: .localMusic) { [weak self] in
+            run { [weak self] in
                 defer { selection.release() }
                 try await session.chooseMode(mode)
                 appSession.importInBackground(selection.retainedCopy())
@@ -469,13 +474,13 @@ final class OnboardingModel {
         if importsIntoOpenLibrary {
             appSession.importInBackground(selection)
             markMusicImported()
-            advance(from: .localMusic)
+            returnToLibrary()
             return
         }
 
         let parent = storageParentURL
         let name = displayName
-        run(from: .localMusic) { [weak self] in
+        run { [weak self] in
             defer { selection.release() }
             let creation = try await appSession.createLibrary(mode: self?.libraryMode ?? .referenced, in: parent, name: name, importing: selection)
             if case .existing(_, let root) = creation {
@@ -494,29 +499,11 @@ final class OnboardingModel {
 
     // MARK: - Server
 
-    var serverTypes: [MusicSourceType] { MusicPlugins.shared.sourceTypes(in: .cloud) }
-
-    func chooseServerType(_ type: MusicSourceType) {
-        serverDraft = ServerDraft(pluginID: type.id)
-        errorMessage = nil
-    }
-
-    /// A server was added and no other is being typed in.
-    var canPassServer: Bool {
-        !addedServers.isEmpty && serverDraft?.address.isEmpty != false
-    }
-
-    /// With one kind of server there is nothing to choose first.
-    private func startServerDraft() {
-        guard serverDraft == nil, let type = serverTypes.first, serverTypes.count == 1 else { return }
-        serverDraft = ServerDraft(pluginID: type.id)
-    }
-
     /// Signs in first, so a wrong password leaves no library behind.
     private func connectServer() {
         guard let appSession, let draft = serverDraft else { return }
         let password = draft.password, parent = storageParentURL, name = displayName
-        run(from: .server) { [weak self] in
+        run { [weak self] in
             let server: PendingServer
             do { server = try await StoreServerService.verify(draft.record(), password: password) } catch { throw ServerProblem(error) }
             if let session = appSession.storeSession {
@@ -530,21 +517,22 @@ final class OnboardingModel {
                     try await servers.add(server)
                 }
             }
-            self?.addedServers.append(server.record.displayName)
-            self?.serverDraft = nil
+            let plugin = MusicPlugins.shared.descriptor(server.record.pluginID)
+            self?.addedServers.append(AddedServer(
+                name: server.record.displayName, kind: plugin?.name ?? "", symbol: plugin?.source?.symbol ?? "server.rack"))
             self?.expectsLibraryTracks = true
         }
     }
 
     /// Runs one library operation of a step, then moves on.
-    private func run(from current: Step, _ work: @escaping @MainActor () async throws -> Void) {
+    private func run(then next: @escaping @MainActor (OnboardingModel) -> Void = { $0.returnToLibrary() }, _ work: @escaping @MainActor () async throws -> Void) {
         isWorking = true
         errorMessage = nil
         Task { @MainActor in
             do {
                 try await work()
                 isWorking = false
-                advance(from: current)
+                next(self)
             } catch is CancellationError {
                 isWorking = false
             } catch {

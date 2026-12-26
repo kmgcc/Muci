@@ -12,14 +12,14 @@ import SwiftUI
 /// What the panel shows. Each page after the features has its own, and so
 /// does the upgrade of an old library.
 enum OnboardingScene: Hashable {
-    case sources, places, localMusic, server, appleMusic, otherPlayers, firstTrack, libraryUpgrade, libraryUpgraded
+    case sources, library, localMusic, server, appleMusic, otherPlayers, firstTrack, libraryUpgrade, libraryUpgraded
 
     /// The features fill the card and have no panel.
     init?(step: OnboardingModel.Step) {
         switch step {
         case .features: return nil
         case .sources: self = .sources
-        case .places: self = .places
+        case .library: self = .library
         case .localMusic: self = .localMusic
         case .server: self = .server
         case .appleMusic: self = .appleMusic
@@ -30,7 +30,7 @@ enum OnboardingScene: Hashable {
 
     var usesCharacters: Bool {
         switch self {
-        case .sources, .places, .localMusic, .server, .libraryUpgrade, .libraryUpgraded: false
+        case .sources, .library, .localMusic, .server, .libraryUpgrade, .libraryUpgraded: false
         case .appleMusic, .otherPlayers, .firstTrack: true
         }
     }
@@ -38,7 +38,7 @@ enum OnboardingScene: Hashable {
     var title: String {
         switch self {
         case .sources: "你的音乐，\n从这里开始"
-        case .places: "你的音乐\n放在哪里"
+        case .library: "添加\n音乐来源"
         case .localMusic: "收入\n你的音乐"
         case .server: "连接\n音乐服务器"
         case .appleMusic: "连接\n" + .appleMusicLogotype
@@ -52,7 +52,7 @@ enum OnboardingScene: Hashable {
     var tone: OnboardingBackdropPalette.Tone {
         switch self {
         case .sources: .orange
-        case .places: .green
+        case .library: .green
         case .localMusic: .blue
         case .server: .purple
         case .appleMusic: .red
@@ -193,9 +193,9 @@ private struct OnboardingStage: View {
                 ]
                 tile(icons[index], tone: [.yellow, .red, .blue][index], side: 104)
             }
-        case .places:
+        case .library:
             orbit(count: 2, beat: beat, size: size) { index in
-                tile(.symbol(["internaldrive", "cloud"][index]), tone: [.yellow, .blue][index], side: 104)
+                tile(.symbol(["folder.fill", "server.rack"][index]), tone: [.yellow, .blue][index], side: 104)
             }
         case .localMusic, .server:
             ZStack {

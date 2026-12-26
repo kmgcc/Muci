@@ -2,48 +2,64 @@
 //  MusicSourceForms.swift
 //  kmgccc_player
 //
-//  Choosing a kind of music source and typing where a server is: the same in
+//  Choosing a kind of music source and saying where a server is: the same in
 //  a new library, in one that is open and in the onboarding.
 //
 
 import MuciLibraryStore
 import MusicSources
 import PluginKit
+import PopupKit
 import SwiftUI
 
-/// 本地 or 云端, then the kinds of sources there. A choice of a kind goes on
-/// at once.
-struct MusicSourceTypePicker: View {
-    @Binding var place: SourceDescription.Place
-    var plugins: MusicPlugins = .shared
+/// The popup every way of adding a source begins with. A choice goes on to
+/// what that source needs.
+struct MusicSourcePicker: View {
     let onChoose: (MusicSourceType) -> Void
 
+    @Environment(\.dismiss) private var dismiss
+
     var body: some View {
-        let types = plugins.sourceTypes(in: place)
-        VStack(alignment: .leading, spacing: 14) {
-            AppDialogCapsuleSlider(segments: SourceDescription.Place.allCases, selection: $place) { $0.title }
-            MusicSourceTypeList(types: types, onChoose: onChoose)
+        AppPopupFrame(title: "添加音乐来源", systemImage: "music.note.list", onClose: { dismiss() }) {
+            MusicSourceTypeList {
+                onChoose($0)
+                dismiss()
+            }
+        } footer: {
+            AppPopupActionGroup {
+                Button("取消") { dismiss() }
+                    .buttonStyle(AppDialogGlassButtonStyle())
+                    .keyboardShortcut(.cancelAction)
+            }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(width: AppPopupStyle().width)
     }
 }
 
+/// Local files and the kinds the plugins bring.
 struct MusicSourceTypeList: View {
-    let types: [MusicSourceType]
+    var plugins: MusicPlugins = .shared
     let onChoose: (MusicSourceType) -> Void
 
     @EnvironmentObject private var themeStore: ThemeStore
 
+    private static let visibleCount = 5
+
     var body: some View {
+        let types = plugins.sourceTypes
+        if types.count > Self.visibleCount {
+            AppPopupScrollRegion { rows(types) }
+                .frame(height: 300)
+        } else {
+            rows(types)
+        }
+    }
+
+    private func rows(_ types: [MusicSourceType]) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             ForEach(types) { type in
                 Button { onChoose(type) } label: { row(type) }
                     .buttonStyle(.plain)
-            }
-            if types.isEmpty {
-                Text("可在“设置”的“插件”中启用音乐源")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
             }
         }
     }
@@ -62,6 +78,9 @@ struct MusicSourceTypeList: View {
                     .foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            Text(type.description.place.title)
+                .font(.caption)
+                .foregroundStyle(.secondary)
             Image(systemName: "chevron.right")
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
@@ -69,6 +88,46 @@ struct MusicSourceTypeList: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .contentShape(Rectangle())
+        .appPopupContentBackground(cornerRadius: 10)
+    }
+}
+
+/// One source that was added, with what is known of it.
+struct AddedMusicSourceRow: View {
+    let symbol: String
+    let name: String
+    let detail: String
+    var onRemove: (() -> Void)?
+
+    @EnvironmentObject private var themeStore: ThemeStore
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: symbol)
+                .foregroundStyle(themeStore.accentColor)
+                .frame(width: 18)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                    .font(.callout)
+                Text(detail)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+            .truncationMode(.middle)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if let onRemove {
+                Button(action: onRemove) {
+                    Image(systemName: "minus.circle.fill")
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+                .help("移除")
+                .accessibilityLabel("移除 \(name)")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
         .appPopupContentBackground(cornerRadius: 10)
     }
 }

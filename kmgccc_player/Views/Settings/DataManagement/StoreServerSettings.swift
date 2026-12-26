@@ -133,7 +133,7 @@ private struct StoreServerRow: View {
     }
 }
 
-/// Adds a source to the open library, 本地 or 云端 first, or changes a server.
+/// Adds a source to the open library, its kind first, or changes a server.
 struct MusicSourceSheet: View {
     let service: StoreServerService
     /// The library that takes the source.
@@ -145,7 +145,6 @@ struct MusicSourceSheet: View {
     var onLocalFiles: (MusicLibraryMode?) -> Void = { _ in }
 
     @Environment(\.dismiss) private var dismiss
-    @State private var place = SourceDescription.Place.local
     @State private var draft: ServerDraft?
     @State private var choosesType: Bool
     @State private var isChoosingMode = false
@@ -180,7 +179,7 @@ struct MusicSourceSheet: View {
                         .foregroundStyle(.secondary)
                     AppDialogCapsuleSlider(segments: MusicLibraryMode.choices, selection: $mode) { $0.dialogDisplayTitle }
                 } else {
-                    MusicSourceTypePicker(place: $place, onChoose: choose)
+                    MusicSourceTypeList(onChoose: choose)
                 }
                 if let message {
                     Text(message)

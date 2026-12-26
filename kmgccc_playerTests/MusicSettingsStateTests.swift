@@ -54,18 +54,18 @@ final class MusicSettingsStateTests: XCTestCase {
         XCTAssertFalse(viewModel.isStorageLocationExplicitlyChosen)
     }
 
-    /// 本地 or 云端 comes first; how local files are kept only counts with them.
+    /// Each source comes back to the library; how local files are kept only counts with them.
     func testANewLibraryCollectsItsSourcesBeforeItIsMade() throws {
         let viewModel = LibrarySetupViewModel()
         viewModel.present(.setup(.managed))
-        XCTAssertEqual(viewModel.step, .source)
+        XCTAssertEqual(viewModel.step, .library)
         XCTAssertFalse(viewModel.hasSources)
 
         viewModel.choose(MusicSourceType(id: "opensubsonic", name: "", description: .init(place: .cloud, symbol: "", summary: "")))
         XCTAssertEqual(viewModel.step, .server)
         let route = try XCTUnwrap(URL(string: "https://music.example.com"))
         viewModel.accept(PendingServer(record: .init(id: "1", pluginID: "opensubsonic", displayName: "Home", account: "me", routes: [route]), password: "p"))
-        XCTAssertEqual(viewModel.step, .location)
+        XCTAssertEqual(viewModel.step, .library)
         XCTAssertNil(viewModel.serverDraft)
         XCTAssertEqual(viewModel.libraryMode, .undecided)
 

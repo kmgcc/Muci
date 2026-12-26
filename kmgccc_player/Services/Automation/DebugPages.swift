@@ -1,0 +1,177 @@
+//
+//  DebugPages.swift
+//  kmgccc_player
+//
+//  Opens the pages where libraries and sources are set up, in Debug builds
+//  only, so they can be looked at without taking the pointer. A server's
+//  password comes from the login keychain and is never part of a request, an
+//  answer or the log.
+//
+//  page.settings    category, anchor
+//  page.setup       step: library, music, server, added, close
+//  page.sheet       name: picker, source, server, plugin; closes with name: close
+//  page.onboarding  step: open, next, back, local, server, close
+//  page.snapshot    folder; the App draws its own windows into PNG files
+//  server.verify    server, account, service    into the new library's sources
+//  server.create    name, folder                the new library, as collected
+//  server.add       server, account, service    into the open library
+//  server.state                                 the open library and its servers
+//
+
+#if DEBUG
+
+import AppKit
+import MuciLibraryStore
+import PlayerAutomationProtocol
+import PluginKit
+import SwiftUI
+
+@MainActor
+enum DebugPages {
+    private static var window: NSWindow?
+
+    static func perform(_ action: String, params: [String: AutomationJSONValue],
+                        appSession: AppSessionHost) async throws -> AutomationJSONValue {
+        let flow = appSession.librarySetupFlow
+        switch action {
+        case "page.settings":
+            guard let category = params["category"]?.stringValue.flatMap(SettingsCategory.init(rawValue:)) else {
+                throw DebugActionError("page.settings needs a category.")
+            }
+            appSession.uiState.requestSettingsNavigation(category: category, anchor: params["anchor"]?.stringValue)
+
+        case "page.setup":
+            if flow.presentation == .none {
+                flow.present(.setup(.referenced))
+                LibrarySetupPanelPresenter.present(appSession: appSession)
+            }
+            switch params["step"]?.stringValue {
+            case "library": flow.step = .library
+            case "music": flow.choose(.localFiles)
+            case "server":
+                guard let type = serverType else { throw DebugActionError("No server plugin.") }
+                flow.choose(type)
+            case "added": flow.acceptLocalFiles()
+            case "close": flow.dismiss()
+            default: throw DebugActionError("Unknown step.")
+            }
+
+        case "page.sheet":
+            window?.close()
+            window = nil
+            guard let name = params["name"]?.stringValue, name != "close" else { break }
+            guard let session = appSession.storeSession, let service = session.servers,
+                  let plugin = MusicPlugins.shared.installed.first?.descriptor else { throw DebugActionError("No library is open.") }
+            let view: AnyView = switch name {
+            case "picker": AnyView(MusicSourcePicker { _ in })
+            case "source": AnyView(MusicSourceSheet(service: service, libraryName: session.info?.displayName ?? "", asksForMode: session.mode == .undecided))
+            case "server":
+                AnyView(MusicSourceSheet(service: service, draft: try await session.read { try $0.servers() }.first.map { ServerDraft($0) }
+                    ?? ServerDraft(pluginID: plugin.id)))
+            case "plugin":
+                AnyView(PluginDetailSettingsView(pluginID: plugin.id).groupBoxStyle(SettingsWindowGroupBoxStyle()).frame(width: 760, height: 520))
+            default: throw DebugActionError("Unknown sheet.")
+            }
+            let shown = NSWindow(contentViewController: NSHostingController(rootView: view
+                .appPopupAppearance()
+                .environmentObject(appSession)
+                .environmentObject(ThemeStore.shared)))
+            shown.title = "Debug \(name)"
+            shown.isReleasedWhenClosed = false
+            shown.orderFront(nil)
+            window = shown
+
+        case "page.onboarding":
+            let step = params["step"]?.stringValue
+            if step == "open" {
+                appSession.onboarding.requestRevisit()
+                break
+            }
+            guard let model = appSession.onboarding.debugModel else { throw DebugActionError("The onboarding is not open.") }
+            switch step {
+            case "next": model.performPrimaryAction()
+            case "back": model.goBack()
+            case "close": model.finish(entersFullscreen: false)
+            case "local": model.choose(.localFiles)
+            case "server": if let serverType { model.choose(serverType) }
+            default: throw DebugActionError("Unknown step.")
+            }
+
+        case "page.snapshot":
+            guard let folder = params["folder"]?.stringValue else { throw DebugActionError("page.snapshot needs a folder.") }
+            return .object(["files": .array(try snapshot(into: URL(fileURLWithPath: folder, isDirectory: true)).map { .string($0) })])
+
+        case "server.verify": flow.accept(try await verified(params))
+
+        case "server.add":
+            guard let servers = appSession.storeSession?.servers else { throw DebugActionError("No library is open.") }
+            try await servers.add(verified(params))
+
+        case "server.create":
+            guard let name = params["name"]?.stringValue, let folder = params["folder"]?.stringValue, flow.hasSources else {
+                throw DebugActionError("server.create needs name, folder and a source.")
+            }
+            let made = try await appSession.createLibrary(
+                mode: flow.libraryMode, in: URL(fileURLWithPath: folder, isDirectory: true), name: name,
+                importing: flow.initialImportSelection, servers: flow.servers)
+            guard case .created = made else { throw DebugActionError("There is a library already.") }
+            flow.completeAndDismiss()
+
+        case "server.state": break
+        default: throw DebugActionError("Unknown page action \(action).")
+        }
+        return try await state(appSession)
+    }
+
+    /// Glass is missing from these, and some pages come out blank.
+    private static func snapshot(into folder: URL) throws -> [String] {
+        try NSApp.windows.filter { $0.isVisible && $0.frame.height > 100 }.enumerated().compactMap { index, window in
+            guard let view = window.contentView?.superview ?? window.contentView,
+                  let image = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+            view.cacheDisplay(in: view.bounds, to: image)
+            guard let data = image.representation(using: .png, properties: [:]) else { return nil }
+            let name = "window-\(index).png"
+            try data.write(to: folder.appendingPathComponent(name))
+            return "\(name) \(window.title) \(Int(window.frame.width))x\(Int(window.frame.height))"
+        }
+    }
+
+    private static var serverType: MusicSourceType? { MusicPlugins.shared.sourceTypes.first { !$0.isLocalFiles } }
+
+    private static func verified(_ params: [String: AutomationJSONValue]) async throws -> PendingServer {
+        guard let server = params["server"]?.stringValue, let account = params["account"]?.stringValue,
+              let service = params["service"]?.stringValue, let type = serverType else {
+            throw DebugActionError("Needs server, account and service.")
+        }
+        let draft = ServerDraft(pluginID: type.id)
+        draft.address = server
+        draft.account = account
+        do {
+            let password = try await offMain { try DebugRemotePlayback.password(service: service, account: account) }
+            return try await StoreServerService.verify(draft.record(), password: password)
+        } catch { throw DebugActionError(ServerProblem(error).localizedDescription) }
+    }
+
+    private static func state(_ appSession: AppSessionHost) async throws -> AutomationJSONValue {
+        guard let session = appSession.storeSession else { return .object(["library": .null]) }
+        let found = try await session.read { (try $0.serverOverviews().value, try $0.librarySummary().value.tracks, try $0.sources().value.count) }
+        return .object([
+            "library": .string(session.info?.displayName ?? ""),
+            "mode": .string(session.mode.rawValue),
+            "tracks": .number(Double(found.1)),
+            "localSources": .number(Double(found.2)),
+            "servers": .array(found.0.map { item in
+                let state = session.servers?.states[item.id]
+                return .object([
+                    "name": .string(item.server.displayName),
+                    "songs": .number(Double(item.songs)),
+                    "isBusy": .boolean(state?.isBusy ?? false),
+                    "read": state?.songsRead.map { .number(Double($0)) } ?? .null,
+                    "problem": state?.problem.map { .string($0.localizedDescription) } ?? .null,
+                ])
+            }),
+        ])
+    }
+}
+
+#endif

@@ -64,14 +64,14 @@ final class MusicPlugins {
         defaults.set(disabled.sorted(), forKey: Self.disabledKey)
     }
 
-    /// Plugins without songs of their own, such as one for lyrics, are not
-    /// among them.
-    func sourceTypes(in place: SourceDescription.Place) -> [MusicSourceType] {
+    /// Every kind of source that can be added now. Plugins without songs of
+    /// their own, such as one for lyrics, are not among them.
+    var sourceTypes: [MusicSourceType] {
         let offered = installed.compactMap { plugin -> MusicSourceType? in
             let descriptor = plugin.descriptor
             guard isEnabled(descriptor.id), let source = descriptor.source else { return nil }
             return MusicSourceType(id: descriptor.id, name: descriptor.name, description: source)
         }
-        return ([.localFiles] + offered).filter { $0.description.place == place }
+        return [.localFiles] + offered
     }
 }

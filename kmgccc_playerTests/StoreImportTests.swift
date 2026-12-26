@@ -202,14 +202,13 @@ final class StoreImportTests: XCTestCase {
             Plugin(descriptor: PluginDescriptor(id: "words", name: "Lyrics", version: "1")),
         ]
         let plugins = MusicPlugins(installed: installed, defaults: defaults)
-        XCTAssertEqual(plugins.sourceTypes(in: .local).map(\.id), [MusicSourceType.localFiles.id, "disc"])
-        XCTAssertEqual(plugins.sourceTypes(in: .cloud).map(\.id), ["cloud"])
+        XCTAssertEqual(plugins.sourceTypes.map(\.id), [MusicSourceType.localFiles.id, "cloud", "disc"])
 
         plugins.setEnabled(false, for: "cloud")
-        XCTAssertTrue(plugins.sourceTypes(in: .cloud).isEmpty)
+        XCTAssertEqual(plugins.sourceTypes.map(\.id), [MusicSourceType.localFiles.id, "disc"])
         XCTAssertNil(plugins.enabled("cloud"))
         XCTAssertFalse(MusicPlugins(installed: installed, defaults: defaults).isEnabled("cloud"))
-        XCTAssertTrue(MusicPlugins(defaults: defaults).sourceTypes(in: .cloud).contains { $0.id == "opensubsonic" })
+        XCTAssertTrue(MusicPlugins(defaults: defaults).sourceTypes.contains { $0.id == "opensubsonic" })
     }
 
     @discardableResult

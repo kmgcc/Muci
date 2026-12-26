@@ -42,6 +42,10 @@ final class OnboardingController {
         self.defaults = defaults
     }
 
+    #if DEBUG
+    var debugModel: OnboardingModel? { model }
+    #endif
+
     private var coordinator: AppPromptCoordinator { appSession.promptCoordinator }
 
     /// The first launch of a fresh install, or one whose onboarding was interrupted.

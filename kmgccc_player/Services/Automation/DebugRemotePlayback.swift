@@ -130,7 +130,7 @@ enum DebugRemotePlayback {
         ])
     }
 
-    private nonisolated static func password(service: String, account: String) throws -> String {
+    nonisolated static func password(service: String, account: String) throws -> String {
         let query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: account, kSecReturnData: true,
         ]
