@@ -8,6 +8,9 @@ set -euo pipefail
 # AppleScript. The App must have been started with KMGCCC_TEST_MODE=1, which also
 # keeps prompts and seasonal effects away, or with KMGCCC_DEBUG_UI_HOOKS=1.
 #
+# KMGCCC_DEV_IDENTITY=<name> addresses an instance started with
+# build_and_run.sh --identity <name>.
+#
 #   ./scripts/dev-app.sh pid
 #   ./scripts/dev-app.sh state [--json]
 #   ./scripts/dev-app.sh action <name> [json-object]
@@ -18,7 +21,8 @@ set -euo pipefail
 #   ./scripts/dev-app.sh cli <args...>                 # raw player-automation CLI
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-DEV_SUPPORT="$HOME/Library/Application Support/kmgccc.player.dev"
+DEV_ID="kmgccc.player.dev${KMGCCC_DEV_IDENTITY:+.$KMGCCC_DEV_IDENTITY}"
+DEV_SUPPORT="$HOME/Library/Application Support/$DEV_ID"
 SOCKET="$DEV_SUPPORT/Automation/automation.sock"
 CLI="$HOME/Library/Application Support/kmgccc.player/Automation/bin/player-automation"
 CAPTURE="$REPO_ROOT/build/devtools/dev-capture"
@@ -30,7 +34,7 @@ fi
 
 app_pid() {
     /usr/bin/pgrep -x kmgccc_player | while read -r pid; do
-        if /usr/bin/lsappinfo info -only bundleid "$pid" 2>/dev/null | /usr/bin/grep -q 'kmgccc.player.dev'; then
+        if /usr/bin/lsappinfo info -only bundleid "$pid" 2>/dev/null | /usr/bin/grep -qF "\"$DEV_ID\""; then
             printf '%s\n' "$pid"
             return 0
         fi
