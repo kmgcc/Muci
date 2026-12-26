@@ -125,10 +125,15 @@ private struct StoreServerRow: View {
         .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
-    private var detail: String {
-        if let problem = state.problem { return problem.localizedDescription }
-        if let read = state.songsRead { return "正在读取歌曲列表，已有 \(read.formatted()) 首" }
-        if state.isConnecting, item.indexedAt == nil { return "正在连接" }
+    private var detail: String { state.detail(of: item) }
+}
+
+extension StoreServerService.State {
+    /// One line on how the server is doing.
+    func detail(of item: ServerOverview) -> String {
+        if let problem { return problem.localizedDescription }
+        if let songsRead { return "正在读取歌曲列表，已有 \(songsRead.formatted()) 首" }
+        if isConnecting, item.indexedAt == nil { return "正在连接" }
         return "\(item.songs.formatted()) 首歌曲"
     }
 }

@@ -277,6 +277,20 @@ final class StoreServerService {
         try await session?.write { try await $0.finishServerCatalog(id, listed: all) }
     }
 
+    /// Songs the server finds for `text` join the library, those added since
+    /// its list was last read included. Trouble leaves the library as it is.
+    func findSongs(matching text: String, on id: String) async {
+        guard !isStopped, running[id] == nil, let plugin = sources[SourceInstanceID(id)]?.plugin else { return }
+        do {
+            let page = try await plugin.run(.browse, with: \.catalog) { try await $0.tracks(matching: text, from: 0) }
+            try Task.checkCancellation()
+            guard !page.items.isEmpty, !isStopped else { return }
+            try await session?.write { _ = try await $0.putServerSongs(page.items.map { ServerSong($0) }, server: id) }
+        } catch {
+            if !(error is CancellationError) { Log.warning("[Servers] search failed: \(error)", category: .library) }
+        }
+    }
+
     private func savePassword(_ password: String, for id: String) async throws {
         let passwords = passwords
         try await offMain { try passwords.save(password, for: id) }

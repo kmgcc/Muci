@@ -129,6 +129,29 @@ import Testing
         #expect(try await store.putServerSongs([one, two], server: "NAS")?.tracksInserted.count == 2)
     }
 
+    @Test func aServerIsBrowsedOnItsOwn() async throws {
+        let store = try LibraryStore.create(at: unusedLibraryURL(), name: "L")
+        var second = nas
+        second.id = "NAS 2"
+        for server in [nas, second] { try await store.saveServer(server) }
+        func song(_ id: String, _ title: String, _ artist: String, _ album: String, _ number: Int) -> ServerSong {
+            ServerSong(id: id, title: title, artists: [artist], album: album, albumArtists: [artist], milliseconds: 1_000, trackNumber: number)
+        }
+        try await store.putServerSongs([song("1", "Zebra", "A", "Record", 1), song("2", "Apple", "A", "Record", 2), song("3", "Mango", "B", "Other", 1)],
+                                       server: "NAS")
+        try await store.putServerSongs([song("1", "Pear", "A", "Record", 3)], server: "NAS 2")
+
+        func titles(_ part: ServerPart?) throws -> [String] { try store.folderTracks(.server("NAS", part: part)).value.map(\.title) }
+        #expect(try titles(nil) == ["Apple", "Mango", "Zebra"])
+        let groups = try store.serverGroups("NAS").value
+        // The other server's song in the same album is not counted.
+        #expect(groups.albums.map(\.name) == ["Other", "Record"] && groups.albums.map(\.trackCount) == [1, 2])
+        #expect(groups.artists.map(\.name) == ["A", "B"] && groups.artists.map(\.trackCount) == [2, 1])
+        #expect(try titles(.album(#require(groups.albums.last?.id))) == ["Zebra", "Apple"])
+        #expect(try titles(.artist(#require(groups.artists.last?.id))) == ["Mango"])
+        #expect(try store.serverGroups("NAS 2").value.albums.map(\.trackCount) == [1])
+    }
+
     @Test func aSongThatRepeatsKeepsItsPlaces() async throws {
         let store = try LibraryStore.create(at: unusedLibraryURL(), name: "L")
         try await store.saveServer(nas)

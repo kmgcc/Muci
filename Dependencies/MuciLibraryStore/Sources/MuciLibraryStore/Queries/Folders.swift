@@ -73,6 +73,29 @@ public enum FolderScope: Sendable, Hashable {
     case source(String, folder: String?)
     /// Songs added one by one, outside any folder source.
     case standalone
+    /// A server's songs, or only those of one album or artist.
+    case server(String, part: ServerPart?)
+}
+
+/// What a server's songs are narrowed to, by the library's own IDs.
+public enum ServerPart: Sendable, Hashable {
+    case album(String)
+    case artist(String)
+}
+
+/// An album or artist with songs on one server.
+public struct ServerGroup: Sendable, Equatable, Identifiable {
+    public var id: String
+    public var name: String
+    /// Albums: the album's artist.
+    public var detail: String
+    /// Its songs on this server.
+    public var trackCount: Int
+}
+
+public struct ServerGroups: Sendable, Equatable {
+    public var albums: [ServerGroup]
+    public var artists: [ServerGroup]
 }
 
 extension LibraryStore {
@@ -144,7 +167,31 @@ extension LibraryStore {
         return first.count < second.count
     }
 
-    /// The songs of `scope`, by path then title.
+    /// The albums and artists of a server's songs, by name.
+    public func serverGroups(_ server: String) throws -> Snapshot<ServerGroups> {
+        try snapshot { db in
+            func groups(_ sql: String) throws -> [ServerGroup] {
+                try Row.fetchAll(db, sql: sql, arguments: [server]).map {
+                    ServerGroup(id: $0["id"], name: $0["name"], detail: $0["detail"], trackCount: $0["n"])
+                }
+            }
+            return ServerGroups(
+                albums: try groups("""
+                    SELECT a.id, a.display_title AS name, a.artist_display AS detail, count(DISTINCT t.id) AS n
+                    FROM media_location ml JOIN track t ON t.media_asset_id = ml.media_asset_id JOIN album a ON a.id = t.album_id
+                    WHERE ml.server_id = ? GROUP BY a.id ORDER BY a.title_sort, a.id
+                    """),
+                artists: try groups("""
+                    SELECT ar.id, ar.display_name AS name, '' AS detail, count(DISTINCT t.id) AS n
+                    FROM media_location ml JOIN track t ON t.media_asset_id = ml.media_asset_id
+                    JOIN track_artist ta ON ta.track_id = t.id JOIN artist ar ON ar.id = ta.artist_id
+                    WHERE ml.server_id = ? GROUP BY ar.id ORDER BY ar.sort_name, ar.id
+                    """))
+        }
+    }
+
+    /// The songs of `scope`, by path then title; a server's by title, an
+    /// album's in its own order.
     public func folderTracks(_ scope: FolderScope) throws -> Snapshot<[FolderTrackRow]> {
         try snapshot { db in
             let rows: [Row]
@@ -170,6 +217,22 @@ extension LibraryStore {
                       AND NOT EXISTS (SELECT 1 FROM media_location ml JOIN source s ON s.id = ml.source_id
                                       WHERE ml.media_asset_id = t.media_asset_id AND s.kind = 'directory')
                     """)
+            case .server(let server, let part):
+                let condition: String, order: String, id: String?
+                switch part {
+                case nil: (condition, order, id) = ("? IS NULL", "t.title_sort, t.id", nil)
+                case .album(let album): (condition, order, id) = ("t.album_id = ?", "t.disc_number, t.track_number, t.title_sort, t.id", album)
+                case .artist(let artist):
+                    (condition, order, id) = ("t.id IN (SELECT track_id FROM track_artist WHERE artist_id = ?)", "t.album_sort, t.disc_number, t.track_number, t.title_sort, t.id", artist)
+                }
+                // A server has no paths to show or to sort by.
+                return try Row.fetchAll(db, sql: """
+                    SELECT t.id, t.title, t.artist_display, t.availability FROM media_location ml JOIN track t ON t.media_asset_id = ml.media_asset_id
+                    WHERE ml.server_id = ? AND \(condition) ORDER BY \(order)
+                    """, arguments: [server, id]).map {
+                        FolderTrackRow(id: $0["id"], title: $0["title"], artist: $0["artist_display"],
+                                       available: ($0["availability"] as String) == "available", path: "")
+                    }
             }
             return rows.map { row in
                 FolderTrackRow(id: row["id"], title: row["title"], artist: row["artist_display"],

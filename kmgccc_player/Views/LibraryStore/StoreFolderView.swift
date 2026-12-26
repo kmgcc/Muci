@@ -2,7 +2,7 @@
 //  StoreFolderView.swift
 //  kmgccc_player
 //
-//  The folders page of a library: the source tree and detail pane
+//  The music sources page of a library: the source tree and detail pane
 //  over `StoreFolderPage`. Songs play, drag to playlists, albums and
 //  artists, and pick in selection mode. Sources rescan, leave folders out
 //  and feed playlists.
@@ -124,7 +124,7 @@ private struct StoreFolderContent: View {
     private var sourceTree: some View {
         LazyVStack(alignment: .leading, spacing: 1) {
             sourceListHeader
-            if page.sources.value != nil, page.directorySources.isEmpty {
+            if page.isLoaded, page.isEmpty {
                 Text("还没有音乐来源")
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 10)
@@ -135,6 +135,14 @@ private struct StoreFolderContent: View {
                 if source.id == page.sourceID {
                     ForEach(page.folderNodes) { node in
                         folderRow(node, of: source)
+                    }
+                }
+            }
+            ForEach(page.servers.value ?? []) { item in
+                serverRow(item)
+                if item.id == page.serverID {
+                    ForEach(StoreFolderPage.ServerList.allCases, id: \.self) { list in
+                        serverListRows(list, of: item.id)
                     }
                 }
             }
@@ -238,6 +246,116 @@ private struct StoreFolderContent: View {
         }
         .help(path)
         .contextMenuWithVisibleIcons { folderMenu(path, of: source) }
+    }
+
+    // MARK: Servers
+
+    private func serverState(_ id: String) -> StoreServerService.State { session.servers?.states[id] ?? .init() }
+
+    private func serverDetail(_ item: ServerOverview) -> String { serverState(item.id).detail(of: item) }
+
+    private func serverRow(_ item: ServerOverview) -> some View {
+        let state = serverState(item.id)
+        return treeRow(isSelected: page.selection == .server(item.id, nil), minHeight: 46, action: { page.select(server: item.id) }) {
+            Image(systemName: "server.rack")
+                .foregroundStyle(state.problem == nil ? themeStore.accentColor : Color.orange)
+                .frame(width: 20)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.server.displayName)
+                    .font(.body.weight(.medium))
+                    .lineLimit(1)
+                Text(serverDetail(item))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer(minLength: 4)
+            if state.isBusy {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel(serverDetail(item))
+            }
+        }
+        .contextMenuWithVisibleIcons {
+            Button {
+                session.servers?.refresh(item.id, readsSongs: true)
+            } label: {
+                Label("更新歌曲列表", systemImage: "arrow.clockwise")
+            }
+            .disabled(state.isBusy || state.problem == .pluginOff)
+        }
+    }
+
+    @ViewBuilder
+    private func serverListRows(_ list: StoreFolderPage.ServerList, of server: String) -> some View {
+        let groups = page.groups(list), isOpen = page.isOpen(list)
+        if !groups.isEmpty {
+            treeRow(isSelected: false, indent: Self.indentStep, isOpen: page.isSearching ? nil : isOpen,
+                    onToggle: { page.setOpen($0, list) },
+                    action: { animated { page.setOpen(!isOpen, list) } }) {
+                Image(systemName: list == .albums ? "square.stack" : "music.microphone")
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18)
+                Text(list == .albums ? "专辑" : "艺人")
+                Spacer(minLength: 4)
+                Text(groups.count.formatted())
+                    .font(.caption)
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            if isOpen {
+                ForEach(groups) { group in
+                    let part: ServerPart = list == .albums ? .album(group.id) : .artist(group.id)
+                    treeRow(isSelected: page.selection == .server(server, part), indent: 2 * Self.indentStep,
+                            action: { page.select(server: server, part: part) }) {
+                        Text(group.name)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                        Spacer(minLength: 4)
+                        songCount(group.trackCount)
+                    }
+                    .help(group.detail.isEmpty ? group.name : "\(group.name)（\(group.detail)）")
+                }
+            }
+        }
+    }
+
+    private func serverHeader(_ item: ServerOverview) -> some View {
+        let state = serverState(item.id)
+        return HStack(alignment: .top, spacing: 12) {
+            Image(systemName: "server.rack")
+                .font(.system(size: 26, weight: .medium))
+                .foregroundStyle(themeStore.accentColor)
+                .frame(width: 42, height: 42)
+                .background(themeStore.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+            VStack(alignment: .leading, spacing: 4) {
+                Text(item.server.displayName)
+                    .font(.title3.weight(.semibold))
+                    .lineLimit(1)
+                Text(serverDetail(item))
+                    .font(.caption)
+                    .foregroundStyle(state.problem == nil ? Color.secondary : Color.orange)
+                    .lineLimit(2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                session.servers?.refresh(item.id, readsSongs: true)
+            } label: {
+                if state.isBusy {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                }
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(themeStore.accentColor)
+            .frame(width: Self.sourceActionControlSize, height: Self.sourceActionControlSize)
+            .background(themeStore.accentColor.opacity(0.12), in: Circle())
+            .contentShape(Circle())
+            .help("更新歌曲列表")
+            .accessibilityLabel("更新歌曲列表")
+            .disabled(state.isBusy || state.problem == .pluginOff)
+        }
     }
 
     private var standaloneRow: some View {
@@ -399,7 +517,7 @@ private struct StoreFolderContent: View {
 
     @ViewBuilder
     private var detailPane: some View {
-        if page.selectedSource != nil || page.selection == .standalone {
+        if page.selectedSource != nil || page.selectedServer != nil || page.selection == .standalone {
             ScrollView {
                 detailContent
                     .padding(22)
@@ -418,6 +536,12 @@ private struct StoreFolderContent: View {
                 trackSection(nil)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+        } else if let server = page.selectedServer {
+            VStack(alignment: .leading, spacing: 18) {
+                serverHeader(server)
+                trackSection(nil)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         } else if let source = page.selectedSource {
             VStack(alignment: .leading, spacing: 18) {
                 sourceHeader(source)
@@ -426,7 +550,7 @@ private struct StoreFolderContent: View {
                 trackSection(source)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-        } else if page.sources.value != nil {
+        } else if page.isLoaded {
             VStack(spacing: 9) {
                 Image(systemName: "folder.badge.plus")
                     .font(.system(size: 28, weight: .medium))
@@ -658,6 +782,9 @@ private struct StoreFolderContent: View {
         case .all: "来源歌曲"
         case .folder(let path): path.isEmpty ? "根目录" : path
         case .standalone: "单独添加的歌曲"
+        case .server(_, nil): "全部歌曲"
+        case .server(_, .album(let id)): page.serverGroups.value?.albums.first { $0.id == id }?.name ?? "专辑"
+        case .server(_, .artist(let id)): page.serverGroups.value?.artists.first { $0.id == id }?.name ?? "艺人"
         }
     }
 
@@ -669,13 +796,18 @@ private struct StoreFolderContent: View {
                     .font(.headline)
                 if page.selection != .standalone {
                     Spacer()
+                    if page.isAskingServer {
+                        ProgressView()
+                            .controlSize(.small)
+                            .accessibilityLabel("正在搜索服务器")
+                    }
                     Text("\(tracks.count) 首")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
             }
             if tracks.isEmpty {
-                Text("这个位置目前没有歌曲")
+                Text(page.isSearching ? "没有匹配的歌曲" : "这个位置目前没有歌曲")
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 20)
             } else {
@@ -694,8 +826,8 @@ private struct StoreFolderContent: View {
                 Image(systemName: "exclamationmark.triangle")
                     .foregroundStyle(.orange)
                     .frame(width: 20)
-                    .help("找不到文件")
-                    .accessibilityLabel("找不到文件")
+                    .help(page.serverID == nil ? "找不到文件" : "服务器上已没有这首歌")
+                    .accessibilityLabel(page.serverID == nil ? "找不到文件" : "服务器上已没有这首歌")
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.title.isEmpty ? "未命名歌曲" : track.title)
@@ -759,12 +891,14 @@ private struct StoreFolderContent: View {
                 Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
             }
         }
-        Divider()
-        Button {
-            let path = source.map { ($0.lastKnownPath as NSString).appendingPathComponent(track.path) } ?? track.path
-            reveal(path: path, bookmark: nil)
-        } label: {
-            Label("在访达中显示", systemImage: "arrow.up.forward.app")
+        if !track.path.isEmpty {
+            Divider()
+            Button {
+                let path = source.map { ($0.lastKnownPath as NSString).appendingPathComponent(track.path) } ?? track.path
+                reveal(path: path, bookmark: nil)
+            } label: {
+                Label("在访达中显示", systemImage: "arrow.up.forward.app")
+            }
         }
     }
 
