@@ -215,6 +215,7 @@ nonisolated enum SettingsSearchIndex {
         add(.library, nil, nil, "library.overview", [("资料库概览", "歌曲 专辑 格式")])
         add(.library, nil, nil, "library.sources", [("音乐来源", "文件夹 添加 扫描 同步 本地 云端 服务器 NAS Navidrome OpenSubsonic Subsonic 账号 地址")])
         add(.plugins, nil, nil, "plugins.installed", [("已安装的插件", "音乐源 启用 停用 OpenSubsonic Navidrome")])
+        add(.library, nil, nil, "library.serverSongs", [("网络歌曲", "缓存 下载 离线 喜欢 服务器 同步删除 上限 清除")])
         add(.library, nil, nil, "library.scan", [("自动扫描资料库", "文件夹 来源 刷新 同步")])
         add(.library, nil, nil, "library.backups", [("自动备份", "资料库 备份 恢复 还原"), ("恢复备份", "资料库 还原 回退 删除备份")])
         add(.library, nil, nil, "library.importPlacement", [("导入歌曲", "复制 移动 原处 音乐文件夹"), ("存放位置", "导入 文件夹 复制 移动")])

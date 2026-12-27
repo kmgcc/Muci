@@ -49,6 +49,8 @@ struct LibraryTrackActions {
     /// Whether any of these songs plays from outside the music folders.
     var canMoveToFolder: ([UUID]) -> Bool = { _ in false }
     var moveToFolder: (([UUID]) async -> Void)?
+    /// Songs of servers can be kept as files.
+    var downloads: LibraryDownloads?
     /// The metadata editor sheet for one track.
     var editor: ((UUID) -> AnyView)?
     /// The batch editor sheet for several tracks.
@@ -135,6 +137,7 @@ extension LibraryTrackActions {
             actions.canMoveToFolder = { [weak session] ids in (try? session?.store?.hasFilingSubjects(tracks: ids.map(\.uuidString))) ?? false }
             actions.moveToFolder = { [weak session] ids in await session?.importer?.moveToFolder(ids) }
         }
+        actions.downloads = LibraryDownloads(session: session, uiState: uiState)
         let editor = StoreTrackEditor(session: session)
         actions.editor = { id in AnyView(TrackEditSheet(editor: editor, trackID: id)) }
         actions.batchEditor = { ids in AnyView(BatchTrackEditSheet(editor: editor, trackIDs: ids)) }

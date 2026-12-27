@@ -12,6 +12,8 @@
 //  page.sheet       name: picker, playlist, source, server, plugin, track and sources (trackID);
 //                   closes with name: close
 //  page.source      a server on the sources page, the first or by name; album, artist: one of its lists
+//                   part: downloaded, gone
+//  page.playlist    list: opens a playlist's page
 //  page.search      text; searches the source shown
 //  page.scroll      points per second, seconds, list: 0 is the longest on the page; from: 0...1;
 //                   answers with the time between frames
@@ -20,12 +22,15 @@
 //  server.verify    server, account, service    into the new library's sources
 //  server.create    name, folder                the new library, as collected
 //  server.add       server, account, service    into the open library
+//  server.remove    name
 //  server.state                                 the open library and its servers
 //  server.lyrics                                asks the servers for every song's lyrics
 //  server.remote                                what the first server itself says of likes, plays and playlists;
 //                                               op: like, unlike (item), set, make, delete (list, items: a,b)
 //                                               change it as another player would
 //  server.edit                                  op: liked, disliked, none (trackID), make (name), delete (list), read: as the window does
+//  server.downloads     op: get, drop (trackID), follow, unfollow (list), clear (gone songs), cache (limit in MB), empty,
+//                       reasons, read (every list of songs), sync (on: removes what is gone); answers with the files and the cache
 //  recording.sources    trackID                 its versions and what may be the same
 //  recording.merge      trackID, otherID
 //  recording.separate   trackID
@@ -127,6 +132,7 @@ enum DebugPages {
                       params["name"]?.stringValue.map { server.displayName == $0 } ?? true
                   }) else { throw DebugActionError("No server.") }
             let part = params["album"]?.stringValue.map(ServerPart.album) ?? params["artist"]?.stringValue.map(ServerPart.artist)
+                ?? ["downloaded": .downloaded, "gone": .gone][params["part"]?.stringValue ?? ""]
             browse.select(.home)
             appSession.uiState.showLibrary()
             // The page goes when its view does.
@@ -134,6 +140,10 @@ enum DebugPages {
             browse.folderPlace = .init(sourceID: nil, selection: .server(server.id, part), openFolders: [:],
                                        openServerLists: Set(StoreFolderPage.ServerList.allCases))
             browse.select(.folders)
+
+        case "page.playlist":
+            appSession.storeSession?.browse?.select(.playlist(params["list"]?.stringValue ?? ""))
+            appSession.uiState.showLibrary()
 
         case "page.search":
             appSession.storeSession?.browse?.folderSearchText = params["text"]?.stringValue ?? ""
@@ -172,6 +182,13 @@ enum DebugPages {
             guard let servers = appSession.storeSession?.servers else { throw DebugActionError("No library is open.") }
             try await servers.add(verified(params))
 
+        case "server.remove":
+            guard let session = appSession.storeSession, let servers = session.servers,
+                  let server = try await session.read({ try $0.servers() }).first(where: { $0.displayName == params["name"]?.stringValue }) else {
+                throw DebugActionError("No server of that name.")
+            }
+            try await servers.remove(server.id)
+
         case "server.create":
             guard let name = params["name"]?.stringValue, let folder = params["folder"]?.stringValue, flow.hasSources else {
                 throw DebugActionError("server.create needs name, folder and a source.")
@@ -201,10 +218,44 @@ enum DebugPages {
             case nil: throw DebugActionError("Needs op.")
             }
 
+        case "server.downloads": return try await downloads(appSession, params)
+
         case "server.state": break
         default: throw DebugActionError("Unknown page action \(action).")
         }
         return try await state(appSession)
+    }
+
+    private static func downloads(_ appSession: AppSessionHost, _ params: [String: AutomationJSONValue]) async throws -> AutomationJSONValue {
+        guard let session = appSession.storeSession, let service = session.downloads else { throw DebugActionError("No library is open.") }
+        let list = params["list"]?.stringValue ?? ""
+        switch params["op"]?.stringValue {
+        case "get"?: try await service.request([try trackID(params).uuidString])
+        case "drop"?: try await service.remove([try trackID(params).uuidString])
+        case "follow"?: try await service.follow(playlist: list, true)
+        case "unfollow"?: try await service.follow(playlist: list, false)
+        case "clear"?: for server in try await session.read({ try $0.servers() }) { try await session.write { try await $0.removeGoneServerSongs(server.id) } }
+        case "cache"?:
+            let limit = Int64(params["limit"]?.numberValue ?? 1024) << 20
+            try await offMain { RemoteAudioFiles.shared.setCacheLimit(limit) }
+        case "empty"?: try await offMain { RemoteAudioFiles.shared.clearCache() }
+        case "read"?: for server in try await session.read({ try $0.servers() }) { session.servers?.refresh(server.id, readsSongs: true) }
+        case "sync"?: AppSettings.shared.removesGoneServerSongs = params["on"]?.boolValue ?? false
+        case "reasons"?: appSession.uiState.showSongProblems(.playback)
+        default: break
+        }
+        return .object([
+            "songs": .array(service.downloads.songs.map { song in
+                .object(["title": .string(song.title), "file": song.fileName.map { .string($0) } ?? .null, "problem": song.problem.map { .string($0) } ?? .null,
+                         "isGone": .boolean(song.isGone)])
+            }),
+            "playlists": .array(service.downloads.playlists.sorted().map { .string($0) }),
+            "arriving": service.arriving.map { .string("\($0.trackID) \($0.received)/\($0.total)") } ?? .null,
+            "waits": appSession.backgroundWorkScheduler.waitReason(for: .songDownloads, resources: [.network], priority: .upcoming).map { .string($0.rawValue) } ?? .null,
+            "cache": .number(Double(try await offMain { RemoteAudioFiles.shared.cacheBytes })),
+            "skipped": .array((appSession.uiState.skippedSongs?.songs ?? []).map { .string("\($0.title): \($0.reason)") }),
+            "notice": appSession.uiState.sidebarNotice.map { .string($0.message) } ?? .null,
+        ])
     }
 
     private static func remote(_ plugin: PluginInstance, _ params: [String: AutomationJSONValue]) async throws -> AutomationJSONValue {
@@ -261,14 +312,17 @@ enum DebugPages {
 
     private static func verified(_ params: [String: AutomationJSONValue]) async throws -> PendingServer {
         guard let server = params["server"]?.stringValue, let account = params["account"]?.stringValue,
-              let service = params["service"]?.stringValue, let type = serverType else {
-            throw DebugActionError("Needs server, account and service.")
+              let type = serverType else {
+            throw DebugActionError("Needs server and account.")
         }
+        // A pretend server on this Mac needs no real password.
+        let isLocal = URL(string: server)?.host() == "127.0.0.1"
+        guard let service = params["service"]?.stringValue ?? (isLocal ? "" : nil) else { throw DebugActionError("Needs service.") }
         let draft = ServerDraft(pluginID: type.id)
         draft.address = server
         draft.account = account
         do {
-            let password = try await offMain { try DebugRemotePlayback.password(service: service, account: account) }
+            let password = service.isEmpty ? "local-test-only" : try await offMain { try DebugRemotePlayback.password(service: service, account: account) }
             return try await StoreServerService.verify(draft.record(), password: password)
         } catch { throw DebugActionError(ServerProblem(error).localizedDescription) }
     }

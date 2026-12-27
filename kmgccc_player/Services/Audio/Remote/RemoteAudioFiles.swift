@@ -2,10 +2,12 @@
 //  RemoteAudioFiles.swift
 //  kmgccc_player
 //
-//  The local files of songs from servers. The last few that arrived whole
-//  stay for the rest of the session, so playing one again downloads nothing.
+//  The local files of songs from servers. A song that arrived whole while it
+//  played stays in the cache, up to a limit; downloads are the library's own
+//  files and only looked up here.
 //
 
+import CryptoKit
 import Foundation
 import MusicSources
 import PluginKit
@@ -13,20 +15,29 @@ import PluginKit
 /// `@unchecked Sendable`: every `var` is guarded by `lock`.
 nonisolated final class RemoteAudioFiles: @unchecked Sendable {
     static let shared = RemoteAudioFiles(folder: defaultFolder)
-    static let keptSongs = 5
-    static let keptBytes: Int64 = 1 << 30
+    static let defaultCacheLimit: Int64 = 1 << 30
+    /// The disk is left this much, by the cache and by downloads.
+    static let sparedDiskSpace: Int64 = 2 << 30
 
     private struct Live {
         let url: URL
         weak var source: (any AudioByteSource)?
     }
 
+    private struct Cached {
+        var bytes: Int64
+        var usedAt: Date
+    }
+
     private let lock = NSLock()
     private let folder: URL
     private var isPrepared = false
     private var live: [RemoteTrackID: Live] = [:]
-    /// The most recently used last.
-    private var kept: [(song: RemoteTrackID, url: URL, bytes: Int64)] = []
+    /// By file, `server/name`.
+    private var cached: [String: Cached] = [:]
+    private var limit = RemoteAudioFiles.defaultCacheLimit
+    private var downloads: [RemoteTrackID: URL] = [:]
+    private var keys: [RemoteTrackID: String] = [:]
 
     init(folder: URL) { self.folder = folder }
 
@@ -34,27 +45,86 @@ nonisolated final class RemoteAudioFiles: @unchecked Sendable {
         URL.cachesDirectory.appending(path: Bundle.main.bundleIdentifier ?? "kmgccc.player").appending(path: "RemoteAudio")
     }
 
-    func newFile() throws -> URL {
-        try lock.withLock {
-            if !isPrepared {
-                // What an earlier run left behind belongs to nobody.
-                try? FileManager.default.removeItem(at: folder)
-                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-                isPrepared = true
+    private var arriving: URL { folder.appending(path: "Arriving") }
+    private var cache: URL { folder.appending(path: "Songs") }
+
+    /// Song IDs are the server's own words, so the file is named by a digest.
+    /// With `lock` held.
+    private func key(_ song: RemoteTrackID) -> String {
+        if let key = keys[song] { return key }
+        let digits = Array("0123456789abcdef".utf8)
+        let name = SHA256.hash(data: Data(song.item.utf8)).flatMap { [digits[Int($0 >> 4)], digits[Int($0 & 15)]] }
+        let key = song.source.rawValue + "/" + String(decoding: name, as: UTF8.self)
+        keys[song] = key
+        return key
+    }
+
+    /// With `lock` held.
+    private func prepare() {
+        guard !isPrepared else { return }
+        isPrepared = true
+        let files = FileManager.default
+        // What an earlier run left half done belongs to nobody.
+        for item in (try? files.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? [] where item.lastPathComponent != cache.lastPathComponent {
+            try? files.removeItem(at: item)
+        }
+        try? files.createDirectory(at: arriving, withIntermediateDirectories: true)
+        try? files.createDirectory(at: cache, withIntermediateDirectories: true)
+        let keys: Set<URLResourceKey> = [.fileSizeKey, .contentModificationDateKey, .isRegularFileKey]
+        for server in (try? files.contentsOfDirectory(at: cache, includingPropertiesForKeys: nil)) ?? [] {
+            for file in (try? files.contentsOfDirectory(at: server, includingPropertiesForKeys: Array(keys))) ?? [] {
+                guard let values = try? file.resourceValues(forKeys: keys), values.isRegularFile == true, let bytes = values.fileSize else { continue }
+                cached[server.lastPathComponent + "/" + file.lastPathComponent] = Cached(bytes: Int64(bytes), usedAt: values.contentModificationDate ?? .distantPast)
             }
-            return folder.appending(path: UUID().uuidString)
+        }
+    }
+
+    /// Reads what the cache holds; the first use does it otherwise.
+    func load() { lock.withLock { prepare() } }
+
+    func newFile() throws -> URL {
+        lock.withLock {
+            prepare()
+            return arriving.appending(path: UUID().uuidString)
         }
     }
 
     /// The song's file if all of it is here, also while it still plays.
     func complete(_ song: RemoteTrackID) -> URL? {
         lock.withLock {
-            if let index = kept.firstIndex(where: { $0.song == song }) {
-                kept.append(kept.remove(at: index))
-                return kept.last?.url
+            prepare()
+            if let file = downloads[song], FileManager.default.isReadableFile(atPath: file.path) { return file }
+            let key = self.key(song), file = cache.appending(path: key)
+            if cached[key] != nil {
+                if FileManager.default.isReadableFile(atPath: file.path) {
+                    cached[key]?.usedAt = .now
+                    // Remembers the order for the next launch.
+                    try? FileManager.default.setAttributes([.modificationDate: Date.now], ofItemAtPath: file.path)
+                    return file
+                }
+                cached[key] = nil
             }
             guard let live = live[song], live.source?.isComplete == true else { return nil }
             return live.url
+        }
+    }
+
+    /// A whole file other than a download.
+    func cached(_ song: RemoteTrackID) -> URL? {
+        lock.withLock {
+            prepare()
+            let key = self.key(song)
+            if cached[key] != nil { return cache.appending(path: key) }
+            guard let live = live[song], live.source?.isComplete == true else { return nil }
+            return live.url
+        }
+    }
+
+    /// Whether the song plays without its server.
+    func isHere(_ song: RemoteTrackID) -> Bool {
+        lock.withLock {
+            prepare()
+            return downloads[song] != nil || live[song]?.source?.isComplete == true || (!cached.isEmpty && cached[key(song)] != nil)
         }
     }
 
@@ -62,23 +132,96 @@ nonisolated final class RemoteAudioFiles: @unchecked Sendable {
         lock.withLock { live[song] = Live(url: url, source: source) }
     }
 
-    /// Ends the use of a file: kept when it is whole, removed otherwise.
+    /// Ends the use of a file: cached when it is whole, removed otherwise.
     /// Whoever still reads a removed file has it open, which is enough.
     func finished(_ song: RemoteTrackID, at url: URL, isComplete: Bool) {
-        let removed: [URL] = lock.withLock {
+        lock.withLock {
+            prepare()
             if live[song]?.url == url { live[song] = nil }
-            if kept.contains(where: { $0.url == url }) { return [] }
-            guard isComplete, !kept.contains(where: { $0.song == song }),
-                  let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize else { return [url] }
-            kept.append((song, url, Int64(bytes)))
-            var removed: [URL] = []
-            while kept.count > Self.keptSongs || (kept.count > 1 && kept.reduce(0) { $0 + $1.bytes } > Self.keptBytes) {
-                removed.append(kept.removeFirst().url)
+            // A cached or downloaded one stays where it is.
+            guard url.deletingLastPathComponent().lastPathComponent == arriving.lastPathComponent else { return }
+            let key = self.key(song), file = cache.appending(path: key), files = FileManager.default
+            guard isComplete, cached[key] == nil, downloads[song] == nil, let bytes = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize else {
+                try? files.removeItem(at: url)
+                return
             }
-            return removed
+            do {
+                try files.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try? files.removeItem(at: file)
+                try files.moveItem(at: url, to: file)
+                cached[key] = Cached(bytes: Int64(bytes), usedAt: .now)
+                trim()
+            } catch { try? files.removeItem(at: url) }
         }
-        for url in removed { try? FileManager.default.removeItem(at: url) }
     }
+
+    // MARK: The cache
+
+    var cacheBytes: Int64 {
+        lock.withLock {
+            prepare()
+            return cached.values.reduce(0) { $0 + $1.bytes }
+        }
+    }
+
+    func setCacheLimit(_ bytes: Int64) {
+        lock.withLock {
+            limit = bytes
+            guard isPrepared else { return }
+            trim()
+        }
+    }
+
+    func clearCache() { lock.withLock { prepare(); drop(Array(cached.keys)) } }
+
+    /// The server is gone from the library.
+    func drop(server: SourceInstanceID) {
+        lock.withLock {
+            prepare()
+            drop(cached.keys.filter { $0.hasPrefix(server.rawValue + "/") })
+        }
+    }
+
+    /// Drops a cached file that is not the one the server lists now.
+    func check(_ song: RemoteTrackID, listedBytes: Int64) {
+        guard listedBytes > 0 else { return }
+        lock.withLock {
+            prepare()
+            guard !cached.isEmpty else { return }
+            let key = self.key(song)
+            if let file = cached[key], file.bytes != listedBytes { drop([key]) }
+        }
+    }
+
+    func drop(_ song: RemoteTrackID) { lock.withLock { prepare(); drop([key(song)]) } }
+
+    private func drop(_ keys: [String]) {
+        for key in keys where cached.removeValue(forKey: key) != nil {
+            try? FileManager.default.removeItem(at: cache.appending(path: key))
+        }
+    }
+
+    /// The song heard longest ago goes first. The last one stays, however long.
+    private func trim() {
+        var total = cached.values.reduce(0) { $0 + $1.bytes }
+        var short = Self.freeSpace(at: cache).map { Self.sparedDiskSpace - $0 } ?? 0
+        for (key, file) in cached.sorted(by: { $0.value.usedAt < $1.value.usedAt }).dropLast() {
+            guard total > limit || short > 0 else { return }
+            drop([key])
+            total -= file.bytes
+            short -= file.bytes
+        }
+    }
+
+    /// `nil` when the disk does not say.
+    static func freeSpace(at url: URL) -> Int64? {
+        // Not the space the system could clear: that may take a while.
+        (try? url.resourceValues(forKeys: [.volumeAvailableCapacityKey]))?.volumeAvailableCapacity.map(Int64.init)
+    }
+
+    // MARK: Downloads
+
+    func setDownloads(_ files: [RemoteTrackID: URL]) { lock.withLock { downloads = files } }
 }
 
 /// A song that has arrived whole.

@@ -64,6 +64,13 @@ final class SmartPlaybackController {
     }
     private var recentTracks: [Track] = []
     private var unavailableTrackIDs: Set<UUID> = []
+    /// Songs whose server let them down, passed over for a while.
+    private var restingTracks: [UUID: ContinuousClock.Instant] = [:]
+    private static let restTime: Duration = .seconds(60)
+    /// Whether all a song could be played from is out of reach now.
+    var isAway: (Track) -> Bool = { _ in false }
+    /// Songs the queue went past because they are out of reach.
+    var onPassedOver: (([Track]) -> Void)?
     private var removedTrackIDs: Set<UUID> = []
     private var shouldSampleContext = false
     private var continuationSuppressed = false
@@ -333,6 +340,12 @@ final class SmartPlaybackController {
         unavailableTrackIDs.remove(trackID)
     }
 
+    /// The song may play again once its server is back.
+    func rest(_ trackID: UUID) {
+        restingTracks[trackID] = .now + Self.restTime
+        prepareUpcomingTracks()
+    }
+
     func skipFailedAdvance() -> Track? {
         advance(reason: .systemInterrupt)
     }
@@ -424,7 +437,11 @@ final class SmartPlaybackController {
         track.availability != .missing
             && !unavailableTrackIDs.contains(track.id)
             && !removedTrackIDs.contains(track.id)
+            && !isResting(track.id)
+            && !isAway(track)
     }
+
+    private func isResting(_ id: UUID) -> Bool { !restingTracks.isEmpty && restingTracks[id].map { $0 > .now } == true }
 
     /// Mark the currently active playback session so its already-started stats will be dropped once.
     func discardCurrentSessionStatsOnFinalizeOnce() {
@@ -480,6 +497,12 @@ final class SmartPlaybackController {
                 finalizeCurrentPlaybackSession(reason: reason)
             }
             return nil
+        }
+        if let currentIndex, index > currentIndex + 1 {
+            let passed = queue[(currentIndex + 1)..<index].map(\.track).filter {
+                ($0.availability != .missing || $0.playing.locator.isRemote) && !unavailableTrackIDs.contains($0.id) && !removedTrackIDs.contains($0.id) && !isResting($0.id)
+            }
+            if !passed.isEmpty { onPassedOver?(passed) }
         }
         finalizeCurrentPlaybackSession(reason: reason)
         return playQueuedTrack(at: index, reason: reason == .userNext ? .next : .automatic,
@@ -760,6 +783,7 @@ final class SmartPlaybackController {
         currentIndex = nil
         recentTracks.removeAll()
         unavailableTrackIDs.removeAll()
+        restingTracks.removeAll()
         removedTrackIDs.removeAll()
         shouldSampleContext = false
         continuationSuppressed = false

@@ -40,6 +40,9 @@ nonisolated final class RemoteSourceRegistry: RemoteAudioLocating, @unchecked Se
     /// server that is only resting may be back.
     func canStandIn(_ id: SourceInstanceID) -> Bool { lock.withLock { sources[id] != nil && !silent.contains(id) } }
 
+    /// Known not to answer.
+    func isAway(_ id: SourceInstanceID) -> Bool { lock.withLock { silent.contains(id) } }
+
     func rest(_ id: SourceInstanceID, for time: Duration = .seconds(120)) { lock.withLock { resting[id] = .now + time } }
 
     func setAnswering(_ answers: Bool, _ id: SourceInstanceID) {
@@ -55,7 +58,10 @@ nonisolated final class RemoteSourceRegistry: RemoteAudioLocating, @unchecked Se
     func connect(_ connection: SourceConnection, plugin: any MuciPlugin, password: @escaping SourceTransport.Password) throws {
         let transport = SourceTransport(connection, plugin: plugin, password: password)
         let source = Source(plugin: try PluginInstance(plugin, host: transport, client: Self.operations), transport: transport)
-        lock.withLock { sources.updateValue(source, forKey: connection.id) }?.plugin.stop()
+        lock.withLock {
+            silent.remove(connection.id)
+            return sources.updateValue(source, forKey: connection.id)
+        }?.plugin.stop()
     }
 
     func disconnect(_ id: SourceInstanceID) {

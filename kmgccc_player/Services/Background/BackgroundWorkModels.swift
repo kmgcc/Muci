@@ -99,6 +99,8 @@ nonisolated enum BackgroundWorkDomain: String, CaseIterable, Sendable {
     case artworkRenovation
     /// Keeping the library in step with its folders.
     case sourceSync
+    /// Songs of music servers the library keeps as files.
+    case songDownloads
     /// Writing tags into audio files, and other file work the listener asked for.
     case fileWork
 
@@ -109,7 +111,7 @@ nonisolated enum BackgroundWorkDomain: String, CaseIterable, Sendable {
         case .artworkColors, .playbackArtwork, .homeArtwork, .listArtwork, .missingArtwork,
              .pageThumbnails: true
         case .loudness, .cacheMaintenance, .lyricsIndex, .libraryMaintenance, .libraryBackup, .appUpdate,
-             .importEnrichment, .metadataCompletion, .motionAlignment, .artworkRenovation, .sourceSync, .fileWork, .nextSongLyrics: false
+             .importEnrichment, .metadataCompletion, .motionAlignment, .artworkRenovation, .sourceSync, .songDownloads, .fileWork, .nextSongLyrics: false
         }
     }
 
@@ -117,9 +119,10 @@ nonisolated enum BackgroundWorkDomain: String, CaseIterable, Sendable {
     /// idle time" switch does not stop its upcoming work. Volume
     /// normalization measures the current and next songs regardless, an App
     /// update or a library backup that waited a day is not held back by the
-    /// switch, and the library keeps following its folders.
+    /// switch, the library keeps following its folders, and songs asked for
+    /// are downloaded.
     nonisolated var survivesPreparationSwitch: Bool {
-        self == .loudness || self == .appUpdate || self == .sourceSync || self == .libraryBackup
+        self == .loudness || self == .appUpdate || self == .sourceSync || self == .libraryBackup || self == .songDownloads
     }
 
     /// Single tasks whose last completion the Background Tasks page reports

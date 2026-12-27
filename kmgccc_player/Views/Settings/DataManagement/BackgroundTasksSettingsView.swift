@@ -127,6 +127,7 @@ struct BackgroundTasksSettingsView: View {
                 controlledDomains: nil
             ))
         }
+        if let downloads = songDownloadsCard { result.append(downloads) }
         if let update = appUpdateCard { result.append(update) }
         result.append(maintenanceCard)
         if let sources = sourceSyncCard { result.append(sources) }
@@ -358,6 +359,19 @@ struct BackgroundTasksSettingsView: View {
             status: status,
             note: waitNote(.lyricsIndex, resources: [.network, .compute], hasWork: !activity.isIdle),
             controlledDomains: [.lyricsIndex]
+        )
+    }
+
+    private var songDownloadsCard: BackgroundTaskCard? {
+        guard let service = appSession.storeSession?.downloads, !service.downloads.songs.isEmpty else { return nil }
+        let waiting = service.waiting.count, failed = service.failed.count
+        let done = "已下载 \(service.arrivedCount.formatted()) 首"
+        let note = service.needsSpace ? "磁盘空间不足，下载已暂停"
+            : waitNote(.songDownloads, resources: [.network], priority: .upcoming, hasWork: waiting > 0)
+                ?? (failed > 0 ? "\(failed.formatted()) 首未能下载" : nil)
+        return BackgroundTaskCard(
+            id: "song-downloads", title: "网络歌曲下载", systemImage: "arrow.down.circle",
+            status: waiting > 0 ? "\(done)，剩余 \(waiting.formatted()) 首" : done, note: note, controlledDomains: nil
         )
     }
 

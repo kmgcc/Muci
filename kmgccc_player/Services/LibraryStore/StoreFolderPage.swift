@@ -250,6 +250,8 @@ final class StoreFolderPage {
         case .server(let id, nil): "servers/\(id)"
         case .server(let id, .album(let album)): "servers/\(id)/album/\(album)"
         case .server(let id, .artist(let artist)): "servers/\(id)/artist/\(artist)"
+        case .server(let id, .downloaded): "servers/\(id)/downloaded"
+        case .server(let id, .gone): "servers/\(id)/gone"
         default: "folders/\(selection == .standalone ? "standalone" : sourceID ?? "standalone")/\(selection)"
         }
     }

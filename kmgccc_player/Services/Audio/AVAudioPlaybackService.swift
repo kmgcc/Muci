@@ -102,6 +102,9 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
     var onListeningStarted: (() -> Void)?
     /// All of a song from a server is in this file. Repeated while it plays.
     var onRemoteAudioArrived: ((RemoteTrackID, URL) -> Void)?
+    /// A server did not deliver a song; whoever keeps the connection asks it.
+    var onSourceSilent: ((SourceInstanceID) -> Void)?
+    var onSongsSkipped: ((SkippedSongs) -> Void)?
     var onAudioSupplyShortfall: (() -> Void)?
     private static let loudnessSwitchGlideSeconds = 0.25
     private static let albumReadyGlideSeconds = 4.0
@@ -244,6 +247,8 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
     /// The current song comes first: the next one downloads while this many
     /// seconds are decoded ahead, and is held back below the second value.
     private static let comfortableSeconds: Double = 8
+    /// A song that takes longer to begin has its server asked whether it is there.
+    private static let sourceDoubtDelay: Duration = .seconds(5)
     private static let scarceSeconds: Double = 4
 
     /// Reasons a natural boundary could not (or chose not to) go gapless. Logged
@@ -343,6 +348,14 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
     private func setupSmartController() {
         smartController.onPlayTrack = { [weak self] track, skipOnFailure in
             self?.playInternal(track: track, skipOnFailure: skipOnFailure)
+        }
+        smartController.isAway = { [weak self] in self?.isOutOfReach($0) == true }
+        smartController.onPassedOver = { [weak self] tracks in
+            guard let self else { return }
+            let songs = tracks.map {
+                SkippedSongs.Song($0, reason: ($0.availability == .missing ? RemoteAudioError.notFound : .unreachable).localizedDescription)
+            }
+            if passedAfterFailure != nil { passedAfterFailure?.append(contentsOf: songs) } else { onSongsSkipped?(SkippedSongs(songs: songs, goesOn: true)) }
         }
         smartController.onQueueChanged = { [weak self] in
             self?.queueContentRevision &+= 1
@@ -906,9 +919,58 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
     private func playbackVersions(of track: Track) -> [TrackAudioVersion] {
         let versions = track.playbackVersions
         func isAway(_ version: TrackAudioVersion) -> Bool {
-            if case .remote(let song) = version.locator { !remoteSources.isAnswering(song.source) } else { false }
+            if case .remote(let song) = version.locator { !remoteSources.isAnswering(song.source) && !RemoteAudioFiles.shared.isHere(song) } else { false }
         }
         return versions.count > 1 ? versions.filter { !isAway($0) } + versions.filter(isAway) : versions
+    }
+
+    // MARK: Songs out of reach
+
+    /// Everything the song could be played from is on servers that do not answer.
+    private func isOutOfReach(_ track: Track) -> Bool {
+        track.playbackVersions.allSatisfy {
+            guard case .remote(let song) = $0.locator else { return false }
+            return remoteSources.isAway(song.source) && !RemoteAudioFiles.shared.isHere(song)
+        }
+    }
+
+    /// Remembers why a song did not play, for the queue and for its server.
+    private func noteFailure(of track: Track, _ reason: RemoteAudioError) {
+        guard reason.concernsSource else { return smartController.markUnavailable(track.id) }
+        for case .remote(let song) in track.playbackVersions.map(\.locator) where !RemoteAudioFiles.shared.isHere(song) {
+            remoteSources.setAnswering(false, song.source)
+            onSourceSilent?(song.source)
+        }
+        smartController.rest(track.id)
+    }
+
+    /// Goes on with the next song that plays and says so. False: there is none.
+    private func skip(_ track: Track, because reason: String) -> Bool {
+        passedAfterFailure = []
+        let next = smartController.skipFailedAdvance()
+        let passed = passedAfterFailure ?? []
+        passedAfterFailure = nil
+        onSongsSkipped?(SkippedSongs(songs: [.init(track, reason: reason)] + passed, goesOn: next != nil))
+        return next != nil
+    }
+
+    /// Songs passed over while one that failed is being left, to be reported
+    /// after it and with it.
+    private var passedAfterFailure: [SkippedSongs.Song]?
+
+    /// A server turned out not to answer: a song still waiting for its first
+    /// sound from there need not wait any longer.
+    func sourceWentAway() {
+        guard prepTask != nil, let track = currentTrack, isOutOfReach(track) else { return }
+        prepTask?.cancel()
+        handlePrepareFailureIfCurrent(RemoteAudioError.unreachable, trackID: track.id, generation: playGeneration)
+    }
+
+    /// Playback waits for a server, or soon might.
+    var isLoadingRemoteAudio: Bool {
+        guard isPlaying else { return false }
+        if prepTask != nil, currentTrack?.playing.locator.isRemote == true { return true }
+        return [audioFile?.remote, prefetchedResource?.file.remote].contains { $0?.isComplete == false }
     }
 
     private func makePrepRequests(for track: Track) -> [AudioPrepRequest] {
@@ -964,6 +1026,13 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
     /// main. Only Sendable values cross; the Track is re-acquired from
     /// currentTrack on resume.
     private func startPreparing(_ requests: [AudioPrepRequest], for trackID: UUID, generation: UInt64) {
+        if case .remote(let song)? = requests.last?.locator {
+            Task { [weak self] in
+                try? await Task.sleep(for: Self.sourceDoubtDelay)
+                guard let self, self.playGeneration == generation, self.prepTask != nil else { return }
+                self.onSourceSilent?(song.source)
+            }
+        }
         prepTask = Task { [weak self] in
             guard let self else { return }
             do {
@@ -1169,19 +1238,27 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         lastPlaybackFailure = error.localizedDescription
         stopAccessingCurrentFile()
         pendingRetryPositionSeconds = nil
-        if restorePausedGeneration == generation {
+        let isRestoring = restorePausedGeneration == generation
+        if isRestoring {
             // The saved position stays for when the file is back.
             currentTime = max(0, min(pendingRestorePositionSeconds ?? 0, duration))
             restorePausedGeneration = nil
             pendingRestorePositionSeconds = nil
         }
-        // Without its server every other song there would fail as well, so
-        // the queue stays where it is until the listener tries again.
-        let isSourceDown = (error as? RemoteAudioError)?.concernsSource == true
-        let shouldContinue = skipUnavailableOnPrepare && isPlaying && !isSourceDown
-        if !isSourceDown { smartController.markUnavailable(trackID) }
-        if shouldContinue, smartController.skipFailedAdvance() != nil { return }
+        let remoteReason = error as? RemoteAudioError
+        if let remoteReason { noteFailure(of: track, remoteReason) } else { smartController.markUnavailable(trackID) }
+        // A chosen song on this Mac stays, so that its file can be looked for.
+        let shouldContinue = isPlaying && !isRestoring && (skipUnavailableOnPrepare || remoteReason != nil)
+        if shouldContinue, skip(track, because: Self.failureText(error)) { return }
         isPlaying = false
+    }
+
+    private static func failureText(_ error: any Error) -> String {
+        switch error {
+        case let error as RemoteAudioError: error.localizedDescription
+        case AudioFilePreparationActor.PrepError.missingFile, AudioFilePreparationActor.PrepError.bookmarkUnresolved: "找不到音频文件"
+        default: "音频文件无法打开"
+        }
     }
 
     /// Stops the renderer so its next load builds a new engine, then repeats the
@@ -1222,7 +1299,22 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
             return
         }
 
-        if case .sourceError = error, segmentID != spatialPendingBoundary?.descriptor.id, playAnotherVersion() { return }
+        if case .sourceError(let cause) = error {
+            if let boundary = spatialPendingBoundary, segmentID == boundary.descriptor.id {
+                // The next song broke off: this one goes on, and another follows.
+                if let next = queuedLoudness[boundary.descriptor.id]?.0, next.playing.locator.isRemote, isPlaying, !pauseTransitionPending {
+                    noteFailure(of: next, RemoteAudioError(cause))
+                    onSongsSkipped?(SkippedSongs(songs: [.init(next, reason: RemoteAudioError(cause).localizedDescription)], goesOn: true))
+                    return reloadCurrentSource()
+                }
+            } else if playAnotherVersion() {
+                return
+            } else if let track = currentTrack, track.playing.locator.isRemote, isPlaying, !pauseTransitionPending {
+                let reason = RemoteAudioError(cause)
+                noteFailure(of: track, reason)
+                if skip(track, because: reason.localizedDescription) { return }
+            }
+        }
 
         isPlaying = false
         currentTime = max(0, min(currentTime, duration))
@@ -1275,6 +1367,18 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         track.play(version: next.trackID)
         startPreparing((others + [broken]).map { makePrepRequest(for: track, version: $0) }, for: track.id, generation: playGeneration)
         return true
+    }
+
+    /// Opens the current song once more, at the place it has reached.
+    private func reloadCurrentSource() {
+        guard let track = currentTrack else { return }
+        let position = max(0, min(currentTime, duration)), version = track.playing
+        unloadCurrentSource()
+        currentTime = position
+        pendingRetryPositionSeconds = position
+        skipUnavailableOnPrepare = false
+        invalidatePreparation()
+        startPreparing([makePrepRequest(for: track, version: version)], for: track.id, generation: playGeneration)
     }
 
     /// Lets go of what plays and of the next song; the current song and its
@@ -1701,6 +1805,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         guard canPrefetchNextTrack else { return }
 
         let remaining = duration - currentTime
+        guard remaining <= max(Self.remotePrefetchLeadSeconds, Self.gaplessPrefetchLeadSeconds) else { return }
         let isNextRemote = nextQueuedTrack.map(playsFromServer) == true
         guard remaining <= (isNextRemote ? Self.remotePrefetchLeadSeconds : Self.gaplessPrefetchLeadSeconds) else { return }
         if isNextRemote, secondsAhead < Self.comfortableSeconds { return }
@@ -1883,14 +1988,14 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         if error is CancellationError { return }
         if case AudioFilePreparationActor.PrepError.cancelled = error { return }
         logGaplessFallback(.prefetchFailed, context: "track=\(trackID.uuidString.prefix(8)) error=\(error)")
-        // The server may be back by the time the song is due.
-        if (error as? RemoteAudioError)?.concernsSource == true {
-            prefetchedTrackID = nil
-            return
-        }
         // A failed prepare never returns a resource. Let the next progress tick
         // prepare the replacement chosen by the same queue used at completion.
-        smartController.markUnavailable(trackID)
+        if let reason = error as? RemoteAudioError, let track = nextQueuedTrack, track.id == trackID {
+            noteFailure(of: track, reason)
+            onSongsSkipped?(SkippedSongs(songs: [.init(track, reason: reason.localizedDescription)], goesOn: true))
+        } else {
+            smartController.markUnavailable(trackID)
+        }
         prefetchAttemptedForCurrentItem = false
         prefetchedTrackID = nil
     }

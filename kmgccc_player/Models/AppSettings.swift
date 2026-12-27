@@ -585,6 +585,57 @@ public final class AppSettings {
         static let stopAfterTrack = "stopAfterTrack"
     }
 
+    // MARK: - Songs of Music Servers
+
+    private enum ServerSongKeys {
+        static let cacheGigabytes = "serverSongCacheGigabytes"
+        static let downloadsLiked = "serverSongDownloadsLiked"
+        static let removesGone = "serverSongRemovesGone"
+    }
+
+    static let serverSongCacheRange: ClosedRange<Double> = 0.5...50
+
+    /// Room for songs kept after they were heard.
+    var serverSongCacheGigabytes: Double {
+        get {
+            access(keyPath: \.serverSongCacheGigabytes)
+            let stored = UserDefaults.standard.object(forKey: ServerSongKeys.cacheGigabytes) as? Double ?? 1
+            return min(max(stored, Self.serverSongCacheRange.lowerBound), Self.serverSongCacheRange.upperBound)
+        }
+        set {
+            withMutation(keyPath: \.serverSongCacheGigabytes) {
+                UserDefaults.standard.set(newValue, forKey: ServerSongKeys.cacheGigabytes)
+            }
+        }
+    }
+
+    var serverSongCacheBytes: Int64 { Int64(serverSongCacheGigabytes * Double(1 << 30)) }
+
+    var downloadsLikedSongs: Bool {
+        get {
+            access(keyPath: \.downloadsLikedSongs)
+            return UserDefaults.standard.object(forKey: ServerSongKeys.downloadsLiked) as? Bool ?? true
+        }
+        set {
+            withMutation(keyPath: \.downloadsLikedSongs) {
+                UserDefaults.standard.set(newValue, forKey: ServerSongKeys.downloadsLiked)
+            }
+        }
+    }
+
+    /// Songs a server no longer has leave the library as well.
+    var removesGoneServerSongs: Bool {
+        get {
+            access(keyPath: \.removesGoneServerSongs)
+            return UserDefaults.standard.bool(forKey: ServerSongKeys.removesGone)
+        }
+        set {
+            withMutation(keyPath: \.removesGoneServerSongs) {
+                UserDefaults.standard.set(newValue, forKey: ServerSongKeys.removesGone)
+            }
+        }
+    }
+
     // MARK: - Background Work Settings
 
     /// Master switch for idle preparation and preloading. Work the listener

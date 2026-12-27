@@ -324,6 +324,9 @@ struct TrackActionMenuContent: View {
 
         Divider()
 
+        DownloadMenuItems(downloads: actions.downloads, subject: .tracks([subject.id.uuidString]))
+            .labelStyle(.titleOnly)
+
         if let addToPlaylist = actions.addToPlaylist {
             let playlists = actions.playlists()
             Menu {

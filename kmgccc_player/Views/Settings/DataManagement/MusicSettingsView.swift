@@ -39,6 +39,10 @@ struct MusicSettingsView: View {
                 StoreLibraryOverviewSection(session: session)
                     .settingsSearchAnchor("library.overview")
                 StoreSourceSettings(session: session)
+                if session.servers?.states.isEmpty == false {
+                    ServerSongSettings(session: session)
+                        .settingsSearchAnchor("library.serverSongs")
+                }
             }
 
             if let sync = appSession.storeSession?.sync {

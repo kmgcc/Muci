@@ -39,6 +39,8 @@ nonisolated enum SidebarNoticeTag: String, Sendable {
     case audioPrograms
     case audioProgramRecovery
     case albumOrdering
+    case skippedSongs
+    case failedDownloads
 }
 
 /// Where a sidebar notice's action should take the user. Kept independent of
@@ -49,6 +51,7 @@ nonisolated enum SidebarNoticeDestination: Equatable, Sendable {
     case albumOrderingFailures
     case librarySettings(anchor: String?)
     case revealPath(String)
+    case songProblems(SongProblems.Kind)
 }
 
 struct SidebarNotice: Equatable, Identifiable, Sendable {
@@ -303,6 +306,41 @@ final class UIStateViewModel {
             guard !left.isEmpty else { return nil }
             return LibraryImportFailureReport(id: report.id, origin: report.origin, failures: left, createdAt: report.createdAt)
         }
+    }
+
+    /// Songs left out since the notice about them appeared.
+    private(set) var skippedSongs: SkippedSongs?
+    private var lastSkip = Date.distantPast
+    private(set) var failedDownloads: [SkippedSongs.Song] = []
+    /// The list that is open.
+    var shownSongProblems: SongProblems?
+
+    /// One notice for songs left out in a row.
+    func noteSkippedSongs(_ skipped: SkippedSongs) {
+        guard !skipped.songs.isEmpty else { return }
+        var all = Date.now.timeIntervalSince(lastSkip) < 120 ? skippedSongs ?? .init(songs: [], goesOn: true) : .init(songs: [], goesOn: true)
+        lastSkip = .now
+        all.add(skipped)
+        skippedSongs = all
+        let title = all.songs.last?.title ?? ""
+        showSidebarNotice(
+            all.goesOn ? "已跳过 \(all.songs.count) 首无法播放的歌曲" : "没有可以播放的歌曲",
+            detail: all.songs.count == 1 ? title : nil, style: .warning, duration: 8,
+            actionTitle: "查看原因", destination: .songProblems(.playback), tag: .skippedSongs)
+    }
+
+    func noteFailedDownload(_ song: SkippedSongs.Song) {
+        failedDownloads = failedDownloads.filter { $0.id != song.id } + [song]
+        showSidebarNotice(
+            "\(failedDownloads.count) 首歌曲未能下载", detail: failedDownloads.count == 1 ? song.title : nil, style: .warning, duration: 8,
+            actionTitle: "查看原因", destination: .songProblems(.download), tag: .failedDownloads)
+    }
+
+    func showSongProblems(_ kind: SongProblems.Kind) {
+        let songs = kind == .playback ? skippedSongs?.songs ?? [] : failedDownloads
+        guard !songs.isEmpty else { return }
+        shownSongProblems = SongProblems(kind: kind, songs: songs)
+        if kind == .download { failedDownloads = [] }
     }
 
     func clearLibraryImportFailureReports() {

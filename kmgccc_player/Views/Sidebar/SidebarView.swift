@@ -130,6 +130,7 @@ struct SidebarView: View {
                             } label: {
                                 Label("播放该播放列表", systemImage: "play.fill")
                             }
+                            DownloadMenuItems(downloads: appSession.trackActions.downloads, subject: .page(.playlist(playlist.id)))
 
                             if playlist.server?.isEditable != false {
                                 Divider()
@@ -254,6 +255,7 @@ struct SidebarView: View {
                             .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
                             .listRowBackground(Color.clear)
                             .contextMenuWithVisibleIcons {
+                                DownloadMenuItems(downloads: appSession.trackActions.downloads, subject: .page(.artist(artist.id)))
                                 Button {
                                     entityEditRequest = .artist(artist.id)
                                 } label: {
@@ -352,6 +354,7 @@ struct SidebarView: View {
                             .listRowInsets(EdgeInsets(top: 1, leading: 6, bottom: 1, trailing: 6))
                             .listRowBackground(Color.clear)
                             .contextMenuWithVisibleIcons {
+                                DownloadMenuItems(downloads: appSession.trackActions.downloads, subject: .page(.album(album.id)))
                                 Button {
                                     entityEditRequest = .album(album.id)
                                 } label: {
@@ -572,6 +575,10 @@ struct SidebarView: View {
         }
         .sheet(item: $uiState.libraryPlaceChoice) { choice in
             LibraryPlaceChoiceView(choice: choice)
+        }
+        .sheet(item: $uiState.shownSongProblems) { problems in
+            SongProblemsView(problems: problems, downloads: appSession.trackActions.downloads)
+                .environmentObject(themeStore)
         }
         .sheet(isPresented: $showingLibraryImportStatus) {
             LibraryImportStatusDialogView(
@@ -1195,6 +1202,8 @@ struct SidebarView: View {
             showingLibraryImportStatus = true
         case .albumOrderingFailures:
             AlbumOrderingFailureDialogPresenter.present(uiState: uiState, appSession: appSession)
+        case .songProblems(let kind):
+            uiState.showSongProblems(kind)
         case .librarySettings(let anchor):
             openSettings(category: .library, anchor: anchor)
         case .revealPath(let path):

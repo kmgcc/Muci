@@ -562,6 +562,8 @@ private struct StoreTrackRows: View {
             Divider()
         }
 
+        DownloadMenuItems(downloads: trackActions.downloads, subject: .tracks(selected.map(\.uuidString)))
+
         if trackActions.batchEditor != nil {
             Button {
                 onEdit(selected)

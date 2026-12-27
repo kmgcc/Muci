@@ -26,7 +26,7 @@ enum BrowseSelection: Hashable, Sendable {
 
     /// The track list the page shows; `nil` for Home, folders and the
     /// collection pages.
-    var trackScope: TrackScope? {
+    nonisolated var trackScope: TrackScope? {
         switch self {
         case .allSongs: .all
         case .playlist(let id): .playlist(id)

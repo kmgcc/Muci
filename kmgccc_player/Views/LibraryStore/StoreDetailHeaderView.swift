@@ -36,6 +36,17 @@ struct StoreDetailHeaderView: View {
 
     @State private var isShowingDescriptionReader = false
     @State private var isEditing = false
+    @State private var downloadOffer = LibraryDownloads.Offer()
+    @State private var isRemovingDownloads = false
+    @Environment(\.libraryTrackActions) private var trackActions
+
+    private struct DownloadKey: Equatable {
+        let selection: BrowseSelection?
+        let downloads: ServerDownloads?
+        /// Changes with the number of songs.
+        let hasTracks: [String]
+    }
+
     @State private var editTitle = ""
     @State private var editDescription = ""
     @State private var isImportingArtwork = false
@@ -79,6 +90,11 @@ struct StoreDetailHeaderView: View {
         .task(id: CoverKey(identity: artworkSource.identity, pixelSide: pixelSide)) { await loadArtwork() }
         .task(id: ColorKey(identity: artworkSource.identity, isDark: colorScheme == .dark)) { await loadColors() }
         .onChange(of: header.artwork == nil && header.hasTracks, initial: true) { requestMissingArtwork() }
+        .task(id: DownloadKey(selection: selection, downloads: trackActions.downloads?.state, hasTracks: header.metadata)) {
+            guard let selection, let downloads = trackActions.downloads else { return downloadOffer = .init() }
+            let offer = await downloads.pageOffer(selection)
+            if !Task.isCancelled { downloadOffer = offer }
+        }
         .environment(\.libraryPresentedAccentColor, appearance.accent ?? themeStore.accentColor)
         .environment(\.libraryHeaderSemanticPalette, appearance.palette)
         .environment(\.libraryHeaderForegroundPalette, appearance.foreground)
@@ -233,6 +249,19 @@ struct StoreDetailHeaderView: View {
                     HeaderEditButton(isEditing: isEditing, colorScheme: colorScheme, buttonHeight: buttonHeight,
                                      symbolName: "pencil", action: edit)
                         .help(header.kind == .playlist ? (isEditing ? "保存" : "编辑") : "编辑信息")
+                }
+                if let downloads = trackActions.downloads, let selection, !downloadOffer.isEmpty {
+                    HeaderEditButton(isEditing: downloadOffer.isDone, colorScheme: colorScheme, buttonHeight: buttonHeight, symbolName: "arrow.down") {
+                        if downloadOffer.isDone { isRemovingDownloads = true } else { downloads.download(.page(selection), downloadOffer) }
+                    }
+                    .help(downloadOffer.isDone ? "移除下载" : "下载")
+                    .accessibilityLabel(downloadOffer.isDone ? "移除下载" : "下载")
+                    .confirmationDialog("移除“\(header.title)”的下载？", isPresented: $isRemovingDownloads) {
+                        Button("移除下载", role: .destructive) { downloads.remove(.page(selection), downloadOffer) }
+                        Button("取消", role: .cancel) {}
+                    } message: {
+                        Text("歌曲仍在资料库中，联网时可以播放。")
+                    }
                 }
                 if case .playlist(let id) = selection, let session, session.capabilities.followsFolders, header.server == nil {
                     PlaylistSourceButton(session: session, playlistID: id, playlistName: header.title, isEditing: isEditing, buttonHeight: buttonHeight)

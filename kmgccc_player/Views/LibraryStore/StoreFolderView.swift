@@ -61,6 +61,7 @@ private struct StoreFolderContent: View {
     @State private var bindingQuestion: PlaylistBindingQuestion?
     @State private var pendingRemoval: SourceRow?
     @State private var isAdding = false
+    @State private var isClearingPart = false
 
     /// Below it the two panes no longer fit side by side.
     private static let stackedLayoutBreakpoint: CGFloat = 680
@@ -143,6 +144,8 @@ private struct StoreFolderContent: View {
             ForEach(page.servers.value ?? []) { item in
                 serverRow(item)
                 if item.id == page.serverID {
+                    serverPartRow(.downloaded, "已下载", "arrow.down.circle", count: item.downloaded, of: item.id)
+                    serverPartRow(.gone, "服务器已删除", "trash", count: item.gone, of: item.id)
                     ForEach(StoreFolderPage.ServerList.allCases, id: \.self) { list in
                         serverListRows(list, of: item.id)
                     }
@@ -316,6 +319,59 @@ private struct StoreFolderContent: View {
                     }
                     .help(group.detail.isEmpty ? group.name : "\(group.name)（\(group.detail)）")
                 }
+            }
+        }
+    }
+
+    /// Stays while it is chosen, also when its last song has gone.
+    @ViewBuilder
+    private func serverPartRow(_ part: ServerPart, _ title: String, _ symbol: String, count: Int, of server: String) -> some View {
+        let isSelected = page.selection == .server(server, part)
+        if count > 0 || isSelected {
+            treeRow(isSelected: isSelected, indent: Self.indentStep, action: { page.select(server: server, part: part) }) {
+                Image(systemName: symbol)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18)
+                Text(title)
+                Spacer(minLength: 4)
+                songCount(count)
+            }
+        }
+    }
+
+    /// What can be done with all songs of a part, and what the part is.
+    @ViewBuilder
+    private func serverPartNote(_ tracks: [FolderTrackRow]) -> some View {
+        if case .server(let server, let part?) = page.selection, part == .gone || part == .downloaded, !tracks.isEmpty {
+            HStack(spacing: 12) {
+                Text(part == .gone ? "服务器上已删除这些歌曲，其中下载过的仍可播放。" : "这些歌曲保存在资料库文件夹中，断开网络后也能播放。")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Button(part == .gone ? "全部清除…" : "全部移除…") { isClearingPart = true }
+                    .buttonStyle(AppPanelButtonStyle())
+            }
+            .confirmationDialog(part == .gone ? "清除 \(tracks.count) 首歌曲？" : "移除 \(tracks.count) 首歌曲的下载？", isPresented: $isClearingPart) {
+                Button(part == .gone ? "清除" : "移除下载", role: .destructive) { clear(tracks.map(\.id), of: server, part) }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text(part == .gone ? "歌曲、已下载的文件和播放记录将从资料库移除。" : "歌曲仍在资料库中，联网时可以播放。")
+            }
+        }
+    }
+
+    private func clear(_ ids: [String], of server: String, _ part: ServerPart) {
+        Task {
+            do {
+                if part == .gone {
+                    try await session.write { try await $0.removeGoneServerSongs(server, among: ids) }
+                    await session.leaveEmptyPages()
+                } else {
+                    try await session.downloads?.remove(ids)
+                }
+            } catch {
+                Log.error("[StoreFolder] not cleared: \(error)", category: .library)
+                uiState.showSidebarNotice("未能清除歌曲", style: .warning)
             }
         }
     }
@@ -783,6 +839,8 @@ private struct StoreFolderContent: View {
         case .server(_, nil): "全部歌曲"
         case .server(_, .album(let id)): page.serverGroups.value?.albums.first { $0.id == id }?.name ?? "专辑"
         case .server(_, .artist(let id)): page.serverGroups.value?.artists.first { $0.id == id }?.name ?? "艺人"
+        case .server(_, .downloaded): "已下载"
+        case .server(_, .gone): "服务器已删除"
         }
     }
 
@@ -804,6 +862,7 @@ private struct StoreFolderContent: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            serverPartNote(tracks)
             if tracks.isEmpty {
                 Text(page.isSearching ? "没有匹配的歌曲" : "这个位置目前没有歌曲")
                     .foregroundStyle(.secondary)
@@ -837,6 +896,7 @@ private struct StoreFolderContent: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
+            if page.serverID != nil { downloadMark(track) }
             if !track.path.isEmpty {
                 Text(page.shownPath(of: track))
                     .font(.caption2)
@@ -876,6 +936,22 @@ private struct StoreFolderContent: View {
     }
 
     @ViewBuilder
+    private func downloadMark(_ track: FolderTrackRow) -> some View {
+        if session.downloads?.arriving?.trackID == track.id {
+            ProgressView()
+                .controlSize(.mini)
+                .accessibilityLabel("正在下载")
+        } else if let download = session.downloads?.state(of: track.id) {
+            let label = download.fileName != nil ? "已下载" : download.problemText ?? "等待下载"
+            Image(systemName: download.fileName != nil ? "arrow.down.circle.fill" : download.problem != nil ? "exclamationmark.circle" : "arrow.down.circle.dotted")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .help(label)
+                .accessibilityLabel(label)
+        }
+    }
+
+    @ViewBuilder
     private func trackMenu(_ track: FolderTrackRow, source: SourceRow?) -> some View {
         Button {
             play(from: track.id)
@@ -887,6 +963,13 @@ private struct StoreFolderContent: View {
                 playNext(track.id)
             } label: {
                 Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+            }
+        }
+        if case .server(let server, let part) = page.selection {
+            Divider()
+            DownloadMenuItems(downloads: trackActions.downloads, subject: .tracks([track.id]))
+            if part == .gone {
+                Button(role: .destructive) { clear([track.id], of: server, .gone) } label: { Label("从资料库清除", systemImage: "trash") }
             }
         }
         if !track.path.isEmpty {

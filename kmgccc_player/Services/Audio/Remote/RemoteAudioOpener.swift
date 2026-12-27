@@ -10,7 +10,7 @@ import Foundation
 import MusicSources
 import PluginKit
 
-nonisolated enum RemoteAudioError: Error, LocalizedError, Equatable {
+nonisolated enum RemoteAudioError: String, Error, LocalizedError, Equatable {
     /// The song's source has been removed or is switched off.
     case noSource
     case unreachable

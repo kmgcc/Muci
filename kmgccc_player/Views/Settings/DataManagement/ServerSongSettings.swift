@@ -1,0 +1,77 @@
+//
+//  ServerSongSettings.swift
+//  kmgccc_player
+//
+//  Which songs of music servers are kept on this Mac, and how much of what
+//  was played.
+//
+
+import SwiftUI
+
+struct ServerSongSettings: View {
+    let session: StoreLibrarySession
+
+    @State private var settings = AppSettings.shared
+    @State private var cacheBytes: Int64?
+
+    var body: some View {
+        SettingsSection("网络歌曲") {
+            VStack(alignment: .leading, spacing: 12) {
+                SettingsSwitchRow(
+                    title: "自动下载喜欢的歌曲",
+                    isOn: Binding(get: { settings.downloadsLikedSongs }, set: {
+                        settings.downloadsLikedSongs = $0
+                        session.downloads?.update()
+                    }),
+                    info: "下载的歌曲长期保存在资料库文件夹中，断开网络后也能播放。取消喜欢后，已下载的文件保留。"
+                )
+                SettingsSwitchRow(
+                    title: "同步删除",
+                    isOn: Binding(get: { settings.removesGoneServerSongs }, set: { settings.removesGoneServerSongs = $0 }),
+                    info: "服务器删除歌曲后，下次更新歌曲列表时，资料库也会移除这些歌曲和已下载的文件。关闭时，可在“音乐来源”中查看和清除。"
+                )
+                DSPRangeSliderRow(
+                    title: "缓存上限",
+                    value: Binding(get: { settings.serverSongCacheGigabytes }, set: { settings.serverSongCacheGigabytes = $0 }),
+                    range: AppSettings.serverSongCacheRange,
+                    step: 0.5,
+                    unit: "GB",
+                    defaultValue: 1,
+                    info: "播放过的网络歌曲会暂存在这台 Mac 上，超出上限时先清除最久没有播放的歌曲。下载的歌曲单独保存。",
+                    onCommit: applyLimit
+                )
+                HStack(spacing: 12) {
+                    Text("已用缓存")
+                        .settingsRowLabelStyle()
+                    Spacer(minLength: 8)
+                    Text(cacheBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "")
+                        .font(.callout)
+                        .monospacedDigit()
+                        .foregroundStyle(.secondary)
+                    Button("清除", action: clear)
+                        .audioDSPCapsuleButtonStyle()
+                        .disabled(cacheBytes ?? 0 == 0)
+                }
+            }
+        }
+        .task { await readUsage() }
+        .onDisappear(perform: applyLimit)
+    }
+
+    private func readUsage() async { cacheBytes = try? await offMain { RemoteAudioFiles.shared.cacheBytes } }
+
+    private func applyLimit() {
+        let limit = settings.serverSongCacheBytes
+        Task {
+            try? await offMain { RemoteAudioFiles.shared.setCacheLimit(limit) }
+            await readUsage()
+        }
+    }
+
+    private func clear() {
+        Task {
+            try? await offMain { RemoteAudioFiles.shared.clearCache() }
+            await readUsage()
+        }
+    }
+}

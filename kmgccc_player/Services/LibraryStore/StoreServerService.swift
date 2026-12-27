@@ -64,6 +64,11 @@ final class StoreServerService {
     private static let pageTimeout: Duration = .seconds(60)
 
     private(set) var states: [String: State] = [:]
+    @ObservationIgnored var onAnswer: (() -> Void)?
+    @ObservationIgnored var onSilence: (() -> Void)?
+    /// Servers that did not answer are tried again, less and less often.
+    @ObservationIgnored private var retrying: [String: (task: Task<Void, Never>, delay: Duration)] = [:]
+    private static let retryDelays: ClosedRange<Duration> = .seconds(60) ... .seconds(15 * 60)
     @ObservationIgnored private weak var session: StoreLibrarySession?
     @ObservationIgnored private let sources: RemoteSourceRegistry
     @ObservationIgnored private let passwords: ServerPasswords
@@ -111,6 +116,8 @@ final class StoreServerService {
         if let networkObserver { SystemConditionMonitor.shared.removeObserver(networkObserver) }
         networkObserver = nil
         nextExchange = [:]
+        retrying.values.forEach { $0.task.cancel() }
+        retrying = [:]
         let tasks = following + Array(running.values) + exchanging.values + covering.values + findingLyrics.values + [comparing].compactMap { $0 }
         tasks.forEach { $0.cancel() }
         for task in tasks { await task.value }
@@ -119,6 +126,7 @@ final class StoreServerService {
     /// Another network may lead to the server over another address, or again.
     private func networkChanged() {
         for id in states.keys where running[id] == nil {
+            stopRetrying(id)
             refresh(id, readsSongs: states[id]?.problem == .unreachable)
         }
     }
@@ -186,6 +194,7 @@ final class StoreServerService {
         await cancel(id)
         try await session.write { try await $0.removeServer(id) }
         sources.disconnect(SourceInstanceID(id))
+        RemoteAudioFiles.shared.drop(server: SourceInstanceID(id))
         states[id] = nil
         await removePassword(id)
         await session.leaveEmptyPages()
@@ -250,24 +259,52 @@ final class StoreServerService {
 
     // MARK: Songs
 
-    /// Connects again and, if asked to, reads the list of songs.
-    func refresh(_ id: String, readsSongs: Bool) {
+    /// Playback got no answer. Asks once more, so that its songs are passed
+    /// over only while the server really is away.
+    func check(_ source: SourceInstanceID) { refresh(source.rawValue, readsSongs: false, quietly: true) }
+
+    private func retryLater(_ id: String) {
+        guard !isStopped else { return }
+        let delay = retrying[id].map { min($0.delay * 2, Self.retryDelays.upperBound) } ?? Self.retryDelays.lowerBound
+        retrying[id]?.task.cancel()
+        retrying[id] = (Task { [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            guard SystemConditionMonitor.shared.network.isAvailable else { return self.retryLater(id) }
+            self.refresh(id, readsSongs: false, quietly: true)
+        }, delay)
+    }
+
+    private func stopRetrying(_ id: String) { retrying.removeValue(forKey: id)?.task.cancel() }
+
+    /// Connects again and, if asked to, reads the list of songs. `quietly`:
+    /// what the listener sees changes only with the answer.
+    func refresh(_ id: String, readsSongs: Bool, quietly: Bool = false) {
         guard !isStopped, running[id] == nil, let source = sources[SourceInstanceID(id)] else { return }
-        states[id, default: State()].isConnecting = true
-        states[id]?.problem = nil
+        if !quietly {
+            states[id, default: State()].isConnecting = true
+            states[id]?.problem = nil
+        }
         running[id] = Task { [weak self] in
             do {
                 let report = try await Self.connect(source)
                 self?.states[id]?.report = report
                 self?.states[id]?.isConnecting = false
+                self?.states[id]?.problem = nil
+                self?.stopRetrying(id)
                 self?.sources.setAnswering(true, SourceInstanceID(id))
+                self?.onAnswer?()
                 if readsSongs { try await self?.readSongs(of: id, from: source.plugin) }
             } catch is CancellationError {
             } catch {
                 Log.warning("[Servers] refresh failed: \(error)", category: .library)
                 let problem = ServerProblem(error)
                 self?.states[id]?.problem = problem
-                if [.unreachable, .signIn, .address].contains(problem) { self?.sources.setAnswering(false, SourceInstanceID(id)) }
+                if [.unreachable, .signIn, .address].contains(problem) {
+                    self?.sources.setAnswering(false, SourceInstanceID(id))
+                    self?.onSilence?()
+                }
+                if problem == .unreachable { self?.retryLater(id) }
             }
             self?.states[id]?.isConnecting = false
             self?.states[id]?.songsRead = nil
@@ -281,6 +318,7 @@ final class StoreServerService {
 
     private func cancel(_ id: String) async {
         nextExchange[id] = nil
+        stopRetrying(id)
         for task in [running[id], covering[id], exchanging[id]].compactMap({ $0 }) {
             task.cancel()
             await task.value
@@ -304,12 +342,16 @@ final class StoreServerService {
                 if try await session.read({ try $0.isForeignCatalog(ids, server: id) }) { throw ServerProblem.otherServer }
             }
             try await session.write { _ = try await $0.putServerSongs(items.map { ServerSong($0) }, server: id) }
+            // A cached song that was replaced on the server is fetched anew.
+            try await offMain {
+                for item in items { RemoteAudioFiles.shared.check(RemoteTrackID(source: SourceInstanceID(id), item: item.id), listedBytes: item.file.bytes ?? 0) }
+            }
             states[id]?.songsRead = listed.count
             next = page.next
         }
-        let all = listed
+        let all = listed, removesGone = AppSettings.shared.removesGoneServerSongs
         try await session?.write { store in
-            try await store.finishServerCatalog(id, listed: all)
+            try await store.finishServerCatalog(id, listed: all, removesGone: removesGone)
             try await store.linkIdenticalSongs(of: id)
         }
     }

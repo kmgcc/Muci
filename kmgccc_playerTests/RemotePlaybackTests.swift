@@ -201,7 +201,8 @@ final class RemotePlaybackTests: XCTestCase {
         let song = TestSong(seconds: 3)
         let server = try await TestServer { _, _ in .file(song.wav) }
         let (registry, id) = try connect(to: server)
-        let files = RemoteAudioFiles(folder: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), files = RemoteAudioFiles(folder: folder)
+        defer { try? FileManager.default.removeItem(at: folder) }
         func open(_ item: String) async throws -> PreparedAudioResource {
             try await RemoteAudioOpener.open(RemoteTrackID(source: id, item: item), from: registry, trackID: UUID(), files: files)
         }
@@ -218,17 +219,41 @@ final class RemotePlaybackTests: XCTestCase {
         second.lease.release()
         let third = try await open("a")
         XCTAssertEqual(server.requests.count, requests)
-        XCTAssertEqual(third.file.remote?.fileURL, audio.fileURL)
+        XCTAssertEqual(third.file.remote?.isComplete, true)
         third.lease.release()
 
-        for item in ["b", "c", "d", "e", "f"] {
-            let resource = try await open(item)
+        // Another launch finds it, and the songs heard longest ago make room.
+        let size = Int64(song.wav.count), again = RemoteAudioFiles(folder: folder)
+        func remote(_ item: String) -> RemoteTrackID { RemoteTrackID(source: id, item: item) }
+        XCTAssertEqual(again.cacheBytes, size)
+        again.setCacheLimit(2 * size)
+        for item in ["b", "c"] {
+            let resource = try await RemoteAudioOpener.open(remote(item), from: registry, trackID: UUID(), files: again)
             let audio = try XCTUnwrap(resource.file.remote)
             try await until(3) { audio.isComplete }
             resource.lease.release()
         }
-        XCTAssertFalse(FileManager.default.fileExists(atPath: audio.fileURL.path), "only the last few stay")
-        XCTAssertNotNil(files.complete(RemoteTrackID(source: id, item: "f")))
+        XCTAssertFalse(again.isHere(remote("a")))
+        XCTAssertTrue(again.isHere(remote("b")) && again.isHere(remote("c")))
+        again.check(remote("b"), listedBytes: size)
+        again.check(remote("c"), listedBytes: size + 1)
+        XCTAssertTrue(again.isHere(remote("b")))
+        XCTAssertFalse(again.isHere(remote("c")), "the server has another file now")
+        again.clearCache()
+        XCTAssertEqual(again.cacheBytes, 0)
+        XCTAssertNil(again.complete(remote("b")))
+    }
+
+    func testHalfASongIsNotKept() async throws {
+        let song = TestSong(seconds: 30)
+        let server = try await TestServer { _, _ in .cut(song.wav, after: 6 * 44_100 * 4) }
+        let (registry, id) = try connect(to: server)
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), files = RemoteAudioFiles(folder: folder)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let resource = try await RemoteAudioOpener.open(RemoteTrackID(source: id, item: "a"), from: registry, trackID: UUID(), files: files)
+        resource.lease.release()
+        XCTAssertEqual(files.cacheBytes, 0)
+        XCTAssertFalse(files.isHere(RemoteTrackID(source: id, item: "a")))
     }
 
     func testLoudnessOfAnArrivedSongIsMeasured() async throws {
@@ -275,17 +300,65 @@ final class RemotePlaybackTests: XCTestCase {
         XCTAssertEqual(history.countItems(before: .distantFuture), 1)
     }
 
-    func testWithoutItsServerTheQueueStaysAtTheSong() async throws {
+    func testSongsOutOfReachAreSkippedAndReported() async throws {
         let (service, _, root) = try makeService(RemoteSourceRegistry())
         defer { service.stop(); try? FileManager.default.removeItem(at: root) }
         try TestSong(seconds: 2, isSilent: true).wav.write(to: root.appending(path: "local.wav"))
         let missing = remote(.new(), "gone")
-        service.playTracks([local("local.wav", root), missing, local("local.wav", root)], startingAt: 0, source: nil,
-                           startPolicy: .forceSequentialTemporary)
-        try await until(8) { service.lastPlaybackFailure != nil }
-        XCTAssertEqual(service.currentTrack?.id, missing.id)
-        XCTAssertFalse(service.isPlaying)
+        var skipped: [SkippedSongs] = []
+        service.onSongsSkipped = { skipped.append($0) }
+        let last = local("local.wav", root)
+        service.playTracks([local("local.wav", root), missing, last], startingAt: 0, source: nil, startPolicy: .forceSequentialTemporary)
+        try await until(8) { service.currentTrack?.id == last.id }
+        XCTAssertEqual(service.currentTrack?.id, last.id)
+        XCTAssertEqual(skipped.flatMap(\.songs).map(\.id), [missing.id])
+        XCTAssertEqual(skipped.first?.songs.first?.reason, RemoteAudioError.noSource.localizedDescription)
+        XCTAssertEqual(skipped.first?.goesOn, true)
+
+        // Chosen itself: the next one plays; with none left, it stops and says so.
+        skipped = []
+        service.playTracks([missing, last], startingAt: 0, source: nil, startPolicy: .forceSequentialTemporary)
+        try await until(5) { service.currentTrack?.id == last.id }
+        XCTAssertEqual(service.currentTrack?.id, last.id)
+        skipped = []
+        service.playTracks([remote(.new(), "alone")], startingAt: 0, source: nil, startPolicy: .forceSequentialTemporary)
+        try await until(5) { !service.isPlaying }
+        XCTAssertEqual(skipped.map(\.goesOn), [false])
         XCTAssertEqual(service.lastPlaybackFailure, RemoteAudioError.noSource.localizedDescription)
+    }
+
+    /// The server is known to be away: its songs are passed over unasked, but
+    /// for the one that is on this Mac.
+    func testWhileItsServerIsAwayOnlyKeptSongsPlay() async throws {
+        let silence = TestSong(seconds: 2, isSilent: true).wav
+        let server = try await TestServer { _, _ in .file(silence) }
+        let (registry, id) = try connect(to: server)
+        let (service, _, root) = try makeService(registry)
+        defer {
+            service.stop()
+            RemoteAudioFiles.shared.drop(server: id)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let kept = try await RemoteAudioOpener.open(RemoteTrackID(source: id, item: "kept"), from: registry, trackID: UUID())
+        try await until(3) { kept.file.remote?.isComplete == true }
+        kept.lease.release()
+        registry.setAnswering(false, id)
+        try silence.write(to: root.appending(path: "local.wav"))
+        let gone = remote(id, "two")
+        gone.availability = .missing
+        let songs = [local("local.wav", root), remote(id, "one"), gone, remote(id, "kept"), local("local.wav", root)]
+        var order: [UUID] = [], skipped: [SkippedSongs.Song] = []
+        service.onSongsSkipped = { skipped += $0.songs }
+        let requests = server.requests.count
+        service.playTracks(songs, startingAt: 0, source: nil, startPolicy: .forceSequentialTemporary)
+        try await until(12) {
+            if let track = service.currentTrack, order.last != track.id { order.append(track.id) }
+            return order.count == 3 && !service.isPlaying
+        }
+        XCTAssertEqual(order, [songs[0].id, songs[3].id, songs[4].id])
+        XCTAssertEqual(skipped.map(\.id), [songs[1].id, songs[2].id])
+        XCTAssertEqual(skipped.map(\.reason), [RemoteAudioError.unreachable, .notFound].map(\.localizedDescription))
+        XCTAssertEqual(server.requests.count, requests)
     }
 
     /// The server hangs up after six seconds of the song, then stays away or

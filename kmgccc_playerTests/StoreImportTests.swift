@@ -12,6 +12,7 @@ private nonisolated final class Shelf: @unchecked Sendable {
     private let lock = NSLock()
     private var isOnline = true
     private var likes: Set<String> = ["2"], plays: [String] = [], lists: [String: (name: String, songs: [String])] = ["r": ("Road", ["1", "2", "1"])]
+    private var songs = ["1", "2", "3"], audio = Data()
     /// Bumped with every change, as a server's time stamp would be.
     private var stamp = 0
 
@@ -19,6 +20,7 @@ private nonisolated final class Shelf: @unchecked Sendable {
     func change(_ body: (inout Set<String>, inout [String: (name: String, songs: [String])]) -> Void) {
         lock.withLock { body(&likes, &lists); stamp += 1 }
     }
+    func setSongs(_ ids: [String], audio data: Data? = nil) { lock.withLock { songs = ids; audio = data ?? audio } }
     func setOnline(_ on: Bool) { lock.withLock { isOnline = on } }
 
     func answer(_ request: TestServer.Request) -> TestServer.Reply {
@@ -34,7 +36,8 @@ private nonisolated final class Shelf: @unchecked Sendable {
             guard isOnline else { return .text(503, "text/plain", "away") }
             var body = ""
             switch method {
-            case "search3": body = #""searchResult3":{"song":[\#(one("songOffset") == "0" ? ["1", "2", "3"].map(song).joined(separator: ",") : "")]}"#
+            case "search3": body = #""searchResult3":{"song":[\#(one("songOffset") == "0" ? songs.map(song).joined(separator: ",") : "")]}"#
+            case "stream": return songs.contains(one("id")) && !audio.isEmpty ? .file(audio) : .text(404, "text/plain", "")
             case "getStarred2": body = #""starred2":{"song":[\#(likes.sorted().map(song).joined(separator: ","))]}"#
             case "star": likes.insert(one("id"))
             case "unstar": likes.remove(one("id"))
@@ -227,6 +230,55 @@ final class StoreImportTests: XCTestCase {
         try await eventually("it follows") { try store.linkedPlaylists(id).isEmpty && store.trackStats([one])[one]?.like == LikeState.none }
         XCTAssertEqual(try store.trackStats([three])[three]?.like, .liked)
         XCTAssertEqual(shelf.state.plays, ["3"])
+        await service.stop()
+        try? await service.remove(id)
+    }
+
+    func testLikedAndChosenSongsAreDownloadedAndOutliveTheServersCopy() async throws {
+        let store = try await open(mode: "undecided"), shelf = Shelf()
+        let audio = TestSong(seconds: 1).wav
+        shelf.setSongs(["1", "2", "3"], audio: audio)
+        let server = try await TestServer { request, _ in shelf.answer(request) }
+        let playback = try XCTUnwrap(session.playback), sources = playback.playbackService.remoteSources
+        let downloads = try XCTUnwrap(session.downloads)
+        let service = StoreServerService(session: session, sources: sources, passwords: ServerPasswords(service: "kmgccc.player.tests.\(UUID().uuidString)"))
+        await service.start()
+        let live = try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.port)"))
+        try await service.add(service.verify(record("me", [live]), password: "p"))
+        let id = try XCTUnwrap(store.servers().first?.id)
+        func list() throws -> [ServerDownload] { try store.serverDownloads().value.songs }
+        // The server says that "2" is liked.
+        try await eventually("the liked song arrives") { try list().first?.fileName != nil }
+        XCTAssertEqual(try list().map(\.itemID), ["2"])
+        let file = store.downloadsURL.appendingPathComponent(try XCTUnwrap(list().first?.fileName))
+        XCTAssertEqual(file.lastPathComponent, "A - Song 2.flac")
+        XCTAssertEqual(try Data(contentsOf: file), audio)
+        XCTAssertEqual(try store.downloadsURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+
+        // A playlist brings its songs, one of them already here.
+        let road = try XCTUnwrap(store.linkedPlaylists(id).first?.id)
+        try await downloads.follow(playlist: road, true)
+        try await eventually("the playlist arrives") { try list().count { $0.fileName != nil } == 2 }
+
+        // Gone there, both still play here, also without the server.
+        shelf.setSongs(["3"])
+        service.refresh(id, readsSongs: true)
+        try await eventually("they are gone") { try store.serverOverviews().value.first?.gone == 2 }
+        shelf.setOnline(false)
+        sources.setAnswering(false, SourceInstanceID(id))
+        let two = try XCTUnwrap(list().first { $0.itemID == "2" })
+        let track = try await XCTUnwrap(playback.tracks([two.trackID], session: session).first)
+        XCTAssertTrue(track.availability.isPlayable)
+        guard case .remote(let song) = track.mediaLocator else { return XCTFail("not a server's song") }
+        let resource = try await RemoteAudioOpener.open(song, from: sources, trackID: track.id)
+        XCTAssertEqual(resource.file.remote?.fileURL.lastPathComponent, file.lastPathComponent)
+        resource.lease.release()
+
+        // Cleared, the file goes with the song.
+        try await store.removeGoneServerSongs(id)
+        try await eventually("the files go") { !FileManager.default.fileExists(atPath: file.path) }
+        XCTAssertEqual(try store.librarySummary().value.tracks, 1)
+        shelf.setOnline(true)
         await service.stop()
         try? await service.remove(id)
     }

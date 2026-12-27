@@ -61,6 +61,8 @@ final class StoreLibrarySession {
     private(set) var sync: StoreSyncService?
     /// The music servers of this library.
     private(set) var servers: StoreServerService?
+    /// Their songs kept as files.
+    private(set) var downloads: StoreDownloadService?
     /// Everything this library does when there is time for it.
     private(set) var work: StoreBackgroundWork?
     /// Owner of this library's deferrable work in the app's scheduler.
@@ -132,7 +134,24 @@ final class StoreLibrarySession {
         playback.currentTrack.onMissingLyrics = { [weak servers] in servers?.findLyrics(for: $0) }
         playback.onSongsAdded = { [weak servers] in servers?.songsAdded() }
         playback.onRemoteSongArrived = { [weak servers] in servers?.songArrived($0, at: $1) }
-        track(Task { await servers.start() })
+        let service = playback.playbackService
+        let downloads = StoreDownloadService(session: self, sources: service.remoteSources, owner: owner, scheduler: scheduler,
+                                             isPlaybackLoading: { [weak service] in service?.isLoadingRemoteAudio == true })
+        self.downloads = downloads
+        downloads.onFailure = { [weak uiState] in uiState?.noteFailedDownload($0) }
+        servers.onAnswer = { [weak downloads] in downloads?.wake() }
+        servers.onSilence = { [weak service] in service?.sourceWentAway() }
+        service.onSourceSilent = { [weak servers] in servers?.check($0) }
+        service.onSongsSkipped = { [weak uiState] in uiState?.noteSkippedSongs($0) }
+        let cacheLimit = AppSettings.shared.serverSongCacheBytes
+        track(Task {
+            try? await offMain {
+                RemoteAudioFiles.shared.load()
+                RemoteAudioFiles.shared.setCacheLimit(cacheLimit)
+            }
+            await servers.start()
+            await downloads.start()
+        })
         let work = StoreBackgroundWork(session: self, playback: playback, owner: owner, scheduler: scheduler,
                                        looksUpOnline: looksUpOnline)
         work.enrichment.onAlbumOrdering = { [weak uiState] in uiState?.applyAlbumOrderingOutcome($0) }
@@ -486,6 +505,7 @@ final class StoreLibrarySession {
             for task in running { await task.value }
         }
         await servers?.stop()
+        await downloads?.stop()
         if let sync { await sync.stop() }
         if let work { await work.stop() }
         if let backgroundOwner { scheduler?.revoke(owner: backgroundOwner) }
@@ -509,6 +529,7 @@ final class StoreLibrarySession {
         importer = nil
         sync = nil
         servers = nil
+        downloads = nil
         work = nil
         home = nil
         browse = nil
