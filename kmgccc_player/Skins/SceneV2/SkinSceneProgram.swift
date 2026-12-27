@@ -249,12 +249,13 @@ final class SkinCompiledSceneNode: Identifiable {
         let readsGlyphClock = type == "text" && (properties["glyphMotion"]?.sources.contains { source in
             glyphClockFields.contains { source.contains($0) }
         } ?? false)
-        frameInputs = SkinFrameInputs(frame: frame, always: properties["keyframes"] != nil || readsGlyphClock)
+        let typeDrivenPlayback = ["spectrum", "waveform", "meter", "lyricLine", "comet"].contains(type)
+        frameInputs = SkinFrameInputs(frame: frame, always: properties["keyframes"] != nil || readsGlyphClock, typeDrivenPlayback: typeDrivenPlayback)
         mountQuiet = watches.isEmpty && actions["appear"] == nil && actions["disappear"] == nil
             && children.allSatisfy(\.mountQuiet) && (mask?.mountQuiet ?? true)
         nodeValues = evaluated
         camera = properties["camera"]
-        cameraInputs = SkinFrameInputs(frame: camera?.frameDomains ?? [], always: false)
+        cameraInputs = SkinFrameInputs(frame: camera?.frameDomains ?? [], always: false, typeDrivenPlayback: false)
         let frameKeys = Set(evaluated.filter { $0.value.tier == .frame }.keys)
         frameValues = evaluated.filter { frameKeys.contains($0.key) }
         steadyValues = evaluated.filter { !frameKeys.contains($0.key) }

@@ -581,7 +581,7 @@ static float4 skinGPUSoftHeadroom(float4 color, float ceiling) {
 }
 
 static float4 skinGPUGrain(float4 color, float2 position, constant SkinGPUPost &post) {
-    if (post.grain <= 0) { return color; }
+    if (post.grain <= 0 || color.a <= 0.0005) { return color; }
     float2 pixel = floor(position);
     float seed = fract(post.time * 13.7) * 431.0;
     float grain = (skinGPUHash(pixel + seed) + skinGPUHash(pixel.yx * 1.31 + seed * 0.71)
@@ -591,6 +591,111 @@ static float4 skinGPUGrain(float4 color, float2 position, constant SkinGPUPost &
     float ceiling = max(1.0, post.headroom);
     color.rgb = clamp(color.rgb + grain * post.grain * weight * color.a, float3(0), float3(color.a * ceiling));
     return color;
+}
+
+static float4 skinGPUGrainParams(float4 color, float2 position, float grainAmt, float t, float ceiling) {
+    if (grainAmt <= 0.0 || color.a <= 0.0005) { return color; }
+    float2 pixel = floor(position);
+    float seed = fract(t * 13.7) * 431.0;
+    float grain = (skinGPUHash(pixel + seed) + skinGPUHash(pixel.yx * 1.31 + seed * 0.71)
+                   + skinGPUHash(pixel + float2(17.3, 5.9) + seed * 1.37) - 1.5) * 0.55;
+    float luma = clamp(dot(color.rgb, float3(0.299, 0.587, 0.114)) / max(color.a, 0.001), 0.0, 1.0);
+    float weight = mix(1.0, 0.5, smoothstep(0.35, 1.0, luma));
+    color.rgb = clamp(color.rgb + grain * grainAmt * weight * color.a, float3(0), float3(color.a * ceiling));
+    return color;
+}
+
+static float4 skinGPUGradeLayer(float4 color, float2 position, texture3d<float> lut, float lutAmt,
+                                float grainAmt, float t, float ceiling, float opacity) {
+    color.a = clamp(color.a, 0.0, 1.0);
+    if (color.a <= 0.0005) { return float4(0); }
+    if (lutAmt > 0.0) {
+        constexpr sampler cube(filter::linear, address::clamp_to_edge);
+        float3 raw = max(color.rgb / color.a, float3(0));
+        float peak = ceiling > 1.001 ? max(1.0, max(raw.r, max(raw.g, raw.b))) : 1.0;
+        float3 base = clamp(raw / peak, float3(0), float3(1));
+        float n = float(lut.get_width());
+        float3 graded = lut.sample(cube, base * ((n - 1.0) / n) + 0.5 / n).rgb;
+        if (ceiling > 1.001 && peak > 1.0) {
+            float basePeak = max(base.r, max(base.g, base.b));
+            float gradedPeak = max(graded.r, max(graded.g, graded.b));
+            if (gradedPeak > 1e-4 && basePeak > gradedPeak) {
+                float restore = smoothstep(1.0, ceiling, peak);
+                graded *= mix(1.0, basePeak / gradedPeak, restore);
+            }
+        }
+        color.rgb = mix(base, graded, lutAmt) * peak * color.a;
+    }
+    color = skinGPUSoftHeadroom(color, ceiling);
+    color = skinGPUGrainParams(color, position, grainAmt, t, ceiling);
+    return color * opacity;
+}
+
+struct SkinGPUCompositeLayer {
+    float4 uvRect;      // minX, minY, invWidth, invHeight relative to output viewport UV
+    float4 params;      // lutAmount, grain, time, opacity
+    float4 extra;       // encodedHeadroom, pad, pad, pad
+};
+
+struct SkinGPUCompositeUniforms {
+    SkinGPUCompositeLayer layers[4];
+    int count;
+    float ditherHeadroom;
+    float pad0;
+    float pad1;
+};
+
+/// Single-pass composite for up to 4 shared GPU canvas layers: composites premultiplied layers
+/// front-over-back in tile memory with one drawable write, skipping LUT/grain on transparent pixels.
+fragment float4 skinGPUCompositeFragment(SkinPresentOut in [[stage_in]],
+                                         constant SkinGPUCompositeUniforms &u [[buffer(0)]],
+                                         texture2d<float> t0 [[texture(0)]],
+                                         texture2d<float> t1 [[texture(1)]],
+                                         texture2d<float> t2 [[texture(2)]],
+                                         texture2d<float> t3 [[texture(3)]],
+                                         texture3d<float> lut0 [[texture(4)]],
+                                         texture3d<float> lut1 [[texture(5)]],
+                                         texture3d<float> lut2 [[texture(6)]],
+                                         texture3d<float> lut3 [[texture(7)]],
+                                         sampler linear [[sampler(0)]]) {
+    float2 pos = in.position.xy;
+    float4 dst = float4(0);
+    if (u.count > 0) {
+        float2 uv = (in.uv - u.layers[0].uvRect.xy) * u.layers[0].uvRect.zw;
+        if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
+            float4 p = u.layers[0].params;
+            dst = skinGPUGradeLayer(t0.sample(linear, uv), pos, lut0, p.x, p.y, p.z, max(1.0, u.layers[0].extra.x), p.w);
+        }
+    }
+    if (u.count > 1) {
+        float2 uv = (in.uv - u.layers[1].uvRect.xy) * u.layers[1].uvRect.zw;
+        if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
+            float4 p = u.layers[1].params;
+            float4 c = skinGPUGradeLayer(t1.sample(linear, uv), pos, lut1, p.x, p.y, p.z, max(1.0, u.layers[1].extra.x), p.w);
+            dst = c + dst * (1.0 - c.a);
+        }
+    }
+    if (u.count > 2) {
+        float2 uv = (in.uv - u.layers[2].uvRect.xy) * u.layers[2].uvRect.zw;
+        if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
+            float4 p = u.layers[2].params;
+            float4 c = skinGPUGradeLayer(t2.sample(linear, uv), pos, lut2, p.x, p.y, p.z, max(1.0, u.layers[2].extra.x), p.w);
+            dst = c + dst * (1.0 - c.a);
+        }
+    }
+    if (u.count > 3) {
+        float2 uv = (in.uv - u.layers[3].uvRect.xy) * u.layers[3].uvRect.zw;
+        if (uv.x >= 0.0 && uv.x <= 1.0 && uv.y >= 0.0 && uv.y <= 1.0) {
+            float4 p = u.layers[3].params;
+            float4 c = skinGPUGradeLayer(t3.sample(linear, uv), pos, lut3, p.x, p.y, p.z, max(1.0, u.layers[3].extra.x), p.w);
+            dst = c + dst * (1.0 - c.a);
+        }
+    }
+    if (u.ditherHeadroom <= 1.001 && dst.a > 0.0005) {
+        float dither = skinGPUDither(floor(pos)) * dst.a;
+        dst.rgb = clamp(dst.rgb + dither, float3(0), float3(dst.a));
+    }
+    return dst;
 }
 
 static float skinGPUEdge(float2 position, float2 size, float edgeStart) {
@@ -677,7 +782,7 @@ fragment float4 skinGPUPresentGradedFragment(SkinPresentOut in [[stage_in]],
     }
     color = skinGPUSoftHeadroom(color, ceiling);
     color = skinGPUGrain(color, in.position.xy, post);
-    if (ceiling <= 1.001) {
+    if (ceiling <= 1.001 && color.a > 0.0005) {
         float dither = skinGPUDither(floor(in.position.xy)) * color.a;
         color.rgb = clamp(color.rgb + dither, float3(0), float3(color.a));
     }
@@ -807,28 +912,67 @@ fragment float4 skinGPULensFragment(SkinPresentOut in [[stage_in]],
                               scene.sample(linear, uv - offset));
 }
 
-fragment float4 skinGPUEdgeBlurFragment(SkinPresentOut in [[stage_in]],
-                                        constant SkinGPUPost &post [[buffer(0)]],
-                                        texture2d<float> scene [[texture(0)]],
-                                        sampler linear [[sampler(0)]]) {
-    float2 size = post.size, position = in.position.xy;
+fragment half4 skinGPUEdgeBlurFragment(SkinPresentOut in [[stage_in]],
+                                       constant SkinGPUPost &post [[buffer(0)]],
+                                       texture2d<half> scene [[texture(0)]],
+                                       sampler linear [[sampler(0)]]) {
+    float2 size = post.size, invSize = 1.0 / size, position = in.position.xy;
+    float2 uv = position * invSize;
     float edge = skinGPUEdge(position, size, post.start);
     float reach = max(0.0, post.blur) * edge * edge;
-    if (reach < 0.4) { return scene.sample(linear, position / size); }
+    if (reach < 0.4) { return scene.sample(linear, uv); }
     int taps = int(min(8.0, max(ceil(reach * 0.5), min(4.0, ceil(reach)))));
-    float spacing = reach / float(taps);
-    float sigma = reach * 0.5;
-    float falloff = 1.0 / (2.0 * sigma * sigma);
-    float4 sum = scene.sample(linear, position / size);
-    float weight = 1.0;
+    float invTaps = 1.0 / float(taps);
+    float2 stepUV = (post.axis * (reach * invTaps)) * invSize;
+    half4 sum = scene.sample(linear, uv);
+    half weight = 1.0h;
     for (int i = 1; i <= taps; i++) {
-        float d = spacing * float(i);
-        float w = exp(-d * d * falloff);
-        sum += w * scene.sample(linear, clamp(position + post.axis * d, float2(0), size) / size);
-        sum += w * scene.sample(linear, clamp(position - post.axis * d, float2(0), size) / size);
-        weight += 2.0 * w;
+        float u = float(i) * invTaps;
+        half w = half(exp(-2.0 * u * u));
+        float2 off = stepUV * float(i);
+        sum += w * (scene.sample(linear, clamp(uv + off, float2(0.0), float2(1.0)))
+                  + scene.sample(linear, clamp(uv - off, float2(0.0), float2(1.0))));
+        weight += 2.0h * w;
     }
     return sum / weight;
+}
+
+/// Half-resolution 2×2 box downsample feeding `skinGPUEdgeBlurFragment` at large radii (≥ 6 px).
+fragment half4 skinGPUEdgeHalfDownFragment(SkinPresentOut in [[stage_in]],
+                                           texture2d<half> scene [[texture(0)]],
+                                           sampler linear [[sampler(0)]]) {
+    float2 t = 0.5 / float2(scene.get_width(), scene.get_height());
+    return 0.25h * (scene.sample(linear, in.uv + float2(-t.x, -t.y))
+                  + scene.sample(linear, in.uv + float2( t.x, -t.y))
+                  + scene.sample(linear, in.uv + float2(-t.x,  t.y))
+                  + scene.sample(linear, in.uv + float2( t.x,  t.y)));
+}
+
+/// Merges the sharp full-res centre (`reach < 0.4`), a tight 3×3 full-res Gaussian in the
+/// transition band (`0.4 ≤ reach < 6.0`), and the half-res separable blur at larger radii.
+fragment half4 skinGPUEdgeMergeFragment(SkinPresentOut in [[stage_in]],
+                                        constant SkinGPUPost &post [[buffer(0)]],
+                                        texture2d<half> fullTex [[texture(0)]],
+                                        texture2d<half> halfBlur [[texture(1)]],
+                                        sampler linear [[sampler(0)]]) {
+    float2 size = post.size, invSize = 1.0 / size, position = in.position.xy;
+    float2 uv = position * invSize;
+    float edge = skinGPUEdge(position, size, post.start);
+    float reach = max(0.0, post.blur) * edge * edge;
+    if (reach < 0.4) { return fullTex.sample(linear, uv); }
+    if (reach >= 6.0) { return halfBlur.sample(linear, uv); }
+    float2 st = (reach * 0.5) * invSize;
+    constexpr half w1 = 0.60653066h; // exp(-0.5)
+    constexpr half w2 = 0.36787944h; // exp(-1.0)
+    constexpr half invNorm = 1.0h / (1.0h + 4.0h * w1 + 4.0h * w2);
+    half4 c = fullTex.sample(linear, uv);
+    half4 card = fullTex.sample(linear, uv + float2(st.x, 0)) + fullTex.sample(linear, uv - float2(st.x, 0))
+               + fullTex.sample(linear, uv + float2(0, st.y)) + fullTex.sample(linear, uv - float2(0, st.y));
+    half4 diag = fullTex.sample(linear, uv + float2(st.x, st.y)) + fullTex.sample(linear, uv + float2(-st.x, st.y))
+               + fullTex.sample(linear, uv + float2(st.x, -st.y)) + fullTex.sample(linear, uv + float2(-st.x, -st.y));
+    half4 near = (c + w1 * card + w2 * diag) * invNorm;
+    if (reach <= 3.5) { return near; }
+    return mix(near, halfBlur.sample(linear, uv), half(smoothstep(3.5, 6.0, reach)));
 }
 
 // MARK: Bloom (`glow` on text)

@@ -285,6 +285,9 @@ struct SkinGPUCanvasPlan {
             "hitTesting": .expression(.constant(.boolean(false))),
         ]
         properties["frame"] = base.properties["frame"]
+        if let frameRate = base.properties["frameRate"] {
+            properties["frameRate"] = frameRate
+        }
         return SkinCompiledSceneNode(id: node.id, type: "layer", properties: properties, children: [node], variants: [], actions: [:],
                                      mask: nil, component: nil)
     }

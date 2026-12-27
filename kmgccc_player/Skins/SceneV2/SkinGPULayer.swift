@@ -300,6 +300,10 @@ final class SkinGPULayerModel {
         var text = ""
         /// A `shader` child's compiled source, inputs and frames.
         var shader: SkinShaderProgram?
+        /// Cached resolved resource URLs for a `shader` child to avoid per-frame symlink syscalls.
+        var shaderURLCacheKey: (root: URL?, path: String, images: [String])?
+        var resolvedShaderURL: URL?
+        var resolvedImageURLs: [URL?] = []
         /// Cached pre-trim geometry for hand-drawn path strokes, so static strokes skip per-frame
         /// path parsing, Catmull-Rom smoothing, and hand-drawn `sin()` displacement.
         var strokeCache: StrokeCache?
@@ -637,8 +641,13 @@ final class SkinGPULayerModel {
         }()
         let root = inputs.resources
         let path = values["path"]?.textValue ?? ""
-        let images = (values["images"]?.listValue ?? []).prefix(4).map { item in root.flatMap { try? SkinResourceResolver.resolve(item.textValue, root: $0) } }
-        program.update(url: root.flatMap { try? SkinResourceResolver.resolve(path, root: $0) }, images: images, values: values,
+        let imagePaths = (values["images"]?.listValue ?? []).prefix(4).map(\.textValue)
+        if instance.shaderURLCacheKey?.root != root || instance.shaderURLCacheKey?.path != path || instance.shaderURLCacheKey?.images != imagePaths {
+            instance.shaderURLCacheKey = (root, path, imagePaths)
+            instance.resolvedShaderURL = root.flatMap { try? SkinResourceResolver.resolve(path, root: $0) }
+            instance.resolvedImageURLs = imagePaths.map { item in root.flatMap { try? SkinResourceResolver.resolve(item, root: $0) } }
+        }
+        program.update(url: instance.resolvedShaderURL, images: instance.resolvedImageURLs, values: values,
                        data: inputs.data, snapshot: inputs.snapshot, now: now)
         guard program.failure == nil else { return }
         // Its own clock: the surface keeps drawing while the scene's time moves.
@@ -1692,6 +1701,36 @@ final class SkinGPURenderer {
         let heat: MTLRenderPipelineState
         let lens: MTLRenderPipelineState
         let edgeBlur: MTLRenderPipelineState
+        let edgeHalfDown: MTLRenderPipelineState
+        let edgeMerge: MTLRenderPipelineState
+    }
+
+    /// Cache key for sharing one `heatField` turbulence pass across layers in the same frame.
+    private struct HeatFieldKey: Equatable {
+        var origin: SIMD2<Float>
+        var extent: SIMD2<Float>
+        var distortion: Float
+        var size: Float
+        var detail: Float
+        var boil: Float
+        var rise: Float
+        var blur: Float
+        var patchSize: Float
+        var coverage: Float
+        var softness: Float
+        var change: Float
+        var front: Float
+        var blurRise: Float
+        var fieldWidth: Int
+        var fieldHeight: Int
+
+        init(_ pass: SkinGPUHeatPass, field: MTLTexture) {
+            origin = pass.origin; extent = pass.extent; distortion = pass.distortion; size = pass.size
+            detail = pass.detail; boil = pass.boil; rise = pass.rise; blur = pass.blur
+            patchSize = pass.patchSize; coverage = pass.coverage; softness = pass.softness
+            change = pass.change; front = pass.front; blurRise = pass.blurRise
+            fieldWidth = field.width; fieldHeight = field.height
+        }
     }
 
     private let standardSurface: SurfacePipelines
@@ -1705,6 +1744,14 @@ final class SkinGPURenderer {
     /// The same last pass blended over what a shared canvas already holds: plain and graded, for
     /// each drawable format.
     private let presentOver: SkinGPUPresenter.Pipelines
+    /// Single-pass multi-layer composite for shared GPU canvases (up to 4 layers).
+    private let composite: MTLRenderPipelineState
+    private let compositeHDR: MTLRenderPipelineState
+    /// 1×1×1 placeholder 3D texture bound for ungraded slots in `skinGPUCompositeFragment`.
+    private let dummyLUT: MTLTexture
+    /// Last rendered `heatField` turbulence texture, reused by sibling layers with identical params.
+    private var lastHeatFieldKey: HeatFieldKey?
+    private weak var lastHeatFieldTexture: MTLTexture?
     private let emit: MTLRenderPipelineState
     private let bloomDown: MTLRenderPipelineState
     private let bloomUp: MTLRenderPipelineState
@@ -1785,10 +1832,13 @@ final class SkinGPURenderer {
                   let bokeh = pipeline("skinGPUPresentVertex", "skinGPUBokehCompositeFragment", additive: nil, format: format),
                   let heat = pipeline("skinGPUPresentVertex", "skinGPUHeatFragment", additive: nil, format: format),
                   let lens = pipeline("skinGPUPresentVertex", "skinGPULensFragment", additive: nil, format: format),
-                  let edgeBlur = pipeline("skinGPUPresentVertex", "skinGPUEdgeBlurFragment", additive: nil, format: format)
+                  let edgeBlur = pipeline("skinGPUPresentVertex", "skinGPUEdgeBlurFragment", additive: nil, format: format),
+                  let edgeHalfDown = pipeline("skinGPUPresentVertex", "skinGPUEdgeHalfDownFragment", additive: nil, format: format),
+                  let edgeMerge = pipeline("skinGPUPresentVertex", "skinGPUEdgeMergeFragment", additive: nil, format: format)
             else { return nil }
             return SurfacePipelines(quad: quad, dots: dots, ribbons: ribbons, glyphs: glyphs, fogComposite: fog, shader: shader,
-                                    bloomComposite: bloom, bokehComposite: bokeh, heat: heat, lens: lens, edgeBlur: edgeBlur)
+                                    bloomComposite: bloom, bokehComposite: bokeh, heat: heat, lens: lens, edgeBlur: edgeBlur,
+                                    edgeHalfDown: edgeHalfDown, edgeMerge: edgeMerge)
         }
         guard let standardSurface = surfacePipelines(Self.drawableFormat),
               let gradedSurface = surfacePipelines(Self.gradedSurfaceFormat),
@@ -1829,15 +1879,25 @@ final class SkinGPURenderer {
               let overGraded = pipeline("skinGPUPresentVertex", "skinGPUPresentGradedFragment", additive: false),
               let overHDR = pipeline("skinGPUPresentVertex", "skinGPUPresentFragment", additive: false, format: Self.hdrFormat),
               let overGradedHDR = pipeline("skinGPUPresentVertex", "skinGPUPresentGradedFragment", additive: false, format: Self.hdrFormat),
+              let composite = pipeline("skinGPUPresentVertex", "skinGPUCompositeFragment", additive: nil),
+              let compositeHDR = pipeline("skinGPUPresentVertex", "skinGPUCompositeFragment", additive: nil, format: Self.hdrFormat),
               let emit = pipeline("skinGPUGlyphVertex", "skinGPUGlyphFragment", additive: true, format: Self.bloomFormat),
               let bloomDown = pipeline("skinGPUPresentVertex", "skinGPUBloomDownFragment", additive: nil, format: Self.bloomFormat),
               let bloomUp = pipeline("skinGPUPresentVertex", "skinGPUBloomUpFragment", additive: nil, format: Self.bloomFormat, keep: true),
               let sampler = device.makeSamplerState(descriptor: descriptor), let glyphSampler = device.makeSamplerState(descriptor: masks),
               let bloomSampler = device.makeSamplerState(descriptor: light) else { return nil }
+        let dummyDesc = MTLTextureDescriptor()
+        dummyDesc.textureType = .type3D
+        dummyDesc.pixelFormat = .rgba16Float
+        dummyDesc.width = 1; dummyDesc.height = 1; dummyDesc.depth = 1
+        dummyDesc.usage = [.shaderRead]
+        dummyDesc.storageMode = .shared
+        guard let dummyLUT = device.makeTexture(descriptor: dummyDesc) else { return nil }
         self.device = device; self.queue = queue; self.atlas = SkinGPUGlyphAtlas(device: device)
         self.present = present; self.presentGraded = presentGraded
         self.presentHDR = presentHDR; self.presentGradedHDR = presentGradedHDR
         presentOver = .init(plain: over, graded: overGraded, hdrPlain: overHDR, hdrGraded: overGradedHDR)
+        self.composite = composite; self.compositeHDR = compositeHDR; self.dummyLUT = dummyLUT
         self.emit = emit; self.bloomDown = bloomDown; self.bloomUp = bloomUp
         self.sampler = sampler; self.glyphSampler = glyphSampler; self.bloomSampler = bloomSampler
     }
@@ -1999,7 +2059,16 @@ final class SkinGPURenderer {
             encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
             encoder.endEncoding()
         }
-        pass(heatTargets.field, heatField, [])
+        let fieldKey = HeatFieldKey(heat, field: heatTargets.field)
+        let fieldTexture: MTLTexture
+        if lastHeatFieldKey == fieldKey, let cached = lastHeatFieldTexture {
+            fieldTexture = cached
+        } else {
+            pass(heatTargets.field, heatField, [])
+            lastHeatFieldKey = fieldKey
+            lastHeatFieldTexture = heatTargets.field
+            fieldTexture = heatTargets.field
+        }
         for level in 0..<min(heatTargets.levels.count, Int(heat.levels)) {
             if level == 0 {
                 pass(heatTargets.pyramid, heatHalve, [source])
@@ -2007,7 +2076,7 @@ final class SkinGPURenderer {
                 pass(heatTargets.pyramid, heatDown, [heatTargets.levels[level - 1]], level: level)
             }
         }
-        pass(target, composite, [source, heatTargets.field, heatTargets.pyramid])
+        pass(target, composite, [source, fieldTexture, heatTargets.pyramid])
     }
 
     /// Offscreen textures the passes run through, each the size of the surface.
@@ -2018,6 +2087,8 @@ final class SkinGPURenderer {
         var bloom: [MTLTexture] = []
         /// One half-resolution surface per fog, in scene order; a fog without one draws in place.
         var fog: [MTLTexture] = []
+        /// Two half-resolution textures for `edgeBlur` when blur reach ≥ 6 surface pixels.
+        var edgeBlurHalf: [MTLTexture] = []
     }
 
     /// Fogs are drawn at half the surface's width and height. Their finest grain spans tens of
@@ -2170,7 +2241,7 @@ final class SkinGPURenderer {
     /// frame they finish.
     func makePresenter() -> SkinGPUPresenter {
         SkinGPUPresenter(queue: queue, single: .init(plain: present, graded: presentGraded, hdrPlain: presentHDR, hdrGraded: presentGradedHDR),
-                         over: presentOver, sampler: sampler)
+                         over: presentOver, composite: composite, compositeHDR: compositeHDR, dummyLUT: dummyLUT, sampler: sampler)
     }
 
     /// A transparent Display P3 layer for a surface or a shared canvas.
@@ -2339,7 +2410,37 @@ final class SkinGPURenderer {
         }
         if let lens, !targets.scratch.isEmpty {
             if lens.bends { post(pipelines.lens) }
-            if lens.blurs { post(pipelines.edgeBlur, axis: SIMD2(1, 0)); post(pipelines.edgeBlur, axis: SIMD2(0, 1)) }
+            if lens.blurs {
+                let blurPixels = Float(lens.blur) * share
+                if blurPixels >= 6.0, targets.edgeBlurHalf.count == 2, let mergedTarget = nextTarget() {
+                    let halfA = targets.edgeBlurHalf[0], halfB = targets.edgeBlurHalf[1]
+                    let halfSize = SIMD2(Float(halfA.width), Float(halfA.height))
+                    @MainActor func encodePass(_ dst: MTLTexture, _ state: MTLRenderPipelineState, _ textures: [MTLTexture], _ uniforms: SkinGPUPost?) {
+                        let descriptor = MTLRenderPassDescriptor()
+                        descriptor.colorAttachments[0].texture = dst
+                        descriptor.colorAttachments[0].loadAction = .dontCare
+                        descriptor.colorAttachments[0].storeAction = .store
+                        guard let encoder = buffer.makeRenderCommandEncoder(descriptor: descriptor) else { return }
+                        encoder.setRenderPipelineState(state)
+                        if var u = uniforms { encoder.setFragmentBytes(&u, length: MemoryLayout<SkinGPUPost>.stride, index: 0) }
+                        for (index, tex) in textures.enumerated() { encoder.setFragmentTexture(tex, index: index) }
+                        encoder.setFragmentSamplerState(sampler, index: 0)
+                        encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+                        encoder.endEncoding()
+                    }
+                    encodePass(halfA, pipelines.edgeHalfDown, [source], nil)
+                    let halfScale = halfSize.x / max(1, surfaceSize.x)
+                    encodePass(halfB, pipelines.edgeBlur, [halfA],
+                               SkinGPUPost(size: halfSize, blur: blurPixels * halfScale, start: Float(lens.start), axis: SIMD2(1, 0)))
+                    encodePass(halfA, pipelines.edgeBlur, [halfB],
+                               SkinGPUPost(size: halfSize, blur: blurPixels * halfScale, start: Float(lens.start), axis: SIMD2(0, 1)))
+                    encodePass(mergedTarget, pipelines.edgeMerge, [source, halfA],
+                               SkinGPUPost(size: surfaceSize, blur: blurPixels, start: Float(lens.start), axis: SIMD2(0, 1)))
+                    source = mergedTarget
+                } else {
+                    post(pipelines.edgeBlur, axis: SIMD2(1, 0)); post(pipelines.edgeBlur, axis: SIMD2(0, 1))
+                }
+            }
         }
         if let completed {
             buffer.addCompletedHandler { buffer in completed(buffer.gpuEndTime - buffer.gpuStartTime) }
@@ -2364,17 +2465,37 @@ nonisolated final class SkinGPUPresenter: @unchecked Sendable {
         let hdrGraded: MTLRenderPipelineState
     }
 
+    struct CompositeLayer {
+        var uvRect = SIMD4<Float>(0, 0, 1, 1)
+        var params = SIMD4<Float>.zero
+        var extra = SIMD4<Float>(1, 0, 0, 0)
+    }
+
+    struct CompositeUniforms {
+        var layers: (CompositeLayer, CompositeLayer, CompositeLayer, CompositeLayer) = (.init(), .init(), .init(), .init())
+        var count: Int32 = 0
+        var ditherHeadroom: Float = 1
+        var pad0: Float = 0
+        var pad1: Float = 0
+    }
+
     private let queue: MTLCommandQueue
     private let single: Pipelines
     private let over: Pipelines
+    private let composite: MTLRenderPipelineState
+    private let compositeHDR: MTLRenderPipelineState
+    private let dummyLUT: MTLTexture
     private let sampler: MTLSamplerState
     private let work = DispatchQueue(label: "kmgccc.skin.gpu.present", qos: .userInteractive)
     private let lock = NSLock()
     private var pending = false
     private var waits: [Double] = []
 
-    init(queue: MTLCommandQueue, single: Pipelines, over: Pipelines, sampler: MTLSamplerState) {
-        self.queue = queue; self.single = single; self.over = over; self.sampler = sampler
+    init(queue: MTLCommandQueue, single: Pipelines, over: Pipelines, composite: MTLRenderPipelineState,
+         compositeHDR: MTLRenderPipelineState, dummyLUT: MTLTexture, sampler: MTLSamplerState) {
+        self.queue = queue; self.single = single; self.over = over
+        self.composite = composite; self.compositeHDR = compositeHDR; self.dummyLUT = dummyLUT
+        self.sampler = sampler
     }
 
     /// On the renderer's queue, so it runs after the frames already drawn.
@@ -2413,6 +2534,69 @@ nonisolated final class SkinGPUPresenter: @unchecked Sendable {
     /// A frame with a `viewport` (a normalized `[0, 1]` sub-rect) fills only that part; what no
     /// frame covers is cleared transparent without shading.
     func encode(_ frames: [SkinGPUPresentation], shared: Bool, into target: MTLTexture, buffer: MTLCommandBuffer) {
+        let dw = target.width, dh = target.height
+        let isHDR = target.pixelFormat == SkinGPURenderer.hdrFormat
+        // Fast path: composite 1..4 shared canvas layers in a single pass with one drawable write.
+        if shared, (1...4).contains(frames.count), dw >= 1, dh >= 1 {
+            let unionRect = frames.reduce(CGRect.null) { acc, frame in
+                acc.union(frame.viewport ?? CGRect(x: 0, y: 0, width: 1, height: 1))
+            }
+            let x0 = max(0, min(dw - 1, Int((Double(unionRect.minX) * Double(dw)).rounded())))
+            let y0 = max(0, min(dh - 1, Int((Double(unionRect.minY) * Double(dh)).rounded())))
+            let x1 = max(x0 + 1, min(dw, Int((Double(unionRect.maxX) * Double(dw)).rounded())))
+            let y1 = max(y0 + 1, min(dh, Int((Double(unionRect.maxY) * Double(dh)).rounded())))
+            let fullDrawable = x0 == 0 && y0 == 0 && x1 == dw && y1 == dh
+            let pass = MTLRenderPassDescriptor()
+            pass.colorAttachments[0].texture = target
+            if fullDrawable {
+                pass.colorAttachments[0].loadAction = .dontCare
+            } else {
+                pass.colorAttachments[0].loadAction = .clear
+                pass.colorAttachments[0].clearColor = MTLClearColorMake(0, 0, 0, 0)
+            }
+            pass.colorAttachments[0].storeAction = .store
+            guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
+            defer { encoder.endEncoding() }
+            encoder.setViewport(MTLViewport(originX: Double(x0), originY: Double(y0), width: Double(x1 - x0), height: Double(y1 - y0), znear: 0, zfar: 1))
+            encoder.setScissorRect(MTLScissorRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0))
+            encoder.setRenderPipelineState(isHDR ? compositeHDR : composite)
+            encoder.setFragmentSamplerState(sampler, index: 0)
+            let vx0 = Double(x0) / Double(dw), vy0 = Double(y0) / Double(dh)
+            let vw = max(1e-6, Double(x1 - x0) / Double(dw)), vh = max(1e-6, Double(y1 - y0) / Double(dh))
+            func makeLayer(_ frame: SkinGPUPresentation) -> CompositeLayer {
+                let r = frame.viewport ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+                let minX = (Double(r.minX) - vx0) / vw
+                let minY = (Double(r.minY) - vy0) / vh
+                let relW = max(1e-6, Double(r.width) / vw)
+                let relH = max(1e-6, Double(r.height) / vh)
+                let hasLUT = frame.lutAmount > 0 && frame.lut != nil
+                return CompositeLayer(
+                    uvRect: SIMD4(Float(minX), Float(minY), Float(1.0 / relW), Float(1.0 / relH)),
+                    params: SIMD4(hasLUT ? min(1, frame.lutAmount) : 0, frame.grain, frame.time, frame.opacity),
+                    extra: SIMD4(frame.encodedHeadroom, 0, 0, 0)
+                )
+            }
+            var uniforms = CompositeUniforms(
+                layers: (
+                    makeLayer(frames[0]),
+                    frames.count > 1 ? makeLayer(frames[1]) : .init(),
+                    frames.count > 2 ? makeLayer(frames[2]) : .init(),
+                    frames.count > 3 ? makeLayer(frames[3]) : .init()
+                ),
+                count: Int32(frames.count),
+                ditherHeadroom: isHDR ? frames.map(\.encodedHeadroom).max() ?? 1 : 1
+            )
+            encoder.setFragmentBytes(&uniforms, length: MemoryLayout<CompositeUniforms>.stride, index: 0)
+            let fallbackSurface = frames[0].surface
+            for i in 0..<4 {
+                let frame = i < frames.count ? frames[i] : nil
+                encoder.setFragmentTexture(frame?.surface ?? fallbackSurface, index: i)
+                let lut = (frame.flatMap { $0.lutAmount > 0 ? $0.lut : nil }) ?? dummyLUT
+                encoder.setFragmentTexture(lut, index: 4 + i)
+            }
+            encoder.drawPrimitives(type: .triangle, vertexStart: 0, vertexCount: 3)
+            return
+        }
         let pass = MTLRenderPassDescriptor()
         pass.colorAttachments[0].texture = target
         if shared || frames.first?.viewport != nil {
@@ -2424,8 +2608,6 @@ nonisolated final class SkinGPUPresenter: @unchecked Sendable {
         pass.colorAttachments[0].storeAction = .store
         guard let encoder = buffer.makeRenderCommandEncoder(descriptor: pass) else { return }
         defer { encoder.endEncoding() }
-        let dw = target.width, dh = target.height
-        let isHDR = target.pixelFormat == SkinGPURenderer.hdrFormat
         let pipelines = shared ? over : single
         encoder.setFragmentSamplerState(sampler, index: 0)
         for frame in frames {
@@ -2477,6 +2659,7 @@ final class SkinGPULayerNSView: NSView {
     private var link: CADisplayLink?
     private var surface: MTLTexture?
     private var scratch: [MTLTexture] = []
+    private var edgeBlurHalf: [MTLTexture] = []
     private var bloomTextures: [MTLTexture] = []
     private var fogTextures: [MTLTexture] = []
     /// The `heat` filter's textures, held while the filter is on.
@@ -2588,7 +2771,23 @@ final class SkinGPULayerNSView: NSView {
     }
 
     func update(inputs: SkinGPULayerInputs) {
+        let prev = model.inputs
         let seek = inputs.data.seekRevision
+        let structuralChange = prev == nil
+            || prev?.size != inputs.size
+            || prev?.contentSize != inputs.contentSize
+            || prev?.resolution != inputs.resolution
+            || prev?.renderScale != inputs.renderScale
+            || prev?.moves != inputs.moves
+            || prev?.active != inputs.active
+            || prev?.grain != inputs.grain
+            || prev?.grainRate != inputs.grainRate
+            || prev?.lens != inputs.lens
+            || prev?.bokeh != inputs.bokeh
+            || prev?.heat != inputs.heat
+            || prev?.lut != inputs.lut
+            || prev?.resources != inputs.resources
+            || prev?.locals != inputs.locals
         if !inputs.playing || inputs.frameRate != lastFrameRate || seek != lastSeekRevision
             || inputs.playing != lastPlaying || inputs.hdr != lastHDR {
             immediateDraw = true
@@ -2599,7 +2798,9 @@ final class SkinGPULayerNSView: NSView {
             lastHDR = inputs.hdr
         }
         model.inputs = inputs
-        wake()
+        if !resting || !observing || immediateDraw || structuralChange {
+            wake()
+        }
     }
 
     @objc private func tick(_ link: CADisplayLink) {
@@ -2753,8 +2954,10 @@ final class SkinGPULayerNSView: NSView {
         if surface?.width != width || surface?.height != height || surface?.pixelFormat != surfaceFormat {
             surface = target()
             scratch = []
+            edgeBlurHalf = []
         }
         if heat == nil { heatTargets = nil }
+        if inputs.lens?.blurs != true { edgeBlurHalf = [] }
         if let metal {
             // The drawable holds the full layer's pixels (more only while there is grain) and stays
             // fixed-size across aperture transitions so `CAMetalLayer` never reallocates or flashes.
@@ -2771,10 +2974,22 @@ final class SkinGPULayerNSView: NSView {
         if inputs.lens?.bends == true || inputs.lens?.blurs == true || bokehTargets != nil || heat != nil, scratch.isEmpty {
             scratch = [target()].compactMap { $0 }
         }
+        if let lens = inputs.lens, lens.blurs, Double(lens.blur) * scale * share >= 6.0 {
+            let hw = max(1, (width + 1) / 2), hh = max(1, (height + 1) / 2)
+            if edgeBlurHalf.count != 2 || edgeBlurHalf[0].width != hw || edgeBlurHalf[0].height != hh || edgeBlurHalf[0].pixelFormat != surfaceFormat {
+                let halfDesc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: surfaceFormat, width: hw, height: hh, mipmapped: false)
+                halfDesc.usage = [.renderTarget, .shaderRead]
+                halfDesc.storageMode = .private
+                edgeBlurHalf = (0..<2).compactMap { _ in renderer.device.makeTexture(descriptor: halfDesc) }
+            }
+        } else if !edgeBlurHalf.isEmpty {
+            edgeBlurHalf = []
+        }
         let camera = inputs.camera?(now, sharedMemo)
         guard let surface, var frame = model.frame(at: now, size: activeSize, pointScale: scale, camera: camera) else { return true }
         frame.pointScale = Float(CGFloat(width) / max(1, activeSize.width))
         let scene = model.scene(at: now, size: activeSize, camera: camera, pixelsPerPoint: scale * share, sharedMemo: sharedMemo)
+        lastDrawnAperture = aperture
         // An empty surface draws one clear frame and then hides, so the window server has
         // nothing of it to composite until something appears again.
         if canvas != nil {
@@ -2819,7 +3034,7 @@ final class SkinGPULayerNSView: NSView {
             }
         }
         guard let finished = renderer.draw(scene, frame: frame, lens: inputs.lens,
-                                           targets: .init(surface: surface, scratch: scratch, bloom: bloom, fog: fogTextures),
+                                           targets: .init(surface: surface, scratch: scratch, bloom: bloom, fog: fogTextures, edgeBlurHalf: edgeBlurHalf),
                                            bokeh: bokeh, heat: air, encodedHeadroom: encodedHeadroom, completed: completed) else { return true }
         // A lookup still loading draws the frame ungraded and keeps the surface awake until it lands.
         let lutResource = inputs.lut?.resource

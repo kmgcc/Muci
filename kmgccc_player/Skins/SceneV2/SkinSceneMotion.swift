@@ -241,14 +241,15 @@ struct SkinFrameInputs: Equatable {
     var follow = false
     var always = false
 
-    init(frame: Set<SkinDataDomain>, always: Bool) {
+    init(frame: Set<SkinDataDomain>, always: Bool, typeDrivenPlayback: Bool = false) {
         // A frame expression lists every domain it reads, so `host.lyricsVisible` next to the
         // lyric clock would otherwise keep the node drawing through a pause.
         self.always = always || frame.contains(.wallTime)
         time = frame.contains(.time)
         follow = frame.contains(.follow)
-        // A node on the timeline for its type alone (spectrum, lyric line) follows playback.
-        playback = !frame.isDisjoint(with: [.clock, .lyricsTimeline, .audio]) || !(self.always || time || follow)
+        // A node on the timeline for its type alone (spectrum, lyric line) follows playback;
+        // a static node with no per-frame domains must rest instead of ticking every frame.
+        playback = !frame.isDisjoint(with: [.clock, .lyricsTimeline, .audio]) || (typeDrivenPlayback && !(self.always || time || follow))
     }
 
     /// Lazy, so a view observes the flow and follow flags only when its inputs depend on them.

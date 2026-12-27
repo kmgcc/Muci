@@ -78,11 +78,32 @@ static float2 skinHeatNoise(float3 p, int salt, int2 period) {
     return sum * 1.6;
 }
 
+/// Single-channel variant of `skinHeatNoise` for scalar fields (`gust`, `skinHeatAir`), skipping
+/// the second hash & dot product while matching `skinHeatNoise(...).x` bit-for-bit.
+static float skinHeatNoise1(float3 p, int salt, int2 period) {
+    int3 cell = int3(floor(p));
+    float3 f = p - floor(p);
+    float3 w = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+    float sum = 0.0;
+    for (int index = 0; index < 8; index++) {
+        int3 corner = int3(index & 1, (index >> 1) & 1, (index >> 2) & 1);
+        int3 at = cell + corner;
+        at.y = skinHeatWrap(at.y, period.x);
+        at.z = skinHeatWrap(at.z, period.y);
+        uint3 h = skinHeatHash(uint3(at + salt));
+        float3 a = float3(h) * (2.0 / 4294967296.0) - 1.0;
+        float3 offset = f - float3(corner);
+        float3 share = mix(1.0 - w, w, float3(corner));
+        sum += share.x * share.y * share.z * dot(a, offset);
+    }
+    return sum * 1.6;
+}
+
 /// The air the patches are cut from: pockets of one size and, in the share `fine`, some half as
 /// large.
 static float skinHeatAir(float2 q, float z, float fine) {
-    float air = skinHeatNoise(float3(q, z), 131, int2(64, 256)).x;
-    if (fine > 0.001) { air += fine * skinHeatNoise(float3(q * 2.125 + 3.7, 1.5 * z), 173, int2(136, 384)).x; }
+    float air = skinHeatNoise1(float3(q, z), 131, int2(64, 256));
+    if (fine > 0.001) { air += fine * skinHeatNoise1(float3(q * 2.125 + 3.7, 1.5 * z), 173, int2(136, 384)); }
     return air;
 }
 
@@ -119,7 +140,7 @@ fragment float4 skinGPUHeatFieldFragment(SkinHeatOut in [[stage_in]],
         bend += 0.5 * pass.detail * skinHeatNoise(float3(p * 2.125 + 5.3, 1.5 * pass.boil), 43, int2(136, 384));
     }
     // The heat comes in slow waves.
-    float gust = 0.85 + 0.5 * skinHeatNoise(float3(p * 0.28125, 0.5 * pass.boil), 71, int2(18, 128)).x;
+    float gust = 0.85 + 0.5 * skinHeatNoise1(float3(p * 0.28125, 0.5 * pass.boil), 71, int2(18, 128));
     float patch_ = pass.coverage > 0.0 ? skinHeatPatches(point, pass) : 0.0;
     bend *= pass.distortion * clamp(gust, 0.35, 1.3) * (1.0 + 0.6 * patch_);
     return float4(bend, pass.blur * patch_, 1.0);
