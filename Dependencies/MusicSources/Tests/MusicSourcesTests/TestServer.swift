@@ -3,7 +3,7 @@ import Network
 
 /// A small HTTP server on this Mac that can be slow, forgetful or rude.
 final class TestServer: @unchecked Sendable {
-    struct Request { var path: String; var range: (from: Int, to: Int?)? }
+    struct Request { var path: String; var range: (from: Int, to: Int?)?; var body = "" }
     enum Reply {
         case file(Data)
         /// Ignores `Range`.
@@ -41,14 +41,24 @@ final class TestServer: @unchecked Sendable {
 
     private func accept(_ connection: NWConnection) {
         connection.start(queue: queue)
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, _, _ in
-            guard let self, let data else { return connection.cancel() }
+        receive(Data(), on: connection)
+    }
+
+    /// A body may come after its head.
+    private func receive(_ sofar: Data, on connection: NWConnection) {
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] more, _, _, _ in
+            guard let self, let more else { return connection.cancel() }
+            let data = sofar + more
             let lines = String(decoding: data, as: UTF8.self).components(separatedBy: "\r\n")
+            let length = lines.first { $0.lowercased().hasPrefix("content-length:") }.flatMap { Int($0.dropFirst(15).trimmingCharacters(in: .whitespaces)) }
+            let head = data.range(of: Data("\r\n\r\n".utf8))?.upperBound
+            guard let head, data.count - head >= length ?? 0 else { return self.receive(data, on: connection) }
             var request = Request(path: String(lines[0].split(separator: " ")[1]))
             if let range = lines.first(where: { $0.lowercased().hasPrefix("range: bytes=") }) {
                 let ends = range.dropFirst("range: bytes=".count).split(separator: "-", omittingEmptySubsequences: false)
                 request.range = (Int(ends[0])!, Int(ends[1]))
             }
+            request.body = lines.firstIndex(of: "").map { lines[($0 + 1)...].joined(separator: "\r\n") } ?? ""
             let number = self.lock.withLock { self.seen.append(request); return self.seen.count }
             self.send(self.answer(request, number), to: request, on: connection)
         }

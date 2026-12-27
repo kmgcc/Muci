@@ -23,6 +23,7 @@ public struct OpenSubsonicPlugin: MuciPlugin {
         offered.artwork = client
         offered.lyrics = client
         offered.playlists = client
+        offered.playlistEditing = client
         offered.favorites = client
         offered.plays = client
         return offered
@@ -48,6 +49,8 @@ public struct OpenSubsonicPlugin: MuciPlugin {
 struct OpenSubsonicClient: Sendable {
     private static let listPage = 500
     private static let searchPage = 50
+    /// Songs an address has room for.
+    private static let songsInAddress = 40
 
     let host: any PluginHost
 
@@ -59,8 +62,12 @@ struct OpenSubsonicClient: Sendable {
         return request
     }
 
-    private func call(_ method: String, _ query: KeyValuePairs<String, String?> = [:]) async throws -> Subsonic.Body {
-        let response = try await host.send(request(method, query))
+    private func call(_ method: String, _ query: KeyValuePairs<String, String?> = [:],
+                      songs: (name: String, ids: [String]) = ("", [])) async throws -> Subsonic.Body {
+        var request = request(method, query)
+        for id in songs.ids { request.add(songs.name, id) }
+        request.sendsForm = songs.ids.count > Self.songsInAddress
+        let response = try await host.send(request)
         guard let body = try Subsonic.body(of: response.body) else {
             // Servers leave out methods they do not have; a wrong address answers `ping` this way too.
             if method != "ping", [404, 410, 501].contains(response.status) {
@@ -171,6 +178,39 @@ extension OpenSubsonicClient: PlaylistReading {
     }
 }
 
+extension OpenSubsonicClient: PlaylistEditing {
+    func createPlaylist(_ title: String, tracks: [String]) async throws -> SourcePlaylist {
+        guard let made = try await call("createPlaylist", ["name": title], songs: ("songId", tracks)).playlist else {
+            throw SourceError.failed("createPlaylist: no playlist in the answer")
+        }
+        return made.playlist(for: host.account)
+    }
+
+    /// `createPlaylist` with an ID replaces what the playlist holds.
+    func replaceTracks(_ tracks: [String], inPlaylist id: String) async throws {
+        guard tracks.isEmpty else {
+            _ = try await call("createPlaylist", ["playlistId": id], songs: ("songId", tracks))
+            return
+        }
+        // Without a song, servers take it for a request to change nothing.
+        let count = try await self.tracks(inPlaylist: id).count
+        guard count > 0 else { return }
+        _ = try await call("updatePlaylist", ["playlistId": id], songs: ("songIndexToRemove", (0..<count).map(String.init)))
+    }
+
+    func addTracks(_ tracks: [String], toPlaylist id: String) async throws {
+        _ = try await call("updatePlaylist", ["playlistId": id], songs: ("songIdToAdd", tracks))
+    }
+
+    func describePlaylist(_ id: String, title: String, comment: String) async throws {
+        _ = try await call("updatePlaylist", ["playlistId": id, "name": title, "comment": comment])
+    }
+
+    func deletePlaylist(_ id: String) async throws {
+        _ = try await call("deletePlaylist", ["id": id])
+    }
+}
+
 extension OpenSubsonicClient: FavoriteHandling, PlayReporting {
     func favorites(from offset: Int) async throws -> SourcePage<SourceTrack> {
         // The server sends all of them at once.
@@ -185,5 +225,14 @@ extension OpenSubsonicClient: FavoriteHandling, PlayReporting {
     func reportPlay(of trackID: String, at date: Date) async throws {
         let time = String(Int64(date.timeIntervalSince1970 * 1000))
         _ = try await call("scrobble", ["id": trackID, "time": time, "submission": "true"])
+    }
+
+    func hasPlay(of trackID: String, at date: Date) async throws -> Bool? {
+        guard let song = try await call("getSong", ["id": trackID]).song else { return nil }
+        guard let played = song.played.flatMap({ $0.isEmpty ? nil : $0 }) else { return (song.playCount ?? 0) > 0 ? nil : false }
+        let withFraction = Date.ISO8601FormatStyle(includingFractionalSeconds: true)
+        guard let last = (try? withFraction.parse(played)) ?? (try? Date.ISO8601FormatStyle().parse(played)) else { return nil }
+        // Servers may keep whole seconds only.
+        return last.timeIntervalSince(date) > -1.5
     }
 }

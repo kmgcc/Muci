@@ -44,6 +44,16 @@ public protocol PlaylistReading: Sendable {
     func tracks(inPlaylist id: String) async throws -> [SourceTrack]
 }
 
+public protocol PlaylistEditing: Sendable {
+    func createPlaylist(_ title: String, tracks: [String]) async throws -> SourcePlaylist
+    /// The playlist holds exactly these songs afterwards, or is as it was.
+    func replaceTracks(_ tracks: [String], inPlaylist id: String) async throws
+    /// At the end.
+    func addTracks(_ tracks: [String], toPlaylist id: String) async throws
+    func describePlaylist(_ id: String, title: String, comment: String) async throws
+    func deletePlaylist(_ id: String) async throws
+}
+
 public protocol FavoriteHandling: Sendable {
     func favorites(from offset: Int) async throws -> SourcePage<SourceTrack>
     func setFavorite(_ trackID: String, _ on: Bool) async throws
@@ -52,6 +62,9 @@ public protocol FavoriteHandling: Sendable {
 public protocol PlayReporting: Sendable {
     /// A song was heard, for the service's own history.
     func reportPlay(of trackID: String, at date: Date) async throws
+    /// Whether the service has a play of this song from then or later; `nil`
+    /// when it does not say. Asked when the answer to a report got lost.
+    func hasPlay(of trackID: String, at date: Date) async throws -> Bool?
 }
 
 public enum SourceError: Error, Equatable, Sendable {

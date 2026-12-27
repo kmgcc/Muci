@@ -74,12 +74,17 @@ public final class SourceTransport: PluginHost, @unchecked Sendable {
             address = url.absoluteString
         }
         let query = request.query.map { Self.escaped($0.name) + "=" + Self.escaped($0.value) }.joined(separator: "&")
-        let separator = query.isEmpty ? "" : address.contains("?") ? "&" : "?"
-        guard let url = URL(string: address + separator + query) else { throw SourceError.setup("invalid address") }
+        let separator = query.isEmpty || request.sendsForm ? "" : address.contains("?") ? "&" : "?"
+        guard let url = URL(string: request.sendsForm ? address : address + separator + query) else { throw SourceError.setup("invalid address") }
         guard allows(url) else { throw SourceError.hostNotAllowed(url.host() ?? "") }
         var result = URLRequest(url: url)
         result.httpMethod = request.method
         result.httpBody = request.body
+        if request.sendsForm {
+            result.httpMethod = "POST"
+            result.httpBody = Data(query.utf8)
+            result.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        }
         for (name, value) in request.headers { result.setValue(value, forHTTPHeaderField: name) }
         return result
     }

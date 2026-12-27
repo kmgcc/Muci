@@ -38,6 +38,7 @@ enum Subsonic {
         var lyricsList: LyricsList?
         var playlists: Playlists?
         var playlist: Playlist?
+        var song: Song?
     }
 
     struct Failure: Decodable { var code: Int?; var message: String? }
@@ -125,6 +126,7 @@ enum Subsonic {
         var coverArt: String?
         var starred: String?
         var playCount: Int?
+        var played: String?
         var isrc: Many<String>?
         var musicBrainzId: String?
     }
@@ -137,6 +139,7 @@ enum Subsonic {
         var readonly: Bool?
         var songCount: Int?
         var coverArt: String?
+        var changed: String?
         var entry: Many<Song>?
 
         func playlist(for account: String) -> SourcePlaylist {
@@ -144,6 +147,7 @@ enum Subsonic {
             list.comment = comment.filled
             list.artworkID = coverArt.filled
             list.trackCount = songCount
+            list.revision = changed.filled.map { "\($0) \(songCount ?? -1)" }
             // `readonly` is OpenSubsonic; otherwise only the owner may change a list.
             list.isEditable = readonly.map { !$0 } ?? owner.filled.map { $0 == account }
             return list

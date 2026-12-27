@@ -94,6 +94,8 @@ public struct SourcePlaylist: Sendable, Equatable {
     public var trackCount: Int?
     /// Whether this account may change it; `nil` when the server does not say.
     public var isEditable: Bool?
+    /// Differs once anything about it has changed; `nil` when the server does not say.
+    public var revision: String?
     public init(id: String, title: String) {
         self.id = id
         self.title = title

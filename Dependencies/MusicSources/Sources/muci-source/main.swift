@@ -6,7 +6,7 @@ import MusicSources
 let arguments = Array(CommandLine.arguments.dropFirst())
 guard arguments.count >= 2, let plugin = BuiltInPlugins.plugin(arguments[0]) else {
     print("plugins:", BuiltInPlugins.all.map(\.descriptor.id).joined(separator: ", "))
-    print("usage: muci-source <plugin> test | tracks | search <text> | lyrics <id> | playlists | playlist <id> | like <id> | unlike <id> | played <id> | fetch <id> <file> | decode <id> <codec library>")
+    print("usage: muci-source <plugin> test | tracks | search <text> | lyrics <id> | playlists | playlist <id> | playlist-make <name> <song>... | playlist-set <id> <song>... | playlist-add <id> <song>... | playlist-name <id> <name> [comment] | playlist-delete <id> | like <id> | unlike <id> | played <id> | fetch <id> <file> | decode <id> <codec library>")
     exit(2)
 }
 let environment = ProcessInfo.processInfo.environment
@@ -51,6 +51,19 @@ case "playlists":
         print(list.id, list.title, list.trackCount ?? 0, "editable=\(list.isEditable.map(String.init) ?? "?")", separator: "\t")
     }
 case "playlist": show(try await source.run(.readPlaylists, on: .playlist(id), with: \.playlists) { try await $0.tracks(inPlaylist: id) })
+case "playlist-make", "playlist-set", "playlist-add":
+    let songs = Array(arguments.dropFirst(3))
+    try await source.run(.editPlaylist, on: .playlist(id), with: \.playlistEditing) { lists in
+        switch arguments[1] {
+        case "playlist-make": print(try await lists.createPlaylist(id, tracks: songs).id)
+        case "playlist-set": try await lists.replaceTracks(songs, inPlaylist: id)
+        default: try await lists.addTracks(songs, toPlaylist: id)
+        }
+    }
+case "playlist-name": try await source.run(.editPlaylist, on: .playlist(id), with: \.playlistEditing) {
+    try await $0.describePlaylist(id, title: arguments[3], comment: arguments.count > 4 ? arguments[4] : "")
+}
+case "playlist-delete": try await source.run(.editPlaylist, on: .playlist(id), with: \.playlistEditing) { try await $0.deletePlaylist(id) }
 case "like", "unlike":
     let on = arguments[1] == "like"
     try await source.run(.setFavorite, on: .track(id), with: \.favorites) { try await $0.setFavorite(id, on) }

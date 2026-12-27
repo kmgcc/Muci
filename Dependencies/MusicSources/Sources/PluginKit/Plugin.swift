@@ -89,6 +89,7 @@ public struct PluginCapabilities: Sendable {
     public var artwork: (any ArtworkProviding)?
     public var lyrics: (any LyricsProviding)?
     public var playlists: (any PlaylistReading)?
+    public var playlistEditing: (any PlaylistEditing)?
     public var favorites: (any FavoriteHandling)?
     public var plays: (any PlayReporting)?
 
@@ -103,7 +104,8 @@ public struct PluginCapabilities: Sendable {
         case .readPlaylists: playlists != nil
         case .readFavorites, .setFavorite: favorites != nil
         case .reportPlay: plays != nil
-        case .editPlaylist, .editMetadata: false
+        case .editPlaylist: playlistEditing != nil
+        case .editMetadata: false
         }
     }
 }
@@ -135,6 +137,8 @@ public struct PluginRequest: Sendable, Equatable {
     public var query: [Parameter]
     public var headers: [String: String] = [:]
     public var body: Data?
+    /// Sends the parameters as a form, for more of them than fit an address.
+    public var sendsForm = false
 
     /// Parameters without a value are left out.
     public init(_ address: Address, query: KeyValuePairs<String, String?> = [:]) {

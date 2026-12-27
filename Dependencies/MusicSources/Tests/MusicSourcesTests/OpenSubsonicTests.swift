@@ -97,10 +97,41 @@ import Testing
         ])
         let lists = try await setup.source.run(.readPlaylists, with: \.playlists) { try await $0.playlists() }
         #expect(lists.map(\.isEditable) == [true, false, false])
-        #expect(setup.source.status(of: .editPlaylist, on: .playlist("b")).reasons.map(\.layer) == [.plugin, .permission])
-        #expect(setup.source.status(of: .editPlaylist, on: .playlist("a")).reasons.map(\.layer) == [.plugin])
+        #expect(setup.source.status(of: .editPlaylist, on: .playlist("b")).reasons.map(\.layer) == [.permission])
+        #expect(setup.source.status(of: .editPlaylist, on: .playlist("a")).isAvailable == false)
         let songs = try await setup.source.run(.readPlaylists, on: .playlist("a"), with: \.playlists) { try await $0.tracks(inPlaylist: "a") }
         #expect(songs.map(\.id) == ["1", "2", "1"])
+    }
+
+    @Test func playlistsAreMadeFilledRenamedAndDeleted() async throws {
+        let setup = try await connect(["createPlaylist": #""playlist":{"id":"n","name":"New","owner":"ann & bob+1"}"#,
+                                       "updatePlaylist": "", "deletePlaylist": "",
+                                       "getPlaylist": #""playlist":{"id":"n","entry":[{"id":"1"},{"id":"1"}]}"#])
+        func edit<T: Sendable>(_ body: @escaping @Sendable (any PlaylistEditing) async throws -> T) async throws -> T {
+            try await setup.source.run(.editPlaylist, on: .playlist("n"), with: \.playlistEditing, body)
+        }
+        let made = try await edit { try await $0.createPlaylist("New", tracks: ["1", "2", "1"]) }
+        #expect(made.id == "n" && made.isEditable == true)
+        #expect(songs(setup.server.requests[0].path, "songId") == ["1", "2", "1"])
+
+        try await edit { try await $0.describePlaylist("n", title: "A & B", comment: "") }
+        let renamed = parameters(setup.server.requests[1].path)
+        #expect(renamed["name"] == "A & B" && renamed["comment"] == "" && renamed["playlistId"] == "n")
+
+        // Too many for an address: the sign-in goes along in the form.
+        let many = (0..<300).map { "song-\($0)" }
+        try await edit { try await $0.replaceTracks(many, inPlaylist: "n") }
+        let long = setup.server.requests[2]
+        #expect(!long.path.contains("?") && songs("?" + long.body, "songId") == many && parameters("?" + long.body)["t"]?.count == 32)
+
+        try await edit { try await $0.replaceTracks([], inPlaylist: "n") }
+        #expect(songs(setup.server.requests[4].path, "songIndexToRemove") == ["0", "1"])
+        try await edit { try await $0.deletePlaylist("n") }
+        #expect(parameters(setup.server.requests[5].path)["id"] == "n")
+    }
+
+    private func songs(_ path: String, _ name: String) -> [String] {
+        (URLComponents(string: path)?.queryItems ?? []).filter { $0.name == name }.compactMap(\.value)
     }
 
     @Test(arguments: [
@@ -114,6 +145,17 @@ import Testing
         await #expect(throws: expected) {
             try await setup.source.run(.setFavorite, on: .track("1"), with: \.favorites) { try await $0.setFavorite("1", true) }
         }
+    }
+
+    @Test(arguments: [
+        (#""song":{"id":"1","playCount":2,"played":"2026-12-26T10:00:00.4Z"}"#, true as Bool?),
+        (#""song":{"id":"1","playCount":2,"played":"2026-12-26T09:00:00Z"}"#, false),
+        (#""song":{"id":"1","playCount":0}"#, false),
+        (#""song":{"id":"1","playCount":2}"#, nil),
+    ])
+    func aLostAnswerIsLookedUp(_ inside: String, _ expected: Bool?) async throws {
+        let setup = try await connect(["getSong": inside]), time = try Date("2026-12-26T10:00:01Z", strategy: .iso8601)
+        #expect(try await setup.source.run(.reportPlay, with: \.plays) { try await $0.hasPlay(of: "1", at: time) } == expected)
     }
 
     @Test func aMissingMethodIsTheServersLimitAndAWrongAddressIsNot() async throws {
