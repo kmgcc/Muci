@@ -496,7 +496,7 @@ nonisolated final class Locked<Value: Sendable>: @unchecked Sendable {
 }
 
 /// Stereo at 44.1 kHz, where every frame tells its own position.
-private nonisolated struct TestSong {
+nonisolated struct TestSong {
     let frames: Int
     let isSilent: Bool
     init(seconds: Int, isSilent: Bool = false) {
