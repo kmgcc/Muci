@@ -136,6 +136,8 @@ extension LibraryStore {
             if (location["kind"] as String) == "managed" {
                 if let path: String = location["managed_path"] { try queueMediaDeletion(db, managedPath: path) }
             } else if (location["kind"] as String) == "remote" {
+                try db.execute(sql: "DELETE FROM server_download WHERE server_id = ? AND remote_item_id = ?",
+                               arguments: [location["server_id"] as String, location["remote_item_id"] as String])
                 guard volumes != nil else { continue }
                 try db.execute(sql: "INSERT OR IGNORE INTO server_removed_item (server_id, remote_item_id) VALUES (?, ?)",
                                arguments: [location["server_id"] as String, location["remote_item_id"] as String])

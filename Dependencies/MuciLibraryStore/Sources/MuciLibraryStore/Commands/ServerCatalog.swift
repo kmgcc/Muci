@@ -60,6 +60,10 @@ public struct ServerOverview: Sendable, Equatable, Identifiable {
     public var songs: Int
     /// When its list was last read to the end, in milliseconds since 1970.
     public var indexedAt: Int64?
+    /// Songs in the library that the server no longer has.
+    public var gone = 0
+    /// Songs whose file is kept here.
+    public var downloaded = 0
     public var id: String { server.id }
 }
 
@@ -84,7 +88,14 @@ extension LibraryStore {
                 """).reduce(into: [String: Int]()) { $0[$1["server_id"]] = $1["n"] }
             let times = try Row.fetchAll(db, sql: "SELECT id, indexed_at FROM server WHERE indexed_at IS NOT NULL")
                 .reduce(into: [String: Int64]()) { $0[$1["id"]] = $1["indexed_at"] }
-            return try Self.servers(db).map { ServerOverview(server: $0, songs: songs[$0.id] ?? 0, indexedAt: times[$0.id]) }
+            func counts(_ sql: String) throws -> [String: Int] {
+                try Row.fetchAll(db, sql: sql).reduce(into: [:]) { $0[$1["server_id"]] = $1["n"] }
+            }
+            let gone = try counts("SELECT server_id, count(*) AS n FROM media_location WHERE server_id IS NOT NULL AND availability = 'missing' GROUP BY server_id")
+            let downloaded = try counts("SELECT server_id, count(*) AS n FROM server_download WHERE file_name IS NOT NULL GROUP BY server_id")
+            return try Self.servers(db).map {
+                ServerOverview(server: $0, songs: songs[$0.id] ?? 0, indexedAt: times[$0.id], gone: gone[$0.id] ?? 0, downloaded: downloaded[$0.id] ?? 0)
+            }
         }
     }
 
@@ -131,8 +142,10 @@ extension LibraryStore {
 
     /// The list was read to its end: songs it no longer has cannot be played,
     /// but stay with their plays and playlists in case they return. An empty
-    /// list is not taken as a reason to give up every song.
-    public func finishServerCatalog(_ server: String, listed: Set<String>) async throws {
+    /// list is not taken as a reason to give up every song. `removesGone`:
+    /// they leave the library instead, unless so many went at once that the
+    /// server is more likely missing a disk.
+    public func finishServerCatalog(_ server: String, listed: Set<String>, removesGone: Bool = false) async throws {
         _ = try await perform { db, context in
             try db.execute(sql: "UPDATE server SET indexed_at = ? WHERE id = ?", arguments: [context.now, server])
             guard db.changesCount > 0 else { throw CommandError.notFound(server) }
@@ -141,8 +154,14 @@ extension LibraryStore {
             let gone = try Row.fetchAll(db, sql: "SELECT media_asset_id, remote_item_id FROM media_location WHERE server_id = ? AND availability = 'available'",
                                         arguments: [server]).filter { !listed.contains($0["remote_item_id"]) }.map { $0["media_asset_id"] as String }
             try Self.setServerAvailability(db, "missing", assets: gone, context: &context)
+            guard removesGone else { return }
+            let songs = try Self.goneSongs(db, server: server)
+            guard songs.count <= max(Self.goneAtOnce, listed.count) else { return }
+            try self.removeTracks(db, songs, ignoring: false, context: &context)
         }
     }
+
+    private static let goneAtOnce = 20
 
     /// Takes a server out with all its songs and playlists. Their plays stay in the history.
     public func removeServer(_ id: String) async throws {
@@ -292,7 +311,12 @@ extension LibraryStore {
             """, arguments: [state, list])
         guard db.changesCount > 0 else { return }
         for id in try String.fetchAll(db, sql: """
-            UPDATE track SET availability = ?1, updated_seq = ?2 WHERE availability != ?1 AND media_asset_id IN (SELECT value FROM json_each(?3)) RETURNING id
+            UPDATE track SET availability = ?1, updated_seq = ?2 WHERE availability != ?1 AND media_asset_id IN (SELECT value FROM json_each(?3))
+              -- A downloaded song plays without its server.
+              AND (?1 = 'available' OR NOT EXISTS (
+                SELECT 1 FROM media_location ml JOIN server_download d ON d.server_id = ml.server_id AND d.remote_item_id = ml.remote_item_id
+                WHERE ml.media_asset_id = track.media_asset_id AND d.file_name IS NOT NULL))
+            RETURNING id
             """, arguments: [state, context.seq, list]) {
             context.trackUpdated(id, [.display])
             context.batch.media.insert(id)

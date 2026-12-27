@@ -100,6 +100,24 @@ enum SchemaUpgrade {
           remote_playlist_id TEXT NOT NULL,
           PRIMARY KEY (server_id, remote_playlist_id)
         ) STRICT, WITHOUT ROWID;
+        -- Songs of servers kept as files in `Downloads/`, in the order asked for.
+        CREATE TABLE server_download (
+          id INTEGER PRIMARY KEY,
+          server_id TEXT NOT NULL REFERENCES server(id) ON DELETE CASCADE,
+          remote_item_id TEXT NOT NULL,
+          -- 0: the user let go of it, though a like or a playlist asks for it.
+          is_wanted INTEGER NOT NULL,
+          -- NULL until it has arrived.
+          file_name TEXT,
+          -- The size the server listed for that file.
+          listed_bytes INTEGER NOT NULL DEFAULT 0,
+          problem TEXT,
+          UNIQUE (server_id, remote_item_id)
+        ) STRICT;
+        -- Playlists whose songs are downloaded, later ones too.
+        CREATE TABLE server_download_playlist (
+          playlist_id TEXT PRIMARY KEY REFERENCES playlist(id) ON DELETE CASCADE
+        ) STRICT, WITHOUT ROWID;
 
         CREATE TABLE media_location_new (
           id TEXT PRIMARY KEY,

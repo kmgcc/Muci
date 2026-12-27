@@ -83,6 +83,10 @@ public enum FolderScope: Sendable, Hashable {
 public enum ServerPart: Sendable, Hashable {
     case album(String)
     case artist(String)
+    /// Songs whose file is kept here.
+    case downloaded
+    /// Songs the server no longer has.
+    case gone
 }
 
 /// An album or artist with songs on one server.
@@ -226,6 +230,12 @@ extension LibraryStore {
                 case .album(let album): (condition, order, id) = ("t.album_id = ?", "t.disc_number, t.track_number, t.title_sort, t.id", album)
                 case .artist(let artist):
                     (condition, order, id) = ("t.id IN (SELECT track_id FROM track_artist WHERE artist_id = ?)", "t.album_sort, t.disc_number, t.track_number, t.title_sort, t.id", artist)
+                case .downloaded:
+                    (condition, order, id) = ("""
+                        ? IS NULL AND EXISTS (SELECT 1 FROM server_download d
+                          WHERE d.server_id = ml.server_id AND d.remote_item_id = ml.remote_item_id AND d.file_name IS NOT NULL)
+                        """, "t.title_sort, t.id", nil)
+                case .gone: (condition, order, id) = ("? IS NULL AND ml.availability = 'missing'", "t.title_sort, t.id", nil)
                 }
                 // A server has no paths to show or to sort by.
                 return try Row.fetchAll(db, sql: """
