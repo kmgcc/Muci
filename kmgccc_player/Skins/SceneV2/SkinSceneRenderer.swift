@@ -251,7 +251,13 @@ struct SkinSceneNodeV2View: View {
             || (transition?[member: "exitDelay"].number(0) ?? 0) > 0
         let collapses = positioned && hidden && transition != nil && !transitionHasDelay
             && node.children.allSatisfy(\.mountQuiet)
-        var result = collapses && collapsed ? AnyView(EmptyView()) : content(values, size: childSize, now: now, repeatCamera: repeatCamera, hasExplicitWidth: width != nil, hasExplicitHeight: height != nil)
+        // Playback controls come back while the scene is moving, and building them again would cost
+        // it frames. They stay mounted and rest instead.
+        let rests = collapses && collapsed
+        var result = rests && !node.holdsControls ? AnyView(EmptyView()) : content(values, size: childSize, now: now, repeatCamera: repeatCamera, hasExplicitWidth: width != nil, hasExplicitHeight: height != nil)
+        if node.holdsControls, transition != nil {
+            result = AnyView(result.transformEnvironment(\.skinSceneIsActive) { $0 = $0 && !rests })
+        }
         // Every modifier is one more piece SwiftUI updates on each frame, so the ones a node can
         // never use are left out. The choice is fixed at compile time, so the view keeps its shape.
         func sets(_ names: [String]) -> Bool { node.frameKeys.map { !$0.isDisjoint(with: names) } ?? true }
