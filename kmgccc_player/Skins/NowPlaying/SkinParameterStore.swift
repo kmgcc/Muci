@@ -6,6 +6,9 @@ import Observation
 final class SkinParameterStore {
     @ObservationIgnored private let defaults: UserDefaults
     private(set) var revision: UInt64 = 0
+    /// Decoded values by storage key. A settings page reads every parameter several times over, and
+    /// this store is the only writer.
+    @ObservationIgnored private var decoded: [String: [String: SkinParameterValue]] = [:]
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -84,16 +87,21 @@ final class SkinParameterStore {
         var savedValues = storedValues(skinID: skinID, surface: surface)
         savedValues[definition.id] = definition.resolvedValue(value)
         if let data = try? JSONEncoder().encode(savedValues) {
-            defaults.set(data, forKey: storageKey(skinID: skinID, surface: surface))
+            let key = storageKey(skinID: skinID, surface: surface)
+            defaults.set(data, forKey: key)
+            decoded[key] = savedValues
         }
         revision &+= 1
     }
 
     private func storedValues(skinID: String, surface: SkinSurface) -> [String: SkinParameterValue] {
-        guard let data = defaults.data(forKey: storageKey(skinID: skinID, surface: surface)) else {
-            return [:]
-        }
-        return (try? JSONDecoder().decode([String: SkinParameterValue].self, from: data)) ?? [:]
+        let key = storageKey(skinID: skinID, surface: surface)
+        if let values = decoded[key] { return values }
+        let values = defaults.data(forKey: key).flatMap {
+            try? JSONDecoder().decode([String: SkinParameterValue].self, from: $0)
+        } ?? [:]
+        decoded[key] = values
+        return values
     }
 
     private func storageKey(skinID: String, surface: SkinSurface) -> String {

@@ -8,6 +8,7 @@
 //
 
 import AppKit
+import ImageIO
 import SwiftUI
 
 struct SkinPreviewView: View {
@@ -16,24 +17,33 @@ struct SkinPreviewView: View {
     let foreground: Color
     let accent: Color
     @Environment(\.self) private var environment
+    /// The last picture shown, which stays up while a new set of colours is painted.
+    @State private var picture: NSImage?
+    @State private var unreadable: Set<String> = []
 
     var body: some View {
         let skin = SkinRegistry.catalog.registeredSkin(for: skinID)
         let package = skin as? PackagedSkin
         let roles = SkinPreviewRoles(foreground: foreground, accent: accent, in: environment)
-        if let image = picture(of: package, roles: roles) {
-            Image(nsImage: image).resizable().scaledToFill()
-        } else if let package, let silhouette = SkinPreviewCache.silhouette(for: package, surface: surface), silhouette.hasContent {
-            SkinSilhouetteCanvas(silhouette: silhouette, foreground: foreground, accent: roles.color(\.accent))
-        } else {
-            placeholder(skin?.name ?? skinID, accent: roles.color(\.accent))
+        let request = SkinPreviewCache.requests(for: package, skinID: skinID, roles: roles).first { !unreadable.contains($0.key) }
+        Group {
+            if let request {
+                if let image = SkinPreviewCache.cached(request) ?? picture {
+                    Image(nsImage: image).resizable().scaledToFill()
+                } else {
+                    Color.clear
+                }
+            } else if let package, let silhouette = SkinPreviewCache.silhouette(for: package, surface: surface), silhouette.hasContent {
+                SkinSilhouetteCanvas(silhouette: silhouette, foreground: foreground, accent: roles.color(\.accent))
+            } else {
+                placeholder(skin?.name ?? skinID, accent: roles.color(\.accent))
+            }
         }
-    }
-
-    private func picture(of package: PackagedSkin?, roles: SkinPreviewRoles) -> NSImage? {
-        // Built-in skins are registered as packages too, without a picture of their own.
-        if let package, let image = SkinPreviewCache.authorImage(for: package, roles: roles) { return image }
-        return SkinPreviewCache.builtInImage(for: skinID, roles: roles)
+        .task(id: request?.key) {
+            guard let request else { return }
+            if let image = await SkinPreviewCache.load(request) { picture = image }
+            else { unreadable.insert(request.key) }
+        }
     }
 
     private func placeholder(_ name: String, accent: Color) -> some View {
@@ -51,7 +61,7 @@ struct SkinPreviewView: View {
 /// The three colours a themed preview is painted in. All three read against the card: on a dark
 /// card they are light, on a light card dark. The card is taken as dark when its foreground is
 /// light, which also covers the fullscreen panel's fixed light-on-dark style.
-struct SkinPreviewRoles: Equatable {
+nonisolated struct SkinPreviewRoles: Equatable, Sendable {
     /// Red: the theme accent at a lightness that stands out from the card.
     let accent: SIMD3<Float>
     /// Green: the card's primary foreground.
@@ -158,38 +168,62 @@ enum SkinPreviewCache {
         return silhouette
     }
 
+    /// A picture to read, and the colours to repaint it in when it is a themed template.
+    nonisolated struct Request: Sendable {
+        let url: URL
+        let roles: SkinPreviewRoles?
+        let key: String
+    }
+
+    /// The pictures a skin can show, best first: the author's, then the template shipped for a
+    /// built-in skin. Built-in skins are registered as packages too, without a picture of their own.
+    static func requests(for package: PackagedSkin?, skinID: String, roles: SkinPreviewRoles) -> [Request] {
+        [package.flatMap { authorRequest(for: $0, roles: roles) }, builtInRequest(for: skinID, roles: roles)].compactMap { $0 }
+    }
+
     /// The author's picture, the dark version on a dark card; a themed one is repainted in `roles`.
-    static func authorImage(for skin: PackagedSkin, roles: SkinPreviewRoles) -> NSImage? {
-        let dark = roles.onDark
-        guard let preview = skin.manifest.preview else { return nil }
-        guard let root = skin.origin.resourceRoot else { return nil }
-        let path = dark ? preview.dark ?? preview.image : preview.image
+    private static func authorRequest(for skin: PackagedSkin, roles: SkinPreviewRoles) -> Request? {
+        guard let preview = skin.manifest.preview, let root = skin.origin.resourceRoot else { return nil }
+        let path = roles.onDark ? preview.dark ?? preview.image : preview.image
         guard let url = try? SkinResourceResolver.resolve(path, root: root) else { return nil }
-        return image(at: url, themed: preview.themed, roles: roles)
+        return request(url, themed: preview.themed, roles: roles)
     }
 
     /// The template shipped for a built-in skin, named after its ID.
-    static func builtInImage(for skinID: String, roles: SkinPreviewRoles) -> NSImage? {
+    private static func builtInRequest(for skinID: String, roles: SkinPreviewRoles) -> Request? {
         guard let url = Bundle.main.url(forResource: skinID, withExtension: "png", subdirectory: "SkinPreviews") else { return nil }
-        return image(at: url, themed: true, roles: roles)
+        return request(url, themed: true, roles: roles)
     }
 
-    private static func image(at url: URL, themed: Bool, roles: SkinPreviewRoles) -> NSImage? {
+    private static func request(_ url: URL, themed: Bool, roles: SkinPreviewRoles) -> Request {
         // An edited picture in a linked directory has a new date, so it loads again.
         let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate)?.timeIntervalSince1970 ?? 0
-        var key = url.path + "|" + String(modified)
-        if themed { key += "|" + roles.cacheKey }
-        if let image = images[key] { return image }
-        guard let source = NSImage(contentsOf: url) else { return nil }
-        let image = themed ? repaint(source, roles: roles) ?? source : source
-        images[key] = image
+        let key = url.path + "|" + String(modified) + (themed ? "|" + roles.cacheKey : "")
+        return Request(url: url, roles: themed ? roles : nil, key: key)
+    }
+
+    static func cached(_ request: Request) -> NSImage? { images[request.key] }
+
+    /// Decodes and repaints away from the main thread: the fullscreen panel opens over a moving scene.
+    static func load(_ request: Request) async -> NSImage? {
+        if let image = images[request.key] { return image }
+        let decoded = await Task.detached(priority: .userInitiated) { decode(request) }.value
+        guard let decoded else { return nil }
+        let image = NSImage(cgImage: decoded, size: NSSize(width: decoded.width, height: decoded.height))
+        images[request.key] = image
         return image
+    }
+
+    private nonisolated static func decode(_ request: Request) -> CGImage? {
+        let options = [kCGImageSourceShouldCacheImmediately: true] as CFDictionary
+        guard let source = CGImageSourceCreateWithURL(request.url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, options) else { return nil }
+        return request.roles.flatMap { repaint(image, roles: $0) } ?? image
     }
 
     /// Maps the red, green and blue channels onto the three role colours. Premultiplied pixels
     /// mix linearly, so edges, opacity and overlaps keep their blend.
-    private static func repaint(_ source: NSImage, roles: SkinPreviewRoles) -> NSImage? {
-        guard let cgImage = source.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+    private nonisolated static func repaint(_ cgImage: CGImage, roles: SkinPreviewRoles) -> CGImage? {
         let width = cgImage.width, height = cgImage.height
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
@@ -209,7 +243,6 @@ enum SkinPreviewCache {
             pixels[index + 1] = UInt8(min(alpha, (r * ag + gn * fg + b * gg).rounded()))
             pixels[index + 2] = UInt8(min(alpha, (r * ab + gn * fb + b * gb).rounded()))
         }
-        guard let output = context.makeImage() else { return nil }
-        return NSImage(cgImage: output, size: source.size)
+        return context.makeImage()
     }
 }
