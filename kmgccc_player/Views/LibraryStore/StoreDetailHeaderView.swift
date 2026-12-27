@@ -234,7 +234,7 @@ struct StoreDetailHeaderView: View {
                                      symbolName: "pencil", action: edit)
                         .help(header.kind == .playlist ? (isEditing ? "保存" : "编辑") : "编辑信息")
                 }
-                if case .playlist(let id) = selection, let session, session.capabilities.followsFolders {
+                if case .playlist(let id) = selection, let session, session.capabilities.followsFolders, header.server == nil {
                     PlaylistSourceButton(session: session, playlistID: id, playlistName: header.title, isEditing: isEditing, buttonHeight: buttonHeight)
                         .id(id)
                 }
@@ -313,7 +313,8 @@ struct StoreDetailHeaderView: View {
     private var canEdit: Bool {
         guard session != nil else { return false }
         switch selection {
-        case .playlist, .album, .artist: return true
+        case .playlist: return header.server?.isEditable != false
+        case .album, .artist: return true
         default: return false
         }
     }

@@ -16,6 +16,8 @@ struct LibraryTrackActions {
     struct PlaylistEntry: Identifiable, Hashable {
         let id: String
         let name: String
+        /// It belongs to a server and cannot follow a folder.
+        var isOnServer = false
     }
 
     /// The page the window shows, so menus can drop "Show artist" on that
@@ -25,6 +27,7 @@ struct LibraryTrackActions {
     /// What deleting a song does with its file; confirmations say it.
     var deletedSongFiles: ([UUID]) -> DeletedSongFiles? = { _ in nil }
     var detail: (Track) -> TrackDetailContent = { TrackDetailResolver.resolve(for: $0, description: TrackDescription()) }
+    /// Those whose songs can be changed.
     var playlists: () -> [PlaylistEntry] = { [] }
     /// Playable tracks for these IDs, in order; missing ones are left out.
     var tracks: ([UUID]) async -> [Track] = { _ in [] }
@@ -52,6 +55,8 @@ struct LibraryTrackActions {
     var batchEditor: (([UUID]) -> AnyView)?
 
     static let inert = LibraryTrackActions()
+
+    func canEdit(playlist id: String) -> Bool { playlists().contains { $0.id == id } }
 
     func isShowing(_ target: (String) -> BrowseSelection, id: String?) -> Bool {
         guard let id else { return false }
@@ -104,7 +109,8 @@ extension LibraryTrackActions {
             return TrackDetailResolver.resolve(for: track, description: description ?? TrackDescription())
         }
         actions.playlists = { [weak session] in
-            (session?.collections?.playlists.value ?? []).map { PlaylistEntry(id: $0.id, name: $0.name) }
+            (session?.collections?.playlists.value ?? []).filter { $0.server?.isEditable != false }
+                .map { PlaylistEntry(id: $0.id, name: $0.name, isOnServer: $0.server != nil) }
         }
         actions.showAlbum = { [weak session, weak uiState] id in
             guard let session, let uiState else { return }

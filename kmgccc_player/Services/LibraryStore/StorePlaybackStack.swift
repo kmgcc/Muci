@@ -269,6 +269,7 @@ final class StorePlaybackStack {
                     }
                     switch event {
                     case .batch(let batch):
+                        if !batch.stats.isEmpty { self.statsWriter.changed(batch.stats) }
                         if !batch.tracksInserted.isEmpty { self.onSongsAdded?() }
                         if !batch.tracksDeleted.isEmpty { self.remove(batch.tracksDeleted) }
                         if !batch.tracksInserted.isEmpty, self.recommendations.tracks.count < StoreRecommendations.size {

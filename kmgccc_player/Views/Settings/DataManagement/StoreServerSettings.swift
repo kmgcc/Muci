@@ -49,7 +49,7 @@ struct StoreServerRows: View {
             Button("移除来源", role: .destructive) { remove(server) }
             Button("取消", role: .cancel) {}
         } message: { _ in
-            Text("其中的歌曲将从资料库和歌单移除，在 Muci 中修改的歌曲信息一并删除。服务器上的文件保留。")
+            Text("其中的歌曲和播放列表将从资料库移除，在 Muci 中修改的歌曲信息一并删除。服务器上的内容保留。")
         }
     }
 

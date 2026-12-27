@@ -7,6 +7,57 @@ import SwiftUI
 import XCTest
 @testable import kmgccc_player
 
+/// Three songs and one account's likes, plays and playlists.
+private nonisolated final class Shelf: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isOnline = true
+    private var likes: Set<String> = ["2"], plays: [String] = [], lists: [String: (name: String, songs: [String])] = ["r": ("Road", ["1", "2", "1"])]
+    /// Bumped with every change, as a server's time stamp would be.
+    private var stamp = 0
+
+    var state: (likes: Set<String>, plays: [String], lists: [String: (name: String, songs: [String])]) { lock.withLock { (likes, plays, lists) } }
+    func change(_ body: (inout Set<String>, inout [String: (name: String, songs: [String])]) -> Void) {
+        lock.withLock { body(&likes, &lists); stamp += 1 }
+    }
+    func setOnline(_ on: Bool) { lock.withLock { isOnline = on } }
+
+    func answer(_ request: TestServer.Request) -> TestServer.Reply {
+        let parts = URLComponents(string: request.path), method = parts?.path.split(separator: "/").last.map(String.init) ?? ""
+        func all(_ name: String) -> [String] { parts?.queryItems?.filter { $0.name == name }.compactMap(\.value) ?? [] }
+        func one(_ name: String) -> String { all(name).first ?? "" }
+        func song(_ id: String) -> String { #"{"id":"\#(id)","title":"Song \#(id)","artist":"A","album":"Record","duration":60,"suffix":"flac","size":9}"# }
+        func list(_ id: String) -> String {
+            let list = lists[id]!
+            return #"{"id":"\#(id)","name":"\#(list.name)","owner":"me","songCount":\#(list.songs.count),"changed":"\#(stamp)","entry":[\#(list.songs.map(song).joined(separator: ","))]}"#
+        }
+        return lock.withLock {
+            guard isOnline else { return .text(503, "text/plain", "away") }
+            var body = ""
+            switch method {
+            case "search3": body = #""searchResult3":{"song":[\#(one("songOffset") == "0" ? ["1", "2", "3"].map(song).joined(separator: ",") : "")]}"#
+            case "getStarred2": body = #""starred2":{"song":[\#(likes.sorted().map(song).joined(separator: ","))]}"#
+            case "star": likes.insert(one("id"))
+            case "unstar": likes.remove(one("id"))
+            case "scrobble": plays.append(one("id"))
+            case "getPlaylists": body = #""playlists":{"playlist":[\#(lists.keys.sorted().map(list).joined(separator: ","))]}"#
+            case "getPlaylist": body = #""playlist":\#(list(one("id")))"#
+            case "createPlaylist":
+                stamp += 1
+                let id = one("playlistId").isEmpty ? "new" : one("playlistId")
+                lists[id] = (lists[id]?.name ?? one("name"), all("songId"))
+                body = #""playlist":\#(list(id))"#
+            case "updatePlaylist":
+                stamp += 1
+                if !one("name").isEmpty { lists[one("playlistId")]?.name = one("name") }
+                lists[one("playlistId")]?.songs += all("songIdToAdd")
+            case "deletePlaylist": lists[one("id")] = nil
+            default: break
+            }
+            return .text(200, "application/json", #"{"subsonic-response":{"status":"ok","version":"1.16.1","type":"test"\#(body.isEmpty ? "" : "," + body)}}"#)
+        }
+    }
+}
+
 private nonisolated struct Plugin: MuciPlugin {
     var descriptor: PluginDescriptor
     func capabilities(using host: any PluginHost) -> PluginCapabilities { PluginCapabilities() }
@@ -95,7 +146,7 @@ final class StoreImportTests: XCTestCase {
         XCTAssertEqual(overview.songs, 1)
         XCTAssertNotNil(overview.indexedAt)
         XCTAssertEqual(service.status(of: .browse, on: id)?.summary, "可用")
-        XCTAssertEqual(service.status(of: .readPlaylists, on: id)?.summary, "当前版本尚未提供")
+        XCTAssertEqual(service.status(of: .editMetadata, on: id)?.summary, "当前版本尚未提供")
         XCTAssertEqual(try passwords.read(id), "p")
 
         // The player gets it as a song of that server.
@@ -110,6 +161,74 @@ final class StoreImportTests: XCTestCase {
         XCTAssertNil(sources[SourceInstanceID(id)])
         XCTAssertThrowsError(try passwords.read(id))
         await service.stop()
+    }
+
+    private func eventually(_ what: String, line: UInt = #line, _ condition: () throws -> Bool) async throws {
+        for _ in 0..<1000 {
+            if try condition() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("never happened: \(what)", line: line)
+    }
+
+    func testPlaysLikesAndPlaylistsGoBothWays() async throws {
+        let store = try await open(mode: "undecided"), shelf = Shelf()
+        let server = try await TestServer { request, _ in shelf.answer(request) }
+        let sources = try XCTUnwrap(session.playback?.playbackService.remoteSources)
+        let passwords = ServerPasswords(service: "kmgccc.player.tests.\(UUID().uuidString)")
+        let service = StoreServerService(session: session, sources: sources, passwords: passwords)
+        await service.start()
+        let live = try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.port)"))
+        try await service.add(service.verify(record("me", [live]), password: "p"))
+        let id = try XCTUnwrap(store.servers().first?.id)
+        try await eventually("the playlist comes in") { try store.linkedPlaylists(id).first?.items == ["1", "2", "1"] }
+        func track(_ item: String) throws -> String {
+            try XCTUnwrap(store.trackRows(try store.trackIDs(matching: .all([]), orderedBy: [TrackOrdering(.title)]).value).first { $0.title == "Song \(item)" }?.id)
+        }
+        let (one, two, three) = (try track("1"), try track("2"), try track("3"))
+        XCTAssertEqual(try store.trackStats([two])[two]?.like, .liked)
+
+        // Away: everything waits, and arrives once.
+        shelf.setOnline(false)
+        let road = try XCTUnwrap(store.linkedPlaylists(id).first?.id)
+        try await store.setLike([one], .liked)
+        try await store.setLike([two], .none)
+        try await store.recordPlaybackEvent(PlaybackEventInput(trackID: three, playedAt: 1_000_000, playedMs: 60_000, durationMs: 60_000, outcome: "completed"))
+        _ = try await store.addTracks([three], toPlaylist: road)
+        try await store.updatePlaylist(road, name: "Trip")
+        _ = try await store.createPlaylist(name: "Made here", trackIDs: [two], server: id)
+        try await Task.sleep(for: .seconds(1.5))
+        XCTAssertTrue(try store.hasServerChanges(id))
+        XCTAssertTrue(shelf.state.plays.isEmpty)
+        // Meanwhile someone changes the same list there.
+        shelf.change { _, lists in lists["r"]?.songs = ["1", "2"] }
+        shelf.setOnline(true)
+        service.refresh(id, readsSongs: false)
+        try await eventually("the server hears of it") { try !store.hasServerChanges(id) }
+        let state = shelf.state
+        XCTAssertEqual(state.likes, ["1"])
+        XCTAssertEqual(state.plays, ["3"])
+        XCTAssertEqual(state.lists["r"]?.name, "Trip")
+        XCTAssertEqual(state.lists["r"]?.songs, ["1", "2", "3"])
+        XCTAssertEqual(state.lists["new"]?.songs, ["2"])
+        XCTAssertEqual(try store.linkedPlaylists(id).count, 2)
+
+        // Sent without being asked, a moment after the change.
+        let made = try XCTUnwrap(store.linkedPlaylists(id).first { $0.remoteID == "new" }?.id)
+        try await store.deletePlaylist(made)
+        try await eventually("the deletion is sent") { shelf.state.lists["new"] == nil }
+
+        // Gone there: the list of songs is read first, then it goes here.
+        shelf.change { likes, lists in
+            likes = ["3"]
+            lists["r"] = nil
+        }
+        service.refresh(id, readsSongs: false)
+        try await eventually("it follows") { try store.linkedPlaylists(id).isEmpty && store.trackStats([one])[one]?.like == LikeState.none }
+        XCTAssertEqual(try store.trackStats([three])[three]?.like, .liked)
+        XCTAssertEqual(shelf.state.plays, ["3"])
+        await service.stop()
+        try? await service.remove(id)
     }
 
     /// A library of a server alone: no folder, no stored audio, and the choice

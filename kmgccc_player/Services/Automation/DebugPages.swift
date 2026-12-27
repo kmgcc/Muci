@@ -9,7 +9,7 @@
 //
 //  page.settings    category, anchor
 //  page.setup       step: library, music, server, added, close
-//  page.sheet       name: picker, source, server, plugin, track and sources (trackID);
+//  page.sheet       name: picker, playlist, source, server, plugin, track and sources (trackID);
 //                   closes with name: close
 //  page.source      a server on the sources page, the first or by name; album, artist: one of its lists
 //  page.search      text; searches the source shown
@@ -22,6 +22,10 @@
 //  server.add       server, account, service    into the open library
 //  server.state                                 the open library and its servers
 //  server.lyrics                                asks the servers for every song's lyrics
+//  server.remote                                what the first server itself says of likes, plays and playlists;
+//                                               op: like, unlike (item), set, make, delete (list, items: a,b)
+//                                               change it as another player would
+//  server.edit                                  op: liked, disliked, none (trackID), make (name), delete (list), read: as the window does
 //  recording.sources    trackID                 its versions and what may be the same
 //  recording.merge      trackID, otherID
 //  recording.separate   trackID
@@ -73,6 +77,7 @@ enum DebugPages {
                   let plugin = MusicPlugins.shared.installed.first?.descriptor else { throw DebugActionError("No library is open.") }
             let view: AnyView = switch name {
             case "picker": AnyView(MusicSourcePicker { _ in })
+            case "playlist": AnyView(PlaylistEditSheet(writes: StoreLibraryWrites(session: session, uiState: appSession.uiState), servers: service.playlistServers))
             case "source": AnyView(MusicSourceSheet(service: service, libraryName: session.info?.displayName ?? "", asksForMode: session.mode == .undecided))
             case "server":
                 AnyView(MusicSourceSheet(service: service, draft: try await session.read { try $0.servers() }.first.map { ServerDraft($0) }
@@ -177,10 +182,57 @@ enum DebugPages {
             guard case .created = made else { throw DebugActionError("There is a library already.") }
             flow.completeAndDismiss()
 
+        case "server.remote":
+            guard let session = appSession.storeSession, let id = try session.store?.servers().first?.id,
+                  let plugin = session.playback?.playbackService.remoteSources[SourceInstanceID(id)]?.plugin else { throw DebugActionError("No server.") }
+            return try await remote(plugin, params)
+
+        case "server.edit":
+            guard let session = appSession.storeSession, let id = try session.store?.servers().first?.id else { throw DebugActionError("No server.") }
+            let writes = StoreLibraryWrites(session: session, uiState: appSession.uiState)
+            let actions = LibraryTrackActions.store(session, uiState: appSession.uiState)
+            switch params["op"]?.stringValue {
+            case "make"?: _ = await writes.createPlaylist(name: params["name"]?.stringValue, server: id)
+            case "delete"?: await writes.deletePlaylist(params["list"]?.stringValue ?? "")
+            case "read"?: session.servers?.refresh(id, readsSongs: false)
+            case let state?:
+                guard let state = ManualLikeState(rawValue: state) else { throw DebugActionError("Unknown op.") }
+                await actions.setLikeState?(state, try trackID(params))
+            case nil: throw DebugActionError("Needs op.")
+            }
+
         case "server.state": break
         default: throw DebugActionError("Unknown page action \(action).")
         }
         return try await state(appSession)
+    }
+
+    private static func remote(_ plugin: PluginInstance, _ params: [String: AutomationJSONValue]) async throws -> AutomationJSONValue {
+        let item = params["item"]?.stringValue ?? "", list = params["list"]?.stringValue ?? ""
+        let items = params["items"]?.stringValue?.split(separator: ",").map(String.init) ?? []
+        switch params["op"]?.stringValue {
+        case "like"?: try await plugin.run(.setFavorite, with: \.favorites) { try await $0.setFavorite(item, true) }
+        case "unlike"?: try await plugin.run(.setFavorite, with: \.favorites) { try await $0.setFavorite(item, false) }
+        case "set"?: try await plugin.run(.editPlaylist, with: \.playlistEditing) { try await $0.replaceTracks(items, inPlaylist: list) }
+        case "make"?: _ = try await plugin.run(.editPlaylist, with: \.playlistEditing) { try await $0.createPlaylist(list, tracks: items) }
+        case "delete"?: try await plugin.run(.editPlaylist, with: \.playlistEditing) { try await $0.deletePlaylist(list) }
+        default: break
+        }
+        let likes = try await plugin.run(.readFavorites, with: \.favorites) { try await $0.favorites(from: 0) }.items.map(\.id)
+        var songs: [SourceTrack] = [], next: Int? = 0
+        while let offset = next, songs.count < 2000 {
+            let page = try await plugin.run(.browse, with: \.catalog) { try await $0.tracks(matching: nil, from: offset) }
+            songs += page.items
+            next = page.next
+        }
+        var lists: [AutomationJSONValue] = []
+        for list in try await plugin.run(.readPlaylists, with: \.playlists, { try await $0.playlists() }) {
+            let held = try await plugin.run(.readPlaylists, with: \.playlists) { try await $0.tracks(inPlaylist: list.id) }
+            lists.append(.object(["id": .string(list.id), "name": .string(list.title), "comment": .string(list.comment ?? ""), "revision": .string(list.revision ?? ""),
+                                  "editable": .string(list.isEditable.map(String.init) ?? "?"), "items": .array(held.map { .string($0.id) })]))
+        }
+        return .object(["likes": .array(likes.map { .string($0) }), "playlists": .array(lists),
+                        "plays": .object(Dictionary(songs.filter { $0.playCount > 0 }.map { ($0.id, .number(Double($0.playCount))) }) { first, _ in first })])
     }
 
     private static func scrollViews(in view: NSView) -> [NSScrollView] {

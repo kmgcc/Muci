@@ -2,8 +2,9 @@
 //  StoreServerService.swift
 //  kmgccc_player
 //
-//  The music servers of a library: signs in, picks the address that answers
-//  and brings the list of songs into the library.
+//  The music servers of a library: signs in, picks the address that answers,
+//  brings the list of songs into the library and keeps plays, likes and
+//  playlists in step (ServerExchange).
 //
 
 import Foundation
@@ -58,6 +59,8 @@ final class StoreServerService {
 
     /// The list is read again when a library opens, after this long.
     nonisolated static let refreshInterval: Duration = .seconds(6 * 3600)
+    /// How often a server is asked for likes and playlists changed there.
+    nonisolated static let exchangeInterval: Duration = .seconds(15 * 60)
     private static let pageTimeout: Duration = .seconds(60)
 
     private(set) var states: [String: State] = [:]
@@ -74,6 +77,10 @@ final class StoreServerService {
     @ObservationIgnored private var askedLyrics: Set<String> = []
     @ObservationIgnored private var compared: Set<RemoteTrackID> = []
     @ObservationIgnored private var comparing: Task<Void, Never>?
+    @ObservationIgnored private var exchanging: [String: Task<Void, Never>] = [:]
+    /// Asked for while a round was under way.
+    @ObservationIgnored private var nextExchange: [String: ServerExchange.Scope] = [:]
+    @ObservationIgnored private var following: [Task<Void, Never>] = []
     @ObservationIgnored private var networkObserver: UUID?
     @ObservationIgnored private var isStopped = false
 
@@ -95,6 +102,7 @@ final class StoreServerService {
             guard case .network = event, SystemConditionMonitor.shared.network.isAvailable else { return }
             self?.networkChanged()
         }
+        followChanges()
         songsAdded()
     }
 
@@ -102,7 +110,8 @@ final class StoreServerService {
         isStopped = true
         if let networkObserver { SystemConditionMonitor.shared.removeObserver(networkObserver) }
         networkObserver = nil
-        let tasks = Array(running.values) + covering.values + findingLyrics.values + [comparing].compactMap { $0 }
+        nextExchange = [:]
+        let tasks = following + Array(running.values) + exchanging.values + covering.values + findingLyrics.values + [comparing].compactMap { $0 }
         tasks.forEach { $0.cancel() }
         for task in tasks { await task.value }
     }
@@ -187,6 +196,13 @@ final class StoreServerService {
         sources[SourceInstanceID(id)]?.plugin.status(of: operation)
     }
 
+    /// Servers a new playlist can be kept on.
+    var playlistServers: [PlaylistServer] {
+        guard let known = try? session?.store?.servers() else { return [] }
+        return known.filter { states[$0.id] != nil && status(of: .editPlaylist, on: $0.id).map { $0.availability != .unavailable } ?? false }
+            .map { PlaylistServer(id: $0.id, name: $0.displayName, isEditable: true) }
+    }
+
     // MARK: Connecting
 
     private nonisolated static func connection(_ server: ServerRecord) -> SourceConnection {
@@ -258,12 +274,14 @@ final class StoreServerService {
             self?.running[id] = nil
             guard !Task.isCancelled, let self, self.states[id]?.problem == nil else { return }
             self.fetchCovers(from: id)
+            self.exchange(id, .init(readsServer: true, listIsFresh: readsSongs), isConnected: true)
             self.session?.playback?.currentTrack.askForLyrics()
         }
     }
 
     private func cancel(_ id: String) async {
-        for task in [running[id], covering[id]].compactMap({ $0 }) {
+        nextExchange[id] = nil
+        for task in [running[id], covering[id], exchanging[id]].compactMap({ $0 }) {
             task.cancel()
             await task.value
         }
@@ -293,6 +311,66 @@ final class StoreServerService {
         try await session?.write { store in
             try await store.finishServerCatalog(id, listed: all)
             try await store.linkIdenticalSongs(of: id)
+        }
+    }
+
+    // MARK: Plays, likes and playlists
+
+    /// What changes here is sent soon after; what changed there is asked for
+    /// now and then.
+    private func followChanges() {
+        guard following.isEmpty, let store = session?.store else { return }
+        let subscription = store.changes.subscribe()
+        following.append(Task { [weak self] in
+            var sending: Task<Void, Never>?
+            await withTaskCancellationHandler {
+                while let event = await subscription.next() {
+                    if case .batch(let batch) = event, batch.stats.isEmpty, !batch.history, batch.playlists.isEmpty, batch.playlistEntries.isEmpty { continue }
+                    sending?.cancel()
+                    sending = Task {
+                        try? await Task.sleep(for: .seconds(1))
+                        if !Task.isCancelled { await self?.sendChanges() }
+                    }
+                }
+            } onCancel: { subscription.cancel() }
+            sending?.cancel()
+        })
+        following.append(Task { [weak self] in
+            while (try? await Task.sleep(for: Self.exchangeInterval)) != nil {
+                guard let self else { return }
+                for id in self.states.keys where self.states[id]?.problem != .pluginOff { self.refresh(id, readsSongs: false) }
+            }
+        })
+    }
+
+    private func sendChanges() async {
+        for id in states.keys where (try? await session?.read({ try $0.hasServerChanges(id) })) == true { exchange(id, .init()) }
+    }
+
+    /// One round at a time for each server. While it connects or its songs
+    /// are read there is no need for one: it follows.
+    private func exchange(_ id: String, _ scope: ServerExchange.Scope, isConnected: Bool = false) {
+        guard !isStopped, running[id] == nil, let source = sources[SourceInstanceID(id)], let session else { return }
+        guard exchanging[id] == nil else {
+            nextExchange[id, default: scope].formUnion(scope)
+            return
+        }
+        exchanging[id] = Task { [weak self] in
+            var needsList = false
+            do {
+                // Also finds the address that answers on another network.
+                if !isConnected { _ = try await Self.connect(source) }
+                needsList = try await ServerExchange(server: id, plugin: source.plugin, session: session).run(scope)
+            } catch is CancellationError {
+            } catch { Log.warning("[Servers] not exchanged: \(error)", category: .library) }
+            self?.exchanging[id] = nil
+            guard !Task.isCancelled, let self else { return }
+            if needsList {
+                self.nextExchange[id] = nil
+                self.refresh(id, readsSongs: true)
+            } else if let next = self.nextExchange.removeValue(forKey: id) {
+                self.exchange(id, next)
+            }
         }
     }
 

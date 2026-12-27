@@ -724,7 +724,7 @@ private struct StoreFolderContent: View {
                 Spacer()
                 Menu {
                     let bound = Set(source.bindings.filter { $0.relativePath.isEmpty }.map(\.playlistID))
-                    let candidates = trackActions.playlists().filter { !bound.contains($0.id) }
+                    let candidates = trackActions.playlists().filter { !$0.isOnServer && !bound.contains($0.id) }
                     if candidates.isEmpty {
                         Text("没有可绑定的播放列表")
                     } else {

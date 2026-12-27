@@ -402,7 +402,7 @@ private struct StoreTrackRows: View {
             rows: ordered.map(StoreTrackRowItem.init),
             isMultiselectMode: true,
             selectedIDs: page.multiselect.selectedIDs,
-            canReorder: page.canReorder,
+            canReorder: page.canReorder && page.playlistID.map(trackActions.canEdit(playlist:)) ?? true,
             trackDragPayload: { dragged in
                 LibraryTrackDragPayload(sessionID: trackActions.dragSessionID,
                                         sourceSelectionIdentity: page.selection.queueIdentity, trackIDs: dragged)
@@ -513,7 +513,8 @@ private struct StoreTrackRows: View {
     // MARK: Menus
 
     private var removeFromCurrentPlaylist: ((UUID) -> Void)? {
-        guard !isMore, let playlistID = page.playlistID, let remove = trackActions.removeFromPlaylist else { return nil }
+        guard !isMore, let playlistID = page.playlistID, trackActions.canEdit(playlist: playlistID),
+              let remove = trackActions.removeFromPlaylist else { return nil }
         return { id in
             Task<Void, Never> { await remove([id], playlistID) }
         }
@@ -603,7 +604,7 @@ private struct StoreTrackRows: View {
             }
         }
 
-        if let playlistID = page.playlistID, let remove = trackActions.removeFromPlaylist {
+        if let playlistID = page.playlistID, trackActions.canEdit(playlist: playlistID), let remove = trackActions.removeFromPlaylist {
             Button {
                 finish { await remove(selected, playlistID) }
             } label: {

@@ -49,7 +49,7 @@ struct SidebarView: View {
     @State private var failedEnrichmentEditRequest: FailedEnrichmentEditRequest?
     @State private var showingPlaylistSheet = false
     @State private var isHoveringPlaylists = false
-    @State private var playlistDeletion: SidebarPlaylistDeletion?
+    @State private var playlistDeletion: PlaylistRow?
     @State private var entityEditRequest: SidebarEntityEditRequest?
     @State private var collectionDeletion: StoreCollectionDeletion?
     @State private var isHoveringPlaylistHeader = false
@@ -114,7 +114,8 @@ struct SidebarView: View {
                         } label: {
                             sidebarCollectionRowLabel(
                                 title: playlist.name,
-                                isSelected: currentSelection == .playlist(playlist.id)
+                                isSelected: currentSelection == .playlist(playlist.id),
+                                serverName: playlist.server?.name
                             ) {
                                 SidebarArtworkThumbnail(hash: playlist.artworkHash, style: .playlist)
                             }
@@ -130,16 +131,18 @@ struct SidebarView: View {
                                 Label("播放该播放列表", systemImage: "play.fill")
                             }
 
-                            Divider()
+                            if playlist.server?.isEditable != false {
+                                Divider()
 
-                            Button(role: .destructive) {
-                                playlistDeletion = SidebarPlaylistDeletion(id: playlist.id, name: playlist.name)
-                            } label: {
-                                Label(
-                                    NSLocalizedString("edit.playlist.delete", comment: ""),
-                                    systemImage: "trash"
-                                )
-                                .labelStyle(.titleOnly)
+                                Button(role: .destructive) {
+                                    playlistDeletion = playlist
+                                } label: {
+                                    Label(
+                                        NSLocalizedString("edit.playlist.delete", comment: ""),
+                                        systemImage: "trash"
+                                    )
+                                    .labelStyle(.titleOnly)
+                                }
                             }
                         }
                         }
@@ -624,7 +627,8 @@ struct SidebarView: View {
         }
         .sheet(isPresented: $showingPlaylistSheet) {
             if let storeSession {
-                PlaylistEditSheet(writes: StoreLibraryWrites(session: storeSession, uiState: uiState))
+                PlaylistEditSheet(writes: StoreLibraryWrites(session: storeSession, uiState: uiState),
+                                  servers: storeSession.servers?.playlistServers ?? [])
             }
         }
         .sheet(item: $entityEditRequest) { request in
@@ -657,8 +661,8 @@ struct SidebarView: View {
             Button(NSLocalizedString("edit.track.cancel", comment: ""), role: .cancel) {
                 playlistDeletion = nil
             }
-        } message: { _ in
-            Text(NSLocalizedString("edit.playlist.delete_desc", comment: ""))
+        } message: { playlist in
+            Text(playlist.deletionNote)
         }
         .sheet(item: $failedEnrichmentEditRequest) { request in
             // Reuses the exact multi-track metadata editor from the library
@@ -1477,6 +1481,7 @@ struct SidebarView: View {
     private func sidebarCollectionRowLabel<Thumbnail: View>(
         title: String,
         isSelected: Bool,
+        serverName: String? = nil,
         @ViewBuilder thumbnail: () -> Thumbnail
     ) -> some View {
         HStack(spacing: 9) {
@@ -1495,6 +1500,13 @@ struct SidebarView: View {
                     .lineLimit(1)
                     .truncationMode(.tail)
                 Spacer(minLength: 0)
+            }
+            if let serverName {
+                Image(systemName: "server.rack")
+                    .font(.caption2)
+                    .foregroundStyle(themeStore.appForegroundPalette.tertiaryColor)
+                    .help(serverName)
+                    .accessibilityLabel(serverName)
             }
         }
         .foregroundStyle(themeStore.appForegroundPalette.primaryColor)
@@ -1541,11 +1553,6 @@ struct SidebarView: View {
 }
 
 // MARK: - Sidebar Selection
-
-private struct SidebarPlaylistDeletion: Identifiable {
-    let id: String
-    let name: String
-}
 
 private enum SidebarEntityEditRequest: Identifiable {
     case artist(String)

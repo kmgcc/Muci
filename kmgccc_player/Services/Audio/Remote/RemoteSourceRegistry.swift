@@ -17,7 +17,9 @@ nonisolated final class RemoteSourceRegistry: RemoteAudioLocating, @unchecked Se
     }
 
     /// What this version of Muci does with a server.
-    static let operations: Set<PluginOperation> = [.browse, .stream, .artwork, .lyrics]
+    static let operations: Set<PluginOperation> = [
+        .browse, .stream, .artwork, .lyrics, .readPlaylists, .editPlaylist, .readFavorites, .setFavorite, .reportPlay,
+    ]
 
     private let lock = NSLock()
     private var sources: [SourceInstanceID: Source] = [:]

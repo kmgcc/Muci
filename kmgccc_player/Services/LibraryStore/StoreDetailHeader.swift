@@ -28,13 +28,15 @@ struct StoreDetailHeader: Sendable, Equatable {
     var motion: MotionFile?
     /// Playlists: there are songs to draw a cover from.
     var hasTracks = false
+    /// Playlists that belong to a server.
+    var server: PlaylistServer?
 
     nonisolated static func playlist(_ detail: PlaylistDetail) -> Self {
         let duration = durationText(Double(detail.durationMs) / 1000)
         return Self(kind: .playlist, title: detail.name, subtitle: "\(detail.trackCount) 首歌曲",
-                    metadata: duration.isEmpty ? [] : [duration],
+                    metadata: [duration, detail.server?.name ?? ""].filter { !$0.isEmpty },
                     description: trimmed(detail.description), artwork: detail.artwork, placeholderArtwork: nil,
-                    hasTracks: detail.trackCount > 0)
+                    hasTracks: detail.trackCount > 0, server: detail.server)
     }
 
     nonisolated static func album(_ detail: AlbumDetail) -> Self {
