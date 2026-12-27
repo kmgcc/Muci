@@ -144,6 +144,7 @@ extension LibraryStore {
         for (table, id) in [("playlist", playlist), ("source", source)] {
             guard try Bool.fetchOne(db, sql: "SELECT 1 FROM \(table) WHERE id = ?", arguments: [id]) == true else { throw CommandError.notFound(id) }
         }
+        guard try Self.server(ofPlaylist: playlist, db) == nil else { throw CommandError.invalid("\(playlist) belongs to a server") }
         if let id = try String.fetchOne(db, sql: "SELECT id FROM playlist_source_binding WHERE playlist_id = ? AND source_id = ? AND relative_path = ?",
                                         arguments: [playlist, source, folder]) { return id }
         let id = UUID().uuidString

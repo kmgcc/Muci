@@ -575,7 +575,11 @@ extension LibraryStore {
         let followed = try applyBindings(db, tracks, context: &context)[playlist] ?? []
         let chosenFolders = destination.isManual ? try tracksUnder(db, destination.boundFolders, among: tracks) : followed
         let byHand = tracks.filter { !followed.contains($0) || !chosenFolders.contains($0) }
-        if !byHand.isEmpty { _ = try insertEntries(db, playlist: playlist, trackIDs: byHand, at: nil, context: &context) }
+        if !byHand.isEmpty {
+            let result = try insertEntries(db, playlist: playlist, trackIDs: byHand, at: nil, context: &context)
+            // A server's playlist takes none of the files that came in.
+            guard result.elsewhere == 0 else { return }
+        }
         let added = tracks.filter { !before.contains($0) }.count
         outcome.playlistAdditions += added
         outcome.playlistMembers += tracks.count - added

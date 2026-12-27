@@ -196,7 +196,7 @@ extension LibraryStore {
 
     /// These songs are one recording, by the user's word or by their content.
     public func linkRecording(_ ids: [String], evidence: RecordingEvidence = .user) async throws {
-        _ = try await perform { db, context in _ = try Self.link(db, ids, evidence: evidence, context: &context) }
+        _ = try await perform { db, context in _ = try self.link(db, ids, evidence: evidence, context: &context) }
     }
 
     /// Takes a song out of its recording; it has its own row again.
@@ -256,7 +256,7 @@ extension LibraryStore {
             // Several equal ones are no answer.
             for (song, files) in there where files.count == 1 {
                 guard let file = files.first, here[file]?.count == 1 else { continue }
-                if try Self.link(db, [file, song], evidence: .content, context: &context) { linked.value += 1 }
+                if try self.link(db, [file, song], evidence: .content, context: &context) { linked.value += 1 }
             }
         }
         return linked.value
@@ -278,8 +278,8 @@ extension LibraryStore {
 
     /// Joins the songs and whatever each was linked to before. Evidence found
     /// on its own never overrules the user's separation.
-    private static func link(_ db: Database, _ ids: [String], evidence: RecordingEvidence, context: inout CommandContext) throws -> Bool {
-        let others = try otherVersions(db, of: ids).values.joined()
+    private func link(_ db: Database, _ ids: [String], evidence: RecordingEvidence, context: inout CommandContext) throws -> Bool {
+        let others = try Self.otherVersions(db, of: ids).values.joined()
         let list = EffectiveMetadata.jsonArray(Array(Set(ids).union(others)))
         let members = try Row.fetchAll(db, sql: """
             SELECT t.id, v.recording_id, v.is_lead, ml.server_id IS NULL AS here FROM track t
@@ -303,7 +303,12 @@ extension LibraryStore {
                 ON CONFLICT (track_id) DO UPDATE SET recording_id = excluded.recording_id, is_lead = excluded.is_lead
                 """, arguments: [member["id"] as String, recording, index == 0, evidence.rawValue, context.now])
         }
-        try recordingsChanged(db, members.map { $0["id"] }, context: &context)
+        try Self.recordingsChanged(db, members.map { $0["id"] }, context: &context)
+        // One recording has one like.
+        let states = Set(try String.fetchAll(db, sql: """
+            SELECT DISTINCT coalesce(s.like_state, 'none') FROM recording_version v LEFT JOIN track_stats s ON s.track_id = v.track_id WHERE v.recording_id = ?
+            """, arguments: [recording]).compactMap(LikeState.init(rawValue:)))
+        if states.count > 1 { try putLike(db, members[0]["id"], states.contains(.liked) ? .liked : .disliked, context: &context) }
         return true
     }
 

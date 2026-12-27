@@ -160,6 +160,8 @@ extension LibraryStore {
     /// leaves the arrangement as it is shown.
     func reverseCustomOrder(_ db: Database, _ scope: OrderScope, context: inout CommandContext) throws {
         if scope.type == "playlist" {
+            // A server's order stays as the server has it.
+            guard try Self.server(ofPlaylist: scope.id, db) == nil else { return }
             try db.execute(sql: """
                 UPDATE playlist_entry SET position = last.position - playlist_entry.position
                 FROM (SELECT max(position) AS position FROM playlist_entry WHERE playlist_id = ?1) AS last WHERE playlist_id = ?1

@@ -58,6 +58,48 @@ enum SchemaUpgrade {
           url TEXT NOT NULL,
           PRIMARY KEY (server_id, position)
         ) STRICT, WITHOUT ROWID;
+        -- Songs heard here that their server has not been told of.
+        CREATE TABLE server_play (
+          id INTEGER PRIMARY KEY,
+          server_id TEXT NOT NULL REFERENCES server(id) ON DELETE CASCADE,
+          remote_item_id TEXT NOT NULL,
+          played_at INTEGER NOT NULL,
+          -- Sent before, and no answer came.
+          was_sent INTEGER NOT NULL
+        ) STRICT;
+        CREATE INDEX server_play_time ON server_play(server_id, played_at);
+        -- What the server last said of a song, and what the user wants instead.
+        CREATE TABLE server_like (
+          server_id TEXT NOT NULL REFERENCES server(id) ON DELETE CASCADE,
+          remote_item_id TEXT NOT NULL,
+          liked INTEGER,
+          wanted INTEGER,
+          PRIMARY KEY (server_id, remote_item_id)
+        ) STRICT, WITHOUT ROWID;
+        -- Playlists that belong to a server: name, comment and songs as both
+        -- sides last agreed on them.
+        CREATE TABLE server_playlist (
+          playlist_id TEXT PRIMARY KEY REFERENCES playlist(id) ON DELETE CASCADE,
+          server_id TEXT NOT NULL REFERENCES server(id) ON DELETE CASCADE,
+          -- NULL until the server has it.
+          remote_playlist_id TEXT,
+          is_editable INTEGER NOT NULL,
+          revision TEXT,
+          name TEXT NOT NULL,
+          comment TEXT NOT NULL DEFAULT '',
+          -- JSON lists of the server's song IDs; `shown`: those the library has.
+          items TEXT NOT NULL DEFAULT '[]',
+          shown TEXT NOT NULL DEFAULT '[]',
+          -- Changes of its songs the server does not have.
+          edits INTEGER NOT NULL DEFAULT 0
+        ) STRICT, WITHOUT ROWID;
+        CREATE UNIQUE INDEX server_playlist_remote ON server_playlist(server_id, remote_playlist_id);
+        -- Deleted here, and still on the server.
+        CREATE TABLE server_deleted_playlist (
+          server_id TEXT NOT NULL REFERENCES server(id) ON DELETE CASCADE,
+          remote_playlist_id TEXT NOT NULL,
+          PRIMARY KEY (server_id, remote_playlist_id)
+        ) STRICT, WITHOUT ROWID;
 
         CREATE TABLE media_location_new (
           id TEXT PRIMARY KEY,

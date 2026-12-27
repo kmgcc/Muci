@@ -151,6 +151,7 @@ extension LibraryStore {
                                      stats.lastPlayedAt, stats.lastCompletedAt, stats.lastSkippedAt, stats.like.rawValue,
                                      old?.preferenceScore, stats.countedFrom])
                 context.batch.stats.insert(id)
+                if stats.like != old?.like ?? .none { try self.putLike(db, id, stats.like, context: &context) }
                 if stats.countedFrom != old?.countedFrom { reset.append(id) }
             }
             if !reset.isEmpty { try ListeningScore.refresh(db, reset) }
@@ -182,6 +183,7 @@ extension LibraryStore {
                              event.details.placement, event.details.queueSource, event.details.endedAt, event.details.endPositionMs,
                              event.details.furthestMs, event.details.seeked, event.details.utcOffsetSeconds])
         context.batch.history = true
+        if snapshot != nil, Self.isHeard(event) { try queuePlay(db, track: event.trackID, at: event.playedAt) }
         if snapshot != nil, event.outcome != PlaybackEventInput.tooShort {
             context.batch.stats.formUnion(try ListeningScore.refresh(db, [event.trackID]))
         }

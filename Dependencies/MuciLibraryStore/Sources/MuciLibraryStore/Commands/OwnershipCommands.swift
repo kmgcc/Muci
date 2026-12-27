@@ -9,11 +9,14 @@ public struct AssignmentOutcome: Sendable, Equatable {
     public var changed = 0
     public var unchanged = 0
     public var missing = 0
+    /// Not on the server the playlist belongs to.
+    public var elsewhere = 0
 
-    public init(changed: Int = 0, unchanged: Int = 0, missing: Int = 0) {
+    public init(changed: Int = 0, unchanged: Int = 0, missing: Int = 0, elsewhere: Int = 0) {
         self.changed = changed
         self.unchanged = unchanged
         self.missing = missing
+        self.elsewhere = elsewhere
     }
 }
 

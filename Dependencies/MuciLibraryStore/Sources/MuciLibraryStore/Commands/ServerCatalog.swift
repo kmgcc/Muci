@@ -144,9 +144,12 @@ extension LibraryStore {
         }
     }
 
-    /// Takes a server out with all its songs. Their plays stay in the history.
+    /// Takes a server out with all its songs and playlists. Their plays stay in the history.
     public func removeServer(_ id: String) async throws {
         _ = try await perform(durable: true) { db, context in
+            for playlist in try String.fetchAll(db, sql: "SELECT playlist_id FROM server_playlist WHERE server_id = ?", arguments: [id]) {
+                try self.deletePlaylist(db, playlist, context: &context)
+            }
             let tracks = try String.fetchAll(db, sql: """
                 SELECT t.id FROM track t JOIN media_location ml ON ml.media_asset_id = t.media_asset_id WHERE ml.server_id = ?
                 """, arguments: [id])
@@ -197,15 +200,17 @@ extension LibraryStore {
 
     /// Where servers have this song or another of its recording.
     public func serverItems(of track: String) throws -> [ServerItem] {
-        try pool.read { db in
-            let ids = try [track] + (Self.otherVersions(db, of: [track])[track] ?? [])
-            return try Row.fetchAll(db, sql: """
-                SELECT ml.server_id, ml.remote_item_id, ml.remote_artwork_id FROM track t JOIN media_location ml ON ml.media_asset_id = t.media_asset_id
-                WHERE t.id IN (SELECT value FROM json_each(?1)) AND ml.kind = 'remote' AND ml.availability = 'available' ORDER BY t.id != ?2, t.id
-                """, arguments: [EffectiveMetadata.jsonArray(ids), track]).map {
-                    ServerItem(serverID: $0["server_id"], itemID: $0["remote_item_id"], artworkID: $0["remote_artwork_id"])
-                }
-        }
+        try pool.read { db in try Self.serverItems(db, of: track) }
+    }
+
+    static func serverItems(_ db: Database, of track: String) throws -> [ServerItem] {
+        let ids = try [track] + (otherVersions(db, of: [track])[track] ?? [])
+        return try Row.fetchAll(db, sql: """
+            SELECT ml.server_id, ml.remote_item_id, ml.remote_artwork_id FROM track t JOIN media_location ml ON ml.media_asset_id = t.media_asset_id
+            WHERE t.id IN (SELECT value FROM json_each(?1)) AND ml.kind = 'remote' AND ml.availability = 'available' ORDER BY t.id != ?2, t.id
+            """, arguments: [EffectiveMetadata.jsonArray(ids), track]).map {
+                ServerItem(serverID: $0["server_id"], itemID: $0["remote_item_id"], artworkID: $0["remote_artwork_id"])
+            }
     }
 
     // MARK: One song
