@@ -267,7 +267,8 @@ final class StoreImportTests: XCTestCase {
         shelf.setOnline(false)
         sources.setAnswering(false, SourceInstanceID(id))
         let two = try XCTUnwrap(list().first { $0.itemID == "2" })
-        let track = try await XCTUnwrap(playback.tracks([two.trackID], session: session).first)
+        let tracks = try await playback.tracks([two.trackID], session: session)
+        let track = try XCTUnwrap(tracks.first)
         XCTAssertTrue(track.availability.isPlayable)
         guard case .remote(let song) = track.mediaLocator else { return XCTFail("not a server's song") }
         let resource = try await RemoteAudioOpener.open(song, from: sources, trackID: track.id)
