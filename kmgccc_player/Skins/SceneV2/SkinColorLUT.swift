@@ -91,7 +91,7 @@ final class SkinColorLUTLibrary {
         loading.insert(resource)
         nonisolated(unsafe) let device = SkinGPURenderer.shared?.device
         Task.detached(priority: .userInitiated) {
-            let result = Result { try SkinCubeLUT(contentsOf: url).baked(device: device) }
+            let result = Result { try SkinCubeLUT(contentsOf: url).smoothed().baked(device: device) }
             await MainActor.run {
                 let library = SkinColorLUTLibrary.shared
                 library.loading.remove(resource)
@@ -129,6 +129,11 @@ nonisolated struct SkinCubeLUT {
     let values: [SIMD3<Float>]
     let domainMin: SIMD3<Float>
     let domainMax: SIMD3<Float>
+
+    private init(size: Int, values: [SIMD3<Float>], domainMin: SIMD3<Float>, domainMax: SIMD3<Float>) {
+        self.size = size; is3D = true; self.values = values
+        self.domainMin = domainMin; self.domainMax = domainMax
+    }
 
     init(contentsOf url: URL) throws {
         guard var data = try? Data(contentsOf: url, options: .mappedIfSafe) else { throw Failure.unreadable }
@@ -207,6 +212,43 @@ nonisolated struct SkinCubeLUT {
         let c11 = simd_mix(at(i0.x, i1.y, i1.z), at(i1.x, i1.y, i1.z), SIMD3(repeating: f.x))
         let c0 = simd_mix(c00, c10, SIMD3(repeating: f.y)), c1 = simd_mix(c01, c11, SIMD3(repeating: f.y))
         return simd_mix(c0, c1, SIMD3(repeating: f.z))
+    }
+
+    /// A coarse 3D table on twice the grid, along a cubic B-spline. Read linearly, a 16 or 32 point
+    /// table changes slope at every grid plane, which a strong grade shows as contour bands across a
+    /// slow gradient. The points added past each end continue the table's last step, so its corners
+    /// keep their values. Finer and 1D tables are returned unchanged.
+    func smoothed() -> SkinCubeLUT {
+        guard is3D, size <= 33 else { return self }
+        let n = size, fine = 2 * n - 1
+        var dims = [n, n, n]
+        var table = values
+        for axis in 0..<3 {
+            let stride = dims[..<axis].reduce(1, *)
+            var next = dims
+            next[axis] = fine
+            var result = [SIMD3<Float>](repeating: .zero, count: next.reduce(1, *))
+            for outer in 0..<dims[(axis + 1)...].reduce(1, *) {
+                for inner in 0..<stride {
+                    let source = inner + outer * stride * n, target = inner + outer * stride * fine
+                    func at(_ i: Int) -> SIMD3<Float> {
+                        if i < 0 { return 2 * table[source] - table[source + stride] }
+                        if i >= n { return 2 * table[source + (n - 1) * stride] - table[source + (n - 2) * stride] }
+                        return table[source + i * stride]
+                    }
+                    for j in 0..<fine {
+                        let i = j / 2
+                        // The spline's weights on a grid point and halfway between two.
+                        result[target + j * stride] = j % 2 == 0
+                            ? (at(i - 1) + 4 * at(i) + at(i + 1)) / 6
+                            : (at(i - 1) + 23 * (at(i) + at(i + 1)) + at(i + 2)) / 48
+                    }
+                }
+            }
+            table = result
+            dims = next
+        }
+        return SkinCubeLUT(size: fine, values: table, domainMin: domainMin, domainMax: domainMax)
     }
 
     /// The grade resampled on a grid of the table's own size (17 to 65 points per side): a 16-bit

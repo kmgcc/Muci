@@ -104,8 +104,8 @@ final class SkinShaderProgram {
             uint3 dim = uint3(out.get_width(), out.get_height(), out.get_depth());
             if (gid.x >= dim.x || gid.y >= dim.y || gid.z >= dim.z) return;
             float3 uvw = (float3(gid) + 0.5) / float3(dim);
-            float n1 = perlinP(uvw * 32.0, 32u, 0u);
-            float n2 = perlinP(uvw * 64.0, 64u, 0x9e3779b9u);
+            float n1 = perlinP(uvw * 16.0, 16u, 0u);
+            float n2 = perlinP(uvw * 32.0, 32u, 0x9e3779b9u);
             out.write(float4(n1, n2, 0, 0), gid);
         }
         """
@@ -446,9 +446,10 @@ final class SkinShaderProgram {
     constexpr sampler skinLinear(coord::normalized, address::clamp_to_edge, filter::linear, mip_filter::linear);
     constexpr sampler skinRepeat(coord::normalized, address::repeat, filter::linear, mip_filter::linear);
     constexpr sampler skinNoise3DSampler(coord::normalized, address::repeat, filter::linear);
-    static inline float skinNoise3D(SkinInputs in, float3 p) { return float(in.noise3D.sample(skinNoise3DSampler, p * (1.0 / 32.0)).r) * 1.45; }
-    static inline half skinNoise3DH(SkinInputs in, float3 p) { return in.noise3D.sample(skinNoise3DSampler, p * (1.0 / 32.0)).r * 1.45h; }
-    static inline half2 skinNoise3DPairH(SkinInputs in, float3 p) { return in.noise3D.sample(skinNoise3DSampler, p * (1.0 / 32.0)).rg * 1.45h; }
+    // The table repeats every 16 cells, eight texels to a cell: linear reads of a coarser one crease slow gradients.
+    static inline float skinNoise3D(SkinInputs in, float3 p) { return float(in.noise3D.sample(skinNoise3DSampler, p * (1.0 / 16.0)).r) * 1.45; }
+    static inline half skinNoise3DH(SkinInputs in, float3 p) { return in.noise3D.sample(skinNoise3DSampler, p * (1.0 / 16.0)).r * 1.45h; }
+    static inline half2 skinNoise3DPairH(SkinInputs in, float3 p) { return in.noise3D.sample(skinNoise3DSampler, p * (1.0 / 16.0)).rg * 1.45h; }
     static inline float skinSampleData(constant float* data, int count, float x) {
         if (count <= 0) return 0.0;
         float p = clamp(x, 0.0, 1.0) * float(count - 1);
