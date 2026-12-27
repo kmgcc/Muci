@@ -422,6 +422,7 @@ nonisolated enum CacheManager {
             await services.externalPlaybackMetadataStore.clearAutomaticCaches()
             try? await services.amllDBService.clearIndex()
             URLCache.shared.removeAllCachedResponses()
+            try? await offMain { RemoteAudioFiles.shared.clearCache() }
         case .otherCache:
             ThemeStore.shared.clearArtworkColorCache()
             services.headerColorExtractor.clearMemory()
