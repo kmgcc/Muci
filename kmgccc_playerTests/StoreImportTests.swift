@@ -15,7 +15,7 @@ private nonisolated final class Shelf: @unchecked Sendable {
     /// Bumped with every change, as a server's time stamp would be.
     private var stamp = 0
 
-    var state: (likes: Set<String>, plays: [String], lists: [String: (name: String, songs: [String])]) { lock.withLock { (likes, plays, lists) } }
+    var state: (likes: Set<String>, plays: [String], lists: [String: (name: String, songs: [String])]) { lock.withLock { (likes: likes, plays: plays, lists: lists) } }
     func change(_ body: (inout Set<String>, inout [String: (name: String, songs: [String])]) -> Void) {
         lock.withLock { body(&likes, &lists); stamp += 1 }
     }
