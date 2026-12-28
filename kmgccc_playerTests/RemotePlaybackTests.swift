@@ -260,7 +260,7 @@ final class RemotePlaybackTests: XCTestCase {
         XCTAssertEqual(resource.duration, 30, accuracy: 0.001)
         XCTAssertEqual(resource.streamProperties?.codec, "MP3")
         XCTAssertEqual(resource.streamProperties?.isLossless, false)
-        let provider = try XCTUnwrap(resource.file.provider as? BufferedPCMProvider)
+        let provider = resource.file.makeProvider()
         for position: Int64 in [0, 24 * 48_000, 2 * 48_000] {
             try provider.seek(to: position)
             waitUntilReady(provider, at: position, frames: 4096)
@@ -521,7 +521,7 @@ final class RemotePlaybackTests: XCTestCase {
     }
 
     /// Polls as the renderer does.
-    private func settled(_ provider: BufferedPCMProvider, at position: Int64, frames: Int64) -> RendererPCMReadiness {
+    private func settled(_ provider: any RendererPCMProvider, at position: Int64, frames: Int64) -> RendererPCMReadiness {
         for _ in 0..<500 {
             let state = provider.readiness(at: position, frames: frames)
             guard case .waiting = state else { return state }
@@ -530,7 +530,7 @@ final class RemotePlaybackTests: XCTestCase {
         return .waiting
     }
 
-    private func waitUntilReady(_ provider: BufferedPCMProvider, at position: Int64, frames: Int64, line: UInt = #line) {
+    private func waitUntilReady(_ provider: any RendererPCMProvider, at position: Int64, frames: Int64, line: UInt = #line) {
         guard case .ready = settled(provider, at: position, frames: frames) else {
             return XCTFail("not ready at \(position)", line: line)
         }
