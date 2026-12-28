@@ -64,26 +64,30 @@ nonisolated extension RemoteAudioFile: AudioByteSource {}
 /// Finds the audio of a song on a server.
 nonisolated protocol RemoteAudioLocating: Sendable {
     /// Starts fetching the song into `file`, which does not exist yet.
-    func audio(of song: RemoteTrackID, into file: URL) throws -> any AudioByteSource
+    func audio(of song: RemoteTrackID, quality: StreamQuality, into file: URL) throws -> any AudioByteSource
 }
 
 nonisolated enum RemoteAudioOpener {
     /// Cancelling ends the wait at once and drops what has arrived.
     static func open(_ song: RemoteTrackID, from sources: any RemoteAudioLocating, trackID: UUID,
+                     quality: StreamQuality = .original, durationHint: Double = 0,
                      files: RemoteAudioFiles = .shared) async throws -> PreparedAudioResource {
         try Task.checkCancellation()
         let file: URL
         let source: any AudioByteSource
+        let original: Bool
         if let arrived = files.complete(song), let bytes = try? StoredAudioBytes(arrived) {
             (file, source) = (arrived, bytes)
+            original = true
         } else {
+            original = quality == .original
             file = try files.newFile()
-            do { source = try sources.audio(of: song, into: file) }
+            do { source = try sources.audio(of: song, quality: quality, into: file) }
             catch {
                 files.finished(song, at: file, isComplete: false)
                 throw RemoteAudioError(error)
             }
-            files.opened(song, source, at: file)
+            if original { files.opened(song, source, at: file) }
         }
         do {
             let provider = try await withTaskCancellationHandler {
@@ -92,12 +96,13 @@ nonisolated enum RemoteAudioOpener {
                     Thread.detachNewThread {
                         continuation.resume(with: Result {
                             let stream = DecoderByteStream(source)
-                            return BufferedPCMProvider(decoder: try stream.openDecoder(), stream: stream)
+                            let decoder = try stream.openDecoder(streamDuration: original ? 0 : durationHint)
+                            return BufferedPCMProvider(decoder: decoder, stream: stream)
                         })
                     }
                 }
             } onCancel: { source.close() }
-            let audio = RemoteAudio(song: song, fileURL: file, source: source, provider: provider, files: files)
+            let audio = RemoteAudio(song: song, fileURL: file, source: source, provider: provider, files: files, isOriginal: original)
             let resource = try AudioDecoderResource(info: provider.info, provider: provider, remote: audio)
             return PreparedAudioResource(
                 trackID: trackID,
@@ -112,7 +117,7 @@ nonisolated enum RemoteAudioOpener {
                 aacGaplessInfo: nil
             )
         } catch {
-            let isComplete = source.isComplete
+            let isComplete = original && source.isComplete
             source.close()
             files.finished(song, at: file, isComplete: isComplete)
             if Task.isCancelled { throw CancellationError() }

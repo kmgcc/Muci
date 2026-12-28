@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import PluginKit
 import SwiftUI
 import AppKit
 
@@ -588,9 +589,22 @@ public final class AppSettings {
     // MARK: - Songs of Music Servers
 
     private enum ServerSongKeys {
+        static let quality = "serverSongStreamQuality"
         static let cacheGigabytes = "serverSongCacheGigabytes"
         static let downloadsLiked = "serverSongDownloadsLiked"
         static let removesGone = "serverSongRemovesGone"
+    }
+
+    var serverSongStreamQuality: StreamQuality {
+        get {
+            access(keyPath: \.serverSongStreamQuality)
+            return UserDefaults.standard.string(forKey: ServerSongKeys.quality).flatMap(StreamQuality.init(rawValue:)) ?? .original
+        }
+        set {
+            withMutation(keyPath: \.serverSongStreamQuality) {
+                UserDefaults.standard.set(newValue.rawValue, forKey: ServerSongKeys.quality)
+            }
+        }
     }
 
     static let serverSongCacheRange: ClosedRange<Double> = 0.5...50

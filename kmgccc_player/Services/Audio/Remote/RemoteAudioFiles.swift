@@ -253,11 +253,13 @@ nonisolated final class StoredAudioBytes: AudioByteSource {
 nonisolated final class RemoteAudio: Sendable {
     let song: RemoteTrackID
     let fileURL: URL
+    let isOriginal: Bool
     private let source: any AudioByteSource
     private let provider: BufferedPCMProvider
     private let files: RemoteAudioFiles
 
-    init(song: RemoteTrackID, fileURL: URL, source: any AudioByteSource, provider: BufferedPCMProvider, files: RemoteAudioFiles) {
+    init(song: RemoteTrackID, fileURL: URL, source: any AudioByteSource, provider: BufferedPCMProvider, files: RemoteAudioFiles, isOriginal: Bool) {
+        self.isOriginal = isOriginal
         self.song = song
         self.fileURL = fileURL
         self.source = source
@@ -286,8 +288,8 @@ nonisolated final class RemoteAudio: Sendable {
     func setPaused(_ paused: Bool) { source.setPaused(paused) }
 
     func close() {
-        let isComplete = isComplete
+        let keep = isOriginal && isComplete
         provider.close()
-        files.finished(song, at: fileURL, isComplete: isComplete)
+        files.finished(song, at: fileURL, isComplete: keep)
     }
 }

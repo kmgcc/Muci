@@ -6,6 +6,7 @@
 //  was played.
 //
 
+import PluginKit
 import SwiftUI
 
 struct ServerSongSettings: View {
@@ -17,6 +18,19 @@ struct ServerSongSettings: View {
     var body: some View {
         SettingsSection("网络歌曲") {
             VStack(alignment: .leading, spacing: 12) {
+                CapsulePicker(
+                    label: "在线播放音质",
+                    options: [StreamQuality.original, .high, .standard],
+                    selection: Binding(get: { settings.serverSongStreamQuality }, set: { settings.serverSongStreamQuality = $0 }),
+                    displayName: { quality in
+                        switch quality {
+                        case .original: "原始音质"
+                        case .high: "320 kbps"
+                        case .standard: "128 kbps"
+                        }
+                    },
+                    info: "选择码率后，播放器会请服务器转为 MP3，实际音质取决于服务器。已下载或缓存的歌曲优先播放原文件。"
+                )
                 SettingsSwitchRow(
                     title: "自动下载喜欢的歌曲",
                     isOn: Binding(get: { settings.downloadsLikedSongs }, set: {
@@ -37,7 +51,7 @@ struct ServerSongSettings: View {
                     step: 0.5,
                     unit: "GB",
                     defaultValue: 1,
-                    info: "播放过的网络歌曲会暂存在这台 Mac 上，超出上限时先清除最久没有播放的歌曲。下载的歌曲单独保存。",
+                    info: "在线播放时完整收到的原文件会暂存在这台 Mac 上，超出上限时先清除最久没有播放的歌曲。下载的歌曲单独保存。",
                     onCommit: applyLimit
                 )
                 HStack(spacing: 12) {

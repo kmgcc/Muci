@@ -28,6 +28,8 @@ struct AudioPrepRequest: Sendable {
     /// The library's song the audio belongs to, when `trackID` stands for
     /// several of one recording.
     var versionID: UUID? = nil
+    var streamQuality: StreamQuality = .original
+    var durationHint: Double = 0
 }
 
 /// Result of off-main audio file preparation.
@@ -56,6 +58,12 @@ struct PreparedAudioResource: @unchecked Sendable {
     let aacGaplessInfo: AACGaplessInfo?
     /// As in the request that opened it.
     var versionID: UUID? = nil
+    /// Only override the library metadata when playback asked for a conversion.
+    var streamProperties: TrackAudioProperties? {
+        guard file.remote?.isOriginal == false else { return nil }
+        return file.info.audioProperties
+    }
+
     /// Servers that were asked before and did not answer.
     var silentSources: [SourceInstanceID] = []
 }
@@ -164,7 +172,8 @@ actor AudioFilePreparationActor {
     nonisolated func prepare(_ request: AudioPrepRequest) async throws -> PreparedAudioResource {
         guard case .remote(let song) = request.locator else { return try await prepareLocal(request) }
         guard let remoteSources else { throw RemoteAudioError.noSource }
-        return try await RemoteAudioOpener.open(song, from: remoteSources, trackID: request.trackID)
+        return try await RemoteAudioOpener.open(song, from: remoteSources, trackID: request.trackID,
+                                                quality: request.streamQuality, durationHint: request.durationHint)
     }
 
     private func prepareLocal(_ request: AudioPrepRequest) async throws -> PreparedAudioResource {

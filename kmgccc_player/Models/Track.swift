@@ -46,6 +46,8 @@ nonisolated final class Track: Identifiable, Hashable, Equatable, @unchecked Sen
     var versions: [TrackAudioVersion] = []
     /// Another version that plays in place of the song's own file.
     private(set) var substitute: TrackAudioVersion?
+    /// Properties of the actual stream, separate from the library's original.
+    private var streamProperties: TrackAudioProperties?
     /// The library folder this song was read from.
     var libraryRootSnapshot: String
 
@@ -110,15 +112,20 @@ nonisolated final class Track: Identifiable, Hashable, Equatable, @unchecked Sen
     /// The part of the file this song plays; nil for a whole file.
     var mediaSelection: AudioMediaSelection? { own.mediaSelection }
 
-    private var own: TrackAudioVersion { TrackAudioVersion(trackID: id, locator: mediaLocator, audioProperties: audioProperties) }
+    private var own: TrackAudioVersion { TrackAudioVersion(trackID: id, locator: mediaLocator, audioProperties: audioProperties, duration: duration) }
 
     /// What playback tries, in order.
     var playbackVersions: [TrackAudioVersion] { versions.isEmpty ? [own] : versions }
     /// What plays, or played last.
-    var playing: TrackAudioVersion { substitute ?? own }
+    var playing: TrackAudioVersion {
+        var version = substitute ?? own
+        if let streamProperties { version.audioProperties = streamProperties }
+        return version
+    }
 
-    func play(version trackID: UUID) {
+    func play(version trackID: UUID, streamProperties: TrackAudioProperties? = nil) {
         substitute = trackID == id ? nil : versions.first { $0.trackID == trackID }
+        self.streamProperties = streamProperties
     }
 }
 

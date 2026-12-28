@@ -36,6 +36,26 @@ final class AudioVersionTests: XCTestCase {
         XCTAssertEqual(AudioVersionOrder.ordered([gone, there], for: gone.trackID).map(\.trackID), [there.trackID, gone.trackID])
     }
 
+    func testPlaybackRanksTheStreamSeparatelyFromItsOriginal() {
+        let here = version(audio("mp3", kbps: 256, lossless: false), remote: false)
+        let there = version(audio("flac", kbps: 900, lossless: true), remote: true)
+        let ranked = AudioVersionOrder.ordered([here, there], for: there.trackID)
+        func first(_ quality: StreamQuality, stored: Bool, answering: Bool = true) -> TrackAudioVersion? {
+            AudioVersionOrder.forPlayback(ranked, quality: quality, isHere: { _ in stored }, isAnswering: { _ in answering }).first
+        }
+        XCTAssertEqual(first(.original, stored: false), there)
+        XCTAssertEqual(first(.standard, stored: false), here)
+        XCTAssertEqual(first(.high, stored: false), here)
+        XCTAssertEqual(first(.high, stored: true, answering: false), there)
+        XCTAssertEqual(first(.original, stored: false, answering: false), here)
+        let track = Track(title: "Song", mediaLocator: there.locator, audioProperties: there.audioProperties)
+        track.play(version: track.id, streamProperties: here.audioProperties)
+        XCTAssertEqual(track.playing.audioProperties, here.audioProperties)
+        XCTAssertEqual(track.audioProperties, there.audioProperties)
+        track.play(version: track.id)
+        XCTAssertEqual(track.playing.audioProperties, there.audioProperties)
+    }
+
     func testTheNextVersionIsTriedOnceAndAFailureSaysWhy() async throws {
         let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -109,7 +129,7 @@ final class AudioVersionTests: XCTestCase {
 /// Accepts the song and says nothing.
 private nonisolated final class SilentSources: RemoteAudioLocating {
     let asked = Locked(0)
-    func audio(of song: RemoteTrackID, into file: URL) throws -> any AudioByteSource {
+    func audio(of song: RemoteTrackID, quality: StreamQuality, into file: URL) throws -> any AudioByteSource {
         asked.value += 1
         return try RemoteAudioFile(localURL: file) {
             try await Task.sleep(for: .seconds(60))

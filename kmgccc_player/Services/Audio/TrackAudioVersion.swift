@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import PluginKit
 
 nonisolated struct TrackAudioVersion: Sendable, Equatable {
     /// The library's song this belongs to.
@@ -14,6 +15,8 @@ nonisolated struct TrackAudioVersion: Sendable, Equatable {
     var locator: TrackMediaLocator
     var audioProperties: TrackAudioProperties?
     var isAvailable = true
+    /// Linked versions can differ slightly in length.
+    var duration: Double = 0
 
     /// The part of the file that is played; nil for a whole file.
     var mediaSelection: AudioMediaSelection? {
@@ -39,6 +42,26 @@ nonisolated enum AudioVersionOrder {
             result.append(left.remove(at: next))
         }
         return result + missing
+    }
+
+    /// The library ranks original files. When a server will encode on demand,
+    /// its original cannot outrank a playable file already here.
+    static func forPlayback(_ ranked: [TrackAudioVersion], quality: StreamQuality,
+                            isHere: (RemoteTrackID) -> Bool, isAnswering: (SourceInstanceID) -> Bool) -> [TrackAudioVersion] {
+        guard ranked.count > 1 else { return ranked }
+        var first: [TrackAudioVersion] = [], converted: [TrackAudioVersion] = []
+        var missing: [TrackAudioVersion] = [], away: [TrackAudioVersion] = []
+        for version in ranked {
+            if case .remote(let song) = version.locator {
+                let answering = isAnswering(song.source)
+                if (!answering || quality != .original) && !isHere(song) {
+                    if !answering { away.append(version); continue }
+                    if version.isAvailable { converted.append(version); continue }
+                }
+            }
+            if version.isAvailable { first.append(version) } else { missing.append(version) }
+        }
+        return first + converted + missing + away
     }
 
     /// Only what the files themselves show; `false` when that is unclear.

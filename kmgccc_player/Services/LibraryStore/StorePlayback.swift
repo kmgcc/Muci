@@ -49,7 +49,8 @@ nonisolated enum StorePlaybackTracks {
     private static func version(_ item: PlaybackSnapshot) -> TrackAudioVersion? {
         guard let id = UUID(uuidString: item.id), let locator = locator(item) else { return nil }
         return TrackAudioVersion(trackID: id, locator: locator, audioProperties: properties(item),
-                                 isAvailable: (TrackAvailability(rawValue: item.availability) ?? .missing).isPlayable)
+                                 isAvailable: (TrackAvailability(rawValue: item.availability) ?? .missing).isPlayable,
+                                 duration: Double(item.durationMs) / 1000)
     }
 
     private static func properties(_ item: PlaybackSnapshot) -> TrackAudioProperties {

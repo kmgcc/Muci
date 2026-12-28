@@ -312,7 +312,7 @@ final class StoreDownloadService: BackgroundWorkSource {
     }
 
     private func receive(_ song: ServerDownload, into file: URL, _ context: BackgroundWorkContext) async throws {
-        let audio = try sources.audio(of: song.remote, into: file)
+        let audio = try sources.audio(of: song.remote, quality: .original, into: file)
         defer { audio.close() }
         while !audio.isComplete {
             if context.isCancelled || isStopped { throw CancellationError() }

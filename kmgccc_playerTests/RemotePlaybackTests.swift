@@ -244,6 +244,79 @@ final class RemotePlaybackTests: XCTestCase {
         XCTAssertNil(again.complete(remote("b")))
     }
 
+    func testLiveMP3StartsBeforeEOFAndSeeksWithinOneResponse() async throws {
+        let song = TestSong.liveMP3(frames: 1250)
+        let server = try await TestServer(pace: 4096) { _, _ in .chunked(song) }
+        let (registry, id) = try connect(to: server)
+        let remote = RemoteTrackID(source: id, item: "live")
+        var prep = request(id, remote.item)
+        prep.streamQuality = .standard
+        prep.durationHint = 30
+        let resource = try await AudioFilePreparationActor(remoteSources: registry).prepare(prep)
+        defer { resource.lease.release() }
+        let audio = try XCTUnwrap(resource.file.remote)
+        XCTAssertFalse(audio.isComplete)
+        XCTAssertFalse(audio.isOriginal)
+        XCTAssertEqual(resource.duration, 30, accuracy: 0.001)
+        XCTAssertEqual(resource.streamProperties?.codec, "MP3")
+        XCTAssertEqual(resource.streamProperties?.isLossless, false)
+        let provider = try XCTUnwrap(resource.file.provider as? BufferedPCMProvider)
+        for position: Int64 in [0, 24 * 48_000, 2 * 48_000] {
+            try provider.seek(to: position)
+            waitUntilReady(provider, at: position, frames: 4096)
+            let chunk = try XCTUnwrap(provider.nextChunk(maxFrames: 4096))
+            XCTAssertEqual(chunk.frames, 4096)
+        }
+        try await until(5) { audio.isComplete }
+        XCTAssertTrue(audio.isComplete)
+        XCTAssertNil(RemoteAudioFiles.shared.cached(remote))
+        XCTAssertEqual(server.requests.count, 1)
+        XCTAssertTrue(server.requests.first?.path.contains("maxBitRate=128") == true)
+        XCTAssertTrue(server.requests.first?.path.contains("format=mp3") == true)
+    }
+
+    func testTruncatedLiveEncodeDoesNotPadTheRestOfTheSongWithSilence() throws {
+        let stream = DecoderByteStream(MemorySource(TestSong.liveMP3(frames: 100)))
+        let provider = BufferedPCMProvider(decoder: try stream.openDecoder(streamDuration: 8), stream: stream)
+        defer { provider.close() }
+        guard case .failed = settled(provider, at: 5 * 48_000, frames: 4096) else {
+            return XCTFail("a clean HTTP end is not proof the encoder finished")
+        }
+    }
+
+    func testConvertedBytesNeverBecomeAnOriginalOrReplaceAnOfflineCopy() async throws {
+        let wav = TestSong(seconds: 2).wav
+        let server = try await TestServer { _, _ in .file(wav) }
+        let (registry, id) = try connect(to: server)
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let files = RemoteAudioFiles(folder: folder), song = RemoteTrackID(source: id, item: "a")
+        func open(_ quality: StreamQuality) async throws -> PreparedAudioResource {
+            try await RemoteAudioOpener.open(song, from: registry, trackID: UUID(), quality: quality, files: files)
+        }
+        let converted = try await open(.high)
+        let audio = try XCTUnwrap(converted.file.remote)
+        try await until(3) { audio.isComplete }
+        XCTAssertTrue(audio.isComplete)
+        XCTAssertNil(files.complete(song))
+        XCTAssertNil(files.cached(song))
+        XCTAssertFalse(files.isHere(song))
+        XCTAssertTrue(server.requests.first?.path.contains("maxBitRate=320") == true)
+        converted.lease.release()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: audio.fileURL.path))
+        XCTAssertEqual(files.cacheBytes, 0)
+
+        let original = try await open(.original)
+        try await until(3) { original.file.remote?.isComplete == true }
+        original.lease.release()
+        XCTAssertTrue(server.requests.last?.path.contains("format=raw") == true)
+        let offline = try await open(.standard)
+        defer { offline.lease.release() }
+        XCTAssertEqual(offline.file.remote?.isOriginal, true)
+        XCTAssertNil(offline.streamProperties)
+        XCTAssertEqual(server.requests.count, 2)
+    }
+
     func testHalfASongIsNotKept() async throws {
         let song = TestSong(seconds: 30)
         let server = try await TestServer { _, _ in .cut(song.wav, after: 6 * 44_100 * 4) }
@@ -504,6 +577,13 @@ nonisolated struct TestSong {
         self.isSilent = isSilent
     }
 
+    /// Silent MPEG-1 Layer III frames, 128 kbps at 48 kHz, no Xing length.
+    static func liveMP3(frames: Int) -> Data {
+        var frame = Data([0xff, 0xfb, 0x94, 0x00])
+        frame.append(Data(count: 380))
+        return Data(Array(repeating: frame, count: frames).joined())
+    }
+
     static func sample(_ frame: Int, _ channel: Int) -> Int16 { Int16((frame &* 7919 &+ channel &* 104_729) % 40_001 - 20_000) }
 
     var samples: [Int16] { isSilent ? Array(repeating: 0, count: frames * 2) : (0..<frames).flatMap { [Self.sample($0, 0), Self.sample($0, 1)] } }
@@ -598,7 +678,7 @@ private nonisolated final class MemorySource: AudioByteSource, @unchecked Sendab
 /// A server that accepts the song and then says nothing.
 private nonisolated final class StalledSources: RemoteAudioLocating {
     let last = Locked<URL?>(nil)
-    func audio(of song: RemoteTrackID, into file: URL) throws -> any AudioByteSource {
+    func audio(of song: RemoteTrackID, quality: StreamQuality, into file: URL) throws -> any AudioByteSource {
         let source = try RemoteAudioFile(localURL: file) {
             try await Task.sleep(for: .seconds(60))
             throw SourceError.timedOut
@@ -612,5 +692,5 @@ private nonisolated final class HeldSources: RemoteAudioLocating {
     private let source: MemorySource
     init(_ data: Data, available: Int) { source = MemorySource(data, available: available) }
     func release() { source.release() }
-    func audio(of song: RemoteTrackID, into file: URL) throws -> any AudioByteSource { source }
+    func audio(of song: RemoteTrackID, quality: StreamQuality, into file: URL) throws -> any AudioByteSource { source }
 }

@@ -910,7 +910,9 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
             authorizedSourceRoots: authorizedSourceRootsProvider.snapshot(),
             titleForLog: track.title,
             mediaSelection: version.mediaSelection,
-            versionID: version.trackID
+            versionID: version.trackID,
+            streamQuality: version.locator.isRemote ? AppSettings.shared.serverSongStreamQuality : .original,
+            durationHint: version.duration > 0 ? version.duration : track.duration
         )
     }
 
@@ -918,10 +920,9 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
     /// that did not answer last time wait until the end.
     private func playbackVersions(of track: Track) -> [TrackAudioVersion] {
         let versions = track.playbackVersions
-        func isAway(_ version: TrackAudioVersion) -> Bool {
-            if case .remote(let song) = version.locator { !remoteSources.isAnswering(song.source) && !RemoteAudioFiles.shared.isHere(song) } else { false }
-        }
-        return versions.count > 1 ? versions.filter { !isAway($0) } + versions.filter(isAway) : versions
+        guard versions.count > 1 else { return versions }
+        return AudioVersionOrder.forPlayback(versions, quality: AppSettings.shared.serverSongStreamQuality,
+                                             isHere: RemoteAudioFiles.shared.isHere, isAnswering: remoteSources.isAnswering)
     }
 
     // MARK: Songs out of reach
@@ -1100,7 +1101,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
 
         track.availability = resource.newAvailability
         smartController.markPlayable(track.id)
-        track.play(version: resource.versionID ?? track.id)
+        track.play(version: resource.versionID ?? track.id, streamProperties: resource.streamProperties)
         if track.playing.trackID == track.id, let refreshed = resource.refreshedLocator {
             track.mediaLocator = refreshed
             onAudioLocatorResolved?(track.id, refreshed, resource.newAvailability)
@@ -1822,7 +1823,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
     /// that have arrived are reported.
     private func shareConnection() {
         let next = prefetchedResource?.file.remote
-        for case let audio? in [audioFile?.remote, next] where audio.isComplete {
+        for case let audio? in [audioFile?.remote, next] where audio.isOriginal && audio.isComplete {
             onRemoteAudioArrived?(audio.song, audio.fileURL)
         }
         guard audioFile?.remote != nil else { return }
@@ -1949,7 +1950,9 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
 
         let nextTrack = smartController.peekNextForGapless()
         // The playing song keeps its version when it follows itself.
-        if let nextTrack, nextTrack !== currentTrack { nextTrack.play(version: resource.versionID ?? nextTrack.id) }
+        if let nextTrack, nextTrack !== currentTrack {
+            nextTrack.play(version: resource.versionID ?? nextTrack.id, streamProperties: resource.streamProperties)
+        }
         let loudness = nextTrack.map { makeLoudnessPlan(track: $0, url: resource.resolvedURL) }
         guard let loadSegmentID = rendererLoadSegmentID,
               let descriptor = rendererPipeline.append(
@@ -2139,7 +2142,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         brokenVersions = []
         resource.silentSources.forEach { remoteSources.rest($0) }
         advancedTrack.availability = resource.newAvailability
-        advancedTrack.play(version: resource.versionID ?? advancedTrack.id)
+        advancedTrack.play(version: resource.versionID ?? advancedTrack.id, streamProperties: resource.streamProperties)
         if rendererIsBuffering { bufferingChanged(true) }
         if advancedTrack.playing.trackID == advancedTrack.id, let refreshed = resource.refreshedLocator {
             advancedTrack.mediaLocator = refreshed
