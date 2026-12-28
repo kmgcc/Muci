@@ -9,6 +9,9 @@ import Foundation
 
 enum WhatsNewConfig {
 
+    /// Kept at 2.6.0 (Build 30) for patch release 2.6.1 (Build 31): installs
+    /// jumping from 2.5.2 or earlier still see 2.6.0's card, while 2.6.0 users
+    /// skip it and get only the sidebar post-update notice.
     static let targetBuild = AppBuild(30)
 
     private static let lastSeenBuildKey = "kmgccc_player.lastSeenWhatsNewBuild"
