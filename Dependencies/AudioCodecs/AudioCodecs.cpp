@@ -2,6 +2,7 @@
 // Bundle-owned decoding boundary. Each handle belongs to one serial consumer.
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -23,7 +24,7 @@ extern "C" {
 }
 // Audio that is not a plain file: `read` fills the buffer and returns the
 // count, 0 at the end and -1 when reading failed or was given up. `size` is
-// the whole length in bytes.
+// the whole length in bytes, or -1 for a timed stream still arriving.
 struct kmg_audio_stream {
   void *context;
   int (*read)(void *context, int64_t offset, uint8_t *buffer, int size);
@@ -85,6 +86,8 @@ struct StreamReader {
   static int64_t seek(void *opaque, int64_t offset, int whence) {
     auto self = static_cast<StreamReader *>(opaque);
     whence &= ~AVSEEK_FORCE;
+    if (self->source.size < 0 && (whence == AVSEEK_SIZE || whence == SEEK_END))
+      return AVERROR(ENOSYS);
     if (whence == AVSEEK_SIZE)
       return self->source.size;
     if (whence == SEEK_CUR)
@@ -183,7 +186,7 @@ struct Decoder {
     if (rate <= 0 || channels <= 0 || channels > 32 || length <= 0)
       throw std::runtime_error("Audio has no valid sample range");
   }
-  void openStream(const kmg_audio_stream &source) {
+  void openStream(const kmg_audio_stream &source, double durationHint) {
     if (!packet || !frame)
       throw std::bad_alloc();
     reader.source = source;
@@ -201,10 +204,15 @@ struct Decoder {
     if (!format)
       throw std::bad_alloc();
     format->pb = io;
-    openAV(nullptr);
+    // Probing the tail of a live encode would wait for the entire song.
+    // Absolute reads still work: the host keeps the prefix on disk.
+    if (source.size < 0)
+      io->seekable = 0;
+    openAV(nullptr, durationHint);
+    io->seekable = AVIO_SEEKABLE_NORMAL;
     // Only the length of such a file and its bit rate are needed to jump in
     // it; reading everything up to the target would mean downloading it.
-    if (std::string(format->iformat->name) == "mp3" && isConstantRateMP3()) {
+    if (source.size > 0 && std::string(format->iformat->name) == "mp3" && isConstantRateMP3()) {
       if (!nextPacket() || packet->pos < 0 || packet->duration <= 0 ||
           packet->pts == AV_NOPTS_VALUE)
         throw std::runtime_error("MP3 has no first frame");
@@ -264,7 +272,7 @@ struct Decoder {
         return true;
     return false;
   }
-  void openAV(const char *path) {
+  void openAV(const char *path, double durationHint = 0) {
     require(avformat_open_input(&format, path, nullptr, nullptr), "Open audio");
     require(avformat_find_stream_info(format, nullptr), "Read streams");
     stream =
@@ -305,6 +313,8 @@ struct Decoder {
         audioStream->duration != AV_NOPTS_VALUE
             ? audioStream->duration * av_q2d(audioStream->time_base)
             : double(format->duration) / AV_TIME_BASE;
+    if (duration <= 0 && durationHint > 0)
+      duration = durationHint;
     if (std::string(format->iformat->name) == "dsf") {
       const int64_t savedPosition = avio_tell(format->pb);
       if (avio_seek(format->pb, 64, SEEK_SET) < 0)
@@ -340,6 +350,8 @@ struct Decoder {
         << ",\"channels\":" << channels << ",\"bitDepth\":" << bits
         << ",\"frames\":" << length
         << ",\"codec\":" << quote(avcodec_get_name(parameters->codec_id));
+    if (durationHint > 0 && parameters->bit_rate > 0)
+      out << ",\"bitrateKbps\":" << std::llround(parameters->bit_rate / 1000.0);
     const auto descriptor = avcodec_descriptor_get(parameters->codec_id);
     if (descriptor)
       out << ",\"lossless\":"
@@ -773,15 +785,19 @@ kmg_audio_open(const char *path, int area, int track) {
 }
 // The caller keeps `source.context` valid until the handle is closed.
 __attribute__((visibility("default"))) void *
-kmg_audio_open_stream(const kmg_audio_stream *source) {
+kmg_audio_open_timed_stream(const kmg_audio_stream *source, double durationHint) {
   try {
     auto decoder = std::make_unique<Decoder>();
-    decoder->openStream(*source);
+    decoder->openStream(*source, durationHint);
     return decoder.release();
   } catch (const std::exception &e) {
     lastError = e.what();
     return nullptr;
   }
+}
+__attribute__((visibility("default"))) void *
+kmg_audio_open_stream(const kmg_audio_stream *source) {
+  return kmg_audio_open_timed_stream(source, 0);
 }
 __attribute__((visibility("default"))) const char *
 kmg_audio_info(void *handle) {

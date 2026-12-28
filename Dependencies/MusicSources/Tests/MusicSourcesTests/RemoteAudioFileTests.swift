@@ -5,9 +5,9 @@ import Testing
 @Suite struct RemoteAudioFileTests {
     static let song = Data((0..<3_000_000).map { UInt8(truncatingIfNeeded: $0 &* 31 &+ $0 >> 9) })
 
-    func open(_ server: TestServer, allows: @escaping @Sendable (URL) -> Bool = { _ in true }) throws -> RemoteAudioFile {
+    func open(_ server: TestServer, quality: StreamQuality = .original, allows: @escaping @Sendable (URL) -> Bool = { _ in true }) throws -> RemoteAudioFile {
         let port = server.port
-        return try RemoteAudioFile(localURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), allows: allows) {
+        return try RemoteAudioFile(localURL: FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString), quality: quality, allows: allows) {
             URLRequest(url: URL(string: "http://127.0.0.1:\(port)/song")!)
         }
     }
@@ -123,6 +123,46 @@ import Testing
         file.setPaused(false)
         for _ in 0..<300 where !file.isComplete { try await Task.sleep(for: .milliseconds(20)) }
         #expect(file.isComplete)
+    }
+
+    @Test func transcodesPlayBeforeEOFWithoutGuessingAByteRange() async throws {
+        let server = try await TestServer(pace: 30_000) { _, _ in .chunked(Self.song) }
+        let file = try open(server, quality: .standard)
+        defer { file.close() }
+        #expect(try await read(file, 0, 10_000) == Self.song.prefix(10_000))
+        #expect(!file.isComplete)
+        #expect(try await read(file, 2_900_000, 200_000) == Self.song.suffix(100_000))
+        #expect(try file.length() == Int64(Self.song.count))
+        #expect(file.isComplete)
+        #expect(try await read(file, 500, 50) == Self.song[500..<550])
+        #expect(server.requests.count == 1)
+    }
+
+    @Test func anOriginalStillRequiresAByteCount() async throws {
+        let server = try await TestServer { _, _ in .chunked(Self.song.prefix(100)) }
+        let file = try open(server)
+        defer { file.close() }
+        await #expect(throws: RemoteAudioFile.Failure.unknownLength) { try await read(file, 0, 1) }
+    }
+
+    @Test func retryingATranscodeVerifiesThePrefix() async throws {
+        for changed in [false, true] {
+            let server = try await TestServer { _, number in
+                if number == 1 { return .cut(Self.song, after: 50_000) }
+                var data = Self.song
+                if changed { data[0] ^= 1 }
+                return .whole(data)
+            }
+            let file = try open(server, quality: .high)
+            defer { file.close() }
+            if changed {
+                await #expect(throws: RemoteAudioFile.Failure.changed) { try await read(file, 0, Self.song.count) }
+            } else {
+                #expect(try await read(file, 0, Self.song.count) == Self.song)
+            }
+            #expect(server.requests.count == 2)
+            #expect(server.requests.allSatisfy { $0.range == nil })
+        }
     }
 
     @Test func rangesMerge() {

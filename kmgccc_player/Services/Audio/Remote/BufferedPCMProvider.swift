@@ -31,6 +31,7 @@ nonisolated protocol AudioByteSource: AnyObject, Sendable {
 nonisolated final class DecoderByteStream: @unchecked Sendable {
     let source: any AudioByteSource
     var failure: (any Error)?
+    private(set) var usesDurationHint = false
 
     init(_ source: any AudioByteSource) { self.source = source }
 
@@ -42,9 +43,13 @@ nonisolated final class DecoderByteStream: @unchecked Sendable {
     }
 
     /// Waits for the start of the song.
-    func openDecoder() throws -> NativeAudioPCMProvider {
+    func openDecoder(streamDuration: Double = 0) throws -> NativeAudioPCMProvider {
         do {
-            let size = try source.length()
+            // Live encoders may not know their final byte count. If the
+            // library also lacks a duration, wait for the real length.
+            let hint = streamDuration.isFinite && streamDuration > 0 ? streamDuration : 0
+            usesDurationHint = hint > 0
+            let size: Int64 = if usesDurationHint { -1 } else { try source.length() }
             return try NativeAudioPCMProvider(stream: self) { runtime in
                 var description = Description(context: Unmanaged.passUnretained(self).toOpaque(), read: { context, offset, buffer, count in
                     guard let context, let buffer else { return -1 }
@@ -55,7 +60,7 @@ nonisolated final class DecoderByteStream: @unchecked Sendable {
                         return -1
                     }
                 }, size: size)
-                return runtime.openStream(&description)
+                return runtime.openStream(&description, hint)
             }
         } catch { throw failure ?? error }
     }
@@ -277,6 +282,11 @@ private nonisolated final class DecodeBuffer: @unchecked Sendable {
             // Audio cut short by a lost connection is not the end of the song.
             if let failure = stream.failure { throw failure }
             if let pcm, pcm.frames > 0 { return pcm }
+            // A server may end a chunked response cleanly after an encoder
+            // failure. Allow for a rounded library duration, not a silent tail.
+            if stream.usesDurationHint, total - position > Int64(decoder.sourceSampleRate * 1.1) {
+                throw RemoteAudioError.unplayable
+            }
             // The announced length was an estimate and the song is shorter.
             return CanonicalPCM(frames: wanted, channelCount: decoder.sourceChannelCount, sampleRate: decoder.sourceSampleRate,
                                 data: [Float](repeating: 0, count: wanted * decoder.sourceChannelCount))

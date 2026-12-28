@@ -8,6 +8,8 @@ final class TestServer: @unchecked Sendable {
         case file(Data)
         /// Ignores `Range`.
         case whole(Data)
+        /// A live MP3 encoder cannot announce the final length.
+        case chunked(Data)
         /// Hangs up after this many bytes of the answer.
         case cut(Data, after: Int)
         case text(Int, String, String)
@@ -77,6 +79,16 @@ final class TestServer: @unchecked Sendable {
         switch reply {
         case .file(let data): (head, body) = part(data)
         case .whole(let data): (head, body) = ("HTTP/1.1 200 OK\r\nContent-Type: audio/flac\r\nContent-Length: \(data.count)\r\n", data)
+        case .chunked(let data):
+            head = "HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nTransfer-Encoding: chunked\r\n"
+            body = Data()
+            for start in stride(from: 0, to: data.count, by: 4096) {
+                let chunk = data.dropFirst(start).prefix(4096)
+                body.append(contentsOf: "\(String(chunk.count, radix: 16))\r\n".utf8)
+                body.append(chunk)
+                body.append(contentsOf: "\r\n".utf8)
+            }
+            body.append(contentsOf: "0\r\n\r\n".utf8)
         case .cut(let data, let after): (head, body) = part(data); limit = after
         case .text(let status, let type, let text):
             body = Data(text.utf8)

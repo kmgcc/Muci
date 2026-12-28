@@ -18,7 +18,7 @@ public final class RemoteAudioFile: NSObject, @unchecked Sendable {
         case notAudio
         /// The request could not even be made.
         case source(SourceError)
-        /// A stream converted on the fly has no length and cannot be read in parts.
+        /// A file request needs a reliable size to read in parts.
         case unknownLength
         /// The file on the server is not the one reading started with.
         case changed
@@ -38,6 +38,8 @@ public final class RemoteAudioFile: NSObject, @unchecked Sendable {
 
     public let localURL: URL
     private let locate: Locate
+    /// A fresh encode cannot be resumed with byte ranges from an earlier one.
+    private let sequential: Bool
     private let allows: @Sendable (URL) -> Bool
     private let condition = NSCondition()
     private let handle: FileHandle
@@ -58,8 +60,13 @@ public final class RemoteAudioFile: NSObject, @unchecked Sendable {
     private var active = false
     private var writeOffset: Int64 = 0
 
-    public init(localURL: URL, allows: @escaping @Sendable (URL) -> Bool = { _ in true }, locate: @escaping Locate) throws {
+    /// Match the plugin's stream quality. Originals use byte ranges and a
+    /// known size. Converted streams are readable as they arrive, in order.
+    public init(localURL: URL, quality: StreamQuality = .original,
+                allows: @escaping @Sendable (URL) -> Bool = { _ in true }, locate: @escaping Locate) throws {
         self.localURL = localURL
+        sequential = quality != .original
+        servesParts = quality == .original
         self.locate = locate
         self.allows = allows
         guard FileManager.default.createFile(atPath: localURL.path, contents: nil),
@@ -111,7 +118,8 @@ public final class RemoteAudioFile: NSObject, @unchecked Sendable {
     /// Bytes that can be read from `offset` without waiting.
     public func available(at offset: Int64) -> Int64 { condition.withLock { present.end(from: offset) - offset } }
 
-    /// The size of the whole file; waits for the server's first answer.
+    /// Exact byte count. For a live transcode without Content-Length this
+    /// waits for EOF. Playback can read from offset zero without asking.
     public func length() throws -> Int64 {
         condition.lock()
         defer { condition.unlock() }
@@ -182,7 +190,7 @@ public final class RemoteAudioFile: NSObject, @unchecked Sendable {
         guard self.generation == generation, !closed else { return }
         var request = request
         request.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
-        if offset > 0 || end != nil {
+        if !sequential && (offset > 0 || end != nil) {
             request.setValue("bytes=\(offset)-" + (end.map { String($0 - 1) } ?? ""), forHTTPHeaderField: "Range")
         }
         let task = session.dataTask(with: request)
@@ -244,6 +252,18 @@ extension RemoteAudioFile: URLSessionDataDelegate {
         let type = response.mimeType?.lowercased() ?? ""
         guard !type.hasPrefix("text/"), !type.hasSuffix("json"), !type.hasSuffix("xml") else { return stop(.notAudio) }
 
+        if sequential {
+            guard response.statusCode == 200 else { return stop(.refused(status: response.statusCode)) }
+            let size = response.expectedContentLength
+            if size == 0 { return stop(.notAudio) }
+            if size > 0 {
+                guard (total == nil || total == size), size >= present.count else { return stop(.changed) }
+                total = size
+            }
+            condition.broadcast()
+            return completionHandler(.allow)
+        }
+
         let size: Int64
         if response.statusCode == 206 {
             // Content-Range: bytes 0-99/1234
@@ -267,8 +287,25 @@ extension RemoteAudioFile: URLSessionDataDelegate {
         condition.lock()
         defer { condition.unlock() }
         guard isCurrent(dataTask) else { return }
-        let written = data.withUnsafeBytes { pwrite(handle.fileDescriptor, $0.baseAddress, $0.count, off_t(writeOffset)) }
-        guard written == data.count else { return fail(.storage) }
+        // A retry starts the encoder again. Only join the streams if the
+        // entire prefix agrees. Replaying old bytes is not retry progress.
+        var skip = 0
+        if sequential {
+            if let total, Int64(data.count) > total - writeOffset { return fail(.changed) }
+            skip = Int(min(Int64(data.count), present.count - writeOffset))
+            if skip > 0 {
+                var prefix = Data(count: skip)
+                let read = prefix.withUnsafeMutableBytes { pread(handle.fileDescriptor, $0.baseAddress, skip, off_t(writeOffset)) }
+                guard read == skip else { return fail(.storage) }
+                guard prefix == data.prefix(skip) else { return fail(.changed) }
+                writeOffset += Int64(skip)
+                if skip == data.count { return }
+            }
+        }
+        let written = data.withUnsafeBytes { bytes in
+            pwrite(handle.fileDescriptor, bytes.baseAddress?.advanced(by: skip), bytes.count - skip, off_t(writeOffset))
+        }
+        guard written == data.count - skip else { return fail(.storage) }
         present.insert(writeOffset..<writeOffset + Int64(written))
         writeOffset += Int64(written)
         retries = 0
@@ -279,7 +316,16 @@ extension RemoteAudioFile: URLSessionDataDelegate {
         condition.lock()
         defer { condition.unlock() }
         guard isCurrent(task) else { return }
-        if error == nil { fillNextGap() } else { retry() }
+        if error != nil {
+            retry()
+        } else if sequential {
+            guard writeOffset > 0 else { return fail(.notAudio) }
+            guard writeOffset == present.count, total == nil || total == writeOffset else { return fail(.changed) }
+            total = writeOffset
+            active = false
+        } else {
+            fillNextGap()
+        }
         condition.broadcast()
     }
 }

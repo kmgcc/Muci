@@ -42,6 +42,7 @@ nonisolated struct AudioDecoderInfo: Decodable, Sendable {
     var compilation: String?
     var artwork: String?
     var lossless: Bool?
+    var bitrateKbps: Int?
     var channelMask: UInt64?
     var programStart: Int64?
     var area: Int?
@@ -53,13 +54,14 @@ nonisolated struct AudioDecoderInfo: Decodable, Sendable {
             bitDepth: bitDepth > 0 ? bitDepth : nil, channelCount: channels)
         properties.decodedSampleRateHz = Int(sampleRate)
         properties.isLossless = lossless
+        properties.bitrateKbps = bitrateKbps
         return properties
     }
 }
 
 nonisolated final class AudioCodecRuntime: @unchecked Sendable {
     typealias Open = @convention(c) (UnsafePointer<CChar>, Int32, Int32) -> UnsafeMutableRawPointer?
-    typealias OpenStream = @convention(c) (UnsafeRawPointer) -> UnsafeMutableRawPointer?
+    typealias OpenStream = @convention(c) (UnsafeRawPointer, Double) -> UnsafeMutableRawPointer?
     typealias Info = @convention(c) (UnsafeMutableRawPointer) -> UnsafePointer<CChar>
     typealias Read = @convention(c) (UnsafeMutableRawPointer, UnsafeMutablePointer<Float>, Int32) -> Int32
     typealias Seek = @convention(c) (UnsafeMutableRawPointer, Int64) -> Int32
@@ -84,7 +86,7 @@ nonisolated final class AudioCodecRuntime: @unchecked Sendable {
         }
         do {
             open = try symbol("kmg_audio_open", as: Open.self)
-            openStream = try symbol("kmg_audio_open_stream", as: OpenStream.self)
+            openStream = try symbol("kmg_audio_open_timed_stream", as: OpenStream.self)
             info = try symbol("kmg_audio_info", as: Info.self)
             read = try symbol("kmg_audio_read", as: Read.self)
             seek = try symbol("kmg_audio_seek", as: Seek.self)
