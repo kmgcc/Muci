@@ -73,12 +73,21 @@ final class MotionArtworkFrameRenderingTests: XCTestCase {
             handoffStyle: .directLiftOff,
             owner: secondOwner
         ))
+        // A measurement reaches the page only while the motion artwork is on screen.
+        XCTAssertNil(coordinator.sourceGeometry)
+
+        let resource = MotionArtworkResource(
+            url: URL(fileURLWithPath: "/motion-artwork-test/clip.mp4"), startTime: 0, duration: 8
+        )
+        coordinator.enter(resource: resource, fallbackPoster: nil, motionPolicy: .full, motionTokens: .standard)
+        XCTAssertEqual(coordinator.sourceGeometry?.owner, secondOwner)
 
         coordinator.removeSourceGeometry(owner: firstOwner)
         XCTAssertEqual(coordinator.sourceGeometry?.owner, secondOwner)
 
         coordinator.removeSourceGeometry(owner: secondOwner)
         XCTAssertNil(coordinator.sourceGeometry)
+        coordinator.resetImmediately()
     }
 
     func testMeasureViewportFrameAccountsForAncestorLayerScaleAndOffset() throws {
