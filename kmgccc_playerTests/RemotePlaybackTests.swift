@@ -308,6 +308,8 @@ final class RemotePlaybackTests: XCTestCase {
                 // All that is left is to wait: never another place of the song.
                 guard case .waiting = provider.readiness(at: far, frames: 4096) else { return XCTFail("plays the wrong place") }
                 try await until(5) { server.requests.count == 2 }
+                // Jumping away before the beginnings are compared would only ask once more.
+                try await Task.sleep(for: .seconds(1))
                 try provider.seek(to: 48_000)
                 waitUntilReady(provider, at: 48_000, frames: 4096)
                 try provider.seek(to: far)
