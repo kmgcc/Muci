@@ -37,7 +37,6 @@ struct StoreDetailHeaderView: View {
     @State private var isShowingDescriptionReader = false
     @State private var isEditing = false
     @State private var downloadOffer = LibraryDownloads.Offer()
-    @State private var isRemovingDownloads = false
     @Environment(\.libraryTrackActions) private var trackActions
 
     private struct DownloadKey: Equatable {
@@ -250,19 +249,7 @@ struct StoreDetailHeaderView: View {
                                      symbolName: "pencil", action: edit)
                         .help(header.kind == .playlist ? (isEditing ? "保存" : "编辑") : "编辑信息")
                 }
-                if let downloads = trackActions.downloads, let selection, !downloadOffer.isEmpty {
-                    HeaderEditButton(isEditing: downloadOffer.isDone, colorScheme: colorScheme, buttonHeight: buttonHeight, symbolName: "arrow.down") {
-                        if downloadOffer.isDone { isRemovingDownloads = true } else { downloads.download(.page(selection), downloadOffer) }
-                    }
-                    .help(downloadOffer.isDone ? "移除下载" : "下载")
-                    .accessibilityLabel(downloadOffer.isDone ? "移除下载" : "下载")
-                    .confirmationDialog("移除“\(header.title)”的下载？", isPresented: $isRemovingDownloads) {
-                        Button("移除下载", role: .destructive) { downloads.remove(.page(selection), downloadOffer) }
-                        Button("取消", role: .cancel) {}
-                    } message: {
-                        Text("歌曲仍在资料库中，联网时可以播放。")
-                    }
-                }
+                downloadButton
                 if case .playlist(let id) = selection, let session, session.capabilities.followsFolders, header.server == nil {
                     PlaylistSourceButton(session: session, playlistID: id, playlistName: header.title, isEditing: isEditing, buttonHeight: buttonHeight)
                         .id(id)
@@ -271,6 +258,33 @@ struct StoreDetailHeaderView: View {
         }
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: Self.artworkSide, maxHeight: Self.artworkSide,
                alignment: .leading)
+    }
+
+    /// Asks for the page's songs, then shows them arrive, then is gone.
+    @ViewBuilder
+    private var downloadButton: some View {
+        if let downloads = trackActions.downloads, let selection {
+            if !downloadOffer.waiting.isEmpty {
+                let total = downloadOffer.remove.count, done = total - downloadOffer.waiting.count
+                let service = downloads.session?.downloads
+                let arriving = service?.arriving.map { downloadOffer.waiting.contains($0.trackID) } == true ? service?.arrivingFraction ?? 0 : 0
+                HeaderDownloadProgress(fraction: (Double(done) + arriving) / Double(total), colorScheme: colorScheme, buttonHeight: buttonHeight)
+                    .help("正在下载，已完成 \(done) / \(total) 首")
+                    .accessibilityElement()
+                    .accessibilityLabel("正在下载，已完成 \(done) / \(total) 首")
+            } else if !downloadOffer.download.isEmpty, !downloadOffer.isFollowed {
+                HeaderEditButton(isEditing: false, colorScheme: colorScheme, buttonHeight: buttonHeight, symbolName: "arrow.down") {
+                    let asked = downloadOffer
+                    // At once; the list of downloads follows a moment later.
+                    downloadOffer.waiting = asked.download
+                    downloadOffer.remove = Array(Set(asked.remove).union(asked.download))
+                    let request = downloads.download(.page(selection), asked)
+                    Task { if await !request.value { downloadOffer = asked } }
+                }
+                .help("下载")
+                .accessibilityLabel("下载")
+            }
+        }
     }
 
     private var topContent: some View {

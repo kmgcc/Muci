@@ -896,7 +896,10 @@ private struct StoreFolderContent: View {
                     .lineLimit(1)
             }
             Spacer(minLength: 8)
-            if page.serverID != nil { downloadMark(track) }
+            if page.serverID != nil, let downloads = session.downloads {
+                SongDownloadMark(service: downloads, trackID: track.id)
+                    .foregroundStyle(.secondary)
+            }
             if !track.path.isEmpty {
                 Text(page.shownPath(of: track))
                     .font(.caption2)
@@ -933,22 +936,6 @@ private struct StoreFolderContent: View {
             )
         }
         .contextMenuWithVisibleIcons { trackMenu(track, source: source) }
-    }
-
-    @ViewBuilder
-    private func downloadMark(_ track: FolderTrackRow) -> some View {
-        if session.downloads?.arriving?.trackID == track.id {
-            ProgressView()
-                .controlSize(.mini)
-                .accessibilityLabel("正在下载")
-        } else if let download = session.downloads?.state(of: track.id) {
-            let label = download.fileName != nil ? "已下载" : download.problemText ?? "等待下载"
-            Image(systemName: download.fileName != nil ? "arrow.down.circle.fill" : download.problem != nil ? "exclamationmark.circle" : "arrow.down.circle.dotted")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .help(label)
-                .accessibilityLabel(label)
-        }
     }
 
     @ViewBuilder

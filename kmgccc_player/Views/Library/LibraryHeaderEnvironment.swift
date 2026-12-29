@@ -168,35 +168,53 @@ struct HeaderEditButton: View {
         Button(action: action) {
             Image(systemName: isEditing ? "checkmark" : symbolName)
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(
-                    isEditing
-                        ? .white
-                        : presentedAccentColor.opacity(colorScheme == .dark ? 0.96 : 0.88)
-                )
+                .foregroundStyle(presentedAccentColor.opacity(colorScheme == .dark ? 0.96 : 0.88))
                 .frame(width: buttonHeight, height: buttonHeight)
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .background {
-            if isEditing {
-                Circle()
-                    .fill(presentedAccentColor)
-            }
-        }
-        .background {
-            Circle()
-                .fill(Color.black.opacity(colorScheme == .dark ? 0.22 : 0.08))
-        }
-        .glassEffect(.clear, in: Circle())
-        .overlay {
-            Circle()
-                .strokeBorder(Color.white.opacity(0.15), lineWidth: 0.5)
-                .allowsHitTesting(false)
-        }
-        .clipShape(Circle())
+        .modifier(HeaderCircleGlass(colorScheme: colorScheme))
         .transaction { transaction in
             transaction.animation = nil
         }
+    }
+}
+
+/// How far a page's downloads have come, in the place of its button.
+struct HeaderDownloadProgress: View {
+    @Environment(\.libraryPresentedAccentColor) private var presentedAccentColor
+
+    let fraction: Double
+    let colorScheme: ColorScheme
+    let buttonHeight: CGFloat
+
+    var body: some View {
+        ProgressView(value: fraction)
+            .progressViewStyle(.circular)
+            .controlSize(.small)
+            .tint(presentedAccentColor.opacity(colorScheme == .dark ? 0.96 : 0.88))
+            .frame(width: buttonHeight, height: buttonHeight)
+            .modifier(HeaderCircleGlass(colorScheme: colorScheme))
+    }
+}
+
+/// Only the play button is filled with the page's color.
+private struct HeaderCircleGlass: ViewModifier {
+    let colorScheme: ColorScheme
+
+    func body(content: Content) -> some View {
+        content
+            .background {
+                Circle()
+                    .fill(Color.black.opacity(colorScheme == .dark ? 0.22 : 0.08))
+            }
+            .glassEffect(.clear, in: Circle())
+            .overlay {
+                Circle()
+                    .strokeBorder(Color.white.opacity(0.15), lineWidth: 0.5)
+                    .allowsHitTesting(false)
+            }
+            .clipShape(Circle())
     }
 }
 

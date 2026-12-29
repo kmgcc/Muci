@@ -21,11 +21,10 @@ struct LibraryDownloads {
         var download: [String] = []
         /// Songs with one, or waiting for it.
         var remove: [String] = []
+        /// Those of `remove` still on their way.
+        var waiting: [String] = []
         /// A playlist whose later songs follow.
         var isFollowed = false
-
-        var isEmpty: Bool { download.isEmpty && remove.isEmpty && !isFollowed }
-        var isDone: Bool { isFollowed || (download.isEmpty && !remove.isEmpty) }
     }
 
     weak var session: StoreLibrarySession?
@@ -45,6 +44,7 @@ struct LibraryDownloads {
         var offer = Offer()
         offer.download = onServers.filter { service.state(of: $0).map { $0.problem != nil } ?? true }
         offer.remove = ids.filter { service.state(of: $0) != nil }
+        offer.waiting = offer.remove.filter { service.state(of: $0)?.isWaiting == true }
         if case .page(.playlist(let id)) = subject { offer.isFollowed = service.downloads.playlists.contains(id) }
         return offer
     }
@@ -67,27 +67,33 @@ struct LibraryDownloads {
         }
     }
 
-    func download(_ subject: Subject, _ offer: Offer) {
+    /// False: it could not be asked for.
+    @discardableResult
+    func download(_ subject: Subject, _ offer: Offer) -> Task<Bool, Never> {
         attempt("未能开始下载") { service in
             if case .page(.playlist(let id)) = subject { return try await service.follow(playlist: id, true) }
             try await service.request(offer.download)
         }
     }
 
-    func remove(_ subject: Subject, _ offer: Offer) {
+    @discardableResult
+    func remove(_ subject: Subject, _ offer: Offer) -> Task<Bool, Never> {
         attempt("未能移除下载") { service in
             if case .page(.playlist(let id)) = subject, offer.isFollowed { return try await service.follow(playlist: id, false) }
             try await service.remove(offer.remove)
         }
     }
 
-    private func attempt(_ notice: String, _ body: @escaping @MainActor (StoreDownloadService) async throws -> Void) {
-        guard let service = session?.downloads else { return }
-        Task {
+    private func attempt(_ notice: String, _ body: @escaping @MainActor (StoreDownloadService) async throws -> Void) -> Task<Bool, Never> {
+        let service = session?.downloads
+        return Task {
+            guard let service else { return false }
             do { try await body(service) } catch {
                 Log.error("[Downloads] \(notice): \(error)", category: .library)
                 uiState?.showSidebarNotice(notice, style: .warning)
+                return false
             }
+            return true
         }
     }
 }
@@ -100,15 +106,22 @@ struct DownloadMenuItems: View {
     var body: some View {
         if let downloads {
             let offer = downloads.offer(for: subject)
-            if !offer.isEmpty {
-                if !offer.download.isEmpty, !offer.isFollowed {
+            let downloadsMore = !offer.download.isEmpty && !offer.isFollowed
+            if downloadsMore || removes(offer) {
+                if downloadsMore {
                     Button { downloads.download(subject, offer) } label: { Label("下载", systemImage: "arrow.down.circle") }
                 }
-                if !offer.remove.isEmpty || offer.isFollowed {
+                if removes(offer) {
                     Button { downloads.remove(subject, offer) } label: { Label("移除下载", systemImage: "minus.circle") }
                 }
                 Divider()
             }
         }
+    }
+
+    /// The files of a whole page are let go of by selecting its songs; only a
+    /// playlist that keeps downloading can be told to stop.
+    private func removes(_ offer: LibraryDownloads.Offer) -> Bool {
+        if case .page = subject { offer.isFollowed } else { !offer.remove.isEmpty }
     }
 }

@@ -115,6 +115,8 @@ struct TrackRowView<MenuContent: View>: View {
     /// Album rows identify a track by its catalog position rather than its
     /// cover. Lists that show covers keep the default.
     let showsArtwork: Bool
+    /// Libraries with servers mark the songs kept here, beside the length.
+    let downloads: StoreDownloadService?
     let onTap: (_ isShiftPressed: Bool) -> Void
     let onLyricSnippetTap: (() -> Void)?
     let onRowAppear: (() -> Void)?
@@ -165,6 +167,7 @@ struct TrackRowView<MenuContent: View>: View {
         revealHighlight: Bool = false,
         leadingIndexText: String? = nil,
         showsArtwork: Bool = true,
+        downloads: StoreDownloadService? = nil,
         onTap: @escaping (_ isShiftPressed: Bool) -> Void,
         onLyricSnippetTap: (() -> Void)? = nil,
         onRowAppear: (() -> Void)? = nil,
@@ -187,6 +190,7 @@ struct TrackRowView<MenuContent: View>: View {
         self.revealHighlight = revealHighlight
         self.leadingIndexText = leadingIndexText
         self.showsArtwork = showsArtwork
+        self.downloads = downloads
         self.onTap = onTap
         self.onLyricSnippetTap = onLyricSnippetTap
         self.onRowAppear = onRowAppear
@@ -310,6 +314,17 @@ struct TrackRowView<MenuContent: View>: View {
             } else {
                 Color.clear
                     .frame(width: playingIndicatorColumnWidth)
+            }
+
+            if let downloads {
+                // The room is kept without a mark, so that columns line up.
+                Color.clear
+                    .frame(width: Constants.Layout.TrackRow.downloadMarkWidth, height: Constants.Layout.TrackRow.downloadMarkWidth)
+                    .overlay {
+                        SongDownloadMark(service: downloads, trackID: model.id.uuidString)
+                            .foregroundStyle(effectiveRowTertiaryColor)
+                    }
+                    .padding(.trailing, -Constants.Layout.TrackRow.horizontalSpacing / 2)
             }
 
             Text(model.durationText)
@@ -874,6 +889,7 @@ extension TrackRowView: Equatable where MenuContent: View {
             && lhs.revealHighlight == rhs.revealHighlight
             && lhs.leadingIndexText == rhs.leadingIndexText
             && lhs.showsArtwork == rhs.showsArtwork
+            && lhs.downloads === rhs.downloads
             && (lhs.onLyricSnippetTap == nil) == (rhs.onLyricSnippetTap == nil)
             && lhs.rowPrimaryColor == rhs.rowPrimaryColor
             && lhs.rowSecondaryColor == rhs.rowSecondaryColor

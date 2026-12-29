@@ -358,6 +358,7 @@ struct TrackInfoEditorCore: View {
                 confidence: metadataConfidence
             )
             if let trackID = lyricsSearchTrack?.id {
+                TrackStatusSection(trackID: trackID)
                 TrackLoudnessMetadataSection(trackIDs: [trackID])
             }
         }

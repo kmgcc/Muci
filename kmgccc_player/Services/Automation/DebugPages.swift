@@ -90,6 +90,7 @@ enum DebugPages {
             case "plugin":
                 AnyView(PluginDetailSettingsView(pluginID: plugin.id).groupBoxStyle(SettingsWindowGroupBoxStyle()).frame(width: 760, height: 520))
             case "track": AnyView(TrackEditSheet(editor: StoreTrackEditor(session: session), trackID: try trackID(params)))
+            case "status": AnyView(TrackStatusSection(trackID: try trackID(params)).padding(20).frame(width: 550))
             case "sources":
                 AnyView(TrackSourcesSection(editor: StoreTrackEditor(session: session), trackID: try trackID(params)).padding(20).frame(width: 550))
             default: throw DebugActionError("Unknown sheet.")
@@ -144,6 +145,34 @@ enum DebugPages {
         case "page.playlist":
             appSession.storeSession?.browse?.select(.playlist(params["list"]?.stringValue ?? ""))
             appSession.uiState.showLibrary()
+
+        case "page.browse":
+            let place: BrowseSelection = params["artist"]?.stringValue.map(BrowseSelection.artist) ?? params["album"]?.stringValue.map(BrowseSelection.album) ?? .allSongs
+            appSession.storeSession?.browse?.select(place)
+            appSession.uiState.showLibrary()
+
+        // What a right click on a row of the list would offer.
+        case "page.menu":
+            let row = Int(params["row"]?.numberValue ?? 0)
+            func tables(_ view: NSView) -> [NSTableView] { (view as? NSTableView).map { [$0] } ?? view.subviews.flatMap(tables) }
+            let lists = NSApp.windows.filter(\.isVisible).compactMap(\.contentView).flatMap(tables).filter { $0.numberOfRows > row && $0.numberOfColumns == 1 }
+            guard let list = lists.max(by: { $0.frame.width < $1.frame.width }), let cell = list.view(atColumn: 0, row: row, makeIfNecessary: false),
+                  let window = cell.window else { throw DebugActionError("No such row on screen.") }
+            let point = cell.convert(NSPoint(x: cell.bounds.midX, y: cell.bounds.midY), to: nil)
+            guard let event = NSEvent.mouseEvent(with: .rightMouseDown, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) else { break }
+            var view = window.contentView?.hitTest(window.contentView?.superview?.convert(point, from: nil) ?? point), menu: NSMenu?
+            while menu == nil, let current = view {
+                menu = current.menu(for: event)
+                view = current.superview
+            }
+            guard let menu else { throw DebugActionError("The row has no menu.") }
+            menu.update()
+            if let title = params["choose"]?.stringValue {
+                guard let index = menu.items.firstIndex(where: { $0.title == title }) else { throw DebugActionError("Not in the menu.") }
+                menu.performActionForItem(at: index)
+            }
+            return .object(["items": .array(menu.items.map { .string($0.title) })])
 
         case "page.search":
             appSession.storeSession?.browse?.folderSearchText = params["text"]?.stringValue ?? ""

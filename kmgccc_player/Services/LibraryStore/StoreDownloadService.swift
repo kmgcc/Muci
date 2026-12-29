@@ -43,7 +43,8 @@ final class StoreDownloadService: BackgroundWorkSource {
     @ObservationIgnored private let folder: URL
     /// Playback waits for the network itself.
     @ObservationIgnored private let isPlaybackLoading: @MainActor () -> Bool
-    @ObservationIgnored private var states: [String: ServerDownload] = [:]
+    /// Observed, so that menus and marks follow a song's download.
+    private var states: [String: ServerDownload] = [:]
     @ObservationIgnored private var knownFiles: Set<String> = []
     /// Servers that did not answer, and when to ask again.
     @ObservationIgnored private var resting: [String: ContinuousClock.Instant] = [:]
@@ -104,7 +105,10 @@ final class StoreDownloadService: BackgroundWorkSource {
 
     func request(_ tracks: [String]) async throws { try await session?.write { try await $0.requestDownloads(tracks) } }
 
-    func remove(_ tracks: [String]) async throws { try await session?.write { try await $0.removeDownloads(tracks) } }
+    func remove(_ tracks: [String]) async throws {
+        try await session?.write { try await $0.removeDownloads(tracks) }
+        for track in tracks { states[track] = nil }
+    }
 
     func follow(playlist: String, _ follows: Bool) async throws {
         let liked = AppSettings.shared.downloadsLikedSongs
@@ -113,6 +117,27 @@ final class StoreDownloadService: BackgroundWorkSource {
 
     /// The song's download, asked for or done.
     func state(of track: String) -> ServerDownload? { states[track] }
+
+    enum Mark: Equatable {
+        /// How much of it is here, 0 to 1.
+        case arriving(Double)
+        case waiting
+        case done
+        case failed(String)
+    }
+
+    /// What a list shows for the song; nil when it is not downloaded.
+    func mark(of track: String) -> Mark? {
+        guard let song = states[track] else { return nil }
+        if song.isWaiting { return arriving?.trackID == track ? .arriving(arrivingFraction) : .waiting }
+        if song.fileName != nil { return .done }
+        return .failed(song.problemText ?? "服务器上已没有这首歌")
+    }
+
+    var arrivingFraction: Double {
+        guard let arriving, arriving.total > 0 else { return 0 }
+        return min(1, Double(arriving.received) / Double(arriving.total))
+    }
 
     var waiting: [ServerDownload] { downloads.songs.filter(\.isWaiting) }
     var failed: [ServerDownload] { downloads.songs.filter { $0.problem != nil } }
@@ -152,8 +177,10 @@ final class StoreDownloadService: BackgroundWorkSource {
     /// arrived meanwhile is not in the list yet, and its file stays.
     private func show(_ value: ServerDownloads, known: Set<String> = []) {
         guard !isStopped else { return }
-        if downloads != value { downloads = value }
-        states = Dictionary(value.songs.map { ($0.trackID, $0) }) { first, _ in first }
+        if downloads != value {
+            downloads = value
+            states = Dictionary(value.songs.map { ($0.trackID, $0) }) { first, _ in first }
+        }
         let folder = folder
         files.setDownloads(Dictionary(value.songs.compactMap { song in
             song.fileName.map { (song.remote, folder.appendingPathComponent($0)) }
@@ -269,6 +296,9 @@ final class StoreDownloadService: BackgroundWorkSource {
             // From here on the download is what plays.
             files.drop(song.remote)
             knownFiles.insert(name)
+            // Until the list is read again.
+            states[song.trackID]?.fileName = name
+            states[song.trackID]?.isOutdated = false
             return .completed
         } catch is CancellationError {
             return .cancelled
