@@ -80,6 +80,11 @@ nonisolated enum RemoteAudioOpener {
             (file, source) = (arrived, bytes)
             original = true
         } else {
+            // A conversion does not say how long it is before its end, an hour of
+            // music later perhaps. A server that lists no length, or one this
+            // short, could not read the file: the original tells at once, and
+            // the library knows the next time.
+            let quality = durationHint < 10 ? .original : quality
             original = quality == .original
             file = try files.newFile()
             do { source = try sources.audio(of: song, quality: quality, into: file) }
@@ -96,10 +101,7 @@ nonisolated enum RemoteAudioOpener {
                     Thread.detachNewThread {
                         continuation.resume(with: Result {
                             let stream = DecoderByteStream(source)
-                            // A length this short is more likely a file the server could
-                            // not read than a song; the real one is waited for.
-                            let hint = original || durationHint < 10 ? 0 : durationHint
-                            let decoder = try stream.openDecoder(streamDuration: hint)
+                            let decoder = try stream.openDecoder(streamDuration: original ? 0 : durationHint)
                             return BufferedPCMProvider(decoder: decoder, stream: stream)
                         })
                     }
