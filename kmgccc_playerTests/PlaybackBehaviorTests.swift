@@ -234,11 +234,11 @@ final class PlaybackBehaviorTests: XCTestCase {
         pipeline.onProgress = { clock in latestClock.set(clock) }
 
         // 1. Switching while unloaded commits both explicit device and default return.
-        pipeline.setAudioOutputDeviceUniqueID(deviceUID)
+        pipeline.setAudioOutputDevice(uniqueID: deviceUID, latencySeconds: 0)
         try await waitUntil("unloaded switch reports device UID") {
             reported.snapshot.contains(deviceUID)
         }
-        pipeline.setAudioOutputDeviceUniqueID(nil)
+        pipeline.setAudioOutputDevice(uniqueID: nil, latencySeconds: 0)
         try await waitUntil("unloaded return to default reports nil") {
             reported.snapshot.last.flatMap { $0 } == nil && reported.snapshot.count >= 2
         }
@@ -257,7 +257,7 @@ final class PlaybackBehaviorTests: XCTestCase {
         let clockBeforeExplicit = latestClock.value
         let countBeforeExplicit = reported.snapshot.count
 
-        pipeline.setAudioOutputDeviceUniqueID(deviceUID)
+        pipeline.setAudioOutputDevice(uniqueID: deviceUID, latencySeconds: 0)
         try await waitUntil("playing switch to explicit device publishes UID") {
             reported.snapshot.count > countBeforeExplicit && reported.snapshot.last == .some(deviceUID)
         }
@@ -267,7 +267,7 @@ final class PlaybackBehaviorTests: XCTestCase {
 
         let clockBeforeDefault = latestClock.value
         let countBeforeDefault = reported.snapshot.count
-        pipeline.setAudioOutputDeviceUniqueID(nil)
+        pipeline.setAudioOutputDevice(uniqueID: nil, latencySeconds: 0)
         try await waitUntil("playing switch back to default publishes nil") {
             reported.snapshot.count > countBeforeDefault && reported.snapshot.last == .some(nil)
         }
@@ -280,7 +280,7 @@ final class PlaybackBehaviorTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(350))
         let pausedClock = latestClock.value
         let countBeforePausedSwitch = reported.snapshot.count
-        pipeline.setAudioOutputDeviceUniqueID(deviceUID)
+        pipeline.setAudioOutputDevice(uniqueID: deviceUID, latencySeconds: 0)
         try await waitUntil("paused switch publishes device UID") {
             reported.snapshot.count > countBeforePausedSwitch && reported.snapshot.last == .some(deviceUID)
         }

@@ -207,18 +207,28 @@ nonisolated enum RendererRecoveryTimeline {
     }
 }
 
+/// The device needs PCM before its presentation time. Only producer deadlines
+/// use this lead. Sample timestamps and the presentation clock stay unchanged.
+nonisolated struct RendererOutputBuffering {
+    let deviceLatencySeconds: Double
+
+    func targetAheadSeconds(dspEnabled: Bool) -> Double {
+        // DSP edits take effect at the next produced block. Reserve 250 ms
+        // for feeding after allowing for the output device's own latency.
+        dspEnabled ? deviceLatencySeconds + 0.25 : 1.5
+    }
+
+    func isSupplyLow(queuedThrough endPTS: Double, clock: Double) -> Bool {
+        endPTS - clock < deviceLatencySeconds + 0.04
+    }
+}
+
 public nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
     private static let pipelineLog = Logger(
         subsystem: "kmg.myplayer2",
         category: "renderer-pipeline"
     )
 
-    static let targetAheadSeconds: Double = 1.5
-    /// Queued output depth while the DSP chain is on. A parameter edit can only
-    /// take effect where the queued output ends, so this depth is also how long
-    /// the change waits before it is audible. It exists to absorb producer
-    /// hiccups, and the 30 Hz top-up below refills it, so it stays short.
-    private static let dspTargetAheadSeconds: Double = 0.25
     /// Feed top-up cadence. Independent of the ahead target so a deep queue does
     /// not also mean a slow refill after a flush, a seek or a dry renderer.
     private static let feedTopUpInterval: TimeInterval = 1.0 / 30.0
@@ -230,7 +240,7 @@ public nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
     private static let dspReplacementByteLimit = 24 * 1_024 * 1_024
     /// Bounded chase of blocks produced while a replacement was preparing.
     private static let dspPreparationMaximumExtensions = 3
-    /// Headroom the swap point must keep ahead of the play clock before the
+    /// Headroom the swap point must keep beyond the device deadline before the
     /// queued output is flushed and replaced. The whole flush round trip has to
     /// fit inside this window; a shorter one lets the renderer run dry, which is
     /// audible. When it cannot be met the swap waits for the queue horizon
@@ -253,6 +263,13 @@ public nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
             return dspOutputBoundaries.count
         }
         return pipelineQueue.sync { dspOutputBoundaries.count }
+    }
+
+    var queueAheadLimitForTesting: Double {
+        if DispatchQueue.getSpecific(key: pipelineQueueKey) != nil {
+            return dspQueueAheadLimitSeconds()
+        }
+        return pipelineQueue.sync { dspQueueAheadLimitSeconds() }
     }
 
     var synchronizerAnchorMutationCountForTesting: Int {
@@ -547,18 +564,13 @@ public nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
     private var desiredDSPContext = DSPEqualLoudnessContext.inactive
     private var dspContext = DSPEqualLoudnessContext.inactive
     private var loudnessRamp: LoudnessGainRamp?
-    /// Volume normalization keeps the short queue so a switch is heard soon.
-    private var loudnessNormalizationActive = false
-    /// Set while queued output is being flushed to re-render it from an
-    /// earlier boundary; the producer stays paused until the flush returns.
-    private var producerRewindID: UUID?
     private var lastAudibleLoudness: (segmentID: UUID, gainDB: Double)?
     private var lastSupplyShortfallReport: TimeInterval = 0
     private static let defaultGainGlideSeconds = 0.25
     private static let gaplessGainGlideSeconds = 0.008
 
     private var isProducerHeld: Bool {
-        activeDSPTransaction != nil || producerRewindID != nil
+        activeDSPTransaction != nil
     }
     private let outputGainController: PlaybackOutputGainController
     /// Core Audio UID currently selected for this renderer. On macOS the
@@ -566,6 +578,7 @@ public nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
     /// this value explicit avoids falling back to a host-time clock during a
     /// route transition.
     private var audioOutputDeviceUniqueID: String?
+    private var outputBuffering = RendererOutputBuffering(deviceLatencySeconds: 0)
 
     /// Explicit loads/seeks and system auto-flushes share the same renderer
     /// queue. These fields prevent a notification queued during an explicit
@@ -753,16 +766,8 @@ public nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
         }
     }
 
-    /// Keeps the short queue while volume normalization is on, so switching it
-    /// or retargeting a gain is heard within one short queue depth.
-    public func setLoudnessNormalizationActive(_ active: Bool) {
-        pipelineQueue.async { [weak self] in self?.loudnessNormalizationActive = active }
-    }
-
-    /// Retargets the chain-head loudness gain of a queued source. The current
-    /// source glides to the new gain over `glideSeconds`; when the queued
-    /// output is deep, it is re-rendered from a safe boundary so the change
-    /// starts within a few hundred milliseconds instead of after the queue.
+    /// Apply the latest target as soon as this segment produces its next block.
+    /// Already queued PCM keeps its gain and its place on the timeline.
     public func setNormalizationGain(_ gain: Double, forSegment segmentID: UUID, glideSeconds: Double) {
         pipelineQueue.async { [weak self] in
             guard let self,
@@ -771,11 +776,6 @@ public nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
             guard abs(self.segments[index].normalizationGain - bounded) > 1e-9 else { return }
             self.segments[index].normalizationGain = bounded
             self.segments[index].pendingGainGlideSeconds = max(0.001, glideSeconds)
-            let clock = self.currentSynchronizerClockSeconds()
-            let audibleSegment = self.activeSegmentID(atTimelineClock: clock)
-            if audibleSegment == segmentID, self.nextPresentationTime - clock > 0.45 {
-                self.rewindProducerForGainChange(segmentID: segmentID)
-            }
         }
     }
 
@@ -1096,11 +1096,16 @@ public nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
         }
     }
 
+    /// Preserve data the device already needs and analysis already published.
+    private func earliestReplaceablePTS(at clock: Double) -> Double {
+        let analysisThrough = clock + analysisLeadSeconds - analysisDeliveryLeadSeconds + 0.005
+        return max(clock + outputBuffering.deviceLatencySeconds, analysisThrough)
+    }
+
     private func replacementBoundary(afterPTS: Double?) -> DSPOutputBoundary? {
         let clock = currentSynchronizerClockSeconds()
-        let analysisThrough = clock + analysisLeadSeconds - analysisDeliveryLeadSeconds + 0.005
         let lead = max(Self.dspFlushSafetySeconds, dspPreparationSeconds * 1.5 + 0.04)
-        let target = max(max(clock, analysisThrough) + lead, (afterPTS ?? 0) + 0.03)
+        let target = max(earliestReplaceablePTS(at: clock) + lead, (afterPTS ?? 0) + 0.03)
         return dspOutputBoundaries.first {
             $0.presentationTime >= target && $0.presentationTime < nextPresentationTime - 0.000_001
         }
@@ -1204,7 +1209,7 @@ public nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
                     self.installDSPAtQueueHorizon(plan.request, processor: processor)
                 case .success(let transaction):
                     let clock = self.currentSynchronizerClockSeconds()
-                    let safe = max(clock, clock + self.analysisLeadSeconds - self.analysisDeliveryLeadSeconds + 0.005) + 0.02
+                    let safe = self.earliestReplaceablePTS(at: clock) + 0.02
                     guard transaction.startPTS > safe else {
                         // A slow preparation never stops or rewinds playback.
                         // Adopt its plan at the next produced block instead.
@@ -1506,13 +1511,8 @@ public nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
             return
         }
         let clock = currentSynchronizerClockSeconds()
-        let analysisPublishedThrough = clock + analysisLeadSeconds
-            - analysisDeliveryLeadSeconds + 0.005
-        let swapPoint = max(clock, analysisPublishedThrough)
-        // The flush removes every queued buffer from the swap point on, so the
-        // renderer only has `swapPoint - clock` left to cover the round trip
-        // that re-enqueues the replaced output.
-        let margin = transaction.startPTS - swapPoint
+        // The remaining output must cover the entire flush and refill.
+        let margin = transaction.startPTS - earliestReplaceablePTS(at: clock)
         guard margin >= Self.dspFlushSafetySeconds else {
             Self.pipelineLog.info(
                 "dsp apply: swap point \(transaction.startPTS, format: .fixed(precision: 3))s is only \(margin, format: .fixed(precision: 3))s ahead; waiting for the queue horizon"
@@ -1593,17 +1593,12 @@ public nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
             return
         }
 
-        if currentSynchronizerClockSeconds() >= transaction.startPTS {
-            // The flush landed after its own swap point, so the renderer has
-            // been without data since then. Enqueueing the prepared output now
-            // resumes with the new settings; rebuilding the timeline here would
-            // turn a short gap into a long one.
+        if currentSynchronizerClockSeconds() + outputBuffering.deviceLatencySeconds >= transaction.startPTS {
+            // A missed device deadline can leave a gap. Commit immediately
+            // even in this case so recovery takes no extra round trip.
             Self.pipelineLog.warning(
                 "dsp apply: flush completed behind \(transaction.startPTS, format: .fixed(precision: 3))s; committing late"
             )
-            commitDSPReplacement(transaction)
-            startQueuedDSPApply(afterPTS: transaction.startPTS)
-            return
         }
 
         // Enqueue the already-prepared output immediately after a successful
@@ -1739,9 +1734,12 @@ public nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
     /// perform it as one stop/flush/reprime transaction so a running AirPods
     /// route cannot leave the timebase paused or release an old queue after the
     /// new device has become active.
-    public func setAudioOutputDeviceUniqueID(_ uniqueID: String?) {
+    public func setAudioOutputDevice(uniqueID: String?, latencySeconds: Double) {
         pipelineQueue.async { [weak self] in
             guard let self else { return }
+            // A format or latency change can keep the same UID. Update the
+            // producer before priming a new route or returning on the old one.
+            self.outputBuffering = RendererOutputBuffering(deviceLatencySeconds: latencySeconds)
             guard self.audioOutputDeviceUniqueID != uniqueID else {
                 self.publishOutputDevice(uniqueID)
                 return
@@ -1893,7 +1891,6 @@ public nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
             self.dspOutputBoundaries.removeAll(keepingCapacity: false)
             self.lastAudibleDSPFormat = nil
             self.activeDSPTransaction = nil
-            self.producerRewindID = nil
             // A new track or a seek starts at its own gain without a glide.
             self.loudnessRamp = nil
             self.resetBuffering()
@@ -2090,7 +2087,7 @@ public nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
         let affectedStartPTS = previous.descriptor.presentationEndSeconds
             - Double(processor.processingLatencyFrames) / previous.sourceFormat.sampleRate
         let clock = currentSynchronizerClockSeconds()
-        let earliestSafePTS = max(clock, clock + analysisLeadSeconds - analysisDeliveryLeadSeconds + 0.005) + 0.05
+        let earliestSafePTS = earliestReplaceablePTS(at: clock) + 0.05
         if isPlaybackActive, !dspOutputBoundaries.contains(where: {
             $0.presentationTime >= earliestSafePTS && $0.presentationTime + 0.03 <= affectedStartPTS
         }) {
@@ -2344,7 +2341,6 @@ public nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
             self.lastAudibleDSPFormat = nil
             self.pendingAudibleDSPEvent = nil
             self.activeDSPTransaction = nil
-            self.producerRewindID = nil
             self.loudnessRamp = nil
             self.dspPreparationID = nil
             self.preparingDSPRequest = nil
@@ -2423,7 +2419,9 @@ public nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
             stopFeedTimer()
             return
         }
-        let clock = max(0, synchronizer.currentTime().seconds)
+        let clock = currentSynchronizerClockSeconds()
+        // A delayed feed can refill the queue before the next analysis tick.
+        checkSupply(at: clock)
         let aheadLimit = dspQueueAheadLimitSeconds()
         guard nextPresentationTime - clock < aheadLimit else { return }
         guard renderer.isReadyForMoreMediaData else { return }
@@ -2985,114 +2983,6 @@ public nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
         return (start, ramp.current)
     }
 
-    /// Re-renders queued output from a boundary safely ahead of the clock so a
-    /// loudness change starts there instead of after a deep queue. Decoding,
-    /// DSP state and the gain glide all restart from that boundary.
-    private func rewindProducerForGainChange(segmentID: UUID) {
-        guard isLoaded, !isProducerHeld, dspPreparationID == nil,
-              timelineGenerationGate.isCurrent(timelineGeneration) else { return }
-        let clock = currentSynchronizerClockSeconds()
-        let analysisThrough = clock + analysisLeadSeconds - analysisDeliveryLeadSeconds + 0.005
-        let target = max(clock, analysisThrough) + Self.dspFlushSafetySeconds
-        guard let boundary = dspOutputBoundaries.first(where: {
-            $0.segmentID == segmentID
-                && $0.presentationTime >= target
-                && $0.presentationTime < nextPresentationTime - 0.000_001
-        }), nextPresentationTime - boundary.presentationTime > 0.2 else { return }
-        let processorIsBypassed = dspProcessor?.isBypassed ?? true
-        guard processorIsBypassed
-                || (boundary.state != nil && boundary.request?.requestID == effectiveDSPRequest?.requestID
-                    && boundary.request?.revision == effectiveDSPRequest?.revision) else { return }
-
-        let id = UUID()
-        producerRewindID = id
-        stopFeedTimer()
-        let timeline = timelineGeneration
-        let rendererGenerationID = rendererGeneration
-        let rendererID = ObjectIdentifier(renderer)
-        let time = CMSampleBufferFactory.time(
-            frames: Int64((boundary.presentationTime * boundary.format.sampleRate).rounded()),
-            sampleRate: boundary.format.sampleRate
-        )
-        renderer.flush(fromSourceTime: time) { [weak self] succeeded in
-            self?.pipelineQueue.async { [weak self] in
-                self?.completeProducerRewind(
-                    id: id, boundary: boundary, timeline: timeline,
-                    rendererGeneration: rendererGenerationID, rendererID: rendererID,
-                    succeeded: succeeded
-                )
-            }
-        }
-    }
-
-    private func completeProducerRewind(
-        id: UUID,
-        boundary: DSPOutputBoundary,
-        timeline: UUID,
-        rendererGeneration expectedRendererGeneration: UUID,
-        rendererID: ObjectIdentifier,
-        succeeded: Bool
-    ) {
-        guard producerRewindID == id else { return }
-        producerRewindID = nil
-        guard isLoaded, timelineGeneration == timeline,
-              timelineGenerationGate.isCurrent(timeline),
-              rendererGeneration == expectedRendererGeneration,
-              ObjectIdentifier(renderer) == rendererID else { return }
-        // A rejected flush leaves the queue intact: the glide simply starts
-        // where the queue ends.
-        guard succeeded, renderer.status != .failed,
-              let index = segments.firstIndex(where: { $0.descriptor.id == boundary.segmentID }) else {
-            if renderer.status == .failed { recoverFailedRenderer(atTimelineClock: currentSynchronizerClockSeconds()) }
-            startFeedTimerIfNeeded()
-            startQueuedDSPApply(afterPTS: nextPresentationTime)
-            return
-        }
-        do {
-            try segments[index].source.seek(to: boundary.sourceFrameStart)
-            segments[index].nextSourceFrame = boundary.sourceFrameStart
-            for later in segments.indices where later > index {
-                try segments[later].source.seek(to: 0)
-                segments[later].nextSourceFrame = 0
-            }
-        } catch {
-            finishWithFailure(.sourceError(underlying: error), segmentID: boundary.segmentID)
-            return
-        }
-        let pts = boundary.presentationTime
-        decodeIndex = index
-        pendingDecodedPCM = nil
-        nextPresentationTime = pts
-        dspOutputBoundaries.removeAll { $0.presentationTime >= pts - 0.000_001 }
-        dspLedger.removeAll { $0.raw.presentationTime >= pts - 0.000_001 }
-        analysisQueue.removeAll { $0.presentationTime >= pts - 0.000_001 }
-        dspHorizonTransition = nil
-        if dspProcessor != nil {
-            ensureDSPProcessor(for: boundary.format)
-            if let state = boundary.state, dspProcessor?.restoreState(state) == true {
-                // The chain resumes exactly where the kept output ended.
-            } else {
-                dspProcessor?.reset()
-            }
-        }
-        let rate = boundary.format.sampleRate
-        let glideSeconds = segments[index].pendingGainGlideSeconds ?? Self.defaultGainGlideSeconds
-        segments[index].pendingGainGlideSeconds = nil
-        loudnessRamp = LoudnessGainRamp(
-            current: boundary.gainStart,
-            target: segments[index].normalizationGain,
-            framesRemaining: max(1, Int((rate * glideSeconds).rounded())),
-            segmentID: boundary.segmentID
-        )
-        enqueueToken = UUID()
-        primeOneBatch(maxChunks: 4)
-        startFeedTimerIfNeeded()
-        startQueuedDSPApply(afterPTS: nextPresentationTime)
-        Self.pipelineLog.info(
-            "loudness: re-rendered from \(pts, format: .fixed(precision: 3))s for a gain change"
-        )
-    }
-
     private func ensureDSPProcessor(for format: DSPAudioFormat) {
         if let dspProcessor, dspProcessor.format == format { return }
         let processor = AudioDSPProcessor(configuration: dspConfiguration, format: format, context: dspContext)
@@ -3118,21 +3008,15 @@ public nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
     }
 
     private func dspQueueAheadLimitSeconds() -> Double {
-        guard let processor = dspProcessor, !processor.isBypassed else {
-            // An enabled chain that currently does nothing is one edit away from
-            // working again, so it keeps the short queue. A disabled chain has no
-            // edit to answer and keeps the deeper buffer.
-            return dspConfiguration.enabled || loudnessNormalizationActive
-                ? Self.dspTargetAheadSeconds
-                : Self.targetAheadSeconds
-        }
+        let target = outputBuffering.targetAheadSeconds(dspEnabled: dspConfiguration.enabled)
+        guard let processor = dspProcessor, !processor.isBypassed else { return target }
         let candidateSegments = segments.dropFirst(max(0, decodeIndex ?? segments.count))
         let formats = candidateSegments.map(\.sourceFormat) + [processor.format]
         let maximumBytesPerSecond = formats.reduce(0.0) { maximum, format in
             max(maximum, format.sampleRate * Double(format.channelCount) * 4 * 2)
         }
         guard maximumBytesPerSecond.isFinite, maximumBytesPerSecond > 0 else {
-            return Self.targetAheadSeconds
+            return target
         }
         let maximumBytesPerFrame = formats.reduce(0) {
             max($0, $1.channelCount * 4 * 2)
@@ -3150,7 +3034,7 @@ public nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
         // when that one-block reserve consumes the entire future budget.
         let minimumQueueingQuantum = maximumSampleRate > 0 ? 1 / maximumSampleRate : 0
         return min(
-            Self.dspTargetAheadSeconds,
+            target,
             max(remainingBudgetSeconds, minimumQueueingQuantum)
         )
     }
@@ -3256,14 +3140,19 @@ public nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
         }
         publishAudibleDSPFormatIfNeeded(at: clock)
         publishAudibleLoudnessGainIfNeeded(at: clock)
-        // The queue ran nearly dry while the source still had audio:
-        // background work should yield to the producer.
-        if decodeIndex != nil, !isProducerHeld, nextPresentationTime - clock < 0.04 {
-            reportSupplyShortfall()
-        }
+        checkSupply(at: clock)
         detectStall(clock: clock)
         prunePlayedSegments(clock: clock)
         pruneDSPHistory()
+    }
+
+    private func checkSupply(at clock: Double) {
+        // Startup and seeks intentionally prime only two blocks. Give the
+        // immediate top-up one feed interval before judging steady supply.
+        guard isPlaybackActive, decodeIndex != nil, !isProducerHeld,
+              clock - explicitTimelineClock >= Self.feedTopUpInterval,
+              outputBuffering.isSupplyLow(queuedThrough: nextPresentationTime, clock: clock) else { return }
+        reportSupplyShortfall()
     }
 
     private func reportSupplyShortfall() {
@@ -3468,7 +3357,6 @@ public nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
         dspRebuffered: Bool = false
     ) -> Bool {
         stopFeedTimer()
-        producerRewindID = nil
         // Recovery re-decodes from the clock at the current target gains.
         loudnessRamp = nil
         // While buffering, the fade-out has been heard and the fade-in is still owed.

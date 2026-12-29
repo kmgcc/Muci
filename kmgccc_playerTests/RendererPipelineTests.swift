@@ -107,6 +107,97 @@ final class RendererSampleBufferTests: XCTestCase {
 }
 
 final class RendererTimelineTests: XCTestCase {
+    func testSupplyWarningUsesRemainingTimeAfterDeviceLatency() {
+        let local = RendererOutputBuffering(deviceLatencySeconds: 0)
+        let wireless = RendererOutputBuffering(deviceLatencySeconds: 0.15)
+        XCTAssertFalse(local.isSupplyLow(queuedThrough: 10.10, clock: 10))
+        XCTAssertTrue(local.isSupplyLow(queuedThrough: 10.039, clock: 10))
+        XCTAssertTrue(wireless.isSupplyLow(queuedThrough: 10.10, clock: 10))
+        XCTAssertTrue(wireless.isSupplyLow(queuedThrough: 10.189, clock: 10))
+        XCTAssertFalse(wireless.isSupplyLow(queuedThrough: 10.191, clock: 10))
+    }
+
+    @MainActor
+    func testPinnedOutputLatencyResolvesOnlyTheSelectedDevice() {
+        XCTAssertEqual(AudioOutputLatencyMonitor.currentSnapshot(forDeviceUID: UUID().uuidString), .zero)
+        let devices = AudioOutputLatencyMonitor.availableOutputDevices()
+        if let output = devices.first(where: { !$0.isDefault }) ?? devices.first {
+            let snapshot = AudioOutputLatencyMonitor.currentSnapshot(forDeviceUID: output.uniqueID)
+            XCTAssertEqual(snapshot.deviceID, output.deviceID)
+            XCTAssertEqual(snapshot.deviceUID, output.uniqueID)
+        }
+    }
+
+    func testDSPQueueTracksLatencyOnTheSameRouteWithoutMovingTheTimeline() {
+        let pipeline = RendererPlaybackPipeline()
+        pipeline.setVolume(0)
+        defer { pipeline.stop() }
+        pipeline.applyDSP(AudioDSPConfiguration(enabled: true), revision: "buffer-test", requestID: UUID())
+        let primed = expectation(description: "first PTS keeps the application's existing lead")
+        let first = OneShotGate()
+        pipeline.onEnqueue = { _, pts in
+            if first.claim() {
+                XCTAssertEqual(pts, 0.18, accuracy: 1e-6)
+                primed.fulfill()
+            }
+        }
+        pipeline.load(
+            source: MemoryRendererPCMProvider(sampleRate: 48_000, channels: 2, frames: 144_000, marker: 0.25),
+            presentationStartSeconds: 0.18, autoplay: false
+        )
+        wait(for: [primed], timeout: 2)
+        let anchors = pipeline.synchronizerAnchorMutationCountForTesting
+        XCTAssertEqual(pipeline.queueAheadLimitForTesting, 0.25, accuracy: 1e-6)
+        pipeline.setAudioOutputDevice(uniqueID: nil, latencySeconds: 0.15)
+        XCTAssertEqual(pipeline.queueAheadLimitForTesting, 0.4, accuracy: 1e-6)
+        pipeline.setAudioOutputDevice(uniqueID: nil, latencySeconds: 0.002)
+        XCTAssertEqual(pipeline.queueAheadLimitForTesting, 0.252, accuracy: 1e-6)
+        XCTAssertEqual(pipeline.synchronizerAnchorMutationCountForTesting, anchors)
+    }
+
+    func testNormalizationUsesTheDeepQueueAndGlidesWithoutReplayingPCM() throws {
+        let pipeline = RendererPlaybackPipeline()
+        pipeline.setVolume(0)
+        defer { pipeline.stop() }
+        pipeline.setAudioOutputDevice(uniqueID: nil, latencySeconds: 0.15)
+        let id = UUID()
+        let points = EnqueueState()
+        let levels = EnqueueState()
+        let primed = expectation(description: "normalized audio is queued beyond the former short limit")
+        let settled = expectation(description: "new audio reaches unity gain")
+        let first = OneShotGate()
+        let last = OneShotGate()
+        pipeline.onEnqueue = { pcm, pts in
+            points.append(pts)
+            let level = Double(pcm.data.last ?? 0)
+            levels.append(level)
+            if pts > 0.8, first.claim() { primed.fulfill() }
+            if level >= 0.25, last.claim() { settled.fulfill() }
+        }
+        pipeline.load(
+            source: MemoryRendererPCMProvider(sampleRate: 48_000, channels: 2, frames: 144_000, marker: 0.25),
+            segmentID: id, autoplay: false, normalizationGain: 0.5
+        )
+        wait(for: [primed], timeout: 2)
+        XCTAssertEqual(pipeline.queueAheadLimitForTesting, 1.5)
+        pipeline.setNormalizationGain(1, forSegment: id, glideSeconds: 0.25)
+        XCTAssertEqual(pipeline.queueAheadLimitForTesting, 1.5)
+        pipeline.play()
+        wait(for: [settled], timeout: 3)
+
+        let samples = levels.values
+        let timestamps = points.values
+        let start = try XCTUnwrap(samples.firstIndex { $0 > 0.125 })
+        let end = try XCTUnwrap(samples.firstIndex { $0 >= 0.25 })
+        XCTAssertEqual(samples.first, 0.125)
+        XCTAssertGreaterThan(timestamps[start], 0.8)
+        XCTAssertLessThanOrEqual(timestamps[start], 1.5 + 2_048.0 / 48_000)
+        XCTAssertEqual(end - start + 1, 6) // 12,000 frames at 48 kHz in 2,048-frame blocks.
+        for (index, pts) in timestamps.enumerated() {
+            XCTAssertEqual(pts, Double(index * RendererPlaybackPipeline.enqueueBlockFrames) / 48_000, accuracy: 1e-6)
+        }
+    }
+
     func testResumeDuringPauseFadePreservesRunningClockAnchor() {
         let pipeline = RendererPlaybackPipeline()
         pipeline.setVolume(0)
