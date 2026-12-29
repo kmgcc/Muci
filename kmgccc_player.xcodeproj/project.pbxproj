@@ -95,6 +95,7 @@
 		D33B00000000000000000001 /* kmgccc_playerTests/SkinCueParityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D33B00000000000000000011 /* kmgccc_playerTests/SkinCueParityTests.swift */; };
 		D32000000000000000000001 /* kmgccc_playerTests/MelismaBackdropAndControlTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D32000000000000000000011 /* kmgccc_playerTests/MelismaBackdropAndControlTests.swift */; };
 		D40000000000000000000001 /* kmgccc_playerTests/DisplayHDRCapabilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40000000000000000000011 /* kmgccc_playerTests/DisplayHDRCapabilityTests.swift */; };
+		05FAE1B2343A93724200C4F8 /* kmgccc_playerTests/NativePagePresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 778D35C3A628D609D53F1AFF /* kmgccc_playerTests/NativePagePresentationTests.swift */; };
 		D50000000000000000000001 /* MotionKit in Frameworks */ = {isa = PBXBuildFile; productRef = D50000000000000000000002 /* MotionKit */; };
 		D70000000000000000000001 /* MuciLibraryStore in Frameworks */ = {isa = PBXBuildFile; productRef = D70000000000000000000002 /* MuciLibraryStore */; };
 		D60000000000000000000001 /* PopupKit in Frameworks */ = {isa = PBXBuildFile; productRef = D60000000000000000000002 /* PopupKit */; };
@@ -227,6 +228,7 @@
 		D33B00000000000000000011 /* kmgccc_playerTests/SkinCueParityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/SkinCueParityTests.swift; sourceTree = "<group>"; };
 		D32000000000000000000011 /* kmgccc_playerTests/MelismaBackdropAndControlTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/MelismaBackdropAndControlTests.swift; sourceTree = "<group>"; };
 		D40000000000000000000011 /* kmgccc_playerTests/DisplayHDRCapabilityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/DisplayHDRCapabilityTests.swift; sourceTree = "<group>"; };
+		778D35C3A628D609D53F1AFF /* kmgccc_playerTests/NativePagePresentationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/NativePagePresentationTests.swift; sourceTree = "<group>"; };
 		D80000000000000000000011 /* kmgccc_playerTests/MotionArtworkFrameRenderingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/MotionArtworkFrameRenderingTests.swift; sourceTree = "<group>"; };
 		DA0000000000000000000011 /* kmgccc_playerTests/PromptSystemTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = kmgccc_playerTests/PromptSystemTests.swift; sourceTree = SOURCE_ROOT; };
 		E01000000000000000000001 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = AppDelegate.swift; path = kmgccc_player/AppDelegate.swift; sourceTree = "<group>"; };
@@ -479,6 +481,7 @@
 				D33B00000000000000000011 /* kmgccc_playerTests/SkinCueParityTests.swift */,
 				D32000000000000000000011 /* kmgccc_playerTests/MelismaBackdropAndControlTests.swift */,
 				D40000000000000000000011 /* kmgccc_playerTests/DisplayHDRCapabilityTests.swift */,
+				778D35C3A628D609D53F1AFF /* kmgccc_playerTests/NativePagePresentationTests.swift */,
 				C31000000000000000000002 /* kmgccc_playerTests/SeamlessMarqueeTimingTests.swift */,
 				C31000000000000000000004 /* kmgccc_playerTests/MenuBarLyricsAndBudgetTests.swift */,
 				C3A000000000000000000202 /* LocalLyricsFormatTests.swift */,
@@ -911,6 +914,7 @@
 				D33B00000000000000000001 /* kmgccc_playerTests/SkinCueParityTests.swift in Sources */,
 				D32000000000000000000001 /* kmgccc_playerTests/MelismaBackdropAndControlTests.swift in Sources */,
 				D40000000000000000000001 /* kmgccc_playerTests/DisplayHDRCapabilityTests.swift in Sources */,
+				05FAE1B2343A93724200C4F8 /* kmgccc_playerTests/NativePagePresentationTests.swift in Sources */,
 				C31000000000000000000001 /* kmgccc_playerTests/SeamlessMarqueeTimingTests.swift in Sources */,
 				C31000000000000000000003 /* kmgccc_playerTests/MenuBarLyricsAndBudgetTests.swift in Sources */,
 				C3A000000000000000000201 /* LocalLyricsFormatTests.swift in Sources */,

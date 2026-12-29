@@ -148,6 +148,9 @@ struct NativePagePresentation: NSViewRepresentable {
             super.viewDidMoveToWindow()
             if window == nil {
                 cancelPresentation()
+                // A page already being revealed is not prepared again when it
+                // returns, so leave it in its final state.
+                if !isPreparing { settlePresentation() }
             } else {
                 scheduleLayoutCheck()
             }
@@ -216,6 +219,10 @@ struct NativePagePresentation: NSViewRepresentable {
             guard let configuration, let destinationLayer = destinationClip.layer,
                   let placeholderLayer = placeholderClip.layer else { return }
             isPreparing = false
+            // The page is at its final bounds and on screen from here on. Clicks
+            // must not depend on the animation's completion, which a page
+            // leaving its window midway never receives.
+            acceptsInteraction = true
             installContent()
             withoutLayerActions { destinationLayer.opacity = 1 }
             guard let spec = configuration.spec else {
@@ -286,6 +293,10 @@ struct NativePagePresentation: NSViewRepresentable {
 
         private func finishPresentation(expectedGeneration: Int) {
             guard generation == expectedGeneration, configuration?.isPresented == true else { return }
+            settlePresentation()
+        }
+
+        private func settlePresentation() {
             withoutLayerActions {
                 destinationClip.layer?.mask = nil
                 placeholderClip.layer?.mask = nil
@@ -295,7 +306,6 @@ struct NativePagePresentation: NSViewRepresentable {
                 destination.layer?.removeAllAnimations()
                 destination.layer?.transform = CATransform3DIdentity
             }
-            acceptsInteraction = true
         }
 
         func cancelPresentation() {
