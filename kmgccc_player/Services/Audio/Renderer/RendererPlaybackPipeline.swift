@@ -29,8 +29,8 @@ nonisolated enum RendererPCMReadiness {
 /// All of this runs on the renderer's queue, so a provider that streams must
 /// not wait. `nextChunk` and `peekChunk` are only called for ranges it has
 /// reported ready; `seek` may go anywhere and just moves the cursor.
-/// `totalFrames` is binding: a provider that only has an estimated length pads
-/// or trims its audio to it.
+/// A live stream can resolve its estimated length once, before making
+/// its final PCM available. Fixed regions always keep their declared length.
 protocol RendererPCMProvider: AnyObject, Sendable {
     nonisolated var sourceChannelCount: Int { get }
     nonisolated var sourceSampleRate: Double { get }
@@ -54,11 +54,13 @@ protocol RendererPCMProvider: AnyObject, Sendable {
     /// Whether audio may still be on its way. Such a source has to hear about
     /// a new position at once, not only when it is read.
     nonisolated var mayWait: Bool { get }
+    nonisolated var hasVariableLength: Bool { get }
 }
 
 nonisolated extension RendererPCMProvider {
     func setDSPReadAheadEnabled(_ enabled: Bool) {}
     var mayWait: Bool { false }
+    var hasVariableLength: Bool { false }
 
     /// Local files answer every read at once.
     func readiness(at position: AVAudioFramePosition, frames: AVAudioFramePosition) -> RendererPCMReadiness {
@@ -291,7 +293,7 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
     private let pipelineQueueKey = DispatchSpecificKey<Void>()
 
     private struct Segment {
-        let descriptor: RendererSegmentDescriptor
+        var descriptor: RendererSegmentDescriptor
         let source: RendererPCMProvider
         let sourceFormat: DSPAudioFormat
         let formatDescription: CMAudioFormatDescription
@@ -595,6 +597,7 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
     var onAnalysisPCM: (@Sendable (CanonicalPCM) -> Void)?
     /// The same PCM as `onAnalysisPCM`, delivered `spectrumLeadSeconds` earlier.
     var onSpectrumPCM: (@Sendable (CanonicalPCM) -> Void)?
+    var onSegmentTimingChange: (([RendererSegmentDescriptor]) -> Void)?
     var onSegmentExhausted: ((RendererSegmentDescriptor) -> Void)?
     var onFailure: ((_ segmentID: UUID?, _ error: RendererPipelineError) -> Void)?
     var onDSPApplyEvent: (@Sendable (DSPApplyEvent) -> Void)?
@@ -1930,6 +1933,8 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
                 loadedSegment.nextSourceFrame = clamped
                 loadedSegment.normalizationGain = normalizationGain.isFinite ? max(0, normalizationGain) : 1
                 self.segments = [loadedSegment]
+                // The stream may already have finished between preparation and load.
+                if source.hasVariableLength { self.publishSegmentTiming() }
                 self.decodeIndex = clamped < source.totalFrames ? 0 : nil
                 self.nextPresentationTime = presentationStartSeconds
                     + Double(clamped) / source.sourceSampleRate
@@ -2626,6 +2631,7 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
             }
             let token = enqueueToken
             let source = segments[index].source
+            if source.hasVariableLength { reconcileStreamEnd(at: index) }
             let sourceFrameStart = segments[index].nextSourceFrame
             ensureDSPProcessor(for: segments[index].sourceFormat)
             source.setDSPReadAheadEnabled((dspProcessor?.processingLatencyFrames ?? 0) > 0)
@@ -2633,6 +2639,7 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
             do {
                 let maxFrames = closingFade ? AVAudioFrameCount(Self.enqueueBlockFrames) : Self.chunkFrames
                 guard let pcm = try source.nextChunk(maxFrames: maxFrames) else {
+                    if source.hasVariableLength { reconcileStreamEnd(at: index) }
                     reportExhaustionIfNeeded(at: index)
                     if index + 1 < segments.count {
                         decodeIndex = index + 1
@@ -3145,6 +3152,35 @@ nonisolated final class RendererPlaybackPipeline: @unchecked Sendable {
             Self.dspTargetAheadSeconds,
             max(remainingBudgetSeconds, minimumQueueingQuantum)
         )
+    }
+
+    /// The decoder resolves the last block before the following source can
+    /// be read. Keep the queued source and its lease, shifting its start with
+    /// the outgoing end instead of cancelling and fetching it again.
+    private func reconcileStreamEnd(at index: Int) {
+        let source = segments[index].source
+        let previous = segments[index].descriptor
+        let duration = Double(source.totalFrames) / source.sourceSampleRate
+        guard abs(previous.duration - duration) > 0.5 / source.sourceSampleRate else { return }
+        var start = previous.presentationStartSeconds
+        for i in index..<segments.count {
+            let old = segments[i].descriptor
+            let end = start + (i == index ? duration : old.duration)
+            segments[i].descriptor = RendererSegmentDescriptor(
+                id: old.id, presentationStartSeconds: start, presentationEndSeconds: end
+            )
+            start = end
+        }
+        publishSegmentTiming()
+    }
+
+    private func publishSegmentTiming() {
+        let descriptors = segments.map(\.descriptor)
+        let generation = timelineGeneration
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.timelineGenerationGate.isCurrent(generation) else { return }
+            self.onSegmentTimingChange?(descriptors)
+        }
     }
 
     private func reportExhaustionIfNeeded(at index: Int) {

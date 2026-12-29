@@ -118,6 +118,7 @@ struct Decoder {
   int stream = -1, rate = 0, channels = 0, sourceRate = 0, bits = 0, area = 0;
   uint32_t sacdStart = 0, sacdLength = 0, sacdPosition = 0;
   int64_t length = 0, target = 0, convertedPosition = 0;
+  bool estimatedFrames = false;
   int wavpackRate = 0, wavpackBits = 0;
   bool eof = false, drained = false, isDSD = false, isWMA = false, positionPending = false;
   std::vector<float> pending;
@@ -313,8 +314,10 @@ struct Decoder {
         audioStream->duration != AV_NOPTS_VALUE
             ? audioStream->duration * av_q2d(audioStream->time_base)
             : double(format->duration) / AV_TIME_BASE;
-    if (duration <= 0 && durationHint > 0)
+    if (duration <= 0 && durationHint > 0) {
       duration = durationHint;
+      estimatedFrames = parameters->codec_id == AV_CODEC_ID_MP3;
+    }
     if (std::string(format->iformat->name) == "dsf") {
       const int64_t savedPosition = avio_tell(format->pb);
       if (avio_seek(format->pb, 64, SEEK_SET) < 0)
@@ -350,7 +353,9 @@ struct Decoder {
         << ",\"channels\":" << channels << ",\"bitDepth\":" << bits
         << ",\"frames\":" << length
         << ",\"codec\":" << quote(avcodec_get_name(parameters->codec_id));
-    if (durationHint > 0 && parameters->bit_rate > 0)
+    if (estimatedFrames)
+      out << ",\"estimatedFrames\":true";
+    if (io && parameters->bit_rate > 0)
       out << ",\"bitrateKbps\":" << std::llround(parameters->bit_rate / 1000.0);
     const auto descriptor = avcodec_descriptor_get(parameters->codec_id);
     if (descriptor)
@@ -595,6 +600,10 @@ struct Decoder {
   }
   void trimPending(int64_t start, int count) {
     convertedPosition = start + count;
+    // A live MP3 may outlast the catalog estimate. A later seek can
+    // revisit any frame already decoded, including that final fraction.
+    if (estimatedFrames)
+      length = std::max(length, convertedPosition);
     if (!positionPending)
       return;
     int64_t drop = std::clamp(target - start, int64_t(0), int64_t(count));

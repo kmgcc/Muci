@@ -275,6 +275,79 @@ final class RemotePlaybackTests: XCTestCase {
         XCTAssertTrue(server.requests.first?.path.contains("format=mp3") == true)
     }
 
+    func testLiveMP3ResolvesRoundedDurationBeforeExposingItsLastBlock() throws {
+        // 20.76 and 19.632 seconds. Neither stream has a Xing header.
+        for packets in [865, 818] {
+            let stream = DecoderByteStream(MemorySource(TestSong.liveMP3(frames: packets)))
+            let decoder = try stream.openDecoder(streamDuration: 20)
+            let buffered = BufferedPCMProvider(decoder: decoder, stream: stream)
+            defer { buffered.close() }
+            let file = try AudioDecoderResource(info: buffered.info, provider: buffered)
+            let playback = file.makeProvider()
+            let expected = Int64(packets * 1152)
+            let initial: Int64 = 20 * 48_000
+            XCTAssertEqual(playback.totalFrames, initial)
+            let start: Int64 = 18 * 48_000
+            try playback.seek(to: start)
+            waitUntilReady(playback, at: start, frames: initial - start)
+            XCTAssertEqual(file.length, expected)
+            XCTAssertEqual(playback.totalFrames, expected)
+            let tail = try XCTUnwrap(playback.nextChunk(maxFrames: 3 * 48_000))
+            XCTAssertEqual(Int64(tail.frames), expected - start)
+            XCTAssertNil(try playback.nextChunk(maxFrames: 1))
+            // Force the decoder to revisit a frame beyond the old estimate.
+            try playback.seek(to: 0)
+            waitUntilReady(playback, at: 0, frames: 4096)
+            try playback.seek(to: expected - 4096)
+            waitUntilReady(playback, at: expected - 4096, frames: 4096)
+            XCTAssertEqual(try playback.nextChunk(maxFrames: 4096)?.frames, 4096)
+        }
+    }
+
+    func testResolvingALiveTailMovesTheAlreadyQueuedSongWithoutAGap() async throws {
+        for packets in [280, 238] {
+            // Leave the final part on the server until both sources are scheduled.
+            let bytes = MemorySource(TestSong.liveMP3(frames: packets), available: 72_000)
+            let stream = DecoderByteStream(bytes)
+            let first = BufferedPCMProvider(decoder: try stream.openDecoder(streamDuration: 6), stream: stream)
+            let file = try AudioDecoderResource(info: first.info, provider: first)
+            let second = try open(MemorySource(TestSong(seconds: 3).wav))
+            let pipeline = RendererPlaybackPipeline()
+            defer { pipeline.stop(); first.close(); second.close() }
+            let end = Locked(-1.0), start = Locked(-1.0)
+            let updated = Locked<[RendererSegmentDescriptor]>([])
+            pipeline.onSegmentTimingChange = { updated.value = $0 }
+            pipeline.onEnqueue = { pcm, pts in
+                if pcm.sampleRate == 48_000 {
+                    end.value = pts + pcm.seconds
+                } else if start.value < 0 {
+                    start.value = pts
+                }
+            }
+            pipeline.setVolume(0)
+            pipeline.load(source: file.makeProvider(), sourcePosition: 3 * 48_000, clockTimeSeconds: 3)
+            let queued = try XCTUnwrap(pipeline.append(source: second))
+            XCTAssertEqual(queued.presentationStartSeconds, 6, accuracy: 0.00001)
+            bytes.release()
+            try await until(8) { start.value >= 0 && updated.value.count == 2 }
+            let boundary = Double(packets * 1152) / 48_000
+            let next = try XCTUnwrap(updated.value.last)
+            XCTAssertEqual(next.id, queued.id)
+            XCTAssertEqual(next.presentationStartSeconds, boundary, accuracy: 0.00001)
+            XCTAssertEqual(next.duration, queued.duration, accuracy: 0.00001)
+            XCTAssertEqual(end.value, boundary, accuracy: 0.00003)
+            XCTAssertEqual(start.value, end.value, accuracy: 0.00003)
+        }
+    }
+
+    func testMP3WithoutCatalogDurationUsesCompleteStreamLength() throws {
+        let stream = DecoderByteStream(MemorySource(TestSong.liveMP3(frames: 865)))
+        let decoder = try stream.openDecoder(streamDuration: 0)
+        XCTAssertEqual(decoder.totalFrames, 865 * 1152)
+        XCTAssertEqual(decoder.info.bitrateKbps, 128)
+        XCTAssertFalse(stream.usesDurationHint)
+    }
+
     func testTruncatedLiveEncodeDoesNotPadTheRestOfTheSongWithSilence() throws {
         let stream = DecoderByteStream(MemorySource(TestSong.liveMP3(frames: 100)))
         let provider = BufferedPCMProvider(decoder: try stream.openDecoder(streamDuration: 8), stream: stream)

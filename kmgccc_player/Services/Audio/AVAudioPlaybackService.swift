@@ -421,6 +421,18 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         rendererPipeline.needsVisualizationPCM = {
             AudioAnalysisHub.shared.hasRendererPCMConsumers
         }
+        rendererPipeline.onSegmentTimingChange = { [weak self] descriptors in
+            guard let self else { return }
+            for descriptor in descriptors {
+                if descriptor.id == self.spatialCurrentSegmentID {
+                    self.duration = descriptor.duration
+                } else if let pending = self.spatialPendingBoundary, descriptor.id == pending.descriptor.id {
+                    self.spatialPendingBoundary = SpatialPendingBoundary(
+                        trackID: pending.trackID, descriptor: descriptor, token: pending.token, duration: descriptor.duration
+                    )
+                }
+            }
+        }
         rendererPipeline.onSegmentExhausted = { [weak self] descriptor in
             // The source is fully queued, so give the existing prefetch owner
             // one more opportunity to prepare the next item. Progress-based
@@ -1941,8 +1953,6 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         let trim = resolveAACTrim(resource)
         let startFrame = trim?.headTrimFrames ?? 0
         let frameCount = trim?.scheduledFrameCount
-        let itemDuration = trim?.scheduledDuration
-            ?? (resource.sampleRate > 0 ? Double(resource.file.length) / resource.sampleRate : resource.duration)
         let provider = resource.file.makeProvider(
             startingFrame: startFrame,
             frameCount: frameCount
@@ -1971,6 +1981,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         if let nextTrack, let loudness {
             queuedLoudness[descriptor.id] = (nextTrack, resource.resolvedURL, loudness)
         }
+        let itemDuration = descriptor.duration
         let token = UUID()
         prefetchedResource = resource
         prefetchedDecodedRange = (startFrame, frameCount)

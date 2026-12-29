@@ -42,6 +42,7 @@ nonisolated struct AudioDecoderInfo: Decodable, Sendable {
     var compilation: String?
     var artwork: String?
     var lossless: Bool?
+    var estimatedFrames: Bool?
     var bitrateKbps: Int?
     var channelMask: UInt64?
     var programStart: Int64?
@@ -167,7 +168,8 @@ nonisolated final class AudioDecoderResource: @unchecked Sendable {
 
     func makeProvider(startingFrame: Int64 = 0, frameCount: AVAudioFrameCount? = nil) -> any RendererPCMProvider {
         AudioRegionPCMProvider(source: provider, start: startingFrame,
-            length: frameCount.map(Int64.init) ?? max(0, length - startingFrame))
+            length: frameCount.map(Int64.init) ?? max(0, length - startingFrame),
+            followsSourceEnd: frameCount == nil && info.estimatedFrames == true)
     }
 }
 
@@ -314,22 +316,29 @@ nonisolated final class NativeAudioPCMProvider: RendererPCMProvider, @unchecked 
 nonisolated final class AudioRegionPCMProvider: RendererPCMProvider, @unchecked Sendable {
     let source: any RendererPCMProvider
     let start: Int64
-    let totalFrames: Int64
+    private let fixedLength: Int64?
+    var hasVariableLength: Bool { fixedLength == nil }
+    var totalFrames: Int64 { fixedLength ?? max(0, source.totalFrames - start) }
     private var position: Int64 = 0
     private var needsSeek = true
     var sourceChannelCount: Int { source.sourceChannelCount }
     var sourceSampleRate: Double { source.sourceSampleRate }
     var sourceDSPFormat: DSPAudioFormat { source.sourceDSPFormat }
-    init(source: any RendererPCMProvider, start: Int64, length: Int64) {
+    init(source: any RendererPCMProvider, start: Int64, length: Int64, followsSourceEnd: Bool = false) {
         self.source = source
         self.start = max(0, min(start, source.totalFrames))
-        totalFrames = max(0, min(length, source.totalFrames - self.start))
+        fixedLength = followsSourceEnd ? nil : max(0, min(length, source.totalFrames - self.start))
     }
     func nextChunk(maxFrames: AVAudioFrameCount) throws -> CanonicalPCM? {
-        guard position < totalFrames, maxFrames > 0 else { return nil }
+        let end = totalFrames
+        guard position < end, maxFrames > 0 else { return nil }
         if needsSeek { try source.seek(to: start + position); needsSeek = false }
-        let requested = AVAudioFrameCount(min(Int64(maxFrames), totalFrames - position))
-        guard let pcm = try source.nextChunk(maxFrames: requested) else { throw AudioDecodingError.invalidRange }
+        let requested = AVAudioFrameCount(min(Int64(maxFrames), end - position))
+        guard let pcm = try source.nextChunk(maxFrames: requested) else {
+            // EOF can settle between the range check and the read.
+            if hasVariableLength, position >= totalFrames { return nil }
+            throw AudioDecodingError.invalidRange
+        }
         position += Int64(pcm.frames)
         return pcm
     }
@@ -350,9 +359,10 @@ nonisolated final class AudioRegionPCMProvider: RendererPCMProvider, @unchecked 
     func setDSPReadAheadEnabled(_ enabled: Bool) { source.setDSPReadAheadEnabled(enabled) }
     func peekChunk(at position: AVAudioFramePosition, maxFrames: AVAudioFrameCount,
         restoringTo restorePosition: AVAudioFramePosition) throws -> CanonicalPCM? {
-        guard restorePosition >= 0, restorePosition <= totalFrames else { throw AudioDecodingError.invalidRange }
-        let offset = max(0, min(position, totalFrames))
-        let count = AVAudioFrameCount(min(Int64(maxFrames), totalFrames - offset))
+        let end = totalFrames
+        guard restorePosition >= 0, restorePosition <= end else { throw AudioDecodingError.invalidRange }
+        let offset = max(0, min(position, end))
+        let count = AVAudioFrameCount(min(Int64(maxFrames), end - offset))
         guard count > 0 else { return nil }
         let pcm = try source.peekChunk(at: start + offset, maxFrames: count, restoringTo: start + restorePosition)
         self.position = restorePosition

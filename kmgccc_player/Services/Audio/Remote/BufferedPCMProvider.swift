@@ -76,7 +76,8 @@ nonisolated final class BufferedPCMProvider: RendererPCMProvider, @unchecked Sen
     let sourceChannelCount: Int
     let sourceSampleRate: Double
     let sourceDSPFormat: DSPAudioFormat
-    let totalFrames: AVAudioFramePosition
+    var hasVariableLength: Bool { info.estimatedFrames == true }
+    var totalFrames: AVAudioFramePosition { hasVariableLength ? buffer.frameCount : info.frames }
     let mayWait = true
     private let buffer: DecodeBuffer
 
@@ -87,7 +88,6 @@ nonisolated final class BufferedPCMProvider: RendererPCMProvider, @unchecked Sen
         sourceChannelCount = decoder.sourceChannelCount
         sourceSampleRate = decoder.sourceSampleRate
         sourceDSPFormat = decoder.sourceDSPFormat
-        totalFrames = decoder.totalFrames
         buffer = DecodeBuffer(decoder: decoder, stream: stream)
         buffer.startDecoding()
     }
@@ -130,7 +130,10 @@ private nonisolated final class DecodeBuffer: @unchecked Sendable {
 
     private let decoder: NativeAudioPCMProvider
     private let stream: DecoderByteStream
-    private let total: Int64
+    private var total: Int64
+    private let roundingAllowance: Int64
+    private var endResolved: Bool
+    var frameCount: Int64 { condition.withLock { total } }
     private let ahead: Int64
     private let behind: Int64
     /// Decoding on to a place this close costs less than jumping there.
@@ -153,6 +156,8 @@ private nonisolated final class DecodeBuffer: @unchecked Sendable {
         self.stream = stream
         total = decoder.totalFrames
         let rate = decoder.sourceSampleRate
+        roundingAllowance = Int64(rate * 1.1)
+        endResolved = decoder.info.estimatedFrames != true
         // Effects may look further ahead than ten seconds at very low rates.
         ahead = Int64(max(rate * BufferedPCMProvider.secondsAhead,
                           rate * 3 + Double(RendererDSPLookahead.maximumFrames(sampleRate: rate) + 4 * Self.blockFrames)))
@@ -224,8 +229,10 @@ private nonisolated final class DecodeBuffer: @unchecked Sendable {
             cursor = position
             if position < start || position > end + nearby {
                 blocks = []
-                start = position
-                end = position
+                // Seeking into a rounded-up last second must still find the
+                // real EOF, even if the requested position is already past it.
+                start = endResolved ? position : min(position, max(0, total - roundingAllowance))
+                end = start
                 failure = nil
                 jumps += 1
                 // The decoder may be waiting for bytes nobody needs any more.
@@ -260,9 +267,15 @@ private nonisolated final class DecodeBuffer: @unchecked Sendable {
             condition.withLock {
                 guard jumps == done, !closed else { return }
                 switch result {
-                case .success(let block):
-                    blocks.append(block)
-                    end += Int64(block.frames)
+                case .success(let (block, finished)):
+                    if let block {
+                        blocks.append(block)
+                        end += Int64(block.frames)
+                    }
+                    if finished {
+                        total = end
+                        endResolved = true
+                    }
                 case .failure(let error):
                     failure = error
                 }
@@ -270,26 +283,41 @@ private nonisolated final class DecodeBuffer: @unchecked Sendable {
         }
     }
 
-    private func block(at position: Int64, afterJump: Bool) throws -> CanonicalPCM {
+    private func block(at position: Int64, afterJump: Bool) throws -> (CanonicalPCM?, Bool) {
         guard position < total else { throw AudioDecodingError.invalidRange }
         do {
             if afterJump {
                 stream.failure = nil
                 try decoder.seek(to: position)
             }
-            let wanted = Int(min(Int64(Self.blockFrames), total - position))
+            // The renderer must never see an apparently complete last
+            // block until the decoder has checked for a fractional tail.
+            let remaining = total - position
+            let wanted = !endResolved && remaining <= Self.blockFrames
+                ? remaining + roundingAllowance + 1
+                : min(Int64(Self.blockFrames), remaining)
             let pcm = try decoder.nextChunk(maxFrames: AVAudioFrameCount(wanted))
             // Audio cut short by a lost connection is not the end of the song.
             if let failure = stream.failure { throw failure }
-            if let pcm, pcm.frames > 0 { return pcm }
+            if !endResolved {
+                let received = Int64(pcm?.frames ?? 0)
+                guard received < wanted || received <= remaining else { throw RemoteAudioError.unplayable }
+                if received < wanted {
+                    guard position + received > 0, remaining - received <= roundingAllowance else {
+                        throw RemoteAudioError.unplayable
+                    }
+                    return (pcm, true)
+                }
+            }
+            if let pcm, pcm.frames > 0 { return (pcm, false) }
             // A server may end a chunked response cleanly after an encoder
             // failure. Allow for a rounded library duration, not a silent tail.
             if stream.usesDurationHint, total - position > Int64(decoder.sourceSampleRate * 1.1) {
                 throw RemoteAudioError.unplayable
             }
             // The announced length was an estimate and the song is shorter.
-            return CanonicalPCM(frames: wanted, channelCount: decoder.sourceChannelCount, sampleRate: decoder.sourceSampleRate,
-                                data: [Float](repeating: 0, count: wanted * decoder.sourceChannelCount))
+            return (CanonicalPCM(frames: Int(wanted), channelCount: decoder.sourceChannelCount, sampleRate: decoder.sourceSampleRate,
+                                 data: [Float](repeating: 0, count: Int(wanted) * decoder.sourceChannelCount)), false)
         } catch { throw stream.failure ?? error }
     }
 }
