@@ -46,7 +46,7 @@ nonisolated enum AudioVersionOrder {
 
     /// The library ranks original files. When a server will encode on demand,
     /// its original cannot outrank a playable file already here.
-    static func forPlayback(_ ranked: [TrackAudioVersion], quality: StreamQuality,
+    static func forPlayback(_ ranked: [TrackAudioVersion], isConverted: (TrackAudioVersion) -> Bool,
                             isHere: (RemoteTrackID) -> Bool, isAnswering: (SourceInstanceID) -> Bool) -> [TrackAudioVersion] {
         guard ranked.count > 1 else { return ranked }
         var first: [TrackAudioVersion] = [], converted: [TrackAudioVersion] = []
@@ -54,7 +54,7 @@ nonisolated enum AudioVersionOrder {
         for version in ranked {
             if case .remote(let song) = version.locator {
                 let answering = isAnswering(song.source)
-                if (!answering || quality != .original) && !isHere(song) {
+                if (!answering || isConverted(version)) && !isHere(song) {
                     if !answering { away.append(version); continue }
                     if version.isAvailable { converted.append(version); continue }
                 }

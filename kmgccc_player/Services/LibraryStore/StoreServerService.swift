@@ -200,6 +200,12 @@ final class StoreServerService {
         await session.leaveEmptyPages()
     }
 
+    /// How songs can be streamed, from what the servers offer.
+    var qualities: [StreamQuality] {
+        _ = states
+        return sources.qualities
+    }
+
     /// What can be done with this server, and why not.
     func status(of operation: PluginOperation, on id: String) -> OperationStatus? {
         sources[SourceInstanceID(id)]?.plugin.status(of: operation)
@@ -289,6 +295,7 @@ final class StoreServerService {
             do {
                 let report = try await Self.connect(source)
                 self?.states[id]?.report = report
+                if let report { self?.sources.setQualities(report.qualities, of: SourceInstanceID(id)) }
                 self?.states[id]?.isConnecting = false
                 self?.states[id]?.problem = nil
                 self?.stopRetrying(id)

@@ -101,7 +101,8 @@ nonisolated enum RemoteAudioOpener {
                 throw RemoteAudioError(error)
             }
             if original { files.opened(song, source, at: file) } else {
-                conversion = ConvertedAudio(bytesPerSecond: quality == .high ? 40_000 : 16_000) { second in
+                // Encoders go a little over the rate asked for.
+                conversion = !quality.startsLater ? nil : ConvertedAudio(bytesPerSecond: Double(quality.kilobitsPerSecond ?? 0) * 125 * 1.15) { second in
                     let file = try files.newFile()
                     // The open file is all that is read; its space is free again once it closes.
                     defer { files.finished(song, at: file, isComplete: false) }
@@ -141,7 +142,12 @@ nonisolated enum RemoteAudioOpener {
             source.close()
             files.finished(song, at: file, isComplete: isComplete)
             if Task.isCancelled { throw CancellationError() }
-            throw RemoteAudioError(error)
+            let failure = RemoteAudioError(error)
+            // A server may be unable to convert this song, or at all.
+            if !original, failure == .unplayable {
+                return try await open(song, from: sources, trackID: trackID, durationHint: durationHint, files: files)
+            }
+            throw failure
         }
     }
 }

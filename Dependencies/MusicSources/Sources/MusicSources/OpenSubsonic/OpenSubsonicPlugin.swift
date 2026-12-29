@@ -93,15 +93,23 @@ extension OpenSubsonicClient: ServerProbing {
         let ping = try await call("ping")
         // The protocol has no way to change a song's own data.
         var supports: [PluginOperation: Bool] = [.editMetadata: false]
+        var startsLater = false
         if ping.openSubsonic == true {
             do {
                 let extensions = try await call("getOpenSubsonicExtensions").openSubsonicExtensions?.items
-                if let extensions { supports[.lyrics] = extensions.contains { $0.name == "songLyrics" } }
+                if let extensions {
+                    supports[.lyrics] = extensions.contains { $0.name == "songLyrics" }
+                    startsLater = extensions.contains { $0.name == "transcodeOffset" }
+                }
             } catch SourceError.notSupported, SourceError.failed {
                 // Lyrics stay unconfirmed until one is asked for.
             }
         }
-        return ServerReport(name: ping.type ?? "Subsonic", version: ping.serverVersion ?? ping.version ?? "", supports: supports)
+        return ServerReport(name: ping.type ?? "Subsonic", version: ping.serverVersion ?? ping.version ?? "", supports: supports,
+                            // The protocol has no list of them; servers convert to any bit rate asked for.
+                            qualities: [.original] + [320, 128].map {
+                                StreamQuality(id: String($0), kilobitsPerSecond: $0, format: "Opus", startsLater: startsLater)
+                            })
     }
 }
 
@@ -139,14 +147,10 @@ extension OpenSubsonicClient: CatalogProviding {
 
 extension OpenSubsonicClient: StreamProviding, ArtworkProviding {
     func stream(of trackID: String, quality: StreamQuality, from second: Int) async throws -> SourceStream {
-        switch quality {
-        case .original:
-            SourceStream(request("stream", ["id": trackID, "format": "raw"]))
-        case .high, .standard:
-            SourceStream(request("stream", ["id": trackID, "format": "mp3", "maxBitRate": quality == .high ? "320" : "128",
-                                            "timeOffset": second > 0 ? String(second) : nil]),
-                         fileType: "mp3")
-        }
+        guard let limit = quality.kilobitsPerSecond else { return SourceStream(request("stream", ["id": trackID, "format": "raw"])) }
+        // Servers without this format send the one they are set to.
+        return SourceStream(request("stream", ["id": trackID, "format": "opus", "maxBitRate": String(limit),
+                                               "timeOffset": second > 0 ? String(second) : nil]))
     }
 
     func artwork(_ artworkID: String, size: Int) async throws -> PluginRequest {

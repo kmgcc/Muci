@@ -250,7 +250,7 @@ final class RemotePlaybackTests: XCTestCase {
         let (registry, id) = try connect(to: server)
         let remote = RemoteTrackID(source: id, item: "live")
         var prep = request(id, remote.item)
-        prep.streamQuality = .standard
+        prep.streamQuality = StreamQuality.standard[2]
         prep.durationHint = 30
         let resource = try await AudioFilePreparationActor(remoteSources: registry).prepare(prep)
         defer { resource.lease.release() }
@@ -272,7 +272,7 @@ final class RemotePlaybackTests: XCTestCase {
         XCTAssertNil(RemoteAudioFiles.shared.cached(remote))
         XCTAssertEqual(server.requests.count, 1)
         XCTAssertTrue(server.requests.first?.path.contains("maxBitRate=128") == true)
-        XCTAssertTrue(server.requests.first?.path.contains("format=mp3") == true)
+        XCTAssertTrue(server.requests.first?.path.contains("format=opus") == true)
     }
 
     /// Seven minutes that take sixteen seconds to arrive.
@@ -282,11 +282,11 @@ final class RemotePlaybackTests: XCTestCase {
             let server = try await TestServer(pace: 4096) { request, _ in
                 let second = request.path.components(separatedBy: "timeOffset=").dropFirst().first
                     .flatMap { Int($0.prefix { $0.isNumber }) } ?? 0
-                return .chunked(obeys ? Data(song.dropFirst(second * 48_000 / 1152 * frame)) : song)
+                return .chunked(Data(song.dropFirst(second * 48_000 / 1152 * frame)))
             }
             let (registry, id) = try connect(to: server)
             var prep = request(id, "live")
-            prep.streamQuality = .standard
+            prep.streamQuality = StreamQuality(id: "128", kilobitsPerSecond: 128, startsLater: obeys)
             prep.durationHint = 420
             let resource = try await AudioFilePreparationActor(remoteSources: registry).prepare(prep)
             defer { resource.lease.release() }
@@ -305,17 +305,10 @@ final class RemotePlaybackTests: XCTestCase {
                 waitUntilReady(provider, at: 48_000, frames: 4096)
                 XCTAssertEqual(server.requests.map { $0.path.contains("timeOffset=399") }, [false, true, false])
             } else {
-                // All that is left is to wait: never another place of the song.
-                guard case .waiting = provider.readiness(at: far, frames: 4096) else { return XCTFail("plays the wrong place") }
-                try await until(5) { server.requests.count == 2 }
-                // Jumping away before the beginnings are compared would only ask once more.
-                try await Task.sleep(for: .seconds(1))
-                try provider.seek(to: 48_000)
-                waitUntilReady(provider, at: 48_000, frames: 4096)
-                try provider.seek(to: far)
+                // The server cannot begin there, so all that is left is to wait.
                 try await Task.sleep(for: .seconds(1))
                 guard case .waiting = provider.readiness(at: far, frames: 4096) else { return XCTFail("plays the wrong place") }
-                XCTAssertEqual(server.requests.count, 2)
+                XCTAssertEqual(server.requests.count, 1)
             }
         }
     }
@@ -453,7 +446,7 @@ final class RemotePlaybackTests: XCTestCase {
         for (item, hint) in [("none", 0.0), ("misread", 1.0)] {
             let resource = try await RemoteAudioOpener.open(
                 RemoteTrackID(source: id, item: item), from: registry, trackID: UUID(),
-                quality: .standard, durationHint: hint, files: RemoteAudioFiles(folder: folder))
+                quality: StreamQuality.standard[2], durationHint: hint, files: RemoteAudioFiles(folder: folder))
             defer { resource.lease.release() }
             XCTAssertEqual(resource.file.remote?.isOriginal, true)
             XCTAssertEqual(resource.duration, 12, accuracy: 0.01)
@@ -471,7 +464,7 @@ final class RemotePlaybackTests: XCTestCase {
         func open(_ quality: StreamQuality) async throws -> PreparedAudioResource {
             try await RemoteAudioOpener.open(song, from: registry, trackID: UUID(), quality: quality, durationHint: 30, files: files)
         }
-        let converted = try await open(.high)
+        let converted = try await open(StreamQuality.standard[1])
         let audio = try XCTUnwrap(converted.file.remote)
         try await until(3) { audio.isComplete }
         XCTAssertTrue(audio.isComplete)
@@ -487,11 +480,40 @@ final class RemotePlaybackTests: XCTestCase {
         try await until(3) { original.file.remote?.isComplete == true }
         original.lease.release()
         XCTAssertTrue(server.requests.last?.path.contains("format=raw") == true)
-        let offline = try await open(.standard)
+        let offline = try await open(StreamQuality.standard[2])
         defer { offline.lease.release() }
         XCTAssertEqual(offline.file.remote?.isOriginal, true)
         XCTAssertNil(offline.streamProperties)
         XCTAssertEqual(server.requests.count, 2)
+    }
+
+    func testASongAServerCannotConvertPlaysItsOriginal() async throws {
+        let wav = TestSong(seconds: 12).wav
+        let server = try await TestServer { request, _ in
+            request.path.contains("format=raw") ? .file(wav) : .text(200, "application/json", #"{"subsonic-response":{"status":"failed"}}"#)
+        }
+        let (registry, id) = try connect(to: server)
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let resource = try await RemoteAudioOpener.open(
+            RemoteTrackID(source: id, item: "a"), from: registry, trackID: UUID(),
+            quality: StreamQuality.standard[2], durationHint: 12, files: RemoteAudioFiles(folder: folder))
+        defer { resource.lease.release() }
+        XCTAssertEqual(resource.file.remote?.isOriginal, true)
+    }
+
+    func testOnlySongsAboveTheChosenRateAreConverted() throws {
+        let registry = RemoteSourceRegistry(), source = SourceInstanceID.new()
+        func quality(_ kbps: Int?, remote: Bool = true) -> StreamQuality {
+            let locator: TrackMediaLocator = remote ? .remote(RemoteTrackID(source: source, item: "a")) : .managed(libraryRelativePath: "a")
+            return registry.quality(StreamQuality.standard[1], for: TrackAudioVersion(
+                trackID: UUID(), locator: locator, audioProperties: TrackAudioProperties(bitrateKbps: kbps)))
+        }
+        XCTAssertEqual(quality(900).kilobitsPerSecond, 320)
+        XCTAssertEqual(quality(nil).kilobitsPerSecond, 320)
+        XCTAssertTrue(quality(320).isOriginal && quality(900, remote: false).isOriginal)
+        registry.setQualities([.original, StreamQuality(id: "96", kilobitsPerSecond: 96)], of: source)
+        XCTAssertEqual(quality(320).kilobitsPerSecond, 96)
     }
 
     func testHalfASongIsNotKept() async throws {

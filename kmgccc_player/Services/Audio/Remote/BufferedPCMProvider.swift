@@ -43,17 +43,6 @@ nonisolated final class DecoderByteStream: @unchecked Sendable {
     var failure: (any Error)?
     private(set) var usesDurationHint = false
 
-    /// The first bytes, up to `count`, waiting for them.
-    func beginning(_ count: Int) throws -> Data {
-        var data = Data(count: count), got = 0
-        while got < count {
-            let read = try data.withUnsafeMutableBytes { try source.read(at: Int64(got), into: $0.baseAddress! + got, count: count - got) }
-            guard read > 0 else { break }
-            got += read
-        }
-        return data.prefix(got)
-    }
-
     init(_ source: any AudioByteSource) { self.source = source }
 
     /// `kmg_audio_stream`.
@@ -153,7 +142,7 @@ nonisolated final class BufferedPCMProvider: RendererPCMProvider, @unchecked Sen
     }
 }
 
-/// `@unchecked Sendable`: `decoder`, `conversion`, `opening`, `isUnchecked` and
+/// `@unchecked Sendable`: `decoder`, `conversion` and
 /// `stream.failure` belong to the decoding thread, which alone replaces `stream` and `origin`; every
 /// other `var` is guarded by `condition`, and so are those two elsewhere.
 private nonisolated final class DecodeBuffer: @unchecked Sendable {
@@ -161,21 +150,15 @@ private nonisolated final class DecodeBuffer: @unchecked Sendable {
 
     private static let blockFrames = 8192
 
-    /// The first part of a song, to tell whether a server starts over instead
-    /// of beginning where it was asked to.
-    private static let comparedBytes = 64 * 1024
     /// Waiting for this many bytes costs less than a new conversion.
     private static let awaitedBytes = 512.0 * 1024
 
     /// `nil` until what the last jump asked for can be decoded.
     private var decoder: NativeAudioPCMProvider?
-    private var conversion: ConvertedAudio?
+    private let conversion: ConvertedAudio?
     private var stream: DecoderByteStream
     /// Where in the song `stream` begins.
     private var origin: Int64 = 0
-    /// How the song begins, and whether `stream` still has to be told from it.
-    private var opening: Data?
-    private var isUnchecked = false
     private var paused = false
     private let channels: Int
     private let rate: Double
@@ -356,18 +339,8 @@ private nonisolated final class DecodeBuffer: @unchecked Sendable {
             if position < origin || !source.isComplete && bytes > Double(source.receivedBytes) + Self.awaitedBytes {
                 // A second early, so that the decoder has settled at `position`.
                 let second = max(0, Int(Double(position) / rate) - 1)
-                if opening == nil { opening = try stream.beginning(Int(min(Int64(Self.comparedBytes), source.receivedBytes))) }
                 try replaceStream(try conversion.from(second), from: Int64(Double(second) * rate))
-                isUnchecked = second > 0
             }
-        }
-        if isUnchecked, let opening {
-            if try stream.beginning(opening.count) == opening {
-                // It began at the start again. All that is left is to wait.
-                conversion = nil
-                condition.withLock { origin = 0 }
-            }
-            isUnchecked = false
         }
         guard decoder == nil else { return }
         let opened = try stream.openDecoder(streamDuration: Double(total - origin) / rate)

@@ -40,14 +40,13 @@ final class AudioVersionTests: XCTestCase {
         let here = version(audio("mp3", kbps: 256, lossless: false), remote: false)
         let there = version(audio("flac", kbps: 900, lossless: true), remote: true)
         let ranked = AudioVersionOrder.ordered([here, there], for: there.trackID)
-        func first(_ quality: StreamQuality, stored: Bool, answering: Bool = true) -> TrackAudioVersion? {
-            AudioVersionOrder.forPlayback(ranked, quality: quality, isHere: { _ in stored }, isAnswering: { _ in answering }).first
+        func first(converted: Bool, stored: Bool, answering: Bool = true) -> TrackAudioVersion? {
+            AudioVersionOrder.forPlayback(ranked, isConverted: { _ in converted }, isHere: { _ in stored }, isAnswering: { _ in answering }).first
         }
-        XCTAssertEqual(first(.original, stored: false), there)
-        XCTAssertEqual(first(.standard, stored: false), here)
-        XCTAssertEqual(first(.high, stored: false), here)
-        XCTAssertEqual(first(.high, stored: true, answering: false), there)
-        XCTAssertEqual(first(.original, stored: false, answering: false), here)
+        XCTAssertEqual(first(converted: false, stored: false), there)
+        XCTAssertEqual(first(converted: true, stored: false), here)
+        XCTAssertEqual(first(converted: true, stored: true, answering: false), there)
+        XCTAssertEqual(first(converted: false, stored: false, answering: false), here)
         let track = Track(title: "Song", mediaLocator: there.locator, audioProperties: there.audioProperties)
         track.play(version: track.id, streamProperties: here.audioProperties)
         XCTAssertEqual(track.playing.audioProperties, here.audioProperties)

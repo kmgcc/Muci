@@ -102,21 +102,49 @@ public struct SourcePlaylist: Sendable, Equatable {
     }
 }
 
-public enum StreamQuality: String, Sendable, Codable {
+/// One way a service can send its songs. The plugin says which there are, from
+/// what the service offers or of its own; the listener picks one.
+public struct StreamQuality: Hashable, Sendable, Identifiable {
+    /// Says something to its plugin alone.
+    public var id: String
+    /// Shown instead of the bit rate.
+    public var name: String?
+    /// At most; `nil` for the original.
+    public var kilobitsPerSecond: Int?
+    /// The format the service converts to, such as "Opus".
+    public var format: String?
+    /// The service can begin a conversion at a later second of the song.
+    public var startsLater: Bool
+
+    public init(id: String, name: String? = nil, kilobitsPerSecond: Int?, format: String? = nil, startsLater: Bool = false) {
+        self.id = id
+        self.name = name
+        self.kilobitsPerSecond = kilobitsPerSecond
+        self.format = format
+        self.startsLater = startsLater
+    }
+
     /// The file as the service holds it.
-    case original
-    case high, standard
+    public static let original = Self(id: "original", kilobitsPerSecond: nil)
+    /// Where a plugin names no others.
+    public static let standard: [Self] = [.original, .init(id: "320", kilobitsPerSecond: 320), .init(id: "128", kilobitsPerSecond: 128)]
+
+    public var isOriginal: Bool { kilobitsPerSecond == nil }
+
+    /// This one among what a service offers, or what comes closest to it
+    /// without using more.
+    public func closest(in offered: [Self]) -> Self {
+        if let same = offered.first(where: { $0.id == id }) { return same }
+        guard let limit = kilobitsPerSecond else { return .original }
+        let converted = offered.filter { !$0.isOriginal }.sorted { $0.kilobitsPerSecond ?? 0 < $1.kilobitsPerSecond ?? 0 }
+        return converted.last { $0.kilobitsPerSecond ?? 0 <= limit } ?? converted.first ?? .original
+    }
 }
 
 /// How to ask for a song's audio. Muci adds route and sign-in when it opens it.
 public struct SourceStream: Sendable, Equatable {
     public var request: PluginRequest
-    /// File extension, where the service converts the song.
-    public var fileType: String?
-    public init(_ request: PluginRequest, fileType: String? = nil) {
-        self.request = request
-        self.fileType = fileType
-    }
+    public init(_ request: PluginRequest) { self.request = request }
 }
 
 public struct LyricsQuery: Sendable, Equatable {

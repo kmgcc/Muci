@@ -10,10 +10,13 @@ public struct ServerReport: Sendable, Equatable {
     public var version: String
     /// Only what is known for certain; everything else stays unconfirmed.
     public var supports: [PluginOperation: Bool]
-    public init(name: String, version: String, supports: [PluginOperation: Bool] = [:]) {
+    /// How songs can be streamed, best first.
+    public var qualities: [StreamQuality]
+    public init(name: String, version: String, supports: [PluginOperation: Bool] = [:], qualities: [StreamQuality] = StreamQuality.standard) {
         self.name = name
         self.version = version
         self.supports = supports
+        self.qualities = qualities
     }
 }
 
@@ -26,8 +29,8 @@ public protocol CatalogProviding: Sendable {
 
 public protocol StreamProviding: Sendable {
     /// Asked again whenever the song is opened: addresses expire.
-    /// A converted song may be asked for from a later second on. Services that
-    /// cannot do that send all of it.
+    /// `quality` is one the plugin named or a standard one, `second` more than
+    /// 0 only where that quality `startsLater`.
     func stream(of trackID: String, quality: StreamQuality, from second: Int) async throws -> SourceStream
 }
 

@@ -127,7 +127,7 @@ import Testing
 
     @Test func transcodesPlayBeforeEOFWithoutGuessingAByteRange() async throws {
         let server = try await TestServer(pace: 30_000) { _, _ in .chunked(Self.song) }
-        let file = try open(server, quality: .standard)
+        let file = try open(server, quality: StreamQuality.standard[2])
         defer { file.close() }
         #expect(try await read(file, 0, 10_000) == Self.song.prefix(10_000))
         #expect(!file.isComplete)
@@ -153,7 +153,7 @@ import Testing
                 if changed { data[0] ^= 1 }
                 return .whole(data)
             }
-            let file = try open(server, quality: .high)
+            let file = try open(server, quality: StreamQuality.standard[1])
             defer { file.close() }
             if changed {
                 await #expect(throws: RemoteAudioFile.Failure.changed) { try await read(file, 0, Self.song.count) }

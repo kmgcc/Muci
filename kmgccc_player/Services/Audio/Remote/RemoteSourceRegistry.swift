@@ -9,7 +9,7 @@ import Foundation
 import MusicSources
 import PluginKit
 
-/// `@unchecked Sendable`: `sources` and `silent` are guarded by `lock`.
+/// `@unchecked Sendable`: `sources`, `offered`, `silent` and `resting` are guarded by `lock`.
 nonisolated final class RemoteSourceRegistry: RemoteAudioLocating, @unchecked Sendable {
     struct Source: Sendable {
         let plugin: PluginInstance
@@ -23,6 +23,8 @@ nonisolated final class RemoteSourceRegistry: RemoteAudioLocating, @unchecked Se
 
     private let lock = NSLock()
     private var sources: [SourceInstanceID: Source] = [:]
+    /// How each can send its songs, once it said so.
+    private var offered: [SourceInstanceID: [StreamQuality]] = [:]
     /// Connected ones that did not answer last time.
     private var silent: Set<SourceInstanceID> = []
 
@@ -52,6 +54,25 @@ nonisolated final class RemoteSourceRegistry: RemoteAudioLocating, @unchecked Se
                 resting[id] = nil
             } else { silent.insert(id) }
         }
+    }
+
+    func setQualities(_ qualities: [StreamQuality], of id: SourceInstanceID) { lock.withLock { offered[id] = qualities } }
+
+    /// All that the connected servers offer, the original first.
+    var qualities: [StreamQuality] {
+        let all = lock.withLock { sources.keys.flatMap { offered[$0] ?? StreamQuality.standard } }
+        var known: Set<String> = []
+        return (all.isEmpty ? StreamQuality.standard : all).filter { known.insert($0.id).inserted }
+            .sorted { ($0.kilobitsPerSecond ?? .max, $0.id) > ($1.kilobitsPerSecond ?? .max, $1.id) }
+    }
+
+    /// How to ask for a song. Converting one that is already as small as asked
+    /// for would only make it worse.
+    func quality(_ wanted: StreamQuality, for version: TrackAudioVersion) -> StreamQuality {
+        guard case .remote(let song) = version.locator else { return .original }
+        let quality = wanted.closest(in: lock.withLock { offered[song.source] } ?? StreamQuality.standard)
+        if let limit = quality.kilobitsPerSecond, let listed = version.audioProperties?.bitrateKbps, listed > 0, listed * 10 <= limit * 11 { return .original }
+        return quality
     }
 
     /// Replaces an earlier connection with the same ID.

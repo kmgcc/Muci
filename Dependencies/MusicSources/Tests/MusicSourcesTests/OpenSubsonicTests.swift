@@ -174,6 +174,15 @@ import Testing
         #expect(setup.source.status(of: .browse).availability == .interrupted)
     }
 
+    @Test func aServerWithoutTheChosenQualityGetsTheClosest() {
+        let offered: [StreamQuality] = [.original, .init(id: "a", kilobitsPerSecond: 256), .init(id: "b", kilobitsPerSecond: 96)]
+        let high = StreamQuality.standard[1], low = StreamQuality.standard[2]
+        #expect(high.closest(in: offered).id == "a" && low.closest(in: offered).id == "b")
+        #expect(low.closest(in: [offered[0], offered[1]]).id == "a", "still less than the original")
+        #expect(low.closest(in: [.original]) == .original && StreamQuality.original.closest(in: []) == .original)
+        #expect(high.closest(in: StreamQuality.standard) == high)
+    }
+
     @Test func playbackRequestsFollowTheRouteInUse() async throws {
         let home = URL(string: "http://nas.local:4533")!, away = URL(string: "https://music.example.test")!
         let plugin = OpenSubsonicPlugin()
@@ -182,8 +191,8 @@ import Testing
         let source = try PluginInstance(plugin, host: transport)
         let stream = try await source.run(.stream, with: \.stream) { try await $0.stream(of: "7", quality: .original) }
 
-        let later = try await source.run(.stream, with: \.stream) { try await $0.stream(of: "7", quality: .standard, from: 90) }
-        #expect(try await transport.urlRequest(for: later.request).url?.query()?.contains("timeOffset=90") == true)
+        let later = try await source.run(.stream, with: \.stream) { try await $0.stream(of: "7", quality: StreamQuality.standard[2], from: 90) }
+        #expect(try await transport.urlRequest(for: later.request).url?.query()?.contains("format=opus&maxBitRate=128&timeOffset=90") == true)
 
         let atHome = try await transport.urlRequest(for: stream.request).url
         #expect(atHome?.host() == "nas.local" && atHome?.path() == "/rest/stream")

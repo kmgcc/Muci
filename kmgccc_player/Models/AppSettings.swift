@@ -595,14 +595,18 @@ public final class AppSettings {
         static let removesGone = "serverSongRemovesGone"
     }
 
+    /// What the listener asked for; each server is asked for what it has closest to it.
     var serverSongStreamQuality: StreamQuality {
         get {
             access(keyPath: \.serverSongStreamQuality)
-            return UserDefaults.standard.string(forKey: ServerSongKeys.quality).flatMap(StreamQuality.init(rawValue:)) ?? .original
+            guard let saved = UserDefaults.standard.dictionary(forKey: ServerSongKeys.quality), let id = saved["id"] as? String else { return .original }
+            return StreamQuality(id: id, kilobitsPerSecond: saved["kbps"] as? Int)
         }
         set {
             withMutation(keyPath: \.serverSongStreamQuality) {
-                UserDefaults.standard.set(newValue.rawValue, forKey: ServerSongKeys.quality)
+                var saved: [String: Any] = ["id": newValue.id]
+                saved["kbps"] = newValue.kilobitsPerSecond
+                UserDefaults.standard.set(saved, forKey: ServerSongKeys.quality)
             }
         }
     }

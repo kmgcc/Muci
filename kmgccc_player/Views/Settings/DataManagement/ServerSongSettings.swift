@@ -18,18 +18,15 @@ struct ServerSongSettings: View {
     var body: some View {
         SettingsSection("网络歌曲") {
             VStack(alignment: .leading, spacing: 12) {
+                let qualities = session.servers?.qualities ?? StreamQuality.standard
                 CapsulePicker(
                     label: "在线播放音质",
-                    options: [StreamQuality.original, .high, .standard],
-                    selection: Binding(get: { settings.serverSongStreamQuality }, set: { settings.serverSongStreamQuality = $0 }),
-                    displayName: { quality in
-                        switch quality {
-                        case .original: "原始音质"
-                        case .high: "320 kbps"
-                        case .standard: "128 kbps"
-                        }
-                    },
-                    info: "选择码率后，播放器会请服务器转为 MP3，实际音质取决于服务器。已下载或缓存的歌曲优先播放原文件。"
+                    options: qualities.map(\.id),
+                    selection: Binding(get: { settings.serverSongStreamQuality.closest(in: qualities).id }, set: { id in
+                        if let quality = qualities.first(where: { $0.id == id }) { settings.serverSongStreamQuality = quality }
+                    }),
+                    displayName: { id in qualities.first { $0.id == id }?.displayName ?? "" },
+                    info: conversionInfo(qualities)
                 )
                 SettingsSwitchRow(
                     title: "自动下载喜欢的歌曲",
@@ -75,6 +72,11 @@ struct ServerSongSettings: View {
         .onDisappear(perform: applyLimit)
     }
 
+    private func conversionInfo(_ qualities: [StreamQuality]) -> String {
+        let formats = Set(qualities.compactMap(\.format)).sorted().joined(separator: "、")
+        return "选择码率后，服务器会将歌曲转为\(formats.isEmpty ? "较小的格式" : " \(formats) 格式")再发送，码率本来就较低的歌曲直接播放原文件。已下载或缓存的歌曲优先播放原文件。"
+    }
+
     /// From 0.1 GB over the default 1 GB in the middle to 10 GB; the number
     /// field takes more.
     private var limitPosition: Binding<Double> {
@@ -104,4 +106,8 @@ struct ServerSongSettings: View {
             await readUsage()
         }
     }
+}
+
+private extension StreamQuality {
+    var displayName: String { name ?? kilobitsPerSecond.map { "\($0) kbps" } ?? "原始音质" }
 }

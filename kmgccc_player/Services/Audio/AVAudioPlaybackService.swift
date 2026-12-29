@@ -925,7 +925,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
             titleForLog: track.title,
             mediaSelection: version.mediaSelection,
             versionID: version.trackID,
-            streamQuality: version.locator.isRemote ? AppSettings.shared.serverSongStreamQuality : .original,
+            streamQuality: streamQuality(of: version),
             durationHint: version.duration > 0 ? version.duration : track.duration
         )
     }
@@ -935,8 +935,12 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
     private func playbackVersions(of track: Track) -> [TrackAudioVersion] {
         let versions = track.playbackVersions
         guard versions.count > 1 else { return versions }
-        return AudioVersionOrder.forPlayback(versions, quality: AppSettings.shared.serverSongStreamQuality,
+        return AudioVersionOrder.forPlayback(versions, isConverted: { !streamQuality(of: $0).isOriginal },
                                              isHere: RemoteAudioFiles.shared.isHere, isAnswering: remoteSources.isAnswering)
+    }
+
+    private func streamQuality(of version: TrackAudioVersion) -> StreamQuality {
+        remoteSources.quality(AppSettings.shared.serverSongStreamQuality, for: version)
     }
 
     // MARK: Songs out of reach

@@ -488,7 +488,7 @@ struct Decoder {
     double duration = streamDuration(durationHint < 0);
     if (duration <= 0 && durationHint > 0) {
       duration = durationHint;
-      estimatedFrames = parameters->codec_id == AV_CODEC_ID_MP3;
+      estimatedFrames = true;
     }
     if (std::string(format->iformat->name) == "dsf") {
       const int64_t savedPosition = avio_tell(format->pb);
@@ -775,7 +775,7 @@ struct Decoder {
   }
   void trimPending(int64_t start, int count) {
     convertedPosition = start + count;
-    // A live MP3 may outlast the catalog estimate. A later seek can
+    // A live stream may outlast the catalog estimate. A later seek can
     // revisit any frame already decoded, including that final fraction.
     if (estimatedFrames)
       length = std::max(length, convertedPosition);
