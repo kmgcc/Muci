@@ -102,6 +102,8 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
     var onListeningStarted: (() -> Void)?
     /// All of a song from a server is in this file. Repeated while it plays.
     var onRemoteAudioArrived: ((RemoteTrackID, URL) -> Void)?
+    /// A server's song was opened and is this many seconds long.
+    var onRemoteAudioOpened: ((UUID, Double) -> Void)?
     /// A server did not deliver a song; whoever keeps the connection asks it.
     var onSourceSilent: ((SourceInstanceID) -> Void)?
     var onSongsSkipped: ((SkippedSongs) -> Void)?
@@ -1114,6 +1116,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         track.availability = resource.newAvailability
         smartController.markPlayable(track.id)
         track.play(version: resource.versionID ?? track.id, streamProperties: resource.streamProperties)
+        if resource.file.remote != nil { onRemoteAudioOpened?(track.playing.trackID, resource.duration) }
         if track.playing.trackID == track.id, let refreshed = resource.refreshedLocator {
             track.mediaLocator = refreshed
             onAudioLocatorResolved?(track.id, refreshed, resource.newAvailability)
@@ -1692,7 +1695,8 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         // Update current track if it was refreshed
         if let currentID = currentTrack?.id, let refreshedTrack = refreshedByID[currentID] {
             currentTrack = refreshedTrack
-            duration = refreshedTrack.duration
+            // An opened file says itself how long it is.
+            if audioFile == nil { duration = refreshedTrack.duration }
             NotificationCenter.default.post(name: .playbackTrackDidChange, object: nil)
         }
     }
@@ -2154,6 +2158,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         resource.silentSources.forEach { remoteSources.rest($0) }
         advancedTrack.availability = resource.newAvailability
         advancedTrack.play(version: resource.versionID ?? advancedTrack.id, streamProperties: resource.streamProperties)
+        if resource.file.remote != nil { onRemoteAudioOpened?(advancedTrack.playing.trackID, resource.duration) }
         if rendererIsBuffering { bufferingChanged(true) }
         if advancedTrack.playing.trackID == advancedTrack.id, let refreshed = resource.refreshedLocator {
             advancedTrack.mediaLocator = refreshed

@@ -96,7 +96,10 @@ nonisolated enum RemoteAudioOpener {
                     Thread.detachNewThread {
                         continuation.resume(with: Result {
                             let stream = DecoderByteStream(source)
-                            let decoder = try stream.openDecoder(streamDuration: original ? 0 : durationHint)
+                            // A length this short is more likely a file the server could
+                            // not read than a song; the real one is waited for.
+                            let hint = original || durationHint < 10 ? 0 : durationHint
+                            let decoder = try stream.openDecoder(streamDuration: hint)
                             return BufferedPCMProvider(decoder: decoder, stream: stream)
                         })
                     }

@@ -179,6 +179,23 @@ extension LibraryStore {
         }
     }
 
+    /// The song turned out to be this long when it was opened. Kept over what
+    /// the server lists until it has another file; small differences are
+    /// only rounding or estimates.
+    public func serverSongMeasured(_ track: String, milliseconds: Int64) async throws {
+        _ = try await perform { db, context in
+            guard milliseconds > 0, let row = try Row.fetchOne(db, sql: """
+                SELECT t.duration_ms, t.media_asset_id FROM track t JOIN media_location ml ON ml.media_asset_id = t.media_asset_id
+                WHERE t.id = ? AND ml.kind = 'remote'
+                """, arguments: [track]) else { return }
+            let listed: Int64 = row["duration_ms"], asset: String = row["media_asset_id"]
+            guard abs(milliseconds - listed) > max(3_000, milliseconds / 10) else { return }
+            try db.execute(sql: "UPDATE media_location SET measured_ms = ? WHERE media_asset_id = ? AND kind = 'remote'", arguments: [milliseconds, asset])
+            try db.execute(sql: "UPDATE track SET duration_ms = ?, updated_seq = ? WHERE id = ?", arguments: [milliseconds, context.seq, track])
+            context.trackUpdated(track, [.display])
+        }
+    }
+
     // MARK: Covers and lyrics
 
     /// Covers the server has for songs without one, a whole album under one
@@ -261,8 +278,12 @@ extension LibraryStore {
             """).execute(arguments: [song.fileName, audio.format, audio.bitrateKbps, audio.sampleRate, audio.bitDepth, audio.channels,
                                      audio.isLossless, song.bytes, asset])
         let hasNewAudio = db.changesCount > 0
+        if hasNewAudio {
+            try db.cachedStatement(sql: "UPDATE media_location SET measured_ms = NULL WHERE media_asset_id = ? AND measured_ms IS NOT NULL").execute(arguments: [asset])
+        }
+        let measured = try Int64.fetchOne(db.cachedStatement(sql: "SELECT measured_ms FROM media_location WHERE media_asset_id = ? AND kind = 'remote'"), arguments: [asset])
         try db.cachedStatement(sql: "UPDATE track SET duration_ms = ?1, updated_seq = ?2 WHERE id = ?3 AND duration_ms != ?1")
-            .execute(arguments: [song.milliseconds, context.seq, track])
+            .execute(arguments: [measured ?? song.milliseconds, context.seq, track])
         if hasNewAudio || db.changesCount > 0 { context.trackUpdated(track, [.display]) }
         try Self.setServerAvailability(db, "available", assets: [asset], context: &context)
         // Only what a later cover is asked for by; nothing shown changes.

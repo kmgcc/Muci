@@ -142,6 +142,7 @@ final class StoreLibrarySession {
         servers.onAnswer = { [weak downloads] in downloads?.wake() }
         servers.onSilence = { [weak service] in service?.sourceWentAway() }
         service.onSourceSilent = { [weak servers] in servers?.check($0) }
+        service.onRemoteAudioOpened = { [weak servers] in servers?.songOpened($0, seconds: $1) }
         service.onSongsSkipped = { [weak uiState] in uiState?.noteSkippedSongs($0) }
         let cacheLimit = AppSettings.shared.serverSongCacheBytes
         track(Task {

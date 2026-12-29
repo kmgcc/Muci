@@ -526,6 +526,16 @@ final class StoreServerService {
         }
     }
 
+    /// Servers misread some files, such as FLAC audio named `.mp3`.
+    func songOpened(_ track: UUID, seconds: Double) {
+        guard !isStopped, let session, seconds.isFinite, seconds > 0 else { return }
+        Task {
+            do { try await session.write { try await $0.serverSongMeasured(track.uuidString, milliseconds: Int64((seconds * 1000).rounded())) } } catch {
+                Log.debug("[Servers] length not kept: \(error)", category: .library)
+            }
+        }
+    }
+
     /// All of a song has arrived: a file here with the same content is the
     /// same recording.
     func songArrived(_ song: RemoteTrackID, at file: URL) {

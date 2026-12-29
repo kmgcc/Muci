@@ -132,6 +132,8 @@ enum SchemaUpgrade {
           server_id TEXT REFERENCES server(id) ON DELETE RESTRICT,
           remote_item_id TEXT,
           remote_artwork_id TEXT,
+          -- How long the song really is, when the server lists it wrong.
+          measured_ms INTEGER,
           is_primary INTEGER NOT NULL,
           availability TEXT NOT NULL,
           availability_checked_at INTEGER,

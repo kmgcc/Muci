@@ -129,6 +129,28 @@ import Testing
         #expect(try await store.putServerSongs([one, two], server: "NAS")?.tracksInserted.count == 2)
     }
 
+    /// FLAC audio named `.mp3`: the server lists a second.
+    @Test func theLengthFoundInTheFileStaysOverTheListedOne() async throws {
+        let store = try LibraryStore.create(at: unusedLibraryURL(), name: "L")
+        try await store.saveServer(nas)
+        var song = ServerSong(id: "1", title: "One", milliseconds: 1_000, audio: ImportedAudio(format: "mp3", bitrateKbps: 80), bytes: 5)
+        try await store.putServerSongs([song], server: "NAS")
+        let id = try #require(try await store.pool.read { try String.fetchOne($0, sql: "SELECT id FROM track") })
+        func length() throws -> Int64? { try store.trackRows([id]).first?.durationMs }
+        try await store.serverSongMeasured(id, milliseconds: 192_027)
+        #expect(try length() == 192_027)
+        #expect(try await store.putServerSongs([song], server: "NAS") == nil)
+        #expect(try length() == 192_027)
+        // An estimate a little off is no reason to change it.
+        try await store.serverSongMeasured(id, milliseconds: 194_000)
+        #expect(try length() == 192_027)
+        // Another file on the server.
+        song.bytes = 9
+        song.milliseconds = 200_000
+        try await store.putServerSongs([song], server: "NAS")
+        #expect(try length() == 200_000)
+    }
+
     @Test func aServerIsBrowsedOnItsOwn() async throws {
         let store = try LibraryStore.create(at: unusedLibraryURL(), name: "L")
         var second = nas
