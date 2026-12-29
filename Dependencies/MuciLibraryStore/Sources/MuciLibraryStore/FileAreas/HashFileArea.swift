@@ -95,6 +95,9 @@ struct HashFileArea: Sendable {
     /// "Important usage" capacity counts purgeable space on APFS but reads
     /// 0 on exFAT and other non-APFS volumes; fall back to statfs there.
     static func availableBytes(_ url: URL) -> Int64 {
+        // A `URL` keeps the first answer it got.
+        var url = url
+        url.removeAllCachedResourceValues()
         let important = ((try? url.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey]).volumeAvailableCapacityForImportantUsage) ?? nil) ?? 0
         if important > 0 { return important }
         var fs = statfs()
