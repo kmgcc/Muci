@@ -303,6 +303,8 @@ final class StoreLoudnessService {
             guard let target = try await session.read({ try $0.analysisTarget(trackID: key) }) else {
                 return settle(id, .failed("这首歌曲已不在资料库中。"))
             }
+            // `RemoteLoudness` measures these once they have arrived.
+            guard !target.isRemote else { return settle(id, .failed("网络歌曲在播放时测量。")) }
             let generation = session.jobGeneration
             guard let job = try await session.read({
                 try $0.claimJob(.analyzeLoudness, for: target.job, generation: generation, payload: target.inputKey)

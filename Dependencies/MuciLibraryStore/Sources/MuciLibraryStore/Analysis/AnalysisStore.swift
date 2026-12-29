@@ -29,6 +29,8 @@ public struct AnalysisTarget: Sendable, Hashable {
     /// numbers change on rescans, ranges do not.
     public var segmentKey: String
     public var input: InputIdentity
+    /// A server has it: there is no file here to analyse.
+    public var isRemote = false
 
     /// As `background_job.target_id` names it.
     public var id: String { "\(assetID)|\(segmentKey)" }
@@ -131,14 +133,15 @@ extension LibraryStore {
 
     private static let targetSQL = """
         SELECT t.id, t.media_asset_id, t.segment_start, t.segment_length, t.segment_timescale,
-               ml.size, ml.mtime_ns, ml.content_digest
+               ml.size, ml.mtime_ns, ml.content_digest, ml.kind AS location_kind
         FROM track t JOIN media_location ml ON ml.media_asset_id = t.media_asset_id AND ml.is_primary = 1
         """
 
     private static func target(_ row: Row) -> AnalysisTarget {
         AnalysisTarget(assetID: row["media_asset_id"],
                        segmentKey: segmentKey(start: row["segment_start"], length: row["segment_length"], timescale: row["segment_timescale"]),
-                       input: InputIdentity(size: row["size"], mtimeNs: row["mtime_ns"], digest: row["content_digest"]))
+                       input: InputIdentity(size: row["size"], mtimeNs: row["mtime_ns"], digest: row["content_digest"]),
+                       isRemote: (row["location_kind"] as String?) == "remote")
     }
 
     /// The track's audio as it is now (primary location's identity).

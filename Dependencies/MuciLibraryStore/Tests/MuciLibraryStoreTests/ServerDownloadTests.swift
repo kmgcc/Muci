@@ -28,6 +28,11 @@ import Testing
         try store.playbackSnapshots([track(store, item)!]).value.first?.availability == "available"
     }
 
+    @Test func aServerSongHasNoFileToAnalyse() async throws {
+        let store = try await library(1), one = try #require(try track(store, "1"))
+        #expect(try store.analysisTarget(trackID: one)?.isRemote == true)
+    }
+
     @Test func aSongIsAskedForArrivesAndIsLetGo() async throws {
         let store = try await library(), one = try #require(try track(store, "1")), two = try #require(try track(store, "2"))
         try await store.requestDownloads([two, one, two])

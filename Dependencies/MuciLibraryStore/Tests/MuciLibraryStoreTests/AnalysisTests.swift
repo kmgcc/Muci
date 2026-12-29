@@ -58,6 +58,7 @@ import Testing
         try await locate(f, asset: "a")
         let target = try #require(try f.store.analysisTarget(trackID: id))
         try f.store.recordAnalysis(target, kind: "loudness", algorithmVersion: 1, values: Data(#"{"rule": 2}"#.utf8))
+        #expect(!target.isRemote)
         #expect(try waiting(f, 1, expecting: ["$.rule": 2]).isEmpty)
         #expect(try waiting(f, 1, expecting: ["$.rule": 3]).count == 1)
         #expect(try waiting(f, 1, expecting: ["$.other": 3]).isEmpty)
