@@ -113,6 +113,7 @@ public final class RemoteAudioFile: NSObject, @unchecked Sendable {
     public var isComplete: Bool { condition.withLock { total.map { present.contains(0..<$0) } ?? false } }
     /// Why no more will arrive; nil while the song is on its way or here.
     public var problem: Failure? { condition.withLock { failure } }
+    /// What has arrived so far.
     public var receivedBytes: Int64 { condition.withLock { present.count } }
 
     /// Bytes that can be read from `offset` without waiting.

@@ -68,13 +68,13 @@ nonisolated final class RemoteSourceRegistry: RemoteAudioLocating, @unchecked Se
         lock.withLock { sources.removeValue(forKey: id) }?.plugin.stop()
     }
 
-    func audio(of song: RemoteTrackID, quality: StreamQuality, into file: URL) throws -> any AudioByteSource {
+    func audio(of song: RemoteTrackID, quality: StreamQuality, from second: Int, into file: URL) throws -> any AudioByteSource {
         guard let source = self[song.source] else { throw RemoteAudioError.noSource }
         let item = song.item
         return try RemoteAudioFile(localURL: file, quality: quality, allows: { source.transport.allows($0) }) {
             // Asked again after every interruption, over the route then in use.
             let stream = try await source.plugin.run(.stream, on: .track(item), with: \.stream) {
-                try await $0.stream(of: item, quality: quality)
+                try await $0.stream(of: item, quality: quality, from: second)
             }
             return try await source.transport.urlRequest(for: stream.request)
         }

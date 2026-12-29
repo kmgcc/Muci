@@ -233,6 +233,7 @@ nonisolated final class StoredAudioBytes: AudioByteSource {
     private let handle: FileHandle
     private let size: Int64
     let isComplete = true
+    var receivedBytes: Int64 { size }
 
     init(_ url: URL) throws {
         handle = try FileHandle(forReadingFrom: url)
@@ -257,26 +258,24 @@ nonisolated final class RemoteAudio: Sendable {
     let song: RemoteTrackID
     let fileURL: URL
     let isOriginal: Bool
-    private let source: any AudioByteSource
     private let provider: BufferedPCMProvider
     private let files: RemoteAudioFiles
 
-    init(song: RemoteTrackID, fileURL: URL, source: any AudioByteSource, provider: BufferedPCMProvider, files: RemoteAudioFiles, isOriginal: Bool) {
+    init(song: RemoteTrackID, fileURL: URL, provider: BufferedPCMProvider, files: RemoteAudioFiles, isOriginal: Bool) {
         self.isOriginal = isOriginal
         self.song = song
         self.fileURL = fileURL
-        self.source = source
         self.provider = provider
         self.files = files
     }
 
-    var isComplete: Bool { source.isComplete }
+    var isComplete: Bool { provider.isComplete }
 
     /// Seconds of the song that play without waiting. While the song is
     /// arriving this is what has been decoded: how many seconds the bytes
     /// behind it hold is not known for every format.
     var playable: ClosedRange<Double> {
-        let frames = isComplete ? 0..<provider.totalFrames : provider.bufferedFrames
+        let frames = provider.playableFrames
         return Double(frames.lowerBound) / provider.sourceSampleRate...Double(frames.upperBound) / provider.sourceSampleRate
     }
 
@@ -288,7 +287,7 @@ nonisolated final class RemoteAudio: Sendable {
     }
 
     /// Leaves the connection to more urgent downloads.
-    func setPaused(_ paused: Bool) { source.setPaused(paused) }
+    func setPaused(_ paused: Bool) { provider.setPaused(paused) }
 
     func close() {
         let keep = isOriginal && isComplete

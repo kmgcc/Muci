@@ -21,8 +21,18 @@ nonisolated protocol AudioByteSource: AnyObject, Sendable {
     func close()
     /// Every byte is here.
     var isComplete: Bool { get }
+    var receivedBytes: Int64 { get }
     /// Holds the download back; what is here can still be read.
     func setPaused(_ paused: Bool)
+}
+
+/// A song the server converts while sending it. It comes in order from the
+/// second asked for, so a place far ahead is asked for anew.
+nonisolated struct ConvertedAudio: Sendable {
+    /// At most; what arrived reaches at least as far as this tells.
+    let bytesPerSecond: Double
+    /// Starts another conversion at that second of the song.
+    let from: @Sendable (_ second: Int) throws -> any AudioByteSource
 }
 
 /// What the decoder library reads from. Its own error codes do not say what
@@ -32,6 +42,17 @@ nonisolated final class DecoderByteStream: @unchecked Sendable {
     let source: any AudioByteSource
     var failure: (any Error)?
     private(set) var usesDurationHint = false
+
+    /// The first bytes, up to `count`, waiting for them.
+    func beginning(_ count: Int) throws -> Data {
+        var data = Data(count: count), got = 0
+        while got < count {
+            let read = try data.withUnsafeMutableBytes { try source.read(at: Int64(got), into: $0.baseAddress! + got, count: count - got) }
+            guard read > 0 else { break }
+            got += read
+        }
+        return data.prefix(got)
+    }
 
     init(_ source: any AudioByteSource) { self.source = source }
 
@@ -84,12 +105,12 @@ nonisolated final class BufferedPCMProvider: RendererPCMProvider, @unchecked Sen
 
     /// `decoder` stands at the start of the song and belongs to the decoding
     /// thread from here on.
-    init(decoder: NativeAudioPCMProvider, stream: DecoderByteStream) {
+    init(decoder: NativeAudioPCMProvider, stream: DecoderByteStream, conversion: ConvertedAudio? = nil) {
         info = decoder.info
         sourceChannelCount = decoder.sourceChannelCount
         sourceSampleRate = decoder.sourceSampleRate
         sourceDSPFormat = decoder.sourceDSPFormat
-        buffer = DecodeBuffer(decoder: decoder, stream: stream)
+        buffer = DecodeBuffer(decoder: decoder, stream: stream, conversion: conversion)
         buffer.startDecoding()
     }
 
@@ -97,6 +118,16 @@ nonisolated final class BufferedPCMProvider: RendererPCMProvider, @unchecked Sen
 
     /// What can be taken without waiting.
     var bufferedFrames: Range<AVAudioFramePosition> { buffer.frames }
+
+    /// What can be played without more from the server, or while the song is
+    /// arriving, what has been decoded.
+    var playableFrames: Range<AVAudioFramePosition> { buffer.playable }
+
+    /// All that is needed from here on has arrived.
+    var isComplete: Bool { buffer.isComplete }
+
+    /// Holds the download back.
+    func setPaused(_ paused: Bool) { buffer.setPaused(paused) }
 
     /// Stops decoding and lets go of the source.
     func close() { buffer.close() }
@@ -122,15 +153,32 @@ nonisolated final class BufferedPCMProvider: RendererPCMProvider, @unchecked Sen
     }
 }
 
-/// `@unchecked Sendable`: `decoder` and `stream.failure` belong to the
-/// decoding thread; every `var` is guarded by `condition`.
+/// `@unchecked Sendable`: `decoder`, `conversion`, `opening`, `isUnchecked` and
+/// `stream.failure` belong to the decoding thread, which alone replaces `stream` and `origin`; every
+/// other `var` is guarded by `condition`, and so are those two elsewhere.
 private nonisolated final class DecodeBuffer: @unchecked Sendable {
     struct NotReady: Error {}
 
     private static let blockFrames = 8192
 
-    private let decoder: NativeAudioPCMProvider
-    private let stream: DecoderByteStream
+    /// The first part of a song, to tell whether a server starts over instead
+    /// of beginning where it was asked to.
+    private static let comparedBytes = 64 * 1024
+    /// Waiting for this many bytes costs less than a new conversion.
+    private static let awaitedBytes = 512.0 * 1024
+
+    /// `nil` until what the last jump asked for can be decoded.
+    private var decoder: NativeAudioPCMProvider?
+    private var conversion: ConvertedAudio?
+    private var stream: DecoderByteStream
+    /// Where in the song `stream` begins.
+    private var origin: Int64 = 0
+    /// How the song begins, and whether `stream` still has to be told from it.
+    private var opening: Data?
+    private var isUnchecked = false
+    private var paused = false
+    private let channels: Int
+    private let rate: Double
     private var total: Int64
     private let roundingAllowance: Int64
     private var endResolved: Bool
@@ -149,14 +197,18 @@ private nonisolated final class DecodeBuffer: @unchecked Sendable {
     private var cursor: Int64 = 0
     /// Counts the jumps the decoder has been asked to make.
     private var jumps = 0
+    /// The jump it works on.
+    private var done = 0
     private var failure: (any Error)?
     private var closed = false
 
-    init(decoder: NativeAudioPCMProvider, stream: DecoderByteStream) {
+    init(decoder: NativeAudioPCMProvider, stream: DecoderByteStream, conversion: ConvertedAudio?) {
         self.decoder = decoder
         self.stream = stream
+        self.conversion = conversion
         total = decoder.totalFrames
-        let rate = decoder.sourceSampleRate
+        channels = decoder.sourceChannelCount
+        rate = decoder.sourceSampleRate
         roundingAllowance = Int64(rate * 1.1)
         endResolved = decoder.info.estimatedFrames != true
         // Effects may look further ahead than ten seconds at very low rates.
@@ -178,13 +230,22 @@ private nonisolated final class DecodeBuffer: @unchecked Sendable {
             closed = true
             blocks = []
             condition.broadcast()
+            stream.source.close()
         }
-        stream.source.close()
+    }
+
+    func setPaused(_ paused: Bool) {
+        condition.withLock {
+            self.paused = paused
+            stream.source.setPaused(paused)
+        }
     }
 
     // MARK: Renderer's queue
 
     var frames: Range<Int64> { condition.withLock { start..<end } }
+    var isComplete: Bool { condition.withLock { stream.source.isComplete } }
+    var playable: Range<Int64> { condition.withLock { stream.source.isComplete ? min(origin, total)..<total : start..<end } }
 
     func readiness(at position: Int64, frames: Int64) -> RendererPCMReadiness {
         condition.withLock {
@@ -254,7 +315,6 @@ private nonisolated final class DecodeBuffer: @unchecked Sendable {
     // MARK: Decoding thread
 
     private func decode() {
-        var done = 0
         while true {
             condition.lock()
             while !closed, jumps == done, failure != nil || end >= total || end - cursor >= ahead { condition.wait() }
@@ -278,7 +338,7 @@ private nonisolated final class DecodeBuffer: @unchecked Sendable {
                         endResolved = true
                     } else if !endResolved, end >= total {
                         // Longer than estimated, by how much is not known yet.
-                        total = end + Int64(decoder.sourceSampleRate * BufferedPCMProvider.secondsAhead)
+                        total = end + Int64(rate * BufferedPCMProvider.secondsAhead)
                     }
                 case .failure(let error):
                     failure = error
@@ -287,14 +347,59 @@ private nonisolated final class DecodeBuffer: @unchecked Sendable {
         }
     }
 
+    /// Moves on to another conversion when `position` lies before this one or
+    /// far beyond what has arrived of it.
+    private func findStream(for position: Int64) throws {
+        let source = stream.source
+        if let conversion {
+            let bytes = Double(position - origin) / rate * conversion.bytesPerSecond
+            if position < origin || !source.isComplete && bytes > Double(source.receivedBytes) + Self.awaitedBytes {
+                // A second early, so that the decoder has settled at `position`.
+                let second = max(0, Int(Double(position) / rate) - 1)
+                if opening == nil { opening = try stream.beginning(Int(min(Int64(Self.comparedBytes), source.receivedBytes))) }
+                try replaceStream(try conversion.from(second), from: Int64(Double(second) * rate))
+                isUnchecked = second > 0
+            }
+        }
+        if isUnchecked, let opening {
+            if try stream.beginning(opening.count) == opening {
+                // It began at the start again. All that is left is to wait.
+                conversion = nil
+                condition.withLock { origin = 0 }
+            }
+            isUnchecked = false
+        }
+        guard decoder == nil else { return }
+        let opened = try stream.openDecoder(streamDuration: Double(total - origin) / rate)
+        guard opened.sourceSampleRate == rate, opened.sourceChannelCount == channels else { throw RemoteAudioError.unplayable }
+        decoder = opened
+    }
+
+    private func replaceStream(_ source: any AudioByteSource, from position: Int64) throws {
+        try condition.withLock {
+            // Another jump may have come meanwhile; its reads must not wait for this.
+            guard !closed, jumps == done else {
+                source.close()
+                throw RemoteAudioError.unplayable
+            }
+            stream.source.close()
+            stream = DecoderByteStream(source)
+            origin = position
+            decoder = nil
+            source.setPaused(paused)
+        }
+    }
+
     /// With the end of the song when it turns out to be other than estimated.
     private func block(at position: Int64, afterJump: Bool) throws -> (CanonicalPCM?, Int64?) {
         guard position < total else { throw AudioDecodingError.invalidRange }
         do {
             if afterJump {
+                try findStream(for: position)
                 stream.failure = nil
-                try decoder.seek(to: position)
             }
+            guard let decoder else { throw stream.failure ?? RemoteAudioError.unplayable }
+            if afterJump { try decoder.seek(to: position - origin) }
             // The renderer must never see an apparently complete last
             // block until the decoder has checked for a fractional tail.
             let remaining = total - position
@@ -311,7 +416,7 @@ private nonisolated final class DecodeBuffer: @unchecked Sendable {
                 let isWholeFile = !stream.usesDurationHint
                 guard isWholeFile || received < wanted || received <= remaining else { throw RemoteAudioError.unplayable }
                 if received < wanted {
-                    let songEnd = isWholeFile ? decoder.reachedEnd ?? position + received : position + received
+                    let songEnd = isWholeFile ? decoder.reachedEnd.map { $0 + origin } ?? position + received : position + received
                     guard songEnd > 0, isWholeFile || remaining - received <= roundingAllowance else {
                         throw RemoteAudioError.unplayable
                     }
@@ -321,12 +426,12 @@ private nonisolated final class DecodeBuffer: @unchecked Sendable {
             if let pcm, pcm.frames > 0 { return (pcm, nil) }
             // A server may end a chunked response cleanly after an encoder
             // failure. Allow for a rounded library duration, not a silent tail.
-            if stream.usesDurationHint, total - position > Int64(decoder.sourceSampleRate * 1.1) {
+            if stream.usesDurationHint, total - position > Int64(rate * 1.1) {
                 throw RemoteAudioError.unplayable
             }
             // The announced length was an estimate and the song is shorter.
-            return (CanonicalPCM(frames: Int(wanted), channelCount: decoder.sourceChannelCount, sampleRate: decoder.sourceSampleRate,
-                                 data: [Float](repeating: 0, count: Int(wanted) * decoder.sourceChannelCount)), nil)
+            return (CanonicalPCM(frames: Int(wanted), channelCount: channels, sampleRate: rate,
+                                 data: [Float](repeating: 0, count: Int(wanted) * channels)), nil)
         } catch { throw stream.failure ?? error }
     }
 }

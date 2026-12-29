@@ -182,6 +182,9 @@ import Testing
         let source = try PluginInstance(plugin, host: transport)
         let stream = try await source.run(.stream, with: \.stream) { try await $0.stream(of: "7", quality: .original) }
 
+        let later = try await source.run(.stream, with: \.stream) { try await $0.stream(of: "7", quality: .standard, from: 90) }
+        #expect(try await transport.urlRequest(for: later.request).url?.query()?.contains("timeOffset=90") == true)
+
         let atHome = try await transport.urlRequest(for: stream.request).url
         #expect(atHome?.host() == "nas.local" && atHome?.path() == "/rest/stream")
         transport.use(away)

@@ -138,12 +138,13 @@ extension OpenSubsonicClient: CatalogProviding {
 }
 
 extension OpenSubsonicClient: StreamProviding, ArtworkProviding {
-    func stream(of trackID: String, quality: StreamQuality) async throws -> SourceStream {
+    func stream(of trackID: String, quality: StreamQuality, from second: Int) async throws -> SourceStream {
         switch quality {
         case .original:
             SourceStream(request("stream", ["id": trackID, "format": "raw"]))
         case .high, .standard:
-            SourceStream(request("stream", ["id": trackID, "format": "mp3", "maxBitRate": quality == .high ? "320" : "128"]),
+            SourceStream(request("stream", ["id": trackID, "format": "mp3", "maxBitRate": quality == .high ? "320" : "128",
+                                            "timeOffset": second > 0 ? String(second) : nil]),
                          fileType: "mp3")
         }
     }

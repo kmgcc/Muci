@@ -63,8 +63,15 @@ nonisolated extension RemoteAudioFile: AudioByteSource {}
 
 /// Finds the audio of a song on a server.
 nonisolated protocol RemoteAudioLocating: Sendable {
-    /// Starts fetching the song into `file`, which does not exist yet.
-    func audio(of song: RemoteTrackID, quality: StreamQuality, into file: URL) throws -> any AudioByteSource
+    /// Starts fetching the song into `file`, which does not exist yet. Only a
+    /// converted song can begin at a later second.
+    func audio(of song: RemoteTrackID, quality: StreamQuality, from second: Int, into file: URL) throws -> any AudioByteSource
+}
+
+nonisolated extension RemoteAudioLocating {
+    func audio(of song: RemoteTrackID, quality: StreamQuality, into file: URL) throws -> any AudioByteSource {
+        try audio(of: song, quality: quality, from: 0, into: file)
+    }
 }
 
 nonisolated enum RemoteAudioOpener {
@@ -76,6 +83,7 @@ nonisolated enum RemoteAudioOpener {
         let file: URL
         let source: any AudioByteSource
         let original: Bool
+        var conversion: ConvertedAudio?
         if let arrived = files.complete(song), let bytes = try? StoredAudioBytes(arrived) {
             (file, source) = (arrived, bytes)
             original = true
@@ -92,22 +100,29 @@ nonisolated enum RemoteAudioOpener {
                 files.finished(song, at: file, isComplete: false)
                 throw RemoteAudioError(error)
             }
-            if original { files.opened(song, source, at: file) }
+            if original { files.opened(song, source, at: file) } else {
+                conversion = ConvertedAudio(bytesPerSecond: quality == .high ? 40_000 : 16_000) { second in
+                    let file = try files.newFile()
+                    // The open file is all that is read; its space is free again once it closes.
+                    defer { files.finished(song, at: file, isComplete: false) }
+                    return try sources.audio(of: song, quality: quality, from: second, into: file)
+                }
+            }
         }
         do {
-            let provider = try await withTaskCancellationHandler {
+            let provider = try await withTaskCancellationHandler { [conversion] in
                 try await withCheckedThrowingContinuation { continuation in
                     // Waits for the network, so none of the shared threads.
                     Thread.detachNewThread {
                         continuation.resume(with: Result {
                             let stream = DecoderByteStream(source)
                             let decoder = try stream.openDecoder(streamDuration: original ? 0 : durationHint)
-                            return BufferedPCMProvider(decoder: decoder, stream: stream)
+                            return BufferedPCMProvider(decoder: decoder, stream: stream, conversion: conversion)
                         })
                     }
                 }
             } onCancel: { source.close() }
-            let audio = RemoteAudio(song: song, fileURL: file, source: source, provider: provider, files: files, isOriginal: original)
+            let audio = RemoteAudio(song: song, fileURL: file, provider: provider, files: files, isOriginal: original)
             let resource = try AudioDecoderResource(info: provider.info, provider: provider, remote: audio)
             return PreparedAudioResource(
                 trackID: trackID,

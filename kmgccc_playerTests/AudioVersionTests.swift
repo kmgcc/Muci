@@ -129,7 +129,7 @@ final class AudioVersionTests: XCTestCase {
 /// Accepts the song and says nothing.
 private nonisolated final class SilentSources: RemoteAudioLocating {
     let asked = Locked(0)
-    func audio(of song: RemoteTrackID, quality: StreamQuality, into file: URL) throws -> any AudioByteSource {
+    func audio(of song: RemoteTrackID, quality: StreamQuality, from second: Int, into file: URL) throws -> any AudioByteSource {
         asked.value += 1
         return try RemoteAudioFile(localURL: file) {
             try await Task.sleep(for: .seconds(60))

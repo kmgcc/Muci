@@ -275,6 +275,49 @@ final class RemotePlaybackTests: XCTestCase {
         XCTAssertTrue(server.requests.first?.path.contains("format=mp3") == true)
     }
 
+    /// Seven minutes that take sixteen seconds to arrive.
+    func testAFarJumpInAConversionStartsAnotherOneThere() async throws {
+        let song = TestSong.numberedMP3(frames: 17_500), frame = 384
+        for obeys in [true, false] {
+            let server = try await TestServer(pace: 4096) { request, _ in
+                let second = request.path.components(separatedBy: "timeOffset=").dropFirst().first
+                    .flatMap { Int($0.prefix { $0.isNumber }) } ?? 0
+                return .chunked(obeys ? Data(song.dropFirst(second * 48_000 / 1152 * frame)) : song)
+            }
+            let (registry, id) = try connect(to: server)
+            var prep = request(id, "live")
+            prep.streamQuality = .standard
+            prep.durationHint = 420
+            let resource = try await AudioFilePreparationActor(remoteSources: registry).prepare(prep)
+            defer { resource.lease.release() }
+            let provider = resource.file.makeProvider()
+            let far: Int64 = 400 * 48_000
+            waitUntilReady(provider, at: 0, frames: 4096)
+            try provider.seek(to: far)
+            if obeys {
+                waitUntilReady(provider, at: far, frames: 4096)
+                XCTAssertEqual(try provider.nextChunk(maxFrames: 4096)?.frames, 4096)
+                // The end is where it was, and the start is asked for again.
+                try provider.seek(to: 419 * 48_000)
+                waitUntilReady(provider, at: 419 * 48_000, frames: 4096)
+                XCTAssertEqual(provider.totalFrames, 17_500 * 1152)
+                try provider.seek(to: 48_000)
+                waitUntilReady(provider, at: 48_000, frames: 4096)
+                XCTAssertEqual(server.requests.map { $0.path.contains("timeOffset=399") }, [false, true, false])
+            } else {
+                // All that is left is to wait: never another place of the song.
+                guard case .waiting = provider.readiness(at: far, frames: 4096) else { return XCTFail("plays the wrong place") }
+                try await until(5) { server.requests.count == 2 }
+                try provider.seek(to: 48_000)
+                waitUntilReady(provider, at: 48_000, frames: 4096)
+                try provider.seek(to: far)
+                try await Task.sleep(for: .seconds(1))
+                guard case .waiting = provider.readiness(at: far, frames: 4096) else { return XCTFail("plays the wrong place") }
+                XCTAssertEqual(server.requests.count, 2)
+            }
+        }
+    }
+
     func testLiveMP3ResolvesRoundedDurationBeforeExposingItsLastBlock() throws {
         // 20.76 and 19.632 seconds. Neither stream has a Xing header.
         for packets in [865, 818] {
@@ -716,6 +759,13 @@ nonisolated struct TestSong {
         return Data(Array(repeating: frame, count: frames).joined())
     }
 
+    /// Silent as well, but no two frames are the same.
+    static func numberedMP3(frames: Int) -> Data {
+        var data = liveMP3(frames: frames)
+        for index in 0..<frames { withUnsafeBytes(of: UInt32(index).bigEndian) { data.replaceSubrange((index + 1) * 384 - 4..<(index + 1) * 384, with: $0) } }
+        return data
+    }
+
     /// An empty ID3 tag of `size` bytes.
     static func id3(_ size: Int) -> Data {
         let rest = size - 10
@@ -810,13 +860,14 @@ private nonisolated final class MemorySource: AudioByteSource, @unchecked Sendab
     func resumeReading() { condition.withLock { interrupted = false } }
     func close() { condition.withLock { closed = true; condition.broadcast() } }
     var isComplete: Bool { condition.withLock { available >= data.count } }
+    var receivedBytes: Int64 { condition.withLock { Int64(available) } }
     func setPaused(_ paused: Bool) {}
 }
 
 /// A server that accepts the song and then says nothing.
 private nonisolated final class StalledSources: RemoteAudioLocating {
     let last = Locked<URL?>(nil)
-    func audio(of song: RemoteTrackID, quality: StreamQuality, into file: URL) throws -> any AudioByteSource {
+    func audio(of song: RemoteTrackID, quality: StreamQuality, from second: Int, into file: URL) throws -> any AudioByteSource {
         let source = try RemoteAudioFile(localURL: file) {
             try await Task.sleep(for: .seconds(60))
             throw SourceError.timedOut
@@ -830,5 +881,5 @@ private nonisolated final class HeldSources: RemoteAudioLocating {
     private let source: MemorySource
     init(_ data: Data, available: Int) { source = MemorySource(data, available: available) }
     func release() { source.release() }
-    func audio(of song: RemoteTrackID, quality: StreamQuality, into file: URL) throws -> any AudioByteSource { source }
+    func audio(of song: RemoteTrackID, quality: StreamQuality, from second: Int, into file: URL) throws -> any AudioByteSource { source }
 }

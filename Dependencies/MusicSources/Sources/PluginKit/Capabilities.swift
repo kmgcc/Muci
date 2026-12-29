@@ -26,7 +26,15 @@ public protocol CatalogProviding: Sendable {
 
 public protocol StreamProviding: Sendable {
     /// Asked again whenever the song is opened: addresses expire.
-    func stream(of trackID: String, quality: StreamQuality) async throws -> SourceStream
+    /// A converted song may be asked for from a later second on. Services that
+    /// cannot do that send all of it.
+    func stream(of trackID: String, quality: StreamQuality, from second: Int) async throws -> SourceStream
+}
+
+public extension StreamProviding {
+    func stream(of trackID: String, quality: StreamQuality) async throws -> SourceStream {
+        try await stream(of: trackID, quality: quality, from: 0)
+    }
 }
 
 public protocol ArtworkProviding: Sendable {
