@@ -63,7 +63,7 @@ final class StoreBackgroundWork {
                     guard LibraryStore.nowMs() - failure.at >= Self.upkeepIntervalMs, try await session.read(due) else { return Backlog() }
                     return Backlog(items: ["library"], remaining: 1)
                 },
-                nextRetry: { LibraryStore.nowMs() + interval },
+                nextRetry: { _ in LibraryStore.nowMs() + interval },
                 isOverdue: isOverdue,
                 follows: { _ in false },
                 work: { _, _, _ in

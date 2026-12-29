@@ -586,6 +586,27 @@ final class BackgroundWorkSchedulerTests: XCTestCase {
         late.close()
     }
 
+    /// A try that is due already is in the backlog just read. When it cannot
+    /// be worked on, reading the library again and again changes nothing.
+    @MainActor
+    func testRetriesDueAlreadyDoNotReadTheBacklogAgain() async throws {
+        let scheduler = makeScheduler()
+        let start = LibraryStore.nowMs(), overdue = start - 60_000
+        var reads = 0, tries = [overdue, start + 1_500]
+        let source = StoreWorkSource(.init(
+            name: "retries", domain: .libraryBackup, resources: [.disk],
+            load: { reads += 1; return Backlog() },
+            nextRetry: { time in tries.filter { $0 > time }.min() },
+            work: { _, _, _ in .completed }
+        ), libraryID: UUID(), owner: .app, scheduler: scheduler)
+        source.start()
+        await eventually("the later try is read when due", timeout: 5) { reads == 2 }
+        tries = [overdue]
+        try await Task.sleep(for: .seconds(2.5))
+        XCTAssertEqual(reads, 2)
+        source.close()
+    }
+
     func testTaskCompletionIsRecordedPerDomain() async {
         let scheduler = makeScheduler()
         XCTAssertNil(scheduler.lastCompletion(of: .cacheMaintenance))

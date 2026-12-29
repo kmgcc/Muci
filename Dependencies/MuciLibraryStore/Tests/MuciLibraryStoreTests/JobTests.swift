@@ -34,7 +34,8 @@ import Testing
             let job = try #require(try f.store.claimJob([.enrichTrack], generation: "g", now: now))
             #expect(try f.store.failJob(job.id, generation: "g", error: "offline", now: now) == .willRetry(at: now + wait * Self.minute))
             #expect(try f.store.claimJob([.enrichTrack], generation: "g", now: now + wait * Self.minute - 1) == nil)
-            #expect(try f.store.nextJobRetry([.enrichTrack]) == now + wait * Self.minute)
+            #expect(try f.store.nextJobRetry([.enrichTrack], after: now) == now + wait * Self.minute)
+            #expect(try f.store.nextJobRetry([.enrichTrack], after: now + wait * Self.minute) == nil, "due already")
             now += wait * Self.minute
         }
         let last = try #require(try f.store.claimJob([.enrichTrack], generation: "g", now: now))

@@ -35,7 +35,7 @@ final class StoreArtworkRenovation {
         source = StoreWorkSource(.init(
             name: "artwork-renovation", domain: .artworkRenovation, resources: [.network, .disk],
             load: { [weak self] in try await self?.backlog() ?? Backlog() },
-            nextRetry: { try await session.read { try $0.nextJobRetry(Self.kinds) } },
+            nextRetry: { time in try await session.read { try $0.nextJobRetry(Self.kinds, after: time) } },
             follows: { !$0.tracksDeleted.isEmpty },
             work: { [weak self] ids, _, context in await self?.renovate(ids[0], context) ?? .cancelled }
         ), libraryID: libraryID, owner: owner, scheduler: scheduler)

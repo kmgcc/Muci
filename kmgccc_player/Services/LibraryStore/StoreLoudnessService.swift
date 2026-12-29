@@ -43,7 +43,7 @@ final class StoreLoudnessService {
         source = StoreWorkSource(.init(
             name: "loudness", domain: .loudness, resources: [.compute, .disk],
             load: { [weak self] in try await self?.backlog() ?? Backlog() },
-            nextRetry: { try await session.read { try $0.nextJobRetry([.analyzeLoudness]) } },
+            nextRetry: { time in try await session.read { try $0.nextJobRetry([.analyzeLoudness], after: time) } },
             isEnabled: { [weak self] in self?.isEnabled == true },
             follows: { !$0.tracksInserted.isEmpty || !$0.tracksDeleted.isEmpty || !$0.media.isEmpty },
             work: { [weak self] ids, priority, context in await self?.measure(ids[0], priority, context) ?? .cancelled }
