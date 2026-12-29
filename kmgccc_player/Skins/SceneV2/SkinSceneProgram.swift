@@ -168,6 +168,8 @@ final class SkinCompiledSceneNode: Identifiable {
     /// watches and no appear or disappear actions. Such a subtree can leave the view tree while
     /// it is hidden without changing what the scene does.
     let mountQuiet: Bool
+    /// True when the node or anything below it is one of the host's playback controls.
+    let holdsControls: Bool
     /// True when every per-frame input stands still the moment playback pauses.
     var pausesWithPlayback: Bool { !frameInputs.always && !frameInputs.time && !frameInputs.follow }
 
@@ -249,12 +251,14 @@ final class SkinCompiledSceneNode: Identifiable {
         let readsGlyphClock = type == "text" && (properties["glyphMotion"]?.sources.contains { source in
             glyphClockFields.contains { source.contains($0) }
         } ?? false)
-        frameInputs = SkinFrameInputs(frame: frame, always: properties["keyframes"] != nil || readsGlyphClock)
+        let typeDrivenPlayback = ["spectrum", "waveform", "meter", "lyricLine", "comet"].contains(type)
+        frameInputs = SkinFrameInputs(frame: frame, always: properties["keyframes"] != nil || readsGlyphClock, typeDrivenPlayback: typeDrivenPlayback)
         mountQuiet = watches.isEmpty && actions["appear"] == nil && actions["disappear"] == nil
             && children.allSatisfy(\.mountQuiet) && (mask?.mountQuiet ?? true)
+        holdsControls = component?.hasPrefix("control.") == true || children.contains(where: \.holdsControls)
         nodeValues = evaluated
         camera = properties["camera"]
-        cameraInputs = SkinFrameInputs(frame: camera?.frameDomains ?? [], always: false)
+        cameraInputs = SkinFrameInputs(frame: camera?.frameDomains ?? [], always: false, typeDrivenPlayback: false)
         let frameKeys = Set(evaluated.filter { $0.value.tier == .frame }.keys)
         frameValues = evaluated.filter { frameKeys.contains($0.key) }
         steadyValues = evaluated.filter { !frameKeys.contains($0.key) }

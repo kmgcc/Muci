@@ -28,5 +28,8 @@ static inline float4 skinLensDispersion(float4 red, float4 yellow, float4 centre
 
     // Fade any matching spill in coverage too, while keeping coverage through the original shape.
     shared -= min(spill, max(0.0, shared - centre.a));
-    return float4(rgb, saturate(max(shared, max(rgb.r, max(rgb.g, rgb.b)))));
+    // A fringe is as opaque as its strongest channel. Light brighter than its own coverage (lit
+    // text) adds nothing here: raising alpha for it drew an ellipse where the dispersion begins.
+    float3 covered = min(rgb, coverage);
+    return float4(rgb, saturate(max(shared, max(covered.r, max(covered.g, covered.b)))));
 }

@@ -1130,6 +1130,9 @@ final class MotionArtworkFullscreenCoordinator {
 
     private(set) var phase: Phase = .idle
     private(set) var sourceGeometry: MotionArtworkCoverSourceGeometry?
+    /// The cover's latest frame. A skin may move its cover on every frame, and the whole fullscreen
+    /// page reads `sourceGeometry`, so a measurement is published only while the video is on screen.
+    @ObservationIgnored private var measuredGeometry: MotionArtworkCoverSourceGeometry?
     /// Raised on enter and exit so every cover measures itself again. A cover
     /// moved only by an ancestor's scale or offset may not report on its own.
     private(set) var measurementRequest = 0
@@ -1240,6 +1243,11 @@ final class MotionArtworkFullscreenCoordinator {
     }
 
     func updateSourceGeometry(_ geometry: MotionArtworkCoverSourceGeometry) {
+        measuredGeometry = geometry
+        if isActive { publishSourceGeometry(geometry) }
+    }
+
+    private func publishSourceGeometry(_ geometry: MotionArtworkCoverSourceGeometry?) {
         guard sourceGeometry != geometry else { return }
         var transaction = Transaction()
         transaction.animation = nil
@@ -1372,6 +1380,7 @@ final class MotionArtworkFullscreenCoordinator {
         if activeSourceAnchor?.owner == owner {
             activeSourceAnchor = nil
         }
+        if measuredGeometry?.owner == owner { measuredGeometry = nil }
         guard sourceGeometry?.owner == owner else { return }
         var transaction = Transaction()
         transaction.animation = nil
@@ -1396,6 +1405,7 @@ final class MotionArtworkFullscreenCoordinator {
         phaseTask?.cancel()
         phaseTask = nil
         refreshSourceGeometryFromAnchor()
+        publishSourceGeometry(measuredGeometry)
         if let fallbackPoster {
             self.fallbackPoster = fallbackPoster
         }
@@ -1492,6 +1502,7 @@ final class MotionArtworkFullscreenCoordinator {
         withTransaction(transaction) {
             phase = .idle
             isExitFading = false
+            measuredGeometry = nil
             sourceGeometry = nil
             mediaSize = .zero
             latestUncroppedFrame = nil

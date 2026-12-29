@@ -1,5 +1,7 @@
 import AppKit
 import MotionKit
+import Observation
+import QuartzCore
 import SwiftUI
 
 struct SkinSceneV2View: View {
@@ -106,8 +108,21 @@ struct SkinSceneNodeV2View: View {
         return render.constantValue?.textValue == "gpu" && SkinGPURenderer.shared != nil
     }
 
+    /// An invisible helper node that only evaluates `watch` rules (constant opacity 0, no children,
+    /// no actions, no variants, no mask, no visibility toggle) runs on its own `CADisplayLink`
+    /// instead of a SwiftUI `TimelineView`, avoiding 60 Hz full-window SwiftUI layout passes.
+    private var isWatchOnly: Bool {
+        guard !gpuSurface, !node.watches.isEmpty, node.children.isEmpty, node.actions.isEmpty,
+              node.variants.isEmpty, node.mask == nil,
+              node.properties["visible"] == nil, node.properties["transition"] == nil,
+              node.properties["effects"] == nil, node.properties["keyframes"] == nil,
+              case .expression(let opacity)? = node.properties["opacity"],
+              opacity.constantValue?.numberValue == 0 else { return false }
+        return true
+    }
+
     private var needsFrames: Bool {
-        if gpuSurface { return false }
+        if gpuSurface || isWatchOnly { return false }
         return node.tier == .frame || node.watches.contains(where: { $0.value.tier == .frame }) || node.properties["keyframes"] != nil || node.properties["glyphMotion"] != nil
             || ["spectrum", "waveform", "meter", "particles", "shader", "fog", "lyricLine", "comet"].contains(node.type)
     }
@@ -129,10 +144,19 @@ struct SkinSceneNodeV2View: View {
 
     var body: some View {
         Group {
-            if needsFrames {
+            if isWatchOnly {
+                SkinWatchRunnerSurface(inputs: SkinWatchRunnerInputs(
+                    node: node, data: data, size: size, locals: locals, live: live,
+                    motionTokens: motionTokens, moves: moves,
+                    playing: components.snapshot.playback.isPlaying, active: active,
+                    actions: actions, metricsID: metricsID
+                ))
+                .frame(width: 0, height: 0)
+                .allowsHitTesting(false)
+            } else if needsFrames {
                 TimelineView(.animation(minimumInterval: nil, paused: framesPaused)) { timeline in
+                    let _ = SkinSceneRuntimeMetrics.shared.frame(metricsID, audioReaders: data.audioReaders.count)
                     render(at: timeline.date.timeIntervalSinceReferenceDate)
-                        .onChange(of: timeline.date) { _, _ in SkinSceneRuntimeMetrics.shared.frame(metricsID, audioReaders: data.audioReaders.count) }
                 }
             } else { render(at: Date.timeIntervalSinceReferenceDate) }
         }
@@ -227,7 +251,13 @@ struct SkinSceneNodeV2View: View {
             || (transition?[member: "exitDelay"].number(0) ?? 0) > 0
         let collapses = positioned && hidden && transition != nil && !transitionHasDelay
             && node.children.allSatisfy(\.mountQuiet)
-        var result = collapses && collapsed ? AnyView(EmptyView()) : content(values, size: childSize, now: now, repeatCamera: repeatCamera, hasExplicitWidth: width != nil, hasExplicitHeight: height != nil)
+        // Playback controls come back while the scene is moving, and building them again would cost
+        // it frames. They stay mounted and rest instead.
+        let rests = collapses && collapsed
+        var result = rests && !node.holdsControls ? AnyView(EmptyView()) : content(values, size: childSize, now: now, repeatCamera: repeatCamera, hasExplicitWidth: width != nil, hasExplicitHeight: height != nil)
+        if node.holdsControls, transition != nil {
+            result = AnyView(result.transformEnvironment(\.skinSceneIsActive) { $0 = $0 && !rests })
+        }
         // Every modifier is one more piece SwiftUI updates on each frame, so the ones a node can
         // never use are left out. The choice is fixed at compile time, so the view keeps its shape.
         func sets(_ names: [String]) -> Bool { node.frameKeys.map { !$0.isDisjoint(with: names) } ?? true }
@@ -1161,5 +1191,149 @@ private func skinFontWeight(_ name: String) -> Font.Weight {
     case "heavy": .heavy
     case "black": .black
     default: .regular
+    }
+}
+
+/// Inputs for an invisible watch-only node (`opacity: 0` with `watch` rules) driven off-SwiftUI.
+private struct SkinWatchRunnerInputs {
+    let node: SkinCompiledSceneNode
+    let data: SkinSceneData
+    let size: CGSize
+    let locals: [String: SkinValue]
+    let live: SkinLiveViewport?
+    let motionTokens: MotionTokens
+    let moves: Bool
+    let playing: Bool
+    let active: Bool
+    let actions: SkinSceneActions
+    let metricsID: String
+}
+
+/// Evaluates an invisible watch-only node on a lightweight `CADisplayLink` + `Observation` hook,
+/// avoiding 60 Hz SwiftUI `TimelineView` / `NSHostingView.layout()` invalidation while preserving
+/// exact `watch` semantics (including `initial`, seeks while paused, and `follow()` springs).
+@MainActor
+private final class SkinWatchRunnerNSView: NSView {
+    private var inputs: SkinWatchRunnerInputs?
+    private var link: CADisplayLink?
+    private let followers = SkinFollowers()
+    private let memo = SkinLetMemo()
+    private var lastValues: [SkinValue?] = []
+    private var observing = false
+    private var lastSeekRevision: UInt64 = 0
+    private var lastCueRevision: SkinValue?
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        link?.invalidate(); link = nil
+        guard window != nil else { return }
+        let link = displayLink(target: self, selector: #selector(tick(_:)))
+        let fastest = Float(max(60, window?.screen?.maximumFramesPerSecond ?? 60))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: fastest, preferred: fastest)
+        link.add(to: .main, forMode: .common)
+        self.link = link
+        step()
+    }
+
+    func update(_ next: SkinWatchRunnerInputs) {
+        let prev = inputs
+        if prev?.node !== next.node {
+            lastValues = Array(repeating: nil, count: next.node.watches.count)
+        }
+        inputs = next
+        let seek = next.data.seekRevision
+        let cue = next.node.ownDomains.contains(.lyricsTimeline) ? next.data.lyrics["lyrics.cueRevision"] : nil
+        let woke = prev == nil || prev?.active != next.active || prev?.playing != next.playing
+            || prev?.size != next.size || prev?.moves != next.moves || prev?.locals != next.locals
+            || seek != lastSeekRevision || cue != lastCueRevision
+        lastSeekRevision = seek
+        lastCueRevision = cue
+        if woke {
+            link?.isPaused = false
+            if window != nil { step() }
+        }
+    }
+
+    @objc private func tick(_ link: CADisplayLink) {
+        step()
+    }
+
+    /// Runs on the current time, not the frame's target time: the actions below read the lyric
+    /// clock again, and a watch that looked ahead would fire before they can see the new line,
+    /// then never fire again for it.
+    private func step() {
+        let now = Date.timeIntervalSinceReferenceDate
+        guard let inputs else { link?.isPaused = true; return }
+        var still = true
+        if observing {
+            still = evaluate(inputs, at: now)
+        } else {
+            withObservationTracking {
+                still = evaluate(inputs, at: now)
+            } onChange: { [weak self] in
+                Task { @MainActor in
+                    self?.observing = false
+                    self?.link?.isPaused = false
+                }
+            }
+            observing = true
+        }
+        if still { link?.isPaused = true }
+    }
+
+    private func evaluate(_ inputs: SkinWatchRunnerInputs, at now: Double) -> Bool {
+        _ = inputs.data.seekRevision
+        if inputs.node.ownDomains.contains(.lyricsTimeline) { _ = inputs.data.lyrics["lyrics.cueRevision"] }
+        if lastValues.count != inputs.node.watches.count {
+            lastValues = Array(repeating: nil, count: inputs.node.watches.count)
+        }
+        var baseLocals = inputs.locals
+        baseLocals["self"] = .record(["hovered": .boolean(false), "pressed": .boolean(false), "dragging": .boolean(false)])
+        baseLocals["parent"] = .record(["width": .number(inputs.size.width), "height": .number(inputs.size.height)])
+        memo.reset()
+        var fired = false
+        var ctx = SkinEvaluationContext(data: inputs.data, locals: baseLocals, now: now, live: inputs.live)
+        ctx.motionTokens = inputs.motionTokens
+        ctx.moves = inputs.moves
+        ctx.followers = followers
+        ctx.memo = memo
+        for (index, watch) in inputs.node.watches.enumerated() {
+            let value = watch.value.evaluate(ctx)
+            let previous = lastValues[index]
+            let shouldFire = previous == nil ? watch.initial : (previous != value)
+            lastValues[index] = value
+            if shouldFire {
+                fired = true
+                // Same instant as the watch, without the memo: commands change state between reads.
+                var actionCtx = ctx
+                actionCtx.memo = nil
+                SkinSceneActionRunner.run(watch.actions, context: actionCtx, actions: inputs.actions)
+                memo.reset()
+            }
+        }
+        let timeMoves = inputs.data.timeMoves(playing: inputs.playing)
+        // An action may have changed what an earlier watch reads, so look once more before resting.
+        if fired { return false }
+        return !inputs.active || inputs.node.frameInputs.isStill(
+            playing: inputs.playing, timeMoves: timeMoves,
+            following: followers.isMoving || inputs.data.sharedFollowers.isMoving
+        )
+    }
+}
+
+private struct SkinWatchRunnerSurface: NSViewRepresentable {
+    let inputs: SkinWatchRunnerInputs
+
+    func makeNSView(context: Context) -> SkinWatchRunnerNSView {
+        let view = SkinWatchRunnerNSView(frame: .zero)
+        view.update(inputs)
+        return view
+    }
+
+    func updateNSView(_ view: SkinWatchRunnerNSView, context: Context) {
+        view.update(inputs)
     }
 }

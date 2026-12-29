@@ -12,6 +12,7 @@ struct SkinParameterSettingsView: View {
     @Environment(\.fullscreenSettingsPresentationStyle) private var presentationStyle
     @Environment(AppSettings.self) private var settings
     @EnvironmentObject private var themeStore: ThemeStore
+    @State private var showsRows = false
     @State private var changedNextLine: Set<String> = []
     @State private var hintHideTask: Task<Void, Never>?
 
@@ -23,36 +24,81 @@ struct SkinParameterSettingsView: View {
 
     var body: some View {
         let _ = store.revision
-        VStack(alignment: .leading, spacing: presentationStyle.groupSpacing) {
-            if showsRenderQuality {
-                LyricsRenderQualitySlider(quality: Binding(
-                    get: { settings.lyricsRenderQuality },
-                    set: { settings.lyricsRenderQuality = $0 }
-                ))
-                .settingsSearchAnchor("skin.renderQuality")
-            }
-            ForEach(sections, id: \.offset) { section in
-                if let title = section.title { Text(title).settingsDescriptionStyle() }
-                VStack(alignment: .leading, spacing: presentationStyle.groupSpacing) {
-                    ForEach(section.definitions) { definition in
-                        parameterRow(definition)
-                            .settingsSearchAnchor("skin.parameter.\(definition.id)")
-                    }
+        let visible = visibleDefinitions
+        Group {
+            if presentationStyle.isCompact {
+                // The fullscreen panel opens over a moving scene, so it builds only the rows in view.
+                // They follow the panel by a frame, so opening it is not one long layout pass.
+                LazyVStack(alignment: .leading, spacing: presentationStyle.groupSpacing) {
+                    if showsRows { rows(visible) }
                 }
-            }
-            if let hint = nextLineHint {
-                Text(hint)
-                    .settingsDescriptionStyle()
-                    .transition(.opacity)
+                .background(alignment: .topLeading) { if showsRows { columnProbe(visible) } }
+                .task {
+                    try? await Task.sleep(for: .milliseconds(20))
+                    showsRows = true
+                }
+            } else {
+                VStack(alignment: .leading, spacing: presentationStyle.groupSpacing) { rows(visible) }
             }
         }
         .motionAnimation(.control, value: changedNextLine)
         .onDisappear { hintHideTask?.cancel() }
     }
 
+    @ViewBuilder
+    private func rows(_ visible: [SkinParameterDefinition]) -> some View {
+        if showsRenderQuality {
+            LyricsRenderQualitySlider(quality: Binding(
+                get: { settings.lyricsRenderQuality },
+                set: { settings.lyricsRenderQuality = $0 }
+            ))
+            .settingsSearchAnchor("skin.renderQuality")
+        }
+        ForEach(sections(of: visible), id: \.offset) { section in
+            if let title = section.title { Text(title).settingsDescriptionStyle() }
+            ForEach(section.definitions) { definition in
+                parameterRow(definition)
+                    .settingsSearchAnchor("skin.parameter.\(definition.id)")
+            }
+        }
+        if let hint = nextLineHint(visible) {
+            Text(hint)
+                .settingsDescriptionStyle()
+                .transition(.opacity)
+        }
+    }
+
+    /// The rows that set the shared label and value columns, measured without being shown, so the
+    /// columns hold still while rows further down are built.
+    private func columnProbe(_ visible: [SkinParameterDefinition]) -> some View {
+        let sliders = visible.filter { if case .range = $0.control { true } else { false } }
+        let others = visible.filter { if case .range = $0.control { false } else { true } }
+        let font = NSFont.systemFont(ofSize: presentationStyle.rowFontSize, weight: .medium)
+        func titleWidth(_ definition: SkinParameterDefinition) -> CGFloat {
+            (definition.title as NSString).size(withAttributes: [.font: font]).width
+                + (definition.info == nil ? 0 : 2 * presentationStyle.rowFontSize)
+        }
+        func valueLength(_ definition: SkinParameterDefinition) -> Int {
+            guard case .range(let minimum, let maximum, let step) = definition.control else { return 0 }
+            let digits = Self.fractionDigits(for: step)
+            return [minimum, maximum].map { String(format: "%.\(digits)f", $0).count }.max() ?? 0
+        }
+        let widest = [
+            sliders.max { titleWidth($0) < titleWidth($1) },
+            sliders.max { valueLength($0) < valueLength($1) },
+            others.max { titleWidth($0) < titleWidth($1) },
+        ].compactMap { $0 }
+        return ZStack(alignment: .topLeading) {
+            ForEach(Array(widest.enumerated()), id: \.offset) { parameterRow($0.element) }
+        }
+        .opacity(0)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
     /// Names the parameters just adjusted that wait for the next lyric line, in declaration order.
-    private var nextLineHint: String? {
-        let titles = visibleDefinitions
+    private func nextLineHint(_ visible: [SkinParameterDefinition]) -> String? {
+        let titles = visible
             .filter { $0.applies == .nextLine && changedNextLine.contains($0.id) }
             .map(\.title)
         guard !titles.isEmpty else { return nil }
@@ -72,9 +118,9 @@ struct SkinParameterSettingsView: View {
     }
 
     /// Consecutive rows that share a `section`, in declaration order.
-    private var sections: [(offset: Int, title: String?, definitions: [SkinParameterDefinition])] {
+    private func sections(of visible: [SkinParameterDefinition]) -> [(offset: Int, title: String?, definitions: [SkinParameterDefinition])] {
         var result: [(offset: Int, title: String?, definitions: [SkinParameterDefinition])] = []
-        for definition in visibleDefinitions {
+        for definition in visible {
             if let last = result.indices.last, result[last].title == definition.section {
                 result[last].definitions.append(definition)
             } else {
