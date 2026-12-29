@@ -217,7 +217,8 @@ nonisolated enum SettingsSearchIndex {
         add(.plugins, nil, nil, "plugins.installed", [("已安装的插件", "音乐源 启用 停用 OpenSubsonic Navidrome")])
         add(.library, nil, nil, "library.serverSongs", [
             ("网络歌曲", "缓存 下载 离线 喜欢 服务器 同步删除 上限 清除"),
-            ("在线播放音质", "网络音质 原始音质 转码 Opus 码率 320 128 kbps")
+            ("在线播放音质", "网络音质 原始音质 转码 Opus 码率 320 128 kbps"),
+            ("合并同一首歌的版本", "重复 多个版本 音质 列表")
         ])
         add(.library, nil, nil, "library.scan", [("自动扫描资料库", "文件夹 来源 刷新 同步")])
         add(.library, nil, nil, "library.backups", [("自动备份", "资料库 备份 恢复 还原"), ("恢复备份", "资料库 还原 回退 删除备份")])

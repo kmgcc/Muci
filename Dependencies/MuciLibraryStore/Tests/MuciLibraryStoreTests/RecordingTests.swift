@@ -9,9 +9,9 @@ import Testing
                                    routes: [URL(string: "http://nas.local:4533")!])
 
     private func remote(_ item: String, _ title: String, album: String = "Record", ms: Int64 = 60_000, bytes: Int64 = 500,
-                        format: String = "flac", artwork: String? = nil) -> ServerSong {
-        ServerSong(id: item, title: title, artists: ["A"], album: album, albumArtists: ["A"], milliseconds: ms,
-                   audio: ImportedAudio(format: format, bitrateKbps: 900, sampleRate: 44_100, bitDepth: 16, channels: 2, isLossless: format == "flac"),
+                        format: String = "flac", kbps: Int = 900, artists: [String] = ["A"], artwork: String? = nil) -> ServerSong {
+        ServerSong(id: item, title: title, artists: artists, album: album, albumArtists: ["A"], milliseconds: ms,
+                   audio: ImportedAudio(format: format, bitrateKbps: kbps, sampleRate: 44_100, bitDepth: 16, channels: 2, isLossless: format == "flac"),
                    bytes: bytes, artworkID: artwork)
     }
 
@@ -115,6 +115,40 @@ import Testing
         try await store.putServerSongs([remote("1", "One", ms: 90_000, bytes: 750)], server: "NAS")
         #expect(try await store.linkIdenticalSongs(of: "NAS") == 0)
         #expect(try store.trackSources("same").value.versions.count == 1)
+    }
+
+    @Test func theVersionsAServerHasOfASongAreOneRow() async throws {
+        let store = try await make([
+            remote("mp3", "One", format: "mp3", kbps: 320), remote("cd", "One", album: "Best of"), remote("hi", "ONE", ms: 61_000, kbps: 4000),
+            remote("live", "One", album: "Live"), remote("long", "One", ms: 70_000), remote("other", "One", artists: ["B"]),
+            remote("two", "Two"),
+        ])
+        #expect(try await store.linkSongsAlike() == 2)
+        #expect(try await store.linkSongsAlike() == 0)
+        func shown() throws -> Set<String> { Set(try store.trackIDs(scope: .all, sort: .title).value) }
+        let hi = try id(store, "hi"), cd = try id(store, "cd"), mp3 = try id(store, "mp3")
+        let apart = try Set(["live", "long", "other", "two"].map { try id(store, $0) })
+        #expect(try shown() == apart.union([hi]), "the best one stands for the others")
+        #expect(try store.trackRows([hi]).first?.hasVersions == true)
+        #expect(try store.hasVersions(id(store, "two")) == false)
+
+        // The user's word outlasts the search, both ways.
+        try await store.separateRecording(mp3)
+        #expect(try await store.linkSongsAlike() == 0)
+        #expect(try shown() == apart.union([hi, mp3]))
+        try await store.linkRecording([hi, id(store, "long")])
+        try await store.separateFoundRecordings()
+        #expect(try shown().contains(id(store, "long")) == false)
+        #expect(try store.trackSources(hi).value.versions.count == 3, "joined by hand, with what it had")
+        try await store.separateRecording(cd)
+        #expect(try shown().contains(cd))
+
+        // A copy here leads; two copies here alone are left alone.
+        try await addLocal(store, "here", like: "two", bytes: 1)
+        #expect(try await store.linkSongsAlike() == 1)
+        #expect(try shown().contains("here"))
+        try await store.separateFoundRecordings()
+        #expect(try shown().contains(id(store, "two")))
     }
 
     @Test func otherRecordingsOfASongStayApart() {

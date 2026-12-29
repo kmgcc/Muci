@@ -47,6 +47,7 @@ protocol LocalPlaybackControlling: AnyObject {
     )
     func insertTracksAfterCurrent(_ tracks: [Track]) -> Int
     func playTrackFromQueue(at index: Int, expectedTrackID: UUID)
+    func playVersion(_ version: UUID, of track: UUID) -> Bool
 }
 
 extension PlayerViewModel: LocalPlaybackControlling {}
@@ -56,6 +57,7 @@ extension LocalPlaybackControlling {
     var isLyricsClockPlaying: Bool { isPlaying }
     var isBuffering: Bool { false }
     var playableRange: ClosedRange<Double>? { nil }
+    func playVersion(_ version: UUID, of track: UUID) -> Bool { false }
 }
 
 /// Elapsed-time snapshot for progress UIs and system Now Playing.
@@ -753,6 +755,16 @@ final class PlaybackCoordinator {
             setActiveSource(.local)
         }
         localPlayback?.playTrackFromQueue(at: index, expectedTrackID: expectedTrackID)
+        refreshPresentation()
+        NowPlayingService.shared.updateNowPlaying(force: true)
+    }
+
+    /// Plays a song from one of its versions. `start` begins it when it is not
+    /// the current one.
+    func playVersion(_ version: UUID, of track: UUID, start: () -> Void) {
+        guard localPlayback?.playVersion(version, of: track) == true else { return start() }
+        pendingLocalTrackSeek?.cancel()
+        if activeSource != .local { setActiveSource(.local) }
         refreshPresentation()
         NowPlayingService.shared.updateNowPlaying(force: true)
     }

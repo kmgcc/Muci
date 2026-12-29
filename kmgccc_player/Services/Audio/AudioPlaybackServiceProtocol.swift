@@ -130,6 +130,10 @@ protocol AudioPlaybackServiceProtocol: AnyObject {
 
     /// Seek to a specific time position.
     func seek(to seconds: Double)
+
+    /// Plays the song `track` from this version from now on. The current song
+    /// goes on from its place; `false` when it is another one.
+    func playVersion(_ version: UUID, of track: UUID) -> Bool
 }
 
 extension AudioPlaybackServiceProtocol {
@@ -140,6 +144,7 @@ extension AudioPlaybackServiceProtocol {
     var lastPlaybackFailure: String? { nil }
     var queueContentRevision: Int { 0 }
     var nextQueuedTrack: Track? { nil }
+    func playVersion(_ version: UUID, of track: UUID) -> Bool { false }
     func playbackQueueSnapshot() -> PlaybackQueueSnapshot? { nil }
 }
 

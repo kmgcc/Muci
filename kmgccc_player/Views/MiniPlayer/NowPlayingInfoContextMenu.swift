@@ -104,15 +104,18 @@ struct TrackMenuSubject: Equatable {
     let canRelocate: Bool
     /// `nil`: not known yet.
     let isOnServer: Bool?
+    /// It can be played from several versions; `nil`: not known yet.
+    let hasVersions: Bool?
     /// The artist line; several names lead to several artists.
     let artist: String
 
-    init(id: UUID, isPlayable: Bool, canRelocate: Bool = false, isOnServer: Bool? = nil, artist: String = "") {
+    init(id: UUID, isPlayable: Bool, canRelocate: Bool = false, isOnServer: Bool? = nil, hasVersions: Bool? = nil, artist: String = "") {
         self.id = id
         self.artist = artist
         self.isPlayable = isPlayable
         self.canRelocate = canRelocate
         self.isOnServer = isOnServer
+        self.hasVersions = hasVersions
     }
 
     init(_ track: Track) {
@@ -120,6 +123,7 @@ struct TrackMenuSubject: Equatable {
         artist = track.artist
         isPlayable = track.availability.isPlayable
         isOnServer = nil
+        hasVersions = track.versions.count > 1
         if track.availability != .available, case let .referenced(locator) = track.mediaLocator {
             canRelocate = locator.sourceMemberships.isEmpty
         } else {
@@ -289,6 +293,19 @@ struct TrackActionMenuContent: View {
                 } label: {
                     Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
                 }
+            }
+
+            Divider()
+        }
+
+        // The popup belongs to the main window.
+        if showsNavigation, subject.hasVersions ?? actions.hasVersions(subject.id) {
+            Button {
+                invokeAction("chooseVersion") {
+                    uiState.versionChoice = TrackVersionChoice(trackID: subject.id, start: onPlay)
+                }
+            } label: {
+                Label("播放其他版本…", systemImage: "square.stack")
             }
 
             Divider()

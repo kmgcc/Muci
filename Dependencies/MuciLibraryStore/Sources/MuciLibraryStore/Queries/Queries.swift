@@ -89,6 +89,8 @@ public struct TrackRow: Sendable, Equatable, Identifiable {
     public var canRelocate = false
     /// A server has the song and lets it be fetched.
     public var isOnServer = false
+    /// Its recording has other versions.
+    public var hasVersions = false
 }
 
 public enum HomeSection: String, Sendable, CaseIterable {
@@ -294,7 +296,8 @@ extension LibraryStore {
                          EXISTS (SELECT 1 FROM media_location l WHERE l.media_asset_id = t.media_asset_id AND l.kind = 'referenced')
                          AND NOT EXISTS (SELECT 1 FROM media_location l WHERE l.media_asset_id = t.media_asset_id AND l.source_id IS NOT NULL)
                        END AS can_relocate,
-                       EXISTS (SELECT 1 FROM media_location l WHERE l.media_asset_id = t.media_asset_id AND l.kind = 'remote' AND l.availability = 'available') AS on_server
+                       EXISTS (SELECT 1 FROM media_location l WHERE l.media_asset_id = t.media_asset_id AND l.kind = 'remote' AND l.availability = 'available') AS on_server,
+                       EXISTS (SELECT 1 FROM recording_version v WHERE v.track_id = t.id) AS has_versions
                 FROM track t
                 LEFT JOIN track_stats s ON s.track_id = t.id
                 LEFT JOIN resource_link rl ON rl.owner_type = 'track' AND rl.owner_id = t.id AND rl.role = 'artwork'
@@ -305,7 +308,7 @@ extension LibraryStore {
                                     durationMs: row["duration_ms"], available: row["playable"],
                                     hasArtwork: row["has_artwork"], hasLyrics: row["has_lyrics"], hasMotion: row["has_motion"],
                                     playCount: row["play_count"], likeState: row["like_state"], artworkHash: row["resource_hash"],
-                                    canRelocate: row["can_relocate"], isOnServer: row["on_server"])
+                                    canRelocate: row["can_relocate"], isOnServer: row["on_server"], hasVersions: row["has_versions"])
             }
             return ids.compactMap { byID[$0] }
         }

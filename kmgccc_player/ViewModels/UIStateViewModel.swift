@@ -217,6 +217,7 @@ final class UIStateViewModel {
     private var queuedSidebarNotices: [SidebarNotice] = []
     var pendingAudioAreaChoice: AudioProgramAreaChoice?
     var libraryPlaceChoice: LibraryPlaceChoice?
+    var versionChoice: TrackVersionChoice?
     private var queuedAudioChoices: [AudioProgramAreaChoice] = []
     var pendingAudioExpansions: [AudioProgramExpansionProposal] = []
 

@@ -359,8 +359,8 @@ final class StoreServerService {
         let all = listed, removesGone = AppSettings.shared.removesGoneServerSongs
         try await session?.write { store in
             try await store.finishServerCatalog(id, listed: all, removesGone: removesGone)
-            try await store.linkIdenticalSongs(of: id)
         }
+        try await mergeVersions(of: [id])
     }
 
     // MARK: Plays, likes and playlists
@@ -524,12 +524,23 @@ final class StoreServerService {
         guard !isStopped, !states.isEmpty else { return }
         comparing = Task { [weak self] in
             try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled, let self, let session = self.session else { return }
-            for id in self.states.keys {
-                do { _ = try await session.write { try await $0.linkIdenticalSongs(of: id) } } catch {
-                    Log.debug("[Servers] not compared: \(error)", category: .library)
-                }
-            }
+            guard !Task.isCancelled, let self else { return }
+            await self.mergeVersions()
+        }
+    }
+
+    /// Brings the library in line with the setting.
+    func mergeVersions() async {
+        do { try await mergeVersions(of: Array(states.keys)) } catch {
+            Log.debug("[Servers] not compared: \(error)", category: .library)
+        }
+    }
+
+    private func mergeVersions(of servers: [String]) async throws {
+        try await session?.write { store in
+            guard await AppSettings.shared.serverSongMergesVersions else { return try await store.separateFoundRecordings() }
+            for id in servers { try await store.linkIdenticalSongs(of: id) }
+            try await store.linkSongsAlike()
         }
     }
 
@@ -546,7 +557,7 @@ final class StoreServerService {
     /// All of a song has arrived: a file here with the same content is the
     /// same recording.
     func songArrived(_ song: RemoteTrackID, at file: URL) {
-        guard !isStopped, let session, compared.insert(song).inserted else { return }
+        guard !isStopped, let session, AppSettings.shared.serverSongMergesVersions, compared.insert(song).inserted else { return }
         Task {
             do {
                 let server = song.source.rawValue, item = song.item

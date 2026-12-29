@@ -576,6 +576,12 @@ struct SidebarView: View {
         .sheet(item: $uiState.libraryPlaceChoice) { choice in
             LibraryPlaceChoiceView(choice: choice)
         }
+        .sheet(item: $uiState.versionChoice) { choice in
+            if let storeSession {
+                TrackVersionsView(choice: choice, editor: StoreTrackEditor(session: storeSession), playback: playbackCoordinator)
+                    .environmentObject(themeStore)
+            }
+        }
         .sheet(item: $uiState.shownSongProblems) { problems in
             SongProblemsView(problems: problems, downloads: appSession.trackActions.downloads)
                 .environmentObject(themeStore)

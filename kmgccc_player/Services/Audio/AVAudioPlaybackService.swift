@@ -71,6 +71,8 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
     private var rendererIsBuffering = false
     /// Versions that let the current song down since the listener started it.
     private var brokenVersions: Set<UUID> = []
+    /// The version the listener picked for a song, until the app quits.
+    private var chosenVersions: [UUID: UUID] = [:]
     private var versionSwitch: Task<Void, Never>?
     /// How long a song waits for its server before another version takes over.
     private static let versionSwitchDelay: Duration = .seconds(5)
@@ -935,12 +937,32 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
     private func playbackVersions(of track: Track) -> [TrackAudioVersion] {
         let versions = track.playbackVersions
         guard versions.count > 1 else { return versions }
-        return AudioVersionOrder.forPlayback(versions, isConverted: { !streamQuality(of: $0).isOriginal },
-                                             isHere: RemoteAudioFiles.shared.isHere, isAnswering: remoteSources.isAnswering)
+        var ordered = AudioVersionOrder.forPlayback(versions, isConverted: { !streamQuality(of: $0).isOriginal },
+                                                    isHere: RemoteAudioFiles.shared.isHere, isAnswering: remoteSources.isAnswering)
+        if let chosen = chosenVersions[track.id], let index = ordered.firstIndex(where: { $0.trackID == chosen }) {
+            ordered.insert(ordered.remove(at: index), at: 0)
+        }
+        return ordered
     }
 
     private func streamQuality(of version: TrackAudioVersion) -> StreamQuality {
         remoteSources.quality(AppSettings.shared.serverSongStreamQuality, for: version)
+    }
+
+    func playVersion(_ version: UUID, of id: UUID) -> Bool {
+        chosenVersions[id] = version
+        guard let track = currentTrack, track.id == id else { return false }
+        if track.playing.trackID == version, audioFile != nil {
+            if !isPlaying { resume() }
+            return true
+        }
+        let position = max(0, min(spatialPendingSeek?.position ?? currentTime, duration))
+        unloadCurrentSource()
+        currentTime = position
+        pauseTransitionPending = false
+        track.play(version: version)
+        retryCurrentTrackAtSavedPosition(track)
+        return true
     }
 
     // MARK: Songs out of reach

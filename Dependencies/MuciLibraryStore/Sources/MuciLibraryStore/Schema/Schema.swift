@@ -265,7 +265,7 @@ enum Schema {
           track_id TEXT PRIMARY KEY REFERENCES track(id) ON DELETE CASCADE,
           recording_id TEXT NOT NULL,
           is_lead INTEGER NOT NULL,
-          evidence TEXT NOT NULL CHECK (evidence IN ('user','content')),
+          evidence TEXT NOT NULL CHECK (evidence IN ('user','content','alike')),
           linked_at INTEGER
         ) STRICT;
         CREATE INDEX recording_version_recording ON recording_version(recording_id);

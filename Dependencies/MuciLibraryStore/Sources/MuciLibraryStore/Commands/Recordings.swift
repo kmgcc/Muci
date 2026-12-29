@@ -10,6 +10,8 @@ public enum RecordingEvidence: String, Sendable {
     case user
     /// The same audio, byte for byte.
     case content
+    /// The same title, artists and length.
+    case alike
 }
 
 /// One place a song can be played from.
@@ -152,6 +154,11 @@ extension LibraryStore {
         }
     }
 
+    /// Whether the song's recording has other versions.
+    public func hasVersions(_ id: String) throws -> Bool {
+        try pool.read { try Bool.fetchOne($0, sql: "SELECT EXISTS (SELECT 1 FROM recording_version WHERE track_id = ?)", arguments: [id]) ?? false }
+    }
+
     private static func candidateIDs(_ db: Database, for id: String, besides members: [String]) throws -> [String] {
         let columns = "t.id, t.title, t.album_title, t.duration_ms, a.channels"
         guard let own = try Row.fetchOne(db, sql: """
@@ -225,7 +232,7 @@ extension LibraryStore {
             let replaced = try String.fetchAll(db, sql: """
                 SELECT v.track_id FROM recording_version v JOIN track t ON t.id = v.track_id
                 JOIN recording_version l ON l.recording_id = v.recording_id AND l.is_lead = 1 JOIN track lt ON lt.id = l.track_id
-                WHERE v.is_lead = 0 AND v.evidence = 'content' AND abs(t.duration_ms - lt.duration_ms) > ?
+                WHERE v.is_lead = 0 AND v.evidence != 'user' AND abs(t.duration_ms - lt.duration_ms) > ?
                 """, arguments: [RecordingIdentity.durationToleranceMs])
             if !replaced.isEmpty {
                 let others = try Self.otherVersions(db, of: replaced).values.joined()
@@ -262,6 +269,72 @@ extension LibraryStore {
         return linked.value
     }
 
+    /// Links the versions of a song a server has to each other and to files
+    /// here: the same title and artists, much the same length, and no word such
+    /// as "live" that only one of them carries. Files here alone are left for
+    /// the user to keep or delete. Returns how many it linked.
+    @discardableResult
+    public func linkSongsAlike() async throws -> Int {
+        let linked = ResultBox(0)
+        _ = try await perform { db, context in
+            struct Song {
+                var facts: RecordingIdentity.Facts, artists: String, isOnServer: Bool, recording: String?
+            }
+            var groups: [String: [Song]] = [:]
+            for row in try Row.fetchAll(db, sql: """
+                SELECT * FROM (
+                  SELECT t.id, t.title, t.title_sort, t.album_title, t.duration_ms, a.channels, ml.server_id IS NOT NULL AS there, v.recording_id,
+                         (SELECT group_concat(artist_id) FROM (SELECT DISTINCT artist_id FROM track_artist WHERE track_id = t.id ORDER BY artist_id)) AS artists
+                  FROM track t JOIN media_asset a ON a.id = t.media_asset_id
+                  LEFT JOIN recording_version v ON v.track_id = t.id
+                  LEFT JOIN media_location ml ON ml.media_asset_id = t.media_asset_id AND ml.is_primary = 1
+                  WHERE t.title_sort IN (SELECT title_sort FROM track GROUP BY title_sort HAVING count(*) > 1)
+                  ORDER BY \(Self.bestFirst))
+                WHERE artists IS NOT NULL
+                """) {
+                let song = Song(facts: .init(row), artists: row["artists"], isOnServer: row["there"], recording: row["recording_id"])
+                groups[(row["title_sort"] as String) + "\n" + song.artists, default: []].append(song)
+            }
+            for songs in groups.values where songs.count > 1 {
+                // Each song goes with the first one it matches, so that small
+                // differences in length do not add up.
+                var recordings: [[Song]] = []
+                for song in songs {
+                    if let index = recordings.firstIndex(where: { RecordingIdentity.mayMatch($0[0].facts, song.facts) }) {
+                        recordings[index].append(song)
+                    } else { recordings.append([song]) }
+                }
+                for versions in recordings where versions.contains(where: \.isOnServer) {
+                    let first = versions[0]
+                    for song in versions.dropFirst() where song.recording == nil || song.recording != first.recording {
+                        if try self.link(db, [first.facts.id, song.facts.id], evidence: .alike, context: &context) { linked.value += 1 }
+                    }
+                }
+            }
+        }
+        return linked.value
+    }
+
+    /// Every song has its own row again, except where the user joined them.
+    public func separateFoundRecordings() async throws {
+        _ = try await perform { db, context in
+            let found = try String.fetchAll(db, sql: "SELECT track_id FROM recording_version WHERE evidence != 'user'")
+            guard !found.isEmpty else { return }
+            let others = try Self.otherVersions(db, of: found).values.joined()
+            try db.execute(sql: "DELETE FROM recording_version WHERE evidence != 'user'")
+            try Self.recordingsChanged(db, Array(Set(found).union(others)), context: &context)
+        }
+    }
+
+    /// Which version of `t` (asset `a`, version `v`, location `ml`) stands for
+    /// the others: a file here, the one that did so far, a downloaded one, then
+    /// the best audio.
+    private static let bestFirst = """
+        ml.server_id IS NOT NULL, v.is_lead IS NOT 1, NOT EXISTS (SELECT 1 FROM server_download d
+          WHERE d.server_id = ml.server_id AND d.remote_item_id = ml.remote_item_id AND d.file_name IS NOT NULL),
+        a.is_lossless IS NOT 1, a.bitrate DESC, t.added_at, t.id
+        """
+
     /// A server's song has arrived as `file`: the song here with the same
     /// bytes, and the server's. Reads files; `nil` when there is none.
     public func identicalSongs(_ item: String, server: String, file: URL) throws -> [String]? {
@@ -282,10 +355,10 @@ extension LibraryStore {
         let others = try Self.otherVersions(db, of: ids).values.joined()
         let list = EffectiveMetadata.jsonArray(Array(Set(ids).union(others)))
         let members = try Row.fetchAll(db, sql: """
-            SELECT t.id, v.recording_id, v.is_lead, ml.server_id IS NULL AS here FROM track t
+            SELECT t.id, v.recording_id FROM track t JOIN media_asset a ON a.id = t.media_asset_id
             LEFT JOIN recording_version v ON v.track_id = t.id
             LEFT JOIN media_location ml ON ml.media_asset_id = t.media_asset_id AND ml.is_primary = 1
-            WHERE t.id IN (SELECT value FROM json_each(?)) ORDER BY here DESC, v.is_lead IS NOT 1, t.added_at, t.id
+            WHERE t.id IN (SELECT value FROM json_each(?)) ORDER BY \(Self.bestFirst)
             """, arguments: [list])
         let recordings = Set(members.map { $0["recording_id"] as String? })
         guard members.count > 1, recordings.count > 1 || recordings.contains(nil) else { return false }
@@ -297,10 +370,11 @@ extension LibraryStore {
         }
         let recording = recordings.compactMap { $0 }.min() ?? UUID().uuidString
         for (index, member) in members.enumerated() {
-            // How a song came to be linked is kept.
+            // What the user joined stays joined, however it was found before.
             try db.execute(sql: """
                 INSERT INTO recording_version (track_id, recording_id, is_lead, evidence, linked_at) VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT (track_id) DO UPDATE SET recording_id = excluded.recording_id, is_lead = excluded.is_lead
+                ON CONFLICT (track_id) DO UPDATE SET recording_id = excluded.recording_id, is_lead = excluded.is_lead,
+                  evidence = CASE excluded.evidence WHEN 'user' THEN 'user' ELSE evidence END
                 """, arguments: [member["id"] as String, recording, index == 0, evidence.rawValue, context.now])
         }
         try Self.recordingsChanged(db, members.map { $0["id"] }, context: &context)

@@ -83,7 +83,7 @@ struct TrackSourcesSection: View {
     private func load() async { sources = try? await editor.sources(of: trackID) }
 }
 
-private extension TrackVersion {
+extension TrackVersion {
     var placeName: String {
         switch place {
         case .library: "资料库"
@@ -92,13 +92,13 @@ private extension TrackVersion {
         }
     }
 
-    /// For example "FLAC，44.1 kHz，16 bit".
+    /// For example "FLAC，44.1 kHz，16 bit，900 kbps".
     var audioSummary: String {
         var parts: [String] = []
         if let format, !format.isEmpty { parts.append(format.uppercased()) }
         if let sampleRate, sampleRate > 0 { parts.append((sampleRate / 1000).formatted(.number.precision(.fractionLength(0...1))) + " kHz") }
         if isLossless == true, let bitDepth, bitDepth > 0 { parts.append("\(bitDepth) bit") }
-        if isLossless != true, let bitrate, bitrate > 0 { parts.append("\(bitrate) kbps") }
+        if let bitrate, bitrate > 0 { parts.append("\(bitrate) kbps") }
         return parts.joined(separator: "，")
     }
 }

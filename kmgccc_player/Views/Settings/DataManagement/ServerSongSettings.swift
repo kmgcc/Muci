@@ -29,6 +29,14 @@ struct ServerSongSettings: View {
                     info: conversionInfo(qualities)
                 )
                 SettingsSwitchRow(
+                    title: "合并同一首歌的版本",
+                    isOn: Binding(get: { settings.serverSongMergesVersions }, set: {
+                        settings.serverSongMergesVersions = $0
+                        Task { await session.servers?.mergeVersions() }
+                    }),
+                    info: "歌名和歌手相同、时长接近的歌曲在列表中显示为一首，现场版、重制版等各自显示。右键点击歌曲，可以选择播放哪个版本。关闭后，自动合并的版本恢复为单独的歌曲。"
+                )
+                SettingsSwitchRow(
                     title: "自动下载喜欢的歌曲",
                     isOn: Binding(get: { settings.downloadsLikedSongs }, set: {
                         settings.downloadsLikedSongs = $0

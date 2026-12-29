@@ -593,6 +593,7 @@ public final class AppSettings {
         static let cacheGigabytes = "serverSongCacheGigabytes"
         static let downloadsLiked = "serverSongDownloadsLiked"
         static let removesGone = "serverSongRemovesGone"
+        static let mergesVersions = "serverSongMergesVersions"
     }
 
     /// What the listener asked for; each server is asked for what it has closest to it.
@@ -607,6 +608,19 @@ public final class AppSettings {
                 var saved: [String: Any] = ["id": newValue.id]
                 saved["kbps"] = newValue.kilobitsPerSecond
                 UserDefaults.standard.set(saved, forKey: ServerSongKeys.quality)
+            }
+        }
+    }
+
+    /// The versions a server has of one song are shown as one.
+    var serverSongMergesVersions: Bool {
+        get {
+            access(keyPath: \.serverSongMergesVersions)
+            return UserDefaults.standard.object(forKey: ServerSongKeys.mergesVersions) as? Bool ?? true
+        }
+        set {
+            withMutation(keyPath: \.serverSongMergesVersions) {
+                UserDefaults.standard.set(newValue, forKey: ServerSongKeys.mergesVersions)
             }
         }
     }

@@ -34,6 +34,7 @@
 //  recording.sources    trackID                 its versions and what may be the same
 //  recording.merge      trackID, otherID
 //  recording.separate   trackID
+//  recording.play       trackID, versionID: goes on from that version
 //
 
 #if DEBUG
@@ -185,12 +186,17 @@ enum DebugPages {
             return await DebugScroll(lists[index], speed: params["speed"]?.numberValue ?? 3000,
                                      from: params["from"]?.numberValue ?? 0).run(seconds: params["seconds"]?.numberValue ?? 5)
 
-        case "recording.sources", "recording.merge", "recording.separate":
+        case "recording.sources", "recording.merge", "recording.separate", "recording.play":
             guard let session = appSession.storeSession else { throw DebugActionError("No library is open.") }
             let editor = StoreTrackEditor(session: session), id = try trackID(params)
             if action == "recording.merge" {
                 guard let other = params["otherID"]?.stringValue else { throw DebugActionError("recording.merge needs otherID.") }
                 try await editor.merge([id.uuidString, other])
+            } else if action == "recording.play" {
+                guard let version = params["versionID"]?.stringValue.flatMap(UUID.init(uuidString:)) else { throw DebugActionError("recording.play needs versionID.") }
+                guard let coordinator = session.playback?.playbackCoordinator else { break }
+                let tracks = await editor.playbackTracks([id])
+                coordinator.playVersion(version, of: id) { coordinator.playTracks(tracks) }
             } else if action == "recording.separate" {
                 try await editor.separate(id.uuidString)
             }
