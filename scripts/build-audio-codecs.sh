@@ -66,10 +66,11 @@ if [[ ! -f "$PRODUCT/.stamp" || "$(cat "$PRODUCT/.stamp")" != "$STAMP" ]]; then
   for PATCH_FILE in "$ROOT/Dependencies/AudioCodecs/"*.patch; do
     PATCH_SOURCE="$SOURCE/ffmpeg-$FFMPEG_VERSION"
     if [[ "$(basename "$PATCH_FILE")" == dsd-nexus-* ]]; then PATCH_SOURCE="$SOURCE/dsd-nexus"; fi
-    if patch --dry-run --silent -p1 -d "$PATCH_SOURCE" < "$PATCH_FILE" >/dev/null 2>&1; then
-      patch -p1 -d "$PATCH_SOURCE" < "$PATCH_FILE"
+    # BSD patch can silently undo an already applied patch on a rebuild.
+    if patch -N --dry-run --silent -p1 -d "$PATCH_SOURCE" < "$PATCH_FILE" >/dev/null 2>&1; then
+      patch -N -p1 -d "$PATCH_SOURCE" < "$PATCH_FILE"
     else
-      patch --dry-run --silent --reverse -p1 -d "$PATCH_SOURCE" < "$PATCH_FILE" >/dev/null
+      patch -N --dry-run --silent --reverse -p1 -d "$PATCH_SOURCE" < "$PATCH_FILE" >/dev/null
     fi
   done
 
