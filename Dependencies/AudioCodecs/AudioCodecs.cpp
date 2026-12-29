@@ -5,6 +5,7 @@
 #include <cerrno>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <sstream>
@@ -69,13 +70,102 @@ void require(int code, const char *context) {
     throw std::runtime_error(std::string(context) + ": " + message);
   }
 }
+// What a file holds is told by its own bytes: names, and the types servers
+// list, are often wrong.
+bool startsAudio(const uint8_t *p, size_t count) {
+  auto has = [&](size_t offset, const char *text, size_t size) {
+    return count >= offset + size && !std::memcmp(p + offset, text, size);
+  };
+  if (has(0, "RIFF", 4) || has(0, "RF64", 4) || has(0, "BW64", 4))
+    return has(8, "WAVE", 4);
+  if (has(0, "FORM", 4))
+    return has(8, "AIFF", 4) || has(8, "AIFC", 4);
+  if (has(0, "FRM8", 4))
+    return has(12, "DSD ", 4);
+  if (has(0, "\x47", 1) && has(188, "\x47", 1) && has(376, "\x47", 1))
+    return true;
+  return has(4, "ftyp", 4) || has(0, "fLaC", 4) || has(0, "OggS", 4) ||
+         has(0, "wvpk", 4) || has(0, "MAC ", 4) || has(0, "TTA1", 4) ||
+         has(0, "caff", 4) || has(0, "DSD ", 4) || has(0, "MPCK", 4) ||
+         has(0, "MP+", 3) || has(0, "ajkg", 4) || has(0, "tBaK", 4) ||
+         has(0, "#!AMR", 5) || has(0, ".snd", 4) ||
+         has(0, "\x1a\x45\xdf\xa3", 4) ||
+         has(0, "\x7f\xfe\x80\x01", 4) ||
+         has(0, "riff\x2e\x91\xcf\x11", 8) ||
+         has(0, "\x30\x26\xb2\x75\x8e\x66\xcf\x11", 8);
+}
+struct FileCloser {
+  void operator()(FILE *file) const { std::fclose(file); }
+};
 struct StreamReader {
   kmg_audio_stream source;
   int64_t position = 0;
+  // Bytes in front of the audio that its format knows nothing about.
+  int64_t skipped = 0;
+  int64_t size() const { return source.size < 0 ? -1 : source.size - skipped; }
+  int fetch(int64_t offset, uint8_t *output, int count) {
+    int done = 0;
+    while (done < count) {
+      const int got = source.read(source.context, skipped + offset + done,
+                                  output + done, count - done);
+      if (got <= 0)
+        break;
+      done += got;
+    }
+    return done;
+  }
+  // Behind any ID3 tags and the zeros after them.
+  int64_t endOfTags() {
+    int64_t offset = 0;
+    uint8_t head[10];
+    while (fetch(offset, head, sizeof head) == sizeof head &&
+           !std::memcmp(head, "ID3", 3)) {
+      offset += 10 + (int64_t(head[6] & 0x7f) << 21 | (head[7] & 0x7f) << 14 |
+                      (head[8] & 0x7f) << 7 | (head[9] & 0x7f)) +
+                (head[5] & 0x10 ? 10 : 0);
+      std::vector<uint8_t> next(64 * 1024);
+      const int count = fetch(offset, next.data(), int(next.size()));
+      const auto end = next.begin() + count;
+      const auto used = std::find_if(next.begin(), end,
+                                     [](uint8_t byte) { return byte != 0; });
+      // An MP4 begins with the zeros of its first size.
+      const int64_t zeros = used - next.begin();
+      for (int64_t back = 0; back <= std::min<int64_t>(zeros, 3); back++)
+        if (startsAudio(next.data() + zeros - back, size_t(count - zeros + back)))
+          return offset + zeros - back;
+      if (used == end)
+        break;
+      offset += zeros;
+    }
+    return offset;
+  }
+  // Tags in front of MPEG, FLAC and TTA audio belong to it and are read with
+  // it. Other formats have to begin at their first byte.
+  int64_t beginning() {
+    const int64_t offset = endOfTags();
+    uint8_t head[400];
+    const int count = fetch(offset, head, sizeof head);
+    if (offset == 0 || count < 4 || !std::memcmp(head, "fLaC", 4) ||
+        !std::memcmp(head, "TTA1", 4))
+      return 0;
+    const bool isAC3 = head[0] == 0x0b && head[1] == 0x77;
+    return isAC3 || startsAudio(head, size_t(count)) ? offset : 0;
+  }
+  // Where audio may begin in a file that starts with something else.
+  std::vector<int64_t> candidates() {
+    std::vector<uint8_t> bytes(1024 * 1024);
+    const int count = fetch(0, bytes.data(), int(bytes.size()));
+    std::vector<int64_t> found;
+    for (int offset = 1; offset + 16 <= count && found.size() < 4; offset++)
+      if (startsAudio(bytes.data() + offset, size_t(count - offset)))
+        found.push_back(offset);
+    return found;
+  }
   static int read(void *opaque, uint8_t *buffer, int size) {
     auto self = static_cast<StreamReader *>(opaque);
     const int count =
-        self->source.read(self->source.context, self->position, buffer, size);
+        self->source.read(self->source.context, self->skipped + self->position,
+                          buffer, size);
     if (count < 0)
       return AVERROR(EIO);
     if (count == 0)
@@ -89,11 +179,11 @@ struct StreamReader {
     if (self->source.size < 0 && (whence == AVSEEK_SIZE || whence == SEEK_END))
       return AVERROR(ENOSYS);
     if (whence == AVSEEK_SIZE)
-      return self->source.size;
+      return self->size();
     if (whence == SEEK_CUR)
       offset += self->position;
     else if (whence == SEEK_END)
-      offset += self->source.size;
+      offset += self->size();
     else if (whence != SEEK_SET)
       return AVERROR(EINVAL);
     if (offset < 0)
@@ -102,6 +192,7 @@ struct StreamReader {
   }
 };
 struct Decoder {
+  std::unique_ptr<FILE, FileCloser> file;
   StreamReader reader{};
   AVIOContext *io = nullptr;
   // Only for MP3 streams with a constant bit rate.
@@ -119,6 +210,9 @@ struct Decoder {
   uint32_t sacdStart = 0, sacdLength = 0, sacdPosition = 0;
   int64_t length = 0, target = 0, convertedPosition = 0;
   bool estimatedFrames = false;
+  // Packets the decoder refused since the last one it took.
+  int refused = 0;
+  bool decodedAny = false;
   int wavpackRate = 0, wavpackBits = 0;
   bool eof = false, drained = false, isDSD = false, isWMA = false, positionPending = false;
   std::vector<float> pending;
@@ -129,14 +223,18 @@ struct Decoder {
       WavpackCloseFile(wavpack);
     if (sacd)
       sacd_destroy(sacd);
+    closeInput();
+    av_packet_free(&packet);
+    av_frame_free(&frame);
+  }
+  void closeInput() {
     swr_free(&resampler);
     avcodec_free_context(&codec);
     avformat_close_input(&format);
     if (io)
       av_freep(&io->buffer);
     avio_context_free(&io);
-    av_packet_free(&packet);
-    av_frame_free(&frame);
+    stream = -1;
   }
   std::string tag(const char *key) const {
     AVDictionaryEntry *entry =
@@ -180,17 +278,61 @@ struct Decoder {
       throw std::bad_alloc();
     if (extension == "iso")
       openSACD(path, requestedArea, track);
-    else if (extension == "wv")
-      openWavPack(path);
-    else
-      openAV(path);
+    else {
+      openFile(path);
+      uint8_t head[4];
+      reader.skipped = reader.beginning();
+      if (reader.fetch(0, head, 4) == 4 && !std::memcmp(head, "wvpk", 4)) {
+        file.reset();
+        openWavPack(path);
+      } else
+        openContents(-1);
+    }
     if (rate <= 0 || channels <= 0 || channels > 32 || length <= 0)
       throw std::runtime_error("Audio has no valid sample range");
   }
-  void openStream(const kmg_audio_stream &source, double durationHint) {
-    if (!packet || !frame)
-      throw std::bad_alloc();
-    reader.source = source;
+  void openFile(const char *path) {
+    file.reset(std::fopen(path, "rb"));
+    if (!file || fseeko(file.get(), 0, SEEK_END))
+      throw std::runtime_error(std::string("Open audio: ") +
+                               std::strerror(errno));
+    reader.source = {file.get(),
+                     [](void *context, int64_t offset, uint8_t *buffer, int size) {
+                       auto file = static_cast<FILE *>(context);
+                       if (fseeko(file, offset, SEEK_SET))
+                         return -1;
+                       const size_t count = std::fread(buffer, 1, size_t(size), file);
+                       return count == 0 && std::ferror(file) ? -1 : int(count);
+                     },
+                     ftello(file.get())};
+  }
+  // Opens what begins at `reader.skipped`, or failing that, the first thing
+  // near the start that is audio after all.
+  void openContents(double durationHint) {
+    try {
+      return openInput(durationHint);
+    } catch (const std::exception &) {
+      if (reader.source.size < 0)
+        throw;
+      const auto failure = std::current_exception();
+      const int64_t first = reader.skipped;
+      reader.skipped = 0;
+      for (int64_t offset : reader.candidates()) {
+        if (offset == first)
+          continue;
+        reader.skipped = offset;
+        try {
+          return openInput(durationHint);
+        } catch (const std::exception &) {
+        }
+      }
+      std::rethrow_exception(failure);
+    }
+  }
+  void openInput(double durationHint) {
+    closeInput();
+    estimatedFrames = false;
+    reader.position = 0;
     constexpr int bufferSize = 64 * 1024;
     auto buffer = static_cast<unsigned char *>(av_malloc(bufferSize));
     if (!buffer)
@@ -207,10 +349,18 @@ struct Decoder {
     format->pb = io;
     // Probing the tail of a live encode would wait for the entire song.
     // Absolute reads still work: the host keeps the prefix on disk.
-    if (source.size < 0)
+    if (reader.source.size < 0)
       io->seekable = 0;
-    openAV(nullptr, durationHint);
+    openAV(durationHint);
     io->seekable = AVIO_SEEKABLE_NORMAL;
+  }
+  void openStream(const kmg_audio_stream &source, double durationHint) {
+    if (!packet || !frame)
+      throw std::bad_alloc();
+    reader.source = source;
+    if (source.size >= 0)
+      reader.skipped = reader.beginning();
+    openContents(durationHint);
     // Only the length of such a file and its bit rate are needed to jump in
     // it; reading everything up to the target would mean downloading it.
     if (source.size > 0 && std::string(format->iformat->name) == "mp3" && isConstantRateMP3()) {
@@ -249,32 +399,58 @@ struct Decoder {
   }
   // Encoders mark a constant bit rate with "Info" in the first frame.
   bool isConstantRateMP3() {
-    auto fetch = [&](int64_t offset, uint8_t *output, int count) {
-      for (int done = 0; done < count;) {
-        const int got = reader.source.read(
-            reader.source.context, offset + done, output + done, count - done);
-        if (got <= 0)
-          return false;
-        done += got;
-      }
-      return true;
-    };
-    uint8_t head[10], first[40];
-    if (!fetch(0, head, sizeof head))
-      return false;
-    int64_t start = 0;
-    if (!std::memcmp(head, "ID3", 3))
-      start = 10 + (int64_t(head[6] & 0x7f) << 21 | (head[7] & 0x7f) << 14 |
-                    (head[8] & 0x7f) << 7 | (head[9] & 0x7f));
-    if (!fetch(start, first, sizeof first))
+    uint8_t first[40];
+    if (reader.fetch(reader.endOfTags(), first, sizeof first) != sizeof first)
       return false;
     for (int offset : {13, 21, 36})
       if (!std::memcmp(first + offset, "Info", 4))
         return true;
     return false;
   }
-  void openAV(const char *path, double durationHint = 0) {
-    require(avformat_open_input(&format, path, nullptr, nullptr), "Open audio");
+  // Raw streams state no length. FFmpeg assumes the bit rate of the first
+  // seconds for the whole of them, which is far off when it varies.
+  double streamDuration(bool everythingIsHere) {
+    const auto audio = format->streams[stream];
+    const double unit = av_q2d(audio->time_base);
+    double duration = audio->duration != AV_NOPTS_VALUE
+                          ? audio->duration * unit
+                          : double(format->duration) / AV_TIME_BASE;
+    if (reader.source.size < 0 || std::string(format->iformat->name) == "dsf" ||
+        (duration > 0 && format->duration_estimation_method !=
+                             AVFMT_DURATION_FROM_BITRATE))
+      return duration;
+    // Uncompressed audio has a bit rate that never changes.
+    if (duration > 0 && av_get_bits_per_sample(audio->codecpar->codec_id) > 0)
+      return duration;
+    int64_t time = 0, bytes = 0;
+    while ((everythingIsHere || time * unit < 5) && nextPacket()) {
+      time += packet->duration;
+      bytes += packet->size;
+    }
+    if (bytes <= 0 || time <= 0)
+      return duration;
+    if (everythingIsHere)
+      duration = time * unit;
+    else {
+      estimatedFrames = true;
+      if (duration <= 0)
+        duration = time * unit * double(reader.size()) / double(bytes);
+    }
+    rewind();
+    return duration;
+  }
+  void rewind() {
+    const auto origin = format->streams[stream]->start_time;
+    require(avformat_seek_file(format, stream, INT64_MIN,
+                               origin == AV_NOPTS_VALUE ? 0 : origin,
+                               origin == AV_NOPTS_VALUE ? 0 : origin,
+                               AVSEEK_FLAG_BACKWARD),
+            "Return to the beginning");
+  }
+  // `durationHint`: the seconds a stream still being made will last, or below
+  // zero when every byte can be read without waiting.
+  void openAV(double durationHint) {
+    require(avformat_open_input(&format, nullptr, nullptr, nullptr), "Open audio");
     require(avformat_find_stream_info(format, nullptr), "Read streams");
     stream =
         av_find_best_stream(format, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
@@ -309,11 +485,7 @@ struct Decoder {
       bits = av_get_bits_per_sample(parameters->codec_id);
     if (!bits && parameters->codec_id == AV_CODEC_ID_WMALOSSLESS)
       bits = parameters->bits_per_coded_sample;
-    const auto audioStream = format->streams[stream];
-    double duration =
-        audioStream->duration != AV_NOPTS_VALUE
-            ? audioStream->duration * av_q2d(audioStream->time_base)
-            : double(format->duration) / AV_TIME_BASE;
+    double duration = streamDuration(durationHint < 0);
     if (duration <= 0 && durationHint > 0) {
       duration = durationHint;
       estimatedFrames = parameters->codec_id == AV_CODEC_ID_MP3;
@@ -355,7 +527,7 @@ struct Decoder {
         << ",\"codec\":" << quote(avcodec_get_name(parameters->codec_id));
     if (estimatedFrames)
       out << ",\"estimatedFrames\":true";
-    if (io && parameters->bit_rate > 0)
+    if (!file && parameters->bit_rate > 0)
       out << ",\"bitrateKbps\":" << std::llround(parameters->bit_rate / 1000.0);
     const auto descriptor = avcodec_descriptor_get(parameters->codec_id);
     if (descriptor)
@@ -555,10 +727,13 @@ struct Decoder {
       sacdPosition++;
       return true;
     }
-    for (;;) {
+    for (int damaged = 0;;) {
       int result = av_read_frame(format, packet);
       if (result == AVERROR_EOF)
         return false;
+      if ((result == AVERROR(EAGAIN) || result == AVERROR_INVALIDDATA) &&
+          ++damaged < 10'000)
+        continue;
       require(result, "Read audio packet");
       if (packet->stream_index == stream) {
         if (frameBytes > 0)
@@ -621,6 +796,16 @@ struct Decoder {
     trimPending(convertedPosition, count);
     drained = true;
   }
+  // One damaged packet costs its own moment, not the rest of the song.
+  bool isDamage(int status) {
+    // Decoders have many codes for this, some of them their own.
+    return status < 0 && status != AVERROR(EAGAIN) && status != AVERROR_EOF &&
+           status != AVERROR(ENOMEM) && !sacd && !isDSD && ++refused < 1000;
+  }
+  // Where the audio really ended, once decoding got there.
+  int64_t reachedEnd() const {
+    return estimatedFrames && drained ? convertedPosition : -1;
+  }
   int read(float *output, int maximum) {
     if (wavpack && !isDSD)
       return readWavPackPCM(output, maximum);
@@ -661,19 +846,27 @@ struct Decoder {
       if (status == AVERROR(EAGAIN)) {
         if (eof) {
           require(avcodec_send_packet(codec, nullptr), "Flush audio decoder");
-        } else if (nextPacket())
-          require(avcodec_send_packet(codec, packet), "Decode audio packet");
-        else {
+        } else if (nextPacket()) {
+          const int sent = avcodec_send_packet(codec, packet);
+          if (!isDamage(sent))
+            require(sent, "Decode audio packet");
+        } else {
           eof = true;
           require(avcodec_send_packet(codec, nullptr), "Flush audio decoder");
         }
         continue;
       }
       if (status == AVERROR_EOF) {
+        if (refused > 0 && !decodedAny)
+          throw std::runtime_error("Nothing in the audio can be decoded");
         flushResampler();
         continue;
       }
+      if (isDamage(status))
+        continue;
       require(status, "Read decoded audio");
+      refused = 0;
+      decodedAny = true;
       int64_t delay = swr_get_delay(resampler, rate);
       int capacity = swr_get_out_samples(resampler, frame->nb_samples);
       pending.resize(size_t(capacity) * channels);
@@ -811,6 +1004,24 @@ kmg_audio_open_stream(const kmg_audio_stream *source) {
 __attribute__((visibility("default"))) const char *
 kmg_audio_info(void *handle) {
   return static_cast<Decoder *>(handle)->json.c_str();
+}
+// Whether a file with an MP3's name holds something else.
+__attribute__((visibility("default"))) int
+kmg_audio_is_other_format(const char *path) {
+  try {
+    Decoder decoder;
+    decoder.openFile(path);
+    uint8_t head[400];
+    const int64_t offset = decoder.reader.endOfTags();
+    const int count = decoder.reader.fetch(offset, head, sizeof head);
+    return count > 0 && startsAudio(head, size_t(count));
+  } catch (const std::exception &) {
+    return 0;
+  }
+}
+// The last frame of a song whose length was an estimate, or -1 before then.
+__attribute__((visibility("default"))) int64_t kmg_audio_end(void *handle) {
+  return static_cast<Decoder *>(handle)->reachedEnd();
 }
 __attribute__((visibility("default"))) int
 kmg_audio_read(void *handle, float *output, int frames) {

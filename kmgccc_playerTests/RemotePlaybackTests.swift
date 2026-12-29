@@ -357,6 +357,65 @@ final class RemotePlaybackTests: XCTestCase {
         }
     }
 
+    func testAudioIsFoundBehindTagsAndJunk() throws {
+        let song = TestSong(seconds: 2)
+        for (front, bytes) in [("tag", song.wav), ("tag", try song.flac()), ("junk", song.wav), ("junk", try song.flac())] {
+            let prefix = front == "tag" ? TestSong.id3(3000) + TestSong.id3(200_000) : Data("not audio at all ".utf8) + Data(count: 999)
+            let provider = try open(MemorySource(prefix + bytes))
+            defer { provider.close() }
+            XCTAssertEqual(provider.totalFrames, 88_200)
+            for position: Int64 in [0, 60_000] {
+                try provider.seek(to: position)
+                waitUntilReady(provider, at: position, frames: 4096)
+                song.assertEqual(try XCTUnwrap(provider.nextChunk(maxFrames: 4096)), at: position)
+            }
+        }
+    }
+
+    func testASongOfUnknownLengthEndsWhereItsAudioEnds() throws {
+        let quiet = TestSong.liveMP3(frames: 200), loud = TestSong.liveMP3(frames: 800, kbps: 320), whole = Int64(1000 * 1152)
+        for bytes in [quiet + loud, loud + quiet] {
+            // All of it is here: the length is counted.
+            let counted = try DecoderByteStream(MemorySource(bytes)).openDecoder()
+            XCTAssertEqual(counted.totalFrames, whole)
+            XCTAssertNil(counted.info.estimatedFrames)
+
+            // Still arriving: an estimate, put right while playing.
+            let source = MemorySource(bytes, available: 1000)
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { source.release() }
+            let provider = try open(source)
+            defer { provider.close() }
+            XCTAssertTrue(provider.hasVariableLength)
+            XCTAssertNotEqual(provider.totalFrames, whole)
+            var played: Int64 = 0
+            while true {
+                let state = settled(provider, at: played, frames: 8192)
+                if case .ended = state { break }
+                guard case .ready = state else { return XCTFail("stopped at \(played)") }
+                played += Int64(try provider.nextChunk(maxFrames: 8192)?.frames ?? 0)
+            }
+            XCTAssertEqual(played, whole)
+            XCTAssertEqual(provider.totalFrames, whole)
+        }
+    }
+
+    func testASongWithoutAListedLengthPlaysItsOriginal() async throws {
+        let wav = TestSong(seconds: 12).wav
+        let server = try await TestServer { _, _ in .file(wav) }
+        let (registry, id) = try connect(to: server)
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for (item, hint) in [("none", 0.0), ("misread", 1.0)] {
+            let resource = try await RemoteAudioOpener.open(
+                RemoteTrackID(source: id, item: item), from: registry, trackID: UUID(),
+                quality: .standard, durationHint: hint, files: RemoteAudioFiles(folder: folder))
+            defer { resource.lease.release() }
+            XCTAssertEqual(resource.file.remote?.isOriginal, true)
+            XCTAssertEqual(resource.duration, 12, accuracy: 0.01)
+            XCTAssertTrue(server.requests.last?.path.contains("format=raw") == true)
+        }
+    }
+
     func testConvertedBytesNeverBecomeAnOriginalOrReplaceAnOfflineCopy() async throws {
         let wav = TestSong(seconds: 2).wav
         let server = try await TestServer { _, _ in .file(wav) }
@@ -365,7 +424,7 @@ final class RemotePlaybackTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: folder) }
         let files = RemoteAudioFiles(folder: folder), song = RemoteTrackID(source: id, item: "a")
         func open(_ quality: StreamQuality) async throws -> PreparedAudioResource {
-            try await RemoteAudioOpener.open(song, from: registry, trackID: UUID(), quality: quality, files: files)
+            try await RemoteAudioOpener.open(song, from: registry, trackID: UUID(), quality: quality, durationHint: 30, files: files)
         }
         let converted = try await open(.high)
         let audio = try XCTUnwrap(converted.file.remote)
@@ -651,10 +710,16 @@ nonisolated struct TestSong {
     }
 
     /// Silent MPEG-1 Layer III frames, 128 kbps at 48 kHz, no Xing length.
-    static func liveMP3(frames: Int) -> Data {
-        var frame = Data([0xff, 0xfb, 0x94, 0x00])
-        frame.append(Data(count: 380))
+    static func liveMP3(frames: Int, kbps: Int = 128) -> Data {
+        var frame = Data([0xff, 0xfb, kbps == 320 ? 0xe4 : 0x94, 0x00])
+        frame.append(Data(count: kbps * 3 - 4))
         return Data(Array(repeating: frame, count: frames).joined())
+    }
+
+    /// An empty ID3 tag of `size` bytes.
+    static func id3(_ size: Int) -> Data {
+        let rest = size - 10
+        return Data("ID3".utf8) + Data([3, 0, 0] + [21, 14, 7, 0].map { UInt8(rest >> $0 & 0x7f) }) + Data(count: rest)
     }
 
     static func sample(_ frame: Int, _ channel: Int) -> Int16 { Int16((frame &* 7919 &+ channel &* 104_729) % 40_001 - 20_000) }

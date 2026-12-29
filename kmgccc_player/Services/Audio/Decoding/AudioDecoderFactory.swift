@@ -68,6 +68,8 @@ nonisolated final class AudioCodecRuntime: @unchecked Sendable {
     typealias Seek = @convention(c) (UnsafeMutableRawPointer, Int64) -> Int32
     typealias Close = @convention(c) (UnsafeMutableRawPointer) -> Void
     typealias Failure = @convention(c) () -> UnsafePointer<CChar>
+    typealias IsOther = @convention(c) (UnsafePointer<CChar>) -> Int32
+    typealias End = @convention(c) (UnsafeMutableRawPointer) -> Int64
     static let shared: Result<AudioCodecRuntime, Error> = Result { try AudioCodecRuntime() }
     let open: Open
     let openStream: OpenStream
@@ -76,6 +78,8 @@ nonisolated final class AudioCodecRuntime: @unchecked Sendable {
     let seek: Seek
     let close: Close
     let failure: Failure
+    let isOtherFormat: IsOther
+    let end: End
     private let library: UnsafeMutableRawPointer
 
     private init() throws {
@@ -93,6 +97,8 @@ nonisolated final class AudioCodecRuntime: @unchecked Sendable {
             seek = try symbol("kmg_audio_seek", as: Seek.self)
             close = try symbol("kmg_audio_close", as: Close.self)
             failure = try symbol("kmg_audio_error", as: Failure.self)
+            isOtherFormat = try symbol("kmg_audio_is_other_format", as: IsOther.self)
+            end = try symbol("kmg_audio_end", as: End.self)
             self.library = library
         } catch {
             dlclose(library)
@@ -181,42 +187,48 @@ nonisolated enum AudioDecoderFactory {
         return try selection.map { try resource.selecting($0) } ?? resource
     }
 
-    static func openPhysical(_ url: URL, selection: AudioMediaSelection? = nil) throws -> AudioDecoderResource {
+    /// Core Audio looks into a file for its format, except into one named
+    /// .mp3: that it reads as MP3 whatever it holds.
+    static func needsCodecLibrary(_ url: URL) -> Bool {
         let ext = url.pathExtension.lowercased()
-        let resource: AudioDecoderResource
-        if extendedExtensions.contains(ext) || ext == "iso" {
+        if extendedExtensions.contains(ext) || ext == "iso" { return true }
+        guard ext == "mp3", let runtime = try? AudioCodecRuntime.shared.get() else { return false }
+        return url.path.withCString { runtime.isOtherFormat($0) } != 0
+    }
+
+    static func openPhysical(_ url: URL, selection: AudioMediaSelection? = nil) throws -> AudioDecoderResource {
+        func withLibrary() throws -> AudioDecoderResource {
             let provider = try NativeAudioPCMProvider(url: url, area: selection?.area ?? -1,
-                track: ext == "iso" ? 0 : 1)
-            resource = try AudioDecoderResource(info: provider.info, provider: provider)
-        } else {
-            let file: AVAudioFile
-            do { file = try AVAudioFile(forReading: url) }
-            catch {
-                guard ["wav", "wave", "aif", "aiff", "aifc"].contains(ext) else { throw error }
-                let provider = try NativeAudioPCMProvider(url: url, area: -1, track: 1)
-                let decoded = try AudioDecoderResource(info: provider.info, provider: provider)
-                return decoded
-            }
-            let format = file.processingFormat
-            guard file.length > 0, format.sampleRate.isFinite, format.sampleRate > 0,
-                  format.channelCount > 0 else { throw AudioDecodingError.invalidRange }
-            let provider = AVFilePCMProvider(file: file)
-            let description = file.fileFormat.streamDescription.pointee
-            let codec = codecName(for: description.mFormatID) ?? ext.uppercased()
-            var bits = Int(description.mBitsPerChannel)
-            if codec == "ALAC" { bits = [1: 16, 2: 20, 3: 24, 4: 32][description.mFormatFlags] ?? bits }
-            if codec == "FLAC", let handle = try? FileHandle(forReadingFrom: url) {
-                defer { try? handle.close() }
-                if let bytes = try? handle.read(upToCount: 26), bytes.count == 26, bytes.starts(with: Data("fLaC".utf8)) {
-                    bits = Int((bytes[20] & 1) << 4 | bytes[21] >> 4) + 1
-                }
-            }
-            var info = AudioDecoderInfo(sampleRate: format.sampleRate, sourceSampleRate: format.sampleRate,
-                channels: Int(format.channelCount), bitDepth: bits, frames: file.length, codec: codec)
-            info.lossless = ["PCM", "FLAC", "ALAC"].contains(codec)
-            resource = try AudioDecoderResource(info: info, provider: provider, sourceFile: file)
+                track: url.pathExtension.lowercased() == "iso" ? 0 : 1)
+            return try AudioDecoderResource(info: provider.info, provider: provider)
         }
-        return resource
+        if needsCodecLibrary(url) { return try withLibrary() }
+        do { return try openWithCoreAudio(url) } catch {
+            do { return try withLibrary() } catch _ { throw error }
+        }
+    }
+
+    private static func openWithCoreAudio(_ url: URL) throws -> AudioDecoderResource {
+        let ext = url.pathExtension.lowercased()
+        let file = try AVAudioFile(forReading: url)
+        let format = file.processingFormat
+        guard file.length > 0, format.sampleRate.isFinite, format.sampleRate > 0,
+              format.channelCount > 0 else { throw AudioDecodingError.invalidRange }
+        let provider = AVFilePCMProvider(file: file)
+        let description = file.fileFormat.streamDescription.pointee
+        let codec = codecName(for: description.mFormatID) ?? ext.uppercased()
+        var bits = Int(description.mBitsPerChannel)
+        if codec == "ALAC" { bits = [1: 16, 2: 20, 3: 24, 4: 32][description.mFormatFlags] ?? bits }
+        if codec == "FLAC", let handle = try? FileHandle(forReadingFrom: url) {
+            defer { try? handle.close() }
+            if let bytes = try? handle.read(upToCount: 26), bytes.count == 26, bytes.starts(with: Data("fLaC".utf8)) {
+                bits = Int((bytes[20] & 1) << 4 | bytes[21] >> 4) + 1
+            }
+        }
+        var info = AudioDecoderInfo(sampleRate: format.sampleRate, sourceSampleRate: format.sampleRate,
+            channels: Int(format.channelCount), bitDepth: bits, frames: file.length, codec: codec)
+        info.lossless = ["PCM", "FLAC", "ALAC"].contains(codec)
+        return try AudioDecoderResource(info: info, provider: provider, sourceFile: file)
     }
 
     static func codecName(for formatID: AudioFormatID) -> String? {
@@ -296,6 +308,8 @@ nonisolated final class NativeAudioPCMProvider: RendererPCMProvider, @unchecked 
             self.handle = handle
         } catch { runtime.close(handle); throw error }
     }
+    /// Where a song of estimated length really ended, once decoding got there.
+    var reachedEnd: Int64? { let end = runtime.end(handle); return end < 0 ? nil : end }
     deinit { runtime.close(handle) }
     func nextChunk(maxFrames: AVAudioFrameCount) throws -> CanonicalPCM? {
         guard maxFrames > 0, maxFrames <= Int32.max else { throw AudioDecodingError.invalidRange }

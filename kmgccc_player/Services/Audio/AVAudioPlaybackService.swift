@@ -1116,7 +1116,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         track.availability = resource.newAvailability
         smartController.markPlayable(track.id)
         track.play(version: resource.versionID ?? track.id, streamProperties: resource.streamProperties)
-        if resource.file.remote != nil { onRemoteAudioOpened?(track.playing.trackID, resource.duration) }
+        if resource.file.remote != nil, resource.file.info.estimatedFrames != true { onRemoteAudioOpened?(track.playing.trackID, resource.duration) }
         if track.playing.trackID == track.id, let refreshed = resource.refreshedLocator {
             track.mediaLocator = refreshed
             onAudioLocatorResolved?(track.id, refreshed, resource.newAvailability)
@@ -2158,7 +2158,7 @@ final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         resource.silentSources.forEach { remoteSources.rest($0) }
         advancedTrack.availability = resource.newAvailability
         advancedTrack.play(version: resource.versionID ?? advancedTrack.id, streamProperties: resource.streamProperties)
-        if resource.file.remote != nil { onRemoteAudioOpened?(advancedTrack.playing.trackID, resource.duration) }
+        if resource.file.remote != nil, resource.file.info.estimatedFrames != true { onRemoteAudioOpened?(advancedTrack.playing.trackID, resource.duration) }
         if rendererIsBuffering { bufferingChanged(true) }
         if advancedTrack.playing.trackID == advancedTrack.id, let refreshed = resource.refreshedLocator {
             advancedTrack.mediaLocator = refreshed

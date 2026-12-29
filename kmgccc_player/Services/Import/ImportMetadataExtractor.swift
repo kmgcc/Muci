@@ -20,7 +20,7 @@ nonisolated enum ImportMetadataExtractor {
         title: String, artist: String, album: String, albumArtist: String?, duration: Double,
         lyrics: String?, tagFields: ExtractedMetadataFields
     ) {
-        if AudioDecoderFactory.extendedExtensions.contains(url.pathExtension.lowercased()) || url.pathExtension.lowercased() == "iso",
+        if AudioDecoderFactory.needsCodecLibrary(url),
            let info = try? AudioDecoderFactory.probe(url) {
             var fields = ExtractedMetadataFields()
             fields.title = info.title
@@ -56,6 +56,7 @@ nonisolated enum ImportMetadataExtractor {
                     duration = Double(audioFile.length) / sampleRate
                 }
             }
+            if !(duration > 0), let info = try? AudioDecoderFactory.probe(url) { duration = info.duration }
         }
 
         do {
@@ -150,7 +151,7 @@ nonisolated enum ImportMetadataExtractor {
 
     /// Extract artwork from audio file.
     nonisolated static func extractArtwork(from url: URL) async -> Data? {
-        if AudioDecoderFactory.extendedExtensions.contains(url.pathExtension.lowercased()),
+        if AudioDecoderFactory.needsCodecLibrary(url),
            let encoded = try? AudioDecoderFactory.probe(url).artwork,
            let data = Data(base64Encoded: encoded) { return data }
         let asset = AVURLAsset(url: url)

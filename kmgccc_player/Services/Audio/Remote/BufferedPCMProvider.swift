@@ -47,7 +47,8 @@ nonisolated final class DecoderByteStream: @unchecked Sendable {
         do {
             // Live encoders may not know their final byte count. If the
             // library also lacks a duration, wait for the real length.
-            let hint = streamDuration.isFinite && streamDuration > 0 ? streamDuration : 0
+            // Below zero: a missing length may be counted, nothing has to arrive.
+            let hint = streamDuration.isFinite && streamDuration > 0 ? streamDuration : source.isComplete ? -1 : 0
             usesDurationHint = hint > 0
             let size: Int64 = if usesDurationHint { -1 } else { try source.length() }
             return try NativeAudioPCMProvider(stream: self) { runtime in
@@ -267,14 +268,17 @@ private nonisolated final class DecodeBuffer: @unchecked Sendable {
             condition.withLock {
                 guard jumps == done, !closed else { return }
                 switch result {
-                case .success(let (block, finished)):
+                case .success(let (block, songEnd)):
                     if let block {
                         blocks.append(block)
                         end += Int64(block.frames)
                     }
-                    if finished {
-                        total = end
+                    if let songEnd {
+                        total = songEnd
                         endResolved = true
+                    } else if !endResolved, end >= total {
+                        // Longer than estimated, by how much is not known yet.
+                        total = end + Int64(decoder.sourceSampleRate * BufferedPCMProvider.secondsAhead)
                     }
                 case .failure(let error):
                     failure = error
@@ -283,7 +287,8 @@ private nonisolated final class DecodeBuffer: @unchecked Sendable {
         }
     }
 
-    private func block(at position: Int64, afterJump: Bool) throws -> (CanonicalPCM?, Bool) {
+    /// With the end of the song when it turns out to be other than estimated.
+    private func block(at position: Int64, afterJump: Bool) throws -> (CanonicalPCM?, Int64?) {
         guard position < total else { throw AudioDecodingError.invalidRange }
         do {
             if afterJump {
@@ -301,15 +306,19 @@ private nonisolated final class DecodeBuffer: @unchecked Sendable {
             if let failure = stream.failure { throw failure }
             if !endResolved {
                 let received = Int64(pcm?.frames ?? 0)
-                guard received < wanted || received <= remaining else { throw RemoteAudioError.unplayable }
+                // Half of a conversion looks like a short song. A whole file
+                // of the announced size ends where its audio ends.
+                let isWholeFile = !stream.usesDurationHint
+                guard isWholeFile || received < wanted || received <= remaining else { throw RemoteAudioError.unplayable }
                 if received < wanted {
-                    guard position + received > 0, remaining - received <= roundingAllowance else {
+                    let songEnd = isWholeFile ? decoder.reachedEnd ?? position + received : position + received
+                    guard songEnd > 0, isWholeFile || remaining - received <= roundingAllowance else {
                         throw RemoteAudioError.unplayable
                     }
-                    return (pcm, true)
+                    return (pcm, songEnd)
                 }
             }
-            if let pcm, pcm.frames > 0 { return (pcm, false) }
+            if let pcm, pcm.frames > 0 { return (pcm, nil) }
             // A server may end a chunked response cleanly after an encoder
             // failure. Allow for a rounded library duration, not a silent tail.
             if stream.usesDurationHint, total - position > Int64(decoder.sourceSampleRate * 1.1) {
@@ -317,7 +326,7 @@ private nonisolated final class DecodeBuffer: @unchecked Sendable {
             }
             // The announced length was an estimate and the song is shorter.
             return (CanonicalPCM(frames: Int(wanted), channelCount: decoder.sourceChannelCount, sampleRate: decoder.sourceSampleRate,
-                                 data: [Float](repeating: 0, count: Int(wanted) * decoder.sourceChannelCount)), false)
+                                 data: [Float](repeating: 0, count: Int(wanted) * decoder.sourceChannelCount)), nil)
         } catch { throw stream.failure ?? error }
     }
 }

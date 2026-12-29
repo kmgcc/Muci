@@ -124,6 +124,23 @@ final class AudioProgramSupportTests: XCTestCase {
         }
     }
 
+    func testFilesPlayByWhatTheyHoldNotByTheirName() throws {
+        let song = TestSong(seconds: 2)
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let flac = try song.flac()
+        for (name, bytes) in [("a.mp3", song.wav), ("b.mp3", flac), ("c.wv", flac), ("d.m4a", flac), ("e.wav", flac),
+                              ("f.mp3", TestSong.id3(5000) + song.wav), ("g.wav", TestSong.id3(5000) + song.wav)] {
+            let url = folder.appending(path: name)
+            try bytes.write(to: url)
+            let resource = try AudioDecoderFactory.open(url)
+            XCTAssertEqual(resource.length, 88_200, name)
+            try resource.provider.seek(to: 50_000)
+            song.assertEqual(try XCTUnwrap(resource.provider.nextChunk(maxFrames: 1024), name), at: 50_000)
+        }
+    }
+
     func testRegistryIncludesNativeFormatsAndDescriptors() {
         XCTAssertTrue(AudioFormatSupport.codecLibraryExtensions.isSubset(of: AudioFormatSupport.playableExtensions))
         XCTAssertTrue(AudioFormatSupport.importableExtensions.isSuperset(of: ["cue", "iso", "w64", "wave", "aifc", "rf64"]))
