@@ -2,7 +2,8 @@
 //  SongDownloadMark.swift
 //  kmgccc_player
 //
-//  Whether a server's song is kept here, or how far it has come.
+//  Whether a server's song is kept here, or how far it has come. Every state
+//  is drawn in the same circle, in the foreground style around it.
 //
 
 import SwiftUI
@@ -10,29 +11,53 @@ import SwiftUI
 struct SongDownloadMark: View {
     let service: StoreDownloadService
     let trackID: String
-    var size: CGFloat = 12
+
+    static let size: CGFloat = 14
 
     var body: some View {
         switch service.mark(of: trackID) {
         case .arriving(let fraction)?:
-            ProgressView(value: fraction)
-                .progressViewStyle(.circular)
-                .controlSize(.mini)
-                .frame(width: size, height: size)
+            DownloadProgressRing(fraction: fraction, lineWidth: 2)
+                .frame(width: Self.size, height: Self.size)
                 .help("正在下载")
+                .accessibilityElement()
                 .accessibilityLabel("正在下载")
                 .accessibilityValue(Text(fraction, format: .percent.precision(.fractionLength(0))))
-        case .waiting?: symbol("arrow.down.circle.dotted", "等待下载")
-        case .done?: symbol("arrow.down.circle.fill", "已下载")
-        case .failed(let reason)?: symbol("exclamationmark.circle", reason)
+        case .waiting?: disc("arrow.down", "等待下载", opacity: 0.4)
+        case .done?: disc("arrow.down", "已下载", opacity: 0.85)
+        case .failed(let reason)?: disc("exclamationmark", reason, opacity: 1)
         case nil: EmptyView()
         }
     }
 
-    private func symbol(_ name: String, _ label: String) -> some View {
-        Image(systemName: name)
-            .font(.system(size: size))
+    private func disc(_ symbol: String, _ label: String, opacity: Double) -> some View {
+        Circle()
+            .fill(.foreground.opacity(0.2))
+            .frame(width: Self.size, height: Self.size)
+            .overlay {
+                Image(systemName: symbol)
+                    .font(.system(size: 8, weight: .heavy))
+                    .opacity(opacity)
+            }
             .help(label)
+            .accessibilityElement()
             .accessibilityLabel(label)
+    }
+}
+
+struct DownloadProgressRing: View {
+    let fraction: Double
+    let lineWidth: CGFloat
+
+    var body: some View {
+        ZStack {
+            Circle()
+                .stroke(.foreground.opacity(0.2), lineWidth: lineWidth)
+            Circle()
+                .trim(from: 0, to: min(max(fraction, 0.03), 1))
+                .stroke(.foreground, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+        }
+        .padding(lineWidth / 2)
     }
 }

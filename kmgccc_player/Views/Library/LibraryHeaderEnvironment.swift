@@ -189,10 +189,9 @@ struct HeaderDownloadProgress: View {
     let buttonHeight: CGFloat
 
     var body: some View {
-        ProgressView(value: fraction)
-            .progressViewStyle(.circular)
-            .controlSize(.small)
-            .tint(presentedAccentColor.opacity(colorScheme == .dark ? 0.96 : 0.88))
+        DownloadProgressRing(fraction: fraction, lineWidth: 2.5)
+            .foregroundStyle(presentedAccentColor.opacity(colorScheme == .dark ? 0.96 : 0.88))
+            .frame(width: 17, height: 17)
             .frame(width: buttonHeight, height: buttonHeight)
             .modifier(HeaderCircleGlass(colorScheme: colorScheme))
     }

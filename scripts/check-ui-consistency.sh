@@ -153,6 +153,12 @@ report_matches() {
         matches="$(printf '%s\n' "$matches" | grep -vF '.buttonStyle(.borderedProminent)' || true)"
       fi
       ;;
+    kmgccc_player/Views/Library/SongDownloadMark.swift)
+      # The ring is the progress itself, not an outline.
+      if [[ "$label" == "stroke is not a default hierarchy treatment" ]]; then
+        matches="$(printf '%s\n' "$matches" | grep -vF -e '.stroke(.foreground.opacity(0.2), lineWidth: lineWidth)' -e '.stroke(.foreground, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))' || true)"
+      fi
+      ;;
     kmgccc_player/Views/WhatsNew/WhatsNewTrail.swift)
       # The dashed line between two stops is the drawing itself, not an outline.
       if [[ "$label" == "stroke is not a default hierarchy treatment" ]]; then
