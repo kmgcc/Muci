@@ -34,7 +34,7 @@ final class StoreMotionAlignment: MotionOffsetProviding {
         source = StoreWorkSource(.init(
             name: "motion-alignment", domain: .motionAlignment, resources: [.compute, .disk],
             load: { [weak self] in try await self?.backlog() ?? Backlog() },
-            nextRetry: { try await session.read { try $0.nextJobRetry([.alignMotion]) } },
+            nextRetry: { time in try await session.read { try $0.nextJobRetry([.alignMotion], after: time) } },
             follows: { !$0.resources.isEmpty || !$0.media.isEmpty || !$0.tracksDeleted.isEmpty || !$0.albums.isEmpty },
             work: { [weak self] ids, _, context in await self?.align(ids[0], context) ?? .cancelled }
         ), libraryID: libraryID, owner: owner, scheduler: scheduler)

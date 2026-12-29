@@ -22,8 +22,9 @@ final class StoreWorkSource: BackgroundWorkSource {
         var resources: BackgroundWorkResources
         /// Items are named by what the query returns: an ID or a hash.
         var load: @MainActor () async throws -> Backlog<String>
-        /// When a failed item may be tried again (ms since 1970).
-        var nextRetry: (@MainActor () async throws -> Int64?)?
+        /// When the first failed item after the given time may be tried
+        /// again (ms since 1970).
+        var nextRetry: (@MainActor (Int64) async throws -> Int64?)?
         var isEnabled: @MainActor () -> Bool = { true }
         /// The backlog has waited too long for spare capacity: it is done soon.
         var isOverdue: (@MainActor () async throws -> Bool)?
@@ -109,13 +110,14 @@ final class StoreWorkSource: BackgroundWorkSource {
 
     private func read() async {
         do {
+            let time = LibraryStore.nowMs()
             let backlog = try await definition.load()
             guard !isClosed else { return }
             let taken = Set(units.values.flatMap(\.items))
             items = backlog.items.filter { !taken.contains($0) }
             progress = BackgroundWorkProgress(completed: backlog.completed, failed: backlog.failed, remaining: backlog.remaining)
             isLoaded = true
-            try await planRetry()
+            try await planRetry(after: time)
             if !items.isEmpty { scheduler?.noteWorkAvailable() }
             if !items.isEmpty, try await definition.isOverdue?() == true { request(items, priority: .upcoming) }
         } catch StoreLibrarySessionError.closed {
@@ -124,9 +126,12 @@ final class StoreWorkSource: BackgroundWorkSource {
         }
     }
 
-    private func planRetry() async throws {
-        guard let next = try await definition.nextRetry?() else { return }
+    /// `time`: when the backlog was read. What was due by then is in it, or
+    /// cannot be worked on; reading again would not change that.
+    private func planRetry(after time: Int64) async throws {
+        let next = try await definition.nextRetry?(time)
         retry?.cancel()
+        guard let next else { return }
         let delay = max(1, Double(next - LibraryStore.nowMs()) / 1000)
         retry = Task { [weak self] in
             try? await Task.sleep(for: .seconds(delay))

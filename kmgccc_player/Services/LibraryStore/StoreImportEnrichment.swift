@@ -403,7 +403,7 @@ final class StoreImportEnrichment {
     }
 
     private func planRetry() async {
-        guard !isClosed, let next = (try? await session.read { try $0.nextJobRetry(JobKind.enrichment) }) ?? nil else { return }
+        guard !isClosed, let next = (try? await session.read { try $0.nextJobRetry(JobKind.enrichment, after: LibraryStore.nowMs()) }) ?? nil else { return }
         retry?.cancel()
         let delay = max(1, Double(next - LibraryStore.nowMs()) / 1000)
         retry = Task { [weak self] in

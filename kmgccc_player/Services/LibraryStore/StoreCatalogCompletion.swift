@@ -33,7 +33,7 @@ final class StoreCatalogCompletion {
         source = StoreWorkSource(.init(
             name: "music-completion", domain: .metadataCompletion, resources: [.network, .disk],
             load: { try await session.read { try $0.enrichmentBacklog(limit: 50) } },
-            nextRetry: { try await session.read { try $0.nextJobRetry([.scanCatalog]) } },
+            nextRetry: { time in try await session.read { try $0.nextJobRetry([.scanCatalog], after: time) } },
             follows: { !$0.tracksInserted.isEmpty || !$0.tracksUpdated.isEmpty || !$0.tracksDeleted.isEmpty },
             work: { [weak self] ids, _, context in await self?.complete(ids[0], context) ?? .cancelled }
         ), libraryID: libraryID, owner: owner, scheduler: scheduler)

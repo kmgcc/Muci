@@ -342,12 +342,12 @@ extension LibraryStore {
         }
     }
 
-    /// When the earliest job waiting for another try becomes due.
-    public func nextJobRetry(_ kinds: [JobKind]) throws -> Int64? {
+    /// When the first job waiting for another try becomes due after `time`.
+    public func nextJobRetry(_ kinds: [JobKind], after time: Int64) throws -> Int64? {
         try pool.read { db in
             try Int64.fetchOne(db, sql: """
-                SELECT min(next_attempt_at) FROM background_job WHERE state = 'queued' AND next_attempt_at IS NOT NULL AND kind IN (SELECT value FROM json_each(?))
-                """, arguments: [Self.kindList(kinds)])
+                SELECT min(next_attempt_at) FROM background_job WHERE state = 'queued' AND next_attempt_at > ? AND kind IN (SELECT value FROM json_each(?))
+                """, arguments: [time, Self.kindList(kinds)])
         }
     }
 
