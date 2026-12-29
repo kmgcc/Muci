@@ -47,12 +47,15 @@ struct ServerSongSettings: View {
                 DSPRangeSliderRow(
                     title: "缓存上限",
                     value: Binding(get: { settings.serverSongCacheGigabytes }, set: { settings.serverSongCacheGigabytes = $0 }),
-                    range: AppSettings.serverSongCacheRange,
-                    step: 0.5,
+                    range: -1...1,
+                    step: 0.1,
                     unit: "GB",
-                    defaultValue: 1,
+                    freeRange: AppSettings.serverSongCacheRange,
+                    defaultValue: 0,
                     info: "在线播放时完整收到的原文件会暂存在这台 Mac 上，超出上限时先清除最久没有播放的歌曲。下载的歌曲单独保存。",
-                    onCommit: applyLimit
+                    onCommit: applyLimit,
+                    sliderStep: 0,
+                    customSliderBinding: limitPosition
                 )
                 HStack(spacing: 12) {
                     Text("已用缓存")
@@ -70,6 +73,19 @@ struct ServerSongSettings: View {
         }
         .task { await readUsage() }
         .onDisappear(perform: applyLimit)
+    }
+
+    /// From 0.1 GB over the default 1 GB in the middle to 10 GB; the number
+    /// field takes more.
+    private var limitPosition: Binding<Double> {
+        Binding(
+            get: { min(max(log10(max(settings.serverSongCacheGigabytes, 0.1)), -1), 1) },
+            set: {
+                let gigabytes = pow(10, $0), step = gigabytes < 2 ? 0.1 : gigabytes < 5 ? 0.5 : 1
+                let rounded = (gigabytes / step).rounded() * step
+                if rounded != settings.serverSongCacheGigabytes { settings.serverSongCacheGigabytes = rounded }
+            }
+        )
     }
 
     private func readUsage() async { cacheBytes = try? await offMain { RemoteAudioFiles.shared.cacheBytes } }

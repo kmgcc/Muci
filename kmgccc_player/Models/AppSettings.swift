@@ -607,7 +607,7 @@ public final class AppSettings {
         }
     }
 
-    static let serverSongCacheRange: ClosedRange<Double> = 0.5...50
+    static let serverSongCacheRange: ClosedRange<Double> = 0...500
 
     /// Room for songs kept after they were heard.
     var serverSongCacheGigabytes: Double {
