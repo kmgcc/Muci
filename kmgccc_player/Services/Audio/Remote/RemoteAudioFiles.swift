@@ -215,8 +215,11 @@ nonisolated final class RemoteAudioFiles: @unchecked Sendable {
 
     /// `nil` when the disk does not say.
     static func freeSpace(at url: URL) -> Int64? {
+        // A `URL` keeps the first answer it got.
+        var url = url
+        url.removeAllCachedResourceValues()
         // Not the space the system could clear: that may take a while.
-        (try? url.resourceValues(forKeys: [.volumeAvailableCapacityKey]))?.volumeAvailableCapacity.map(Int64.init)
+        return (try? url.resourceValues(forKeys: [.volumeAvailableCapacityKey]))?.volumeAvailableCapacity.map(Int64.init)
     }
 
     // MARK: Downloads
