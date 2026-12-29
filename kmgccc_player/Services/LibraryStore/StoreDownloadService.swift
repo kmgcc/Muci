@@ -141,13 +141,16 @@ final class StoreDownloadService: BackgroundWorkSource {
         let liked = AppSettings.shared.downloadsLikedSongs
         do {
             try await session.write { try await $0.followDownloads(liked: liked) }
-            show(try await session.read { try $0.serverDownloads().value })
+            let known = knownFiles
+            show(try await session.read { try $0.serverDownloads().value }, known: known)
         } catch {
             if !(error is StoreLibrarySessionError) { Log.error("[Downloads] not read: \(error)", category: .library) }
         }
     }
 
-    private func show(_ value: ServerDownloads) {
+    /// `known`: the files there were before the list was read. A song that
+    /// arrived meanwhile is not in the list yet, and its file stays.
+    private func show(_ value: ServerDownloads, known: Set<String> = []) {
         guard !isStopped else { return }
         if downloads != value { downloads = value }
         states = Dictionary(value.songs.map { ($0.trackID, $0) }) { first, _ in first }
@@ -155,8 +158,8 @@ final class StoreDownloadService: BackgroundWorkSource {
         files.setDownloads(Dictionary(value.songs.compactMap { song in
             song.fileName.map { (song.remote, folder.appendingPathComponent($0)) }
         }) { first, _ in first })
-        let names = Set(value.songs.compactMap(\.fileName)), dropped = knownFiles.subtracting(names)
-        knownFiles = names
+        let names = Set(value.songs.compactMap(\.fileName)), dropped = known.subtracting(names)
+        knownFiles = knownFiles.subtracting(known).union(names)
         if !dropped.isEmpty {
             Task.detached(priority: .utility) {
                 for name in dropped { try? FileManager.default.removeItem(at: folder.appendingPathComponent(name)) }
