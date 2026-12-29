@@ -280,7 +280,8 @@ extension LibraryStore {
             struct Song {
                 var facts: RecordingIdentity.Facts, artists: String, isOnServer: Bool, recording: String?
             }
-            var groups: [String: [Song]] = [:]
+            struct Name: Hashable { var titleSort: Data, artists: String }
+            var groups: [Name: [Song]] = [:]
             for row in try Row.fetchAll(db, sql: """
                 SELECT * FROM (
                   SELECT t.id, t.title, t.title_sort, t.album_title, t.duration_ms, a.channels, ml.server_id IS NOT NULL AS there, v.recording_id,
@@ -293,7 +294,7 @@ extension LibraryStore {
                 WHERE artists IS NOT NULL
                 """) {
                 let song = Song(facts: .init(row), artists: row["artists"], isOnServer: row["there"], recording: row["recording_id"])
-                groups[(row["title_sort"] as String) + "\n" + song.artists, default: []].append(song)
+                groups[Name(titleSort: row["title_sort"], artists: song.artists), default: []].append(song)
             }
             for songs in groups.values where songs.count > 1 {
                 // Each song goes with the first one it matches, so that small
