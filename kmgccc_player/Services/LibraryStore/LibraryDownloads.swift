@@ -33,9 +33,13 @@ struct LibraryDownloads {
     /// Changes when an offer may.
     var state: ServerDownloads { session?.downloads?.downloads ?? .init() }
 
-    /// Menus are built synchronously, and these are indexed reads.
-    func offer(for subject: Subject) -> Offer {
+    /// Menus are built synchronously. List rows build theirs before anyone opens
+    /// them, so they say what they know; for others these are indexed reads.
+    func offer(for subject: Subject, isOnServer: Bool? = nil) -> Offer {
         guard let session, let service = session.downloads, let store = session.store, session.servers?.states.isEmpty == false else { return Offer() }
+        if let isOnServer, case .tracks(let ids) = subject {
+            return Self.offer(for: subject, onServers: isOnServer ? ids : [], ids: ids, service: service)
+        }
         guard let ids = try? Self.songs(of: subject, in: store) else { return Offer() }
         return Self.offer(for: subject, onServers: (try? store.serverSongs(among: ids)) ?? [], ids: ids, service: service)
     }
@@ -102,10 +106,12 @@ struct LibraryDownloads {
 struct DownloadMenuItems: View {
     let downloads: LibraryDownloads?
     let subject: LibraryDownloads.Subject
+    /// Of every song in `subject`; `nil` looks it up.
+    var isOnServer: Bool?
 
     var body: some View {
         if let downloads {
-            let offer = downloads.offer(for: subject)
+            let offer = downloads.offer(for: subject, isOnServer: isOnServer)
             let downloadsMore = !offer.download.isEmpty && !offer.isFollowed
             if downloadsMore || removes(offer) {
                 if downloadsMore {

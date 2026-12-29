@@ -102,20 +102,24 @@ struct TrackMenuSubject: Equatable {
     /// A referenced file outside every source, which the user can point at
     /// its new place.
     let canRelocate: Bool
+    /// `nil`: not known yet.
+    let isOnServer: Bool?
     /// The artist line; several names lead to several artists.
     let artist: String
 
-    init(id: UUID, isPlayable: Bool, canRelocate: Bool = false, artist: String = "") {
+    init(id: UUID, isPlayable: Bool, canRelocate: Bool = false, isOnServer: Bool? = nil, artist: String = "") {
         self.id = id
         self.artist = artist
         self.isPlayable = isPlayable
         self.canRelocate = canRelocate
+        self.isOnServer = isOnServer
     }
 
     init(_ track: Track) {
         id = track.id
         artist = track.artist
         isPlayable = track.availability.isPlayable
+        isOnServer = nil
         if track.availability != .available, case let .referenced(locator) = track.mediaLocator {
             canRelocate = locator.sourceMemberships.isEmpty
         } else {
@@ -324,7 +328,7 @@ struct TrackActionMenuContent: View {
 
         Divider()
 
-        DownloadMenuItems(downloads: actions.downloads, subject: .tracks([subject.id.uuidString]))
+        DownloadMenuItems(downloads: actions.downloads, subject: .tracks([subject.id.uuidString]), isOnServer: subject.isOnServer)
             .labelStyle(.titleOnly)
 
         if let addToPlaylist = actions.addToPlaylist {

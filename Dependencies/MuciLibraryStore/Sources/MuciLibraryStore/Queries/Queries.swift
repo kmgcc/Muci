@@ -87,6 +87,8 @@ public struct TrackRow: Sendable, Equatable, Identifiable {
     /// The file is gone and no source watches it: the listener can point at
     /// its new place.
     public var canRelocate = false
+    /// A server has the song and lets it be fetched.
+    public var isOnServer = false
 }
 
 public enum HomeSection: String, Sendable, CaseIterable {
@@ -291,7 +293,8 @@ extension LibraryStore {
                        CASE WHEN \(Self.isPlayable) THEN 0 ELSE
                          EXISTS (SELECT 1 FROM media_location l WHERE l.media_asset_id = t.media_asset_id AND l.kind = 'referenced')
                          AND NOT EXISTS (SELECT 1 FROM media_location l WHERE l.media_asset_id = t.media_asset_id AND l.source_id IS NOT NULL)
-                       END AS can_relocate
+                       END AS can_relocate,
+                       EXISTS (SELECT 1 FROM media_location l WHERE l.media_asset_id = t.media_asset_id AND l.kind = 'remote' AND l.availability = 'available') AS on_server
                 FROM track t
                 LEFT JOIN track_stats s ON s.track_id = t.id
                 LEFT JOIN resource_link rl ON rl.owner_type = 'track' AND rl.owner_id = t.id AND rl.role = 'artwork'
@@ -302,7 +305,7 @@ extension LibraryStore {
                                     durationMs: row["duration_ms"], available: row["playable"],
                                     hasArtwork: row["has_artwork"], hasLyrics: row["has_lyrics"], hasMotion: row["has_motion"],
                                     playCount: row["play_count"], likeState: row["like_state"], artworkHash: row["resource_hash"],
-                                    canRelocate: row["can_relocate"])
+                                    canRelocate: row["can_relocate"], isOnServer: row["on_server"])
             }
             return ids.compactMap { byID[$0] }
         }

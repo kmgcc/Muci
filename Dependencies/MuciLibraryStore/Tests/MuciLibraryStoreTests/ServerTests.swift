@@ -52,6 +52,7 @@ import Testing
         #expect(try store.hasLocalFiles(tracks: ["a", "b"]) == false)
         #expect(try store.hasFilingSubjects(tracks: ["a", "b"]) == false)
         #expect(try store.trackRows(["a"]).first?.canRelocate == false)
+        #expect(try store.trackRows(["a"]).first?.isOnServer == !store.serverSongs(among: ["a"]).isEmpty)
         // Nothing fetches whole songs to measure them unasked.
         let standard = AnalysisStandard(kind: "loudness", version: 1)
         #expect(try store.analysisBacklog(standard, job: .analyzeLoudness, limit: 10).items.isEmpty)

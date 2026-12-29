@@ -532,7 +532,8 @@ private struct StoreTrackRows: View {
         } else {
             TrackActionMenuContent(
                 subject: TrackMenuSubject(id: model.id, isPlayable: !model.isMissing,
-                                          canRelocate: page.list.row(model.id.uuidString)?.canRelocate == true, artist: model.artist),
+                                          canRelocate: page.list.row(model.id.uuidString)?.canRelocate == true,
+                                          isOnServer: page.list.row(model.id.uuidString)?.isOnServer, artist: model.artist),
                 canSelectMultiple: !page.isSearching,
                 selectedPlaylistID: isMore ? nil : page.playlistID,
                 onSelectMultiple: { page.multiselect.begin(at: model.id) },
