@@ -4,6 +4,17 @@ import GRDB
 /// One physical place of a track's media (design §2.1, §8.5). Managed paths
 /// are relative to `Media/`; referenced ones to their source root, with the
 /// file bookmark as the fallback.
+/// A song of a music server.
+public struct RemoteItem: Sendable, Equatable {
+    public var serverID: String
+    public var itemID: String
+
+    init?(_ row: Row) {
+        guard let server: String = row["server_id"], let item: String = row["remote_item_id"] else { return nil }
+        (serverID, itemID) = (server, item)
+    }
+}
+
 public struct PlaybackLocation: Sendable, Equatable {
     public var id: String
     public var isManaged: Bool
@@ -17,6 +28,8 @@ public struct PlaybackLocation: Sendable, Equatable {
     /// Set when the location is audio extracted from a video; the source
     /// relative path then names the video, and only the bookmark plays.
     public var videoSource: String?
+    /// Set for a song that is on a server instead of on this Mac.
+    public var remote: RemoteItem?
 }
 
 /// A file beside the media: WavPack correction (`wvc`) or a CUE sheet (`cue`).
@@ -94,6 +107,8 @@ public struct PlaybackSnapshot: Sendable, Equatable, Identifiable {
     public var locations: [PlaybackLocation]
     public var companions: [PlaybackCompanion]
     public var stats: PlaybackStats
+    /// The other songs of the same recording, by ID.
+    public var versions: [PlaybackSnapshot] = []
 }
 
 extension LibraryStore {
@@ -104,9 +119,10 @@ extension LibraryStore {
 
     /// Playback snapshots in the order of `ids`; missing IDs are skipped.
     public func playbackSnapshots(_ ids: [String]) throws -> Snapshot<[PlaybackSnapshot]> {
-        let json = String(decoding: try JSONEncoder().encode(ids), as: UTF8.self)
         return try snapshot { db in
             guard !ids.isEmpty else { return [] }
+            let others = try Self.otherVersions(db, of: ids)
+            let json = EffectiveMetadata.jsonArray(Array(Set(ids).union(others.values.joined())))
             var byID: [String: PlaybackSnapshot] = [:]
             var assets = Set<String>()
             for row in try Row.fetchAll(db, sql: """
@@ -161,7 +177,7 @@ extension LibraryStore {
                     id: row["id"], isManaged: (row["kind"] as String) == "managed", managedPath: row["managed_path"],
                     sourceID: row["source_id"], relativePath: row["relative_path"], bookmark: row["file_bookmark"],
                     lastKnownPath: row["last_known_path"], isPrimary: row["is_primary"], availability: row["availability"],
-                    videoSource: row["video_source"]))
+                    videoSource: row["video_source"], remote: RemoteItem(row)))
             }
             var companions: [String: [PlaybackCompanion]] = [:]
             for row in try Row.fetchAll(db, sql: """
@@ -171,11 +187,16 @@ extension LibraryStore {
                     role: row["role"], managedPath: row["managed_path"], sourceID: row["source_id"],
                     relativePath: row["relative_path"], bookmark: row["file_bookmark"]))
             }
-            return ids.compactMap { id in
+            func item(_ id: String) -> PlaybackSnapshot? {
                 guard var item = byID[id] else { return nil }
                 item.locations = locations[item.assetID] ?? []
                 item.companions = companions[item.assetID] ?? []
                 return item
+            }
+            return ids.compactMap { id in
+                var found = item(id)
+                found?.versions = (others[id] ?? []).compactMap(item)
+                return found
             }
         }
     }
@@ -270,7 +291,7 @@ extension LibraryStore {
     public func newestPlayableTracks(limit: Int, includesTracksWithoutLyrics: Bool) throws -> [String] {
         try pool.read { db in
             try String.fetchAll(db, sql: """
-                SELECT id FROM track WHERE availability = 'available' AND (?1 OR has_lyrics)
+                SELECT id FROM track t WHERE \(Self.isPlayable) AND id NOT IN (\(Self.mergedTracks)) AND (?1 OR has_lyrics)
                 ORDER BY has_lyrics DESC, added_at DESC, id LIMIT ?2
                 """, arguments: [includesTracksWithoutLyrics, limit])
         }
@@ -279,7 +300,8 @@ extension LibraryStore {
     /// Playable songs picked at random, in random order.
     public func randomTrackIDs(limit: Int) throws -> [String] {
         try pool.read { db in
-            try String.fetchAll(db, sql: "SELECT id FROM track WHERE availability = 'available' ORDER BY random() LIMIT ?", arguments: [limit])
+            try String.fetchAll(db, sql: "SELECT id FROM track t WHERE \(Self.isPlayable) AND id NOT IN (\(Self.mergedTracks)) ORDER BY random() LIMIT ?",
+                                arguments: [limit])
         }
     }
 

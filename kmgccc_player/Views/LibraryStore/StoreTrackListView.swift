@@ -317,6 +317,8 @@ private struct StoreTrackRowsPresentation: Equatable {
     let secondaryColor: Color
     let tertiaryColor: Color
     let artworkTintMode: AppSettings.ArtworkTintMode
+    /// The library has songs of servers.
+    let marksDownloads: Bool
 }
 
 /// A row of the selection list, named by its track.
@@ -360,7 +362,8 @@ private struct StoreTrackRows: View {
             primaryColor: palette.primaryColor,
             secondaryColor: palette.secondaryColor,
             tertiaryColor: palette.tertiaryColor,
-            artworkTintMode: settings.artworkTintMode
+            artworkTintMode: settings.artworkTintMode,
+            marksDownloads: session?.servers?.states.isEmpty == false
         )
         Group {
             if page.multiselect.isActive, !isMore {
@@ -402,7 +405,7 @@ private struct StoreTrackRows: View {
             rows: ordered.map(StoreTrackRowItem.init),
             isMultiselectMode: true,
             selectedIDs: page.multiselect.selectedIDs,
-            canReorder: page.canReorder,
+            canReorder: page.canReorder && page.playlistID.map(trackActions.canEdit(playlist:)) ?? true,
             trackDragPayload: { dragged in
                 LibraryTrackDragPayload(sessionID: trackActions.dragSessionID,
                                         sourceSelectionIdentity: page.selection.queueIdentity, trackIDs: dragged)
@@ -446,6 +449,7 @@ private struct StoreTrackRows: View {
                     showsSelectionBackground: false,
                     leadingIndexText: isMore ? nil : page.leadingIndexText(for: id, at: index),
                     showsArtwork: isMore || page.showsArtwork,
+                    downloads: presentation.marksDownloads ? session?.downloads : nil,
                     onTap: { extending in tap(model.id, extending: extending) },
                     onLyricSnippetTap: model.lyricSnippetStartTime.map { time in { play(from: id, at: time) } },
                     rowPrimaryColor: presentation.primaryColor,
@@ -492,6 +496,7 @@ private struct StoreTrackRows: View {
                     enableSecondaryInteractions: false,
                     leadingIndexText: isMore ? nil : page.leadingIndexText(for: id, at: index),
                     showsArtwork: isMore || page.showsArtwork,
+                    downloads: presentation.marksDownloads ? session?.downloads : nil,
                     onTap: { _ in },
                     rowPrimaryColor: presentation.primaryColor,
                     rowSecondaryColor: presentation.secondaryColor,
@@ -513,7 +518,8 @@ private struct StoreTrackRows: View {
     // MARK: Menus
 
     private var removeFromCurrentPlaylist: ((UUID) -> Void)? {
-        guard !isMore, let playlistID = page.playlistID, let remove = trackActions.removeFromPlaylist else { return nil }
+        guard !isMore, let playlistID = page.playlistID, trackActions.canEdit(playlist: playlistID),
+              let remove = trackActions.removeFromPlaylist else { return nil }
         return { id in
             Task<Void, Never> { await remove([id], playlistID) }
         }
@@ -526,7 +532,9 @@ private struct StoreTrackRows: View {
         } else {
             TrackActionMenuContent(
                 subject: TrackMenuSubject(id: model.id, isPlayable: !model.isMissing,
-                                          canRelocate: page.list.row(model.id.uuidString)?.canRelocate == true, artist: model.artist),
+                                          canRelocate: page.list.row(model.id.uuidString)?.canRelocate == true,
+                                          isOnServer: page.list.row(model.id.uuidString)?.isOnServer,
+                                          hasVersions: page.list.row(model.id.uuidString)?.hasVersions, artist: model.artist),
                 canSelectMultiple: !page.isSearching,
                 selectedPlaylistID: isMore ? nil : page.playlistID,
                 onSelectMultiple: { page.multiselect.begin(at: model.id) },
@@ -560,6 +568,8 @@ private struct StoreTrackRows: View {
 
             Divider()
         }
+
+        DownloadMenuItems(downloads: trackActions.downloads, subject: .tracks(selected.map(\.uuidString)))
 
         if trackActions.batchEditor != nil {
             Button {
@@ -603,7 +613,7 @@ private struct StoreTrackRows: View {
             }
         }
 
-        if let playlistID = page.playlistID, let remove = trackActions.removeFromPlaylist {
+        if let playlistID = page.playlistID, trackActions.canEdit(playlist: playlistID), let remove = trackActions.removeFromPlaylist {
             Button {
                 finish { await remove(selected, playlistID) }
             } label: {

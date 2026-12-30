@@ -9,9 +9,11 @@ import AppKit
 import Foundation
 import MuciLibraryStore
 import Observation
+import PluginKit
 
 enum OnboardingSource: String, CaseIterable, Identifiable {
-    case local
+    /// Muci's own library, from this Mac or from the cloud.
+    case muci
     case appleMusic
     case otherPlayers
 
@@ -36,7 +38,11 @@ final class OnboardingModel {
     enum Step: Hashable {
         case features
         case sources
+        /// The sources of Muci's own library. Each one that is added has its
+        /// page and comes back here.
+        case library
         case localMusic
+        case server
         case appleMusic
         case otherPlayers
         case firstTrack
@@ -52,6 +58,9 @@ final class OnboardingModel {
     private(set) var featureIndex = 0
     var selectedSources: Set<OnboardingSource>
 
+    // Muci's library
+    var isChoosingSource = false
+
     // Local music
     /// Chosen and not handed to the library yet.
     private(set) var musicURLs: [URL] = []
@@ -65,8 +74,18 @@ final class OnboardingModel {
     private(set) var importsIntoOpenLibrary = false
     private(set) var isWorking = false
     private(set) var errorMessage: String?
-    /// Music was handed to the library here, or an existing library was opened.
-    private(set) var expectsLocalTracks = false
+    /// Music or a server was handed to the library here, or an existing library
+    /// was opened.
+    private(set) var expectsLibraryTracks = false
+
+    // Server
+    private(set) var serverDraft: ServerDraft?
+    struct AddedServer {
+        let name: String
+        let kind: String
+        let symbol: String
+    }
+    private(set) var addedServers: [AddedServer] = []
 
     // External playback access
     var appleMusicAccess: AppleMusicAccessCoordinator { ExternalPlaybackPermissions.appleMusicAccess }
@@ -104,7 +123,7 @@ final class OnboardingModel {
             .deletingLastPathComponent()
             .standardizedFileURL
 
-        var sources: Set<OnboardingSource> = [.local]
+        var sources: Set<OnboardingSource> = [.muci]
         if !isFirstLaunch {
             let settings = AppSettings.shared
             if settings.enableSystemNowPlayingMode { sources.insert(.otherPlayers) }
@@ -124,8 +143,8 @@ final class OnboardingModel {
 
     /// Whether the first track comes from the library rather than from another player.
     var usesLocalFirstTrack: Bool {
-        selectedSources.contains(.local)
-            && (expectsLocalTracks || openLibraryHasTracks)
+        selectedSources.contains(.muci)
+            && (expectsLibraryTracks || openLibraryHasTracks)
     }
 
     // MARK: - Navigation
@@ -139,8 +158,10 @@ final class OnboardingModel {
             // Nothing was chosen, so nothing changes.
             selectedSources = []
             advance(from: .sources)
-        case .localMusic:
-            advance(from: .localMusic)
+        case .library:
+            advance(from: .library)
+        case .localMusic, .server:
+            returnToLibrary()
         case .appleMusic:
             permissionTask?.cancel()
             selectedSources.remove(.appleMusic)
@@ -162,14 +183,18 @@ final class OnboardingModel {
             guard !selectedSources.isEmpty else { return }
             applySourceSettings()
             advance(from: .sources)
+        case .library:
+            if hasLibrarySources { advance(from: .library) } else { isChoosingSource = true }
         case .localMusic:
             if !musicURLs.isEmpty {
                 startLocalMusic()
-            } else if expectsLocalTracks {
-                advance(from: .localMusic)
+            } else if !importedMusicURLs.isEmpty {
+                returnToLibrary()
             } else {
                 chooseMusic()
             }
+        case .server:
+            if serverDraft?.isComplete == true { connectServer() }
         case .appleMusic:
             if appleMusicAccess.state == .allowed, !appleMusicAccess.isBusy {
                 advance(from: .appleMusic)
@@ -213,6 +238,10 @@ final class OnboardingModel {
         firstTrackTask?.cancel()
         permissionTask?.cancel()
         errorMessage = nil
+        if step == .localMusic || step == .server {
+            returnToLibrary()
+            return
+        }
         guard step != .sources else {
             step = .features
             return
@@ -226,10 +255,11 @@ final class OnboardingModel {
         switch step {
         case .features: featureIndex
         case .sources: Self.featureCount
-        case .localMusic: Self.featureCount + 1
-        case .appleMusic: Self.featureCount + 2
-        case .otherPlayers: Self.featureCount + 3
-        case .firstTrack: Self.featureCount + 4
+        case .library: Self.featureCount + 1
+        case .localMusic, .server: Self.featureCount + 2
+        case .appleMusic: Self.featureCount + 3
+        case .otherPlayers: Self.featureCount + 4
+        case .firstTrack: Self.featureCount + 5
         }
     }
 
@@ -242,14 +272,14 @@ final class OnboardingModel {
     }
 
     /// The pages between the features and the first track.
-    private static let stepOrder: [Step] = [.sources, .localMusic, .appleMusic, .otherPlayers]
+    private static let stepOrder: [Step] = [.sources, .library, .appleMusic, .otherPlayers]
 
     private func includes(_ step: Step) -> Bool {
         switch step {
-        case .localMusic: selectedSources.contains(.local)
+        case .library: selectedSources.contains(.muci)
         case .appleMusic: selectedSources.contains(.appleMusic)
         case .otherPlayers: selectedSources.contains(.otherPlayers)
-        case .features, .sources, .firstTrack: true
+        case .features, .sources, .localMusic, .server, .firstTrack: true
         }
     }
 
@@ -268,6 +298,9 @@ final class OnboardingModel {
         case .localMusic:
             importsIntoOpenLibrary = appSession?.storeSession != nil
             step = .localMusic
+        case .server:
+            importsIntoOpenLibrary = appSession?.storeSession != nil
+            step = .server
         case .appleMusic:
             withOpenLibrary { [self] in
                 step = .appleMusic
@@ -278,7 +311,7 @@ final class OnboardingModel {
                 step = .otherPlayers
                 checkOtherPlayers()
             }
-        case .features, .sources, .firstTrack:
+        case .features, .sources, .library, .firstTrack:
             step = target
         }
     }
@@ -325,6 +358,26 @@ final class OnboardingModel {
         }
     }
 
+    /// Something was added here, or an existing library was opened.
+    var hasLibrarySources: Bool { expectsLibraryTracks }
+
+    func choose(_ type: MusicSourceType) {
+        errorMessage = nil
+        if type.isLocalFiles {
+            enter(.localMusic)
+        } else {
+            serverDraft = ServerDraft(pluginID: type.id)
+            enter(.server)
+        }
+    }
+
+    /// Passwords typed for a server that was not added go away.
+    private func returnToLibrary() {
+        errorMessage = nil
+        serverDraft = nil
+        enter(.library)
+    }
+
     private func applySourceSettings() {
         let target = OnboardingPlaybackSettings(sources: selectedSources)
         let settings = AppSettings.shared
@@ -338,9 +391,14 @@ final class OnboardingModel {
 
     // MARK: - Local music
 
+    /// The library that receives the music is new, or has had no local song.
+    var asksForMode: Bool {
+        !importsIntoOpenLibrary || openLibraryMode == .undecided
+    }
+
     /// The mode of the library that receives the music.
     var importMode: MusicLibraryMode {
-        importsIntoOpenLibrary ? openLibraryMode ?? libraryMode : libraryMode
+        asksForMode ? libraryMode : openLibraryMode ?? libraryMode
     }
 
     /// A library that keeps songs in place follows folders; one that copies
@@ -382,9 +440,9 @@ final class OnboardingModel {
         panel.prompt = "打开"
         present(panel) { [weak self] in
             guard let self, let url = panel.url, let appSession = self.appSession else { return }
-            self.run { [weak self] in
+            self.run(then: { $0.advance(from: .library) }) { [weak self] in
                 guard try await appSession.libraries.openChosen(at: url) else { throw CancellationError() }
-                self?.expectsLocalTracks = true
+                self?.expectsLibraryTracks = true
             }
         }
     }
@@ -403,10 +461,20 @@ final class OnboardingModel {
             urls: musicURLs,
             playlistSourceEntries: LibraryImportSourceEntry.makeEntries(from: musicURLs)
         )
+        if importsIntoOpenLibrary, asksForMode, let session = appSession.storeSession {
+            let mode = libraryMode
+            run { [weak self] in
+                defer { selection.release() }
+                try await session.chooseMode(mode)
+                appSession.importInBackground(selection.retainedCopy())
+                self?.markMusicImported()
+            }
+            return
+        }
         if importsIntoOpenLibrary {
             appSession.importInBackground(selection)
             markMusicImported()
-            advance(from: .localMusic)
+            returnToLibrary()
             return
         }
 
@@ -424,25 +492,52 @@ final class OnboardingModel {
     }
 
     private func markMusicImported() {
-        expectsLocalTracks = true
+        expectsLibraryTracks = true
         importedMusicURLs += musicURLs
         musicURLs = []
     }
 
-    /// Runs one library operation of the local step, then moves on.
-    private func run(_ work: @escaping @MainActor () async throws -> Void) {
+    // MARK: - Server
+
+    /// Signs in first, so a wrong password leaves no library behind.
+    private func connectServer() {
+        guard let appSession, let draft = serverDraft else { return }
+        let password = draft.password, parent = storageParentURL, name = displayName
+        run { [weak self] in
+            let server: PendingServer
+            do { server = try await StoreServerService.verify(draft.record(), password: password) } catch { throw ServerProblem(error) }
+            if let session = appSession.storeSession {
+                guard let servers = session.servers else { throw StoreLibrarySessionError.closed }
+                try await servers.add(server)
+            } else {
+                let creation = try await appSession.createLibrary(mode: .undecided, in: parent, name: name, importing: nil, servers: [server])
+                if case .existing(_, let root) = creation {
+                    guard try await appSession.libraries.openChosen(at: root) else { throw CancellationError() }
+                    guard let servers = appSession.storeSession?.servers else { throw StoreLibrarySessionError.closed }
+                    try await servers.add(server)
+                }
+            }
+            let plugin = MusicPlugins.shared.descriptor(server.record.pluginID)
+            self?.addedServers.append(AddedServer(
+                name: server.record.displayName, kind: plugin?.name ?? "", symbol: plugin?.source?.symbol ?? "server.rack"))
+            self?.expectsLibraryTracks = true
+        }
+    }
+
+    /// Runs one library operation of a step, then moves on.
+    private func run(then next: @escaping @MainActor (OnboardingModel) -> Void = { $0.returnToLibrary() }, _ work: @escaping @MainActor () async throws -> Void) {
         isWorking = true
         errorMessage = nil
         Task { @MainActor in
             do {
                 try await work()
                 isWorking = false
-                advance(from: .localMusic)
+                next(self)
             } catch is CancellationError {
                 isWorking = false
             } catch {
                 isWorking = false
-                errorMessage = LibraryManagerError.message(for: error)
+                errorMessage = (error as? ServerProblem)?.localizedDescription ?? LibraryManagerError.message(for: error)
             }
         }
     }

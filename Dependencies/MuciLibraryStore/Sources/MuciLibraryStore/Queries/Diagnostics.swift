@@ -109,9 +109,13 @@ extension LibraryStore {
     /// Where the primary copy is, or was when last seen.
     static let pathSQL = "coalesce(ml.last_known_path, ml.managed_path, ml.relative_path)"
 
+    /// Among files here: a song that is also on a server is not a copy to clean up.
     private static func duplicateKeys(_ db: Database) throws -> [String: [String]] {
         var groups: [String: [String]] = [:]
-        for row in try Row.fetchAll(db, sql: "SELECT id, title, artist_display, album_title, duration_ms FROM track ORDER BY id") {
+        for row in try Row.fetchAll(db, sql: """
+            SELECT t.id, t.title, t.artist_display, t.album_title, t.duration_ms FROM track t
+            WHERE NOT EXISTS (SELECT 1 FROM media_location ml WHERE ml.media_asset_id = t.media_asset_id AND ml.kind = 'remote') ORDER BY t.id
+            """) {
             let title = LibraryText.comparisonKey(LibraryText.collapsedWhitespace(row["title"])), artist = LibraryText.normalizeArtist(row["artist_display"])
             guard !title.isEmpty else { continue }
             let seconds = Int(((row["duration_ms"] as Double) / 1000).rounded())
@@ -127,7 +131,7 @@ extension LibraryStore {
             try Row.fetchAll(db, sql: """
                 SELECT t.id, t.title, t.artist_display, t.availability, ml.source_id, \(Self.pathSQL) AS path
                 FROM track t LEFT JOIN media_location ml ON ml.media_asset_id = t.media_asset_id AND ml.is_primary = 1
-                WHERE t.availability != 'available' AND (?1 IS NULL OR t.availability IN (SELECT value FROM json_each(?1)))
+                WHERE t.availability != 'available' AND ml.kind IS NOT 'remote' AND (?1 IS NULL OR t.availability IN (SELECT value FROM json_each(?1)))
                 ORDER BY t.title_sort, t.id LIMIT ?2 OFFSET ?3
                 """, arguments: [states.map(EffectiveMetadata.jsonArray), limit, offset]).map {
                 UnavailableTrack(id: $0["id"], title: $0["title"], artist: $0["artist_display"], state: $0["availability"],

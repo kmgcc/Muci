@@ -65,6 +65,7 @@ public struct TrackRecord: Sendable, Equatable, Identifiable {
         public var lastKnownPath: String?
         public var isPrimary: Bool
         public var availability: String
+        public var remote: RemoteItem?
     }
 
     public var id: String
@@ -373,7 +374,8 @@ extension LibraryStore {
                 """, arguments: [json]) {
                 locations[row["media_asset_id"], default: []].append(TrackRecord.Location(
                     id: row["id"], sourceID: row["source_id"], relativePath: row["relative_path"], managedPath: row["managed_path"],
-                    lastKnownPath: row["last_known_path"], isPrimary: row["is_primary"], availability: row["availability"]))
+                    lastKnownPath: row["last_known_path"], isPrimary: row["is_primary"], availability: row["availability"],
+                    remote: RemoteItem(row)))
             }
             var records: [String: TrackRecord] = [:]
             for row in try Row.fetchAll(db, sql: """
@@ -484,13 +486,16 @@ extension LibraryStore {
         var seen: Set<String> = []
         let wanted = trackIDs.filter { seen.insert($0).inserted }
         return try await perform { [seen] db, context in
+            try Self.requireEditable(db, playlist: id)
             let current = try String.fetchAll(db, sql: "SELECT track_id FROM playlist_entry WHERE playlist_id = ? ORDER BY position", arguments: [id])
             try self.removeEntries(db, playlist: id, trackIDs: current.filter { !seen.contains($0) }, context: &context)
-            _ = try self.insertEntries(db, playlist: id, trackIDs: wanted, at: nil, promotingExisting: false, context: &context)
+            let outcome = try self.insertEntries(db, playlist: id, trackIDs: wanted, at: nil, promotingExisting: false, context: &context)
+            if outcome.elsewhere > 0 { throw CommandError.invalid("\(outcome.elsewhere) songs are not on the server of \(id)") }
             let members = try String.fetchAll(db, sql: "SELECT track_id FROM playlist_entry WHERE playlist_id = ? ORDER BY position", arguments: [id])
             let known = Set(members), kept = wanted.filter(known.contains)
             let ordered = try Self.isCustomReversed(db, .playlist(id)) ? kept.reversed() : kept
             guard ordered != members else { return }
+            try self.playlistEdited(db, id)
             for (position, track) in ordered.enumerated() {
                 try db.execute(sql: "UPDATE playlist_entry SET position = ? WHERE playlist_id = ? AND track_id = ?", arguments: [position, id, track])
             }

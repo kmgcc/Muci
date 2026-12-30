@@ -99,6 +99,8 @@ public struct PlaylistRow: Sendable, Equatable, Identifiable {
     public var artworkHash: String?
     public var plays: AggregateMetric
     public var preference: AggregateMetric
+    /// `nil` for a playlist of the library's own.
+    public var server: PlaylistServer?
 }
 
 /// A playlist page's header.
@@ -110,6 +112,8 @@ public struct PlaylistDetail: Sendable, Equatable {
     public var durationMs: Int64
     /// As `PlaylistRow.artworkHash`, as the original file.
     public var artwork: ArtworkFile?
+    /// As `PlaylistRow.server`.
+    public var server: PlaylistServer?
 }
 
 /// An album page's header.
@@ -169,6 +173,7 @@ extension LibraryStore {
                    cp.position
             FROM album a JOIN track t ON t.album_id = a.id LEFT JOIN track_stats s ON s.track_id = t.id
             LEFT JOIN collection_custom_position cp ON cp.scope_type = 'allAlbums' AND cp.scope_id = '' AND cp.item_id = a.id
+            WHERE NOT \(Self.isMergedInAlbum)
             GROUP BY a.id
             """)
         let fallback = try Self.trackArtwork(db, albumIDs: rows.filter { !($0["linked"] as Bool) }.map { $0["id"] })
@@ -210,6 +215,7 @@ extension LibraryStore {
             FROM artist ar JOIN (SELECT DISTINCT artist_id, track_id FROM track_artist) ta ON ta.artist_id = ar.id
             JOIN track t ON t.id = ta.track_id LEFT JOIN track_stats s ON s.track_id = t.id
             LEFT JOIN collection_custom_position cp ON cp.scope_type = 'allArtists' AND cp.scope_id = '' AND cp.item_id = ar.id
+            WHERE NOT \(Self.isMergedForArtist("ar.id"))
             GROUP BY ar.id
             """)
         let placeholders = try self.artistPlaceholderArtwork(db, artistIDs: rows.filter { ($0["art"] as String?) == nil }.map { $0["id"] })
@@ -240,7 +246,7 @@ extension LibraryStore {
     func playlists(_ db: Database, sortedBy sort: PlaylistSort, ascending: Bool) throws -> [PlaylistRow] {
         let rows = try Row.fetchAll(db, sql: """
             SELECT p.id, p.name, p.description, p.created_at, p.artwork_mode, \(Self.aggregateColumns),
-                   \(Self.playlistArtworkColumns),
+                   \(Self.playlistArtworkColumns), \(Self.playlistServerColumns),
                    cp.position
             FROM playlist p LEFT JOIN playlist_entry pe ON pe.playlist_id = p.id LEFT JOIN track t ON t.id = pe.track_id
             LEFT JOIN track_stats s ON s.track_id = t.id
@@ -251,7 +257,8 @@ extension LibraryStore {
             let id: String = row["id"]
             let playlist = PlaylistRow(id: id, name: row["name"], description: row["description"] ?? "",
                                        trackCount: row["n"], durationMs: row["d"], createdAt: row["created_at"],
-                                       artworkHash: Self.playlistArtwork(row), plays: Self.plays(row), preference: Self.preference(row))
+                                       artworkHash: Self.playlistArtwork(row), plays: Self.plays(row), preference: Self.preference(row),
+                                       server: Self.playlistServer(row))
             return Ranked(row: playlist, id: id, nameKey: collation.key(playlist.name), customPosition: row["position"])
         }
         // The chosen direction applies to every key, as for albums.
@@ -272,13 +279,14 @@ extension LibraryStore {
         try snapshot { db in
             guard let row = try Row.fetchOne(db, sql: """
                 SELECT p.id, p.name, p.description, p.artwork_mode, count(t.id) AS n, coalesce(sum(t.duration_ms), 0) AS d,
-                       \(Self.playlistArtworkColumns)
+                       \(Self.playlistArtworkColumns), \(Self.playlistServerColumns)
                 FROM playlist p LEFT JOIN playlist_entry pe ON pe.playlist_id = p.id LEFT JOIN track t ON t.id = pe.track_id
                 WHERE p.id = ? GROUP BY p.id
                 """, arguments: [id]) else { return nil }
             return PlaylistDetail(id: id, name: row["name"], description: row["description"] ?? "",
                                   trackCount: row["n"], durationMs: row["d"],
-                                  artwork: try Self.playlistArtwork(row).flatMap { try self.artworkFile(db, hash: $0) })
+                                  artwork: try Self.playlistArtwork(row).flatMap { try self.artworkFile(db, hash: $0) },
+                                  server: Self.playlistServer(row))
         }
     }
 
@@ -287,6 +295,17 @@ extension LibraryStore {
         (SELECT resource_hash FROM resource_link WHERE owner_type = 'playlist' AND owner_id = p.id AND role = 'playlist.custom') AS custom,
         (SELECT resource_hash FROM resource_link WHERE owner_type = 'playlist' AND owner_id = p.id AND role = 'playlist.generated') AS generated
         """
+
+    /// The server `p` belongs to.
+    private static let playlistServerColumns = """
+        (SELECT server_id FROM server_playlist WHERE playlist_id = p.id) AS server_id,
+        (SELECT sv.display_name FROM server_playlist sp JOIN server sv ON sv.id = sp.server_id WHERE sp.playlist_id = p.id) AS server_name,
+        (SELECT is_editable FROM server_playlist WHERE playlist_id = p.id) AS server_edits
+        """
+
+    private static func playlistServer(_ row: Row) -> PlaylistServer? {
+        (row["server_id"] as String?).map { PlaylistServer(id: $0, name: row["server_name"] ?? "", isEditable: row["server_edits"] ?? false) }
+    }
 
     /// The cover the playlist's mode shows, falling back to the other one.
     private static func playlistArtwork(_ row: Row) -> String? {
@@ -301,7 +320,7 @@ extension LibraryStore {
                 SELECT a.id, a.display_title, a.artist_display, a.primary_artist_canonical_name, a.year,
                        count(t.id) AS n, coalesce(sum(t.duration_ms), 0) AS d,
                        EXISTS (SELECT 1 FROM resource_link WHERE owner_type = 'album' AND owner_id = a.id AND role = 'artwork') AS linked
-                FROM album a LEFT JOIN track t ON t.album_id = a.id
+                FROM album a LEFT JOIN track t ON t.album_id = a.id AND NOT \(Self.isMergedInAlbum)
                 WHERE a.id = ? GROUP BY a.id
                 """, arguments: [id]) else { return nil }
             let canonical: String = row["primary_artist_canonical_name"]
@@ -357,7 +376,7 @@ extension LibraryStore {
             guard let row = try Row.fetchOne(db, sql: """
                 SELECT ar.id, ar.display_name, count(t.id) AS n, count(DISTINCT t.album_id) AS albums, coalesce(sum(t.duration_ms), 0) AS d
                 FROM artist ar LEFT JOIN (SELECT DISTINCT artist_id, track_id FROM track_artist) ta ON ta.artist_id = ar.id
-                LEFT JOIN track t ON t.id = ta.track_id
+                LEFT JOIN track t ON t.id = ta.track_id AND NOT \(Self.isMergedForArtist("ar.id"))
                 WHERE ar.id = ? GROUP BY ar.id
                 """, arguments: [id]) else { return nil }
             let fields = try Self.entryFields(db, type: "artist", id: id,

@@ -18,10 +18,11 @@ final class AppSessionHost: ObservableObject {
     let libraries: LibraryManager
     /// The open library, once its player and pages are in place.
     @Published private(set) var storeSession: StoreLibrarySession?
-    /// What the open library does with music files.
-    var activeLibraryMode: MusicLibraryMode? {
-        storeSession.map { $0.isManaged ? .managed : .referenced }
-    }
+    /// The kind of the open library, to name it. What it can do is in
+    /// `libraryCapabilities`.
+    var activeLibraryMode: MusicLibraryMode? { storeSession?.mode }
+    /// `nil` while no library is open.
+    var libraryCapabilities: LibraryCapabilities? { storeSession?.capabilities }
     /// What the window's playing-track surfaces can do with the active
     /// library's tracks.
     @Published private(set) var trackActions = LibraryTrackActions.inert
@@ -146,6 +147,7 @@ final class AppSessionHost: ObservableObject {
         skinManager = SkinManager(catalog: SkinRegistry.catalog)
         libraries.willClose = { [weak self] in await self?.releaseLibrary() }
         libraries.didOpen = { [weak self] in await self?.publish($0) }
+        libraries.didChooseMode = { [weak self] in self?.objectWillChange.send() }
         libraries.offerUpgrade = { [weak self] in self?.libraryUpgrade.request(at: $0) ?? false }
         libraries.onProblem = { [weak self] in self?.uiState.showSidebarNotice(LibraryManagerError.message(for: $0), style: .warning) }
     }
@@ -153,12 +155,28 @@ final class AppSessionHost: ObservableObject {
     // MARK: - Libraries
 
     /// Makes a library and opens it; its first music comes in the background.
+    /// `servers` have been signed in to already.
     func createLibrary(mode: MusicLibraryMode, in parent: URL, name: String,
-                       importing music: LibraryInitialImportSelection?) async throws -> LibraryManager.Creation {
+                       importing music: LibraryInitialImportSelection?, servers: [PendingServer] = []) async throws -> LibraryManager.Creation {
         let usesDefaultRoot = isAwaitingFirstRunLibrarySetup && LibraryLocationStore.usesFactoryDefaultRoot(forFirstLibraryIn: parent)
         let creation = try await libraries.create(mode: mode, in: parent, name: name, usesDefaultRoot: usesDefaultRoot)
-        if case .created = creation, let music, !music.urls.isEmpty { importInBackground(music.retainedCopy()) }
+        if case .created(let session) = creation {
+            for server in servers { await add(server, to: session) }
+            if let music, !music.urls.isEmpty { importInBackground(music.retainedCopy()) }
+        }
         return creation
+    }
+
+    /// The library is there already, so a server that cannot be kept is only
+    /// told of.
+    private func add(_ server: PendingServer, to session: StoreLibrarySession) async {
+        do {
+            guard let servers = session.servers else { throw StoreLibrarySessionError.closed }
+            try await servers.add(server)
+        } catch {
+            Log.error("[AppSession] server not added: \(error)", category: .library)
+            uiState.showSidebarNotice("未能添加“\(server.record.displayName)”", detail: "可在音乐来源中重新添加。", style: .warning)
+        }
     }
 
     /// Imports into the open library; takes over `selection`.
@@ -1066,6 +1084,9 @@ final class AppSessionHost: ObservableObject {
             lastSavedQueue = nil
             return
         }
+
+        // Songs that are not in the library cannot be brought back from it.
+        guard playerVM.currentQueueTracks.allSatisfy(\.isInLibrary) else { return }
 
         let currentTime = playerVM.currentTime.isFinite ? max(0, playerVM.currentTime) : 0
         let duration = playerVM.duration.isFinite ? max(0, playerVM.duration) : 0

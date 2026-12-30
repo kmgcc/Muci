@@ -5,9 +5,11 @@ import Observation
 @Observable
 final class LibrarySetupViewModel {
     enum Step: Equatable {
-        case storage
+        /// The name, the place and the sources added so far.
+        case library
+        /// What one source needs, then back to the library.
         case music
-        case location
+        case server
     }
 
     enum Presentation: Equatable {
@@ -29,7 +31,13 @@ final class LibrarySetupViewModel {
 
     private(set) var presentation: Presentation = .none
     private(set) var operation: Operation = .idle
-    var step: Step = .storage
+    var step: Step = .library
+    /// Local files are among the sources, with or without any chosen yet.
+    private(set) var hasLocalFiles = false
+    /// Signed in to, and in memory only until the library is made.
+    private(set) var servers: [PendingServer] = []
+    private(set) var serverDraft: ServerDraft?
+    /// How local files are kept, once they are among the sources.
     var mode: MusicLibraryMode
     var displayName = "音乐资料库"
     /// Chosen storage parent; first-run setup fills in the default location.
@@ -37,6 +45,8 @@ final class LibrarySetupViewModel {
     /// `effectiveStorageParentURL` is only a picker browsing location and must
     /// never be passed to the creation service.
     var storageParentURL: URL?
+    var hasSources: Bool { hasLocalFiles || !servers.isEmpty }
+    var libraryMode: MusicLibraryMode { hasLocalFiles ? mode : .undecided }
     var isStorageLocationExplicitlyChosen: Bool { storageParentURL != nil }
     /// The chosen folder is a library already.
     private(set) var existingLibrary: ExistingLibrary?
@@ -64,6 +74,46 @@ final class LibrarySetupViewModel {
     /// requires `storageParentURL` to be explicitly set by the user.
     var effectiveStorageParentURL: URL {
         (storageParentURL ?? defaultStorageParentURL).standardizedFileURL
+    }
+
+    // MARK: Sources
+
+    func choose(_ type: MusicSourceType) {
+        operation = .idle
+        if type.isLocalFiles {
+            step = .music
+        } else {
+            serverDraft = ServerDraft(pluginID: type.id)
+            step = .server
+        }
+    }
+
+    func acceptLocalFiles() {
+        hasLocalFiles = true
+        step = .library
+    }
+
+    func accept(_ server: PendingServer) {
+        servers.append(server)
+        serverDraft = nil
+        operation = .idle
+        step = .library
+    }
+
+    func removeLocalFiles() {
+        hasLocalFiles = false
+        playlistSourceEntries = []
+        selectedMusicURLs = []
+    }
+
+    func removeServer(_ id: String) { servers.removeAll { $0.id == id } }
+
+    /// Passwords go with it.
+    private func forgetSources() {
+        step = .library
+        hasLocalFiles = false
+        servers = []
+        serverDraft = nil
     }
 
     func addMusicURLs(_ urls: [URL]) {
@@ -104,7 +154,7 @@ final class LibrarySetupViewModel {
         operation = .idle
         if case .setup(let mode) = presentation {
             self.mode = mode
-            step = .storage
+            forgetSources()
             displayName = "音乐资料库"
             existingLibrary = nil
             playlistSourceEntries = []
@@ -121,6 +171,7 @@ final class LibrarySetupViewModel {
         selectedMusicURLs = []
         playlistSourceEntries = []
         storageParentURL = nil
+        forgetSources()
     }
 
     @discardableResult
@@ -158,6 +209,7 @@ final class LibrarySetupViewModel {
         playlistSourceEntries = []
         initialImportSelection?.release()
         initialImportSelection = nil
+        forgetSources()
     }
 
     private func rebuildInitialImportSelection() {

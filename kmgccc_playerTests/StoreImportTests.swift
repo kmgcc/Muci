@@ -1,9 +1,70 @@
 import AVFoundation
 import GRDB
 @testable import MuciLibraryStore
+import MusicSources
+import PluginKit
 import SwiftUI
 import XCTest
 @testable import kmgccc_player
+
+/// Three songs and one account's likes, plays and playlists.
+private nonisolated final class Shelf: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isOnline = true
+    private var likes: Set<String> = ["2"], plays: [String] = [], lists: [String: (name: String, songs: [String])] = ["r": ("Road", ["1", "2", "1"])]
+    private var songs = ["1", "2", "3"], audio = Data()
+    /// Bumped with every change, as a server's time stamp would be.
+    private var stamp = 0
+
+    var state: (likes: Set<String>, plays: [String], lists: [String: (name: String, songs: [String])]) { lock.withLock { (likes: likes, plays: plays, lists: lists) } }
+    func change(_ body: (inout Set<String>, inout [String: (name: String, songs: [String])]) -> Void) {
+        lock.withLock { body(&likes, &lists); stamp += 1 }
+    }
+    func setSongs(_ ids: [String], audio data: Data? = nil) { lock.withLock { songs = ids; audio = data ?? audio } }
+    func setOnline(_ on: Bool) { lock.withLock { isOnline = on } }
+
+    func answer(_ request: TestServer.Request) -> TestServer.Reply {
+        let parts = URLComponents(string: request.path), method = parts?.path.split(separator: "/").last.map(String.init) ?? ""
+        func all(_ name: String) -> [String] { parts?.queryItems?.filter { $0.name == name }.compactMap(\.value) ?? [] }
+        func one(_ name: String) -> String { all(name).first ?? "" }
+        func song(_ id: String) -> String { #"{"id":"\#(id)","title":"Song \#(id)","artist":"A","album":"Record","duration":60,"suffix":"flac","size":9}"# }
+        func list(_ id: String) -> String {
+            let list = lists[id]!
+            return #"{"id":"\#(id)","name":"\#(list.name)","owner":"me","songCount":\#(list.songs.count),"changed":"\#(stamp)","entry":[\#(list.songs.map(song).joined(separator: ","))]}"#
+        }
+        return lock.withLock {
+            guard isOnline else { return .text(503, "text/plain", "away") }
+            var body = ""
+            switch method {
+            case "search3": body = #""searchResult3":{"song":[\#(one("songOffset") == "0" ? songs.map(song).joined(separator: ",") : "")]}"#
+            case "stream": return songs.contains(one("id")) && !audio.isEmpty ? .file(audio) : .text(404, "text/plain", "")
+            case "getStarred2": body = #""starred2":{"song":[\#(likes.sorted().map(song).joined(separator: ","))]}"#
+            case "star": likes.insert(one("id"))
+            case "unstar": likes.remove(one("id"))
+            case "scrobble": plays.append(one("id"))
+            case "getPlaylists": body = #""playlists":{"playlist":[\#(lists.keys.sorted().map(list).joined(separator: ","))]}"#
+            case "getPlaylist": body = #""playlist":\#(list(one("id")))"#
+            case "createPlaylist":
+                stamp += 1
+                let id = one("playlistId").isEmpty ? "new" : one("playlistId")
+                lists[id] = (lists[id]?.name ?? one("name"), all("songId"))
+                body = #""playlist":\#(list(id))"#
+            case "updatePlaylist":
+                stamp += 1
+                if !one("name").isEmpty { lists[one("playlistId")]?.name = one("name") }
+                lists[one("playlistId")]?.songs += all("songIdToAdd")
+            case "deletePlaylist": lists[one("id")] = nil
+            default: break
+            }
+            return .text(200, "application/json", #"{"subsonic-response":{"status":"ok","version":"1.16.1","type":"test"\#(body.isEmpty ? "" : "," + body)}}"#)
+        }
+    }
+}
+
+private nonisolated struct Plugin: MuciPlugin {
+    var descriptor: PluginDescriptor
+    func capabilities(using host: any PluginHost) -> PluginCapabilities { PluginCapabilities() }
+}
 
 /// design §9.5, §10.5, §12.3: the app's side of importing into a library
 /// and deleting from it, on real audio files.
@@ -38,11 +99,288 @@ final class StoreImportTests: XCTestCase {
         let id = try XCTUnwrap(UUID(uuidString: try created.libraryInfo().id))
         try created.close()
         session = StoreLibrarySession(context: LibraryContext(
-            id: id, mode: .referenced, rootURL: library, generation: 1))
+            id: id, rootURL: library, generation: 1))
         try await session.open(registry: LibraryRegistryV2())
         await session.load()
         session.attach(uiState: uiState, scheduler: scheduler, loudnessEnabled: false, looksUpOnline: false)
         return try XCTUnwrap(session.store)
+    }
+
+    /// One song, for whoever asks.
+    private func subsonicServer() async throws -> TestServer {
+        try await TestServer { request, _ in
+            func answer(_ body: String) -> TestServer.Reply {
+                .text(200, "application/json", #"{"subsonic-response":{"status":"ok","version":"1.16.1","type":"test"\#(body)}}"#)
+            }
+            guard request.path.contains("search3") else { return answer("") }
+            let song = #"{"id":"1","title":"One","artist":"A","album":"Record","duration":60,"suffix":"flac","size":9}"#
+            return answer(#","searchResult3":{"song":[\#(request.path.contains("songOffset=0") ? song : "")]}"#)
+        }
+    }
+
+    private func record(_ account: String, _ routes: [URL]) -> ServerRecord {
+        ServerRecord(id: UUID().uuidString, pluginID: "opensubsonic", displayName: "", account: account, routes: routes)
+    }
+
+    private func settled(_ service: StoreServerService, _ ids: [String]) async throws {
+        for _ in 0..<500 where ids.contains(where: { service.states[$0]?.isBusy == true }) { try await Task.sleep(for: .milliseconds(10)) }
+    }
+
+    func testAServersSongsJoinTheLibraryAndLeaveWithIt() async throws {
+        let store = try await open(mode: "referenced")
+        let server = try await subsonicServer()
+        let passwords = ServerPasswords(service: "kmgccc.player.tests.\(UUID().uuidString)")
+        let sources = try XCTUnwrap(session.playback?.playbackService.remoteSources)
+        let service = StoreServerService(session: session, sources: sources, passwords: passwords)
+        let dead = try XCTUnwrap(URL(string: "http://127.0.0.1:1")), live = try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.port)"))
+
+        do {
+            try await service.add(service.verify(record("me", [dead]), password: "p"))
+            XCTFail("a server that does not answer was added")
+        } catch { XCTAssertEqual(ServerProblem(error), .unreachable) }
+        XCTAssertTrue(try store.servers().isEmpty)
+
+        try await service.add(service.verify(record("me", [dead, live]), password: "p"))
+        let id = try XCTUnwrap(store.servers().first?.id)
+        for _ in 0..<500 where service.states[id]?.isBusy == true { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertNil(service.states[id]?.problem)
+        let overview = try XCTUnwrap(store.serverOverviews().value.first)
+        XCTAssertEqual(overview.server.displayName, "test")
+        XCTAssertEqual(overview.songs, 1)
+        XCTAssertNotNil(overview.indexedAt)
+        XCTAssertEqual(service.status(of: .browse, on: id)?.summary, "可用")
+        XCTAssertEqual(service.status(of: .editMetadata, on: id)?.summary, "当前版本尚未提供")
+        XCTAssertEqual(try passwords.read(id), "p")
+
+        // The player gets it as a song of that server.
+        let ids = try store.trackIDs(matching: .all([]), orderedBy: [TrackOrdering(.addedAt)]).value
+        let tracks = try await XCTUnwrap(session.playback).tracks(ids, session: session)
+        XCTAssertEqual(tracks.first?.mediaLocator, .remote(RemoteTrackID(source: SourceInstanceID(id), item: "1")))
+        XCTAssertNil(session.deletedSongFiles { _ in ids })
+
+        try await service.remove(id)
+        XCTAssertTrue(try store.servers().isEmpty)
+        XCTAssertEqual(try store.librarySummary().value.tracks, 0)
+        XCTAssertNil(sources[SourceInstanceID(id)])
+        XCTAssertThrowsError(try passwords.read(id))
+        await service.stop()
+    }
+
+    private func eventually(_ what: String, line: UInt = #line, _ condition: () throws -> Bool) async throws {
+        for _ in 0..<1000 {
+            if try condition() { return }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTFail("never happened: \(what)", line: line)
+    }
+
+    func testPlaysLikesAndPlaylistsGoBothWays() async throws {
+        let store = try await open(mode: "undecided"), shelf = Shelf()
+        let server = try await TestServer { request, _ in shelf.answer(request) }
+        let sources = try XCTUnwrap(session.playback?.playbackService.remoteSources)
+        let passwords = ServerPasswords(service: "kmgccc.player.tests.\(UUID().uuidString)")
+        let service = StoreServerService(session: session, sources: sources, passwords: passwords)
+        await service.start()
+        let live = try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.port)"))
+        try await service.add(service.verify(record("me", [live]), password: "p"))
+        let id = try XCTUnwrap(store.servers().first?.id)
+        try await eventually("the playlist comes in") { try store.linkedPlaylists(id).first?.items == ["1", "2", "1"] }
+        func track(_ item: String) throws -> String {
+            try XCTUnwrap(store.trackRows(try store.trackIDs(matching: .all([]), orderedBy: [TrackOrdering(.title)]).value).first { $0.title == "Song \(item)" }?.id)
+        }
+        let (one, two, three) = (try track("1"), try track("2"), try track("3"))
+        XCTAssertEqual(try store.trackStats([two])[two]?.like, .liked)
+
+        // Away: everything waits, and arrives once.
+        shelf.setOnline(false)
+        let road = try XCTUnwrap(store.linkedPlaylists(id).first?.id)
+        try await store.setLike([one], .liked)
+        try await store.setLike([two], .none)
+        try await store.recordPlaybackEvent(PlaybackEventInput(trackID: three, playedAt: 1_000_000, playedMs: 60_000, durationMs: 60_000, outcome: "completed"))
+        _ = try await store.addTracks([three], toPlaylist: road)
+        try await store.updatePlaylist(road, name: "Trip")
+        _ = try await store.createPlaylist(name: "Made here", trackIDs: [two], server: id)
+        try await Task.sleep(for: .seconds(1.5))
+        XCTAssertTrue(try store.hasServerChanges(id))
+        XCTAssertTrue(shelf.state.plays.isEmpty)
+        // Meanwhile someone changes the same list there.
+        shelf.change { _, lists in lists["r"]?.songs = ["1", "2"] }
+        shelf.setOnline(true)
+        service.refresh(id, readsSongs: false)
+        try await eventually("the server hears of it") { try !store.hasServerChanges(id) }
+        let state = shelf.state
+        XCTAssertEqual(state.likes, ["1"])
+        XCTAssertEqual(state.plays, ["3"])
+        XCTAssertEqual(state.lists["r"]?.name, "Trip")
+        XCTAssertEqual(state.lists["r"]?.songs, ["1", "2", "3"])
+        XCTAssertEqual(state.lists["new"]?.songs, ["2"])
+        XCTAssertEqual(try store.linkedPlaylists(id).count, 2)
+
+        // Sent without being asked, a moment after the change.
+        let made = try XCTUnwrap(store.linkedPlaylists(id).first { $0.remoteID == "new" }?.id)
+        try await store.deletePlaylist(made)
+        try await eventually("the deletion is sent") { shelf.state.lists["new"] == nil }
+
+        // Gone there: the list of songs is read first, then it goes here.
+        shelf.change { likes, lists in
+            likes = ["3"]
+            lists["r"] = nil
+        }
+        service.refresh(id, readsSongs: false)
+        try await eventually("it follows") { try store.linkedPlaylists(id).isEmpty && store.trackStats([one])[one]?.like == LikeState.none }
+        XCTAssertEqual(try store.trackStats([three])[three]?.like, .liked)
+        XCTAssertEqual(shelf.state.plays, ["3"])
+        await service.stop()
+        try? await service.remove(id)
+    }
+
+    func testLikedAndChosenSongsAreDownloadedAndOutliveTheServersCopy() async throws {
+        let store = try await open(mode: "undecided"), shelf = Shelf()
+        let audio = TestSong(seconds: 1).wav
+        shelf.setSongs(["1", "2", "3"], audio: audio)
+        let server = try await TestServer { request, _ in shelf.answer(request) }
+        let playback = try XCTUnwrap(session.playback), sources = playback.playbackService.remoteSources
+        let downloads = try XCTUnwrap(session.downloads)
+        let service = StoreServerService(session: session, sources: sources, passwords: ServerPasswords(service: "kmgccc.player.tests.\(UUID().uuidString)"))
+        await service.start()
+        let live = try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.port)"))
+        try await service.add(service.verify(record("me", [live]), password: "p"))
+        let id = try XCTUnwrap(store.servers().first?.id)
+        func list() throws -> [ServerDownload] { try store.serverDownloads().value.songs }
+        // The server says that "2" is liked.
+        try await eventually("the liked song arrives") { try list().first?.fileName != nil }
+        XCTAssertEqual(try list().map(\.itemID), ["2"])
+        let file = store.downloadsURL.appendingPathComponent(try XCTUnwrap(list().first?.fileName))
+        XCTAssertEqual(file.lastPathComponent, "A - Song 2.flac")
+        XCTAssertEqual(try Data(contentsOf: file), audio)
+        XCTAssertEqual(try store.downloadsURL.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+
+        // A playlist brings its songs, one of them already here.
+        let road = try XCTUnwrap(store.linkedPlaylists(id).first?.id)
+        try await downloads.follow(playlist: road, true)
+        try await eventually("the playlist arrives") { try list().count { $0.fileName != nil } == 2 }
+
+        // Gone there, both still play here, also without the server.
+        shelf.setSongs(["3"])
+        service.refresh(id, readsSongs: true)
+        try await eventually("they are gone") { try store.serverOverviews().value.first?.gone == 2 }
+        shelf.setOnline(false)
+        sources.setAnswering(false, SourceInstanceID(id))
+        let two = try XCTUnwrap(list().first { $0.itemID == "2" })
+        let tracks = try await playback.tracks([two.trackID], session: session)
+        let track = try XCTUnwrap(tracks.first)
+        XCTAssertTrue(track.availability.isPlayable)
+        guard case .remote(let song) = track.mediaLocator else { return XCTFail("not a server's song") }
+        let resource = try await RemoteAudioOpener.open(song, from: sources, trackID: track.id)
+        XCTAssertEqual(resource.file.remote?.fileURL.lastPathComponent, file.lastPathComponent)
+        resource.lease.release()
+
+        // Cleared, the file goes with the song.
+        try await store.removeGoneServerSongs(id)
+        try await eventually("the files go") { !FileManager.default.fileExists(atPath: file.path) }
+        XCTAssertEqual(try store.librarySummary().value.tracks, 1)
+        shelf.setOnline(true)
+        await service.stop()
+        try? await service.remove(id)
+    }
+
+    /// A library of a server alone: no folder, no stored audio, and the choice
+    /// between the two waits for the first local song.
+    func testALibraryStartsInTheCloudAndTakesLocalSongsLater() async throws {
+        let store = try await open(mode: "undecided")
+        let server = try await subsonicServer()
+        let passwords = ServerPasswords(service: "kmgccc.player.tests.\(UUID().uuidString)")
+        let sources = try XCTUnwrap(session.playback?.playbackService.remoteSources)
+        let service = StoreServerService(session: session, sources: sources, passwords: passwords)
+        let live = try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.port)"))
+        let pending = try await service.verify(record("me", [live]), password: "p")
+        XCTAssertTrue(try store.servers().isEmpty, "signing in keeps nothing")
+        XCTAssertThrowsError(try passwords.read(pending.id))
+        try await service.add(pending)
+        try await settled(service, [pending.id])
+
+        XCTAssertEqual(session.mode, .undecided)
+        XCTAssertFalse(session.capabilities.followsFolders || session.capabilities.storesAudio)
+        XCTAssertTrue(try store.sources().value.isEmpty)
+        let media = session.context.rootURL.appendingPathComponent("Media").path
+        XCTAssertFalse(FileManager.default.fileExists(atPath: media))
+        let importer = try XCTUnwrap(session.importer)
+        do {
+            _ = try await importer.importUnattended([music], playlistID: nil, placement: .inPlace, looksUp: false)
+            XCTFail("local songs came in before the choice")
+        } catch { XCTAssertEqual(error as? StoreLibrarySessionError, .modeUndecided) }
+
+        try await session.chooseMode(.managed)
+        XCTAssertEqual(session.mode, .managed)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: media))
+        do {
+            try await session.chooseMode(.referenced)
+            XCTFail("the choice was made twice")
+        } catch {}
+        XCTAssertEqual(session.mode, .managed)
+        XCTAssertEqual(try store.librarySummary().value.tracks, 1)
+        try await service.remove(pending.id)
+        await service.stop()
+    }
+
+    func testTwoAccountsStayApartAndRestWithTheirPlugin() async throws {
+        let store = try await open(mode: "referenced")
+        let server = try await subsonicServer()
+        let suite = "kmgccc.player.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let plugins = MusicPlugins(defaults: defaults), passwords = ServerPasswords(service: suite)
+        let sources = try XCTUnwrap(session.playback?.playbackService.remoteSources)
+        let service = StoreServerService(session: session, sources: sources, passwords: passwords, plugins: plugins)
+        let live = try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.port)"))
+        let one = try await service.verify(record("one", [live]), password: "1"), two = try await service.verify(record("two", [live]), password: "2")
+        for pending in [one, two] { try await service.add(pending) }
+        try await settled(service, [one.id, two.id])
+
+        var renamed = one.record
+        renamed.displayName = "Home"
+        try await service.change(renamed, password: nil)
+        try await settled(service, [one.id])
+        let names = Dictionary(uniqueKeysWithValues: try store.servers().map { ($0.account, $0.displayName) })
+        XCTAssertEqual(names, ["one": "Home", "two": "test"])
+        XCTAssertEqual(try passwords.read(one.id) + passwords.read(two.id), "12")
+
+        plugins.setEnabled(false, for: "opensubsonic")
+        await service.pluginChanged("opensubsonic")
+        XCTAssertEqual(service.states[one.id]?.problem, .pluginOff)
+        XCTAssertNil(sources[SourceInstanceID(two.id)])
+        XCTAssertEqual(try store.librarySummary().value.tracks, 2, "their songs stay")
+        do {
+            _ = try await service.verify(record("three", [live]), password: "3")
+            XCTFail("a plugin that is off was used")
+        } catch { XCTAssertEqual(ServerProblem(error), .pluginOff) }
+
+        plugins.setEnabled(true, for: "opensubsonic")
+        await service.pluginChanged("opensubsonic")
+        try await settled(service, [one.id, two.id])
+        XCTAssertNil(service.states[one.id]?.problem)
+        XCTAssertNotNil(sources[SourceInstanceID(two.id)])
+        for id in [one.id, two.id] { try await service.remove(id) }
+        await service.stop()
+    }
+
+    func testKindsOfSourcesFollowTheInstalledPlugins() throws {
+        let suite = "kmgccc.player.tests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let installed = [
+            Plugin(descriptor: PluginDescriptor(id: "cloud", name: "Cloud", version: "1", source: SourceDescription(place: .cloud, symbol: "cloud", summary: ""))),
+            Plugin(descriptor: PluginDescriptor(id: "disc", name: "Disc", version: "1", source: SourceDescription(place: .local, symbol: "opticaldisc", summary: ""))),
+            Plugin(descriptor: PluginDescriptor(id: "words", name: "Lyrics", version: "1")),
+        ]
+        let plugins = MusicPlugins(installed: installed, defaults: defaults)
+        XCTAssertEqual(plugins.sourceTypes.map(\.id), [MusicSourceType.localFiles.id, "cloud", "disc"])
+
+        plugins.setEnabled(false, for: "cloud")
+        XCTAssertEqual(plugins.sourceTypes.map(\.id), [MusicSourceType.localFiles.id, "disc"])
+        XCTAssertNil(plugins.enabled("cloud"))
+        XCTAssertFalse(MusicPlugins(installed: installed, defaults: defaults).isEnabled("cloud"))
+        XCTAssertTrue(MusicPlugins(defaults: defaults).sourceTypes.contains { $0.id == "opensubsonic" })
     }
 
     @discardableResult

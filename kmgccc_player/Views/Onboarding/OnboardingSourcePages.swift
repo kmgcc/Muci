@@ -6,6 +6,7 @@
 //
 
 import MotionKit
+import PluginKit
 import PopupKit
 import SwiftUI
 
@@ -48,7 +49,7 @@ struct OnboardingSourcesPage: View {
 private extension OnboardingSource {
     var icon: OnboardingIcon {
         switch self {
-        case .local: .symbol("internaldrive")
+        case .muci: .symbol("music.note.house")
         case .appleMusic: .appleMusic
         case .otherPlayers: .symbol("play.rectangle.on.rectangle")
         }
@@ -56,7 +57,7 @@ private extension OnboardingSource {
 
     var title: String {
         switch self {
-        case .local: "本地音乐"
+        case .muci: "Muci"
         case .appleMusic: .appleMusicLogotype
         case .otherPlayers: "其他播放器"
         }
@@ -66,7 +67,7 @@ private extension OnboardingSource {
 
     var detail: String {
         switch self {
-        case .local: "将这台 Mac 上的音乐收入资料库。"
+        case .muci: "播放本地与云端的音乐，建立自己的资料库。"
         case .appleMusic: "与“音乐”App 正在播放的歌曲同步。"
         case .otherPlayers: "部分播放器的功能与显示效果可能受限。"
         }
@@ -127,6 +128,80 @@ private struct OnboardingChoiceCard: View {
     }
 }
 
+// MARK: - Library
+
+struct OnboardingLibraryPage: View {
+    let model: OnboardingModel
+
+    var body: some View {
+        OnboardingPage(subtitle: "请添加存放音乐的地方，可以添加多个，并可随时在设置中更改。") {
+            VStack(alignment: .leading, spacing: 12) {
+                if !model.importedMusicURLs.isEmpty || !model.addedServers.isEmpty {
+                    ScrollView {
+                        VStack(spacing: 6) {
+                            if !model.importedMusicURLs.isEmpty {
+                                AddedMusicSourceRow(
+                                    symbol: MusicSourceType.localFiles.description.symbol, name: MusicSourceType.localFiles.name,
+                                    detail: "已添加 \(model.importedMusicURLs.count) 项")
+                            }
+                            ForEach(Array(model.addedServers.enumerated()), id: \.offset) { _, server in
+                                AddedMusicSourceRow(symbol: server.symbol, name: server.name, detail: server.kind)
+                            }
+                        }
+                        .scrollbarContentInset()
+                    }
+                    .scrollIndicators(.automatic)
+                    .scrollbarViewport(outset: ScrollbarGutter.width)
+                    .fixedSize(horizontal: false, vertical: model.addedServers.count < 4)
+                }
+                Button { model.isChoosingSource = true } label: {
+                    Label("添加音乐来源", systemImage: "plus")
+                }
+                .buttonStyle(AppPanelButtonStyle())
+                .font(.system(size: 13, weight: .medium))
+            }
+        }
+    }
+}
+
+// MARK: - Server
+
+struct OnboardingServerPage: View {
+    @Bindable var model: OnboardingModel
+
+    @State private var showsMoreOptions = false
+
+    var body: some View {
+        OnboardingPage(subtitle: "填写服务器的地址与账号，其中的歌曲会列入资料库。") {
+            VStack(alignment: .leading, spacing: 12) {
+                if let draft = model.serverDraft {
+                    ServerDraftFields(draft: draft)
+                }
+                if showsMoreOptions, !model.importsIntoOpenLibrary {
+                    OnboardingLibraryRow(model: model)
+                        .transition(.opacity)
+                }
+                if let message = model.errorMessage {
+                    Label(message, systemImage: "exclamationmark.triangle.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.red)
+                        .lineLimit(2)
+                }
+                if !model.importsIntoOpenLibrary {
+                    HStack {
+                        Spacer(minLength: 0)
+                        Button(showsMoreOptions ? "收起" : "更多选项") { showsMoreOptions.toggle() }
+                            .buttonStyle(AppPanelButtonStyle())
+                            .font(.system(size: 13, weight: .medium))
+                    }
+                }
+            }
+            .disabled(model.isWorking)
+            .motionAnimation(.layout, value: showsMoreOptions)
+        }
+    }
+}
+
 // MARK: - Local music
 
 struct OnboardingLocalMusicPage: View {
@@ -143,7 +218,7 @@ struct OnboardingLocalMusicPage: View {
     var body: some View {
         OnboardingPage(subtitle: subtitle) {
             VStack(alignment: .leading, spacing: 12) {
-                if !model.importsIntoOpenLibrary {
+                if model.asksForMode {
                     HStack(spacing: 10) {
                         modeCard(.referenced)
                         modeCard(.managed)
@@ -153,7 +228,7 @@ struct OnboardingLocalMusicPage: View {
                     musicList
                 }
                 if showsMoreOptions, !model.importsIntoOpenLibrary {
-                    libraryRow
+                    OnboardingLibraryRow(model: model)
                         .transition(.opacity)
                 }
                 if let message = model.errorMessage {
@@ -174,7 +249,7 @@ struct OnboardingLocalMusicPage: View {
         if !model.importedMusicURLs.isEmpty {
             return "已添加的音乐会在后台收入资料库，你可以继续添加。"
         }
-        if model.importsIntoOpenLibrary {
+        if !model.asksForMode {
             return model.importMode == .managed
                 ? "请选择想要收入 Muci 的歌曲或文件夹。"
                 : "请选择存放音乐的文件夹。"
@@ -207,14 +282,14 @@ struct OnboardingLocalMusicPage: View {
         }
         .scrollIndicators(.automatic)
         .scrollbarViewport(outset: ScrollbarGutter.width)
-        .frame(height: model.importsIntoOpenLibrary
+        .frame(height: !model.asksForMode
             ? nil : min(CGFloat(listedCount) * 40 - 6, Self.listHeight))
     }
 
     /// One quiet line: adding more, and what only a few people need.
     private var actions: some View {
         HStack(spacing: 10) {
-            if hasMusic || model.expectsLocalTracks {
+            if hasMusic {
                 Button {
                     model.chooseMusic()
                 } label: {
@@ -272,8 +347,15 @@ struct OnboardingLocalMusicPage: View {
         .frame(height: 34)
         .appPopupContentBackground(cornerRadius: 10)
     }
+}
 
-    private var libraryRow: some View {
+/// The name and the place of the library that will be made.
+private struct OnboardingLibraryRow: View {
+    @Bindable var model: OnboardingModel
+
+    @EnvironmentObject private var themeStore: ThemeStore
+
+    var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "externaldrive.fill")
                 .foregroundStyle(themeStore.accentColor)

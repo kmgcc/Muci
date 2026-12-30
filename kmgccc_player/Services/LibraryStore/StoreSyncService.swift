@@ -191,6 +191,13 @@ final class StoreSyncService {
         }
     }
 
+    /// Copies in the library are watched too, once it makes them.
+    func modeChosen() async {
+        guard isAutomatic, isManaged else { return }
+        endWatching()
+        await beginWatching()
+    }
+
     // MARK: Sources
 
     /// A source is being removed: what looks at it ends, unannounced.

@@ -41,6 +41,13 @@ nonisolated final class Track: Identifiable, Hashable, Equatable, @unchecked Sen
     var mediaLocator: TrackMediaLocator
     var availability: TrackAvailability
     var audioProperties: TrackAudioProperties?
+    /// Everything this recording can be played from, best first; empty when
+    /// that is only the song's own file.
+    var versions: [TrackAudioVersion] = []
+    /// Another version that plays in place of the song's own file.
+    private(set) var substitute: TrackAudioVersion?
+    /// Properties of the actual stream, separate from the library's original.
+    private var streamProperties: TrackAudioProperties?
     /// The library folder this song was read from.
     var libraryRootSnapshot: String
 
@@ -64,7 +71,8 @@ nonisolated final class Track: Identifiable, Hashable, Equatable, @unchecked Sen
         mediaLocator: TrackMediaLocator = .referenced(ReferencedFileLocator(fileBookmarkData: Data(), lastKnownPath: "")),
         availability: TrackAvailability = .available,
         audioProperties: TrackAudioProperties? = nil,
-        libraryRootSnapshot: String = ""
+        libraryRootSnapshot: String = "",
+        isInLibrary: Bool = true
     ) {
         self.id = id
         self.title = title
@@ -86,6 +94,7 @@ nonisolated final class Track: Identifiable, Hashable, Equatable, @unchecked Sen
         self.availability = availability
         self.audioProperties = audioProperties
         self.libraryRootSnapshot = libraryRootSnapshot
+        self.isInLibrary = isInLibrary
     }
 
     static func == (lhs: Track, rhs: Track) -> Bool { lhs.id == rhs.id }
@@ -96,12 +105,27 @@ nonisolated final class Track: Identifiable, Hashable, Equatable, @unchecked Sen
 
     var hasArtwork: Bool { artworkHash != nil }
 
+    /// False for a song that is only played: plays, likes and lookups are not
+    /// recorded for it.
+    let isInLibrary: Bool
+
     /// The part of the file this song plays; nil for a whole file.
-    var mediaSelection: AudioMediaSelection? {
-        if case .referenced(let locator) = mediaLocator {
-            return locator.primaryAudioProperties?.mediaSelection ?? audioProperties?.mediaSelection
-        }
-        return audioProperties?.mediaSelection
+    var mediaSelection: AudioMediaSelection? { own.mediaSelection }
+
+    private var own: TrackAudioVersion { TrackAudioVersion(trackID: id, locator: mediaLocator, audioProperties: audioProperties, duration: duration) }
+
+    /// What playback tries, in order.
+    var playbackVersions: [TrackAudioVersion] { versions.isEmpty ? [own] : versions }
+    /// What plays, or played last.
+    var playing: TrackAudioVersion {
+        var version = substitute ?? own
+        if let streamProperties { version.audioProperties = streamProperties }
+        return version
+    }
+
+    func play(version trackID: UUID, streamProperties: TrackAudioProperties? = nil) {
+        substitute = trackID == id ? nil : versions.first { $0.trackID == trackID }
+        self.streamProperties = streamProperties
     }
 }
 

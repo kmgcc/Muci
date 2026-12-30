@@ -112,7 +112,7 @@ nonisolated enum AutomationResponseSupport {
         case .needsMigration(let url): return result(.interactionRequired, ["path": .string(url.path), "nextAction": .string(AutomationMethod.libraryMigrationStart)])
         case .damaged(let url): return result(.interactionRequired, ["path": .string(url.path), "nextAction": .string(AutomationMethod.storageRestore)])
         case .holdsMusic: return result(.conflict)
-        case .noLibrary, .unreadable, .newerFormat, .notRegistered, .otherLibrary, .emptyName, .network, .cloudSync:
+        case .noLibrary, .unreadable, .newerFormat, .noSpaceToUpgrade, .notRegistered, .otherLibrary, .emptyName, .network, .cloudSync:
             return result(.invalidRequest)
         case .registryUnreadable, .registryNotSaved, .notCreated, .notMoved, .notRecycled: return result(.internalError, retryable: true)
         }

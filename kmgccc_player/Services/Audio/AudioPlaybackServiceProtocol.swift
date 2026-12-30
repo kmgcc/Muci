@@ -25,6 +25,13 @@ protocol AudioPlaybackServiceProtocol: AnyObject {
     /// Whether the renderer's current timeline can advance the lyric clock.
     var isLyricsClockPlaying: Bool { get }
 
+    /// Playback is wanted but waits for a server.
+    var isBuffering: Bool { get }
+
+    /// Seconds of the current song that play without waiting, for songs that
+    /// are fetched.
+    var playableRange: ClosedRange<Double>? { get }
+
     /// Playback volume (0.0 to 1.0).
     var volume: Double { get set }
 
@@ -123,14 +130,21 @@ protocol AudioPlaybackServiceProtocol: AnyObject {
 
     /// Seek to a specific time position.
     func seek(to seconds: Double)
+
+    /// Plays the song `track` from this version from now on. The current song
+    /// goes on from its place; `false` when it is another one.
+    func playVersion(_ version: UUID, of track: UUID) -> Bool
 }
 
 extension AudioPlaybackServiceProtocol {
     var isLyricsClockPlaying: Bool { isPlaying }
+    var isBuffering: Bool { false }
+    var playableRange: ClosedRange<Double>? { nil }
 
     var lastPlaybackFailure: String? { nil }
     var queueContentRevision: Int { 0 }
     var nextQueuedTrack: Track? { nil }
+    func playVersion(_ version: UUID, of track: UUID) -> Bool { false }
     func playbackQueueSnapshot() -> PlaybackQueueSnapshot? { nil }
 }
 

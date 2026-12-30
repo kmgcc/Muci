@@ -20,6 +20,8 @@ nonisolated enum LibraryManagerError: LocalizedError, Equatable {
     /// The database file is broken; a backup brings the library back.
     case damaged(URL)
     case newerFormat
+    /// An older library is backed up before it is upgraded.
+    case noSpaceToUpgrade
     /// Registered, but gone from where it was.
     case missing(String)
     case notRegistered
@@ -47,6 +49,7 @@ nonisolated enum LibraryManagerError: LocalizedError, Equatable {
         case .unreadable: "资料库文件无法读取或格式不兼容。"
         case .damaged: "资料库文件已损坏，需要从备份恢复。"
         case .newerFormat: "资料库由较新版本的 Muci 写入，请更新后打开。"
+        case .noSpaceToUpgrade: "磁盘空间不足，无法备份并升级资料库。请清理空间后重试。"
         case .missing: "找不到资料库，请重新选择位置。"
         case .notRegistered: "资料库列表已变化，请重新选择。"
         case .otherLibrary: "所选位置属于另一资料库。"
@@ -70,6 +73,7 @@ nonisolated enum LibraryManagerError: LocalizedError, Equatable {
         switch error {
         case LibraryLeaseError.inUse: LibraryManagerError.inUse
         case LibraryStoreError.newerSchema: LibraryManagerError.newerFormat
+        case _ where LibraryStoreError.isOutOfSpace(error): LibraryManagerError.noSpaceToUpgrade
         case _ where LibraryStoreError.isDamage(error): root.map(LibraryManagerError.damaged) ?? .unreadable
         case is LibraryStoreError, is LibraryLeaseError: LibraryManagerError.unreadable
         case LibraryOpenError.noLibrary: LibraryManagerError.noLibrary
@@ -132,6 +136,8 @@ final class LibraryManager {
     /// The open library's services have stopped; the window lets go of it.
     @ObservationIgnored var willClose: (@MainActor () async -> Void)?
     @ObservationIgnored var didOpen: (@MainActor (StoreLibrarySession) async -> Void)?
+    /// The open library settled how it keeps local songs.
+    @ObservationIgnored var didChooseMode: (@MainActor () -> Void)?
     /// Offers the upgrade of the old library at a folder someone opened;
     /// false when this is not the time.
     @ObservationIgnored var offerUpgrade: (@MainActor (URL) -> Bool)?
@@ -540,13 +546,13 @@ final class LibraryManager {
     private func openWithoutNotingDamage(at url: URL, expecting expected: UUID?) async throws -> StoreLibrarySession {
         let (root, info): (URL, LibraryInfo)
         do { (root, info) = try await offMain { try Self.library(at: url) } } catch { throw LibraryManagerError.of(error, at: url) }
-        guard let id = UUID(uuidString: info.id), let mode = MusicLibraryMode(rawValue: info.mode) else { throw LibraryManagerError.unreadable }
+        guard let id = UUID(uuidString: info.id), MusicLibraryMode(rawValue: info.mode) != nil else { throw LibraryManagerError.unreadable }
         if let expected, expected != id { throw LibraryManagerError.otherLibrary }
         if let session, session.isOpen, session.context.id == id, Self.isSamePlace(session.context.rootURL, root) { return session }
 
         generation &+= 1
         await choices.load()
-        let next = StoreLibrarySession(context: LibraryContext(id: id, mode: mode, rootURL: root, generation: generation), choices: choices)
+        let next = StoreLibrarySession(context: LibraryContext(id: id, rootURL: root, generation: generation), choices: choices)
         do { try await next.open(registry: registry) } catch {
             Log.error("[LibraryManager] not opened \(root.path): \(error)", category: .library)
             throw LibraryManagerError.of(error, at: root)
@@ -566,6 +572,14 @@ final class LibraryManager {
             }
         } catch {
             onProblem?(.registryNotSaved)
+        }
+        next.onModeChosen = { [weak self] mode in
+            try? await self?.save { registry in
+                guard var known = registry.entry(info.id) else { return }
+                known.mode = mode.rawValue
+                registry.upsert(known)
+            }
+            self?.didChooseMode?()
         }
         await didOpen?(next)
         return next

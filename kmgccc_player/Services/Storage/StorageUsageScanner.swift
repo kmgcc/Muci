@@ -50,7 +50,7 @@ nonisolated enum StorageUsageScanner {
     static func measure(_ areas: LibraryFileAreas) -> StorageUsageReport {
         var report = StorageUsageReport()
         report.bytes = measureCaches(areas.caches)
-        let music = allocatedSize(of: areas.library.appendingPathComponent("Media", isDirectory: true))
+        let music = ["Media", "Downloads"].reduce(0) { $0 + allocatedSize(of: areas.library.appendingPathComponent($1, isDirectory: true)) }
         report.bytes[.music, default: 0] += music
         let backups = allocatedSize(of: areas.library.appendingPathComponent("Backups", isDirectory: true))
         report.bytes[.backups] = backups

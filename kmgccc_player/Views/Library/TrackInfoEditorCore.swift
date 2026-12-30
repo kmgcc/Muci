@@ -45,6 +45,7 @@ struct TrackInfoEditorCore: View {
     let showsDetailedMetadata: Bool
     var enrichmentKey: String? = nil
     var enrichmentAlbumArtist: String? = nil
+    var sources: TrackSourcesSection? = nil
     let onSave: () async -> Bool
     let onCancel: () -> Void
     let onClearOverride: (() -> Void)?
@@ -220,6 +221,7 @@ struct TrackInfoEditorCore: View {
                 }
             }
         case .details:
+            sources
             detailsPage
         case .lyrics:
             lyricsPage
@@ -356,6 +358,7 @@ struct TrackInfoEditorCore: View {
                 confidence: metadataConfidence
             )
             if let trackID = lyricsSearchTrack?.id {
+                TrackStatusSection(trackID: trackID)
                 TrackLoudnessMetadataSection(trackIDs: [trackID])
             }
         }

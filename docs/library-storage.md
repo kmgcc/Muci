@@ -39,7 +39,7 @@ Muci Library - <资料库名称>/
 - **托管（`managed`）**：音频复制到 `Media/`，资料库自成一体。
 - **原位（`referenced`）**：音频留在原处，数据库记录它属于哪个来源、相对路径是什么、文件身份如何。来源文件夹通过 macOS 安全作用域书签取得读取权限。
 
-模式在创建时确定，写在 `library.mode` 中，数据库会拒绝与模式不符的文件位置。
+模式在创建时确定，写在 `library.mode` 中，数据库会拒绝与模式不符的文件位置。音乐服务器上的歌曲可以加入任一种资料库。
 
 资料库必须放在本机磁盘或直接连接的外置磁盘上。网络位置和云端同步文件夹会破坏 SQLite 的写入保证，App 会拒绝在那里创建或打开。同一时间只有一个 App 能写入一个资料库。
 
@@ -56,7 +56,7 @@ sqlite3 -readonly "$HOME/Music/Muci Library/Library.sqlite" \
 
 约定：
 
-- `application_id` 为 `0x4D554349`（`MUCI`），`user_version` 是结构版本，目前只有 1。遇到比自己新的版本会拒绝打开。
+- `application_id` 为 `0x4D554349`（`MUCI`），`user_version` 是结构版本，当前为 2，Muci 2.6.0 为 1。打开较早的版本时，先备份再升级；遇到比自己新的版本会拒绝打开。
 - 名为 `*_at` 的时间是 Unix 毫秒，`*_ms` 是毫秒，`mtime_ns` 是纳秒。
 - 主键是大写 UUID 文本，封面、歌词与动态封面的主键是内容的 SHA-256。
 - `*_sort` 与 `sort_name` 是按资料库排序语言生成的二进制排序键，供排序使用。
@@ -105,7 +105,9 @@ sqlite3 -readonly "$HOME/Music/Muci Library/Library.sqlite" \
 | 表 | 内容 | 主要列 |
 | --- | --- | --- |
 | `media_asset` | 一份音频。整轨文件的多首分轨共用一份 | `kind`（`file`、`program`）；`original_file_name`；`format`、`codec`、`bitrate`、`sample_rate`、`bit_depth`、`channels`、`is_lossless`；`byte_size` |
-| `media_location` | 音频文件的位置 | 托管：`managed_path`，从 `Media/` 算起；原位：`source_id` 与 `relative_path`，另有 `last_known_path`；`is_primary`；`availability`；`volume_uuid`、`file_id`、`size`、`mtime_ns` 用来认出被移动或改名的文件 |
+| `media_location` | 音频文件的位置 | 托管：`managed_path`，从 `Media/` 算起；原位：`source_id` 与 `relative_path`，另有 `last_known_path`；服务器：`server_id` 与 `remote_item_id`；`is_primary`；`availability`；`volume_uuid`、`file_id`、`size`、`mtime_ns` 用来认出被移动或改名的文件 |
+| `server` | 音乐服务器，每个账号一行，密码保存在钥匙串 | `plugin_id`、`display_name`、`account` |
+| `server_route` | 同一服务器在不同网络下的地址 | `position` 小的优先；`url` |
 | `media_companion` | 配套文件 | `role` 为 `cue` 或 `wvc` |
 | `track_segment_state` | 用户移除的分轨，再次扫描时跳过 | `segment_index` |
 | `source` | 原位来源 | `kind`（`directory`、`file`）；`display_name`；`last_known_path`；`monitor_policy`（`off` 为只手动扫描）；`status` |
@@ -120,7 +122,7 @@ sqlite3 -readonly "$HOME/Music/Muci Library/Library.sqlite" \
 | 表 | 内容 | 主要列 |
 | --- | --- | --- |
 | `playlist` | 播放列表 | `name`、`description`；`artwork_mode` 为 `custom`、`generated` 或 `none` |
-| `playlist_entry` | 列表中的歌曲 | `position`；`added_at`；`manual` 为 1 时由用户加入 |
+| `playlist_entry` | 列表中的歌曲，同一首可以出现多次 | `id`；`position`；`added_at`；`manual` 为 1 时由用户加入 |
 | `playlist_source_binding` | 播放列表跟随的来源 | `source_id`；`relative_path` 是来源中的子文件夹，空值为整个来源 |
 | `playlist_entry_source` | 歌曲因哪一项跟随关系而在列表中 | `binding_id` |
 | `binding_exclusion`、`playlist_exclusion` | 用户从跟随的列表中移除的歌曲，之后的扫描不再加回 | `track_id` |
@@ -179,7 +181,7 @@ NCM 文件转换后的音频写在来源文件夹中并使用新文件名，原�
 备份是数据库的完整副本，保存在 `Backups/`，写入后会校验。它包含歌曲信息、播放列表、统计、播放记录与歌词；封面与动态封面的文件在备份保留期内不会被清理。**备份不含音频**，托管资料库的音频请另行备份整个文件夹。
 
 - **自动备份**：资料库有改动时每天最多一次，在空闲时进行；满两天没有备份时不再等待空闲。磁盘空间不足时跳过，并在设置中提示。默认开启，可按库关闭。
-- **强制备份**：恢复备份之前。
+- **强制备份**：恢复备份之前，以及升级数据库结构之前。
 - **保留**：最近的 5 份，更早的每周留 1 份，最多 4 份。每天备份时可以回到大约一个月前。总大小不超过数据库的 10 倍，超出时先删较早的，至少留下 1 份。手动备份与恢复前的备份同样计入。
 
 恢复会先为当前状态再做一份备份，然后用所选备份替换数据库内容。备份之后才加入 `Media/` 的音频不会被删除，可以重新导入。

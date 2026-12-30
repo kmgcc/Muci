@@ -14,12 +14,15 @@ nonisolated enum StoreLibrarySessionError: LocalizedError, Equatable {
     /// chooses "open as new" or "open the original".
     case copyNeedsDecision(original: String)
     case closed
+    /// Local songs came before it was settled how to keep them.
+    case modeUndecided
 
     var errorDescription: String? {
         switch self {
         case .identityMismatch: "资料库的标识与资料库列表不一致。"
         case .copyNeedsDecision(let original): "这是 \(original) 的副本。"
         case .closed: "资料库已关闭。"
+        case .modeUndecided: "请先选择音乐的存放方式。"
         }
     }
 }
@@ -56,6 +59,10 @@ final class StoreLibrarySession {
     private(set) var importer: StoreImportService?
     /// Follows the library's files (design §12).
     private(set) var sync: StoreSyncService?
+    /// The music servers of this library.
+    private(set) var servers: StoreServerService?
+    /// Their songs kept as files.
+    private(set) var downloads: StoreDownloadService?
     /// Everything this library does when there is time for it.
     private(set) var work: StoreBackgroundWork?
     /// Owner of this library's deferrable work in the app's scheduler.
@@ -77,13 +84,33 @@ final class StoreLibrarySession {
         operations = LibraryOperationCoordinator(libraryID: context.id, sessionGeneration: context.generation)
     }
 
-    /// What happens to the file of a song taken out of the library.
-    var deletedSongFiles: DeletedSongFiles {
-        isManaged ? .deleted : recyclesDeletedSongs ? .recycled : .kept
+    /// What happens to the files of songs taken out of the library; nil when
+    /// none of them has a file here. A song that cannot be read counts as
+    /// having one. An indexed read: the question is on screen already.
+    func deletedSongFiles(_ choose: (LibraryStore) throws -> [String]) -> DeletedSongFiles? {
+        if let store, (try? store.hasLocalFiles(tracks: choose(store))) == false { return nil }
+        return capabilities.storesAudio ? .deleted : recyclesDeletedSongs ? .recycled : .kept
     }
 
+    var mode: MusicLibraryMode { info.flatMap { MusicLibraryMode(rawValue: $0.mode) } ?? .referenced }
+
+    var onModeChosen: ((MusicLibraryMode) async -> Void)?
+
+    /// How local songs are kept, before the first of them comes in.
+    func chooseMode(_ mode: MusicLibraryMode) async throws {
+        try await write { try await $0.chooseMode(mode.rawValue) }
+        info = try await read { try $0.libraryInfo() }
+        await onModeChosen?(mode)
+        await sync?.modeChosen()
+    }
+
+    var capabilities: LibraryCapabilities { LibraryCapabilities(mode) }
+
+    /// Whether there are places of its own to browse: folders or servers.
+    var hasMusicSources: Bool { capabilities.followsFolders || servers?.states.isEmpty == false }
+
     /// The library keeps its own copies; otherwise songs play in place.
-    var isManaged: Bool { info?.mode == "managed" }
+    var isManaged: Bool { mode == .managed }
 
     /// The window is there to show questions and results, and the app's
     /// scheduler to admit background work.
@@ -102,6 +129,30 @@ final class StoreLibrarySession {
         sourceAccess = StoreSourceAccess()
         track(Task { await sync.start(access) })
         guard let playback else { return }
+        let servers = StoreServerService(session: self, sources: playback.playbackService.remoteSources)
+        self.servers = servers
+        playback.currentTrack.onMissingLyrics = { [weak servers] in servers?.findLyrics(for: $0) }
+        playback.onSongsAdded = { [weak servers] in servers?.songsAdded() }
+        playback.onRemoteSongArrived = { [weak servers] in servers?.songArrived($0, at: $1) }
+        let service = playback.playbackService
+        let downloads = StoreDownloadService(session: self, sources: service.remoteSources, owner: owner, scheduler: scheduler,
+                                             isPlaybackLoading: { [weak service] in service?.isLoadingRemoteAudio == true })
+        self.downloads = downloads
+        downloads.onFailure = { [weak uiState] in uiState?.noteFailedDownload($0) }
+        servers.onAnswer = { [weak downloads] in downloads?.wake() }
+        servers.onSilence = { [weak service] in service?.sourceWentAway() }
+        service.onSourceSilent = { [weak servers] in servers?.check($0) }
+        service.onRemoteAudioOpened = { [weak servers] in servers?.songOpened($0, seconds: $1) }
+        service.onSongsSkipped = { [weak uiState] in uiState?.noteSkippedSongs($0) }
+        let cacheLimit = AppSettings.shared.serverSongCacheBytes
+        track(Task {
+            try? await offMain {
+                RemoteAudioFiles.shared.load()
+                RemoteAudioFiles.shared.setCacheLimit(cacheLimit)
+            }
+            await servers.start()
+            await downloads.start()
+        })
         let work = StoreBackgroundWork(session: self, playback: playback, owner: owner, scheduler: scheduler,
                                        looksUpOnline: looksUpOnline)
         work.enrichment.onAlbumOrdering = { [weak uiState] in uiState?.applyAlbumOrderingOutcome($0) }
@@ -417,7 +468,7 @@ final class StoreLibrarySession {
         fileOperationRetry?.cancel()
         fileOperationRetry = nil
         let inUse = InUseRegistry()
-        if let playing = playback?.playerViewModel.currentTrack, case .managed(let path) = playing.mediaLocator, path.hasPrefix("Media/") {
+        if let playing = playback?.playerViewModel.currentTrack, case .managed(let path) = playing.playing.locator, path.hasPrefix("Media/") {
             inUse.acquire(String(path.dropFirst("Media/".count)))
         }
         do {
@@ -454,6 +505,8 @@ final class StoreLibrarySession {
             running.forEach { $0.cancel() }
             for task in running { await task.value }
         }
+        await servers?.stop()
+        await downloads?.stop()
         if let sync { await sync.stop() }
         if let work { await work.stop() }
         if let backgroundOwner { scheduler?.revoke(owner: backgroundOwner) }
@@ -476,6 +529,8 @@ final class StoreLibrarySession {
         }
         importer = nil
         sync = nil
+        servers = nil
+        downloads = nil
         work = nil
         home = nil
         browse = nil

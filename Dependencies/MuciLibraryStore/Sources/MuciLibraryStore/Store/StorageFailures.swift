@@ -44,7 +44,7 @@ extension LibraryStore {
     public static func newestUsableBackup(at root: URL, of id: String? = nil) -> BackupFile? {
         backups(at: root).first { file in
             guard let info = try? inspectBackup(file.url) else { return false }
-            return info.schemaVersion == Schema.currentVersion && (id == nil || info.libraryID == id)
+            return info.schemaVersion <= Schema.currentVersion && (id == nil || info.libraryID == id)
         }
     }
 
@@ -58,12 +58,10 @@ extension LibraryStore {
         let info = try inspectBackup(backup)
         guard id == nil || info.libraryID == id else { throw BackupError.wrongLibrary }
         if info.schemaVersion > Schema.currentVersion { throw BackupError.newerSchema }
-        if info.schemaVersion < Schema.currentVersion { throw BackupError.olderSchema }
 
         let files = FileManager.default
         let database = root.appendingPathComponent("Library.sqlite"), incoming = root.appendingPathComponent("Library.sqlite.restoring")
-        for suffix in ["", "-journal", "-wal", "-shm"] { try? files.removeItem(atPath: incoming.path + suffix) }
-        try files.copyItem(at: backup, to: incoming)
+        try copyUpgraded(backup, to: incoming)
         let queue = try DatabaseQueue(path: incoming.path)
         // A new generation: search and caches rebuild.
         try queue.write { db in try db.execute(sql: "UPDATE library SET generation = ?", arguments: [UUID().uuidString]) }

@@ -10,6 +10,7 @@
 
 import AVFoundation
 import Foundation
+import PluginKit
 
 /// Sendable value snapshot captured cheaply on MainActor from a `Track`.
 ///
@@ -24,6 +25,11 @@ struct AudioPrepRequest: Sendable {
     let authorizedSourceRoots: [UUID: AuthorizedSourceRoot]
     let titleForLog: String
     var mediaSelection: AudioMediaSelection? = nil
+    /// The library's song the audio belongs to, when `trackID` stands for
+    /// several of one recording.
+    var versionID: UUID? = nil
+    var streamQuality: StreamQuality = .original
+    var durationHint: Double = 0
 }
 
 /// Result of off-main audio file preparation.
@@ -37,7 +43,8 @@ struct AudioPrepRequest: Sendable {
 struct PreparedAudioResource: @unchecked Sendable {
     let trackID: UUID
     let file: AudioDecoderResource
-    let resolvedURL: URL
+    /// The song's file; `nil` while a server is still sending it.
+    let resolvedURL: URL?
     let lease: SecurityScopedResourceLease
     let refreshedLocator: TrackMediaLocator?
     let newAvailability: TrackAvailability
@@ -49,6 +56,16 @@ struct PreparedAudioResource: @unchecked Sendable {
     /// leading/trailing silence at an AAC→AAC boundary; never used for
     /// single-track playback or for non-AAC files.
     let aacGaplessInfo: AACGaplessInfo?
+    /// As in the request that opened it.
+    var versionID: UUID? = nil
+    /// Only override the library metadata when playback asked for a conversion.
+    var streamProperties: TrackAudioProperties? {
+        guard file.remote?.isOriginal == false else { return nil }
+        return file.info.audioProperties
+    }
+
+    /// Servers that were asked before and did not answer.
+    var silentSources: [SourceInstanceID] = []
 }
 
 /// Prepares audio files off the MainActor. Each `prepare(_:)` call is an
@@ -76,11 +93,14 @@ actor AudioFilePreparationActor {
 
     private let bookmarkResolver: any BookmarkResolving
     private let requiresSecurityScope: Bool
+    private let remoteSources: (any RemoteAudioLocating)?
 
     init(
         bookmarkResolver: any BookmarkResolving = SystemBookmarkResolver(),
-        requiresSecurityScope: Bool = false
+        requiresSecurityScope: Bool = false,
+        remoteSources: (any RemoteAudioLocating)? = nil
     ) {
+        self.remoteSources = remoteSources
         self.bookmarkResolver = bookmarkResolver
         self.requiresSecurityScope = requiresSecurityScope
     }
@@ -99,13 +119,64 @@ actor AudioFilePreparationActor {
         case cancelled
     }
 
+    /// How long a server may take while there is another version to play.
+    static let patience: Duration = .seconds(10)
+
+    /// The first of `requests` that opens; each is tried once.
+    nonisolated func prepare(firstOf requests: [AudioPrepRequest], patience: Duration = AudioFilePreparationActor.patience) async throws -> PreparedAudioResource {
+        var failure: any Error = PrepError.missingFile, silent: [SourceInstanceID] = []
+        for (index, request) in requests.enumerated() {
+            do {
+                let isLast = index == requests.count - 1
+                var resource = try await isLast || !request.locator.isRemote ? prepare(request) : prepare(request, within: patience)
+                resource.versionID = request.versionID
+                resource.silentSources = silent
+                return resource
+            } catch {
+                if Task.isCancelled || error is CancellationError { throw error }
+                if case PrepError.cancelled = error { throw error }
+                // A server that is away says more than a file that is gone.
+                if index == 0 || (error as? RemoteAudioError)?.concernsSource == true { failure = error }
+                if case .remote(let song) = request.locator, (error as? RemoteAudioError)?.concernsSource == true { silent.append(song.source) }
+                if index < requests.count - 1 { Log.info("[AudioPrepare] trying another version: \(error)", category: .audio) }
+            }
+        }
+        throw failure
+    }
+
+    private nonisolated func prepare(_ request: AudioPrepRequest, within limit: Duration) async throws -> PreparedAudioResource {
+        let opening = Task { try await prepare(request) }
+        let timer = Task {
+            try await Task.sleep(for: limit)
+            opening.cancel()
+        }
+        defer { timer.cancel() }
+        return try await withTaskCancellationHandler {
+            do { return try await opening.value } catch is CancellationError {
+                try Task.checkCancellation()
+                throw RemoteAudioError.unreachable
+            }
+        } onCancel: { opening.cancel() }
+    }
+
     /// Resolve the file URL off-main, open the audio file, and extract format
     /// and duration. Throws `PrepError` on any failure.
     ///
     /// `FirstUseHitchDiagnostics` is `nonisolated` and thread-safe (NSLock-
     /// guarded state + concurrency-safe `OSSignposter`), so its signposts are
     /// safe to emit from this actor's executor (off-main).
-    func prepare(_ request: AudioPrepRequest) async throws -> PreparedAudioResource {
+    ///
+    /// The actor opens local files one after another. A song on a server is
+    /// opened outside it, because waiting for the network here would hold up
+    /// every local song asked for afterwards.
+    nonisolated func prepare(_ request: AudioPrepRequest) async throws -> PreparedAudioResource {
+        guard case .remote(let song) = request.locator else { return try await prepareLocal(request) }
+        guard let remoteSources else { throw RemoteAudioError.noSource }
+        return try await RemoteAudioOpener.open(song, from: remoteSources, trackID: request.trackID,
+                                                quality: request.streamQuality, durationHint: request.durationHint)
+    }
+
+    private func prepareLocal(_ request: AudioPrepRequest) async throws -> PreparedAudioResource {
         let prepToken = FirstUseHitchDiagnostics.begin(
             "AudioPrepare",
             detail: "track=\(request.trackID.uuidString.prefix(8))"

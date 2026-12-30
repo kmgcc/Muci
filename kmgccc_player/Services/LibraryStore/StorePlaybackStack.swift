@@ -12,6 +12,7 @@
 import Foundation
 import MuciLibraryStore
 import PlayerAutomationProtocol
+import PluginKit
 
 nonisolated struct OpenedAudio: Sendable {
     let url: URL
@@ -35,10 +36,14 @@ final class StorePlaybackStack {
     let lyricsViewModel: LyricsViewModel
     let currentTrack: CurrentTrackModel
     let loudness = StoreLoudnessPlanner()
+    private let remoteLoudness = RemoteLoudness()
     private let smartController: SmartPlaybackController
     private let recommendations = StoreRecommendations()
     private var queueFollower: StoreQueueFollower?
     let libraryRoot: URL
+    /// All of a song from a server is in this file. Repeated while it plays.
+    var onRemoteSongArrived: ((RemoteTrackID, URL) -> Void)?
+    var onSongsAdded: (() -> Void)?
     /// Whether the library has any song to play.
     private var hasTracks = false
 
@@ -138,9 +143,18 @@ final class StorePlaybackStack {
         self.lyricsViewModel = lyricsViewModel
         self.currentTrack = currentTrack
 
-        playbackService.loudnessPlanProvider = { [weak loudness] track, _, configuration in
-            loudness?.plan(track: track, configuration: configuration) ?? .disabled
+        playbackService.loudnessPlanProvider = { [weak loudness, weak remoteLoudness] track, _, configuration in
+            if case .remote(let song) = track.playing.locator {
+                return remoteLoudness?.plan(song, configuration: configuration) ?? .disabled
+            }
+            return loudness?.plan(track: track, configuration: configuration) ?? .disabled
         }
+        playbackService.onRemoteAudioArrived = { [weak self] song, file in
+            guard let self else { return }
+            if self.playbackService.normalizesLoudness { self.remoteLoudness.measure(song, at: file) }
+            self.onRemoteSongArrived?(song, file)
+        }
+        remoteLoudness.onMeasured = { [weak playbackService] in playbackService?.remoteLoudnessChanged($0) }
         MotionArtworkSongClock.shared.source = { [weak playbackCoordinator] in
             playbackCoordinator.map { (time: $0.audiblePlaybackTime, duration: $0.presentation.duration) }
         }
@@ -199,14 +213,17 @@ final class StorePlaybackStack {
         let (built, loudnessInputs) = try await session.read { store -> ([(Track, TrackPreferenceStats)], StoreLoudnessPlanner.Loaded) in
             var result: [(Track, TrackPreferenceStats)] = []
             result.reserveCapacity(ids.count)
+            // Any version of a song may be the one that is heard.
+            var heard = ids
             for start in stride(from: 0, to: ids.count, by: 500) {
                 let chunk = Array(ids[start..<min(start + 500, ids.count)])
                 for item in try store.playbackSnapshots(chunk).value {
                     guard let track = StorePlaybackTracks.track(item, libraryRoot: root) else { continue }
+                    heard += item.versions.map(\.id)
                     result.append((track, StorePlaybackTracks.stats(item.stats)))
                 }
             }
-            return (result, StoreLoudnessPlanner.decode(try store.loudnessInputs(ids).value))
+            return (result, StoreLoudnessPlanner.decode(try store.loudnessInputs(heard).value))
         }
         for (track, stats) in built where !keepsKnownStats || preferenceStatsService.cachedStats(for: track.id) == nil {
             preferenceStatsService.replaceStats(for: track.id, with: stats)
@@ -252,14 +269,18 @@ final class StorePlaybackStack {
                     }
                     switch event {
                     case .batch(let batch):
+                        if !batch.stats.isEmpty { self.statsWriter.changed(batch.stats) }
+                        if !batch.tracksInserted.isEmpty { self.onSongsAdded?() }
                         if !batch.tracksDeleted.isEmpty { self.remove(batch.tracksDeleted) }
                         if !batch.tracksInserted.isEmpty, self.recommendations.tracks.count < StoreRecommendations.size {
                             self.recommendations.refresh()
                         }
-                    case .overflow: self.recommendations.refresh()
+                    case .overflow:
+                        self.onSongsAdded?()
+                        self.recommendations.refresh()
                     }
                     follower.follow(event, in: session)
-                    let queued = Set(self.playbackTracks.map(\.id.uuidString))
+                    let queued = Set(self.playbackTracks.lazy.filter(\.isInLibrary).map(\.id.uuidString))
                     guard !queued.isEmpty else { continue }
                     var touched: StoreQueueChange
                     // An album's loudness switch or type changes no track

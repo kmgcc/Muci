@@ -23,15 +23,16 @@ final class StoreLibraryWrites {
 
     // MARK: Playlists
 
-    /// Creates a playlist and opens it. `name` nil numbers a new one.
+    /// Creates a playlist and opens it. `name` nil numbers a new one;
+    /// `server` keeps it there.
     @discardableResult
     func createPlaylist(name: String? = nil, description: String? = nil, adding ids: [UUID] = [],
-                        opens: Bool = true) async -> String? {
+                        server: String? = nil, opens: Bool = true) async -> String? {
         guard let session else { return nil }
         let name = name ?? Self.newPlaylistName(count: session.collections?.playlists.value?.count ?? 0)
         let trackIDs = ids.map(\.uuidString)
         let id = await attempt("未能新建播放列表") {
-            try await session.write { try await $0.createPlaylist(name: name, description: description, trackIDs: trackIDs) }
+            try await session.write { try await $0.createPlaylist(name: name, description: description, trackIDs: trackIDs, server: server) }
         }
         if let id, opens {
             if uiState?.contentMode != .library { uiState?.contentMode = .library }
@@ -78,9 +79,18 @@ final class StoreLibraryWrites {
     func add(_ ids: [UUID], to playlist: LibraryTrackActions.PlaylistEntry) async {
         guard let session, !ids.isEmpty else { return }
         let trackIDs = ids.map(\.uuidString)
-        _ = await attempt("未能添加到播放列表") {
+        let outcome = await attempt("未能添加到播放列表") {
             try await session.write { try await $0.addTracks(trackIDs, toPlaylist: playlist.id) }
         }
+        if let outcome { noteElsewhere(outcome) }
+    }
+
+    /// Songs a server's playlist cannot hold.
+    @discardableResult
+    private func noteElsewhere(_ outcome: AssignmentOutcome) -> Bool {
+        guard outcome.elsewhere > 0 else { return false }
+        uiState?.showSidebarNotice("\(outcome.elsewhere) 首歌曲没有添加，播放列表所在的服务器没有这些歌曲", style: .warning)
+        return true
     }
 
     /// A new numbered playlist with these tracks, opened.
@@ -340,6 +350,7 @@ final class StoreLibraryWrites {
             uiState?.showSidebarNotice("\(outcome.missing) 首歌曲已不在资料库中", style: .warning)
             return outcome.changed > 0
         }
+        if noteElsewhere(outcome) { return outcome.changed > 0 }
         if case .playlist = target {
             uiState?.showSidebarNotice(outcome.changed > 0 ? "已添加 \(outcome.changed) 首歌曲" : "歌曲已在播放列表中")
         } else {

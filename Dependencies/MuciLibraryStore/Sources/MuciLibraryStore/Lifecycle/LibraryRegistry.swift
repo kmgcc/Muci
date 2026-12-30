@@ -77,7 +77,7 @@ public enum LibraryFolder: Equatable, Sendable {
             let queue = try LibraryStore.queueForReading(database)
             defer { try? queue.close() }
             let info = try queue.read { db -> LibraryInfo? in
-                guard try !Schema.isEmpty(db) else { return nil }
+                guard try Schema.state(db) != .empty else { return nil }
                 return try LibraryInfo.fetch(db)
             }
             return info.map(LibraryFolder.library) ?? .empty
@@ -105,5 +105,16 @@ extension LibraryStore {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw CommandError.invalid("library name is empty") }
         try await pool.write { db in try db.execute(sql: "UPDATE library SET display_name = ?", arguments: [name]) }
+    }
+
+    /// How local songs are kept, settled once: before the first of them.
+    public func chooseMode(_ mode: String) async throws {
+        guard mode == "managed" || mode == "referenced" else { throw CommandError.invalid("unknown library mode") }
+        let media = rootURL.appendingPathComponent("Media", isDirectory: true)
+        try await pool.write { db in
+            try db.execute(sql: "UPDATE library SET mode = ? WHERE mode = 'undecided'", arguments: [mode])
+            guard try String.fetchOne(db, sql: "SELECT mode FROM library") == mode else { throw CommandError.invalid("library mode is settled") }
+            if mode == "managed" { try FileManager.default.createDirectory(at: media, withIntermediateDirectories: true) }
+        }
     }
 }

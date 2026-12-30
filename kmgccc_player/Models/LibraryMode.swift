@@ -10,6 +10,10 @@ import Foundation
 nonisolated enum MusicLibraryMode: String, Codable, Sendable, CaseIterable {
     case managed
     case referenced
+    /// No local song yet; asked for when the first one comes.
+    case undecided
+
+    static let choices: [MusicLibraryMode] = [.referenced, .managed]
 }
 
 nonisolated enum ReferencedTrackDeletePolicy: String, Codable, Sendable, CaseIterable {

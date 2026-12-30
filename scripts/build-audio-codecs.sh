@@ -66,10 +66,11 @@ if [[ ! -f "$PRODUCT/.stamp" || "$(cat "$PRODUCT/.stamp")" != "$STAMP" ]]; then
   for PATCH_FILE in "$ROOT/Dependencies/AudioCodecs/"*.patch; do
     PATCH_SOURCE="$SOURCE/ffmpeg-$FFMPEG_VERSION"
     if [[ "$(basename "$PATCH_FILE")" == dsd-nexus-* ]]; then PATCH_SOURCE="$SOURCE/dsd-nexus"; fi
-    if patch --dry-run --silent -p1 -d "$PATCH_SOURCE" < "$PATCH_FILE" >/dev/null 2>&1; then
-      patch -p1 -d "$PATCH_SOURCE" < "$PATCH_FILE"
+    # BSD patch can silently undo an already applied patch on a rebuild.
+    if patch -N --dry-run --silent -p1 -d "$PATCH_SOURCE" < "$PATCH_FILE" >/dev/null 2>&1; then
+      patch -N -p1 -d "$PATCH_SOURCE" < "$PATCH_FILE"
     else
-      patch --dry-run --silent --reverse -p1 -d "$PATCH_SOURCE" < "$PATCH_FILE" >/dev/null
+      patch -N --dry-run --silent --reverse -p1 -d "$PATCH_SOURCE" < "$PATCH_FILE" >/dev/null
     fi
   done
 
@@ -94,13 +95,13 @@ if [[ ! -f "$PRODUCT/.stamp" || "$(cat "$PRODUCT/.stamp")" != "$STAMP" ]]; then
         --enable-shared --disable-static --disable-autodetect --disable-programs --disable-doc \
         --disable-network --disable-avdevice --disable-avfilter --disable-swscale --disable-everything \
         --enable-zlib --enable-bzlib --enable-iconv --enable-protocol=file \
-        --enable-demuxer=ape,wv,tta,ogg,asf,wav,w64,aiff,flac,mp3,aac,mov,dsf,iff \
-        --enable-parser=aac,flac,mpegaudio,vorbis,opus \
-        --enable-decoder=ape,wavpack,tta,vorbis,opus,wmav1,wmav2,wmapro,wmalossless,wmavoice,flac,alac,mp3float,aac,dst,dsd_lsbf,dsd_msbf,dsd_lsbf_planar,dsd_msbf_planar,pcm_s8,pcm_u8,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_f64be \
+        --enable-demuxer=ape,wv,tta,ogg,asf,wav,w64,aiff,flac,mp3,aac,mov,dsf,iff,caf,au,ac3,eac3,dts,dtshd,truehd,mlp,loas,matroska,mpegts,amr,amrnb,amrwb,mpc,mpc8,shorten,tak \
+        --enable-parser=aac,aac_latm,ac3,amr,dca,flac,mlp,mpegaudio,opus,tak,vorbis \
+        --enable-decoder=ape,wavpack,tta,vorbis,opus,wmav1,wmav2,wmapro,wmalossless,wmavoice,flac,alac,mp3float,mp2float,mp1float,aac,aac_latm,ac3,eac3,dca,truehd,mlp,amrnb,amrwb,mpc7,mpc8,shorten,tak,adpcm_ms,adpcm_ima_wav,adpcm_ima_qt,pcm_alaw,pcm_mulaw,pcm_s16le_planar,pcm_s24le_planar,pcm_bluray,pcm_dvd,dst,dsd_lsbf,dsd_msbf,dsd_lsbf_planar,dsd_msbf_planar,pcm_s8,pcm_u8,pcm_s16le,pcm_s16be,pcm_s24le,pcm_s24be,pcm_s32le,pcm_s32be,pcm_f32le,pcm_f32be,pcm_f64le,pcm_f64be \
         --install-name-dir=@loader_path --extra-libs=-liconv \
         --extra-cflags="-arch $ARCHITECTURE -mmacosx-version-min=26.0" \
         --extra-ldflags="-arch $ARCHITECTURE -mmacosx-version-min=26.0" "${ASSEMBLY_OPTIONS[@]}"
-      make -j "$(sysctl -n hw.ncpu)"
+      make -j "${KMGCCC_BUILD_JOBS:-$(sysctl -n hw.ncpu)}"
       make install
     )
     cmake -S "$ROOT/Dependencies/AudioCodecs" -B "$ARCH_WORK/bridge" \

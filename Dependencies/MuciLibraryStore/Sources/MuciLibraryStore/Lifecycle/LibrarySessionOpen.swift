@@ -6,7 +6,7 @@ public struct LibraryInfo: Sendable, Equatable {
     public var id: String
     public var instanceID: String
     public var displayName: String
-    /// "managed" or "referenced".
+    /// "managed", "referenced", or "undecided" before the first local song.
     public var mode: String
     public var migratedFrom: String?
 }

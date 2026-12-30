@@ -424,6 +424,8 @@ public struct AutomationSystemInfo: Codable, Equatable, Sendable {
 public enum AutomationLibraryMode: String, Codable, Equatable, Sendable {
     case managed
     case referenced
+    /// No local songs yet.
+    case undecided
 }
 
 public struct AutomationLibrarySummary: Codable, Equatable, Sendable, Identifiable {

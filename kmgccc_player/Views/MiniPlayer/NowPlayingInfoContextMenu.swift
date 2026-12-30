@@ -70,7 +70,7 @@ private struct TrackDeletionConfirmation: ViewModifier {
             }
             Button(NSLocalizedString("edit.track.cancel", comment: ""), role: .cancel) { item = nil }
         } message: { request in
-            Text(request.message(actions.deletedSongFiles()))
+            Text(request.message(actions.deletedSongFiles(request.trackIDs)))
         }
     }
 }
@@ -102,20 +102,28 @@ struct TrackMenuSubject: Equatable {
     /// A referenced file outside every source, which the user can point at
     /// its new place.
     let canRelocate: Bool
+    /// `nil`: not known yet.
+    let isOnServer: Bool?
+    /// It can be played from several versions; `nil`: not known yet.
+    let hasVersions: Bool?
     /// The artist line; several names lead to several artists.
     let artist: String
 
-    init(id: UUID, isPlayable: Bool, canRelocate: Bool = false, artist: String = "") {
+    init(id: UUID, isPlayable: Bool, canRelocate: Bool = false, isOnServer: Bool? = nil, hasVersions: Bool? = nil, artist: String = "") {
         self.id = id
         self.artist = artist
         self.isPlayable = isPlayable
         self.canRelocate = canRelocate
+        self.isOnServer = isOnServer
+        self.hasVersions = hasVersions
     }
 
     init(_ track: Track) {
         id = track.id
         artist = track.artist
         isPlayable = track.availability.isPlayable
+        isOnServer = nil
+        hasVersions = track.versions.count > 1
         if track.availability != .available, case let .referenced(locator) = track.mediaLocator {
             canRelocate = locator.sourceMemberships.isEmpty
         } else {
@@ -290,6 +298,19 @@ struct TrackActionMenuContent: View {
             Divider()
         }
 
+        // The popup belongs to the main window.
+        if showsNavigation, subject.hasVersions ?? actions.hasVersions(subject.id) {
+            Button {
+                invokeAction("chooseVersion") {
+                    uiState.versionChoice = TrackVersionChoice(trackID: subject.id, start: onPlay)
+                }
+            } label: {
+                Label("播放其他版本…", systemImage: "square.stack")
+            }
+
+            Divider()
+        }
+
         if showsLike, let setLikeState = actions.setLikeState {
             let isManuallyLiked = currentManualLikeState == .liked
             Button {
@@ -323,6 +344,9 @@ struct TrackActionMenuContent: View {
         }
 
         Divider()
+
+        DownloadMenuItems(downloads: actions.downloads, subject: .tracks([subject.id.uuidString]), isOnServer: subject.isOnServer)
+            .labelStyle(.titleOnly)
 
         if let addToPlaylist = actions.addToPlaylist {
             let playlists = actions.playlists()

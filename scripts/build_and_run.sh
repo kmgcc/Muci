@@ -16,6 +16,10 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 # launch after upgrading from that build, to check release notes, discovery
 # cards and tips; every start with it replays that launch.
 #
+# --identity <name> builds a further installation, "Muci Dev <name>", for work
+# that must not share data with the other development builds. It runs beside
+# them and beside the daily App: only its own processes are ended.
+#
 # --unattended (implies --dev) lets automation scripts drive Muci Dev without a
 # person: App-owned pickers take the path the caller passed and foreground
 # confirmations are answered yes. The App honors it only under the development
@@ -25,6 +29,7 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 # UI hooks and keeps onboarding, release notes, tips, update checks and the
 # seasonal decoration away. Combined with --upgrade-from, prompts still appear.
 DEV_IDENTITY=0
+IDENTITY_NAME=""
 FRESH_START=0
 UPGRADE_FROM=""
 while (($# > 0)); do
@@ -32,6 +37,12 @@ while (($# > 0)); do
         --dev) DEV_IDENTITY=1 ;;
         --unattended) DEV_IDENTITY=1; export KMGCCC_AUTOMATION_UNATTENDED=1 KMGCCC_LOG_PUBLIC=1 ;;
         --fresh) DEV_IDENTITY=1; FRESH_START=1 ;;
+        --identity)
+            DEV_IDENTITY=1
+            IDENTITY_NAME="${2:-}"
+            [[ "$IDENTITY_NAME" =~ ^[a-z][a-z0-9]*$ ]] || { echo "error: --identity needs a name of lowercase letters and digits" >&2; exit 2; }
+            shift
+            ;;
         --test-mode) export KMGCCC_TEST_MODE=1 ;;
         --upgrade-from)
             DEV_IDENTITY=1
@@ -71,9 +82,9 @@ if ((DEV_IDENTITY)); then
         echo "error: --dev and --fresh build the App themselves; unset KMGCCC_PREBUILT_APP" >&2
         exit 2
     fi
-    APP_PRODUCT="Muci Dev"
-    BUNDLE_ID="kmgccc.player.dev"
-    DERIVED_DATA_PATH="${DERIVED_DATA_PATH:-$REPO_ROOT/build/DerivedData-dev}"
+    APP_PRODUCT="Muci Dev${IDENTITY_NAME:+ $IDENTITY_NAME}"
+    BUNDLE_ID="kmgccc.player.dev${IDENTITY_NAME:+.$IDENTITY_NAME}"
+    DERIVED_DATA_PATH="${DERIVED_DATA_PATH:-$REPO_ROOT/build/DerivedData-dev${IDENTITY_NAME:+-$IDENTITY_NAME}}"
     # Sparkle refuses an unknown channel, so the daily release never replaces this App.
     IDENTITY_BUILD_SETTINGS=(
         "APP_BUNDLE_IDENTIFIER=$BUNDLE_ID"
@@ -118,14 +129,14 @@ esac
 case "$MODE" in
     run|--debug|debug|--logs|logs|--telemetry|telemetry|--verify|verify) ;;
     *)
-        echo "usage: $0 [--dev|--fresh|--unattended|--upgrade-from <build>] [--test-mode] [run|--debug|--logs|--telemetry|--verify]" >&2
+        echo "usage: $0 [--dev|--identity <name>|--fresh|--unattended|--upgrade-from <build>] [--test-mode] [run|--debug|--logs|--telemetry|--verify]" >&2
         exit 2
         ;;
 esac
 
 # Only ever touches data that belongs to the development identity.
 reset_dev_data() {
-    local dev_id="kmgccc.player.dev"
+    local dev_id="$BUNDLE_ID"
     local path
 
     for path in \
@@ -134,7 +145,7 @@ reset_dev_data() {
         "$HOME/Library/HTTPStorages/$dev_id" \
         "$HOME/Library/WebKit/$dev_id" \
         "$HOME/Library/Saved Application State/$dev_id.savedState" \
-        "$HOME/Music/Muci Dev"; do
+        "$HOME/Music/$APP_PRODUCT"; do
         if [[ -e "$path" ]]; then
             /usr/bin/trash "$path"
             echo "Moved to Trash: $path"
@@ -198,14 +209,32 @@ acquire_run_lock() {
 }
 
 prepare_for_test() {
+    local pid
+    if [[ -n "$IDENTITY_NAME" ]]; then
+        for pid in $(running_pids); do
+            /bin/kill -TERM "$pid" 2>/dev/null || true
+        done
+        for _ in {1..40}; do
+            [[ -z "$(running_pids)" ]] && return 0
+            sleep 0.25
+        done
+        echo "error: $APP_PRODUCT is still running; quit it first." >&2
+        exit 3
+    fi
     if ! "$PROCESS_PREFLIGHT" --terminate-existing; then
         echo "error: could not clear existing $APP_NAME process(es); refusing to launch another instance." >&2
         exit 3
     fi
 }
 
+# A named identity has its own library, so other Apps are none of its business.
 running_pids() {
-    /usr/bin/pgrep -x "$APP_NAME" || true
+    local pid
+    for pid in $(/usr/bin/pgrep -x "$APP_NAME" || true); do
+        if [[ -z "$IDENTITY_NAME" || "$(/bin/ps -ww -p "$pid" -o command= 2>/dev/null)" == *"/$APP_PRODUCT.app/Contents/MacOS/$APP_NAME"* ]]; then
+            printf '%s\n' "$pid"
+        fi
+    done
 }
 
 wait_for_single_process() {
@@ -228,7 +257,7 @@ wait_for_single_process() {
 
         if ((pid_count > 1)); then
             echo "error: more than one $APP_NAME process appeared after launch; clearing all exact matches." >&2
-            "$PROCESS_PREFLIGHT" --terminate-existing || true
+            if [[ -n "$IDENTITY_NAME" ]]; then /bin/kill -TERM $pids || true; else "$PROCESS_PREFLIGHT" --terminate-existing || true; fi
             return 1
         fi
         sleep 0.25
@@ -253,6 +282,7 @@ echo "========================================"
 
 mkdir -p "$(dirname "$BUILD_LOG")"
 XCODEBUILD_EXTRA_ARGS=(-showBuildTimingSummary)
+if [[ -n "${KMGCCC_BUILD_JOBS:-}" ]]; then XCODEBUILD_EXTRA_ARGS+=(-jobs "$KMGCCC_BUILD_JOBS"); fi
 if [[ "$CONFIGURATION" == "Release" ]]; then
     # Override inherited coverage settings without changing -O or WMO.
     XCODEBUILD_EXTRA_ARGS+=(ENABLE_CODE_COVERAGE=NO CLANG_ENABLE_CODE_COVERAGE=NO CLANG_COVERAGE_MAPPING=NO)

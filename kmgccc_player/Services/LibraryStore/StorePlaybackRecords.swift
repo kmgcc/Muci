@@ -83,6 +83,19 @@ final class StoreStatsWriter {
         }
     }
 
+    /// Statistics changed by others: a like that came from a server.
+    func changed(_ ids: Set<String>) {
+        let held = ids.compactMap(UUID.init(uuidString:)).filter { waiting[$0] == nil && cache?.cachedStats(for: $0) != nil }
+        guard !held.isEmpty else { return }
+        let store = store
+        Task {
+            guard let stored = try? await store.reading({ try $0.trackStats(held.map(\.uuidString)) }) else { return }
+            for id in held where waiting[id] == nil {
+                if let stats = stored[id.uuidString] { cache?.replaceStats(for: id, with: TrackPreferenceStats(stats)) }
+            }
+        }
+    }
+
     private func finish(_ trackID: UUID, stored: TrackStats?) {
         let left = (waiting[trackID] ?? 1) - 1
         waiting[trackID] = left > 0 ? left : nil

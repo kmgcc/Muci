@@ -146,9 +146,9 @@ struct FullscreenMiniPlayerView: View {
     private var playbackModeExpandedWidth: CGFloat { layoutMetrics.playbackModeExpandedWidth }
     private var playbackModeCollapsedWidth: CGFloat { layoutMetrics.playbackModeCollapsedWidth }
     private var playbackModeOccupancyWidth: CGFloat {
-        let expandedWidth = playbackCoordinator.stablePresentation.source.isExternal
-            ? layoutMetrics.externalPlaybackModeExpandedWidth
-            : playbackModeExpandedWidth
+        let expandedWidth = playbackCoordinator.stablePresentation.source.usesMuciQueue
+            ? playbackModeExpandedWidth
+            : layoutMetrics.externalPlaybackModeExpandedWidth
         return isPlaybackModeExpanded ? expandedWidth : playbackModeCollapsedWidth
     }
     private var hPadding: CGFloat { layoutMetrics.horizontalPadding }
@@ -413,6 +413,8 @@ struct FullscreenMiniPlayerView: View {
             spectrumBaselineCount: 7,
             progress: progressDisplayTime(for: presentation),
             duration: presentation.duration,
+            playable: playbackCoordinator.playbackProgress.playable,
+            isBuffering: presentation.isBuffering,
             isSeekEnabled: presentation.isSeekEnabled,
             onSeek: { seekTime in
                 onInteraction()
@@ -868,7 +870,7 @@ private struct FullscreenMiniPlayerLeftSection: View, Equatable {
                 removeFromPlaylistName: sourcePlaylist?.name,
                 diagnosticSurface: "MiniPlayerContextMenu"
             )
-            if presentation.source.isExternal, presentation.externalStableKey != nil {
+            if presentation.canEditExternalInfo {
                 Divider()
                 Button {
                     let actionToken = ContextMenuDiagnostics.beginActionInvoke(
@@ -882,7 +884,7 @@ private struct FullscreenMiniPlayerLeftSection: View, Equatable {
                     Label("编辑外部播放覆盖信息", systemImage: "slider.horizontal.3")
                 }
             }
-        } else if presentation.source.isExternal, presentation.externalStableKey != nil {
+        } else if presentation.canEditExternalInfo {
             Divider()
             Button {
                 let actionToken = ContextMenuDiagnostics.beginActionInvoke(

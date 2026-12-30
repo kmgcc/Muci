@@ -65,6 +65,29 @@ final class StoreTrackEditor {
         }
     }
 
+    // MARK: Sources
+
+    func sources(of id: UUID) async throws -> TrackSources {
+        guard let session else { throw StoreLibrarySessionError.closed }
+        return try await session.read { try $0.trackSources(id.uuidString).value }
+    }
+
+    /// Whether the song `track` is playing from `version`.
+    func isPlaying(_ version: String, of track: UUID) -> Bool {
+        guard let current = session?.playback?.playerViewModel.currentTrack, current.id == track else { return false }
+        return current.playing.trackID.uuidString == version
+    }
+
+    func merge(_ ids: [String]) async throws {
+        guard let session else { throw StoreLibrarySessionError.closed }
+        try await session.write { try await $0.linkRecording(ids) }
+    }
+
+    func separate(_ id: String) async throws {
+        guard let session else { throw StoreLibrarySessionError.closed }
+        try await session.write { try await $0.separateRecording(id) }
+    }
+
     /// The `Track` playback and lyrics search use for these IDs.
     func playbackTracks(_ ids: [UUID]) async -> [Track] {
         guard let session, let playback = session.playback else { return [] }

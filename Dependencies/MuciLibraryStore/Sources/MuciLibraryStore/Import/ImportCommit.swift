@@ -322,7 +322,7 @@ extension LibraryStore {
     /// Track rows with their source values, then what those values show
     /// (columns, artists, album: the same code as an edit), then credits,
     /// artwork, lyrics and motion links.
-    private func insertTracks(_ db: Database, _ tracks: [ImportedTrack], asset: String, origin: (path: String, stat: ImportFileStat)?,
+    func insertTracks(_ db: Database, _ tracks: [ImportedTrack], asset: String, origin: (path: String, stat: ImportFileStat)?,
                               context: inout CommandContext) throws -> [String] {
         let fingerprint = origin.map { Self.originJSON(path: $0.path, stat: $0.stat) }
         let insert = try db.cachedStatement(sql: """
@@ -410,7 +410,7 @@ extension LibraryStore {
 
     /// Artists the file names one by one: a name with a separator in it
     /// stays one artist.
-    private func putCredits(_ db: Database, trackID: String, names: [String], context: inout CommandContext) throws {
+    func putCredits(_ db: Database, trackID: String, names: [String], context: inout CommandContext) throws {
         var seen: Set<String> = []
         let names = names.map { LibraryText.collapsedWhitespace($0) }.filter { !$0.isEmpty && seen.insert(LibraryText.normalizeArtist($0)).inserted }
         guard !names.isEmpty else { return }
@@ -575,7 +575,11 @@ extension LibraryStore {
         let followed = try applyBindings(db, tracks, context: &context)[playlist] ?? []
         let chosenFolders = destination.isManual ? try tracksUnder(db, destination.boundFolders, among: tracks) : followed
         let byHand = tracks.filter { !followed.contains($0) || !chosenFolders.contains($0) }
-        if !byHand.isEmpty { _ = try insertEntries(db, playlist: playlist, trackIDs: byHand, at: nil, context: &context) }
+        if !byHand.isEmpty {
+            let result = try insertEntries(db, playlist: playlist, trackIDs: byHand, at: nil, context: &context)
+            // A server's playlist takes none of the files that came in.
+            guard result.elsewhere == 0 else { return }
+        }
         let added = tracks.filter { !before.contains($0) }.count
         outcome.playlistAdditions += added
         outcome.playlistMembers += tracks.count - added

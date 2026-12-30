@@ -42,6 +42,8 @@ nonisolated struct AudioDecoderInfo: Decodable, Sendable {
     var compilation: String?
     var artwork: String?
     var lossless: Bool?
+    var estimatedFrames: Bool?
+    var bitrateKbps: Int?
     var channelMask: UInt64?
     var programStart: Int64?
     var area: Int?
@@ -53,24 +55,31 @@ nonisolated struct AudioDecoderInfo: Decodable, Sendable {
             bitDepth: bitDepth > 0 ? bitDepth : nil, channelCount: channels)
         properties.decodedSampleRateHz = Int(sampleRate)
         properties.isLossless = lossless
+        properties.bitrateKbps = bitrateKbps
         return properties
     }
 }
 
 nonisolated final class AudioCodecRuntime: @unchecked Sendable {
     typealias Open = @convention(c) (UnsafePointer<CChar>, Int32, Int32) -> UnsafeMutableRawPointer?
+    typealias OpenStream = @convention(c) (UnsafeRawPointer, Double) -> UnsafeMutableRawPointer?
     typealias Info = @convention(c) (UnsafeMutableRawPointer) -> UnsafePointer<CChar>
     typealias Read = @convention(c) (UnsafeMutableRawPointer, UnsafeMutablePointer<Float>, Int32) -> Int32
     typealias Seek = @convention(c) (UnsafeMutableRawPointer, Int64) -> Int32
     typealias Close = @convention(c) (UnsafeMutableRawPointer) -> Void
     typealias Failure = @convention(c) () -> UnsafePointer<CChar>
+    typealias IsOther = @convention(c) (UnsafePointer<CChar>) -> Int32
+    typealias End = @convention(c) (UnsafeMutableRawPointer) -> Int64
     static let shared: Result<AudioCodecRuntime, Error> = Result { try AudioCodecRuntime() }
     let open: Open
+    let openStream: OpenStream
     let info: Info
     let read: Read
     let seek: Seek
     let close: Close
     let failure: Failure
+    let isOtherFormat: IsOther
+    let end: End
     private let library: UnsafeMutableRawPointer
 
     private init() throws {
@@ -82,11 +91,14 @@ nonisolated final class AudioCodecRuntime: @unchecked Sendable {
         }
         do {
             open = try symbol("kmg_audio_open", as: Open.self)
+            openStream = try symbol("kmg_audio_open_timed_stream", as: OpenStream.self)
             info = try symbol("kmg_audio_info", as: Info.self)
             read = try symbol("kmg_audio_read", as: Read.self)
             seek = try symbol("kmg_audio_seek", as: Seek.self)
             close = try symbol("kmg_audio_close", as: Close.self)
             failure = try symbol("kmg_audio_error", as: Failure.self)
+            isOtherFormat = try symbol("kmg_audio_is_other_format", as: IsOther.self)
+            end = try symbol("kmg_audio_end", as: End.self)
             self.library = library
         } catch {
             dlclose(library)
@@ -103,6 +115,8 @@ nonisolated final class AudioDecoderResource: @unchecked Sendable {
     let provider: any RendererPCMProvider
     let sourceFile: AVAudioFile?
     let processingFormat: AVAudioFormat
+    /// Set for a song from a server.
+    let remote: RemoteAudio?
     private var backingResource: AudioDecoderResource?
     var length: AVAudioFramePosition { provider.totalFrames }
     var sampleRate: Double { provider.sourceSampleRate }
@@ -126,8 +140,9 @@ nonisolated final class AudioDecoderResource: @unchecked Sendable {
         readPosition += Int64(pcm.frames)
     }
 
-    init(info: AudioDecoderInfo, provider: any RendererPCMProvider, sourceFile: AVAudioFile? = nil) throws {
+    init(info: AudioDecoderInfo, provider: any RendererPCMProvider, sourceFile: AVAudioFile? = nil, remote: RemoteAudio? = nil) throws {
         self.info = info
+        self.remote = remote
         self.provider = AudioCursorPCMProvider(source: provider)
         self.sourceFile = sourceFile
         if let sourceFile {
@@ -159,7 +174,8 @@ nonisolated final class AudioDecoderResource: @unchecked Sendable {
 
     func makeProvider(startingFrame: Int64 = 0, frameCount: AVAudioFrameCount? = nil) -> any RendererPCMProvider {
         AudioRegionPCMProvider(source: provider, start: startingFrame,
-            length: frameCount.map(Int64.init) ?? max(0, length - startingFrame))
+            length: frameCount.map(Int64.init) ?? max(0, length - startingFrame),
+            followsSourceEnd: frameCount == nil && info.estimatedFrames == true)
     }
 }
 
@@ -171,42 +187,48 @@ nonisolated enum AudioDecoderFactory {
         return try selection.map { try resource.selecting($0) } ?? resource
     }
 
-    static func openPhysical(_ url: URL, selection: AudioMediaSelection? = nil) throws -> AudioDecoderResource {
+    /// Core Audio looks into a file for its format, except into one named
+    /// .mp3: that it reads as MP3 whatever it holds.
+    static func needsCodecLibrary(_ url: URL) -> Bool {
         let ext = url.pathExtension.lowercased()
-        let resource: AudioDecoderResource
-        if extendedExtensions.contains(ext) || ext == "iso" {
+        if extendedExtensions.contains(ext) || ext == "iso" { return true }
+        guard ext == "mp3", let runtime = try? AudioCodecRuntime.shared.get() else { return false }
+        return url.path.withCString { runtime.isOtherFormat($0) } != 0
+    }
+
+    static func openPhysical(_ url: URL, selection: AudioMediaSelection? = nil) throws -> AudioDecoderResource {
+        func withLibrary() throws -> AudioDecoderResource {
             let provider = try NativeAudioPCMProvider(url: url, area: selection?.area ?? -1,
-                track: ext == "iso" ? 0 : 1)
-            resource = try AudioDecoderResource(info: provider.info, provider: provider)
-        } else {
-            let file: AVAudioFile
-            do { file = try AVAudioFile(forReading: url) }
-            catch {
-                guard ["wav", "wave", "aif", "aiff", "aifc"].contains(ext) else { throw error }
-                let provider = try NativeAudioPCMProvider(url: url, area: -1, track: 1)
-                let decoded = try AudioDecoderResource(info: provider.info, provider: provider)
-                return decoded
-            }
-            let format = file.processingFormat
-            guard file.length > 0, format.sampleRate.isFinite, format.sampleRate > 0,
-                  format.channelCount > 0 else { throw AudioDecodingError.invalidRange }
-            let provider = AVFilePCMProvider(file: file)
-            let description = file.fileFormat.streamDescription.pointee
-            let codec = codecName(for: description.mFormatID) ?? ext.uppercased()
-            var bits = Int(description.mBitsPerChannel)
-            if codec == "ALAC" { bits = [1: 16, 2: 20, 3: 24, 4: 32][description.mFormatFlags] ?? bits }
-            if codec == "FLAC", let handle = try? FileHandle(forReadingFrom: url) {
-                defer { try? handle.close() }
-                if let bytes = try? handle.read(upToCount: 26), bytes.count == 26, bytes.starts(with: Data("fLaC".utf8)) {
-                    bits = Int((bytes[20] & 1) << 4 | bytes[21] >> 4) + 1
-                }
-            }
-            var info = AudioDecoderInfo(sampleRate: format.sampleRate, sourceSampleRate: format.sampleRate,
-                channels: Int(format.channelCount), bitDepth: bits, frames: file.length, codec: codec)
-            info.lossless = ["PCM", "FLAC", "ALAC"].contains(codec)
-            resource = try AudioDecoderResource(info: info, provider: provider, sourceFile: file)
+                track: url.pathExtension.lowercased() == "iso" ? 0 : 1)
+            return try AudioDecoderResource(info: provider.info, provider: provider)
         }
-        return resource
+        if needsCodecLibrary(url) { return try withLibrary() }
+        do { return try openWithCoreAudio(url) } catch {
+            do { return try withLibrary() } catch _ { throw error }
+        }
+    }
+
+    private static func openWithCoreAudio(_ url: URL) throws -> AudioDecoderResource {
+        let ext = url.pathExtension.lowercased()
+        let file = try AVAudioFile(forReading: url)
+        let format = file.processingFormat
+        guard file.length > 0, format.sampleRate.isFinite, format.sampleRate > 0,
+              format.channelCount > 0 else { throw AudioDecodingError.invalidRange }
+        let provider = AVFilePCMProvider(file: file)
+        let description = file.fileFormat.streamDescription.pointee
+        let codec = codecName(for: description.mFormatID) ?? ext.uppercased()
+        var bits = Int(description.mBitsPerChannel)
+        if codec == "ALAC" { bits = [1: 16, 2: 20, 3: 24, 4: 32][description.mFormatFlags] ?? bits }
+        if codec == "FLAC", let handle = try? FileHandle(forReadingFrom: url) {
+            defer { try? handle.close() }
+            if let bytes = try? handle.read(upToCount: 26), bytes.count == 26, bytes.starts(with: Data("fLaC".utf8)) {
+                bits = Int((bytes[20] & 1) << 4 | bytes[21] >> 4) + 1
+            }
+        }
+        var info = AudioDecoderInfo(sampleRate: format.sampleRate, sourceSampleRate: format.sampleRate,
+            channels: Int(format.channelCount), bitDepth: bits, frames: file.length, codec: codec)
+        info.lossless = ["PCM", "FLAC", "ALAC"].contains(codec)
+        return try AudioDecoderResource(info: info, provider: provider, sourceFile: file)
     }
 
     static func codecName(for formatID: AudioFormatID) -> String? {
@@ -243,6 +265,8 @@ nonisolated enum AudioDecoderFactory {
 }
 
 nonisolated final class NativeAudioPCMProvider: RendererPCMProvider, @unchecked Sendable {
+    /// Keeps what the decoder reads from alive as long as the decoder.
+    private let stream: AnyObject?
     private let runtime: AudioCodecRuntime
     private let handle: UnsafeMutableRawPointer
     let info: AudioDecoderInfo
@@ -258,25 +282,34 @@ nonisolated final class NativeAudioPCMProvider: RendererPCMProvider, @unchecked 
             kAudioChannelLabel_VerticalHeightLeft, kAudioChannelLabel_VerticalHeightCenter,
             kAudioChannelLabel_VerticalHeightRight, kAudioChannelLabel_TopBackLeft,
             kAudioChannelLabel_TopBackCenter, kAudioChannelLabel_TopBackRight]
-        let mask = info.channelMask ?? 0
+        // Plain mono and stereo files often leave their layout out.
+        let mask = info.channelMask ?? (info.channels == 1 ? 0b100 : info.channels == 2 ? 0b11 : 0)
         let ordered = labels.indices.filter { mask & (UInt64(1) << $0) != 0 }.map { UInt32(labels[$0]) }
         let known = ordered.count == info.channels && mask >> labels.count == 0
         return DSPAudioFormat(sampleRate: info.sampleRate, channelCount: info.channels,
             rawLayoutData: nil, channelLabels: known ? ordered : nil, layoutIsKnown: known)
     }
 
-    init(url: URL, area: Int, track: Int) throws {
-        let runtime = try AudioCodecRuntime.shared.get()
-        guard let handle = url.path.withCString({ runtime.open($0, Int32(area), Int32(track)) }) else {
-            throw runtime.error()
+    convenience init(url: URL, area: Int, track: Int) throws {
+        try self.init(stream: nil) { runtime in
+            url.path.withCString { runtime.open($0, Int32(area), Int32(track)) }
         }
+    }
+
+    /// `open` runs on the calling thread, and so may wait for `stream`.
+    init(stream: AnyObject?, open: (AudioCodecRuntime) -> UnsafeMutableRawPointer?) throws {
+        let runtime = try AudioCodecRuntime.shared.get()
+        guard let handle = open(runtime) else { throw runtime.error() }
         do {
             let data = Data(String(cString: runtime.info(handle)).utf8)
             info = try JSONDecoder().decode(AudioDecoderInfo.self, from: data)
+            self.stream = stream
             self.runtime = runtime
             self.handle = handle
         } catch { runtime.close(handle); throw error }
     }
+    /// Where a song of estimated length really ended, once decoding got there.
+    var reachedEnd: Int64? { let end = runtime.end(handle); return end < 0 ? nil : end }
     deinit { runtime.close(handle) }
     func nextChunk(maxFrames: AVAudioFrameCount) throws -> CanonicalPCM? {
         guard maxFrames > 0, maxFrames <= Int32.max else { throw AudioDecodingError.invalidRange }
@@ -297,22 +330,29 @@ nonisolated final class NativeAudioPCMProvider: RendererPCMProvider, @unchecked 
 nonisolated final class AudioRegionPCMProvider: RendererPCMProvider, @unchecked Sendable {
     let source: any RendererPCMProvider
     let start: Int64
-    let totalFrames: Int64
+    private let fixedLength: Int64?
+    var hasVariableLength: Bool { fixedLength == nil }
+    var totalFrames: Int64 { fixedLength ?? max(0, source.totalFrames - start) }
     private var position: Int64 = 0
     private var needsSeek = true
     var sourceChannelCount: Int { source.sourceChannelCount }
     var sourceSampleRate: Double { source.sourceSampleRate }
     var sourceDSPFormat: DSPAudioFormat { source.sourceDSPFormat }
-    init(source: any RendererPCMProvider, start: Int64, length: Int64) {
+    init(source: any RendererPCMProvider, start: Int64, length: Int64, followsSourceEnd: Bool = false) {
         self.source = source
         self.start = max(0, min(start, source.totalFrames))
-        totalFrames = max(0, min(length, source.totalFrames - self.start))
+        fixedLength = followsSourceEnd ? nil : max(0, min(length, source.totalFrames - self.start))
     }
     func nextChunk(maxFrames: AVAudioFrameCount) throws -> CanonicalPCM? {
-        guard position < totalFrames, maxFrames > 0 else { return nil }
+        let end = totalFrames
+        guard position < end, maxFrames > 0 else { return nil }
         if needsSeek { try source.seek(to: start + position); needsSeek = false }
-        let requested = AVAudioFrameCount(min(Int64(maxFrames), totalFrames - position))
-        guard let pcm = try source.nextChunk(maxFrames: requested) else { throw AudioDecodingError.invalidRange }
+        let requested = AVAudioFrameCount(min(Int64(maxFrames), end - position))
+        guard let pcm = try source.nextChunk(maxFrames: requested) else {
+            // EOF can settle between the range check and the read.
+            if hasVariableLength, position >= totalFrames { return nil }
+            throw AudioDecodingError.invalidRange
+        }
         position += Int64(pcm.frames)
         return pcm
     }
@@ -320,13 +360,23 @@ nonisolated final class AudioRegionPCMProvider: RendererPCMProvider, @unchecked 
         guard position >= 0, position <= totalFrames else { throw AudioDecodingError.invalidRange }
         self.position = position
         needsSeek = true
+        if source.mayWait {
+            try source.seek(to: start + position)
+            needsSeek = false
+        }
+    }
+    var mayWait: Bool { source.mayWait }
+    func readiness(at position: AVAudioFramePosition, frames: AVAudioFramePosition) -> RendererPCMReadiness {
+        guard position < totalFrames else { return .ended }
+        return source.readiness(at: start + position, frames: min(frames, totalFrames - position))
     }
     func setDSPReadAheadEnabled(_ enabled: Bool) { source.setDSPReadAheadEnabled(enabled) }
     func peekChunk(at position: AVAudioFramePosition, maxFrames: AVAudioFrameCount,
         restoringTo restorePosition: AVAudioFramePosition) throws -> CanonicalPCM? {
-        guard restorePosition >= 0, restorePosition <= totalFrames else { throw AudioDecodingError.invalidRange }
-        let offset = max(0, min(position, totalFrames))
-        let count = AVAudioFrameCount(min(Int64(maxFrames), totalFrames - offset))
+        let end = totalFrames
+        guard restorePosition >= 0, restorePosition <= end else { throw AudioDecodingError.invalidRange }
+        let offset = max(0, min(position, end))
+        let count = AVAudioFrameCount(min(Int64(maxFrames), end - offset))
         guard count > 0 else { return nil }
         let pcm = try source.peekChunk(at: start + offset, maxFrames: count, restoringTo: start + restorePosition)
         self.position = restorePosition
@@ -355,6 +405,10 @@ nonisolated final class AudioCursorPCMProvider: RendererPCMProvider, @unchecked 
         guard position != self.position else { return }
         try source.seek(to: position)
         self.position = position
+    }
+    var mayWait: Bool { source.mayWait }
+    func readiness(at position: AVAudioFramePosition, frames: AVAudioFramePosition) -> RendererPCMReadiness {
+        source.readiness(at: position, frames: frames)
     }
     func setDSPReadAheadEnabled(_ enabled: Bool) { source.setDSPReadAheadEnabled(enabled) }
     func peekChunk(at position: AVAudioFramePosition, maxFrames: AVAudioFrameCount,

@@ -497,6 +497,7 @@ extension MusicLibraryMode {
         switch self {
         case .managed: return "复制到资料库"
         case .referenced: return "保留原位置"
+        case .undecided: return "尚未选择"
         }
     }
 }

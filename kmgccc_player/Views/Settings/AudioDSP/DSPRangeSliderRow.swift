@@ -165,7 +165,9 @@ struct DSPRangeSliderRow: View {
     }
 
     private var accessibilityValue: String {
-        let displayed = min(max(value, range.lowerBound), range.upperBound)
+        // A custom slider may count in other units than the value.
+        let bounds = customSliderBinding == nil ? range : freeRange ?? range
+        let displayed = min(max(value, bounds.lowerBound), bounds.upperBound)
         let number = numberFormatter?(displayed) ?? displayed.formatted(
             .number.grouping(.never).precision(.fractionLength(fractionDigits))
         )

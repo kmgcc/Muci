@@ -43,6 +43,13 @@ CONFIGURATION=Release ./scripts/build_and_run.sh
 
 默认资料库位于 `~/Music/Muci Dev/`，构建产物位于 `build/DerivedData-dev/`。启动前仍会结束正在运行的 Muci。
 
+`--identity <名称>` 另建一份独立安装 “Muci Dev <名称>”，偏好、资料库、缓存与系统权限均不与其他版本共用，适合改动数据库结构的分支。它与日常 Muci、Muci Dev 同时运行，启动前只结束自己。`dev-app.sh` 通过 `KMGCCC_DEV_IDENTITY=<名称>` 操作它。
+
+```sh
+./scripts/build_and_run.sh --identity sources --test-mode
+KMGCCC_DEV_IDENTITY=sources ./scripts/dev-app.sh state
+```
+
 ### `build_app.sh`
 
 构建 App 并执行 bundle 完整性检查，默认保留 DerivedData 缓存。该入口显式禁用本机构建扩展；需要全新构建时使用 `CLEAN_BUILD=1`，也可通过 `DERIVED_DATA_PATH` 指定独立目录。

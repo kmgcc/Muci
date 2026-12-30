@@ -36,6 +36,16 @@ struct StoreDetailHeaderView: View {
 
     @State private var isShowingDescriptionReader = false
     @State private var isEditing = false
+    @State private var downloadOffer = LibraryDownloads.Offer()
+    @Environment(\.libraryTrackActions) private var trackActions
+
+    private struct DownloadKey: Equatable {
+        let selection: BrowseSelection?
+        let downloads: ServerDownloads?
+        /// Changes with the number of songs.
+        let hasTracks: [String]
+    }
+
     @State private var editTitle = ""
     @State private var editDescription = ""
     @State private var isImportingArtwork = false
@@ -79,6 +89,11 @@ struct StoreDetailHeaderView: View {
         .task(id: CoverKey(identity: artworkSource.identity, pixelSide: pixelSide)) { await loadArtwork() }
         .task(id: ColorKey(identity: artworkSource.identity, isDark: colorScheme == .dark)) { await loadColors() }
         .onChange(of: header.artwork == nil && header.hasTracks, initial: true) { requestMissingArtwork() }
+        .task(id: DownloadKey(selection: selection, downloads: trackActions.downloads?.state, hasTracks: header.metadata)) {
+            guard let selection, let downloads = trackActions.downloads else { return downloadOffer = .init() }
+            let offer = await downloads.pageOffer(selection)
+            if !Task.isCancelled { downloadOffer = offer }
+        }
         .environment(\.libraryPresentedAccentColor, appearance.accent ?? themeStore.accentColor)
         .environment(\.libraryHeaderSemanticPalette, appearance.palette)
         .environment(\.libraryHeaderForegroundPalette, appearance.foreground)
@@ -234,7 +249,8 @@ struct StoreDetailHeaderView: View {
                                      symbolName: "pencil", action: edit)
                         .help(header.kind == .playlist ? (isEditing ? "保存" : "编辑") : "编辑信息")
                 }
-                if case .playlist(let id) = selection, let session, !session.isManaged {
+                downloadButton
+                if case .playlist(let id) = selection, let session, session.capabilities.followsFolders, header.server == nil {
                     PlaylistSourceButton(session: session, playlistID: id, playlistName: header.title, isEditing: isEditing, buttonHeight: buttonHeight)
                         .id(id)
                 }
@@ -242,6 +258,33 @@ struct StoreDetailHeaderView: View {
         }
         .frame(minWidth: 0, maxWidth: .infinity, minHeight: Self.artworkSide, maxHeight: Self.artworkSide,
                alignment: .leading)
+    }
+
+    /// Asks for the page's songs, then shows them arrive, then is gone.
+    @ViewBuilder
+    private var downloadButton: some View {
+        if let downloads = trackActions.downloads, let selection {
+            if !downloadOffer.waiting.isEmpty {
+                let total = downloadOffer.remove.count, done = total - downloadOffer.waiting.count
+                let service = downloads.session?.downloads
+                let arriving = service?.arriving.map { downloadOffer.waiting.contains($0.trackID) } == true ? service?.arrivingFraction ?? 0 : 0
+                HeaderDownloadProgress(fraction: (Double(done) + arriving) / Double(total), colorScheme: colorScheme, buttonHeight: buttonHeight)
+                    .help("正在下载，已完成 \(done) / \(total) 首")
+                    .accessibilityElement()
+                    .accessibilityLabel("正在下载，已完成 \(done) / \(total) 首")
+            } else if !downloadOffer.download.isEmpty, !downloadOffer.isFollowed {
+                HeaderEditButton(isEditing: false, colorScheme: colorScheme, buttonHeight: buttonHeight, symbolName: "arrow.down") {
+                    let asked = downloadOffer
+                    // At once; the list of downloads follows a moment later.
+                    downloadOffer.waiting = asked.download
+                    downloadOffer.remove = Array(Set(asked.remove).union(asked.download))
+                    let request = downloads.download(.page(selection), asked)
+                    Task { if await !request.value { downloadOffer = asked } }
+                }
+                .help("下载")
+                .accessibilityLabel("下载")
+            }
+        }
     }
 
     private var topContent: some View {
@@ -313,7 +356,8 @@ struct StoreDetailHeaderView: View {
     private var canEdit: Bool {
         guard session != nil else { return false }
         switch selection {
-        case .playlist, .album, .artist: return true
+        case .playlist: return header.server?.isEditable != false
+        case .album, .artist: return true
         default: return false
         }
     }

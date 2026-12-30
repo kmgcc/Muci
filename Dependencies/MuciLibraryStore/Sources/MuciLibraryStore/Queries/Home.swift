@@ -53,7 +53,7 @@ extension LibraryStore {
         let weekStart = Self.epochMs(week.start)
         let weekEnd = Self.epochMs(week.end)
         return try snapshot { db in
-            let trackCount = try Int.fetchOne(db, sql: "SELECT count(*) FROM track") ?? 0
+            let trackCount = try Int.fetchOne(db, sql: "SELECT count(*) FROM track WHERE id NOT IN (\(Self.mergedTracks))") ?? 0
             let weekly = try Row.fetchOne(db, sql: """
                 SELECT count(*) AS plays, coalesce(sum(played_ms), 0) AS played
                 FROM playback_event WHERE played_at >= ? AND played_at < ? AND \(Self.isPlay)
@@ -82,7 +82,7 @@ extension LibraryStore {
 
     /// Available tracks with a cover, for a pick weighted like shuffle.
     public func homeHeroCandidates() throws -> Snapshot<[ShuffleCandidate]> {
-        try snapshot { db in try Self.shuffleCandidates(db, where: "t.availability = 'available' AND t.has_artwork") }
+        try snapshot { db in try Self.shuffleCandidates(db, where: "\(Self.isPlayable) AND t.id NOT IN (\(Self.mergedTracks)) AND t.has_artwork") }
     }
 
     /// Every played song: what a single shuffle weight is measured against.
@@ -136,7 +136,7 @@ extension LibraryStore {
                   LEFT JOIN track_stats s ON s.track_id = t.id
                   JOIN resource_link rl ON rl.owner_type = 'track' AND rl.owner_id = t.id AND rl.role = 'artwork'
                                         AND rl.resource_hash IS NOT NULL
-                  WHERE pe.playlist_id IN (SELECT value FROM json_each(?)) AND t.availability = 'available'
+                  WHERE pe.playlist_id IN (SELECT value FROM json_each(?)) AND \(Self.isPlayable)
                 ) WHERE n <= ? ORDER BY playlist_id, n
                 """, arguments: [EffectiveMetadata.jsonArray(playlistIDs), limit]) {
                 result[row["playlist_id"], default: []].append(Self.homeTrack(row))

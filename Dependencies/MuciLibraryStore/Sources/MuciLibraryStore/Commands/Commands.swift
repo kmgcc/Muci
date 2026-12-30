@@ -187,6 +187,8 @@ struct CommandContext {
     let seq: Int64
     let now: Int64
     var batch: LibraryChangeBatch
+    /// Something was noted that no reader sees: kept without a change batch.
+    var keepsRecords = false
 
     init(seq: Int64, now: Int64) {
         self.seq = seq
@@ -231,7 +233,10 @@ extension LibraryStore {
                 var context = CommandContext(seq: seq, now: now)
                 try LibraryRevision.check(db, expected)
                 try body(db, &context)
-                guard !context.batch.isEmpty else { return .rollback }
+                guard !context.batch.isEmpty else { return context.keepsRecords ? .commit : .rollback }
+                // A row shows, and playback uses, every song of its recording.
+                let touched = context.batch.media.union(context.batch.tracksUpdated.keys)
+                context.batch.media.formUnion(try Self.otherVersions(db, of: touched).values.joined())
                 // Membership counts as a change of the playlist.
                 if !context.batch.playlistEntries.isEmpty {
                     try db.execute(sql: "UPDATE playlist SET updated_seq = ? WHERE id IN (SELECT value FROM json_each(?))",

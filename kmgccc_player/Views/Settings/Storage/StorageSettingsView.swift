@@ -174,7 +174,7 @@ struct StorageSettingsView: View {
     }
 
     private var musicCategory: StorageCategory {
-        appSession.activeLibraryMode == .referenced ? .externalMusic : .music
+        appSession.libraryCapabilities?.storesAudio == false ? .externalMusic : .music
     }
 
     private var categoryColors: [StorageCategory: Color] {
@@ -384,7 +384,7 @@ private extension StorageCategory {
         case .backups: "资料库数据库的副本"
         case .indexes: "搜索索引，可以由资料库重新生成"
         case .artworkCache: "列表与播放界面所用的各尺寸封面"
-        case .onlineCache: "在线封面候选、外部播放结果与歌词库索引"
+        case .onlineCache: "播放过的网络歌曲、在线封面候选、外部播放结果与歌词库索引"
         case .otherCache: "主题色、首页快照、导入暂存与旧版本留下的文件"
         case .appData: "设置、音效预设、皮肤与诊断记录"
         }

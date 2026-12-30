@@ -16,6 +16,7 @@ struct PlaylistListRow: View {
     let description: String
     let trackCount: Int
     let durationSeconds: Double
+    var serverName: String?
     let artworkIdentity: String
     let loadArtwork: () async -> NSImage?
     var titleColor: Color = .primary
@@ -108,6 +109,9 @@ struct PlaylistListRow: View {
                 Text("\(trackCount) 首歌曲")
                 if durationSeconds > 0 {
                     Text(Self.formattedDuration(durationSeconds))
+                }
+                if let serverName {
+                    Label(serverName, systemImage: "server.rack")
                 }
             }
             .font(.system(size: 11))

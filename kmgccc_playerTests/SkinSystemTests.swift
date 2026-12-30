@@ -1302,18 +1302,20 @@ final class SkinFullscreenCapabilityTests: XCTestCase {
     }
 
     func testNowPlayingMenuCapabilitiesFollowSourceAndData() {
-        XCTAssertFalse(NowPlayingMenuCapabilities(
-            source: .local, externalStableKey: "external-key", hasMusicEnrichment: false
-        ).showsExternalOverride)
-        XCTAssertTrue(NowPlayingMenuCapabilities(
-            source: .appleMusic, externalStableKey: "external-key", hasMusicEnrichment: false
-        ).showsExternalOverride)
-        XCTAssertFalse(NowPlayingMenuCapabilities(
-            source: .appleMusic, externalStableKey: nil, hasMusicEnrichment: false
-        ).showsExternalOverride)
-        XCTAssertTrue(NowPlayingMenuCapabilities(
-            source: .local, externalStableKey: nil, hasMusicEnrichment: true
-        ).showsMusicEnrichment)
+        func menu(_ base: NowPlayingPresentation, key: String?, isEnriched: Bool = false) -> NowPlayingMenuCapabilities {
+            var presentation = base
+            presentation.externalStableKey = key
+            if isEnriched {
+                let query = MusicEnrichmentQuery(key: "k", title: "Song", artist: "", album: "", duration: 1)
+                presentation.musicEnrichment = MusicEnrichmentSnapshot(record: MusicEnrichmentRecord(query: query))
+            }
+            return NowPlayingMenuCapabilities(presentation)
+        }
+        XCTAssertFalse(menu(.emptyLocal, key: "external-key").showsExternalOverride)
+        XCTAssertTrue(menu(.emptyAppleMusic, key: "external-key").showsExternalOverride)
+        XCTAssertFalse(menu(.emptyAppleMusic, key: nil).showsExternalOverride)
+        XCTAssertFalse(menu(.emptyLocal, key: nil).showsMusicEnrichment)
+        XCTAssertTrue(menu(.emptyLocal, key: nil, isEnriched: true).showsMusicEnrichment)
     }
 
     @MainActor

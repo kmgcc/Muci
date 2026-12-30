@@ -49,6 +49,7 @@ nonisolated enum Constants {
             static let playingIndicatorFontSize: CGFloat = 12.5
             static let cornerRadius: CGFloat = 9
             static let artworkCornerRadius: CGFloat = 7
+            static let downloadMarkWidth: CGFloat = 14
             static let trailingMenuGlyphSize: CGFloat = 14
             static let trailingMenuHitSize: CGFloat = 30
             /// Album pages reserve this leading column for the track number.

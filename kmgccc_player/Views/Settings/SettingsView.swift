@@ -258,6 +258,8 @@ struct SettingsView: View {
                         ExternalPlaybackSettingsView()
                     case .library:
                         LibrarySettingsView()
+                    case .plugins:
+                        PluginSettingsView()
                     case .data:
                         DataManagementSettingsView()
                     case .automation:
@@ -294,8 +296,8 @@ struct SettingsView: View {
         let windowSkin = SkinRegistry.skin(for: settings.selectedNowPlayingSkinID)
         let fullscreenSkin = SkinRegistry.fullscreenSkin(for: settings.fullscreen.skinID)
         let hasFullscreenMiniPlayer = fullscreenSkin.usesBuiltInMiniPlayer
-        let usesReferencedLibrary = hasActiveLibrarySession
-            && appSession.activeLibraryMode == .referenced
+        let followsFolders = hasActiveLibrarySession
+            && appSession.libraryCapabilities?.followsFolders == true
 
         let availableEntries = SettingsSearchIndex.entries.filter { entry in
             switch entry.anchor {
@@ -305,8 +307,8 @@ struct SettingsView: View {
                 return fullscreenSkin.supportsFullscreenPlaybackControlsAutoHide
             case "skin.visual":
                 return FullscreenSkinTabView.supportsArtworkScaleControl(for: settings.fullscreen.skinID)
-            case "library.sources", "library.importPlacement", "library.deletion", "library.missing":
-                return usesReferencedLibrary
+            case "library.importPlacement", "library.deletion", "library.missing":
+                return followsFolders
             case "library.duplicates":
                 return hasDuplicates
             default:
@@ -315,7 +317,7 @@ struct SettingsView: View {
         }
         var liveEntries = skinSearchEntries(for: windowSkin, surface: .window, category: .nowPlaying)
             + skinSearchEntries(for: fullscreenSkin, surface: .fullscreen, category: .fullscreen)
-        if usesReferencedLibrary {
+        if followsFolders {
             liveEntries.append(SettingsSearchEntry(
                 "来源同步", category: .data, tab: 0, tabTitle: "后台任务",
                 anchor: "background.task.source-sync", keywords: "文件夹 扫描 来源"
@@ -447,6 +449,9 @@ struct SettingsView: View {
         case .audioDSP:
             AudioDSPSettingsView()
                 .groupBoxStyle(SettingsWindowGroupBoxStyle())
+        case .plugin(let id):
+            PluginDetailSettingsView(pluginID: id)
+                .groupBoxStyle(SettingsWindowGroupBoxStyle())
         }
     }
 }
@@ -492,6 +497,8 @@ struct AboutWindowRoot: View {
 
 enum SettingsSubpage: Hashable, Sendable {
     case audioDSP
+    /// One installed plugin, by its ID.
+    case plugin(String)
 }
 
 private struct SettingsSubpageActionKey: EnvironmentKey {

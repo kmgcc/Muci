@@ -42,6 +42,10 @@ final class OnboardingController {
         self.defaults = defaults
     }
 
+    #if DEBUG
+    var debugModel: OnboardingModel? { model }
+    #endif
+
     private var coordinator: AppPromptCoordinator { appSession.promptCoordinator }
 
     /// The first launch of a fresh install, or one whose onboarding was interrupted.
@@ -99,7 +103,7 @@ final class OnboardingController {
         modalPresenter.dismiss(id: Self.modalID)
         if entersFullscreen {
             FullscreenWindowManager.shared.showFullscreenPlayerInWindow()
-        } else if model.expectsLocalTracks {
+        } else if model.expectsLibraryTracks {
             inviteToFirstTrack()
         }
         coordinator.finish(.onboarding)

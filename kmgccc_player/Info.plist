@@ -9,6 +9,21 @@
 		<string>kmgccc</string>
 		<string>kmgccc_player</string>
 	</array>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+		<key>NSExceptionDomains</key>
+		<dict>
+			<key>100.64.0.0/10</key>
+			<dict>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+			</dict>
+		</dict>
+	</dict>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>用于连接局域网中的音乐服务器。</string>
 	<key>NSAudioCaptureUsageDescription</key>
 	<string>用于实时读取外部播放器的音频信号，驱动频谱与可视化动效。音频仅在内存中进行实时分析。</string>
 	<key>KMGProductionUpdatePublicEDKey</key>

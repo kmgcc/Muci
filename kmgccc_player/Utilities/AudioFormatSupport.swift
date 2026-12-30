@@ -22,13 +22,13 @@ import UniformTypeIdentifiers
 nonisolated enum AudioFormatSupport {
 
     static let codecLibraryExtensions: Set<String> = [
-        "ape", "wv", "tta", "ogg", "oga", "opus", "wma", "asf", "dsf", "dff", "w64", "rf64"
+        "ape", "wv", "tta", "ogg", "oga", "opus", "wma", "asf", "dsf", "dff", "w64", "rf64",
+        "mka", "weba", "dts", "mpc", "tak", "shn",
     ]
 
     /// Audio candidates decoded by Core Audio or the bundled codec libraries.
-    static let playableExtensions: Set<String> = [
-        "ape", "wv", "tta", "ogg", "oga", "opus", "wma", "asf",
-        "dsf", "dff", "w64", "rf64", "wave", "aifc",
+    static let playableExtensions: Set<String> = codecLibraryExtensions.union([
+        "wave", "aifc", "mp2", "ac3", "ec3", "eac3", "au", "snd", "amr", "adts",
         "mp3",
         "m4a",
         "aac",   // bare ADTS stream and AAC-in-MP4
@@ -40,7 +40,7 @@ nonisolated enum AudioFormatSupport {
         "caf",   // Core Audio Format container
         "m4b",   // MPEG-4 audiobook
         "mp4",   // MPEG-4 container (audio track)
-    ]
+    ])
 
     /// Extensions accepted by the importer. Superset of `playableExtensions`
     /// plus formats converted to a playable file during import.
@@ -79,11 +79,7 @@ nonisolated enum AudioFormatSupport {
         // Extension-derived fallbacks for everything else. A bare `.aac` is the
         // important one: it is not a stable built-in preset, so resolving it by
         // extension is what makes it selectable in the panel.
-        let extensionFallbacks = [
-            "aac", "flac", "m4a", "alac", "caf", "m4b", "mp4", "aif",
-            "ape", "wv", "tta", "ogg", "oga", "opus", "wma", "asf", "dsf", "dff", "w64", "rf64", "wave", "aifc", "cue", "iso",
-        ]
-        for ext in extensionFallbacks {
+        for ext in playableExtensions.sorted() + ["cue", "iso"] {
             if let type = UTType(filenameExtension: ext) { types.append(type) }
         }
         // De-duplicate while preserving order.

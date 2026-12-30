@@ -15,6 +15,8 @@ import Observation
 protocol LocalPlaybackControlling: AnyObject {
     var isPlaying: Bool { get }
     var isLyricsClockPlaying: Bool { get }
+    var isBuffering: Bool { get }
+    var playableRange: ClosedRange<Double>? { get }
     var currentTime: Double { get }
     var audioOutputDelay: Double { get }
     var duration: Double { get }
@@ -45,6 +47,7 @@ protocol LocalPlaybackControlling: AnyObject {
     )
     func insertTracksAfterCurrent(_ tracks: [Track]) -> Int
     func playTrackFromQueue(at index: Int, expectedTrackID: UUID)
+    func playVersion(_ version: UUID, of track: UUID) -> Bool
 }
 
 extension PlayerViewModel: LocalPlaybackControlling {}
@@ -52,6 +55,9 @@ extension PlayerViewModel: LocalPlaybackControlling {}
 extension LocalPlaybackControlling {
     var nowPlayingAssetURL: URL? { nil }
     var isLyricsClockPlaying: Bool { isPlaying }
+    var isBuffering: Bool { false }
+    var playableRange: ClosedRange<Double>? { nil }
+    func playVersion(_ version: UUID, of track: UUID) -> Bool { false }
 }
 
 /// Elapsed-time snapshot for progress UIs and system Now Playing.
@@ -61,6 +67,8 @@ extension LocalPlaybackControlling {
 struct PlaybackProgress: Equatable {
     var currentTime: Double
     var duration: Double
+    /// Seconds that play without waiting, for songs that are fetched.
+    var playable: ClosedRange<Double>? = nil
 }
 
 @Observable
@@ -144,6 +152,11 @@ final class PlaybackCoordinator {
             return max(0, localPlayback.currentTime - localPlayback.audioOutputDelay)
         }
         return presentation.lyricsTime(at: playbackProgress.currentTime)
+    }
+
+    /// Where the lyrics stand when the listener starts to drag the progress bar.
+    func lyricsPreviewStartTime(from presentation: NowPlayingPresentation) -> Double {
+        presentation.source.isExternal ? liveLyricsTime : presentation.lyricsCurrentTime
     }
 
     func lyricsSeekPreviewTime(at seekTime: Double, from presentation: NowPlayingPresentation) -> Double {
@@ -746,6 +759,16 @@ final class PlaybackCoordinator {
         NowPlayingService.shared.updateNowPlaying(force: true)
     }
 
+    /// Plays a song from one of its versions. `start` begins it when it is not
+    /// the current one.
+    func playVersion(_ version: UUID, of track: UUID, start: () -> Void) {
+        guard localPlayback?.playVersion(version, of: track) == true else { return start() }
+        pendingLocalTrackSeek?.cancel()
+        if activeSource != .local { setActiveSource(.local) }
+        refreshPresentation()
+        NowPlayingService.shared.updateNowPlaying(force: true)
+    }
+
     func refreshPresentation(notifyUnchangedProgress: Bool = false) {
         guard !isClosed else { return }
         let basePresentation: NowPlayingPresentation
@@ -841,7 +864,8 @@ final class PlaybackCoordinator {
         let contentChanged = !newPresentation.isEffectivelyEqualIgnoringCurrentTime(to: previousPresentation)
         let nextProgress = PlaybackProgress(
             currentTime: newPresentation.currentTime,
-            duration: newPresentation.duration
+            duration: newPresentation.duration,
+            playable: newPresentation.source == .local ? localPlayback?.playableRange : nil
         )
         let progressChanged = nextProgress != playbackProgress
         guard contentChanged || progressChanged || notifyUnchangedProgress else { return }
@@ -867,6 +891,7 @@ final class PlaybackCoordinator {
             || previousPresentation.localArtworkSourceKey != newPresentation.localArtworkSourceKey
             || previousPresentation.duration != newPresentation.duration
             || previousPresentation.isPlaying != newPresentation.isPlaying
+            || previousPresentation.isBuffering != newPresentation.isBuffering
         if nowPlayingMetadataChanged {
             NowPlayingService.shared.updateNowPlaying(force: true)
         }
@@ -1175,7 +1200,8 @@ final class PlaybackCoordinator {
     }
 
     private func enrichPresentation(_ value: inout NowPlayingPresentation) {
-        guard let musicEnrichmentService, value.hasTrack else {
+        // What is looked up is kept with the library's song.
+        guard let musicEnrichmentService, value.hasTrack, value.localTrack?.isInLibrary != false else {
             musicEnrichmentService?.update(query: nil)
             return
         }
@@ -1384,6 +1410,7 @@ final class PlaybackCoordinator {
             currentTime: playback.currentTime,
             audioOutputDelay: playback.audioOutputDelay,
             isPlaying: playback.isPlaying,
+            isBuffering: playback.isBuffering,
             volume: settings.volumeControlTarget == .system
                 ? SystemVolumeService.shared.systemVolume
                 : playback.volume,

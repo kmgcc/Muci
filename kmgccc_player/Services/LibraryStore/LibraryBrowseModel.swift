@@ -26,7 +26,7 @@ enum BrowseSelection: Hashable, Sendable {
 
     /// The track list the page shows; `nil` for Home, folders and the
     /// collection pages.
-    var trackScope: TrackScope? {
+    nonisolated var trackScope: TrackScope? {
         switch self {
         case .allSongs: .all
         case .playlist(let id): .playlist(id)
@@ -93,6 +93,8 @@ final class LibraryBrowseModel {
     var isSearching: Bool { !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
 
     var folderSearchText = ""
+    /// Where the music sources page was left.
+    @ObservationIgnored var folderPlace: StoreFolderPage.Place?
     private(set) var folderSearchScope: FolderSearchScope?
 
     /// The track list page on screen, for the toolbar's play item.

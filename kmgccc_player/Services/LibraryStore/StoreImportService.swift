@@ -115,7 +115,7 @@ final class StoreImportService {
 
     @discardableResult
     func importFiles(_ urls: [URL], to target: Target, origin: LibraryImportOrigin, waitsForEnrichment: Bool = true) async -> ImportSummary? {
-        guard let session, let store = session.store, !urls.isEmpty else { return nil }
+        guard let session, let store = session.store, !urls.isEmpty, await settleMode(of: session) else { return nil }
         let isManaged = session.isManaged
         // Sources are followed where they are.
         let placement = origin == .setup ? .inPlace : await session.importPlacement()
@@ -128,6 +128,22 @@ final class StoreImportService {
             if waitsForEnrichment { await self.waitForEnrichment(operations) }
             return outcome.summary
         }
+    }
+
+    /// Asks how the library keeps local songs when the first ones come.
+    /// False: the listener called it off.
+    private func settleMode(of session: StoreLibrarySession) async -> Bool {
+        guard session.mode == .undecided else { return true }
+        let choices = MusicLibraryMode.choices
+        guard let index = await uiState?.chooseAudioProgram(
+            title: "选择音乐的存放方式", fileName: "用于这个资料库中的所有本地音乐，选定后保持不变", labels: choices.map(\.dialogDisplayTitle), selected: 0,
+            actionTitle: "继续", systemImage: "folder") else { return false }
+        do { try await session.chooseMode(choices[index]) } catch {
+            Log.error("[StoreImport] library mode not saved: \(error)", category: .import)
+            uiState?.showSidebarNotice("未能完成导入", style: .warning)
+            return false
+        }
+        return true
     }
 
     /// Where these files go; nil leaves them in place.
@@ -225,6 +241,7 @@ final class StoreImportService {
     /// asked, and looking songs up is the job's own step.
     func importUnattended(_ urls: [URL], playlistID: String?, placement: ImportFilePlacement, looksUp: Bool) async throws -> UnattendedResult {
         guard let session, let store = session.store else { throw StoreLibrarySessionError.closed }
+        guard session.mode != .undecided else { throw StoreLibrarySessionError.modeUndecided }
         let target = Target(playlistID: playlistID)
         let filing = try await filing(for: urls, placement: placement, isInteractive: false, store: store, session: session)
         let outcome = try await take(urls, to: target, filing: filing, isManaged: session.isManaged, isInteractive: false, looksUp: looksUp, store: store, session: session,

@@ -37,6 +37,8 @@ struct NowPlayingPresentation {
     var currentTime: Double
     var audioOutputDelay: Double = 0
     var isPlaying: Bool
+    /// Playing, but waiting for a server.
+    var isBuffering: Bool = false
     var volume: Double
     var lyricsText: String?
     var lyricsIdentity: String?
@@ -73,6 +75,25 @@ struct NowPlayingPresentation {
     var localAudioProperties: TrackAudioProperties? = nil
     var artworkCleared: Bool = false
     var lyricsCleared: Bool = false
+
+    /// What another App says about its song can be corrected.
+    var canEditExternalInfo: Bool {
+        source.isExternal && externalStableKey != nil
+    }
+
+    /// The playing song's own offset, wherever it is kept.
+    var lyricsTimeOffsetMs: Double {
+        let offset = source.isExternal ? externalLyricsTimeOffsetMs ?? 0 : localLyricsTimeOffsetMs
+        return max(-15000, min(15000, offset))
+    }
+
+    /// Said in place of the lyrics while another App's song has none. The
+    /// lyrics surface speaks for songs Muci plays.
+    var missingLyricsMessage: String? {
+        guard source.isExternal,
+              (lyricsText ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return externalLyricsStatusMessage ?? NSLocalizedString("lyrics.empty_state", comment: "")
+    }
 
     var canUseEnrichmentArtwork: Bool {
         !artworkCleared && artworkData == nil && (source != .local || localArtworkFileURL == nil)
@@ -258,6 +279,7 @@ extension NowPlayingPresentation {
     func isEffectivelyEqualIgnoringCurrentTime(to other: NowPlayingPresentation) -> Bool {
         source == other.source &&
             title == other.title &&
+            isBuffering == other.isBuffering &&
             artist == other.artist &&
             album == other.album &&
             artworkDataChecksum == other.artworkDataChecksum &&

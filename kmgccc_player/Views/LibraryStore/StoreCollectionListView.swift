@@ -142,8 +142,8 @@ struct StoreCollectionListView: View {
                 Button(NSLocalizedString("edit.track.cancel", comment: ""), role: .cancel) {
                     playlistDeletion = nil
                 }
-            } message: { _ in
-                Text(NSLocalizedString("edit.playlist.delete_desc", comment: ""))
+            } message: { playlist in
+                Text(playlist.deletionNote)
             }
     }
 
@@ -264,7 +264,7 @@ struct StoreCollectionListView: View {
             enableSecondaryInteractions: !isFloating,
             onOpen: { tap(playlist.id) { browse.push(.playlist(playlist.id)) } },
             onPlay: { shuffle(playlist) },
-            onDelete: { playlistDeletion = playlist }
+            onDelete: playlist.server?.isEditable == false ? nil : { playlistDeletion = playlist }
         )
         .libraryTrackDropTarget(.playlist(playlist.id), cornerRadius: 12, sinkAnchor: .center)
     }
@@ -312,6 +312,14 @@ struct StoreCollectionListView: View {
     }
 }
 
+extension PlaylistRow {
+    /// What deleting it does, for the confirmation.
+    var deletionNote: String {
+        guard let server else { return NSLocalizedString("edit.playlist.delete_desc", comment: "") }
+        return "“\(server.name)”上的播放列表将一并删除，歌曲保留。"
+    }
+}
+
 /// A playlist row; the cover comes from the thumbnail store. A playlist
 /// without one keeps the placeholder until its cover is drawn.
 private struct StorePlaylistListRow: View {
@@ -322,7 +330,7 @@ private struct StorePlaylistListRow: View {
     let enableSecondaryInteractions: Bool
     let onOpen: () -> Void
     let onPlay: () -> Void
-    let onDelete: () -> Void
+    let onDelete: (() -> Void)?
 
     @Environment(LibraryThumbnails.self) private var thumbnails: LibraryThumbnails?
     @Environment(\.storeLibrarySession) private var session
@@ -333,6 +341,7 @@ private struct StorePlaylistListRow: View {
             description: playlist.description,
             trackCount: playlist.trackCount,
             durationSeconds: Double(playlist.durationMs) / 1000,
+            serverName: playlist.server?.name,
             artworkIdentity: playlist.artworkHash ?? "none:\(playlist.id)",
             loadArtwork: { [hash = playlist.artworkHash, thumbnails] in
                 guard let hash else { return nil }

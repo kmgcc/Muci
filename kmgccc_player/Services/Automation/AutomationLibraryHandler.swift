@@ -52,13 +52,16 @@ struct AutomationLibraryHandler {
 
         func result(_ urls: [URL], dryRun: Bool = false, job: LibraryOperationTaskDescriptor? = nil, _ message: String) -> AutomationLibraryImportResult {
             AutomationLibraryImportResult(
-                libraryID: call.libraryID, mode: session.context.mode.rawValue, filePaths: urls.map(\.path), targetPlaylistID: playlistID, dryRun: dryRun,
+                libraryID: call.libraryID, mode: session.mode.rawValue, filePaths: urls.map(\.path), targetPlaylistID: playlistID, dryRun: dryRun,
                 job: job.map(AutomationJobProjection.makeJobSummary), enrichmentPolicy: policy.rawValue, message: message)
         }
         if try call.dryRun() { return result(urls, dryRun: true, "Preview only; no scan, conversion, authorization, import or enrichment has started.") }
 
         let chosen = try await call.readable(urls), selection = LibraryInitialImportSelection(urls: chosen)
         defer { selection.release() }
+        guard session.mode != .undecided else {
+            throw AutomationFailure(.invalidRequest, "This library holds no local songs yet. Add the first ones in the App, which asks how to keep their files.")
+        }
         let placement = await session.importPlacement()
         guard let job = session.startImportJob(selection, playlistID: playlistID, placement: placement, policy: policy) else { throw AutomationFailure.jobNotAccepted }
         return result(chosen, job: job, "Import started. Use jobs.wait or jobs.get for counts and enrichment status, and jobs.items for the Tracks of each file.")
@@ -115,7 +118,7 @@ struct AutomationLibraryHandler {
 
     private func stats(_ call: AutomationCall) async throws -> AutomationLibraryStatsResult {
         guard AutomationResponseSupport.isEmptyParameters(call.request.params) else { throw AutomationParameterError.unknown(Array(call.parameters.values.keys)) }
-        let id = call.libraryID, mode = call.session.context.mode.rawValue
+        let id = call.libraryID, mode = call.session.mode.rawValue
         return try await call.session.read { try Self.stats($0, libraryID: id, mode: mode, revision: try Queries.libraryRevision($0)) }
     }
 
@@ -133,7 +136,7 @@ struct AutomationLibraryHandler {
             throw AutomationFailure(.authorizationRequired, "Including local file paths requires the files.read scope.",
                                     details: .object(["requiredScope": .string(AutomationScope.filesRead.rawValue)]))
         }
-        let id = call.libraryID, mode = call.session.context.mode.rawValue, root = call.session.context.rootURL
+        let id = call.libraryID, mode = call.session.mode.rawValue, root = call.session.context.rootURL
         return try await call.session.read { store in
             let revision = try Queries.libraryRevision(store, includesListening: includesStats)
             try Queries.expect(expected, is: revision)

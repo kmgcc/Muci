@@ -51,6 +51,9 @@ final class PlayerViewModel {
         playbackService.isPlaying
     }
 
+    var isBuffering: Bool { playbackService.isBuffering }
+    var playableRange: ClosedRange<Double>? { playbackService.playableRange }
+
     var isLyricsClockPlaying: Bool {
         playbackService.isLyricsClockPlaying
     }
@@ -289,6 +292,13 @@ final class PlayerViewModel {
 
     func setVolume(_ newVolume: Double) {
         volume = newVolume
+    }
+
+    func playVersion(_ version: UUID, of track: UUID) -> Bool {
+        guard playbackService.playVersion(version, of: track) else { return false }
+        startLevelMeterIfNeeded()
+        nowPlayingService.updateNowPlaying(force: true)
+        return true
     }
 
     func playTrackFromQueue(at index: Int, expectedTrackID: UUID) {

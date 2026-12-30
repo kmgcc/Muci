@@ -64,7 +64,8 @@ struct SkinProgressSpectrumPart: View {
             // is; without this it stayed at the six-bar baseline no matter how
             // wide the scene got.
             adaptsWideVisualizationSegments: true,
-            progress: dragging ? position : p.currentTime, duration: p.duration, isSeekEnabled: p.isSeekEnabled,
+            progress: dragging ? position : p.currentTime, duration: p.duration,
+            playable: playback.playbackProgress.playable, isBuffering: p.isBuffering, isSeekEnabled: p.isSeekEnabled,
             onSeek: { position = $0 }, onDragStart: { position = p.currentTime; dragging = true },
             onDragEnd: { actions.seek(position); dragging = false }, onInteraction: {}, onDragStateChanged: { _ in })
     }

@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import PluginKit
 import SwiftUI
 import AppKit
 
@@ -583,6 +584,88 @@ public final class AppSettings {
         static let shuffleEnabled = "shuffleEnabled"
         static let repeatMode = "repeatMode"
         static let stopAfterTrack = "stopAfterTrack"
+    }
+
+    // MARK: - Songs of Music Servers
+
+    private enum ServerSongKeys {
+        static let quality = "serverSongStreamQuality"
+        static let cacheGigabytes = "serverSongCacheGigabytes"
+        static let downloadsLiked = "serverSongDownloadsLiked"
+        static let removesGone = "serverSongRemovesGone"
+        static let mergesVersions = "serverSongMergesVersions"
+    }
+
+    /// What the listener asked for; each server is asked for what it has closest to it.
+    var serverSongStreamQuality: StreamQuality {
+        get {
+            access(keyPath: \.serverSongStreamQuality)
+            guard let saved = UserDefaults.standard.dictionary(forKey: ServerSongKeys.quality), let id = saved["id"] as? String else { return .original }
+            return StreamQuality(id: id, kilobitsPerSecond: saved["kbps"] as? Int)
+        }
+        set {
+            withMutation(keyPath: \.serverSongStreamQuality) {
+                var saved: [String: Any] = ["id": newValue.id]
+                saved["kbps"] = newValue.kilobitsPerSecond
+                UserDefaults.standard.set(saved, forKey: ServerSongKeys.quality)
+            }
+        }
+    }
+
+    /// The versions a server has of one song are shown as one.
+    var serverSongMergesVersions: Bool {
+        get {
+            access(keyPath: \.serverSongMergesVersions)
+            return UserDefaults.standard.object(forKey: ServerSongKeys.mergesVersions) as? Bool ?? true
+        }
+        set {
+            withMutation(keyPath: \.serverSongMergesVersions) {
+                UserDefaults.standard.set(newValue, forKey: ServerSongKeys.mergesVersions)
+            }
+        }
+    }
+
+    static let serverSongCacheRange: ClosedRange<Double> = 0...500
+
+    /// Room for songs kept after they were heard.
+    var serverSongCacheGigabytes: Double {
+        get {
+            access(keyPath: \.serverSongCacheGigabytes)
+            let stored = UserDefaults.standard.object(forKey: ServerSongKeys.cacheGigabytes) as? Double ?? 1
+            return min(max(stored, Self.serverSongCacheRange.lowerBound), Self.serverSongCacheRange.upperBound)
+        }
+        set {
+            withMutation(keyPath: \.serverSongCacheGigabytes) {
+                UserDefaults.standard.set(newValue, forKey: ServerSongKeys.cacheGigabytes)
+            }
+        }
+    }
+
+    var serverSongCacheBytes: Int64 { Int64(serverSongCacheGigabytes * Double(1 << 30)) }
+
+    var downloadsLikedSongs: Bool {
+        get {
+            access(keyPath: \.downloadsLikedSongs)
+            return UserDefaults.standard.object(forKey: ServerSongKeys.downloadsLiked) as? Bool ?? true
+        }
+        set {
+            withMutation(keyPath: \.downloadsLikedSongs) {
+                UserDefaults.standard.set(newValue, forKey: ServerSongKeys.downloadsLiked)
+            }
+        }
+    }
+
+    /// Songs a server no longer has leave the library as well.
+    var removesGoneServerSongs: Bool {
+        get {
+            access(keyPath: \.removesGoneServerSongs)
+            return UserDefaults.standard.bool(forKey: ServerSongKeys.removesGone)
+        }
+        set {
+            withMutation(keyPath: \.removesGoneServerSongs) {
+                UserDefaults.standard.set(newValue, forKey: ServerSongKeys.removesGone)
+            }
+        }
     }
 
     // MARK: - Background Work Settings

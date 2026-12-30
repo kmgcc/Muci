@@ -25,7 +25,8 @@ public final class LibraryStore: Sendable {
     let pendingCompanions = Mutex<[String: [PendingCompanion]]>([:])
 
     /// Creates a library and holds its writer lease (design §16.4).
-    /// `mode`: "referenced" (files stay where they are) or "managed".
+    /// `mode`: "referenced" (files stay where they are), "managed", or
+    /// "undecided" for a library that starts without local songs.
     public static func create(at rootURL: URL, name: String, mode: String = "referenced") throws -> LibraryStore {
         try FileManager.default.createDirectory(at: rootURL, withIntermediateDirectories: true)
         let lease = try LibraryLease.acquire(libraryRoot: rootURL)
@@ -93,7 +94,7 @@ public final class LibraryStore: Sendable {
             StoreFunctions.register(db)
         }
         pool = try DatabasePool(path: rootURL.appendingPathComponent("Library.sqlite").path, configuration: config)
-        try Schema.prepare(pool)
+        try Schema.prepare(pool, at: rootURL, hasLease: lease != nil)
         let locale = try pool.write { db -> String in
             if let stored = try String.fetchOne(db, sql: "SELECT value FROM library_setting WHERE key = 'collation.locale'") { return stored }
             let current = Locale.current.identifier

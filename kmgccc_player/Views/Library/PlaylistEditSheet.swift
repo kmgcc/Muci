@@ -6,6 +6,7 @@
 //  Create, rename, or delete playlists.
 //
 
+import MuciLibraryStore
 import PopupKit
 import SwiftUI
 
@@ -15,10 +16,14 @@ struct PlaylistEditSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     let writes: StoreLibraryWrites
+    /// Servers that can keep the playlist.
+    var servers: [PlaylistServer] = []
 
     // MARK: - Editable State
 
     @State private var name: String = ""
+    /// Empty: the library.
+    @State private var serverID = ""
 
     var body: some View {
         AppPopupFrame(
@@ -29,6 +34,10 @@ struct PlaylistEditSheet: View {
                 Text("edit.playlist.name").foregroundStyle(.secondary)
                 TextField("edit.playlist.placeholder", text: $name)
                     .textFieldStyle(.roundedBorder)
+                if !servers.isEmpty {
+                    CapsulePicker(label: "保存在", options: [""] + servers.map(\.id), selection: $serverID,
+                                  displayName: { id in servers.first { $0.id == id }?.name ?? "资料库" })
+                }
             }
         } footer: {
             AppPopupActionGroup {
@@ -52,7 +61,7 @@ struct PlaylistEditSheet: View {
         guard !trimmedName.isEmpty else { return }
 
         Task {
-            _ = await writes.createPlaylist(name: trimmedName)
+            _ = await writes.createPlaylist(name: trimmedName, server: serverID.isEmpty ? nil : serverID)
             dismiss()
         }
     }

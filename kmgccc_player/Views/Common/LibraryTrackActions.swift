@@ -16,6 +16,8 @@ struct LibraryTrackActions {
     struct PlaylistEntry: Identifiable, Hashable {
         let id: String
         let name: String
+        /// It belongs to a server and cannot follow a folder.
+        var isOnServer = false
     }
 
     /// The page the window shows, so menus can drop "Show artist" on that
@@ -23,8 +25,9 @@ struct LibraryTrackActions {
     var selection: () -> BrowseSelection? = { nil }
     var likeState: (UUID) -> ManualLikeState = { _ in .none }
     /// What deleting a song does with its file; confirmations say it.
-    var deletedSongFiles: () -> DeletedSongFiles? = { nil }
+    var deletedSongFiles: ([UUID]) -> DeletedSongFiles? = { _ in nil }
     var detail: (Track) -> TrackDetailContent = { TrackDetailResolver.resolve(for: $0, description: TrackDescription()) }
+    /// Those whose songs can be changed.
     var playlists: () -> [PlaylistEntry] = { [] }
     /// Playable tracks for these IDs, in order; missing ones are left out.
     var tracks: ([UUID]) async -> [Track] = { _ in [] }
@@ -46,12 +49,18 @@ struct LibraryTrackActions {
     /// Whether any of these songs plays from outside the music folders.
     var canMoveToFolder: ([UUID]) -> Bool = { _ in false }
     var moveToFolder: (([UUID]) async -> Void)?
+    /// Songs of servers can be kept as files.
+    var downloads: LibraryDownloads?
+    /// Whether the song can be played from several versions.
+    var hasVersions: (UUID) -> Bool = { _ in false }
     /// The metadata editor sheet for one track.
     var editor: ((UUID) -> AnyView)?
     /// The batch editor sheet for several tracks.
     var batchEditor: (([UUID]) -> AnyView)?
 
     static let inert = LibraryTrackActions()
+
+    func canEdit(playlist id: String) -> Bool { playlists().contains { $0.id == id } }
 
     func isShowing(_ target: (String) -> BrowseSelection, id: String?) -> Bool {
         guard let id else { return false }
@@ -97,14 +106,15 @@ extension LibraryTrackActions {
             guard let session, let playback = session.playback else { return [] }
             return (try? await playback.tracks(ids.map(\.uuidString), session: session)) ?? []
         }
-        actions.deletedSongFiles = { [weak session] in session?.deletedSongFiles }
+        actions.deletedSongFiles = { [weak session] ids in session?.deletedSongFiles { _ in ids.map(\.uuidString) } }
         actions.detail = { [weak session] track in
             let current = session?.playback?.currentTrack.track
             let description = current?.id == track.id.uuidString ? current?.detail : nil
             return TrackDetailResolver.resolve(for: track, description: description ?? TrackDescription())
         }
         actions.playlists = { [weak session] in
-            (session?.collections?.playlists.value ?? []).map { PlaylistEntry(id: $0.id, name: $0.name) }
+            (session?.collections?.playlists.value ?? []).filter { $0.server?.isEditable != false }
+                .map { PlaylistEntry(id: $0.id, name: $0.name, isOnServer: $0.server != nil) }
         }
         actions.showAlbum = { [weak session, weak uiState] id in
             guard let session, let uiState else { return }
@@ -124,11 +134,13 @@ extension LibraryTrackActions {
         actions.removeFromPlaylist = { ids, playlistID in await writes.remove(ids, from: playlistID) }
         actions.delete = { ids in await writes.deleteTracks(ids) }
         actions.relocate = { [weak session] id in Task { await session?.sync?.relocate(track: id.uuidString) } }
-        if !session.isManaged {
+        if session.capabilities.followsFolders {
             // Menus are built synchronously, and this is an indexed read.
             actions.canMoveToFolder = { [weak session] ids in (try? session?.store?.hasFilingSubjects(tracks: ids.map(\.uuidString))) ?? false }
             actions.moveToFolder = { [weak session] ids in await session?.importer?.moveToFolder(ids) }
         }
+        actions.downloads = LibraryDownloads(session: session, uiState: uiState)
+        actions.hasVersions = { [weak session] id in (try? session?.store?.hasVersions(id.uuidString)) ?? false }
         let editor = StoreTrackEditor(session: session)
         actions.editor = { id in AnyView(TrackEditSheet(editor: editor, trackID: id)) }
         actions.batchEditor = { ids in AnyView(BatchTrackEditSheet(editor: editor, trackIDs: ids)) }
