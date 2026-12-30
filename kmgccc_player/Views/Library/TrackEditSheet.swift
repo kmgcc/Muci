@@ -48,7 +48,7 @@ struct TrackEditSheet: View {
             showsDetailedMetadata: true,
             enrichmentKey: "track:" + original.id.uuidString,
             enrichmentAlbumArtist: original.albumArtist,
-            sources: TrackSourcesSection(editor: editor, trackID: trackID),
+            sources: MusicServers.areOffered ? TrackSourcesSection(editor: editor, trackID: trackID) : nil,
             onSave: { await save(over: original) },
             onCancel: {},
             onClearOverride: nil,

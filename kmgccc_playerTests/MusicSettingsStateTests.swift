@@ -56,7 +56,7 @@ final class MusicSettingsStateTests: XCTestCase {
 
     /// Each source comes back to the library; how local files are kept only counts with them.
     func testANewLibraryCollectsItsSourcesBeforeItIsMade() throws {
-        let viewModel = LibrarySetupViewModel()
+        let viewModel = LibrarySetupViewModel(offersServers: true)
         viewModel.present(.setup(.managed))
         XCTAssertEqual(viewModel.step, .library)
         XCTAssertFalse(viewModel.hasSources)
@@ -80,6 +80,23 @@ final class MusicSettingsStateTests: XCTestCase {
         viewModel.dismiss()
         XCTAssertTrue(viewModel.servers.isEmpty)
         XCTAssertFalse(viewModel.hasSources)
+    }
+
+    func testWithoutServersANewLibraryAsksForStorageMusicAndPlace() {
+        let viewModel = LibrarySetupViewModel(offersServers: false)
+        viewModel.present(.setup(.managed))
+        XCTAssertEqual(viewModel.step, .storage)
+        XCTAssertNil(viewModel.previousStep)
+        viewModel.step = .music
+        XCTAssertEqual(viewModel.previousStep, .storage)
+        viewModel.acceptLocalFiles()
+        XCTAssertEqual(viewModel.step, .library)
+        XCTAssertEqual(viewModel.previousStep, .music)
+        XCTAssertTrue(viewModel.hasSources)
+        XCTAssertEqual(viewModel.libraryMode, .managed)
+        viewModel.dismiss()
+        viewModel.present(.setup(.referenced))
+        XCTAssertEqual(viewModel.step, .storage)
     }
 
     func testOnlyARefusedPlainAddressAsksForHTTPS() {

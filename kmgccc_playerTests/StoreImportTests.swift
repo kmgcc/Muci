@@ -93,7 +93,7 @@ final class StoreImportTests: XCTestCase {
         try? FileManager.default.removeItem(at: root)
     }
 
-    private func open(mode: String, at parent: URL? = nil) async throws -> LibraryStore {
+    private func open(mode: String, at parent: URL? = nil, offersServers: Bool = true) async throws -> LibraryStore {
         let library = (parent ?? root).appendingPathComponent("Library", isDirectory: true)
         let created = try LibraryStore.create(at: library, name: "L", mode: mode)
         let id = try XCTUnwrap(UUID(uuidString: try created.libraryInfo().id))
@@ -102,7 +102,7 @@ final class StoreImportTests: XCTestCase {
             id: id, rootURL: library, generation: 1))
         try await session.open(registry: LibraryRegistryV2())
         await session.load()
-        session.attach(uiState: uiState, scheduler: scheduler, loudnessEnabled: false, looksUpOnline: false)
+        session.attach(uiState: uiState, scheduler: scheduler, loudnessEnabled: false, looksUpOnline: false, offersServers: offersServers)
         return try XCTUnwrap(session.store)
     }
 
@@ -131,7 +131,7 @@ final class StoreImportTests: XCTestCase {
         let server = try await subsonicServer()
         let passwords = ServerPasswords(service: "kmgccc.player.tests.\(UUID().uuidString)")
         let sources = try XCTUnwrap(session.playback?.playbackService.remoteSources)
-        let service = StoreServerService(session: session, sources: sources, passwords: passwords)
+        let service = StoreServerService(session: session, sources: sources, passwords: passwords, plugins: MusicPlugins())
         let dead = try XCTUnwrap(URL(string: "http://127.0.0.1:1")), live = try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.port)"))
 
         do {
@@ -179,7 +179,7 @@ final class StoreImportTests: XCTestCase {
         let server = try await TestServer { request, _ in shelf.answer(request) }
         let sources = try XCTUnwrap(session.playback?.playbackService.remoteSources)
         let passwords = ServerPasswords(service: "kmgccc.player.tests.\(UUID().uuidString)")
-        let service = StoreServerService(session: session, sources: sources, passwords: passwords)
+        let service = StoreServerService(session: session, sources: sources, passwords: passwords, plugins: MusicPlugins())
         await service.start()
         let live = try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.port)"))
         try await service.add(service.verify(record("me", [live]), password: "p"))
@@ -291,7 +291,7 @@ final class StoreImportTests: XCTestCase {
         let server = try await subsonicServer()
         let passwords = ServerPasswords(service: "kmgccc.player.tests.\(UUID().uuidString)")
         let sources = try XCTUnwrap(session.playback?.playbackService.remoteSources)
-        let service = StoreServerService(session: session, sources: sources, passwords: passwords)
+        let service = StoreServerService(session: session, sources: sources, passwords: passwords, plugins: MusicPlugins())
         let live = try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.port)"))
         let pending = try await service.verify(record("me", [live]), password: "p")
         XCTAssertTrue(try store.servers().isEmpty, "signing in keeps nothing")
@@ -362,6 +362,25 @@ final class StoreImportTests: XCTestCase {
         XCTAssertNotNil(sources[SourceInstanceID(two.id)])
         for id in [one.id, two.id] { try await service.remove(id) }
         await service.stop()
+    }
+
+    func testWithoutServersALibraryOnlyHasItsFolders() async throws {
+        _ = try await open(mode: "managed", offersServers: false)
+        XCTAssertNil(session.servers)
+        XCTAssertNil(session.downloads)
+        XCTAssertFalse(session.hasMusicSources)
+        XCTAssertNotNil(session.sync)
+        XCTAssertNotNil(session.work)
+    }
+
+    /// The test host is the App as it is released.
+    func testTheReleasedAppOffersNoServers() {
+        XCTAssertFalse(MusicServers.areOffered)
+        XCTAssertEqual(MusicPlugins.shared.sourceTypes, [.localFiles])
+        XCTAssertFalse(SettingsCategory.plugins.isOffered)
+        let anchors = Set(SettingsSearchIndex.entries.map(\.anchor))
+        XCTAssertTrue(anchors.contains("library.sources"))
+        XCTAssertTrue(anchors.isDisjoint(with: ["plugins.installed", "library.serverSongs"]))
     }
 
     func testKindsOfSourcesFollowTheInstalledPlugins() throws {

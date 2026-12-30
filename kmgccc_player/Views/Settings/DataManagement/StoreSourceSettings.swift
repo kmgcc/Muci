@@ -74,15 +74,24 @@ struct StoreSourceSettings: View {
                     .accessibilityLabel("完整扫描全部来源")
                     .disabled(rows.isEmpty || !scanning.isEmpty)
                 }
-                Button { isAdding = true } label: {
+                Button {
+                    if MusicServers.areOffered {
+                        isAdding = true
+                    } else {
+                        Task {
+                            guard let urls = await StoreImportService.pickFiles() else { return }
+                            await session.importer?.importFiles(urls, to: .init(), origin: .setup)
+                        }
+                    }
+                } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 13, weight: .semibold))
                         .frame(width: 28, height: 28)
                 }
                 .buttonStyle(.plain)
-                .help("添加音乐来源")
-                .accessibilityLabel("添加音乐来源")
-                .disabled(session.servers == nil)
+                .help(MusicServers.areOffered ? "添加音乐来源" : "添加音乐")
+                .accessibilityLabel(MusicServers.areOffered ? "添加音乐来源" : "添加音乐")
+                .disabled(MusicServers.areOffered && session.servers == nil)
             }
         }) {
             VStack(alignment: .leading, spacing: 10) {

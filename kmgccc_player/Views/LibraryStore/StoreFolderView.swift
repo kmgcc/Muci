@@ -169,7 +169,7 @@ private struct StoreFolderContent: View {
                 Task { await session.sync?.scanAll() }
             }
             .disabled(page.directorySources.isEmpty || session.sync?.scanning.isEmpty != true)
-            headerButton("添加音乐来源", systemImage: "plus") { isAdding = true }
+            headerButton(MusicServers.areOffered ? "添加音乐来源" : "添加音乐", systemImage: "plus", action: addSource)
         }
         .padding(.leading, 10)
         .padding(.bottom, 4)
@@ -249,6 +249,14 @@ private struct StoreFolderContent: View {
         }
         .help(path)
         .contextMenuWithVisibleIcons { folderMenu(path, of: source) }
+    }
+
+    private func addSource() {
+        if MusicServers.areOffered {
+            isAdding = true
+        } else {
+            Task { await session.importer?.importFromPicker(origin: .setup) }
+        }
     }
 
     // MARK: Servers
@@ -611,10 +619,10 @@ private struct StoreFolderContent: View {
                 Image(systemName: "folder.badge.plus")
                     .font(.system(size: 28, weight: .medium))
                     .foregroundStyle(themeStore.accentColor)
-                Text("添加音乐文件夹或音乐服务器，在这里分别浏览。")
+                Text(MusicServers.areOffered ? "添加音乐文件夹或音乐服务器，在这里分别浏览。" : "添加音乐文件夹，按原有的层级浏览歌曲。")
                     .font(.callout)
                     .foregroundStyle(.secondary)
-                Button("添加音乐来源…") { isAdding = true }
+                Button(MusicServers.areOffered ? "添加音乐来源…" : "添加音乐…", action: addSource)
                 .buttonStyle(AppPanelButtonStyle())
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

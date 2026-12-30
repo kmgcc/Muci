@@ -11,6 +11,12 @@ import MusicSources
 import Observation
 import PluginKit
 
+/// Whether songs can come from music servers. Until that is finished, only the
+/// "Muci Dev sources" App offers it; every other one works with local files.
+nonisolated enum MusicServers {
+    static let areOffered = Bundle.main.bundleIdentifier == "kmgccc.player.dev.sources"
+}
+
 /// A kind of music source, as offered wherever one is added.
 nonisolated struct MusicSourceType: Identifiable, Equatable, Sendable {
     let id: String
@@ -37,7 +43,7 @@ extension SourceDescription.Place {
 @MainActor
 @Observable
 final class MusicPlugins {
-    static let shared = MusicPlugins()
+    static let shared = MusicPlugins(installed: MusicServers.areOffered ? BuiltInPlugins.all : [])
     nonisolated static let disabledKey = "plugins.disabled"
 
     let installed: [any MuciPlugin]

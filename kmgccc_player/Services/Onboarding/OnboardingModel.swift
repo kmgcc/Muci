@@ -161,7 +161,7 @@ final class OnboardingModel {
         case .library:
             advance(from: .library)
         case .localMusic, .server:
-            returnToLibrary()
+            leaveSourcePage()
         case .appleMusic:
             permissionTask?.cancel()
             selectedSources.remove(.appleMusic)
@@ -188,8 +188,8 @@ final class OnboardingModel {
         case .localMusic:
             if !musicURLs.isEmpty {
                 startLocalMusic()
-            } else if !importedMusicURLs.isEmpty {
-                returnToLibrary()
+            } else if hasLocalMusic {
+                leaveSourcePage()
             } else {
                 chooseMusic()
             }
@@ -238,7 +238,7 @@ final class OnboardingModel {
         firstTrackTask?.cancel()
         permissionTask?.cancel()
         errorMessage = nil
-        if step == .localMusic || step == .server {
+        if MusicServers.areOffered, step == .localMusic || step == .server {
             returnToLibrary()
             return
         }
@@ -272,14 +272,15 @@ final class OnboardingModel {
     }
 
     /// The pages between the features and the first track.
-    private static let stepOrder: [Step] = [.sources, .library, .appleMusic, .otherPlayers]
+    /// Without servers, local music is all there is to add to the library.
+    private static let stepOrder: [Step] = [.sources, MusicServers.areOffered ? .library : .localMusic, .appleMusic, .otherPlayers]
 
     private func includes(_ step: Step) -> Bool {
         switch step {
-        case .library: selectedSources.contains(.muci)
+        case .library, .localMusic: selectedSources.contains(.muci)
         case .appleMusic: selectedSources.contains(.appleMusic)
         case .otherPlayers: selectedSources.contains(.otherPlayers)
-        case .features, .sources, .localMusic, .server, .firstTrack: true
+        case .features, .sources, .server, .firstTrack: true
         }
     }
 
@@ -371,6 +372,14 @@ final class OnboardingModel {
         }
     }
 
+    /// Local files were added on their page, so it can be left.
+    var hasLocalMusic: Bool { MusicServers.areOffered ? !importedMusicURLs.isEmpty : expectsLibraryTracks }
+
+    /// To the list of sources, or on to the next page where there is none.
+    private func leaveSourcePage() {
+        if MusicServers.areOffered { returnToLibrary() } else { advance(from: .localMusic) }
+    }
+
     /// Passwords typed for a server that was not added go away.
     private func returnToLibrary() {
         errorMessage = nil
@@ -440,7 +449,7 @@ final class OnboardingModel {
         panel.prompt = "打开"
         present(panel) { [weak self] in
             guard let self, let url = panel.url, let appSession = self.appSession else { return }
-            self.run(then: { $0.advance(from: .library) }) { [weak self] in
+            self.run(then: { $0.advance(from: MusicServers.areOffered ? .library : .localMusic) }) { [weak self] in
                 guard try await appSession.libraries.openChosen(at: url) else { throw CancellationError() }
                 self?.expectsLibraryTracks = true
             }
@@ -474,7 +483,7 @@ final class OnboardingModel {
         if importsIntoOpenLibrary {
             appSession.importInBackground(selection)
             markMusicImported()
-            returnToLibrary()
+            leaveSourcePage()
             return
         }
 
@@ -525,7 +534,7 @@ final class OnboardingModel {
     }
 
     /// Runs one library operation of a step, then moves on.
-    private func run(then next: @escaping @MainActor (OnboardingModel) -> Void = { $0.returnToLibrary() }, _ work: @escaping @MainActor () async throws -> Void) {
+    private func run(then next: @escaping @MainActor (OnboardingModel) -> Void = { $0.leaveSourcePage() }, _ work: @escaping @MainActor () async throws -> Void) {
         isWorking = true
         errorMessage = nil
         Task { @MainActor in

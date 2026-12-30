@@ -7,6 +7,8 @@ final class LibrarySetupViewModel {
     enum Step: Equatable {
         /// The name, the place and the sources added so far.
         case library
+        /// Without servers: how local files are kept, asked before the rest.
+        case storage
         /// What one source needs, then back to the library.
         case music
         case server
@@ -31,7 +33,10 @@ final class LibrarySetupViewModel {
 
     private(set) var presentation: Presentation = .none
     private(set) var operation: Operation = .idle
-    var step: Step = .library
+    /// Servers are among the sources to choose from. Without them the steps
+    /// are the storage, the music and the place, in this order.
+    let offersServers: Bool
+    var step: Step
     /// Local files are among the sources, with or without any chosen yet.
     private(set) var hasLocalFiles = false
     /// Signed in to, and in memory only until the library is made.
@@ -76,6 +81,19 @@ final class LibrarySetupViewModel {
         (storageParentURL ?? defaultStorageParentURL).standardizedFileURL
     }
 
+    // MARK: Steps
+
+    private var firstStep: Step { offersServers ? .library : .storage }
+
+    var previousStep: Step? {
+        switch step {
+        case .storage: nil
+        case .library: offersServers ? nil : .music
+        case .music: offersServers ? .library : .storage
+        case .server: .library
+        }
+    }
+
     // MARK: Sources
 
     func choose(_ type: MusicSourceType) {
@@ -110,7 +128,7 @@ final class LibrarySetupViewModel {
 
     /// Passwords go with it.
     private func forgetSources() {
-        step = .library
+        step = firstStep
         hasLocalFiles = false
         servers = []
         serverDraft = nil
@@ -144,8 +162,10 @@ final class LibrarySetupViewModel {
         rebuildInitialImportSelection()
     }
 
-    init(mode: MusicLibraryMode = .referenced) {
+    init(mode: MusicLibraryMode = .referenced, offersServers: Bool = MusicServers.areOffered) {
         self.mode = mode
+        self.offersServers = offersServers
+        step = offersServers ? .library : .storage
     }
 
     func present(_ presentation: Presentation, storageParentURL: URL? = nil) {

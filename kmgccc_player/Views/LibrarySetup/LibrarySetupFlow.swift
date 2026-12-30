@@ -110,9 +110,10 @@ struct LibrarySetupFlow: View {
         case .reconnectRequired: return "找不到资料库"
         default:
             switch flow.step {
-            case .music: return "本地文件"
+            case .storage: return "存储方式"
+            case .music: return flow.offersServers ? "本地文件" : "选择音乐"
             case .server: return MusicPlugins.shared.descriptor(flow.serverDraft?.pluginID ?? "")?.name ?? "连接服务器"
-            case .library: return "新建资料库"
+            case .library: return flow.offersServers ? "新建资料库" : "选择位置"
             }
         }
     }
@@ -122,9 +123,10 @@ struct LibrarySetupFlow: View {
         case .reconnectRequired: return "选择资料库的新位置"
         default:
             switch flow.step {
-            case .music: return "歌曲可稍后添加"
+            case .storage: return flow.mode == .managed ? "音乐会复制到资料库" : "音乐保留在原位置"
+            case .music: return flow.offersServers ? "歌曲可稍后添加" : "可稍后添加"
             case .server: return "填写服务器的地址与账号"
-            case .library: return "填写名称与位置，再添加音乐来源"
+            case .library: return flow.offersServers ? "填写名称与位置，再添加音乐来源" : "选择资料库的存储位置"
             }
         }
     }
@@ -151,9 +153,13 @@ struct LibrarySetupFlow: View {
     @ViewBuilder
     private var setupContent: some View {
         switch flow.step {
+        case .storage:
+            AppDialogCapsuleSlider(segments: [MusicLibraryMode.managed, .referenced], selection: $flow.mode) { $0.dialogDisplayTitle }
         case .music:
             VStack(alignment: .leading, spacing: 14) {
-                AppDialogCapsuleSlider(segments: MusicLibraryMode.choices, selection: $flow.mode) { $0.dialogDisplayTitle }
+                if flow.offersServers {
+                    AppDialogCapsuleSlider(segments: MusicLibraryMode.choices, selection: $flow.mode) { $0.dialogDisplayTitle }
+                }
                 musicStepContent
             }
         case .server:
@@ -168,7 +174,8 @@ struct LibrarySetupFlow: View {
             VStack(alignment: .leading, spacing: 12) {
                 if let existing = flow.existingLibrary {
                     Label(
-                        "所选位置已有资料库",
+                        flow.offersServers ? "所选位置已有资料库"
+                            : "所选位置已有\(existing.mode == .managed ? "复制到资料库" : "保留原位置")资料库",
                         systemImage: "externaldrive.fill"
                     )
                     Text(existing.root.path)
@@ -191,7 +198,7 @@ struct LibrarySetupFlow: View {
                     .padding(.vertical, 9)
                     .appPopupContentBackground(cornerRadius: 10)
                     storageDirectorySection
-                    sourceList
+                    if flow.offersServers { sourceList }
                     operationStatus("正在创建")
                 }
             }
@@ -356,6 +363,9 @@ struct LibrarySetupFlow: View {
             SettingsTaskDialogButton("关闭", kind: .secondary) { dismissFlow() }
         case .setup:
             switch flow.step {
+            case .storage:
+                dismissButton
+                SettingsTaskDialogButton("下一步", kind: .primary) { flow.step = .music }
             case .music:
                 SettingsTaskDialogButton("稍后添加", kind: .secondary) {
                     flow.clearPlaylistSourceEntries()
@@ -374,10 +384,7 @@ struct LibrarySetupFlow: View {
                     }
                     SettingsTaskDialogButton("打开", kind: .primary) { openExisting(existing) }
                 } else {
-                    SettingsTaskDialogButton(
-                        appSession.isAwaitingFirstRunLibrarySetup ? "使用默认设置" : "取消",
-                        kind: .secondary
-                    ) { dismissFlow() }
+                    if flow.offersServers { dismissButton }
                     SettingsTaskDialogButton(
                         "创建资料库",
                         kind: .primary,
@@ -393,17 +400,25 @@ struct LibrarySetupFlow: View {
         }
     }
 
+    private var dismissButton: some View {
+        SettingsTaskDialogButton(
+            appSession.isAwaitingFirstRunLibrarySetup ? "使用默认设置" : "取消",
+            kind: .secondary
+        ) { dismissFlow() }
+    }
+
     private var canGoBack: Bool {
         if case .setup = flow.presentation {
             guard flow.operation != .working else { return false }
-            return flow.step != .library
+            return flow.previousStep != nil
         }
         return false
     }
 
     private func goBack() {
+        guard let previous = flow.previousStep else { return }
         flow.finishOperation()
-        flow.step = .library
+        flow.step = previous
     }
 
     private func dismissFlow() {

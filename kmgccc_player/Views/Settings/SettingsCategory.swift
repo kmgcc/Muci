@@ -25,6 +25,8 @@ nonisolated enum SettingsCategory: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 
     /// Shows or changes what belongs to the open library and its player.
+    var isOffered: Bool { self != .plugins || MusicServers.areOffered }
+
     var needsLibrary: Bool {
         switch self {
         case .nowPlaying, .fullscreen, .externalPlayback, .library, .data: true

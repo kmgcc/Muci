@@ -164,7 +164,7 @@ struct OnboardingView: View {
         case .library: model.hasLibrarySources ? "继续" : "添加音乐来源…"
         case .server: "连接"
         case .localMusic:
-            if !model.musicURLs.isEmpty || !model.importedMusicURLs.isEmpty {
+            if !model.musicURLs.isEmpty || model.hasLocalMusic {
                 "继续"
             } else {
                 model.importMode == .managed ? "选择音乐…" : "选择音乐文件夹…"

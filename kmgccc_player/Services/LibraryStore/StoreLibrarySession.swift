@@ -112,23 +112,8 @@ final class StoreLibrarySession {
     /// The library keeps its own copies; otherwise songs play in place.
     var isManaged: Bool { mode == .managed }
 
-    /// The window is there to show questions and results, and the app's
-    /// scheduler to admit background work.
-    func attach(uiState: UIStateViewModel, scheduler: BackgroundWorkScheduler, loudnessEnabled: Bool,
-                looksUpOnline: Bool = true) {
-        uiState.clearLibraryImportFailureReports()
-        uiState.clearAlbumOrderingFailures()
-        importer = StoreImportService(session: self, uiState: uiState)
-        let owner = scheduler.makeLibraryOwner(libraryID: context.id)
-        backgroundOwner = owner
-        self.scheduler = scheduler
-        scheduler.activateLibrary(owner)
-        let sync = StoreSyncService(session: self, uiState: uiState, lender: scheduler.lender(owner: owner))
-        self.sync = sync
-        let access = sourceAccess
-        sourceAccess = StoreSourceAccess()
-        track(Task { await sync.start(access) })
-        guard let playback else { return }
+    private func startServers(_ playback: StorePlaybackStack, uiState: UIStateViewModel, scheduler: BackgroundWorkScheduler,
+                              owner: BackgroundWorkOwner) {
         let servers = StoreServerService(session: self, sources: playback.playbackService.remoteSources)
         self.servers = servers
         playback.currentTrack.onMissingLyrics = { [weak servers] in servers?.findLyrics(for: $0) }
@@ -143,7 +128,6 @@ final class StoreLibrarySession {
         servers.onSilence = { [weak service] in service?.sourceWentAway() }
         service.onSourceSilent = { [weak servers] in servers?.check($0) }
         service.onRemoteAudioOpened = { [weak servers] in servers?.songOpened($0, seconds: $1) }
-        service.onSongsSkipped = { [weak uiState] in uiState?.noteSkippedSongs($0) }
         let cacheLimit = AppSettings.shared.serverSongCacheBytes
         track(Task {
             try? await offMain {
@@ -153,6 +137,28 @@ final class StoreLibrarySession {
             await servers.start()
             await downloads.start()
         })
+    }
+
+    /// The window is there to show questions and results, and the app's
+    /// scheduler to admit background work.
+    func attach(uiState: UIStateViewModel, scheduler: BackgroundWorkScheduler, loudnessEnabled: Bool,
+                looksUpOnline: Bool = true, offersServers: Bool = MusicServers.areOffered) {
+        uiState.clearLibraryImportFailureReports()
+        uiState.clearAlbumOrderingFailures()
+        importer = StoreImportService(session: self, uiState: uiState)
+        let owner = scheduler.makeLibraryOwner(libraryID: context.id)
+        backgroundOwner = owner
+        self.scheduler = scheduler
+        scheduler.activateLibrary(owner)
+        let sync = StoreSyncService(session: self, uiState: uiState, lender: scheduler.lender(owner: owner))
+        self.sync = sync
+        let access = sourceAccess
+        sourceAccess = StoreSourceAccess()
+        track(Task { await sync.start(access) })
+        guard let playback else { return }
+        let service = playback.playbackService
+        service.onSongsSkipped = { [weak uiState] in uiState?.noteSkippedSongs($0) }
+        if offersServers { startServers(playback, uiState: uiState, scheduler: scheduler, owner: owner) }
         let work = StoreBackgroundWork(session: self, playback: playback, owner: owner, scheduler: scheduler,
                                        looksUpOnline: looksUpOnline)
         work.enrichment.onAlbumOrdering = { [weak uiState] in uiState?.applyAlbumOrderingOutcome($0) }

@@ -49,7 +49,7 @@ struct OnboardingSourcesPage: View {
 private extension OnboardingSource {
     var icon: OnboardingIcon {
         switch self {
-        case .muci: .symbol("music.note.house")
+        case .muci: .symbol(MusicServers.areOffered ? "music.note.house" : "internaldrive")
         case .appleMusic: .appleMusic
         case .otherPlayers: .symbol("play.rectangle.on.rectangle")
         }
@@ -57,7 +57,7 @@ private extension OnboardingSource {
 
     var title: String {
         switch self {
-        case .muci: "Muci"
+        case .muci: MusicServers.areOffered ? "Muci" : "本地音乐"
         case .appleMusic: .appleMusicLogotype
         case .otherPlayers: "其他播放器"
         }
@@ -67,7 +67,7 @@ private extension OnboardingSource {
 
     var detail: String {
         switch self {
-        case .muci: "播放本地与云端的音乐，建立自己的资料库。"
+        case .muci: MusicServers.areOffered ? "播放本地与云端的音乐，建立自己的资料库。" : "将这台 Mac 上的音乐收入资料库。"
         case .appleMusic: "与“音乐”App 正在播放的歌曲同步。"
         case .otherPlayers: "部分播放器的功能与显示效果可能受限。"
         }
@@ -289,7 +289,7 @@ struct OnboardingLocalMusicPage: View {
     /// One quiet line: adding more, and what only a few people need.
     private var actions: some View {
         HStack(spacing: 10) {
-            if hasMusic {
+            if hasMusic || model.hasLocalMusic {
                 Button {
                     model.chooseMusic()
                 } label: {

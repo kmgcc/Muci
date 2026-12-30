@@ -55,7 +55,7 @@ struct SettingsView: View {
 
     /// Without an open library the pages about it are left out.
     private static func categories(hasLibrary: Bool) -> [SettingsCategory] {
-        SettingsCategory.allCases.filter { hasLibrary || !$0.needsLibrary }
+        SettingsCategory.allCases.filter { $0.isOffered && (hasLibrary || !$0.needsLibrary) }
     }
 
     private var currentSubpage: SettingsSubpage? { subpagePath.last }
@@ -309,6 +309,8 @@ struct SettingsView: View {
                 return FullscreenSkinTabView.supportsArtworkScaleControl(for: settings.fullscreen.skinID)
             case "library.importPlacement", "library.deletion", "library.missing":
                 return followsFolders
+            case "library.sources":
+                return followsFolders || MusicServers.areOffered
             case "library.duplicates":
                 return hasDuplicates
             default:

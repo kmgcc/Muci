@@ -189,7 +189,7 @@ private struct OnboardingStage: View {
         case .sources:
             orbit(count: 3, beat: beat, size: size) { index in
                 let icons: [OnboardingIcon] = [
-                    .symbol("music.note.house"), .appleMusic, .symbol("play.rectangle.on.rectangle"),
+                    .symbol(MusicServers.areOffered ? "music.note.house" : "internaldrive"), .appleMusic, .symbol("play.rectangle.on.rectangle"),
                 ]
                 tile(icons[index], tone: [.yellow, .red, .blue][index], side: 104)
             }
