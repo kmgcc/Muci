@@ -241,7 +241,7 @@ final class StoreImportTests: XCTestCase {
         let server = try await TestServer { request, _ in shelf.answer(request) }
         let playback = try XCTUnwrap(session.playback), sources = playback.playbackService.remoteSources
         let downloads = try XCTUnwrap(session.downloads)
-        let service = StoreServerService(session: session, sources: sources, passwords: ServerPasswords(service: "kmgccc.player.tests.\(UUID().uuidString)"))
+        let service = StoreServerService(session: session, sources: sources, passwords: ServerPasswords(service: "kmgccc.player.tests.\(UUID().uuidString)"), plugins: MusicPlugins())
         await service.start()
         let live = try XCTUnwrap(URL(string: "http://127.0.0.1:\(server.port)"))
         try await service.add(service.verify(record("me", [live]), password: "p"))
