@@ -2,14 +2,15 @@
 //  HDREffectSwitchRow.swift
 //  myPlayer2
 //
-//  Global HDR switch. Available only while the window sits on an XDR display.
+//  Global HDR switch. Available while the window sits on a display exposing
+//  HDR or EDR headroom; disabled on pure SDR output.
 //
 
 import SwiftUI
 
 struct HDREffectSwitchRow: View {
     @Environment(AppSettings.self) private var settings
-    @State private var displayHDRInfo = HDRDisplayInfo.unsupported
+    @State private var displayHDRInfo = DisplayHDRCapability.initialInfo
 
     private var isAvailable: Bool { displayHDRInfo.allowsHDRHighlight }
 
@@ -18,7 +19,7 @@ struct HDREffectSwitchRow: View {
         VStack(alignment: .leading, spacing: 6) {
             SettingsSwitchRow(
                 title: "HDR 效果",
-                // The saved choice stays untouched and returns on an XDR display.
+                // The saved choice stays untouched and returns when HDR/EDR is active.
                 isOn: isAvailable ? $settings.audioVisualizationHDREnabled : .constant(false),
                 info: "开启后部分视觉元素会使用 HDR 来增强可读性与视觉效果。"
             )
@@ -27,7 +28,7 @@ struct HDREffectSwitchRow: View {
 
             // Outside the dimmed row, so the reason stays readable.
             if !isAvailable {
-                Text("需要 XDR 显示器")
+                Text("当前显示器以 SDR 输出")
                     .settingsDescriptionStyle()
             }
         }

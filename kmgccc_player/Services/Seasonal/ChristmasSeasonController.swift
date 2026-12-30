@@ -282,7 +282,15 @@ final class ChristmasSeasonController: NSObject {
             DisplayHDRCapability.invalidateCache()
             self?.syncHDR()
         }
+        addObserver(NSWindow.didChangeScreenProfileNotification, window) { [weak self] in
+            DisplayHDRCapability.invalidateCache()
+            self?.syncHDR()
+        }
         addObserver(NSApplication.didChangeScreenParametersNotification, nil) { [weak self] in
+            DisplayHDRCapability.invalidateCache()
+            self?.syncHDR()
+        }
+        addObserver(NSScreen.colorSpaceDidChangeNotification, nil) { [weak self] in
             DisplayHDRCapability.invalidateCache()
             self?.syncHDR()
         }
