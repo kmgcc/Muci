@@ -64,6 +64,7 @@ nonisolated final class AudioCodecRuntime: @unchecked Sendable {
     typealias Seek = @convention(c) (UnsafeMutableRawPointer, Int64) -> Int32
     typealias Close = @convention(c) (UnsafeMutableRawPointer) -> Void
     typealias Failure = @convention(c) () -> UnsafePointer<CChar>
+    typealias Bitrate = @convention(c) (UnsafePointer<CChar>, Double) -> Int64
     static let shared: Result<AudioCodecRuntime, Error> = Result { try AudioCodecRuntime() }
     let open: Open
     let info: Info
@@ -71,6 +72,7 @@ nonisolated final class AudioCodecRuntime: @unchecked Sendable {
     let seek: Seek
     let close: Close
     let failure: Failure
+    let bitrate: Bitrate
     private let library: UnsafeMutableRawPointer
 
     private init() throws {
@@ -87,6 +89,7 @@ nonisolated final class AudioCodecRuntime: @unchecked Sendable {
             seek = try symbol("kmg_audio_seek", as: Seek.self)
             close = try symbol("kmg_audio_close", as: Close.self)
             failure = try symbol("kmg_audio_error", as: Failure.self)
+            bitrate = try symbol("kmg_audio_bitrate", as: Bitrate.self)
             self.library = library
         } catch {
             dlclose(library)
@@ -195,18 +198,41 @@ nonisolated enum AudioDecoderFactory {
             let codec = codecName(for: description.mFormatID) ?? ext.uppercased()
             var bits = Int(description.mBitsPerChannel)
             if codec == "ALAC" { bits = [1: 16, 2: 20, 3: 24, 4: 32][description.mFormatFlags] ?? bits }
-            if codec == "FLAC", let handle = try? FileHandle(forReadingFrom: url) {
-                defer { try? handle.close() }
-                if let bytes = try? handle.read(upToCount: 26), bytes.count == 26, bytes.starts(with: Data("fLaC".utf8)) {
-                    bits = Int((bytes[20] & 1) << 4 | bytes[21] >> 4) + 1
-                }
-            }
+            if codec == "FLAC", let depth: Int32 = fileProperty(kAudioFilePropertySourceBitDepth, of: url) { bits = Int(abs(depth)) }
             var info = AudioDecoderInfo(sampleRate: format.sampleRate, sourceSampleRate: format.sampleRate,
                 channels: Int(format.channelCount), bitDepth: bits, frames: file.length, codec: codec)
             info.lossless = ["PCM", "FLAC", "ALAC"].contains(codec)
             resource = try AudioDecoderResource(info: info, provider: provider, sourceFile: file)
         }
         return resource
+    }
+
+    /// Bits per second of the audio itself, without tags and artwork. `nil`
+    /// when the file does not tell.
+    static func bitrate(of resource: AudioDecoderResource, at url: URL) -> Int? {
+        let duration = Double(resource.length) / resource.sampleRate
+        guard duration > 0 else { return nil }
+        if resource.sourceFile != nil {
+            guard let bytes: Int64 = fileProperty(kAudioFilePropertyAudioDataByteCount, of: url), bytes > 0 else { return nil }
+            return Int((Double(bytes) * 8 / duration).rounded())
+        }
+        let info = resource.info
+        if url.pathExtension.lowercased() == "iso" {
+            // DST is packed, and the disc does not say how tightly.
+            return info.codec == "DSD" ? Int(info.sourceSampleRate) * info.channels : nil
+        }
+        guard let runtime = try? AudioCodecRuntime.shared.get() else { return nil }
+        let bitrate = url.path.withCString { runtime.bitrate($0, duration) }
+        return bitrate > 0 ? Int(bitrate) : nil
+    }
+
+    private static func fileProperty<Value: BinaryInteger>(_ property: AudioFilePropertyID, of url: URL) -> Value? {
+        var file: AudioFileID?
+        guard AudioFileOpenURL(url as CFURL, .readPermission, 0, &file) == noErr, let file else { return nil }
+        defer { AudioFileClose(file) }
+        var value: Value = 0
+        var size = UInt32(MemoryLayout<Value>.size)
+        return AudioFileGetProperty(file, property, &size, &value) == noErr ? value : nil
     }
 
     static func codecName(for formatID: AudioFormatID) -> String? {
