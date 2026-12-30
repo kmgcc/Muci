@@ -317,6 +317,7 @@ private struct StoreTrackRowsPresentation: Equatable {
     let secondaryColor: Color
     let tertiaryColor: Color
     let artworkTintMode: AppSettings.ArtworkTintMode
+    let showsAudioQuality: Bool
 }
 
 /// A row of the selection list, named by its track.
@@ -360,7 +361,8 @@ private struct StoreTrackRows: View {
             primaryColor: palette.primaryColor,
             secondaryColor: palette.secondaryColor,
             tertiaryColor: palette.tertiaryColor,
-            artworkTintMode: settings.artworkTintMode
+            artworkTintMode: settings.artworkTintMode,
+            showsAudioQuality: settings.trackAudioQualityVisible
         )
         Group {
             if page.multiselect.isActive, !isMore {
@@ -446,6 +448,7 @@ private struct StoreTrackRows: View {
                     showsSelectionBackground: false,
                     leadingIndexText: isMore ? nil : page.leadingIndexText(for: id, at: index),
                     showsArtwork: isMore || page.showsArtwork,
+                    showsAudioQuality: presentation.showsAudioQuality,
                     onTap: { extending in tap(model.id, extending: extending) },
                     onLyricSnippetTap: model.lyricSnippetStartTime.map { time in { play(from: id, at: time) } },
                     rowPrimaryColor: presentation.primaryColor,
@@ -492,6 +495,7 @@ private struct StoreTrackRows: View {
                     enableSecondaryInteractions: false,
                     leadingIndexText: isMore ? nil : page.leadingIndexText(for: id, at: index),
                     showsArtwork: isMore || page.showsArtwork,
+                    showsAudioQuality: presentation.showsAudioQuality,
                     onTap: { _ in },
                     rowPrimaryColor: presentation.primaryColor,
                     rowSecondaryColor: presentation.secondaryColor,

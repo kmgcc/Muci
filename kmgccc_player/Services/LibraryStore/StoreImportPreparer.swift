@@ -540,9 +540,7 @@ nonisolated struct StoreImportPreparer: ImportPreparer {
         guard let read = ImportAudioFile.readAudioProperties(for: url, durationSeconds: seconds) else {
             return ImportedAudio(format: url.pathExtension.uppercased())
         }
-        return ImportedAudio(format: read.format, codec: read.codec, bitrateKbps: read.bitrateKbps, sampleRate: read.sampleRateHz.map(Double.init),
-                             bitDepth: read.bitDepth, channels: read.channelCount, decodedSampleRate: read.decodedSampleRateHz.map(Double.init),
-                             isLossless: read.isLossless)
+        return ImportedAudio(read)
     }
 
     /// A file still being copied fails once and reads a moment later.

@@ -291,11 +291,7 @@ extension LibraryStore {
     /// user, the network or an old library stay as they are.
     private func apply(_ db: Database, _ reading: SyncReading, asset: String, context: inout CommandContext) throws {
         if let audio = reading.audio {
-            try db.execute(sql: """
-                UPDATE media_asset SET format = coalesce(?, format), codec = ?, bitrate = ?, sample_rate = ?, bit_depth = ?, channels = ?,
-                  decoded_sample_rate = ?, is_lossless = ? WHERE id = ?
-                """, arguments: [audio.format, audio.codec, audio.bitrateKbps, audio.sampleRate, audio.bitDepth, audio.channels, audio.decodedSampleRate,
-                                 audio.isLossless, asset])
+            try Self.putAudioProperties(db, audio, asset: asset)
         }
         let known = try existingTracks(db, reading.tracks.map(\.id))
         let tracks = reading.tracks.filter { known.contains($0.id) }

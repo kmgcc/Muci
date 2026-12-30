@@ -128,7 +128,7 @@ nonisolated enum SettingsSearchIndex {
         ])
         add(.appearance, nil, nil, "appearance.general", [
             ("动态取色", "主题 颜色 封面"), ("HDR 效果", "显示 亮度"),
-            ("动态封面", "动画 视频 封面"), ("主题明暗", "浅色 深色 外观"),
+            ("动态封面", "动画 视频 封面"), ("歌曲音质", "列表 无损 高品质 Hi-Res SQ HQ LQ 码率 编码"), ("主题明暗", "浅色 深色 外观"),
             ("显示 Dock 图标", "托盘 程序坞 隐藏 常驻"), ("托盘播放进度", "Dock 图标 进度"),
             ("歌词卡片背景", "歌词 背景"), ("主页卡片材质", "主页 透明")
         ])
@@ -233,6 +233,7 @@ nonisolated enum SettingsSearchIndex {
         add(.data, 0, "后台任务", "background.task.covers", [("封面与颜色", "后台 封面 取色")])
         add(.data, 0, "后台任务", "background.task.metadata-completion", [("歌曲资料与动态封面", "后台 补全 歌词")])
         add(.data, 0, "后台任务", "background.task.motion-alignment", [("MV 时间对齐", "后台 动态封面 视频")])
+        add(.data, 0, "后台任务", "background.task.audio-properties", [("音频信息", "后台 音质 编码 码率")])
         add(.data, 0, "后台任务", "background.task.thumbnails", [("常用页面缩略图", "后台 主页 图片")])
         add(.data, 0, "后台任务", "background.task.next-song", [("下一首预加载", "后台 播放 准备")])
         add(.data, 0, "后台任务", "background.task.lyrics-index", [("歌词库更新", "后台 歌词 索引")])

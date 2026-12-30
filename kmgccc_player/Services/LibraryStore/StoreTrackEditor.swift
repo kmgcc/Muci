@@ -44,6 +44,7 @@ nonisolated struct TrackEditOriginal: Identifiable, Equatable, Sendable {
     var lyricsFormats: Set<LyricsFormat>
     /// Format of the text loaded into `draft.lyricsText`, if any.
     var loadedLyricsFormat: LyricsFormat? = nil
+    var audioQuality: AudioQuality? = nil
 }
 
 @MainActor
@@ -96,7 +97,8 @@ final class StoreTrackEditor {
             artworkIsUserSelected: fields.artworkIsUserSelected,
             motionIsUserSelected: fields.motionIsUserSelected,
             lyricsFormats: Set(fields.lyrics.map(\.format)),
-            loadedLyricsFormat: loadedLyricsFormat)
+            loadedLyricsFormat: loadedLyricsFormat,
+            audioQuality: AudioQuality(TrackAudioProperties(fields.audio)))
     }
 
     // MARK: Saving

@@ -115,7 +115,7 @@ private struct LibraryTrackDragModifier: ViewModifier {
     private func rowCard(_ model: TrackRowModel) -> some View {
         TrackRowView(
             model: model, isPlaying: false, isSelected: true,
-            enableSecondaryInteractions: false, onTap: { _ in },
+            enableSecondaryInteractions: false, showsAudioQuality: settings.trackAudioQualityVisible, onTap: { _ in },
             rowPrimaryColor: themeStore.appForegroundPalette.primaryColor,
             rowSecondaryColor: themeStore.appForegroundPalette.secondaryColor,
             rowTertiaryColor: themeStore.appForegroundPalette.tertiaryColor,
@@ -147,7 +147,8 @@ extension TrackRowModel {
             lyricSnippetLine: nil, lyricSnippetStartTime: nil, lyricHighlightRanges: [],
             durationText: String(format: "%d:%02d", seconds / 60, seconds % 60),
             artworkData: nil, artworkFileURL: nil,
-            artworkIdentity: track.artworkHash ?? "none:\(track.id.uuidString)", artworkHash: track.artworkHash, isMissing: track.availability == .missing
+            artworkIdentity: track.artworkHash ?? "none:\(track.id.uuidString)", artworkHash: track.artworkHash, isMissing: track.availability == .missing,
+            audioQuality: track.audioProperties.flatMap(AudioQuality.init)
         )
     }
 

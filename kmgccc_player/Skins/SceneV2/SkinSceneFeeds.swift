@@ -345,14 +345,11 @@ struct SkinSceneFeeds: View {
         return result.filter { program.domains.contains($0.key) || $0.key == .params || $0.key == .viewport || $0.key == .host }
     }
 
-    /// Lossless follows the codec (or container when the codec is unknown); hi-res is lossless
-    /// above 48 kHz or at 24 bits and more.
+    /// The same classes as the quality badge in song lists.
     private static func audioProperties(_ properties: TrackAudioProperties?) -> SkinValue {
         guard let properties else { return .record([:]) }
-        let codec = (properties.codec ?? properties.format ?? "").lowercased()
-        let lossless = ["alac", "flac", "pcm", "lpcm", "wav", "wave", "aif", "aiff", "ape", "wavpack", "wv", "dsd", "dsf", "dff"]
-            .contains { codec.contains($0) }
-        let hiRes = lossless && ((properties.sampleRateHz ?? 0) > 48_000 || (properties.bitDepth ?? 0) >= 24)
+        let lossless = AudioQuality.isLossless(properties)
+        let hiRes = AudioQuality(properties)?.tier == .hiRes
         return .record([
             "format": .text(properties.format ?? ""), "codec": .text(properties.codec ?? ""),
             "bitrate": .number(Double(properties.bitrateKbps ?? 0)), "sampleRate": .number(Double(properties.sampleRateHz ?? 0)),

@@ -489,6 +489,27 @@ struct TrackInfoDetailFieldsSection: View {
     }
 }
 
+/// Read from the file, so shown and not edited.
+struct TrackInfoAudioQualitySection: View {
+    let quality: AudioQuality?
+
+    var body: some View {
+        SettingsSection("音质") {
+            VStack(alignment: .leading, spacing: 8) {
+                if let quality {
+                    TrackInfoValueRow("等级", value: "\(quality.tier.title)（\(quality.tier.name)）")
+                    ForEach(quality.facts, id: \.title) { fact in
+                        TrackInfoValueRow(LocalizedStringKey(fact.title), value: fact.value)
+                    }
+                } else {
+                    Text("音频信息尚未读取，将在 App 空闲时补齐。")
+                        .settingsDescriptionStyle()
+                }
+            }
+        }
+    }
+}
+
 struct TrackInfoMetadataRecordSection: View {
     let songMid: String
     let source: String

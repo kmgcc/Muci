@@ -119,6 +119,7 @@ struct BackgroundTasksSettingsView: View {
         result.append(lyricsIndexCard)
         result.append(metadataCompletionCard)
         result.append(motionAlignmentCard)
+        result.append(audioPropertiesCard)
         if let source = work?.renovation, source.isVisible {
             result.append(BackgroundTaskCard(
                 id: "artwork-renovation", title: "资料库封面翻新", systemImage: "photo.badge.arrow.down",
@@ -214,6 +215,17 @@ struct BackgroundTasksSettingsView: View {
             note: waitNote(.motionAlignment, resources: [.compute, .disk], hasWork: progress.remaining > 0)
                 ?? (progress.failed > 0 ? "\(progress.failed.formatted()) 首分析失败，稍后重试" : nil),
             controlledDomains: [.motionAlignment]
+        )
+    }
+
+    private var audioPropertiesCard: BackgroundTaskCard {
+        let progress = work?.audioProperties.source.progress ?? .empty
+        return BackgroundTaskCard(
+            id: "audio-properties", title: "音频信息", systemImage: "waveform.badge.magnifyingglass",
+            status: "已读取 \(progress.completed.formatted()) 首，剩余 \(progress.remaining.formatted()) 首",
+            note: waitNote(.audioProperties, resources: [.disk], hasWork: progress.remaining > 0)
+                ?? (progress.failed > 0 ? "\(progress.failed.formatted()) 首读取失败" : nil),
+            controlledDomains: [.audioProperties]
         )
     }
 

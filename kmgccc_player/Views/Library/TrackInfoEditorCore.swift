@@ -36,6 +36,8 @@ struct TrackInfoEditorCore: View {
     let rawReference: TrackInfoEditorRawReference?
     let lyricsSearchTrack: Track?
     var hasOwnMotionChoice = false
+    /// A library song's; `nil` while its file has not been read.
+    var audioQuality: AudioQuality? = nil
     let allowsArtworkImport: Bool
     let allowsLyricsOffset: Bool
     let allowsDescriptionEditing: Bool
@@ -357,6 +359,9 @@ struct TrackInfoEditorCore: View {
             )
             if let trackID = lyricsSearchTrack?.id {
                 TrackLoudnessMetadataSection(trackIDs: [trackID])
+            }
+            if case .local = mode {
+                TrackInfoAudioQualitySection(quality: audioQuality)
             }
         }
     }

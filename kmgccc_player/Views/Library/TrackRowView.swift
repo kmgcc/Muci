@@ -29,6 +29,8 @@ struct TrackRowModel: Identifiable, Equatable {
     /// (for example, two history records for the same song). Artwork requests
     /// must still use the real track ID for cache reuse.
     let artworkTrackID: UUID
+    /// `nil` when the file has not been read.
+    let audioQuality: AudioQuality?
 
     init(
         id: UUID,
@@ -43,7 +45,8 @@ struct TrackRowModel: Identifiable, Equatable {
         artworkIdentity: String,
         artworkHash: String? = nil,
         isMissing: Bool,
-        artworkTrackID: UUID? = nil
+        artworkTrackID: UUID? = nil,
+        audioQuality: AudioQuality? = nil
     ) {
         self.id = id
         self.title = title
@@ -58,6 +61,7 @@ struct TrackRowModel: Identifiable, Equatable {
         self.artworkHash = artworkHash
         self.isMissing = isMissing
         self.artworkTrackID = artworkTrackID ?? id
+        self.audioQuality = audioQuality
     }
 
     static func == (lhs: TrackRowModel, rhs: TrackRowModel) -> Bool {
@@ -71,6 +75,7 @@ struct TrackRowModel: Identifiable, Equatable {
             && lhs.artworkIdentity == rhs.artworkIdentity
             && lhs.isMissing == rhs.isMissing
             && lhs.artworkTrackID == rhs.artworkTrackID
+            && lhs.audioQuality == rhs.audioQuality
     }
 
     var highArtworkCacheKey: String {
@@ -115,6 +120,7 @@ struct TrackRowView<MenuContent: View>: View {
     /// Album rows identify a track by its catalog position rather than its
     /// cover. Lists that show covers keep the default.
     let showsArtwork: Bool
+    let showsAudioQuality: Bool
     let onTap: (_ isShiftPressed: Bool) -> Void
     let onLyricSnippetTap: (() -> Void)?
     let onRowAppear: (() -> Void)?
@@ -165,6 +171,7 @@ struct TrackRowView<MenuContent: View>: View {
         revealHighlight: Bool = false,
         leadingIndexText: String? = nil,
         showsArtwork: Bool = true,
+        showsAudioQuality: Bool = false,
         onTap: @escaping (_ isShiftPressed: Bool) -> Void,
         onLyricSnippetTap: (() -> Void)? = nil,
         onRowAppear: (() -> Void)? = nil,
@@ -187,6 +194,7 @@ struct TrackRowView<MenuContent: View>: View {
         self.revealHighlight = revealHighlight
         self.leadingIndexText = leadingIndexText
         self.showsArtwork = showsArtwork
+        self.showsAudioQuality = showsAudioQuality
         self.onTap = onTap
         self.onLyricSnippetTap = onLyricSnippetTap
         self.onRowAppear = onRowAppear
@@ -310,6 +318,11 @@ struct TrackRowView<MenuContent: View>: View {
             } else {
                 Color.clear
                     .frame(width: playingIndicatorColumnWidth)
+            }
+
+            if showsAudioQuality {
+                audioQualityBadge
+                    .frame(width: Constants.Layout.TrackRow.qualityBadgeColumnWidth, alignment: .trailing)
             }
 
             Text(model.durationText)
@@ -457,6 +470,25 @@ struct TrackRowView<MenuContent: View>: View {
 
     private var effectiveRowSecondaryColor: Color {
         artworkTintColor?.opacity(0.78) ?? rowSecondaryColor
+    }
+
+    @ViewBuilder
+    private var audioQualityBadge: some View {
+        if let quality = model.audioQuality {
+            let colors = ColorTokens.audioQualityBadge(quality.tier, in: colorScheme)
+            Text(quality.tier.title)
+                .font(.system(size: Constants.Layout.TrackRow.qualityBadgeFontSize, weight: .semibold))
+                .foregroundStyle(colors.text)
+                .lineLimit(1)
+                .fixedSize()
+                .padding(.horizontal, 6)
+                .padding(.vertical, 2)
+                .background(Capsule().fill(colors.fill))
+                .help(quality.detail)
+                .accessibilityLabel("音质：\(quality.tier.name)")
+        } else {
+            Color.clear
+        }
     }
 
     private var effectiveRowTertiaryColor: Color {
@@ -874,6 +906,7 @@ extension TrackRowView: Equatable where MenuContent: View {
             && lhs.revealHighlight == rhs.revealHighlight
             && lhs.leadingIndexText == rhs.leadingIndexText
             && lhs.showsArtwork == rhs.showsArtwork
+            && lhs.showsAudioQuality == rhs.showsAudioQuality
             && (lhs.onLyricSnippetTap == nil) == (rhs.onLyricSnippetTap == nil)
             && lhs.rowPrimaryColor == rhs.rowPrimaryColor
             && lhs.rowSecondaryColor == rhs.rowSecondaryColor
