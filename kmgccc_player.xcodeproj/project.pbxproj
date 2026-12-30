@@ -101,7 +101,7 @@
 		D40000000000000000000001 /* kmgccc_playerTests/DisplayHDRCapabilityTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D40000000000000000000011 /* kmgccc_playerTests/DisplayHDRCapabilityTests.swift */; };
 		05FAE1B2343A93724200C4F8 /* kmgccc_playerTests/NativePagePresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 778D35C3A628D609D53F1AFF /* kmgccc_playerTests/NativePagePresentationTests.swift */; };
 		D50000000000000000000001 /* MotionKit in Frameworks */ = {isa = PBXBuildFile; productRef = D50000000000000000000002 /* MotionKit */; };
-		D80000000000000000000001 /* MusicSources in Frameworks */ = {isa = PBXBuildFile; productRef = D80000000000000000000002 /* MusicSources */; };
+		D80000000000000000000006 /* MusicSources in Frameworks */ = {isa = PBXBuildFile; productRef = D80000000000000000000002 /* MusicSources */; };
 		D80000000000000000000004 /* MusicSources in Frameworks */ = {isa = PBXBuildFile; productRef = D80000000000000000000005 /* MusicSources */; };
 		D70000000000000000000001 /* MuciLibraryStore in Frameworks */ = {isa = PBXBuildFile; productRef = D70000000000000000000002 /* MuciLibraryStore */; };
 		D60000000000000000000001 /* PopupKit in Frameworks */ = {isa = PBXBuildFile; productRef = D60000000000000000000002 /* PopupKit */; };
@@ -306,7 +306,7 @@
 				D60000000000000000000001 /* PopupKit in Frameworks */,
 				D50000000000000000000001 /* MotionKit in Frameworks */,
 				D70000000000000000000001 /* MuciLibraryStore in Frameworks */,
-				D80000000000000000000001 /* MusicSources in Frameworks */,
+				D80000000000000000000006 /* MusicSources in Frameworks */,
 				D20000000000000000000001 /* MelismaKit in Frameworks */,
 				D20000000000000000000004 /* MelismaBackground in Frameworks */,
 				D20000000000000000000006 /* MelismaControls in Frameworks */,
