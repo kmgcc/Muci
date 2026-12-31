@@ -23,7 +23,7 @@ nonisolated enum FullscreenMiniPlayerBlendStyle: Equatable, Sendable {
 }
 
 public nonisolated struct FullscreenMiniPlayerForegroundProfile: Equatable {
-    public enum Role: String {
+    public enum Role: String, Sendable {
         case appleFixedLight
         case coverBlurLightForeground
         case coverBlurDarkForeground

@@ -8,7 +8,7 @@
 import SwiftUI
 
 /// Settings sidebar navigation categories.
-public nonisolated enum SettingsCategory: String, CaseIterable, Identifiable {
+public nonisolated enum SettingsCategory: String, CaseIterable, Identifiable, Sendable {
     case general
     case appearance
     case nowPlaying

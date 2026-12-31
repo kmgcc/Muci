@@ -324,7 +324,7 @@ public nonisolated struct FullscreenBottomControlsGeometry: Equatable, Sendable 
         return [norm(leadingControlsRect), norm(miniPlayerRect), norm(volumeRect)]
     }
 
-    public enum Capsule: Int, CaseIterable { case leading, player, volume }
+    public enum Capsule: Int, CaseIterable, Sendable { case leading, player, volume }
 
     /// One stable sampling set for the complete interaction lifecycle. The
     /// foreground decision must be valid for collapsed, leading-expanded,
