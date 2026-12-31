@@ -57,7 +57,7 @@ public struct LDDCCandidate: Identifiable, Codable, Equatable, Sendable {
     public let durationMs: Int?
     public let extra: [String: String]?
 
-    public init(
+    public nonisolated init(
         source: String,
         songId: String,
         score: Double,

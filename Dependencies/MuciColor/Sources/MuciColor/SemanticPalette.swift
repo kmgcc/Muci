@@ -81,7 +81,7 @@ public struct SemanticPalette: Equatable, Sendable {
     /// shadows).
     public let lyrics: LyricsColorPalette
 
-    public init(
+    public nonisolated init(
         scheme: ColorScheme,
         analysis: ArtworkColorAnalysis,
         globalAccent: NSColor,
@@ -872,7 +872,7 @@ public struct AppForegroundPalette: Equatable, Sendable {
     /// Disabled state — always achromatic regardless of artwork (chroma = 0).
     public let disabled: NSColor
 
-    public init(primary: NSColor, secondary: NSColor, tertiary: NSColor, quaternary: NSColor, disabled: NSColor) {
+    public nonisolated init(primary: NSColor, secondary: NSColor, tertiary: NSColor, quaternary: NSColor, disabled: NSColor) {
         self.primary = primary
         self.secondary = secondary
         self.tertiary = tertiary
@@ -906,7 +906,7 @@ public struct MiniPlayerControlPalette: Equatable, Sendable {
     /// Progress bar track source.
     public let progressTrack: NSColor
 
-    public init(primary: NSColor, secondary: NSColor, progressFill: NSColor, progressTrack: NSColor) {
+    public nonisolated init(primary: NSColor, secondary: NSColor, progressFill: NSColor, progressTrack: NSColor) {
         self.primary = primary
         self.secondary = secondary
         self.progressFill = progressFill

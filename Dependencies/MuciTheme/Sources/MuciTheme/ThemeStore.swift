@@ -29,7 +29,7 @@ public struct ThemePalette: Equatable {
     public let activeLine: String
     public let inactiveLine: String
 
-    public init(scheme: ColorScheme, background: String, text: String, activeLine: String, inactiveLine: String) {
+    public nonisolated init(scheme: ColorScheme, background: String, text: String, activeLine: String, inactiveLine: String) {
         self.scheme = scheme
         self.background = background
         self.text = text

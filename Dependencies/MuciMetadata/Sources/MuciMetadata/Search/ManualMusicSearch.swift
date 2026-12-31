@@ -8,7 +8,7 @@ public nonisolated enum ManualMusicSearch {
         public let artist: String
         public let album: String
 
-    public init(title: String, artist: String, album: String) {
+    public nonisolated init(title: String, artist: String, album: String) {
         self.title = title
         self.artist = artist
         self.album = album
