@@ -17,6 +17,8 @@ public nonisolated protocol BookmarkResolving: Sendable {
 }
 
 public nonisolated struct SystemBookmarkResolver: BookmarkResolving {
+    public init() {}
+
     public func resolve(_ data: Data) throws -> (url: URL, isStale: Bool) {
         // A bookmark created by a non-sandboxed build (or by an older
         // version of the app) may be a regular bookmark even though the

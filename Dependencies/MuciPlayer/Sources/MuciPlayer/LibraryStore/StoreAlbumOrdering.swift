@@ -16,7 +16,11 @@ public struct StoreAlbumOrdering {
     let session: StoreLibrarySession
     var resolver = AlbumCatalogOrderResolver()
 
-    public init(session: StoreLibrarySession, resolver: AlbumCatalogOrderResolver = AlbumCatalogOrderResolver()) {
+    public init(session: StoreLibrarySession) {
+        self.session = session
+    }
+
+    init(session: StoreLibrarySession, resolver: AlbumCatalogOrderResolver) {
         self.session = session
         self.resolver = resolver
     }

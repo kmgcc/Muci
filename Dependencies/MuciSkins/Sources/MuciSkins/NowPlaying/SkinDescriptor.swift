@@ -85,37 +85,6 @@ public struct SkinDescriptor: Codable, Identifiable {
     var capabilities: SkinFullscreenCapabilities?
     public var legacy: SkinLegacySettings?
 
-    public nonisolated init(
-        id: String,
-        name: String,
-        detail: String,
-        systemImage: String,
-        surfaces: Set<SkinSurface> = [.window, .fullscreen],
-        presentation: SkinPresentationPolicy = SkinPresentationPolicy(),
-        audio: SkinAudioDefaults = SkinAudioDefaults(),
-        artwork: SkinArtworkDefaults = SkinArtworkDefaults(),
-        fullscreenTypography: FullscreenLyricsTypography = .defaultValue,
-        fullscreenDimming: Double = AppSettings.FullscreenDefaults.dimmingIntensity,
-        fullscreenOrder: Int = 500,
-        windowContentBias: CGFloat = 0,
-        capabilities: SkinFullscreenCapabilities? = nil,
-        legacy: SkinLegacySettings? = nil
-    ) {
-        self.id = id
-        self.name = name
-        self.detail = detail
-        self.systemImage = systemImage
-        self.surfaces = surfaces
-        self.presentation = presentation
-        self.audio = audio
-        self.artwork = artwork
-        self.fullscreenTypography = fullscreenTypography
-        self.fullscreenDimming = fullscreenDimming
-        self.fullscreenOrder = fullscreenOrder
-        self.windowContentBias = windowContentBias
-        self.capabilities = capabilities
-        self.legacy = legacy
-    }
 
     func withIdentity(id: String, name: String) -> Self {
         Self(id: id, name: name, detail: detail, systemImage: systemImage,

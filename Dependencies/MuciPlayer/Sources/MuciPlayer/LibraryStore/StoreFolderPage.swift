@@ -46,7 +46,7 @@ public final class StoreFolderPage {
     }
 
     /// The two lists a server opens into.
-    public enum ServerList: Hashable, CaseIterable { case albums, artists }
+    public nonisolated enum ServerList: Hashable, CaseIterable { case albums, artists }
 
     /// A folder as the tree shows it.
     public struct FolderNode: Identifiable, Equatable {

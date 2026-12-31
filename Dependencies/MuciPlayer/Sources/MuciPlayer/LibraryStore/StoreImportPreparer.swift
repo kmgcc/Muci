@@ -23,6 +23,11 @@ public nonisolated struct StoreImportPreparer: ImportPreparer {
     public struct Override: Sendable, Equatable {
         var artist: String?
         var album: String?
+
+        public nonisolated init(artist: String? = nil, album: String? = nil) {
+            self.artist = artist
+            self.album = album
+        }
     }
 
     /// Copies files into the library; otherwise they play where they are.
@@ -45,7 +50,7 @@ public nonisolated struct StoreImportPreparer: ImportPreparer {
         self.questions = questions
     }
 
-    func file(_ request: ImportRequest, in store: LibraryStore) async throws -> ImportFiling {
+    public func file(_ request: ImportRequest, in store: LibraryStore) async throws -> ImportFiling {
         guard let filing else { return .inPlace }
         do {
             return try await filing.file(request, in: store)
@@ -60,7 +65,7 @@ public nonisolated struct StoreImportPreparer: ImportPreparer {
     }
 
     @concurrent
-    func prepare(_ request: ImportRequest, in store: LibraryStore) async throws -> PreparedImport {
+    public func prepare(_ request: ImportRequest, in store: LibraryStore) async throws -> PreparedImport {
         let url = request.file.url
         if isFilingOnly {
             guard let match = request.match else { throw StoreImportError.notFiled }
