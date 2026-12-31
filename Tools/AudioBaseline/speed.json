@@ -1,0 +1,240 @@
+{
+ "commit": "7245c99e",
+ "system": "macOS 27.3 (26C62), M3",
+ "xcode": "27.3 (27C47)",
+ "configuration": "Release, ENABLE_TESTABILITY=YES",
+ "per": "2048 frames, 48 kHz stereo",
+ "rounds": 15,
+ "effects": {
+  "empty": {
+   "instructions": 1645.3,
+   "instructionsSpreadPercent": 0.03,
+   "cycles": 300.7,
+   "cyclesSpreadPercent": 12.36,
+   "medianMicroseconds": 0.0,
+   "meanMicroseconds": 0.1,
+   "p99Microseconds": 0.1,
+   "maxMicroseconds": 1.8
+  },
+  "eq": {
+   "instructions": 1427211.1,
+   "instructionsSpreadPercent": 0.02,
+   "cycles": 360982.2,
+   "cyclesSpreadPercent": 0.42,
+   "medianMicroseconds": 96.6,
+   "meanMicroseconds": 96.9,
+   "p99Microseconds": 104.1,
+   "maxMicroseconds": 156.2
+  },
+  "classicBass": {
+   "instructions": 2956256.0,
+   "instructionsSpreadPercent": 0.01,
+   "cycles": 531914.5,
+   "cyclesSpreadPercent": 0.2,
+   "medianMicroseconds": 147.1,
+   "meanMicroseconds": 142.4,
+   "p99Microseconds": 154.7,
+   "maxMicroseconds": 348.3
+  },
+  "classicBassHeadphones": {
+   "instructions": 2844680.2,
+   "instructionsSpreadPercent": 0.02,
+   "cycles": 515592.3,
+   "cyclesSpreadPercent": 0.73,
+   "medianMicroseconds": 143.9,
+   "meanMicroseconds": 139.0,
+   "p99Microseconds": 154.9,
+   "maxMicroseconds": 196
+  },
+  "hybridBass": {
+   "instructions": 2853785.0,
+   "instructionsSpreadPercent": 0.04,
+   "cycles": 491153.9,
+   "cyclesSpreadPercent": 1.36,
+   "medianMicroseconds": 130.3,
+   "meanMicroseconds": 132.0,
+   "p99Microseconds": 141.8,
+   "maxMicroseconds": 3758.7
+  },
+  "hybridBassHeadphones": {
+   "instructions": 2771037.7,
+   "instructionsSpreadPercent": 0.02,
+   "cycles": 497281.4,
+   "cyclesSpreadPercent": 1.29,
+   "medianMicroseconds": 132.8,
+   "meanMicroseconds": 133.6,
+   "p99Microseconds": 144.1,
+   "maxMicroseconds": 660.1
+  },
+  "stereoWidth": {
+   "instructions": 1552373.9,
+   "instructionsSpreadPercent": 0.02,
+   "cycles": 292180.5,
+   "cyclesSpreadPercent": 0.71,
+   "medianMicroseconds": 79.2,
+   "meanMicroseconds": 79.3,
+   "p99Microseconds": 83.5,
+   "maxMicroseconds": 277.5
+  },
+  "crossfeed": {
+   "instructions": 1168218.4,
+   "instructionsSpreadPercent": 0.01,
+   "cycles": 171029.4,
+   "cyclesSpreadPercent": 0.71,
+   "medianMicroseconds": 46.4,
+   "meanMicroseconds": 46.7,
+   "p99Microseconds": 50.2,
+   "maxMicroseconds": 91.0
+  },
+  "spatial": {
+   "instructions": 3400825.2,
+   "instructionsSpreadPercent": 4.37,
+   "cycles": 566095.4,
+   "cyclesSpreadPercent": 9.82,
+   "medianMicroseconds": 153.3,
+   "meanMicroseconds": 151.7,
+   "p99Microseconds": 171.2,
+   "maxMicroseconds": 765.4
+  },
+  "spatialStudio": {
+   "instructions": 6643055.7,
+   "instructionsSpreadPercent": 0.02,
+   "cycles": 1080823.5,
+   "cyclesSpreadPercent": 0.29,
+   "medianMicroseconds": 321.1,
+   "meanMicroseconds": 291.9,
+   "p99Microseconds": 392.6,
+   "maxMicroseconds": 8849.4
+  },
+  "tubeClassic2x": {
+   "instructions": 7486461.5,
+   "instructionsSpreadPercent": 0.02,
+   "cycles": 1621241.8,
+   "cyclesSpreadPercent": 0.51,
+   "medianMicroseconds": 440.8,
+   "meanMicroseconds": 440.5,
+   "p99Microseconds": 463.5,
+   "maxMicroseconds": 1283.0
+  },
+  "tubeHifi4x": {
+   "instructions": 19248806.5,
+   "instructionsSpreadPercent": 0.02,
+   "cycles": 3691042.2,
+   "cyclesSpreadPercent": 0.4,
+   "medianMicroseconds": 982.0,
+   "meanMicroseconds": 983.6,
+   "p99Microseconds": 1022.9,
+   "maxMicroseconds": 1404.0
+  },
+  "compressorNight": {
+   "instructions": 3997364.4,
+   "instructionsSpreadPercent": 0.02,
+   "cycles": 864473.7,
+   "cyclesSpreadPercent": 0.29,
+   "medianMicroseconds": 248.9,
+   "meanMicroseconds": 234.9,
+   "p99Microseconds": 280.7,
+   "maxMicroseconds": 450.8
+  },
+  "compressorLookahead": {
+   "instructions": 4224285.4,
+   "instructionsSpreadPercent": 0.02,
+   "cycles": 942398.9,
+   "cyclesSpreadPercent": 0.45,
+   "medianMicroseconds": 259.7,
+   "meanMicroseconds": 254.4,
+   "p99Microseconds": 314.5,
+   "maxMicroseconds": 366.6
+  },
+  "script": {
+   "instructions": 8177202.1,
+   "instructionsSpreadPercent": 0.02,
+   "cycles": 1767588.5,
+   "cyclesSpreadPercent": 1.39,
+   "medianMicroseconds": 473.7,
+   "meanMicroseconds": 476.5,
+   "p99Microseconds": 507.0,
+   "maxMicroseconds": 618.1
+  },
+  "scriptLatency": {
+   "instructions": 10365049.8,
+   "instructionsSpreadPercent": 0.02,
+   "cycles": 1863440.9,
+   "cyclesSpreadPercent": 0.98,
+   "medianMicroseconds": 494.6,
+   "meanMicroseconds": 497.7,
+   "p99Microseconds": 527.3,
+   "maxMicroseconds": 1187.5
+  },
+  "reverb-room": {
+   "instructions": 7609246.7,
+   "instructionsSpreadPercent": 0.01,
+   "cycles": 1172939.9,
+   "cyclesSpreadPercent": 0.62,
+   "medianMicroseconds": 324.1,
+   "meanMicroseconds": 314.8,
+   "p99Microseconds": 353.0,
+   "maxMicroseconds": 867.4
+  },
+  "reverb-studio": {
+   "instructions": 7609109.8,
+   "instructionsSpreadPercent": 0.01,
+   "cycles": 1168461.6,
+   "cyclesSpreadPercent": 0.6,
+   "medianMicroseconds": 321.2,
+   "meanMicroseconds": 312.8,
+   "p99Microseconds": 338.3,
+   "maxMicroseconds": 444.9
+  },
+  "reverb-plate": {
+   "instructions": 3515560.7,
+   "instructionsSpreadPercent": 0.0,
+   "cycles": 538450.6,
+   "cyclesSpreadPercent": 1.38,
+   "medianMicroseconds": 154.9,
+   "meanMicroseconds": 142.7,
+   "p99Microseconds": 165.0,
+   "maxMicroseconds": 185.8
+  },
+  "reverb-hall": {
+   "instructions": 9448711.4,
+   "instructionsSpreadPercent": 0.0,
+   "cycles": 1416786.2,
+   "cyclesSpreadPercent": 0.65,
+   "medianMicroseconds": 371.9,
+   "meanMicroseconds": 378.4,
+   "p99Microseconds": 409.2,
+   "maxMicroseconds": 480.3
+  },
+  "equalLoudness": {
+   "instructions": 1593220.9,
+   "instructionsSpreadPercent": 0.01,
+   "cycles": 463078.1,
+   "cyclesSpreadPercent": 0.66,
+   "medianMicroseconds": 123.4,
+   "meanMicroseconds": 123.6,
+   "p99Microseconds": 132.2,
+   "maxMicroseconds": 161.6
+  },
+  "listening": {
+   "instructions": 6277631.2,
+   "instructionsSpreadPercent": 0.02,
+   "cycles": 1472499.4,
+   "cyclesSpreadPercent": 0.27,
+   "medianMicroseconds": 409.2,
+   "meanMicroseconds": 392.3,
+   "p99Microseconds": 433.8,
+   "maxMicroseconds": 659.6
+  },
+  "everything": {
+   "instructions": 37251952.1,
+   "instructionsSpreadPercent": 0.02,
+   "cycles": 7454629.3,
+   "cyclesSpreadPercent": 2.43,
+   "medianMicroseconds": 1983.7,
+   "meanMicroseconds": 1986.6,
+   "p99Microseconds": 2096.8,
+   "maxMicroseconds": 5600.2
+  }
+ }
+}

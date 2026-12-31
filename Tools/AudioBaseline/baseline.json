@@ -1,0 +1,2030 @@
+{
+ "commit": "7245c99e",
+ "configuration": "Debug (-O)",
+ "input": {
+  "decode/aac.m4a": "24e5206f3857641285f44af16f8fed439e4328e38a6b05e16b2368cd1034bf75",
+  "decode/alac.m4a": "0324480d21388e86b39abd28c576e868fcfc09c326f5fdd6d0221e14bec66341",
+  "decode/dsd64.dsf": "28442f426b1fbc402fc06c6e99ed4c8d0f88a1fed2919292423a17b21bc448f6",
+  "decode/flac.flac": "6cdf4535c1a94e2a3be828a859f7acd5b713b627d55c36deed66040bce44ef48",
+  "decode/flac24-96k.flac": "3df6457b5f1689d697e77d75d564c3bc914af0d9e75cc043316127ea476fdadd",
+  "decode/mono.wav": "b00bcfc1fccb9b7f31988d2a416250b1d689bed3c983f22f69f3fcf222649b41",
+  "decode/mp3.mp3": "66d8439649f058873a183e6a9cf06159ec3668c2fb9ac65a88f7fbf4bd0953ab",
+  "decode/opus.opus": "ceccaa6da86d3ded8375bf11a61d72427230efac625011d49a6431b0f3a78c84",
+  "decode/pcm16.wav": "a115a42f2ce1f975c8f453b8c387cabc6a547596be2355bb5c1186f54b596e31",
+  "decode/wavpack.wv": "9f02b17c1151b1aad62d20c4580009c9a994b5de28bf56f8109bce3a6e9697f1",
+  "music/song1.wav": "d56d4c1c88b3a49c8b358089d3e6b1802f9de684125b239d68c147c2d5b09062",
+  "music/song2.wav": "fcc5f7d7cfe1e2acb1a812b0fb1d913a74e2c6416d7be8ec6bbd17171afe38b4"
+ },
+ "results": {
+  "changes": {
+   "changes-classicBass": [
+    {
+     "frames": 264000,
+     "latency": 1182,
+     "meters": "",
+     "sha256": "717131f621e41b3e6715865beb51754e48fba5d732b85e557df806351787be71"
+    }
+   ],
+   "changes-classicBassHeadphones": [
+    {
+     "frames": 264000,
+     "latency": 2114,
+     "meters": "",
+     "sha256": "1080ea33e82131b715a129975c15f9234b35fe2b42047dc10b5d828874dd89c9"
+    }
+   ],
+   "changes-compressorLookahead": [
+    {
+     "frames": 264000,
+     "latency": 480,
+     "meters": "",
+     "sha256": "c18b21d70f7c3fcc1a23452d3714f8fedc35decbeaec68571d0976f1234e7da3"
+    }
+   ],
+   "changes-compressorNight": [
+    {
+     "frames": 264000,
+     "latency": 240,
+     "meters": "",
+     "sha256": "99ed0b42d6003c7c387e7fe44e5208582921e0c5dacf4d3c19ad8b62ad4b7921"
+    }
+   ],
+   "changes-crossfeed": [
+    {
+     "frames": 264000,
+     "latency": 240,
+     "meters": "",
+     "sha256": "810d821dc58f7f6112d098d8d987be0ae818eec7d6941d91cd4b27de0190ba6f"
+    }
+   ],
+   "changes-empty": [
+    {
+     "frames": 264000,
+     "latency": 0,
+     "meters": "",
+     "sha256": "267b6e161f5a601033c30e9dd62c9187983d3feb7b1c27a55f12e942cc705df7"
+    }
+   ],
+   "changes-eq": [
+    {
+     "frames": 264000,
+     "latency": 240,
+     "meters": "",
+     "sha256": "a7dd49842d0c29e7ae9839c2bc8ee6f8eb55c96cac8342996af921e0edb8c9ce"
+    }
+   ],
+   "changes-equalLoudness": [
+    {
+     "frames": 264000,
+     "latency": 240,
+     "meters": "",
+     "sha256": "1d1b170a6afc5ad94c2561ef934615a6432232488849cade0aefef39be056205"
+    }
+   ],
+   "changes-everything": [
+    {
+     "frames": 264000,
+     "latency": 1310,
+     "meters": "",
+     "sha256": "b8bf9fd7e0049007dda3de710dc6f1bae60910ca066cffb5e16e9a43b5598755"
+    }
+   ],
+   "changes-hybridBass": [
+    {
+     "frames": 264000,
+     "latency": 1414,
+     "meters": "",
+     "sha256": "9f507277d7ff79027f9c57d6405f09ee0c183aef629dc27c07cf5310f229b885"
+    }
+   ],
+   "changes-hybridBassHeadphones": [
+    {
+     "frames": 264000,
+     "latency": 2302,
+     "meters": "",
+     "sha256": "8e636c87fde43a76c601da3f28211cd7c079e876a03e07d578aa879335b32355"
+    }
+   ],
+   "changes-listening": [
+    {
+     "frames": 264000,
+     "latency": 1414,
+     "meters": "",
+     "sha256": "1a7536ff1cbf3efe00c3b848de5f4d7cc983ddd825b493505f0565696090e8c3"
+    }
+   ],
+   "changes-reverb-hall": [
+    {
+     "frames": 264000,
+     "latency": 240,
+     "meters": "",
+     "sha256": "d0340129414fe8767203b63a01206ec8bc2569fa5899eaac61b3c13ed74c6790"
+    }
+   ],
+   "changes-reverb-plate": [
+    {
+     "frames": 264000,
+     "latency": 240,
+     "meters": "",
+     "sha256": "af617cd4fc9d7c471b2df91dd38f1b35deb6b2c2a03fca81eaf5be96649d30c7"
+    }
+   ],
+   "changes-reverb-room": [
+    {
+     "frames": 264000,
+     "latency": 240,
+     "meters": "",
+     "sha256": "e834b3abacaf686501d62391970bda03bb393e822e1f7f0e59b07d1b6af4eb26"
+    }
+   ],
+   "changes-reverb-studio": [
+    {
+     "frames": 264000,
+     "latency": 240,
+     "meters": "",
+     "sha256": "757b434debafbcf94d6ea08dce8c78f48a532822e3efa4e86a7f819e9391a7bc"
+    }
+   ],
+   "changes-script": [
+    {
+     "frames": 264000,
+     "latency": 240,
+     "meters": "",
+     "sha256": "040f5a5410c75b46e1ee048b47046e667352046e899ef7887be160fd764f5cd7"
+    }
+   ],
+   "changes-scriptLatency": [
+    {
+     "frames": 264000,
+     "latency": 304,
+     "meters": "",
+     "sha256": "fab8aaccf2ec5044c14829cb48908f1bf49c137fb60c38d90ab7fe226afaa748"
+    }
+   ],
+   "changes-spatial": [
+    {
+     "frames": 264000,
+     "latency": 597,
+     "meters": "",
+     "sha256": "d47cc9e530eb48207fd62842e26585a47887c4d3dd01819c0c9cf92f4c32cf0a"
+    },
+    {
+     "frames": 264000,
+     "latency": 613,
+     "meters": "",
+     "sha256": "b4ac54e31262b69e6da4c3eb4233cb5c2f0af04034065a160ec56a226e85cc63"
+    }
+   ],
+   "changes-spatialStudio": [
+    {
+     "frames": 264000,
+     "latency": 597,
+     "meters": "",
+     "sha256": "91a16fb6022577be254aaa1b85ad44c5fdf03c8408e1e04d20e674e0a6f0acd3"
+    },
+    {
+     "frames": 264000,
+     "latency": 613,
+     "meters": "",
+     "sha256": "9a42c8e495697cc1f2566a456a7624b3be7c4f3d2b6df614536a3c2209c2d585"
+    }
+   ],
+   "changes-stereoWidth": [
+    {
+     "frames": 264000,
+     "latency": 240,
+     "meters": "",
+     "sha256": "3f25784f36784088bb3e753863b7a9b272f9a16aac6fc51f6abe196ec465922b"
+    }
+   ],
+   "changes-tubeClassic2x": [
+    {
+     "frames": 264000,
+     "latency": 304,
+     "meters": "",
+     "sha256": "19a15d347534dd716ed40642f83a1843baff6ccb872cac31f8a8b0ef99a1a811"
+    }
+   ],
+   "changes-tubeHifi4x": [
+    {
+     "frames": 264000,
+     "latency": 304,
+     "meters": "",
+     "sha256": "bf587fbeebe29ef5a0d14edebbaa2cef79fb6ab4acd5816cd8c8559c90304553"
+    }
+   ]
+  },
+  "decode": {
+   "decode-aac.m4a-0": [
+    {
+     "frames": 352800,
+     "latency": 0,
+     "meters": "",
+     "sha256": "9cfa2f3e30e60803a7820400fda29791b30b195814dbe04e389510ebf514d347"
+    }
+   ],
+   "decode-aac.m4a-100003": [
+    {
+     "frames": 252797,
+     "latency": 0,
+     "meters": "",
+     "sha256": "bf8d8e86895a4e791f521eb1d7c5f8b22459f141bf9b56d727b1783dada47e98"
+    }
+   ],
+   "decode-alac.m4a-0": [
+    {
+     "frames": 352800,
+     "latency": 0,
+     "meters": "",
+     "sha256": "f9bc394b4f194bd6308dfc7809d89f2f8404015e18ac181f72dc4dd882637855"
+    }
+   ],
+   "decode-alac.m4a-100003": [
+    {
+     "frames": 252797,
+     "latency": 0,
+     "meters": "",
+     "sha256": "76934e1dcc7a40dd055477f59079c753e110c84ac105a7777774d67e019a9e99"
+    }
+   ],
+   "decode-dsd64.dsf-0": [
+    {
+     "frames": 352800,
+     "latency": 0,
+     "meters": "",
+     "sha256": "8d7d94ca72d6742ff663d3dab20ab2fe03bb7218a2a68f2f4c4df0f0e313057a"
+    }
+   ],
+   "decode-dsd64.dsf-100003": [
+    {
+     "frames": 252797,
+     "latency": 0,
+     "meters": "",
+     "sha256": "53154635a9ff16f67906628fdbdb313d29c4ce9d24a588956de15a80fe8459f9"
+    }
+   ],
+   "decode-flac.flac-0": [
+    {
+     "frames": 352800,
+     "latency": 0,
+     "meters": "",
+     "sha256": "f9bc394b4f194bd6308dfc7809d89f2f8404015e18ac181f72dc4dd882637855"
+    }
+   ],
+   "decode-flac.flac-100003": [
+    {
+     "frames": 252797,
+     "latency": 0,
+     "meters": "",
+     "sha256": "76934e1dcc7a40dd055477f59079c753e110c84ac105a7777774d67e019a9e99"
+    }
+   ],
+   "decode-flac24-96k.flac-0": [
+    {
+     "frames": 768000,
+     "latency": 0,
+     "meters": "",
+     "sha256": "2b0a5e9dcbd4de4af6ec2ce2cc15d1c7c1ab7fe85b4ea23e7d2c13bd24d5eb59"
+    }
+   ],
+   "decode-flac24-96k.flac-100003": [
+    {
+     "frames": 667997,
+     "latency": 0,
+     "meters": "",
+     "sha256": "27209570d727ce59cdb828a159b185050a81a59f23c30516953a91d160e5bd7b"
+    }
+   ],
+   "decode-mono.wav-0": [
+    {
+     "frames": 352800,
+     "latency": 0,
+     "meters": "",
+     "sha256": "3f31cd0fdf893fd3d3a6e0e2f84042f45b6de35193722f78e4f6774ee9dc3dd0"
+    }
+   ],
+   "decode-mono.wav-100003": [
+    {
+     "frames": 252797,
+     "latency": 0,
+     "meters": "",
+     "sha256": "719ee53302020c4bd1dcc6e9253203ad3afce6e5dacf2653d7b6209d040b10f6"
+    }
+   ],
+   "decode-mp3.mp3-0": [
+    {
+     "frames": 352800,
+     "latency": 0,
+     "meters": "",
+     "sha256": "c0636a0598810e8c53ec83ba8415e3ac67d22e8ab86da884a45ff1576373ee4e"
+    }
+   ],
+   "decode-mp3.mp3-100003": [
+    {
+     "frames": 252797,
+     "latency": 0,
+     "meters": "",
+     "sha256": "f32cd0665021272800be28cc3ab3b30c219bc64c8caf53d6fa4b4380876d5864"
+    }
+   ],
+   "decode-opus.opus-0": [
+    {
+     "frames": 384000,
+     "latency": 0,
+     "meters": "",
+     "sha256": "6a62bd8a69481e1ff447cb6fe11d682bc7a0dc1ab58816d6f02f1969ffca13ae"
+    }
+   ],
+   "decode-opus.opus-100003": [
+    {
+     "frames": 283997,
+     "latency": 0,
+     "meters": "",
+     "sha256": "17236fb2476572b0eb94922d26bcbd5eff3397ded6a15eb96a9b8ae69c5fde23"
+    }
+   ],
+   "decode-pcm16.wav-0": [
+    {
+     "frames": 352800,
+     "latency": 0,
+     "meters": "",
+     "sha256": "f9bc394b4f194bd6308dfc7809d89f2f8404015e18ac181f72dc4dd882637855"
+    }
+   ],
+   "decode-pcm16.wav-100003": [
+    {
+     "frames": 252797,
+     "latency": 0,
+     "meters": "",
+     "sha256": "76934e1dcc7a40dd055477f59079c753e110c84ac105a7777774d67e019a9e99"
+    }
+   ],
+   "decode-wavpack.wv-0": [
+    {
+     "frames": 352800,
+     "latency": 0,
+     "meters": "",
+     "sha256": "f9bc394b4f194bd6308dfc7809d89f2f8404015e18ac181f72dc4dd882637855"
+    }
+   ],
+   "decode-wavpack.wv-100003": [
+    {
+     "frames": 252797,
+     "latency": 0,
+     "meters": "",
+     "sha256": "76934e1dcc7a40dd055477f59079c753e110c84ac105a7777774d67e019a9e99"
+    }
+   ]
+  },
+  "effects": {
+   "classicBass-44100-1ch": [
+    {
+     "frames": 264600,
+     "latency": 1086,
+     "meters": "b61465acf0031e6a4cc34a66d568bd1735668abf591a6badb1f5f5bc20bf9919",
+     "sha256": "1eac2d208bd9a7102a8f8e119bd93e0a97f34f0f3a6086c620dacf12e0f219d0"
+    }
+   ],
+   "classicBass-44100-2ch": [
+    {
+     "frames": 264600,
+     "latency": 1086,
+     "meters": "b61465acf0031e6a4cc34a66d568bd1735668abf591a6badb1f5f5bc20bf9919",
+     "sha256": "101c1470a4059ee7fbf15ca4711f389de960a4290aa3bfadcd598c863557b401"
+    }
+   ],
+   "classicBass-48000-1ch": [
+    {
+     "frames": 288000,
+     "latency": 1182,
+     "meters": "bd7d1ef32ae299b036753b6731e3d76faa975eef6e792b55dd1f20ebe5617d03",
+     "sha256": "e3cc597968e11cb35fee93778f968163d78ea02317ee59f471522a9f47bf13bd"
+    }
+   ],
+   "classicBass-48000-2ch": [
+    {
+     "frames": 288000,
+     "latency": 1182,
+     "meters": "bd7d1ef32ae299b036753b6731e3d76faa975eef6e792b55dd1f20ebe5617d03",
+     "sha256": "a0edfbd9889d47280f7f5d9126aee898395928d8a40302b3800efda20b636c35"
+    }
+   ],
+   "classicBass-96000-1ch": [
+    {
+     "frames": 576000,
+     "latency": 2364,
+     "meters": "5d81987966a0197c8a663d8800d87b97c0c5ea4f619d42f44e22bf5321d14cbb",
+     "sha256": "e92c2c91a897e5eaaf01430a0421176ccd02216ed59de33414c0c8367a785b69"
+    }
+   ],
+   "classicBass-96000-2ch": [
+    {
+     "frames": 576000,
+     "latency": 2364,
+     "meters": "5d81987966a0197c8a663d8800d87b97c0c5ea4f619d42f44e22bf5321d14cbb",
+     "sha256": "ea8ce7bcdefda01563193923070124325e60e0cb492bea2fdd058b95f532fa67"
+    }
+   ],
+   "classicBass-song1": [
+    {
+     "frames": 480000,
+     "latency": 1182,
+     "meters": "1c910e710661392aa08722be8d8783ec159fa99c672b30207370634546c0d841",
+     "sha256": "d88032b256536b40b7051108237af1b69b8d5bd718d20d38dc58a6d275460a04"
+    }
+   ],
+   "classicBass-song2": [
+    {
+     "frames": 441000,
+     "latency": 1086,
+     "meters": "5b30d76f6613b7c67061f01a48a74c4f2da62e292f7cf31ffbd72b44058f42a8",
+     "sha256": "9814d853cb11349486cc43eb35b31b03bcfd088a8921c1c59c40602e4e4f183a"
+    }
+   ],
+   "classicBassHeadphones-44100-1ch": [
+    {
+     "frames": 264600,
+     "latency": 1942,
+     "meters": "26db3650737ff56859b16a6bf7d73f839000c3bf1aa84ab4675601961f7ccd54",
+     "sha256": "070968e79d2c5a7fed6dbd6f2630f1634d93a793e76b2a32c42ecc722606d312"
+    }
+   ],
+   "classicBassHeadphones-44100-2ch": [
+    {
+     "frames": 264600,
+     "latency": 1942,
+     "meters": "26db3650737ff56859b16a6bf7d73f839000c3bf1aa84ab4675601961f7ccd54",
+     "sha256": "0ca066b94093be6413968e1bf1d3aa0ffbb96d490d8b79c52276d7220503e6a0"
+    }
+   ],
+   "classicBassHeadphones-48000-1ch": [
+    {
+     "frames": 288000,
+     "latency": 2114,
+     "meters": "97d364e2d3d35f030a038c41bbadc42d0c15fa8d79ba569987e19fddb2e80f9a",
+     "sha256": "a556ac73dec7179e1385f692142805d586c1dc6b380369a4d2560caa33382087"
+    }
+   ],
+   "classicBassHeadphones-48000-2ch": [
+    {
+     "frames": 288000,
+     "latency": 2114,
+     "meters": "97d364e2d3d35f030a038c41bbadc42d0c15fa8d79ba569987e19fddb2e80f9a",
+     "sha256": "1b5430b66d37b8b7b82e4153e95740b3cb5cbe4bd1910ba27d44e844a1d86dd1"
+    }
+   ],
+   "classicBassHeadphones-96000-1ch": [
+    {
+     "frames": 576000,
+     "latency": 4228,
+     "meters": "b7e0f6018f9bb536c4ee596ea6f79371b97dec1d42cdf74e35be581ef1680ed2",
+     "sha256": "b054db0b2d653cb6b8214e9b3489ff9c637f8691f66d7f2343bb1cb5d3829616"
+    }
+   ],
+   "classicBassHeadphones-96000-2ch": [
+    {
+     "frames": 576000,
+     "latency": 4228,
+     "meters": "b7e0f6018f9bb536c4ee596ea6f79371b97dec1d42cdf74e35be581ef1680ed2",
+     "sha256": "cbf32b9af9640b3a4f040d4e87e28fb4c079ecd913dd3b643c85fad9f821140d"
+    }
+   ],
+   "classicBassHeadphones-song1": [
+    {
+     "frames": 480000,
+     "latency": 2114,
+     "meters": "2168b693e2c46778a4011cc41ce01156eb16d5af25f47a0afb8319e96438ffc9",
+     "sha256": "72bf3ab46bce2415e7d5f0ea11c66de3e42a93dce7843668c62495500cb72632"
+    }
+   ],
+   "classicBassHeadphones-song2": [
+    {
+     "frames": 441000,
+     "latency": 1942,
+     "meters": "6640cf8812e66080ccbc2c8e155b48e4df4d55fef8adfed8da23170edb549f8e",
+     "sha256": "5e585cccc501b87ae640aa7a9125b8742d82bbc8d9efa96b305d266e01aa464d"
+    }
+   ],
+   "compressorLookahead-44100-1ch": [
+    {
+     "frames": 264600,
+     "latency": 442,
+     "meters": "e79a19321fd3097a30108f5e11bb2a25bcd01e4db8367f969c958716455cf76b",
+     "sha256": "ae50455608844e11669159c9c2cb974965e2754f9756bfc20b9e055fca386ae6"
+    }
+   ],
+   "compressorLookahead-44100-2ch": [
+    {
+     "frames": 264600,
+     "latency": 442,
+     "meters": "8011ce3ec8d8451f3fc8f505fa39ecc384088fe762562d3e0ba2ff2a14c7b9d0",
+     "sha256": "da76b420d21614cb3bd6d71aae1007e2e8e4bb596af195713a393942fdf27acd"
+    }
+   ],
+   "compressorLookahead-48000-1ch": [
+    {
+     "frames": 288000,
+     "latency": 480,
+     "meters": "21430ebf91fa541732ab24f5cd54ded59fd28b7b81b497ca283b72bc366ac71e",
+     "sha256": "27a64eaf867b3d20fa0c3c5aa9facfca93a2b308a69650dff454143da66327f5"
+    }
+   ],
+   "compressorLookahead-48000-2ch": [
+    {
+     "frames": 288000,
+     "latency": 480,
+     "meters": "30aaa944c71345242ec425d8bb0f7930e13b3da6429c771f5a172d3136a027f1",
+     "sha256": "23297226a2b8a2496582d46bc4a1078127e9cf8086e252ab7136d7b0397f14d6"
+    }
+   ],
+   "compressorLookahead-96000-1ch": [
+    {
+     "frames": 576000,
+     "latency": 960,
+     "meters": "edf122b6cfc3c45e20efdc36650c8e89e9be8a8177961d91660d6fc174973bcb",
+     "sha256": "f4a805fe171d1b3cab2758d1d60159816ae9ae92127b6b7313d27eeeab9368ba"
+    }
+   ],
+   "compressorLookahead-96000-2ch": [
+    {
+     "frames": 576000,
+     "latency": 960,
+     "meters": "1ff356f46a29ff75a32f05f1f23fea3ef735f521274654871eb91be3e6b79c68",
+     "sha256": "e97ac1570cfd027c0550b1bba64a2f32b29b8cebd8e20282abaab3a94ada31f6"
+    }
+   ],
+   "compressorLookahead-song1": [
+    {
+     "frames": 480000,
+     "latency": 480,
+     "meters": "b68070938ce5e1bc6bb936949424cb0ff66694c5ff27196c0885810958b3f32d",
+     "sha256": "17993695855a0dbd9aa3a9b742516f08f480251ed3253cf1611f41f3091c0dc0"
+    }
+   ],
+   "compressorLookahead-song2": [
+    {
+     "frames": 441000,
+     "latency": 442,
+     "meters": "b30ef28c12f667c0ee6ea0ffee167f722a6699f474270cf0e453d77722d9eb82",
+     "sha256": "2d864b3da78c750ed44ff158fce1111ac41a8a5714ff967a98990a5976d9c895"
+    }
+   ],
+   "compressorNight-44100-1ch": [
+    {
+     "frames": 264600,
+     "latency": 221,
+     "meters": "71860bade48c60b3feb6b7d6fdff6569862e30751d30e9f72936831c3bf25cb1",
+     "sha256": "8250eda2fc788343b82161b80d2fba4badf01c814c31e742d9cec8f6d3f70b46"
+    }
+   ],
+   "compressorNight-44100-2ch": [
+    {
+     "frames": 264600,
+     "latency": 221,
+     "meters": "98bc377e6f443ee573e14ac9fdf93c859753ac7224e5642e7fce440db2fa9892",
+     "sha256": "b00f3b216b3834031a35c4bec9f78bb767406187216e136faf1d1d456f52fd24"
+    }
+   ],
+   "compressorNight-48000-1ch": [
+    {
+     "frames": 288000,
+     "latency": 240,
+     "meters": "29a4b4780988f3e02387afe0d27a514a89eedfd288872321e7636d560ff10542",
+     "sha256": "bc4ec809ca9fa7332f3dba7977bb888f45c9e3b6764e47e7423748b5300eb619"
+    }
+   ],
+   "compressorNight-48000-2ch": [
+    {
+     "frames": 288000,
+     "latency": 240,
+     "meters": "0ab36dfea23f65ccb3bbec37937478566c9467818b6e2fa9b750deb02be3368e",
+     "sha256": "cae2329f71dbcc702b1502e3e54856a54d3ed3f037cb5f6cff91fe8ef9930501"
+    }
+   ],
+   "compressorNight-96000-1ch": [
+    {
+     "frames": 576000,
+     "latency": 480,
+     "meters": "39b3ff9082be3a913bdb61f5ae7d657008b0edfae744e25aab88c702d530895e",
+     "sha256": "5bbb6b594056d6783f5133bd84b1725c5853e47ac16fb3e3670fa7242fa8ed34"
+    }
+   ],
+   "compressorNight-96000-2ch": [
+    {
+     "frames": 576000,
+     "latency": 480,
+     "meters": "97f9cdb7898ccf035cfb57a49c98722233322ecc822e8624fd35fcb9999e08aa",
+     "sha256": "3f6f4d020b6db4205a578de4f35eec6d6bd3320f5f2ff53a1f71068be0c8e889"
+    }
+   ],
+   "compressorNight-song1": [
+    {
+     "frames": 480000,
+     "latency": 240,
+     "meters": "9b121508febad64c970cf51a56a3107d2d79e60b3961391da76687e4a3e085bf",
+     "sha256": "7a42582c48d5fe7552d828870793c02ce3c02d4ad446da8fea2ce3f0c3c8e096"
+    }
+   ],
+   "compressorNight-song2": [
+    {
+     "frames": 441000,
+     "latency": 221,
+     "meters": "61e4c7002c3b5d190780e9984ace774be7be807630c6023f1b6cfcd6c172de9d",
+     "sha256": "24d6d3a1a1bdc2b131f79327da208e11b021cb46e69bac0093959429cc4aa731"
+    }
+   ],
+   "crossfeed-44100-1ch": [
+    {
+     "frames": 264600,
+     "latency": 0,
+     "meters": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha256": "77d302d59196f008d12c1b6c7762247feb0bce928cb0790490d7b754dd50383a"
+    }
+   ],
+   "crossfeed-44100-2ch": [
+    {
+     "frames": 264600,
+     "latency": 221,
+     "meters": "b61465acf0031e6a4cc34a66d568bd1735668abf591a6badb1f5f5bc20bf9919",
+     "sha256": "cfea5c8ee652d08992854ff5b552144c835645ff713641e656830ce9e32a7f00"
+    }
+   ],
+   "crossfeed-48000-1ch": [
+    {
+     "frames": 288000,
+     "latency": 0,
+     "meters": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha256": "2e41834e7bfe6ea690a4bf2a1371f700ad3fd546afefc47381bef6ed694fc62e"
+    }
+   ],
+   "crossfeed-48000-2ch": [
+    {
+     "frames": 288000,
+     "latency": 240,
+     "meters": "3b17f8b83bec3e72acd0d014f58e7de206106a7644bf3293f93c7456ced47419",
+     "sha256": "a73601a2cf1c4ef2f00acb4e62fec47749fc01153be9cf0f43319337a7b24fe7"
+    }
+   ],
+   "crossfeed-96000-1ch": [
+    {
+     "frames": 576000,
+     "latency": 0,
+     "meters": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha256": "f6b8cd6f6f39dec8c099fdf253018afd07e7bae0de9955201bc2b21ca22cdcc4"
+    }
+   ],
+   "crossfeed-96000-2ch": [
+    {
+     "frames": 576000,
+     "latency": 480,
+     "meters": "5f442100fe239d6eab57f013641cb364b9cc058cb8565d3fcefb210ec2dd24fe",
+     "sha256": "03705109cdc8d39a03bc6537f722d25f92c957b99304ce71a9e219456704788f"
+    }
+   ],
+   "crossfeed-song1": [
+    {
+     "frames": 480000,
+     "latency": 240,
+     "meters": "1c910e710661392aa08722be8d8783ec159fa99c672b30207370634546c0d841",
+     "sha256": "40e4b9d7e23ea5ff79b82f3435f706882e8416b0a0bf905d7c16338b61236238"
+    }
+   ],
+   "crossfeed-song2": [
+    {
+     "frames": 441000,
+     "latency": 221,
+     "meters": "8df33479f953d7860ad0f279a610303ff12bfca57a8610d3adda43663809f34b",
+     "sha256": "d96d0a4c3bec4764cc4f2bff7a1298eb5f99eb28e8ffd3ab57fc50cf1ffaf0a1"
+    }
+   ],
+   "empty-44100-1ch": [
+    {
+     "frames": 264600,
+     "latency": 0,
+     "meters": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha256": "77d302d59196f008d12c1b6c7762247feb0bce928cb0790490d7b754dd50383a"
+    }
+   ],
+   "empty-44100-2ch": [
+    {
+     "frames": 264600,
+     "latency": 0,
+     "meters": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha256": "b74add32453eda76ae22f6ae3e58a5d1466dc5d3d57b1b114e0a09976cfe07d4"
+    }
+   ],
+   "empty-48000-1ch": [
+    {
+     "frames": 288000,
+     "latency": 0,
+     "meters": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha256": "2e41834e7bfe6ea690a4bf2a1371f700ad3fd546afefc47381bef6ed694fc62e"
+    }
+   ],
+   "empty-48000-2ch": [
+    {
+     "frames": 288000,
+     "latency": 0,
+     "meters": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha256": "8e02eaac91f662c338bc225861216c9286375b7fbc08f235754ae625041b8c44"
+    }
+   ],
+   "empty-96000-1ch": [
+    {
+     "frames": 576000,
+     "latency": 0,
+     "meters": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha256": "f6b8cd6f6f39dec8c099fdf253018afd07e7bae0de9955201bc2b21ca22cdcc4"
+    }
+   ],
+   "empty-96000-2ch": [
+    {
+     "frames": 576000,
+     "latency": 0,
+     "meters": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha256": "48841fefea85c737fae30f6d64d4dcc4c430886e9b370bbd9fb943cc3f111ffc"
+    }
+   ],
+   "empty-song1": [
+    {
+     "frames": 480000,
+     "latency": 0,
+     "meters": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha256": "1e2f310af0871fc84833d579c12a516b45d196e354974541be078cecbc53bac9"
+    }
+   ],
+   "empty-song2": [
+    {
+     "frames": 441000,
+     "latency": 0,
+     "meters": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha256": "cad488be317188c1387f77e5b027ca1d5dda8b17112e3e16609d12d5edde0907"
+    }
+   ],
+   "eq-44100-1ch": [
+    {
+     "frames": 264600,
+     "latency": 221,
+     "meters": "b61465acf0031e6a4cc34a66d568bd1735668abf591a6badb1f5f5bc20bf9919",
+     "sha256": "6c66ee82a53f73a9c8fecb0ec7e5cf41f3423a172c0b5c053ca1c8eba793cc75"
+    }
+   ],
+   "eq-44100-2ch": [
+    {
+     "frames": 264600,
+     "latency": 221,
+     "meters": "b61465acf0031e6a4cc34a66d568bd1735668abf591a6badb1f5f5bc20bf9919",
+     "sha256": "210f662034f2034effc6ca19a81e58dbc7273389c507baba758a730abd77822a"
+    }
+   ],
+   "eq-48000-1ch": [
+    {
+     "frames": 288000,
+     "latency": 240,
+     "meters": "3b17f8b83bec3e72acd0d014f58e7de206106a7644bf3293f93c7456ced47419",
+     "sha256": "78a6a54e30fb6dd15224acc235760ba5f2c28d365a06fd74f7e0b127b4cf2d84"
+    }
+   ],
+   "eq-48000-2ch": [
+    {
+     "frames": 288000,
+     "latency": 240,
+     "meters": "3b17f8b83bec3e72acd0d014f58e7de206106a7644bf3293f93c7456ced47419",
+     "sha256": "46e6030dd571c41c262c13e07bc3633895f8b14049cce213df05faa8e4908ded"
+    }
+   ],
+   "eq-96000-1ch": [
+    {
+     "frames": 576000,
+     "latency": 480,
+     "meters": "5f442100fe239d6eab57f013641cb364b9cc058cb8565d3fcefb210ec2dd24fe",
+     "sha256": "18ad3a5247701d90ac66649ad5fcbd524e3f35f5fa0b2faa2c8f4359c7d17dc2"
+    }
+   ],
+   "eq-96000-2ch": [
+    {
+     "frames": 576000,
+     "latency": 480,
+     "meters": "5f442100fe239d6eab57f013641cb364b9cc058cb8565d3fcefb210ec2dd24fe",
+     "sha256": "c9c71a3b953a76888775ab11b863e805329250edaeae787407916bb5786f32c1"
+    }
+   ],
+   "eq-song1": [
+    {
+     "frames": 480000,
+     "latency": 240,
+     "meters": "1c910e710661392aa08722be8d8783ec159fa99c672b30207370634546c0d841",
+     "sha256": "2811a4e98a1b17fc67ab1776f60cc1f0de7cd48cc7a62b233a42e582aa8d1f95"
+    }
+   ],
+   "eq-song2": [
+    {
+     "frames": 441000,
+     "latency": 221,
+     "meters": "8df33479f953d7860ad0f279a610303ff12bfca57a8610d3adda43663809f34b",
+     "sha256": "b83296b4ae72f64a5f9a2b61f534cfbb4a23222996bf5a11c345b6fa62bd2d99"
+    }
+   ],
+   "equalLoudness-44100-1ch": [
+    {
+     "frames": 264600,
+     "latency": 221,
+     "meters": "b61465acf0031e6a4cc34a66d568bd1735668abf591a6badb1f5f5bc20bf9919",
+     "sha256": "89ccb3e60e13a9ad43e5801464c03e160a49bb499a591b6cc14039975c63eae0"
+    }
+   ],
+   "equalLoudness-44100-2ch": [
+    {
+     "frames": 264600,
+     "latency": 221,
+     "meters": "b61465acf0031e6a4cc34a66d568bd1735668abf591a6badb1f5f5bc20bf9919",
+     "sha256": "36d851caaead82300c6c99248b7c90d619b6557dcb95ce215510470af441f64f"
+    }
+   ],
+   "equalLoudness-48000-1ch": [
+    {
+     "frames": 288000,
+     "latency": 240,
+     "meters": "3b17f8b83bec3e72acd0d014f58e7de206106a7644bf3293f93c7456ced47419",
+     "sha256": "6ad7c3e92dab70b802a2db67cb6e150c461a6f3437479217b5c67e6996bb760c"
+    }
+   ],
+   "equalLoudness-48000-2ch": [
+    {
+     "frames": 288000,
+     "latency": 240,
+     "meters": "3b17f8b83bec3e72acd0d014f58e7de206106a7644bf3293f93c7456ced47419",
+     "sha256": "1ebbe5c7e9dda89cebe7297c04c3cfd3a2d80c0f0fd3d111327dd6209c574c4b"
+    }
+   ],
+   "equalLoudness-96000-1ch": [
+    {
+     "frames": 576000,
+     "latency": 480,
+     "meters": "5f442100fe239d6eab57f013641cb364b9cc058cb8565d3fcefb210ec2dd24fe",
+     "sha256": "daf2b67cb62724faaaad7ec311c4f17633906bb535e1a983c1c01ddadd766c9f"
+    }
+   ],
+   "equalLoudness-96000-2ch": [
+    {
+     "frames": 576000,
+     "latency": 480,
+     "meters": "5f442100fe239d6eab57f013641cb364b9cc058cb8565d3fcefb210ec2dd24fe",
+     "sha256": "e952a0e97dbab6e588e70af9814eb0e2f2eede1bf8011f8199dabd31935785c5"
+    }
+   ],
+   "equalLoudness-song1": [
+    {
+     "frames": 480000,
+     "latency": 240,
+     "meters": "1c910e710661392aa08722be8d8783ec159fa99c672b30207370634546c0d841",
+     "sha256": "bccf57ba610ccdf95b412a94f5ecdf48d895760a4efa13b04ed32232dc8fa29f"
+    }
+   ],
+   "equalLoudness-song2": [
+    {
+     "frames": 441000,
+     "latency": 221,
+     "meters": "8df33479f953d7860ad0f279a610303ff12bfca57a8610d3adda43663809f34b",
+     "sha256": "2e04fdf2ff8265a8d4baa86eb5dd108f9dadf2d207bb6c96406546af2eec2666"
+    }
+   ],
+   "everything-44100-1ch": [
+    {
+     "frames": 264600,
+     "latency": 1214,
+     "meters": "9031dc540c3e120489a15e8d08df278409c33fdb3196d8e0701b57a432fa3714",
+     "sha256": "6ba702f157614aa3f96db3456f6b7af0abff3f60f2418a307cf087454d4bc590"
+    }
+   ],
+   "everything-44100-2ch": [
+    {
+     "frames": 264600,
+     "latency": 1214,
+     "meters": "80fae61e75d2cfac83c5b8f51e5f8587429c8e4332cced363a715df16730b6b1",
+     "sha256": "8915b0375571a2927af7b6bab77e8fdff24858fe37c7697e3c66b02e02bc03d8"
+    }
+   ],
+   "everything-48000-1ch": [
+    {
+     "frames": 288000,
+     "latency": 1310,
+     "meters": "a26aa3e2ea2fa85541535771dc95822d086e5621f6fb78446353dc0c35eb27d6",
+     "sha256": "d202efe63e57d78bebf4a56ea116297dce5cdc13ac08214448fffd5634e7312c"
+    }
+   ],
+   "everything-48000-2ch": [
+    {
+     "frames": 288000,
+     "latency": 1310,
+     "meters": "9e81db744f0d0dadbccca4c53d80d1755f221b31d1ba24295c28c45e3dec7c91",
+     "sha256": "62084afa38295d1b8b4f2ed88d28f279c68e735aaaa83926d740b095067fc80e"
+    }
+   ],
+   "everything-96000-1ch": [
+    {
+     "frames": 576000,
+     "latency": 2492,
+     "meters": "8a6f3f00dd67e0233e12ccb89c4e392c5ab0f64cf12fd5f2d52de49f2669171a",
+     "sha256": "342ccf25dd818dc7b6f70e4716690bf64dc2d06e65da92a4b43bd8004c86c989"
+    }
+   ],
+   "everything-96000-2ch": [
+    {
+     "frames": 576000,
+     "latency": 2492,
+     "meters": "d68031efc62e2c5e40ad6d6c438bb9ccd36d29e76a0c40a825d5b0406c9fa744",
+     "sha256": "879d94c8a5e23476f6a8a6bb285ca6c6edfb9cc755aa542f38de0200217b3a4c"
+    }
+   ],
+   "everything-song1": [
+    {
+     "frames": 480000,
+     "latency": 1310,
+     "meters": "6910efd1300e4e38c9b84fe72223bf15aba24aae4461a625b2a362c757020c4f",
+     "sha256": "a836dd5d3719181abd1b2fd93412abd282e49de9b4980b99b0f3527c714e013a"
+    }
+   ],
+   "everything-song2": [
+    {
+     "frames": 441000,
+     "latency": 1214,
+     "meters": "8f6d1d53a6b804b301af364dd7e3aef669908ebe7bd5c8dff7d599d4b677ade3",
+     "sha256": "aae16ea8906e6e2d6ab59eb3b50e2c846d12802828b7dd0c86c1e1d31cf6e628"
+    }
+   ],
+   "hybridBass-44100-1ch": [
+    {
+     "frames": 264600,
+     "latency": 1300,
+     "meters": "b61465acf0031e6a4cc34a66d568bd1735668abf591a6badb1f5f5bc20bf9919",
+     "sha256": "077ff5388ce7d2df6e2a783e1f381a1106a1708bc505246a9f2ec00e6a7374cc"
+    }
+   ],
+   "hybridBass-44100-2ch": [
+    {
+     "frames": 264600,
+     "latency": 1300,
+     "meters": "b61465acf0031e6a4cc34a66d568bd1735668abf591a6badb1f5f5bc20bf9919",
+     "sha256": "1983b5d22b9e606bff10cff01984fe053e0b441edf5184d0702e1b54a426f2ba"
+    }
+   ],
+   "hybridBass-48000-1ch": [
+    {
+     "frames": 288000,
+     "latency": 1414,
+     "meters": "bd7d1ef32ae299b036753b6731e3d76faa975eef6e792b55dd1f20ebe5617d03",
+     "sha256": "14b4de0a2181ffa0d716dbc86e0276a9844aabc45fafef05f3b8824c903657da"
+    }
+   ],
+   "hybridBass-48000-2ch": [
+    {
+     "frames": 288000,
+     "latency": 1414,
+     "meters": "bd7d1ef32ae299b036753b6731e3d76faa975eef6e792b55dd1f20ebe5617d03",
+     "sha256": "d3ef5d19b8f97ce71c701b1847dedc234db1dae697eedaf94ae196df2c8a75bd"
+    }
+   ],
+   "hybridBass-96000-1ch": [
+    {
+     "frames": 576000,
+     "latency": 2829,
+     "meters": "5d81987966a0197c8a663d8800d87b97c0c5ea4f619d42f44e22bf5321d14cbb",
+     "sha256": "9fcdf0672fd79fe431e7f0232c5076ed7c4e300c1489c4d4a0a119b0674d0119"
+    }
+   ],
+   "hybridBass-96000-2ch": [
+    {
+     "frames": 576000,
+     "latency": 2829,
+     "meters": "5d81987966a0197c8a663d8800d87b97c0c5ea4f619d42f44e22bf5321d14cbb",
+     "sha256": "1a4b930d28fc32f802b8b270cfdc5774aa896a40dbee8c43f9beb158a93b5438"
+    }
+   ],
+   "hybridBass-song1": [
+    {
+     "frames": 480000,
+     "latency": 1414,
+     "meters": "1c910e710661392aa08722be8d8783ec159fa99c672b30207370634546c0d841",
+     "sha256": "01ce4bc9f1efbf496efb5e604c11a66943e400a67d7b92aa42632586202bf6ae"
+    }
+   ],
+   "hybridBass-song2": [
+    {
+     "frames": 441000,
+     "latency": 1300,
+     "meters": "6640cf8812e66080ccbc2c8e155b48e4df4d55fef8adfed8da23170edb549f8e",
+     "sha256": "f635080362be509daaf35b6cfa21e402e40336e435ae74db44ee19a0c0fdfdad"
+    }
+   ],
+   "hybridBassHeadphones-44100-1ch": [
+    {
+     "frames": 264600,
+     "latency": 2116,
+     "meters": "f5ea79165516de2e7e1efb53d016983f5d18c3184413f044a4002f4b751c918b",
+     "sha256": "84ec834a1d098e5847cfe64d97aa3a5ee2b9e85a515039c9c579ed89baec4d96"
+    }
+   ],
+   "hybridBassHeadphones-44100-2ch": [
+    {
+     "frames": 264600,
+     "latency": 2116,
+     "meters": "f5ea79165516de2e7e1efb53d016983f5d18c3184413f044a4002f4b751c918b",
+     "sha256": "a4d6e2cf0ba914c1b46db855d3a1052ed91d899af1efb1900c646cf7829aae74"
+    }
+   ],
+   "hybridBassHeadphones-48000-1ch": [
+    {
+     "frames": 288000,
+     "latency": 2302,
+     "meters": "97d364e2d3d35f030a038c41bbadc42d0c15fa8d79ba569987e19fddb2e80f9a",
+     "sha256": "273a3d188fea7217caba7aa4aead335bde80700ec3424b9148615352c42f3507"
+    }
+   ],
+   "hybridBassHeadphones-48000-2ch": [
+    {
+     "frames": 288000,
+     "latency": 2302,
+     "meters": "97d364e2d3d35f030a038c41bbadc42d0c15fa8d79ba569987e19fddb2e80f9a",
+     "sha256": "210c1e967b9512bed1d08abc3ea3df84bdbf2a4e8f21421b959226f43d0e460e"
+    }
+   ],
+   "hybridBassHeadphones-96000-1ch": [
+    {
+     "frames": 576000,
+     "latency": 4605,
+     "meters": "b7e0f6018f9bb536c4ee596ea6f79371b97dec1d42cdf74e35be581ef1680ed2",
+     "sha256": "1b923552f9e41f879acf73fdb7244cc275f2817e2896607baec351cc3dac3f75"
+    }
+   ],
+   "hybridBassHeadphones-96000-2ch": [
+    {
+     "frames": 576000,
+     "latency": 4605,
+     "meters": "b7e0f6018f9bb536c4ee596ea6f79371b97dec1d42cdf74e35be581ef1680ed2",
+     "sha256": "b0bc838b78f1bd6076d04bf86b04924e4447fcd2b7aeb8801ced8fa41f2e136f"
+    }
+   ],
+   "hybridBassHeadphones-song1": [
+    {
+     "frames": 480000,
+     "latency": 2302,
+     "meters": "2168b693e2c46778a4011cc41ce01156eb16d5af25f47a0afb8319e96438ffc9",
+     "sha256": "3e8b49f7c6a15977b9e9124827c5715964f54f88bdc9a6770c9f03ff62bcb485"
+    }
+   ],
+   "hybridBassHeadphones-song2": [
+    {
+     "frames": 441000,
+     "latency": 2116,
+     "meters": "8df33479f953d7860ad0f279a610303ff12bfca57a8610d3adda43663809f34b",
+     "sha256": "c5cc5f4c160271567d43563cdbe565bc7839e89458f21f20f6e7604b123f29b8"
+    }
+   ],
+   "listening-44100-1ch": [
+    {
+     "frames": 264600,
+     "latency": 1300,
+     "meters": "79001849ef27b7db9229755f30b2255d5db293a931ec75fbc8c9df54ca7b3d76",
+     "sha256": "64a53a969ed058b7260bd116cfcadee2a7ad4ad161f577541cc36c417de348f3"
+    }
+   ],
+   "listening-44100-2ch": [
+    {
+     "frames": 264600,
+     "latency": 1300,
+     "meters": "53fbdfd707bd60b77fe769b07d99a6e80628e3929aaa37d2567338be39ce0848",
+     "sha256": "3cbc8ef757bf5889aa233b0a3d524812baff0c1fe395bf47ea44c46f9749f5fa"
+    }
+   ],
+   "listening-48000-1ch": [
+    {
+     "frames": 288000,
+     "latency": 1414,
+     "meters": "58e888c0da77632dddbf5d17da9547cdaea1822d739aae22039d6255b840c249",
+     "sha256": "341bcf9a17ee84975ca49e8d379897d3b9a1cacfb280f83e7ad3e00b2377edf5"
+    }
+   ],
+   "listening-48000-2ch": [
+    {
+     "frames": 288000,
+     "latency": 1414,
+     "meters": "ef0a6d397e4d039213c52a6e0bcd497bc5d259f164a2069b0508ca5a7e2f89ea",
+     "sha256": "4e284dd96df18413e8348b5b8daf3b4aca59c1de27b23515f22c5933526ed91f"
+    }
+   ],
+   "listening-96000-1ch": [
+    {
+     "frames": 576000,
+     "latency": 2829,
+     "meters": "67b538ff0551fef49e0c5897425373358e294a9e8b0873cb4b418202ab9651ec",
+     "sha256": "5508862eb19a321fd0112da7a9144b8fd00b4e1b05dd4899696d748d19e6a6b9"
+    }
+   ],
+   "listening-96000-2ch": [
+    {
+     "frames": 576000,
+     "latency": 2829,
+     "meters": "8fbc8dee72ffc58024d0bdda84b05bb8bf4f326d0396152026de40ace9158bbe",
+     "sha256": "3d0fff5de2c0cc1dc2cf2c49cf214c46b569d254579c85addc73845a03615ee9"
+    }
+   ],
+   "listening-song1": [
+    {
+     "frames": 480000,
+     "latency": 1414,
+     "meters": "e8567dfc7de3ea92884e34d9c42a1dfa4ac3db61d8fd7801f284e9191cfb2625",
+     "sha256": "831034bd302fdaed98cc8648670f4e6b6f4d1d7338b49af7e565f63a8e60e601"
+    }
+   ],
+   "listening-song2": [
+    {
+     "frames": 441000,
+     "latency": 1300,
+     "meters": "dc56d3519e1ae78d53840a5cbe24b9d6f268f971eee699061ead22859bbf9cde",
+     "sha256": "54b26bd0fd856f6dd8065c4ea7e2372d480ab7595dd276d14ed0593acdeebfc5"
+    }
+   ],
+   "off-44100-1ch": [
+    {
+     "frames": 264600,
+     "latency": 0,
+     "meters": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha256": "77d302d59196f008d12c1b6c7762247feb0bce928cb0790490d7b754dd50383a"
+    }
+   ],
+   "off-44100-2ch": [
+    {
+     "frames": 264600,
+     "latency": 0,
+     "meters": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha256": "b74add32453eda76ae22f6ae3e58a5d1466dc5d3d57b1b114e0a09976cfe07d4"
+    }
+   ],
+   "off-48000-1ch": [
+    {
+     "frames": 288000,
+     "latency": 0,
+     "meters": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha256": "2e41834e7bfe6ea690a4bf2a1371f700ad3fd546afefc47381bef6ed694fc62e"
+    }
+   ],
+   "off-48000-2ch": [
+    {
+     "frames": 288000,
+     "latency": 0,
+     "meters": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha256": "8e02eaac91f662c338bc225861216c9286375b7fbc08f235754ae625041b8c44"
+    }
+   ],
+   "off-96000-1ch": [
+    {
+     "frames": 576000,
+     "latency": 0,
+     "meters": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha256": "f6b8cd6f6f39dec8c099fdf253018afd07e7bae0de9955201bc2b21ca22cdcc4"
+    }
+   ],
+   "off-96000-2ch": [
+    {
+     "frames": 576000,
+     "latency": 0,
+     "meters": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha256": "48841fefea85c737fae30f6d64d4dcc4c430886e9b370bbd9fb943cc3f111ffc"
+    }
+   ],
+   "off-song1": [
+    {
+     "frames": 480000,
+     "latency": 0,
+     "meters": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha256": "1e2f310af0871fc84833d579c12a516b45d196e354974541be078cecbc53bac9"
+    }
+   ],
+   "off-song2": [
+    {
+     "frames": 441000,
+     "latency": 0,
+     "meters": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha256": "cad488be317188c1387f77e5b027ca1d5dda8b17112e3e16609d12d5edde0907"
+    }
+   ],
+   "reverb-hall-44100-1ch": [
+    {
+     "frames": 264600,
+     "latency": 221,
+     "meters": "b61465acf0031e6a4cc34a66d568bd1735668abf591a6badb1f5f5bc20bf9919",
+     "sha256": "e98932bf6fa628e0c759876ab3437924c6a0226dd3ff1bb84efa969611e63bf2"
+    }
+   ],
+   "reverb-hall-44100-2ch": [
+    {
+     "frames": 264600,
+     "latency": 221,
+     "meters": "b61465acf0031e6a4cc34a66d568bd1735668abf591a6badb1f5f5bc20bf9919",
+     "sha256": "0ea1f8baa7ba6964baaa7d772486fc21b48dd110740f0e88b6bf6843f388cbe8"
+    }
+   ],
+   "reverb-hall-48000-1ch": [
+    {
+     "frames": 288000,
+     "latency": 240,
+     "meters": "3b17f8b83bec3e72acd0d014f58e7de206106a7644bf3293f93c7456ced47419",
+     "sha256": "26b0766c0b381ea3f7f5c7fb2160a2e15fd25af18401220cc7e146bd76f45c4d"
+    }
+   ],
+   "reverb-hall-48000-2ch": [
+    {
+     "frames": 288000,
+     "latency": 240,
+     "meters": "3b17f8b83bec3e72acd0d014f58e7de206106a7644bf3293f93c7456ced47419",
+     "sha256": "0711ba3cee13c12904dc27ae113fd57453c2cf070813e337c1db7156ff443e57"
+    }
+   ],
+   "reverb-hall-96000-1ch": [
+    {
+     "frames": 576000,
+     "latency": 480,
+     "meters": "5f442100fe239d6eab57f013641cb364b9cc058cb8565d3fcefb210ec2dd24fe",
+     "sha256": "e732cdaf429f130d3cc7a1385d064248b256235293a169ab29676e69e33260aa"
+    }
+   ],
+   "reverb-hall-96000-2ch": [
+    {
+     "frames": 576000,
+     "latency": 480,
+     "meters": "5f442100fe239d6eab57f013641cb364b9cc058cb8565d3fcefb210ec2dd24fe",
+     "sha256": "d1abc175802c4f8dd098bb511e70f064e77fcb356e4fe639450e3b525eaf33b5"
+    }
+   ],
+   "reverb-hall-song1": [
+    {
+     "frames": 480000,
+     "latency": 240,
+     "meters": "1c910e710661392aa08722be8d8783ec159fa99c672b30207370634546c0d841",
+     "sha256": "c821153327dc06ad7f5ffb7e6de2b3b1704d5519d342f41886da57db244813d3"
+    }
+   ],
+   "reverb-hall-song2": [
+    {
+     "frames": 441000,
+     "latency": 221,
+     "meters": "8df33479f953d7860ad0f279a610303ff12bfca57a8610d3adda43663809f34b",
+     "sha256": "57e35dbea0f26c816b08a9ba2817817f781887230687d78e8fcd916f40a4da6a"
+    }
+   ],
+   "reverb-plate-44100-1ch": [
+    {
+     "frames": 264600,
+     "latency": 221,
+     "meters": "b61465acf0031e6a4cc34a66d568bd1735668abf591a6badb1f5f5bc20bf9919",
+     "sha256": "5a7262e0f4bac4b58256c3e99f89a8880ef93555cfbe0c4ca41e4c8e5b11e4e3"
+    }
+   ],
+   "reverb-plate-44100-2ch": [
+    {
+     "frames": 264600,
+     "latency": 221,
+     "meters": "1790787c4c976459397c6647abf0896f3f1309d75b81b60b3ca7f3fe4a3bebff",
+     "sha256": "65ae357ee9168cf413a2a3fe94b5f230c604a3f1222dfd057a8bdd2ed007a73e"
+    }
+   ],
+   "reverb-plate-48000-1ch": [
+    {
+     "frames": 288000,
+     "latency": 240,
+     "meters": "3b17f8b83bec3e72acd0d014f58e7de206106a7644bf3293f93c7456ced47419",
+     "sha256": "3b4b710ea3f853307dcc70c1533f97c322ea8baf77367978b83deeebd8c7e989"
+    }
+   ],
+   "reverb-plate-48000-2ch": [
+    {
+     "frames": 288000,
+     "latency": 240,
+     "meters": "f21b2ccd9c0af88a79fee9f0d30a91403699c2a42022f02ac6fe2959956cdbfa",
+     "sha256": "7356ac54d7aa4563e190a311fd37f86792dd75c32e538dc0fb270fac62da1318"
+    }
+   ],
+   "reverb-plate-96000-1ch": [
+    {
+     "frames": 576000,
+     "latency": 480,
+     "meters": "5f442100fe239d6eab57f013641cb364b9cc058cb8565d3fcefb210ec2dd24fe",
+     "sha256": "8013af56303f320cb9850df3d1932ce6b0e32f5035fcc6fb0f5ef7f080a0d370"
+    }
+   ],
+   "reverb-plate-96000-2ch": [
+    {
+     "frames": 576000,
+     "latency": 480,
+     "meters": "dcc9bb1321cebb5452f2ead5ee36a41389935eb074af06816c7362aa6323b25c",
+     "sha256": "e20bc310593305be3f7624cd003b8d3935445f1ed08045f8fd912346a62e84aa"
+    }
+   ],
+   "reverb-plate-song1": [
+    {
+     "frames": 480000,
+     "latency": 240,
+     "meters": "1c910e710661392aa08722be8d8783ec159fa99c672b30207370634546c0d841",
+     "sha256": "03686f4b978fea4aa36f6aeb319426dc98001f85a4ad947c63ced5bebc6b816c"
+    }
+   ],
+   "reverb-plate-song2": [
+    {
+     "frames": 441000,
+     "latency": 221,
+     "meters": "8df33479f953d7860ad0f279a610303ff12bfca57a8610d3adda43663809f34b",
+     "sha256": "63a009627240d6f08064c2e8fef88dfb291ec6802b5f9dcd84a4bdd200a7cd93"
+    }
+   ],
+   "reverb-room-44100-1ch": [
+    {
+     "frames": 264600,
+     "latency": 221,
+     "meters": "b61465acf0031e6a4cc34a66d568bd1735668abf591a6badb1f5f5bc20bf9919",
+     "sha256": "c907fd0aa8aeaa3199b4cf8da5f925346f4016efed986e5b1cfb8f9285872ddf"
+    }
+   ],
+   "reverb-room-44100-2ch": [
+    {
+     "frames": 264600,
+     "latency": 221,
+     "meters": "048a546532b8ff8b3239dd3c7186011dde1a38c9a4e8afdb404590ee8c219085",
+     "sha256": "61c30e2f7f6f718ac2a0a45e9fd514927b84a2c9b59625ff194e58181795c091"
+    }
+   ],
+   "reverb-room-48000-1ch": [
+    {
+     "frames": 288000,
+     "latency": 240,
+     "meters": "3b17f8b83bec3e72acd0d014f58e7de206106a7644bf3293f93c7456ced47419",
+     "sha256": "43e2acd46f3c8419adbdcfad49a482a6674fba4a1bdf2ffde07db4145ca2afa9"
+    }
+   ],
+   "reverb-room-48000-2ch": [
+    {
+     "frames": 288000,
+     "latency": 240,
+     "meters": "ce44b127ee6ed2a830e316c5a6061724233e1b9c7ab5c9253016ea5d2ba4afb2",
+     "sha256": "097ac34763abe3eeed013bc07327c32ef9cbc9e72c027f2f8203e0f881480670"
+    }
+   ],
+   "reverb-room-96000-1ch": [
+    {
+     "frames": 576000,
+     "latency": 480,
+     "meters": "5f442100fe239d6eab57f013641cb364b9cc058cb8565d3fcefb210ec2dd24fe",
+     "sha256": "808c3d2902a4c108078a66a39dfa7a86205f8c0d75ca225c6590910c338a562b"
+    }
+   ],
+   "reverb-room-96000-2ch": [
+    {
+     "frames": 576000,
+     "latency": 480,
+     "meters": "5e1ba1a1a4af105af701192d79b26136c4763f4cd72bbe235e2683ec7f1d2004",
+     "sha256": "a8260681f2f8722e4663145383720f4a2a2bda860051a99450a3d16d9f33caed"
+    }
+   ],
+   "reverb-room-song1": [
+    {
+     "frames": 480000,
+     "latency": 240,
+     "meters": "1c910e710661392aa08722be8d8783ec159fa99c672b30207370634546c0d841",
+     "sha256": "d9f46ec421296e3a45b66b7c4e1b5f5f0d07c0747e8c772783a7a19f7afca07d"
+    }
+   ],
+   "reverb-room-song2": [
+    {
+     "frames": 441000,
+     "latency": 221,
+     "meters": "8df33479f953d7860ad0f279a610303ff12bfca57a8610d3adda43663809f34b",
+     "sha256": "43620a8595b967ae0a7a7b274e88f3446da6b63ca52dae0acb6d798cadd0d1fd"
+    }
+   ],
+   "reverb-studio-44100-1ch": [
+    {
+     "frames": 264600,
+     "latency": 221,
+     "meters": "b61465acf0031e6a4cc34a66d568bd1735668abf591a6badb1f5f5bc20bf9919",
+     "sha256": "4177faf6b80cb1c7c9d4981163c4c0a6e1a4823ff766fb02301daf9d2bd6dbe4"
+    }
+   ],
+   "reverb-studio-44100-2ch": [
+    {
+     "frames": 264600,
+     "latency": 221,
+     "meters": "261dfb32c4ef8eeb176ab38b610b50adf4f04e0679fe2332a7293a7491708ebd",
+     "sha256": "ff06aaf9b9d2e302bd79c33ea34add524a3d7c3dd9028ad72b1c31fad801d269"
+    }
+   ],
+   "reverb-studio-48000-1ch": [
+    {
+     "frames": 288000,
+     "latency": 240,
+     "meters": "3b17f8b83bec3e72acd0d014f58e7de206106a7644bf3293f93c7456ced47419",
+     "sha256": "ff8787c35ae56d8715c9284417d96cdef4b1d6418ac773b48fcdc6c58c085f55"
+    }
+   ],
+   "reverb-studio-48000-2ch": [
+    {
+     "frames": 288000,
+     "latency": 240,
+     "meters": "d0171575e905f066376c25f324dd70f989bee0b9e7032e21345bac8e6c6ad37e",
+     "sha256": "540449137846dfe5e60d4e94b5019cca202110a9091be79ae2cdb5a29af3d43a"
+    }
+   ],
+   "reverb-studio-96000-1ch": [
+    {
+     "frames": 576000,
+     "latency": 480,
+     "meters": "5f442100fe239d6eab57f013641cb364b9cc058cb8565d3fcefb210ec2dd24fe",
+     "sha256": "b24486310ca5820d4c5c8da4b0f7976413211f24a82333450165e5e2f65e3297"
+    }
+   ],
+   "reverb-studio-96000-2ch": [
+    {
+     "frames": 576000,
+     "latency": 480,
+     "meters": "be54730653acfcdf5501825ea0acc0165204e42231f168d5396b2dbf3e7b76d8",
+     "sha256": "8d314b6063b2715a9229ab849c790f721fa1fd296ba4803f30ab2fa5ba308fe6"
+    }
+   ],
+   "reverb-studio-song1": [
+    {
+     "frames": 480000,
+     "latency": 240,
+     "meters": "1c910e710661392aa08722be8d8783ec159fa99c672b30207370634546c0d841",
+     "sha256": "8e9133591a308c0189d6b04a24cd7d56e39b15ce1e6bc4e3908dcc67cc203b3d"
+    }
+   ],
+   "reverb-studio-song2": [
+    {
+     "frames": 441000,
+     "latency": 221,
+     "meters": "8df33479f953d7860ad0f279a610303ff12bfca57a8610d3adda43663809f34b",
+     "sha256": "ea10c6857a61a9853ebe690b69bbced701036a8dd41a494eda9e9bcc89882c6d"
+    }
+   ],
+   "script-44100-1ch": [
+    {
+     "frames": 264600,
+     "latency": 221,
+     "meters": "b61465acf0031e6a4cc34a66d568bd1735668abf591a6badb1f5f5bc20bf9919",
+     "sha256": "58c7e023919822398aa116efa92c0ea94dfa3ed9c4af68255dbf0e4f29354e75"
+    }
+   ],
+   "script-44100-2ch": [
+    {
+     "frames": 264600,
+     "latency": 221,
+     "meters": "b61465acf0031e6a4cc34a66d568bd1735668abf591a6badb1f5f5bc20bf9919",
+     "sha256": "c495c21670a0dd05df21dd588b5eb50563a841879eafe80f2bf2baf12ab08c61"
+    }
+   ],
+   "script-48000-1ch": [
+    {
+     "frames": 288000,
+     "latency": 240,
+     "meters": "3b17f8b83bec3e72acd0d014f58e7de206106a7644bf3293f93c7456ced47419",
+     "sha256": "f007988934954626d2bc9d04d3894a1f766415c60736716e85bcbd3c524132c1"
+    }
+   ],
+   "script-48000-2ch": [
+    {
+     "frames": 288000,
+     "latency": 240,
+     "meters": "3b17f8b83bec3e72acd0d014f58e7de206106a7644bf3293f93c7456ced47419",
+     "sha256": "88704561f1b7048c266e4f9a3987b062abf7c169f2fa7d020d7b49a0dab9b75e"
+    }
+   ],
+   "script-96000-1ch": [
+    {
+     "frames": 576000,
+     "latency": 480,
+     "meters": "5f442100fe239d6eab57f013641cb364b9cc058cb8565d3fcefb210ec2dd24fe",
+     "sha256": "46a4a4610804a8051164933996514eb73985e1e62772f4d251b24e1c8b6633b8"
+    }
+   ],
+   "script-96000-2ch": [
+    {
+     "frames": 576000,
+     "latency": 480,
+     "meters": "5f442100fe239d6eab57f013641cb364b9cc058cb8565d3fcefb210ec2dd24fe",
+     "sha256": "0a202d4c747d47103d36487e9ea1284f8b3a5e261d32a32e9efc047636b81330"
+    }
+   ],
+   "script-song1": [
+    {
+     "frames": 480000,
+     "latency": 240,
+     "meters": "1c910e710661392aa08722be8d8783ec159fa99c672b30207370634546c0d841",
+     "sha256": "1a24c4d20904635d7653f94c90e729eddc6b89ea64eb4b812ebeed20ec6ec05e"
+    }
+   ],
+   "script-song2": [
+    {
+     "frames": 441000,
+     "latency": 221,
+     "meters": "8df33479f953d7860ad0f279a610303ff12bfca57a8610d3adda43663809f34b",
+     "sha256": "379ef29edde504aa9c3855a1c023c78989f78af1095caa839026832a77ec2e98"
+    }
+   ],
+   "scriptLatency-44100-1ch": [
+    {
+     "frames": 264600,
+     "latency": 285,
+     "meters": "b61465acf0031e6a4cc34a66d568bd1735668abf591a6badb1f5f5bc20bf9919",
+     "sha256": "50f8a29e15b9e36a0aa3eb0f1a07ccb06ef4c86f211c07144a115f1df936c7a6"
+    }
+   ],
+   "scriptLatency-44100-2ch": [
+    {
+     "frames": 264600,
+     "latency": 285,
+     "meters": "b61465acf0031e6a4cc34a66d568bd1735668abf591a6badb1f5f5bc20bf9919",
+     "sha256": "205e468e98806e6b6f0a0fa87dbf0b836e1df8e7d7831b120f935f7b7b39a1be"
+    }
+   ],
+   "scriptLatency-48000-1ch": [
+    {
+     "frames": 288000,
+     "latency": 304,
+     "meters": "3b17f8b83bec3e72acd0d014f58e7de206106a7644bf3293f93c7456ced47419",
+     "sha256": "6efc0f718c852b1881c150c5f2f64881f9f9e67a41d8aa25688b2f150c1d5310"
+    }
+   ],
+   "scriptLatency-48000-2ch": [
+    {
+     "frames": 288000,
+     "latency": 304,
+     "meters": "3b17f8b83bec3e72acd0d014f58e7de206106a7644bf3293f93c7456ced47419",
+     "sha256": "ba3f4cb5d9ff9aee057d14b65d805c519bfa03ec57c3a918c6959009233fa1f1"
+    }
+   ],
+   "scriptLatency-96000-1ch": [
+    {
+     "frames": 576000,
+     "latency": 544,
+     "meters": "5f442100fe239d6eab57f013641cb364b9cc058cb8565d3fcefb210ec2dd24fe",
+     "sha256": "66a02a4418b2cff0204f3dfcdbd8ecd4f9ea9800917117857670218f5efba10b"
+    }
+   ],
+   "scriptLatency-96000-2ch": [
+    {
+     "frames": 576000,
+     "latency": 544,
+     "meters": "e82ee8c65d0df9fa7738c242ec9d2e3f144576c01a75922e2fcc21b1c200fb6d",
+     "sha256": "ac2eb0fab255e0024135ab03a329e4f3ff43797d9724615c4a39f2ef93404045"
+    }
+   ],
+   "scriptLatency-song1": [
+    {
+     "frames": 480000,
+     "latency": 304,
+     "meters": "1c910e710661392aa08722be8d8783ec159fa99c672b30207370634546c0d841",
+     "sha256": "b23c903c05cee997e5bc25ca2b5592b4ccc88482c3cda05bd0f901a32edf7506"
+    }
+   ],
+   "scriptLatency-song2": [
+    {
+     "frames": 441000,
+     "latency": 285,
+     "meters": "8df33479f953d7860ad0f279a610303ff12bfca57a8610d3adda43663809f34b",
+     "sha256": "21f93c89eb35120c2ebc88769c4a02fd7b1f0059b6abfb5cb8eec5c0a23c3e0c"
+    }
+   ],
+   "spatial-44100-1ch": [
+    {
+     "frames": 264600,
+     "latency": 0,
+     "meters": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha256": "77d302d59196f008d12c1b6c7762247feb0bce928cb0790490d7b754dd50383a"
+    }
+   ],
+   "spatial-44100-2ch": [
+    {
+     "frames": 264600,
+     "latency": 573,
+     "meters": "9203f3a4b642f3fb0f857f45e486f72118399cf78c24fd92fc44d6a370c0badc",
+     "sha256": "0d174707fbbfb6164a4afde44d448b22a0d1f46d0efc1538162e0293f69a27bc"
+    },
+    {
+     "frames": 264600,
+     "latency": 586,
+     "meters": "57f4d72525ae11ebb5f290ec0687302e56e9cc32ceb83a1e4aa88f15256855fe",
+     "sha256": "43f4aa5e5dfa9937c5dc51d196c120333030b4a6a222e77accce0674d69a373f"
+    }
+   ],
+   "spatial-48000-1ch": [
+    {
+     "frames": 288000,
+     "latency": 0,
+     "meters": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha256": "2e41834e7bfe6ea690a4bf2a1371f700ad3fd546afefc47381bef6ed694fc62e"
+    }
+   ],
+   "spatial-48000-2ch": [
+    {
+     "frames": 288000,
+     "latency": 597,
+     "meters": "6aa87d9ae388ce31b7fed7be3b40e87cb17c2d1a919f6f18b66ee27ced247e5e",
+     "sha256": "badf309ce9df226697f572cec19787123bbf3a8a3b039a3fc3a7c9ca0b425d40"
+    },
+    {
+     "frames": 288000,
+     "latency": 613,
+     "meters": "3b17f8b83bec3e72acd0d014f58e7de206106a7644bf3293f93c7456ced47419",
+     "sha256": "4386e2092ac612fa01a6600b49132454c648e5eee9c9c2cec29d4976596ebeb2"
+    }
+   ],
+   "spatial-96000-1ch": [
+    {
+     "frames": 576000,
+     "latency": 0,
+     "meters": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha256": "f6b8cd6f6f39dec8c099fdf253018afd07e7bae0de9955201bc2b21ca22cdcc4"
+    }
+   ],
+   "spatial-96000-2ch": [
+    {
+     "frames": 576000,
+     "latency": 941,
+     "meters": "ef697a182e9a162cc211069b8a44d8b6624bf934d1b3a28c688f96ea0dde1bd2",
+     "sha256": "5d58bbcc260fea97ab31c6ba79e8b1bb111972d017ca97ce7d18e4fe3ce05d1e"
+    },
+    {
+     "frames": 576000,
+     "latency": 954,
+     "meters": "5f442100fe239d6eab57f013641cb364b9cc058cb8565d3fcefb210ec2dd24fe",
+     "sha256": "4343f33db58e606756e9d64ebd18596567702afd2d89c5b0af9cfb717042c124"
+    }
+   ],
+   "spatial-song1": [
+    {
+     "frames": 480000,
+     "latency": 597,
+     "meters": "1c910e710661392aa08722be8d8783ec159fa99c672b30207370634546c0d841",
+     "sha256": "51bf3d8f9c39e10b703e6311287b109be139d5f2bcd0ea83fa538d61c8ce65c2"
+    },
+    {
+     "frames": 480000,
+     "latency": 613,
+     "meters": "1c910e710661392aa08722be8d8783ec159fa99c672b30207370634546c0d841",
+     "sha256": "21e51e9d7a34c8789b93360472939c31ac3a64074273ee84d1a603991cb10e23"
+    }
+   ],
+   "spatial-song2": [
+    {
+     "frames": 441000,
+     "latency": 573,
+     "meters": "8df33479f953d7860ad0f279a610303ff12bfca57a8610d3adda43663809f34b",
+     "sha256": "e1cadee407f4e805b8e5d93bc58384024de67f2f911fd129108c56cca9073c2c"
+    },
+    {
+     "frames": 441000,
+     "latency": 586,
+     "meters": "8df33479f953d7860ad0f279a610303ff12bfca57a8610d3adda43663809f34b",
+     "sha256": "67d32d3c166009d11a517b15c07b83c745a553b999e4308bed028d17dccfac07"
+    }
+   ],
+   "spatialStudio-44100-1ch": [
+    {
+     "frames": 264600,
+     "latency": 0,
+     "meters": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha256": "77d302d59196f008d12c1b6c7762247feb0bce928cb0790490d7b754dd50383a"
+    }
+   ],
+   "spatialStudio-44100-2ch": [
+    {
+     "frames": 264600,
+     "latency": 573,
+     "meters": "6f2e43a684e69e69b6934bb86b843b925d2216da4059a9a24acdb6b0417fdf13",
+     "sha256": "5bbf109c35d1689a968b74046b5ccd4e816e2203a272473725aae194c40d94ff"
+    },
+    {
+     "frames": 264600,
+     "latency": 586,
+     "meters": "e6026fc3b7d6a86e55204a0338bdc561f0420a51aac0b5a75b1d7126475de156",
+     "sha256": "7f0a654de52150fbef74f28edb83cbb9dbfb634f04cd6b682504d3c6da041e10"
+    }
+   ],
+   "spatialStudio-48000-1ch": [
+    {
+     "frames": 288000,
+     "latency": 0,
+     "meters": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha256": "2e41834e7bfe6ea690a4bf2a1371f700ad3fd546afefc47381bef6ed694fc62e"
+    }
+   ],
+   "spatialStudio-48000-2ch": [
+    {
+     "frames": 288000,
+     "latency": 597,
+     "meters": "ec8a8d61b32f6d89fe1859fc2cdf5bc4ea91971383577d5b3a8286a559105a26",
+     "sha256": "dde332ed827a0f13f13ff37f4a13e1d194226d6057e65485e49c62dab2634ab3"
+    },
+    {
+     "frames": 288000,
+     "latency": 613,
+     "meters": "b4e3c3160fdc562b0c068d7a5e3bbe6dedd74aec7b43f1ee368f7b44e058667c",
+     "sha256": "9dbd19359d6e5cbe2dd8b454d752be7c795428ae1e2727b089f15f280cf03343"
+    }
+   ],
+   "spatialStudio-96000-1ch": [
+    {
+     "frames": 576000,
+     "latency": 0,
+     "meters": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha256": "f6b8cd6f6f39dec8c099fdf253018afd07e7bae0de9955201bc2b21ca22cdcc4"
+    }
+   ],
+   "spatialStudio-96000-2ch": [
+    {
+     "frames": 576000,
+     "latency": 941,
+     "meters": "f421f65a463d3c0d726f418367459824cc925decb6e6fa067fedbfbccb1c9de8",
+     "sha256": "90371a1e904cee6b41263dce34c3307cfe90369964f1e202bcf1a30f79bdf8ee"
+    },
+    {
+     "frames": 576000,
+     "latency": 954,
+     "meters": "a00aed1958ca0ebe1fd7c71d5652898bdbcbe2dbc913ec881857cc07421395c2",
+     "sha256": "8f3e7339cf80d4eed6d0aa43ae8e1c6c6ee1dac8170ef85ce166084426e73d4b"
+    }
+   ],
+   "spatialStudio-song1": [
+    {
+     "frames": 480000,
+     "latency": 597,
+     "meters": "1c910e710661392aa08722be8d8783ec159fa99c672b30207370634546c0d841",
+     "sha256": "7b9583b6bf05ec362d323217f2688789d3032b45e84e01b8e4ae6dca96792f2d"
+    },
+    {
+     "frames": 480000,
+     "latency": 613,
+     "meters": "1c910e710661392aa08722be8d8783ec159fa99c672b30207370634546c0d841",
+     "sha256": "83fc36054a04d111386124803da364b8b75b9e8fb0de31b9ee04a0124a941c07"
+    }
+   ],
+   "spatialStudio-song2": [
+    {
+     "frames": 441000,
+     "latency": 573,
+     "meters": "8df33479f953d7860ad0f279a610303ff12bfca57a8610d3adda43663809f34b",
+     "sha256": "cd49b9088b76867e3c034ca975c25cc095e4fe4f638c99ac2e03de4f7cfb9d65"
+    },
+    {
+     "frames": 441000,
+     "latency": 586,
+     "meters": "8df33479f953d7860ad0f279a610303ff12bfca57a8610d3adda43663809f34b",
+     "sha256": "9e7c5c494453002e99128da52b89967ca07297ab8cf4c7ae4c7cc9d33dd80d13"
+    }
+   ],
+   "stereoWidth-44100-1ch": [
+    {
+     "frames": 264600,
+     "latency": 0,
+     "meters": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha256": "77d302d59196f008d12c1b6c7762247feb0bce928cb0790490d7b754dd50383a"
+    }
+   ],
+   "stereoWidth-44100-2ch": [
+    {
+     "frames": 264600,
+     "latency": 221,
+     "meters": "4f6e97be9e3a6ab435a9a64623eb61ae83b90e16b8874edb88f80b6e8519d3b9",
+     "sha256": "f687439cdcaea6b4a5cf30a50b67f53245bbe0d370dec566911377a73ecf9d71"
+    }
+   ],
+   "stereoWidth-48000-1ch": [
+    {
+     "frames": 288000,
+     "latency": 0,
+     "meters": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha256": "2e41834e7bfe6ea690a4bf2a1371f700ad3fd546afefc47381bef6ed694fc62e"
+    }
+   ],
+   "stereoWidth-48000-2ch": [
+    {
+     "frames": 288000,
+     "latency": 240,
+     "meters": "3b17f8b83bec3e72acd0d014f58e7de206106a7644bf3293f93c7456ced47419",
+     "sha256": "c727838d20da64fe390b8469953451e79e4e206ed980bf28ab0ea078ffd5476e"
+    }
+   ],
+   "stereoWidth-96000-1ch": [
+    {
+     "frames": 576000,
+     "latency": 0,
+     "meters": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+     "sha256": "f6b8cd6f6f39dec8c099fdf253018afd07e7bae0de9955201bc2b21ca22cdcc4"
+    }
+   ],
+   "stereoWidth-96000-2ch": [
+    {
+     "frames": 576000,
+     "latency": 480,
+     "meters": "f1be1f3e2aa7706862fac9f8964bbe81261b8e638752d7c5a91ecfcbccaca52a",
+     "sha256": "a55f85349f13bfc6dc2f9062f335eef6afad41a1873dc419415f3fc4e902a7a2"
+    }
+   ],
+   "stereoWidth-song1": [
+    {
+     "frames": 480000,
+     "latency": 240,
+     "meters": "1c910e710661392aa08722be8d8783ec159fa99c672b30207370634546c0d841",
+     "sha256": "95a717639845e0c2f9ad90c0f705ab68ee5d48a204cd8b527edceb14f042a615"
+    }
+   ],
+   "stereoWidth-song2": [
+    {
+     "frames": 441000,
+     "latency": 221,
+     "meters": "8df33479f953d7860ad0f279a610303ff12bfca57a8610d3adda43663809f34b",
+     "sha256": "9facc1bc8f57a07ccd3afb56b86ebe2bd59b1007aee2ca909f42d2008a647d33"
+    }
+   ],
+   "tubeClassic2x-44100-1ch": [
+    {
+     "frames": 264600,
+     "latency": 285,
+     "meters": "772e3cd1a1032aa0241ba791b651e73edb8e60f8640ddb3feb5b093d72421070",
+     "sha256": "5a02b966a12cec156a9f6cf91aad07372d9a4e7350cc5fab09f5d27c9910c91e"
+    }
+   ],
+   "tubeClassic2x-44100-2ch": [
+    {
+     "frames": 264600,
+     "latency": 285,
+     "meters": "a5db67cc93ecddd078be553ed176dd2a78a16eb9e2ed2f354ba0b58c68d18baa",
+     "sha256": "134ce81af3ea320fe4a7051b557e2a9de04ebf11764969fc3d84943759997685"
+    }
+   ],
+   "tubeClassic2x-48000-1ch": [
+    {
+     "frames": 288000,
+     "latency": 304,
+     "meters": "46c77b5c49cf81d46ceb04aa60d83e411d3601bf931b831608e88effacd9d6ad",
+     "sha256": "63eb68ac1022e0971a4f62f7badb869e2da37f92b54287e9366080bcd6ac66ad"
+    }
+   ],
+   "tubeClassic2x-48000-2ch": [
+    {
+     "frames": 288000,
+     "latency": 304,
+     "meters": "3394680ed16fec1efe50a8a11e1ee1dc8c9a133ae843b2de414f01c80d19cfe3",
+     "sha256": "3d2b4f867746aa52c62a9cf7c89e81e9fe083150275ba75cda6322c1e50c481b"
+    }
+   ],
+   "tubeClassic2x-96000-1ch": [
+    {
+     "frames": 576000,
+     "latency": 544,
+     "meters": "cd7cc2a318cc6f9bef0dc077b71e1a271684d64749ee0f864d3bd2293c09e0e2",
+     "sha256": "62370408488dff9be37a41ce0eb4e34edc1785ff602078050e30bfce95be1549"
+    }
+   ],
+   "tubeClassic2x-96000-2ch": [
+    {
+     "frames": 576000,
+     "latency": 544,
+     "meters": "c930517337d49fcbee0da2322286619a1cf9e68b4984cfdf30e28d5e6a8b1999",
+     "sha256": "4f84730b3d82abdcbe53c210b2b631b2567a37380f15c8a3ba499442a5c0576c"
+    }
+   ],
+   "tubeClassic2x-song1": [
+    {
+     "frames": 480000,
+     "latency": 304,
+     "meters": "1c910e710661392aa08722be8d8783ec159fa99c672b30207370634546c0d841",
+     "sha256": "a8a4bb6f4157c694a217b39401e9aff31d61ea88ff2eb1eab65ef914abe98543"
+    }
+   ],
+   "tubeClassic2x-song2": [
+    {
+     "frames": 441000,
+     "latency": 285,
+     "meters": "8df33479f953d7860ad0f279a610303ff12bfca57a8610d3adda43663809f34b",
+     "sha256": "db933a1344a2b9e031b13f757f9a4ea1122190b735875ae005a1f31e7b2345be"
+    }
+   ],
+   "tubeHifi4x-44100-1ch": [
+    {
+     "frames": 264600,
+     "latency": 285,
+     "meters": "b61465acf0031e6a4cc34a66d568bd1735668abf591a6badb1f5f5bc20bf9919",
+     "sha256": "b24765a5c20d930b1fcbfe28cc3cd7dd5ddb8fe6db776e50e22cadb8166f7d68"
+    }
+   ],
+   "tubeHifi4x-44100-2ch": [
+    {
+     "frames": 264600,
+     "latency": 285,
+     "meters": "b61465acf0031e6a4cc34a66d568bd1735668abf591a6badb1f5f5bc20bf9919",
+     "sha256": "803667925641801309195c1bda8eda86ed9814a16b8c701c19b75cbf41aa9b90"
+    }
+   ],
+   "tubeHifi4x-48000-1ch": [
+    {
+     "frames": 288000,
+     "latency": 304,
+     "meters": "3b17f8b83bec3e72acd0d014f58e7de206106a7644bf3293f93c7456ced47419",
+     "sha256": "1dbcb3589a2c0f7df9a01ed5dc47f5ef7b0bc2c91fc4a7a1e780a3f39bb3351c"
+    }
+   ],
+   "tubeHifi4x-48000-2ch": [
+    {
+     "frames": 288000,
+     "latency": 304,
+     "meters": "3b17f8b83bec3e72acd0d014f58e7de206106a7644bf3293f93c7456ced47419",
+     "sha256": "92346daa0ebd59f90b896785f3a30d25a30009a1602df74d048674b40771c244"
+    }
+   ],
+   "tubeHifi4x-96000-1ch": [
+    {
+     "frames": 576000,
+     "latency": 544,
+     "meters": "5f442100fe239d6eab57f013641cb364b9cc058cb8565d3fcefb210ec2dd24fe",
+     "sha256": "219a7746cb02ab7f14020c32441d0f930abdd63d8b3ba7b6273795232bddea9d"
+    }
+   ],
+   "tubeHifi4x-96000-2ch": [
+    {
+     "frames": 576000,
+     "latency": 544,
+     "meters": "5f442100fe239d6eab57f013641cb364b9cc058cb8565d3fcefb210ec2dd24fe",
+     "sha256": "2ba5468ae74c6a7d1c816527c5f17a2fdfbcff48638feae7d195e4ad2e8365ce"
+    }
+   ],
+   "tubeHifi4x-song1": [
+    {
+     "frames": 480000,
+     "latency": 304,
+     "meters": "1c910e710661392aa08722be8d8783ec159fa99c672b30207370634546c0d841",
+     "sha256": "60e4337e03397db82b8485e125df461d0e3e7ac786d938d7fdd4dcefaab6e799"
+    }
+   ],
+   "tubeHifi4x-song2": [
+    {
+     "frames": 441000,
+     "latency": 285,
+     "meters": "8df33479f953d7860ad0f279a610303ff12bfca57a8610d3adda43663809f34b",
+     "sha256": "62fa6962c03d76e305b3a89d60a5711aa608258eb17839deec9e95c26d94cb3d"
+    }
+   ]
+  },
+  "loudness": {
+   "44100-1ch": [
+    {
+     "integratedLUFS": -9.144769277815163,
+     "truePeakDBTP": 0.013698401358952469
+    }
+   ],
+   "44100-2ch": [
+    {
+     "integratedLUFS": -6.042479496549752,
+     "truePeakDBTP": 0.013698401358952469
+    }
+   ],
+   "48000-1ch": [
+    {
+     "integratedLUFS": -9.136507295786762,
+     "truePeakDBTP": 0.013710807034611295
+    }
+   ],
+   "48000-2ch": [
+    {
+     "integratedLUFS": -6.034753036769225,
+     "truePeakDBTP": 0.013710807034611295
+    }
+   ],
+   "96000-1ch": [
+    {
+     "integratedLUFS": -9.105998190134395,
+     "truePeakDBTP": 0.013758361960495406
+    }
+   ],
+   "96000-2ch": [
+    {
+     "integratedLUFS": -6.006306605635869,
+     "truePeakDBTP": 0.013758361960495406
+    }
+   ],
+   "song1": [
+    {
+     "integratedLUFS": -16.143790990769652,
+     "truePeakDBTP": -3.668045424923071
+    }
+   ],
+   "song2": [
+    {
+     "integratedLUFS": -18.146129948441573,
+     "truePeakDBTP": -3.14664322972157
+    }
+   ]
+  }
+ },
+ "system": "macOS 27.3 (26C62), M3",
+ "xcode": "27.3 (27C47)"
+}
