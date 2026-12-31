@@ -318,7 +318,7 @@ final class RemotePlaybackTests: XCTestCase {
         for packets in [865, 818] {
             let stream = DecoderByteStream(MemorySource(TestSong.liveMP3(frames: packets)))
             let decoder = try stream.openDecoder(streamDuration: 20)
-            let buffered = BufferedPCMProvider(decoder: decoder, stream: stream)
+            let buffered = BufferedPCMProvider(decoder: decoder, stream: stream, unplayable: RemoteAudioError.unplayable)
             defer { buffered.close() }
             let file = try AudioDecoderResource(info: buffered.info, provider: buffered)
             let playback = file.makeProvider()
@@ -347,7 +347,7 @@ final class RemotePlaybackTests: XCTestCase {
             // Leave the final part on the server until both sources are scheduled.
             let bytes = MemorySource(TestSong.liveMP3(frames: packets), available: 72_000)
             let stream = DecoderByteStream(bytes)
-            let first = BufferedPCMProvider(decoder: try stream.openDecoder(streamDuration: 6), stream: stream)
+            let first = BufferedPCMProvider(decoder: try stream.openDecoder(streamDuration: 6), stream: stream, unplayable: RemoteAudioError.unplayable)
             let file = try AudioDecoderResource(info: first.info, provider: first)
             let second = try open(MemorySource(TestSong(seconds: 3).wav))
             let pipeline = RendererPlaybackPipeline()
@@ -388,7 +388,7 @@ final class RemotePlaybackTests: XCTestCase {
 
     func testTruncatedLiveEncodeDoesNotPadTheRestOfTheSongWithSilence() throws {
         let stream = DecoderByteStream(MemorySource(TestSong.liveMP3(frames: 100)))
-        let provider = BufferedPCMProvider(decoder: try stream.openDecoder(streamDuration: 8), stream: stream)
+        let provider = BufferedPCMProvider(decoder: try stream.openDecoder(streamDuration: 8), stream: stream, unplayable: RemoteAudioError.unplayable)
         defer { provider.close() }
         guard case .failed = settled(provider, at: 5 * 48_000, frames: 4096) else {
             return XCTFail("a clean HTTP end is not proof the encoder finished")
@@ -708,7 +708,7 @@ final class RemotePlaybackTests: XCTestCase {
 
     private func open(_ source: MemorySource) throws -> BufferedPCMProvider {
         let stream = DecoderByteStream(source)
-        return BufferedPCMProvider(decoder: try stream.openDecoder(), stream: stream)
+        return BufferedPCMProvider(decoder: try stream.openDecoder(), stream: stream, unplayable: RemoteAudioError.unplayable)
     }
 
     private func connect(to server: TestServer) throws -> (RemoteSourceRegistry, SourceInstanceID) {

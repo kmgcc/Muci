@@ -36,6 +36,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         super.init()
         Self.shared = self
         ProcessFileDescriptorBudget.raiseToHardLimit()
+        AudioHostActivity.report(
+            isShowingSomethingNew: { FirstUseHitchDiagnostics.currentMainOperationDescription() != nil },
+            operations: { FirstUseHitchDiagnostics.currentOperationStack() }
+        )
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {

@@ -118,13 +118,14 @@ nonisolated enum RemoteAudioOpener {
                         continuation.resume(with: Result {
                             let stream = DecoderByteStream(source)
                             let decoder = try stream.openDecoder(streamDuration: original ? 0 : durationHint)
-                            return BufferedPCMProvider(decoder: decoder, stream: stream, conversion: conversion)
+                            return BufferedPCMProvider(decoder: decoder, stream: stream, conversion: conversion,
+                                                       unplayable: RemoteAudioError.unplayable)
                         })
                     }
                 }
             } onCancel: { source.close() }
             let audio = RemoteAudio(song: song, fileURL: file, provider: provider, files: files, isOriginal: original)
-            let resource = try AudioDecoderResource(info: provider.info, provider: provider, remote: audio)
+            let resource = try AudioDecoderResource(info: provider.info, provider: provider, companion: audio)
             return PreparedAudioResource(
                 trackID: trackID,
                 file: resource,

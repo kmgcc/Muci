@@ -118,8 +118,8 @@ nonisolated final class AudioDecoderResource: @unchecked Sendable {
     let provider: any RendererPCMProvider
     let sourceFile: AVAudioFile?
     let processingFormat: AVAudioFormat
-    /// Set for a song from a server.
-    let remote: RemoteAudio?
+    /// What the opener keeps with the audio, for as long as it is in use.
+    let companion: (any AnyObject & Sendable)?
     private var backingResource: AudioDecoderResource?
     var length: AVAudioFramePosition { provider.totalFrames }
     var sampleRate: Double { provider.sourceSampleRate }
@@ -143,9 +143,10 @@ nonisolated final class AudioDecoderResource: @unchecked Sendable {
         readPosition += Int64(pcm.frames)
     }
 
-    init(info: AudioDecoderInfo, provider: any RendererPCMProvider, sourceFile: AVAudioFile? = nil, remote: RemoteAudio? = nil) throws {
+    init(info: AudioDecoderInfo, provider: any RendererPCMProvider, sourceFile: AVAudioFile? = nil,
+         companion: (any AnyObject & Sendable)? = nil) throws {
         self.info = info
-        self.remote = remote
+        self.companion = companion
         self.provider = AudioCursorPCMProvider(source: provider)
         self.sourceFile = sourceFile
         if let sourceFile {

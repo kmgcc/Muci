@@ -371,7 +371,7 @@ final class StoreLoudnessService {
                   abs(identity.modificationTimeNanoseconds - target.input.mtimeNs) < 2_000_000_000 else { throw Failure.changing }
             let outcome = try await LoudnessMeasurer.measure(
                 trackID: id, url: audio.url, identity: identity, selection: audio.selection,
-                playbackAACGaplessTrimEnabled: trim, context: context, progress: progress)
+                playbackAACGaplessTrimEnabled: trim, checkpoint: context.checkpoint, progress: progress)
             guard (try? LoudnessMeasurer.fileIdentity(for: audio.url, selection: audio.selection)) == identity else { throw Failure.changing }
             return outcome.record
         }

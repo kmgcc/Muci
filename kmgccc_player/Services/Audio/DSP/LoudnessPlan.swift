@@ -6,7 +6,6 @@
 //
 
 import Foundation
-import PlayerAutomationProtocol
 
 nonisolated enum LoudnessAnalysisPhase: String, Codable, Equatable, Sendable {
     case readingTags
@@ -20,22 +19,6 @@ nonisolated enum LoudnessAnalysisPhase: String, Codable, Equatable, Sendable {
         case .saving: "保存结果"
         }
     }
-}
-
-/// Measurement status of one track as the listener can see it.
-nonisolated enum LoudnessTrackMeasurementState: Equatable, Sendable {
-    case unmeasured
-    case waiting(BackgroundWorkPriority)
-    case measuring(phase: LoudnessAnalysisPhase, fraction: Double?)
-    case paused
-    case measured
-    case failed(String)
-}
-
-nonisolated struct LoudnessLibraryProgress: Equatable, Sendable {
-    var measured: Int
-    var failed: Int
-    var remaining: Int
 }
 
 /// What playback applies to one track, and whether an album gain is still

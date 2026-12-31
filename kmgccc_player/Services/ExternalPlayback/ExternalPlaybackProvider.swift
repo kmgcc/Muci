@@ -72,7 +72,7 @@ extension AppleMusicPlaybackAdapter: ExternalPlaybackProvider {
             withBundleIdentifier: "com.apple.Music"
         ).first(where: { !$0.isTerminated })
         return ExternalAudioTarget(
-            source: .appleMusic,
+            sourceName: source.rawValue,
             bundleIdentifier: "com.apple.Music",
             pid: running?.processIdentifier,
             displayName: "Apple Music"

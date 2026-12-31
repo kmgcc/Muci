@@ -219,7 +219,7 @@ final class ExternalAudioCaptureTests: XCTestCase {
         let hubBaseline = AudioAnalysisHub.shared.skinDebugConsumerCount
 
         // Without live capture, external source reports externalAudioUnavailable.
-        provider.playbackSource = .appleMusic
+        provider.playsExternally = true
         feed.update(provider: provider, source: .appleMusic, active: true, isPlaying: true)
         XCTAssertEqual(feed.availability, .externalAudioUnavailable)
         XCTAssertEqual(AudioAnalysisHub.shared.skinDebugConsumerCount, hubBaseline)

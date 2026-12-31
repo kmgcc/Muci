@@ -985,7 +985,7 @@ nonisolated public final class AudioAnalysisHub: @unchecked Sendable {
 
         guard dropped > 0 || skipped > 0 || (isActive && processed == 0) else { return }
 
-        let operation = FirstUseHitchDiagnostics.currentOperationStack()
+        let operation = AudioHostActivity.operations
         let message = "[AudioDiagnostics] sampleBus droppedRendererBuffers=\(dropped) skippedProcessReads=\(skipped) processedFrames=\(processed) active=\(isActive) operation=\(operation)"
         let severity = sampleBusDiagnosticSeverity(
             dropped: dropped,

@@ -802,7 +802,7 @@ final class AppSessionHost: ObservableObject {
         playbackCoordinator.onActiveSourceChanged = { [weak self, weak ledMeterProvider, weak lyricsVM, weak audioDSPController, weak audioProcessingGlobalsController] source in
             audioDSPController?.setSourceIsLocal(!source.isExternal)
             audioProcessingGlobalsController?.setSourceIsLocal(!source.isExternal)
-            ledMeterProvider?.playbackSource = source
+            ledMeterProvider?.playsExternally = source.isExternal
             AudioVisualizationService.shared.setExternalMode(source.isExternal)
             ExternalAudioCaptureCoordinator.shared.syncRoutingToConsumers()
             lyricsVM?.refreshConfigFromSettings()
@@ -817,7 +817,7 @@ final class AppSessionHost: ObservableObject {
             context.lastOperationCategory = "library_session_active"
         }
         CrashBreadcrumbRecorder.shared.record(.dependenciesReady)
-        ledMeterProvider.playbackSource = playbackCoordinator.activeSource
+        ledMeterProvider.playsExternally = playbackCoordinator.activeSource.isExternal
         AudioVisualizationService.shared.setExternalMode(playbackCoordinator.activeSource.isExternal)
         ExternalAudioCaptureCoordinator.shared.onStateChanged = { [weak self] state, isProbing in
             self?.externalAudioCaptureGuide?.handleCaptureStateChanged(

@@ -93,13 +93,15 @@ nonisolated final class BufferedPCMProvider: RendererPCMProvider, @unchecked Sen
     private let buffer: DecodeBuffer
 
     /// `decoder` stands at the start of the song and belongs to the decoding
-    /// thread from here on.
-    init(decoder: NativeAudioPCMProvider, stream: DecoderByteStream, conversion: ConvertedAudio? = nil) {
+    /// thread from here on. `unplayable` is thrown when what arrives is not
+    /// the announced song.
+    init(decoder: NativeAudioPCMProvider, stream: DecoderByteStream, conversion: ConvertedAudio? = nil,
+         unplayable: any Error) {
         info = decoder.info
         sourceChannelCount = decoder.sourceChannelCount
         sourceSampleRate = decoder.sourceSampleRate
         sourceDSPFormat = decoder.sourceDSPFormat
-        buffer = DecodeBuffer(decoder: decoder, stream: stream, conversion: conversion)
+        buffer = DecodeBuffer(decoder: decoder, stream: stream, conversion: conversion, unplayable: unplayable)
         buffer.startDecoding()
     }
 
@@ -157,6 +159,7 @@ private nonisolated final class DecodeBuffer: @unchecked Sendable {
     private var decoder: NativeAudioPCMProvider?
     private let conversion: ConvertedAudio?
     private var stream: DecoderByteStream
+    private let unplayable: any Error
     /// Where in the song `stream` begins.
     private var origin: Int64 = 0
     private var paused = false
@@ -185,7 +188,8 @@ private nonisolated final class DecodeBuffer: @unchecked Sendable {
     private var failure: (any Error)?
     private var closed = false
 
-    init(decoder: NativeAudioPCMProvider, stream: DecoderByteStream, conversion: ConvertedAudio?) {
+    init(decoder: NativeAudioPCMProvider, stream: DecoderByteStream, conversion: ConvertedAudio?, unplayable: any Error) {
+        self.unplayable = unplayable
         self.decoder = decoder
         self.stream = stream
         self.conversion = conversion
@@ -344,7 +348,7 @@ private nonisolated final class DecodeBuffer: @unchecked Sendable {
         }
         guard decoder == nil else { return }
         let opened = try stream.openDecoder(streamDuration: Double(total - origin) / rate)
-        guard opened.sourceSampleRate == rate, opened.sourceChannelCount == channels else { throw RemoteAudioError.unplayable }
+        guard opened.sourceSampleRate == rate, opened.sourceChannelCount == channels else { throw unplayable }
         decoder = opened
     }
 
@@ -353,7 +357,7 @@ private nonisolated final class DecodeBuffer: @unchecked Sendable {
             // Another jump may have come meanwhile; its reads must not wait for this.
             guard !closed, jumps == done else {
                 source.close()
-                throw RemoteAudioError.unplayable
+                throw unplayable
             }
             stream.source.close()
             stream = DecoderByteStream(source)
@@ -371,7 +375,7 @@ private nonisolated final class DecodeBuffer: @unchecked Sendable {
                 try findStream(for: position)
                 stream.failure = nil
             }
-            guard let decoder else { throw stream.failure ?? RemoteAudioError.unplayable }
+            guard let decoder else { throw stream.failure ?? unplayable }
             if afterJump { try decoder.seek(to: position - origin) }
             // The renderer must never see an apparently complete last
             // block until the decoder has checked for a fractional tail.
@@ -387,11 +391,11 @@ private nonisolated final class DecodeBuffer: @unchecked Sendable {
                 // Half of a conversion looks like a short song. A whole file
                 // of the announced size ends where its audio ends.
                 let isWholeFile = !stream.usesDurationHint
-                guard isWholeFile || received < wanted || received <= remaining else { throw RemoteAudioError.unplayable }
+                guard isWholeFile || received < wanted || received <= remaining else { throw unplayable }
                 if received < wanted {
                     let songEnd = isWholeFile ? decoder.reachedEnd.map { $0 + origin } ?? position + received : position + received
                     guard songEnd > 0, isWholeFile || remaining - received <= roundingAllowance else {
-                        throw RemoteAudioError.unplayable
+                        throw unplayable
                     }
                     return (pcm, songEnd)
                 }
@@ -400,7 +404,7 @@ private nonisolated final class DecodeBuffer: @unchecked Sendable {
             // A server may end a chunked response cleanly after an encoder
             // failure. Allow for a rounded library duration, not a silent tail.
             if stream.usesDurationHint, total - position > Int64(rate * 1.1) {
-                throw RemoteAudioError.unplayable
+                throw unplayable
             }
             // The announced length was an estimate and the song is shorter.
             return (CanonicalPCM(frames: Int(wanted), channelCount: channels, sampleRate: rate,

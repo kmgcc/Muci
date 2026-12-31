@@ -476,7 +476,7 @@ final class SystemNowPlayingProvider: ExternalPlaybackProvider {
         let displayName = cleanedBundle.flatMap { sourceStore.preference(for: $0)?.displayName }
             ?? cleanedBundle
         return ExternalAudioTarget(
-            source: .systemNowPlaying,
+            sourceName: PlaybackSource.systemNowPlaying.rawValue,
             bundleIdentifier: cleanedBundle,
             pid: payloadPID,
             displayName: displayName

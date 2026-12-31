@@ -678,7 +678,7 @@ nonisolated final class AudioVisualizationService: @unchecked Sendable {
                 maxDelta = max(maxDelta, customDelta)
             }
         }
-        let uiColdPathActive = FirstUseHitchDiagnostics.currentMainOperationDescription() != nil
+        let uiColdPathActive = AudioHostActivity.isShowingSomethingNew
         let minPublishInterval = uiColdPathActive ? (1.0 / 15.0) : 0
         let shouldPublish =
             (now - lastPublishTime) >= minPublishInterval

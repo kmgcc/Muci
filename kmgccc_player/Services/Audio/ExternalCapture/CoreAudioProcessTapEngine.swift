@@ -20,7 +20,8 @@ import Foundation
 import Synchronization
 
 nonisolated struct ExternalAudioTarget: Equatable, Sendable {
-    let source: PlaybackSource
+    /// Tells targets of different origin apart.
+    let sourceName: String
     let bundleIdentifier: String?
     let pid: pid_t?
     let displayName: String?
@@ -32,20 +33,14 @@ nonisolated struct ExternalAudioTarget: Equatable, Sendable {
     }
 
     var effectiveBundleID: String? {
-        if let normalized = normalizedBundleID {
-            return normalized
-        }
-        if source == .appleMusic {
-            return "com.apple.Music"
-        }
-        return nil
+        normalizedBundleID
     }
 
     var descriptionLabel: String {
         if let displayName, !displayName.isEmpty { return displayName }
         if let bundle = effectiveBundleID { return bundle }
         if let pid { return "pid:\(pid)" }
-        return source.rawValue
+        return sourceName
     }
 }
 

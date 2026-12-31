@@ -652,14 +652,14 @@ final class ExternalAudioCaptureCoordinator {
             .first(where: { !$0.isTerminated })
         {
             return ExternalAudioTarget(
-                source: .appleMusic,
+                sourceName: PlaybackSource.appleMusic.rawValue,
                 bundleIdentifier: "com.apple.Music",
                 pid: app.processIdentifier,
                 displayName: "Apple Music"
             )
         }
         return ExternalAudioTarget(
-            source: .appleMusic,
+            sourceName: PlaybackSource.appleMusic.rawValue,
             bundleIdentifier: "com.apple.Music",
             pid: nil,
             displayName: "Apple Music"

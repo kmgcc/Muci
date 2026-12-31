@@ -44,11 +44,11 @@ final class LEDMeterServiceProvider: AudioLevelMeterProtocol {
     private var usesSimulatedExternalFallback: Bool = true
 
     private var shouldUseLiveHubService: Bool {
-        !playbackSource.isExternal || usesLiveExternalAudio
+        !playsExternally || usesLiveExternalAudio
     }
 
     private var shouldUseExternalSimulator: Bool {
-        playbackSource.isExternal && !usesLiveExternalAudio && usesSimulatedExternalFallback
+        playsExternally && !usesLiveExternalAudio && usesSimulatedExternalFallback
     }
 
     /// Metrics from the real service or the external simulator fallback.
@@ -97,11 +97,11 @@ final class LEDMeterServiceProvider: AudioLevelMeterProtocol {
         return _service?.normalizedLevel ?? 0
     }
 
-    /// Playback source used to decide between real meter and simulated meter.
-    var playbackSource: PlaybackSource = .local {
+    /// Another App plays the song: decides between real and simulated meter.
+    var playsExternally = false {
         didSet {
-            guard oldValue != playbackSource else { return }
-            if !playbackSource.isExternal {
+            guard oldValue != playsExternally else { return }
+            if !playsExternally {
                 usesLiveExternalAudio = false
             }
             reconcileRoutingMode()
@@ -113,7 +113,7 @@ final class LEDMeterServiceProvider: AudioLevelMeterProtocol {
         usesLiveExternalAudio: Bool,
         usesSimulatedFallback: Bool
     ) {
-        let nextLive = playbackSource.isExternal && usesLiveExternalAudio
+        let nextLive = playsExternally && usesLiveExternalAudio
         guard self.usesLiveExternalAudio != nextLive
             || self.usesSimulatedExternalFallback != usesSimulatedFallback else {
             return
@@ -156,7 +156,7 @@ final class LEDMeterServiceProvider: AudioLevelMeterProtocol {
         if !frameConsumers.isEmpty {
             attachServiceFrameConsumer(to: service)
         }
-        Log.debug("LEDMeterService lazily initialized - playbackSource isExternal: \(playbackSource.isExternal)", category: .audio)
+        Log.debug("LEDMeterService lazily initialized - playbackSource isExternal: \(playsExternally)", category: .audio)
         return service
     }
 

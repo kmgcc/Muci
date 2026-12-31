@@ -57,13 +57,13 @@ nonisolated enum LoudnessMeasurer {
         identity: LoudnessFileIdentity,
         selection: AudioMediaSelection?,
         playbackAACGaplessTrimEnabled: Bool,
-        context: BackgroundWorkContext,
+        checkpoint: @Sendable () async throws -> Void,
         progress: @escaping @Sendable (LoudnessAnalysisPhase, Double?) -> Void
     ) async throws -> Outcome {
-        try await context.checkpoint()
+        try await checkpoint()
         progress(.readingTags, nil)
         var metadata = await readMetadata(from: url)
-        try await context.checkpoint()
+        try await checkpoint()
 
         var measurement: LoudnessMeasurement?
         var failure: String?
@@ -89,7 +89,7 @@ nonisolated enum LoudnessMeasurer {
             var lastReport = ProcessInfo.processInfo.systemUptime
             var decoderStoppedEarly = false
             while audioFile.framePosition < endFrame {
-                try await context.checkpoint()
+                try await checkpoint()
                 let remaining = endFrame - audioFile.framePosition
                 let requestedFrames = AVAudioFrameCount(min(Int64(buffer.frameCapacity), remaining))
                 guard requestedFrames > 0 else { break }

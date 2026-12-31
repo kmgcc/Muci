@@ -295,3 +295,8 @@ nonisolated final class RemoteAudio: Sendable {
         files.finished(song, at: fileURL, isComplete: keep)
     }
 }
+
+nonisolated extension AudioDecoderResource {
+    /// Set for a song from a server.
+    var remote: RemoteAudio? { companion as? RemoteAudio }
+}
