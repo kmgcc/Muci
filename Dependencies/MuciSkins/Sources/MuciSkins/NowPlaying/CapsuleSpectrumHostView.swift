@@ -147,7 +147,7 @@ public struct CapsuleSpectrumConfiguration {
         /// Identity by default: the adaptive upstream processor now owns the
         /// dynamic-range shaping, so the display layer must not compress or lift
         /// the values again.
-        static let standard = LevelShaping(gamma: 1, ceiling: 1)
+        public static let standard = LevelShaping(gamma: 1, ceiling: 1)
         static let identity = LevelShaping(gamma: 1, ceiling: 1)
     }
 

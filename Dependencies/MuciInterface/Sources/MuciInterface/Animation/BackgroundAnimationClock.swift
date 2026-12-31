@@ -32,7 +32,7 @@ public final class BackgroundAnimationClock: ObservableObject {
         public static let transition = Channels(rawValue: 1 << 4)
         public static let speedRamp = Channels(rawValue: 1 << 5)
 
-        static let all: Channels = [
+        public static let all: Channels = [
             .background,
             .shape,
             .dot,

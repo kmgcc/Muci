@@ -20,7 +20,7 @@ public struct TrackRowSelectionContinuity: Equatable {
     let connectsToPrevious: Bool
     let connectsToNext: Bool
 
-    static let isolated = TrackRowSelectionContinuity(
+    public static let isolated = TrackRowSelectionContinuity(
         connectsToPrevious: false,
         connectsToNext: false
     )
