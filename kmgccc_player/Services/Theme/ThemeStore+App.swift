@@ -6,6 +6,9 @@
 //
 
 import Foundation
+import MuciLyrics
+import MuciModels
+import MuciPlayer
 import MuciTheme
 import SwiftUI
 

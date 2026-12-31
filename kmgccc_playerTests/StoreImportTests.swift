@@ -7,6 +7,8 @@ import SwiftUI
 import XCTest
 @testable import kmgccc_player
 @testable import MuciBackgroundWork
+@testable import MuciModels
+@testable import MuciPlayer
 @testable import MuciTheme
 
 /// Three songs and one account's likes, plays and playlists.

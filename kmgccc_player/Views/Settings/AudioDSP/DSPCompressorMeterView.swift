@@ -17,6 +17,7 @@
 import AppKit
 import MotionKit
 import MuciAudio
+import MuciSkins
 import SwiftUI
 
 struct DSPCompressorMeter: NSViewRepresentable {

@@ -1,5 +1,7 @@
 import Foundation
 import MuciLibraryStore
+import MuciModels
+import MuciPlayer
 import PlayerAutomationProtocol
 
 /// The list of libraries and what changes it: the same `LibraryManager` the

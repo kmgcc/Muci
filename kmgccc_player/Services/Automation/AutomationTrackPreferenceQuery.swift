@@ -1,5 +1,7 @@
 import Foundation
 import MuciLibraryStore
+import MuciModels
+import MuciPlayer
 import PlayerAutomationProtocol
 
 nonisolated enum AutomationTrackPreferenceQuery {

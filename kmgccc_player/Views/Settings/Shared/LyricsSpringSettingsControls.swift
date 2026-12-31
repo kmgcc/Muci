@@ -5,6 +5,8 @@
 //  kmgccc_player - Shared AMLL lyric spring controls
 //
 
+import MuciInterface
+import MuciModels
 import MuciTheme
 import SwiftUI
 

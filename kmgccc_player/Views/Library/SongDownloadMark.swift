@@ -6,6 +6,7 @@
 //  is drawn in the same circle, in the foreground style around it.
 //
 
+import MuciPlayer
 import SwiftUI
 
 struct SongDownloadMark: View {

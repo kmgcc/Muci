@@ -6,6 +6,7 @@
 //
 
 import MuciColor
+import MuciPlayer
 import MuciTheme
 import SwiftUI
 

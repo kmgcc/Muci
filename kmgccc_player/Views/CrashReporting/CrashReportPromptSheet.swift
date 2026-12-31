@@ -1,4 +1,5 @@
 import Foundation
+import MuciInterface
 import PopupKit
 import SwiftUI
 import UniformTypeIdentifiers

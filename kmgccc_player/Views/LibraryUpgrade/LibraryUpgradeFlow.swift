@@ -8,6 +8,7 @@
 
 import Foundation
 import MuciLibraryStore
+import MuciPlayer
 import Observation
 import SwiftUI
 

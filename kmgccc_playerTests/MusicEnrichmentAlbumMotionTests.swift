@@ -1,5 +1,7 @@
 import XCTest
 @testable import kmgccc_player
+@testable import MuciModels
+@testable import MuciPlayer
 
 private actor AlbumMotionClient: MusicEnrichmentFetching {
     private(set) var downloads = 0

@@ -1,4 +1,5 @@
 import Foundation
+import MuciPlayer
 
 nonisolated enum CrashBreadcrumbEvent: Sendable {
     case appLaunchStarted

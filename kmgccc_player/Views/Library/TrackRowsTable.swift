@@ -9,6 +9,7 @@
 //
 
 import AppKit
+import MuciModels
 import SwiftUI
 
 struct TrackRowsTable<RowContent: View, DataRevision: Equatable, Presentation: Equatable>: NSViewRepresentable {

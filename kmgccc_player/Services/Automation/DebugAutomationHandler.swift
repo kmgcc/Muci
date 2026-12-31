@@ -13,6 +13,9 @@
 //
 
 import MuciFoundation
+import MuciModels
+import MuciPlayer
+import MuciSkins
 
 #if DEBUG
 

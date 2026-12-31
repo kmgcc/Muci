@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import kmgccc_player
+@testable import MuciPlayer
 
 /// What carries over, and what is let go, when the open library changes.
 @MainActor

@@ -1,4 +1,5 @@
 import AppKit
+import MuciInterface
 import SwiftUI
 
 // MARK: - Panoramic artwork volume input

@@ -5,6 +5,7 @@
 //  A feature tip made of a title and one paragraph.
 //
 
+import MuciInterface
 import PopupKit
 import SwiftUI
 

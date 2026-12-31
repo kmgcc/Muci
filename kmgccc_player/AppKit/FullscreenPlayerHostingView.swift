@@ -1,4 +1,5 @@
 import AppKit
+import MuciSkins
 import SwiftUI
 
 /// Fullscreen artwork and controls share the complete window coordinate space.

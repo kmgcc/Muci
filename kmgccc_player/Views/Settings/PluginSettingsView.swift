@@ -6,7 +6,9 @@
 //  open library.
 //
 
+import MuciInterface
 import MuciLibraryStore
+import MuciPlayer
 import MuciTheme
 import PluginKit
 import SwiftUI

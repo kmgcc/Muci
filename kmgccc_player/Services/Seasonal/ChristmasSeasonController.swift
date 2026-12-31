@@ -2,6 +2,9 @@ import AppKit
 import Combine
 import MuciChristmas
 import MuciColor
+import MuciInterface
+import MuciModels
+import MuciSkins
 import SwiftUI
 
 /// 迷你播放条右侧的圣诞季节装饰视图，直接嵌入主窗口视图树以保证与窗口像素级同步。

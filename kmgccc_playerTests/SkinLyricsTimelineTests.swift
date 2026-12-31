@@ -2,6 +2,7 @@ import MelismaKit
 import MelismaModel
 import XCTest
 @testable import kmgccc_player
+@testable import MuciSkins
 
 @MainActor
 final class SkinLyricsTimelineTests: XCTestCase {

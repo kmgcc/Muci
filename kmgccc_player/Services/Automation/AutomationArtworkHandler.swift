@@ -1,8 +1,11 @@
 import CryptoKit
 import Foundation
 import ImageIO
+import MuciInterface
 import MuciLibraryStore
 import MuciMetadata
+import MuciModels
+import MuciPlayer
 import PlayerAutomationProtocol
 import UniformTypeIdentifiers
 

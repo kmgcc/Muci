@@ -5,6 +5,7 @@
 //  kmgccc_player - General Settings View
 //
 
+import MuciInterface
 import SwiftUI
 
 /// General settings: system integration, updates and data sharing.

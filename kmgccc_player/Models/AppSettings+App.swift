@@ -6,6 +6,9 @@
 //
 
 import AppKit
+import MuciLyrics
+import MuciModels
+import MuciSkins
 import MuciTheme
 import SwiftUI
 

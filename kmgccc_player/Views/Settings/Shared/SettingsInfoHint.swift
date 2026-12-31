@@ -6,6 +6,7 @@
 //  notes live in its popover instead of a caption that always takes room.
 //
 
+import MuciInterface
 import SwiftUI
 import PopupKit
 

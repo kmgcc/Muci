@@ -1,5 +1,6 @@
 import Foundation
 import MuciLibraryStore
+import MuciPlayer
 import PlayerAutomationProtocol
 
 /// Playlists and what is in them. Songs and files stay whatever happens to

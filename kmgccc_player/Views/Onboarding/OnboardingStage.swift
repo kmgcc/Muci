@@ -8,6 +8,8 @@
 
 import MotionKit
 import MuciColor
+import MuciInterface
+import MuciPlayer
 import SwiftUI
 
 /// What the panel shows. Each page after the features has its own, and so

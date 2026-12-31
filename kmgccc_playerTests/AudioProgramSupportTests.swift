@@ -3,6 +3,7 @@ import AVFoundation
 import XCTest
 @testable import kmgccc_player
 @testable import MuciAudio
+@testable import MuciPlayer
 
 final class AudioProgramSupportTests: XCTestCase {
     func testCueCreatesSeventeenIndependentRangesAndCredits() throws {

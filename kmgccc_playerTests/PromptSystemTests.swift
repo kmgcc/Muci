@@ -3,6 +3,9 @@ import Foundation
 @testable import kmgccc_player
 @testable import MuciChristmas
 @testable import MuciFoundation
+@testable import MuciInterface
+@testable import MuciModels
+@testable import MuciPlayer
 import XCTest
 
 // MARK: - Coordinator

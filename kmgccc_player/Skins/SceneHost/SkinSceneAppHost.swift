@@ -1,4 +1,6 @@
 import MuciAudio
+import MuciModels
+import MuciSkins
 import SwiftUI
 
 /// The App's side of a skin scene: data feeds from its services, the backdrop readability

@@ -3,6 +3,9 @@ import PluginKit
 import XCTest
 @testable import kmgccc_player
 @testable import MuciAudio
+@testable import MuciLyrics
+@testable import MuciModels
+@testable import MuciPlayer
 
 /// Which version of a recording is played, and what happens when it cannot be.
 @MainActor

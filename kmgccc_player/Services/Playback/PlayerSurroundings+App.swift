@@ -6,6 +6,9 @@
 //
 
 import Foundation
+import MuciModels
+import MuciPlayer
+import MuciSkins
 
 extension PlayerSurroundings {
     static let app = PlayerSurroundings(

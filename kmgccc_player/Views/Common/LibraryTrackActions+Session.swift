@@ -6,6 +6,8 @@
 //
 
 import MuciLibraryStore
+import MuciModels
+import MuciPlayer
 import SwiftUI
 
 extension LibraryTrackActions {

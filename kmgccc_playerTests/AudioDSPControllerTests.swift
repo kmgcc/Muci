@@ -2,6 +2,7 @@ import Foundation
 import XCTest
 @testable import kmgccc_player
 @testable import MuciAudio
+@testable import MuciPlayer
 
 @MainActor
 final class AudioDSPControllerTests: XCTestCase {

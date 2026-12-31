@@ -6,7 +6,9 @@
 //  wrong in the old one and with which songs, and which files stayed there.
 //
 
+import MuciInterface
 import MuciLibraryStore
+import MuciPlayer
 import PopupKit
 import SwiftUI
 

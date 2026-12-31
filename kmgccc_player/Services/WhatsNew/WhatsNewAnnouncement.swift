@@ -5,6 +5,7 @@
 //  What the current release announces. Edit `current` for each release.
 //
 
+import MuciPlayer
 import SwiftUI
 
 /// Four or five changes, told like a short letter: text first, with a picture

@@ -12,8 +12,13 @@ import Combine
 import MuciAudio
 import MuciBackgroundWork
 import MuciFoundation
+import MuciInterface
 import MuciLibraryStore
+import MuciLyrics
 import MuciMetadata
+import MuciModels
+import MuciPlayer
+import MuciSkins
 import MuciTheme
 
 @MainActor

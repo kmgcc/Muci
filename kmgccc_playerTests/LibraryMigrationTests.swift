@@ -1,6 +1,8 @@
 @testable import MuciLibraryStore
 import XCTest
 @testable import kmgccc_player
+@testable import MuciModels
+@testable import MuciPlayer
 
 /// design §14: upgrading a library in the old JSON format from the App, and what
 /// is left of the old one.

@@ -9,6 +9,9 @@ import AppKit
 import Foundation
 import MuciBackgroundWork
 import MuciFoundation
+import MuciModels
+import MuciPlayer
+import MuciSkins
 
 enum TelemetryReportingPolicy {
     nonisolated static let developerMarkerFileNames = [

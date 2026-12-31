@@ -5,6 +5,7 @@
 //  kmgccc_player - Reusable Capsule-style Picker Component
 //
 
+import MuciInterface
 import SwiftUI
 
 /// A reusable capsule-style picker with buttons inside a capsule container.

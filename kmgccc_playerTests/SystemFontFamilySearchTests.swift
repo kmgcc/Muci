@@ -1,5 +1,7 @@
 import XCTest
 @testable import kmgccc_player
+@testable import MuciPlayer
+@testable import MuciSkins
 
 @MainActor
 final class SystemFontFamilySearchTests: XCTestCase {

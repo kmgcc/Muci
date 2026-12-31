@@ -7,7 +7,10 @@
 
 import AppKit
 import MuciFoundation
+import MuciInterface
 import MuciMetadata
+import MuciModels
+import MuciPlayer
 import SwiftUI
 
 struct TrackDeletionConfirmationRequest: Identifiable {

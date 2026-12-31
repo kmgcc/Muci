@@ -7,6 +7,8 @@
 //
 
 import MuciColor
+import MuciInterface
+import MuciModels
 import SwiftUI
 
 struct HDREffectSwitchRow: View {

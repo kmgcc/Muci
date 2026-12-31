@@ -1,5 +1,8 @@
 import AppKit
 import MuciFoundation
+import MuciInterface
+import MuciModels
+import MuciPlayer
 import PlayerAutomationProtocol
 import SwiftUI
 

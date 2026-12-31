@@ -1,5 +1,8 @@
 import AppKit
+import MuciInterface
 import MuciLibraryStore
+import MuciModels
+import MuciPlayer
 import MuciTheme
 import PluginKit
 import PopupKit

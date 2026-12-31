@@ -1,5 +1,7 @@
 import Foundation
 import MuciLibraryStore
+import MuciModels
+import MuciPlayer
 import PlayerAutomationProtocol
 
 /// What is in the open library: songs, counts, imports, exports and saved

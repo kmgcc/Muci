@@ -8,6 +8,8 @@
 import AppKit
 import Foundation
 import MuciLibraryStore
+import MuciModels
+import MuciPlayer
 import Observation
 import PluginKit
 

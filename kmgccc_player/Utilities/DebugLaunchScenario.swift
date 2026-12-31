@@ -5,7 +5,10 @@
 
 import AppKit
 import MuciFoundation
+import MuciInterface
 import MuciLibraryStore
+import MuciModels
+import MuciPlayer
 
 nonisolated enum DebugLaunchScenarioPolicy {
     static func allowsScenario(isDebugBuild: Bool, environment: [String: String]) -> Bool {

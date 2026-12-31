@@ -6,6 +6,9 @@
 //  was played.
 //
 
+import MuciInterface
+import MuciModels
+import MuciPlayer
 import PluginKit
 import SwiftUI
 

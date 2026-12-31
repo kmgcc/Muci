@@ -3,6 +3,9 @@ import MelismaFormats
 import MelismaModel
 import MelismaTTML
 @testable import kmgccc_player
+@testable import MuciLyrics
+@testable import MuciModels
+@testable import MuciPlayer
 import XCTest
 
 /// Lyric conversion through `LyricsTTMLConverter`: what each source keeps,

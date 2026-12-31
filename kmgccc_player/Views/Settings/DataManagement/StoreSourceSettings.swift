@@ -8,7 +8,10 @@
 
 import MotionKit
 import MuciFoundation
+import MuciInterface
 import MuciLibraryStore
+import MuciModels
+import MuciPlayer
 import SwiftUI
 
 struct StoreSourceSettings: View {

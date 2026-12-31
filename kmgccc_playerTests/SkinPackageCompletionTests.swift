@@ -2,6 +2,8 @@ import Foundation
 import SwiftUI
 import XCTest
 @testable import kmgccc_player
+@testable import MuciModels
+@testable import MuciSkins
 
 final class SkinPackageCompletionTests: XCTestCase {
     @MainActor

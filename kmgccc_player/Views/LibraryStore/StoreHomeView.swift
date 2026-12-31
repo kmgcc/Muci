@@ -8,6 +8,8 @@
 //
 
 import MuciLibraryStore
+import MuciModels
+import MuciPlayer
 import SwiftUI
 
 struct StoreHomeView: View {

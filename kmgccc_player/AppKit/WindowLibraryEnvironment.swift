@@ -7,6 +7,8 @@
 //  roots inherit no environment.
 //
 
+import MuciPlayer
+import MuciSkins
 import MuciTheme
 import SwiftUI
 

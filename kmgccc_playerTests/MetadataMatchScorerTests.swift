@@ -1,6 +1,9 @@
 import Foundation
 @testable import kmgccc_player
+@testable import MuciLyrics
 @testable import MuciMetadata
+@testable import MuciModels
+@testable import MuciPlayer
 import XCTest
 
 final class MetadataMatchScorerTests: XCTestCase {

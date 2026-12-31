@@ -9,6 +9,8 @@
 
 import AppKit
 import MotionKit
+import MuciInterface
+import MuciModels
 import SwiftUI
 
 struct PlaylistListRow: View {

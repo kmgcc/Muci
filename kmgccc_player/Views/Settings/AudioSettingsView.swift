@@ -5,6 +5,9 @@
 //  Audio output settings, including general playback options and DSP devices.
 //
 
+import MuciInterface
+import MuciModels
+import MuciPlayer
 import MuciTheme
 import SwiftUI
 

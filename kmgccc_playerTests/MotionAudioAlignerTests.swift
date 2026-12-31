@@ -1,5 +1,6 @@
 import XCTest
 @testable import kmgccc_player
+@testable import MuciPlayer
 
 final class MotionAudioAlignerTests: XCTestCase {
     func testMusicVideoEligibilityMatchesPlaybackRule() {

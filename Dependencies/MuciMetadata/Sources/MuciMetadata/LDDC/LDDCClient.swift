@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import MuciPlayer
 
 /// HTTP client for the LDDC lyrics server.
 public actor LDDCClient {

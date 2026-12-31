@@ -7,7 +7,9 @@
 //
 
 import MuciFoundation
+import MuciInterface
 import MuciLibraryStore
+import MuciPlayer
 import SwiftUI
 
 struct StorageBackupsSection: View {

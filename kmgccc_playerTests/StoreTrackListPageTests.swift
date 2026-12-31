@@ -2,6 +2,8 @@ import Foundation
 @testable import MuciLibraryStore
 import XCTest
 @testable import kmgccc_player
+@testable import MuciModels
+@testable import MuciPlayer
 
 /// design §8.1 B: a v2 track list shows the shared row view; rows name
 /// their cover by hash and a queue names the page in v1's format.

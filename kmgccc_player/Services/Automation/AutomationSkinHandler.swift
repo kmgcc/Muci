@@ -1,4 +1,5 @@
 import Foundation
+import MuciSkins
 import PlayerAutomationProtocol
 
 @MainActor

@@ -5,6 +5,7 @@
 //  kmgccc_player - Reusable Tab Selector for Settings Pages
 //
 
+import MuciInterface
 import SwiftUI
 
 /// Settings navigation with a material track and a Liquid Glass selection.

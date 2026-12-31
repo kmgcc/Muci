@@ -1,4 +1,6 @@
 import MotionKit
+import MuciInterface
+import MuciSkins
 import SwiftUI
 
 /// The glass capsule that shows the volume while the scroll wheel sets it.

@@ -1,5 +1,8 @@
 import AppKit
 import MotionKit
+import MuciModels
+import MuciPlayer
+import MuciSkins
 import SwiftUI
 
 extension EnvironmentValues {

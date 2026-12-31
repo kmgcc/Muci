@@ -1,5 +1,6 @@
 import XCTest
 @testable import kmgccc_player
+@testable import MuciSkins
 
 final class SkinRoutePolicyTests: XCTestCase {
     func testKnownRouteIsPreserved() {

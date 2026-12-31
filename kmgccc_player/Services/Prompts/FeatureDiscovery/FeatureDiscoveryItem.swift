@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import MuciInterface
 
 /// Who may see a discovery item.
 enum DiscoveryCohortRule: Equatable, Sendable {

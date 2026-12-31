@@ -1,4 +1,6 @@
 import MuciColor
+import MuciInterface
+import MuciModels
 import MuciTheme
 import PopupKit
 import SwiftUI

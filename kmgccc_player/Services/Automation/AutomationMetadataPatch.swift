@@ -1,5 +1,7 @@
 import Foundation
 import MuciLibraryStore
+import MuciModels
+import MuciPlayer
 import PlayerAutomationProtocol
 
 /// The fields a client may write on one kind of thing, read from JSON into

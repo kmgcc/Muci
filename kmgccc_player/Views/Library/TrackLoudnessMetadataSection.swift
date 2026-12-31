@@ -8,6 +8,8 @@
 
 import MuciAudio
 import MuciBackgroundWork
+import MuciInterface
+import MuciPlayer
 import MuciTheme
 import SwiftUI
 

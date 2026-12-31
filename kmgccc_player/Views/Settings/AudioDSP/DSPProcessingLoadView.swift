@@ -1,4 +1,5 @@
 import MuciAudio
+import MuciInterface
 import MuciTheme
 import SwiftUI
 

@@ -8,6 +8,7 @@
 
 import AppKit
 import MuciLibraryStore
+import MuciPlayer
 
 extension LibraryManager {
     /// Opens the library at `url`. A copy of a listed library is asked

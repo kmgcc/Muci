@@ -1,5 +1,9 @@
 import MuciAudio
 import MuciFoundation
+import MuciLyrics
+import MuciModels
+import MuciPlayer
+import MuciSkins
 
 #if DEBUG
 import AppKit

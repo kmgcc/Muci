@@ -6,6 +6,9 @@
 //
 
 import MotionKit
+import MuciInterface
+import MuciModels
+import MuciPlayer
 import SwiftUI
 
 /// Storage and maintenance settings: background work, disk usage and resets.

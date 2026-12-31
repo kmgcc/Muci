@@ -1,5 +1,7 @@
 import SwiftUI
 import MotionKit
+import MuciInterface
+import MuciSkins
 
 /// The App's factories for the component names `SkinComponentContract` advertises.
 extension SkinComponentContract {

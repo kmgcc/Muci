@@ -5,7 +5,9 @@
 //  The versions of one song, to play it from another one.
 //
 
+import MuciInterface
 import MuciLibraryStore
+import MuciPlayer
 import PopupKit
 import SwiftUI
 

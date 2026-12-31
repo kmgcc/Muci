@@ -5,6 +5,7 @@
 //  The background a scene can place, with the menu of what is playing.
 //
 
+import MuciSkins
 import SwiftUI
 
 struct SkinBackgroundComponent: View {

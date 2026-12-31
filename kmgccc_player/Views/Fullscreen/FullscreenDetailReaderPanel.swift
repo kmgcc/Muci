@@ -8,6 +8,8 @@
 //
 
 import AppKit
+import MuciInterface
+import MuciSkins
 import PopupKit
 import SwiftUI
 

@@ -4,6 +4,7 @@ import XCTest
 @testable import kmgccc_player
 @testable import MuciAudio
 @testable import MuciMetadata
+@testable import MuciPlayer
 
 final class AudioLoudnessTests: XCTestCase {
     func testAACDecodedCropAvoidsDoubleTrimming() {

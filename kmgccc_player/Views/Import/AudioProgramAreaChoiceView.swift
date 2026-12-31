@@ -1,3 +1,4 @@
+import MuciPlayer
 import MuciTheme
 import PopupKit
 import SwiftUI

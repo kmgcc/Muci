@@ -12,6 +12,10 @@ import MelismaControls
 import MelismaKit
 import MotionKit
 import MuciColor
+import MuciInterface
+import MuciLyrics
+import MuciModels
+import MuciPlayer
 import MuciTheme
 import PopupKit
 import SwiftUI

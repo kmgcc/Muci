@@ -3,6 +3,7 @@ import Combine
 import Foundation
 import MuciFoundation
 import MuciLibraryStore
+import MuciPlayer
 
 @MainActor
 final class CrashReportService: ObservableObject {

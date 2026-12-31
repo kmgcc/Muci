@@ -5,6 +5,9 @@
 //  kmgccc_player - Window Playback Settings with Tab Navigation
 //
 
+import MuciInterface
+import MuciModels
+import MuciPlayer
 import MuciTheme
 import SwiftUI
 

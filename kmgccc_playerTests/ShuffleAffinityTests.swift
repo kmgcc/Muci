@@ -1,6 +1,8 @@
 import Foundation
 import XCTest
 @testable import kmgccc_player
+@testable import MuciModels
+@testable import MuciPlayer
 
 final class ShuffleAffinityTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)

@@ -1,5 +1,6 @@
 import Foundation
 import MuciLibraryStore
+import MuciPlayer
 import PlayerAutomationProtocol
 
 /// The one song, artist, album or playlist a request names.

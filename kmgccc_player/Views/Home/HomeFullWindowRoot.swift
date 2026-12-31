@@ -17,6 +17,9 @@
 //
 
 import MotionKit
+import MuciModels
+import MuciPlayer
+import MuciSkins
 import SwiftUI
 
 struct HomeFullWindowRoot: View {

@@ -7,6 +7,7 @@
 
 import Foundation
 import MuciFoundation
+import MuciInterface
 
 /// What this process learned about the install when it launched.
 struct AppLaunchRecord: Equatable, Sendable {

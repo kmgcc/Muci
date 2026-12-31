@@ -1,6 +1,9 @@
 import Foundation
 import MuciLibraryStore
+import MuciLyrics
 import MuciMetadata
+import MuciModels
+import MuciPlayer
 import PlayerAutomationProtocol
 
 /// A song's lyrics: reading them, finding better ones, and writing the

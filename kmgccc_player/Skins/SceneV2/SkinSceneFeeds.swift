@@ -5,6 +5,11 @@ import MelismaModel
 import MotionKit
 import MuciAudio
 import MuciColor
+import MuciInterface
+import MuciLyrics
+import MuciModels
+import MuciPlayer
+import MuciSkins
 import MuciTheme
 import SwiftUI
 

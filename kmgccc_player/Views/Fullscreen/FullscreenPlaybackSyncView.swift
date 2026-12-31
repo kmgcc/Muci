@@ -1,3 +1,4 @@
+import MuciPlayer
 import SwiftUI
 
 /// Isolates high-frequency playback observation from the fullscreen scene root.

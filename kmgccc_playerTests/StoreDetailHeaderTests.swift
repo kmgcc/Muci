@@ -2,6 +2,7 @@ import Foundation
 @testable import MuciLibraryStore
 import XCTest
 @testable import kmgccc_player
+@testable import MuciPlayer
 
 /// design §8.1 C: v2 album and artist pages word their header as v1 does,
 /// number album rows as v1 does and play albums in order.

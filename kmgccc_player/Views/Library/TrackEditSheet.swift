@@ -10,6 +10,8 @@
 
 import MuciFoundation
 import MuciMetadata
+import MuciModels
+import MuciPlayer
 import SwiftUI
 
 struct TrackEditSheet: View {

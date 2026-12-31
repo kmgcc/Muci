@@ -1,5 +1,6 @@
 import Foundation
 import MuciLibraryStore
+import MuciPlayer
 import PlayerAutomationIPC
 import PlayerAutomationProtocol
 

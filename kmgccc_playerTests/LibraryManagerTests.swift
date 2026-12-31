@@ -1,6 +1,8 @@
 @testable import MuciLibraryStore
 import XCTest
 @testable import kmgccc_player
+@testable import MuciModels
+@testable import MuciPlayer
 
 /// design §16: the list of libraries and everything done to one.
 @MainActor

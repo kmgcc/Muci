@@ -5,6 +5,8 @@
 //  kmgccc_player - Fullscreen Playback Settings with Tab Navigation
 //
 
+import MuciInterface
+import MuciPlayer
 import MuciTheme
 import PopupKit
 import SwiftUI

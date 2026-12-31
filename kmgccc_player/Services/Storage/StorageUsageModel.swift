@@ -7,6 +7,7 @@
 
 import Foundation
 import MuciLibraryStore
+import MuciPlayer
 import Observation
 
 @Observable

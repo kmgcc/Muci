@@ -8,6 +8,10 @@
 import AppKit
 import Combine
 import Foundation
+import MuciLyrics
+import MuciModels
+import MuciPlayer
+import MuciSkins
 
 @MainActor
 final class LiveDiscoveryEnvironment: DiscoveryEnvironment {

@@ -11,6 +11,11 @@ import MelismaKit
 import MotionKit
 import MuciColor
 import MuciFoundation
+import MuciInterface
+import MuciLyrics
+import MuciModels
+import MuciPlayer
+import MuciSkins
 import MuciTheme
 import PopupKit
 import SwiftUI

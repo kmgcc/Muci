@@ -6,7 +6,9 @@
 //  recording, and songs that may belong to it.
 //
 
+import MuciInterface
 import MuciLibraryStore
+import MuciPlayer
 import SwiftUI
 
 struct TrackSourcesSection: View {

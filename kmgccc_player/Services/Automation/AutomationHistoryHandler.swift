@@ -1,6 +1,7 @@
 import Foundation
 import MuciLibraryStore
 import MuciMetadata
+import MuciPlayer
 import PlayerAutomationProtocol
 
 /// What was played, and when.

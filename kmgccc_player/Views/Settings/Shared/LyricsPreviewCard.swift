@@ -5,6 +5,8 @@
 //  kmgccc_player - Reusable Lyrics Preview Card Component
 //
 
+import MuciInterface
+import MuciModels
 import SwiftUI
 
 /// A preview card showing lyrics styling with configurable fonts and weights.

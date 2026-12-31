@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import MuciPlayer
 import PlayerAutomationProtocol
 
 extension StorePlaybackStack {

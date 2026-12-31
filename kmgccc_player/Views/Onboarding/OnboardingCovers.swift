@@ -6,6 +6,7 @@
 //
 
 import AppKit
+import MuciPlayer
 import SwiftUI
 
 struct OnboardingCoverView: View {

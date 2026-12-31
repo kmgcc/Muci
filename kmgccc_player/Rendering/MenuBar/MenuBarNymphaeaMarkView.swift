@@ -14,6 +14,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import MuciModels
 import QuartzCore
 
 nonisolated enum MuciNymphaeaMarkGeometry {

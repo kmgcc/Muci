@@ -9,6 +9,7 @@
 
 import ImageIO
 import MuciColor
+import MuciInterface
 import MuciTheme
 import SwiftUI
 import UniformTypeIdentifiers

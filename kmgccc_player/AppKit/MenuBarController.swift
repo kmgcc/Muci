@@ -16,6 +16,10 @@ import Foundation
 import MelismaKit
 import MelismaModel
 import MotionKit
+import MuciInterface
+import MuciLyrics
+import MuciModels
+import MuciPlayer
 import MuciTheme
 import Observation
 import SwiftUI

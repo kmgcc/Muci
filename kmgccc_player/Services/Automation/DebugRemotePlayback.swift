@@ -12,6 +12,9 @@
 //  remote.state                                what plays and how much of it is here
 //
 
+import MuciModels
+import MuciPlayer
+
 #if DEBUG
 
 import Foundation

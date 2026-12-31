@@ -5,6 +5,8 @@
 //  kmgccc_player - Shared AMLL lyrics render quality control
 //
 
+import MuciInterface
+import MuciModels
 import SwiftUI
 
 struct LyricsRenderQualitySlider: View {

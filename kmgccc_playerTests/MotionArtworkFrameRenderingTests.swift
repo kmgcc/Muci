@@ -4,6 +4,9 @@ import CoreVideo
 import QuartzCore
 import XCTest
 @testable import kmgccc_player
+@testable import MuciInterface
+@testable import MuciModels
+@testable import MuciSkins
 
 @MainActor
 final class MotionArtworkFrameRenderingTests: XCTestCase {

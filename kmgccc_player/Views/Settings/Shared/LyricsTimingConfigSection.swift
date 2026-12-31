@@ -6,6 +6,9 @@
 //
 
 import MotionKit
+import MuciInterface
+import MuciModels
+import MuciPlayer
 import SwiftUI
 
 /// Lyrics timing parameters configuration section, folded by default.

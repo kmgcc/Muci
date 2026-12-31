@@ -1,5 +1,7 @@
 import Foundation
 import MuciLibraryStore
+import MuciModels
+import MuciPlayer
 import PlayerAutomationProtocol
 
 /// Where songs' files are, for the methods that read or change them.

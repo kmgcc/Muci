@@ -1,4 +1,6 @@
 @testable import MuciAudio
+@testable import MuciModels
+@testable import MuciSkins
 
 #if DEBUG
 import os

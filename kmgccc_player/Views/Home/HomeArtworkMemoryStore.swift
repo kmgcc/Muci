@@ -7,6 +7,7 @@
 
 import AppKit
 import Foundation
+import MuciInterface
 
 @MainActor
 final class HomeArtworkMemoryStore {

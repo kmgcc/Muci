@@ -2,6 +2,8 @@ import AVFoundation
 import XCTest
 @testable import kmgccc_player
 @testable import MuciAudio
+@testable import MuciModels
+@testable import MuciPlayer
 
 /// Phase 0 modularization baseline: end-to-end playback behavior tests covering
 /// track switching, seeking, gapless transitions, output device changes, and

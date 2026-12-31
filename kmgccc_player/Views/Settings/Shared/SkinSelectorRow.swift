@@ -5,6 +5,8 @@
 //  kmgccc_player - Horizontal scrolling skin card selector.
 //
 
+import MuciInterface
+import MuciSkins
 import MuciTheme
 import SwiftUI
 

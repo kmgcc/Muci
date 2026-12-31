@@ -7,6 +7,9 @@
 //  pending until Save.
 //
 
+import MuciInterface
+import MuciModels
+import MuciPlayer
 import SwiftUI
 
 /// A pending change to the album's artwork that is not a new video.

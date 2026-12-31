@@ -11,6 +11,9 @@
 
 import AppKit
 import MotionKit
+import MuciInterface
+import MuciPlayer
+import MuciSkins
 import SwiftUI
 
 struct HomeArtistsSection: View {

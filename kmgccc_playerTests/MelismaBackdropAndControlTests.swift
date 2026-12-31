@@ -7,6 +7,9 @@ import CoreImage
 import XCTest
 
 @testable import kmgccc_player
+@testable import MuciInterface
+@testable import MuciModels
+@testable import MuciSkins
 @testable import MuciTheme
 
 @MainActor

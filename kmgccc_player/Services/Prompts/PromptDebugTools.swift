@@ -6,6 +6,7 @@
 //
 
 import MuciFoundation
+import MuciInterface
 
 #if DEBUG
 import Foundation

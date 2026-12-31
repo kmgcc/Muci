@@ -7,6 +7,7 @@
 
 import Foundation
 import MuciFoundation
+import MuciInterface
 
 /// Persists how often each tip appeared and whether the user dismissed it.
 ///

@@ -1,0 +1,106 @@
+//
+//  TrackPreferenceStats.swift
+//  myPlayer2
+//
+//  Smart Shuffle - Track Preference Statistics
+//  Extended playback statistics for preference-based weighted random playback.
+//
+
+import Foundation
+
+/// Manually set like/dislike state for a track.
+/// This directly influences the preference score.
+public nonisolated enum ManualLikeState: String, Codable, CaseIterable, Sendable {
+    case none = "none"
+    case liked = "liked"
+    case disliked = "disliked"
+}
+
+/// Comprehensive playback statistics for a track.
+/// Stored in the library and used for preference scoring.
+public nonisolated struct TrackPreferenceStats: Codable, Equatable, Sendable {
+    // MARK: - Basic Counts
+
+    /// Total number of times playback started (playCount >= 2 seconds).
+    public var playCount: Int = 0
+
+    /// Number of times track was played to completion (>= 85% or <= 12s remaining).
+    public var completePlayCount: Int = 0
+
+    /// Number of times user actively skipped before completion.
+    public var skipCount: Int = 0
+
+    /// Number of quick skips (< 12s or < 8% played).
+    public var quickSkipCount: Int = 0
+
+    // MARK: - Time Tracking
+
+    /// Total seconds actually listened across all sessions.
+    public var totalPlayedSeconds: Double = 0
+
+    /// Timestamp of the last effective playback settlement (valid play, complete, skip, or interrupt).
+    public var lastPlayedAt: Date?
+
+    /// Timestamp of last completed playback.
+    public var lastCompletedAt: Date?
+
+    /// Timestamp of last skip (user actively skipped).
+    public var lastSkippedAt: Date?
+
+    // MARK: - Manual Override
+
+    /// User's explicit like/dislike state.
+    public var manualLikeState: ManualLikeState = .none
+
+    // MARK: - Versioning
+
+    /// Schema version for migration support.
+    static let currentSchemaVersion: Int = 3
+
+    enum CodingKeys: String, CodingKey {
+        case playCount
+        case completePlayCount
+        case skipCount
+        case quickSkipCount
+        case totalPlayedSeconds
+        case lastPlayedAt
+        case lastCompletedAt
+        case lastSkippedAt
+        case manualLikeState
+    }
+
+    public init(
+        playCount: Int = 0,
+        completePlayCount: Int = 0,
+        skipCount: Int = 0,
+        quickSkipCount: Int = 0,
+        totalPlayedSeconds: Double = 0,
+        lastPlayedAt: Date? = nil,
+        lastCompletedAt: Date? = nil,
+        lastSkippedAt: Date? = nil,
+        manualLikeState: ManualLikeState = .none
+    ) {
+        self.playCount = playCount
+        self.completePlayCount = completePlayCount
+        self.skipCount = skipCount
+        self.quickSkipCount = quickSkipCount
+        self.totalPlayedSeconds = totalPlayedSeconds
+        self.lastPlayedAt = lastPlayedAt
+        self.lastCompletedAt = lastCompletedAt
+        self.lastSkippedAt = lastSkippedAt
+        self.manualLikeState = manualLikeState
+    }
+}
+
+// MARK: - Merge with Legacy Stats
+
+extension TrackPreferenceStats {
+    /// Create from legacy playCount value (migration).
+    nonisolated static func fromLegacy(playCount: Int) -> TrackPreferenceStats {
+        var stats = TrackPreferenceStats()
+        stats.playCount = playCount
+        // Assume legacy plays were complete plays (conservative estimate).
+        stats.completePlayCount = playCount
+        return stats
+    }
+}

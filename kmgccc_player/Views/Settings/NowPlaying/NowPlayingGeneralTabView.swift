@@ -5,6 +5,10 @@
 //  kmgccc_player - Window Playback General Settings Tab
 //
 
+import MuciInterface
+import MuciModels
+import MuciPlayer
+import MuciSkins
 import MuciTheme
 import SwiftUI
 

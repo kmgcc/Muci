@@ -8,6 +8,7 @@
 
 import SwiftUI
 import AppKit
+import MuciInterface
 import MuciMetadata
 import MuciTheme
 

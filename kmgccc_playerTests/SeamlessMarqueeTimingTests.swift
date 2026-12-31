@@ -1,6 +1,7 @@
 import QuartzCore
 import XCTest
 @testable import kmgccc_player
+@testable import MuciInterface
 
 @MainActor
 final class SeamlessMarqueeTimingTests: XCTestCase {

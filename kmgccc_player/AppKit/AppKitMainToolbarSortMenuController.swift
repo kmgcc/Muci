@@ -7,6 +7,7 @@
 
 import AppKit
 import MuciLibraryStore
+import MuciPlayer
 
 @MainActor
 protocol AppKitMainToolbarSortMenuControllerDelegate: AnyObject {

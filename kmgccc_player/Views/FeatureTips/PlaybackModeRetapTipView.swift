@@ -5,6 +5,7 @@
 //  Shared playback-order Feature Tip UI and its slider anchor preference.
 //
 
+import MuciInterface
 import SwiftUI
 
 struct PlaybackModeRetapTipView: View {

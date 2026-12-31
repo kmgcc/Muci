@@ -7,6 +7,9 @@ import SwiftUI
 import QuartzCore
 @testable import kmgccc_player
 @testable import MuciAudio
+@testable import MuciLyrics
+@testable import MuciModels
+@testable import MuciPlayer
 @testable import MuciTheme
 
 final class NativeLyricsSurfaceManagerTests: XCTestCase {

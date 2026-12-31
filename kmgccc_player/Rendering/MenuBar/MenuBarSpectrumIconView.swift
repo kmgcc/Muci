@@ -16,6 +16,8 @@ import AppKit
 import CoreImage
 import Foundation
 import MuciColor
+import MuciModels
+import MuciSkins
 import QuartzCore
 
 /// Cover colors for the spectrum, one image for each menu bar tone. Colors keep their hue;

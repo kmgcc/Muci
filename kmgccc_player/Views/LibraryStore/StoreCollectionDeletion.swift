@@ -7,6 +7,7 @@
 //
 
 import MuciLibraryStore
+import MuciPlayer
 import SwiftUI
 
 struct StoreCollectionDeletion: Identifiable {

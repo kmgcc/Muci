@@ -2,6 +2,10 @@ import AppKit
 import MotionKit
 import MuciAudio
 import MuciFoundation
+import MuciInterface
+import MuciModels
+import MuciPlayer
+import MuciSkins
 import MuciTheme
 import SwiftUI
 

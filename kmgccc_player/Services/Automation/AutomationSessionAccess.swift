@@ -1,5 +1,6 @@
 import Foundation
 import MuciLibraryStore
+import MuciPlayer
 import PlayerAutomationProtocol
 
 /// The open library behind a request, and the one way its handlers answer.

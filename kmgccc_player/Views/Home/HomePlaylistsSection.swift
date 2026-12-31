@@ -8,6 +8,9 @@
 import AppKit
 import MotionKit
 import MuciFoundation
+import MuciInterface
+import MuciPlayer
+import MuciSkins
 import SwiftUI
 
 struct HomePlaylistsSection: View {

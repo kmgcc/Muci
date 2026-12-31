@@ -7,6 +7,8 @@
 
 import AppKit
 import MotionKit
+import MuciInterface
+import MuciModels
 import MuciTheme
 import Observation
 import SwiftUI

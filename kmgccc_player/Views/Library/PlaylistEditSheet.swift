@@ -6,7 +6,9 @@
 //  Create, rename, or delete playlists.
 //
 
+import MuciInterface
 import MuciLibraryStore
+import MuciPlayer
 import PopupKit
 import SwiftUI
 

@@ -6,6 +6,8 @@
 //  The glass treatment intentionally mirrors the fullscreen volume HUD capsule.
 //
 
+import MuciInterface
+import MuciSkins
 import PopupKit
 import SwiftUI
 

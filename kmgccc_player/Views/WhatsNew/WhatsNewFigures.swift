@@ -8,6 +8,7 @@
 
 import MotionKit
 import MuciColor
+import MuciInterface
 import MuciTheme
 import SwiftUI
 

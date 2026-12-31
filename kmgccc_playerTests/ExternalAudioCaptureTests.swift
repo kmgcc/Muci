@@ -1,4 +1,7 @@
 @testable import MuciAudio
+@testable import MuciModels
+@testable import MuciPlayer
+@testable import MuciSkins
 
 #if DEBUG
 import CoreAudio

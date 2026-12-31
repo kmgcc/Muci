@@ -5,6 +5,8 @@
 //  Shows or hides the Dock icon. Shared by the appearance and menu bar settings.
 //
 
+import MuciInterface
+import MuciModels
 import SwiftUI
 
 struct DockIconSwitchRow: View {

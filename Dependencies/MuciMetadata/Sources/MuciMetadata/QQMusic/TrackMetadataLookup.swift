@@ -8,6 +8,7 @@
 
 import Foundation
 import MuciFoundation
+import MuciPlayer
 
 @MainActor
 public enum TrackMetadataLookup {

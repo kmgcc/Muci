@@ -8,7 +8,10 @@
 //
 
 import MuciColor
+import MuciInterface
 import MuciMetadata
+import MuciModels
+import MuciPlayer
 import MuciTheme
 import PopupKit
 import SwiftUI

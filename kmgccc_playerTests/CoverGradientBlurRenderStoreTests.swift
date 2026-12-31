@@ -5,6 +5,8 @@ import UniformTypeIdentifiers
 import XCTest
 @testable import kmgccc_player
 @testable import MuciColor
+@testable import MuciInterface
+@testable import MuciSkins
 
 final class CoverGradientBlurRenderStoreTests: XCTestCase {
     func testReadabilitySelectionMatchesExactSortedRank() {

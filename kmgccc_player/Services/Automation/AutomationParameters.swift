@@ -1,4 +1,5 @@
 import Foundation
+import MuciModels
 import PlayerAutomationProtocol
 
 struct AutomationParameters {

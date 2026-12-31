@@ -2,6 +2,8 @@ import XCTest
 import MuciLibraryStore
 import PluginKit
 @testable import kmgccc_player
+@testable import MuciModels
+@testable import MuciPlayer
 
 @MainActor
 final class MusicSettingsStateTests: XCTestCase {

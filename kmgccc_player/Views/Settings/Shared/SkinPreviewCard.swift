@@ -6,6 +6,8 @@
 //
 
 import MotionKit
+import MuciInterface
+import MuciSkins
 import MuciTheme
 import SwiftUI
 

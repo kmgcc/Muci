@@ -2,6 +2,8 @@ import AppKit
 import Foundation
 import MuciFoundation
 import MuciLibraryStore
+import MuciModels
+import MuciPlayer
 import PlayerAutomationProtocol
 
 /// Songs' files on disk. Copies can be taken of any of them; only files

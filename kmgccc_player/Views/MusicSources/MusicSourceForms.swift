@@ -6,7 +6,9 @@
 //  a new library, in one that is open and in the onboarding.
 //
 
+import MuciInterface
 import MuciLibraryStore
+import MuciPlayer
 import MuciTheme
 import MusicSources
 import PluginKit

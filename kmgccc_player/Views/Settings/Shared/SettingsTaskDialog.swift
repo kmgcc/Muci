@@ -6,6 +6,7 @@
 //
 
 import MuciColor
+import MuciInterface
 import MuciTheme
 import PopupKit
 import SwiftUI

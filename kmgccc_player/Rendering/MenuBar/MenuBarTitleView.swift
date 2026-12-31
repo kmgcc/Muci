@@ -11,6 +11,7 @@
 
 import AppKit
 import MotionKit
+import MuciInterface
 import QuartzCore
 
 final class MenuBarTitleView: NSView {

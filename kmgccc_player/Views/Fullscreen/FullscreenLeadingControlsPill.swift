@@ -1,4 +1,6 @@
 import MotionKit
+import MuciInterface
+import MuciSkins
 import SwiftUI
 
 /// Shared left capsule. The native player uses this exact view; authors may also place it alone.

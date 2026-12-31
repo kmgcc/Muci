@@ -1,4 +1,5 @@
 import Foundation
+import MuciPlayer
 import SwiftUI
 
 /// A destination always leads to the existing settings view and its real controls.

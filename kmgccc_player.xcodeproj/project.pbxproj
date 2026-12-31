@@ -7,6 +7,11 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		ABB000000000000000000001 /* MuciSkins in Frameworks */ = {isa = PBXBuildFile; productRef = ABB000000000000000000002 /* MuciSkins */; };
+		ABA000000000000000000001 /* MuciPlayer in Frameworks */ = {isa = PBXBuildFile; productRef = ABA000000000000000000002 /* MuciPlayer */; };
+		AB9000000000000000000001 /* MuciLyrics in Frameworks */ = {isa = PBXBuildFile; productRef = AB9000000000000000000002 /* MuciLyrics */; };
+		AB8000000000000000000001 /* MuciInterface in Frameworks */ = {isa = PBXBuildFile; productRef = AB8000000000000000000002 /* MuciInterface */; };
+		AB7000000000000000000001 /* MuciModels in Frameworks */ = {isa = PBXBuildFile; productRef = AB7000000000000000000002 /* MuciModels */; };
 		AB5000000000000000000001 /* MuciTheme in Frameworks */ = {isa = PBXBuildFile; productRef = AB5000000000000000000002 /* MuciTheme */; };
 		AB4000000000000000000001 /* MuciBackgroundWork in Frameworks */ = {isa = PBXBuildFile; productRef = AB4000000000000000000002 /* MuciBackgroundWork */; };
 		AB3000000000000000000001 /* MuciMetadata in Frameworks */ = {isa = PBXBuildFile; productRef = AB3000000000000000000002 /* MuciMetadata */; };
@@ -314,6 +319,11 @@
 				D60000000000000000000001 /* PopupKit in Frameworks */,
 				D50000000000000000000001 /* MotionKit in Frameworks */,
 				D70000000000000000000001 /* MuciLibraryStore in Frameworks */,
+				ABB000000000000000000001 /* MuciSkins in Frameworks */,
+				ABA000000000000000000001 /* MuciPlayer in Frameworks */,
+				AB9000000000000000000001 /* MuciLyrics in Frameworks */,
+				AB8000000000000000000001 /* MuciInterface in Frameworks */,
+				AB7000000000000000000001 /* MuciModels in Frameworks */,
 				DC0000000000000000000001 /* MuciAudio in Frameworks */,
 				AB5000000000000000000001 /* MuciTheme in Frameworks */,
 				AB4000000000000000000001 /* MuciBackgroundWork in Frameworks */,
@@ -564,6 +574,11 @@
 				D60000000000000000000002 /* PopupKit */,
 				D50000000000000000000002 /* MotionKit */,
 				D70000000000000000000002 /* MuciLibraryStore */,
+				ABB000000000000000000002 /* MuciSkins */,
+				ABA000000000000000000002 /* MuciPlayer */,
+				AB9000000000000000000002 /* MuciLyrics */,
+				AB8000000000000000000002 /* MuciInterface */,
+				AB7000000000000000000002 /* MuciModels */,
 				DC0000000000000000000002 /* MuciAudio */,
 				AB5000000000000000000002 /* MuciTheme */,
 				AB4000000000000000000002 /* MuciBackgroundWork */,
@@ -644,6 +659,11 @@
 				D10000000000000000000001 /* XCLocalSwiftPackageReference "Dependencies/PlayerAutomation" */,
 				D50000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MotionKit" */,
 				D70000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciLibraryStore" */,
+				ABB000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciSkins" */,
+				ABA000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciPlayer" */,
+				AB9000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciLyrics" */,
+				AB8000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciInterface" */,
+				AB7000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciModels" */,
 				DC0000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciAudio" */,
 				AB5000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciTheme" */,
 				AB4000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciBackgroundWork" */,
@@ -1308,6 +1328,26 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
+		ABB000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciSkins" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Dependencies/MuciSkins;
+		};
+		ABA000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciPlayer" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Dependencies/MuciPlayer;
+		};
+		AB9000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciLyrics" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Dependencies/MuciLyrics;
+		};
+		AB8000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciInterface" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Dependencies/MuciInterface;
+		};
+		AB7000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciModels" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Dependencies/MuciModels;
+		};
 		AB5000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciTheme" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Dependencies/MuciTheme;
@@ -1386,6 +1426,31 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		ABB000000000000000000002 /* MuciSkins */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = ABB000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciSkins" */;
+			productName = MuciSkins;
+		};
+		ABA000000000000000000002 /* MuciPlayer */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = ABA000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciPlayer" */;
+			productName = MuciPlayer;
+		};
+		AB9000000000000000000002 /* MuciLyrics */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AB9000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciLyrics" */;
+			productName = MuciLyrics;
+		};
+		AB8000000000000000000002 /* MuciInterface */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AB8000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciInterface" */;
+			productName = MuciInterface;
+		};
+		AB7000000000000000000002 /* MuciModels */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AB7000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciModels" */;
+			productName = MuciModels;
+		};
 		AB5000000000000000000002 /* MuciTheme */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = AB5000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciTheme" */;

@@ -6,6 +6,8 @@
 //
 
 import Foundation
+import MuciModels
+import MuciPlayer
 import Observation
 import SwiftUI
 

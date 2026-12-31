@@ -7,6 +7,7 @@
 
 import AppKit
 import MotionKit
+import MuciPlayer
 import Observation
 import SwiftUI
 

@@ -1,3 +1,5 @@
+import MuciPlayer
+import MuciSkins
 import SwiftUI
 
 /// The now-playing operations every skin host offers in the same order: enrichment

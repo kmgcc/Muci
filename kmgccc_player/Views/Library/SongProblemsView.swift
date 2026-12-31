@@ -5,6 +5,9 @@
 //  Songs that did not play or arrive, each with the reason.
 //
 
+import MuciInterface
+import MuciModels
+import MuciPlayer
 import PopupKit
 import SwiftUI
 

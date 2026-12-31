@@ -4,6 +4,8 @@ import PluginKit
 import XCTest
 @testable import kmgccc_player
 @testable import MuciAudio
+@testable import MuciModels
+@testable import MuciPlayer
 
 /// Songs that are still arriving: the decoder waits on its own thread, and
 /// neither the renderer's queue nor other songs wait with it.

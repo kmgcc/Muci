@@ -7,6 +7,9 @@
 
 import AppKit
 import MuciColor
+import MuciInterface
+import MuciModels
+import MuciPlayer
 import MuciTheme
 import SwiftUI
 

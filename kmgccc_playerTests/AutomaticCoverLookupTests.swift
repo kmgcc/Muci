@@ -1,6 +1,7 @@
 import XCTest
 @testable import kmgccc_player
 @testable import MuciMetadata
+@testable import MuciPlayer
 
 final class AutomaticCoverLookupTests: XCTestCase {
     private func candidate(_ id: String, source: CoverSource = .appleMusic, confidence: Double = 0.9,

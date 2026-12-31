@@ -12,7 +12,11 @@ import AppKit
 import MotionKit
 import MuciColor
 import MuciFoundation
+import MuciInterface
 import MuciLibraryStore
+import MuciModels
+import MuciPlayer
+import MuciSkins
 import MuciTheme
 import SwiftUI
 

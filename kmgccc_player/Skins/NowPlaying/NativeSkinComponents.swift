@@ -3,6 +3,9 @@ import MelismaControls
 import MotionKit
 import MuciAudio
 import MuciColor
+import MuciModels
+import MuciPlayer
+import MuciSkins
 import SwiftUI
 
 enum NativeSkinComponents {

@@ -5,6 +5,8 @@
 //  kmgccc_player - Fullscreen embedded settings panel.
 //
 
+import MuciInterface
+import MuciSkins
 import SwiftUI
 
 struct FullscreenQuickAppearancePanel: View {

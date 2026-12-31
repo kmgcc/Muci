@@ -3,6 +3,7 @@ import MotionKit
 import SwiftUI
 import XCTest
 @testable import kmgccc_player
+@testable import MuciInterface
 
 @MainActor
 final class NativePagePresentationTests: XCTestCase {

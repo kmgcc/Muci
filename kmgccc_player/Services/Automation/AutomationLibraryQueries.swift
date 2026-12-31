@@ -1,6 +1,8 @@
 import CryptoKit
 import Foundation
 import MuciLibraryStore
+import MuciModels
+import MuciPlayer
 import PlayerAutomationProtocol
 
 /// What clients ask in JSON, as the library's own queries, and its records

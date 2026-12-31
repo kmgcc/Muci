@@ -1,3 +1,5 @@
+import MuciInterface
+import MuciModels
 import SwiftUI
 
 /// Shared coordinate keys for the SwiftUI layout and its pointer surface.

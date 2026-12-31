@@ -38,6 +38,9 @@
 //
 
 import MuciBackgroundWork
+import MuciInterface
+import MuciModels
+import MuciPlayer
 import MuciTheme
 
 #if DEBUG

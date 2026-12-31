@@ -7,6 +7,8 @@
 
 import MuciAudio
 import MuciFoundation
+import MuciLyrics
+import MuciModels
 
 #if DEBUG
 import Foundation

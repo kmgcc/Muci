@@ -7,6 +7,8 @@
 //  column as the adjustable rows above it.
 //
 
+import MuciInterface
+import MuciModels
 import SwiftUI
 
 struct DSPRangeMeterRow<Track: View, Scale: View>: View {

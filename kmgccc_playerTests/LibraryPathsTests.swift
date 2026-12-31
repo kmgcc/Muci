@@ -1,5 +1,7 @@
 import Foundation
 @testable import kmgccc_player
+@testable import MuciInterface
+@testable import MuciPlayer
 import UniformTypeIdentifiers
 import XCTest
 

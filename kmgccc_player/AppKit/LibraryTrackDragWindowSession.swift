@@ -1,4 +1,6 @@
 import AppKit
+import MuciInterface
+import MuciModels
 import ObjectiveC
 import Observation
 import SwiftUI

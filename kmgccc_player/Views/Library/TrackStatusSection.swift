@@ -6,7 +6,9 @@
 //  whether it is liked and, for a server's song, whether it is downloaded.
 //
 
+import MuciInterface
 import MuciLibraryStore
+import MuciPlayer
 import SwiftUI
 
 struct TrackStatusSection: View {

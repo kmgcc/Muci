@@ -10,6 +10,9 @@
 import AppKit
 import MotionKit
 import MuciFoundation
+import MuciInterface
+import MuciPlayer
+import MuciSkins
 import PopupKit
 import SwiftUI
 

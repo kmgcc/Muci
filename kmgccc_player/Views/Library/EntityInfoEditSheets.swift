@@ -10,8 +10,11 @@
 import AppKit
 import MuciColor
 import MuciFoundation
+import MuciInterface
 import MuciLibraryStore
 import MuciMetadata
+import MuciModels
+import MuciPlayer
 import MuciTheme
 import PopupKit
 import SwiftUI

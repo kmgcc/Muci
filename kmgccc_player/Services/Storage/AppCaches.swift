@@ -9,7 +9,11 @@
 import Foundation
 import MuciAudio
 import MuciFoundation
+import MuciInterface
+import MuciLyrics
 import MuciMetadata
+import MuciPlayer
+import MuciSkins
 import MuciTheme
 import QuartzCore
 

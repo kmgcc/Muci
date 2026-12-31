@@ -1,6 +1,8 @@
 import SwiftUI
 import XCTest
 @testable import kmgccc_player
+@testable import MuciModels
+@testable import MuciSkins
 @testable import MuciTheme
 
 /// A setting tells the App of its change inside the setter, once the value is

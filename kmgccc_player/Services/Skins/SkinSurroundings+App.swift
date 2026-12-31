@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import MuciSkins
 
 extension SkinSurroundings {
     static let app = SkinSurroundings(

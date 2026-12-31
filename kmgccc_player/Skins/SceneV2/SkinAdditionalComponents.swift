@@ -1,6 +1,10 @@
 import AppKit
 import MelismaControls
 import MotionKit
+import MuciInterface
+import MuciModels
+import MuciPlayer
+import MuciSkins
 import SwiftUI
 
 /// The App's animated play/pause and skip buttons. `size`, `symbolSize`, `color`, `disabledColor`

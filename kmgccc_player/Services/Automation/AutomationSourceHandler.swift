@@ -1,6 +1,8 @@
 import Foundation
 import MuciFoundation
 import MuciLibraryStore
+import MuciModels
+import MuciPlayer
 import PlayerAutomationProtocol
 
 /// The folders and files an in-place library reads its songs from.

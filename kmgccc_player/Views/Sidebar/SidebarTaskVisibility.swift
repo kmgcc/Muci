@@ -1,4 +1,5 @@
 import Foundation
+import MuciPlayer
 
 /// When a library task shows in the sidebar's task stack. Only heavy or
 /// large-batch work shows there; light work is summarized on the Background

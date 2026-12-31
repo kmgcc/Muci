@@ -6,6 +6,9 @@
 //
 
 import Foundation
+import MuciInterface
+import MuciModels
+import MuciPlayer
 import Observation
 
 enum PlaybackHistorySearchRange: String, CaseIterable, Identifiable, Sendable {

@@ -6,6 +6,8 @@
 //  queries or play its lists.
 //
 
+import MuciModels
+import MuciPlayer
 import MuciTheme
 import SwiftUI
 

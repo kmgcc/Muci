@@ -1,5 +1,6 @@
 import Foundation
 @testable import kmgccc_player
+@testable import MuciPlayer
 import XCTest
 
 @MainActor

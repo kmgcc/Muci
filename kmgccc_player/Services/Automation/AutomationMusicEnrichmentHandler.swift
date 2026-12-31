@@ -1,6 +1,8 @@
 import CryptoKit
 import Foundation
 import MuciLibraryStore
+import MuciModels
+import MuciPlayer
 import PlayerAutomationProtocol
 
 /// What music catalogs know about a song, and its motion artwork, through

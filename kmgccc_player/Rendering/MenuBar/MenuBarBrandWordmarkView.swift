@@ -11,6 +11,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import MuciModels
 import QuartzCore
 
 /// Compact 17-dot monochrome geometry distilled from BoutiqueBitmap7x7_Circle_Dot

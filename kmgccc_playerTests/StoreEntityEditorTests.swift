@@ -3,6 +3,7 @@ import Foundation
 import XCTest
 @testable import kmgccc_player
 @testable import MuciMetadata
+@testable import MuciPlayer
 
 /// design §5.3: the artist and album editors save only what changed, keep
 /// the loudness switch on the automatic rule unless it differs, fill only

@@ -1,3 +1,4 @@
+import MuciInterface
 import PopupKit
 import SwiftUI
 

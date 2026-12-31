@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import kmgccc_player
+@testable import MuciPlayer
 
 final class ArtistArtworkGeneratorTests: XCTestCase {
     /// The cache bills four bytes per requested pixel, so the image must not be

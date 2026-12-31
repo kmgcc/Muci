@@ -2,6 +2,7 @@ import Foundation
 import MuciLibraryStore
 import XCTest
 @testable import kmgccc_player
+@testable import MuciPlayer
 
 /// design §8 browse state: the selected page, the browse history, the
 /// folder search and the saved sort choices of a library.

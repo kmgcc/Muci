@@ -5,6 +5,7 @@ import CoreMedia
 import XCTest
 @testable import kmgccc_player
 @testable import MuciFoundation
+@testable import MuciPlayer
 
 /// Reading tags and names from files being imported.
 final class ImportMetadataTests: XCTestCase {

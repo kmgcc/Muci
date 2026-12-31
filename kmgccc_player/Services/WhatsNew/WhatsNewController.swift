@@ -5,6 +5,8 @@
 //  Puts the release announcement on the main window.
 //
 
+import MuciModels
+import MuciPlayer
 import Observation
 import SwiftUI
 

@@ -2,6 +2,8 @@ import Foundation
 @testable import MuciLibraryStore
 import XCTest
 @testable import kmgccc_player
+@testable import MuciModels
+@testable import MuciPlayer
 
 /// design §8.2 "当前曲目": the model reads the playing track once, again only
 /// for batches that touch it or its album, never applies an older snapshot,

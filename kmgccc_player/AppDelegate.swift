@@ -8,6 +8,9 @@
 import AppKit
 import MuciAudio
 import MuciFoundation
+import MuciInterface
+import MuciModels
+import MuciPlayer
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {

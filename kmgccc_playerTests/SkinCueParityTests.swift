@@ -2,6 +2,9 @@ import MelismaKit
 import MelismaModel
 import XCTest
 @testable import kmgccc_player
+@testable import MuciLyrics
+@testable import MuciModels
+@testable import MuciSkins
 
 /// Compare both hosted projections with the public package, not an injected
 /// @testable copy of its internal preparation algorithm.

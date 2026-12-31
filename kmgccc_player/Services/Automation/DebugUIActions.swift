@@ -8,7 +8,11 @@
 import AppKit
 import Foundation
 import MuciFoundation
+import MuciInterface
 import MuciLibraryStore
+import MuciModels
+import MuciPlayer
+import MuciSkins
 
 /// Lets a measurement script repeat the navigation, fullscreen and skin actions
 /// that drive memory, without accessibility access. Active when

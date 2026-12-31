@@ -2,6 +2,8 @@ import AVFoundation
 import XCTest
 @testable import kmgccc_player
 @testable import MuciAudio
+@testable import MuciModels
+@testable import MuciPlayer
 
 final class AudioQualityTests: XCTestCase {
     private func quality(_ codec: String?, kbps: Int? = nil, rate: Int? = 44_100, depth: Int? = nil, lossless: Bool? = nil) -> AudioQuality? {
