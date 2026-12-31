@@ -37,7 +37,7 @@ extension SkinSceneNode {
         }
     }
 
-    func encode(to encoder: any Encoder) throws {
+    public func encode(to encoder: any Encoder) throws {
         var keys = encoder.container(keyedBy: CodingKeys.self)
         try keys.encode(id, forKey: .id)
         try keys.encode(layout, forKey: .layout)
@@ -75,7 +75,7 @@ extension SkinSceneLayout {
         case fillsWidth, fillsHeight, zIndex, allowsHitTesting, alignment, offsetX, offsetY, rotationDegrees, opacity
     }
 
-    init(from decoder: any Decoder) throws {
+    public init(from decoder: any Decoder) throws {
         let keys = try decoder.container(keyedBy: CodingKeys.self)
         width = try keys.decodeIfPresent(Double.self, forKey: .width)
         height = try keys.decodeIfPresent(Double.self, forKey: .height)
@@ -96,7 +96,7 @@ extension SkinSceneLayout {
         opacity = try keys.decodeIfPresent(Double.self, forKey: .opacity) ?? 1
     }
 
-    func encode(to encoder: any Encoder) throws {
+    public func encode(to encoder: any Encoder) throws {
         var keys = encoder.container(keyedBy: CodingKeys.self)
         try keys.encodeIfPresent(width, forKey: .width)
         try keys.encodeIfPresent(height, forKey: .height)

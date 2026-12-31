@@ -4,7 +4,7 @@ import MuciModels
 extension SkinPackageManifest {
     private enum CodingKeys: String, CodingKey { case formatVersion, hostAPIVersion, version, descriptor, nativePreset, scene, scenes, parameters, requires, uses, fonts, lets = "let", styles, author, sidebar, preview }
 
-    init(from decoder: any Decoder) throws {
+    public init(from decoder: any Decoder) throws {
         let keys = try decoder.container(keyedBy: CodingKeys.self)
         formatVersion = try keys.decode(Int.self, forKey: .formatVersion)
         hostAPIVersion = try keys.decode(Int.self, forKey: .hostAPIVersion)
@@ -27,7 +27,7 @@ extension SkinPackageManifest {
         preview = try keys.decodeIfPresent(SkinPackagePreview.self, forKey: .preview)
     }
 
-    func encode(to encoder: any Encoder) throws {
+    public func encode(to encoder: any Encoder) throws {
         var keys = encoder.container(keyedBy: CodingKeys.self)
         try keys.encode(formatVersion, forKey: .formatVersion)
         try keys.encode(hostAPIVersion, forKey: .hostAPIVersion)
@@ -55,7 +55,7 @@ extension SkinDescriptor {
         case fullscreenTypography, fullscreenDimming, fullscreenOrder, windowContentBias, capabilities, legacy
     }
 
-    init(from decoder: any Decoder) throws {
+    public init(from decoder: any Decoder) throws {
         let keys = try decoder.container(keyedBy: CodingKeys.self)
         id = try keys.decode(String.self, forKey: .id)
         name = try keys.decode(String.self, forKey: .name)
@@ -73,7 +73,7 @@ extension SkinDescriptor {
         legacy = try keys.decodeIfPresent(SkinLegacySettings.self, forKey: .legacy)
     }
 
-    func encode(to encoder: any Encoder) throws {
+    public func encode(to encoder: any Encoder) throws {
         var keys = encoder.container(keyedBy: CodingKeys.self)
         try keys.encode(id, forKey: .id)
         try keys.encode(name, forKey: .name)
@@ -96,7 +96,7 @@ extension SkinDescriptor {
 extension SkinPresentationPolicy {
     private nonisolated enum CodingKeys: String, CodingKey { case windowBackgroundPlacement, backgroundOwner, backgroundDimming, artworkLayout, lyricsBackdrop, controlForeground, movesArtworkWithControls, artBackgroundResourceProfile, panelPlacement, scrollVolume, trackDetail, motionArtworkControls }
 
-    nonisolated init(from decoder: any Decoder) throws {
+    public nonisolated init(from decoder: any Decoder) throws {
         self.init()
         let keys = try decoder.container(keyedBy: CodingKeys.self)
         windowBackgroundPlacement = try keys.decodeIfPresent(WindowBackgroundPlacement.self, forKey: .windowBackgroundPlacement) ?? windowBackgroundPlacement
@@ -113,7 +113,7 @@ extension SkinPresentationPolicy {
         motionArtworkControls = try keys.decodeIfPresent(MotionArtworkControls.self, forKey: .motionArtworkControls) ?? motionArtworkControls
     }
 
-    nonisolated func encode(to encoder: any Encoder) throws {
+    public nonisolated func encode(to encoder: any Encoder) throws {
         var keys = encoder.container(keyedBy: CodingKeys.self)
         try keys.encode(windowBackgroundPlacement, forKey: .windowBackgroundPlacement)
         try keys.encode(backgroundOwner, forKey: .backgroundOwner)
@@ -134,7 +134,7 @@ extension SkinPresentationPolicy {
 extension SkinAudioDefaults {
     private enum CodingKeys: String, CodingKey { case window, fullscreen, supportsEmbeddedVisualizer, supportsMiniPlayerVisualization, hasLedMeter }
 
-    init(from decoder: any Decoder) throws {
+    public init(from decoder: any Decoder) throws {
         self.init()
         let keys = try decoder.container(keyedBy: CodingKeys.self)
         window = try keys.decodeIfPresent(AudioVisualizationPlacement.self, forKey: .window) ?? window
@@ -144,7 +144,7 @@ extension SkinAudioDefaults {
         hasLedMeter = try keys.decodeIfPresent(Bool.self, forKey: .hasLedMeter) ?? hasLedMeter
     }
 
-    func encode(to encoder: any Encoder) throws {
+    public func encode(to encoder: any Encoder) throws {
         var keys = encoder.container(keyedBy: CodingKeys.self)
         try keys.encode(window, forKey: .window)
         try keys.encode(fullscreen, forKey: .fullscreen)
@@ -158,14 +158,14 @@ extension SkinAudioDefaults {
 extension SkinArtworkDefaults {
     private enum CodingKeys: String, CodingKey { case scale, maximumScale }
 
-    init(from decoder: any Decoder) throws {
+    public init(from decoder: any Decoder) throws {
         self.init()
         let keys = try decoder.container(keyedBy: CodingKeys.self)
         scale = try keys.decodeIfPresent(Double.self, forKey: .scale) ?? scale
         maximumScale = try keys.decodeIfPresent(Double.self, forKey: .maximumScale) ?? maximumScale
     }
 
-    func encode(to encoder: any Encoder) throws {
+    public func encode(to encoder: any Encoder) throws {
         var keys = encoder.container(keyedBy: CodingKeys.self)
         try keys.encode(scale, forKey: .scale)
         try keys.encode(maximumScale, forKey: .maximumScale)
