@@ -82,7 +82,7 @@ struct FullscreenLyricsTypography: Codable, Equatable {
     /// The cover, disc and cassette skins share one preset; Panorama and
     /// Apple style each own their sizes and weights.
     static func defaultValue(forFullscreenSkinID skinID: String) -> Self {
-        SkinRegistry.registeredDescriptor(for: skinID)?.fullscreenTypography ?? Self.defaultValue
+        AppSettings.surroundings.skinDefaults(skinID)?.typography ?? Self.defaultValue
     }
 
     /// Defaults written by previous per-skin typography implementations.
@@ -196,6 +196,20 @@ public final class AppSettings {
     // MARK: - Singleton
 
     public static let shared = AppSettings()
+
+    /// Set once, before `shared` is first used. Its initial migration already
+    /// needs the skins, so a missing value stops the launch instead of
+    /// writing the wrong defaults.
+    static var surroundings: AppSettingsSurroundings {
+        get {
+            guard let installed = installedSurroundings else {
+                preconditionFailure("AppSettings was used before its surroundings were set")
+            }
+            return installed
+        }
+        set { installedSurroundings = newValue }
+    }
+    private static var installedSurroundings: AppSettingsSurroundings?
     public static let defaultVolume: Double = 0.8
 
     /// Shared with view leaves that observe the motion-artwork switch directly.
@@ -1636,7 +1650,7 @@ public final class AppSettings {
             withMutation(keyPath: \.lyricsShowTranslation) {
                 UserDefaults.standard.set(newValue, forKey: LyricsSettingKeys.showTranslation)
             }
-            NativeLyricsSurfaceManager.shared.reapplyLineVisibility()
+            Self.surroundings.lyricLineVisibilityChanged()
         }
     }
 
@@ -1653,7 +1667,7 @@ public final class AppSettings {
             withMutation(keyPath: \.lyricsShowRomanization) {
                 UserDefaults.standard.set(newValue, forKey: LyricsSettingKeys.showRomanization)
             }
-            NativeLyricsSurfaceManager.shared.reapplyLineVisibility()
+            Self.surroundings.lyricLineVisibilityChanged()
         }
     }
 
@@ -1730,9 +1744,7 @@ public final class AppSettings {
                 nowPlayingSkin = newValue
                 applySkinEntryDefaults(previous: previous, new: newValue)
             }
-            Task { @MainActor in
-                TelemetryService.shared.updateSkinState()
-            }
+            Self.surroundings.nowPlayingSkinChanged()
         }
     }
 
@@ -1740,16 +1752,9 @@ public final class AppSettings {
     /// only the rotating-cover presentation mode still has an entry default.
     private func applySkinEntryDefaults(previous: String, new: String) {
         guard previous != new else { return }
-        if let key = SkinRegistry.registeredDescriptor(for: new)?.legacy?.entryBooleanKey {
+        if let key = Self.surroundings.skinDefaults(new)?.entryBooleanKey {
             UserDefaults.standard.set(true, forKey: key)
         }
-    }
-
-    /// Fullscreen skin selection - now managed by FullscreenPresentationCoordinator.
-    /// This property is kept for backward compatibility but delegates to the coordinator.
-    var selectedFullscreenSkinID: String {
-        get { fullscreen.skinID }
-        set { fullscreen.setSkinID(newValue) }
     }
 
     // MARK: - Playback Settings
@@ -2112,12 +2117,6 @@ public final class AppSettings {
         return normalized
     }
 
-    // MARK: - Fullscreen Presentation Coordinator
-
-    /// Access the fullscreen presentation coordinator for managing visualizer/skin state.
-    /// This is the single entry point for all fullscreen presentation configuration.
-    public var fullscreen: FullscreenPresentationCoordinator { FullscreenPresentationCoordinator.shared }
-
     // MARK: - Fullscreen Player Settings
 
     private enum FullscreenLyricsKeys {
@@ -2153,7 +2152,7 @@ public final class AppSettings {
     /// preference remains shared for backward compatibility; this only changes
     /// the value used before the user has made an explicit choice.
     public static func defaultFullscreenDimmingIntensity(for skinID: String) -> Double {
-        SkinRegistry.registeredDescriptor(for: skinID)?.fullscreenDimming
+        surroundings.skinDefaults(skinID)?.dimming
             ?? FullscreenDefaults.dimmingIntensity
     }
 
@@ -2199,22 +2198,22 @@ public final class AppSettings {
     var fullscreenArtworkScale: Double {
         get {
             access(keyPath: \.fullscreenArtworkScale)
-            _ = fullscreen.skinID
-            return artworkScale(for: fullscreen.skinID)
+            _ = Self.surroundings.fullscreenSkinID()
+            return artworkScale(for: Self.surroundings.fullscreenSkinID())
         }
         set {
             withMutation(keyPath: \.fullscreenArtworkScale) {
-                setArtworkScale(newValue, for: fullscreen.skinID)
+                setArtworkScale(newValue, for: Self.surroundings.fullscreenSkinID())
             }
         }
     }
 
     public static func defaultArtworkScale(for skinID: String) -> Double {
-        SkinRegistry.registeredDescriptor(for: skinID)?.artwork.scale ?? 1.1
+        surroundings.skinDefaults(skinID)?.artworkScale ?? 1.1
     }
 
     public static func maxArtworkScale(for skinID: String) -> Double {
-        SkinRegistry.registeredDescriptor(for: skinID)?.artwork.maximumScale ?? 1.6
+        surroundings.skinDefaults(skinID)?.maximumArtworkScale ?? 1.6
     }
 
     public func artworkScale(for skinID: String) -> Double {
@@ -2297,7 +2296,7 @@ public final class AppSettings {
     var effectiveFullscreenLyricsTypography: FullscreenLyricsTypography {
         access(keyPath: \.effectiveFullscreenLyricsTypography)
         if fullscreenLyricsUsesPerSkinTypography {
-            return fullscreenLyricsTypography(for: fullscreen.skinID)
+            return fullscreenLyricsTypography(for: Self.surroundings.fullscreenSkinID())
         }
         return globalFullscreenLyricsTypography
     }
@@ -2419,7 +2418,7 @@ public final class AppSettings {
         let shouldUseSkinDefaults = globalTypography == FullscreenLyricsTypography.defaultValue
 
         var didChange = false
-        for skinID in SkinRegistry.fullscreenSkins.map(\.id) {
+        for skinID in Self.surroundings.fullscreenSkinIDs() {
             let skinDefault = FullscreenLyricsTypography.defaultValue(
                 forFullscreenSkinID: skinID
             )
@@ -2457,7 +2456,7 @@ public final class AppSettings {
         let shouldUseSkinDefaults = globalTypography == FullscreenLyricsTypography.defaultValue
         var didChange = false
 
-        for skinID in SkinRegistry.fullscreenSkins.map(\.id) {
+        for skinID in Self.surroundings.fullscreenSkinIDs() {
             guard profiles[skinID] == nil else { continue }
             profiles[skinID] = shouldUseSkinDefaults
                 ? FullscreenLyricsTypography.defaultValue(forFullscreenSkinID: skinID)
@@ -2720,7 +2719,7 @@ public final class AppSettings {
     /// appearance rather than Muci's manual in-app Light/Dark setting.
     @MainActor
     static func isMenuBarSystemWindow(_ window: NSWindow) -> Bool {
-        if AppDelegate.shared?.menuBarController.ownsWindow(window) == true {
+        if surroundings.isMenuBarWindow(window) {
             return true
         }
         let className = NSStringFromClass(type(of: window))
@@ -2751,7 +2750,7 @@ public final class AppSettings {
         }
 
         let targetScheme = resolvedColorScheme
-        ThemeStore.shared.updateColorScheme(targetScheme, reason: "applyAppearanceToAppAndWindows")
+        Self.surroundings.appearanceApplied(targetScheme)
     }
 
     var accentColor: Color {

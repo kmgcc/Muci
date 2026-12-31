@@ -93,6 +93,8 @@ struct KmgcccPlayerApp: App {
     @StateObject private var appSession: AppSessionHost
 
     init() {
+        // Before anything reads a setting.
+        AppSettings.surroundings = .app
         // A helper or command line that quits early closes its pipe. Writing
         // to it is an error to handle; by default it ends the App.
         signal(SIGPIPE, SIG_IGN)
