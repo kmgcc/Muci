@@ -117,7 +117,7 @@ final class AutomationLyricsHandler {
         let track = try await track(call)
         guard let values = try call.parameters.object("candidate") else { throw AutomationParameterError.missing("candidate") }
         let (candidate, mode) = try Self.candidate(values)
-        let current = AutomationLibraryQueries.quality(track.lyrics), offered = Self.quality(mode)
+        let current = LyricsKindOrder.quality(track.lyrics), offered = Self.quality(mode)
         return AutomationLyricsComparisonResult(
             trackID: AutomationLibraryQueries.uuid(track.id), currentStatus: AutomationLibraryQueries.status(track.lyrics), currentQuality: current, candidate: candidate,
             candidateQuality: offered, shouldReplace: offered > current,
@@ -160,7 +160,7 @@ final class AutomationLyricsHandler {
             } else {
                 "Preview only. The candidate will replace the current lyrics only when its fetched quality is higher."
             }
-            return result(.init(applied: false, conflicted: false, currentQuality: AutomationLibraryQueries.quality(track.lyrics), candidateQuality: quality, message: message))
+            return result(.init(applied: false, conflicted: false, currentQuality: LyricsKindOrder.quality(track.lyrics), candidateQuality: quality, message: message))
         }
         if let chosen {
             guard LDDCSource(rawValue: chosen.wire.source) != nil else { throw AutomationParameterError.invalidValue("candidate.source") }

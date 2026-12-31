@@ -189,7 +189,7 @@ final class UIStateViewModel {
     /// Author scene visibility is transient; inspector preferences remain intact.
     var skinSceneLyricsVisible = true
     var usesSkinScene: Bool {
-        contentMode == .nowPlaying && SkinRegistry.skin(for: AppSettings.shared.selectedNowPlayingSkinID).scene != nil
+        contentMode == .nowPlaying && PlayerSurroundings.current.windowSkinHasScene()
     }
 
     /// Current lyrics panel width (user-resizable).

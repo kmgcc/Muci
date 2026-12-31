@@ -61,29 +61,6 @@ extension SkinComponentContract {
     }
 }
 
-/// The host's art background, configured per surface the way the window and fullscreen hosts do.
-struct SkinArtBackgroundPart: View {
-    let snapshot: SkinSceneSnapshot
-    var surface: SkinSurface?
-    var resourceProfile: SkinPresentationPolicy.ArtBackgroundResourceProfile = .standard
-    var isArtworkLoading = false
-    @StateObject private var controller = BKArtBackgroundController()
-    @Environment(\.skinSceneIsActive) private var active
-    @Environment(\.skinSceneSurface) private var sceneSurface
-    var body: some View {
-        let fullscreen = (surface ?? sceneSurface) == .fullscreen
-        BKArtBackgroundView(controller: controller, trackID: snapshot.track?.id, artworkData: snapshot.track?.artworkData,
-                            isPlaying: active && snapshot.playback.isPlaying, artworkFileURL: snapshot.track?.artworkFileURL,
-                            animationEnabled: active && snapshot.context.motionPolicy == .full,
-                            resourceProfile: .init(skinProfile: resourceProfile),
-                            dotRenderStyle: fullscreen ? .solidCircles : .dotGrid,
-                            motionProfile: fullscreen ? .fullscreenBalanced : .window,
-                            initialPalette: snapshot.theme.artworkPalette.isEmpty ? nil : snapshot.theme.artworkPalette,
-                            isArtworkLoading: isArtworkLoading)
-            .allowsHitTesting(false)
-    }
-}
-
 /// A black veil; adaptive nodes account for it when they read the backdrop.
 private struct SkinDimmingPart: View {
     let intensity: Double

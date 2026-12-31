@@ -477,7 +477,7 @@ struct SkinSceneNodeV2View: View {
         if node.component == "lyrics.native" {
             let role: LyricsSurfaceRole = skinSurface == .window ? .main : .fullscreen
             let declared = values["props"]?[member: "mixBlendMode"].textValue ?? ""
-            let blend = SkinLyricsSlot.resolvedBlend(declared: declared, role: role)
+            let blend = SkinLyricsBlend.resolvedBlend(declared: declared, role: role)
             if blend != .normal { result = AnyView(result.blendMode(blend)) }
         }
         // Outer margin sits outside background, border, shadow, effects, and gestures.

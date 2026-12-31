@@ -263,7 +263,7 @@ final class StoreFolderPage {
         sources.start(session: session, dependency: sourcesDependency) { try $0.sources() }
         standalone.start(session: session, classify: Self.classify) { try $0.folderTracks(.standalone) }
         servers.onValueChanged = { [weak self] in self?.sourcesChanged() }
-        StoreServerRows.query(servers, in: session)
+        servers.startServers(in: session)
     }
 
     func stop() {

@@ -98,6 +98,8 @@ struct KmgcccPlayerApp: App {
         // Before anything reads a setting.
         AppSettings.surroundings = .app
         ThemeStore.surroundings = .app
+        PlayerSurroundings.current = .app
+        SkinSurroundings.current = .app
         ColorRenderingAdapter.isVisualizationHDRAllowed = { AppSettings.shared.audioVisualizationHDREnabled }
         // A helper or command line that quits early closes its pipe. Writing
         // to it is an error to handle; by default it ends the App.

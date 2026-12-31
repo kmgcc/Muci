@@ -151,7 +151,7 @@ final class AudioVisualizationPreferences {
         }
         if notify {
             revision &+= 1
-            TelemetryService.shared.updateSkinState()
+            SkinSurroundings.current.selectionChanged()
         }
     }
 

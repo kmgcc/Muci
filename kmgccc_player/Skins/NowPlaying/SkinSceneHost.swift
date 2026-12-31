@@ -29,23 +29,7 @@ struct SkinLyricsSlot: View {
     }
 
     private var lyricBlend: BlendMode {
-        Self.resolvedBlend(declared: configuration.text("mixBlendMode"), role: role)
-    }
-
-    /// A scene's own mixBlendMode is authoritative and also supports the
-    /// SwiftUI modes MelismaKit's configuration omits. Keep the resolved-config
-    /// fallback for shorthand palettes and hosts. The scene renderer applies
-    /// this at node level (after the frame, before `.position`): blending
-    /// inside this slot leaves an extra single-child graphics layer around
-    /// the filtered layer, so Core Animation has no backdrop to blend with.
-    static func resolvedBlend(declared: String, role: LyricsSurfaceRole) -> BlendMode {
-        if !declared.isEmpty, declared != "automatic" {
-            return SkinNodeStyle.blendMode(declared)
-        }
-        let manager = NativeLyricsSurfaceManager.shared
-        _ = manager.documentPublication.revision
-        let blend = manager.configurationForConsumers(role: role).appearance.compositing.surfaceBlendMode
-        return SkinNodeStyle.blendMode(blend.rawValue)
+        SkinLyricsBlend.resolvedBlend(declared: configuration.text("mixBlendMode"), role: role)
     }
 
     var body: some View {

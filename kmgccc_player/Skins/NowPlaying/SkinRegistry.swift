@@ -62,7 +62,7 @@ enum SkinRegistry {
             KmgcccCassetteSkin(), FullscreenCoverGradientBlurSkin(),
         ]
         let catalog = SkinCatalog(skins: [])
-        NativeSkinComponents.register(in: catalog.components)
+        SkinSurroundings.current.registerComponents(catalog.components)
         for renderer in renderers {
             catalog.registerBundled(renderer)
         }

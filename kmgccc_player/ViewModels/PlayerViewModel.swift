@@ -370,8 +370,6 @@ final class PlayerViewModel {
     }
 
     private var isLedEnabledForCurrentSkin: Bool {
-        AudioVisualizationPreferences.shared.isSkinLEDEnabled(
-            for: settings.selectedNowPlayingSkinID, scope: .window
-        )
+        PlayerSurroundings.current.windowSkinShowsLevelMeter()
     }
 }

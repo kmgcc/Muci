@@ -328,7 +328,7 @@ extension StoreLibrarySession {
             return outcome("Track not found")
         }
         let (track, formats) = found
-        let current = AutomationLibraryQueries.quality(track.lyrics)
+        let current = LyricsKindOrder.quality(track.lyrics)
         guard force || quality > current else {
             return outcome("Kept the current lyrics: candidate quality \(quality) does not beat the current \(current). Pass force=true to replace them anyway.", current: current)
         }

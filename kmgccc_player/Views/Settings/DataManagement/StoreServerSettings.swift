@@ -24,13 +24,6 @@ struct StoreServerRows: View {
     @State private var editing: ServerRecord?
     @State private var pendingRemoval: ServerRecord?
 
-    /// Songs come in by the page: their count follows a moment later.
-    static func query(_ model: LiveQueryModel<[ServerOverview]>, in session: StoreLibrarySession) {
-        model.start(session: session, dependency: ChangeDependency(collections: [.sources]), debounce: .milliseconds(300)) {
-            try $0.serverOverviews()
-        }
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(rows) { item in

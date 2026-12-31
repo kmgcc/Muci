@@ -124,7 +124,7 @@ public final class FullscreenPresentationCoordinator {
             syncLegacySettings(newValue)
             persistSelection(newValue)
         }
-        TelemetryService.shared.updateSkinState()
+        SkinSurroundings.current.selectionChanged()
     }
 
     public var skinID: String { configuration.skinID }
@@ -303,7 +303,7 @@ public final class FullscreenPresentationCoordinator {
 
     private func loadLegacyConfiguration() -> FullscreenPresentationConfiguration {
         // An upgraded install that never opened fullscreen keeps the skin it had.
-        let isUpgradedInstall = AppInstallHistory.shared.installBaselineBuild != .legacyBaseline
+        let isUpgradedInstall = SkinSurroundings.current.isUpgradedInstall()
         let skinID = UserDefaults.standard.string(forKey: Keys.skinID)
             ?? (isUpgradedInstall ? "coverLed" : SkinRegistry.newInstallFullscreenSkinID)
         let selection = AudioVisualizationPreferences.shared.selection(

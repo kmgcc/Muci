@@ -44,7 +44,7 @@ struct StoreSourceSettings: View {
         }
         .task(id: session.generation) {
             sources.start(session: session, dependency: ChangeDependency(collections: [.sources, .playlists])) { try $0.sources() }
-            StoreServerRows.query(servers, in: session)
+            servers.startServers(in: session)
             stored.start(session: session, dependency: StoreFilePreferences.dependency) { try StoreFilePreferences.read($0) }
         }
         .onChange(of: stored.value) { _, value in

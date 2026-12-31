@@ -271,7 +271,7 @@ final class NowPlayingService {
             return .success
         }
 
-        if let handler = AppDelegate.playbackCommandHandler {
+        if let handler = PlayerSurroundings.current.commandHandler() {
             switch command {
             case .play:
                 handler(.play)

@@ -146,7 +146,7 @@ struct PluginDetailSettingsView: View {
                 StoreServerRows(rows: rows, service: service)
             }
         }
-        .task(id: session.generation) { StoreServerRows.query(servers, in: session) }
+        .task(id: session.generation) { servers.startServers(in: session) }
         .onDisappear { servers.stop() }
         .sheet(item: $draft) { MusicSourceSheet(service: service, draft: $0, libraryName: session.info?.displayName ?? "") }
     }

@@ -273,10 +273,7 @@ final class PlaybackCoordinator {
             return
         }
 
-        CrashBreadcrumbRecorder.shared.record(
-            .playbackSourceChanged,
-            metadata: [.source: .string(TelemetryPlaybackMode(source: source).rawValue)]
-        )
+        PlayerSurroundings.current.recordSourceChange(source)
 
         Log.info(
             "[PlaybackCoordinator] source switch \(activeSource.rawValue) -> \(source.rawValue)",
@@ -1320,10 +1317,7 @@ final class PlaybackCoordinator {
     }
 
     private func recordCrashPlaybackCommand(_ command: CrashPlaybackCommand) {
-        CrashBreadcrumbRecorder.shared.record(
-            .playbackCommand(command),
-            metadata: [.source: .string(TelemetryPlaybackMode(source: activeSource).rawValue)]
-        )
+        PlayerSurroundings.current.recordCommand(command, activeSource)
     }
 
     private func isPlayingForTelemetry(_ source: PlaybackSource) -> Bool {
@@ -1455,7 +1449,7 @@ final class PlaybackCoordinator {
         // once when the previous track leaves, rather than on every poll.
         guard let previousTrack = presentation.localTrack else { return }
         releaseTrackResources(for: previousTrack)
-        AppCaches.trimRoutinePlaybackMemory()
+        PlayerSurroundings.current.trimMemory()
     }
 
     private func scheduleTrackMemoryTrim(for trackID: UUID) {
@@ -1474,7 +1468,7 @@ final class PlaybackCoordinator {
                   self.activeSource == .local,
                   self.localPlayback?.currentTrack?.id == trackID else { return }
             self.trackMemoryTrimTask = nil
-            AppCaches.trimRoutinePlaybackMemory()
+            PlayerSurroundings.current.trimMemory()
         }
     }
 
@@ -1489,7 +1483,7 @@ final class PlaybackCoordinator {
             }
             guard !Task.isCancelled else { return }
             self.routineTrackMemoryTrimTask = nil
-            AppCaches.trimRoutinePlaybackMemory()
+            PlayerSurroundings.current.trimMemory()
         }
     }
 }
