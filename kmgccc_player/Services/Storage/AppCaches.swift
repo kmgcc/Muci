@@ -9,6 +9,7 @@
 import Foundation
 import MuciAudio
 import MuciFoundation
+import MuciMetadata
 import MuciTheme
 import QuartzCore
 
