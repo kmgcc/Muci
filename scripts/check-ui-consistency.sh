@@ -184,7 +184,7 @@ report_matches() {
         matches="$(printf '%s\n' "$matches" | grep -vF '.strokeBorder(dropTargetColor, style: StrokeStyle(lineWidth: 1.5, dash: [3, 3]))' || true)"
       fi
       ;;
-    kmgccc_player/AppKit/LibraryTrackDragWindowSession.swift|\
+    Dependencies/MuciLibraryPages/Sources/MuciLibraryPages/AppKit/LibraryTrackDragWindowSession.swift|\
     Dependencies/MuciLibraryPages/Sources/MuciLibraryPages/Library/ReorderableMultiselectRowsSection.swift)
       if [[ "$label" == "shadow or glow is not allowed on app-owned UI" ]]; then
         matches="$(printf '%s\n' "$matches" | while IFS= read -r match; do
@@ -196,7 +196,7 @@ report_matches() {
           fi
           printf '%s\n' "$match"
         done)"
-      elif [[ "$path" == kmgccc_player/AppKit/LibraryTrackDragWindowSession.swift \
+      elif [[ "$path" == Dependencies/MuciLibraryPages/Sources/MuciLibraryPages/AppKit/LibraryTrackDragWindowSession.swift \
         && "$label" == "stroke is not a default hierarchy treatment" ]]; then
         matches="$(printf '%s\n' "$matches" | grep -vF '.strokeBorder(Color.white.opacity(0.16 * glassOpacity), lineWidth: 0.8)' || true)"
       fi
