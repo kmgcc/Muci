@@ -4,7 +4,7 @@ import SwiftUI
 @MainActor
 public final class SkinSceneRuntimeMetrics {
     public static let shared = SkinSceneRuntimeMetrics()
-    public struct Record { var nodes: Int; var frames: UInt64 = 0; var audioReaders: Int = 0 }
+    public struct Record { public var nodes: Int; public var frames: UInt64 = 0; public var audioReaders: Int = 0 }
     /// One GPU layer's frame pacing since its scene mounted. Times in seconds.
     public struct Pacing {
         public var frames: UInt64 = 0

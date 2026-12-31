@@ -311,7 +311,7 @@ public nonisolated enum CacheManager {
         await removeItems(items)
     }
 
-    static func removeItems(_ urls: [URL]) async {
+    public static func removeItems(_ urls: [URL]) async {
         let paths = uniqueURLs(urls).map(\.path)
         await Task.detached(priority: .utility) {
             let fileManager = FileManager.default

@@ -544,7 +544,7 @@ struct AppKitMainContentPaneRoot: View {
             .background(PlaybackThemeArtworkWatcher())
 
         let withEvents: some View = withTasks
-            .onChange(of: uiState.contentMode) { (_: ContentMode, newValue: ContentMode) in
+            .onChange(of: uiState.contentMode) { (_: MuciPlayer.ContentMode, newValue: MuciPlayer.ContentMode) in
                 handleContentModeChange(newValue, playbackCoordinator: playbackCoordinator, uiState: uiState)
             }
             // Follow the committed presentation so the background crossfade
@@ -599,7 +599,7 @@ struct AppKitMainContentPaneRoot: View {
     }
 
     private func handleContentModeChange(
-        _ newValue: ContentMode,
+        _ newValue: MuciPlayer.ContentMode,
         playbackCoordinator: PlaybackCoordinator,
         uiState: UIStateViewModel
     ) {

@@ -113,6 +113,8 @@ public actor ArtworkReadabilityCache {
     private var source: RenderedBackdropReadabilityMap?
     private var blurred: (radius: Int, map: RenderedBackdropReadabilityMap)?
 
+    public init() {}
+
     func map(for artwork: Artwork, blur: CGFloat, size: CGSize) -> RenderedBackdropReadabilityMap? {
         guard !Task.isCancelled, size.width > 0, size.height > 0 else { return nil }
         if key != artwork.key {

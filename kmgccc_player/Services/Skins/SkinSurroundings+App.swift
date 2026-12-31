@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import MuciInterface
 import MuciSkins
 
 extension SkinSurroundings {

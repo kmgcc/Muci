@@ -38,7 +38,7 @@ nonisolated struct TrackArtworkFileSnapshot: Equatable, Sendable {
 public struct TrackArtworkSource: Sendable, Equatable {
     let trackID: UUID
     let artworkFileName: String?
-    let artworkFileURL: URL?
+    public let artworkFileURL: URL?
     let inlineArtworkData: Data?
     let inlineArtworkChecksum: UInt64?
     let sourceKey: String
