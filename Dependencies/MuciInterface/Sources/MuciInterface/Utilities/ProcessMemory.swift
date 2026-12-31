@@ -26,7 +26,7 @@ public nonisolated enum ProcessMemory {
         }
     }
 
-    static func trim() {
+    public static func trim() {
         sqlite3_release_memory(Int32.max)
         var count: UInt32 = 0
         var zonesPtr: UnsafeMutablePointer<vm_address_t>?

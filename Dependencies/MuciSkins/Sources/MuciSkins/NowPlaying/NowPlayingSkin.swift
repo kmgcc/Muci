@@ -9,18 +9,18 @@ import MuciLyrics
 import SwiftUI
 
 public protocol NowPlayingSkin {
-    public var descriptor: SkinDescriptor { get }
-    public var scene: SkinScene? { get }
-    public var parameterDefinitions: [SkinParameterDefinition] { get }
+    var descriptor: SkinDescriptor { get }
+    var scene: SkinScene? { get }
+    var parameterDefinitions: [SkinParameterDefinition] { get }
 
     func makeBackground(context: SkinContext) -> AnyView
     func makeArtwork(context: SkinContext) -> AnyView
     func makeOverlay(context: SkinContext) -> AnyView?
     
     /// Settings view for normal (now playing) mode
-    public var settingsView: AnyView? { get }
+    var settingsView: AnyView? { get }
     /// Settings view for fullscreen mode (independent from normal mode)
-    public var fullscreenSettingsView: AnyView? { get }
+    var fullscreenSettingsView: AnyView? { get }
 
     func releaseCachedResources() async
 }
