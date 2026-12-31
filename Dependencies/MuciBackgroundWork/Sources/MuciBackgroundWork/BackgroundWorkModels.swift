@@ -219,8 +219,8 @@ public protocol BackgroundWorkSource: AnyObject {
 }
 
 extension BackgroundWorkSource {
-    var telemetryBacklog: Int? { nil }
-    func unitDidEnd(unitID: String, outcome: BackgroundWorkOutcome) {}
+    public var telemetryBacklog: Int? { nil }
+    public func unitDidEnd(unitID: String, outcome: BackgroundWorkOutcome) {}
 }
 
 /// Why background work is not running right now.
