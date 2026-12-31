@@ -136,7 +136,7 @@ TTML 歌词文本
 
 全屏设置由 `FullscreenPresentationCoordinator` 持有，包括皮肤、可视化模式和 MiniPlayer 频谱选择。`FullscreenWindowManager` 负责依赖注入、窗口建立和歌词 surface 切换；`FullscreenPlayerView` 同时支持系统 fullscreen space 与主窗口内嵌模式。两种宿主共享内容实现，但窗口生命周期和歌词 surface 要分别处理。
 
-每个宿主持有自己的 `SkinSession`，管理切换 identity 与局部异步任务；它不创建另一套播放、主题、歌词或分析服务。封面异步准备在提交前确认会话 generation，切换时重建皮肤子树，原生歌词保留 manager-owned 渲染器身份。皮肤通过 `releaseCachedResources()` 释放专属派生缓存，`CacheManager` 分发清理并继续管理共享缓存。
+每个宿主持有自己的 `SkinSession`，管理切换 identity 与局部异步任务；它不创建另一套播放、主题、歌词或分析服务。封面异步准备在提交前确认会话 generation，切换时重建皮肤子树，原生歌词保留 manager-owned 渲染器身份。皮肤通过 `releaseCachedResources()` 释放专属派生缓存，`AppCaches` 分发清理并继续管理共享缓存，`CacheManager` 只负责磁盘缓存的预算与清理。
 
 有 `scene` 的皮肤由 `SkinSceneHost` 使用实际视口呈现，作者可以使用任意 SwiftUI 场景或 JSON 原生组合树。`SkinComponentCatalog` 登记可选封面、背景、文字、歌词、播放控制与共享可视化；新增组件不扩充宿主的皮肤 ID 分支。`SkinNativeLyricsMount` 以普通布局容器借用唯一歌词 view，激活和配置仍归原有 manager；作者覆盖叠在 App 配置之后，离开后恢复最新基础设置。
 

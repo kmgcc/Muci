@@ -521,7 +521,7 @@ final class AppSessionHost: ObservableObject {
         #endif
         hasCompletedInitialSetup = true
         scheduleDeferredLaunchPromptsIfNeeded()
-        DebugUIHooks.installIfEnabled(appSession: self)
+        DebugUIActions.installIfEnabled(appSession: self)
         // Automation is an optional control plane. A stale socket or a
         // transient listener failure must not prevent normal playback and
         // library UI startup; the preference stays for the next launch.
@@ -533,12 +533,12 @@ final class AppSessionHost: ObservableObject {
                 Log.error("[Automation] failed to start IPC server: \(error.localizedDescription)", category: .library)
             }
         }
-        CacheManager.trimProcessMemory()
+        ProcessMemory.trim()
         Task {
             try? await Task.sleep(for: .seconds(1))
-            CacheManager.trimProcessMemory()
+            ProcessMemory.trim()
             try? await Task.sleep(for: .seconds(7))
-            CacheManager.trimRoutinePlaybackMemory()
+            AppCaches.trimRoutinePlaybackMemory()
         }
     }
 
@@ -965,7 +965,7 @@ final class AppSessionHost: ObservableObject {
             guard case .memoryPressure(let level) = event, level != .normal else { return }
             let reason = level == .critical ? "critical" : "warning"
             Task { @MainActor in
-                await CacheManager.purgeRebuildableMemoryCaches(
+                await AppCaches.purgeRebuildableMemoryCaches(
                     reason: "system-memory-pressure-\(reason)",
                     cacheServices: self?.cacheServices
                 )
@@ -1052,7 +1052,7 @@ final class AppSessionHost: ObservableObject {
             guard !Task.isCancelled, let self else { return }
             if self.playbackCoordinator?.presentation.isPlaying != true {
                 CATransaction.flush()
-                CacheManager.trimProcessMemory()
+                ProcessMemory.trim()
             }
             // The first library is loaded and the warm-up is over: idle
             // background work may start judging the machine's condition.

@@ -174,10 +174,10 @@ struct TrackInfoEditorCore: View {
             // artwork preview in one burst. The objects go on dismissal, but the
             // allocator keeps the freed pages; hand them back once the layers
             // have finished tearing down.
-            CacheManager.trimProcessMemory()
+            ProcessMemory.trim()
             Task { @MainActor in
                 try? await Task.sleep(for: .milliseconds(600))
-                CacheManager.trimProcessMemory()
+                ProcessMemory.trim()
             }
         }
         .onChange(of: coverCoordinator?.selectedForPreview) { _, newValue in

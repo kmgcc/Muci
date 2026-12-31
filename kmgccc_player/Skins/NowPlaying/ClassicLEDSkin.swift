@@ -525,7 +525,7 @@ private struct ArtworkFrameMaskedImageView: View {
                 await ClassicArtworkFrameExtendedArtworkCache.shared.removeAll()
                 await MainActor.run {
                     CATransaction.flush()
-                    CacheManager.trimProcessMemory()
+                    ProcessMemory.trim()
                 }
             }
         }

@@ -834,8 +834,8 @@ private final class AppKitMainRootViewController: NSViewController {
         // the route boundary so it cannot show behind another live page.
         homeFullWindowHost.isHidden = !isHome
         if !isHome {
-            CacheManager.purgeHomePresentationMemoryCaches()
-            CacheManager.trimProcessMemory()
+            AppCaches.purgeHomePresentationMemoryCaches()
+            ProcessMemory.trim()
         }
     }
 

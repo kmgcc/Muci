@@ -690,7 +690,7 @@ final class FullscreenWindowManager: NSObject, NSWindowDelegate, ObservableObjec
         FullscreenBlendDiagnostics.schedule(after: 9.0, reason: "system-fullscreen-entered+9")
 
         Task { @MainActor in
-            CacheManager.purgeHomePresentationMemoryCaches()
+            AppCaches.purgeHomePresentationMemoryCaches()
             await ArtworkLoader.clearMemoryCache()
             if let cacheServices = self.cacheServices {
                 await cacheServices.playlistArtworkPipeline.clearMemory()

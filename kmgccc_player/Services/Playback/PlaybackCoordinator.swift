@@ -1454,7 +1454,7 @@ final class PlaybackCoordinator {
         // once when the previous track leaves, rather than on every poll.
         guard let previousTrack = presentation.localTrack else { return }
         releaseTrackResources(for: previousTrack)
-        CacheManager.trimRoutinePlaybackMemory()
+        AppCaches.trimRoutinePlaybackMemory()
     }
 
     private func scheduleTrackMemoryTrim(for trackID: UUID) {
@@ -1473,7 +1473,7 @@ final class PlaybackCoordinator {
                   self.activeSource == .local,
                   self.localPlayback?.currentTrack?.id == trackID else { return }
             self.trackMemoryTrimTask = nil
-            CacheManager.trimRoutinePlaybackMemory()
+            AppCaches.trimRoutinePlaybackMemory()
         }
     }
 
@@ -1488,7 +1488,7 @@ final class PlaybackCoordinator {
             }
             guard !Task.isCancelled else { return }
             self.routineTrackMemoryTrimTask = nil
-            CacheManager.trimRoutinePlaybackMemory()
+            AppCaches.trimRoutinePlaybackMemory()
         }
     }
 }

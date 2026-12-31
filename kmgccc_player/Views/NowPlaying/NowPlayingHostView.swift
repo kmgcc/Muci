@@ -113,7 +113,7 @@ struct NowPlayingHostView: View {
             artworkSnapshot = nil
             if !FullscreenWindowManager.shared.isWindowedFullscreenActive {
                 skinSession.perform {
-                    await CacheManager.purgePresentationMemoryCaches(
+                    await AppCaches.purgePresentationMemoryCaches(
                         reason: "now-playing-disappear",
                         cacheServices: cacheServices
                     )

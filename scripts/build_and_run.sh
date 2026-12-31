@@ -328,7 +328,7 @@ open_app() {
     if [ -n "$MALLOC_STACK_LOGGING" ]; then
         env_args+=(--env "MallocStackLogging=$MALLOC_STACK_LOGGING")
     fi
-    # Darwin-notification UI actions for local memory measurement (DebugUIHooks).
+    # Darwin-notification UI actions for local memory measurement (DebugUIActions).
     if [ -n "${KMGCCC_DEBUG_UI_HOOKS:-}" ]; then
         env_args+=(--env "KMGCCC_DEBUG_UI_HOOKS=$KMGCCC_DEBUG_UI_HOOKS")
     fi

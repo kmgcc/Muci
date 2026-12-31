@@ -612,7 +612,7 @@ struct FullscreenPlayerView: View {
         if hostContext == .systemFullscreenSpace {
             let cacheServices = self.cacheServices
             skinSession.perform {
-                await CacheManager.purgePresentationMemoryCaches(
+                await AppCaches.purgePresentationMemoryCaches(
                     reason: "fullscreen-player-view-disappeared-\(hostContext.rawValue)",
                     cacheServices: cacheServices
                 )

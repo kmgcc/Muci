@@ -46,7 +46,7 @@ final class StorageUsageModel {
         busyCategories.formUnion(pending)
         defer { busyCategories.subtract(pending) }
         for category in pending {
-            await CacheManager.clear(category, services: services)
+            await AppCaches.clear(category, services: services)
         }
     }
 

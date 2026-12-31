@@ -894,7 +894,7 @@ private final class BKArtBackgroundLayerView: NSView {
         backgroundController = nil
         trackID = nil
         tearDownRootLayer()
-        CacheManager.trimProcessMemory()
+        ProcessMemory.trim()
         FSDiagnostics.emit("BKArtBackground.prepareForDismissal END t=\(String(format: "%.4f", ProcessInfo.processInfo.systemUptime))", category: .ui)
     }
 
@@ -3502,7 +3502,7 @@ private final class BKArtBackgroundLayerView: NSView {
         }
         layer?.sublayers = nil
         // Let the display cycle commit layer removal after teardown finishes.
-        CacheManager.trimProcessMemory()
+        ProcessMemory.trim()
     }
 
     private func ensureRootLayerIfNeeded() {

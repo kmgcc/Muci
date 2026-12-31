@@ -10,7 +10,7 @@ import Foundation
 /// Whether this launch is an automated test run, started with
 /// `KMGCCC_TEST_MODE=1`.
 ///
-/// Test mode installs `DebugUIHooks` and holds back what the App shows on its
+/// Test mode installs `DebugUIActions` and holds back what the App shows on its
 /// own initiative: prompts, guides, update checks and the seasonal decoration.
 /// Whatever a run asks for explicitly still appears. Prompt state is read as
 /// usual and written to a scratch domain (see `PromptDebugLaunchOptions`), so

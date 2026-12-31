@@ -16,7 +16,7 @@ prints one JSON object and appends it to results/<date>.jsonl next to this file.
     bench.py activate <libraryID>                           offline switch: quit, set registry active library, launch
     bench.py guard <pid> [--limit-mb 4096]                  SIGKILL the App past a footprint limit (launch starts one)
     bench.py launch | quit                                  start (unattended + UI hooks) / stop Muci Dev, no rebuild
-    bench.py ui <action> [--label L]                        DebugUIHooks Darwin notification + probe
+    bench.py ui <action> [--label L]                        DebugUIActions Darwin notification + probe
     bench.py logs [--last 5m] [--grep TEXT]                 App log text (public in unattended launches)
 
 Main-thread responsiveness is approximated by `probe`: system.ping round trips
