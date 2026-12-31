@@ -1,4 +1,5 @@
 import Foundation
+import MuciLibraryStore
 
 // muci-library: development entry for Library V2 (implementation plan, phase 3).
 //   create <library> <name> <managed|referenced>

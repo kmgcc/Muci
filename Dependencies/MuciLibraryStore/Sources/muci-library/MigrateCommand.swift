@@ -1,4 +1,5 @@
 import Foundation
+import MuciLibraryStore
 
 // muci-library migrate <v1 library> <target .muci-migrating directory>
 func runMigrate(_ arguments: [String]) -> Never {

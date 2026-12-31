@@ -1,5 +1,6 @@
 import Foundation
 import GRDB
+import MuciLibraryStore
 
 // muci-library sortcheck <Library.sqlite>: v1 order (localizedCaseInsensitiveCompare,
 // ties by title then id) against SQL orders on stored keys.

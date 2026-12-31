@@ -1,4 +1,5 @@
 import Foundation
+import MuciLibraryStore
 
 // muci-library import <library-dir> <source-dir> [--batch N] [--reads N] [--virtual COUNT]
 // Imports a source folder (or COUNT virtual files) into a prototype library
