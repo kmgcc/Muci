@@ -11,7 +11,7 @@ elif [[ "$(uname -s)" == "Darwin" ]]; then
 fi
 "${swiftc[@]}" -swift-version 6 -default-isolation MainActor -warnings-as-errors -parse-as-library \
   -module-cache-path "$WORK/modules" \
-  "$ROOT/kmgccc_player/Services/ExternalPlayback/ExternalPlaybackAccessState.swift" \
-  "$ROOT/kmgccc_player/Services/ExternalPlayback/ExternalPlaybackAccessCopy.swift" \
+  "$ROOT/Dependencies/MuciPlayer/Sources/MuciPlayer/ExternalPlayback/ExternalPlaybackAccessState.swift" \
+  "$ROOT/Dependencies/MuciPlayer/Sources/MuciPlayer/ExternalPlayback/ExternalPlaybackAccessCopy.swift" \
   "$ROOT/Tests/ExternalPlaybackAccessRegressionTests.swift" -o "$WORK/regression"
 "$WORK/regression"

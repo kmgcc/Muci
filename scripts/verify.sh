@@ -132,7 +132,7 @@ standalone_regressions() {
   COST_BOUNDED_CACHE_EXECUTABLE="$WORK_DIR/cost-bounded-cache-regression"
   run_step "CostBoundedCache regression" 180 \
     xcrun swiftc -parse-as-library \
-      "$ROOT/kmgccc_player/Utilities/CostBoundedCache.swift" \
+      "$ROOT/Dependencies/MuciInterface/Sources/MuciInterface/Utilities/CostBoundedCache.swift" \
       "$ROOT/Tests/CostBoundedCacheRegressionTests.swift" \
       -o "$COST_BOUNDED_CACHE_EXECUTABLE"
   run_step "CostBoundedCache regression execution" 60 "$COST_BOUNDED_CACHE_EXECUTABLE"
@@ -140,7 +140,7 @@ standalone_regressions() {
   ARTWORK_CACHE_GENERATION_EXECUTABLE="$WORK_DIR/artwork-cache-generation-regression"
   run_step "Artwork cache generation regression" 180 \
     xcrun swiftc -swift-version 6 -parse-as-library \
-      "$ROOT/kmgccc_player/Services/Artwork/FastArtworkMemoryCache.swift" \
+      "$ROOT/Dependencies/MuciPlayer/Sources/MuciPlayer/Artwork/FastArtworkMemoryCache.swift" \
       "$ROOT/Tests/FastArtworkMemoryCacheGenerationRegressionTests.swift" \
       -o "$ARTWORK_CACHE_GENERATION_EXECUTABLE"
   run_step "Artwork cache generation regression execution" 60 "$ARTWORK_CACHE_GENERATION_EXECUTABLE"

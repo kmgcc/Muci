@@ -4,7 +4,7 @@
 //
 //  Run with:
 //    swiftc -parse-as-library \
-//      kmgccc_player/Utilities/CostBoundedCache.swift \
+//      Dependencies/MuciInterface/Sources/MuciInterface/Utilities/CostBoundedCache.swift \
 //      Tests/CostBoundedCacheRegressionTests.swift \
 //      -o /tmp/cost_bounded_cache_regression && /tmp/cost_bounded_cache_regression
 //

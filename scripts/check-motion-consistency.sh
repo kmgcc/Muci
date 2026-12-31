@@ -73,7 +73,7 @@ is_allowlisted() {
       kmgccc_player/Views/Fullscreen/FullscreenMiniPlayerView.swift|\
       kmgccc_player/Views/Fullscreen/FullscreenPlayerView.swift|\
       kmgccc_player/Views/Fullscreen/FullscreenLeadingControlsPill.swift|\
-      kmgccc_player/Views/Controls/ExpandableVolumeControl.swift)
+      Dependencies/MuciSkins/Sources/MuciSkins/Views/Controls/ExpandableVolumeControl.swift)
         printf 'explicit foreground rendering transaction isolation'
         return 0
         ;;
@@ -85,7 +85,7 @@ is_allowlisted() {
     return 0
   fi
 
-  if [[ "$path" == kmgccc_player/Skins/NowPlaying/KmgcccCassetteSkin.swift && "$text" == *kmgLookTransitionAnimation* ]]; then
+  if [[ "$path" == Dependencies/MuciSkins/Sources/MuciSkins/NowPlaying/KmgcccCassetteSkin.swift && "$text" == *kmgLookTransitionAnimation* ]]; then
     printf 'registered cassette artwork transition'
     return 0
   fi
@@ -97,13 +97,13 @@ is_allowlisted() {
         return 0
       fi
       ;;
-    kmgccc_player/Views/Controls/SeamlessMarqueeText.swift)
+    Dependencies/MuciInterface/Sources/MuciInterface/Views/Controls/SeamlessMarqueeText.swift)
       if [[ "$text" == *'CAKeyframeAnimation'* || "$text" == *'CAMediaTimingFunction(name: .linear)'* ]]; then
         printf 'continuous linear marquee loop and synchronized edge mask'
         return 0
       fi
       ;;
-    kmgccc_player/Views/NowPlaying/LedMeterView.swift)
+    Dependencies/MuciSkins/Sources/MuciSkins/Views/NowPlaying/LedMeterView.swift)
       if [[ "$text" == *'TimelineView(.animation'* ]]; then
         printf 'TimelineView cadence for meter rendering'
         return 0
@@ -113,7 +113,7 @@ is_allowlisted() {
         return 0
       fi
       ;;
-    kmgccc_player/Skins/NowPlaying/CapsuleSpectrumHostView.swift)
+    Dependencies/MuciSkins/Sources/MuciSkins/NowPlaying/CapsuleSpectrumHostView.swift)
       if [[ "$text" == *'///'* || "$text" == *'//'* ]]; then
         printf 'documentation for continuous spectrum follower'
         return 0
@@ -123,7 +123,7 @@ is_allowlisted() {
         return 0
       fi
       ;;
-    kmgccc_player/Skins/NowPlaying/KmgcccCassetteSkin.swift)
+    Dependencies/MuciSkins/Sources/MuciSkins/NowPlaying/KmgcccCassetteSkin.swift)
       if [[ "$text" == *kmgLookTransitionAnimation* ]]; then
         printf 'registered cassette artwork transition'
         return 0
@@ -133,7 +133,7 @@ is_allowlisted() {
         return 0
       fi
       ;;
-    kmgccc_player/Views/NowPlaying/BKArtBackgroundView.swift)
+    Dependencies/MuciSkins/Sources/MuciSkins/Views/NowPlaying/BKArtBackgroundView.swift)
       if [[ "$text" == *cubicBezier* || "$text" == *easeOutQuint* || "$text" == *easeInQuint* ]]; then
         printf 'continuous background particle choreography'
         return 0
@@ -145,27 +145,27 @@ is_allowlisted() {
         return 0
       fi
       ;;
-    kmgccc_player/Skins/SceneV2/SkinNodeStyle.swift)
+    Dependencies/MuciSkins/Sources/MuciSkins/SceneV2/SkinNodeStyle.swift)
       if [[ "$text" == *'MotionSpec('* ]]; then
         printf 'skin-authored token overrides translated into MotionKit specs'
         return 0
       fi
       ;;
     kmgccc_player/Skins/NowPlaying/SkinSceneNativeLyricsLifecycle.swift|\
-    kmgccc_player/Services/Lyrics/NativeLyricsSurface.swift|\
-    kmgccc_player/Services/Lyrics/NativeLyricsConfigurationMapper.swift)
+    Dependencies/MuciLyrics/Sources/MuciLyrics/Lyrics/NativeLyricsSurface.swift|\
+    Dependencies/MuciLyrics/Sources/MuciLyrics/Lyrics/NativeLyricsConfigurationMapper.swift)
       if [[ "$text" == *reduceMotion* || "$text" == *enableSpring* ]]; then
         printf 'lyrics spring opt-out forwarded to the MelismaKit surface; lyrics animation stays outside MotionKit'
         return 0
       fi
       ;;
-    kmgccc_player/Skins/SceneV2/SkinSceneComet.swift)
+    Dependencies/MuciSkins/Sources/MuciSkins/SceneV2/SkinSceneComet.swift)
       if [[ "$text" == *SkinCometPath.smooth* ]]; then
         printf 'continuous comet flight arc and trail fade along the drawn path'
         return 0
       fi
       ;;
-    kmgccc_player/Skins/SceneV2/SkinGPULayer.swift)
+    Dependencies/MuciSkins/Sources/MuciSkins/SceneV2/SkinGPULayer.swift)
       if [[ "$text" == *SkinCometPath.smooth* ]]; then
         printf 'continuous comet flight arc and trail fade along the drawn path, as the Canvas renderer draws it'
         return 0

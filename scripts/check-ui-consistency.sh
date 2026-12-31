@@ -64,6 +64,10 @@ done
 
 is_ui_source() {
   case "$1" in
+    # A skin draws its own look; only the pages around skins follow the interface rules.
+    Dependencies/MuciSkins/Sources/MuciSkins/SceneV2/*|Dependencies/MuciSkins/Sources/MuciSkins/NowPlaying/*|Dependencies/MuciSkins/Sources/MuciSkins/Skins/*|Dependencies/MuciSkins/Sources/MuciSkins/Rendering/*)
+      return 1
+      ;;
     kmgccc_player/Views/*.swift|kmgccc_player/AppKit/*.swift|kmgccc_player/Services/*Dialog.swift|kmgccc_player/Utilities/*.swift|Dependencies/Muci*/Sources/*.swift)
       return 0
       ;;
@@ -89,6 +93,11 @@ changed_paths() {
   fi
 }
 
+renames=""
+if ((!audit_all && explicit_count == 0)); then
+  renames="$(git diff --name-status --find-renames --diff-filter=R "$base_ref" --)"
+fi
+
 read_scan_content() {
   local path="$1"
 
@@ -98,7 +107,10 @@ read_scan_content() {
   fi
 
   if git ls-files --error-unmatch -- "$path" >/dev/null 2>&1; then
-    git diff --no-ext-diff --unified=0 "$base_ref" -- "$path" |
+    # A moved file is compared with where it was, so only its changed lines count.
+    local moved_from
+    moved_from="$(printf '%s\n' "$renames" | awk -F'\t' -v path="$path" '$3 == path { print $2; exit }')"
+    git diff --no-ext-diff --find-renames --unified=0 "$base_ref" -- "$path" ${moved_from:+"$moved_from"} |
       sed -n '/^+++/! s/^+//p'
   else
     sed -n '1,$p' "$path"
