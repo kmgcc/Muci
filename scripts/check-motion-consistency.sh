@@ -47,14 +47,14 @@ while (($# > 0)); do
 done
 
 is_swift_source() {
-  [[ "$1" == kmgccc_player/*.swift ]]
+  [[ "$1" == kmgccc_player/*.swift || "$1" == Dependencies/Muci*/Sources/*.swift ]]
 }
 
 scan_paths() {
   if ((${#explicit_paths[@]} > 0)); then
     printf '%s\n' "${explicit_paths[@]}"
   elif ((scan_all)); then
-    rg --files kmgccc_player -g '*.swift'
+    rg --files kmgccc_player Dependencies/Muci*/Sources -g '*.swift'
   else
     {
       git diff --name-only --diff-filter=ACMRTUXB HEAD --

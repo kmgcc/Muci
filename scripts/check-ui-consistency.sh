@@ -64,7 +64,7 @@ done
 
 is_ui_source() {
   case "$1" in
-    kmgccc_player/Views/*.swift|kmgccc_player/AppKit/*.swift|kmgccc_player/Services/*Dialog.swift|kmgccc_player/Utilities/*.swift)
+    kmgccc_player/Views/*.swift|kmgccc_player/AppKit/*.swift|kmgccc_player/Services/*Dialog.swift|kmgccc_player/Utilities/*.swift|Dependencies/Muci*/Sources/*.swift)
       return 0
       ;;
     *)
@@ -79,7 +79,8 @@ changed_paths() {
       'kmgccc_player/Views' \
       'kmgccc_player/AppKit' \
       'kmgccc_player/Services' \
-      'kmgccc_player/Utilities'
+      'kmgccc_player/Utilities' \
+      'Dependencies/Muci*/Sources'
   else
     {
       git diff --name-only --diff-filter=ACMRTUXB "$base_ref" --
