@@ -11,6 +11,7 @@ import CoreImage
 import ImageIO
 import MotionKit
 import MuciAudio
+import MuciColor
 import QuartzCore
 import SwiftUI
 

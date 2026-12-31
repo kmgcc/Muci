@@ -11,6 +11,7 @@ import CoreImage
 import CryptoKit
 import MotionKit
 import MuciAudio
+import MuciColor
 import SwiftUI
 
 struct RotatingCoverSkin: NowPlayingSkin {

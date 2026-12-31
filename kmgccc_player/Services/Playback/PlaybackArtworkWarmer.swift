@@ -7,6 +7,7 @@
 
 import AppKit
 import Foundation
+import MuciBackgroundWork
 
 /// Preloads the current track and a small neighbouring queue window.
 ///

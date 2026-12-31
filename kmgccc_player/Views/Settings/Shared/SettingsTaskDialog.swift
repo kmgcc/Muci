@@ -5,6 +5,7 @@
 //  Shared settings task dialog components.
 //
 
+import MuciColor
 import PopupKit
 import SwiftUI
 

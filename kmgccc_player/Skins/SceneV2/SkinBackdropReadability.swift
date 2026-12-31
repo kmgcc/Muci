@@ -1,3 +1,4 @@
+import MuciColor
 import SwiftUI
 
 /// One coordinate space and source for the whole scene, including host overlays

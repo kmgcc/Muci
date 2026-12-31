@@ -8,6 +8,7 @@
 //
 
 import ImageIO
+import MuciColor
 import SwiftUI
 import UniformTypeIdentifiers
 

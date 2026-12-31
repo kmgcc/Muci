@@ -8,6 +8,8 @@
 
 import AppKit
 import MotionKit
+import MuciColor
+import MuciFoundation
 import SwiftUI
 
 struct TrackRowModel: Identifiable, Equatable {

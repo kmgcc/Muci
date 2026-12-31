@@ -7,6 +7,7 @@
 //
 
 import MotionKit
+import MuciColor
 import SwiftUI
 
 /// What the panel shows. Each page after the features has its own, and so

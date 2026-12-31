@@ -5,6 +5,7 @@ import PlayerAutomationIPC
 import PlayerAutomationProtocol
 import XCTest
 @testable import kmgccc_player
+@testable import MuciBackgroundWork
 
 /// design §19: the control interface on a library, asked over its real
 /// socket.

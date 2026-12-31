@@ -3,6 +3,7 @@ import Foundation
 import MelismaKit
 import MelismaModel
 import MelismaTTML
+import MuciColor
 import Observation
 import SwiftUI
 

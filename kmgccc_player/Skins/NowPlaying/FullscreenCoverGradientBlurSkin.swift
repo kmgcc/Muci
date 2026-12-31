@@ -7,6 +7,8 @@
 
 import AppKit
 import MotionKit
+import MuciBackgroundWork
+import MuciColor
 import MuciFoundation
 import SwiftUI
 

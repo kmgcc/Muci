@@ -1,4 +1,5 @@
 import MotionKit
+import MuciColor
 import SwiftUI
 
 /// Two-row palette: a real glass button and a compact name in each capsule.

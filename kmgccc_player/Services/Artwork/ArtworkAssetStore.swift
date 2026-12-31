@@ -8,6 +8,7 @@
 import AppKit
 import Foundation
 import ImageIO
+import MuciColor
 
 struct ArtworkColorCacheLookup: Sendable {
     let isCached: Bool

@@ -10,6 +10,7 @@
 
 import Foundation
 import MuciAudio
+import MuciBackgroundWork
 import MuciLibraryStore
 import Observation
 import PlayerAutomationProtocol

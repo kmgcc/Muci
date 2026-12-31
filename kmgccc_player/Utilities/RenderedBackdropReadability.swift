@@ -30,6 +30,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import MuciColor
 
 /// A rectangle in normalized [0,1] backdrop coordinates, top-left origin.
 nonisolated struct NormalizedReadabilityRegion: Sendable, Equatable {

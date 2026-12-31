@@ -6,6 +6,7 @@
 //
 
 import AppKit
+import MuciColor
 
 struct PlaylistArtworkSnapshot: Sendable {
     let id: UUID

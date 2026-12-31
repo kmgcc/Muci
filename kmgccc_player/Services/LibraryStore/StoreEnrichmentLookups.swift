@@ -10,6 +10,7 @@
 
 import Foundation
 import MuciLibraryStore
+import MuciMetadata
 
 @MainActor
 struct StoreEnrichmentLookups {

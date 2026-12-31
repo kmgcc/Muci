@@ -8,6 +8,7 @@
 
 import SwiftUI
 import AppKit
+import MuciMetadata
 
 /// A horizontal scrollable strip of cover candidate thumbnails.
 /// Shows resolution badge on each thumbnail and highlights the selected one.

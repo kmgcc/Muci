@@ -8,6 +8,8 @@
 import AppKit
 import Observation
 import Foundation
+import MuciBackgroundWork
+import MuciMetadata
 
 nonisolated private struct CoverDownloadProcessResult: Sendable {
     var exitStatus: Int32?

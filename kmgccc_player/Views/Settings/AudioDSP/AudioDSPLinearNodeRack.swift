@@ -14,6 +14,7 @@
 
 import MotionKit
 import MuciAudio
+import MuciColor
 import SwiftUI
 
 struct AudioDSPLinearNodeRack: View {

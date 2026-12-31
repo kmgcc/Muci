@@ -10,6 +10,7 @@
 
 import AppKit
 import MotionKit
+import MuciColor
 import MuciFoundation
 import MuciLibraryStore
 import SwiftUI

@@ -6,6 +6,7 @@
 //  Provides a consistent placeholder style across the app for missing/empty artwork.
 //
 
+import MuciColor
 import SwiftUI
 
 /// Unified placeholder view for artwork across the app.

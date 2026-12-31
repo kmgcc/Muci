@@ -148,7 +148,7 @@ standalone_regressions() {
   DEVICE_TELEMETRY_EXECUTABLE="$WORK_DIR/device-telemetry-regression"
   run_step "DeviceTelemetry regression" 180 \
     xcrun swiftc -parse-as-library \
-      "$ROOT/kmgccc_player/Services/Telemetry/DeviceTelemetryClassifier.swift" \
+      "$ROOT/Dependencies/MuciFoundation/Sources/MuciFoundation/DeviceTelemetryClassifier.swift" \
       "$ROOT/Tests/DeviceTelemetryClassifierRegressionTests.swift" \
       -o "$DEVICE_TELEMETRY_EXECUTABLE"
   run_step "DeviceTelemetry regression execution" 60 "$DEVICE_TELEMETRY_EXECUTABLE"

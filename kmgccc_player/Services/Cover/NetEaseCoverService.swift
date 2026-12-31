@@ -8,6 +8,7 @@
 import AppKit
 import Observation
 import Foundation
+import MuciMetadata
 
 @Observable
 @MainActor

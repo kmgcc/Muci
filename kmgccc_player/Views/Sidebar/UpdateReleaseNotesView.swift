@@ -5,6 +5,7 @@
 //  The release notes of an update, laid out from their Markdown.
 //
 
+import MuciColor
 import PopupKit
 import SwiftUI
 

@@ -1,4 +1,5 @@
 import Foundation
+import MuciBackgroundWork
 
 extension MusicEnrichmentService {
     /// Resolves an album default without starting a provider or changing the

@@ -8,6 +8,8 @@
 import AppKit
 import Foundation
 import ImageIO
+import MuciBackgroundWork
+import MuciColor
 import MuciFoundation
 import UniformTypeIdentifiers
 

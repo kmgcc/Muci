@@ -11,6 +11,8 @@
 //  their songs.
 //
 
+import MuciBackgroundWork
+import MuciColor
 import MuciFoundation
 import MuciLibraryStore
 import SwiftUI

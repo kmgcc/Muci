@@ -9,6 +9,8 @@
 import AppKit
 import MelismaControls
 import MotionKit
+import MuciColor
+import MuciFoundation
 import SwiftUI
 
 /// Mini player bar with true Liquid Glass capsule effect.

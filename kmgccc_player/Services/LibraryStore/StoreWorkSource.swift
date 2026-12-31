@@ -10,6 +10,7 @@
 //
 
 import Foundation
+import MuciBackgroundWork
 import MuciFoundation
 import MuciLibraryStore
 import Observation

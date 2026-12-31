@@ -1,5 +1,6 @@
 import Foundation
 import MuciFoundation
+import MuciMetadata
 import Observation
 
 nonisolated protocol MusicEnrichmentFetching: Sendable {

@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import MuciBackgroundWork
 
 /// Has the next queued song's content, lyrics included, read as upcoming
 /// work of the App scheduler, so it is there when the song starts. Only the

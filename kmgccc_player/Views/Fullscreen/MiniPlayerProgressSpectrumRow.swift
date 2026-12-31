@@ -9,6 +9,7 @@
 import Foundation
 import MotionKit
 import MuciAudio
+import MuciColor
 import SwiftUI
 
 /// Unified row containing progress bar and optional spectrum visualizer.

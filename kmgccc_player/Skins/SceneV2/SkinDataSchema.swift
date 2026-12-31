@@ -1,5 +1,6 @@
 import AppKit
 import MotionKit
+import MuciColor
 import SwiftUI
 
 /// How often a value can change. The renderer evaluates frame-tier expressions in a display

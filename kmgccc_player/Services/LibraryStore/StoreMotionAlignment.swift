@@ -8,6 +8,7 @@
 
 import AVFoundation
 import Foundation
+import MuciBackgroundWork
 import MuciLibraryStore
 
 @MainActor

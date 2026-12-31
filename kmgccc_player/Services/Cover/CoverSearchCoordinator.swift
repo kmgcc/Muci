@@ -10,6 +10,7 @@ import AppKit
 import Observation
 import Foundation
 import MuciFoundation
+import MuciMetadata
 
 /// Coordinates cover search from multiple sources, merges results, and manages selection.
 @Observable

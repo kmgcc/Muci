@@ -1,6 +1,8 @@
 import AppKit
 import MotionKit
 import MuciAudio
+import MuciBackgroundWork
+import MuciColor
 import MuciLibraryStore
 import PopupKit
 import SwiftUI

@@ -9,6 +9,7 @@
 
 import Foundation
 import MuciAudio
+import MuciBackgroundWork
 import MuciLibraryStore
 
 @MainActor

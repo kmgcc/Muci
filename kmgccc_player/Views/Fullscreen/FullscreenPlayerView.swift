@@ -12,6 +12,7 @@ import Foundation
 import MelismaKit
 import MotionKit
 import MuciAudio
+import MuciColor
 import MuciFoundation
 import SwiftUI
 

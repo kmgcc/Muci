@@ -8,8 +8,11 @@
 //
 
 import MuciAudio
+import MuciBackgroundWork
+import MuciColor
 import MuciFoundation
 import MuciLibraryStore
+import MuciMetadata
 import SwiftUI
 
 struct BackgroundTasksSettingsView: View {

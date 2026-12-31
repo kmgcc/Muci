@@ -8,6 +8,7 @@
 
 import AppKit
 import Foundation
+import MuciColor
 
 final class ArtworkAssetSnapshot: NSObject, Sendable {
     let trackID: UUID

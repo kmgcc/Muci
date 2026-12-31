@@ -1,5 +1,6 @@
 import AppKit
 import MotionKit
+import MuciFoundation
 import SwiftUI
 
 /// Animates the complete native scene above the unchanged main window.

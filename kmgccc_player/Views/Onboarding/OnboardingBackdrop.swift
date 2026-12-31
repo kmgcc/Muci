@@ -7,6 +7,7 @@
 
 import AppKit
 import MotionKit
+import MuciColor
 import SwiftUI
 
 /// Covers the whole window. An image named `OnboardingBackdrop` in the asset

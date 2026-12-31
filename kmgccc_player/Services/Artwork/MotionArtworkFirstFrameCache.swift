@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreGraphics
 import Foundation
+import MuciBackgroundWork
 
 /// Raw, oriented video frames only. Skin-specific processing stays on the
 /// visible surface, so prefetch never creates players or renders hidden skins.

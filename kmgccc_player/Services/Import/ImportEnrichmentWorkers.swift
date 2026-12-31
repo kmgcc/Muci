@@ -11,6 +11,7 @@ import Combine
 import CoreServices
 import Foundation
 import MuciFoundation
+import MuciMetadata
 import SwiftUI
 import UniformTypeIdentifiers
 

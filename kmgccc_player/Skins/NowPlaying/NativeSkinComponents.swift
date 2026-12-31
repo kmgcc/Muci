@@ -2,6 +2,7 @@ import AppKit
 import MelismaControls
 import MotionKit
 import MuciAudio
+import MuciColor
 import SwiftUI
 
 enum NativeSkinComponents {

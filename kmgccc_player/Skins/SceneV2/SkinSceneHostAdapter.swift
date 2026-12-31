@@ -1,4 +1,5 @@
 import AppKit
+import MuciColor
 import SwiftUI
 
 /// Everything a scene takes from the App that hosts it. The engine names no App service: the

@@ -38,6 +38,8 @@
 
 import AppKit
 import Combine
+import MuciBackgroundWork
+import MuciColor
 import MuciFoundation
 import QuartzCore
 import SwiftUI

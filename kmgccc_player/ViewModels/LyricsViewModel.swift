@@ -8,6 +8,7 @@
 
 import Foundation
 import MelismaKit
+import MuciColor
 import MuciFoundation
 import SwiftUI
 

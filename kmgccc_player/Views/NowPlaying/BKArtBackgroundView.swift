@@ -11,6 +11,7 @@
 import AppKit
 import Combine
 import MotionKit
+import MuciColor
 import MuciFoundation
 import QuartzCore
 import SwiftUI

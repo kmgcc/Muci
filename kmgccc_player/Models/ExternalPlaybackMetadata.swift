@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import MuciMetadata
 
 struct ExternalPlaybackRawMetadata: Codable, Equatable, Sendable {
     var source: PlaybackSource

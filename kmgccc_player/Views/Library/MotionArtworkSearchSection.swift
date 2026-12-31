@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import MuciColor
 import SwiftUI
 import UniformTypeIdentifiers
 

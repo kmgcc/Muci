@@ -1,4 +1,6 @@
 import Foundation
+import MuciBackgroundWork
+import MuciMetadata
 import Observation
 
 @Observable

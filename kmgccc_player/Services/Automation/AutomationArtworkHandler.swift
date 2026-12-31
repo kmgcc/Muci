@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 import ImageIO
 import MuciLibraryStore
+import MuciMetadata
 import PlayerAutomationProtocol
 import UniformTypeIdentifiers
 

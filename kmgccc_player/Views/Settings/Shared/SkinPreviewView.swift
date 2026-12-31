@@ -9,6 +9,7 @@
 
 import AppKit
 import ImageIO
+import MuciColor
 import SwiftUI
 
 struct SkinPreviewView: View {

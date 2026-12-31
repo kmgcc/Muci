@@ -9,6 +9,7 @@
 import Foundation
 import MuciFoundation
 import MuciLibraryStore
+import MuciMetadata
 
 @MainActor
 struct StoreAlbumOrdering {

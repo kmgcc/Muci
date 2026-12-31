@@ -7,6 +7,7 @@
 
 import AppKit
 import Foundation
+import MuciBackgroundWork
 
 enum PlaylistArtworkVariant: String, Sendable {
     case rowLow

@@ -7,8 +7,10 @@
 //
 
 import Foundation
+import MuciBackgroundWork
 import MuciFoundation
 import MuciLibraryStore
+import MuciMetadata
 import PlayerAutomationProtocol
 
 /// How a job tells its library about itself.

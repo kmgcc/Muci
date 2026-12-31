@@ -11,6 +11,7 @@ import AppKit
 import MelismaControls
 import MelismaKit
 import MotionKit
+import MuciColor
 import PopupKit
 import SwiftUI
 

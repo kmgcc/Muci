@@ -9,6 +9,7 @@
 //
 
 import MuciFoundation
+import MuciMetadata
 import SwiftUI
 
 struct TrackEditSheet: View {

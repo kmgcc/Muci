@@ -12,6 +12,7 @@ import Combine
 import MelismaKit
 import MotionKit
 import MuciAudio
+import MuciColor
 import MuciFoundation
 import OSLog
 import SwiftUI

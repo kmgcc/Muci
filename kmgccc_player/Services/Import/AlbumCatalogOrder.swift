@@ -11,6 +11,7 @@
 import Foundation
 import MuciFoundation
 import MuciLibraryStore
+import MuciMetadata
 
 /// One album whose catalog order could not be resolved. The import finishes
 /// normally; these are collected and surfaced together after the task.

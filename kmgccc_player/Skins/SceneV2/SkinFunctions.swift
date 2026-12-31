@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import MotionKit
+import MuciColor
 
 /// The fixed function table of the expression language: maths, interpolation, colour, text,
 /// lists, time and the few data functions that take arguments (spectrum, lyric context).

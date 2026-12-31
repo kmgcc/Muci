@@ -6,6 +6,7 @@
 //
 
 import AppKit
+import MuciColor
 import SwiftUI
 
 nonisolated enum FullscreenMiniPlayerBlendStyle: Equatable, Sendable {

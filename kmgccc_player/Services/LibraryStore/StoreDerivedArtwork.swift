@@ -8,6 +8,7 @@
 
 import AppKit
 import Foundation
+import MuciBackgroundWork
 import MuciFoundation
 import MuciLibraryStore
 

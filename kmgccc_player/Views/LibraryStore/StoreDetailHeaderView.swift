@@ -11,6 +11,8 @@
 //
 
 import MotionKit
+import MuciBackgroundWork
+import MuciColor
 import MuciFoundation
 import MuciLibraryStore
 import SwiftUI

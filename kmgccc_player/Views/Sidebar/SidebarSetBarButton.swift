@@ -1,5 +1,6 @@
 import MotionKit
 import MuciAudio
+import MuciColor
 import SwiftUI
 
 /// Shared by the live bar, the editor and the floating drag image.

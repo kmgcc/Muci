@@ -9,6 +9,7 @@
 
 import AppKit
 import Foundation
+import MuciColor
 
 nonisolated enum ColorSystemDiagnostic {
 

@@ -10,8 +10,10 @@ import AppKit
 import AVFoundation
 import Combine
 import MuciAudio
+import MuciBackgroundWork
 import MuciFoundation
 import MuciLibraryStore
+import MuciMetadata
 
 @MainActor
 final class AppSessionHost: ObservableObject {

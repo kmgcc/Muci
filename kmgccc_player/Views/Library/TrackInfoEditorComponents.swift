@@ -7,6 +7,8 @@
 //  the album and artist editors.
 //
 
+import MuciColor
+import MuciMetadata
 import PopupKit
 import SwiftUI
 

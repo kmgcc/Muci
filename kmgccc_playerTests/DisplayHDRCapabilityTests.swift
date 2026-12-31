@@ -1,5 +1,6 @@
 import XCTest
 @testable import kmgccc_player
+@testable import MuciColor
 
 @MainActor
 final class DisplayHDRCapabilityTests: XCTestCase {

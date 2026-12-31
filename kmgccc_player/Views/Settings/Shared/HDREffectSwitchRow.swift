@@ -6,6 +6,7 @@
 //  HDR or EDR headroom; disabled on pure SDR output.
 //
 
+import MuciColor
 import SwiftUI
 
 struct HDREffectSwitchRow: View {

@@ -10,6 +10,7 @@
 import Foundation
 import MuciFoundation
 import MuciLibraryStore
+import MuciMetadata
 import Observation
 
 struct LibraryCompletionOptions: Equatable, Sendable {

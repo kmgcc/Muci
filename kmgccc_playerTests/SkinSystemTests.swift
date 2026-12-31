@@ -4,6 +4,7 @@ import Foundation
 import SwiftUI
 import XCTest
 @testable import kmgccc_player
+@testable import MuciColor
 
 final class SkinSystemTests: XCTestCase {
     @MainActor

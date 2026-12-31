@@ -6,6 +6,7 @@
 //  page shows; only the device now playing can be edited.
 //
 
+import MuciColor
 import PopupKit
 import SwiftUI
 

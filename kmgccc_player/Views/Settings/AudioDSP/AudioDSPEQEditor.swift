@@ -6,6 +6,7 @@
 //
 
 import MuciAudio
+import MuciColor
 import SwiftUI
 
 struct AudioDSPEQEditor: View, Equatable {

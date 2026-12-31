@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import MuciColor
 
 nonisolated enum BKExtractedPalettePolicy {
     static var fallbackPalette: [NSColor] {

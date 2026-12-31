@@ -6,6 +6,7 @@
 //  Lightweight SwiftUI color tokens still used by library rows.
 //
 
+import MuciColor
 import SwiftUI
 
 /// Color design tokens for kmgccc_player.

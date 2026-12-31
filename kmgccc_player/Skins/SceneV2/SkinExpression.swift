@@ -1,4 +1,5 @@
 import Foundation
+import MuciColor
 
 /// The scene expression language: arithmetic, comparison, conditionals, member access and a
 /// fixed function table. There are no loops, assignments or user functions, so the cost of

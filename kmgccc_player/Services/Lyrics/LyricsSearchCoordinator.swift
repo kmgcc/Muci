@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import MuciMetadata
 
 /// A progressive update emitted while a lyric search is running.
 enum LyricsSearchUpdate: Sendable {

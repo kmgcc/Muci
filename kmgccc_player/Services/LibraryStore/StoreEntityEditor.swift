@@ -10,6 +10,7 @@
 
 import Foundation
 import MuciLibraryStore
+import MuciMetadata
 
 nonisolated struct ArtistEditDraft: Equatable, Sendable {
     var name = ""

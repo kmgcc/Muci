@@ -1,4 +1,5 @@
 import Foundation
+import MuciMetadata
 
 /// Why an album group is not normalized as one unit by default.
 nonisolated enum LoudnessAlbumExclusion: String, Codable, Equatable, Sendable {

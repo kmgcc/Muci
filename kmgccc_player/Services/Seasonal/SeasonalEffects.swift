@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import Foundation
+import MuciChristmas
 
 /// 季节装饰的偏好、节期窗口调度与关闭按钮状态。场景由 `ChristmasSeasonController` 呈现。
 ///

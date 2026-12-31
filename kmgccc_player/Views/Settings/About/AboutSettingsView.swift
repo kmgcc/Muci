@@ -6,6 +6,7 @@
 //
 
 import MotionKit
+import MuciColor
 import SwiftUI
 
 /// About page with app info, licenses, and social links.

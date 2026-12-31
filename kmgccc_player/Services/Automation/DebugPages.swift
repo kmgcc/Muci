@@ -37,6 +37,8 @@
 //  recording.play       trackID, versionID: goes on from that version
 //
 
+import MuciBackgroundWork
+
 #if DEBUG
 
 import AppKit

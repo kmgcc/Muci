@@ -8,11 +8,17 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUTPUT="${TMPDIR:-/tmp}/library_normalization_regression"
+SOURCES="$ROOT/Dependencies/MuciMetadata/Sources/MuciMetadata/Text"
+WORK="$(mktemp -d "${TMPDIR:-/tmp}/library-normalization.XXXXXX")"
+trap 'rm -rf "$WORK"' EXIT
+OUTPUT="$WORK/library_normalization_regression"
+
+# The tests bring their own `Log`, so the module that has the real one is left out.
+grep -v '^import MuciFoundation$' "$SOURCES/LibraryNormalization.swift" > "$WORK/LibraryNormalization.swift"
 
 xcrun swiftc -parse-as-library \
-  "$ROOT/kmgccc_player/Services/Library/LibraryTextNormalization.swift" \
-  "$ROOT/kmgccc_player/Services/Library/LibraryNormalization.swift" \
+  "$SOURCES/LibraryTextNormalization.swift" \
+  "$WORK/LibraryNormalization.swift" \
   "$ROOT/Tests/LibraryNormalizationRegressionTests.swift" \
   -o "$OUTPUT"
 

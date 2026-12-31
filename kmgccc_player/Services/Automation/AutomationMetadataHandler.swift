@@ -1,6 +1,7 @@
 import Foundation
 import MuciFoundation
 import MuciLibraryStore
+import MuciMetadata
 import PlayerAutomationProtocol
 
 /// What the library says about songs, artists, albums and playlists, and the

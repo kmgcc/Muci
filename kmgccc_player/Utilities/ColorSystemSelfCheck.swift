@@ -31,6 +31,7 @@
 
 import AppKit
 import Foundation
+import MuciColor
 import SwiftUI
 
 #if DEBUG

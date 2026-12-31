@@ -6,6 +6,7 @@
 //
 
 import AppKit
+import MuciColor
 import SwiftUI
 
 private struct PlaybackHistoryDeletionRequest: Identifiable {

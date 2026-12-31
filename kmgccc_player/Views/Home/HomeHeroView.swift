@@ -8,7 +8,9 @@
 
 import AppKit
 import MotionKit
+import MuciColor
 import MuciFoundation
+import MuciMetadata
 import SwiftUI
 
 struct HomeHeroView: View {

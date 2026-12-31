@@ -9,6 +9,7 @@
 //
 
 import MuciAudio
+import MuciColor
 import SwiftUI
 import UniformTypeIdentifiers
 

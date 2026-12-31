@@ -1,6 +1,7 @@
 import MuciLibraryStore
 import XCTest
 @testable import kmgccc_player
+@testable import MuciBackgroundWork
 
 // MARK: - Pure policy
 

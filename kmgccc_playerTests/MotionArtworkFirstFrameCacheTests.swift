@@ -1,6 +1,7 @@
 import CoreGraphics
 import XCTest
 @testable import kmgccc_player
+@testable import MuciBackgroundWork
 
 @MainActor
 final class MotionArtworkFirstFrameCacheTests: XCTestCase {

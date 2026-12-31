@@ -6,6 +6,8 @@
 //
 
 import AppKit
+import MuciFoundation
+import MuciMetadata
 import SwiftUI
 
 struct TrackDeletionConfirmationRequest: Identifiable {

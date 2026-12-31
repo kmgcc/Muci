@@ -9,6 +9,7 @@
 import AppKit
 import MelismaControls
 import MotionKit
+import MuciColor
 import MuciFoundation
 import SwiftUI
 

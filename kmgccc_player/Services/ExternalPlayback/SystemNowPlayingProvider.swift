@@ -10,6 +10,7 @@ import Darwin
 import Foundation
 import MuciAudio
 import MuciFoundation
+import MuciMetadata
 
 nonisolated struct SystemNowPlayingArtworkPayloadCache {
     struct Snapshot: Equatable, Sendable {

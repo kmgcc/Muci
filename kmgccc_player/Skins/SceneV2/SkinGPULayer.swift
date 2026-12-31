@@ -1,6 +1,7 @@
 import AppKit
 import Metal
 import MotionKit
+import MuciColor
 import MuciFoundation
 import Observation
 import QuartzCore

@@ -8,6 +8,8 @@
 import AppKit
 import Foundation
 import ImageIO
+import MuciColor
+import MuciMetadata
 
 nonisolated struct ArtistArtworkTrackSource: Sendable {
     /// Sources are tried in this order; the first with a usable cover

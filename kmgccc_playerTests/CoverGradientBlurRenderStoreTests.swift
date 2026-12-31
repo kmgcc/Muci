@@ -4,6 +4,7 @@ import ImageIO
 import UniformTypeIdentifiers
 import XCTest
 @testable import kmgccc_player
+@testable import MuciColor
 
 final class CoverGradientBlurRenderStoreTests: XCTestCase {
     func testReadabilitySelectionMatchesExactSortedRank() {

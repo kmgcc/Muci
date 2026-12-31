@@ -14,6 +14,8 @@ import Observation
 import AppKit
 import MotionKit
 import MuciAudio
+import MuciBackgroundWork
+import MuciColor
 import MuciFoundation
 import PopupKit
 import MuciLibraryStore

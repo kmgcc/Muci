@@ -1,4 +1,5 @@
 import AppKit
+import MuciColor
 import SwiftUI
 
 struct SkinVolumeComponent: View {

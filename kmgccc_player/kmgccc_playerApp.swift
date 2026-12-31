@@ -6,6 +6,7 @@
 //
 
 import AppKit
+import MuciColor
 import MuciFoundation
 import SwiftUI
 import PlayerAutomationProtocol
@@ -95,6 +96,7 @@ struct KmgcccPlayerApp: App {
     init() {
         // Before anything reads a setting.
         AppSettings.surroundings = .app
+        ColorRenderingAdapter.isVisualizationHDRAllowed = { AppSettings.shared.audioVisualizationHDREnabled }
         // A helper or command line that quits early closes its pipe. Writing
         // to it is an error to handle; by default it ends the App.
         signal(SIGPIPE, SIG_IGN)

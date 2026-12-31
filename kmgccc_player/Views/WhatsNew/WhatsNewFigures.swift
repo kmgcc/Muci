@@ -7,6 +7,7 @@
 //
 
 import MotionKit
+import MuciColor
 import SwiftUI
 
 private struct WhatsNewCover: View {

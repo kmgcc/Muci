@@ -6,6 +6,8 @@
 //  Horizontal scrollable list for manual metadata candidate selection
 //
 
+import MuciColor
+import MuciMetadata
 import SwiftUI
 
 struct MetadataCandidateStripView: View {

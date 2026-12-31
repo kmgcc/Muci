@@ -1,4 +1,5 @@
 import Foundation
+import MuciBackgroundWork
 import MuciFoundation
 
 extension MusicEnrichmentService {

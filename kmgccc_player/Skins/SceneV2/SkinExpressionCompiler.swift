@@ -1,5 +1,6 @@
 import Foundation
 import MotionKit
+import MuciColor
 
 /// Per-evaluation inputs. `locals` holds node-scoped names: `item`, `index`, `count`,
 /// `self`, `parent`, `gesture` and the props of an author template.

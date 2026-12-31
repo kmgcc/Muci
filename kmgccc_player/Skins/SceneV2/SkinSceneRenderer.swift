@@ -1,5 +1,6 @@
 import AppKit
 import MotionKit
+import MuciColor
 import Observation
 import QuartzCore
 import SwiftUI

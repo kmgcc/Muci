@@ -1,4 +1,5 @@
 import Foundation
+import MuciMetadata
 
 /// A structured contributor attached to a track. `Track.artist` remains the
 /// original display string for compatibility; credits are the normalized,

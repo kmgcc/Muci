@@ -8,8 +8,10 @@
 //
 
 import Foundation
+import MuciBackgroundWork
 import MuciFoundation
 import MuciLibraryStore
+import MuciMetadata
 import Observation
 
 @MainActor

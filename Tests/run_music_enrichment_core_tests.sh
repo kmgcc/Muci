@@ -15,7 +15,7 @@ xcrun swiftc -swift-version 6 -parse-as-library -default-isolation MainActor \
   "$ROOT/kmgccc_player/Services/MusicEnrichment/MusicEnrichmentService+Editing.swift" \
   "$ROOT/kmgccc_player/Services/MusicEnrichment/MusicEnrichmentService+Import.swift" \
   "$ROOT/kmgccc_player/Services/MusicEnrichment/MusicEnrichmentService+AlbumMotion.swift" \
-  "$ROOT/kmgccc_player/Services/Background/BackgroundWorkContext.swift" \
+  "$ROOT/Dependencies/MuciBackgroundWork/Sources/MuciBackgroundWork/BackgroundWorkContext.swift" \
   "$ROOT/Tests/MusicEnrichmentCoreTests.swift" \
   -o "$TEST_OUTPUT_DIR/music-enrichment-core-tests"
 

@@ -7,6 +7,7 @@
 //
 
 import AppKit
+import MuciColor
 import MuciFoundation
 import SwiftUI
 

@@ -7,6 +7,7 @@
 //
 
 import AppKit
+import MuciColor
 import SwiftUI
 
 struct UnifiedNowPlayingBackground: View {
