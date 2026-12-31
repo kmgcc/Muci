@@ -50,7 +50,6 @@ let package = Package(
                 "MuciTheme",
                 .product(name: "MelismaKit", package: "melismakit"),
                 .product(name: "MelismaModel", package: "melismakit"),
-                .product(name: "MelismaTTML", package: "melismakit"),
                 .product(name: "MusicSources", package: "MusicSources"),
                 .product(name: "PlayerAutomationProtocol", package: "PlayerAutomation"),
             ],

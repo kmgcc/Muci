@@ -37,7 +37,6 @@ let package = Package(
                 .product(name: "MelismaFormats", package: "melismakit"),
                 .product(name: "MelismaKit", package: "melismakit"),
                 .product(name: "MelismaModel", package: "melismakit"),
-                .product(name: "MelismaTTML", package: "melismakit"),
             ],
             swiftSettings: settings
         ),
