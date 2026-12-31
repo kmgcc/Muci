@@ -14,10 +14,10 @@ import IOKit
 /// Every field is product-family / generation level — nothing here identifies a
 /// specific machine or user.
 public struct DeviceTelemetrySnapshot: Equatable, Sendable {
-    public let deviceFamily: String
-    public let chipTier: String
-    public let memoryGB: Int?
-    public let osMajor: String
+    public nonisolated let deviceFamily: String
+    public nonisolated let chipTier: String
+    public nonisolated let memoryGB: Int?
+    public nonisolated let osMajor: String
 }
 
 public enum DeviceTelemetryProvider {

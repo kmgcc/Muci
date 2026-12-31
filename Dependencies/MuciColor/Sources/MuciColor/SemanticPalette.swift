@@ -11,45 +11,45 @@ import MuciFoundation
 import SwiftUI
 
 public struct SemanticPalette: Equatable, Sendable {
-    public let scheme: ColorScheme
-    public let analysis: ArtworkColorAnalysis
+    public nonisolated let scheme: ColorScheme
+    public nonisolated let analysis: ArtworkColorAnalysis
 
-    public let globalAccent: NSColor
-    public let uiAccentOnDark: NSColor
-    public let uiAccentOnLight: NSColor
+    public nonisolated let globalAccent: NSColor
+    public nonisolated let uiAccentOnDark: NSColor
+    public nonisolated let uiAccentOnLight: NSColor
 
-    public let ambientSurface: NSColor
-    public let artBackgroundPrimary: NSColor
-    public let artBackgroundSecondary: NSColor
+    public nonisolated let ambientSurface: NSColor
+    public nonisolated let artBackgroundPrimary: NSColor
+    public nonisolated let artBackgroundSecondary: NSColor
 
-    public let readableTextOnArtwork: NSColor
-    public let secondaryTextOnArtwork: NSColor
+    public nonisolated let readableTextOnArtwork: NSColor
+    public nonisolated let secondaryTextOnArtwork: NSColor
 
-    public let windowLyricActive: NSColor
-    public let windowLyricInactive: NSColor
+    public nonisolated let windowLyricActive: NSColor
+    public nonisolated let windowLyricInactive: NSColor
 
-    public let fullscreenLyricBase: NSColor
-    public let fullscreenLyricInactiveBase: NSColor
+    public nonisolated let fullscreenLyricBase: NSColor
+    public nonisolated let fullscreenLyricInactiveBase: NSColor
 
-    public let coverGradientDominant: NSColor
-    public let coverGradientText: NSColor
+    public nonisolated let coverGradientDominant: NSColor
+    public nonisolated let coverGradientText: NSColor
 
     /// Unified "compress UI on top of artwork" semantic. Owned by the palette
     /// so HomeHero / Library header / Fullscreen MiniPlayer / Cover Gradient
     /// Blur overlays can share one near-mono-aware foreground decision instead
     /// of each reinventing usesDarkForeground.
-    public let readabilityProfile: ArtworkReadabilityProfile
+    public nonisolated let readabilityProfile: ArtworkReadabilityProfile
 
     /// Both polarity variants of the readability profile. Surfaces with a
     /// local contrast pass (Home Hero, Cover Blur fullscreen) pick the variant
     /// for their locally-resolved polarity; `readabilityProfile` above stays
     /// the global-polarity variant for existing consumers.
-    public let readabilityCandidates: ArtworkReadabilityCandidates
+    public nonisolated let readabilityCandidates: ArtworkReadabilityCandidates
 
     /// Both polarity variants of the Cover Gradient Blur text colour. The
     /// light variant is what Cover Blur actually renders for light foreground,
     /// so a local contrast pass scores the real on-screen colour.
-    public let coverGradientTextCandidates: CoverGradientTextCandidates
+    public nonisolated let coverGradientTextCandidates: CoverGradientTextCandidates
 
     /// Control colour for the fullscreen mini player on chrome surfaces
     /// (default liquid-glass pill). When the mini player sits directly on
@@ -57,29 +57,29 @@ public struct SemanticPalette: Equatable, Sendable {
     /// `readabilityProfile.foregroundPrimary` instead. The palette is
     /// OKLCH-lifted and crushes near-mono hue so the controls never read as
     /// faint pastels under grey covers.
-    public let miniPlayerControl: MiniPlayerControlPalette
+    public nonisolated let miniPlayerControl: MiniPlayerControlPalette
 
     /// Three luminance-mapped stops for the dark cassette assets. The skin
     /// applies this only to `tapedark` and `darkhole`; all other cassette
     /// artwork remains source-authored.
-    public let cassetteTint: CassetteTintPalette
+    public nonisolated let cassetteTint: CassetteTintPalette
 
     /// Neutralized source colours for text rendered with Plus Lighter / Plus
     /// Darker. Both polarities are generated up front so a surface can choose
     /// its locally-correct foreground without doing colour math in the view.
-    public let plusBlendText: PlusBlendTextPalette
+    public nonisolated let plusBlendText: PlusBlendTextPalette
 
     /// Tinted-neutral foreground palette for ordinary App UI (sidebar text,
     /// library lists, settings labels, Home captions). Each role is derived
     /// from `globalAccent` hue at very low OKLCH chroma, crushing to
     /// achromatic on near-mono artwork.
-    public let appForeground: AppForegroundPalette
+    public nonisolated let appForeground: AppForegroundPalette
 
     /// Centralized lyric colour decisions. Swift owns the artwork-driven hue /
     /// lightness / near-mono policy; the Web layer only receives concrete
     /// colours and keeps rendering mechanics (opacity, blend mode, masks,
     /// shadows).
-    public let lyrics: LyricsColorPalette
+    public nonisolated let lyrics: LyricsColorPalette
 
     public nonisolated init(
         scheme: ColorScheme,
@@ -770,7 +770,7 @@ public struct ArtworkReadabilityProfile: Equatable, Sendable {
     /// readable than light text. Passes through `analysis.usesDarkForeground`;
     /// callers that need a stricter gate (e.g. blurred-cover surfaces)
     /// must layer their own check on top.
-    public let usesDarkForeground: Bool
+    public nonisolated let usesDarkForeground: Bool
 
     /// Mirrors `analysis.isNearMonochrome`. Surfaced here so consumers
     /// can react without coupling to ArtworkColorAnalysis directly.
@@ -778,24 +778,24 @@ public struct ArtworkReadabilityProfile: Equatable, Sendable {
 
     /// Primary foreground for text and icons on artwork. Already
     /// near-mono-neutralised; alpha 1.0.
-    public let foregroundPrimary: NSColor
+    public nonisolated let foregroundPrimary: NSColor
 
     /// Secondary foreground (artist row, captions, time labels). Same
     /// hue/L as primary, alpha `ReadabilityProfile.secondaryAlpha`.
-    public let foregroundSecondary: NSColor
+    public nonisolated let foregroundSecondary: NSColor
 
     /// Tertiary foreground (small metadata, separators). Same hue/L,
     /// alpha `ReadabilityProfile.tertiaryAlpha`.
-    public let foregroundTertiary: NSColor
+    public nonisolated let foregroundTertiary: NSColor
 
     /// Quaternary foreground (faint separators, watermarks). Same hue/L,
     /// alpha `ReadabilityProfile.quaternaryAlpha`.
-    public let foregroundQuaternary: NSColor
+    public nonisolated let foregroundQuaternary: NSColor
 
     /// Icon-tier foreground. Same as primary today; named distinctly so
     /// a future refactor can dial in a different chroma cap for SF Symbol
     /// rendering without touching text consumers.
-    public let iconForeground: NSColor
+    public nonisolated let iconForeground: NSColor
 }
 
 /// Both foreground-polarity variants of the artwork readability profile,
@@ -806,8 +806,8 @@ public struct ArtworkReadabilityProfile: Equatable, Sendable {
 /// `SemanticPalette.readabilityProfile` is still the global-polarity variant,
 /// so existing consumers are unaffected.
 public struct ArtworkReadabilityCandidates: Equatable, Sendable {
-    public let darkOnLightBackground: ArtworkReadabilityProfile
-    public let lightOnDarkBackground: ArtworkReadabilityProfile
+    public nonisolated let darkOnLightBackground: ArtworkReadabilityProfile
+    public nonisolated let lightOnDarkBackground: ArtworkReadabilityProfile
 
     /// Selects the variant for a polarity. View-layer callers (Home Hero,
     /// Cover Blur fullscreen) are MainActor. Nonisolated callers must read the
@@ -827,8 +827,8 @@ public struct ArtworkReadabilityCandidates: Equatable, Sendable {
 /// rendered. The global `SemanticPalette.coverGradientText` remains the
 /// global-polarity variant.
 public struct CoverGradientTextCandidates: Equatable, Sendable {
-    public let darkOnLightBackground: NSColor
-    public let lightOnDarkBackground: NSColor
+    public nonisolated let darkOnLightBackground: NSColor
+    public nonisolated let lightOnDarkBackground: NSColor
 
     /// Selects the colour for a polarity (view-layer / MainActor callers).
     func color(for polarity: ArtworkForegroundPolarity) -> NSColor {
@@ -857,20 +857,20 @@ public struct CoverGradientTextCandidates: Equatable, Sendable {
 public struct AppForegroundPalette: Equatable, Sendable {
     /// Strongest foreground — main titles, primary list text, prominent
     /// icons. OKLCH L≈0.96 dark / L≈0.14 light.
-    public let primary: NSColor
+    public nonisolated let primary: NSColor
 
     /// Second-tier foreground — artist rows, secondary metadata,
     /// captions. Hierarchy is primarily alpha-driven.
-    public let secondary: NSColor
+    public nonisolated let secondary: NSColor
 
     /// Third-tier foreground — timestamps, hints, small metadata.
-    public let tertiary: NSColor
+    public nonisolated let tertiary: NSColor
 
     /// Fourth-tier foreground — faint hints, placeholder text.
-    public let quaternary: NSColor
+    public nonisolated let quaternary: NSColor
 
     /// Disabled state — always achromatic regardless of artwork (chroma = 0).
-    public let disabled: NSColor
+    public nonisolated let disabled: NSColor
 
     public nonisolated init(primary: NSColor, secondary: NSColor, tertiary: NSColor, quaternary: NSColor, disabled: NSColor) {
         self.primary = primary
@@ -893,18 +893,18 @@ public struct MiniPlayerControlPalette: Equatable, Sendable {
     /// Primary control colour for icons, transport buttons, and the
     /// playback-mode capsule on chrome surfaces. Alpha 1.0; views apply
     /// their own opacity stack.
-    public let primary: NSColor
+    public nonisolated let primary: NSColor
 
     /// Secondary control colour for unselected segmented buttons,
     /// disabled-but-hinting transport controls. Same source as
     /// `primary` with reduced alpha.
-    public let secondary: NSColor
+    public nonisolated let secondary: NSColor
 
     /// Progress bar fill source (the view multiplies by its own opacity).
-    public let progressFill: NSColor
+    public nonisolated let progressFill: NSColor
 
     /// Progress bar track source.
-    public let progressTrack: NSColor
+    public nonisolated let progressTrack: NSColor
 
     public nonisolated init(primary: NSColor, secondary: NSColor, progressFill: NSColor, progressTrack: NSColor) {
         self.primary = primary
@@ -918,9 +918,9 @@ public struct MiniPlayerControlPalette: Equatable, Sendable {
 /// The stops are semantic output from `SemanticPaletteFactory`; rasterisation
 /// remains a skin-local rendering concern.
 public struct CassetteTintPalette: Equatable, Sendable {
-    public let shadow: NSColor
-    public let midtone: NSColor
-    public let highlight: NSColor
+    public nonisolated let shadow: NSColor
+    public nonisolated let midtone: NSColor
+    public nonisolated let highlight: NSColor
 
     public var colors: [NSColor] {
         [shadow, midtone, highlight]
@@ -947,18 +947,18 @@ public struct CassetteTintPalette: Equatable, Sendable {
 /// their middle-band lightness prevents `.plusLighter` from clipping near
 /// white and `.plusDarker` from crushing near black.
 public struct PlusBlendTextColorSet: Equatable, Sendable {
-    public let primary: NSColor
-    public let secondary: NSColor
-    public let tertiary: NSColor
-    public let quaternary: NSColor
+    public nonisolated let primary: NSColor
+    public nonisolated let secondary: NSColor
+    public nonisolated let tertiary: NSColor
+    public nonisolated let quaternary: NSColor
 }
 
 /// Both candidates for Plus-blended text. This is a reusable colour-system
 /// primitive; current consumers are Mini Player title/artist text and the
 /// Home Hero text hierarchy.
 public struct PlusBlendTextPalette: Equatable, Sendable {
-    public let lightOnDarkBackground: PlusBlendTextColorSet
-    public let darkOnLightBackground: PlusBlendTextColorSet
+    public nonisolated let lightOnDarkBackground: PlusBlendTextColorSet
+    public nonisolated let darkOnLightBackground: PlusBlendTextColorSet
 
     public func profile(for polarity: ArtworkForegroundPolarity) -> PlusBlendTextForegroundProfile {
         switch polarity {
@@ -978,7 +978,7 @@ public struct PlusBlendTextPalette: Equatable, Sendable {
 
 public struct PlusBlendTextForegroundProfile: Equatable, Sendable {
     let polarity: ArtworkForegroundPolarity
-    public let colors: PlusBlendTextColorSet
+    public nonisolated let colors: PlusBlendTextColorSet
 }
 
 /// The colour that sits beside the lyric accent: backing vocals, and the other voice of a duet.

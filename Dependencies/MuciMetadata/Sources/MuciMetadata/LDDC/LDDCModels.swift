@@ -48,14 +48,14 @@ public enum LDDCMode: String, CaseIterable, Identifiable, Codable, Sendable {
 
 /// A lyrics search result candidate from /search API
 public struct LDDCCandidate: Identifiable, Codable, Equatable, Sendable {
-    public let source: String
-    public let songId: String
-    public let score: Double
-    public let title: String
-    public let artist: String?
-    public let album: String?
-    public let durationMs: Int?
-    public let extra: [String: String]?
+    public nonisolated let source: String
+    public nonisolated let songId: String
+    public nonisolated let score: Double
+    public nonisolated let title: String
+    public nonisolated let artist: String?
+    public nonisolated let album: String?
+    public nonisolated let durationMs: Int?
+    public nonisolated let extra: [String: String]?
 
     public nonisolated init(
         source: String,
@@ -127,10 +127,10 @@ public nonisolated enum LDDCSourceSearchStatus: Sendable, Equatable {
 /// Keeping provider outcomes separate prevents one slow or unavailable source
 /// from erasing results returned by the other sources.
 public struct LDDCSourceSearchResult: Sendable {
-    public let source: LDDCSource
-    public let results: [LDDCCandidate]
-    public let errors: [String]
-    public let status: LDDCSourceSearchStatus
+    public nonisolated let source: LDDCSource
+    public nonisolated let results: [LDDCCandidate]
+    public nonisolated let errors: [String]
+    public nonisolated let status: LDDCSourceSearchStatus
 }
 
 /// Response from /fetch_by_id API

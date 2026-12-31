@@ -11,8 +11,8 @@ import ImageIO
 import MuciColor
 
 public struct ArtworkColorCacheLookup: Sendable {
-    public let isCached: Bool
-    public let accentColor: NSColor?
+    public nonisolated let isCached: Bool
+    public nonisolated let accentColor: NSColor?
 }
 
 nonisolated private final class ArtworkOperationState<Value: Sendable>: @unchecked Sendable {

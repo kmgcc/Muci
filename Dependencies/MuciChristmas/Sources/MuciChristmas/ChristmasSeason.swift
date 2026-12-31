@@ -11,11 +11,11 @@ public enum ChristmasMode: String, CaseIterable {
 
 /// 以本地公历为准，不依赖账户地区、系统外观或定位权限。
 public struct ChristmasSeason: Equatable {
-    public let isActive: Bool
-    public let showsTree: Bool
-    public let night: Double
+    public nonisolated let isActive: Bool
+    public nonisolated let showsTree: Bool
+    public nonisolated let night: Double
     /// 当地 YYYYMMDD。装饰在重绘、重启和切换光照时保持不变。
-    public let daySeed: UInt64
+    public nonisolated let daySeed: UInt64
 
     private static let inactive = Self(isActive: false, showsTree: false, night: 0, daySeed: 0)
     private static let snowDays = 18...31

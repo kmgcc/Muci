@@ -23,11 +23,11 @@ private final class CachedArtworkBox: NSObject {
 
 /// Final computed colors for the application theme.
 public struct ThemePalette: Equatable {
-    public let scheme: ColorScheme
-    public let background: String
-    public let text: String
-    public let activeLine: String
-    public let inactiveLine: String
+    public nonisolated let scheme: ColorScheme
+    public nonisolated let background: String
+    public nonisolated let text: String
+    public nonisolated let activeLine: String
+    public nonisolated let inactiveLine: String
 
     public nonisolated init(scheme: ColorScheme, background: String, text: String, activeLine: String, inactiveLine: String) {
         self.scheme = scheme

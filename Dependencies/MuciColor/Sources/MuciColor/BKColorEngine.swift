@@ -36,29 +36,29 @@ enum PrimarySelectionSource: String {
 public struct HarmonizedPalette {
     let primaryHue: CGFloat
     let imageHue: CGFloat
-    public let isDark: Bool
-    public let complexity: ColorComplexityLevel
-    public let grayScore: CGFloat
-    public let isGrayscaleCover: Bool
-    public let isNearGray: Bool
+    public nonisolated let isDark: Bool
+    public nonisolated let complexity: ColorComplexityLevel
+    public nonisolated let grayScore: CGFloat
+    public nonisolated let isGrayscaleCover: Bool
+    public nonisolated let isNearGray: Bool
     let coverLuma: CGFloat
-    public let imageCoverLuma: CGFloat
+    public nonisolated let imageCoverLuma: CGFloat
     let coverAvgS: CGFloat
     let areaDominantS: CGFloat
-    public let areaDominantB: CGFloat
+    public nonisolated let areaDominantB: CGFloat
     let accentHue: CGFloat?
     let accentStrength: CGFloat
     let accentEnabled: Bool
-    public let usesStrictNeutralRendering: Bool
+    public nonisolated let usesStrictNeutralRendering: Bool
     let chromaticClusterCount: Int
 
     // Background (low sat)
-    public let bgStops: [CGColor]
-    public let bgVariants: [[CGColor]]
+    public nonisolated let bgStops: [CGColor]
+    public nonisolated let bgVariants: [[CGColor]]
 
     // Foreground pools (higher sat)
-    public let shapePool: [CGColor]
-    public let dotBase: CGColor
+    public nonisolated let shapePool: [CGColor]
+    public nonisolated let dotBase: CGColor
 
     // Tier control (explicit)
     let bgBRange: ClosedRange<CGFloat>
@@ -90,15 +90,15 @@ public struct BKColorEngine {
     public struct ShapeSwatchDiagnostics {
         let avgS: CGFloat
         let hueSpread: CGFloat
-        public let swatchCount: Int
-        public let chromaticClusterCount: Int
-        public let swatchHSB: [String]
+        public nonisolated let swatchCount: Int
+        public nonisolated let chromaticClusterCount: Int
+        public nonisolated let swatchHSB: [String]
         let nearestCandidateHueDiff: [CGFloat]
     }
 
     public struct ShapeSwatchResult {
-        public let colors: [CGColor]
-        public let diagnostics: ShapeSwatchDiagnostics
+        public nonisolated let colors: [CGColor]
+        public nonisolated let diagnostics: ShapeSwatchDiagnostics
     }
 
     public nonisolated static func make(

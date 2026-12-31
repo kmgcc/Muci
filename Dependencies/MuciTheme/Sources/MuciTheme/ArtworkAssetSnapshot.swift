@@ -11,16 +11,16 @@ import Foundation
 import MuciColor
 
 public final class ArtworkAssetSnapshot: NSObject, Sendable {
-    public let trackID: UUID
-    public let artworkChecksum: UInt64
-    public let thumbnailImage: NSImage?
-    public let fullImage: NSImage?
-    public let dominantColor: NSColor?
-    public let accentColor: NSColor?
-    public let palette: [NSColor]
-    public let richPalette: [NSColor]
-    public let averageColor: NSColor?
-    public let analysis: ArtworkColorAnalysis?
+    public nonisolated let trackID: UUID
+    public nonisolated let artworkChecksum: UInt64
+    public nonisolated let thumbnailImage: NSImage?
+    public nonisolated let fullImage: NSImage?
+    public nonisolated let dominantColor: NSColor?
+    public nonisolated let accentColor: NSColor?
+    public nonisolated let palette: [NSColor]
+    public nonisolated let richPalette: [NSColor]
+    public nonisolated let averageColor: NSColor?
+    public nonisolated let analysis: ArtworkColorAnalysis?
     let extractedAt: Date
     
     public nonisolated var cacheKey: String {

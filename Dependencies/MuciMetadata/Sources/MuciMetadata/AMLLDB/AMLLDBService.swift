@@ -278,7 +278,7 @@ public final class AMLLDBService: ObservableObject {
 
 /// AMLLDB search result for UI display
 public struct AMLLDBSearchResult: Identifiable, Equatable {
-    public let id: String // rawLyricFile
+    public nonisolated let id: String // rawLyricFile
     let rawLyricFile: String
     let musicName: String
     let artists: String
@@ -336,7 +336,7 @@ public struct AMLLDBSearchResult: Identifiable, Equatable {
 
 public struct AMLLDBIndexStatus: Equatable {
     let available: Bool
-    public let entryCount: Int
+    public nonisolated let entryCount: Int
     let lastUpdatedAt: Date?
     let needsUpdate: Bool
     let isCorruptedOrEmpty: Bool
