@@ -22,6 +22,19 @@ flowchart TD
     Formats["MelismaFormats + Muci 导入策略"] --> Lyrics
 ```
 
+## 模块
+
+App 由主程序和 `Dependencies/` 下的本地 Swift Package 组成。依赖只有一个方向，包不引用主程序。
+
+| 模块 | 职责 |
+| --- | --- |
+| `MuciAudio` | 解码、渲染管线、效果处理、响度测量、频谱分析、外部音频捕获 |
+| `MuciFoundation` | 日志、当前构建的身份、文件标识与指纹 |
+| `MuciLibraryStore` | 资料库的结构、命令、查询与升级 |
+| 主程序 | 播放队列与编排、资料库 session、界面、皮肤、主题、歌词 |
+
+`MuciAudio` 不认识播放来源、队列和资料库。需要的信息由主程序传入，例如响度测量的暂停检查 `checkpoint`、外部捕获目标 `ExternalAudioTarget`、主程序正忙的提示 `AudioHostActivity`。新增接口时只公开主程序用到的部分。逐样本运算留在同一模块内，避免跨模块调用影响实时性能。音频包的 Debug 构建同样使用 `-O`，否则效果处理跟不上实时播放。
+
 ## 应用启动
 
 `KmgcccPlayerApp` 是进程入口，`AppSessionHost.setupIfNeeded()` 是应用级组合根。它启动系统状态监视、后台调度等进程期服务，再由 `LibraryManager` 按资料库列表打开上次使用的资料库；没有可用资料库时进入创建或重连界面，旧 JSON 格式的资料库则进入升级流程。
