@@ -10,20 +10,20 @@ import AppKit
 import Foundation
 import MuciColor
 
-final class ArtworkAssetSnapshot: NSObject, Sendable {
-    let trackID: UUID
-    let artworkChecksum: UInt64
-    let thumbnailImage: NSImage?
-    let fullImage: NSImage?
-    let dominantColor: NSColor?
-    let accentColor: NSColor?
-    let palette: [NSColor]
-    let richPalette: [NSColor]
-    let averageColor: NSColor?
-    let analysis: ArtworkColorAnalysis?
+public final class ArtworkAssetSnapshot: NSObject, Sendable {
+    public let trackID: UUID
+    public let artworkChecksum: UInt64
+    public let thumbnailImage: NSImage?
+    public let fullImage: NSImage?
+    public let dominantColor: NSColor?
+    public let accentColor: NSColor?
+    public let palette: [NSColor]
+    public let richPalette: [NSColor]
+    public let averageColor: NSColor?
+    public let analysis: ArtworkColorAnalysis?
     let extractedAt: Date
     
-    nonisolated var cacheKey: String {
+    public nonisolated var cacheKey: String {
         Self.cacheKey(trackID: trackID, artworkChecksum: artworkChecksum)
     }
 
@@ -60,7 +60,7 @@ final class ArtworkAssetSnapshot: NSObject, Sendable {
         super.init()
     }
 
-    nonisolated func replacing(fullImage: NSImage?) -> ArtworkAssetSnapshot {
+    public nonisolated func replacing(fullImage: NSImage?) -> ArtworkAssetSnapshot {
         ArtworkAssetSnapshot(
             trackID: trackID,
             artworkChecksum: artworkChecksum,

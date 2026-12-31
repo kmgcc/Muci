@@ -8,6 +8,7 @@
 
 import MuciAudio
 import MuciBackgroundWork
+import MuciTheme
 import SwiftUI
 
 struct TrackLoudnessMetadataSection: View {

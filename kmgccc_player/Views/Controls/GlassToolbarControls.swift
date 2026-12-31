@@ -7,6 +7,7 @@
 //
 
 import MotionKit
+import MuciTheme
 import SwiftUI
 
 /// Base icon button with Liquid Glass background and crisp foreground content.

@@ -7,6 +7,7 @@
 
 import AppKit
 import MuciColor
+import MuciTheme
 import Observation
 import SwiftUI
 

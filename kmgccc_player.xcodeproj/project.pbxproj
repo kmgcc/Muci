@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		AB5000000000000000000001 /* MuciTheme in Frameworks */ = {isa = PBXBuildFile; productRef = AB5000000000000000000002 /* MuciTheme */; };
 		AB4000000000000000000001 /* MuciBackgroundWork in Frameworks */ = {isa = PBXBuildFile; productRef = AB4000000000000000000002 /* MuciBackgroundWork */; };
 		AB3000000000000000000001 /* MuciMetadata in Frameworks */ = {isa = PBXBuildFile; productRef = AB3000000000000000000002 /* MuciMetadata */; };
 		AB2000000000000000000001 /* MuciChristmas in Frameworks */ = {isa = PBXBuildFile; productRef = AB2000000000000000000002 /* MuciChristmas */; };
@@ -312,6 +313,7 @@
 				D50000000000000000000001 /* MotionKit in Frameworks */,
 				D70000000000000000000001 /* MuciLibraryStore in Frameworks */,
 				DC0000000000000000000001 /* MuciAudio in Frameworks */,
+				AB5000000000000000000001 /* MuciTheme in Frameworks */,
 				AB4000000000000000000001 /* MuciBackgroundWork in Frameworks */,
 				AB3000000000000000000001 /* MuciMetadata in Frameworks */,
 				AB2000000000000000000001 /* MuciChristmas in Frameworks */,
@@ -560,6 +562,7 @@
 				D50000000000000000000002 /* MotionKit */,
 				D70000000000000000000002 /* MuciLibraryStore */,
 				DC0000000000000000000002 /* MuciAudio */,
+				AB5000000000000000000002 /* MuciTheme */,
 				AB4000000000000000000002 /* MuciBackgroundWork */,
 				AB3000000000000000000002 /* MuciMetadata */,
 				AB2000000000000000000002 /* MuciChristmas */,
@@ -639,6 +642,7 @@
 				D50000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MotionKit" */,
 				D70000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciLibraryStore" */,
 				DC0000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciAudio" */,
+				AB5000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciTheme" */,
 				AB4000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciBackgroundWork" */,
 				AB3000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciMetadata" */,
 				AB2000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciChristmas" */,
@@ -1300,6 +1304,10 @@
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
+		AB5000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciTheme" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Dependencies/MuciTheme;
+		};
 		AB4000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciBackgroundWork" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Dependencies/MuciBackgroundWork;
@@ -1374,6 +1382,11 @@
 /* End XCRemoteSwiftPackageReference section */
 
 /* Begin XCSwiftPackageProductDependency section */
+		AB5000000000000000000002 /* MuciTheme */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AB5000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciTheme" */;
+			productName = MuciTheme;
+		};
 		AB4000000000000000000002 /* MuciBackgroundWork */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = AB4000000000000000000003 /* XCLocalSwiftPackageReference "Dependencies/MuciBackgroundWork" */;

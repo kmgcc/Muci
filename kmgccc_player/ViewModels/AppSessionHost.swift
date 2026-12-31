@@ -14,6 +14,7 @@ import MuciBackgroundWork
 import MuciFoundation
 import MuciLibraryStore
 import MuciMetadata
+import MuciTheme
 
 @MainActor
 final class AppSessionHost: ObservableObject {

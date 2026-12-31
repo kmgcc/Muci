@@ -8,6 +8,7 @@
 import CoreGraphics
 import CoreVideo
 import Metal
+import MuciTheme
 import simd
 
 /// Core Image can only compute, and any compute pass makes the driver keep about

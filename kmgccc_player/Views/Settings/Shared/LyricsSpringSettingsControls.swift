@@ -5,6 +5,7 @@
 //  kmgccc_player - Shared AMLL lyric spring controls
 //
 
+import MuciTheme
 import SwiftUI
 
 struct LyricsSpringSettingsControls: View {

@@ -11,6 +11,7 @@ import MelismaControls
 import MotionKit
 import MuciColor
 import MuciFoundation
+import MuciTheme
 import SwiftUI
 
 struct FullscreenControlsGlassStyle {

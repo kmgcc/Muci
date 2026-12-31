@@ -9,6 +9,7 @@ import AppKit
 import Foundation
 import MuciFoundation
 import MuciMetadata
+import MuciTheme
 import Observation
 
 @Observable

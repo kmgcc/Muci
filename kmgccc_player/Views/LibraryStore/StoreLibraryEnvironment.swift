@@ -6,6 +6,7 @@
 //  queries or play its lists.
 //
 
+import MuciTheme
 import SwiftUI
 
 extension EnvironmentValues {

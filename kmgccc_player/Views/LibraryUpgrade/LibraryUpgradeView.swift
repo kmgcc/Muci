@@ -9,6 +9,7 @@
 import AppKit
 import MotionKit
 import MuciLibraryStore
+import MuciTheme
 import PopupKit
 import SwiftUI
 

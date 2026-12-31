@@ -13,6 +13,7 @@ import MuciColor
 import MuciFoundation
 import MuciLibraryStore
 import MuciMetadata
+import MuciTheme
 import SwiftUI
 
 struct BackgroundTasksSettingsView: View {

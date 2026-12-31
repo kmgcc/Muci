@@ -8,6 +8,7 @@
 import Foundation
 import MuciFoundation
 import MuciMetadata
+import MuciTheme
 
 nonisolated struct DiskCacheTrimResult: Sendable, Equatable {
     let removedFileCount: Int

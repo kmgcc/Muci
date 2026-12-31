@@ -4,6 +4,7 @@
 //
 
 import MotionKit
+import MuciTheme
 import SwiftUI
 
 struct AudioVisualizationSelectorRow: View {

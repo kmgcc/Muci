@@ -38,6 +38,7 @@
 //
 
 import MuciBackgroundWork
+import MuciTheme
 
 #if DEBUG
 

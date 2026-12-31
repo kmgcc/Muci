@@ -10,6 +10,8 @@ import CoreImage
 import ImageIO
 import MotionKit
 import MuciColor
+import MuciFoundation
+import MuciTheme
 import SwiftUI
 
 private let coverGradientBlurRendererCacheVersion = "progressiveV1"

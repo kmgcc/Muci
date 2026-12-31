@@ -1,3 +1,4 @@
+import MuciTheme
 import SwiftUI
 
 /// 迷你播放条上方右缘的关闭按钮，材质与播放条一致。

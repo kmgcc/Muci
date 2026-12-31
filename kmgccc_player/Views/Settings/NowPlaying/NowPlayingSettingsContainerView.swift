@@ -5,6 +5,7 @@
 //  kmgccc_player - Window Playback Settings with Tab Navigation
 //
 
+import MuciTheme
 import SwiftUI
 
 /// Container view for Now Playing settings with "皮肤" and "歌词" tabs.

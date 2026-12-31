@@ -6,6 +6,7 @@
 //
 
 import MuciColor
+import MuciTheme
 import SwiftUI
 
 /// Settings sidebar with category navigation.

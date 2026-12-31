@@ -1,6 +1,7 @@
 import AppKit
 import MotionKit
 import MuciColor
+import MuciTheme
 import SwiftUI
 
 /// Where a drop target paints its hover fill.

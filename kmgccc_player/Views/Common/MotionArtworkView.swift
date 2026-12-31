@@ -2,6 +2,7 @@ import AppKit
 import AVFoundation
 import CoreImage
 import MotionKit
+import MuciFoundation
 import QuartzCore
 import SwiftUI
 import VideoToolbox

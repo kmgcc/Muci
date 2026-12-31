@@ -1,6 +1,7 @@
 import AppKit
 import MotionKit
 import MuciLibraryStore
+import MuciTheme
 import SwiftUI
 
 struct MusicSettingsView: View {

@@ -5,6 +5,7 @@
 //  kmgccc_player - Window Playback Lyrics Settings Tab
 //
 
+import MuciTheme
 import SwiftUI
 
 /// Lyrics settings tab for window playback: timing, fonts, and preview.

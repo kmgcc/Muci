@@ -6,6 +6,7 @@
 //
 
 import AppKit
+import MuciFoundation
 
 @MainActor
 protocol AppKitMainToolbarSearchBridgeDelegate: AnyObject {

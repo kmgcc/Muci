@@ -11,6 +11,7 @@ import Foundation
 import MuciAudio
 import MuciFoundation
 import MuciMetadata
+import MuciTheme
 
 nonisolated struct SystemNowPlayingArtworkPayloadCache {
     struct Snapshot: Equatable, Sendable {

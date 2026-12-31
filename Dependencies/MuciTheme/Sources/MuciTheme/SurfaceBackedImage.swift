@@ -9,7 +9,7 @@ import CoreGraphics
 import CoreVideo
 import VideoToolbox
 
-nonisolated enum SurfaceBackedImage {
+public nonisolated enum SurfaceBackedImage {
     /// Smaller covers keep their ordinary bitmap: the copy costs little there.
     static let minimumPixels = 1_000_000
 
@@ -17,7 +17,7 @@ nonisolated enum SurfaceBackedImage {
     /// directly; it copies any other bitmap, which holds a 2048 px cover twice
     /// (2 × 16 MB) and needs a third buffer of that size while it converts.
     /// Returns the image itself if it is small, not 8-bit RGB, or on failure.
-    static func make(from image: CGImage) -> CGImage {
+    public static func make(from image: CGImage) -> CGImage {
         guard image.width * image.height >= minimumPixels, image.bitsPerComponent == 8,
               let colorSpace = image.colorSpace, colorSpace.model == .rgb,
               let buffer = makeBuffer(width: image.width, height: image.height, colorSpace: colorSpace)
@@ -36,7 +36,7 @@ nonisolated enum SurfaceBackedImage {
     }
 
     /// A premultiplied 8-bit BGRA buffer that Metal can draw into.
-    static func makeBuffer(width: Int, height: Int, colorSpace: CGColorSpace) -> CVPixelBuffer? {
+    public static func makeBuffer(width: Int, height: Int, colorSpace: CGColorSpace) -> CVPixelBuffer? {
         let attributes = [
             kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary,
             kCVPixelBufferCGImageCompatibilityKey: true,
@@ -48,7 +48,7 @@ nonisolated enum SurfaceBackedImage {
         return buffer
     }
 
-    static func image(showing buffer: CVPixelBuffer) -> CGImage? {
+    public static func image(showing buffer: CVPixelBuffer) -> CGImage? {
         var image: CGImage?
         VTCreateCGImageFromCVPixelBuffer(buffer, options: nil, imageOut: &image)
         return image

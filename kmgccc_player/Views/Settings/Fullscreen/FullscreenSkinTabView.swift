@@ -5,6 +5,7 @@
 //  kmgccc_player - Fullscreen Skin Settings Tab
 //
 
+import MuciTheme
 import SwiftUI
 
 /// Skin settings tab for fullscreen playback.

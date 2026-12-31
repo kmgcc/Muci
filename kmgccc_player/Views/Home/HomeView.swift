@@ -16,6 +16,7 @@
 import AppKit
 import MotionKit
 import MuciColor
+import MuciTheme
 import PopupKit
 import SwiftUI
 

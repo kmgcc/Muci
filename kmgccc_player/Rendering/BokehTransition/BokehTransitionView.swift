@@ -4,6 +4,7 @@
 //
 
 import MetalKit
+import MuciFoundation
 import SwiftUI
 
 /// The narrow SwiftUI/AppKit boundary for the Bokeh surface. SwiftUI owns all

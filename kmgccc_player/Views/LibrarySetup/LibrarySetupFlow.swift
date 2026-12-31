@@ -1,5 +1,6 @@
 import AppKit
 import MuciLibraryStore
+import MuciTheme
 import PluginKit
 import PopupKit
 import SwiftUI

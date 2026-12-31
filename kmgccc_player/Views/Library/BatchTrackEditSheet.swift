@@ -9,6 +9,7 @@ import AppKit
 import MuciColor
 import MuciFoundation
 import MuciMetadata
+import MuciTheme
 import PopupKit
 import SwiftUI
 import UniformTypeIdentifiers

@@ -8,6 +8,7 @@
 
 import MuciColor
 import MuciMetadata
+import MuciTheme
 import SwiftUI
 
 struct MetadataCandidateStripView: View {

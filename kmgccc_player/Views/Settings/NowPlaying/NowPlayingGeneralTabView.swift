@@ -5,6 +5,7 @@
 //  kmgccc_player - Window Playback General Settings Tab
 //
 
+import MuciTheme
 import SwiftUI
 
 /// General settings tab for window playback: art background and skin selection.

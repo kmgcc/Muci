@@ -10,6 +10,7 @@ import MotionKit
 import MuciBackgroundWork
 import MuciColor
 import MuciFoundation
+import MuciTheme
 import SwiftUI
 
 struct FullscreenCoverGradientBlurSkin: NowPlayingSkin {

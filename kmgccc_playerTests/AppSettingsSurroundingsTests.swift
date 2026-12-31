@@ -1,6 +1,7 @@
 import SwiftUI
 import XCTest
 @testable import kmgccc_player
+@testable import MuciTheme
 
 /// A setting tells the App of its change inside the setter, once the value is
 /// stored. Views that read other settings in response rely on that order.

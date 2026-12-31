@@ -11,6 +11,7 @@ import MotionKit
 import MuciColor
 import MuciFoundation
 import MuciMetadata
+import MuciTheme
 import SwiftUI
 
 struct HomeHeroView: View {

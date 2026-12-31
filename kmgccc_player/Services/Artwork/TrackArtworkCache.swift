@@ -11,6 +11,7 @@ import ImageIO
 import MuciBackgroundWork
 import MuciColor
 import MuciFoundation
+import MuciTheme
 import UniformTypeIdentifiers
 
 nonisolated struct TrackArtworkFileSnapshot: Equatable, Sendable {

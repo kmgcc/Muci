@@ -10,9 +10,9 @@ import Foundation
 import ImageIO
 import MuciColor
 
-struct ArtworkColorCacheLookup: Sendable {
-    let isCached: Bool
-    let accentColor: NSColor?
+public struct ArtworkColorCacheLookup: Sendable {
+    public let isCached: Bool
+    public let accentColor: NSColor?
 }
 
 nonisolated private final class ArtworkOperationState<Value: Sendable>: @unchecked Sendable {
@@ -50,8 +50,8 @@ nonisolated private final class ArtworkOperationState<Value: Sendable>: @uncheck
     }
 }
 
-actor ArtworkAssetStore {
-    static let shared = ArtworkAssetStore()
+public actor ArtworkAssetStore {
+    public static let shared = ArtworkAssetStore()
 
     private final class CachedArtworkAccent: NSObject {
         let color: NSColor?
@@ -89,7 +89,7 @@ actor ArtworkAssetStore {
     private var fullImageWaitingContinuations: [String: [UUID: CheckedContinuation<NSImage?, Never>]] = [:]
     private var fullImageGeneration: UInt64 = 0
     
-    func clearCache() {
+    public func clearCache() {
         cache.removeAllObjects()
         fullImageCache.removeAllObjects()
         clearAccentColorCache()
@@ -105,7 +105,7 @@ actor ArtworkAssetStore {
         accentColorCache.removeAllObjects()
     }
 
-    func trimCachedImages() {
+    public func trimCachedImages() {
         fullImageCache.removeAllObjects()
     }
 
@@ -113,22 +113,22 @@ actor ArtworkAssetStore {
     /// the views waiting on them: those views (the library returning after Now
     /// Playing closes, a skin that just mounted) do not request again, so a nil
     /// left them without artwork. The generation keeps the results out of the cache.
-    func purgeHydratedImages() {
+    public func purgeHydratedImages() {
         fullImageGeneration &+= 1
         fullImageCache.removeAllObjects()
     }
     
-    nonisolated static func checksum(for data: Data?) -> UInt64 {
+    public nonisolated static func checksum(for data: Data?) -> UInt64 {
         guard let data, !data.isEmpty else { return 0 }
         return computeChecksum(data)
     }
     
-    func get(trackID: UUID, artworkChecksum: UInt64) -> ArtworkAssetSnapshot? {
+    public func get(trackID: UUID, artworkChecksum: UInt64) -> ArtworkAssetSnapshot? {
         let key = ArtworkAssetSnapshot.cacheKey(trackID: trackID, artworkChecksum: artworkChecksum)
         return cache.object(forKey: key as NSString)
     }
 
-    func cachedAccentColor(for sourceIdentity: String) -> ArtworkColorCacheLookup {
+    public func cachedAccentColor(for sourceIdentity: String) -> ArtworkColorCacheLookup {
         let key = Self.accentColorCacheKey(for: sourceIdentity) as NSString
         guard let cached = accentColorCache.object(forKey: key) else {
             return ArtworkColorCacheLookup(isCached: false, accentColor: nil)
@@ -136,7 +136,7 @@ actor ArtworkAssetStore {
         return ArtworkColorCacheLookup(isCached: true, accentColor: cached.color)
     }
 
-    func resolveAccentColor(
+    public func resolveAccentColor(
         trackID: UUID,
         artworkData: Data,
         sourceIdentity: String,
@@ -165,7 +165,7 @@ actor ArtworkAssetStore {
         return color
     }
     
-    func snapshot(
+    public func snapshot(
         trackID: UUID,
         artworkData: Data,
         fullImageMaxPixelSize: Int = 1_024
@@ -184,21 +184,7 @@ actor ArtworkAssetStore {
         )
     }
 
-    func renderingFallbackSnapshot(
-        trackID: UUID,
-        fullImageMaxPixelSize: Int = 1_024
-    ) async -> ArtworkAssetSnapshot? {
-        guard let fallbackData = ArtworkRenderingFallback.data(for: trackID) else {
-            return nil
-        }
-        return await snapshot(
-            trackID: trackID,
-            artworkData: fallbackData,
-            fullImageMaxPixelSize: fullImageMaxPixelSize
-        )
-    }
-
-    func snapshotMetadata(trackID: UUID, artworkData: Data) async -> ArtworkAssetSnapshot? {
+    public func snapshotMetadata(trackID: UUID, artworkData: Data) async -> ArtworkAssetSnapshot? {
         let checksum = Self.computeChecksum(artworkData)
         return await snapshotMetadata(
             trackID: trackID,
@@ -537,7 +523,7 @@ actor ArtworkAssetStore {
     /// instead of the original artwork. The analysis samples 72 px either way,
     /// so the colour matches while the cost drops from decoding a full-size
     /// picture to redrawing an 88 px thumbnail.
-    nonisolated static func rowAccentColor(fromThumbnail image: NSImage) -> NSColor? {
+    public nonisolated static func rowAccentColor(fromThumbnail image: NSImage) -> NSColor? {
         var rect = CGRect(origin: .zero, size: image.size)
         guard let cgImage = image.cgImage(forProposedRect: &rect, context: nil, hints: nil),
               let sample = ArtworkColorExtractor.sampledBitmap(from: cgImage, side: 72)

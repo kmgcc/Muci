@@ -6,6 +6,7 @@
 //
 
 import MotionKit
+import MuciTheme
 import PopupKit
 import SwiftUI
 

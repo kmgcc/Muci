@@ -11,6 +11,7 @@ import AppKit
 import MuciColor
 import PopupKit
 import MuciLibraryStore
+import MuciTheme
 import SwiftUI
 
 struct DetailDescriptionReaderSheet: View {

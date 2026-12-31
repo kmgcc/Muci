@@ -9,6 +9,7 @@
 //
 
 import MotionKit
+import MuciTheme
 import SwiftUI
 
 struct MenuBarPositionGuideCard: View {

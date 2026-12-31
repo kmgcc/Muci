@@ -1,4 +1,5 @@
 import MuciLibraryStore
+import MuciTheme
 import SwiftUI
 
 /// The settings surface uses these two rows everywhere instead of mixing

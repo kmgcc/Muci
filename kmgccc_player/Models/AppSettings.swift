@@ -12,6 +12,7 @@ import SwiftUI
 import AppKit
 import MuciAudio
 import MuciBackgroundWork
+import MuciTheme
 
 enum PlaybackOrderMode: String, CaseIterable, Identifiable {
     case sequence

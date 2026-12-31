@@ -10,6 +10,7 @@ import AppKit
 import MotionKit
 import MuciAudio
 import MuciColor
+import MuciTheme
 import SwiftUI
 
 @MainActor

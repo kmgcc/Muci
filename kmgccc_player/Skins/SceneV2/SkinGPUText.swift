@@ -2,6 +2,7 @@ import AppKit
 import CoreText
 import Metal
 import MuciColor
+import MuciFoundation
 import SwiftUI
 
 // Text inside a `render: "gpu"` layer: Core Text lays a node out once, each glyph is rasterised

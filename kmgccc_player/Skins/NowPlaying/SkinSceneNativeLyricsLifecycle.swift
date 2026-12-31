@@ -1,3 +1,4 @@
+import MuciTheme
 import SwiftUI
 
 /// The scene owns activation and styling; the manager owns the renderer and the playback pipeline.

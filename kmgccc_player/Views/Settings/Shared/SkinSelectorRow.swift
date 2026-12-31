@@ -5,6 +5,7 @@
 //  kmgccc_player - Horizontal scrolling skin card selector.
 //
 
+import MuciTheme
 import SwiftUI
 
 /// Horizontal scrollable row of skin preview cards with edge fade masks.

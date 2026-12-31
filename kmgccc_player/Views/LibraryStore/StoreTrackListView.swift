@@ -12,6 +12,7 @@ import MotionKit
 import MuciColor
 import MuciFoundation
 import MuciLibraryStore
+import MuciTheme
 import SwiftUI
 
 struct StoreTrackListView: View {

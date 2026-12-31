@@ -11,6 +11,7 @@ import ImageIO
 import MelismaBackground
 import MetalKit
 import MuciAudio
+import MuciTheme
 import SwiftUI
 
 enum AppleMeshBackgroundSpeed: String, CaseIterable, Identifiable {

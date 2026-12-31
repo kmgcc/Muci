@@ -9,6 +9,7 @@
 import AppKit
 import Foundation
 import ImageIO
+import MuciTheme
 import UniformTypeIdentifiers
 
 enum ArtworkRenderingFallback {
@@ -343,5 +344,21 @@ enum ArtworkRenderingFallback {
                 (hash ^ UInt64(byte)) &* UInt64(0x100000001b3)
             }
         }
+    }
+}
+
+extension ArtworkAssetStore {
+    func renderingFallbackSnapshot(
+        trackID: UUID,
+        fullImageMaxPixelSize: Int = 1_024
+    ) async -> ArtworkAssetSnapshot? {
+        guard let fallbackData = ArtworkRenderingFallback.data(for: trackID) else {
+            return nil
+        }
+        return await snapshot(
+            trackID: trackID,
+            artworkData: fallbackData,
+            fullImageMaxPixelSize: fullImageMaxPixelSize
+        )
     }
 }

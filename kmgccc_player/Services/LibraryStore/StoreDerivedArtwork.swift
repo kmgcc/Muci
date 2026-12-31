@@ -11,6 +11,7 @@ import Foundation
 import MuciBackgroundWork
 import MuciFoundation
 import MuciLibraryStore
+import MuciTheme
 
 /// An image's colours as `artwork_color` keeps them.
 nonisolated struct StoredArtworkColors: Codable, Equatable, Sendable {

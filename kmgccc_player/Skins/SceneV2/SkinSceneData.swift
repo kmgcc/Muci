@@ -3,6 +3,7 @@ import MelismaKit
 import MelismaModel
 import MotionKit
 import MuciAudio
+import MuciFoundation
 import Observation
 import SwiftUI
 

@@ -1,6 +1,7 @@
 import AppKit
 import ImageIO
 import MuciColor
+import MuciTheme
 import SwiftUI
 
 /// A background advertises its own coordinate mapping, not an image of the window.

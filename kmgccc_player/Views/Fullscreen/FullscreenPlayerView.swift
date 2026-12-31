@@ -14,6 +14,7 @@ import MotionKit
 import MuciAudio
 import MuciColor
 import MuciFoundation
+import MuciTheme
 import SwiftUI
 
 /// Reusable fullscreen-player content view with enlarged skin artwork (left),

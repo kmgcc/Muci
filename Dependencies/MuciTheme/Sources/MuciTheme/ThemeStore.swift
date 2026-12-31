@@ -8,7 +8,6 @@
 
 import AppKit
 import Combine
-import MotionKit
 import MuciColor
 import MuciFoundation
 import SwiftUI
@@ -23,35 +22,56 @@ private final class CachedArtworkBox: NSObject {
 }
 
 /// Final computed colors for the application theme.
-struct ThemePalette: Equatable {
-    let scheme: ColorScheme
-    let background: String
-    let text: String
-    let activeLine: String
-    let inactiveLine: String
+public struct ThemePalette: Equatable {
+    public let scheme: ColorScheme
+    public let background: String
+    public let text: String
+    public let activeLine: String
+    public let inactiveLine: String
+
+    public init(scheme: ColorScheme, background: String, text: String, activeLine: String, inactiveLine: String) {
+        self.scheme = scheme
+        self.background = background
+        self.text = text
+        self.activeLine = activeLine
+        self.inactiveLine = inactiveLine
+    }
 }
 
 /// Global theme manager that resolves "Color Sources" (artwork, system accent)
 /// and adapts them to the current color scheme.
 @MainActor
-final class ThemeStore: ObservableObject {
+public final class ThemeStore: ObservableObject {
 
-    static let shared = ThemeStore()
+    public static let shared = ThemeStore()
 
-    @Published var colorScheme: ColorScheme = AppSettings.shared.resolvedColorScheme
-    @Published var palette: ThemePalette?
+    /// Set once, before `shared` is first used, which already needs the
+    /// colour scheme.
+    public static var surroundings: ThemeSurroundings {
+        get {
+            guard let installed = installedSurroundings else {
+                preconditionFailure("ThemeStore was used before its surroundings were set")
+            }
+            return installed
+        }
+        set { installedSurroundings = newValue }
+    }
+    private static var installedSurroundings: ThemeSurroundings?
+
+    @Published public internal(set) var colorScheme: ColorScheme = ThemeStore.surroundings.colorScheme()
+    @Published public internal(set) var palette: ThemePalette?
     @Published private(set) var baseColor: Color
-    @Published private(set) var accentColor: Color
-    @Published private(set) var accentNSColor: NSColor
+    @Published public private(set) var accentColor: Color
+    @Published public private(set) var accentNSColor: NSColor
     @Published private(set) var artworkBaseNSColor: NSColor
-    @Published private(set) var hasArtworkThemeColor: Bool = false
-    @Published private(set) var selectionFill: Color
-    @Published private(set) var usesFallbackThemeColor: Bool = true
-    @Published private(set) var analysis: ArtworkColorAnalysis = .neutralFallback
-    @Published private(set) var semanticPalette: SemanticPalette
-    @Published private(set) var themeGeneration: UInt64 = 0
-    @Published private(set) var paletteTrackID: UUID?
-    @Published private(set) var paletteArtworkIdentity: String?
+    @Published public private(set) var hasArtworkThemeColor: Bool = false
+    @Published public private(set) var selectionFill: Color
+    @Published public private(set) var usesFallbackThemeColor: Bool = true
+    @Published public private(set) var analysis: ArtworkColorAnalysis = .neutralFallback
+    @Published public private(set) var semanticPalette: SemanticPalette
+    @Published public private(set) var themeGeneration: UInt64 = 0
+    @Published public private(set) var paletteTrackID: UUID?
+    @Published public private(set) var paletteArtworkIdentity: String?
     @Published private(set) var paletteArtworkChecksum: UInt64 = 0
     @Published private(set) var isArtworkThemePending: Bool = false
 
@@ -61,13 +81,13 @@ final class ThemeStore: ObservableObject {
     /// that already have `@EnvironmentObject themeStore` can read
     /// `themeStore.appForegroundPalette.primary` etc. without deep-coupling to
     /// `semanticPalette`.
-    var appForegroundPalette: AppForegroundPalette {
+    public var appForegroundPalette: AppForegroundPalette {
         semanticPalette.appForeground
     }
 
     /// Pre-blend title/metadata candidates for Plus Lighter / Plus Darker.
     /// Surfaces choose a polarity; colour construction remains centralized.
-    var plusBlendTextPalette: PlusBlendTextPalette {
+    public var plusBlendTextPalette: PlusBlendTextPalette {
         semanticPalette.plusBlendText
     }
 
@@ -120,13 +140,13 @@ final class ThemeStore: ObservableObject {
         self.accentNSColor = ColorRenderingAdapter.makeNSColor(fallback)
         self.artworkBaseNSColor = ColorRenderingAdapter.makeNSColor(fallback)
         self.selectionFill = ColorRenderingAdapter.makeSwiftUIColor(fallback).opacity(0.14)
-        let initialScheme = AppSettings.shared.resolvedColorScheme
+        let initialScheme = Self.surroundings.colorScheme()
         self.colorScheme = initialScheme
         self.semanticPalette = SemanticPaletteFactory.make(
             from: .neutralFallback,
             scheme: initialScheme,
             userFallbackAccent: fallback,
-            useArtworkTint: AppSettings.shared.globalArtworkTintEnabled
+            useArtworkTint: Self.surroundings.usesArtworkTint()
         )
 
         dominantColorCache.countLimit = 12
@@ -138,7 +158,7 @@ final class ThemeStore: ObservableObject {
         }
     }
 
-    func updateColorScheme(_ newScheme: ColorScheme, reason: String = "manual") {
+    public func updateColorScheme(_ newScheme: ColorScheme, reason: String = "manual") {
         guard colorScheme != newScheme else { return }
         colorScheme = newScheme
         Task {
@@ -146,7 +166,7 @@ final class ThemeStore: ObservableObject {
         }
     }
 
-    func clearArtworkColorCache() {
+    public func clearArtworkColorCache() {
         dominantColorCache.removeAllObjects()
         averageColorCache = nil
         Task {
@@ -156,44 +176,33 @@ final class ThemeStore: ObservableObject {
 
     /// The artwork on screen gives the app its colours; default blue when
     /// there is none or extraction fails. The palette is cached by artwork.
-    func updateTheme(for presentation: NowPlayingPresentation) async {
-        if presentation.source == .local {
-            await updateTheme(forLocal: presentation)
-            return
+    public func updateTheme(for artwork: ThemeArtwork) async {
+        switch artwork {
+        case .song(let data, let file, let trackID):
+            await updateTheme(forSong: data, file: file, trackID: trackID)
+
+        case .external(let data, let identity, let trackID, let isLoading):
+            guard !Task.isCancelled else { return }
+            if isLoading {
+                extractionToken = UUID()
+                holdCurrentThemeForPendingArtwork(
+                    artworkIdentity: identity,
+                    assetTrackID: trackID,
+                    checksum: 0,
+                    reason: "presentation_artwork_loading"
+                )
+                return
+            }
+
+            await updateThemeFromArtworkData(data, artworkIdentity: identity, assetTrackID: trackID)
         }
-
-        let artworkIdentity =
-            presentation.artworkIdentity
-            ?? presentation.externalStableKey
-            ?? presentation.lyricsIdentity
-        let assetTrackID = presentation.artworkDisplayTrackID ?? presentation.localTrack?.id
-
-        guard !Task.isCancelled else { return }
-        if presentation.hasTrack,
-           presentation.isArtworkLoading,
-           presentation.artworkData?.isEmpty != false {
-            extractionToken = UUID()
-            holdCurrentThemeForPendingArtwork(
-                artworkIdentity: artworkIdentity,
-                assetTrackID: assetTrackID,
-                checksum: 0,
-                reason: "presentation_artwork_loading"
-            )
-            return
-        }
-
-        await updateThemeFromArtworkData(
-            presentation.artworkData,
-            artworkIdentity: artworkIdentity,
-            assetTrackID: assetTrackID
-        )
     }
 
     /// A song of the library: the bytes on screen, else its cover file.
-    private func updateTheme(forLocal presentation: NowPlayingPresentation) async {
+    private func updateTheme(forSong data: Data?, file: URL?, trackID: UUID?) async {
         let loadStart = ProcessInfo.processInfo.systemUptime
-        var artworkData = presentation.artworkData.flatMap { $0.isEmpty ? nil : $0 }
-        if artworkData == nil, let url = presentation.localArtworkSource?.artworkFileURL {
+        var artworkData = data.flatMap { $0.isEmpty ? nil : $0 }
+        if artworkData == nil, let url = file {
             artworkData = await Task.detached(priority: .userInitiated) { try? Data(contentsOf: url) }.value
         }
         DebugUIHooks.record(String(
@@ -206,8 +215,8 @@ final class ThemeStore: ObservableObject {
         guard !Task.isCancelled else { return }
         await updateThemeFromArtworkData(
             artworkData,
-            artworkIdentity: presentation.artworkDisplayTrackID?.uuidString,
-            assetTrackID: presentation.artworkDisplayTrackID
+            artworkIdentity: trackID?.uuidString,
+            assetTrackID: trackID
         )
     }
 
@@ -480,7 +489,7 @@ final class ThemeStore: ObservableObject {
     }
 
     /// Re-calculate the palette based on scheme and artwork.
-    func refreshPalette(reason: String) async {
+    public func refreshPalette(reason: String) async {
         guard !Task.isCancelled else { return }
         let refreshStart = ProcessInfo.processInfo.systemUptime
         defer {
@@ -505,8 +514,8 @@ final class ThemeStore: ObservableObject {
         let semantic = SemanticPaletteFactory.make(
             from: analysis,
             scheme: colorScheme,
-            userFallbackAccent: NSColor(AppSettings.shared.accentColor),
-            useArtworkTint: AppSettings.shared.globalArtworkTintEnabled && hasArtworkThemeColor
+            userFallbackAccent: NSColor(Self.surroundings.accentColor()),
+            useArtworkTint: Self.surroundings.usesArtworkTint() && hasArtworkThemeColor
         )
         let resolvedAccentNS = semantic.globalAccent
         let accentHSL = ColorMath.hsl(of: resolvedAccentNS)
@@ -610,11 +619,11 @@ final class ThemeStore: ObservableObject {
             // Pushing the same palette into every lyric surface rebuilds their
             // configuration and re-applies it. Consecutive tracks from one album
             // usually resolve to the same colours, so only publish a change.
-            LyricsSurfaceManager.shared.applyTheme(newPalette)
+            Self.surroundings.paletteChanged(newPalette)
         }
     }
 
-    func paletteMatches(
+    public func paletteMatches(
         trackID: UUID?,
         artworkIdentity: String?,
         artworkChecksum: UInt64
@@ -639,7 +648,7 @@ final class ThemeStore: ObservableObject {
             && expectedIdentity == nil && paletteIdentity == nil
     }
 
-    func artworkThemePending(
+    public func artworkThemePending(
         trackID: UUID?,
         artworkIdentity: String?,
         artworkChecksum: UInt64
@@ -676,14 +685,14 @@ final class ThemeStore: ObservableObject {
         return color
     }
 
-    var secondaryTextColor: Color {
+    public var secondaryTextColor: Color {
         guard let css = palette?.inactiveLine, let color = Color(rgbaString: css) else {
             return .secondary
         }
         return color
     }
 
-    var backgroundColor: Color {
+    public var backgroundColor: Color {
         guard let css = palette?.background, let color = Color(rgbaString: css) else {
             return Color(nsColor: .windowBackgroundColor)
         }
@@ -693,7 +702,7 @@ final class ThemeStore: ObservableObject {
     /// Distinguishable colours for categorical charts. The first takes the
     /// accent hue; the rest step evenly around the hue circle at one
     /// lightness and chroma, so no category reads as more important.
-    func categoricalColors(count: Int) -> [Color] {
+    public func categoricalColors(count: Int) -> [Color] {
         guard count > 0 else { return [] }
         let isDark = colorScheme == .dark
         let startHue = OKColor.nsColorToOKLCH(accentNSColor)?.h ?? 0.2
@@ -710,7 +719,7 @@ final class ThemeStore: ObservableObject {
     /// Multi-colour set drawn from the current artwork, using the same swatch
     /// engine as the art background's small shapes. Falls back to
     /// `categoricalColors` when the artwork yields fewer than `count` swatches.
-    func artworkSwatchColors(count: Int) -> [Color] {
+    public func artworkSwatchColors(count: Int) -> [Color] {
         guard count > 0 else { return [] }
         let swatches = artworkSwatches.map { Color(nsColor: $0) }
         return swatches.count >= count ? Array(swatches.prefix(count)) : categoricalColors(count: count)
@@ -724,7 +733,7 @@ final class ThemeStore: ObservableObject {
     }
 
     /// The art background's shape swatches as they read in `scheme`.
-    func artworkSwatches(for scheme: ColorScheme) -> [NSColor] {
+    public func artworkSwatches(for scheme: ColorScheme) -> [NSColor] {
         let isDark = scheme == .dark
         let accent = accentNSColor(for: scheme)
         if let cached = artworkSwatchCache[isDark], cached.analysis == analysis, cached.accent == accent {
@@ -743,7 +752,7 @@ final class ThemeStore: ObservableObject {
 
     /// The semantic palette as it resolves in `scheme`. A skin that always draws
     /// on a dark stage reads the night palette here while the app is in day mode.
-    func semanticPalette(for scheme: ColorScheme) -> SemanticPalette {
+    public func semanticPalette(for scheme: ColorScheme) -> SemanticPalette {
         guard scheme != colorScheme else { return semanticPalette }
         if let cached = alternatePaletteCache, cached.generation == themeGeneration, cached.scheme == scheme {
             return cached.palette
@@ -751,15 +760,15 @@ final class ThemeStore: ObservableObject {
         let palette = SemanticPaletteFactory.make(
             from: analysis,
             scheme: scheme,
-            userFallbackAccent: NSColor(AppSettings.shared.accentColor),
-            useArtworkTint: AppSettings.shared.globalArtworkTintEnabled && hasArtworkThemeColor
+            userFallbackAccent: NSColor(Self.surroundings.accentColor()),
+            useArtworkTint: Self.surroundings.usesArtworkTint() && hasArtworkThemeColor
         )
         alternatePaletteCache = (themeGeneration, scheme, palette)
         return palette
     }
 
     /// The accent as it resolves in `scheme`.
-    func accentNSColor(for scheme: ColorScheme) -> NSColor {
+    public func accentNSColor(for scheme: ColorScheme) -> NSColor {
         guard scheme != colorScheme else { return accentNSColor }
         return ColorRenderingAdapter.makeNSColor(semanticPalette(for: scheme).globalAccent)
     }

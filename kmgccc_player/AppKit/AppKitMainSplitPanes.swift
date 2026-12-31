@@ -9,6 +9,7 @@
 import AppKit
 import MotionKit
 import MuciColor
+import MuciTheme
 import SwiftUI
 
 struct AppKitMainSidebarPaneRoot: View {

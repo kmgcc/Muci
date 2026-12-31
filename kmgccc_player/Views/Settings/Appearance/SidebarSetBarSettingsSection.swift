@@ -1,5 +1,6 @@
 import MotionKit
 import MuciColor
+import MuciTheme
 import SwiftUI
 
 struct SidebarSetBarSettingsSection: View {

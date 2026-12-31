@@ -12,6 +12,7 @@ import MuciColor
 import MuciFoundation
 import MuciLibraryStore
 import MuciMetadata
+import MuciTheme
 import PopupKit
 import SwiftUI
 import UniformTypeIdentifiers

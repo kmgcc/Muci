@@ -7,6 +7,7 @@ import SwiftUI
 import XCTest
 @testable import kmgccc_player
 @testable import MuciBackgroundWork
+@testable import MuciTheme
 
 /// Three songs and one account's likes, plays and playlists.
 private nonisolated final class Shelf: @unchecked Sendable {

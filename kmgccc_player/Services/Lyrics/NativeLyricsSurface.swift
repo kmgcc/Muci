@@ -16,6 +16,7 @@ import MelismaKit
 import MelismaModel
 import MelismaTTML
 import MuciFoundation
+import MuciTheme
 import SwiftUI
 
 @MainActor

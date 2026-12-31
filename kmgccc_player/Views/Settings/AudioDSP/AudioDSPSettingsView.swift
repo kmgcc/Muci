@@ -7,6 +7,7 @@
 //
 
 import MuciAudio
+import MuciTheme
 import PopupKit
 import SwiftUI
 import UniformTypeIdentifiers

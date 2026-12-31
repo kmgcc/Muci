@@ -4,6 +4,7 @@ import MuciAudio
 import MuciBackgroundWork
 import MuciColor
 import MuciLibraryStore
+import MuciTheme
 import PopupKit
 import SwiftUI
 

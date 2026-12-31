@@ -19,6 +19,7 @@ import MuciColor
 import MuciFoundation
 import PopupKit
 import MuciLibraryStore
+import MuciTheme
 import SwiftUI
 
 /// Sidebar view for navigation and playlists.

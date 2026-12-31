@@ -10,9 +10,9 @@ import Foundation
 
 /// Actor-based state tracker for log deduplication.
 /// Tracks state values by key and only returns `true` when state changes.
-actor LogStateTracker {
+public actor LogStateTracker {
     
-    static let shared = LogStateTracker()
+    public static let shared = LogStateTracker()
     
     private init() {}
     
@@ -24,7 +24,7 @@ actor LogStateTracker {
     ///   - key: Unique identifier for the state being tracked
     ///   - value: Current value to compare against stored value
     /// - Returns: `true` if this is a new or changed state, `false` if unchanged
-    func checkStateChanged(key: String, value: String) -> Bool {
+    public func checkStateChanged(key: String, value: String) -> Bool {
         let previous = stateValues[key]
         guard previous != value else {
             return false
@@ -61,16 +61,16 @@ actor LogStateTracker {
 /// Non-actor version for synchronous contexts (not thread-safe).
 /// Use only when called from a single thread (e.g., @MainActor).
 @MainActor
-final class LogStateTrackerSync {
+public final class LogStateTrackerSync {
     
-    static let shared = LogStateTrackerSync()
+    public static let shared = LogStateTrackerSync()
     
     private init() {}
     
     private var stateValues: [String: String] = [:]
     
     /// Check if state has changed for the given key.
-    func checkStateChanged(key: String, value: String) -> Bool {
+    public func checkStateChanged(key: String, value: String) -> Bool {
         let previous = stateValues[key]
         guard previous != value else {
             return false

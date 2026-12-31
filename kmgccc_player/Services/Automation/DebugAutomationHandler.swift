@@ -12,6 +12,8 @@
 //  manager; it never writes the resulting state directly.
 //
 
+import MuciFoundation
+
 #if DEBUG
 
 import AppKit

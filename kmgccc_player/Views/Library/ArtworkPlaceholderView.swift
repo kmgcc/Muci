@@ -7,6 +7,7 @@
 //
 
 import MuciColor
+import MuciTheme
 import SwiftUI
 
 /// Unified placeholder view for artwork across the app.

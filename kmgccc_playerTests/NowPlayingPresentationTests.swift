@@ -1,5 +1,6 @@
 import XCTest
 @testable import kmgccc_player
+@testable import MuciTheme
 
 @MainActor
 final class NowPlayingPresentationTests: XCTestCase {

@@ -7,6 +7,7 @@
 
 import MotionKit
 import MuciLibraryStore
+import MuciTheme
 import SwiftUI
 
 struct StorageSettingsView: View {

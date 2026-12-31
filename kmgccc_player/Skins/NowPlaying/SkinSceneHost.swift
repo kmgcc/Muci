@@ -1,5 +1,6 @@
 import MelismaKit
 import MotionKit
+import MuciTheme
 import SwiftUI
 
 struct SkinLyricsSlotKey: PreferenceKey {

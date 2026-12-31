@@ -10,6 +10,7 @@
 import AppKit
 import MotionKit
 import MuciLibraryStore
+import MuciTheme
 import SwiftUI
 
 /// A playlist about to follow a folder, or to stop.

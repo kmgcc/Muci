@@ -15,9 +15,9 @@ import Foundation
 /// Whatever a run asks for explicitly still appears. Prompt state is read as
 /// usual and written to a scratch domain (see `PromptDebugLaunchOptions`), so
 /// the next normal launch finds it unchanged.
-nonisolated enum AppTestMode {
+public nonisolated enum AppTestMode {
     /// Release builds never read the variable; the compiler folds this to `false`.
-    static let isEnabled: Bool = {
+    public static let isEnabled: Bool = {
         #if DEBUG
         isRequested(in: ProcessInfo.processInfo.environment)
         #else
@@ -26,7 +26,7 @@ nonisolated enum AppTestMode {
     }()
 
     #if DEBUG
-    static func isRequested(in environment: [String: String]) -> Bool {
+    public static func isRequested(in environment: [String: String]) -> Bool {
         environment["KMGCCC_TEST_MODE"] == "1"
     }
     #endif

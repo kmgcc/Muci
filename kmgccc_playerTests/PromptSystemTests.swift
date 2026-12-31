@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 @testable import kmgccc_player
 @testable import MuciChristmas
+@testable import MuciFoundation
 import XCTest
 
 // MARK: - Coordinator

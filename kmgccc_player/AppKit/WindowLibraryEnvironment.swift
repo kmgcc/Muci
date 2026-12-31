@@ -7,6 +7,7 @@
 //  roots inherit no environment.
 //
 
+import MuciTheme
 import SwiftUI
 
 @MainActor

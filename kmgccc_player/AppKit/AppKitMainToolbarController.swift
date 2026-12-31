@@ -10,6 +10,7 @@ import AppKit
 import Combine
 import MuciFoundation
 import MuciLibraryStore
+import MuciTheme
 import Observation
 import SwiftUI
 

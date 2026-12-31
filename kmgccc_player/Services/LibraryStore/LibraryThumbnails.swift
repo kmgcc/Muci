@@ -11,6 +11,7 @@
 import AppKit
 import MuciFoundation
 import MuciLibraryStore
+import MuciTheme
 import Observation
 
 @MainActor

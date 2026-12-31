@@ -6,6 +6,7 @@
 //
 
 import AppKit
+import MuciTheme
 import SwiftUI
 
 extension AppSettingsSurroundings {

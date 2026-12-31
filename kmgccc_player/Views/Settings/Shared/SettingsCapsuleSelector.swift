@@ -1,3 +1,4 @@
+import MuciTheme
 import SwiftUI
 
 struct SettingsCapsuleStyle {

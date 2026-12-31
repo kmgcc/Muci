@@ -1,4 +1,5 @@
 import AppKit
+import MuciTheme
 import PopupKit
 import SwiftUI
 

@@ -10,6 +10,7 @@ import Foundation
 import MelismaKit
 import MuciColor
 import MuciFoundation
+import MuciTheme
 import SwiftUI
 
 /// Observable ViewModel for the main lyrics display.

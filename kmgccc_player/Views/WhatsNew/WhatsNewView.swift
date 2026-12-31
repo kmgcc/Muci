@@ -5,6 +5,7 @@
 //  The release announcement, on one card over the main window.
 //
 
+import MuciTheme
 import PopupKit
 import SwiftUI
 

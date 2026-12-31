@@ -8,6 +8,7 @@
 
 import AppKit
 import MuciColor
+import MuciTheme
 import PopupKit
 import SwiftUI
 

@@ -9,6 +9,7 @@
 
 import AppKit
 import MuciColor
+import MuciTheme
 import SwiftUI
 
 struct PlaylistDetailSkeletonView: View {

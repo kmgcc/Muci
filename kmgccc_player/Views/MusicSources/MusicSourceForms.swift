@@ -7,6 +7,7 @@
 //
 
 import MuciLibraryStore
+import MuciTheme
 import MusicSources
 import PluginKit
 import PopupKit

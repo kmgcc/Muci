@@ -5,6 +5,7 @@ import MelismaModel
 import MotionKit
 import MuciAudio
 import MuciColor
+import MuciTheme
 import SwiftUI
 
 /// A scene-scoped adapter. The application services remain the owners of all facts.
