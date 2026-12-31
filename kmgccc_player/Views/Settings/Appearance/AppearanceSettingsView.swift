@@ -91,11 +91,24 @@ struct AppearanceSettingsView: View {
                             .frame(maxWidth: .infinity)
                     }
 
-                    SettingsSwitchRow(
-                        title: "动态封面",
-                        isOn: $motionArtworkEnabled,
-                        info: "关闭后显示静态封面，已保存的动态封面保留。"
-                    )
+                    HStack(alignment: .center, spacing: 14) {
+                        SettingsSwitchRow(
+                            title: "动态封面",
+                            isOn: $motionArtworkEnabled,
+                            info: "关闭后显示静态封面，已保存的动态封面保留。"
+                        )
+                        .frame(maxWidth: .infinity)
+
+                        Divider()
+                            .frame(height: 18)
+
+                        SettingsSwitchRow(
+                            title: "歌曲音质",
+                            isOn: $settings.trackAudioQualityVisible,
+                            info: "在歌曲列表的时长左侧显示音质。Hi-Res 为 24 bit 或高于 48 kHz 的无损音频，SQ 为其他无损音频，HQ 为 320 kbps 的 MP3 或同等码率，LQ 为更低码率。指针停在标识上可查看详情。"
+                        )
+                        .frame(maxWidth: .infinity)
+                    }
 
                     CapsulePicker(
                         label: "主题明暗",

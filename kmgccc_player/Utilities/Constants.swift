@@ -46,6 +46,8 @@ nonisolated enum Constants {
             static let subtitleFontSize: CGFloat = 12.5
             static let lyricSnippetFontSize: CGFloat = 11.5
             static let durationFontSize: CGFloat = 11.5
+            static let qualityBadgeFontSize: CGFloat = 9.5
+            static let qualityBadgeColumnWidth: CGFloat = 46
             static let playingIndicatorFontSize: CGFloat = 12.5
             static let cornerRadius: CGFloat = 9
             static let artworkCornerRadius: CGFloat = 7

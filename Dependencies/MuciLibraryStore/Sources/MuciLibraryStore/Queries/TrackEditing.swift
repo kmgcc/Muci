@@ -33,6 +33,8 @@ public struct TrackEditFields: Sendable, Equatable, Identifiable {
     /// TTML first (v1 preference).
     public var lyrics: [Lyrics]
     public var albumDescription: String?
+    /// Properties of the file, shown and not edited; all nil until it has been read.
+    public var audio: ImportedAudio
 }
 
 extension LibraryStore {
@@ -44,8 +46,10 @@ extension LibraryStore {
                                        "metadataFetchedAt", "metadataConfidence"]
             let candidates = try EffectiveMetadata.candidates(db, type: "track", ids: ids, fields: fields)
             var rows: [String: Row] = [:]
-            for row in try Row.fetchAll(db, sql: "SELECT * FROM track WHERE id IN (SELECT value FROM json_each(?))",
-                                        arguments: [EffectiveMetadata.jsonArray(ids)]) {
+            for row in try Row.fetchAll(db, sql: """
+                SELECT t.*, \(Self.audioPropertyColumns) FROM track t JOIN media_asset a ON a.id = t.media_asset_id
+                WHERE t.id IN (SELECT value FROM json_each(?))
+                """, arguments: [EffectiveMetadata.jsonArray(ids)]) {
                 rows[row["id"]] = row
             }
             var albumDescriptions: [String: String] = [:]
@@ -87,7 +91,8 @@ extension LibraryStore {
                         SELECT EXISTS (SELECT 1 FROM motion_link WHERE owner_type = 'track' AND owner_id = ? AND selected_by = 'user')
                         """, arguments: [id]) ?? false,
                     lyrics: try Self.lyrics(db, trackID: id),
-                    albumDescription: albumDescription?.isEmpty == false ? albumDescription : nil)
+                    albumDescription: albumDescription?.isEmpty == false ? albumDescription : nil,
+                    audio: ImportedAudio(row: track))
             }
         }
     }

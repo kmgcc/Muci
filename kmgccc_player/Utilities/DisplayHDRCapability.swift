@@ -2,19 +2,16 @@
 //  DisplayHDRCapability.swift
 //  myPlayer2
 //
-//  Conservative display capability detection for HDR visualizations.
+//  Display dynamic-range capability detection for HDR visual effects.
 //
-//  EDR headroom alone is not enough to identify an XDR display: some ordinary
-//  SDR panels expose a small amount of EDR headroom as well. Neither is an HDR
-//  declaration: many 400-nit monitors accept a PQ signal and then have no
-//  highlight range to show it with. Apple reference EDR, or an HDR declaration
-//  backed by XDR-class peak luminance, is therefore required before the app
-//  selects its HDR visual treatment.
+//  Any display currently exposing extended dynamic range (EDR) headroom above
+//  1.0 — including Apple XDR panels, external HDR monitors, and displays with
+//  system EDR active — can enable HDR visual effects. Pure SDR outputs
+//  (potential headroom <= 1.0) remain disabled.
 //
 
 import AppKit
 import CoreGraphics
-import SwiftUI
 import Foundation
 import IOKit
 import SwiftUI
@@ -34,7 +31,9 @@ struct HDRDisplayInfo: Equatable {
     let maximumReferenceEDR: CGFloat
     let reason: String
 
-    var allowsHDRHighlight: Bool { capability == .trueHDR }
+    /// True whenever the display exposes extended dynamic range (HDR or EDR).
+    /// Only pure SDR output disables HDR visual effects.
+    var allowsHDRHighlight: Bool { capability != .sdr }
 
     static let unsupported = HDRDisplayInfo(
         capability: .sdr,
@@ -51,9 +50,9 @@ nonisolated struct HDRDisplayDeclaration: Equatable {
     let peakLuminance: Double?
 }
 
-/// Detects whether an `NSScreen` is safe for the app's HDR visualization
-/// palette. Detection is intentionally conservative: an ambiguous display
-/// uses the existing SDR palette and standard compositor path.
+/// Evaluates whether an `NSScreen` currently outputs extended dynamic range
+/// (HDR or EDR) so the app can enable HDR visual effects and disable them on
+/// pure SDR output.
 enum DisplayHDRCapability {
 
     /// XDR means a 1000-nit peak. EDID stores luminance in coarse steps, where
@@ -72,13 +71,32 @@ enum DisplayHDRCapability {
     }
 
     @MainActor
+    static var initialInfo: HDRDisplayInfo {
+        evaluate(screen: NSScreen.main ?? NSScreen.screens.first)
+    }
+
+    @MainActor
     static func evaluate(screen: NSScreen?) -> HDRDisplayInfo {
         guard let screen else { return .unsupported }
 
-        let potential = screen.maximumPotentialExtendedDynamicRangeColorComponentValue
-        let current = screen.maximumExtendedDynamicRangeColorComponentValue
-        let reference = screen.maximumReferenceExtendedDynamicRangeColorComponentValue
+        return evaluate(
+            potentialEDR: screen.maximumPotentialExtendedDynamicRangeColorComponentValue,
+            currentEDR: screen.maximumExtendedDynamicRangeColorComponentValue,
+            referenceEDR: screen.maximumReferenceExtendedDynamicRangeColorComponentValue,
+            displayID: screen.deviceDescription[
+                NSDeviceDescriptionKey("NSScreenNumber")
+            ] as? CGDirectDisplayID
+        )
+    }
 
+    /// Evaluates dynamic-range capability from raw screen metrics.
+    /// Exposed for unit testing without requiring a physical HDR display.
+    nonisolated static func evaluate(
+        potentialEDR potential: CGFloat,
+        currentEDR current: CGFloat,
+        referenceEDR reference: CGFloat,
+        displayID: CGDirectDisplayID? = nil
+    ) -> HDRDisplayInfo {
         func result(_ capability: HDRDisplayCapability, reason: String) -> HDRDisplayInfo {
             HDRDisplayInfo(
                 capability: capability,
@@ -95,20 +113,22 @@ enum DisplayHDRCapability {
             return result(.trueHDR, reason: "reference EDR display")
         }
 
-        guard potential.isFinite, potential > 1 else {
+        let effectiveEDR = max(
+            potential.isFinite ? potential : 1,
+            current.isFinite ? current : 1
+        )
+        guard effectiveEDR > 1 else {
             return result(.sdr, reason: "no EDR support")
         }
 
-        guard let displayID = screen.deviceDescription[
-            NSDeviceDescriptionKey("NSScreenNumber")
-        ] as? CGDirectDisplayID else {
-            return result(.edrOnly, reason: "no display identifier")
+        guard let displayID else {
+            return result(.edrOnly, reason: "EDR available")
         }
 
-        if isXDRClass(displayID: displayID) {
-            return result(.trueHDR, reason: "display declares XDR-class HDR")
+        if hasDeclaredHDR(displayID: displayID) {
+            return result(.trueHDR, reason: "display declares HDR")
         }
-        return result(.edrOnly, reason: "EDR without XDR-class HDR declaration")
+        return result(.edrOnly, reason: "EDR available")
     }
 
     // The declaration policy is exposed for unit tests so it can be verified
@@ -143,7 +163,7 @@ enum DisplayHDRCapability {
         return nil
     }
 
-    private nonisolated static func isXDRClass(displayID: CGDirectDisplayID) -> Bool {
+    private nonisolated static func hasDeclaredHDR(displayID: CGDirectDisplayID) -> Bool {
         lock.lock()
         if let cached = capabilityCache[displayID] {
             lock.unlock()
@@ -159,7 +179,7 @@ enum DisplayHDRCapability {
                 hdrDeclaration(inEDID: $0)
             }
         }
-        let qualifies = isXDRClass(declaration, isBuiltIn: CGDisplayIsBuiltin(displayID) != 0)
+        let qualifies = declaration != nil
 
         lock.lock()
         capabilityCache[displayID] = qualifies
@@ -327,16 +347,20 @@ struct HDRDisplayCapabilityReader: NSViewRepresentable {
     func makeNSView(context: Context) -> HDRDisplayCapabilityReaderView {
         let view = HDRDisplayCapabilityReaderView()
         view.onChange = { [binding = $info] newInfo in
-            binding.wrappedValue = newInfo
+            if binding.wrappedValue != newInfo {
+                binding.wrappedValue = newInfo
+            }
         }
+        view.scheduleRefresh()
         return view
     }
 
     func updateNSView(_ nsView: HDRDisplayCapabilityReaderView, context: Context) {
         nsView.onChange = { [binding = $info] newInfo in
-            binding.wrappedValue = newInfo
+            if binding.wrappedValue != newInfo {
+                binding.wrappedValue = newInfo
+            }
         }
-        nsView.refresh()
     }
 }
 
@@ -345,7 +369,7 @@ final class HDRDisplayCapabilityReaderView: NSView {
     var onChange: ((HDRDisplayInfo) -> Void)?
 
     private weak var observedWindow: NSWindow?
-    private var lastInfo: HDRDisplayInfo?
+    private var refreshScheduled = false
 
     deinit {
         NotificationCenter.default.removeObserver(self)
@@ -354,14 +378,27 @@ final class HDRDisplayCapabilityReaderView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         installObserversIfNeeded()
-        refresh()
+        scheduleRefresh()
     }
 
-    func refresh() {
-        let screen = window?.screen ?? NSScreen.main
+    /// Defers evaluation out of SwiftUI's `makeNSView`/`updateNSView` pass so
+    /// updating the `@Binding` never triggers "Modifying state during view
+    /// update" and coalesces rapid window/screen events on the next turn.
+    func scheduleRefresh() {
+        guard !refreshScheduled else { return }
+        refreshScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.refreshScheduled = false
+                self.refreshNow()
+            }
+        }
+    }
+
+    func refreshNow() {
+        let screen = window?.screen ?? NSScreen.main ?? NSScreen.screens.first
         let newInfo = DisplayHDRCapability.evaluate(screen: screen)
-        guard lastInfo != newInfo else { return }
-        lastInfo = newInfo
         onChange?(newInfo)
     }
 
@@ -381,7 +418,31 @@ final class HDRDisplayCapabilityReaderView: NSView {
         center.addObserver(
             self,
             selector: #selector(handleScreenChange(_:)),
+            name: NSWindow.didChangeScreenProfileNotification,
+            object: window
+        )
+        center.addObserver(
+            self,
+            selector: #selector(handleScreenChange(_:)),
+            name: NSWindow.didChangeBackingPropertiesNotification,
+            object: window
+        )
+        center.addObserver(
+            self,
+            selector: #selector(handleScreenChange(_:)),
+            name: NSWindow.didBecomeKeyNotification,
+            object: window
+        )
+        center.addObserver(
+            self,
+            selector: #selector(handleScreenChange(_:)),
             name: NSApplication.didChangeScreenParametersNotification,
+            object: nil
+        )
+        center.addObserver(
+            self,
+            selector: #selector(handleScreenChange(_:)),
+            name: NSScreen.colorSpaceDidChangeNotification,
             object: nil
         )
     }
@@ -394,10 +455,30 @@ final class HDRDisplayCapabilityReaderView: NSView {
                 name: NSWindow.didChangeScreenNotification,
                 object: observedWindow
             )
+            center.removeObserver(
+                self,
+                name: NSWindow.didChangeScreenProfileNotification,
+                object: observedWindow
+            )
+            center.removeObserver(
+                self,
+                name: NSWindow.didChangeBackingPropertiesNotification,
+                object: observedWindow
+            )
+            center.removeObserver(
+                self,
+                name: NSWindow.didBecomeKeyNotification,
+                object: observedWindow
+            )
         }
         center.removeObserver(
             self,
             name: NSApplication.didChangeScreenParametersNotification,
+            object: nil
+        )
+        center.removeObserver(
+            self,
+            name: NSScreen.colorSpaceDidChangeNotification,
             object: nil
         )
         observedWindow = nil
@@ -405,9 +486,11 @@ final class HDRDisplayCapabilityReaderView: NSView {
 
     @objc
     private func handleScreenChange(_ notification: Notification) {
-        if notification.name == NSApplication.didChangeScreenParametersNotification {
+        if notification.name == NSApplication.didChangeScreenParametersNotification
+            || notification.name == NSScreen.colorSpaceDidChangeNotification
+            || notification.name == NSWindow.didChangeScreenProfileNotification {
             DisplayHDRCapability.invalidateCache()
         }
-        refresh()
+        scheduleRefresh()
     }
 }

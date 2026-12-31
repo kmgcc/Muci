@@ -247,17 +247,19 @@ nonisolated enum ColorRenderingAdapter {
     ///
     /// We query the potential value rather than the current value because the
     /// current value is allowed to remain at 1.0 until a layer asks for EDR.
-    /// A value of 1.0 is the intentional SDR fallback. EDR headroom alone is
-    /// not enough to select HDR colors: the display must also pass the shared
-    /// conservative XDR/HDR capability check.
+    /// A value of 1.0 is the intentional SDR fallback; any display exposing
+    /// EDR/HDR headroom above 1.0 can use HDR highlights up to its ceiling.
     @MainActor
     static func visualizationHeadroom(for screen: NSScreen?) -> CGFloat {
         guard AppSettings.shared.audioVisualizationHDREnabled else { return 1.0 }
         let displayInfo = DisplayHDRCapability.evaluate(screen: screen)
         guard displayInfo.allowsHDRHighlight else { return 1.0 }
-        let potential = displayInfo.maximumPotentialEDR
-        guard potential.isFinite, potential > 1.0 else { return 1.0 }
-        return min(visualizationHDRHeadroom, potential)
+        let effectiveEDR = max(
+            displayInfo.maximumPotentialEDR.isFinite ? displayInfo.maximumPotentialEDR : 1.0,
+            displayInfo.maximumCurrentEDR.isFinite ? displayInfo.maximumCurrentEDR : 1.0
+        )
+        guard effectiveEDR > 1.0 else { return 1.0 }
+        return min(visualizationHDRHeadroom, effectiveEDR)
     }
 
     /// Applies EDR to an already-resolved Display-P3 color without changing

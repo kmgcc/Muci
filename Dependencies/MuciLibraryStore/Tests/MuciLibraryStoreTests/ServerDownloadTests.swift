@@ -31,6 +31,8 @@ import Testing
     @Test func aServerSongHasNoFileToAnalyse() async throws {
         let store = try await library(1), one = try #require(try track(store, "1"))
         #expect(try store.analysisTarget(trackID: one)?.isRemote == true)
+        let unread = try store.audioPropertiesBacklog(limit: 10)
+        #expect(unread.items.isEmpty && unread.remaining == 0)
     }
 
     @Test func aSongIsAskedForArrivesAndIsLetGo() async throws {

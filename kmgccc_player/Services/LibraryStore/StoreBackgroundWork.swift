@@ -18,6 +18,7 @@ final class StoreBackgroundWork {
     let completion: StoreLibraryCompletion
     let loudness: StoreLoudnessService
     let alignment: StoreMotionAlignment
+    let audioProperties: StoreAudioProperties
     let artwork: StoreDerivedArtwork
     let renovation: StoreArtworkRenovation
     @ObservationIgnored private let maintenance: StoreWorkSource
@@ -48,6 +49,7 @@ final class StoreBackgroundWork {
         completion = StoreLibraryCompletion(session: session, services: services, enrichment: enrichment)
         loudness = StoreLoudnessService(session: session, playback: playback, libraryID: id, owner: owner, scheduler: scheduler)
         alignment = StoreMotionAlignment(session: session, playback: playback, libraryID: id, owner: owner, scheduler: scheduler)
+        audioProperties = StoreAudioProperties(session: session, playback: playback, libraryID: id, owner: owner, scheduler: scheduler)
         artwork = StoreDerivedArtwork(session: session, libraryID: id, owner: owner, scheduler: scheduler)
         renovation = StoreArtworkRenovation(session: session, services: services, libraryID: id, owner: owner, scheduler: scheduler)
         func upkeep(_ name: String, domain: BackgroundWorkDomain = .libraryMaintenance, every interval: Int64 = Self.upkeepIntervalMs,
@@ -96,6 +98,7 @@ final class StoreBackgroundWork {
         follow(store)
         for source in artwork.sources { source.start() }
         alignment.start()
+        audioProperties.start()
         renovation.start()
         maintenance.start()
         backup.start()
@@ -114,7 +117,7 @@ final class StoreBackgroundWork {
                     self.alignment.apply(event)
                     self.enrichment.apply(event)
                     if case .batch(let batch) = event, batch.resources.isEmpty {} else { self.session.thumbnails?.coversChanged() }
-                    for source in [self.catalog.source!, self.loudness.source!, self.renovation.source!] + self.artwork.sources { source.apply(event) }
+                    for source in [self.catalog.source!, self.loudness.source!, self.renovation.source!, self.audioProperties.source!] + self.artwork.sources { source.apply(event) }
                 }
             } onCancel: { changes.cancel() }
             store.changes.unsubscribe(changes)
@@ -133,6 +136,7 @@ final class StoreBackgroundWork {
         maintenance.close()
         backup.close()
         alignment.close()
+        audioProperties.close()
         renovation.close()
         loudness.close()
         catalog.close()

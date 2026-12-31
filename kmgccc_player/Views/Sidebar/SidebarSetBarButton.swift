@@ -156,11 +156,12 @@ struct SidebarSetBarHoverableButton<Content: View>: View {
     }
 }
 
-/// The live HDR switch, available only while the window sits on an XDR display.
+/// The live HDR switch, available while the window sits on a display exposing
+/// HDR or EDR headroom.
 @MainActor
 struct SidebarSetBarHDRButton: View {
     @Environment(AppSettings.self) private var settings
-    @State private var displayHDRInfo = HDRDisplayInfo.unsupported
+    @State private var displayHDRInfo = DisplayHDRCapability.initialInfo
 
     var body: some View {
         let isAvailable = displayHDRInfo.allowsHDRHighlight
@@ -218,7 +219,7 @@ private struct SidebarSetBarHoverStatus: View {
         case .externalPlayback: return "从外部播放已\(enabledState == true ? "开启" : "关闭")"
         case .backgroundPreparation: return "空闲时提前准备已\(enabledState == true ? "开启" : "关闭")"
         case .latencyCompensation: return "延迟补偿已\(enabledState == true ? "开启" : "关闭")"
-        case .hdr where !isAvailable: return "HDR 效果需要 XDR 显示器"
+        case .hdr where !isAvailable: return "当前显示器以 SDR 输出"
         case .hdr: return "HDR 效果已\(enabledState == true ? "开启" : "关闭")"
         case .motionArtwork: return "动态封面已\(enabledState == true ? "开启" : "关闭")"
         case .systemAppearance: return "跟随系统外观已\(enabledState == true ? "开启" : "关闭")"

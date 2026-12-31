@@ -276,7 +276,8 @@ struct PlaybackHistoryView: View {
             rowPrimaryColor: themeStore.appForegroundPalette.primaryColor,
             rowSecondaryColor: themeStore.appForegroundPalette.secondaryColor,
             rowTertiaryColor: themeStore.appForegroundPalette.tertiaryColor,
-            artworkTintMode: settings.artworkTintMode
+            artworkTintMode: settings.artworkTintMode,
+            showsAudioQuality: settings.trackAudioQualityVisible
         )
         .libraryTrackDrag(
             isEnabled: tracksByID[item.trackID] != nil,
@@ -446,6 +447,7 @@ private struct PlaybackHistoryTrackRow: View {
     let rowSecondaryColor: Color
     let rowTertiaryColor: Color
     let artworkTintMode: AppSettings.ArtworkTintMode
+    let showsAudioQuality: Bool
 
     private var rowModel: TrackRowModel {
         let title = track?.title ?? item.title
@@ -464,7 +466,8 @@ private struct PlaybackHistoryTrackRow: View {
             artworkIdentity: track?.artworkHash ?? "none:\(item.trackID.uuidString)",
             artworkHash: track?.artworkHash,
             isMissing: track.map { $0.availability == .missing } ?? isTrackChecked,
-            artworkTrackID: item.trackID
+            artworkTrackID: item.trackID,
+            audioQuality: track?.audioProperties.flatMap(AudioQuality.init)
         )
     }
 
@@ -475,6 +478,7 @@ private struct PlaybackHistoryTrackRow: View {
             isSelected: isSelected,
             enableSecondaryInteractions: true,
             allowsMissingRowTap: true,
+            showsAudioQuality: showsAudioQuality,
             onTap: { isShiftPressed in onTap(isShiftPressed) },
             rowPrimaryColor: rowPrimaryColor,
             rowSecondaryColor: rowSecondaryColor,

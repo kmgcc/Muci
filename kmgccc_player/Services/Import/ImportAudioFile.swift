@@ -58,9 +58,12 @@ nonisolated enum ImportAudioFile {
         }
     }
 
-    /// §9.2 per-location technical properties. Bit depth is only exposed for
-    /// PCM streams (compressed containers report 0) and is skipped then;
-    /// bitrate is estimated from file size and duration when both are known.
+    /// Raised when `readAudioProperties` gets something right that it got
+    /// wrong before: libraries then read their files again.
+    /// 2: bitrate of the audio alone, bit depth of FLAC behind an ID3 tag.
+    static let propertiesRevision = 2
+
+    /// §9.2 per-location technical properties. Lossy codecs have no bit depth.
     static func readAudioProperties(
         for url: URL,
         durationSeconds: Double
@@ -69,10 +72,7 @@ nonisolated enum ImportAudioFile {
               (try? resource.provider.nextChunk(maxFrames: 256)) != nil else { return nil }
         var properties = resource.info.audioProperties
         properties.format = url.pathExtension.uppercased()
-        let duration = Double(resource.length) / resource.sampleRate
-        if duration > 0, let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize {
-            properties.bitrateKbps = Int((Double(size) * 8 / duration / 1000).rounded())
-        }
+        properties.bitrateKbps = AudioDecoderFactory.bitrate(of: resource, at: url).map { Int((Double($0) / 1000).rounded()) }
         return properties
     }
 

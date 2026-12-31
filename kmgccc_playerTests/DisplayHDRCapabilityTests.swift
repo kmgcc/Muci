@@ -45,21 +45,44 @@ final class DisplayHDRCapabilityTests: XCTestCase {
         XCTAssertNil(DisplayHDRCapability.hdrDeclaration(inAttributes: ["SupportsPQEOTF": false]))
     }
 
-    func testOnlyTrueHDRAllowsHDRHighlight() {
+    func testHDRAndEDRAllowHighlightWhileSDRDisablesIt() {
         XCTAssertFalse(HDRDisplayInfo.unsupported.allowsHDRHighlight)
 
-        let edrOnly = HDRDisplayInfo(
-            capability: .edrOnly,
-            maximumPotentialEDR: 2,
-            maximumCurrentEDR: 1,
-            maximumReferenceEDR: 0,
-            reason: "test"
+        let sdr = DisplayHDRCapability.evaluate(
+            potentialEDR: 1,
+            currentEDR: 1,
+            referenceEDR: 0
         )
-        XCTAssertFalse(edrOnly.allowsHDRHighlight)
+        XCTAssertEqual(sdr.capability, .sdr)
+        XCTAssertFalse(sdr.allowsHDRHighlight)
+
+        let edrOnly = DisplayHDRCapability.evaluate(
+            potentialEDR: 2,
+            currentEDR: 1,
+            referenceEDR: 0
+        )
+        XCTAssertEqual(edrOnly.capability, .edrOnly)
+        XCTAssertTrue(edrOnly.allowsHDRHighlight)
+
+        let activeCurrentEDR = DisplayHDRCapability.evaluate(
+            potentialEDR: 1,
+            currentEDR: 1.5,
+            referenceEDR: 0
+        )
+        XCTAssertEqual(activeCurrentEDR.capability, .edrOnly)
+        XCTAssertTrue(activeCurrentEDR.allowsHDRHighlight)
+
+        let referenceHDR = DisplayHDRCapability.evaluate(
+            potentialEDR: 6,
+            currentEDR: 1,
+            referenceEDR: 2
+        )
+        XCTAssertEqual(referenceHDR.capability, .trueHDR)
+        XCTAssertTrue(referenceHDR.allowsHDRHighlight)
 
         let trueHDR = HDRDisplayInfo(
             capability: .trueHDR,
-            maximumPotentialEDR: 6,
+            maximumPotentialEDR: 4,
             maximumCurrentEDR: 1,
             maximumReferenceEDR: 0,
             reason: "test"

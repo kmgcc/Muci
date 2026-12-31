@@ -1023,6 +1023,39 @@ kmg_audio_is_other_format(const char *path) {
 __attribute__((visibility("default"))) int64_t kmg_audio_end(void *handle) {
   return static_cast<Decoder *>(handle)->reachedEnd();
 }
+// Bits per second of the audio stream alone: tags and artwork are left out.
+// Compressed files are read through, so this is not part of opening one.
+__attribute__((visibility("default"))) int64_t
+kmg_audio_bitrate(const char *path, double duration) {
+  AVFormatContext *format = nullptr;
+  AVPacket *packet = nullptr;
+  int64_t bitrate = 0;
+  if (duration > 0 && avformat_open_input(&format, path, nullptr, nullptr) >= 0 &&
+      avformat_find_stream_info(format, nullptr) >= 0) {
+    const int stream =
+        av_find_best_stream(format, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
+    if (stream >= 0) {
+      const auto parameters = format->streams[stream]->codecpar;
+      const int64_t bits = av_get_exact_bits_per_sample(parameters->codec_id);
+      if (bits > 0) {
+        bitrate = bits * parameters->sample_rate * parameters->ch_layout.nb_channels;
+      } else if ((packet = av_packet_alloc())) {
+        int64_t bytes = 0;
+        int status = 0;
+        while ((status = av_read_frame(format, packet)) >= 0) {
+          if (packet->stream_index == stream)
+            bytes += packet->size;
+          av_packet_unref(packet);
+        }
+        if (status == AVERROR_EOF)
+          bitrate = std::llround(double(bytes) * 8 / duration);
+      }
+    }
+  }
+  av_packet_free(&packet);
+  avformat_close_input(&format);
+  return bitrate;
+}
 __attribute__((visibility("default"))) int
 kmg_audio_read(void *handle, float *output, int frames) {
   try {

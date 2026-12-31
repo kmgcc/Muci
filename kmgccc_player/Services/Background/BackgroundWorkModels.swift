@@ -95,6 +95,8 @@ nonisolated enum BackgroundWorkDomain: String, CaseIterable, Sendable {
     case metadataCompletion
     /// Aligning a local song with the audio of its motion video.
     case motionAlignment
+    /// Reading codec, bitrate and resolution of songs that lack them.
+    case audioProperties
     /// One-time replacement of legacy, potentially degraded source covers.
     case artworkRenovation
     /// Keeping the library in step with its folders.
@@ -111,7 +113,7 @@ nonisolated enum BackgroundWorkDomain: String, CaseIterable, Sendable {
         case .artworkColors, .playbackArtwork, .homeArtwork, .listArtwork, .missingArtwork,
              .pageThumbnails: true
         case .loudness, .cacheMaintenance, .lyricsIndex, .libraryMaintenance, .libraryBackup, .appUpdate,
-             .importEnrichment, .metadataCompletion, .motionAlignment, .artworkRenovation, .sourceSync, .songDownloads, .fileWork, .nextSongLyrics: false
+             .importEnrichment, .metadataCompletion, .motionAlignment, .audioProperties, .artworkRenovation, .sourceSync, .songDownloads, .fileWork, .nextSongLyrics: false
         }
     }
 

@@ -16,6 +16,7 @@ public struct JobKind: RawRepresentable, Hashable, Sendable, ExpressibleByString
     public static let renovateArtwork: JobKind = "artwork.renovate"
     public static let alignMotion: JobKind = "motion.align"
     public static let analyzeLoudness: JobKind = "analysis.loudness"
+    public static let readAudioProperties: JobKind = "audio.properties"
 
     public static let enrichment: [JobKind] = [.enrichTrack, .enrichAlbum, .enrichArtist]
 }

@@ -361,7 +361,8 @@ final class StoreTrackListPage {
             artworkFileURL: nil,
             artworkIdentity: row.artworkHash.map { "thumb:\($0)" } ?? "none:\(row.id)",
             artworkHash: row.artworkHash,
-            isMissing: !row.available)
+            isMissing: !row.available,
+            audioQuality: AudioQuality(TrackAudioProperties(row.audio)))
     }
 
     nonisolated static func durationText(_ ms: Int64) -> String {

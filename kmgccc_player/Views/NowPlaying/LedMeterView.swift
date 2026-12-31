@@ -17,7 +17,7 @@ import SwiftUI
 struct LedMeterView: View {
     @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject private var themeStore: ThemeStore
-    @State private var displayHDRInfo = HDRDisplayInfo.unsupported
+    @State private var displayHDRInfo = DisplayHDRCapability.initialInfo
 
     /// Normalized level (0.0 to 1.0)
     let level: Double
@@ -239,7 +239,7 @@ struct LiveLedMeterView: View {
     @Environment(LEDMeterServiceProvider.self) private var ledMeterProvider
     @Environment(\.colorScheme) private var colorScheme
     @EnvironmentObject private var themeStore: ThemeStore
-    @State private var displayHDRInfo = HDRDisplayInfo.unsupported
+    @State private var displayHDRInfo = DisplayHDRCapability.initialInfo
 
     var dotSize: CGFloat = 12
     var spacing: CGFloat = 7
@@ -684,7 +684,11 @@ private final class LiveLedMeterLayerHostView: NSView {
     }
 
     @objc private func handleWindowVisibilityChanged(_ notification: Notification) {
-        if notification.name == NSWindow.didChangeScreenNotification {
+        if notification.name == NSWindow.didChangeScreenNotification
+            || notification.name == NSWindow.didChangeScreenProfileNotification
+            || notification.name == NSWindow.didChangeBackingPropertiesNotification
+            || notification.name == NSApplication.didChangeScreenParametersNotification
+            || notification.name == NSScreen.colorSpaceDidChangeNotification {
             configureVisualizationDynamicRange()
             applyColors()
         }
@@ -721,6 +725,30 @@ private final class LiveLedMeterLayerHostView: NSView {
             name: NSWindow.didChangeScreenNotification,
             object: window
         )
+        center.addObserver(
+            self,
+            selector: #selector(handleWindowVisibilityChanged(_:)),
+            name: NSWindow.didChangeScreenProfileNotification,
+            object: window
+        )
+        center.addObserver(
+            self,
+            selector: #selector(handleWindowVisibilityChanged(_:)),
+            name: NSWindow.didChangeBackingPropertiesNotification,
+            object: window
+        )
+        center.addObserver(
+            self,
+            selector: #selector(handleWindowVisibilityChanged(_:)),
+            name: NSApplication.didChangeScreenParametersNotification,
+            object: nil
+        )
+        center.addObserver(
+            self,
+            selector: #selector(handleWindowVisibilityChanged(_:)),
+            name: NSScreen.colorSpaceDidChangeNotification,
+            object: nil
+        )
     }
 
     private func uninstallWindowVisibilityObservers() {
@@ -730,6 +758,10 @@ private final class LiveLedMeterLayerHostView: NSView {
         center.removeObserver(self, name: NSWindow.didMiniaturizeNotification, object: observedWindow)
         center.removeObserver(self, name: NSWindow.didDeminiaturizeNotification, object: observedWindow)
         center.removeObserver(self, name: NSWindow.didChangeScreenNotification, object: observedWindow)
+        center.removeObserver(self, name: NSWindow.didChangeScreenProfileNotification, object: observedWindow)
+        center.removeObserver(self, name: NSWindow.didChangeBackingPropertiesNotification, object: observedWindow)
+        center.removeObserver(self, name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        center.removeObserver(self, name: NSScreen.colorSpaceDidChangeNotification, object: nil)
         self.observedWindow = nil
     }
 

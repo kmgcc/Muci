@@ -436,6 +436,7 @@ public final class AppSettings {
         static let audioVisualizationHDREnabled = "audioVisualizationHDREnabled"
         static let motionArtworkEnabled = AppSettings.motionArtworkEnabledDefaultsKey
         static let dockProgressVisible = "dockProgressVisible"
+        static let trackAudioQualityVisible = "trackAudioQualityVisible"
         static let followSystemAppearance = "followSystemAppearance"
         static let manualAppearance = "manualAppearance"
         static let lyricsBackgroundMode = "lyricsBackgroundMode"
@@ -880,6 +881,19 @@ public final class AppSettings {
             guard let data = try? JSONEncoder().encode(newValue) else { return }
             withMutation(keyPath: \.sidebarSetBarConfiguration) {
                 UserDefaults.standard.set(data, forKey: SidebarSetBarConfiguration.defaultsKey)
+            }
+        }
+    }
+
+    /// Whether song lists show each song's audio quality. Off by default.
+    var trackAudioQualityVisible: Bool {
+        get {
+            access(keyPath: \.trackAudioQualityVisible)
+            return UserDefaults.standard.bool(forKey: AppearanceKeys.trackAudioQualityVisible)
+        }
+        set {
+            withMutation(keyPath: \.trackAudioQualityVisible) {
+                UserDefaults.standard.set(newValue, forKey: AppearanceKeys.trackAudioQualityVisible)
             }
         }
     }

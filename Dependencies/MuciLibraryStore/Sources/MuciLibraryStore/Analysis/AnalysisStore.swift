@@ -189,7 +189,7 @@ extension LibraryStore {
         }
     }
 
-    private static func inputStillCurrent(_ db: Database, _ target: AnalysisTarget) throws -> Bool {
+    static func inputStillCurrent(_ db: Database, _ target: AnalysisTarget) throws -> Bool {
         guard let row = try Row.fetchOne(db, sql: "SELECT size, mtime_ns, content_digest FROM media_location WHERE media_asset_id = ? AND is_primary = 1",
                                          arguments: [target.assetID]) else { return false }
         return InputIdentity(size: row["size"], mtimeNs: row["mtime_ns"], digest: row["content_digest"]).matches(target.input)
@@ -203,7 +203,7 @@ extension LibraryStore {
 
     /// Job `j` keeps its target out of a backlog: running, waiting for its
     /// next try, or failed for the file as it still is.
-    private static let heldBack = """
+    static let heldBack = """
         (j.state = 'running' OR (j.state = 'queued' AND coalesce(j.next_attempt_at, 0) > :now)
          OR (j.state = 'failed' AND j.payload IS ml.size || ':' || ml.mtime_ns))
         """
