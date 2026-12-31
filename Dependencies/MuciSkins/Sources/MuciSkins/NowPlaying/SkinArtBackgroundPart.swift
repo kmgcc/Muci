@@ -5,6 +5,7 @@
 //  The art background behind a skin.
 //
 
+import MotionKit
 import SwiftUI
 
 /// The host's art background, configured per surface the way the window and fullscreen hosts do.
