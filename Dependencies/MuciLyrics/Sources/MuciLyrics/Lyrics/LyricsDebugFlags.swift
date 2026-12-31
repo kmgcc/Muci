@@ -37,6 +37,6 @@ public enum FSDiagnostics {
     }
     #else
     nonisolated static let isEnabled = false
-    nonisolated static func emit(_ message: @autoclosure () -> String, category: LogCategory) {}
+    public nonisolated static func emit(_ message: @autoclosure () -> String, category: LogCategory) {}
     #endif
 }

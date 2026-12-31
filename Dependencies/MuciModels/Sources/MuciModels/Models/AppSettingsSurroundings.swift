@@ -22,8 +22,8 @@ public struct AppSettingsSurroundings {
         var entryBooleanKey: String?
 
         public init(
-            typography: FullscreenLyricsTypography?,
-            dimming: Double?,
+            typography: FullscreenLyricsTypography? = nil,
+            dimming: Double? = nil,
             artworkScale: Double,
             maximumArtworkScale: Double,
             entryBooleanKey: String?

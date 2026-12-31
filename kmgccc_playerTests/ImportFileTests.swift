@@ -394,7 +394,7 @@ final class ImportFileIdentityTests: XCTestCase {
     }
 }
 
-private final class CountingScopeBookmarkResolver: kmgccc_player.BookmarkResolving, @unchecked Sendable {
+private final class CountingScopeBookmarkResolver: MuciPlayer.BookmarkResolving, @unchecked Sendable {
     private(set) var startedPaths: [String] = []
     private(set) var stoppedPaths: [String] = []
     var startResult = true

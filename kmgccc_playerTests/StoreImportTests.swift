@@ -464,7 +464,7 @@ final class StoreImportTests: XCTestCase {
         // Both play through their source, right after the import.
         let playback = try XCTUnwrap(session.playback)
         let tracks = try await playback.tracks(try strings("SELECT id FROM track"), session: session)
-        let resolver = LocalAudioResourceResolver(paths: kmgccc_player.LibraryPaths(rootURL: session.context.rootURL),
+        let resolver = LocalAudioResourceResolver(paths: MuciPlayer.LibraryPaths(rootURL: session.context.rootURL),
                                                   authorizedSourceRoots: playback.sourceRoots.snapshot())
         for track in tracks { XCTAssertNoThrow(try resolver.resolve(track.mediaLocator)) }
 
