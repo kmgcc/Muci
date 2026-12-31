@@ -2027,7 +2027,7 @@ public final class AppSettings {
 
     public static let externalLyricsAdjustmentRange: ClosedRange<Double> = -60...60
 
-    public internal(set) var appleMusicLyricsAdjustment = UserDefaults.standard.double(
+    public var appleMusicLyricsAdjustment = UserDefaults.standard.double(
         forKey: ExternalPlaybackKeys.appleMusicLyricsAdjustment
     ) {
         didSet {
@@ -2035,7 +2035,7 @@ public final class AppSettings {
         }
     }
 
-    public internal(set) var systemNowPlayingLyricsAdjustment = UserDefaults.standard.double(
+    public var systemNowPlayingLyricsAdjustment = UserDefaults.standard.double(
         forKey: ExternalPlaybackKeys.systemNowPlayingLyricsAdjustment
     ) {
         didSet {

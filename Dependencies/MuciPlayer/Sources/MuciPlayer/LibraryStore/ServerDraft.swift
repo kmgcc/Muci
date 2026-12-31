@@ -21,11 +21,11 @@ public nonisolated struct PendingServer: Sendable, Identifiable {
 @MainActor
 @Observable
 public final class ServerDraft: Identifiable {
-    public internal(set) var name = ""
+    public var name = ""
     public var address = ""
-    public internal(set) var otherAddress = ""
+    public var otherAddress = ""
     public var account = ""
-    public internal(set) var password = ""
+    public var password = ""
     public let pluginID: String
     /// The server being changed; nil for a new one.
     public let known: ServerRecord?

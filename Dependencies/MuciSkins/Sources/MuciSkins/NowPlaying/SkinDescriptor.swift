@@ -115,3 +115,10 @@ public struct SkinDescriptor: Codable, Identifiable {
         return typography
     }
 }
+
+extension SkinDescriptor {
+    /// A skin with every default.
+    public init(id: String, name: String, detail: String, systemImage: String) {
+        self.init(id: id, name: name, detail: detail, systemImage: systemImage, surfaces: [.window, .fullscreen])
+    }
+}

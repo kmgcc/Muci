@@ -19,7 +19,7 @@ public final class AudioProgramAreaChoice: Identifiable {
     public let systemImage: String
     public let fileName: String
     public let areas: [Int]
-    public internal(set) var selectedArea: Int
+    public var selectedArea: Int
     private var completion: ((Int?) -> Void)?
 
     init(id: UUID = UUID(), title: String = "选择 SACD 音频区域", labels: [String] = [], trackTitles: [String] = [], actionTitle: String = "导入", systemImage: String = "opticaldisc", fileName: String, areas: [Int], selectedArea: Int, completion: @escaping (Int?) -> Void) {

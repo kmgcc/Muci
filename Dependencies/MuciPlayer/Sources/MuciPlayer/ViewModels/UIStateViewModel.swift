@@ -243,8 +243,8 @@ public final class UIStateViewModel {
     /// Compact, transient notice shown in the sidebar bottom status area.
     public internal(set) var sidebarNotice: SidebarNotice?
     private var queuedSidebarNotices: [SidebarNotice] = []
-    public internal(set) var pendingAudioAreaChoice: AudioProgramAreaChoice?
-    public internal(set) var libraryPlaceChoice: LibraryPlaceChoice?
+    public var pendingAudioAreaChoice: AudioProgramAreaChoice?
+    public var libraryPlaceChoice: LibraryPlaceChoice?
     public var versionChoice: TrackVersionChoice?
     private var queuedAudioChoices: [AudioProgramAreaChoice] = []
     public internal(set) var pendingAudioExpansions: [AudioProgramExpansionProposal] = []
@@ -342,7 +342,7 @@ public final class UIStateViewModel {
     private var lastSkip = Date.distantPast
     private(set) var failedDownloads: [SkippedSongs.Song] = []
     /// The list that is open.
-    public internal(set) var shownSongProblems: SongProblems?
+    public var shownSongProblems: SongProblems?
 
     /// One notice for songs left out in a row.
     func noteSkippedSongs(_ skipped: SkippedSongs) {

@@ -39,6 +39,14 @@ public struct LibraryAutomationLyricsApplyOutcome: Sendable {
     public let currentQuality: Int
     public let candidateQuality: Int
     public let message: String
+
+    public nonisolated init(applied: Bool, conflicted: Bool, currentQuality: Int, candidateQuality: Int, message: String) {
+        self.applied = applied
+        self.conflicted = conflicted
+        self.currentQuality = currentQuality
+        self.candidateQuality = candidateQuality
+        self.message = message
+    }
 }
 
 extension StoreLibrarySession {
