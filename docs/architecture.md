@@ -29,11 +29,18 @@ App 由主程序和 `Dependencies/` 下的本地 Swift Package 组成。依赖�
 | 模块 | 职责 |
 | --- | --- |
 | `MuciAudio` | 解码、渲染管线、效果处理、响度测量、频谱分析、外部音频捕获 |
-| `MuciFoundation` | 日志、当前构建的身份、文件标识与指纹 |
+| `MuciTheme` | 当前主题、调色板的发布、封面取色结果的缓存 |
+| `MuciColor` | 从封面推导界面颜色，色彩空间与 HDR 渲染换算 |
+| `MuciMetadata` | 歌词与歌曲信息的在线来源、本地歌词索引、名称比对 |
+| `MuciBackgroundWork` | 空闲时后台工作的排队与让路 |
+| `MuciChristmas` | 圣诞场景的绘制与模拟 |
+| `MuciFoundation` | 日志、当前构建的身份、机型判断、文件标识与指纹 |
 | `MuciLibraryStore` | 资料库的结构、命令、查询与升级 |
-| 主程序 | 播放队列与编排、资料库 session、界面、皮肤、主题、歌词 |
+| 主程序 | 播放队列与编排、资料库 session、界面、皮肤、歌词显示、各模块的接线 |
 
 `MuciAudio` 不认识播放来源、队列和资料库。需要的信息由主程序传入，例如响度测量的暂停检查 `checkpoint`、外部捕获目标 `ExternalAudioTarget`、主程序正忙的提示 `AudioHostActivity`。新增接口时只公开主程序用到的部分。逐样本运算留在同一模块内，避免跨模块调用影响实时性能。音频包的 Debug 构建同样使用 `-O`，否则效果处理跟不上实时播放。
+
+设置和主题也由主程序接线。`AppSettings.surroundings` 与 `ThemeStore.surroundings` 在启动最开始时设定，提供皮肤默认值、系统外观等信息，并在值写入后立即通知歌词、主题等使用方。顺序影响画面是否同帧更新，新增通知时保持同步调用。
 
 ## 应用启动
 
