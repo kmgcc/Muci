@@ -67,14 +67,16 @@ final class AudioQualityTests: XCTestCase {
         XCTAssertEqual(read.bitrateKbps, plain.bitrateKbps)
     }
 
+    /// Written from 16-bit samples: from floating point ones it would have 24
+    /// bits, whatever the settings ask for.
     private func writeFLAC(to url: URL) throws {
         let file = try AVAudioFile(forWriting: url, settings: [
             AVFormatIDKey: kAudioFormatFLAC, AVSampleRateKey: 44_100, AVNumberOfChannelsKey: 2, AVEncoderBitDepthHintKey: 16
-        ])
+        ], commonFormat: .pcmFormatInt16, interleaved: false)
         let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: file.processingFormat, frameCapacity: 44_100))
         buffer.frameLength = 44_100
         for channel in 0..<2 {
-            for frame in 0..<44_100 { buffer.floatChannelData![channel][frame] = Float.random(in: -0.5...0.5) }
+            for frame in 0..<44_100 { buffer.int16ChannelData![channel][frame] = Int16.random(in: -16_000...16_000) }
         }
         try file.write(from: buffer)
     }
