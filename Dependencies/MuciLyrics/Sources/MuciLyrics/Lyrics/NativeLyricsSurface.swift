@@ -427,7 +427,7 @@ public final class NativeLyricsSurface: NSObject {
         view.setPointerInteractionSuppressed(suppressed)
     }
 
-    func releaseRenderingResources() {
+    public func releaseRenderingResources() {
         view.releaseRenderingResources()
     }
 
@@ -853,7 +853,7 @@ public final class NativeLyricsSurfaceManager {
     }
 
     /// One setting change may affect several roles; publish only the final set.
-    func reapplyLineVisibility() {
+    public func reapplyLineVisibility() {
         var changed = false
         for role in Set(baseConfigurations.keys).union(surfaces.keys).union(configurations.keys) {
             if resolveConfiguration(for: role) { changed = true }

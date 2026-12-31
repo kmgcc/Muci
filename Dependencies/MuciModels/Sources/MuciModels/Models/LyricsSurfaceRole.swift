@@ -210,7 +210,7 @@ public enum LyricsSurfaceRole: String, CaseIterable, Sendable {
 // MARK: - Comparable
 
 extension LyricsSurfaceRole: Comparable {
-    static func < (lhs: LyricsSurfaceRole, rhs: LyricsSurfaceRole) -> Bool {
+    public static func < (lhs: LyricsSurfaceRole, rhs: LyricsSurfaceRole) -> Bool {
         lhs.priority < rhs.priority
     }
 

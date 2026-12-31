@@ -46,8 +46,8 @@ public struct SkinAudioDefaults: Codable {
 }
 
 public struct SkinArtworkDefaults: Codable {
-    var scale: Double = 1.1
-    var maximumScale: Double = 1.6
+    public var scale: Double = 1.1
+    public var maximumScale: Double = 1.6
 }
 
 /// Historic keys and generated values remain separate from current capabilities.
@@ -56,7 +56,7 @@ public struct SkinLegacySettings: Codable {
     var previousFullscreenVisualization: AudioVisualizationPlacement = .skinLED
     var defaultsMiniPlayerSpectrumOn: Bool = true
     var visualizerActivationKind: AudioVisualizationKind?
-    var entryBooleanKey: String?
+    public var entryBooleanKey: String?
 
     public func visualizerKey(scope: AudioVisualizationScope) -> String {
         let suffix = scope == .fullscreen ? ".fullscreen.visualizerMode" : ".visualizerMode"
@@ -72,9 +72,9 @@ public struct SkinDescriptor: Codable, Identifiable {
     public var surfaces: Set<SkinSurface> = [.window, .fullscreen]
     public var presentation = SkinPresentationPolicy()
     public var audio = SkinAudioDefaults()
-    var artwork = SkinArtworkDefaults()
-    var fullscreenTypography: FullscreenLyricsTypography = .defaultValue
-    var fullscreenDimming: Double = AppSettings.FullscreenDefaults.dimmingIntensity
+    public var artwork = SkinArtworkDefaults()
+    public var fullscreenTypography: FullscreenLyricsTypography = .defaultValue
+    public var fullscreenDimming: Double = AppSettings.FullscreenDefaults.dimmingIntensity
     var fullscreenOrder: Int = 500
     /// Window Now Playing only: optical adjustment in points at a 1000 pt content
     /// height, positive moves the skin's artwork down. Fullscreen ignores it.

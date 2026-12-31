@@ -348,7 +348,7 @@ public enum ArtworkRenderingFallback {
 }
 
 extension ArtworkAssetStore {
-    func renderingFallbackSnapshot(
+    public func renderingFallbackSnapshot(
         trackID: UUID,
         fullImageMaxPixelSize: Int = 1_024
     ) async -> ArtworkAssetSnapshot? {

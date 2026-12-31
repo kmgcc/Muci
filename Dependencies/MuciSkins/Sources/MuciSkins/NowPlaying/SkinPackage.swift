@@ -133,7 +133,7 @@ public struct SkinCardSidebar: Codable, Equatable {
         self.showsAuthorPrefix = showsAuthorPrefix
     }
 
-    init(from decoder: any Decoder) throws {
+    public init(from decoder: any Decoder) throws {
         let keys = try decoder.container(keyedBy: CodingKeys.self)
         visible = try keys.decodeIfPresent(Bool.self, forKey: .visible) ?? true
         label = try keys.decodeIfPresent(String.self, forKey: .label)

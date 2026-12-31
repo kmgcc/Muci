@@ -78,7 +78,7 @@ public struct SkinParameterDefinition: Identifiable, Codable {
 }
 
 extension SkinParameterDefinition {
-    init(from decoder: any Decoder) throws {
+    public init(from decoder: any Decoder) throws {
         let keys = try decoder.container(keyedBy: CodingKeys.self)
         id = try keys.decode(String.self, forKey: .id)
         title = try keys.decode(String.self, forKey: .title)

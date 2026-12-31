@@ -70,7 +70,7 @@ public struct NowPlayingPresentation {
     public var externalMusicAttributes: [String: MusicMetadataValue]? = nil
     // Library content of the local track (`NowPlayingContentSource`), so
     // surfaces never read the queue's `Track` for what it looks like.
-    var localArtworkSource: TrackArtworkSource? = nil
+    public var localArtworkSource: TrackArtworkSource? = nil
     var localMotionArtwork: MotionArtworkResource? = nil
     var localTallMotionArtwork: MotionArtworkResource? = nil
     var localLyricsTimeOffsetMs: Double = 0

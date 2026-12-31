@@ -115,7 +115,7 @@ public enum SkinRegistry {
     /// Fullscreen skin of an installation that never chose one.
     static let newInstallFullscreenSkinID: String = "user.zichao"
 
-    static var fullscreenSkins: [any NowPlayingSkin] {
+    public static var fullscreenSkins: [any NowPlayingSkin] {
         catalog.skins(for: .fullscreen)
     }
 

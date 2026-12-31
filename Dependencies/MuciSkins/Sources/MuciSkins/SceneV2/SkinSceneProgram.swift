@@ -21,7 +21,7 @@ public struct SkinSceneV2Document: Codable, Equatable {
         self.root = root; self.state = state; self.components = components; self.events = events; self.motion = motion; self.styles = styles
     }
 
-    init(from decoder: any Decoder) throws {
+    public init(from decoder: any Decoder) throws {
         let keys = try decoder.container(keyedBy: CodingKeys.self)
         root = try keys.decode(SkinParameterValue.self, forKey: .root)
         state = try keys.decodeIfPresent([String: SkinParameterValue].self, forKey: .state) ?? [:]

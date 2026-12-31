@@ -304,7 +304,7 @@ public nonisolated enum CacheManager {
         return result
     }
 
-    static func removeUnregisteredCacheItems(in storage: LibraryStorageLocations) async {
+    public static func removeUnregisteredCacheItems(in storage: LibraryStorageLocations) async {
         let items = await Task.detached(priority: .utility) {
             unregisteredCacheItems(in: storage)
         }.value

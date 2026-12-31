@@ -840,7 +840,7 @@ private struct TrackRowSelectionBackgroundShape: Shape {
 }
 
 extension TrackRowView: Equatable where MenuContent: View {
-    static func == (lhs: TrackRowView<MenuContent>, rhs: TrackRowView<MenuContent>) -> Bool {
+    public static func == (lhs: TrackRowView<MenuContent>, rhs: TrackRowView<MenuContent>) -> Bool {
         lhs.model == rhs.model
             && lhs.isPlaying == rhs.isPlaying
             && lhs.isSelected == rhs.isSelected

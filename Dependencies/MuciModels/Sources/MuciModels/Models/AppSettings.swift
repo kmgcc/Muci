@@ -220,7 +220,7 @@ public final class AppSettings {
     /// Set once, before `shared` is first used. Its initial migration already
     /// needs the skins, so a missing value stops the launch instead of
     /// writing the wrong defaults.
-    static var surroundings: AppSettingsSurroundings {
+    public static var surroundings: AppSettingsSurroundings {
         get {
             guard let installed = installedSurroundings else {
                 preconditionFailure("AppSettings was used before its surroundings were set")

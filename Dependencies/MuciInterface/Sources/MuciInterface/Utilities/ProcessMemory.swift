@@ -9,7 +9,7 @@ import Darwin
 import Foundation
 import SQLite3
 
-nonisolated enum ProcessMemory {
+public nonisolated enum ProcessMemory {
     private static let queue = DispatchQueue(
         label: "kmgccc.cache.process-memory-trim",
         qos: .utility
@@ -17,7 +17,7 @@ nonisolated enum ProcessMemory {
 
     /// Allocator relief walks every malloc zone and can hold the main thread
     /// for tens of milliseconds, long enough to drop lyric and cover frames.
-    static func trimInBackground() async {
+    public static func trimInBackground() async {
         await withCheckedContinuation { continuation in
             queue.async {
                 trim()
