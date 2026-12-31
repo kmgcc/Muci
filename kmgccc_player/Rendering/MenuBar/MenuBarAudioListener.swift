@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import MuciAudio
 
 @MainActor
 final class MenuBarAudioListener {

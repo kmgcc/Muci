@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import MuciFoundation
 
 /// Owns the one slot that App-initiated prompts share.
 ///

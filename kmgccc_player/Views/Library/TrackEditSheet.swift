@@ -8,6 +8,7 @@
 //  Playing follows the saved change by itself.
 //
 
+import MuciFoundation
 import SwiftUI
 
 struct TrackEditSheet: View {

@@ -7,6 +7,7 @@
 
 import AppKit
 import MotionKit
+import MuciFoundation
 import SwiftUI
 
 struct HomePlaylistsSection: View {

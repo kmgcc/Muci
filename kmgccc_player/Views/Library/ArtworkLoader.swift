@@ -7,6 +7,7 @@
 
 import AppKit
 import ImageIO
+import MuciFoundation
 import OSLog
 import SwiftUI
 

@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import MuciFoundation
 
 /// Builds the canonical signing string and the four signing headers. The
 /// canonical-string format MUST stay byte-identical to the server

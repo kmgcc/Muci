@@ -5,6 +5,8 @@
 //
 
 import Foundation
+import MuciAudio
+import MuciFoundation
 import Observation
 
 /// Narrow local-playback seam (§16): the coordinator issues transport

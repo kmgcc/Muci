@@ -5,6 +5,7 @@
 
 import Dispatch
 import Foundation
+import MuciFoundation
 
 @MainActor
 final class MainThreadStallMonitor {

@@ -1,6 +1,7 @@
 import AVFoundation
 import XCTest
 @testable import kmgccc_player
+@testable import MuciAudio
 
 /// Behavioural tests for the two virtual-bass kernels. They render offline
 /// and measure the same quantities the maintainer harness reports:

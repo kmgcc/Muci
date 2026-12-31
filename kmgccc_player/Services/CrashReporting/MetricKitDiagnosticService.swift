@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import MetricKit
+import MuciFoundation
 
 @MainActor
 final class MetricKitDiagnosticService: NSObject, MXMetricManagerSubscriber {

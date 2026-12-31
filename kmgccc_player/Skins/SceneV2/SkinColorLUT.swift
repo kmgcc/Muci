@@ -1,5 +1,6 @@
 import AppKit
 import Metal
+import MuciFoundation
 import Observation
 import simd
 import SwiftUI

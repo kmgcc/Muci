@@ -1,5 +1,6 @@
 import MelismaKit
 import MelismaModel
+import MuciAudio
 import SwiftUI
 
 /// Read the same playback state used by the App, inside a custom control leaf.

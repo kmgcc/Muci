@@ -29,6 +29,7 @@
 
 import AppKit
 import MotionKit
+import MuciAudio
 import QuartzCore
 
 // MARK: - Configuration types

@@ -1,4 +1,5 @@
 import Foundation
+import MuciFoundation
 import PlayerAutomationIPC
 import PlayerAutomationProtocol
 

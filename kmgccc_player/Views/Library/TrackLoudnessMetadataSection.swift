@@ -6,6 +6,7 @@
 //  batch information editors, with a button to measure again.
 //
 
+import MuciAudio
 import SwiftUI
 
 struct TrackLoudnessMetadataSection: View {

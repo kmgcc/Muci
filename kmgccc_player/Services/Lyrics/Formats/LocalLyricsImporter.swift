@@ -9,6 +9,7 @@
 
 import Foundation
 import MelismaFormats
+import MuciFoundation
 import UniformTypeIdentifiers
 
 nonisolated enum LocalLyricsImporter {

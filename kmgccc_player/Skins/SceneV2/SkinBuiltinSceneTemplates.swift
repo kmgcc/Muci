@@ -1,3 +1,4 @@
+import MuciFoundation
 import SwiftUI
 
 /// Native compositions are author templates too. Each template draws the backdrop the host would

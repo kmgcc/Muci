@@ -13,6 +13,8 @@
 import Observation
 import AppKit
 import MotionKit
+import MuciAudio
+import MuciFoundation
 import PopupKit
 import MuciLibraryStore
 import SwiftUI

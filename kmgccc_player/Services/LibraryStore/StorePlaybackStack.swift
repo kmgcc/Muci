@@ -10,6 +10,7 @@
 //
 
 import Foundation
+import MuciAudio
 import MuciLibraryStore
 import PlayerAutomationProtocol
 import PluginKit

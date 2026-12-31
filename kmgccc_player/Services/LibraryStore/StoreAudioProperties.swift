@@ -8,6 +8,7 @@
 //
 
 import Foundation
+import MuciAudio
 import MuciLibraryStore
 
 @MainActor

@@ -9,6 +9,7 @@
 import Foundation
 import AppKit
 import MotionKit
+import MuciAudio
 import SwiftUI
 
 /// Behavior when playback is paused

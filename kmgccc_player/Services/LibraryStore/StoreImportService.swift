@@ -9,6 +9,8 @@
 
 import AppKit
 import Foundation
+import MuciAudio
+import MuciFoundation
 import MuciLibraryStore
 import Observation
 import Synchronization

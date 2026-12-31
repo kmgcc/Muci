@@ -2,6 +2,7 @@ import Foundation
 import PlayerAutomationProtocol
 import XCTest
 @testable import kmgccc_player
+@testable import MuciAudio
 
 @MainActor
 final class AudioDSPNativeEffectsConfigurationTests: XCTestCase {

@@ -1,4 +1,5 @@
 import AppKit
+import MuciFoundation
 import PlayerAutomationProtocol
 import SwiftUI
 

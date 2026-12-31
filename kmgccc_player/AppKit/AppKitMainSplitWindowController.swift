@@ -24,6 +24,8 @@
 
 import AppKit
 import MotionKit
+import MuciAudio
+import MuciFoundation
 import Observation
 import SwiftUI
 

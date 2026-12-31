@@ -9,6 +9,7 @@
 import AppKit
 import Combine
 import MotionKit
+import MuciFoundation
 import SwiftUI
 
 private final class CachedArtworkBox: NSObject {

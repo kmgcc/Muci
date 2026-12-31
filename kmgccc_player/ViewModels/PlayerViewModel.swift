@@ -8,6 +8,7 @@
 
 import Foundation
 import MediaPlayer
+import MuciAudio
 
 /// Origin of a playback queue handed over from the library UI. Kept at file
 /// scope so playback-layer services can reference it without importing the

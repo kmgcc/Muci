@@ -8,6 +8,8 @@
 import AppKit
 import Darwin
 import Foundation
+import MuciAudio
+import MuciFoundation
 
 nonisolated struct SystemNowPlayingArtworkPayloadCache {
     struct Snapshot: Equatable, Sendable {

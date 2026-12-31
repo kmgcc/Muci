@@ -5,6 +5,8 @@
 //  Debug-build switches for the prompt system.
 //
 
+import MuciFoundation
+
 #if DEBUG
 import Foundation
 import SwiftUI

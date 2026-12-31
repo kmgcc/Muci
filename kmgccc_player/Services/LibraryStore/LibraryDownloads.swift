@@ -5,6 +5,7 @@
 //  What menus and pages can do with the files of servers' songs.
 //
 
+import MuciFoundation
 import MuciLibraryStore
 import SwiftUI
 

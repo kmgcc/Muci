@@ -1,3 +1,6 @@
+import MuciAudio
+import MuciFoundation
+
 #if DEBUG
 import AppKit
 import Foundation

@@ -9,6 +9,7 @@
 //
 
 import Foundation
+import MuciAudio
 
 /// What the library says about the playing track, as one value.
 struct NowPlayingTrackContent: Equatable {

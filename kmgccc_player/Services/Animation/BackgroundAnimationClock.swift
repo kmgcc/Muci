@@ -8,6 +8,7 @@
 
 import Combine
 import Foundation
+import MuciFoundation
 
 /// Master clock for background animations.
 /// Views keep the same typed publishers, but leases declare which channels are

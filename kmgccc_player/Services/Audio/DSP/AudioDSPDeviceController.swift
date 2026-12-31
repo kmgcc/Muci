@@ -1,5 +1,7 @@
 import CoreAudio
 import Foundation
+import MuciAudio
+import MuciFoundation
 import Observation
 
 /// One output route as the DSP sees it: a Core Audio device, plus its data

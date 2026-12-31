@@ -5,6 +5,7 @@
 //  kmgccc_player - LED Meter Settings View
 //
 
+import MuciAudio
 import SwiftUI
 
 /// LED meter rows shown under an audio visualization selector while LED is

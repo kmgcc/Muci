@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import MuciFoundation
 
 /// Where install history, What's New, tip budgets and discovery progress live.
 ///

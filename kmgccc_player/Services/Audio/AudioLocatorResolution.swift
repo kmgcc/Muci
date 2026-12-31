@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import MuciAudio
 
 nonisolated protocol BookmarkResolving: Sendable {
     func resolve(_ data: Data) throws -> (url: URL, isStale: Bool)

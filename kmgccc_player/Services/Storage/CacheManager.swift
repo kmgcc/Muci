@@ -7,6 +7,8 @@
 
 import Darwin
 import Foundation
+import MuciAudio
+import MuciFoundation
 import QuartzCore
 import SQLite3
 

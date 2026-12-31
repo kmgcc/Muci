@@ -1,4 +1,5 @@
 import Foundation
+import MuciAudio
 import UniformTypeIdentifiers
 
 nonisolated enum LibraryImportSourceEntryKind: String, Sendable {

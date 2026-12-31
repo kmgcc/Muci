@@ -1,4 +1,5 @@
 import Foundation
+import MuciFoundation
 
 /// Bookmarked author directories are linked, never copied into or deleted with installations.
 @MainActor

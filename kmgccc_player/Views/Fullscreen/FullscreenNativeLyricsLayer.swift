@@ -1,4 +1,5 @@
 import MotionKit
+import MuciFoundation
 import SwiftUI
 
 struct FullscreenNativeLyricsLayoutSnapshot {

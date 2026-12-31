@@ -1,4 +1,5 @@
 import Foundation
+import MuciFoundation
 
 extension MusicEnrichmentService {
     func loadSnapshot(for key: String) async throws -> MusicEnrichmentSnapshot? {

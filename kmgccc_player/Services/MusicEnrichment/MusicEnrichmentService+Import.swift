@@ -1,5 +1,6 @@
 import AVFoundation
 import Foundation
+import MuciFoundation
 
 nonisolated struct ValidatedMotionVideo: Sendable {
     let duration: Double

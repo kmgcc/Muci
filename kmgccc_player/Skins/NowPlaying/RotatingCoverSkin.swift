@@ -10,6 +10,7 @@ import Combine
 import CoreImage
 import CryptoKit
 import MotionKit
+import MuciAudio
 import SwiftUI
 
 struct RotatingCoverSkin: NowPlayingSkin {

@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import MuciFoundation
 
 @MainActor
 enum TrackMetadataLookup {

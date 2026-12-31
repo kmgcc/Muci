@@ -1,6 +1,7 @@
 import AVFoundation
 import XCTest
 @testable import kmgccc_player
+@testable import MuciAudio
 
 /// A source whose audio arrives when the test says so. Reading anything it has
 /// not released is recorded as a violation: on the renderer queue that read

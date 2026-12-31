@@ -9,6 +9,8 @@
 import AppKit
 import AVFoundation
 import Combine
+import MuciAudio
+import MuciFoundation
 import MuciLibraryStore
 
 @MainActor

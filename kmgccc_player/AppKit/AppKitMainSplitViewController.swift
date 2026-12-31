@@ -9,6 +9,7 @@
 import AppKit
 import MelismaKit
 import MotionKit
+import MuciFoundation
 import SwiftUI
 
 @MainActor

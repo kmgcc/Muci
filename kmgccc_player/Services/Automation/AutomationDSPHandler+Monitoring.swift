@@ -1,4 +1,5 @@
 import Foundation
+import MuciAudio
 import PlayerAutomationProtocol
 
 /// Processing load and imported impulse responses. Load is measured only

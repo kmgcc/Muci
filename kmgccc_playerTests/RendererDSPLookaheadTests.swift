@@ -2,6 +2,7 @@ import AVFoundation
 import Foundation
 import XCTest
 @testable import kmgccc_player
+@testable import MuciAudio
 
 final class RendererDSPLookaheadTests: XCTestCase {
     private let mono = DSPAudioFormat(sampleRate: 48_000, channelCount: 1,

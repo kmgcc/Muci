@@ -7,6 +7,7 @@
 //
 
 import AppKit
+import MuciFoundation
 import SwiftUI
 
 struct SemanticPalette: Equatable, Sendable {

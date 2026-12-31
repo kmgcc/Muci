@@ -3,6 +3,7 @@ import AVFoundation
 import MuciLibraryStore
 import XCTest
 @testable import kmgccc_player
+@testable import MuciAudio
 
 /// Phase 4a v2 playback: which queued songs a change batch touches, and the
 /// loudness plan built from database inputs instead of v1's cache.

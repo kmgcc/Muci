@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import MuciAudio
 
 nonisolated enum ImportAudioFile {
     /// Size and modification date of a file. Two reads are compared to tell a

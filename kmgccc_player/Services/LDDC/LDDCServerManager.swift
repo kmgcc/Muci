@@ -8,6 +8,7 @@
 
 import Combine
 import Foundation
+import MuciFoundation
 
 private final class WeakBox<T: AnyObject>: @unchecked Sendable {
     nonisolated(unsafe) weak var value: T?

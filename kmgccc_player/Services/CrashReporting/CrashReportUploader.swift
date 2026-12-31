@@ -1,4 +1,5 @@
 import Foundation
+import MuciFoundation
 import zlib
 
 nonisolated enum CrashReportDeliveryError: Error, Sendable, Equatable {

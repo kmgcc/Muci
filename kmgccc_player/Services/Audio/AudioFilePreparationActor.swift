@@ -10,6 +10,8 @@
 
 import AVFoundation
 import Foundation
+import MuciAudio
+import MuciFoundation
 import PluginKit
 
 /// Sendable value snapshot captured cheaply on MainActor from a `Track`.

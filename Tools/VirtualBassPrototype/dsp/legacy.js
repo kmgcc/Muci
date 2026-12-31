@@ -1,7 +1,7 @@
 // Faithful ports of the bass algorithms that exist today, for A/B listening
 // and for measuring their artifacts with the same harness.
 //
-//  - LegacyAppClassic: kmgccc_player/Services/Audio/DSP/DSPClassicBassKernel.swift
+//  - LegacyAppClassic: Dependencies/MuciAudio/Sources/MuciAudio/DSP/DSPClassicBassKernel.swift
 //    (process path; the analytic network described in its doc comment is not
 //    used by that code — it runs a |x| + tanh waveshaper on the raw band).
 //  - LegacyLabHybrid: Tools/VirtualBassLab/.../FixedHybridBass.swift

@@ -38,6 +38,7 @@
 
 import AppKit
 import Combine
+import MuciFoundation
 import QuartzCore
 import SwiftUI
 

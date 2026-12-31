@@ -1,4 +1,5 @@
 import Foundation
+import MuciFoundation
 
 enum SkinPackageImportDisposition: Equatable { case copy, replace }
 

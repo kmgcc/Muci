@@ -7,6 +7,7 @@
 
 import CryptoKit
 import Foundation
+import MuciFoundation
 
 nonisolated enum QQMusicCoverError: Error {
     case badURL

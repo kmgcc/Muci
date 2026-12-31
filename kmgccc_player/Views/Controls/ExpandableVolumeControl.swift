@@ -10,6 +10,7 @@
 import AppKit
 import Foundation
 import MotionKit
+import MuciFoundation
 import SwiftUI
 
 struct ExpandableVolumeControl: View {

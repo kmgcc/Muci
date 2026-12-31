@@ -9,6 +9,7 @@
 
 import AppKit
 import MotionKit
+import MuciFoundation
 import PopupKit
 import SwiftUI
 

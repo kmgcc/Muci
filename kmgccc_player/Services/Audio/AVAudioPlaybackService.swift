@@ -9,6 +9,8 @@
 
 import AVFoundation
 import Foundation
+import MuciAudio
+import MuciFoundation
 import PluginKit
 import SwiftUI
 

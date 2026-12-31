@@ -10,6 +10,7 @@ import AppKit
 import Combine
 import CoreServices
 import Foundation
+import MuciFoundation
 import SwiftUI
 import UniformTypeIdentifiers
 

@@ -6,6 +6,7 @@
 //
 
 import MotionKit
+import MuciAudio
 import SwiftUI
 
 struct AppleStyleSkin: NowPlayingSkin {

@@ -1,5 +1,6 @@
 import AppKit
 import MotionKit
+import MuciAudio
 import SwiftUI
 
 /// Ephemeral UI belongs to the host, not to each component. Commands still use the

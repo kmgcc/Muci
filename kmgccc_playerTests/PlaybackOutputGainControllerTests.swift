@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import kmgccc_player
+@testable import MuciAudio
 
 final class PlaybackOutputGainControllerTests: XCTestCase {
     func testPerceptualEnvelopeHasExactEndpointsAndMonotonicGain() {

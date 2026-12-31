@@ -11,6 +11,8 @@ import Combine
 import Foundation
 import MelismaKit
 import MotionKit
+import MuciAudio
+import MuciFoundation
 import SwiftUI
 
 /// Reusable fullscreen-player content view with enlarged skin artwork (left),

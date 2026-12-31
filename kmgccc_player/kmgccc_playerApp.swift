@@ -6,6 +6,7 @@
 //
 
 import AppKit
+import MuciFoundation
 import SwiftUI
 import PlayerAutomationProtocol
 

@@ -12,6 +12,8 @@
 import AppKit
 import CoreAudio
 import Foundation
+import MuciAudio
+import MuciFoundation
 import Observation
 
 nonisolated enum ExternalAudioCaptureState: Equatable, Sendable {

@@ -1,6 +1,7 @@
 import AppKit
 import ImageIO
 import MetalKit
+import MuciFoundation
 import SwiftUI
 
 private nonisolated final class SkinShaderBox<Value>: @unchecked Sendable {

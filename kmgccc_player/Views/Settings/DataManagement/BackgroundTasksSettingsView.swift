@@ -7,6 +7,8 @@
 //  while the computer is quiet.
 //
 
+import MuciAudio
+import MuciFoundation
 import MuciLibraryStore
 import SwiftUI
 

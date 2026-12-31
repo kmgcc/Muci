@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import MuciFoundation
 import MuciLibraryStore
 
 nonisolated enum StoreLibrarySessionError: LocalizedError, Equatable {

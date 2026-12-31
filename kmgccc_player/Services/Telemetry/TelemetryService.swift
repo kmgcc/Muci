@@ -7,6 +7,7 @@
 
 import AppKit
 import Foundation
+import MuciFoundation
 
 enum TelemetryReportingPolicy {
     nonisolated static let developerMarkerFileNames = [

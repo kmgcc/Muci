@@ -9,6 +9,7 @@
 //
 
 import Foundation
+import MuciAudio
 import MuciLibraryStore
 
 /// The editor's fields as the user types them.

@@ -2,6 +2,7 @@ import AVFoundation
 import CryptoKit
 import XCTest
 @testable import kmgccc_player
+@testable import MuciAudio
 
 /// Renders fixed input through the App's own audio code and writes what comes
 /// out, so that two versions of the App can be compared sample by sample.

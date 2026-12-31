@@ -8,6 +8,7 @@
 import AppKit
 import ImageIO
 import MediaPlayer
+import MuciFoundation
 
 @MainActor
 final class NowPlayingService {

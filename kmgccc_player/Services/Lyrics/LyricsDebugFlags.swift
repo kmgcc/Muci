@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import MuciFoundation
 
 enum LyricsDebugFlags {
     /// Use the flat AppKit lyrics host instead of the SwiftUI inspector host.

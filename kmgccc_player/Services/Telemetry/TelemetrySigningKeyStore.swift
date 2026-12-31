@@ -1,5 +1,6 @@
 import Foundation
 import CryptoKit
+import MuciFoundation
 
 /// Owns the per-install software P-256 signing key.
 ///

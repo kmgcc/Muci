@@ -10,6 +10,7 @@ import Combine
 import CoreImage
 import ImageIO
 import MotionKit
+import MuciAudio
 import QuartzCore
 import SwiftUI
 

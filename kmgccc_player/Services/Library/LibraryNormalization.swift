@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import MuciFoundation
 
 nonisolated enum LibraryNormalization {
     static let unknownTitle = "未知歌曲"

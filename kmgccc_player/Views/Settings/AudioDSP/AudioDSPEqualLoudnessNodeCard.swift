@@ -5,6 +5,7 @@
 //  Response preview for the equal-loudness stage shown in the effect rack.
 //
 
+import MuciAudio
 import SwiftUI
 
 struct AudioDSPEqualLoudnessResponseCurve: View, Equatable {

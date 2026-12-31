@@ -9,6 +9,7 @@
 
 import AppKit
 import Foundation
+import MuciFoundation
 import MuciLibraryStore
 
 /// Controller that manages smart playback with preference-based shuffle.

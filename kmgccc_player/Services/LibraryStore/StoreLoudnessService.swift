@@ -9,6 +9,7 @@
 //
 
 import Foundation
+import MuciAudio
 import MuciLibraryStore
 import Observation
 import PlayerAutomationProtocol

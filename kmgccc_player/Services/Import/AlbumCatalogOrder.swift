@@ -9,6 +9,7 @@
 //
 
 import Foundation
+import MuciFoundation
 import MuciLibraryStore
 
 /// One album whose catalog order could not be resolved. The import finishes

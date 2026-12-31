@@ -9,6 +9,7 @@
 
 import CryptoKit
 import Foundation
+import MuciAudio
 import MusicSources
 import PluginKit
 

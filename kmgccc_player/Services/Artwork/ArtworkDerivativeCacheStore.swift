@@ -8,6 +8,7 @@
 import AppKit
 import Foundation
 import ImageIO
+import MuciFoundation
 import UniformTypeIdentifiers
 
 private final class ArtworkDerivativeImageBox: NSObject {

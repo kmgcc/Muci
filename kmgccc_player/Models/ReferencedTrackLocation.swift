@@ -6,6 +6,8 @@
 //
 
 import Foundation
+import MuciAudio
+import MuciFoundation
 
 /// Original movie associated with an extracted, playable audio location.
 nonisolated struct ReferencedVideoSource: Codable, Equatable, Hashable, Sendable {

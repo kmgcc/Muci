@@ -8,6 +8,7 @@
 //  remain available through the automation schema.
 //
 
+import MuciAudio
 import SwiftUI
 import UniformTypeIdentifiers
 

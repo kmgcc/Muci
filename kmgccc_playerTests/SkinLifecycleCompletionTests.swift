@@ -1,3 +1,5 @@
+@testable import MuciAudio
+
 #if DEBUG
 import os
 import XCTest

@@ -7,6 +7,7 @@
 
 import AVFoundation
 import Foundation
+import MuciFoundation
 
 @MainActor
 final class EasterEggSFXService {

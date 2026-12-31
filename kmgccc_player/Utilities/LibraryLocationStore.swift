@@ -1,4 +1,5 @@
 import Foundation
+import MuciFoundation
 
 /// The registry owns existing paths. These locations are used for adoption and creation.
 nonisolated enum LibraryLocationStore {

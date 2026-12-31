@@ -2,6 +2,7 @@ import Foundation
 import AVFoundation
 import XCTest
 @testable import kmgccc_player
+@testable import MuciFoundation
 
 private final class BookmarkResolverSpy: BookmarkResolving, @unchecked Sendable {
     var url: URL

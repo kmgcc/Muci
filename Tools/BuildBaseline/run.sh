@@ -15,7 +15,7 @@ ROUNDS="${3:-1}"
 DATA="$OUT/DerivedData-$CONFIGURATION"
 PACKAGES="${SOURCE_PACKAGES:-$OUT/SourcePackages}"
 INTERFACE_FILE="${INTERFACE_FILE:-kmgccc_player/Views/Settings/AudioDSP/AudioProcessingGlobalsSettingsView.swift}"
-AUDIO_FILE="${AUDIO_FILE:-$(cd "$ROOT" && git grep -lE '(class|struct) DSPCrossfeedKernel' -- 'kmgccc_player/*.swift')}"
+AUDIO_FILE="${AUDIO_FILE:-$(cd "$ROOT" && git grep -lE '(class|struct) DSPCrossfeedKernel' -- 'kmgccc_player/*.swift' 'Dependencies/MuciAudio/*.swift')}"
 cd "$ROOT"
 
 git diff --quiet -- "$INTERFACE_FILE" "$AUDIO_FILE"

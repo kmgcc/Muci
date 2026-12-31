@@ -10,6 +10,8 @@
 
 import AppKit
 import MotionKit
+import MuciAudio
+import MuciFoundation
 import SwiftUI
 
 /// 11-dot LED level meter with symmetric lighting from center.

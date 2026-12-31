@@ -9,6 +9,8 @@
 //
 
 import Foundation
+import MuciAudio
+import MuciFoundation
 import MuciLibraryStore
 import MusicSources
 import Observation

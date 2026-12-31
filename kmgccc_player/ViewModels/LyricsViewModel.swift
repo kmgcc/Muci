@@ -8,6 +8,7 @@
 
 import Foundation
 import MelismaKit
+import MuciFoundation
 import SwiftUI
 
 /// Observable ViewModel for the main lyrics display.

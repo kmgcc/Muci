@@ -1,6 +1,7 @@
 @preconcurrency import CrashReporter
 import Darwin
 import Foundation
+import MuciFoundation
 
 @MainActor
 final class CrashReporterBootstrap {

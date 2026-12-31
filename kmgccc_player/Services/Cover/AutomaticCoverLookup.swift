@@ -1,4 +1,5 @@
 import Foundation
+import MuciFoundation
 
 /// Shared by import, missing-cover completion and the one-time renovation.
 /// Provider operations remain cancellable so an early result actually ends

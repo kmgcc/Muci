@@ -8,6 +8,7 @@
 
 import AppKit
 import Combine
+import MuciFoundation
 import MuciLibraryStore
 import Observation
 import SwiftUI

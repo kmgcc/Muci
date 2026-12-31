@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import MuciFoundation
 import os.log
 
 /// Shared helper for lyrics search operations.

@@ -7,6 +7,7 @@
 
 import Darwin
 import Foundation
+import MuciFoundation
 
 nonisolated enum ProcessFileDescriptorBudget {
     /// `RLIM_INFINITY` from `<sys/resource.h>`. The macro is not imported into

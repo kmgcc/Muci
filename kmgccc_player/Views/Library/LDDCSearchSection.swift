@@ -6,6 +6,7 @@
 //  Embedded in TrackEditSheet for searching and applying lyrics.
 //
 
+import MuciFoundation
 import PopupKit
 import SwiftUI
 import os.log

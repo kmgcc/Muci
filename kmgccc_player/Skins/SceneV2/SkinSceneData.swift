@@ -2,6 +2,7 @@ import AppKit
 import MelismaKit
 import MelismaModel
 import MotionKit
+import MuciAudio
 import Observation
 import SwiftUI
 

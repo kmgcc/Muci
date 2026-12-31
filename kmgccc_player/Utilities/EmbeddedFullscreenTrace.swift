@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import MuciFoundation
 
 enum EmbeddedFullscreenTrace {
     nonisolated static let enabled: Bool = {

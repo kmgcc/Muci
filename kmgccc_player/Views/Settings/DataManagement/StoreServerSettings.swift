@@ -6,6 +6,7 @@
 //  be done with a server.
 //
 
+import MuciFoundation
 import MuciLibraryStore
 import MusicSources
 import PluginKit

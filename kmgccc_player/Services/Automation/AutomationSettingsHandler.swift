@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import MuciAudio
 import MuciLibraryStore
 import PlayerAutomationProtocol
 

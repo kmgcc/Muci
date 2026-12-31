@@ -7,6 +7,7 @@
 //
 
 import AppKit
+import MuciFoundation
 import SwiftUI
 
 /// Cache entry for header color extraction results.

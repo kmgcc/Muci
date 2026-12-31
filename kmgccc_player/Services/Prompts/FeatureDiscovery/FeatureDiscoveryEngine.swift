@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import MuciFoundation
 
 /// Decides when a feature discovery prompt may appear.
 ///

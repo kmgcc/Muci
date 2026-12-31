@@ -8,6 +8,7 @@
 import AudioToolbox
 import CoreAudio
 import Foundation
+import MuciFoundation
 
 @MainActor
 final class SystemVolumeService {

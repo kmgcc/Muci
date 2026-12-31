@@ -30,6 +30,8 @@
 import AppKit
 import Metal
 import MotionKit
+import MuciAudio
+import MuciFoundation
 import QuartzCore
 import SwiftUI
 

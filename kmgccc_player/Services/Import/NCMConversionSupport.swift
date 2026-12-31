@@ -9,6 +9,7 @@
 import AppKit
 import Darwin
 import Foundation
+import MuciFoundation
 
 nonisolated struct NCMParentDirectoryAuthorization: @unchecked Sendable {
     let directoryURL: URL

@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import MuciFoundation
 
 enum UserCohort: String, Codable, Sendable {
     /// The install existed before feature discovery did.

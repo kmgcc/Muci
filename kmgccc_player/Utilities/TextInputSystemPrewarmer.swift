@@ -6,6 +6,7 @@
 //
 
 import AppKit
+import MuciFoundation
 
 /// Warms the macOS text-input stack once, off the user-interaction path.
 ///

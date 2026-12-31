@@ -2,6 +2,7 @@ import AVFoundation
 import Darwin
 import Foundation
 import ImageIO
+import MuciFoundation
 import UniformTypeIdentifiers
 
 nonisolated enum VideoMusicImportError: LocalizedError {

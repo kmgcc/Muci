@@ -7,6 +7,7 @@
 
 import AppKit
 import Foundation
+import MuciAudio
 
 struct ExternalPlaybackCapabilities: Equatable, Sendable {
     var canControlPlayback: Bool

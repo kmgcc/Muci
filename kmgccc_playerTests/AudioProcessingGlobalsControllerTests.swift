@@ -1,6 +1,7 @@
 import Foundation
 import XCTest
 @testable import kmgccc_player
+@testable import MuciAudio
 
 @MainActor
 final class AudioProcessingGlobalsControllerTests: XCTestCase {

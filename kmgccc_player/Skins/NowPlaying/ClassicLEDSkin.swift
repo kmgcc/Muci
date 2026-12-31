@@ -8,6 +8,7 @@
 import AppKit
 import CoreGraphics
 import CoreImage
+import MuciAudio
 import SwiftUI
 
 struct ClassicLEDSkin: NowPlayingSkin {

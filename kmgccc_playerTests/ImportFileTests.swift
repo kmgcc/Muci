@@ -4,6 +4,7 @@ import CommonCrypto
 import CoreMedia
 import XCTest
 @testable import kmgccc_player
+@testable import MuciFoundation
 
 /// Reading tags and names from files being imported.
 final class ImportMetadataTests: XCTestCase {

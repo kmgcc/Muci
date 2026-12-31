@@ -6,6 +6,7 @@
 //  by hand, and going back to one.
 //
 
+import MuciFoundation
 import MuciLibraryStore
 import SwiftUI
 

@@ -1,4 +1,5 @@
 import Foundation
+import MuciAudio
 import PlayerAutomationProtocol
 
 /// Wire fixture requests stay separate from source drafts and user media.

@@ -1,6 +1,7 @@
 import AVFoundation
 import XCTest
 @testable import kmgccc_player
+@testable import MuciAudio
 
 final class AudioDSPProcessorTests: XCTestCase {
     func testNativeDryEffectsHaveKnownZeroLoadAndWetEffectsRemainMeasurable() throws {

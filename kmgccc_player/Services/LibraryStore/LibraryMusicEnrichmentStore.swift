@@ -10,6 +10,7 @@
 //
 
 import Foundation
+import MuciFoundation
 import MuciLibraryStore
 
 actor LibraryMusicEnrichmentStore: MusicEnrichmentStoring {

@@ -4,6 +4,7 @@
 //
 
 import AppKit
+import MuciFoundation
 import MuciLibraryStore
 
 nonisolated enum DebugLaunchScenarioPolicy {

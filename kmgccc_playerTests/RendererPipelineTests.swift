@@ -2,6 +2,7 @@ import AVFoundation
 import CoreMedia
 import XCTest
 @testable import kmgccc_player
+@testable import MuciAudio
 
 final class RendererSampleBufferTests: XCTestCase {
     func testStereoFormatCarriesExplicitSourceLayoutTag() throws {

@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import MuciAudio
 
 enum ExternalPlaybackConnectionState: String, Sendable {
     case waitingForData

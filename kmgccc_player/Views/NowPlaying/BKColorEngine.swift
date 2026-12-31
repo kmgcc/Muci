@@ -8,6 +8,7 @@
 
 import AppKit
 import Foundation
+import MuciFoundation
 import OSLog
 
 enum ColorComplexityLevel: String {

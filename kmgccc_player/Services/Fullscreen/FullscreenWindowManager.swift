@@ -11,6 +11,8 @@ import AppKit
 import Combine
 import MelismaKit
 import MotionKit
+import MuciAudio
+import MuciFoundation
 import OSLog
 import SwiftUI
 

@@ -7,6 +7,7 @@
 
 import Foundation
 import ImageIO
+import MuciFoundation
 
 actor AppleMusicArtworkResolver {
     private struct NetEaseSearchResponse: Decodable {

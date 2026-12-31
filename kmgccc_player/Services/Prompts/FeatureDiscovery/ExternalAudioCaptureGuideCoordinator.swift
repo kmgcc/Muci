@@ -9,6 +9,8 @@
 //
 
 import Foundation
+import MuciAudio
+import MuciFoundation
 
 /// Persisted lifecycle state for a contextual feature guide.
 enum ContextualFeatureGuideState: String, Codable, Equatable, Sendable {

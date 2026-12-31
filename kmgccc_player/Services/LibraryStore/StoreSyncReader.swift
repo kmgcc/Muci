@@ -7,6 +7,7 @@
 //
 
 import Foundation
+import MuciAudio
 import MuciLibraryStore
 
 nonisolated struct StoreSyncReader: SyncReader {

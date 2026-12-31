@@ -1,4 +1,5 @@
 import Foundation
+import MuciFoundation
 
 nonisolated enum CrashReportStoreError: Error {
     case invalidReportID

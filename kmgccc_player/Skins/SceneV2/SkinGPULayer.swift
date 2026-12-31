@@ -1,6 +1,7 @@
 import AppKit
 import Metal
 import MotionKit
+import MuciFoundation
 import Observation
 import QuartzCore
 import simd

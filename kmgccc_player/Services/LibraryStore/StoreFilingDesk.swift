@@ -8,6 +8,8 @@
 //
 
 import Foundation
+import MuciAudio
+import MuciFoundation
 import MuciLibraryStore
 
 /// Where the files of an import go, and whether they leave their place.

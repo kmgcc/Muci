@@ -1,3 +1,5 @@
+import MuciFoundation
+
 #if DEBUG
 import Darwin
 import Foundation

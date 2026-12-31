@@ -6,6 +6,8 @@
 //
 
 import AppKit
+import MuciAudio
+import MuciFoundation
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {

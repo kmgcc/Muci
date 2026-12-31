@@ -1,4 +1,5 @@
 import Foundation
+import MuciAudio
 
 /// Measurement status of one track as the listener can see it.
 nonisolated enum LoudnessTrackMeasurementState: Equatable, Sendable {

@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import MuciFoundation
 
 nonisolated struct QQMusicArtworkCandidate: Codable, Equatable, Sendable {
     var source: String

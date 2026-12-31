@@ -9,6 +9,8 @@
 import AVFoundation
 import CoreServices
 import Foundation
+import MuciAudio
+import MuciFoundation
 
 /// Reads title/artist/album/duration/lyrics and embedded artwork from an
 /// audio file. All methods are nonisolated statics so TaskGroup workers can

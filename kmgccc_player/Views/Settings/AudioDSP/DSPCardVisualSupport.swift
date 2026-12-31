@@ -15,6 +15,7 @@
 
 import AppKit
 import MotionKit
+import MuciAudio
 import QuartzCore
 
 // MARK: - Shared spectrum

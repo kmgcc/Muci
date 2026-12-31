@@ -8,6 +8,7 @@
 
 import Combine
 import Foundation
+import MuciFoundation
 import os.log
 
 /// Manages the AMLLDB raw lyrics index file.

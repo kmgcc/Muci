@@ -9,6 +9,7 @@
 import AppKit
 import MelismaControls
 import MotionKit
+import MuciFoundation
 import SwiftUI
 
 struct FullscreenControlsGlassStyle {

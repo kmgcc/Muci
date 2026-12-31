@@ -11,6 +11,7 @@
 //  their songs.
 //
 
+import MuciFoundation
 import MuciLibraryStore
 import SwiftUI
 

@@ -8,6 +8,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import MuciFoundation
 import OSLog
 
 // MARK: - First-use Hitch Diagnostics

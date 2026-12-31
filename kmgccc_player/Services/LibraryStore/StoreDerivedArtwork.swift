@@ -8,6 +8,7 @@
 
 import AppKit
 import Foundation
+import MuciFoundation
 import MuciLibraryStore
 
 /// An image's colours as `artwork_color` keeps them.

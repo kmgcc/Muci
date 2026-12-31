@@ -8,6 +8,7 @@
 import AppKit
 import CoreImage
 import ImageIO
+import MuciFoundation
 
 final class BKThemeAssets: @unchecked Sendable {
     static let shared = BKThemeAssets()

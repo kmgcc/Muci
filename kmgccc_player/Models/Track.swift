@@ -8,6 +8,7 @@
 //
 
 import Foundation
+import MuciAudio
 
 nonisolated final class Track: Identifiable, Hashable, Equatable, @unchecked Sendable {
     var id: UUID

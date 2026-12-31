@@ -9,6 +9,7 @@
 
 import Foundation
 import Combine
+import MuciFoundation
 import os.log
 
 /// Main service for AMLLDB lyrics operations.

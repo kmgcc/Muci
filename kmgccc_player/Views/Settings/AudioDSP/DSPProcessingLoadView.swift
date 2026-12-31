@@ -1,3 +1,4 @@
+import MuciAudio
 import SwiftUI
 
 /// Narrow observation boundaries keep low-frequency measurements out of the

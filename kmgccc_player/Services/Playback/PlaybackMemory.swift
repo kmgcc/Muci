@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import MuciFoundation
 
 nonisolated struct PlaybackQueueSnapshot: Codable, Equatable, Sendable {
     enum Placement: String, Codable, Equatable, Sendable {

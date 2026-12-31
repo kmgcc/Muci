@@ -10,6 +10,7 @@
 import AppKit
 import Foundation
 import ImageIO
+import MuciFoundation
 import SwiftUI
 
 final class ArtAssetLoader: @unchecked Sendable {

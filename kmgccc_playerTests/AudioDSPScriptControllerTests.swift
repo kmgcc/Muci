@@ -1,5 +1,6 @@
 import XCTest
 @testable import kmgccc_player
+@testable import MuciAudio
 
 @MainActor
 final class AudioDSPScriptControllerTests: XCTestCase {

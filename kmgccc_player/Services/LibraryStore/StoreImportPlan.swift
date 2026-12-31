@@ -9,6 +9,7 @@
 //
 
 import Foundation
+import MuciAudio
 import MuciLibraryStore
 
 nonisolated struct StoreImportPlan: Sendable {

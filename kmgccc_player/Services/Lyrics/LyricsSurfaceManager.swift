@@ -7,6 +7,7 @@
 
 import Foundation
 import MelismaKit
+import MuciFoundation
 
 /// Coordinates the app-owned lyric surfaces while keeping MelismaKit as the
 /// only lyrics renderer. The manager retains playback/configuration snapshots

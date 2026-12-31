@@ -1,3 +1,4 @@
+import MuciAudio
 import SwiftUI
 
 extension SemanticPalette {

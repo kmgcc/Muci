@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import JavaScriptCore
+import MuciFoundation
 import NaturalLanguage
 
 /// A skin's own JavaScript. Every `scripts/*.js` file in the package runs once, in file-name

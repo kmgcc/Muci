@@ -9,6 +9,7 @@
 //
 
 import AppKit
+import MuciFoundation
 import MuciLibraryStore
 import Observation
 

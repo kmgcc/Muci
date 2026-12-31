@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import MuciAudio
 import MusicSources
 import PluginKit
 

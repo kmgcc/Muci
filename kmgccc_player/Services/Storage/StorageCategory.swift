@@ -8,6 +8,7 @@
 //
 
 import Foundation
+import MuciFoundation
 
 /// How the Storage page may clean a category.
 nonisolated enum StorageClearance: Sendable, Equatable {

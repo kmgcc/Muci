@@ -11,6 +11,7 @@
 //  without compiling again. One action saves, compiles and applies the source.
 //
 
+import MuciAudio
 import PopupKit
 import SwiftUI
 

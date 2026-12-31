@@ -18,15 +18,15 @@ mkdir -p "$OUT"
 
 swiftc -O -o "$BIN" \
     "$HERE/main.swift" "$HERE/Stubs.swift" \
-    "$ROOT/kmgccc_player/Services/Audio/DSP/AudioDSPModels.swift" \
-    "$ROOT/kmgccc_player/Services/Audio/DSP/DSPEffectParameters.swift" \
-    "$ROOT/kmgccc_player/Services/Audio/DSP/DSPEffectKernel.swift" \
-    "$ROOT/kmgccc_player/Services/Audio/DSP/DSPClassicBassKernel.swift" \
-    "$ROOT/kmgccc_player/Services/Audio/DSP/DSPHybridBassKernel.swift" \
-    "$ROOT/kmgccc_player/Services/Audio/DSP/DSPParametricEQMath.swift" \
-    "$ROOT/kmgccc_player/Services/Audio/DSP/DSPEqualLoudnessModels.swift" \
-    "$ROOT/kmgccc_player/Services/Audio/Renderer/PlaybackOutputGainController.swift" \
-    "$ROOT/kmgccc_player/Services/Audio/DSP/DSPNodeConfiguration+Script.swift" \
-    "$ROOT/kmgccc_player/Services/Audio/DSP/DSPNativeEffectKernels.swift"
+    "$ROOT/Dependencies/MuciAudio/Sources/MuciAudio/DSP/AudioDSPModels.swift" \
+    "$ROOT/Dependencies/MuciAudio/Sources/MuciAudio/DSP/DSPEffectParameters.swift" \
+    "$ROOT/Dependencies/MuciAudio/Sources/MuciAudio/DSP/DSPEffectKernel.swift" \
+    "$ROOT/Dependencies/MuciAudio/Sources/MuciAudio/DSP/DSPClassicBassKernel.swift" \
+    "$ROOT/Dependencies/MuciAudio/Sources/MuciAudio/DSP/DSPHybridBassKernel.swift" \
+    "$ROOT/Dependencies/MuciAudio/Sources/MuciAudio/DSP/DSPParametricEQMath.swift" \
+    "$ROOT/Dependencies/MuciAudio/Sources/MuciAudio/DSP/DSPEqualLoudnessModels.swift" \
+    "$ROOT/Dependencies/MuciAudio/Sources/MuciAudio/Renderer/PlaybackOutputGainController.swift" \
+    "$ROOT/Dependencies/MuciAudio/Sources/MuciAudio/DSP/DSPNodeConfiguration+Script.swift" \
+    "$ROOT/Dependencies/MuciAudio/Sources/MuciAudio/DSP/DSPNativeEffectKernels.swift"
 
 "$BIN" "$OUT"

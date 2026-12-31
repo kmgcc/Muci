@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import MuciAudio
 
 /// What a file's codec, resolution and bitrate amount to. It describes the
 /// file, not its history: a lossless copy of a lossy file is lossless here.

@@ -2,6 +2,7 @@ import MusicSources
 import PluginKit
 import XCTest
 @testable import kmgccc_player
+@testable import MuciAudio
 
 /// Which version of a recording is played, and what happens when it cannot be.
 @MainActor
