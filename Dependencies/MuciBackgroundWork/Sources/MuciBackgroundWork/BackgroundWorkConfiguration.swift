@@ -98,7 +98,7 @@ public nonisolated struct BackgroundDeviceProfile: Equatable, Sendable {
     }
 
     @MainActor
-    static func current() -> BackgroundDeviceProfile {
+    public static func current() -> BackgroundDeviceProfile {
         let snapshot = DeviceTelemetryProvider.current()
         return BackgroundDeviceProfile(deviceFamily: snapshot.deviceFamily, memoryGB: snapshot.memoryGB)
     }
