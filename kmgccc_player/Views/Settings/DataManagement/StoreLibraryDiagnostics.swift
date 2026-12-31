@@ -9,6 +9,7 @@
 
 import MotionKit
 import MuciInterface
+import MuciLibraryPages
 import MuciLibraryStore
 import MuciModels
 import MuciPlayer

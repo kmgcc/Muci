@@ -13,6 +13,7 @@ import MuciAudio
 import MuciBackgroundWork
 import MuciFoundation
 import MuciInterface
+import MuciLibraryPages
 import MuciLibraryStore
 import MuciLyrics
 import MuciMetadata

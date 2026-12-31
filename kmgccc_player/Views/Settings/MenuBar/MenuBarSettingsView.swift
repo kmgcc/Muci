@@ -7,6 +7,7 @@
 
 import MotionKit
 import MuciInterface
+import MuciLibraryPages
 import MuciModels
 import MuciTheme
 import SwiftUI

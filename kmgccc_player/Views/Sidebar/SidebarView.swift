@@ -18,6 +18,7 @@ import MuciBackgroundWork
 import MuciColor
 import MuciFoundation
 import MuciInterface
+import MuciLibraryPages
 import PopupKit
 import MuciLibraryStore
 import MuciModels

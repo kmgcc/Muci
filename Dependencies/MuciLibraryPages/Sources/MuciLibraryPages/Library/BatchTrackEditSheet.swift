@@ -1,0 +1,1313 @@
+//
+//  BatchTrackEditSheet.swift
+//  myPlayer2
+//
+//  Queue-based batch metadata + lyrics processing sheet.
+//
+
+import AppKit
+import MuciColor
+import MuciFoundation
+import MuciInterface
+import MuciLyrics
+import MuciMetadata
+import MuciModels
+import MuciPlayer
+import MuciTheme
+import PopupKit
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct BatchEditTrackSnapshot: Identifiable, Equatable {
+    var id: UUID
+    var title: String
+    var artist: String
+    var album: String
+    var artworkData: Data?
+    var listRowID: String
+}
+
+public struct BatchTrackEditSheet: View {
+
+    private struct ProcessState {
+        var edited = false
+        var saved = false
+        var skipped = false
+        var saveError: String?
+    }
+
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(AppSettings.self) private var settings
+    @Environment(PlayerViewModel.self) private var playerVM
+    @Environment(PlaybackCoordinator.self) private var playbackCoordinator
+    @Environment(LyricsViewModel.self) private var lyricsVM
+    @Environment(LibraryCacheServices.self) private var cacheServices
+    @Environment(CoverDownloadService.self) private var coverDownloadService
+    @Environment(NetEaseCoverService.self) private var netEaseCoverService
+    @Environment(UIStateViewModel.self) private var uiState
+    @EnvironmentObject private var themeStore: ThemeStore
+
+    let editor: StoreTrackEditor
+    let trackIDs: [UUID]
+
+    @State private var originals: [TrackEditOriginal] = []
+    /// What playback and lyrics search use; a song that cannot play has none.
+    @State private var tracksByID: [UUID: Track] = [:]
+    @State private var didLoad = false
+
+    @State private var trackSnapshots: [BatchEditTrackSnapshot] = []
+
+    @State private var currentIndex = 0
+    @State private var autoSearchToken = 0
+
+    @State private var title = ""
+    @State private var artist = ""
+    @State private var album = ""
+    @State private var trackDescription = ""
+    @State private var genreTagsText = ""
+    @State private var language = ""
+    @State private var labelOrCompany = ""
+    @State private var releaseDateText = ""
+    @State private var qqMusicSongMid = ""
+    @State private var metadataSource = ""
+    @State private var metadataFetchedAt: Date?
+    @State private var metadataConfidence: Double?
+    @State private var lyricsText = ""
+    @State private var artworkData: Data?
+    @State private var artworkWasEdited = false
+    @State private var lyricsTimeOffsetMs: Double = 0
+    @State private var batchPreviewRefreshTask: Task<Void, Never>?
+    @State private var lyricsConversionTask: Task<Void, Never>?
+    @State private var batchPreviewReloadToken = 0
+    @State private var restoreWindowLyricsAfterDismiss = false
+    @State private var didSuspendWindowLyricsSurface = false
+
+    @State private var showingArtworkPicker = false
+    @State private var showingLyricsPicker = false
+    @State private var statusMessage: String?
+    @State private var isSavingCurrent = false
+    @State private var currentSaveTask: Task<Void, Never>?
+    @State private var isLoadingDraft = false
+    @State private var processStateByTrackID: [UUID: ProcessState] = [:]
+    @State private var coverFetchTask: Task<Void, Never>?
+    @State private var metadataCandidates: [QQMusicArtworkCandidate] = []
+    @State private var isMetadataLookupInFlight = false
+    @State private var metadataLookupMessage: String?
+    @State private var metadataFetchTask: Task<Void, Never>?
+    /// A song picked while the current one was still being written.
+    @State private var queuedSwitchIndex: Int?
+    @State private var pendingMotionCandidate: MusicEnrichmentResult?
+    @State private var pendingMotionVideo: MotionVideoImportSelection?
+    @State private var isMotionImportValidating = false
+    @State private var motionScope: MotionArtworkScope = .album
+    @State private var followAlbumMotion = false
+
+    // MARK: - Cover Search Coordinator
+
+    @State private var coverCoordinator: CoverSearchCoordinator?
+    @State private var selectedTab: TrackInfoEditorTab = .artworkAndBasics
+
+    // Phase 4.5: ordinary-text foregrounds tinted from the active ThemeStore palette.
+    private var appFgPrimary: Color { themeStore.appForegroundPalette.primaryColor }
+    private var appFgSecondary: Color { themeStore.appForegroundPalette.secondaryColor }
+    private var appFgTertiary: Color { themeStore.appForegroundPalette.tertiaryColor }
+
+    public init(editor: StoreTrackEditor, trackIDs: [UUID]) {
+        self.editor = editor
+        var seen = Set<UUID>()
+        self.trackIDs = trackIDs.filter { seen.insert($0).inserted }
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            headerView
+
+
+            if originals.isEmpty {
+                if didLoad {
+                    emptyView
+                } else {
+                    Color.clear.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            } else {
+                HSplitView {
+                    queuePanel
+                        .frame(minWidth: 160, idealWidth: 220, maxWidth: 300)
+                        .clipped()
+                    editorPanel
+                        .frame(minWidth: 500, idealWidth: 720, maxWidth: .infinity)
+                        .layoutPriority(1)
+                        .clipped()
+                    lyricsPreviewPanel
+                        .frame(minWidth: 280, idealWidth: 480, maxWidth: 640)
+                        .clipped()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+            }
+
+
+            AppDialogFooter { footerView }
+        }
+        .frame(width: 1120, height: 812)
+        .appPopupSurface()
+        .dismissTextEditingOnOutsideClick()
+        .tint(themeStore.accentColor)
+        .accentColor(themeStore.accentColor)
+        .onAppear {
+            enterBatchPreviewSession()
+            // Initialize cover coordinator with injected services
+            coverCoordinator = CoverSearchCoordinator(
+                coverDownloadService: coverDownloadService,
+                netEaseCoverService: netEaseCoverService,
+                qqMusicCoverService: cacheServices.qqMusicCoverService
+            )
+        }
+        .task { await loadQueue() }
+        .onDisappear {
+            currentSaveTask?.cancel()
+            currentSaveTask = nil
+            coverFetchTask?.cancel()
+            coverFetchTask = nil
+            metadataFetchTask?.cancel()
+            metadataFetchTask = nil
+            batchPreviewRefreshTask?.cancel()
+            batchPreviewRefreshTask = nil
+            lyricsConversionTask?.cancel()
+            lyricsConversionTask = nil
+            leaveBatchPreviewSession()
+            LyricsSurfaceManager.shared.deactivate(role: .batchPreview)
+            coverCoordinator?.cancelSearch()
+            // Candidate values include downloaded cover bytes; they are only
+            // needed while this batch sheet is visible.
+            coverCoordinator?.clear()
+            metadataCandidates.removeAll(keepingCapacity: false)
+        }
+        .onChange(of: title) { _, _ in draftDidChange() }
+        .onChange(of: artist) { _, _ in draftDidChange() }
+        .onChange(of: album) { _, _ in draftDidChange() }
+        .onChange(of: trackDescription) { _, _ in draftDidChange() }
+        .onChange(of: genreTagsText) { _, _ in draftDidChange() }
+        .onChange(of: language) { _, _ in draftDidChange() }
+        .onChange(of: labelOrCompany) { _, _ in draftDidChange() }
+        .onChange(of: releaseDateText) { _, _ in draftDidChange() }
+        .onChange(of: lyricsText) { _, _ in
+            draftDidChange()
+            scheduleLyricsDraftConversion()
+            scheduleBatchPreviewRefresh(reason: "lyrics draft changed", debounceMilliseconds: 350)
+        }
+        .onChange(of: artworkData) { _, _ in draftDidChange() }
+        .onChange(of: lyricsTimeOffsetMs) { _, _ in
+            draftDidChange()
+            scheduleBatchPreviewRefresh(reason: "lyrics offset changed", debounceMilliseconds: 0)
+        }
+        .onChange(of: currentIndex) { _, _ in
+            scheduleBatchPreviewRefresh(reason: "selected track changed", debounceMilliseconds: 0)
+        }
+        .onChange(of: themeStore.themeGeneration) { _, _ in
+            scheduleBatchPreviewRefresh(reason: "theme changed", debounceMilliseconds: 0)
+        }
+        .onChange(of: coverCoordinator?.selectedForPreview) { _, newValue in
+            // Reactively update artwork preview when coordinator selects a candidate
+            if let candidate = newValue {
+                artworkWasEdited = true
+                artworkData = candidate.imageData
+                statusMessage = "封面已更新"
+                // Auto-save for batch edit
+                _ = saveCurrentTrack(
+                    showFailureMessage: true,
+                    markProcessedIfUnchanged: false,
+                    reason: "查找封面后保存"
+                )
+            }
+        }
+        .fileImporter(
+            isPresented: $showingArtworkPicker,
+            allowedContentTypes: [.image],
+            allowsMultipleSelection: false
+        ) { result in
+            handleArtworkImport(result)
+        }
+        .fileImporter(
+            isPresented: $showingLyricsPicker,
+            allowedContentTypes: LocalLyricsImporter.pickerContentTypes,
+            allowsMultipleSelection: false
+        ) { result in
+            handleLyricsImport(result)
+        }
+    }
+
+    private var currentOriginal: TrackEditOriginal? {
+        originals.indices.contains(currentIndex) ? originals[currentIndex] : nil
+    }
+
+    private var currentTrack: Track? {
+        currentOriginal.flatMap { tracksByID[$0.id] }
+    }
+
+    private var batchPreviewSurface: NativeLyricsSurface {
+        NativeLyricsSurfaceManager.shared.surface(for: .batchPreview)
+    }
+
+    private var currentPreviewSnapshot: BatchEditTrackSnapshot? {
+        guard let track = currentOriginal else { return nil }
+        return BatchEditTrackSnapshot(
+            id: track.id,
+            title: title,
+            artist: artist,
+            album: album,
+            artworkData: artworkData,
+            listRowID: track.id.uuidString
+        )
+    }
+
+    private var headerView: some View {
+        AppDialogHeader(
+            title: "批量编辑歌曲信息",
+            subtitle: currentOriginal.map {
+                "当前第 \(currentIndex + 1)/\(originals.count) 首：\($0.draft.title)"
+            }, systemImage: "music.note.list", iconColor: themeStore.accentColor
+        ) {
+            HStack(spacing: AppPopupStyle().buttonSpacing) {
+                if isSavingCurrent { ProgressView().controlSize(.small) }
+                AppPopupCloseButton { dismiss() }
+            }
+        }
+    }
+
+    private var emptyView: some View {
+        VStack(spacing: 10) {
+            Spacer()
+            Image(systemName: "music.note.list")
+                .font(.system(size: 40))
+                .foregroundStyle(appFgTertiary)
+            Text("未传入批量处理歌曲")
+                .foregroundStyle(appFgSecondary)
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var queuePanel: some View {
+        AppPopupScrollRegion(scrollbarGutter: 0) {
+            LazyVStack(spacing: 8) {
+                ForEach(Array(trackSnapshots.enumerated()), id: \.element.listRowID) { index, snapshot in
+                    queueRow(snapshot: snapshot, index: index)
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 10)
+        }
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private func queueRow(snapshot: BatchEditTrackSnapshot, index: Int) -> some View {
+        let state = processStateByTrackID[snapshot.id]
+        let isCurrent = index == currentIndex
+        let status = queueStatus(for: state, isCurrent: isCurrent)
+
+        return Button {
+            selectTrack(index)
+        } label: {
+            HStack(alignment: .top, spacing: 10) {
+                queueArtwork(snapshot: snapshot, index: index)
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(snapshot.title.isEmpty ? NSLocalizedString("library.unknown_title", comment: "") : snapshot.title)
+                        .font(.subheadline)
+                        .foregroundStyle(appFgPrimary)
+                        .lineLimit(1)
+
+                    Text(displayArtist(snapshot.artist))
+                        .font(.caption)
+                        .foregroundStyle(appFgSecondary)
+                        .lineLimit(1)
+
+                    Text(displayAlbum(snapshot.album))
+                        .font(.caption2)
+                        .foregroundStyle(appFgSecondary)
+                        .lineLimit(1)
+
+                    Text(status.text)
+                        .font(.caption2)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 2)
+                        .background(status.color.opacity(0.16))
+                        .foregroundStyle(status.color)
+                        .clipShape(Capsule())
+                }
+
+                Spacer(minLength: 0)
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(isCurrent ? themeStore.selectionFill : Color(nsColor: .controlBackgroundColor).opacity(0.22))
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 10))
+        }
+        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func queueArtwork(snapshot: BatchEditTrackSnapshot, index: Int) -> some View {
+        let rowArtworkData = index == currentIndex ? artworkData : snapshot.artworkData
+
+        return Group {
+            if let data = rowArtworkData, let nsImage = NSImage(data: data) {
+                Image(nsImage: nsImage)
+                    .resizable()
+                    .aspectRatio(contentMode: .fill)
+            } else {
+                Image(systemName: "music.note")
+                    .font(.body)
+                    .foregroundStyle(appFgSecondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(nsColor: .windowBackgroundColor).opacity(0.8))
+            }
+        }
+        .frame(width: 44, height: 44)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+
+    /// Same tabs and sections as the single-song editor; the queue and the
+    /// lyrics preview stay as the outer columns.
+    private var editorPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            TrackInfoEditorTabBar(tabs: TrackInfoEditorTab.allCases, selection: $selectedTab)
+                .padding(.horizontal, 18)
+                .padding(.top, 14)
+
+            TrackInfoEditorTabPages(tabs: TrackInfoEditorTab.allCases, selection: selectedTab) { tab in
+                AppPopupScrollRegion(scrollbarGutter: 0) {
+                    VStack(alignment: .leading, spacing: SettingsStyleTokens.sectionSpacing) {
+                        editorTabPage(tab)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 18)
+                    .padding(.bottom, TrackInfoEditorLayout.pageBottomRoom)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .trackInfoEditorSettingsStyle()
+        .clipped()
+    }
+
+    @ViewBuilder
+    private func editorTabPage(_ tab: TrackInfoEditorTab) -> some View {
+        switch tab {
+        case .artworkAndBasics:
+            artworkSection
+            if let motionQuery, let track = currentTrack {
+                SettingsSection("动态封面") {
+                    MotionArtworkSearchSection(
+                        query: motionQuery,
+                        selection: $pendingMotionCandidate,
+                        importedVideo: $pendingMotionVideo,
+                        isValidatingImport: $isMotionImportValidating,
+                        scope: $motionScope,
+                        hasOwnChoice: currentOriginal?.motionIsUserSelected == true,
+                        followAlbum: $followAlbumMotion
+                    )
+                    // Search fields start from each song's own title and artist.
+                    .id(track.id)
+                }
+            }
+            TrackInfoBasicsSection(
+                title: $title,
+                artist: $artist,
+                album: $album,
+                duration: currentOriginal?.durationSeconds
+            )
+        case .details:
+            detailsPage
+        case .lyrics:
+            lyricsSection
+        }
+    }
+
+    private var artworkSection: some View {
+        TrackInfoArtworkSection(
+            coordinator: coverCoordinator,
+            hasArtwork: artworkData != nil,
+            allowsImport: true,
+            onChooseImage: { showingArtworkPicker = true },
+            onFetchCover: { fetchCover() },
+            onRemoveArtwork: {
+                artworkWasEdited = true
+                artworkData = nil
+                coverCoordinator?.clear()
+            },
+            onSelectCandidate: { candidate in
+                artworkWasEdited = true
+                coverCoordinator?.selectForPreview(candidate)
+                artworkData = candidate.imageData
+                draftDidChange()
+                _ = saveCurrentTrack(
+                    showFailureMessage: true,
+                    markProcessedIfUnchanged: false,
+                    reason: "选择封面后保存"
+                )
+            },
+            preview: {
+                Group {
+                    if let data = artworkData, let nsImage = NSImage(data: data) {
+                        Image(nsImage: nsImage)
+                            .resizable()
+                            .aspectRatio(contentMode: .fill)
+                    } else {
+                        Image(systemName: "music.note")
+                            .font(.system(size: 36, weight: .medium))
+                            .foregroundStyle(appFgSecondary)
+                    }
+                }
+                .frame(width: 100, height: 100)
+                .background(.ultraThinMaterial)
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+            }
+        )
+    }
+
+    @ViewBuilder
+    private var detailsPage: some View {
+        TrackInfoMetadataLookupSection(
+            isLookupInFlight: isMetadataLookupInFlight,
+            message: metadataLookupMessage,
+            candidates: metadataCandidates,
+            selectedSongMid: qqMusicSongMid,
+            onFetch: { fetchMetadata() },
+            onSelect: { selectMetadataCandidate($0) }
+        )
+
+        TrackInfoDescriptionSection(text: $trackDescription, albumDescription: albumDescriptionFallback)
+
+        TrackInfoDetailFieldsSection(
+            genreTagsText: $genreTagsText,
+            releaseDateText: $releaseDateText,
+            language: $language,
+            labelOrCompany: $labelOrCompany
+        )
+
+        if hasReadonlyMetadata {
+            TrackInfoMetadataRecordSection(
+                songMid: qqMusicSongMid,
+                source: metadataSource,
+                fetchedAt: metadataFetchedAt,
+                confidence: metadataConfidence
+            )
+        }
+
+        TrackLoudnessMetadataSection(trackIDs: originals.map(\.id))
+    }
+
+    private var albumDescriptionFallback: String? {
+        currentOriginal?.albumDescription
+    }
+
+    private var lyricsSection: some View {
+        VStack(alignment: .leading, spacing: SettingsStyleTokens.sectionSpacing) {
+            TrackInfoLyricsEditorSection(
+                lyricsText: $lyricsText,
+                validationMessage: nil,
+                onImport: { showingLyricsPicker = true },
+                onClear: { lyricsText = "" }
+            )
+
+            TrackInfoLyricsOffsetSection(offsetMs: $lyricsTimeOffsetMs)
+
+            if let track = currentTrack {
+                LDDCSearchSection(
+                    track: track,
+                    layoutStyle: .split,
+                    includeTranslationDefault: true,
+                    autoSearchToken: autoSearchToken
+                ) { ttml in
+                    lyricsText = ttml
+                    _ = saveCurrentTrack(
+                        showFailureMessage: true,
+                        markProcessedIfUnchanged: false,
+                        reason: "LDDC 应用歌词"
+                    )
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private var hasReadonlyMetadata: Bool {
+        !qqMusicSongMid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || !metadataSource.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            || metadataFetchedAt != nil
+            || metadataConfidence != nil
+    }
+
+    private var lyricsPreviewPanel: some View {
+        BatchNativeLyricsPreviewPanel(
+            surface: batchPreviewSurface,
+            trackSnapshot: currentPreviewSnapshot,
+            lyricsText: lyricsText,
+            isDarkMode: colorScheme == .dark,
+            secondaryTextColor: themeStore.appForegroundPalette.secondary,
+            reloadToken: batchPreviewReloadToken
+        )
+        .equatable()
+        .padding(14)
+        .frame(maxHeight: .infinity, alignment: .top)
+    }
+
+    private var footerView: some View {
+        HStack(spacing: AppPopupStyle().buttonSpacing) {
+            if let statusMessage {
+                Text(statusMessage)
+                    .font(.caption)
+                    .foregroundStyle(appFgSecondary)
+                    .lineLimit(1)
+            }
+
+            Spacer()
+
+            Button("上一首") {
+                switchTrack(to: currentIndex - 1)
+            }
+            .buttonStyle(AppDialogGlassButtonStyle())
+            .disabled(currentIndex == 0 || isBusy)
+
+            Button("跳过本首") {
+                skipCurrentTrack()
+            }
+            .buttonStyle(AppDialogGlassButtonStyle())
+            .disabled(originals.isEmpty || isBusy)
+
+            Button("保存当前") {
+                commitCurrentTrack(reason: "手动保存") {}
+            }
+            .buttonStyle(AppDialogGlassButtonStyle())
+            .disabled(originals.isEmpty || isBusy)
+
+            Button(currentIndex >= originals.count - 1 ? "完成" : "下一首") {
+                switchTrack(to: currentIndex + 1)
+            }
+            .buttonStyle(AppDialogGlassButtonStyle(kind: .primary))
+            .disabled(originals.isEmpty || isBusy)
+        }
+    }
+
+    private var isBusy: Bool { isSavingCurrent || isMotionImportValidating }
+
+    private var motionQuery: MusicEnrichmentQuery? {
+        guard let track = currentTrack else { return nil }
+        return MusicEnrichmentQuery(
+            key: "track:" + track.id.uuidString, title: title, artist: artist, album: album,
+            duration: track.duration, albumArtist: track.albumArtist, sourceAlbumIdentity: track.programScope
+        )
+    }
+
+    // MARK: - Actions
+
+    private func loadQueue() async {
+        guard !didLoad else { return }
+        let loaded = (try? await editor.load(trackIDs)) ?? []
+        originals = loaded
+        trackSnapshots = loaded.map {
+            BatchEditTrackSnapshot(id: $0.id, title: $0.draft.title, artist: $0.draft.artist, album: $0.draft.album,
+                                   artworkData: $0.draft.artworkData, listRowID: $0.id.uuidString)
+        }
+        let tracks = await editor.playbackTracks(loaded.map(\.id))
+        tracksByID = Dictionary(tracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        didLoad = true
+        guard !loaded.isEmpty else { return }
+        prepareTrack(at: 0, triggerAutoSearch: true)
+        scheduleBatchPreviewRefresh(reason: "sheet appeared", debounceMilliseconds: 0)
+    }
+
+    private func prepareTrack(at index: Int, triggerAutoSearch: Bool) {
+        guard originals.indices.contains(index) else { return }
+
+        coverFetchTask?.cancel()
+        coverFetchTask = nil
+        coverCoordinator?.cancelSearch()
+        currentIndex = index
+        coverCoordinator?.clear()  // Clear stale candidates from previous track
+        pendingMotionCandidate = nil
+        pendingMotionVideo = nil
+        followAlbumMotion = false
+        metadataCandidates = []
+        metadataLookupMessage = nil
+        metadataFetchTask?.cancel()
+        metadataFetchTask = nil
+        isMetadataLookupInFlight = false
+
+        loadTrackDraft(originals[index].draft)
+        if let track = tracksByID[originals[index].id] {
+            playbackCoordinator.play(track: track)
+        }
+        scheduleBatchPreviewRefresh(reason: "track prepared", debounceMilliseconds: 0)
+
+        if triggerAutoSearch {
+            autoSearchToken += 1
+        }
+    }
+
+    private func loadTrackDraft(_ draft: TrackEditDraft) {
+        isLoadingDraft = true
+        applyDraft(draft)
+        artworkWasEdited = false
+        statusMessage = nil
+        isLoadingDraft = false
+    }
+
+    private var currentDraft: TrackEditDraft {
+        TrackEditDraft(
+            title: title, artist: artist, album: album, description: trackDescription, genreTagsText: genreTagsText,
+            language: language, labelOrCompany: labelOrCompany, releaseDateText: releaseDateText,
+            qqMusicSongMid: qqMusicSongMid, metadataSource: metadataSource, metadataFetchedAt: metadataFetchedAt,
+            metadataConfidence: metadataConfidence, lyricsText: lyricsText, artworkData: artworkData,
+            lyricsOffsetMs: lyricsTimeOffsetMs)
+    }
+
+    private func applyDraft(_ draft: TrackEditDraft) {
+        title = draft.title
+        artist = draft.artist
+        album = draft.album
+        trackDescription = draft.description
+        genreTagsText = draft.genreTagsText
+        language = draft.language
+        labelOrCompany = draft.labelOrCompany
+        releaseDateText = draft.releaseDateText
+        qqMusicSongMid = draft.qqMusicSongMid
+        metadataSource = draft.metadataSource
+        metadataFetchedAt = draft.metadataFetchedAt
+        metadataConfidence = draft.metadataConfidence
+        lyricsText = draft.lyricsText
+        artworkData = draft.artworkData
+        lyricsTimeOffsetMs = draft.lyricsOffsetMs
+    }
+
+    private func draftDidChange() {
+        guard !isLoadingDraft, let original = currentOriginal,
+              StoreTrackEditor.hasChanges(currentDraft, from: original, artworkEdited: artworkWasEdited) else { return }
+
+        var state = processStateByTrackID[original.id] ?? ProcessState()
+        state.edited = true
+        state.saved = false
+        state.skipped = false
+        state.saveError = nil
+        processStateByTrackID[original.id] = state
+    }
+
+    private func selectTrack(_ index: Int) {
+        guard originals.indices.contains(index), index != currentIndex else { return }
+        switchTrack(to: index)
+    }
+
+    /// Saves the current song, then opens `index`; an index past the end
+    /// finishes the batch. Picking a song while a write is in flight waits for it.
+    private func switchTrack(to index: Int) {
+        guard index >= 0, !isMotionImportValidating else { return }
+        guard !isSavingCurrent else {
+            queuedSwitchIndex = index
+            return
+        }
+        commitCurrentTrack(reason: "切换歌曲前自动保存") {
+            if originals.indices.contains(index) {
+                prepareTrack(at: index, triggerAutoSearch: true)
+            } else {
+                dismiss()
+            }
+        }
+    }
+
+    /// Writes the song draft, then the motion artwork choice, then runs `next`.
+    private func commitCurrentTrack(reason: String, then next: @escaping () -> Void) {
+        saveCurrentTrack(
+            showFailureMessage: true,
+            markProcessedIfUnchanged: true,
+            reason: reason,
+            then: { applyPendingMotion(then: next) }
+        )
+    }
+
+    private func applyPendingMotion(then next: @escaping () -> Void) {
+        let candidate = pendingMotionCandidate
+        let importedVideo = pendingMotionVideo
+        let followAlbum = followAlbumMotion
+        guard let query = motionQuery, candidate != nil || importedVideo != nil || followAlbum else {
+            next()
+            return
+        }
+        let scope = motionScope
+        let service = cacheServices.musicEnrichmentService
+        isSavingCurrent = true
+        Task { @MainActor in
+            defer {
+                isSavingCurrent = false
+                queuedSwitchIndex = nil
+            }
+            do {
+                if let importedVideo {
+                    _ = try await service.importMotionVideo(from: importedVideo.url, for: query, scope: scope)
+                } else if let candidate {
+                    _ = try await service.selectMotion(candidate, for: query, scope: scope)
+                } else {
+                    _ = try await service.clearMotion(for: query, resumeAutomatic: true)
+                }
+                pendingMotionCandidate = nil
+                pendingMotionVideo = nil
+                followAlbumMotion = false
+                statusMessage = "动态封面已保存"
+                next()
+            } catch {
+                Log.warning("[MusicEnrichment] event=batch-editor-motion-failed errorType=\(String(describing: type(of: error)))", category: .library)
+                statusMessage = (error as? MotionVideoImportError)?.errorDescription ?? "动态封面保存失败，请重试"
+            }
+        }
+    }
+
+    private func skipCurrentTrack() {
+        guard let original = currentOriginal else { return }
+
+        var state = processStateByTrackID[original.id] ?? ProcessState()
+        state.skipped = true
+        state.saved = false
+        state.saveError = nil
+        processStateByTrackID[original.id] = state
+        statusMessage = "已跳过：\(original.draft.title)"
+
+        if currentIndex < originals.count - 1 {
+            prepareTrack(at: currentIndex + 1, triggerAutoSearch: true)
+        }
+    }
+
+    /// Writes the current draft. A changed song counts as processed only
+    /// once the database confirms the write; callers continue through
+    /// `onSaved`, so a second edit never races the first write.
+    @discardableResult
+    private func saveCurrentTrack(
+        showFailureMessage: Bool,
+        markProcessedIfUnchanged: Bool,
+        reason: String,
+        then onSaved: (() -> Void)? = nil
+    ) -> Bool {
+        guard let original = currentOriginal, !isSavingCurrent else { return false }
+        let trackID = original.id
+
+        if let message = LyricsEditorInput.saveIssue(in: lyricsText) {
+            if showFailureMessage {
+                statusMessage = message
+            }
+            var state = processStateByTrackID[trackID] ?? ProcessState()
+            state.saveError = message
+            processStateByTrackID[trackID] = state
+            return false
+        }
+
+        let draft = currentDraft
+        let artworkEdited = artworkWasEdited
+        guard StoreTrackEditor.hasChanges(draft, from: original, artworkEdited: artworkEdited) else {
+            if markProcessedIfUnchanged {
+                markTrackCompleted(trackID, edited: false)
+                statusMessage = "已完成：\(original.draft.title)"
+            }
+            onSaved?()
+            return true
+        }
+
+        isSavingCurrent = true
+        currentSaveTask = Task { @MainActor in
+            let result: Result<TrackEditOriginal, Error>
+            do {
+                result = .success(try await editor.save(draft, over: original, artworkEdited: artworkEdited))
+            } catch {
+                result = .failure(error)
+            }
+            guard !Task.isCancelled else { return }
+            isSavingCurrent = false
+            currentSaveTask = nil
+            let queuedIndex = queuedSwitchIndex
+            queuedSwitchIndex = nil
+
+            let saved: TrackEditOriginal
+            switch result {
+            case .success(let value):
+                saved = value
+            case .failure(let error):
+                Log.warning("[TrackEdit] batch save failed track=\(trackID) reason=\(error) (\(reason))", category: .library)
+                var state = processStateByTrackID[trackID] ?? ProcessState()
+                state.saved = false
+                state.saveError = "资料库写入失败"
+                processStateByTrackID[trackID] = state
+                statusMessage = "保存失败：\(draft.title)，请重试"
+                return
+            }
+
+            if let index = originals.firstIndex(where: { $0.id == trackID }) {
+                originals[index] = saved
+            }
+            if currentOriginal?.id == trackID {
+                artworkWasEdited = false
+            }
+            markTrackCompleted(trackID, edited: true)
+            if let index = trackSnapshots.firstIndex(where: { $0.id == trackID }) {
+                trackSnapshots[index].title = saved.draft.title
+                trackSnapshots[index].artist = saved.draft.artist
+                trackSnapshots[index].album = saved.draft.album
+                trackSnapshots[index].artworkData = saved.draft.artworkData
+            }
+            statusMessage = "已保存：\(saved.draft.title)"
+            if let onSaved {
+                onSaved()
+            } else if let queuedIndex {
+                switchTrack(to: queuedIndex)
+            }
+        }
+        return false
+    }
+
+    private func markTrackCompleted(_ trackID: UUID, edited: Bool) {
+        var state = processStateByTrackID[trackID] ?? ProcessState()
+        state.edited = state.edited || edited
+        state.saved = true
+        state.skipped = false
+        state.saveError = nil
+        processStateByTrackID[trackID] = state
+    }
+
+    private func handleArtworkImport(_ result: Result<[URL], Error>) {
+        guard case .success(let urls) = result, let url = urls.first else { return }
+
+        let didStart = url.startAccessingSecurityScopedResource()
+        defer {
+            if didStart {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        do {
+            artworkData = try Data(contentsOf: url)
+            artworkWasEdited = true
+            _ = saveCurrentTrack(
+                showFailureMessage: true,
+                markProcessedIfUnchanged: false,
+                reason: "导入封面后保存"
+            )
+        } catch {
+            statusMessage = "导入封面失败：\(error.localizedDescription)"
+        }
+    }
+
+    private func fetchCover() {
+        coverFetchTask?.cancel()
+        coverCoordinator?.clear()
+
+        coverFetchTask = Task {
+            guard let coordinator = coverCoordinator else { return }
+            await coordinator.search(
+                artist: artist,
+                album: album,
+                title: title,
+                duration: currentOriginal?.durationSeconds
+            )
+            // Note: artworkData is updated reactively via onChange
+        }
+    }
+
+    private func fetchMetadata() {
+        guard let original = currentOriginal else { return }
+        metadataFetchTask?.cancel()
+        isMetadataLookupInFlight = true
+        metadataLookupMessage = nil
+        metadataCandidates = []
+        let draft = currentDraft
+        let mid = TrackEditValues.trimmed(draft.qqMusicSongMid)
+
+        metadataFetchTask = Task {
+            let candidates = await TrackMetadataLookup.candidates(
+                title: draft.title, artist: draft.artist, album: draft.album, duration: original.durationSeconds)
+            guard !Task.isCancelled else { return }
+            metadataCandidates = candidates
+
+            let detail = await TrackMetadataLookup.detail(
+                songMid: mid.isEmpty ? nil : mid, title: draft.title, artist: draft.artist, album: draft.album,
+                duration: original.durationSeconds)
+            guard !Task.isCancelled else { return }
+            isMetadataLookupInFlight = false
+            guard let detail else {
+                metadataLookupMessage = "未发现匹配，请手动选择"
+                return
+            }
+            var filled = currentDraft
+            let changed = filled.fillEmpty(from: detail)
+            applyDraft(filled)
+            metadataLookupMessage = changed ? "已自动应用最佳匹配" : "未发现新匹配字段，请手动选择"
+        }
+    }
+
+    private func selectMetadataCandidate(_ candidate: QQMusicArtworkCandidate) {
+        guard let songMid = candidate.songMid, let original = currentOriginal else { return }
+        metadataLookupMessage = nil
+        isMetadataLookupInFlight = true
+        let draft = currentDraft
+
+        metadataFetchTask?.cancel()
+        metadataFetchTask = Task {
+            let detail = await TrackMetadataLookup.detail(
+                songMid: songMid, title: draft.title, artist: draft.artist, album: draft.album,
+                duration: original.durationSeconds)
+            guard !Task.isCancelled else { return }
+            isMetadataLookupInFlight = false
+            guard let detail else {
+                metadataLookupMessage = "元数据获取失败"
+                return
+            }
+            var replaced = currentDraft
+            replaced.replaceDetails(with: detail)
+            applyDraft(replaced)
+            metadataLookupMessage = "已应用所选元数据"
+        }
+    }
+
+    private func scheduleBatchPreviewRefresh(reason: String, debounceMilliseconds: Int) {
+        batchPreviewRefreshTask?.cancel()
+        let snapshot = currentPreviewSnapshot
+        let lyricsDraft = lyricsText
+        let themePalette = themeStore.palette
+        let colorScheme = colorScheme
+
+        batchPreviewRefreshTask = Task { @MainActor in
+            if debounceMilliseconds > 0 {
+                try? await Task.sleep(for: .milliseconds(debounceMilliseconds))
+            }
+            guard !Task.isCancelled else { return }
+            applyBatchPreviewSnapshot(
+                snapshot,
+                lyricsText: lyricsDraft,
+                themePalette: themePalette,
+                colorScheme: colorScheme,
+                reason: reason
+            )
+        }
+    }
+
+    private func applyBatchPreviewSnapshot(
+        _ snapshot: BatchEditTrackSnapshot?,
+        lyricsText: String,
+        themePalette: ThemePalette?,
+        colorScheme: ColorScheme,
+        reason: String
+    ) {
+        let surface = batchPreviewSurface
+        let normalizedLyrics = LyricsFormatSupport.normalizedTTMLText(lyricsText) ?? ""
+        let playbackState = batchPreviewPlaybackState(for: snapshot?.id)
+
+        let previewConfig = NativeLyricsConfigurationMapper.makeBatchPreviewConfiguration(
+            settings: settings,
+            colorScheme: colorScheme,
+            palette: themePalette,
+            lyricsTimeOffsetMs: lyricsTimeOffsetMs
+        )
+        NativeLyricsSurfaceManager.shared.applyConfiguration(
+            previewConfig,
+            for: .batchPreview
+        )
+
+        surface.applyTrack(
+            trackID: snapshot?.id,
+            ttml: normalizedLyrics,
+            currentTime: playbackState.currentTime,
+            isPlaying: playbackState.isPlaying,
+            mediaDuration: currentTrack?.id == snapshot?.id ? currentTrack?.duration : nil
+        )
+        surface.setCurrentTime(playbackState.currentTime)
+        surface.setPlaying(playbackState.isPlaying)
+        if !normalizedLyrics.isEmpty {
+            surface.followCurrentLyrics()
+        }
+        batchPreviewReloadToken &+= 1
+    }
+
+    private func enterBatchPreviewSession() {
+        let windowLyricsWasVisible = uiState.lyricsVisible && !uiState.lyricsPanelSuppressedByModal
+        restoreWindowLyricsAfterDismiss = windowLyricsWasVisible
+        didSuspendWindowLyricsSurface = false
+
+        Log.debug(
+            "[BatchTrackEditSheet] Enter batch editor. windowLyricsVisibleBefore=\(windowLyricsWasVisible)",
+            category: .lyrics
+        )
+
+        uiState.lyricsPanelSuppressedByModal = true
+        LyricsSurfaceManager.shared.activate(role: .batchPreview)
+        let seekHandler: (Double) -> Void = { [playbackCoordinator] seconds in
+            playbackCoordinator.seekAndResumeIfNeeded(to: seconds)
+        }
+        NativeLyricsSurfaceManager.shared.setSeekHandler(seekHandler, for: .batchPreview)
+
+        guard windowLyricsWasVisible else {
+            Log.debug("[BatchTrackEditSheet] Window lyrics already hidden; no suspension needed.", category: .lyrics)
+            return
+        }
+
+        didSuspendWindowLyricsSurface = true
+        Log.debug("[BatchTrackEditSheet] Suspending window lyrics surface while batch editor is open.", category: .lyrics)
+        LyricsSurfaceManager.shared.reportMainVisible(false)
+    }
+
+    private func leaveBatchPreviewSession() {
+        NativeLyricsSurfaceManager.shared.setSeekHandler(nil, for: .batchPreview)
+        uiState.lyricsPanelSuppressedByModal = false
+
+        Log.debug(
+            "[BatchTrackEditSheet] Leave batch editor. windowLyricsWasVisibleBefore=\(restoreWindowLyricsAfterDismiss), didSuspend=\(didSuspendWindowLyricsSurface)",
+            category: .lyrics
+        )
+
+        guard restoreWindowLyricsAfterDismiss else {
+            Log.debug("[BatchTrackEditSheet] Not restoring window lyrics because it was not visible before entering batch editor.", category: .lyrics)
+            didSuspendWindowLyricsSurface = false
+            return
+        }
+
+        Log.debug("[BatchTrackEditSheet] Restoring window lyrics surface after batch editor dismissal.", category: .lyrics)
+        LyricsSurfaceManager.shared.reportMainVisible(true)
+        lyricsVM.ensureLyricsLoaded(
+            presentation: playbackCoordinator.presentation,
+            reason: "batch editor dismissed restore window lyrics",
+            forceLyricsReload: true
+        )
+        didSuspendWindowLyricsSurface = false
+    }
+
+    private func batchPreviewPlaybackState(for trackID: UUID?) -> (currentTime: Double, isPlaying: Bool) {
+        guard let trackID, playerVM.currentTrack?.id == trackID else {
+            return (0, false)
+        }
+        return (playerVM.lyricsCurrentTime, playerVM.isPlaying)
+    }
+
+    private func handleLyricsImport(_ result: Result<[URL], Error>) {
+        guard case .success(let urls) = result, let url = urls.first else { return }
+        let trackID = currentOriginal?.id
+
+        Task { @MainActor in
+            let outcome = await LocalLyricsImporter.loadTTML(fromFileAt: url)
+            guard currentOriginal?.id == trackID else { return }
+            switch outcome {
+            case .success(let ttml):
+                lyricsText = ttml
+                _ = saveCurrentTrack(
+                    showFailureMessage: true,
+                    markProcessedIfUnchanged: false,
+                    reason: "导入歌词后保存"
+                )
+            case .failure(let error):
+                statusMessage = "导入歌词失败：\(error.localizedDescription)"
+            }
+        }
+    }
+
+    /// Pasted lyrics in another format are converted to TTML in place; saving
+    /// refuses the draft until then.
+    private func scheduleLyricsDraftConversion() {
+        lyricsConversionTask?.cancel()
+        let text = lyricsText
+        guard LyricsEditorInput.needsConversion(text) else { return }
+
+        lyricsConversionTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled else { return }
+            let review = await LyricsEditorInput.review(text)
+            guard !Task.isCancelled, text == lyricsText else { return }
+            switch review {
+            case .converted(let ttml):
+                lyricsText = ttml
+                statusMessage = "歌词已转换为 TTML"
+            case .rejected(let reason):
+                statusMessage = reason
+            case .accepted:
+                break
+            }
+        }
+    }
+
+    private func queueStatus(for state: ProcessState?, isCurrent: Bool) -> (text: String, color: Color) {
+        if isCurrent {
+            return ("处理中", themeStore.accentColor)
+        }
+        guard let state else {
+            return ("未处理", .secondary)
+        }
+        if state.skipped { return ("已跳过", .orange) }
+        if state.saveError != nil { return ("保存失败", .red) }
+        if state.saved { return ("已完成", .green) }
+        if state.edited { return ("待保存", .yellow) }
+        return ("未处理", .secondary)
+    }
+
+    private func displayArtist(_ raw: String) -> String {
+        raw.isEmpty ? NSLocalizedString("library.unknown_artist", comment: "") : raw
+    }
+
+    private func displayAlbum(_ raw: String) -> String {
+        LibraryNormalization.displayAlbum(raw)
+    }
+
+}
+
+private struct BatchNativeLyricsPreviewPanel: View, Equatable {
+    private enum PreviewState: Equatable {
+        case noTrack
+        case noLyrics
+        case invalidLyrics(String)
+        case ready(String)
+    }
+
+    let surface: NativeLyricsSurface
+    let trackSnapshot: BatchEditTrackSnapshot?
+    let lyricsText: String
+    let isDarkMode: Bool
+    let secondaryTextColor: NSColor
+    let reloadToken: Int
+
+    static func == (lhs: BatchNativeLyricsPreviewPanel, rhs: BatchNativeLyricsPreviewPanel) -> Bool {
+        lhs.surface === rhs.surface
+            && lhs.trackSnapshot == rhs.trackSnapshot
+            && lhs.lyricsText == rhs.lyricsText
+            && lhs.isDarkMode == rhs.isDarkMode
+            && lhs.secondaryTextColor.isEqual(rhs.secondaryTextColor)
+            && lhs.reloadToken == rhs.reloadToken
+    }
+
+    private var backgroundColor: Color {
+        isDarkMode
+            ? Color(nsColor: NSColor(calibratedWhite: 0.16, alpha: 1.0))
+            : Color(nsColor: NSColor(calibratedWhite: 0.94, alpha: 1.0))
+    }
+
+    private var trimmedLyricsText: String {
+        lyricsText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var previewState: PreviewState {
+        guard trackSnapshot != nil else { return .noTrack }
+        guard !trimmedLyricsText.isEmpty else { return .noLyrics }
+        if let message = LyricsEditorInput.saveIssue(in: lyricsText) {
+            return .invalidLyrics(message)
+        }
+        guard let normalized = LyricsFormatSupport.normalizedTTMLText(lyricsText) else {
+            return .invalidLyrics("歌词预览暂不可用")
+        }
+        return .ready(normalized)
+    }
+
+    var body: some View {
+        let appFgSecondary = ColorRenderingAdapter.makeSwiftUIColor(secondaryTextColor)
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("歌词预览")
+                .font(.headline)
+
+            Text("编辑态原生歌词，跟随当前播放进度并支持滚动与点击跳转。")
+                .font(.caption)
+                .foregroundStyle(appFgSecondary)
+
+            ZStack {
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(backgroundColor)
+
+                switch previewState {
+                case .noTrack:
+                    Text("无可预览歌曲")
+                        .font(.caption)
+                        .foregroundStyle(appFgSecondary)
+                case .noLyrics:
+                    Text("暂无歌词预览")
+                        .font(.caption)
+                        .foregroundStyle(appFgSecondary)
+                case .invalidLyrics(let message):
+                    VStack(spacing: 8) {
+                        Text("歌词预览暂不可用")
+                            .font(.caption)
+                            .foregroundStyle(appFgSecondary)
+                        Text(message)
+                            .font(.caption2)
+                            .foregroundStyle(appFgSecondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal, 24)
+                    }
+                case .ready:
+                    BatchNativeLyricsPreviewView(surface: surface, reloadToken: reloadToken)
+                        .id(trackSnapshot?.id)
+                        .padding(8)
+                        .overlay {
+                            BatchPreviewPlaybackObserver(
+                                surface: surface,
+                                editedTrackID: trackSnapshot?.id
+                            )
+                            .allowsHitTesting(false)
+                        }
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+private struct BatchNativeLyricsPreviewView: View, Equatable {
+    let surface: NativeLyricsSurface
+    let reloadToken: Int
+
+    static func == (lhs: BatchNativeLyricsPreviewView, rhs: BatchNativeLyricsPreviewView) -> Bool {
+        lhs.surface === rhs.surface && lhs.reloadToken == rhs.reloadToken
+    }
+
+    var body: some View {
+        NativeLyricsViewRepresentable(
+            surface: surface
+        )
+        .clipped()
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct BatchPreviewPlaybackObserver: View {
+    @Environment(PlayerViewModel.self) private var playerVM
+
+    let surface: NativeLyricsSurface
+    let editedTrackID: UUID?
+
+    var body: some View {
+        Color.clear
+            .onAppear {
+                syncPreviewPlaybackState()
+            }
+            .onChange(of: editedTrackID) { _, _ in
+                syncPreviewPlaybackState()
+            }
+            .onChange(of: playerVM.lyricsCurrentTime) { _, _ in
+                syncPreviewPlaybackState()
+            }
+            .onChange(of: playerVM.isPlaying) { _, _ in
+                syncPreviewPlaybackState()
+            }
+            .onChange(of: playerVM.currentTrack?.id) { _, _ in
+                syncPreviewPlaybackState()
+            }
+    }
+
+    private func syncPreviewPlaybackState() {
+        guard let editedTrackID, playerVM.currentTrack?.id == editedTrackID else {
+            surface.setPlaying(false)
+            surface.setCurrentTime(0)
+            return
+        }
+
+        let currentTime = playerVM.lyricsCurrentTime
+        if !playerVM.isPlaying {
+            surface.setCurrentTime(currentTime)
+        }
+        surface.setPlaying(playerVM.isPlaying)
+        surface.setCurrentTime(currentTime)
+    }
+}

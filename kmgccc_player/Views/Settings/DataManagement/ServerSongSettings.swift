@@ -7,6 +7,7 @@
 //
 
 import MuciInterface
+import MuciLibraryPages
 import MuciModels
 import MuciPlayer
 import PluginKit

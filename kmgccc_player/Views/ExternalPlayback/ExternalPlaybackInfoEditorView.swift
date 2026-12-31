@@ -5,6 +5,7 @@
 //  External playback wrapper for the shared song-info editor.
 //
 
+import MuciLibraryPages
 import MuciModels
 import MuciPlayer
 import SwiftUI

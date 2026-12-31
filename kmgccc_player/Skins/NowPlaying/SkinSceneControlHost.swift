@@ -3,6 +3,7 @@ import MotionKit
 import MuciAudio
 import MuciFoundation
 import MuciInterface
+import MuciLibraryPages
 import MuciModels
 import MuciPlayer
 import MuciSkins

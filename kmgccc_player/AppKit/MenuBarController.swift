@@ -17,7 +17,9 @@ import MelismaKit
 import MelismaModel
 import MotionKit
 import MuciInterface
+import MuciLibraryPages
 import MuciLyrics
+import MuciMenuBar
 import MuciModels
 import MuciPlayer
 import MuciTheme

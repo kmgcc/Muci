@@ -12,6 +12,7 @@ import MotionKit
 import MuciColor
 import MuciFoundation
 import MuciInterface
+import MuciLibraryPages
 import MuciLyrics
 import MuciModels
 import MuciPlayer

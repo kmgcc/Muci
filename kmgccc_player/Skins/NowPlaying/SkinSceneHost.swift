@@ -1,6 +1,7 @@
 import MelismaKit
 import MotionKit
 import MuciInterface
+import MuciLibraryPages
 import MuciModels
 import MuciPlayer
 import MuciSkins

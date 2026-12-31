@@ -12,6 +12,7 @@ import AppKit
 import Foundation
 import MelismaKit
 import MotionKit
+import MuciMenuBar
 import MuciModels
 import QuartzCore
 

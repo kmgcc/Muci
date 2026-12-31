@@ -10,7 +10,6 @@ import AppKit
 import Combine
 import MuciColor
 import MuciFoundation
-import MuciPlayer
 import SwiftUI
 
 private final class CachedArtworkBox: NSObject {

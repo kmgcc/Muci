@@ -1,5 +1,4 @@
 import Foundation
-import MuciPlayer
 
 /// Query expansion and ranking for searches where the user chooses a result.
 /// Automatic enrichment keeps its own, stricter matching rules.

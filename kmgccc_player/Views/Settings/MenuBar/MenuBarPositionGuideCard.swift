@@ -10,6 +10,7 @@
 
 import MotionKit
 import MuciInterface
+import MuciMenuBar
 import MuciModels
 import MuciTheme
 import SwiftUI

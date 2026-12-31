@@ -2,7 +2,6 @@ import AVFoundation
 import Foundation
 import GRDB
 import ImageIO
-import MuciLibraryStore
 import UniformTypeIdentifiers
 
 /// proto-query thumbs <library dir>: §6 thumbnail and §7 file-area numbers.

@@ -1,6 +1,7 @@
 import AppKit
 import XCTest
 @testable import kmgccc_player
+@testable import MuciLibraryPages
 @testable import MuciModels
 
 final class ListMultiselectStateTests: XCTestCase {

@@ -6,6 +6,7 @@
 //
 
 import MuciInterface
+import MuciLibraryPages
 import MuciPlayer
 import MuciTheme
 import PopupKit

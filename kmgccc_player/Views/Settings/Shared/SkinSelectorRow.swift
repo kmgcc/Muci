@@ -6,6 +6,7 @@
 //
 
 import MuciInterface
+import MuciLibraryPages
 import MuciSkins
 import MuciTheme
 import SwiftUI

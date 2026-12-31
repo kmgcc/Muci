@@ -10,6 +10,7 @@ import AppKit
 import MotionKit
 import MuciColor
 import MuciInterface
+import MuciLibraryPages
 import MuciLyrics
 import MuciModels
 import MuciPlayer

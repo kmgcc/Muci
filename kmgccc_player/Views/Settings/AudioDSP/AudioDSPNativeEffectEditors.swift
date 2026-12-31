@@ -11,6 +11,7 @@
 import MuciAudio
 import MuciColor
 import MuciInterface
+import MuciLibraryPages
 import MuciTheme
 import SwiftUI
 import UniformTypeIdentifiers

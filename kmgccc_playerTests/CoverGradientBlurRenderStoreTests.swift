@@ -6,6 +6,7 @@ import XCTest
 @testable import kmgccc_player
 @testable import MuciColor
 @testable import MuciInterface
+@testable import MuciLibraryPages
 @testable import MuciSkins
 
 final class CoverGradientBlurRenderStoreTests: XCTestCase {

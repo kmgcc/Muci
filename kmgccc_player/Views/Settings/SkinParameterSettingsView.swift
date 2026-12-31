@@ -1,6 +1,7 @@
 import MotionKit
 import MuciColor
 import MuciInterface
+import MuciLibraryPages
 import MuciModels
 import MuciSkins
 import MuciTheme

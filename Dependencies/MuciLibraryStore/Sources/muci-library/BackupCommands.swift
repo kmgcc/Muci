@@ -1,6 +1,5 @@
 import Foundation
 import GRDB
-import MuciLibraryStore
 
 /// proto-query backup <library dir>: §9.6 durable commits and §15 backups.
 func backupBench(_ root: URL) throws {

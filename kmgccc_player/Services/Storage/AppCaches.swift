@@ -10,6 +10,7 @@ import Foundation
 import MuciAudio
 import MuciFoundation
 import MuciInterface
+import MuciLibraryPages
 import MuciLyrics
 import MuciMetadata
 import MuciPlayer

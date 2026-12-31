@@ -9,6 +9,7 @@
 import MotionKit
 import MuciColor
 import MuciInterface
+import MuciMenuBar
 import MuciTheme
 import SwiftUI
 

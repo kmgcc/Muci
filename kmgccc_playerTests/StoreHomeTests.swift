@@ -2,6 +2,7 @@ import Foundation
 @testable import MuciLibraryStore
 import XCTest
 @testable import kmgccc_player
+@testable import MuciLibraryPages
 @testable import MuciPlayer
 
 /// design §8.1 A: v2 Home shows the same cards as v1 from plain items.

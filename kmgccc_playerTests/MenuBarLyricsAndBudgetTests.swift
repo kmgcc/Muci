@@ -12,6 +12,7 @@ import MelismaKit
 import MelismaModel
 import XCTest
 @testable import kmgccc_player
+@testable import MuciMenuBar
 @testable import MuciModels
 
 final class MenuBarLyricsAndBudgetTests: XCTestCase {

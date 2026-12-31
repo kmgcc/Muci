@@ -5,6 +5,7 @@
 //  The background a scene can place, with the menu of what is playing.
 //
 
+import MuciLibraryPages
 import MuciSkins
 import SwiftUI
 

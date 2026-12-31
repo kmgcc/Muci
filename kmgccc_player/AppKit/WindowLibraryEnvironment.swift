@@ -7,6 +7,7 @@
 //  roots inherit no environment.
 //
 
+import MuciLibraryPages
 import MuciPlayer
 import MuciSkins
 import MuciTheme

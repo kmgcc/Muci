@@ -1,6 +1,5 @@
 import Foundation
 import GRDB
-import MuciLibraryStore
 
 /// muci-library search <library dir> [queries.json]: builds the search index
 /// in a temporary folder, runs the queries (or a set made from the library,

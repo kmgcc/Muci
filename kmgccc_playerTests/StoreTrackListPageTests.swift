@@ -2,6 +2,7 @@ import Foundation
 @testable import MuciLibraryStore
 import XCTest
 @testable import kmgccc_player
+@testable import MuciLibraryPages
 @testable import MuciModels
 @testable import MuciPlayer
 

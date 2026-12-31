@@ -12,6 +12,7 @@ import MuciBackgroundWork
 import MuciColor
 import MuciFoundation
 import MuciInterface
+import MuciLibraryPages
 import MuciLibraryStore
 import MuciMetadata
 import MuciModels
