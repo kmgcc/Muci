@@ -151,7 +151,7 @@ public final class StorePlaybackHistory: PlaybackHistoryBackend {
         self.store = store
     }
 
-    func append(_ entry: PlaybackHistoryEntry) async -> Bool {
+    public func append(_ entry: PlaybackHistoryEntry) async -> Bool {
         let token = UUID()
         let store = store
         let input = Self.input(entry)
@@ -183,7 +183,7 @@ public final class StorePlaybackHistory: PlaybackHistoryBackend {
 
     /// The termination flush blocks the main thread on the store's writer,
     /// which never needs the main actor.
-    func appendAndWait(_ entry: PlaybackHistoryEntry) -> Bool {
+    public func appendAndWait(_ entry: PlaybackHistoryEntry) -> Bool {
         let store = store
         let input = Self.input(entry)
         let done = DispatchSemaphore(value: 0)
@@ -197,9 +197,9 @@ public final class StorePlaybackHistory: PlaybackHistoryBackend {
     }
 
     /// Appends are awaited by their callers; nothing is queued here.
-    func waitForPendingWrites() {}
+    public func waitForPendingWrites() {}
 
-    func items(from start: Date?, to end: Date?, limit: Int?) -> [PlaybackHistoryItem] {
+    public func items(from start: Date?, to end: Date?, limit: Int?) -> [PlaybackHistoryItem] {
         do {
             let events = try store.playbackHistory(from: start.map(Self.ms), to: end.map(Self.ms), limit: limit)
             return events.map { event in
@@ -213,11 +213,11 @@ public final class StorePlaybackHistory: PlaybackHistoryBackend {
         }
     }
 
-    func count(before date: Date) -> Int {
+    public func count(before date: Date) -> Int {
         (try? store.playbackHistoryCount(before: Self.ms(date))) ?? 0
     }
 
-    func delete(_ ids: Set<UUID>) async -> Bool {
+    public func delete(_ ids: Set<UUID>) async -> Bool {
         let rows = ids.compactMap { rowIDs[$0] }
         guard !rows.isEmpty else { return true }
         do {
@@ -230,7 +230,7 @@ public final class StorePlaybackHistory: PlaybackHistoryBackend {
         }
     }
 
-    func deleteAll() async -> Bool {
+    public func deleteAll() async -> Bool {
         do {
             try await store.deletePlaybackHistory(before: Int64.max)
             rowIDs.removeAll()

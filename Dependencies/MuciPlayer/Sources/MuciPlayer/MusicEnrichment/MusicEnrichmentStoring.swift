@@ -38,13 +38,13 @@ public nonisolated protocol MusicEnrichmentStoring: Actor {
 }
 
 extension MusicEnrichmentStoring {
-    func importMotion(from temporaryURL: URL, descriptor: MotionArtworkDescriptor, startTime: Double, duration: Double,
+    public func importMotion(from temporaryURL: URL, descriptor: MotionArtworkDescriptor, startTime: Double, duration: Double,
                       queryKey: String? = nil, fileExtension: String = "mp4", albumIdentity: String? = nil) async throws -> StoredMotionArtwork? {
         try await importMotion(from: temporaryURL, descriptor: descriptor, startTime: startTime, duration: duration,
                                queryKey: queryKey, fileExtension: fileExtension, albumIdentity: albumIdentity)
     }
 
-    func updateRecord(key: String, fallbackQuery: MusicEnrichmentQuery, alignQuery: Bool = false,
+    public func updateRecord(key: String, fallbackQuery: MusicEnrichmentQuery, alignQuery: Bool = false,
                       mutation: @Sendable (inout MusicEnrichmentRecord) throws -> Void) async throws -> MusicEnrichmentRecord {
         try await updateRecord(key: key, fallbackQuery: fallbackQuery, alignQuery: alignQuery, mutation: mutation)
     }

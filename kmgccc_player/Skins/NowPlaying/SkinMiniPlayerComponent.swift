@@ -10,8 +10,25 @@ struct SkinNativeControlsContext {
     let controls: FullscreenBottomControlsCoordinator
 }
 
+private struct SkinNativeControlsKey: EnvironmentKey {
+    static let defaultValue: SkinNativeControlsContext? = nil
+}
+
 extension EnvironmentValues {
-    @Entry var skinNativeControls: SkinNativeControlsContext?
+    /// Also gives the skins' own lyrics buttons what they show.
+    var skinNativeControls: SkinNativeControlsContext? {
+        get { self[SkinNativeControlsKey.self] }
+        set {
+            self[SkinNativeControlsKey.self] = newValue
+            skinLyricsButton = newValue.map {
+                SkinLyricsButton(
+                    isShowingLyrics: $0.presentation.isShowingLyrics,
+                    isMotionArtworkFullscreenActive: $0.presentation.isMotionArtworkFullscreenActive,
+                    exitMotionArtworkFullscreen: $0.actions.exitMotionArtworkFullscreen
+                )
+            }
+        }
+    }
 }
 
 /// The centre capsule is deliberately not registered separately. The component measures

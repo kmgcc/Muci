@@ -19,12 +19,12 @@ public final class NetEaseCoverService: NetEaseCoverServiceProtocol {
         self.session = session
     }
 
-    func searchAndDownloadCover(artist: String, album: String) async throws -> Data {
+    public func searchAndDownloadCover(artist: String, album: String) async throws -> Data {
         let candidate = try await searchTopCoverCandidate(artist: artist, album: album)
         return candidate.imageData
     }
 
-    func searchTopCoverCandidate(artist: String, album: String) async throws -> CoverCandidate {
+    public func searchTopCoverCandidate(artist: String, album: String) async throws -> CoverCandidate {
         guard let albumResult = try await searchAlbumResults(
             artist: artist,
             album: album,
@@ -38,7 +38,7 @@ public final class NetEaseCoverService: NetEaseCoverServiceProtocol {
 
     /// Searches NetEase for album covers and returns all candidates with metadata.
     /// Downloads covers for all matching albums (up to limit), sorted by resolution descending.
-    func searchCoverCandidates(artist: String, album: String, limit: Int = 5) async throws -> [CoverCandidate] {
+    public func searchCoverCandidates(artist: String, album: String, limit: Int = 5) async throws -> [CoverCandidate] {
         try await searchCoverCandidates(artist: artist, album: album, limit: limit, stopAtTarget: false)
     }
 

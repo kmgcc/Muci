@@ -384,7 +384,7 @@ public struct SkinActionStackPart: View {
     @Environment(PlaybackCoordinator.self) private var playback
     @Environment(\.skinSceneActions) private var actions
     @Environment(\.skinSceneSurface) private var surface
-    @Environment(\.skinNativeControls) private var native
+    @Environment(\.skinLyricsButton) private var lyricsButton
     @Environment(\.skinSceneHostOverlays) private var overlays
     @Environment(\.skinSceneIsActive) private var active
     @Environment(\.motionTokens) private var tokens
@@ -410,8 +410,8 @@ public struct SkinActionStackPart: View {
         let color = configuration.color(fallback: .primary)
         let open = stack.isOpen
         let volumeOpen = open && volume.isOpen
-        let lyricsShown = native?.presentation.isShowingLyrics == true
-        let motionArtwork = native?.presentation.isMotionArtworkFullscreenActive == true
+        let lyricsShown = lyricsButton?.isShowingLyrics == true
+        let motionArtwork = lyricsButton?.isMotionArtworkFullscreenActive == true
         let fullscreen = surface == .fullscreen
 
         ZStack(alignment: .bottomTrailing) {
@@ -420,7 +420,7 @@ public struct SkinActionStackPart: View {
                 size: size, symbolSize: symbolSize, color: color,
                 help: motionArtwork ? "收起动态封面" : (lyricsShown ? "隐藏歌词" : "显示歌词")
             ) {
-                if motionArtwork { native?.actions.exitMotionArtworkFullscreen() } else { actions.toggleLyrics() }
+                if motionArtwork { lyricsButton?.exitMotionArtworkFullscreen() } else { actions.toggleLyrics() }
             }
             .modifier(SkinPopoutItem(index: 2, count: 3, rise: rise, open: open, motion: motion))
 

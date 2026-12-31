@@ -17,12 +17,12 @@ import Observation
 public final class StubAudioPlaybackService: AudioPlaybackServiceProtocol {
 
     private(set) var isPlaying: Bool = false
-    var volume: Double = 0.8
+    public var volume: Double = 0.8
     private(set) var currentTime: Double = 0
-    var audioOutputDelay: Double { 0 }
+    public var audioOutputDelay: Double { 0 }
     private(set) var duration: Double = 0
     private(set) var currentTrack: Track?
-    var currentPlaybackOrderMode: PlaybackOrderMode {
+    public var currentPlaybackOrderMode: PlaybackOrderMode {
         AppSettings.shared.playbackOrderMode
     }
 
@@ -43,7 +43,7 @@ public final class StubAudioPlaybackService: AudioPlaybackServiceProtocol {
         print("▶️ [Stub] Playing: \(track.title)")
     }
 
-    func playTracks(_ tracks: [Track], startingAt index: Int, source: LibraryQueueSource?, startPolicy: PlaybackStartPolicy) {
+    public func playTracks(_ tracks: [Track], startingAt index: Int, source: LibraryQueueSource?, startPolicy: PlaybackStartPolicy) {
         queue = tracks
         currentIndex = index
         playNextInsertionAnchorID = nil
@@ -52,7 +52,7 @@ public final class StubAudioPlaybackService: AudioPlaybackServiceProtocol {
         }
     }
 
-    func restorePausedPlayback(
+    public func restorePausedPlayback(
         _ tracks: [Track], startingAt index: Int, positionSeconds: Double,
         queueSnapshot: PlaybackQueueSnapshot?
     ) {
@@ -67,7 +67,7 @@ public final class StubAudioPlaybackService: AudioPlaybackServiceProtocol {
         isPlaying = false
     }
 
-    func updateQueueTracks(_ tracks: [Track], excludingFromRecommendations excludedIDs: Set<UUID>) {
+    public func updateQueueTracks(_ tracks: [Track], excludingFromRecommendations excludedIDs: Set<UUID>) {
         queue = tracks
         playNextInsertionAnchorID = nil
         if let currentID = currentTrack?.id,
@@ -79,18 +79,18 @@ public final class StubAudioPlaybackService: AudioPlaybackServiceProtocol {
         }
     }
 
-    func appendTracksToQueue(_ tracks: [Track]) { queue.append(contentsOf: tracks) }
+    public func appendTracksToQueue(_ tracks: [Track]) { queue.append(contentsOf: tracks) }
 
-    func refreshQueueContext(_ tracks: [Track]) {
+    public func refreshQueueContext(_ tracks: [Track]) {
         updateQueueTracks(tracks, excludingFromRecommendations: [])
     }
 
-    func removeTracksFromQueue(_ ids: Set<UUID>) {
+    public func removeTracksFromQueue(_ ids: Set<UUID>) {
         updateQueueTracks(queue.filter { !ids.contains($0.id) }, excludingFromRecommendations: ids)
     }
 
     @discardableResult
-    func insertTracksAfterCurrent(_ tracks: [Track]) -> Int {
+    public func insertTracksAfterCurrent(_ tracks: [Track]) -> Int {
         guard let currentID = currentTrack?.id else { return 0 }
         var seenIDs = Set<UUID>()
         let insertionTracks = tracks.filter { track in
@@ -122,7 +122,7 @@ public final class StubAudioPlaybackService: AudioPlaybackServiceProtocol {
         return insertionTracks.count
     }
 
-    func refreshTracks(_ tracks: [Track]) {
+    public func refreshTracks(_ tracks: [Track]) {
         let refreshedByID = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0) })
         guard !refreshedByID.isEmpty else { return }
 
@@ -134,44 +134,44 @@ public final class StubAudioPlaybackService: AudioPlaybackServiceProtocol {
         }
     }
 
-    func currentQueueTracks() -> [Track] {
+    public func currentQueueTracks() -> [Track] {
         queue
     }
 
-    func currentQueueDisplayIndex() -> Int? {
+    public func currentQueueDisplayIndex() -> Int? {
         guard !queue.isEmpty, currentIndex >= 0, currentIndex < queue.count else { return nil }
         return currentIndex
     }
 
-    func playTrackFromQueue(at index: Int, expectedTrackID: UUID) {
+    public func playTrackFromQueue(at index: Int, expectedTrackID: UUID) {
         guard queue.indices.contains(index), queue[index].id == expectedTrackID else { return }
         currentIndex = index
         playNextInsertionAnchorID = nil
         play(track: queue[index])
     }
 
-    func setShuffleEnabled(_ enabled: Bool) {
+    public func setShuffleEnabled(_ enabled: Bool) {
         AppSettings.shared.shuffleEnabled = enabled
     }
 
-    func discardCurrentPlaybackSessionStatsOnce() {}
+    public func discardCurrentPlaybackSessionStatsOnce() {}
 
-    func prepareForTermination() {}
+    public func prepareForTermination() {}
 
-    func pause() {
+    public func pause() {
         isPlaying = false
         stopTimer()
         print("⏸️ [Stub] Paused")
     }
 
-    func resume() {
+    public func resume() {
         guard currentTrack != nil else { return }
         isPlaying = true
         startTimer()
         print("▶️ [Stub] Resumed")
     }
 
-    func stop() {
+    public func stop() {
         isPlaying = false
         currentTime = 0
         duration = 0
@@ -179,13 +179,13 @@ public final class StubAudioPlaybackService: AudioPlaybackServiceProtocol {
         stopTimer()
     }
 
-    func next() {
+    public func next() {
         guard !queue.isEmpty else { return }
         currentIndex = (currentIndex + 1) % queue.count
         play(track: queue[currentIndex])
     }
 
-    func previous() {
+    public func previous() {
         if currentTime > 3 {
             seek(to: 0)
         } else {
@@ -195,7 +195,7 @@ public final class StubAudioPlaybackService: AudioPlaybackServiceProtocol {
         }
     }
 
-    func seek(to seconds: Double) {
+    public func seek(to seconds: Double) {
         currentTime = min(max(0, seconds), duration)
         print("⏩ [Stub] Seeked to \(String(format: "%.1f", seconds))s")
     }

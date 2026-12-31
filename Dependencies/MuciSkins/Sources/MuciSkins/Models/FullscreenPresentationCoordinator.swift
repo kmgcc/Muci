@@ -430,3 +430,16 @@ public extension AppSettings {
         FullscreenPresentationCoordinator.shared
     }
 }
+
+extension AppSettings {
+    /// Access the fullscreen presentation coordinator for managing visualizer/skin state.
+    /// This is the single entry point for all fullscreen presentation configuration.
+    public var fullscreen: FullscreenPresentationCoordinator { FullscreenPresentationCoordinator.shared }
+
+    /// Fullscreen skin selection - now managed by FullscreenPresentationCoordinator.
+    /// This property is kept for backward compatibility but delegates to the coordinator.
+    public var selectedFullscreenSkinID: String {
+        get { fullscreen.skinID }
+        set { fullscreen.setSkinID(newValue) }
+    }
+}

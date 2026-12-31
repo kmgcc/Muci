@@ -38,16 +38,16 @@ public final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         }
     }
 
-    var isReadyForSeek: Bool {
+    public var isReadyForSeek: Bool {
         audioFile != nil
     }
 
-    var isLyricsClockPlaying: Bool {
+    public var isLyricsClockPlaying: Bool {
         isPlaying && audioFile != nil && pendingRendererStartSegmentID == nil
             && spatialPendingSeek == nil && !rendererIsBuffering && currentTime > audioOutputDelay
     }
 
-    var volume: Double {
+    public var volume: Double {
         didSet {
             rendererPipeline.setVolume(Float(volume))
             if AppSettings.shared.volumeControlTarget != .system {
@@ -182,11 +182,11 @@ public final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
     /// URL exposed to the system media session. Keeping this tied to the
     /// resolved current resource gives macOS the same asset context that IINA
     /// publishes alongside its AVSampleBufferAudioRenderer output.
-    var nowPlayingAssetURL: URL? {
+    public var nowPlayingAssetURL: URL? {
         currentFileURL
     }
 
-    var currentPlaybackOrderMode: PlaybackOrderMode {
+    public var currentPlaybackOrderMode: PlaybackOrderMode {
         effectivePlaybackOrderMode
     }
 
@@ -862,7 +862,7 @@ public final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
 
     // MARK: - Playback Control
 
-    func playTracks(_ tracks: [Track], startingAt index: Int, source: LibraryQueueSource?, startPolicy: PlaybackStartPolicy) {
+    public func playTracks(_ tracks: [Track], startingAt index: Int, source: LibraryQueueSource?, startPolicy: PlaybackStartPolicy) {
         guard index >= 0, index < tracks.count else { return }
         let mode = applyPlaybackStartPolicy(startPolicy)
 
@@ -877,7 +877,7 @@ public final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
     /// the current track at `positionSeconds`. The user must press play to begin from the
     /// restored position. This is the playback-memory restore path; it deliberately
     /// does not auto-play (the launch auto-play chain stays disabled).
-    func restorePausedPlayback(
+    public func restorePausedPlayback(
         _ tracks: [Track], startingAt index: Int, positionSeconds: Double,
         queueSnapshot: PlaybackQueueSnapshot?
     ) {
@@ -952,7 +952,7 @@ public final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         remoteSources.quality(AppSettings.shared.serverSongStreamQuality, for: version)
     }
 
-    func playVersion(_ version: UUID, of id: UUID) -> Bool {
+    public func playVersion(_ version: UUID, of id: UUID) -> Bool {
         chosenVersions[id] = version
         guard let track = currentTrack, track.id == id else { return false }
         if track.playing.trackID == version, audioFile != nil {
@@ -1458,7 +1458,7 @@ public final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         }
     }
 
-    func pause() {
+    public func pause() {
         guard isPlaying else { return }
         pauseTransitionPending = audioFile != nil
         isPlaying = false
@@ -1477,7 +1477,7 @@ public final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         rendererPipeline.pause()
     }
 
-    func resume() {
+    public func resume() {
         guard let currentTrack else { return }
         pauseTransitionPending = false
         if audioFile == nil {
@@ -1526,7 +1526,7 @@ public final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         startPreparing(makePrepRequests(for: track), for: track.id, generation: generation)
     }
 
-    func stop() {
+    public func stop() {
         stopPlayback(clearQueue: true, keepPlayingState: false)
     }
 
@@ -1590,7 +1590,7 @@ public final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         }
     }
 
-    func seek(to seconds: Double) {
+    public func seek(to seconds: Double) {
         guard let audioFile = audioFile else {
             guard currentTrack != nil else { return }
             let position = max(0, min(seconds, duration))
@@ -1676,7 +1676,7 @@ public final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
 
     // MARK: - Queue Management
 
-    func updateQueueTracks(_ tracks: [Track], excludingFromRecommendations excludedIDs: Set<UUID>) {
+    public func updateQueueTracks(_ tracks: [Track], excludingFromRecommendations excludedIDs: Set<UUID>) {
         if tracks.isEmpty {
             smartController.clearUpcomingTracks()
         } else {
@@ -1685,17 +1685,17 @@ public final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         reconcileGaplessQueue()
     }
 
-    func appendTracksToQueue(_ tracks: [Track]) {
+    public func appendTracksToQueue(_ tracks: [Track]) {
         smartController.appendTracks(tracks)
         reconcileGaplessQueue()
     }
 
-    func refreshQueueContext(_ tracks: [Track]) {
+    public func refreshQueueContext(_ tracks: [Track]) {
         smartController.refreshQueueContext(tracks)
         reconcileGaplessQueue()
     }
 
-    func removeTracksFromQueue(_ ids: Set<UUID>) {
+    public func removeTracksFromQueue(_ ids: Set<UUID>) {
         if let currentTrack, ids.contains(currentTrack.id) {
             stop()
             return
@@ -1704,18 +1704,18 @@ public final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         reconcileGaplessQueue()
     }
 
-    func playbackQueueSnapshot() -> PlaybackQueueSnapshot? {
+    public func playbackQueueSnapshot() -> PlaybackQueueSnapshot? {
         smartController.queueSnapshot(temporaryMode: activePlaybackOrderModeOverride)
     }
 
     @discardableResult
-    func insertTracksAfterCurrent(_ tracks: [Track]) -> Int {
+    public func insertTracksAfterCurrent(_ tracks: [Track]) -> Int {
         let inserted = smartController.insertTracksAfterCurrent(tracks)
         if inserted > 0 { reconcileGaplessQueue() }
         return inserted
     }
 
-    func refreshTracks(_ tracks: [Track]) {
+    public func refreshTracks(_ tracks: [Track]) {
         let refreshedByID = Dictionary(uniqueKeysWithValues: tracks.map { ($0.id, $0) })
         guard !refreshedByID.isEmpty else { return }
         smartController.refreshTracks(tracks)
@@ -1730,12 +1730,12 @@ public final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         }
     }
 
-    func next() {
+    public func next() {
         syncShuffleStateIfNeeded()
         smartController.nextTrack()
     }
 
-    func previous() {
+    public func previous() {
         syncShuffleStateIfNeeded()
 
         // Standard behavior: if you're a few seconds in, restart.
@@ -2260,19 +2260,19 @@ public final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
 
     // MARK: - Queue Access for Fullscreen Queue View
 
-    func currentQueueTracks() -> [Track] {
+    public func currentQueueTracks() -> [Track] {
         return smartController.getCurrentQueue()
     }
 
-    func currentQueueDisplayIndex() -> Int? {
+    public func currentQueueDisplayIndex() -> Int? {
         return smartController.getCurrentQueueIndex()
     }
 
-    func playTrackFromQueue(at index: Int, expectedTrackID: UUID) {
+    public func playTrackFromQueue(at index: Int, expectedTrackID: UUID) {
         smartController.jumpToTrackInQueue(at: index, expectedTrackID: expectedTrackID)
     }
 
-    func setShuffleEnabled(_ enabled: Bool) {
+    public func setShuffleEnabled(_ enabled: Bool) {
         activePlaybackOrderModeOverride = nil
         AppSettings.shared.shuffleEnabled = enabled
         lastKnownShuffleEnabled = enabled
@@ -2280,11 +2280,11 @@ public final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
         reconcileGaplessQueue()
     }
 
-    func discardCurrentPlaybackSessionStatsOnce() {
+    public func discardCurrentPlaybackSessionStatsOnce() {
         smartController.discardCurrentSessionStatsOnFinalizeOnce()
     }
 
-    func prepareForTermination() {
+    public func prepareForTermination() {
         invalidatePreparation()
         restorePausedGeneration = nil
         pendingRestorePositionSeconds = nil

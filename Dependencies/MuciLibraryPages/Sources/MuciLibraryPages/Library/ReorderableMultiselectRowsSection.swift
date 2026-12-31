@@ -1296,16 +1296,22 @@ private struct ReorderableEnclosingScrollViewReader: NSViewRepresentable {
     }
 }
 
-struct MultiselectExitKeyMonitor: NSViewRepresentable {
+public struct MultiselectExitKeyMonitor: NSViewRepresentable {
     let isEnabled: Bool
     let onEscape: () -> Void
     let onReturn: () -> Void
 
-    func makeCoordinator() -> Coordinator {
+    public init(isEnabled: Bool, onEscape: @escaping () -> Void, onReturn: @escaping () -> Void) {
+        self.isEnabled = isEnabled
+        self.onEscape = onEscape
+        self.onReturn = onReturn
+    }
+
+    public func makeCoordinator() -> Coordinator {
         Coordinator()
     }
 
-    func makeNSView(context: Context) -> NSView {
+    public func makeNSView(context: Context) -> NSView {
         context.coordinator.update(
             isEnabled: isEnabled,
             onEscape: onEscape,
@@ -1315,7 +1321,7 @@ struct MultiselectExitKeyMonitor: NSViewRepresentable {
         return NSView()
     }
 
-    func updateNSView(_ nsView: NSView, context: Context) {
+    public func updateNSView(_ nsView: NSView, context: Context) {
         context.coordinator.update(
             isEnabled: isEnabled,
             onEscape: onEscape,
@@ -1323,11 +1329,11 @@ struct MultiselectExitKeyMonitor: NSViewRepresentable {
         )
     }
 
-    static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
+    public static func dismantleNSView(_ nsView: NSView, coordinator: Coordinator) {
         coordinator.uninstall()
     }
 
-    final class Coordinator {
+    public final class Coordinator {
         private var monitor: Any?
         private var isEnabled = false
         private var onEscape: () -> Void = {}

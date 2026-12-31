@@ -21,6 +21,9 @@ public enum EmbeddedFullscreenTrace {
 }
 
 public enum PaneLayoutTrace {
+    /// How the windows stand when a line is written. The App hands it in.
+    public static var windowState: () -> String = { "" }
+
     nonisolated static let enabled: Bool = {
         let env = ProcessInfo.processInfo.environment["KMGCCC_PANE_LAYOUT_TRACE"] ?? ""
         return EmbeddedFullscreenTrace.enabled

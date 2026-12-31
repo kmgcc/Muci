@@ -56,7 +56,7 @@ public final class StoreMotionAlignment: MotionOffsetProviding {
     // MARK: Playback
 
     /// Views ask during their body update; the stored offset follows.
-    func offset(track: Track, video: URL) -> Double? {
+    public func offset(track: Track, video: URL) -> Double? {
         let key = Key(track: track.id, motion: video.deletingPathExtension().lastPathComponent)
         switch known[key] {
         case .offset(let offset): return offset

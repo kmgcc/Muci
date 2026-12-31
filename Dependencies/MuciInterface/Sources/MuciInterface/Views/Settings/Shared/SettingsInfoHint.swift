@@ -6,14 +6,13 @@
 //  notes live in its popover instead of a caption that always takes room.
 //
 
-import MuciInterface
 import SwiftUI
 import PopupKit
 
 /// Opens while the pointer rests on the mark or on the popover itself, so the
 /// note can be read without a click. A click toggles it for keyboard and
 /// VoiceOver users.
-struct SettingsInfoHint: View {
+public struct SettingsInfoHint: View {
     let message: String
 
     @Environment(\.fullscreenSettingsPresentationStyle) private var presentationStyle
@@ -27,11 +26,11 @@ struct SettingsInfoHint: View {
     private static let openDelay: Duration = .milliseconds(180)
     private static let dismissDelay: Duration = .milliseconds(250)
 
-    init(_ message: String) {
+    public init(_ message: String) {
         self.message = message
     }
 
-    var body: some View {
+    public var body: some View {
         Button {
             hoverTask?.cancel()
             isPresented.toggle()
@@ -111,7 +110,7 @@ extension View {
     /// Places an info mark right after a row title; a nil message leaves the
     /// title as it is.
     @ViewBuilder
-    func settingsInfoHint(_ message: String?) -> some View {
+    public func settingsInfoHint(_ message: String?) -> some View {
         if let message {
             HStack(spacing: 4) {
                 self

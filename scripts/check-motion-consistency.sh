@@ -139,7 +139,7 @@ is_allowlisted() {
         return 0
       fi
       ;;
-    kmgccc_player/Views/Library/BlurredArtworkBackgroundView.swift)
+    Dependencies/MuciLibraryPages/Sources/MuciLibraryPages/Library/BlurredArtworkBackgroundView.swift)
       if [[ "$text" == *scrollInterpolation* ]]; then
         printf 'scroll-driven background follower interpolation'
         return 0

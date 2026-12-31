@@ -1,3 +1,4 @@
+import MuciPlayer
 import SwiftUI
 
 /// A small native component tree. Swift authors can also provide an unrestricted SkinScene.

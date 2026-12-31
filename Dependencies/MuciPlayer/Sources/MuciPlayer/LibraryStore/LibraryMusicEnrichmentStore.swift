@@ -44,7 +44,7 @@ public actor LibraryMusicEnrichmentStore: MusicEnrichmentStoring {
 
     // MARK: Records
 
-    func load(key: String) async throws -> MusicEnrichmentRecord? {
+    public func load(key: String) async throws -> MusicEnrichmentRecord? {
         guard let id = Self.trackID(key) else { return try await cache.load(key: key) }
         guard !isClosed else { return nil }
         return try loadRecord(id, key: key)
@@ -68,7 +68,7 @@ public actor LibraryMusicEnrichmentStore: MusicEnrichmentStoring {
         }
     }
 
-    func save(_ record: MusicEnrichmentRecord) async throws {
+    public func save(_ record: MusicEnrichmentRecord) async throws {
         guard let id = Self.trackID(record.query.key) else { return try await cache.save(record) }
         guard !isClosed else { return }
         try await changing {
@@ -88,7 +88,7 @@ public actor LibraryMusicEnrichmentStore: MusicEnrichmentStoring {
         try library.saveEnrichmentRecord(record.query.key, payload: String(decoding: encoder.encode(record), as: UTF8.self))
     }
 
-    func updateRecord(key: String, fallbackQuery: MusicEnrichmentQuery, alignQuery: Bool,
+    public func updateRecord(key: String, fallbackQuery: MusicEnrichmentQuery, alignQuery: Bool,
                       mutation: @Sendable (inout MusicEnrichmentRecord) throws -> Void) async throws -> MusicEnrichmentRecord {
         guard let id = Self.trackID(key) else {
             return try await cache.updateRecord(key: key, fallbackQuery: fallbackQuery, alignQuery: alignQuery, mutation: mutation)
@@ -138,7 +138,7 @@ public actor LibraryMusicEnrichmentStore: MusicEnrichmentStoring {
     }
 
     /// Library records by key, then those of other apps' songs.
-    func listRecords(offset: Int, limit: Int) async throws -> (records: [MusicEnrichmentRecord], nextOffset: Int?) {
+    public func listRecords(offset: Int, limit: Int) async throws -> (records: [MusicEnrichmentRecord], nextOffset: Int?) {
         guard !isClosed else { return ([], nil) }
         let limit = max(1, min(100, limit))
         if offset < Self.cacheOffset {
@@ -155,7 +155,7 @@ public actor LibraryMusicEnrichmentStore: MusicEnrichmentStoring {
 
     // MARK: Motion artwork
 
-    func importMotion(from temporaryURL: URL, descriptor: MotionArtworkDescriptor, startTime: Double, duration: Double,
+    public func importMotion(from temporaryURL: URL, descriptor: MotionArtworkDescriptor, startTime: Double, duration: Double,
                       queryKey: String?, fileExtension: String, albumIdentity: String?) async throws -> StoredMotionArtwork? {
         guard queryKey.flatMap(Self.trackID) != nil || albumIdentity?.hasPrefix(Self.albumPrefix) == true else {
             return try await cache.importMotion(from: temporaryURL, descriptor: descriptor, startTime: startTime, duration: duration,
@@ -169,7 +169,7 @@ public actor LibraryMusicEnrichmentStore: MusicEnrichmentStoring {
                                    startTime: startTime, duration: duration, width: descriptor.width, height: descriptor.height)
     }
 
-    func resolveMotion(in record: MusicEnrichmentRecord) async throws -> MusicEnrichmentRecord {
+    public func resolveMotion(in record: MusicEnrichmentRecord) async throws -> MusicEnrichmentRecord {
         guard let id = Self.trackID(record.query.key) else { return try await cache.resolveMotion(in: record) }
         return try resolved(record, trackID: id)
     }
@@ -179,25 +179,25 @@ public actor LibraryMusicEnrichmentStore: MusicEnrichmentStoring {
         return Self.applying(motion, to: record)
     }
 
-    func albumMotionUpdatedAt(for record: MusicEnrichmentRecord) async throws -> Date? {
+    public func albumMotionUpdatedAt(for record: MusicEnrichmentRecord) async throws -> Date? {
         guard let id = Self.trackID(record.query.key) else { return try await cache.albumMotionUpdatedAt(for: record) }
         guard !isClosed else { return nil }
         return try library.enrichmentMotion(id)?.album.compactMap(\.provenance.recordedAt).max()
             .map { Date(timeIntervalSince1970: Double($0) / 1000) }
     }
 
-    func albumMotion(for record: MusicEnrichmentRecord, kind: String) async throws -> StoredMotionArtwork? {
+    public func albumMotion(for record: MusicEnrichmentRecord, kind: String) async throws -> StoredMotionArtwork? {
         try await resolveMotion(in: record).assets.first { $0.kind == kind }
     }
 
-    func albumMotionState(for record: MusicEnrichmentRecord) async throws -> AlbumMotionState? {
+    public func albumMotionState(for record: MusicEnrichmentRecord) async throws -> AlbumMotionState? {
         guard let id = Self.trackID(record.query.key) else { return try await cache.albumMotionState(for: record) }
         guard !isClosed, let motion = try library.enrichmentMotion(id), let albumID = motion.albumID else { return nil }
         return AlbumMotionState(key: Self.albumPrefix + albumID, assets: motion.album.map(Self.asset), isUserSelected: motion.isAlbumChosen)
     }
 
     @discardableResult
-    func setAlbumMotion(_ assets: [StoredMotionArtwork], userSelected: Bool, for record: MusicEnrichmentRecord) async throws -> String? {
+    public func setAlbumMotion(_ assets: [StoredMotionArtwork], userSelected: Bool, for record: MusicEnrichmentRecord) async throws -> String? {
         guard let id = Self.trackID(record.query.key) else { return try await cache.setAlbumMotion(assets, userSelected: userSelected, for: record) }
         guard !isClosed, let albumID = try library.enrichmentMotion(id)?.albumID else { return nil }
         if userSelected {
@@ -208,7 +208,7 @@ public actor LibraryMusicEnrichmentStore: MusicEnrichmentStoring {
         return Self.albumPrefix + albumID
     }
 
-    func saveAlbumMotion(_ asset: StoredMotionArtwork, for record: MusicEnrichmentRecord) async throws {
+    public func saveAlbumMotion(_ asset: StoredMotionArtwork, for record: MusicEnrichmentRecord) async throws {
         guard let id = Self.trackID(record.query.key) else { return try await cache.saveAlbumMotion(asset, for: record) }
         guard !isClosed, let albumID = try library.enrichmentMotion(id)?.albumID else { return }
         try await link(asset, to: .album(albumID), foundIn: record)
@@ -248,10 +248,10 @@ public actor LibraryMusicEnrichmentStore: MusicEnrichmentStoring {
 
     // MARK: Snapshots
 
-    func importArtwork(_ data: Data, key: String) async throws { try await cache.importArtwork(data, key: key) }
-    func removeArtwork(key: String) async throws { try await cache.removeArtwork(key: key) }
+    public func importArtwork(_ data: Data, key: String) async throws { try await cache.importArtwork(data, key: key) }
+    public func removeArtwork(key: String) async throws { try await cache.removeArtwork(key: key) }
 
-    func snapshot(_ input: MusicEnrichmentRecord) async -> MusicEnrichmentSnapshot {
+    public func snapshot(_ input: MusicEnrichmentRecord) async -> MusicEnrichmentSnapshot {
         guard let id = Self.trackID(input.query.key) else { return await cache.snapshot(input) }
         let record = (try? resolved(input, trackID: id)) ?? input
         let root = library.rootURL
@@ -267,7 +267,7 @@ public actor LibraryMusicEnrichmentStore: MusicEnrichmentStoring {
             artworkData: await cache.artwork(key: record.query.key), lyricsTTML: lyrics, lyricsIdentity: lyrics.map(MusicEnrichmentStore.digest))
     }
 
-    func close() async {
+    public func close() async {
         isClosed = true
         await cache.close()
     }

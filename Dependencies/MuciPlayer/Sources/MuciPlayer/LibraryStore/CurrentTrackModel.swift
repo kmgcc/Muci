@@ -38,7 +38,7 @@ public final class CurrentTrackModel: NowPlayingContentSource {
     /// legacy text) converted.
     private(set) var lyricsDocument: String?
 
-    @ObservationIgnored var onContentChanged: (@MainActor (UUID) -> Void)?
+    @ObservationIgnored public var onContentChanged: (@MainActor (UUID) -> Void)?
     /// The playing song, or the next one, has no lyrics.
     @ObservationIgnored var onMissingLyrics: (@MainActor (String) -> Void)?
     @ObservationIgnored private let read: Read
@@ -91,7 +91,7 @@ public final class CurrentTrackModel: NowPlayingContentSource {
         }
     }
 
-    func preload(_ track: Track) async {
+    public func preload(_ track: Track) async {
         let id = track.id.uuidString
         guard id != followedID, upcoming?.id != id else { return }
         upcoming = Upcoming(id: id)
@@ -104,7 +104,7 @@ public final class CurrentTrackModel: NowPlayingContentSource {
         upcoming?.document = document
     }
 
-    func artwork(of tracks: [Track]) async -> [UUID: QueuedTrackArtwork] {
+    public func artwork(of tracks: [Track]) async -> [UUID: QueuedTrackArtwork] {
         var found: [UUID: QueuedTrackArtwork] = [:]
         for track in tracks {
             let id = track.id.uuidString
@@ -150,7 +150,7 @@ public final class CurrentTrackModel: NowPlayingContentSource {
 
     // MARK: NowPlayingContentSource
 
-    func content(for track: Track, startsReads: Bool) -> NowPlayingTrackContent {
+    public func content(for track: Track, startsReads: Bool) -> NowPlayingTrackContent {
         let id = track.id.uuidString
         if startsReads { follow(id) }
         guard let loaded = self.track, loaded.id == id else {
@@ -173,22 +173,22 @@ public final class CurrentTrackModel: NowPlayingContentSource {
         return Self.content(loaded, lyricsDocument: lyricsDocument, trackID: track.id, audioProperties: track.playing.audioProperties)
     }
 
-    func prepare(_ track: Track) async -> Bool {
+    public func prepare(_ track: Track) async -> Bool {
         follow(track.id.uuidString)
         await readTask?.value
         return !Task.isCancelled
     }
 
     // Content lives in the model, not in the queue's `Track`s.
-    func retire(_ track: Track, isInUse: @escaping @MainActor (UUID) -> Bool) {}
-    func trim(_ queue: [Track], isInUse: @escaping @MainActor (UUID) -> Bool) async {}
+    public func retire(_ track: Track, isInUse: @escaping @MainActor (UUID) -> Bool) {}
+    public func trim(_ queue: [Track], isInUse: @escaping @MainActor (UUID) -> Bool) async {}
 
-    func reset() {
+    public func reset() {
         upcoming = nil
         follow(nil)
     }
 
-    func close() {
+    public func close() {
         reset()
         onContentChanged = nil
         onMissingLyrics = nil

@@ -99,7 +99,7 @@ public final class CoverDownloadService: CoverDownloadServiceProtocol {
         backgroundLender = lender
     }
 
-    func downloadCover(artist: String, album: String, size: Int) async throws -> Data {
+    public func downloadCover(artist: String, album: String, size: Int) async throws -> Data {
         do {
             try Task.checkCancellation()
         } catch is CancellationError {

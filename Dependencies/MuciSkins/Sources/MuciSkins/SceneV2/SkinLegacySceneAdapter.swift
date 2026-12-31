@@ -1,4 +1,5 @@
 import Foundation
+import MuciPlayer
 
 /// Internal Swift fixture support. JSON v1 is never decoded or installed.
 extension SkinSceneDocument {

@@ -1,5 +1,6 @@
 import Foundation
 import MuciColor
+import MuciPlayer
 
 extension SkinPackageManifest {
     func validateDefinition() throws {

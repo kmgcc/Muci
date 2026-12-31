@@ -91,7 +91,7 @@ public nonisolated final class RemoteSourceRegistry: RemoteAudioLocating, @unche
         lock.withLock { sources.removeValue(forKey: id) }?.plugin.stop()
     }
 
-    func audio(of song: RemoteTrackID, quality: StreamQuality, from second: Int, into file: URL) throws -> any AudioByteSource {
+    public func audio(of song: RemoteTrackID, quality: StreamQuality, from second: Int, into file: URL) throws -> any AudioByteSource {
         guard let source = self[song.source] else { throw RemoteAudioError.noSource }
         let item = song.item
         return try RemoteAudioFile(localURL: file, quality: quality, allows: { source.transport.allows($0) }) {

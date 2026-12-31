@@ -7,6 +7,7 @@ import AppKit
 import CoreGraphics
 import Foundation
 import MuciInterface
+import MuciPlayer
 
 /// How the transition draws its panorama: the settled layers' profiles,
 /// fill and tint, so both ends of the movement match them exactly.

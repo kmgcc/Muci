@@ -28,6 +28,8 @@ App 由主程序和 `Dependencies/` 下的本地 Swift Package 组成。依赖�
 
 | 模块 | 职责 |
 | --- | --- |
+| `MuciLibraryPages` | 主页、播放历史与资料库各页面，歌曲列表、菜单、信息编辑与拖放 |
+| `MuciMenuBar` | 菜单栏图标、按钮与滚动歌词的绘制 |
 | `MuciSkins` | 皮肤引擎、内置皮肤、动态背景、频谱与 LED 显示 |
 | `MuciPlayer` | 资料库 session、导入、封面、播放队列与编排、外部播放、正在播放的展示 |
 | `MuciLyrics` | 歌词的整理、歌词配置与窗口、全屏的歌词画面 |
@@ -43,7 +45,7 @@ App 由主程序和 `Dependencies/` 下的本地 Swift Package 组成。依赖�
 | `MuciLibraryStore` | 资料库的结构、命令、查询与升级 |
 | 主程序 | 窗口与页面、设置界面、自动化、崩溃记录与遥测、更新、各模块的接线 |
 
-上层的依赖顺序是 `MuciSkins` → `MuciPlayer` → `MuciLyrics` → `MuciInterface` → `MuciModels`。资料库与播放放在同一个模块：队列、播放快照和曲库页面互相引用，分开只会增加转接。
+上层的依赖顺序是 `MuciLibraryPages`、`MuciMenuBar` → `MuciSkins` → `MuciPlayer` → `MuciLyrics` → `MuciInterface` → `MuciModels`。资料库与播放放在同一个模块：队列、播放快照和曲库页面互相引用，分开只会增加转接。
 
 `MuciAudio` 不认识播放来源、队列和资料库。需要的信息由主程序传入，例如响度测量的暂停检查 `checkpoint`、外部捕获目标 `ExternalAudioTarget`、主程序正忙的提示 `AudioHostActivity`。新增接口时只公开主程序用到的部分。逐样本运算留在同一模块内，避免跨模块调用影响实时性能。音频包的 Debug 构建同样使用 `-O`，否则效果处理跟不上实时播放。
 

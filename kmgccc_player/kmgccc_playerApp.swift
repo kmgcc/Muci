@@ -8,13 +8,14 @@
 import AppKit
 import MuciColor
 import MuciFoundation
+import MuciInterface
 import MuciLyrics
 import MuciModels
 import MuciPlayer
 import MuciSkins
 import MuciTheme
-import SwiftUI
 import PlayerAutomationProtocol
+import SwiftUI
 
 // MARK: - Playback Order Menu Content
 
@@ -104,6 +105,9 @@ struct KmgcccPlayerApp: App {
         ThemeStore.surroundings = .app
         PlayerSurroundings.current = .app
         SkinSurroundings.current = .app
+        PaneLayoutTrace.windowState = {
+            "embedded=\(FullscreenWindowManager.shared.presentationMode) homeEmbedded=\(HomeWindowLayoutState.shared.isEmbeddedFullscreenActive)"
+        }
         ColorRenderingAdapter.isVisualizationHDRAllowed = { AppSettings.shared.audioVisualizationHDREnabled }
         // A helper or command line that quits early closes its pipe. Writing
         // to it is an error to handle; by default it ends the App.
@@ -361,10 +365,7 @@ private struct AppInfoCommands: Commands {
 // MARK: - Notification Names
 
 extension Notification.Name {
-    static let playbackTrackDidChange = Notification.Name("kmgccc_player.playbackTrackDidChange")
     static let libraryTrackDidUpdate = Notification.Name("kmgccc_player.libraryTrackDidUpdate")
     static let toggleQueuePanel = Notification.Name("kmgccc_player.toggleQueuePanel")
-    static let playbackModeChanged = Notification.Name("kmgccc_player.playbackModeChanged")
-    static let dockProgressVisibilityChanged = Notification.Name("kmgccc_player.dockProgressVisibilityChanged")
     static let presentSettingsFromMenu = Notification.Name("kmgccc_player.presentSettingsFromMenu")
 }

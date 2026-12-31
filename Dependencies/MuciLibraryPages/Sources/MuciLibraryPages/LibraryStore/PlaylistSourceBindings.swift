@@ -15,7 +15,7 @@ import MuciTheme
 import SwiftUI
 
 /// A playlist about to follow a folder, or to stop.
-struct PlaylistBindingQuestion: Identifiable, Equatable {
+public struct PlaylistBindingQuestion: Identifiable, Equatable {
     enum Change: Equatable {
         case follow(source: String, folder: String)
         case unfollow(binding: String)
@@ -28,14 +28,14 @@ struct PlaylistBindingQuestion: Identifiable, Equatable {
     let place: String
     /// Songs that join at once, or that only this folder put there.
     let count: Int
-    let id = UUID()
+    public let id = UUID()
 
     static func place(_ source: String, _ folder: String) -> String {
         folder.isEmpty ? source : (folder as NSString).lastPathComponent
     }
 
     @MainActor
-    static func follow(_ source: SourceRow, folder: String = "", playlist: String, named name: String, in session: StoreLibrarySession) async -> Self? {
+    public static func follow(_ source: SourceRow, folder: String = "", playlist: String, named name: String, in session: StoreLibrarySession) async -> Self? {
         let id = source.id
         guard let count = try? await session.read({ try $0.tracksJoining(playlist: playlist, source: id, folder: folder) }) else { return nil }
         return Self(change: .follow(source: id, folder: folder), playlistID: playlist, playlistName: name, place: place(source.displayName, folder), count: count)
@@ -43,7 +43,7 @@ struct PlaylistBindingQuestion: Identifiable, Equatable {
 
     /// Nil when no song depends on it: then there is nothing to ask.
     @MainActor
-    static func unfollow(_ binding: SourceBinding, of source: SourceRow, in session: StoreLibrarySession) async -> Self? {
+    public static func unfollow(_ binding: SourceBinding, of source: SourceRow, in session: StoreLibrarySession) async -> Self? {
         let id = binding.id
         guard let count = try? await session.read({ try $0.tracksOnlyHeld(byBinding: id) }), count > 0 else { return nil }
         return Self(change: .unfollow(binding: id), playlistID: binding.playlistID, playlistName: binding.playlistName,
@@ -68,7 +68,7 @@ struct PlaylistBindingQuestion: Identifiable, Equatable {
 }
 
 extension View {
-    func playlistBindingQuestion(_ question: Binding<PlaylistBindingQuestion?>, writes: @escaping () -> StoreLibraryWrites?) -> some View {
+    public func playlistBindingQuestion(_ question: Binding<PlaylistBindingQuestion?>, writes: @escaping () -> StoreLibraryWrites?) -> some View {
         confirmationDialog(
             question.wrappedValue?.title ?? "",
             isPresented: Binding(get: { question.wrappedValue != nil }, set: { if !$0 { question.wrappedValue = nil } }),

@@ -9,6 +9,7 @@ import MuciInterface
 import MuciLibraryStore
 import MuciModels
 import MuciPlayer
+import MuciSkins
 
 nonisolated enum DebugLaunchScenarioPolicy {
     static func allowsScenario(isDebugBuild: Bool, environment: [String: String]) -> Bool {

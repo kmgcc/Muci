@@ -14,10 +14,6 @@ import MuciTheme
 import SwiftUI
 import UniformTypeIdentifiers
 
-private struct LibraryPresentedAccentColorKey: EnvironmentKey {
-    static let defaultValue: Color = ThemeStore.shared.accentColor
-}
-
 private struct LibraryHeaderSemanticPaletteKey: EnvironmentKey {
     static let defaultValue: SemanticPalette? = nil
 }
@@ -27,11 +23,6 @@ private struct LibraryHeaderForegroundPaletteKey: EnvironmentKey {
 }
 
 extension EnvironmentValues {
-    public var libraryPresentedAccentColor: Color {
-        get { self[LibraryPresentedAccentColorKey.self] }
-        set { self[LibraryPresentedAccentColorKey.self] = newValue }
-    }
-
     var libraryHeaderSemanticPalette: SemanticPalette? {
         get { self[LibraryHeaderSemanticPaletteKey.self] }
         set { self[LibraryHeaderSemanticPaletteKey.self] = newValue }

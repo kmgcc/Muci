@@ -447,6 +447,3 @@ private struct SkinPlayerMenuItems: View {
     }
 }
 
-extension EnvironmentValues {
-    @Entry var skinSceneData: SkinSceneData?
-}

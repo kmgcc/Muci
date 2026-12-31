@@ -12,6 +12,7 @@ import MuciColor
 import MuciFoundation
 import MuciInterface
 import MuciModels
+import MuciPlayer
 import MuciTheme
 import SwiftUI
 

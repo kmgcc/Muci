@@ -75,6 +75,6 @@ public struct QueuedTrackArtwork {
 }
 
 extension NowPlayingContentSource {
-    func preload(_ track: Track) async {}
-    func artwork(of tracks: [Track]) async -> [UUID: QueuedTrackArtwork] { [:] }
+    public func preload(_ track: Track) async {}
+    public func artwork(of tracks: [Track]) async -> [UUID: QueuedTrackArtwork] { [:] }
 }

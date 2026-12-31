@@ -9,13 +9,18 @@
 import MuciPlayer
 import SwiftUI
 
-struct SongDownloadMark: View {
+public struct SongDownloadMark: View {
     let service: StoreDownloadService
     let trackID: String
 
     static let size: CGFloat = 14
 
-    var body: some View {
+    public init(service: StoreDownloadService, trackID: String) {
+        self.service = service
+        self.trackID = trackID
+    }
+
+    public var body: some View {
         switch service.mark(of: trackID) {
         case .arriving(let fraction)?:
             DownloadProgressRing(fraction: fraction, lineWidth: 2)

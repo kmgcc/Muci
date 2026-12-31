@@ -315,14 +315,3 @@ extension FullscreenMiniPlayerForegroundProfile {
         FullscreenOverlayForegroundProfile(primary: primary, isDarkForeground: isDarkForeground)
     }
 }
-
-extension FullscreenOverlayForegroundProfile {
-    public var primaryColor: Color { ColorRenderingAdapter.makeSwiftUIColor(primary).opacity(0.96) }
-    public var secondaryColor: Color { ColorRenderingAdapter.makeSwiftUIColor(secondary) }
-    public var tertiaryColor: Color { ColorRenderingAdapter.makeSwiftUIColor(tertiary) }
-    var disabledColor: Color { ColorRenderingAdapter.makeSwiftUIColor(disabled) }
-
-    public var colorScheme: ColorScheme {
-        isDarkForeground ? .light : .dark
-    }
-}

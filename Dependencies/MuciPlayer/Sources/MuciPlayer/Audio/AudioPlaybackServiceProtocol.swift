@@ -138,24 +138,24 @@ public protocol AudioPlaybackServiceProtocol: AnyObject {
 }
 
 extension AudioPlaybackServiceProtocol {
-    var isLyricsClockPlaying: Bool { isPlaying }
-    var isBuffering: Bool { false }
-    var playableRange: ClosedRange<Double>? { nil }
+    public var isLyricsClockPlaying: Bool { isPlaying }
+    public var isBuffering: Bool { false }
+    public var playableRange: ClosedRange<Double>? { nil }
 
-    var lastPlaybackFailure: String? { nil }
-    var queueContentRevision: Int { 0 }
-    var nextQueuedTrack: Track? { nil }
-    func playVersion(_ version: UUID, of track: UUID) -> Bool { false }
-    func playbackQueueSnapshot() -> PlaybackQueueSnapshot? { nil }
+    public var lastPlaybackFailure: String? { nil }
+    public var queueContentRevision: Int { 0 }
+    public var nextQueuedTrack: Track? { nil }
+    public func playVersion(_ version: UUID, of track: UUID) -> Bool { false }
+    public func playbackQueueSnapshot() -> PlaybackQueueSnapshot? { nil }
 }
 
 // MARK: - Convenience Extension
 
 extension AudioPlaybackServiceProtocol {
 
-    var nowPlayingAssetURL: URL? { nil }
+    public var nowPlayingAssetURL: URL? { nil }
 
-    var isReadyForSeek: Bool { currentTrack != nil }
+    public var isReadyForSeek: Bool { currentTrack != nil }
 
     /// Toggle between play and pause.
     func togglePlayPause() {

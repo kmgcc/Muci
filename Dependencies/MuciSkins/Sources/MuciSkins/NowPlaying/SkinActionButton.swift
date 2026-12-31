@@ -32,7 +32,7 @@ public struct SkinActionButton: View {
     @Environment(PlaybackCoordinator.self) private var playback
     @Environment(\.skinSceneSurface) private var surface
     @Environment(\.skinSceneActions) private var actions
-    @Environment(\.skinNativeControls) private var native
+    @Environment(\.skinLyricsButton) private var lyricsButton
 
     public init(reportsControls: Bool = true, kind: Kind, configuration: SkinComponentConfiguration) {
         self.reportsControls = reportsControls
@@ -98,8 +98,8 @@ public struct SkinActionButton: View {
 
     private var symbol: String {
         if kind == .playPause { return playback.stablePresentation.isPlaying ? "pause.fill" : "play.fill" }
-        if kind == .lyricsToggle, native?.presentation.isMotionArtworkFullscreenActive == true { return "rectangle.compress.vertical" }
-        if kind == .lyricsToggle, native?.presentation.isShowingLyrics == true { return "quote.bubble.fill" }
+        if kind == .lyricsToggle, lyricsButton?.isMotionArtworkFullscreenActive == true { return "rectangle.compress.vertical" }
+        if kind == .lyricsToggle, lyricsButton?.isShowingLyrics == true { return "quote.bubble.fill" }
         if kind == .fullscreen && surface == .fullscreen { return "arrow.down.right.and.arrow.up.left" }
         return kind.symbol
     }
@@ -116,10 +116,10 @@ public struct SkinActionButton: View {
         case .previous: "Previous Track"
         case .next: "Next Track"
         case .lyricsToggle:
-            if native?.presentation.isMotionArtworkFullscreenActive == true {
+            if lyricsButton?.isMotionArtworkFullscreenActive == true {
                 "收起动态封面"
             } else {
-                native?.presentation.isShowingLyrics == true ? "Hide Lyrics" : "Show Lyrics"
+                lyricsButton?.isShowingLyrics == true ? "Hide Lyrics" : "Show Lyrics"
             }
         case .fullscreen: surface == .fullscreen ? "fullscreen.exit" : "全屏播放"
         case .settings: "设置"
@@ -132,8 +132,8 @@ public struct SkinActionButton: View {
         case .previous: actions.previous()
         case .next: actions.next()
         case .lyricsToggle:
-            if native?.presentation.isMotionArtworkFullscreenActive == true {
-                native?.actions.exitMotionArtworkFullscreen()
+            if lyricsButton?.isMotionArtworkFullscreenActive == true {
+                lyricsButton?.exitMotionArtworkFullscreen()
             } else {
                 actions.toggleLyrics()
             }

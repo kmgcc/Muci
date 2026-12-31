@@ -1,6 +1,7 @@
 import AppKit
 import MotionKit
 import MuciColor
+import MuciInterface
 import MuciModels
 import MuciPlayer
 import MuciTheme

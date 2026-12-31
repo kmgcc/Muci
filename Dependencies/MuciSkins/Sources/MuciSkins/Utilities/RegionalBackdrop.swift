@@ -1,6 +1,7 @@
 import AppKit
 import ImageIO
 import MuciColor
+import MuciFoundation
 import MuciInterface
 import MuciTheme
 import SwiftUI
@@ -252,7 +253,7 @@ public protocol RegionalInk {
 }
 
 extension FullscreenOverlayForegroundProfile: RegionalInk {
-    static func candidates(_ palette: SemanticPalette) -> (dark: Self, light: Self) {
+    public static func candidates(_ palette: SemanticPalette) -> (dark: Self, light: Self) {
         FullscreenMiniPlayerForegroundStrategy.overlayCandidateProfiles(palette: palette)
     }
 }

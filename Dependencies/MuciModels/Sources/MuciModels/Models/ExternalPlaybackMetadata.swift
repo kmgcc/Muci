@@ -14,7 +14,7 @@ public struct ExternalPlaybackRawMetadata: Codable, Equatable, Sendable {
     public var title: String
     public var artist: String
     public var album: String?
-    public var duration: Double
+    public nonisolated var duration: Double
 
     public nonisolated init(
         source: PlaybackSource,
@@ -44,9 +44,9 @@ public struct ExternalPlaybackRawMetadata: Codable, Equatable, Sendable {
 }
 
 public struct ExternalPlaybackEffectiveMetadata: Codable, Equatable, Sendable {
-    public var title: String
-    public var artist: String
-    public var album: String?
+    public nonisolated var title: String
+    public nonisolated var artist: String
+    public nonisolated var album: String?
     public var usesOverride: Bool
 
     public nonisolated init(title: String, artist: String, album: String? = nil, usesOverride: Bool) {
@@ -119,10 +119,10 @@ public struct ExternalPlaybackMatchResult: Codable, Equatable, Sendable {
         case lowConfidenceRejected
     }
 
-    public var status: Status
-    public var trackID: UUID?
-    public var confidence: Double
-    public var reason: String
+    public nonisolated var status: Status
+    public nonisolated var trackID: UUID?
+    public nonisolated var confidence: Double
+    public nonisolated var reason: String
 
     public nonisolated init(status: Status, trackID: UUID? = nil, confidence: Double, reason: String) {
         self.status = status
@@ -133,11 +133,11 @@ public struct ExternalPlaybackMatchResult: Codable, Equatable, Sendable {
 }
 
 public struct ExternalPlaybackTrackCandidate: Sendable {
-    public var id: UUID
-    public var title: String
-    public var artist: String
-    public var album: String
-    public var duration: Double
+    public nonisolated var id: UUID
+    public nonisolated var title: String
+    public nonisolated var artist: String
+    public nonisolated var album: String
+    public nonisolated var duration: Double
 
     public nonisolated init(id: UUID, title: String, artist: String, album: String, duration: Double) {
         self.id = id

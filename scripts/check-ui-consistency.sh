@@ -138,7 +138,7 @@ report_matches() {
         matches="$(printf '%s\n' "$matches" | grep -vF '.shadow(color: .black.opacity(0.28), radius: 36, y: 14)' || true)"
       fi
       ;;
-    kmgccc_player/Views/Library/CollectionListRows.swift)
+    Dependencies/MuciLibraryPages/Sources/MuciLibraryPages/Library/CollectionListRows.swift)
       # List covers, moved unchanged from the album, artist and playlist pages.
       if [[ "$label" == "shadow or glow is not allowed on app-owned UI" ]]; then
         matches="$(printf '%s\n' "$matches" | while IFS= read -r match; do
@@ -152,7 +152,7 @@ report_matches() {
         done)"
       fi
       ;;
-    kmgccc_player/Views/Library/LibraryHeaderEnvironment.swift)
+    Dependencies/MuciLibraryPages/Sources/MuciLibraryPages/Library/LibraryHeaderEnvironment.swift)
       # Glass buttons over header artwork, moved unchanged from the detail header.
       if [[ "$label" == "shadow or glow is not allowed on app-owned UI" ]]; then
         matches="$(printf '%s\n' "$matches" | grep -vF '.shadow(color: .black.opacity(0.2), radius: 3, x: 0, y: 1)' || true)"
@@ -160,13 +160,13 @@ report_matches() {
         matches="$(printf '%s\n' "$matches" | grep -vE '\.strokeBorder\(Color\.white\.opacity\(0\.1[58]\), lineWidth: 0\.5\)' || true)"
       fi
       ;;
-    kmgccc_player/Views/Library/LibraryPageStateViews.swift)
+    Dependencies/MuciLibraryPages/Sources/MuciLibraryPages/Library/LibraryPageStateViews.swift)
       # The one action of an empty page, moved unchanged from the library pages.
       if [[ "$label" == "system bordered button style must use the shared capsule style" ]]; then
         matches="$(printf '%s\n' "$matches" | grep -vF '.buttonStyle(.borderedProminent)' || true)"
       fi
       ;;
-    kmgccc_player/Views/Library/SongDownloadMark.swift)
+    Dependencies/MuciLibraryPages/Sources/MuciLibraryPages/Library/SongDownloadMark.swift)
       # The ring is the progress itself, not an outline.
       if [[ "$label" == "stroke is not a default hierarchy treatment" ]]; then
         matches="$(printf '%s\n' "$matches" | grep -vF -e '.stroke(.foreground.opacity(0.2), lineWidth: lineWidth)' -e '.stroke(.foreground, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))' || true)"
@@ -185,7 +185,7 @@ report_matches() {
       fi
       ;;
     kmgccc_player/AppKit/LibraryTrackDragWindowSession.swift|\
-    kmgccc_player/Views/Library/ReorderableMultiselectRowsSection.swift)
+    Dependencies/MuciLibraryPages/Sources/MuciLibraryPages/Library/ReorderableMultiselectRowsSection.swift)
       if [[ "$label" == "shadow or glow is not allowed on app-owned UI" ]]; then
         matches="$(printf '%s\n' "$matches" | while IFS= read -r match; do
           local_line="${match%%:*}"

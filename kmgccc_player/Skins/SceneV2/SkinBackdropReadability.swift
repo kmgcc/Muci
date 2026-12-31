@@ -1,4 +1,5 @@
 import MuciColor
+import MuciFoundation
 import MuciSkins
 import MuciTheme
 import SwiftUI
@@ -29,10 +30,6 @@ struct SkinSceneBackdropRoot: ViewModifier {
             .onPreferenceChange(BackdropLayersKey.self) { layers = $0 }
             .coordinateSpace(.named(RegionalBackdrop.space))
     }
-}
-
-extension EnvironmentValues {
-    @Entry var publishesSkinBackdrop = false
 }
 
 extension SkinNativeControlsContext {

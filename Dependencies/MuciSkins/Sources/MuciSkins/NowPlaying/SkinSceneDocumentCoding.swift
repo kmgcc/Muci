@@ -1,4 +1,5 @@
 import Foundation
+import MuciPlayer
 
 // The JSON vocabulary is independent of Swift's associated-value enum encoding.
 extension SkinSceneNode {

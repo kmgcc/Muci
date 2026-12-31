@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import MuciModels
 import SwiftUI
 
 /// Shared parameter row. The slider fills the space between the label and value.

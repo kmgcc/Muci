@@ -156,6 +156,11 @@ extension EnvironmentValues {
     @Entry public var skinSceneSession: SkinSession?
     @Entry public var skinSceneIsActive = true
     @Entry public var skinPackageResources: URL?
+    @Entry public var skinSceneData: SkinSceneData?
+    /// The scene behind the controls is read for their colours.
+    @Entry public var publishesSkinBackdrop = false
+    /// `nil` where the App shows no controls of its own.
+    @Entry public var skinLyricsButton: SkinLyricsButton?
     @Entry public var skinPackageFonts: [String] = []
 }
 

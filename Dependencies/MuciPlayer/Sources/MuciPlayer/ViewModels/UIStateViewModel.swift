@@ -820,7 +820,7 @@ public final class UIStateViewModel {
         oldValue: T
     ) {
         PaneLayoutTrace.log(
-            "UIState.\(property) \(oldValue) -> \(value) loading=\(isLoadingPersistedLayoutState) embedded=\(FullscreenWindowManager.shared.presentationMode) homeEmbedded=\(HomeWindowLayoutState.shared.isEmbeddedFullscreenActive) caller=\(PaneLayoutTrace.callerSummary(skip: 4))"
+            "UIState.\(property) \(oldValue) -> \(value) loading=\(isLoadingPersistedLayoutState) \(PaneLayoutTrace.windowState()) caller=\(PaneLayoutTrace.callerSummary(skip: 4))"
         )
     }
 }

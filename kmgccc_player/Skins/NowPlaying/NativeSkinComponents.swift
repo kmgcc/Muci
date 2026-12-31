@@ -53,48 +53,6 @@ struct SkinFullscreenOnly<Content: View>: View {
     }
 }
 
-extension SkinComponentConfiguration {
-    func boolean(_ key: String, fallback: Bool) -> Bool {
-        if case .boolean(let value) = values[key] { return value }
-        return fallback
-    }
-
-    func number(_ key: String, fallback: Double) -> Double {
-        if case .number(let value) = values[key] { return value }
-        return fallback
-    }
-
-    func text(_ key: String, fallback: String = "") -> String {
-        if case .text(let value) = values[key] { return value }
-        return fallback
-    }
-
-    func color(_ key: String, fallback: Color) -> Color {
-        if case .text(let color) = values[key], let value = OKLCHColor(named: color) { return value.swiftUIColor }
-        return fallback
-    }
-
-    /// The App's animated media controls, sized by `size` (hit target) and `symbolSize`.
-    func mediaControlMetrics(navigation: Bool) -> ControlMetrics {
-        let compact = ControlMetrics.compact
-        let size = number("size", fallback: compact.hitSize)
-        let scale = size / compact.hitSize
-        return ControlMetrics(
-            hitSize: size,
-            playSymbolSize: number("symbolSize", fallback: compact.playSymbolSize * scale),
-            skipSymbolSize: number(navigation ? "symbolSize" : "navSymbolSize", fallback: compact.skipSymbolSize * scale)
-        )
-    }
-
-    func color(fallback: Color) -> Color {
-        if case .text(let color) = values["color"], let value = OKLCHColor(named: color) { return value.swiftUIColor }
-        guard case .number(let red) = values["red"],
-              case .number(let green) = values["green"],
-              case .number(let blue) = values["blue"] else { return fallback }
-        return Color(.displayP3, red: red, green: green, blue: blue, opacity: number("opacity", fallback: 1))
-    }
-}
-
 private struct SkinTrackInfoComponent: View {
     let snapshot: SkinSceneSnapshot
     let configuration: SkinComponentConfiguration

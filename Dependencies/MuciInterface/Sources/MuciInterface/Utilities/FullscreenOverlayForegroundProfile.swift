@@ -6,6 +6,7 @@
 //
 
 import AppKit
+import MuciColor
 import SwiftUI
 
 /// Unified text/icon palette for fullscreen overlay cards such as the queue
@@ -24,4 +25,15 @@ public nonisolated struct FullscreenOverlayForegroundProfile: Equatable {
     public var secondary: NSColor { primary.withAlphaComponent(0.76) }
     public var tertiary: NSColor { primary.withAlphaComponent(0.58) }
     public var disabled: NSColor { primary.withAlphaComponent(0.38) }
+}
+
+extension FullscreenOverlayForegroundProfile {
+    public var primaryColor: Color { ColorRenderingAdapter.makeSwiftUIColor(primary).opacity(0.96) }
+    public var secondaryColor: Color { ColorRenderingAdapter.makeSwiftUIColor(secondary) }
+    public var tertiaryColor: Color { ColorRenderingAdapter.makeSwiftUIColor(tertiary) }
+    public var disabledColor: Color { ColorRenderingAdapter.makeSwiftUIColor(disabled) }
+
+    public var colorScheme: ColorScheme {
+        isDarkForeground ? .light : .dark
+    }
 }
