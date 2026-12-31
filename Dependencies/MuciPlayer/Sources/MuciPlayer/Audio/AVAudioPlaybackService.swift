@@ -237,7 +237,7 @@ public final class AVAudioPlaybackService: AudioPlaybackServiceProtocol {
     private var prefetchTask: Task<Void, Never>?
     private var prefetchedTrackID: UUID?
     private var skipUnavailableOnPrepare = false
-    private(set) var queueContentRevision = 0
+    public private(set) var queueContentRevision = 0
     /// Whether the current next candidate has already been considered for prefetch.
     /// A queue edit or unavailable candidate can invalidate that choice.
     private var prefetchAttemptedForCurrentItem = false

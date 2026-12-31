@@ -16,12 +16,12 @@ import Observation
 @MainActor
 public final class StubAudioPlaybackService: AudioPlaybackServiceProtocol {
 
-    private(set) var isPlaying: Bool = false
+    public private(set) var isPlaying: Bool = false
     public var volume: Double = 0.8
-    private(set) var currentTime: Double = 0
+    public private(set) var currentTime: Double = 0
     public var audioOutputDelay: Double { 0 }
-    private(set) var duration: Double = 0
-    private(set) var currentTrack: Track?
+    public private(set) var duration: Double = 0
+    public private(set) var currentTrack: Track?
     public var currentPlaybackOrderMode: PlaybackOrderMode {
         AppSettings.shared.playbackOrderMode
     }

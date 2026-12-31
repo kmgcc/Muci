@@ -63,7 +63,7 @@ public nonisolated struct DSPOutputDevice: Identifiable, Equatable, Sendable {
     }
 
     /// The route currently presented by a Core Audio device.
-    static func resolve(_ descriptor: AudioOutputDeviceDescriptor) -> DSPOutputDevice {
+    public static func resolve(_ descriptor: AudioOutputDeviceDescriptor) -> DSPOutputDevice {
         let source = AudioOutputDataSource.current(deviceID: descriptor.deviceID)
         let switchable = source?.isSwitchable == true
         var name = descriptor.name
