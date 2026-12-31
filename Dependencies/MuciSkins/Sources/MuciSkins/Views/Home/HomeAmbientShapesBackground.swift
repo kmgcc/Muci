@@ -236,11 +236,11 @@ public final class HomeAmbientRootView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    override var isFlipped: Bool { true }
+    public override var isFlipped: Bool { true }
 
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    public override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
-    override func layout() {
+    public override func layout() {
         super.layout()
         // Keep the base color layer flush with the view's bounds without
         // ever writing back to `frame` (which would fight SwiftUI's layout
@@ -252,7 +252,7 @@ public final class HomeAmbientRootView: NSView {
         CATransaction.commit()
     }
 
-    override func viewDidMoveToWindow() {
+    public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if window == nil {
             if Self.currentInstance === self {

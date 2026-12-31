@@ -612,8 +612,6 @@ public final class CapsuleSpectrumHostView: NSView {
     private var probeFrames = 0
     private var probeCommits = 0
     private var probeStart: CFTimeInterval = 0
-
-    public init() {}
     #endif
 
     @objc private func handleFrame(_ link: CADisplayLink) {

@@ -38,12 +38,12 @@ public struct SkinNativeLyricsMount: NSViewRepresentable {
 
     public final class Container: NSView {
         var hitRegions: SkinSceneHitRegions?
-        override func hitTest(_ point: NSPoint) -> NSView? {
+        public override func hitTest(_ point: NSPoint) -> NSView? {
             let windowPoint = superview?.convert(point, to: nil) ?? point
             guard hitRegions?.contains(windowPoint) != true else { return nil }
             return super.hitTest(point)
         }
-        override func layout() {
+        public override func layout() {
             super.layout()
             for child in subviews { child.frame = bounds }
         }

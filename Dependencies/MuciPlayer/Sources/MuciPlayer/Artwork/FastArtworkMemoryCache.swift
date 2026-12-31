@@ -26,8 +26,6 @@ public enum ArtworkThumbnailNotificationKey {
 public nonisolated final class RowArtworkAccent: NSObject, @unchecked Sendable {
     public let color: NSColor?
 
-    public init() {}
-
     init(color: NSColor?) {
         self.color = color
     }

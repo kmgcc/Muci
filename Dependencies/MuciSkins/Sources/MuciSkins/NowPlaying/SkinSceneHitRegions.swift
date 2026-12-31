@@ -43,12 +43,12 @@ public struct SkinSceneHitRegionBridge: NSViewRepresentable {
         view.publish()
     }
     public final class RegionView: NSView {
-        override var isFlipped: Bool { true }
+        public override var isFlipped: Bool { true }
         var regions: SkinSceneHitRegions?
         var rectangles: [CGRect] = []
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-        override func layout() { super.layout(); publish() }
-        override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); publish() }
+        public override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        public override func layout() { super.layout(); publish() }
+        public override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); publish() }
         func publish() {
             guard window != nil else { return }
             regions?.windowRects = rectangles.map { convert($0, to: nil) }

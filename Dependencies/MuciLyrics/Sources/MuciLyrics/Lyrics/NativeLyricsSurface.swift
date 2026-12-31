@@ -60,8 +60,6 @@ public final class NativeLyricsSurface: NSObject {
     }
     private var entryDiagnostics: EntryDiagnostics?
 
-    public init() {}
-
     init(role: LyricsSurfaceRole) {
         self.role = role
         self.view = LyricsView(frame: .zero)
@@ -1057,7 +1055,7 @@ public final class NativeLyricsHostContainer: NSView {
         NativeLyricsSurfaceManager.shared.viewWasDetached(lyricsView)
     }
 
-    override func layout() {
+    public override func layout() {
         super.layout()
         subviews.forEach { subview in
             if subview.frame != bounds { subview.frame = bounds }

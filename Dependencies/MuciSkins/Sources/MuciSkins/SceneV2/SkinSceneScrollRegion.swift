@@ -15,8 +15,6 @@ public struct SkinSceneScrollRegion: NSViewRepresentable {
     public final class RegionView: NSView {
         var onScroll: ((Double, Double, Bool) -> Void)?
         private var monitor: Any?
-
-        public init() {}
         /// Mounted regions, so the host's scroll volume can yield to them whichever monitor runs first.
         private static let mounted = NSHashTable<RegionView>.weakObjects()
         public static func claims(_ event: NSEvent) -> Bool { mounted.allObjects.contains { $0.takes(event) } }
@@ -49,8 +47,8 @@ struct SkinSceneMagnifyRegion: NSViewRepresentable {
     public final class RegionView: NSView {
         var onMagnify: ((Double) -> Void)?
         private var monitor: Any?
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-        override func viewDidMoveToWindow() {
+        public override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        public override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow(); stop()
             guard window != nil else { return }
             monitor = NSEvent.addLocalMonitorForEvents(matching: .magnify) { [weak self] event in
@@ -81,8 +79,6 @@ public struct SkinScrollYieldRegion: NSViewRepresentable {
     public static func dismantleNSView(_ view: YieldView, coordinator: ()) { view.stop() }
     public final class YieldView: NSView {
         var isActive = true
-
-        public init() {}
         private static let mounted = NSHashTable<YieldView>.weakObjects()
         public static func claims(_ event: NSEvent) -> Bool {
             mounted.allObjects.contains { view in

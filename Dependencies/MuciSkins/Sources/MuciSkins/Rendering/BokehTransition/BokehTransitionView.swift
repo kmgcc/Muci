@@ -165,12 +165,12 @@ public struct BokehTransitionSurface: NSViewRepresentable {
 /// Follows the screen it is on: 60 Hz displays draw at 60, ProMotion and
 /// other high-refresh displays at their maximum.
 public final class BokehTransitionMTKView: MTKView {
-    override func viewDidMoveToWindow() {
+    public override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         matchDisplayRefreshRate()
     }
 
-    override func viewDidChangeBackingProperties() {
+    public override func viewDidChangeBackingProperties() {
         super.viewDidChangeBackingProperties()
         matchDisplayRefreshRate()
     }

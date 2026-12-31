@@ -31,9 +31,9 @@ public struct SkinMenuAnchor: NSViewRepresentable {
     public final class AnchorView: NSView {
         var opensOnClick = false
         var makeMenu: (() -> NSMenu)?
-        override var isFlipped: Bool { true }
+        public override var isFlipped: Bool { true }
 
-        override func hitTest(_ point: NSPoint) -> NSView? {
+        public override func hitTest(_ point: NSPoint) -> NSView? {
             guard let event = NSApp.currentEvent else { return nil }
             switch event.type {
             case .rightMouseDown, .rightMouseUp: return super.hitTest(point)
@@ -43,10 +43,10 @@ public struct SkinMenuAnchor: NSViewRepresentable {
             }
         }
 
-        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-        override func rightMouseDown(with event: NSEvent) { popUpContextMenu(event) }
+        public override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        public override func rightMouseDown(with event: NSEvent) { popUpContextMenu(event) }
 
-        override func mouseDown(with event: NSEvent) {
+        public override func mouseDown(with event: NSEvent) {
             guard opensOnClick, !event.modifierFlags.contains(.control) else { popUpContextMenu(event); return }
             makeMenu?().popUp(positioning: nil, at: NSPoint(x: 0, y: bounds.height + 4), in: self)
         }

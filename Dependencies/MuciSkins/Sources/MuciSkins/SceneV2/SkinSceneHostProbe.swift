@@ -14,8 +14,8 @@ public struct SkinSceneHostProbe: NSViewRepresentable {
     public final class Probe: NSView {
         weak var data: SkinSceneData?
         private var tracking: NSTrackingArea?
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-        override func viewDidMoveToWindow() {
+        public override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        public override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow(); stop()
             guard let window else { return }
             for name in [NSWindow.didBecomeKeyNotification, NSWindow.didResignKeyNotification, NSWindow.didChangeScreenNotification] {
@@ -26,15 +26,15 @@ public struct SkinSceneHostProbe: NSViewRepresentable {
             }
             updateTrackingAreas(); publish()
         }
-        override func updateTrackingAreas() {
+        public override func updateTrackingAreas() {
             super.updateTrackingAreas()
             if let tracking { removeTrackingArea(tracking) }
             let area = NSTrackingArea(rect: .zero, options: [.activeInActiveApp, .inVisibleRect, .mouseEnteredAndExited, .mouseMoved], owner: self)
             addTrackingArea(area); tracking = area
         }
-        override func mouseEntered(with event: NSEvent) { data?.updateHostFacts(["host.pointerInside": .boolean(true)]); moved(event) }
-        override func mouseExited(with event: NSEvent) { data?.updateHostFacts(["host.pointerInside": .boolean(false)]) }
-        override func mouseMoved(with event: NSEvent) { moved(event) }
+        public override func mouseEntered(with event: NSEvent) { data?.updateHostFacts(["host.pointerInside": .boolean(true)]); moved(event) }
+        public override func mouseExited(with event: NSEvent) { data?.updateHostFacts(["host.pointerInside": .boolean(false)]) }
+        public override func mouseMoved(with event: NSEvent) { moved(event) }
         private func moved(_ event: NSEvent?) {
             data?.pointerMoved(restartsPlaybackControlsIdle: true)
             guard let event, bounds.height > 0 else { return }
