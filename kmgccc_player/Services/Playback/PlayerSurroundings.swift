@@ -10,7 +10,7 @@ import Foundation
 /// Set once at launch, before a library opens.
 struct PlayerSurroundings {
     /// The player answers to these before a playback session exists.
-    var commandHandler: () -> ((AppPlaybackCommand) -> Void)?
+    var commandHandler: () -> (@MainActor (AppPlaybackCommand) -> Void)?
     /// Notes for crash reports: a command given while a source plays, and a
     /// change of source.
     var recordCommand: (CrashPlaybackCommand, PlaybackSource) -> Void
