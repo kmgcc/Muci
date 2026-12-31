@@ -160,7 +160,7 @@ public struct SkinCompileEnvironment {
     /// is shared, compiled or evaluated, only where it reads the same ones.
     var scope = ""
 
-    public nonisolated init(
+    public init(
         params: [String: SkinValueType] = [:],
         state: [String: SkinValueType] = [:],
         props: [String: SkinCompiledExpression] = [:],
